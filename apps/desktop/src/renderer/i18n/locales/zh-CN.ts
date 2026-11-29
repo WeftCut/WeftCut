@@ -999,6 +999,7 @@ const zhCN: Resources = {
     mark_in: "设置入点",
     mark_out: "设置出点",
     add_marker_at_playhead: "在播放头处添加标记",
+    drag_new_tack: "拖选范围新建批注",
     // 指标记通道上的标记点，不是上面两行的入出点：英文 mark / marker 同根，
     // 在这里却是两种对象，译名必须分开。
     seek_prev_marker: "跳到上一个标记",
@@ -1486,7 +1487,8 @@ const zhCN: Resources = {
     empty: "代理留下、供你审阅的批注，以及你写给代理的批注，将在这里显示。",
     user_group: "你的批注",
     new: "新建批注",
-    new_hint: "告诉代理这里要怎么改：覆盖已标记的入点/出点范围，或落在播放头所在的帧",
+    new_hint: "告诉代理这里要怎么改：覆盖已标记的入点/出点范围，或落在播放头所在的帧。按 N 可改为拖选范围",
+    drag_hint: "拖过要批注的范围 · 单击为一帧 · Esc 取消",
     you: "你",
     agent: "代理",
     seen: "代理已读",

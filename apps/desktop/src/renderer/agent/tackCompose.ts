@@ -1,6 +1,8 @@
 // The "new tack" prompt (ADR 0185): where the user's tack will sit, as
 // module-level state so the command works with every panel closed — App
-// renders the dialog, as it does the marker rename prompt.
+// renders the dialog, as it does the marker rename prompt. Also whether the
+// next timeline drag picks a tack's range (`N`, `timeline/TackDragOverlay`):
+// one gesture, then the timeline is back to what it was.
 import { create } from 'zustand'
 import { displayedFrameStartUs } from '../frames'
 import { focusedPlayheadUs } from '../state/playheadProjection'
@@ -9,9 +11,25 @@ import { rangeInUs, rangeOutUs, resolveMarkedRange } from '../state/rangeStore'
 
 export interface TackPlace { compositionId: string; tUs: number; endTUs: number | null }
 
-interface TackComposeState { place: TackPlace | null }
+interface TackComposeState { place: TackPlace | null; dragArmed: boolean }
 
-export const useTackComposeStore = create<TackComposeState>(() => ({ place: null }))
+export const useTackComposeStore = create<TackComposeState>(() => ({ place: null, dragArmed: false }))
+
+export const useTackDragArmed = (): boolean => useTackComposeStore((s) => s.dragArmed)
+
+/** The next press on a timeline picks a tack's range instead of editing. */
+export function armTackDrag(): void {
+  useTackComposeStore.setState({ dragArmed: true })
+}
+
+export function disarmTackDrag(): void {
+  useTackComposeStore.setState({ dragArmed: false })
+}
+
+/** The prompt for a place the user picked; ends the drag that picked it. */
+export function openTackComposeAt(place: TackPlace): void {
+  useTackComposeStore.setState({ place, dragArmed: false })
+}
 
 /** Where a new tack goes: the marked range while the open timeline is the
  *  film's (the range is root time) and both its ends are marked, else the

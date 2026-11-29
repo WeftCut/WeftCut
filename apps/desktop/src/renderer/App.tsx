@@ -171,6 +171,7 @@ import {
 } from "./timeline/markerAtFrame";
 import { MarkerRenameDialog } from "./timeline/MarkerRenameDialog";
 import { TackComposeDialog } from "./agent/TackComposeDialog";
+import { armTackDrag } from "./agent/tackCompose";
 import { openMarkerRenamePrompt } from "./timeline/markerRenamePrompt";
 import {
   DockWorkspace,
@@ -1019,6 +1020,10 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     // A playhead outside the selected clip, or a clip whose kind carries no
     // source window, falls back to a free marker: a tie to material the mark
     // does not touch means nothing (`markerAnchorFor` decides all of it).
+    // Agent mode has no editor timeline to drag on.
+    dragNewTack: () => {
+      if (!agentMode) armTackDrag();
+    },
     addMarkerAtPlayhead: () => {
       // Live store read, not the render-captured summary — same reason the
       // raise-selection handler reads its stores at press time, and the reason

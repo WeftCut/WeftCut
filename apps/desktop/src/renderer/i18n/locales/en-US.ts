@@ -1117,6 +1117,7 @@ const enUS = {
     mark_in: "Mark in point",
     mark_out: "Mark out point",
     add_marker_at_playhead: "Add marker at playhead",
+    drag_new_tack: "Tack a range by dragging",
     // The named flags on the marker lane, NOT the in/out range two lines up:
     // "mark" and "marker" share a root in English and name two different
     // objects here, so a translation must keep them apart.
@@ -1680,7 +1681,8 @@ const enUS = {
     empty: "Tacks an agent leaves for your review, and the ones you add for the agent, will appear here.",
     user_group: "Your tacks",
     new: "New tack",
-    new_hint: "Tell the agent what should change: over the marked in/out range, or at the playhead's frame",
+    new_hint: "Tell the agent what should change: over the marked in/out range, or at the playhead's frame. Press N to drag a range instead",
+    drag_hint: "Drag over the range to tack · click for one frame · Esc cancels",
     you: "You",
     agent: "Agent",
     seen: "seen by the agent",
