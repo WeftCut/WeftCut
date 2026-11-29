@@ -1009,10 +1009,12 @@ A cost line sits above the button (the one per-use paid action); the
 content-addressed cache makes re-runs free. Tool refusals stay inline with the
 dialog open.
 
-Settings → Voiceover lists OpenAI, then ElevenLabs v4, Multilingual v2 and Flash
-v2.5 (one entry per model), each set up with the provider's API key and a short
-test synthesis on that model. One key per provider serves its transcription and
-voiceover profiles alike; an ElevenLabs key needs the Text to
+Settings → Voiceover lists OpenAI, then ElevenLabs, each set up with the
+provider's API key and a short test synthesis. ElevenLabs also takes a Model:
+Eleven v4 (the default), Eleven Multilingual v2 or Eleven Flash v2.5. A new
+model is tested before it replaces the one in use, and the card names the
+model in use. One key per provider serves its transcription and voiceover
+profiles alike; an ElevenLabs key needs the Text to
 Speech, Voices (read) and Speech to Text permissions.
 
 Each run is two status-log rows under one `op_id`

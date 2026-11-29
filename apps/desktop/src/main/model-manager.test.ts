@@ -143,19 +143,53 @@ describe("model preparation and activation", () => {
     manager.use({ id: "openai-whisper", apiKey: "sk-a" }); await settle();
     expect(manager.active("speech")?.id).toBe("openai-whisper");
     expect(manager.active("voiceover")).toBeNull();
-    expect(() => manager.use({ id: "elevenlabs-tts-v4" })).toThrow("Enter an API key");
-    manager.use({ id: "elevenlabs-tts-v4", apiKey: "xi-b" }); await settle();
-    expect(deps.verify).toHaveBeenLastCalledWith(expect.objectContaining({ family: "voiceover", backend: "elevenlabs", ttsModel: "eleven_v4" }), "xi-b", expect.anything());
-    expect(manager.active("voiceover")?.id).toBe("elevenlabs-tts-v4");
+    expect(() => manager.use({ id: "elevenlabs-tts" })).toThrow("Enter an API key");
+    manager.use({ id: "elevenlabs-tts", apiKey: "xi-b" }); await settle();
+    // With no model chosen, the catalog's default is the one verified.
+    const defaultModel = MODEL_DEFINITIONS.find(d => d.id === "elevenlabs-tts")!.ttsModel;
+    expect(deps.verify).toHaveBeenLastCalledWith(expect.objectContaining({ family: "voiceover", backend: "elevenlabs", ttsModel: defaultModel }), "xi-b", expect.anything());
+    expect(manager.active("voiceover")?.id).toBe("elevenlabs-tts");
     expect(manager.active("speech")?.id).toBe("openai-whisper");
     // One key per provider: the ElevenLabs transcription profile reads it too.
     expect(keys.get("elevenlabs")).toBe("xi-b");
-    expect(manager.view().models.find(m => m.id === "elevenlabs-scribe")?.hasKey).toBe(true);
-    // Each model verifies on its own: the key is shared, the verification is not.
-    expect(manager.view().models.find(m => m.id === "elevenlabs-tts-flash-v2-5")).toMatchObject({ hasKey: true, verified: false });
+    // Each profile verifies on its own: the key is shared, the verification is not.
+    expect(manager.view().models.find(m => m.id === "elevenlabs-scribe")).toMatchObject({ hasKey: true, verified: false });
     manager.unselect("voiceover");
     expect(manager.active("voiceover")).toBeNull();
     expect(manager.active("speech")?.id).toBe("openai-whisper");
+  });
+  // The ElevenLabs model is configuration of the built-in entry, and part of
+  // what its verification vouches for.
+  it("re-verifies a voiceover model change on the built-in entry with the stored key", async () => {
+    const { manager, deps, state } = setup({ fingerprint: p => JSON.stringify(verifiedIdentity(p)) });
+    manager.use({ id: "elevenlabs-tts", apiKey: "xi-b" }); await settle();
+    expect(deps.verify).toHaveBeenCalledTimes(1);
+    manager.use({ id: "elevenlabs-tts", ttsModel: "eleven_flash_v2_5", saveOnly: true }); await settle();
+    expect(deps.verify).toHaveBeenCalledTimes(2);
+    expect(deps.verify).toHaveBeenLastCalledWith(expect.objectContaining({ id: "elevenlabs-tts", ttsModel: "eleven_flash_v2_5" }), "xi-b", expect.anything());
+    expect(manager.active("voiceover")).toMatchObject({ id: "elevenlabs-tts", ttsModel: "eleven_flash_v2_5" });
+    expect(state().profiles.some(p => p.custom)).toBe(false);
+    expect(manager.view().models.find(m => m.id === "elevenlabs-tts")?.verified).toBe(true);
+    // A request without a model keeps the stored one, already vouched for.
+    manager.use({ id: "elevenlabs-tts" }); await settle();
+    expect(deps.verify).toHaveBeenCalledTimes(2);
+    expect(manager.active("voiceover")?.ttsModel).toBe("eleven_flash_v2_5");
+  });
+  it("keeps the previous voiceover model when the new one fails verification", async () => {
+    const { manager, deps, state } = setup({ fingerprint: p => JSON.stringify(verifiedIdentity(p)) });
+    manager.use({ id: "elevenlabs-tts", apiKey: "xi-b", ttsModel: "eleven_multilingual_v2" }); await settle();
+    deps.verify = vi.fn(async () => { throw new Error("model_not_allowed"); });
+    manager.use({ id: "elevenlabs-tts", ttsModel: "eleven_flash_v2_5", saveOnly: true }); await settle();
+    expect(manager.view().operations[0]?.error).toContain("model_not_allowed");
+    expect(manager.active("voiceover")).toMatchObject({ id: "elevenlabs-tts", ttsModel: "eleven_multilingual_v2" });
+    expect(state().profiles.find(p => p.id === "elevenlabs-tts")?.ttsModel).toBe("eleven_multilingual_v2");
+  });
+  it("refuses a voiceover model outside the provider's list", () => {
+    const { manager } = setup();
+    expect(() => manager.use({ id: "elevenlabs-tts", apiKey: "xi-b", ttsModel: "eleven_unknown" })).toThrow(/voiceover model/);
+    // OpenAI runs one model: there is nothing to choose.
+    expect(() => manager.use({ id: "openai-tts", apiKey: "sk-a", ttsModel: "eleven_v4" })).toThrow(/voiceover model/);
+    expect(manager.view().operations).toEqual([]);
   });
   it("refuses a custom voiceover profile", () => {
     const { manager } = setup();

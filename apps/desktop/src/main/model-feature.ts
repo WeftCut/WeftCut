@@ -105,7 +105,8 @@ export function createModelFeature(deps: {
       // An absent key must stay absent: the endpoint describer sends an
       // `Authorization` header for any `Some(_)`, so `""` would verify a
       // self-hosted server with a bare `Bearer ` that the real run never sends.
-      // A voiceover entry's model is the one its calls inject (`toVoiceoverArgs`).
+      // The candidate's voiceover model, the one its calls will inject
+      // (`toVoiceoverArgs`): a new choice is spoken with before it is saved.
       const release = beginModelUse();
       try { result = await deps.backend.invoke("settings_verify_model", JSON.stringify({ requestId, family: p.family, backend: p.backend, local: p.local, endpoint: p.endpoint, ...(key ? { apiKey: key } : {}), ...(p.ttsModel ? { model: p.ttsModel } : {}) })); }
       finally { release(); signal.removeEventListener("abort", cancel); }

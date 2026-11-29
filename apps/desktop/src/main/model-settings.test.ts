@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { builtinKeyTag, createModelSettingsStore, freshModelSettings, migrateModelSettings, verifiedIdentity, type StoredKeys } from "./model-settings";
 import { modelProfileToVlmSnapshot } from "./vlm-config";
 import { VLM_CONFIG_DEFAULTS } from "../shared/vlm-config";
+import { ELEVENLABS_VOICEOVER_MODELS, MODEL_DEFINITIONS } from "../shared/inference-models";
 
 const managed = (id: string) => ({ binary: `C:/managed/${id}/run.exe`, model: `C:/managed/${id}/model` });
 const NO_KEYS: StoredKeys = { hasKey: () => false, copyKey: () => {} };
@@ -138,10 +139,41 @@ describe("model settings migration", () => {
     expect(restored.profiles.find(p => p.id === "vlm-online")?.keyTag).toBe("vlm_endpoint");
     const tagOf = (id: string) => restored.profiles.find(p => p.id === id)?.keyTag;
     expect(tagOf("openai-tts")).toBe(tagOf("openai-whisper"));
-    for (const id of ["elevenlabs-tts-v4", "elevenlabs-tts-multilingual-v2", "elevenlabs-tts-flash-v2-5"]) {
-      expect(tagOf(id)).toBe(tagOf("elevenlabs-scribe"));
-      expect(tagOf(id)).not.toBe(tagOf("openai-tts"));
+    expect(tagOf("elevenlabs-tts")).toBe(tagOf("elevenlabs-scribe"));
+    expect(tagOf("elevenlabs-tts")).not.toBe(tagOf("openai-tts"));
+  });
+  // Fingerprints stored for profiles without a model keep matching; the model
+  // is vouched for where a profile has one.
+  it("puts a voiceover model in what verification vouches for, and nothing else gains one", () => {
+    const endpoint = { url: "http://h/v1/chat/completions", model: "m" };
+    expect(JSON.stringify(verifiedIdentity({ backend: "byo_endpoint", endpoint })))
+      .toBe(JSON.stringify({ backend: "byo_endpoint", local: undefined, endpoint }));
+    expect(JSON.stringify(verifiedIdentity({ backend: "elevenlabs", ttsModel: "eleven_v4" })))
+      .not.toBe(JSON.stringify(verifiedIdentity({ backend: "elevenlabs", ttsModel: "eleven_flash_v2_5" })));
+  });
+  it("keeps a chosen voiceover model across restart; an absent or unknown one reads as the default", () => {
+    const defaultModel = MODEL_DEFINITIONS.find(d => d.id === "elevenlabs-tts")!.ttsModel;
+    expect(defaultModel).toBe(ELEVENLABS_VOICEOVER_MODELS[0]!.id);
+    const files = new Map<string, string>();
+    const factory = () => createModelSettingsStore({ dir: "/config", path: "/config/models.json", migrate: freshModelSettings, keys: NO_KEYS,
+      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, mkdirp: () => {} } });
+    const state = factory().get();
+    expect(state.profiles.find(p => p.id === "elevenlabs-tts")?.ttsModel).toBe(defaultModel);
+    state.profiles.find(p => p.id === "elevenlabs-tts")!.ttsModel = "eleven_multilingual_v2";
+    factory().set(state);
+    expect(factory().get().profiles.find(p => p.id === "elevenlabs-tts")?.ttsModel).toBe("eleven_multilingual_v2");
+    const modelOnDisk = (ttsModel: unknown) => {
+      files.set("/config/models.json", JSON.stringify({ version: 1, active: { speech: null, vlm: null, voiceover: "elevenlabs-tts" },
+        profiles: [{ id: "elevenlabs-tts", ...(ttsModel === undefined ? {} : { ttsModel }) }, { id: "openai-tts", ttsModel: "eleven_v4" }] }));
+      return factory().get();
+    };
+    for (const stored of [undefined, "eleven_unknown", 3]) {
+      const restored = modelOnDisk(stored);
+      expect(restored.profiles.find(p => p.id === "elevenlabs-tts")?.ttsModel, String(stored)).toBe(defaultModel);
+      expect(restored.active.voiceover).toBe("elevenlabs-tts");
     }
+    // A profile that runs one model never gains one from the file.
+    expect(modelOnDisk(undefined).profiles.find(p => p.id === "openai-tts")).not.toHaveProperty("ttsModel");
   });
   // Catalog entries reach a settings file written before they existed: the
   // store starts from the catalog and overlays what is on disk.
@@ -181,16 +213,19 @@ describe("model settings migration", () => {
     expect(restored.profiles.some(p => p.custom)).toBe(false);
     expect(restored.active).toEqual({ speech: null, vlm: null, voiceover: null });
   });
-  // A selection naming an id this build does not have (another build's entry)
-  // reads as None, not as a crash or a substitute; the stored `voiceover` is a
-  // choice already made, so the migration does not pick one either.
+  // A selection naming an id this build does not have (another build's
+  // per-model ElevenLabs entries) reads as None, not as a crash or a
+  // substitute; the stored `voiceover` is a choice already made, so the
+  // migration does not pick one either.
   it("reads a voiceover selection of an id it does not know as None", () => {
-    const files = new Map<string, string>([["/config/models.json", JSON.stringify({ version: 1, active: { speech: null, vlm: null, voiceover: "elevenlabs-tts" },
-      profiles: [{ id: "elevenlabs-tts", name: "ElevenLabs", family: "voiceover", backend: "elevenlabs", verified: true }] })]]);
-    const restored = createModelSettingsStore({ dir: "/config", path: "/config/models.json", migrate: freshModelSettings, keys: ALL_KEYS,
-      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, mkdirp: () => {} } }).get();
-    expect(restored.active.voiceover).toBeNull();
-    expect(restored.profiles.map(p => p.id)).not.toContain("elevenlabs-tts");
+    for (const id of ["elevenlabs-tts-v4", "elevenlabs-tts-multilingual-v2", "elevenlabs-tts-flash-v2-5"]) {
+      const files = new Map<string, string>([["/config/models.json", JSON.stringify({ version: 1, active: { speech: null, vlm: null, voiceover: id },
+        profiles: [{ id, name: "ElevenLabs", family: "voiceover", backend: "elevenlabs", ttsModel: "eleven_v4", verified: true }] })]]);
+      const restored = createModelSettingsStore({ dir: "/config", path: "/config/models.json", migrate: freshModelSettings, keys: ALL_KEYS,
+        fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, mkdirp: () => {} } }).get();
+      expect(restored.active.voiceover, id).toBeNull();
+      expect(restored.profiles.map(p => p.id)).not.toContain(id);
+    }
   });
 });
 

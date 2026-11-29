@@ -308,27 +308,59 @@ describe("endpoint request timeout", () => {
     await waitFor(() => expect(onUse).toHaveBeenCalledTimes(1));
     expect(onUse).toHaveBeenCalledWith(expect.objectContaining({ endpoint: { url: "http://intranet/v1/chat/completions", model: "vision" } }));
   });
-  // ADR 0184: voiceover offers its built-in providers only, each set up with
-  // nothing but the provider's key.
-  it("offers only the built-in voiceover providers, set up with a key", async () => {
+  // Open a Base UI Select by keyboard and pick an option by pointer: a click on
+  // the trigger opens only the first Select a file touches (CanvasSection.test.tsx).
+  async function pickModel(user: ReturnType<typeof userEvent.setup>, label: string) {
+    const trigger = screen.getByRole("combobox", { name: "Model" });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
+    await user.pointer({ target: screen.getByRole("option", { name: label }), keys: "[MouseLeft]" });
+    await waitFor(() => expect(trigger.textContent).toContain(label));
+  }
+  // ADR 0184: voiceover offers its built-in providers only, set up with the
+  // provider's key and, for ElevenLabs, its model.
+  it("offers only the built-in voiceover providers, set up with a key and a model", async () => {
     const user = userEvent.setup(); render(<ModelSection family="voiceover" onError={vi.fn()} />);
     expect((await screen.findByTestId("current-model-summary")).textContent).toContain("No provider selected");
     await openPicker(user, "Current provider");
-    // None, OpenAI, then one entry per ElevenLabs model, newest first.
     // Each option reads its name, then its locality and state.
     const offered = screen.getAllByRole("menuitemradio").map(item => (item.textContent ?? "").replace(/Online.*$/, ""));
-    expect(offered).toEqual([
-      "None", "OpenAI", "ElevenLabs v4", "ElevenLabs Multilingual v2", "ElevenLabs Flash v2.5",
-    ]);
+    expect(offered).toEqual(["None", "OpenAI", "ElevenLabs"]);
     expect(screen.queryByRole("menuitem", { name: "Add custom model…" })).toBeNull();
-    await user.click(screen.getByRole("menuitemradio", { name: /ElevenLabs Flash v2\.5/ }));
+    await user.click(screen.getByRole("menuitemradio", { name: /^ElevenLabs/ }));
     expect(screen.getByText(/serves transcription and voiceover/)).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: "URL" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Model" }).textContent).toContain("Eleven v4");
+    await pickModel(user, "Eleven Flash v2.5");
     const use = screen.getByRole("button", { name: "Configure and use" }) as HTMLButtonElement;
     expect(use.disabled).toBe(true);
     await user.type(screen.getByLabelText("API Key"), "key-x");
     await user.click(use);
-    expect(ipc.modelsUse).toHaveBeenCalledWith({ id: "elevenlabs-tts-flash-v2-5", apiKey: "key-x" });
+    expect(ipc.modelsUse).toHaveBeenCalledWith({ id: "elevenlabs-tts", ttsModel: "eleven_flash_v2_5", apiKey: "key-x" });
+  });
+  it("names the active ElevenLabs model and changes it without asking for the key again", async () => {
+    const v = initial();
+    v.active.voiceover = "elevenlabs-tts";
+    Object.assign(v.models.find(m => m.id === "elevenlabs-tts")!, { active: true, verified: true, hasKey: true, ttsModel: "eleven_multilingual_v2" });
+    ipc.modelsList.mockResolvedValue(v);
+    const user = userEvent.setup(); render(<ModelSection family="voiceover" onError={vi.fn()} />);
+    const summary = await screen.findByTestId("current-model-summary");
+    await waitFor(() => expect(summary.textContent).toContain("Eleven Multilingual v2"));
+    await user.click(within(summary).getByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("combobox", { name: "Model" }).textContent).toContain("Eleven Multilingual v2");
+    await pickModel(user, "Eleven v4");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(ipc.modelsUse).toHaveBeenCalledExactlyOnceWith({ id: "elevenlabs-tts", saveOnly: true, ttsModel: "eleven_v4" });
+  });
+  it("gives OpenAI voiceover no model to choose", async () => {
+    const user = userEvent.setup(); render(<ModelSection family="voiceover" onError={vi.fn()} />);
+    await openPicker(user, "Current provider");
+    await user.click(screen.getByRole("menuitemradio", { name: /^OpenAI/ }));
+    await user.type(screen.getByLabelText("API Key"), "sk-x");
+    expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Configure and use" }));
+    expect(ipc.modelsUse).toHaveBeenCalledWith({ id: "openai-tts", apiKey: "sk-x" });
   });
   // A cloud provider needs its key and nothing else: ElevenLabs is not an
   // endpoint, so a verified profile with its key switches without setup.

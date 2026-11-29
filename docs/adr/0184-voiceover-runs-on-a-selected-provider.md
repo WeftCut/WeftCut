@@ -52,22 +52,26 @@ Measured against the live API and its documentation before deciding:
   selected it fails naming Settings → Voiceover. A key saved for
   transcription never selects a voiceover provider. `DEFAULT_ORDER` stops
   being an order: what remains is the backend catalog tags resolve against.
-- **Built-in voiceover profiles**, in this order: OpenAI (`tts-1`), then one
-  entry per ElevenLabs model: ElevenLabs v4 (`eleven_v4`), ElevenLabs
-  Multilingual v2 (`eleven_multilingual_v2`) and ElevenLabs Flash v2.5
-  (`eleven_flash_v2_5`). The model is the user's choice, made by picking the
-  entry; each entry names its model id statically, the host injects it as
-  `voiceover_model`, and native keeps the table of models it accepts with
-  their caps, refusing any other id naming Settings → Voiceover. OpenAI has
-  one model and ignores the field. Verification synthesizes one short word
-  with the entry's own model, and for ElevenLabs first lists the account's
-  voices: the two are separate key permissions and the dialog needs both. A
-  permission error names the missing permission; only `invalid_api_key` means
-  the key is wrong.
+- **Built-in voiceover profiles**, in this order: OpenAI (`tts-1`), then
+  ElevenLabs, whose model is a field of the profile chosen from a fixed list:
+  Eleven v4 (`eleven_v4`, the default), Eleven Multilingual v2
+  (`eleven_multilingual_v2`) and Eleven Flash v2.5 (`eleven_flash_v2_5`).
+  The profile stores the choice; an absent or unknown stored id reads as the
+  default. The host injects it as `voiceover_model`, and native keeps the
+  table of models it accepts with their caps, refusing any other id naming
+  Settings → Voiceover. OpenAI has one model and no field. Choosing another
+  model stays on the built-in profile, not the named copy ADR 0064 makes for
+  an edited identity, but it is part of what verification vouches for: the
+  profile re-verifies with the new model before it runs, and a failure keeps
+  the previous model. Verification synthesizes one short word with the
+  profile's model, and for ElevenLabs first lists the account's voices: the
+  two are separate key permissions and the dialog needs both. A permission
+  error names the missing permission; only `invalid_api_key` means the key is
+  wrong.
 - **Voiceover has no speed**, for any provider: no dialog field, no
   `synthesize_speech { speed }`, no `voice_settings` sent. `eleven_v4` has no
   speed control at all and `eleven_v3` ignored one, so a speed setting would
-  work on some entries and silently do nothing on others. The editor already
+  work on some models and silently do nothing on others. The editor already
   changes a clip's pace with its pitch kept (`retime_layers`, whose
   `preserve_pitch` defaults to true), on any provider's audio and after the
   fact, so pace is set on the placed layer. A `speed` from an agent is refused
@@ -83,10 +87,10 @@ Measured against the live API and its documentation before deciding:
   text**, and the file extension comes from the provider's format. OpenAI
   entries written under the old key miss once and are re-synthesized.
 - **One key per provider, shared by its features.** The `elevenlabs`
-  safeStorage tag serves the Scribe transcription profile and the three
-  ElevenLabs voiceover profiles, as `openai` already serves Whisper and
-  `tts-1`. Each profile verifies on its own; re-keying through one profile
-  does not re-verify the others, which report a bad key on their next call.
+  safeStorage tag serves the Scribe transcription profile and the ElevenLabs
+  voiceover profile, as `openai` already serves Whisper and `tts-1`. Each
+  profile verifies on its own; re-keying through one profile does not
+  re-verify the others, which report a bad key on their next call.
 - **Migration, once**: settings saved before this change gain a voiceover
   selection of OpenAI when voiceover worked for them, that is, a key under the
   `openai` tag or under the active cloud transcription profile's tag. In the
@@ -113,14 +117,16 @@ Measured against the live API and its documentation before deciding:
 - An agent must call `list_voices` before choosing an ElevenLabs voice.
 - A voiceover profile's verification spends a few characters of the
   provider's quota.
-- Adding an ElevenLabs model is a row in native's model table and a built-in
-  profile naming it.
+- Adding an ElevenLabs model is a row in native's model table and one in the
+  list Settings offers.
 
 Rejected: keeping the default-order fallback (a key chose the engine); a
 speed setting offered only where the model honours it (a control that
 appears and disappears with the model, for what a retime already does on
-every provider); a user-editable model field (each model has its own cap,
-so native accepts only those in its table, and a free field would offer ids
+every provider); one picker entry per ElevenLabs model (the picker listed one
+provider and one key several times over, and each entry verified apart,
+while the model is a setting of that one provider); a free-text model field (each model has its own cap, so
+native accepts only those in its table, and a free field would offer ids
 that cannot run); a built-in default ElevenLabs voice (ids are
 per-account and premade ones expire); validating every ElevenLabs voice id
 against a fresh list per call (an unknown id comes back as the provider's own

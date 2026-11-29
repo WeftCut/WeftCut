@@ -1,7 +1,7 @@
 import { ArrowUpDown } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { isCloudBackend, MODEL_EVENTS, type ModelBackend, type ModelFamily, type ModelOperation, type ModelsView, type ModelUseRequest, type ModelView } from "../../shared/inference-models";
+import { isCloudBackend, MODEL_EVENTS, voiceoverModels, type ModelBackend, type ModelFamily, type ModelOperation, type ModelsView, type ModelUseRequest, type ModelView } from "../../shared/inference-models";
 import { modelsList, modelsUse, modelsCancel, modelsUnselect, modelsClearDownloads, modelsRemoveCustom } from "../ipc";
 import { listen, type UnlistenFn } from "@/bridge/events";
 import { Button } from "@/components/ui/button";
@@ -162,6 +162,7 @@ export function ModelSection({ family, onError }: { family: ModelFamily; onError
         <div className="settings-model-card-header"><strong>{name(active)}</strong><span className="settings-badge settings-badge-on">{t(active.locality === "local" ? "models.local" : "models.online")}</span></div>
         <p className="settings-model-state">{state(active)}{active.executionDevice === "cpu" ? ` · ${t("models.cpu_state")}` : ""}</p>
         {active.endpoint && <p className="settings-model-address">{active.endpoint.model} · {active.endpoint.url}</p>}
+        {active.ttsModel && <p className="settings-model-address">{voiceoverModels(active).find(m => m.id === active.ttsModel)?.label ?? active.ttsModel}</p>}
         {(active.downloadedBytes ?? 0) > 0 && <p className="settings-model-state">{modelSize(active.downloadedBytes!)}</p>}
         {actions(active)}
         {inlineEditor && editor.id === active.id && <div className="settings-model-inline-editor">{renderEditor()}</div>}

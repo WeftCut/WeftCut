@@ -27,9 +27,11 @@ const PROVIDER: SpeechBackend = SpeechBackend::ElevenLabs;
 const API_BASE: &str = "https://api.elevenlabs.io";
 
 /// The text-to-speech models a voiceover profile may name, `(model id,
-/// per-request character cap)`. Settings → Voiceover lists one entry per model
-/// and the host injects its id as `voiceover_model`; an id outside this table
-/// is refused.
+/// per-request character cap)`. Settings → Voiceover offers these as the
+/// ElevenLabs profile's Model (`ELEVENLABS_VOICEOVER_MODELS` in
+/// `shared/inference-models.ts`, which must list the same ids) and the host
+/// injects the chosen id as `voiceover_model`; an id outside this table is
+/// refused.
 pub(crate) const TTS_MODELS: &[(&str, usize)] = &[
     ("eleven_v4", 100_000),
     ("eleven_multilingual_v2", 10_000),
@@ -193,7 +195,7 @@ impl ElevenLabsTts {
     /// anything else, or none, is refused naming the setting that chooses it.
     pub fn new(api: ElevenLabs, model: Option<&str>) -> Result<Self, String> {
         let model = model.ok_or(
-            "No ElevenLabs voiceover model is selected. Choose an ElevenLabs entry in Settings → Voiceover.",
+            "No ElevenLabs voiceover model is selected. Choose one under ElevenLabs in Settings → Voiceover.",
         )?;
         let (model, max_chars) = TTS_MODELS
             .iter()
@@ -201,7 +203,7 @@ impl ElevenLabsTts {
             .find(|(id, _)| *id == model)
             .ok_or_else(|| {
                 format!(
-                    "ElevenLabs voiceover model {model:?} is unknown. Choose an ElevenLabs entry in Settings → Voiceover."
+                    "ElevenLabs voiceover model {model:?} is unknown. Choose another under ElevenLabs in Settings → Voiceover."
                 )
             })?;
         Ok(Self {

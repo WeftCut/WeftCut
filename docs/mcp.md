@@ -1447,8 +1447,8 @@ the refusal says it is the model selected in Settings, names what is missing,
 and lists the options: repair or reselect it, a ready local engine to pass as
 `backend`, or an engine that uploads (`openai`, `elevenlabs`, `byo_endpoint`) —
 only with the user's consent. Voiceover runs the provider selected in
-Settings → Voiceover (OpenAI `tts-1`, or ElevenLabs `eleven_v4`,
-`eleven_multilingual_v2` or `eleven_flash_v2_5`, one entry each), injected as
+Settings → Voiceover (OpenAI `tts-1`, or ElevenLabs with the model chosen
+there: `eleven_v4`, `eleven_multilingual_v2` or `eleven_flash_v2_5`), injected as
 `voiceover_backend` and `voiceover_model`; none selected refuses naming that
 setting, and a key saved for transcription never selects it (ADR 0184).
 Unconfigured speech tools stay listed and refuse naming the Settings panel.

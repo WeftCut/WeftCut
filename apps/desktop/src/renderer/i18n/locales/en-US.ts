@@ -248,6 +248,7 @@ const enUS = {
     openai_speech_hint: "OpenAI Whisper uses the official OpenAI service and the fixed whisper-1 model. Only an API key is required; custom server addresses are not supported.",
     openai_voiceover_hint: "Uses the official OpenAI service. One OpenAI API key serves transcription and voiceover.",
     elevenlabs_hint: "One ElevenLabs API key serves transcription and voiceover. It needs the Text to Speech, Voices (read) and Speech to Text permissions.",
+    voiceover_model: "Model",
     vision_local_hint: "Use a compatible llama-mtmd executable, model GGUF and matching mmproj projector. Both model files are required.",
     funasr_hint: "Use a sherpa-onnx executable, compatible ONNX model and its tokens file.",
     whisper_hint: "Use a whisper.cpp executable and compatible Whisper model file.",

@@ -242,6 +242,7 @@ const zhCN: Resources = {
     openai_speech_hint: "OpenAI Whisper 使用 OpenAI 官方服务和固定的 whisper-1 模型，只需 API Key，暂不支持自定义服务地址。",
     openai_voiceover_hint: "使用 OpenAI 官方服务。一个 OpenAI API Key 同时用于语音转录和配音。",
     elevenlabs_hint: "一个 ElevenLabs API Key 同时用于语音转录和配音，需要 Text to Speech、Voices（读取）和 Speech to Text 权限。",
+    voiceover_model: "模型",
     vision_local_hint: "需要兼容的 llama-mtmd 可执行文件、模型 GGUF，以及与模型配套的 mmproj 投影文件。两个模型文件均为必填。",
     funasr_hint: "需要 sherpa-onnx 可执行文件、兼容的 ONNX 模型及配套的 tokens 文件。",
     whisper_hint: "需要 whisper.cpp 可执行文件和兼容的 Whisper 模型文件。",

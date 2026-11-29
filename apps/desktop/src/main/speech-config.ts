@@ -9,7 +9,7 @@
 // without a migration. Bad-config recovery: a missing / empty / corrupt file,
 // or one written by an older build that lacks a field, degrades to defaults.
 
-import { isCloudBackend, type CloudBackend, type ModelProfile } from "../shared/inference-models";
+import { isCloudBackend, voiceoverModels, type CloudBackend, type ModelProfile } from "../shared/inference-models";
 import {
   SPEECH_CONFIG_DEFAULTS,
   PREFERRED_ENGINES,
@@ -186,9 +186,10 @@ export function toSpeechBackendSnapshot(src: SpeechSnapshotSources): Record<stri
 
 /// The arguments a voiceover call carries besides the caller's
 /// (`synthesize_speech`, `list_voices`): the provider selected in Settings →
-/// Voiceover and the model its entry names, `null` for none, and only that
-/// provider's key. Nothing else rides along, so a key saved for transcription
-/// never picks the voiceover engine (ADR 0184).
+/// Voiceover and the model chosen there (the provider's default when none is
+/// stored; `null` for a provider with one model), `null` for none selected,
+/// and only that provider's key. Nothing else rides along, so a key saved for
+/// transcription never picks the voiceover engine (ADR 0184).
 export interface VoiceoverArgs {
   speech_config: Record<string, unknown>;
   voiceover_backend: string | null;
@@ -200,6 +201,6 @@ export function toVoiceoverArgs(profile: Pick<ModelProfile, "backend" | "keyTag"
   return {
     speech_config: toSpeechBackendSnapshot({ local: {}, apiKeys: { [profile.backend]: keys[profile.keyTag ?? ""] } }),
     voiceover_backend: profile.backend,
-    voiceover_model: profile.ttsModel ?? null,
+    voiceover_model: profile.ttsModel ?? voiceoverModels({ family: "voiceover", backend: profile.backend })[0]?.id ?? null,
   };
 }
