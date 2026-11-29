@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ENDPOINT_CONCURRENCY_MAX, ENDPOINT_CONCURRENCY_MIN, ENDPOINT_FRAMES_PER_REQUEST_MAX, ENDPOINT_FRAMES_PER_REQUEST_MIN, ENDPOINT_TIMEOUT_MAX_S, ENDPOINT_TIMEOUT_MIN_S, type ModelBackend, type ModelEndpoint, type ModelLocalConfig, type ModelOperation, type ModelUseRequest, type ModelView } from "../../shared/inference-models";
+import { ENDPOINT_CONCURRENCY_MAX, ENDPOINT_CONCURRENCY_MIN, ENDPOINT_FRAMES_PER_REQUEST_MAX, ENDPOINT_FRAMES_PER_REQUEST_MIN, ENDPOINT_TIMEOUT_MAX_S, ENDPOINT_TIMEOUT_MIN_S, isCloudBackend, voiceoverModels, type ModelBackend, type ModelEndpoint, type ModelLocalConfig, type ModelOperation, type ModelUseRequest, type ModelView } from "../../shared/inference-models";
 import { modelsInstallComponents } from "../ipc";
 import { open as openFileDialog } from "@/bridge/dialog";
 import { Button } from "@/components/ui/button";
 import { AppInput } from "../components/AppInput";
 import { AppNumberField } from "../components/AppNumberField";
+import { AppSelect } from "../components/AppSelect";
 
 type Props = {
   model: ModelView; name: string; mode: "prepare" | "edit" | "new";
@@ -14,7 +15,7 @@ type Props = {
   onUse(request: ModelUseRequest): Promise<void>; onError(message: string): void; onCancel(): void;
 };
 const adapterNames: Record<ModelBackend, string> = {
-  whisper_cpp: "Whisper · whisper.cpp", funasr: "FunASR · sherpa-onnx", openai: "OpenAI Whisper · whisper-1",
+  whisper_cpp: "Whisper · whisper.cpp", funasr: "FunASR · sherpa-onnx", openai: "OpenAI Whisper · whisper-1", elevenlabs: "ElevenLabs",
   qwen3_vl: "Qwen3-VL · llama-mtmd", minicpm_v: "MiniCPM-V · llama-mtmd", byo_endpoint: "OpenAI-compatible",
 };
 export function ModelEditor({ model, name: displayName, mode, backendOverride, operation, submittingRequest, onUse, onError, onCancel, draft }: Props) {
@@ -25,6 +26,8 @@ export function ModelEditor({ model, name: displayName, mode, backendOverride, o
   const [endpoint, setEndpoint] = useState<ModelEndpoint>(draft?.endpoint ?? (isNew ? { url: "", model: "" } : model.endpoint ?? { url: "", model: "" }));
   const [apiKey, setApiKey] = useState(draft?.apiKey ?? "");
   const [name, setName] = useState(draft?.name ?? (!isNew && model.custom ? model.name : ""));
+  const ttsModels = voiceoverModels(model);
+  const [ttsModel, setTtsModel] = useState(draft?.ttsModel ?? model.ttsModel ?? ttsModels[0]?.id ?? "");
   const [busyAction, setBusyAction] = useState(false);
   const busy = submittingRequest || busyAction || !!operation && operation.phase !== "error" && operation.phase !== "needs_components";
   const filesChanged = ["model", "tokens", "mmproj"].some(k => (local[k as keyof ModelLocalConfig] ?? "") !== (model.local?.[k as keyof ModelLocalConfig] ?? ""));
@@ -41,7 +44,7 @@ export function ModelEditor({ model, name: displayName, mode, backendOverride, o
   // A transcription server usually serves the one model it loaded
   // (whisper-server ignores the field), so its model name is optional.
   const speechEndpoint = model.family === "speech" && backend === "byo_endpoint";
-  const canSubmit = (!requiresName || !!name.trim()) && (model.locality === "local" ? localComplete || awaitingFiles : backend === "openai" ? !!apiKey.trim() || !isNew && model.hasKey : !!endpoint.url.trim() && (speechEndpoint || !!endpoint.model.trim()));
+  const canSubmit = (!requiresName || !!name.trim()) && (model.locality === "local" ? localComplete || awaitingFiles : isCloudBackend(backend) ? !!apiKey.trim() || !isNew && model.hasKey : !!endpoint.url.trim() && (speechEndpoint || !!endpoint.model.trim()));
   const run = async (fn: () => Promise<void>) => {
     setBusyAction(true); onError("");
     try { await fn(); } catch (e) { onError(String(e)); }
@@ -50,6 +53,7 @@ export function ModelEditor({ model, name: displayName, mode, backendOverride, o
   const submit = (saveOnly: boolean, restore = false) => void run(() => onUse({ id: model.id,
     ...(saveOnly ? { saveOnly: true } : {}), ...(restore ? { restore: true } : {
       ...(model.locality === "local" ? { local } : {}), ...(backend === "byo_endpoint" ? { endpoint } : {}),
+      ...(ttsModels.length > 0 ? { ttsModel } : {}),
       ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}), ...(requiresName ? { name: name.trim() } : {}),
       ...(isNew ? { createCustom: true, backend } : {}),
     }),
@@ -111,7 +115,12 @@ export function ModelEditor({ model, name: displayName, mode, backendOverride, o
               onClear={() => setEndpoint(prev => { const next = { ...prev }; delete next.concurrency; return next; })} /></div>
           <p className="settings-toggle-hint">{t("models.endpoint_batching_hint")}</p>
         </>}
-      </> : <p className="settings-toggle-hint">{t("models.openai_speech_hint")}</p>}
+      </> : <>
+        {ttsModels.length > 0 && <div className="settings-key-input-row"><span className="settings-slider-label">{t("models.voiceover_model")}</span>
+          <AppSelect value={ttsModel} ariaLabel={t("models.voiceover_model")} disabled={busy}
+            options={ttsModels.map(m => ({ value: m.id, label: m.label }))} onValueChange={setTtsModel} /></div>}
+        <p className="settings-toggle-hint">{t(backend === "elevenlabs" ? "models.elevenlabs_hint" : model.family === "voiceover" ? "models.openai_voiceover_hint" : "models.openai_speech_hint")}</p>
+      </>}
       <div className="settings-key-input-row"><span className="settings-slider-label">API Key</span>
         <AppInput type="password" value={apiKey} autoComplete="off" spellCheck={false} ariaLabel="API Key" disabled={busy}
           placeholder={t(!isNew && model.hasKey ? "settings.placeholder_set" : backend === "byo_endpoint" ? "models.key_optional" : "settings.placeholder_unset")} onValueChange={setApiKey} />
