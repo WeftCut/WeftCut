@@ -214,7 +214,7 @@ function Root() {
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    void (async () => {
       try {
         const resume = await window.api.updates.resume();
         if (cancelled) return;

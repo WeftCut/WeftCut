@@ -345,10 +345,10 @@ describe("buildAppCommands", () => {
       seed([track('t', [video()])]); setLayerSelection('video', ['video']);
       const command = by('editCrop');
       expect(command.enabled!()).toBe(true);
-      command.run(); expect(command.checked!()).toBe(true);
+      void command.run(); expect(command.checked!()).toBe(true);
       expect(useCropEditingStore.getState().layerId).toBe('video');
-      command.run(); expect(command.checked!()).toBe(false);
-      command.run(); setTool('select'); expect(command.checked!()).toBe(false);
+      void command.run(); expect(command.checked!()).toBe(false);
+      void command.run(); setTool('select'); expect(command.checked!()).toBe(false);
     });
     it('gates both entry and reset on the selected video and its locks/visibility', () => {
       expect(by('editCrop').enabled!()).toBe(false);

@@ -139,7 +139,7 @@ export function MotifPicker({
   };
   useEffect(() => {
     aliveRef.current = true;
-    reload();
+    void reload();
     let un: (() => void) | undefined;
     let cleaned = false;
     void listen(MOTIFS_CHANGED_EVENT, reload).then((u) => {
@@ -531,7 +531,7 @@ function MotifForm({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        submit();
+        void submit();
       }}
     >
       <h3>

@@ -553,7 +553,7 @@ export function NewProjectForm({
   // directory so they don't start at `C:\Users\<name>\`.
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    void (async () => {
       try {
         const last = await recentsLastNewProjectParent();
         if (cancelled) return;

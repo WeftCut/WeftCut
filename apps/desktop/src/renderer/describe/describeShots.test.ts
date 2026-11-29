@@ -147,13 +147,13 @@ describe("describeShotRows", () => {
   });
 
   it("refuses a second pass while one is running", async () => {
-    let second: Promise<void> | null = null;
+    const second: Promise<void>[] = [];
     mocks.describeClip.mockImplementationOnce(async () => {
-      second = describeShotRows([shot(5)], SUBJECT);
+      second.push(describeShotRows([shot(5)], SUBJECT));
       return answer("a hallway");
     });
     await describeShotRows([shot(0)], SUBJECT);
-    await second;
+    await Promise.all(second);
     expect(mocks.describeClip).toHaveBeenCalledTimes(1);
   });
 

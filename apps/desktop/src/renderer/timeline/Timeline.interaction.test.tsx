@@ -600,7 +600,7 @@ describe("Timeline seek/selection coupling", () => {
     expect(block.style.cursor).toBe("default");
     expect(primaryLayerIdOf(currentSelection())).toBe(layer.id);
     expect(block.querySelector('[data-testid="layer-selection-outline"]')).not.toBeNull();
-    act(() => vi.advanceTimersByTime(600));
+    act(() => { vi.advanceTimersByTime(600); });
     expect(badge.getAttribute("data-emphasized")).toBe("false");
     expect(ipcMocks.moveLayer).not.toHaveBeenCalled();
     expect(ipcMocks.trimLayer).not.toHaveBeenCalled();

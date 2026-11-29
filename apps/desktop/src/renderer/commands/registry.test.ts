@@ -78,7 +78,7 @@ describe("registry dispatch logging", () => {
   it("one dispatch → one Shortcut row keyed by the command id", () => {
     const run = vi.fn();
     const un = registerCommandProvider(() => [{ ...def("createCheckpoint"), run }]);
-    getCommand("createCheckpoint")!.run();
+    void getCommand("createCheckpoint")!.run();
     expect(run).toHaveBeenCalledTimes(1);
     expect(logEmit).toHaveBeenCalledTimes(1);
     expect(vi.mocked(logEmit).mock.calls[0]![0]).toMatchObject({

@@ -132,6 +132,6 @@ export function installResourceIpc(onDiagnostic?: (snapshot: { status: ResourceS
     } catch { /* The heartbeat expires old readings without manufacturing zero. */ }
     finally { if (ownsQuery) sampling = false; }
   };
-  const timer = setInterval(sample, 1000); timer.unref(); sample();
+  const timer = setInterval(sample, 1000); timer.unref(); void sample();
   app.once('will-quit', () => { quitting = true; clearInterval(timer); });
 }

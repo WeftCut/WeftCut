@@ -1,0 +1,48 @@
+{
+  // Only rules that find defects, all errors: a rule joins at zero hits. See ADR 0188.
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react"],
+  "categories": { "correctness": "off" },
+  "options": { "typeAware": true },
+  "ignorePatterns": ["**/*.d.ts"],
+  "rules": {
+    "typescript/no-floating-promises": "error",
+    "typescript/await-thenable": "error",
+    // An async callback in a void-typed slot (an event handler, a timer) is a
+    // deliberate idiom here; the rule keeps the checks that catch a promise
+    // used as a condition or spread.
+    "typescript/no-misused-promises": ["error", { "checksVoidReturn": false }],
+    "react/rules-of-hooks": "error"
+  },
+  "overrides": [
+    {
+      // tsc's per-process lib/types catch a wrong-process global, not an import:
+      // `import { ipcMain } from 'electron'` type-checks in preload and is
+      // undefined at run time.
+      "files": ["src/renderer/**", "src/shared/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          { "paths": [{ "name": "electron", "message": "The renderer is sandboxed: reach main through the preload bridge." }] }
+        ]
+      }
+    },
+    {
+      "files": ["src/preload/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "allowImportNames": ["contextBridge", "ipcRenderer", "sharedTexture", "webUtils", "SharedTextureImported"],
+                "message": "A sandboxed preload gets only Electron's renderer-side modules."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

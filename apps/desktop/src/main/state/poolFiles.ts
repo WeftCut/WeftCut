@@ -110,7 +110,7 @@ export function createPoolFiles(deps: PoolFilesDeps): PoolFiles {
   async function readEntryAsync(item: MediaItem): Promise<Entry> {
     const s = slots(item)
     const paths = [item.path_abs, s.quick_proxy, s.full_proxy, s.conform]
-    const [source, quick, full, conform] = await Promise.all(paths.map((p) => (p ? deps.statAsync(p) : null)))
+    const [source, quick, full, conform] = await Promise.all(paths.map((p) => (p ? deps.statAsync(p) : Promise.resolve(null))))
     return { item, source: source ?? null, quick_proxy: quick != null, full_proxy: full != null, conform: conform != null }
   }
 

@@ -81,7 +81,7 @@ export function ModelSection({ family, onError }: { family: ModelFamily; onError
     catch (e) { setDialogError(String(e)); }
     finally { setSubmitting(false); }
   };
-  const useModel = async (request: ModelUseRequest) => {
+  const switchModel = async (request: ModelUseRequest) => {
     wanted.current = request;
     acknowledged.current = false;
     setSubmitting(true); setFailure(null); setDialogError("");
@@ -109,7 +109,7 @@ export function ModelSection({ family, onError }: { family: ModelFamily; onError
     const candidate = models.find(m => m.id === id);
     if (!candidate) return;
     await cancel();
-    if (canSwitchModel(candidate)) await useModel({ id });
+    if (canSwitchModel(candidate)) await switchModel({ id });
     else setPanel({ kind: "editor", id, mode: "prepare" });
   });
   const editor = panel?.kind === "editor" ? models.find(m => m.id === panel.id) : undefined;
@@ -118,7 +118,7 @@ export function ModelSection({ family, onError }: { family: ModelFamily; onError
   const inlineEditor = editor && panel?.kind === "editor" && panel.mode !== "new";
   const renderEditor = () => editor && panel?.kind === "editor" && <ModelEditor key={[editor.id, panel.mode, panel.backend ?? editor.backend].join("-")} model={editor} name={name(editor)}
     operation={operation?.id === editor.id ? operation : undefined} submittingRequest={submitting}
-    mode={panel.mode} backendOverride={panel.backend} onUse={useModel} onError={setDialogError}
+    mode={panel.mode} backendOverride={panel.backend} onUse={switchModel} onError={setDialogError}
     draft={operation?.id === editor.id ? wanted.current ?? undefined : undefined} onCancel={() => void act(dismiss)} />;
   // The setup card takes `edit` off: that card exists only to host the editor,
   // so its toggle would read as "collapse" and take the whole card away. When

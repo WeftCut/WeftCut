@@ -232,7 +232,7 @@ export class MotifFrameJobs {
     job.members.add(member)
     // Bind the destination before capture: a project switch cannot redirect
     // the frame into the next workspace.
-    if (job.address && (!member.display || member.display.keep)) this.prepare(job)
+    if (job.address && (!member.display || member.display.keep)) void this.prepare(job)
   }
 
   private prepare(job: Job): Promise<FrameWriter | null> {

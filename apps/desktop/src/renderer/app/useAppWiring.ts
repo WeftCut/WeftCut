@@ -101,7 +101,7 @@ export function useAppWiring(): {
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     let cancelled = false;
-    (async () => {
+    void (async () => {
       const u = await wireLogStream();
       if (cancelled) {
         u();
@@ -124,7 +124,7 @@ export function useAppWiring(): {
     let unlisten: (() => void) | null = null;
     let unwireSearch: (() => void) | null = null;
     let cancelled = false;
-    (async () => {
+    void (async () => {
       const u = await wireProjectStore();
       const unwire = wireSearchIndex();
       if (cancelled) {
@@ -150,7 +150,7 @@ export function useAppWiring(): {
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     let cancelled = false;
-    (async () => {
+    void (async () => {
       const u = await bootAudioFxStore({
         listen: (event, handler) =>
           listen<AudioFxStatusEvent>(event, handler),

@@ -126,7 +126,7 @@ describe("SplashScreen launch mark", () => {
       />,
     );
 
-    act(() => vi.advanceTimersByTime(5000));
+    act(() => { vi.advanceTimersByTime(5000); });
 
     expect(onComplete).not.toHaveBeenCalled();
     expect(
@@ -143,10 +143,10 @@ describe("SplashScreen launch mark", () => {
       container.firstElementChild?.classList.contains("splash-screen-exiting"),
     ).toBe(true);
 
-    act(() => vi.advanceTimersByTime(199));
+    act(() => { vi.advanceTimersByTime(199); });
     expect(onComplete).not.toHaveBeenCalled();
 
-    act(() => vi.advanceTimersByTime(1));
+    act(() => { vi.advanceTimersByTime(1); });
     expect(onComplete).toHaveBeenCalledOnce();
   });
 
@@ -156,19 +156,19 @@ describe("SplashScreen launch mark", () => {
       <SplashScreen {...READY_STATUS_PROPS} ready onComplete={onComplete} />,
     );
 
-    act(() => vi.advanceTimersByTime(2499));
+    act(() => { vi.advanceTimersByTime(2499); });
     expect(onComplete).not.toHaveBeenCalled();
     expect(
       container.firstElementChild?.classList.contains("splash-screen-intro"),
     ).toBe(true);
 
-    act(() => vi.advanceTimersByTime(1));
+    act(() => { vi.advanceTimersByTime(1); });
     expect(
       container.firstElementChild?.classList.contains("splash-screen-exiting"),
     ).toBe(true);
     expect(onComplete).not.toHaveBeenCalled();
 
-    act(() => vi.advanceTimersByTime(200));
+    act(() => { vi.advanceTimersByTime(200); });
     expect(onComplete).toHaveBeenCalledOnce();
   });
 
@@ -183,14 +183,14 @@ describe("SplashScreen launch mark", () => {
       />,
     );
 
-    act(() => vi.advanceTimersByTime(2499));
+    act(() => { vi.advanceTimersByTime(2499); });
     expect(onIntroComplete).not.toHaveBeenCalled();
 
-    act(() => vi.advanceTimersByTime(1));
+    act(() => { vi.advanceTimersByTime(1); });
     expect(onIntroComplete).toHaveBeenCalledOnce();
 
     // Still held (not ready) — the signal is about the motion, not the exit.
-    act(() => vi.advanceTimersByTime(5000));
+    act(() => { vi.advanceTimersByTime(5000); });
     expect(onIntroComplete).toHaveBeenCalledOnce();
   });
 
@@ -205,7 +205,7 @@ describe("SplashScreen launch mark", () => {
       />,
     );
 
-    act(() => vi.advanceTimersByTime(5000));
+    act(() => { vi.advanceTimersByTime(5000); });
 
     expect(onComplete).not.toHaveBeenCalled();
     expect(
