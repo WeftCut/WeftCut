@@ -249,6 +249,8 @@ function VoiceoverDialogInner() {
           onValueChange={setVoice}
           disabled={generating || list === null || noVoices}
           ariaLabel={t("voiceover.voice")}
+          className="voice-select"
+          popupClassName="voice-select-popup"
           options={(list?.voices ?? []).map((v) => ({ value: v.id, label: voiceLabel(v) }))}
         />
       </label>

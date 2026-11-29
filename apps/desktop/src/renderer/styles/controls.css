@@ -53,6 +53,17 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A provider's voice list runs to dozens of names with labels: one line in the
+ * trigger, and a popup that scrolls instead of filling the window. */
+.voice-select > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voice-select-popup {
+  max-height: min(calc(360 * var(--ui-px)), var(--available-height));
+}
 .font-select small { display: block; color: var(--muted-foreground); }
 .font-select-popup {
   max-height: min(calc(360 * var(--ui-px)), var(--available-height));
