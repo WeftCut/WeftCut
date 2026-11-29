@@ -687,21 +687,41 @@ export const Timeline = memo(function Timeline({
     [],
   );
 
+  // The commit every keyframe gesture lands through: the whole set goes as
+  // `updateParamTracksMulti` rather than the per-layer batch — a swept
+  // selection spans layers and N layers must still cost ONE undo entry.
+  //
+  // Precomputed entries rather than a fold, because the retime gestures compute
+  // a whole next track per group from measured pointer travel and have nothing
+  // for a fold to apply (`keyframe/batchRetime.ts`).
+  const commitKeyframeEntries = useCallback<KeyframeEntriesCommit>(
+    (entries) => {
+      const expanded = expandScaleFanOut(entries, (id) => findPanelLayer(tracks, id));
+      if (expanded.length === 0 || expanded.some(([id]) => layerIsReadOnly(tracks, id))) return;
+      void (async () => {
+        try {
+          await updateParamTracksMulti(expanded);
+          await onMutated();
+        } catch (e) {
+          logMutationFailure(e, "Edit keyframes");
+        }
+      })();
+    },
+    [onMutated, tracks],
+  );
   /// The keyframe half of the nudge: the selection translates by whole frames,
   /// under the same walls and the same pass/replace rule a group drag obeys.
-  ///
-  /// An effect event rather than a callback because the batch commit it lands
-  /// through is declared with the rest of the keyframe wiring further down, and
-  /// a dependency array naming it would read the binding before its
-  /// initializer runs.
-  const nudgeKeyframes = useEffectEvent((frames: number) => {
-    const { entries } = translateSelection(
-      retimeGroupsOf({ selected: getSelectedKeyframes(), tracks }),
-      timeUsAtFrame(frames, fpsNum, fpsDen),
-      { num: fpsNum, den: fpsDen },
-    );
-    if (entries.length > 0) commitKeyframeEntries(entries);
-  });
+  const nudgeKeyframes = useCallback(
+    (frames: number) => {
+      const { entries } = translateSelection(
+        retimeGroupsOf({ selected: getSelectedKeyframes(), tracks }),
+        timeUsAtFrame(frames, fpsNum, fpsDen),
+        { num: fpsNum, den: fpsDen },
+      );
+      if (entries.length > 0) commitKeyframeEntries(entries);
+    },
+    [commitKeyframeEntries, fpsDen, fpsNum, tracks],
+  );
 
   /// Alt+Arrow dispatches on which selection is armed, keyframes first — the
   /// precedence Delete already has. With no keyframe selection it is the
@@ -715,7 +735,7 @@ export const Timeline = memo(function Timeline({
       }
       void slipSelectedAudio((l) => nudgedSource(l, samples));
     },
-    [slipSelectedAudio],
+    [nudgeKeyframes, slipSelectedAudio],
   );
   const handleNudgeBack = useMemo(() => nudge(-1, -NUDGE_SAMPLE), [nudge]);
   const handleNudgeForward = useMemo(() => nudge(1, NUDGE_SAMPLE), [nudge]);
@@ -1293,28 +1313,6 @@ export const Timeline = memo(function Timeline({
     [tracks],
   );
 
-  // The commit every keyframe gesture lands through: the whole set goes as
-  // `updateParamTracksMulti` rather than the per-layer batch — a swept
-  // selection spans layers and N layers must still cost ONE undo entry.
-  //
-  // Precomputed entries rather than a fold, because the retime gestures compute
-  // a whole next track per group from measured pointer travel and have nothing
-  // for a fold to apply (`keyframe/batchRetime.ts`).
-  const commitKeyframeEntries = useCallback<KeyframeEntriesCommit>(
-    (entries) => {
-      const expanded = expandScaleFanOut(entries, (id) => findPanelLayer(tracks, id));
-      if (expanded.length === 0 || expanded.some(([id]) => layerIsReadOnly(tracks, id))) return;
-      void (async () => {
-        try {
-          await updateParamTracksMulti(expanded);
-          await onMutated();
-        } catch (e) {
-          logMutationFailure(e, "Edit keyframes");
-        }
-      })();
-    },
-    [onMutated, tracks],
-  );
   const commitKeyframeBatch = useCallback<KeyframeBatchCommit>(
     (edit) => commitKeyframeEntries(foldKeyframeBatch(edit)),
     [commitKeyframeEntries, foldKeyframeBatch],

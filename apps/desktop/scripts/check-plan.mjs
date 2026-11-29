@@ -62,6 +62,8 @@ export function checkPlan({ platform, root, env = {}, skipRust = false }) {
 
   const typescript = [
     npmStep('typecheck'),
+    // Defect rules over src, config in .oxlintrc.json (ADR 0188).
+    npmStep('lint'),
     // Unused files, exports and dependencies; config in the repo-root knip.json.
     npmStep('knip'),
     npmStep('test:scripts'),

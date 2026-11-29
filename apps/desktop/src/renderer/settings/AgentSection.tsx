@@ -86,7 +86,7 @@ export function AgentSection() {
         timer = window.setTimeout(tick, REFRESH_INTERVAL_MS);
       }
     };
-    tick();
+    void tick();
     return () => {
       cancelled = true;
       if (timer != null) window.clearTimeout(timer);

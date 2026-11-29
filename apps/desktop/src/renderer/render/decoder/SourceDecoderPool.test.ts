@@ -165,13 +165,13 @@ describe("SourceDecoderPool hardware priority", () => {
       }),
     });
 
-    pool.setPriorityKeys(["active"]);
+    void pool.setPriorityKeys(["active"]);
     const active = pool.acquire({ ...ffmpegInit("active"), engine: "ffmpeg", proxyAssetUrl: "" });
     await active.ensureReady();
     const retained = pool.acquire({ ...ffmpegInit("retained"), engine: "ffmpeg", proxyAssetUrl: "" });
     await retained.ensureReady();
 
-    pool.setPriorityKeys(["active", "upcoming"]);
+    void pool.setPriorityKeys(["active", "upcoming"]);
     const upcoming = pool.acquire({ ...ffmpegInit("upcoming"), engine: "ffmpeg", proxyAssetUrl: "" });
     const ready = upcoming.ensureReady();
     await vi.waitFor(() => {
@@ -217,7 +217,7 @@ describe("SourceDecoderPool hardware priority", () => {
       },
     });
 
-    pool.setPriorityKeys(["current", "upcoming"]);
+    void pool.setPriorityKeys(["current", "upcoming"]);
     const current = pool.acquire({ ...ffmpegInit("current"), engine: "ffmpeg", proxyAssetUrl: "" });
     await current.ensureReady();
     const prewarmed = pool.acquire({ ...ffmpegInit("upcoming"), engine: "ffmpeg", proxyAssetUrl: "" });

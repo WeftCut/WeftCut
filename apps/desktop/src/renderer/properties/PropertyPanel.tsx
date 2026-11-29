@@ -969,7 +969,7 @@ function TextFields({
           ariaLabel={t("property_panel.font_family")}
           onValueChange={(v) => {
             setFamily(v);
-            commit({ kind: "Text", font_family: v });
+            void commit({ kind: "Text", font_family: v });
           }}
         />
       </Field>

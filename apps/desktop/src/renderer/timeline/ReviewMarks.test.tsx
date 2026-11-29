@@ -311,7 +311,7 @@ describe("Review focus on the editor timeline", () => {
       .filter((l) => l.querySelector('[data-testid="review-focus-wash"]')).map((l) => l.dataset.trackId);
     expect(lanesWashed()).toEqual([]);
     const gone = { ...view.unreviewed[4]!, before_ranges: [{ composition_id: ROOT_ID, track_id: "no-such-track", t_start_us: 3 * S, t_end_us: 4 * S }] };
-    act(() => useReview.getState().apply({ ...view, version: { ...view.version, revision: 3 }, unreviewed: [gone] }));
+    act(() => { useReview.getState().apply({ ...view, version: { ...view.version, revision: 3 }, unreviewed: [gone] }); });
     expect(lanesWashed().sort()).toEqual(["track-1", "track-2"]);
   });
 
@@ -469,7 +469,7 @@ describe("Pure change marks", () => {
     expect(geometry(container)).toEqual(before);
     act(() => useAgentActivity.setState({ reviewOverlay: true }));
     expect(cuts()).toHaveLength(2);
-    act(() => useReview.getState().apply({ ...view, version: { ...view.version, revision: 3 }, unreviewed: [] }));
+    act(() => { useReview.getState().apply({ ...view, version: { ...view.version, revision: 3 }, unreviewed: [] }); });
     expect(cuts()).toHaveLength(0);
   });
   it("a focused change dims every other clip; a press elsewhere on the lanes ends the focus, one on its clip keeps it", () => {

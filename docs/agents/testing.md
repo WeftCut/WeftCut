@@ -8,7 +8,7 @@ not scattered by neglect.
 ## Before a PR
 
 `npm run check` (repo root) runs, in order, rustfmt, both addon builds, the Go
-gates (gofmt, `go vet`, `go test`), the typecheck, build-script tests, the MCP
+gates (gofmt, `go vet`, `go test`), the typecheck, oxlint (`npm run lint`), knip, build-script tests, the MCP
 catalog check, the `weftcut` binary's build, unit tests, Clippy and every
 Rust test, with the environment each one needs. It runs every step, lists the
 failures at the end, and needs a finished `npm run bootstrap`. `npm run check -- --skip-rust` runs the

@@ -536,7 +536,7 @@ async function warnIfElevatedWindows(win: BrowserWindow): Promise<void> {
   })
 }
 
-app.whenReady().then(async () => {
+void app.whenReady().then(async () => {
   // Windows taskbar identity and notification clicks (ADR 0163). Without an
   // explicit AUMID a run groups under generic "electron.exe" and won't adopt
   // our window icon.

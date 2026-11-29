@@ -183,7 +183,7 @@ describe("ComputeJobNotice", () => {
     expect(screen.queryByTestId("compute-notice")).toBeNull();
     show("ok");
     expect(screen.getByRole("status").textContent).toContain("“A” is transcribed.");
-    act(() => vi.advanceTimersByTime(NOTICE_VISIBLE_MS));
+    act(() => { vi.advanceTimersByTime(NOTICE_VISIBLE_MS); });
     expect(screen.queryByTestId("compute-notice")).toBeNull();
   });
 
@@ -191,7 +191,7 @@ describe("ComputeJobNotice", () => {
     vi.useFakeTimers();
     render(<ComputeJobNotice />);
     show("error");
-    act(() => vi.advanceTimersByTime(NOTICE_VISIBLE_MS * 3));
+    act(() => { vi.advanceTimersByTime(NOTICE_VISIBLE_MS * 3); });
     expect(screen.getByTestId("compute-notice")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByTestId("compute-notice")).toBeNull();

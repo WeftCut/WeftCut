@@ -182,7 +182,7 @@ describe("ExportFrameStore.waitForPts", () => {
 
     // Consumer now parks waiting for a far-ahead frame. The piled frames are
     // behind it and the (real) decoder is stalled — they MUST be freed now.
-    store.waitForPts(250 * 33333);
+    void store.waitForPts(250 * 33333);
     expect(store.size()).toBeLessThanOrEqual(2);
     expect(closed.length).toBeGreaterThanOrEqual(14);
   });

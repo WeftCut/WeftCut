@@ -919,6 +919,13 @@ jobs:
       - name: Typecheck (tsc -b)
         run: npm run typecheck
 
+      # `npm run lint` from the repo root, so the github-format annotations carry
+      # repo-relative paths and land on the PR diff.
+      - name: Lint (oxlint)
+        working-directory: .
+        shell: bash
+        run: npx oxlint -c apps/desktop/.oxlintrc.json --format=github apps/desktop/src
+
       - name: Unused code (knip)
         run: npm run knip
 

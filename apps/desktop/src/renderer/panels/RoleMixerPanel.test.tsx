@@ -473,7 +473,7 @@ describe("RoleMixerPanel — master meter", () => {
     expect(peakHold().textContent).toBe("Peak -6.0 dB");
     // Silence ends the hold and clears both readings quickly.
     act(() => publishMasterMeterSilent());
-    act(() => vi.advanceTimersByTime(300));
+    act(() => { vi.advanceTimersByTime(300); });
     expect(within(meter).getByText("RMS −∞")).toBeTruthy();
     expect(peakHold().textContent).toBe("Peak −∞ dB");
     // A louder moment raises it.
@@ -482,7 +482,7 @@ describe("RoleMixerPanel — master meter", () => {
 
     // A reset returns the peak to the moving level, never below the bar.
     act(() => publishMasterMeter({ rmsDb: -30, peakDb: -20 }));
-    act(() => vi.advanceTimersByTime(200));
+    act(() => { vi.advanceTimersByTime(200); });
     fireEvent.click(peakHold());
     expect(peakHold().textContent).toBe("Peak -10.2 dB");
   });
@@ -497,7 +497,7 @@ describe("RoleMixerPanel — master meter", () => {
     act(() => publishMasterMeter({ rmsDb: -30, peakDb: -20 }));
     expect(peakHold().dataset.clip).toBe("true");
 
-    act(() => vi.advanceTimersByTime(200));
+    act(() => { vi.advanceTimersByTime(200); });
     fireEvent.click(peakHold());
     expect(peakHold().dataset.clip).toBe("false");
   });
@@ -643,15 +643,15 @@ describe("RoleMixerPanel — the console", () => {
     // The peak rides directly on the bar when a higher signal pushes it up.
     expect(parseFloat(shade())).toBeCloseTo(parseFloat(tick()));
     act(() => publishMasterMeter({ rmsDb: -30, peakDb: -24 }));
-    act(() => vi.advanceTimersByTime(200));
+    act(() => { vi.advanceTimersByTime(200); });
     expect(parseFloat(shade())).toBeCloseTo(22);
     expect(parseFloat(tick())).toBeCloseTo(10);
     expect(within(master).getByTitle("RMS -18.0").textContent).toBe("-18.0");
 
-    act(() => vi.advanceTimersByTime(700));
+    act(() => { vi.advanceTimersByTime(700); });
     expect(parseFloat(shade())).toBeCloseTo(40);
     expect(parseFloat(tick())).toBeCloseTo(10);
-    act(() => vi.advanceTimersByTime(200));
+    act(() => { vi.advanceTimersByTime(200); });
     expect(parseFloat(tick())).toBeGreaterThan(10);
     expect(parseFloat(tick())).toBeLessThan(30);
     // A higher bar pushes the held marker and number up immediately.
@@ -660,7 +660,7 @@ describe("RoleMixerPanel — the console", () => {
     expect(parseFloat(tick())).toBeCloseTo(5);
     // Silence cancels even a newly started hold.
     act(() => publishMasterMeterSilent());
-    act(() => vi.advanceTimersByTime(300));
+    act(() => { vi.advanceTimersByTime(300); });
     expect(shade()).toBe("100%");
     expect(tick()).toBe("100%");
     expect(within(master).getByTitle("RMS −∞")).toBeTruthy();
@@ -678,7 +678,7 @@ describe("RoleMixerPanel — the console", () => {
     expect(tickTop()).toBe("50%");
     act(() => publishMasterMeter({ rmsDb: -50, peakDb: -45 }));
     expect(tickTop()).toBe("50%");
-    act(() => vi.advanceTimersByTime(2300));
+    act(() => { vi.advanceTimersByTime(2300); });
     // The marker reaches the quieter signal after its timed hold.
     expect(tickTop()).toBe("75%");
     // Role columns carry no tick: peak is the master's reading.
@@ -691,7 +691,7 @@ describe("RoleMixerPanel — the console", () => {
     withWidth(500);
     const view = render(<RoleMixerPanel onMutated={vi.fn().mockResolvedValue(undefined)} />);
     act(() => publishMasterMeterSilent());
-    act(() => vi.advanceTimersByTime(1400));
+    act(() => { vi.advanceTimersByTime(1400); });
     act(() => publishMasterMeter({ rmsDb: -9, peakDb: -3 }));
     const master = screen.getByRole("group", { name: "Master output meter" });
     expect(within(master).getByTitle("RMS -9.0")).toBeTruthy();

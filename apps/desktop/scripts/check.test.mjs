@@ -36,6 +36,15 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   })
 }
 
+test('CI lints the tree npm run lint lints, with the same config', () => {
+  const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(scripts.lint, 'oxlint src')
+  assert.ok(
+    workflow.includes('oxlint -c apps/desktop/.oxlintrc.json --format=github apps/desktop/src'),
+    'electron-ci.yml does not lint apps/desktop/src with apps/desktop/.oxlintrc.json',
+  )
+})
+
 test('gofmt fails on what it lists, since it exits 0 either way', () => {
   assert.equal(step(checkPlan({ platform: 'linux', root: '/d' }), 'gofmt').failOnOutput, true)
 })
@@ -88,7 +97,7 @@ test('--skip-rust leaves the Go and TypeScript gates and no cargo step', () => {
   const plan = checkPlan({ platform: 'linux', root: '/d', skipRust: true })
   assert.deepEqual(
     plan.map(({ name }) => name),
-    ['gofmt', 'go vet', 'go test', 'typecheck', 'knip', 'test:scripts', 'mcp:catalog:check', 'build:cli', 'test'],
+    ['gofmt', 'go vet', 'go test', 'typecheck', 'lint', 'knip', 'test:scripts', 'mcp:catalog:check', 'build:cli', 'test'],
   )
 })
 

@@ -29,7 +29,7 @@ const resources = {
   zh: { translation: zhCN },
 };
 
-i18n
+void i18n
   .use(LanguageDetector)
   .use(initReactI18next)
   .init({

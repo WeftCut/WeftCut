@@ -102,7 +102,7 @@ export function useImportReadiness(deps: {
     let cancelled = false;
     let streamed = false;
     importQueueList().then(entries => { if (!cancelled && !streamed) setImportQueue(entries); }).catch(() => {});
-    (async () => {
+    void (async () => {
       const u = await listen<ImportEntry[]>(IMPORT_EVENTS.queue, (e) => {
         streamed = true;
         setImportQueue(e.payload);
@@ -140,7 +140,7 @@ export function useImportReadiness(deps: {
   useEffect(() => {
     let unlisteners: Array<() => void> = [];
     let cancelled = false;
-    (async () => {
+    void (async () => {
       const set = (id: string, s: ProxyState) =>
         setProxyState((prev) => {
           const next = new Map(prev);

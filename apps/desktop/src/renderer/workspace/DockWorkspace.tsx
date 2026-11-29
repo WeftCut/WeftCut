@@ -543,29 +543,34 @@ const PANEL_COMPONENTS: Readonly<Record<PanelKind, () => ReactElement>> = {
   shots: ShotsDockPanel,
 };
 
-export function WeftCutPanelRenderer({
+export function WeftCutPanelRenderer(props: IDockviewPanelProps<DockPanelParams>) {
+  const { kind } = props.params;
+  return isPanelKind(kind) ? <KnownPanel {...props} kind={kind} /> : null;
+}
+
+function KnownPanel({
   api,
   containerApi,
   params,
-}: IDockviewPanelProps<DockPanelParams>) {
-  if (!isPanelKind(params.kind)) return null;
-  const Component = PANEL_COMPONENTS[params.kind];
+  kind,
+}: IDockviewPanelProps<DockPanelParams> & { kind: PanelKind }) {
+  const Component = PANEL_COMPONENTS[kind];
   const { editingLocked } = useContracts();
-  const locked = editingLocked === true && PANEL_REGISTRY[params.kind].duringExport === "locked";
+  const locked = editingLocked === true && PANEL_REGISTRY[kind].duringExport === "locked";
   const { t } = useTranslation();
   const chrome = useWorkspaceChrome();
   const isVisible = useDockviewPanelVisibility(api);
   const instance = params.instance;
   const runtime = useMemo<DockPanelRuntimeContract>(
     () => ({
-      kind: params.kind,
-      id: panelIdOf(params.kind, instance),
+      kind,
+      id: panelIdOf(kind, instance),
       instance,
       isVisible,
       api,
       containerApi,
     }),
-    [api, containerApi, instance, isVisible, params.kind],
+    [api, containerApi, instance, isVisible, kind],
   );
   return (
     <DockPanelRuntimeContext.Provider value={runtime}>
@@ -573,7 +578,7 @@ export function WeftCutPanelRenderer({
         <div
           className="weft-dock-panel"
           inert={locked}
-          data-panel-kind={params.kind}
+          data-panel-kind={kind}
           // The Panel IS the focus region (ADR 0041). `tabIndex={-1}` makes it a
           // programmatic focus target and never a Tab stop: `useFocusRegions`
           // focuses it when a press lands on non-focusable panel content, which
@@ -582,7 +587,7 @@ export function WeftCutPanelRenderer({
           // `data-panel-kind` on purpose — that one is also on the tab
           // renderers, which are chrome, not regions.
           tabIndex={-1}
-          data-focus-region={params.kind}
+          data-focus-region={kind}
           // A SECOND attribute, never a richer value in the first one:
           // `data-focus-region` is a `PanelKind` and `ActionDef.scope` is a list
           // of them, so widening it would put an instance where the shortcut
