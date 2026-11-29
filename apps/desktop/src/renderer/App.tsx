@@ -170,6 +170,8 @@ import {
   markerStartingInFrame,
 } from "./timeline/markerAtFrame";
 import { MarkerRenameDialog } from "./timeline/MarkerRenameDialog";
+import { TackComposeDialog } from "./agent/TackComposeDialog";
+import { armTackDrag } from "./agent/tackCompose";
 import { openMarkerRenamePrompt } from "./timeline/markerRenamePrompt";
 import {
   DockWorkspace,
@@ -1018,6 +1020,10 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     // A playhead outside the selected clip, or a clip whose kind carries no
     // source window, falls back to a free marker: a tie to material the mark
     // does not touch means nothing (`markerAnchorFor` decides all of it).
+    // Agent mode has no editor timeline to drag on.
+    dragNewTack: () => {
+      if (!agentMode) armTackDrag();
+    },
     addMarkerAtPlayhead: () => {
       // Live store read, not the render-captured summary — same reason the
       // raise-selection handler reads its stores at press time, and the reason
@@ -1233,6 +1239,8 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
           onOpenSettings={(target) => { void exitAgentMode(); openSystemSettings(target); }}
         />
         <ComputeJobNotice />
+        {/* The user can tack what they watch, so the prompt is here too. */}
+        <TackComposeDialog />
       </ShortcutBindingsProvider>
     );
   }
@@ -1282,6 +1290,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
           renders nothing until something calls `openCheckpointPrompt()`. */}
       <CheckpointPromptDialog />
       <MarkerRenameDialog />
+      <TackComposeDialog />
 
       {/* The clip-analysis dialogs, owned here for the same reason: every one
           of their commands reaches the Edit menu and the palette, which must

@@ -124,6 +124,7 @@ import { handCaretToEditor } from "../menu/Menu";
 import { LayerContextMenu } from "./LayerContextMenu";
 import { ForeignDragGhost } from "./ForeignDragGhost";
 import { MarqueeOverlay } from "./MarqueeOverlay";
+import { TackDragOverlay } from "./TackDragOverlay";
 import { beginGroupRename, beginLayerRename } from "./renameStore";
 import {
   MarqueeAnchorContext,
@@ -2071,6 +2072,18 @@ export const Timeline = memo(function Timeline({
                   tailSnapStrengthPx={tailSnapStrengthPx}
                 />
                 <MarqueeOverlay />
+                <TackDragOverlay
+                  compositionId={compositionId ?? rootCompositionId}
+                  canvasRef={canvasRef}
+                  pxPerSec={pxPerSec}
+                  fpsNum={fpsNum}
+                  fpsDen={fpsDen}
+                  snapTracks={visibleSnapTracks}
+                  links={links}
+                  linkByLayerId={linkByLayerId}
+                  snapEnabled={tailSnapEnabled}
+                  snapStrengthPx={tailSnapStrengthPx}
+                />
               </div>
             </div>
           </div>

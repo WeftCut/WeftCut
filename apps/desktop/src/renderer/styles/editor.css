@@ -226,6 +226,22 @@
   height: calc(10 * var(--ui-px));
 }
 
+/* The tack range being dragged (`N`, timeline/TackDragOverlay.tsx): the tack
+   hue over every lane, both ends in the full hue, so the drag shows the very
+   range the new tack will cover. The hint names the gesture and its way out. */
+.tack-drag-range {
+  background: color-mix(in srgb, var(--tack) 18%, transparent);
+  box-shadow: inset 1px 0 0 var(--tack), inset -1px 0 0 var(--tack);
+}
+.tack-drag-hint {
+  padding: calc(3 * var(--ui-px)) calc(6 * var(--ui-px));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--popover);
+  color: var(--foreground);
+  font-size: var(--font-size-caption);
+}
+
 /* Review lane chips (ADR 0115, timeline/ReviewLane.tsx). Opaque: the fill is
    the tack hue mixed into the lane's own surface, not laid over it at an
    alpha, so a chip reads the same wherever it sits — and tacks that would
