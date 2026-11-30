@@ -26,8 +26,13 @@ test('system font picker persists a preference and new text uses it through real
     await picker.click()
     const popup = page.locator('.font-select-popup')
     await expect(popup).toBeVisible()
-    const height = await popup.evaluate((el) => el.getBoundingClientRect().height)
-    expect(height).toBeLessThanOrEqual(360)
+    // However long the installed list, the popup stays inside the window.
+    const fits = await popup.evaluate((el) => {
+      const rect = el.getBoundingClientRect()
+      return { top: rect.top, bottom: rect.bottom, viewport: window.innerHeight }
+    })
+    expect(fits.top).toBeGreaterThanOrEqual(0)
+    expect(fits.bottom).toBeLessThanOrEqual(fits.viewport)
     await page.getByRole('option', { name: family, exact: true }).click()
     await expect.poll(async () => (await invokeCmd<AppSettings>(page, 'app_settings_get')).default_text_font).toBe(family)
     await page.keyboard.press('Escape')

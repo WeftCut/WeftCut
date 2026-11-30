@@ -109,7 +109,7 @@ test('a press on preview content releases the field and commits the edit', async
   }
 })
 
-test('a pointerdown the target cancels still releases the field', async () => {
+test('a dispatched pointerdown the target cancels reaches the capture listener and releases the field', async () => {
   test.setTimeout(60_000)
   const { app, page } = await launchApp()
   try {
@@ -119,9 +119,10 @@ test('a pointerdown the target cancels still releases the field', async () => {
 
     // Stand in for a transform-gizmo handle: a child of the preview Panel whose
     // `pointerdown` handler calls `preventDefault()` to suppress native drag and
-    // text selection. That cancel suppresses the compatibility `mousedown`, so
-    // the browser performs NO focus move of its own — reproducing the exact
-    // failure this ADR fixed, in the engine that produces it.
+    // text selection. The event is dispatched from script, so the browser moves
+    // no focus for it whatever happens: only the window capture listener can
+    // release the field. Chromium's own cancel path is the trusted-press test
+    // below.
     await page.evaluate(() => {
       const region = document.querySelector<HTMLElement>('[data-focus-region="preview"]')!
       const handle = document.createElement('div')
@@ -140,6 +141,49 @@ test('a pointerdown the target cancels still releases the field', async () => {
       )
       handle.remove()
     })
+
+    await expect.poll(() => focusedRegion(page)).toBe('preview')
+    await expect(page.locator('.timeline-layer').first()).toContainText('cancelled-press')
+  } finally {
+    await app.close()
+  }
+})
+
+test('a trusted press whose pointerdown the target cancels still releases the field', async () => {
+  test.setTimeout(60_000)
+  const { app, page } = await launchApp()
+  try {
+    await projectWithClip(page)
+    const input = await beginRename(page)
+    await input.fill('cancelled-press')
+
+    // The same stand-in handle, pressed with the real mouse. Its cancel
+    // suppresses the compatibility `mousedown`, so Chromium performs NO focus
+    // move of its own — reproducing the exact failure this ADR fixed, in the
+    // engine that produces it.
+    //
+    // The handle sits over the picture's centre, the spot the plain-press test
+    // above reaches, and must be what that point hits.
+    const centre = await page.evaluate(() => {
+      const region = document.querySelector<HTMLElement>('[data-focus-region="preview"]')!
+      const picture = document.querySelector<HTMLElement>('.preview-video')!.getBoundingClientRect()
+      const handle = document.createElement('div')
+      handle.setAttribute('data-e2e-handle', '')
+      handle.style.cssText = 'position:absolute;left:0;top:0;width:40px;height:40px;z-index:99'
+      handle.addEventListener('pointerdown', (e) => e.preventDefault())
+      region.appendChild(handle)
+      const placed = handle.getBoundingClientRect()
+      const x = picture.left + picture.width / 2
+      const y = picture.top + picture.height / 2
+      handle.style.left = `${x - 20 - placed.left}px`
+      handle.style.top = `${y - 20 - placed.top}px`
+      return { x, y, hit: document.elementFromPoint(x, y) === handle }
+    })
+    expect(centre.hit, 'the stand-in handle is the topmost element under the press').toBe(true)
+    await page.mouse.move(centre.x, centre.y)
+    await page.mouse.down()
+    await page.mouse.up()
+    await page.evaluate(() => document.querySelector('[data-e2e-handle]')?.remove())
 
     await expect.poll(() => focusedRegion(page)).toBe('preview')
     await expect(page.locator('.timeline-layer').first()).toContainText('cancelled-press')

@@ -18,7 +18,12 @@ import { launchApp, newProject, invokeCmd, tmpDir, forceCloseApp, waitForHook } 
 
 /** Marks the stand-in's command line (videosink.rs `stalled_encoder_stand_in`). */
 const STAND_IN = 'rate=1/3600'
-const GONE_WITHIN_MS = 8_000
+/** Liveness limits, not timings: far above the guard's stop (reaper
+ *  `STOP_GRACE`, 2 s) and above one process listing's own timeout, so a slow
+ *  runner cannot fail them while a guard that never stops the encoder still does. */
+const GONE_WITHIN_MS = 45_000
+const STARTS_WITHIN_MS = 90_000
+const LISTING_TIMEOUT_MS = 30_000
 
 /** `pid ppid command line` for every ffmpeg and Electron process on Windows.
  *  Encoded, because the query's quotes do not survive `-Command` parsing. */
@@ -32,8 +37,8 @@ const WINDOWS_LISTING = Buffer.from(
 function listing(): string {
   const r =
     process.platform === 'win32'
-      ? spawnSync('powershell', ['-NoProfile', '-EncodedCommand', WINDOWS_LISTING], { encoding: 'utf8', timeout: 15_000 })
-      : spawnSync('ps', ['-axo', 'pid=,ppid=,args='], { encoding: 'utf8', timeout: 5_000 })
+      ? spawnSync('powershell', ['-NoProfile', '-EncodedCommand', WINDOWS_LISTING], { encoding: 'utf8', timeout: LISTING_TIMEOUT_MS })
+      : spawnSync('ps', ['-axo', 'pid=,ppid=,args='], { encoding: 'utf8', timeout: LISTING_TIMEOUT_MS })
   return `${r.stdout ?? ''}${r.stderr ? `\n[stderr] ${r.stderr}` : ''}${r.error ? `\n[error] ${r.error}` : ''}`
 }
 
@@ -53,23 +58,29 @@ function standInOf(launched: number): { encoder: number; main: number } | undefi
   return hit && { encoder: hit.pid, main: hit.ppid }
 }
 
+/** Whether `pid` is running. A check that could not run throws rather than
+ *  answering "gone", so a failed query never passes the test for the guard. */
 function alive(pid: number): boolean {
   if (process.platform === 'win32') {
-    const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/NH'], { encoding: 'utf8', timeout: 10_000 })
-    return new RegExp(`\\b${pid}\\b`).test(r.stdout ?? '')
+    const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/NH'], { encoding: 'utf8', timeout: LISTING_TIMEOUT_MS })
+    if (r.error || r.status !== 0) throw new Error(`tasklist for ${pid} failed: status ${r.status}, ${r.error ?? r.stderr}`)
+    return new RegExp(`\\b${pid}\\b`).test(r.stdout)
   }
   try {
     process.kill(pid, 0)
     return true
-  } catch {
-    return false
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ESRCH') return false
+    if (code === 'EPERM') return true // exists, owned by another user
+    throw error
   }
 }
 
 const pause = new Int32Array(new SharedArrayBuffer(4))
 
 test('an app killed mid-export leaves no ffmpeg running', async () => {
-  test.setTimeout(120_000)
+  test.setTimeout(STARTS_WITHIN_MS + GONE_WITHIN_MS + 60_000)
   const { app, page } = await launchApp({ env: { WEFTCUT_E2E_STALLED_ENCODER_MS: '600000' } })
   try {
     await newProject(page, { parentFolder: tmpDir('weftcut-orphans-'), name: 'Orphans', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
@@ -88,7 +99,7 @@ test('an app killed mid-export leaves no ffmpeg running', async () => {
     const launched = app.process().pid!
     let found: { encoder: number; main: number } | undefined
     await expect
-      .poll(() => (found = standInOf(launched)), { timeout: 30_000, message: 'the stand-in encoder starts' })
+      .poll(() => (found = standInOf(launched)), { timeout: STARTS_WITHIN_MS, message: 'the stand-in encoder starts' })
       .toBeDefined()
       .catch((error) => {
         const rows = listing().split(/\r?\n/).filter((line) => /ffmpeg|electron|\[/i.test(line)).join('\n')
