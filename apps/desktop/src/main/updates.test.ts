@@ -27,7 +27,7 @@ describe('application updates', () => {
     expect(engine.quitAndInstall).toHaveBeenCalledExactlyOnceWith(true, false)
   })
 
-  it('saves before quitting, then installs and reopens once without changing the disabled preference', async () => {
+  it('saves before quitting, then installs and reopens once even with automatic updates off', async () => {
     let saved!: () => void
     const lifecycle = { installOnQuit: vi.fn(() => false),
       prepareRestart: vi.fn(() => new Promise<void>(resolve => { saved = resolve })), quit: vi.fn() }
@@ -46,7 +46,6 @@ describe('application updates', () => {
     updates.installOnQuit(0)
     updates.installOnQuit(0)
     expect(engine.quitAndInstall).toHaveBeenCalledExactlyOnceWith(true, true)
-    expect(lifecycle.installOnQuit()).toBe(false)
   })
 
   it('keeps the application open and allows retry when restart preparation fails', async () => {
@@ -119,7 +118,7 @@ describe('application updates', () => {
     expect(updates.status().phase).toBe('current')
   })
 
-  it('checks on startup and from Help without downloading when automatic updates are off', async () => {
+  it('a check finds an update without downloading it when automatic updates are off', async () => {
     vi.useFakeTimers()
     const { engine, updates } = setup({ installOnQuit: () => false, prepareRestart: vi.fn(), quit: vi.fn() })
     engine.checkForUpdates.mockImplementation(async () => {

@@ -67,7 +67,7 @@ describe('withinDeadband', () => {
     expect(withinDeadband(past, requested)).toBe(false)
   })
 
-  it('flags a rect that drifted on every axis at once', () => {
+  it('flags a rect that drifted past the band on one axis only', () => {
     // Each axis is compared independently: a rect inside the band on three axes
     // and outside on one is still a real change.
     expect(withinDeadband({ x: 60, y: 40, width: 1189, height: 1200 }, requested)).toBe(false)

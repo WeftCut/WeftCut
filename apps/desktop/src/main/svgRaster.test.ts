@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { rasterSize, svgIntrinsicSize } from './svgRaster'
+import { rasterSize, SVG_RASTER_LONG_EDGE, svgIntrinsicSize } from './svgRaster'
 import { createActor } from './state/actor'
 import { seededGen } from './state/ids'
 import { createMediaImporter, type MediaImportDeps } from './state/mediaImport'
@@ -14,9 +14,10 @@ describe('SVG on import', () => {
     expect(svgIntrinsicSize('<html></html>')).toBeNull()
   })
 
-  it('draws the long edge at 2048', () => {
-    expect(rasterSize({ width: 900, height: 760 })).toEqual({ width: 2048, height: 1729 })
-    expect(rasterSize({ width: 100, height: 400 })).toEqual({ width: 512, height: 2048 })
+  it('draws the long edge at the raster size and keeps the aspect ratio', () => {
+    const edge = SVG_RASTER_LONG_EDGE
+    expect(rasterSize({ width: 900, height: 760 })).toEqual({ width: edge, height: Math.round(edge * 760 / 900) })
+    expect(rasterSize({ width: 100, height: 400 })).toEqual({ width: Math.round(edge * 100 / 400), height: edge })
   })
 
   it('imports the PNG an SVG becomes, and refuses an SVG where nothing can draw it', async () => {
