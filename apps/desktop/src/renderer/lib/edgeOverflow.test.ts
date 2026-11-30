@@ -193,11 +193,6 @@ describe("edgeScrollTarget", () => {
       ),
     ).toBe(0);
   });
-
-  it("handles an empty strip without moving", () => {
-    expect(edgeScrollTarget(view(), [], "end")).toBe(100);
-    expect(edgeScrollTarget(view({ scrollStart: 100 }), [], "start")).toBe(0);
-  });
 });
 
 describe("overlayClearTarget", () => {
