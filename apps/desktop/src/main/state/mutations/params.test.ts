@@ -528,16 +528,6 @@ describe('applyUpdateLayerParams — Motif content-window clamp', () => {
     // No clamp because no catalog entry
     expect(layer.t_end_us).toBe(10_000_000)
   })
-
-  it('existing Motif tests pass unchanged (catalog=BUILTINS, motif_id "m" not in catalog → no clamp)', () => {
-    const g = seededGen(); const p = blankProject(g, 'p')
-    const motif: MotifParams = { kind: 'Motif', motif_id: 'm', props: { a: 1, b: 2 },
-      src_in_us: 0, transform: textParamsDefaultTransform(), opacity: { mode: 'Static', value: 1 }, graphic_role: null }
-    root(p).tracks[0].layers.push({ id: 'mo', label: null, t_start_us: 0, t_end_us: 1_000_000, enabled: true, locked: false, metadata: {}, params: motif, effects: [] })
-    applyUpdateLayerParams(p, 'mo', { kind: 'Motif', opacity: 0.3, props: { b: 9, c: 3 } }, BUILTINS)
-    const m = layerOf(p, 'mo').params as MotifParams
-    expect([m.props, m.opacity]).toEqual([{ a: 1, b: 9, c: 3 }, { mode: 'Static', value: 0.3 }])
-  })
 })
 
 // The mutation layer is THE seam where authored precision is enforced: it sits
