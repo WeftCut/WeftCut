@@ -26,8 +26,19 @@ describe("transcription source level check", () => {
     expect(await checkTranscriptionInput([source], waveform)).toEqual([]);
   });
 
-  it("keeps the louder stereo channel, even for opposing polarity", async () => {
+  it("keeps the louder stereo channel", async () => {
     expect(await checkTranscriptionInput([source], reader([0.01, 0.5]))).toEqual([]);
+  });
+
+  it("reads a channel that swings only negative as loud as its excursion", async () => {
+    const waveform = reader([0.01, 0.5]);
+    waveform.tile.mockImplementation(async (_id, _level, channel, _first, count) => ({
+      peaksPerSecond: 10,
+      min: Array(count).fill(channel === 0 ? -0.01 : -0.5),
+      max: Array(count).fill(channel === 0 ? 0.01 : 0),
+      rms: Array(count).fill(0),
+    }));
+    expect(await checkTranscriptionInput([source], waveform)).toEqual([]);
   });
 
   it("handles silence without non-finite diagnostic values", async () => {

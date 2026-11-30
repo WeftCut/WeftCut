@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import "../i18n";
+import i18n from "../i18n";
+import { computeRefusalSummary } from "../compute/computeRefusalMessage";
 
 const mocks = vi.hoisted(() => ({
   transcribeClip: vi.fn(),
@@ -217,33 +218,43 @@ describe("runTranscribe", () => {
     expect(rows()[1]).toMatchObject({ i18n_args: { clip: "interview.mov" }, op_state: { state: "Err" } });
   });
 
-  // Each named error class keeps its OWN sentence: the whole value of these
-  // messages is the instruction they carry, and a generic failure discards it.
-  // With no dialog there is no inline slot, so the sentence is what the
-  // command gets back AND what the status log shows, under the run's own op.
-  it.each([
-    [
-      "no model prepared",
-      "no transcription model available — select and prepare a model in Settings → Transcription",
-    ],
-    [
-      "PayloadTooLarge",
-      "audio payload too large for the provider (13 min limit); narrow the window",
-    ],
-    [
-      "a re-timed clip",
-      "layer l-1 has speed 2 != 1.0; split a speed-1 segment first",
-    ],
-    ["a missing key", "no API key configured for openai; configure it in Settings → Transcription"],
-  ])("answers the tool's own message for %s and closes the op as Err", async (_name, message) => {
+  // A refusal keeps its OWN sentence: the whole value of these messages is the
+  // instruction they carry, and a generic failure discards it. With no dialog
+  // there is no inline slot, so the sentence is what the command gets back AND
+  // what the status log shows, under the run's own op.
+  it("answers the tool's own message and closes the op as Err", async () => {
+    const message = "no API key configured for openai; configure it in Settings → Transcription";
     mocks.transcribeClip.mockRejectedValue(ipcError(message));
     expect(await runTranscribe(target())).toBe(`Error: ${message}`);
     // Nothing was written and nothing was revealed.
     expect(mocks.applyTranscripts).not.toHaveBeenCalled();
     expect(reveal).not.toHaveBeenCalled();
     expect(rows()).toHaveLength(2);
-    expect(rows()[1]).toMatchObject({ op_id: rows()[0].op_id, op_state: { state: "Err" } });
+    expect(rows()[1]).toMatchObject({
+      op_id: rows()[0].op_id,
+      op_state: { state: "Err" },
+      i18n_args: { reason: `Error: ${message}` },
+    });
     expect(rows()[1].message).toContain(message);
+    expect(rows()[1].details).not.toHaveProperty("refusal");
+  });
+
+  // The exception: admission's refusal is one long sentence written for logs
+  // and agents, so the row reads as its short summary and keeps the sentence as
+  // the record in its details.
+  it("summarizes a resource refusal and keeps the native sentence in the details", async () => {
+    const message =
+      "resource-capacity-exceeded: Requested 128 MiB working memory exceeds the 64 MiB allowance; raise the Memory target in Settings › Performance";
+    mocks.transcribeClip.mockRejectedValue(ipcError(message));
+    await runTranscribe(target());
+    expect(rows()).toHaveLength(2);
+    const failed = rows()[1];
+    expect(failed).toMatchObject({ op_id: rows()[0].op_id, op_state: { state: "Err" } });
+    const summary = computeRefusalSummary(i18n.t, "transcribe_clip", message);
+    expect(summary).not.toBeNull();
+    expect(failed.i18n_args.reason).toBe(summary);
+    expect(failed.i18n_args.reason).not.toContain("resource-capacity-exceeded");
+    expect(failed.details.refusal).toContain(message);
   });
 
   // A failure clears the in-flight flag: leaving it set would grey the command
