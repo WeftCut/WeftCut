@@ -95,16 +95,11 @@ describe('keybindings store', () => {
     expect(Object.keys(s.get()).length).toBe(1)
   })
 
-  it('write is atomic: no .tmp file left behind after set', () => {
+  it('write is atomic: no .tmp file left behind after set or resetAll', () => {
     const { store: s, files } = storeWithFs()
     s.set('undo', ['F3'])
     expect(files.has(PATH + '.tmp')).toBe(false)
     expect(files.has(PATH)).toBe(true)
-  })
-
-  it('write is atomic: no .tmp file left behind after resetAll', () => {
-    const { store: s, files } = storeWithFs()
-    s.set('undo', ['F3'])
     s.resetAll()
     expect(files.has(PATH + '.tmp')).toBe(false)
   })

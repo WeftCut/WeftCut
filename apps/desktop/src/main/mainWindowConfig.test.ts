@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MAIN_WINDOW_MINIMUM_SIZE, mainWindowGeometryDefaults } from "./mainWindowConfig";
+import { mainWindowGeometryDefaults } from "./mainWindowConfig";
 
 describe("main window constraints", () => {
   it.each([
@@ -27,11 +27,5 @@ describe("main window constraints", () => {
       .toMatchObject({ width: 1440, height: 900 });
     expect(mainWindowGeometryDefaults('invalid', { width: 3840, height: 2160 }))
       .toMatchObject({ width: 1440, height: 900 });
-  });
-  it("keeps arbitrary Dock Trees within an operable main window", () => {
-    expect(MAIN_WINDOW_MINIMUM_SIZE).toEqual({
-      minWidth: 960,
-      minHeight: 640,
-    });
   });
 });

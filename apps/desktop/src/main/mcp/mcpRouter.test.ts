@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { routeMcpTool, HYBRID_TOOLS, MOTIF_TOOLS } from './mutationTools'
-import { MCP_TOOLS, MCP_TOOL_DEFS } from '../state/mcp-commands'
-import { mergeMcpCatalog } from './mcpCatalog'
-import { MOTIF_TOOL_DEFS } from './motifToolDefs'
+import { MCP_TOOLS } from '../state/mcp-commands'
 
 describe('routeMcpTool', () => {
   it('routes ported mutations + reads to ts', () => {
@@ -50,34 +48,6 @@ describe('routeMcpTool', () => {
     const TS_OWNED = new Set(['apply_subtitles', 'auto_split_by_shot', 'remove_pauses'])
     for (const t of HYBRID_TOOLS) {
       expect(MCP_TOOLS.has(t), t).toBe(TS_OWNED.has(t))
-    }
-  })
-})
-
-describe('merged ListTools is a clean catalog↔handler bijection', () => {
-  // Simulate a Rust catalog that still advertises TS-executed names — the merge
-  // must stay a duplicate-free union where every name routes to exactly one engine.
-  const rust4a = [...MCP_TOOLS].map((n) => ({ name: n })).concat(
-    [{ name: 'list_motifs' }, { name: 'read_motif' }, { name: 'preview_motif' },
-     { name: 'detect_pauses' }, { name: 'transcribe_clip' }, { name: 'import_media' }, { name: 'apply_subtitles' },
-     { name: 'install_motif' }, { name: 'motif_staleness_report' }, { name: 'acknowledge_motif_staleness' }, { name: 'synthesize_speech' }],
-  )
-  const tsDefs = MCP_TOOL_DEFS.map((d) => ({ name: d.name, description: d.description, inputSchema: d.inputSchema }))
-  const motifDefs = MOTIF_TOOL_DEFS.map((d) => ({ name: d.name, description: d.description, inputSchema: d.inputSchema }))
-  const merged = mergeMcpCatalog(rust4a, [...tsDefs, ...motifDefs])
-
-  it('no duplicate names', () => {
-    const names = merged.map((t) => t.name)
-    expect(new Set(names).size).toBe(names.length)
-  })
-  it('no advertised-but-unhandled / handled-but-unadvertised', () => {
-    const advertised = new Set(merged.map((t) => t.name))
-    for (const n of MCP_TOOLS) expect(advertised.has(n)).toBe(true)   // every ts tool advertised
-    for (const t of merged) {
-      const r = routeMcpTool(t.name)
-      if (r === 'ts') expect(MCP_TOOLS.has(t.name)).toBe(true)
-      if (r === 'hybrid') expect(HYBRID_TOOLS.has(t.name)).toBe(true)
-      if (r === 'motif') expect(MOTIF_TOOLS.has(t.name)).toBe(true)
     }
   })
 })

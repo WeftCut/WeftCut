@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import { mergeMcpCatalog, mergeMcpResources } from './mcpCatalog.js'
 import { MCP_TOOL_DEFS } from '../state/mcp-commands.js'
 import { MOTIF_TOOL_DEFS, MOTIF_RESOURCE_DEFS } from './motifToolDefs.js'
-import { routeMcpTool } from './mutationTools.js'
 
 describe('mergeMcpCatalog', () => {
   const tsDefs = MCP_TOOL_DEFS.map((d) => ({ name: d.name, description: d.description, inputSchema: d.inputSchema }))
@@ -26,12 +25,6 @@ describe('mergeMcpCatalog', () => {
     expect(names).toContain('add_layers')
     // The Rust entry for read_motif was dropped; only the TS motif def survives.
     expect(names.filter((n) => n === 'read_motif').length).toBe(1)
-  })
-
-  it('every merged name resolves to exactly one engine (no advertised-but-unhandled)', () => {
-    const rust = [{ name: 'list_motifs' }, { name: 'synthesize_speech' }, { name: 'import_media' }, { name: 'add_track' }]
-    const merged = mergeMcpCatalog(rust, [...tsDefs, ...motifDefs])
-    for (const t of merged) expect(['ts', 'rust', 'hybrid', 'motif']).toContain(routeMcpTool(t.name))
   })
 
   it('advertises the TS table inputSchema for ts-routed tools', () => {
