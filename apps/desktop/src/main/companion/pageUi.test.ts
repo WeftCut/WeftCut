@@ -236,15 +236,22 @@ describe('loopbackTransport', () => {
 
     // The app quits: its stream ends. Then it stays closed for a while.
     first.end()
+    // Doubling from the first wait reaches the longest within this many waits.
+    const bound = Math.ceil(Math.log2(RETRY_MAX_MS / RETRY_FIRST_MS)) + 2
     const waits: number[] = []
-    for (let i = 0; i < 5; i++) {
+    while (waits.at(-1) !== RETRY_MAX_MS) {
+      expect(waits.length).toBeLessThan(bound)
       await until(() => sleeps.length > 0)
       waits.push(sleeps[0]!.ms)
       await wake()
     }
     expect(waits[0]).toBe(RETRY_FIRST_MS)
-    for (let i = 1; i < waits.length; i++) expect(waits[i]).toBeGreaterThanOrEqual(waits[i - 1]!)
-    expect(Math.max(...waits)).toBe(RETRY_MAX_MS)
+    for (let i = 1; i < waits.length; i++) expect(waits[i]).toBeGreaterThan(waits[i - 1]!)
+    for (const wait of waits) expect(wait).toBeLessThanOrEqual(RETRY_MAX_MS)
+    // It keeps asking at the longest wait, never less often.
+    await until(() => sleeps.length > 0)
+    expect(sleeps[0]!.ms).toBe(RETRY_MAX_MS)
+    await wake()
 
     // It opens again: the page is back online on a fresh state read.
     const second = eventStream()
@@ -281,7 +288,7 @@ describe('loopbackTransport', () => {
     expect(app.requests).toHaveLength(0)
   })
 
-  it('reads the state again on a project or editor event, and hands the rest over as they came', async () => {
+  it('reads the state again on a project event, and hands the rest over as they came', async () => {
     const app = fakeApp()
     const stream = eventStream()
     app.answer('/companion/events', () => new Response(stream.body))
@@ -295,6 +302,21 @@ describe('loopbackTransport', () => {
     await until(() => h.states.length === 2)
     expect(h.states[1]).toMatchObject({ project: { name: 'Edited' } })
     expect(h.events).toEqual([['transport', { t_us: 5, playing: true }]])
+  })
+
+  it('reads the state again on an editor event, without handing the event over', async () => {
+    const app = fakeApp()
+    const stream = eventStream()
+    app.answer('/companion/events', () => new Response(stream.body))
+    app.answer('/companion/state', () => Response.json(projectState({ editor: 'opening' })))
+    app.answer('/companion/state', () => Response.json(projectState()))
+    const h = handlersLog()
+    loopbackTransport({ fetch: app.fetch, key: KEY, clock: fakeClock().clock }).start(h.handlers)
+    await until(() => h.log.includes('online'))
+    stream.send('editor', {})
+    await until(() => h.states.length === 2)
+    expect(h.states[1]).toMatchObject({ editor: 'ready' })
+    expect(h.events).toEqual([])
   })
 
   it('answers a control with what the app made of it', async () => {

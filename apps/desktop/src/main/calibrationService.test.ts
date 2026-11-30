@@ -34,10 +34,17 @@ describe('isolated calibration lifecycle', () => {
   it('holds parent resource capacity until the child exits and returns it once', async () => {
     const release = vi.fn(), reserve = vi.fn(() => release)
     const { service, child, ready } = setup(true, reserve)
+    // The child outlives the kill signal, as a real process does until it exits.
+    child.kill.mockImplementation(() => true)
     service.start(); service.start()
     await ready()
     expect(reserve).toHaveBeenCalledOnce(); expect(release).not.toHaveBeenCalled()
-    service.cancel(); child.emit('exit', 0)
+    service.cancel()
+    expect(child.kill).toHaveBeenCalledOnce()
+    expect(release).not.toHaveBeenCalled()
+    child.emit('exit', 0)
+    expect(release).toHaveBeenCalledOnce()
+    child.emit('exit', 0); child.emit('error', new Error('late'))
     expect(release).toHaveBeenCalledOnce()
   })
   it('does not spawn when the full fixed workload cannot be admitted', () => {
@@ -64,7 +71,7 @@ describe('isolated calibration lifecycle', () => {
     write({ state: 'complete', cells: [], recommendation: { maximum: {} } })
     expect(child.kill).toHaveBeenCalledOnce()
     expect(service.status()).toMatchObject({ running: false, report: { state: 'cancelled', recommendation: null } })
-    expect(service.status().report?.cells).toHaveLength(8)
+    expect(service.status().report?.cells.map(cell => cell.count)).toEqual(PLAYBACK_CALIBRATION.counts)
   })
   it('records an early close instead of treating partial measurements as a pass', async () => {
     const { service, child, ready } = setup()
