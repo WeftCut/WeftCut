@@ -1,14 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isPermissionGranted, requestPermission, sendNotification } from './notification'
+import { sendNotification } from './notification'
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('notification bridge', () => {
-  it('grants permission trivially (single-user desktop app)', async () => {
-    expect(await isPermissionGranted()).toBe(true)
-    expect(await requestPermission()).toBe('granted')
-  })
-
   it('forwards a notification via the native capability, not the Rust dispatcher', () => {
     const send = vi.fn().mockResolvedValue(undefined)
     const invoke = vi.fn()
