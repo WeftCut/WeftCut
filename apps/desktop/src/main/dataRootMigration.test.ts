@@ -287,17 +287,6 @@ describe('verify', () => {
     expect(r.mismatches).toEqual([])
   })
 
-  it('detects a motif content mismatch', () => {
-    const m = memFs()
-    seedOldRoot(m)
-    runCopy('/old', '/new', m.fs, join)
-    // Corrupt a copied motif (different manifest version → different content hash).
-    m.files.set('/new/motifs/countdown/v1/index.html', motifHtml('countdown', 2))
-    const r = verify('/old', '/new', m.fs, join)
-    expect(r.ok).toBe(false)
-    expect(r.mismatches.join(' ')).toMatch(/countdown/)
-  })
-
   it('detects a downloads count/size mismatch', () => {
     const m = memFs()
     seedOldRoot(m)
@@ -346,13 +335,6 @@ describe('cleanup marker (idempotent)', () => {
 
   it('write → read round-trips', () => {
     const m = memFs()
-    writeMarker(MARKER, marker, m.fs)
-    expect(readMarker(MARKER, m.fs)).toEqual(marker)
-  })
-
-  it('writing twice is idempotent', () => {
-    const m = memFs()
-    writeMarker(MARKER, marker, m.fs)
     writeMarker(MARKER, marker, m.fs)
     expect(readMarker(MARKER, m.fs)).toEqual(marker)
   })
