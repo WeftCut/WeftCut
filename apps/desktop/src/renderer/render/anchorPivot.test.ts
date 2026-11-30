@@ -41,39 +41,27 @@ describe("anchorPivot", () => {
     expect(r.pivotY).toBe(50);
   });
 
-  it("scales around the stored anchor position", () => {
-    for (const s of [0.25, 1, 2.5]) {
-      const r = anchorPivot(base);
-      const [tl] = worldCorners(r, base.texW, base.texH, s, s);
-      expect(tl).toEqual([100 - 100 * s, 50 - 50 * s]);
+  it("scales, flips and rotates around the stored anchor position", () => {
+    const r = anchorPivot(base);
+    // The rendered box's bounds stay centred on (x, y) = (100, 50). A flip is a
+    // negative scale_x on the sprite; 180° about the centre swaps opposite corners.
+    const cases: Array<[string, number, number, number, [number, number, number, number]]> = [
+      ["scale 0.25", 0.25, 0.25, 0, [75, 125, 37.5, 62.5]],
+      ["scale 1", 1, 1, 0, [0, 200, 0, 100]],
+      ["scale 2.5", 2.5, 2.5, 0, [-150, 350, -75, 175]],
+      ["non-uniform scale", 3, 0.5, 0, [-200, 400, 25, 75]],
+      ["horizontal flip", -1, 1, 0, [0, 200, 0, 100]],
+      ["rotation 180°", 1, 1, 180, [0, 200, 0, 100]],
+    ];
+    for (const [label, scaleX, scaleY, angle, [minX, maxX, minY, maxY]] of cases) {
+      const corners = worldCorners(r, base.texW, base.texH, scaleX, scaleY, angle);
+      const xs = corners.map(([cx]) => cx);
+      const ys = corners.map(([, cy]) => cy);
+      expect(Math.min(...xs), label).toBeCloseTo(minX, 9);
+      expect(Math.max(...xs), label).toBeCloseTo(maxX, 9);
+      expect(Math.min(...ys), label).toBeCloseTo(minY, 9);
+      expect(Math.max(...ys), label).toBeCloseTo(maxY, 9);
     }
-  });
-
-  it("keeps the anchor fixed for non-uniform scale", () => {
-    const r = anchorPivot(base);
-    const [tl] = worldCorners(r, base.texW, base.texH, 3, 0.5);
-    expect(tl).toEqual([-200, 25]);
-  });
-
-  it("mirrors a flip in place instead of moving the box", () => {
-    // flip_h ⇒ the sprite renders at negative scale_x. The box must still
-    // occupy the same centered footprint.
-    const r = anchorPivot(base);
-    const xs = worldCorners(r, base.texW, base.texH, -1, 1).map(([cx]) => cx);
-    expect(Math.min(...xs)).toBe(0);
-    expect(Math.max(...xs)).toBe(200);
-  });
-
-  it("rotates about the anchor, not the top-left", () => {
-    const r = anchorPivot(base);
-    const corners = worldCorners(r, base.texW, base.texH, 1, 1, 180);
-    // 180° about the center swaps opposite corners: the box is unmoved.
-    const xs = corners.map(([cx]) => cx);
-    const ys = corners.map(([, cy]) => cy);
-    expect(Math.min(...xs)).toBeCloseTo(0, 9);
-    expect(Math.max(...xs)).toBeCloseTo(200, 9);
-    expect(Math.min(...ys)).toBeCloseTo(0, 9);
-    expect(Math.max(...ys)).toBeCloseTo(100, 9);
   });
 
   it("degrades to the old pivot-less transform at anchor (0, 0)", () => {
