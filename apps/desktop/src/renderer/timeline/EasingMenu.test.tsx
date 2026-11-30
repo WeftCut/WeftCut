@@ -348,9 +348,33 @@ describe("EasingMenu — armed-row preview", () => {
     expect(getTrackPreview("L1", "opacity")).toBeNull();
   });
 
-  it("closing the menu clears whatever it previewed", () => {
-    const { unmount } = renderMenu({});
-    fireEvent.mouseOver(screen.getByTestId("easing-cmd-linear"));
+  it.each([
+    {
+      source: "an armed command row",
+      elastic: false,
+      arm: () => fireEvent.mouseOver(screen.getByTestId("easing-cmd-linear")),
+    },
+    {
+      source: "a hovered gallery thumbnail",
+      elastic: false,
+      arm: () => {
+        openGallery();
+        fireEvent.mouseOver(screen.getByRole("button", { name: "Back In" }));
+      },
+    },
+    {
+      source: "an elastic slider mid-drag",
+      elastic: true,
+      arm: () => {
+        openGallery();
+        fireEvent.change(screen.getByRole("slider", { name: "Amplitude" }), { target: { value: "3" } });
+      },
+    },
+  ])("closing the menu clears whatever $source previewed", ({ elastic, arm }) => {
+    const { unmount } = renderMenu(
+      elastic ? { track: trackWith({ kind: "Elastic", dir: "Out", amplitude: 1, period: 0.3 }) } : {},
+    );
+    arm();
     expect(getTrackPreview("L1", "opacity")).not.toBeNull();
     unmount();
     expect(getTrackPreview("L1", "opacity")).toBeNull();
@@ -467,15 +491,6 @@ describe("EasingMenu — tier 2 gallery", () => {
     fireEvent.mouseOut(thumb);
     expect(getTrackPreview("L1", "opacity")).toBeNull();
   });
-
-  it("closing the menu clears an active hover preview", () => {
-    const { unmount } = renderMenu({});
-    openGallery();
-    fireEvent.mouseOver(screen.getByRole("button", { name: "Back In" }));
-    expect(getTrackPreview("L1", "opacity")).not.toBeNull();
-    unmount();
-    expect(getTrackPreview("L1", "opacity")).toBeNull();
-  });
 });
 
 describe("EasingMenu — elastic parameters (gallery view)", () => {
@@ -545,15 +560,6 @@ describe("EasingMenu — elastic parameters (gallery view)", () => {
     const next = editedTrack(onApply, trackWith(elasticIn), ["k0"], 1);
     expect(easingOf(next.value, "k0"))
       .toEqual({ kind: "Elastic", dir: "In", amplitude: 1.5, period: 0.45 });
-  });
-
-  it("closing the menu clears any leftover slider preview", () => {
-    const { unmount } = renderMenu({ track: trackWith(elastic) });
-    openGallery();
-    fireEvent.change(screen.getByRole("slider", { name: "Amplitude" }), { target: { value: "3" } });
-    expect(getTrackPreview("L1", "opacity")).not.toBeNull();
-    unmount();
-    expect(getTrackPreview("L1", "opacity")).toBeNull();
   });
 });
 

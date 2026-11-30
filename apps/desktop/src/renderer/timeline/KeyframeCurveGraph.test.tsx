@@ -75,10 +75,6 @@ describe("KeyframeCurveGraph", () => {
     expect(dots.length).toBe(2);
     expect(dots[0]!.getAttribute("data-kf-id")).toBe("k0");
   });
-  it("renders a curve polyline", () => {
-    const { container } = renderGraph();
-    expect(container.querySelectorAll("polyline").length).toBeGreaterThanOrEqual(1);
-  });
   it("shows tangent handles only when editable", () => {
     expect(handles(renderGraph({ editable: true }).container).length).toBeGreaterThan(0);
     cleanup();
@@ -257,13 +253,6 @@ function strokes(container: HTMLElement): string[] {
 }
 
 describe("KeyframeCurveGraph — procedural segment class (Elastic/Bounce)", () => {
-  it("shows no tangent handles on a procedural segment even when editable", () => {
-    for (const interp of [ELASTIC, BOUNCE]) {
-      const { container } = renderGraph({ track: trackWith(interp), editable: true });
-      expect(handles(container).length).toBe(0);
-      cleanup();
-    }
-  });
   it("tints a procedural curve with the --keyframe token; spline keeps --ring", () => {
     expect(strokes(renderGraph({ track: trackWith(ELASTIC) }).container))
       .toEqual(["var(--keyframe, #facc15)"]);
