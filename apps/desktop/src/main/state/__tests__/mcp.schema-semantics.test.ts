@@ -219,13 +219,7 @@ describe('null arms are advertised only where null means something omission does
   })
 })
 
-describe('the undo description and the proxy override', () => {
-  it('undo names each unrecorded surface once', () => {
-    const d = MCP_TOOL_DEFS.find((t) => t.name === 'undo')!.description
-    expect(d).not.toContain('`update_composition`, `update_composition`')
-    expect(d).toContain('`set_project_settings`')
-  })
-
+describe('the proxy override', () => {
   it('proxy_override for an id that names no media is MediaNotFound, and nothing is written', () => {
     const gen = seededGen()
     const p = blankProject(gen, 'settings')

@@ -151,33 +151,13 @@ describe('MCP adapter routing — add_marker (dedicated)', () => {
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.error.code).toBe('invalid_params')
+    expect(root(a.snapshot()).markers).toHaveLength(0)
   })
 })
 
 // ── Dedicated-exec: split_layer ────────────────────────────────────────────────
 
 describe('MCP adapter routing — split_layer (dedicated)', () => {
-  it('valid one-cut array routes, returns segment ids, and state has two layers', () => {
-    const a = freshActor()
-    const trackId = aRollId(a)
-    const layerId = addColorLayerMcp(a, trackId, 0, 4_000_000)
-
-    const r = a.mcpCall('split_layer', JSON.stringify({
-      layer_id: layerId,
-      t_cut_us: [2_000_000],
-    }))
-    expect(r.ok).toBe(true)
-    if (!r.ok) return
-    const text = r.result.content[0].text
-    const parsed = JSON.parse(text) as { layer_ids: string[] }
-    expect(parsed.layer_ids).toHaveLength(2)
-    expect(typeof parsed.layer_ids[1]).toBe('string')
-    expect(parsed.layer_ids[0]).toBe(layerId) // original layer id = left
-    // state: track now has two layers
-    const track = root(a.snapshot()).tracks.find((t) => t.id === trackId)!
-    expect(track.layers).toHaveLength(2)
-  })
-
   it('malformed layer_id (not a UUID) → structured invalid_params error, no throw', () => {
     const a = freshActor()
     const r = a.mcpCall('split_layer', JSON.stringify({

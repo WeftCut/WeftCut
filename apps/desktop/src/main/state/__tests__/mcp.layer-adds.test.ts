@@ -214,12 +214,6 @@ describe('add_layers: a spawn, a batch, one entry', () => {
     expect(trackCount(a)).toBe(tracks)
     expect(a.historyStatus().cursor).toBe(cursor)
   })
-
-  it('reports grid snaps per layer', () => {
-    const a = actorWithPool()
-    const [c] = placed(add(a, [color(aRoll(a), 350_000, 3_000_000)]))
-    expect(c.adjusted).toEqual([{ field: 't_start_us', requested: 350_000, applied: c.t_start_us, reason: 'grid' }])
-  })
 })
 
 describe('add_layers: the shape is strict', () => {

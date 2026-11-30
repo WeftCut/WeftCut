@@ -97,6 +97,7 @@ describe('no project open: every other tool refuses and commits nothing', () => 
     // Only the user trusts a project, and no per-Motif trust tool exists.
     for (const name of ['update_project_motif', 'approve_motif_proposal', 'publish_motif', 'delete_library_motif', 'rename_library_motif', 'project_trust_summary', 'trust_project', 'untrust_project', 'dismiss_project_trust', 'motif_trust_summary', 'trust_motif'])
       await expect(call(ts, name, {}), name).rejects.toBeInstanceOf(UnknownToolError)
+    await expect(call(ts, 'no_such_tool')).rejects.toBeInstanceOf(UnknownToolError)
     for (const name of gated) {
       const out = await call(ts, name, { reason: 'x', label: 'x', layer_id: 'x' })
       expect(out.isError, name).toBe(true)
@@ -116,11 +117,6 @@ describe('no project open: every other tool refuses and commits nothing', () => 
     }
     expect((await call(ts, 'read_project', { view: 'session' })).isError).toBeFalsy()
     expect((await call(ts, 'read_project', { view: 'effects' })).isError).toBeFalsy()
-  })
-
-  it('keeps an unknown tool the JSON-RPC unknown-tool error', async () => {
-    const { ts } = host()
-    await expect(call(ts, 'no_such_tool')).rejects.toThrow()
   })
 
   it('refuses every project resource but the app-scope ones', async () => {
