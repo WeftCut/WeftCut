@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type TestInfo } from '@playwright/test'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -30,7 +30,6 @@ const PRORES = path.resolve(MEDIA_DIR, 'test_1080p_30fps_prores.mov')
 // frame 15 exactly (snapFrameFloor(500000,30,1) = 500000 = frame 15 PTS).
 const CANVAS = { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1 }
 const SEEK_US = 500_000
-const FRAME_IDX = Math.round((SEEK_US * CANVAS.fpsNum) / (1_000_000 * CANVAS.fpsDen))
 const SSIM_FLOOR = 0.98
 
 // The generated 4K ProRes bench fixture (60 s, 3840×2160).
@@ -57,7 +56,25 @@ function parseSsimAll(stderr: string): number | null {
   return m ? Number(m[1]) : null
 }
 
-test('preview-sw: Compositor uses the ffmpeg engine\'s software lane for the NativeSw-routed ProRes clip + SSIM', async () => {
+interface PreviewFrameCapture {
+  pngBase64: string
+  positionUs: number
+  presentedCompositeCount: number
+  clip: {
+    boundFramePtsUs: number | null
+    boundFrameDurationUs: number | null
+    boundFrameSourceKey: string | null
+  } | null
+}
+
+/// Whether the frame bound for the captured pixels is the one whose display
+/// interval holds `targetUs`. Ring bounds alone do not say what was painted.
+const coversTarget = (clip: PreviewFrameCapture['clip'], targetUs: number): boolean => {
+  if (clip?.boundFramePtsUs == null || clip.boundFrameDurationUs == null) return false
+  return clip.boundFramePtsUs <= targetUs && targetUs < clip.boundFramePtsUs + Math.max(1, clip.boundFrameDurationUs)
+}
+
+test('preview-sw: Compositor uses the ffmpeg engine\'s software lane for the NativeSw-routed ProRes clip + SSIM', async ({}, testInfo: TestInfo) => {
   test.skip(!existsSync(PRORES), `ProRes fixture not found at ${PRORES} (set WEFTCUT_TEST_MEDIA)`)
   test.setTimeout(240_000)
   const PROJECT_PARENT = tmpDir('weftcut-e2e-preview-sw-proj-')
@@ -139,6 +156,7 @@ test('preview-sw: Compositor uses the ffmpeg engine\'s software lane for the Nat
       spriteBound: boolean
       spriteWidth: number
       spriteHeight: number
+      boundFramePtsUs: number | null
     } | null = null
 
     await test.step('P1 — active clip source is a live FfmpegSource (software lane) with the seeked frame decoded + bound', async () => {
@@ -149,9 +167,10 @@ test('preview-sw: Compositor uses the ffmpeg engine\'s software lane for the Nat
       // requestFrameAt, whose native session seeks to the target (ProRes is
       // intra) and decodes the frame. Re-seeking on every poll would restart
       // the debounce and starve setAnchorTime, so we seek once and poll
-      // read-only. Wait until the ring actually holds the SEEKED frame
-      // (ringLastPtsUs >= target) — the ring surfaces the nearest decoded frame
-      // while catching up, so an early poll would otherwise bind frame ~0.
+      // read-only. Wait until the ring holds the SEEKED frame AND the sprite
+      // is bound to it — the ring surfaces the nearest decoded frame while
+      // catching up, so a ring that already holds the target can still sit
+      // behind a sprite bound to an earlier frame.
       await page.evaluate(
         (us) => (window as { __weftcutTest: { weftcutSeekUs(us: number): void } }).__weftcutTest.weftcutSeekUs(us),
         SEEK_US,
@@ -161,12 +180,15 @@ test('preview-sw: Compositor uses the ffmpeg engine\'s software lane for the Nat
         ([id, target]) => {
           const p = (window as { __weftcutTest: { activeClipProbe(id?: string): {
             sourceKind: string; ringSize: number; ringLastPtsUs: number | null; spriteBound: boolean
+            boundFramePtsUs: number | null; boundFrameDurationUs: number | null
           } | null } }).__weftcutTest.activeClipProbe(id)
           if (!p) return null
           if (p.sourceKind !== 'sw') return null
           if (p.ringSize < 1) return null
           if (p.ringLastPtsUs == null || p.ringLastPtsUs < target) return null
           if (!p.spriteBound) return null
+          if (p.boundFramePtsUs == null || p.boundFrameDurationUs == null) return null
+          if (p.boundFramePtsUs > target || target >= p.boundFramePtsUs + Math.max(1, p.boundFrameDurationUs)) return null
           return p
         },
         [layerId, SEEK_US] as const,
@@ -194,25 +216,43 @@ test('preview-sw: Compositor uses the ffmpeg engine\'s software lane for the Nat
       const ffmpeg = ffmpegBin()
       test.skip(ffmpeg === null, 'ffmpeg not available on PATH (set FFMPEG or FFMPEG_DIR) — P2 skipped; P1 stands')
 
-      // Capture the LIVE composited preview frame at composition resolution.
-      const b64 = (await page.evaluate(
-        () => (window as { __weftcutTest: { capturePreviewFramePng(): Promise<string> } }).__weftcutTest.capturePreviewFramePng(),
-      )) as string
+      // Capture the LIVE composited preview frame at composition resolution,
+      // together with the identity of the clip frame bound for those pixels.
+      const capture = (await page.evaluate(
+        (id) => (window as { __weftcutTest: { capturePreviewFrame(layerId?: string): Promise<PreviewFrameCapture> } }).__weftcutTest.capturePreviewFrame(id),
+        layerId,
+      )) as PreviewFrameCapture
       const rendered = path.join(OUT_DIR, 'rendered.png')
-      writeFileSync(rendered, Buffer.from(b64, 'base64'))
+      writeFileSync(rendered, Buffer.from(capture.pngBase64, 'base64'))
+      const capturedTarget = coversTarget(capture.clip, SEEK_US)
+      if (!capturedTarget) {
+        await testInfo.attach('rendered', { path: rendered, contentType: 'image/png' })
+        await testInfo.attach('frame-diagnostics', {
+          body: Buffer.from(JSON.stringify({ targetUs: SEEK_US, capture: { ...capture, pngBase64: undefined }, probe }, null, 2)),
+          contentType: 'application/json',
+        })
+      }
+      expect(
+        capturedTarget,
+        `captured frame does not cover target ${SEEK_US}: ${JSON.stringify(capture.clip)}`,
+      ).toBe(true)
 
-      // Compare against the SAME source frame decoded by ffmpeg. The preview's
-      // NV12 (8-bit 4:2:0) downconvert of the 10-bit ProRes source means SSIM
-      // is < 1.0 by construction; the structural score must still clear 0.98.
-      // Robust to a ±1 sub-frame PTS-rounding discrepancy between the native
-      // seek and ffmpeg's frame index by taking the best of the target frame
-      // and its immediate neighbors (a garbage decode matches NONE at 0.98).
+      // Compare against the source frame the capture says was painted, decoded
+      // by ffmpeg. ProRes is intra-only, so ffmpeg's decode index is the
+      // presentation index. The preview's NV12 (8-bit 4:2:0) downconvert of
+      // the 10-bit source means SSIM is < 1.0 by construction; the structural
+      // score must still clear 0.98. The neighbours are scored for the failure
+      // message only: one of them winning names an off-by-one, not a pass.
+      const boundPtsUs = capture.clip!.boundFramePtsUs!
+      const idx = Math.round((boundPtsUs * CANVAS.fpsNum) / (1_000_000 * CANVAS.fpsDen))
       const scores: Array<{ idx: number; ssim: number | null }> = []
-      for (const idx of [FRAME_IDX - 1, FRAME_IDX, FRAME_IDX + 1].filter((n) => n >= 0)) {
-        const reference = path.join(OUT_DIR, `reference-${idx}.png`)
+      const references: string[] = []
+      for (const i of [idx - 1, idx, idx + 1].filter((n) => n >= 0)) {
+        const reference = path.join(OUT_DIR, `reference-${i}.png`)
+        references.push(reference)
         execFileSync(ffmpeg!, [
           '-y', '-i', PRORES,
-          '-vf', `select=eq(n\\,${idx})`,
+          '-vf', `select=eq(n\\,${i})`,
           '-vsync', '0', '-frames:v', '1', reference,
         ])
         const r = spawnSync(ffmpeg!, [
@@ -220,15 +260,25 @@ test('preview-sw: Compositor uses the ffmpeg engine\'s software lane for the Nat
           '-lavfi', '[0:v]format=yuv420p[a];[1:v]format=yuv420p[b];[a][b]ssim',
           '-f', 'null', '-',
         ], { encoding: 'utf8' })
-        scores.push({ idx, ssim: parseSsimAll(r.stderr) })
+        scores.push({ idx: i, ssim: parseSsimAll(r.stderr) })
       }
-      const best = scores.reduce<{ idx: number; ssim: number }>(
-        (acc, s) => (s.ssim != null && s.ssim > acc.ssim ? { idx: s.idx, ssim: s.ssim } : acc),
-        { idx: -1, ssim: -1 },
-      )
+      const bound = scores.find((sc) => sc.idx === idx)!
       // eslint-disable-next-line no-console
-      console.log(`[preview-sw] SSIM scores: ${JSON.stringify(scores)} → best=${JSON.stringify(best)}`)
-      expect(best.ssim, `SSIM below floor; scores=${JSON.stringify(scores)}`).toBeGreaterThanOrEqual(SSIM_FLOOR)
+      console.log(`[preview-sw] SSIM scores: ${JSON.stringify(scores)} → bound frame ${idx}`)
+      // Which source and composition time the pixels came from: a low score on
+      // every neighbour points at a different source before a different frame.
+      const identity = { source: capture.clip!.boundFrameSourceKey, positionUs: capture.positionUs, boundPtsUs }
+      if (bound.ssim == null || bound.ssim < SSIM_FLOOR) {
+        await testInfo.attach('rendered', { path: rendered, contentType: 'image/png' })
+        for (let i = 0; i < references.length; i++) {
+          await testInfo.attach(`reference-${scores[i]!.idx}`, { path: references[i]!, contentType: 'image/png' })
+        }
+        await testInfo.attach('frame-diagnostics', {
+          body: Buffer.from(JSON.stringify({ targetUs: SEEK_US, capture: { ...capture, pngBase64: undefined }, probe, scores }, null, 2)),
+          contentType: 'application/json',
+        })
+      }
+      expect(bound.ssim, `SSIM of bound frame ${idx} below floor; ${JSON.stringify(identity)} scores=${JSON.stringify(scores)}`).toBeGreaterThanOrEqual(SSIM_FLOOR)
     })
 
     // Renderer errors during the run are findings.

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 import type { AppSettings } from '../../src/shared/app-settings'
-import { GRID_DIVISIONS_MAX } from '../../src/shared/preview-grid'
+import { DEFAULT_PREVIEW_GRID, GRID_DIVISIONS_MAX } from '../../src/shared/preview-grid'
 import { driveExport, invokeCmd, launchApp, newProject, tmpDir } from './helpers/driver'
 
 const canvas = (page: Page) => page.locator('.pixi-preview-canvas')
@@ -81,9 +81,10 @@ test('Quick Actions toggles the grid; the preview bar edits columns, rows and ax
     await expect(toolbar).toBeVisible()
     await expectOneRowOfEqualControls(page)
     await expect.poll(async () => (await bar.boundingBox())!.height).toBe(baselineHeight)
-    await expect(toolbar.getByLabel('Columns', { exact: true })).toHaveValue('3')
-    await expect(toolbar.getByLabel('Rows', { exact: true })).toHaveValue('3')
-    await expectGridSpacing(page, 1 / 3, 1 / 3)
+    const { column_divisions: defaultColumns, row_divisions: defaultRows } = DEFAULT_PREVIEW_GRID
+    await expect(toolbar.getByLabel('Columns', { exact: true })).toHaveValue(String(defaultColumns))
+    await expect(toolbar.getByLabel('Rows', { exact: true })).toHaveValue(String(defaultRows))
+    await expectGridSpacing(page, 1 / defaultColumns, 1 / defaultRows)
 
     const columns = toolbar.getByLabel('Columns', { exact: true })
     const rows = toolbar.getByLabel('Rows', { exact: true })
