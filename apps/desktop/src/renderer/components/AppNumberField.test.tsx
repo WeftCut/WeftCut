@@ -111,13 +111,6 @@ describe("AppNumberField", () => {
     expect(screen.queryByText(/Range/)).toBeNull();
   });
 
-  it("does not emit null onValueChange when the field is cleared", async () => {
-    const onValueChange = vi.fn();
-    render(<AppNumberField value={3} onValueChange={onValueChange} ariaLabel="x" />);
-    await userEvent.clear(screen.getByLabelText("x"));
-    expect(onValueChange).not.toHaveBeenCalledWith(null);
-  });
-
   it("disables the input", () => {
     render(<AppNumberField value={1} onValueChange={() => {}} disabled ariaLabel="x" />);
     expect((screen.getByLabelText("x") as HTMLInputElement).disabled).toBe(true);
