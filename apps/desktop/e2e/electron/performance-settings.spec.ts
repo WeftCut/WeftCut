@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { launchApp, invokeCmd } from './helpers/driver';
 import type { AppSettings } from '../../src/shared/app-settings';
+import { CALIBRATION_FIXTURE_RECIPE } from '../../src/shared/calibration-fixture';
 import { PLAYBACK_CALIBRATION, playbackCalibrationRecommendation } from '../../src/shared/playback-calibration';
 import { DEFAULT_RESOURCE_POLICY } from '../../src/shared/resource-policy';
 
@@ -103,8 +104,9 @@ test('saving a test is separate from applying, restoring defaults retains it, an
     await expect(pane.getByTestId('performance-test-record')).toContainText('通过 5 路');
     await pane.getByRole('button', { name: '应用测试配置', exact: true }).click();
     await expect.poll(async () => (await read()).performance_policy?.decode).toBe('tested');
+    // Five sessions passed, each at the protocol's frame size.
     expect((await read()).performance?.preview_gpu_sessions).toBe(5);
-    expect((await read()).performance?.preview_gpu_pixel_area).toBe(5 * 3840 * 2160);
+    expect((await read()).performance?.preview_gpu_pixel_area).toBe(5 * PLAYBACK_CALIBRATION.width * PLAYBACK_CALIBRATION.height);
     const record = (await read()).performance_test_profile;
     await pane.getByRole('button', { name: '恢复默认值', exact: true }).click();
     await expect.poll(async () => (await read()).performance_policy?.decode).toBe('baseline');
@@ -161,15 +163,27 @@ test('benchmark cancellation and completion never silently modify budgets @seria
     await pane.getByRole('button', { name: '进行基准测试', exact: true }).click();
     await expect.poll(async () => (await status()).running, { timeout: 900_000, intervals: [1000] }).toBe(false);
     const manifest = JSON.parse(fs.readFileSync(path.join(cache, 'manifest.json'), 'utf8'));
-    expect(manifest).toMatchObject({ version: 1, codec: 'h264', width: 3840, height: 2160, fps: 60, durationUs: 20_000_000 });
+    // The prepared media is the protocol's clip, made by the current recipe.
+    const { codec, width, height, fps, durationUs } = PLAYBACK_CALIBRATION;
+    expect(manifest).toMatchObject({ version: CALIBRATION_FIXTURE_RECIPE.version, codec, width, height, fps, durationUs });
     expect(fs.statSync(path.join(cache, 'h264-4k60.mp4')).size).toBe(manifest.bytes);
     expect(fs.readdirSync(cache).filter(name => name.startsWith('.prepare-'))).toEqual([]);
     expect(await budgets()).toEqual(before);
     const report = (await status()).report;
-    if (report?.state === 'complete' && report.recommendation) {
-      await pane.getByRole('button', { name: '保存测试建议', exact: true }).click();
-      await expect.poll(async () => (await read()).performance_test_profile?.calibration).toEqual(report.recommendation);
+    // The run ends with an outcome: complete, or an error that says why (the
+    // test surface needs a GPU device a hosted runner may lack).
+    expect(['complete', 'error'], `the run ended as ${report?.state}`).toContain(report?.state);
+    if (report!.state === 'error') expect(report!.error, 'a failed run names its cause').toBeTruthy();
+    // A cell this runner could not measure (`invalid`) leaves no recommendation,
+    // nor does an error; the panel then offers nothing to save.
+    else expect(report!.recommendation ?? null).toEqual(playbackCalibrationRecommendation(report!.cells));
+    const save = pane.getByRole('button', { name: '保存测试建议', exact: true });
+    if (report!.recommendation) {
+      await save.click();
+      await expect.poll(async () => (await read()).performance_test_profile?.calibration).toEqual(report!.recommendation);
       expect(await budgets()).toEqual(before);
+    } else {
+      await expect(save).toHaveCount(0);
     }
   } finally { await page.evaluate(() => window.api.performanceCalibration.cancel()).catch(() => {}); await app.close(); }
 });

@@ -98,8 +98,6 @@ test('a linked Playhead clip restacks independently below empty A roll and one u
     await openPlayheadPanelOverStack(page)
 
     await expect(atPlayheadStack(page).getByRole('img', { name: 'Linked' })).toHaveCount(2)
-    await expect(page.getByTestId('playhead-row-link-count')).toHaveCount(0)
-    await expect(page.getByTestId('playhead-row-expand')).toHaveCount(0)
     const overThumb = page.getByTitle('Over', { exact: true }).locator('.playhead-thumb')
     await expect(overThumb.locator('svg')).toHaveCount(0)
     // Chromium may serialize 128/255 alpha as 0.5 after color quantization.

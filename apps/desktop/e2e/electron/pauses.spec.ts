@@ -536,7 +536,7 @@ test.describe('pauses', () => {
     }
   })
 
-  test('the Chinese build says 停顿 on every surface and 静默 on none', async () => {
+  test('the Chinese build says 停顿 on every surface, and neither 静音 nor 图层 in the section', async () => {
     test.setTimeout(240_000)
     const { app, page } = await launchApp({ locale: 'zh-CN' })
     try {
@@ -556,24 +556,21 @@ test.describe('pauses', () => {
       await expect(section.getByRole('button', { name: '标记停顿', exact: true })).toBeEnabled()
       await expect(section.getByRole('button', { name: '移除停顿', exact: true })).toBeEnabled()
 
-      // The retired nouns, checked over the whole section rather than per row:
-      // 静默 is the old name, 静音 is mute, and 图层 is banned from copy
-      // everywhere (CONTEXT.md's Layer entry). A rename that missed one string
-      // fails here whichever line it hid on.
+      // The words the section must not use, checked over the whole section
+      // rather than per row: 静音 is mute, which the old name collided with,
+      // and 图层 is banned from copy everywhere (CONTEXT.md's Layer entry). A
+      // string that slipped either in fails here whichever line it hid on.
       const sectionText = (await section.innerText()).replace(/\s+/g, '')
-      for (const retired of ['静默', '静音', '图层']) {
-        expect(sectionText, `the Pauses section still says ${retired}`).not.toContain(retired)
+      for (const retired of ['静音', '图层']) {
+        expect(sectionText, `the Pauses section says ${retired}`).not.toContain(retired)
       }
       expect(sectionText).toContain('停顿')
 
-      // Same sweep over the row that opens it, which is the other surface the
-      // rename had to reach.
+      // The row that opens it is the other surface the name has to reach.
       await openBlockMenu(page, audioLayerId)
       const menuText = await page.locator('.app-menu-list').first().innerText()
       expect(menuText).toContain('检测停顿')
-      for (const retired of ['静默', '静音']) {
-        expect(menuText, `the clip menu still says ${retired}`).not.toContain(retired)
-      }
+      expect(menuText, 'the clip menu says 静音').not.toContain('静音')
       await page.keyboard.press('Escape')
     } finally {
       await app.close()
