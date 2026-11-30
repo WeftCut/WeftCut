@@ -204,13 +204,17 @@ describe('diffProjects — classes', () => {
     const { a, tA, tB } = setup()
     const x = color(a, tA, 0, S)
     const y = color(a, tB, 0, S)
+    const z = color(a, tA, 2 * S, 3 * S)
+    const { composition_id: inside } = ok(a.dispatch('groups_create', { layers: [z], label: 'Intro' })) as { composition_id: Uuid }
     const before = a.snapshot()
     ok(a.dispatch('rename_track', { track: tA, label: 'Dialogue' }))
     const link = ok(a.dispatch('links_create', { layers: [x, y] })) as Uuid
+    ok(a.dispatch('groups_rename', { composition: inside, label: 'Outro' }))
     const cs = diffProjects(before, a.snapshot())
-    expect(cs.map((c) => [c.class, changeKind(c), c.ranges])).toEqual([['added', 'Link', []], ['modified', 'Track', []]])
+    expect(cs.map((c) => [c.class, changeKind(c), c.ranges])).toEqual([['added', 'Link', []], ['modified', 'Track', []], ['modified', 'Composition', []]])
     expect(cs[0].id).toEqual(entityKey('Link', link))
     expect(cs[1].details).toEqual([{ type: 'label' }])
+    expect(cs[2]).toMatchObject({ id: entityKey('Composition', inside), details: [{ type: 'label' }] })
   })
 })
 

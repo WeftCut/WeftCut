@@ -132,24 +132,31 @@ describe('markerShownEnd', () => {
 
 describe('marker projection work', () => {
   it('resolves all anchors in linear work and preserves region and hibernation semantics', () => {
-    const p = mkProject()
-    const c = root(p)
-    let idReads = 0
-    const layers = Array.from({ length: 100 }, (_, i) => {
-      const l = layer(`layer-${i}`, clipParams)
-      Object.defineProperty(l, 'id', { enumerable: true, get: () => { idReads++; return `layer-${i}` } })
-      return l
-    })
-    c.tracks = [track(layers)]
-    c.markers = Array.from({ length: 100 }, (_, i) => ({
-      ...marker({ layer: 'layer-99', src_us: i % 2 === 0 ? 1_500_000 : 2_000_000 }),
-      id: `marker-${i}`, t_us: 500_000, end_t_us: 1_800_000,
-    }))
-    const history = { cursor: 0, len: 1, can_undo: false, can_redo: false, holds_layer_anywhere: true }
-    const projected = buildProjectSummary(p, history, NEVER).compositions[c.id].markers
-    // Count entity reads, not machine-dependent elapsed time. Three full anchor
-    // searches per region used to make this grow as markers * layers.
-    expect(idReads).toBeLessThanOrEqual(4 * layers.length)
+    const LAYERS = 100
+    /** The summary of `markers` markers anchored to the last of LAYERS layers, counting layer id reads. */
+    const summarized = (markers: number) => {
+      const p = mkProject()
+      const c = root(p)
+      let idReads = 0
+      const layers = Array.from({ length: LAYERS }, (_, i) => {
+        const l = layer(`layer-${i}`, clipParams)
+        Object.defineProperty(l, 'id', { enumerable: true, get: () => { idReads++; return `layer-${i}` } })
+        return l
+      })
+      c.tracks = [track(layers)]
+      c.markers = Array.from({ length: markers }, (_, i) => ({
+        ...marker({ layer: `layer-${LAYERS - 1}`, src_us: i % 2 === 0 ? 1_500_000 : 2_000_000 }),
+        id: `marker-${i}`, t_us: 500_000, end_t_us: 1_800_000,
+      }))
+      const history = { cursor: 0, len: 1, can_undo: false, can_redo: false, holds_layer_anywhere: true }
+      const projected = buildProjectSummary(p, history, NEVER).compositions[c.id].markers
+      return { c, projected, idReads }
+    }
+    const one = summarized(1)
+    const { c, projected, idReads } = summarized(100)
+    // Count entity reads, not machine-dependent elapsed time: anchors resolve
+    // through one index, so more markers read no more ids.
+    expect(idReads).toBe(one.idReads)
     for (let i = 0; i < projected.length; i++) {
       expect(projected[i].hibernating).toBe(i % 2 !== 0)
       expect(projected[i].end_t_us).toBe(i % 2 === 0 ? 1_000_000 : 1_800_000)
