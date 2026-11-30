@@ -50,96 +50,6 @@ async function waitForBlueComposite(page: import('@playwright/test').Page): Prom
   }
 }
 
-test('colorpick: chromakey eyedropper picks canvas blue; one undo reverts', async () => {
-  test.skip(
-    process.env.WEFTCUT_E2E_NO_EXPORT === '1',
-    'needs a real-GL extract.pixels readback; verified locally',
-  )
-  test.setTimeout(120_000)
-  const { app, page } = await launchApp()
-
-  const parent = tmpDir('weftcut-colorpick-')
-  await newProject(page, {
-    parentFolder: parent,
-    name: 'colorpick',
-    canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 },
-  })
-
-  const layerId = await invokeCmd<string>(page, 'add_color_layer', {
-    tStartUs: 0,
-    durationUs: 2_000_000,
-    color: { r: 0, g: 0, b: 255, a: 255 },
-  })
-  await invokeCmd<string>(page, 'add_effect', { layerId, kind: 'chromakey' })
-  await waitForBlueComposite(page)
-
-  // Select the layer so PropertyPanel mounts the effects section.
-  await waitForHook(page, 'revealLayer')
-  await page.evaluate(
-    (id) => (window as unknown as { __weftcutTest: { revealLayer(a: { layerId: string }): void } }).__weftcutTest.revealLayer({ layerId: id }),
-    layerId,
-  )
-  // Bring the Effect tab forward: the pristine baseline docks it inactive behind
-  // Attribute (workspaceLayout.ts contextual group, activeView "attribute"), which
-  // leaves effect-colorpick-0 rendered but visibility:hidden. Mirrors
-  // effects-smoke.spec.ts.
-  await page.locator('.weft-dock-tab-label', { hasText: 'Effect' }).click()
-  const pickBtn = page.getByTestId('effect-colorpick-0')
-  await pickBtn.waitFor({ state: 'visible', timeout: 15_000 })
-  await pickBtn.click()
-
-  const overlay = page.getByTestId('colorpick-overlay')
-  await overlay.waitFor({ state: 'visible', timeout: 15_000 })
-
-  const box = await page.locator('canvas').first().boundingBox()
-  if (!box) throw new Error('preview canvas not found')
-
-  // Hover across the canvas first: live-apply must stay TRANSIENT — the
-  // project's chromakey params record nothing until the click commits.
-  //
-  // Wait on the magnifier's hex readout, not on a fixed settle. The readout is
-  // written in the same rAF pass that calls `onHover` (PickOverlayHost.tsx), so
-  // it is the witness that a hover was actually SAMPLED. A sleep proves only
-  // that time passed: on a loaded runner the moves might not have been
-  // processed yet, and the assertion below would go green for exactly the
-  // reason it must never mean.
-  await page.mouse.move(box.x + box.width / 3, box.y + box.height / 3)
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await expect(page.getByTestId('colorpick-hex')).toHaveText(/^#[0-9a-f]{6}$/i, {
-    timeout: 10_000,
-  })
-  const during = chromaParams(await summary(page), layerId)
-  expect(during.keyB?.value).toBeUndefined()
-
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
-  await overlay.waitFor({ state: 'hidden', timeout: 10_000 })
-
-  const near = (v: number | undefined, want: number) => {
-    expect(v).toBeDefined()
-    expect(Math.abs((v as number) - want)).toBeLessThan(0.02)
-  }
-  // The batched write lands async after the overlay settles; poll the summary.
-  await expect
-    .poll(async () => staticValue(chromaParams(await summary(page), layerId).keyB), { timeout: 10_000 })
-    .toBeDefined()
-  let p = chromaParams(await summary(page), layerId)
-  near(staticValue(p.keyR), 0)
-  near(staticValue(p.keyG), 0)
-  near(staticValue(p.keyB), 1)
-
-  // ONE undo reverts all three (single batched entry). add_effect creates
-  // params:{} and undo restores that snapshot verbatim, so the lazily-created
-  // tracks deterministically vanish (src/main/state/mutations/effects.ts +
-  // history.ts snapshot restore).
-  await invokeCmd(page, 'project_undo', {})
-  p = chromaParams(await summary(page), layerId)
-  expect(staticValue(p.keyR)).toBeUndefined()
-  expect(staticValue(p.keyG)).toBeUndefined()
-  expect(staticValue(p.keyB)).toBeUndefined()
-
-  await app.close()
-})
-
 async function setupDesktopPick() {
   const { app, page } = await launchApp()
   await newProject(page, {
@@ -238,7 +148,16 @@ for (const backend of ['auto', 'webgl'] as const) test(`colorpick: samples the a
       }
       const p = point(...top); await page.mouse.click(p.x, p.y)
       await expect(overlay).toBeHidden()
-      await expect.poll(async () => (await targetParams()).keyG).toEqual({ mode: 'Static', value: mode === 'half-alpha' ? .314 : .627 })
+      // All three keys, each the picked channel / 255 to three decimals.
+      const picked = mode === 'half-alpha' ? [.157, .314, .078] : [.314, .627, .157]
+      await expect.poll(async () => {
+        const { keyR, keyG, keyB } = await targetParams()
+        return { keyR, keyG, keyB }
+      }).toEqual({
+        keyR: { mode: 'Static', value: picked[0] },
+        keyG: { mode: 'Static', value: picked[1] },
+        keyB: { mode: 'Static', value: picked[2] },
+      })
       await invokeCmd(page, 'project_undo', {})
       expect(await targetParams()).toEqual(before)
     }

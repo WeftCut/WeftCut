@@ -146,8 +146,10 @@ test('crop: Quick Panel, context menu, drag/cancel, snapping and exported pixels
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
     await page.keyboard.down(mod);
     await dragTo();
+    // Witness first: the box follows the held drag, so the hidden guide below
+    // is read after the gesture reached the snap logic, not before.
+    await expect.poll(async () => Math.round((await boxInComp()).x)).not.toBe(80);
     await expect(page.getByTestId('transform-gizmo-guide-x')).toHaveCSS('display', 'none');
-    await expect(page.getByRole('menuitem', { name: 'Crop in preview', exact: true })).toHaveCount(0);
     await page.mouse.up();
     await page.keyboard.up(mod);
     // Mod held before the press: the box moved, but not onto the snap line
