@@ -73,10 +73,18 @@ test('All Tracks reorders a whole populated track between A/B, with menu, cancel
     await page.mouse.move(x, from.y + from.height / 2)
     await page.mouse.down()
     await page.mouse.move(x, top.y + 2, { steps: 10 })
+    await expect(row(page, id)).toHaveAttribute('data-reordering', 'true')
     await page.keyboard.press('Escape')
+    await expect(row(page, id)).not.toHaveAttribute('data-reordering', 'true')
+    await expect(page.getByTestId('track-reorder-indicator')).toHaveCount(0)
     await page.mouse.up()
-    expect((await summary(page)).tracks).toEqual(bottom.tracks)
-    expect((await summary(page)).history.len).toBe(bottom.history.len)
+    // A later command is the witness that the release was processed: a drop the
+    // release still committed would land in history before the marker does.
+    const witness = await invokeCmd<string>(page, 'add_marker', { tUs: 0 })
+    await expect.poll(async () => (await rootSummary<{ markers: Array<{ id: string }> }>(page)).markers.some((m) => m.id === witness)).toBe(true)
+    const afterCancel = await summary(page)
+    expect(afterCancel.tracks).toEqual(bottom.tracks)
+    expect(afterCancel.history.len, 'the cancelled drag committed nothing').toBe(bottom.history.len + 1)
 
     // Quick Actions is hidden while the timeline is maximized.
     await page.keyboard.press('Shift+T')
@@ -104,12 +112,15 @@ test('Move to a new track reveals the new row without losing selection or the ho
     await toggle(page).click()
     const viewport = page.getByTestId('timeline-track-viewport')
     await row(page, id).getByTestId('track-header').scrollIntoViewIfNeeded()
-    const left = await viewport.evaluate(el => { el.scrollLeft = 80; return el.scrollLeft })
+    // The scroll event is the witness that the deliberate scroll has been
+    // dispatched before opening a menu whose contract is to close when its
+    // viewport scrolls. Armed before the write, so it cannot be missed.
+    const left = await viewport.evaluate(el => new Promise<number>(resolve => {
+      el.addEventListener('scroll', () => resolve(el.scrollLeft), { once: true })
+      el.scrollLeft = 80
+    }))
     expect(left).toBeGreaterThan(0)
     expect(await viewport.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
-    // Let the deliberate scroll finish publishing before opening a menu whose
-    // contract is to close when its viewport scrolls.
-    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
     const sourceBox = (await row(page, id).getByTestId('track-header').boundingBox())!
     // A real right click in the visible part of the long clip. Locator.click
     // would first scroll the clip's offscreen left edge into view.
@@ -129,11 +140,12 @@ test('Move to a new track reveals the new row without losing selection or the ho
     const grip = (await row(page, newTrack.id).getByTestId('track-reorder-grip').boundingBox())!
     const bounds = (await viewport.boundingBox())!
     const x = grip.x + grip.width / 2
+    const scrollTopBeforeDrag = await viewport.evaluate(el => el.scrollTop)
     await page.mouse.move(x, grip.y + grip.height / 2)
     await page.mouse.down()
     await page.mouse.move(x, bounds.y + bounds.height - 2, { steps: 8 })
-    await expect.poll(() => viewport.evaluate(el => el.scrollTop)).toBeGreaterThan(200)
     await expect.poll(() => viewport.evaluate(el => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop))).toBeLessThan(2)
+    expect(await viewport.evaluate(el => el.scrollTop), 'the held pointer scrolled the list').toBeGreaterThan(scrollTopBeforeDrag)
     await page.mouse.up()
     await expect.poll(async () => (await summary(page)).tracks[0]!.id).toBe(newTrack.id)
     expect(await viewport.evaluate(el => el.scrollLeft)).toBe(left)

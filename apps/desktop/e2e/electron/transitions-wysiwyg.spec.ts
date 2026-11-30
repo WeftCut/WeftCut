@@ -32,6 +32,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { PNG } from 'pngjs'
+import { defaultCompositionSettings } from '../../src/main/state/model'
 import { launchApp, newProject, invokeCmd, driveExport, tmpDir, rootSummary } from './helpers/driver'
 
 // ── Composition + timeline shape ─────────────────────────────────────────────
@@ -48,6 +49,8 @@ const WINDOW_START_US = CUT_US - TRANSITION_US // BLUE's post-add start
 const RED = { r: 255, g: 0, b: 0 }
 const BLUE = { r: 0, g: 0, b: 255 }
 const MIX = { r: 128, g: 0, b: 128 } // mix(RED, BLUE, 0.5) in encoded space
+/// What the frame shows where no layer draws: the composition's background.
+const BACKGROUND = (({ r, g, b }) => ({ r, g, b }))(defaultCompositionSettings().background)
 const TOL = 40
 
 // Sampled composition times: window midpoint (progress exactly 0.5) plus one
@@ -78,10 +81,17 @@ interface Variant {
   name: string
   kind: 'Crossfade' | 'Wipe' | 'Slide'
   direction?: 'left' | 'right' | 'up' | 'down'
+  /// The incoming BLUE layer's width when it is not the full canvas. A Color
+  /// layer is drawn from the composition origin (`ColorSprite`), so a narrower
+  /// one leaves the frame's right side to the background.
+  incomingWidth?: number
   mid: FrameExpectation
+  /// The after-window frame when it is not all BLUE.
+  after?: FrameExpectation
 }
 
-// before/after are kind-independent (outside the window): all-RED / all-BLUE.
+// before/after are kind-independent (outside the window): all-RED / all-BLUE,
+// unless a variant's narrower incoming layer names its own after frame.
 const EXPECT_BEFORE = uniform(RED)
 const EXPECT_AFTER = uniform(BLUE)
 
@@ -253,8 +263,19 @@ const VARIANTS: Variant[] = [
   // right edge ⇒ right half BLUE at p = 0.5.
   { name: 'wipe-left', kind: 'Wipe', direction: 'left', mid: halves(RED, BLUE) },
   // Slide left: incoming enters from the right edge moving left ⇒ its left
-  // edge sits at center at p = 0.5 — same half/half geometry.
-  { name: 'slide-left', kind: 'Slide', direction: 'left', mid: halves(RED, BLUE) },
+  // edge sits at center at p = 0.5. On a full-frame BLUE that is the same
+  // half/half picture a Wipe draws, so the incoming layer here is BLUE over
+  // the frame's LEFT half only: slid half a frame right, that half covers the
+  // right side at p = 0.5, while a Wipe would reveal the incoming layer in
+  // place there and show its empty right side instead.
+  {
+    name: 'slide-left',
+    kind: 'Slide',
+    direction: 'left',
+    incomingWidth: CANVAS.width / 2,
+    mid: halves(RED, BLUE),
+    after: halves(BLUE, BACKGROUND),
+  },
 ]
 
 for (const variant of VARIANTS) {
@@ -292,6 +313,7 @@ for (const variant of VARIANTS) {
         color: { ...BLUE, a: 255 },
         tStartUs: CUT_US,
         durationUs: CUT_US,
+        ...(variant.incomingWidth !== undefined ? { width: variant.incomingWidth } : {}),
       })
 
       mcp = await connectMcp(page)
@@ -333,7 +355,7 @@ for (const variant of VARIANTS) {
       const want: Record<TimeName, FrameExpectation> = {
         before: EXPECT_BEFORE,
         mid: variant.mid,
-        after: EXPECT_AFTER,
+        after: variant.after ?? EXPECT_AFTER,
       }
 
       // ── Preview leg ────────────────────────────────────────────────────────
