@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { Animated, Layer, LayerParams, Marker, MediaItem, Rgba, Track } from './model'
 import {
-  layerKind, deriveTrackKindLabel, layerColorHint, hslToHex, markerColorHint, markerHibernating, markerShownEnd, mediaLabel, layerParamsView,
+  deriveTrackKindLabel, layerColorHint, hslToHex, markerColorHint, markerHibernating, markerShownEnd, mediaLabel, layerParamsView,
   buildProjectSummary,
 } from './summary'
 import { seededGen } from './ids'
@@ -41,10 +41,7 @@ describe('layerColorHint (commands/mod.rs:629)', () => {
   })
 })
 
-describe('layerKind / deriveTrackKindLabel', () => {
-  it('layerKind returns the discriminant', () => {
-    expect(layerKind(color({ r: 0, g: 0, b: 0, a: 255 }))).toBe('Color')
-  })
+describe('deriveTrackKindLabel', () => {
   it('a track with a visual layer is "Video"', () => {
     expect(deriveTrackKindLabel(track([layer('a', color({ r: 0, g: 0, b: 0, a: 255 }))]))).toBe('Video')
   })

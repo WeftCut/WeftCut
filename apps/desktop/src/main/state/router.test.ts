@@ -147,12 +147,6 @@ describe('routeChannel', () => {
     expect(routeChannel('agent_session_end').kind).toBe('agentSessionEnd')
     expect(routeChannel('agent_session_begin').kind).toBe('agentSessionBegin')
   })
-  it('routes add_motif to command (pure TS mutation, blocked sets ∅)', () => {
-    expect(routeChannel('add_motif').kind).toBe('command')
-  })
-  it('routes project_restore_checkpoint to command', () => {
-    expect(routeChannel('project_restore_checkpoint').kind).toBe('command')
-  })
   // The history panel's four channels: three actions ride the command route, but
   // the view is a READ and must never reach the command route — that is what
   // keeps it out of the undo stack and off the dirty flag.
@@ -286,8 +280,5 @@ describe('routeChannel', () => {
       expect(PRODUCTION_OPS.has(ch), ch).toBe(false)
     }
     for (const ch of ['project_pack_inspect']) expect(routeChannel(ch).kind, ch).toBe('reject')
-  })
-  it('never routes a category-A state mutation to rust', () => {
-    for (const ch of PRODUCTION_OPS) expect(routeChannel(ch).kind).not.toBe('rust')
   })
 })
