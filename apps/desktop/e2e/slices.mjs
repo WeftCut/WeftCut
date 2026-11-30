@@ -153,7 +153,6 @@ export const SKIP_ON = {
     "driver-diagnostics.spec.ts",
     "edit-latency.spec.ts",
     "fs-guard.spec.ts",
-    "ipc-handlers.spec.ts",
   ],
 };
 
