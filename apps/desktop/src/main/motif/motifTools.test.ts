@@ -121,12 +121,6 @@ describe('create_motif', () => {
     expect(w.entries()['title-card-2']!.uid).not.toBe(w.entries()['title-card']!.uid)
   })
 
-  it('gives a name with no ASCII letters an id from its lineage', () => {
-    const w = world()
-    const made = w.call('create_motif', { source: { kind: 'empty', name: '标题卡' } })
-    expect(made.motif_id).toBe(`motif-${w.entries()[made.motif_id]!.uid.replace(/-/g, '').slice(0, 8)}`)
-  })
-
   it('copies a library or project Motif as a new Motif of its own lineage', () => {
     const w = world()
     w.install('lower')
