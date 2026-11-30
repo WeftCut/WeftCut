@@ -11,6 +11,8 @@ import {
   SILENCE_DB,
 } from "../state/masterMeterStore";
 import { AUDIO_ROLES, type AudioRole, type RoleMixView } from "../ipc";
+import { getUiScale } from "../settings/layoutTheme";
+import { UI_METRICS } from "../settings/uiMetrics";
 
 const { setRoleGain, updateRoleFlags } = vi.hoisted(() => ({
   setRoleGain: vi.fn().mockResolvedValue(undefined),
@@ -133,11 +135,15 @@ function publishRoleLevels(levels: Partial<Record<AudioRole, number>>) {
   publishRoleMeters(samples);
 }
 
-/// The console is the same Panel at a content width above the layout threshold.
+/// The content width at which the Panel switches to the console, in client
+/// pixels at the current UI scale, read off the product's own threshold.
+const consoleMinWidth = () => UI_METRICS.mixerConsoleMinWidth * getUiScale();
+
+/// The console is the same Panel at the narrowest content width that gets it.
 function renderConsole(
   onMutated: () => Promise<void> = vi.fn().mockResolvedValue(undefined),
 ) {
-  withWidth(500);
+  withWidth(consoleMinWidth());
   render(<RoleMixerPanel onMutated={onMutated} />);
 }
 
@@ -231,13 +237,13 @@ describe("RoleMixerPanel", () => {
     expect(setRoleGain).not.toHaveBeenCalled();
   });
 
-  it("presents the console layout when wide", () => {
+  it("presents the console layout from the console threshold up", () => {
     renderConsole();
     expect(screen.getByRole("region", { name: "Mixer" }).className).toContain("mixer-panel--console");
   });
 
-  it("presents the narrow card layout when narrow", () => {
-    withWidth(240);
+  it("presents the narrow card layout below the console threshold", () => {
+    withWidth(consoleMinWidth() - 1);
     const root = () => screen.getByRole("region", { name: "Mixer" });
     render(<RoleMixerPanel onMutated={vi.fn().mockResolvedValue(undefined)} />);
     expect(root().className).toContain("mixer-panel--cards");
@@ -410,7 +416,7 @@ describe("RoleMixerPanel — implied mute", () => {
       return { text: el.textContent, className: el.className };
     };
 
-    withWidth(240);
+    withWidth(consoleMinWidth() - 1);
     render(<RoleMixerPanel onMutated={vi.fn().mockResolvedValue(undefined)} />);
     const onTheCard = badge();
     cleanup();

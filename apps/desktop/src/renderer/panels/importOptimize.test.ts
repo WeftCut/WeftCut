@@ -87,7 +87,7 @@ describe("codecDisplayName", () => {
     expect(codecDisplayName("mpeg2video")).toBe("MPEG-2");
   });
   it("uppercases unknown, handles null", () => {
-    expect(codecDisplayName("dnxhd")).toBe("DNxHD");
+    expect(codecDisplayName("cfhd")).toBe("CFHD");
     expect(codecDisplayName(null)).toBe("未知");
   });
 });
