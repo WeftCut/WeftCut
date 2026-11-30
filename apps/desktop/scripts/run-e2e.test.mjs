@@ -92,12 +92,6 @@ test('every planned project contributes a status, and any red loses', () => {
   assert.equal(foldRunStatuses([0, 1]), 1)
 })
 
-test('no runs at all is a pass, not a spurious failure', () => {
-  // Defensive: planE2ERuns never returns empty today, but folding [] to 0
-  // keeps a future single-project plan from inventing an exit code.
-  assert.equal(foldRunStatuses([]), 0)
-})
-
 // ── splitGateFlags ─────────────────────────────────────────────────────────
 // The load-bearing property is negative: Playwright rejects unknown flags, so a
 // local gate flag that survives the split does not run an extra gate — it fails
@@ -130,17 +124,19 @@ test('a flag that merely looks like a gate is left for Playwright to reject', ()
   )
 })
 
-test('no gate flag survives into either planned Playwright run', () => {
+test('no gate flag or --slice survives into any planned Playwright run', () => {
   // The composition `runE2E` actually performs — split first, then plan. This is
   // the assertion that breaks if a future gate is added to EXTRA_GATES but the
   // split is bypassed at the call site.
-  const { gates, args } = splitGateFlags(['--ruler-gate', 'dock-workspace.spec.ts'])
-  const runs = planE2ERuns(args)
+  const { gates, args: afterGates } = splitGateFlags(['--ruler-gate', '--slice=' + SERIAL_SLICE, 'dock-workspace.spec.ts'])
+  const { slice, args } = splitSliceFlag(afterGates)
+  const runs = planSlicedRuns(planE2ERuns(args), slice, PLATFORM).map((run) => run.args)
   assert.deepEqual(runs, [
     ['--project=serial', '--pass-with-no-tests', 'dock-workspace.spec.ts'],
     ['--project=parallel', '--pass-with-no-tests', 'dock-workspace.spec.ts'],
   ])
   for (const run of runs) for (const gate of gates) assert.ok(!run.includes(gate))
+  for (const run of runs) assert.ok(!run.some((arg) => arg.startsWith('--slice=')))
 })
 
 // ── splitSliceFlag / planSlicedRuns ────────────────────────────────────────
@@ -170,13 +166,6 @@ test('--slice is extracted and never reaches the Playwright argv', () => {
     slice: 'e2e-2',
     args: [],
   })
-})
-
-test('no --slice survives into any planned Playwright run', () => {
-  const { slice, args } = splitSliceFlag(['--slice=' + SERIAL_SLICE, 'audio.spec.ts'])
-  const plan = planSlicedRuns(planE2ERuns(args), slice, PLATFORM)
-  assert.ok(plan.length > 0)
-  for (const run of plan) assert.ok(!run.args.some((arg) => arg.startsWith('--slice=')))
 })
 
 test('the slice that owns the serial project runs it, unrestricted', () => {

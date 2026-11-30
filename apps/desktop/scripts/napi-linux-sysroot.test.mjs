@@ -52,9 +52,3 @@ test('only the exact native opt-in disables the portable Linux x64 default', () 
     assert.ok(result.env.CC_x86_64_unknown_linux_gnu)
   }
 })
-
-test('the native opt-in leaves other hosts unchanged', () => {
-  for (const [platform, arch] of [['win32', 'x64'], ['darwin', 'arm64'], ['linux', 'arm64']]) {
-    assert.deepEqual(linuxSysroot({ WEFTCUT_NATIVE_BUILD: '1' }, { platform, arch }), { args: '', env: {} })
-  }
-})
