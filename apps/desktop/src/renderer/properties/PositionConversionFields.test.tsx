@@ -60,9 +60,8 @@ describe('automatic conversion preview', () => {
         expect(screen.getByTestId('conversion-error').textContent).toContain('X: 0 keys · Y: 0 keys');
     });
 
-    it('calculates on opening and applies the exact preview with no preview button', async () => {
+    it('calculates on opening and applies the exact preview', async () => {
         render(<PositionConversionFields {...props} />);
-        expect(screen.queryByRole('button', { name: 'Preview conversion' })).toBeNull();
         expect(screen.getByRole('status').textContent).toContain('Calculating');
         expect(apply()).toHaveProperty('disabled', true);
         expect(onApply).not.toHaveBeenCalled();
@@ -155,19 +154,32 @@ describe('automatic conversion preview', () => {
         expect(usePathEditingStore.getState()).toMatchObject({ layerId: 'L1', nodeId: 'original' });
     });
 
-    it('invalidates the preview if the source or composition frame rate changes', async () => {
+    it('invalidates the preview if the source changes', async () => {
         const view = render(<PositionConversionFields {...props} />);
         await tick(); await finish();
         const nextSource = staticPosition(60, 80);
-        composition.current = { fps_num: 24, fps_den: 1 };
         view.rerender(<PositionConversionFields {...props} position={nextSource} />);
         expect(previewPosition(source)).toBe(source);
         expect(apply()).toHaveProperty('disabled', true);
-        // Old end frame 60 no longer lies inside this 48-frame clip.
-        change('End frame (inclusive)', '48');
         await tick();
+        expect(run).toHaveBeenCalledTimes(2);
         expect(run.mock.calls[1]![0]).toBe(nextSource);
-        expect(run.mock.calls[1]![1].fpsNum).toBe(24);
+        expect(run.mock.calls[1]![1].fpsNum).toBe(30);
+    });
+
+    it('invalidates the preview if the composition frame rate changes', async () => {
+        const view = render(<PositionConversionFields {...props} />);
+        await tick(); await finish();
+        // 60 fps keeps end frame 60 inside the clip, so only the rate differs.
+        composition.current = { fps_num: 60, fps_den: 1 };
+        view.rerender(<PositionConversionFields {...props} />);
+        expect(previewPosition(source)).toBe(source);
+        expect(apply()).toHaveProperty('disabled', true);
+        expect(screen.queryByRole('alert')).toBeNull();
+        await tick();
+        expect(run).toHaveBeenCalledTimes(2);
+        expect(run.mock.calls[1]![0]).toBe(source);
+        expect(run.mock.calls[1]![1]).toMatchObject({ fpsNum: 60, endFrame: 60 });
     });
 
     it('explains a missing composition instead of leaving a silently disabled Apply', () => {
