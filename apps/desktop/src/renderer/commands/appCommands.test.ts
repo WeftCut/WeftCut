@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 // `cyclePlaybackResolution` is the one command in this file that COMMITS,
 // and committing means IPC, which a node-env unit test has no bridge for.
@@ -24,6 +24,7 @@ import { useCompositionAnchorStore } from '../state/compositionAnchorStore';
 import en from "../i18n/locales/en-US";
 import { summaryFixture } from "../testing/summaryFixture";
 import { useProjectTrust } from "../motifs/projectTrust";
+import { defaultTransitionDurationUs } from "../timeline/transitions";
 
 const noop = () => {};
 
@@ -65,7 +66,14 @@ function resolveKey(obj: unknown, dotted: string): unknown {
 }
 
 describe("buildAppCommands", () => {
-  it("derives one command per handled ActionId, excluding openSearchPalette", () => {
+  it("derives one command per handled ActionId", () => {
+    const ids = buildAppCommands(handlers, menu, flags).map((d) => d.id);
+    for (const id of Object.keys(handlers)) {
+      if (id !== "openSearchPalette") expect(ids).toContain(id);
+    }
+  });
+
+  it("leaves out openSearchPalette and the Timeline's link op, without duplicates", () => {
     const defs = buildAppCommands(handlers, menu, flags);
     const ids = defs.map((d) => d.id);
     expect(ids).toContain("save");
@@ -471,6 +479,11 @@ describe("buildAppCommands", () => {
         (d) => d.id === "applyDefaultTransition",
       )!.enabled!();
 
+    // The default duration at the seeded composition's 30 fps; read once the
+    // eval module the frame grid needs is loaded.
+    let d = 0;
+    beforeAll(() => { d = defaultTransitionDurationUs(30, 1); });
+
     afterEach(() => {
       useProjectStore.getState().apply(null);
     });
@@ -479,16 +492,16 @@ describe("buildAppCommands", () => {
       expect(predicate()).toBe(false);
     });
 
-    it("is enabled when two visual layers touch on one track (each exactly the 1 s default long — d ≤ min is inclusive)", () => {
+    it("is enabled when two visual layers touch on one track (each exactly the default long — d ≤ min is inclusive)", () => {
       seed([
-        track("t1", [layer("a", 0, 1_000_000), layer("b", 1_000_000, 2_000_000)]),
+        track("t1", [layer("a", 0, d), layer("b", d, 2 * d)]),
       ]);
       expect(predicate()).toBe(true);
     });
 
     it("is disabled when a participant is shorter than the default duration (kernel eligibility, ADR 0048)", () => {
       seed([
-        track("t1", [layer("a", 0, 500_000), layer("b", 500_000, 2_000_000)]),
+        track("t1", [layer("a", 0, d - 1), layer("b", d - 1, 3 * d)]),
       ]);
       expect(predicate()).toBe(false);
     });
@@ -504,8 +517,9 @@ describe("buildAppCommands", () => {
     });
 
     it("is disabled when visual layers merely gap", () => {
+      // Both long enough for the default: only the gap can disable it.
       seed([
-        track("t1", [layer("a", 0, 900_000), layer("b", 1_000_000, 2_000_000)]),
+        track("t1", [layer("a", 0, d), layer("b", d + 100_000, 2 * d + 100_000)]),
       ]);
       expect(predicate()).toBe(false);
     });

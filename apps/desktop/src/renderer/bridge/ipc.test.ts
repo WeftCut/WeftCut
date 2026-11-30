@@ -21,8 +21,10 @@ it('returns the original command value only after the receipt reaches the view',
   vi.stubGlobal('window', { api: { backend: { invokePublished } } });
   let returned = false;
   const result = invoke('add_color_layer').then(value => { returned = true; return value; });
-  await Promise.resolve(); await Promise.resolve();
+  // A whole task turn: far more than an invoke without the barrier needs to resolve.
+  await new Promise(resolve => setTimeout(resolve));
   expect(returned).toBe(false);
+  expect(view).toBe('before');
   snapshot.resolve({ version, viewId: 1, summary: 'edited' });
   expect(await result).toEqual({ id: 'new-layer' });
   expect(view).toBe('edited');
