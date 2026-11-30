@@ -57,8 +57,8 @@ describe("UnsupportedClipCard", () => {
     expect(screen.queryByRole("button", { name: "Switch to Standard" })).toBeNull();
   });
 
-  it("shows the Generate-proxy button regardless of component availability, and generates a proxy + sets the override on click", async () => {
-    useDecodeComponentStore.setState({ available: false });
+  it.each([true, false])("shows the Generate-proxy button with the ffmpeg component available=%s, and generates a proxy + sets the override on click", async (available) => {
+    useDecodeComponentStore.setState({ available });
     render(<UnsupportedClipCard mediaId={MEDIA_ID} />);
 
     const button = screen.getByTestId("unsupported-generate-proxy");

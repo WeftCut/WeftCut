@@ -9,6 +9,8 @@ const conform = vi.hoisted(() => {
   }
   return {
     pending: [] as PendingRead[],
+    /// `ConformSource.open` calls so far: proves an open has reached the gate.
+    opens: 0,
     /// When set, `ConformSource.open` parks on it — lets a test land dispose()
     /// inside the open's in-flight window.
     openGate: null as Promise<void> | null,
@@ -20,6 +22,7 @@ vi.mock("./conformSource", () => ({
     readonly header = { channels: 1 };
 
     static async open(): Promise<unknown> {
+      conform.opens += 1;
       if (conform.openGate) await conform.openGate;
       return new this();
     }
@@ -210,6 +213,7 @@ function createMixer(opts: { view?: AudioView; layerTEndUs?: number; startAdvanc
 
 afterEach(() => {
   conform.pending.length = 0;
+  conform.opens = 0;
   conform.openGate = null;
   vi.restoreAllMocks();
 });
@@ -249,11 +253,17 @@ describe("AudioMixer dispose racing the conform open", () => {
     // resurrect the mixer — see `AudioMixer.openSource`.
     let releaseOpen!: () => void;
     conform.openGate = new Promise<void>((r) => { releaseOpen = r; });
-    const { mixer } = createMixer();
-    mixer.dispose(); // open still in flight
+    const { ctx, mixer } = createMixer();
+    // Dispose only once the open is parked on the gate, past the resource wait.
+    await vi.waitFor(() => expect(conform.opens).toBe(1));
+    mixer.dispose();
     releaseOpen();
     await flush();
-    // A resurrected source would schedule reads; a disposed mixer stays inert.
+    // A resurrected source would splice a pan graph between the layer gain
+    // and trim (the first two gains the mixer creates) and schedule reads.
+    const [gainNode, trim] = ctx.gains;
+    expect(gainNode!.outputs).toHaveLength(0);
+    expect(trim!.inputs).toHaveLength(0);
     mixer.tick(0, true, 1_000_000, { compUs: 0, ctxTime: 10 });
     expect(conform.pending).toHaveLength(0);
   });

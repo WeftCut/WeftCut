@@ -57,14 +57,17 @@ describe("selectActiveVideoLayers", () => {
     expect(selectActiveVideoLayers(s, 0, 999_999).map((l) => l.layerId)).toEqual(["keep"]);
   });
 
-  it("excludes layers outside [aUs, bUs] (bUs inclusive)", () => {
+  it("excludes layers outside [aUs, bUs] and selects one starting exactly at bUs (bUs inclusive)", () => {
     const s = summaryOf([
       { enabled: true, layers: [
         layer({ id: "before", t_start_us: 0, t_end_us: 100 }),   // ends at 100 → excluded when aUs=100
         layer({ id: "after", t_start_us: 200, t_end_us: 300 }),  // starts at 200 → excluded when bUs=199
       ] },
+      { enabled: true, layers: [
+        layer({ id: "atEnd", t_start_us: 199, t_end_us: 300 }),  // starts at 199 → selected when bUs=199
+      ] },
     ]);
-    expect(selectActiveVideoLayers(s, 100, 199).map((l) => l.layerId)).toEqual([]);
+    expect(selectActiveVideoLayers(s, 100, 199).map((l) => l.layerId)).toEqual(["atEnd"]);
   });
 
   it("decodes a clip inside a Group at its MAPPED root time, keyed per placement", () => {

@@ -4,6 +4,7 @@ import type { LayerSummary, TrackSummary } from "../../ipc";
 import type { AudioGraph } from "./AudioGraph";
 import { PreviewAudioEngine } from "./PreviewAudioEngine";
 import { lastFrameAnchorUs } from "../../frames";
+import { CHUNK_FRAMES, LOOKAHEAD_S, SAMPLE_RATE } from "./chunkSchedule";
 
 const reads = vi.hoisted(() => ({ gate: null as Promise<void> | null,
   opens: [] as string[], windows: [] as number[], failOpen: false, failRead: false }));
@@ -62,6 +63,15 @@ function setup(startUs = 0) {
   return { engine, ctx, sources, summary, graph, source, layer, track };
 }
 async function settle() { for (let i = 0; i < 30; i++) await Promise.resolve(); }
+/// Press Play and read the preparation deadline it arms: the longest timeout
+/// scheduled by the call.
+function playReadingDeadline(engine: PreviewAudioEngine): number {
+  const timeouts = vi.spyOn(globalThis, "setTimeout");
+  try {
+    engine.play();
+    return Math.max(...timeouts.mock.calls.map(([, ms]) => ms ?? 0));
+  } finally { timeouts.mockRestore(); }
+}
 afterEach(() => { reads.gate = null; reads.opens = []; reads.windows = []; reads.failOpen = false; reads.failRead = false; vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe("session-owned preview audio transport", () => {
@@ -215,12 +225,13 @@ describe("session-owned preview audio transport", () => {
     let release!: () => void;
     reads.gate = new Promise<void>((r) => { release = r; });
     const { engine, summary } = setup();
-    engine.play(); await settle();
+    const deadlineMs = playReadingDeadline(engine); await settle();
     const windows = reads.windows.length;
-    await vi.advanceTimersByTimeAsync(9_000);
+    await vi.advanceTimersByTimeAsync(deadlineMs - 1);
     engine.setProject({ ...summary, name: "renamed" }, ROOT_ID); await settle();
     expect(reads.windows).toHaveLength(windows);
-    await vi.advanceTimersByTimeAsync(1_001);
+    expect(engine.snapshot().phase).toBe("preparing");
+    await vi.advanceTimersByTimeAsync(1);
     expect(engine.snapshot().phase).toBe("error");
     release(); await settle();
     engine.dispose();
@@ -283,8 +294,10 @@ describe("session-owned preview audio transport", () => {
     let release!: () => void;
     reads.gate = new Promise<void>((r) => { release = r; });
     const { engine, sources } = setup();
-    engine.play(); await settle();
-    await vi.advanceTimersByTimeAsync(10_001);
+    const deadlineMs = playReadingDeadline(engine); await settle();
+    await vi.advanceTimersByTimeAsync(deadlineMs - 1);
+    expect(engine.snapshot().phase).toBe("preparing");
+    await vi.advanceTimersByTimeAsync(1);
     expect(engine.snapshot().phase).toBe("error");
     release(); await settle();
     expect(sources).toHaveLength(0);
@@ -296,12 +309,17 @@ describe("session-owned preview audio transport", () => {
     engine.play(); engine.pause(); engine.play(); await settle();
     const beforeSeek = [...sources];
     engine.seek(2_000_000); await settle();
+    const afterFirstSeek = sources.slice(beforeSeek.length);
+    expect(afterFirstSeek.length).toBeGreaterThan(0);
     engine.seek(0); await settle();
     expect(engine.snapshot().phase).toBe("playing");
     expect(beforeSeek.every((s) => s.stop.mock.calls.length > 0)).toBe(true);
+    expect(afterFirstSeek.every((s) => s.stop.mock.calls.length > 0)).toBe(true);
     const audible = sources.filter((s) => s.stop.mock.calls.length === 0);
     expect(audible.length).toBeGreaterThan(0);
-    expect(audible.length).toBeLessThanOrEqual(4);
+    // The one layer's lookahead window, starting mid-chunk, overlaps at most
+    // one chunk beyond its length.
+    expect(audible.length).toBeLessThanOrEqual(Math.ceil((LOOKAHEAD_S * SAMPLE_RATE) / CHUNK_FRAMES) + 1);
     engine.pause();
     expect(sources.every((s) => s.stop.mock.calls.length > 0)).toBe(true);
     engine.dispose();
@@ -329,18 +347,23 @@ describe("session-owned preview audio transport", () => {
 
   it("track/role gating and deleting layers stop scheduled sources on the edit", async () => {
     const { engine, sources, summary, track } = setup();
+    // Each edit must find a scheduled, unstopped source to stop.
+    const live = () => sources.filter((s) => s.stop.mock.calls.length === 0);
     engine.play(); await settle();
+    expect(live()).not.toHaveLength(0);
     track.enabled = false;
     engine.setProject(summary, ROOT_ID);
-    expect(sources.every((s) => s.stop.mock.calls.length > 0)).toBe(true);
+    expect(live()).toHaveLength(0);
     track.enabled = true;
     engine.setProject(summary, ROOT_ID); await settle();
+    expect(live()).not.toHaveLength(0);
     engine.setProject({ ...summary, audio_roles: [{ role: "dialogue", gain_db: 0, muted: true, solo: true }] }, ROOT_ID);
-    expect(sources.every((s) => s.stop.mock.calls.length > 0)).toBe(true);
+    expect(live()).toHaveLength(0);
     engine.setProject(summary, ROOT_ID); await settle();
+    expect(live()).not.toHaveLength(0);
     track.layers = [];
     engine.setProject(summary, ROOT_ID);
-    expect(sources.every((s) => s.stop.mock.calls.length > 0)).toBe(true);
+    expect(live()).toHaveLength(0);
     engine.dispose();
   });
 
@@ -445,14 +468,22 @@ describe("session-owned preview audio transport", () => {
     engine.setProject(grouped, ROOT_ID);
     engine.play(); await settle();
     expect(reads.opens).toHaveLength(2);
-    expect(reads.windows).toContain(48_000); // clipped source head = one second
+    expect(reads.windows).toContain(SAMPLE_RATE); // clipped source head = one second
     expect(reads.windows).not.toContain(0);
-    const starts = sources.map((s) => s.start.mock.calls[0]![0] as number);
-    expect(starts.some((t) => t > 11.9 && t < 12.1)).toBe(true);
-    expect(sources).toHaveLength(3); // only the first three seconds are scheduled
-    ctx.currentTime += 1;
+    // Both placements read source 1 s–3 s, one chunk per second: the first at
+    // root 0 s and 1 s, the second at root 2 s and 3 s. Each chunk starts where
+    // the clock anchor puts its root time; the earliest is root 0.
+    const chunkS = CHUNK_FRAMES / SAMPLE_RATE;
+    const startsAt = () => sources.map((s) => s.start.mock.calls[0]![0] as number).sort((a, b) => a - b);
+    const anchor = startsAt()[0]!;
+    const chunksFromRootZero = (count: number) =>
+      Array.from({ length: count }, (_, k) => expect.closeTo(anchor + k * chunkS, 9));
+    // Only the lookahead is scheduled: the second placement's head, not its tail.
+    expect(startsAt()).toEqual(chunksFromRootZero(LOOKAHEAD_S / chunkS));
+    ctx.currentTime += chunkS;
     await vi.advanceTimersByTimeAsync(16);
-    expect(sources).toHaveLength(4); // the second placement's tail is replenished
+    // The second placement's tail is replenished at root 3 s.
+    expect(startsAt()).toEqual(chunksFromRootZero(LOOKAHEAD_S / chunkS + 1));
     engine.dispose();
   });
 

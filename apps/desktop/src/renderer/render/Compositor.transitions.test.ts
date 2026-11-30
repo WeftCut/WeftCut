@@ -140,7 +140,7 @@ describe("Compositor transition divert", () => {
     compositor.dispose();
   });
 
-  it("outside the window both layers draw normally, no quad, no node", () => {
+  it("before the window the outgoing layer draws normally, no quad, no node", () => {
     compositor.compositeFrame(500_000); // only A active
     expect(compositor.stage.children).toHaveLength(1);
     expect(compositor.stage.children[0]).toBeInstanceOf(Graphics);
