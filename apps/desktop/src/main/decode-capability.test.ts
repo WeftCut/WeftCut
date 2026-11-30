@@ -188,20 +188,15 @@ describe('resolveHwLane (advertisement-gated multi-lane HW probe)', () => {
     expect(s.get('vaapi', 'k', 'gpu:1:2:drv', '/dev/dri/renderD129')).toBe(false)
   })
 
-  it('NEVER probes when the build advertises no HW lane (Linux SW-only)', async () => {
+  it.each<{ build: string; lanes: string[] }>([
+    { build: 'a SW-only build (Linux)', lanes: ['software'] },
+    { build: 'an unloaded component', lanes: [] },
+  ])('NEVER probes when the build advertises no HW lane: $build', async ({ lanes }) => {
     const s = store()
     const probe = vi.fn(() => ({ ok: true, reason: null }))
     const r = await resolveHwLane({
-      lanes: ['software'], store: s, classKey: 'k', envKey, devices: twoNodeDevices, probe,
+      lanes, store: s, classKey: 'k', envKey, devices: twoNodeDevices, probe,
     })
-    expect(r).toEqual({ lane: null, device: null, ok: false, reason: 'hw lane unavailable', diagnostic: { kind: 'unavailable', reason: 'no advertised hardware lane' } })
-    expect(probe).not.toHaveBeenCalled()
-  })
-
-  it('treats an unloaded component (no advertised lanes) as unavailable without probing', async () => {
-    const s = store()
-    const probe = vi.fn(() => ({ ok: true, reason: null }))
-    const r = await resolveHwLane({ lanes: [], store: s, classKey: 'k', envKey, devices: twoNodeDevices, probe })
     expect(r).toEqual({ lane: null, device: null, ok: false, reason: 'hw lane unavailable', diagnostic: { kind: 'unavailable', reason: 'no advertised hardware lane' } })
     expect(probe).not.toHaveBeenCalled()
   })

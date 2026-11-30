@@ -170,14 +170,6 @@ describe.skipIf(!addon)('native export-decode session (napi seam)', () => {
     expect(() => open('bad', PRORES, 'RGBA64' as 'NV12')).toThrow(/RGBA64/)
   })
 
-  it('I420P10 opens successfully (the 10-bit lane)', () => {
-    const { info } = open('open10', PRORES, 'I420P10')
-    expect(info.width).toBe(320)
-    expect(info.height).toBe(240)
-    expect(info.startPtsUs).toBe(0)
-    close('open10')
-  })
-
   it('a range delivers exactly the intersecting intra frames, once, in order', async () => {
     const { msgs } = open('intra', PRORES)
     // ProRes: 8 intra frames at 0,125k,…,875k (dur 125k). [200k,500k] intersects
@@ -201,7 +193,8 @@ describe.skipIf(!addon)('native export-decode session (napi seam)', () => {
   })
 
   it('I420P10 frames carry the u16LE plane layout with real 10-bit sample range', async () => {
-    const { msgs } = open('bytes10', PRORES, 'I420P10')
+    const { info, msgs } = open('bytes10', PRORES, 'I420P10')
+    expect(info).toMatchObject({ width: 320, height: 240, startPtsUs: 0 })
     await drainRange(ctx, 'bytes10', 0, 125_000)
     const f = msgs[0]!
     if (f.kind !== 'bytes') throw new Error(`first message is ${f.kind}, not a frame`)

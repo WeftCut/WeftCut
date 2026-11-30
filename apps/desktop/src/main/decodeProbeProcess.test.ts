@@ -39,9 +39,16 @@ describe('isolated decode probe lifetime', () => {
     expect(f.kill).not.toHaveBeenCalled()
   })
 
-  it('times out even before ready, ignores late success, and retains admission until reaped', async () => {
+  it.each([
+    { when: 'before ready', ready: false },
+    { when: 'after the request was sent', ready: true },
+  ])('times out $when, ignores late success, and retains admission until reaped', async ({ ready }) => {
     const f = fixture()
     const pending = f.probe.probe(request)
+    if (ready) {
+      f.child.emit('message', { type: 'ready' })
+      expect(f.child.postMessage).toHaveBeenCalledWith(request)
+    }
     await vi.advanceTimersByTimeAsync(100)
     expect(f.kill).toHaveBeenCalledWith(f.child)
     f.child.emit('message', { type: 'result', verdict: { ok: true, reason: null } })
@@ -52,16 +59,6 @@ describe('isolated decode probe lifetime', () => {
     expect(await f.probe.probe(request)).toMatchObject({ ok: false, cacheable: false })
     expect(f.spawn).toHaveBeenCalledTimes(1)
     f.child.emit('exit', 9)
-    expect(f.release).toHaveBeenCalledTimes(1)
-  })
-
-  it('a blocked synchronous probe cannot postpone the parent deadline', async () => {
-    const f = fixture()
-    const pending = f.probe.probe(request)
-    f.child.emit('message', { type: 'ready' })
-    await vi.advanceTimersByTimeAsync(100)
-    f.child.emit('exit', 9)
-    expect(await pending).toMatchObject({ reason: 'timeout', cacheable: false })
     expect(f.release).toHaveBeenCalledTimes(1)
   })
 
