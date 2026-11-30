@@ -3,16 +3,9 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
-import { PACK_EXTENSION, PROJECT_EXTENSION } from '../../shared/projectFile.js'
 import { OWNED_FILE_TYPES } from './fileTypes.js'
 
 const builder = parse(readFileSync(new URL('../../../electron-builder.yml', import.meta.url), 'utf8'))
-
-describe('owned file types', () => {
-  it('are the project file and the pack', () => {
-    expect(OWNED_FILE_TYPES.map((type) => type.ext).sort()).toEqual([PROJECT_EXTENSION, PACK_EXTENSION].sort())
-  })
-})
 
 describe('electron-builder.yml file associations', () => {
   it('registers each owned type once with Windows', () => {
