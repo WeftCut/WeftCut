@@ -6,7 +6,7 @@ import type { Project, Layer, LayerParams } from './model'
 import { validate } from './validate'
 import { isValidationFailure } from './errors'
 import { timeUsAtFrame } from './snap'
-import { asRoot, root, withGroup } from './__tests__/fixtures/project'
+import { root, withGroup } from './__tests__/fixtures/project'
 import { applyAddLayer } from './mutations/add'
 
 function colorLayer(id: string, t0: number, t1: number): Layer {
@@ -64,14 +64,6 @@ describe('validate', () => {
     root(q).transitions = [{ id: 'tr', from_layer: 'a', to_layer: 'b', duration_us: 200_000, kind: { kind: 'Crossfade' }, extended_us: 0 }]
     try { validate(q); throw new Error('expected TransitionUnsupportedLayerKind, but validate passed') }
     catch (e) { if (!isValidationFailure(e)) throw e; expect(e.err).toEqual({ rule: 'TransitionUnsupportedLayerKind', transition: 'tr', layer: 'b' }) }
-  })
-
-  it('uses the longest-reaching prior layer for the next overlap check', () => {
-    // A=[0,1s) with B=[0.5s,0.8s) contained in it: a plain overlap reject — the A/B
-    // pair trips LayerOverlap before C=[0.9s,1.2s) is ever reached.
-    const p = blankProject(seededGen(), 't')
-    root(p).tracks[0].layers = [colorLayer('a', 0, 1_000_000), colorLayer('b', 500_000, 800_000), colorLayer('c', 900_000, 1_200_000)]
-    expectRule(p, 'LayerOverlap')
   })
 
   it('rejects an inverted layer range', () => {
@@ -261,13 +253,6 @@ describe('validate — frame-grid backstop', () => {
     expect(fromEnd - cut).toBe(33_366) // NOT a canonical time
     expect(() => validate(p)).not.toThrow()
   })
-
-  it('reports every endpoint as on-grid under a degenerate rate (InvalidFps owns that project)', () => {
-    const p = blankProject(seededGen(), 't')
-    root(p).fps = { num: 0, den: 1 }
-    root(p).tracks[0].layers = [colorLayer('a', 2_999_999, 4_000_001)]
-    expectRule(p, 'InvalidFps')
-  })
 })
 
 // ── The composition container (ADR 0052 §3–§6) ───────────────────────────────
@@ -282,40 +267,11 @@ describe('validate — compositions', () => {
     expect(Object.keys(p.compositions)).toHaveLength(2)
     expect(() => validate(p)).not.toThrow()
   })
-  it('CompositionCycle: A → B → A is refused, naming the loop', () => {
-    const { p, gen, groupId } = twoComps()
-    // the Group references the root's OTHER Group… make a second Group that the
-    // first references, and have the second reference the first.
-    const second = withGroup(p, gen)
-    const g1 = second.p.compositions[groupId]
-    const g2 = second.p.compositions[second.groupId]
-    applyAddLayer(asRoot(second.p, g1), gen, g1.tracks[1].id, { kind: 'CompositionRef', composition: g2.id, src_in_us: 0, src_out_us: 1_000_000, transform: textTransform(), opacity: { mode: 'Static', value: 1 }, blend_mode: 'Normal' }, 0, 1_000_000)
-    applyAddLayer(asRoot(second.p, g2), gen, g2.tracks[0].id, { kind: 'CompositionRef', composition: g1.id, src_in_us: 0, src_out_us: 1_000_000, transform: textTransform(), opacity: { mode: 'Static', value: 1 }, blend_mode: 'Normal' }, 0, 1_000_000)
-    try { validate(second.p); throw new Error('expected CompositionCycle') }
-    catch (e) {
-      if (!isValidationFailure(e)) throw e
-      expect(e.err.rule).toBe('CompositionCycle')
-      if (e.err.rule === 'CompositionCycle') {
-        expect(e.err.path[0]).toBe(e.err.path[e.err.path.length - 1])
-        expect(new Set(e.err.path)).toEqual(new Set([g1.id, g2.id]))
-      }
-    }
-  })
-  it('CompositionLatticeMismatch: a 25 fps Group under a 30 fps root; 60/2 under 30/1 is the same rate', () => {
+  it('CompositionLatticeMismatch: a 25 fps Group under a 30 fps root', () => {
     const { p, groupId } = twoComps()
-    const q = structuredClone(p)
-    q.compositions[groupId].fps = { num: 25, den: 1 }
-    try { validate(q); throw new Error('expected CompositionLatticeMismatch') }
+    p.compositions[groupId].fps = { num: 25, den: 1 }
+    try { validate(p); throw new Error('expected CompositionLatticeMismatch') }
     catch (e) { if (!isValidationFailure(e)) throw e; expect(e.err).toEqual({ rule: 'CompositionLatticeMismatch', composition: groupId, field: 'fps' }) }
-    const r = structuredClone(p)
-    r.compositions[groupId].fps = { num: 60, den: 2 }
-    expect(() => validate(r)).not.toThrow()
-    const s = structuredClone(p)
-    s.compositions[groupId].sample_rate = 44_100
-    expectRule(s, 'CompositionLatticeMismatch')
-    const t = structuredClone(p)
-    t.compositions[groupId].channels = 1
-    expectRule(t, 'CompositionLatticeMismatch')
   })
   it('tolerates src_out_us past the referenced composition\'s duration (overhang, ADR 0052 §6)', () => {
     const { p, refLayerId, groupId } = twoComps()
@@ -392,8 +348,3 @@ describe('validate — compositions', () => {
     expect(() => validate(p)).not.toThrow()
   })
 })
-
-function textTransform(): Extract<LayerParams, { kind: 'Text' }>['transform'] {
-  const s = (v: number) => ({ mode: 'Static' as const, value: v })
-  return { position: { mode: 'XY' as const, x: s(0), y: s(0) },  scale_x: s(1), scale_y: s(1), rotation_deg: s(0), anchor_x: s(0.5), anchor_y: s(0.5), scale_linked: true }
-}

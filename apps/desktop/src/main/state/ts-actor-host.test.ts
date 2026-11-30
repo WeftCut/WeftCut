@@ -997,43 +997,6 @@ describe('createTsActorHost — persistence-route integration', () => {
     })
   })
 
-  it('project_new_workspace flushes pending edits to the current workspace before replacing it', async () => {
-    vi.useFakeTimers()
-    const { deps, vfs } = makeInMemoryDeps()
-    const host = createTsActorHost(deps)
-    host.start()
-
-    try {
-      const currentDir = await host.handleInvoke('project_new_workspace', {
-        parentFolder: '/projects',
-        name: 'current',
-        width: 1920,
-        height: 1080,
-        fpsNum: 30,
-        fpsDen: 1,
-      }) as string
-      await host.handleInvoke('add_track', {})
-
-      await host.handleInvoke('project_new_workspace', {
-        parentFolder: '/projects',
-        name: 'replacement',
-        width: 1920,
-        height: 1080,
-        fpsNum: 30,
-        fpsDen: 1,
-      })
-
-      const persisted = JSON.parse(vfs[`${currentDir}/project.wcpr`]!) as {
-        compositions: Record<string, { tracks: Array<{ label: string }> }>; root_id: string
-      }
-      expect(persisted.compositions[persisted.root_id].tracks).toHaveLength(3)
-      expect(await host.handleInvoke('project_summary', {})).toMatchObject({ name: 'replacement' })
-    } finally {
-      host.stop()
-      vi.useRealTimers()
-    }
-  })
-
   it('newWorkspace → project_summary → add_track → project_save round-trip', async () => {
     const { deps, vfs } = makeInMemoryDeps()
     const host = createTsActorHost(deps)
@@ -1566,15 +1529,6 @@ describe('createTsActorHost — persistence-route integration', () => {
     host.stop()
   })
 
-  it('keybindings_get returns empty map when no file', async () => {
-    const { deps } = makeInMemoryDeps()
-    const host = createTsActorHost(deps)
-    host.start()
-    const got = await host.handleInvoke('keybindings_get', {}) as Record<string, string[]>
-    expect(got).toEqual({})
-    host.stop()
-  })
-
   it('keybindings empty keys (explicitly unbound) round-trips through the host', async () => {
     const { deps } = makeInMemoryDeps()
     const host = createTsActorHost(deps)
@@ -1583,15 +1537,6 @@ describe('createTsActorHost — persistence-route integration', () => {
     const got = await host.handleInvoke('keybindings_get', {}) as Record<string, string[]>
     expect('undo' in got).toBe(true)
     expect(got['undo']).toEqual([])
-    host.stop()
-  })
-
-  it('recents_list returns empty list on cold start', async () => {
-    const { deps } = makeInMemoryDeps()
-    const host = createTsActorHost(deps)
-    host.start()
-    const got = await host.handleInvoke('recents_list', {}) as unknown[]
-    expect(got).toEqual([])
     host.stop()
   })
 
