@@ -56,8 +56,10 @@ describe('applySetLayersEnabled', () => {
     applySetLayersEnabled(p, ['a', 'b'], true)
     expect(enabledOf(p)).toEqual([['a', true], ['c', true], ['b', true]])
   })
+  // The locked layer is second, so a write-as-you-go loop would already have
+  // hidden `a` before reaching it.
   it('refuses visibility edits for the whole set when a layer is locked', () => {
-    const p = two(); root(p).tracks[0].layers[0].locked = true
+    const p = two(); root(p).tracks[1].layers[0].locked = true
     expectCmd(() => applySetLayersEnabled(p, ['a', 'b'], false), 'LayerLocked')
     expect(enabledOf(p)).toEqual([['a', true], ['b', true]])
   })

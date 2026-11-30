@@ -35,6 +35,14 @@ const fakeHash = (fs: { files: Map<string, string> }) => async (p: string) => {
   return `b3:${t}`
 }
 
+/** `fakeHash` that records every path it hashes; `answers` overrides the hash of
+ *  the paths it names. */
+function spyHash(fs: { files: Map<string, string> }, answers: Record<string, string> = {}) {
+  const hashed: string[] = []
+  const hashFile = async (p: string) => { hashed.push(p); return answers[p] ?? fakeHash(fs)(p) }
+  return { hashFile, hashed }
+}
+
 function mediaItem(over: Partial<MediaItem>): MediaItem {
   return {
     id: 'm1', label: null, path_abs: '/ws/Media/clip.mp4', path_rel: parseProjectPath('Media/clip.mp4'), kind: 'Video',
@@ -176,19 +184,23 @@ describe('relinkMissingMedia', () => {
   it('requires BOTH size and hash to match', async () => {
     const fs = memFs({
       '/ws/Media/same-size-wrong-bytes.bin': 'BBBB', // size 4, hash differs
-      '/ws/Media/wrong-size.bin': 'AAAAAA',          // would hash-match a prefix… but size gates first
+      '/ws/Media/wrong-size.bin': 'AAAAAA',          // size 6, hashes as the item does
     })
-    const { report } = await run(withPool([mediaItem({})]), fs)
+    const { hashFile, hashed } = spyHash(fs, { '/ws/Media/wrong-size.bin': 'b3:AAAA' })
+    const { report } = await relinkMissingMedia(withPool([mediaItem({})]), '/ws', { fs, hashFile, platform: 'linux' })
     expect(report.missing).toEqual(['m1'])
+    expect(hashed).not.toContain('/ws/Media/wrong-size.bin') // the size gate refused it unhashed
   })
 
   it('skips provisional (pending-*) hashes and external (path_rel null) items', async () => {
     const fs = memFs({ '/ws/Media/stray.bin': 'AAAA' })
     const pending = mediaItem({ id: 'p1', file_hash_blake3: 'pending-p1' })
     const external = mediaItem({ id: 'x1', path_rel: null, path_abs: '/elsewhere/src.mov' })
-    const { project: out, report } = await run(withPool([pending, external]), fs)
+    const { hashFile, hashed } = spyHash(fs)
+    const { project: out, report } = await relinkMissingMedia(withPool([pending, external]), '/ws', { fs, hashFile, platform: 'linux' })
     expect(report.healed).toEqual([])
     expect(report.missing).toEqual(['p1'])            // external items are out of scope entirely
+    expect(hashed).toEqual([])                         // a provisional hash is never matched against
     expect(out.media_pool['x1'].path_abs).toBe('/elsewhere/src.mov')
   })
 

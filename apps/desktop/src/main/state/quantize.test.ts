@@ -1,8 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { isCommandFailure } from './errors'
-import type { Animated } from './model'
+import { blankProject, type Animated } from './model'
 import { authoredExtentPx, authoredValue, quantizeEffectTrack, quantizeTrack } from './quantize'
-import { TRANSFORM_F64_KEYS } from './mutations/params'
+import { TRANSFORM_F64_KEYS, applyUpdateLayerParamTrack } from './mutations/params'
+import { seededGen } from './ids'
+import { applyAddLayer, colorParams } from './mutations/add'
+import { applyAddEffect, applyUpdateEffect } from './mutations/effects'
+import { root } from './__tests__/fixtures/project'
 // Reaching across into the renderer is the POINT of the two gates below: the
 // precision table and the readout formatter have to agree, and only a test that
 // sees both can prove it. `descriptors.ts` is pure data with type-only imports,
@@ -261,11 +265,22 @@ describe('authoredExtentPx', () => {
 })
 
 describe('quantizeEffectTrack', () => {
-  it('uses the effect precision even for a name that shadows a layer param', () => {
-    // An effect is free to call a param `opacity` with a [0,100] range of its own.
-    // Going through the param-key table would hand it the layer param's [0,1].
+  it('quantizes a static value at the effect precision', () => {
     const t: Animated<number> = { mode: 'Static', value: 55.55555 }
     quantizeEffectTrack(t)
     expect(t).toEqual({ mode: 'Static', value: 55.556 })
+  })
+
+  // An effect is free to call a param `opacity` with a [0,100] range of its own.
+  // Going through the param-key table would hand it the layer param's [0,1].
+  it('stores an effect param named like a layer param at the effect precision, through both write entries, never refused by the layer param range', () => {
+    const g = seededGen(); const p = blankProject(g, 'fx')
+    const id = applyAddLayer(p, g, root(p).tracks[0].id, colorParams({ r: 0, g: 0, b: 0, a: 255 }, 1, 1), 0, 1_000_000)
+    const fx = applyAddEffect(p, g, id, 'blur')
+    const stored = () => root(p).tracks[0].layers[0].effects[0].params.opacity
+    applyUpdateEffect(p, id, fx, { params: { opacity: { mode: 'Static', value: 55.55555 } } })
+    expect(stored()).toEqual({ mode: 'Static', value: quantize(55.55555, EFFECT_PARAM_DECIMALS) })
+    applyUpdateLayerParamTrack(p, id, `effects[${fx}].params[opacity]`, { mode: 'Static', value: 44.44444 })
+    expect(stored()).toEqual({ mode: 'Static', value: quantize(44.44444, EFFECT_PARAM_DECIMALS) })
   })
 })

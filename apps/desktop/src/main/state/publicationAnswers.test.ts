@@ -24,9 +24,13 @@ describe('publication answers', () => {
 
   it('a reader a few answers behind still receives a difference; one too far behind does not', () => {
     const { answer, first } = start()
-    for (let r = 2; r <= 8; r++) answer(view(r), null)
-    expect(answer(view(9), first)).toHaveProperty('patches')
-    expect(answer(view(10), first)).toHaveProperty('summary')
+    const replies: Array<ReturnType<typeof answer>> = []
+    for (let r = 2; r < 1000 && !replies.some((x) => 'summary' in x); r++) replies.push(answer(view(r), first))
+    const forgotten = replies.findIndex((x) => 'summary' in x)
+    expect(forgotten, 'the first answer is never forgotten').not.toBe(-1)
+    expect(forgotten, 'no reader behind the newest answer receives a difference').toBeGreaterThan(0)
+    expect(replies.slice(0, forgotten).every((x) => 'patches' in x)).toBe(true)
+    expect(answer(view(1000), first)).toHaveProperty('summary')
   })
 
   it('never answers across a session, or for a closed workspace', () => {

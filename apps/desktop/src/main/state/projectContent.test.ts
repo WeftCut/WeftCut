@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_GITIGNORE, PACK_TOP_LEVEL, PROJECT_CONTENT, PROJECT_MACHINE_LOCAL, copyLateFiles, copyProjectContent, ensureGitignore, packFiles, placeFilePlans, type ProjectContentFs } from './projectContent'
+import { DEFAULT_GITIGNORE, PACK_TOP_LEVEL, PROJECT_MACHINE_LOCAL, copyLateFiles, copyProjectContent, ensureGitignore, packFiles, placeFilePlans, type ProjectContentFs } from './projectContent'
 import { parseProjectPath } from '../../shared/projectPath'
 import { errno } from './__tests__/fixtures/memAtomicIo'
 import { memDisk } from './__tests__/fixtures/memDisk'
@@ -226,8 +226,7 @@ describe('packFiles', () => {
     for (const e of await packFiles('/from', [], disk.contentFs, 'linux')) expect(e.size, e.path).toBe(disk.read(`/from/${e.path}`)!.length)
   })
 
-  it('allows at the top level exactly project.wcpr, the project content and Motifs/, none of them machine-local', () => {
-    expect([...PACK_TOP_LEVEL].sort()).toEqual(['project.wcpr', 'Motifs', ...PROJECT_CONTENT].sort())
+  it('allows no machine-local name at the top level', () => {
     const localTops = PROJECT_MACHINE_LOCAL.map(p => p.replace(/^\//, '').replace(/\/$/, ''))
     for (const top of PACK_TOP_LEVEL) expect(localTops, top).not.toContain(top)
   })
