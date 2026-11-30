@@ -248,7 +248,7 @@ describe('MCP adapter routing — trim_layer (table)', () => {
     expect(track.layers[0].t_end_us).toBe(2_000_000)
   })
 
-  it('malformed layer_id → structured invalid_params error, no throw, layer unchanged', () => {
+  it('malformed layer_id → structured invalid_params error, no throw', () => {
     const a = freshActor()
     const r = a.mcpCall('trim_layer', JSON.stringify({
       layer_id: 999,
@@ -398,6 +398,7 @@ describe('MCP adapter routing — undo / redo (table)', () => {
     if (r.ok) return
     // MCP maps NothingToUndo → invalid_params (mapCommandError)
     expect(r.error.code).toBe('invalid_params')
+    expect(r.error.message).toContain('nothing to undo')
   })
 })
 
@@ -543,13 +544,14 @@ describe('MCP adapter routing — update_keyframe / set_param_track (dedicated)'
 // ── Unknown tool name ──────────────────────────────────────────────────────────
 
 describe('MCP adapter routing — unknown tool', () => {
-  it('unknown tool name → structured error (not_found or invalid_params), no throw', () => {
+  it('unknown tool name → structured not_found error naming the tool, no throw', () => {
     const a = freshActor()
     const r = a.mcpCall('does_not_exist', JSON.stringify({}))
     expect(r.ok).toBe(false)
     if (r.ok) return
-    // The adapter returns not_found or invalid_params for unknown tools
-    expect(['not_found', 'invalid_params', 'invalid_request']).toContain(r.error.code)
+    // not_found is the one code the MCP host turns into the JSON-RPC unknown-tool error.
+    expect(r.error.code).toBe('not_found')
+    expect(r.error.message).toContain('does_not_exist')
   })
 })
 

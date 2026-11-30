@@ -36,13 +36,12 @@ function addGroupLayer(a: Actor): string {
   const inner = (add.layers as Array<{ layer_id: string }>)[0]!.layer_id
   return answer(call(a, 'create_group', { layer_ids: [inner] })).layer_id as string
 }
-const transformOf = (a: Actor, id: string): Transform => {
-  for (const t of root(a.snapshot()).tracks) {
-    const l = t.layers.find((x) => x.id === id)
-    if (l) return (l.params as { transform: Transform }).transform
-  }
-  throw new Error('layer not found')
+const paramsOf = (a: Actor, id: string) => {
+  const l = root(a.snapshot()).tracks.flatMap((t) => t.layers).find((x) => x.id === id)
+  if (!l) throw new Error('layer not found')
+  return l.params
 }
+const transformOf = (a: Actor, id: string): Transform => (paramsOf(a, id) as { transform: Transform }).transform
 const shape = (t: Animated<number>) => (t.mode === 'Static' ? t : { ...t, value: t.value.map(({ id: _id, ...k }) => k) })
 
 describe('MCP linked scale', () => {
@@ -105,12 +104,11 @@ describe('MCP linked scale', () => {
 
   it('scale_linked rides the layer params view agents read', () => {
     const a = freshActor()
-    const id = addTextLayer(a)
-    for (const t of root(a.snapshot()).tracks) {
-      const l = t.layers.find((x) => x.id === id)
-      if (!l) continue
-      const view = layerParamsView(l.params, {}) as { scale_linked?: boolean }
-      expect(view.scale_linked).toBe(true)
-    }
+    const id = addGroupLayer(a)
+    const viewed = () => (layerParamsView(paramsOf(a, id), {}) as { scale_linked?: boolean }).scale_linked
+    answer(call(a, 'update_layer_params', { layer_id: id, patch: { kind: 'CompositionRef', scale_linked: false } }))
+    expect(viewed()).toBe(false)
+    answer(call(a, 'update_layer_params', { layer_id: id, patch: { kind: 'CompositionRef', scale_linked: true } }))
+    expect(viewed()).toBe(true)
   })
 })
