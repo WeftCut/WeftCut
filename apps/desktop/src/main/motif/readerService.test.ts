@@ -2,6 +2,9 @@ import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MotifReaderService, type MotifReaderWorkspace } from './readerService'
 import { createMotifConsumers } from './consumers'
+import { MOTIF_DEADLINES } from '../../shared/motifs/tuning'
+
+const { readerRestartMinMs, readerRestartMaxMs, readerStableMs } = MOTIF_DEADLINES
 
 const hash = 'b'.repeat(32)
 
@@ -138,14 +141,14 @@ describe('MotifReaderService', () => {
     gone.destroyed = true
 
     f.children[0].emit('exit', 1)
-    expect(f.log).toHaveBeenCalledWith(expect.stringMatching(/exited \(code 1\); restarting in 250 ms/))
+    expect(f.log).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`exited \\(code 1\\); restarting in ${readerRestartMinMs} ms`)))
     expect(a.send).toHaveBeenCalledWith('motif:reader-reset')
     expect(b.send).toHaveBeenCalledWith('motif:reader-reset')
     expect(gone.send).not.toHaveBeenCalled()
     // The documents reconnect at once; the process waits for its backoff.
     f.service.connect(a)
     expect(f.fork).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(249)
+    await vi.advanceTimersByTimeAsync(readerRestartMinMs - 1)
     expect(f.fork).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
     expect(f.fork).toHaveBeenCalledTimes(2)
@@ -155,23 +158,43 @@ describe('MotifReaderService', () => {
       { type: 'port', id: 4 },
     ])
 
-    // Repeated crashes double the wait up to 8 s.
+    // Repeated crashes double the wait up to the cap, and stay there.
+    const expected: number[] = []
+    for (let n = 1; expected.filter(d => d === readerRestartMaxMs).length < 3; n++) {
+      expected.push(Math.min(readerRestartMinMs * 2 ** n, readerRestartMaxMs))
+    }
     const delays: number[] = []
-    for (let i = 1; i <= 7; i++) {
+    for (let i = 1; i <= expected.length; i++) {
       f.children[i].emit('exit', 1)
       const delay = Number(/restarting in (\d+) ms/.exec(f.log.mock.lastCall![0])![1])
       delays.push(delay)
       f.service.connect(a)
-      await vi.advanceTimersByTimeAsync(delay)
+      await vi.advanceTimersByTimeAsync(delay - 1)
+      expect(f.fork).toHaveBeenCalledTimes(i + 1)
+      await vi.advanceTimersByTimeAsync(1)
       expect(f.fork).toHaveBeenCalledTimes(i + 2)
     }
-    expect(delays).toEqual([500, 1_000, 2_000, 4_000, 8_000, 8_000, 8_000])
+    expect(delays).toEqual(expected)
 
-    // A process that ran a stable minute restarts quickly again.
-    f.children[8].emit('spawn')
-    await vi.advanceTimersByTimeAsync(60_000)
-    f.children[8].emit('exit', 1)
-    expect(f.log.mock.lastCall![0]).toMatch(/restarting in 250 ms/)
+    // A process that ran a stable stretch restarts quickly again.
+    const last = f.children[expected.length + 1]
+    last.emit('spawn')
+    await vi.advanceTimersByTimeAsync(readerStableMs)
+    last.emit('exit', 1)
+    expect(f.log.mock.lastCall![0]).toMatch(new RegExp(`restarting in ${readerRestartMinMs} ms`))
+  })
+
+  it('does not restart with no live document, and starts on the next connect once the backoff is over', async () => {
+    const f = fixture()
+    const owner = new Contents()
+    f.service.connect(owner)
+    f.children[0].emit('spawn')
+    owner.destroyed = true
+    f.children[0].emit('exit', 1)
+    await vi.advanceTimersByTimeAsync(readerRestartMinMs * 4)
+    expect(f.fork).toHaveBeenCalledTimes(1)
+    f.service.connect(new Contents())
+    expect(f.fork).toHaveBeenCalledTimes(2)
   })
 
   it('waits out the backoff on the next connect when no document was live', async () => {
@@ -181,9 +204,11 @@ describe('MotifReaderService', () => {
     f.children[0].emit('spawn')
     owner.destroyed = true
     f.children[0].emit('exit', 1)
-    await vi.advanceTimersByTimeAsync(1_000)
-    expect(f.fork).toHaveBeenCalledTimes(1)
     f.service.connect(new Contents())
+    expect(f.fork).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(readerRestartMinMs - 1)
+    expect(f.fork).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
     expect(f.fork).toHaveBeenCalledTimes(2)
   })
 
@@ -192,9 +217,9 @@ describe('MotifReaderService', () => {
     f.fork.mockImplementationOnce(() => { throw new Error('spawn failed') })
     const owner = new Contents()
     f.service.connect(owner)
-    expect(f.log).toHaveBeenCalledWith(expect.stringMatching(/exited \(fork failed: .*spawn failed\); restarting in 250 ms/))
+    expect(f.log).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`exited \\(fork failed: .*spawn failed\\); restarting in ${readerRestartMinMs} ms`)))
     expect(owner.send).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(250)
+    await vi.advanceTimersByTimeAsync(readerRestartMinMs)
     expect(f.fork).toHaveBeenCalledTimes(2)
     f.children[0].emit('spawn')
     expect(f.controls(f.children[0])).toContainEqual({ type: 'port', id: 1 })
@@ -303,7 +328,7 @@ describe('MotifReaderService', () => {
     expect(owner.send).not.toHaveBeenCalled()
     expect(owner.postMessage).toHaveBeenCalledTimes(1)
 
-    await vi.advanceTimersByTimeAsync(250)
+    await vi.advanceTimersByTimeAsync(readerRestartMinMs)
     expect(f.fork).toHaveBeenCalledTimes(2)
     const second = f.children[1]
     second.emit('spawn')

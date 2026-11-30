@@ -188,13 +188,15 @@ describe('revision pins', () => {
       revision[id] = resolver.gate(id).revision
     }
     const served = (id: string) => resolver.readFile(id, `.revisions/${revision[id]}/index.html`) !== null
-    // The first host is still loading its page when three more pin theirs.
+    // The first host is still loading its page when three more pin theirs,
+    // and those three finish first.
     const first = resolver.pin('a', revision.a!)
     const later = ['b', 'c', 'd'].map(id => resolver.pin(id, revision[id]!))
-    expect(served('a')).toBe(true)
-    first.release()
-    first.release()
     for (const pin of later) pin.release()
+    // The oldest snapshot is held, so the oldest unheld one goes instead.
+    expect(ids.map(served)).toEqual([true, false, true, true])
+    first.release()
+    first.release()
     // None held: the two pinned last stay for reuse.
     expect(ids.map(served)).toEqual([false, false, true, true])
   })
