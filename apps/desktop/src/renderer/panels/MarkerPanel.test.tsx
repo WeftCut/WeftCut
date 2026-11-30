@@ -178,14 +178,10 @@ describe("MarkerPanel", () => {
     expect(headings()).toEqual(["Timeline (2)", "Group 1 (1)", "Group 2 (0)", "Hibernating (1)"]);
     expect(rowsUnder("Timeline")).toHaveLength(2);
     expect(rowsUnder("Group 1")).toHaveLength(1);
+    expect(
+      within(screen.getByRole("region", { name: "Group 2" })).queryAllByRole("listitem"),
+    ).toHaveLength(0);
     expect(screen.getAllByRole("textbox", { name: "Marker label" })).toHaveLength(4);
-  });
-
-  it("keeps the heading of a composition nothing is marked in, and reads it (0)", () => {
-    render(<MarkerPanel />);
-    const empty = screen.getByRole("region", { name: "Group 2" });
-    expect(within(empty).getByRole("heading").textContent).toBe("Group 2 (0)");
-    expect(within(empty).queryAllByRole("listitem")).toHaveLength(0);
   });
 
   // Standing on the root, as the pair below does: a seek means nothing until

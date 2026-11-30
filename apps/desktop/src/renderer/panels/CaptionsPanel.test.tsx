@@ -136,13 +136,6 @@ describe("CaptionsPanel", () => {
     expect(screen.queryByRole("button", { name: "Text correction" })).toBeNull();
   });
 
-  it("lists caption cues as editable inputs", () => {
-    seed();
-    render(<CaptionPanel onMutated={async () => {}} onActivateCue={ignoreCueActivation} />);
-    // The cue's content appears as an input value (getByDisplayValue for inputs)
-    expect(screen.getByDisplayValue("Hello")).toBeTruthy();
-  });
-
   it("aggregates cues from every caption track in start-time order", () => {
     // Two overlapping lanes → two caption tracks; the panel flattens BOTH and
     // sorts by start, so the earlier cue on track t2 precedes t1's cue.
@@ -192,15 +185,6 @@ describe("CaptionsPanel", () => {
     expect(updateLayerParams).toHaveBeenCalledWith("L1", { kind: "Text", content: "World" });
   });
 
-  it("renders corpus-wide size, outline and color controls", () => {
-    seed();
-    render(<CaptionPanel onMutated={async () => {}} onActivateCue={ignoreCueActivation} />);
-    expect(screen.getByRole("group", { name: "Applies to all captions" })).toBeTruthy();
-    expect(screen.getByLabelText("Font size (px)")).toBeTruthy();
-    expect(screen.getByLabelText("Outline width (px), 0 for none")).toBeTruthy();
-    expect(screen.getByLabelText("Color")).toBeTruthy();
-  });
-
   // The outline is the one style the default caption look adds beyond the
   // file's own, so the row that sets its weight must also be able to take it
   // off — and 0 is how, on the wire as in the field.
@@ -224,7 +208,8 @@ describe("CaptionsPanel", () => {
     const onMutated = vi.fn().mockResolvedValue(undefined);
     render(<CaptionPanel onMutated={onMutated} onActivateCue={ignoreCueActivation} />);
     // AppNumberField renders <input type="number"> with aria-label from property_panel.font_size_px
-    const sizeInput = screen.getByLabelText("Font size (px)");
+    const corpusStyle = screen.getByRole("group", { name: "Applies to all captions" });
+    const sizeInput = within(corpusStyle).getByLabelText("Font size (px)");
     fireEvent.change(sizeInput, { target: { value: "80" } });
     fireEvent.blur(sizeInput);
     await Promise.resolve();

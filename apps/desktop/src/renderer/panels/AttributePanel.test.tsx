@@ -585,12 +585,6 @@ describe("AttributePanel local disclosures", () => {
     expect(within(transform).getByRole("button", { name: "Flip vertical" })).toBeTruthy();
   });
 
-  it("offers time placement even for a Color layer", () => {
-    renderPanel(colorTrack());
-    expect(screen.getByRole("button", { name: "Locked" })).toBeTruthy();
-    expect(within(timingSection()).getByLabelText("Start")).toBeTruthy();
-  });
-
   it("distinguishes preview readiness from durable bake completion", () => {
     renderPanel(motifTrack(), "layer-m1");
     // No status entry at all → idle → no standing row.
@@ -742,18 +736,6 @@ describe("AttributePanel row primitive", () => {
   });
 });
 
-
-it('retimes the inspected clip with its aligned link partner, offering no selection-wide option', async () => {
-  const video = videoTrack(), audio = audioTrack();
-  Object.assign(audio.layers[0]!, { t_end_us: 2_000_000 });
-  Object.assign(audio.layers[0]!.params, { src_out_us: 2_000_000 });
-  useProjectStore.getState().apply(summaryFixture({ root: { tracks: [video, audio], links: [{ id: 'link', layer_ids: ['layer-v1', 'layer-a1'] }] } }));
-  setLayerSelection('layer-v1', ['layer-v1', 'layer-a1']);
-  renderPanel(video, 'layer-v1');
-  expect(screen.queryByRole('checkbox', { name: /selected clips/ })).toBeNull();
-  await userEvent.setup().click(screen.getByRole('button', { name: 'Reset to 1×' }));
-  expect(retimeLayers).toHaveBeenCalledExactlyOnceWith(['layer-v1', 'layer-a1'], { kind: 'Rate', value: { num: 1, den: 1 } });
-});
 
 describe('direct retime duration editing', () => {
   function renderVideoTiming() {

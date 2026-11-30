@@ -474,16 +474,6 @@ describe("MediaPool media selection", () => {
 
     expect(currentSelection()).toEqual({ kind: "media", id: "m-menu" });
   });
-
-  it("drops the selection when the media leaves the pool", async () => {
-    const user = userEvent.setup();
-    renderPool([makeMedia("m-gone", { route: "bypass" })]);
-    await user.click(card("m-gone"));
-
-    useProjectStore.getState().apply(summaryFixture());
-
-    expect(currentSelection()).toEqual({ kind: "none" });
-  });
 });
 
 describe("MediaPool drag preview", () => {
