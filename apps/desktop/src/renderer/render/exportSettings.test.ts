@@ -53,11 +53,12 @@ describe("resolveOutputDims", () => {
   });
 
   it("forces even dimensions for odd aspect ratios", () => {
-    const oddComp = { width: 1080, height: 1349, fps_num: 30, fps_den: 1 };
+    // 1920 × 720/1081 rounds to 1279, an odd width.
     const s = { ...DEFAULT_EXPORT_SETTINGS, resolutionHeight: 720 };
-    const dims = resolveOutputDims(oddComp, s);
-    expect(dims.width % 2).toBe(0);
-    expect(dims.height % 2).toBe(0);
+    expect(resolveOutputDims({ width: 1920, height: 1081 }, s)).toEqual({ width: 1278, height: 720 });
+    // Following an odd composition height.
+    expect(resolveOutputDims({ width: 1080, height: 1349 }, DEFAULT_EXPORT_SETTINGS))
+      .toEqual({ width: 1080, height: 1348 });
   });
 });
 
@@ -386,13 +387,11 @@ describe("E3 schema", () => {
     expect(d.bitDepth).toBe(8);
     expect(d.proresProfile).toBe("422");
     expect(d.dnxhrProfile).toBe("sq");
-    // mergeSettings has no rateMode snap of its own for intermediates (the
-    // UI's codec-select handler sets rateMode:"vbr" on an explicit user
-    // switch — see ExportSettingsDialog's onValueChange) — a saved blob with
-    // no rateMode field back-fills to the default, unchanged.
-    expect(d.rateMode).toBe("vbr");
-    expect(d.preset).toBe("medium");
-    expect(d.crf).toBeNull();
+    // No rate-control snap for intermediates: the UI's codec-select handler
+    // resets rateMode on an explicit switch (ExportSettingsDialog), so a saved
+    // blob keeps its own rate settings.
+    const rated = mergeSettings({ codec: "dnxhr", rateMode: "quality", preset: "slow", crf: 20 } as Partial<ExportSettings>);
+    expect(rated).toMatchObject({ rateMode: "quality", preset: "slow", crf: 20 });
   });
 
   it("quality rate mode has per-codec CRF defaults", () => {

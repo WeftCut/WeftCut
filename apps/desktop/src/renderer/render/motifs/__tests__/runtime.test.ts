@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { createMotifRuntime, MOTIF_RUNTIME_SOURCE } from "../runtime";
 import { runInNewContext } from 'node:vm';
 import { CAPTURE_HOST_FILE, decodeFrameMarker, FRAME_MARKER_PIXELS, FRAME_MARKER_READ_PIXELS, frameMarkerRows } from "../../../../shared/motifs/frameMarker";
+import { MOTIF_DEADLINES } from "../../../../shared/motifs/tuning";
 
 /// A Motif page's runtime; `status` is the HTTP status its document came with.
 function pageRuntime(status = 200) {
@@ -200,17 +201,32 @@ describe('capture host shell', () => {
   });
 
   it('returns only after the rendering step that commits the frame, or a bounded wait', async () => {
-    const { window, motif, renderStep } = hostRuntime();
-    motif.motif.define({ frame() {} });
-    let done = false;
-    const rendered = window.__motifRender(0, {}, { frameId: 7 }).then(() => { done = true; });
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(done).toBe(false);
-    renderStep(); await rendered;
-    // No rendering step at all: the render still returns.
-    const started = performance.now();
-    await window.__motifRender(0, {}, { frameId: 8 });
-    expect(performance.now() - started).toBeGreaterThanOrEqual(90);
+    // Before the host is built: it hands the shell these timers.
+    vi.useFakeTimers();
+    try {
+      const { window, motif, renderStep } = hostRuntime();
+      motif.motif.define({ frame() {} });
+      const step = MOTIF_DEADLINES.renderStepMs;
+      let done = false;
+      const rendered = window.__motifRender(0, {}, { frameId: 7 }).then(() => { done = true; });
+      await vi.advanceTimersByTimeAsync(step - 1);
+      expect(done).toBe(false);
+      renderStep();
+      // The task after the rendering step, not the deadline still 1 ms away.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done).toBe(true);
+      await rendered;
+      // No rendering step at all: the render still returns, at the deadline.
+      done = false;
+      const bounded = window.__motifRender(0, {}, { frameId: 8 }).then(() => { done = true; });
+      await vi.advanceTimersByTimeAsync(step - 1);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(done).toBe(true);
+      await bounded;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('loads the page main names into its frame only when asked, after the runtime is in place', async () => {
