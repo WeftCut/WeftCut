@@ -103,6 +103,9 @@ function modelAroundFrame(
 describe("frame-mode tick times", () => {
   for (const [num, den] of RATES) {
     it(`${num}/${den}: tick i is the actor's snapped time for frame i`, () => {
+      // Frame 107_999 is where a ruler stepping by a nominal frame duration
+      // (`i * approxFrameDurUs`) has drifted more than a whole frame at 30 fps,
+      // and would carry the wrong timecode label.
       for (const i of TARGET_FRAMES) {
         const model = modelAroundFrame(i, num, den);
         expect(model.mode).toBe("frame");
@@ -121,21 +124,6 @@ describe("frame-mode tick times", () => {
     const expected = canonicalUs(TARGET_FRAME_24H, 60, 1);
     expect(tickAt(model, TARGET_FRAME_24H).tUs).toBe(expected);
     expect(tickAt(model, TARGET_FRAME_24H).tUs).toBe(actorSnap(expected, 60, 1));
-  });
-
-  it("does not accumulate a nominal frame duration", () => {
-    // `i * approxFrameDurUs` is 36 ms adrift by frame 107_999 at 30 fps — more
-    // than a whole frame, and 72 px at max zoom.
-    const model = modelAroundFrame(107_999, 30, 1);
-    const drifted = 107_999 * approxFrameDurUs(30, 1);
-    const tk = tickAt(model, 107_999);
-    const gapUs = tk.tUs - drifted;
-    expect(gapUs).toBeGreaterThan(approxFrameDurUs(30, 1));
-    expect((gapUs / US_PER_SEC) * MAX_ZOOM_PX_PER_SEC).toBeGreaterThan(50);
-    // A drifted tick would also carry the wrong timecode label.
-    expect(formatTimecode(drifted, 30, 1)).not.toBe(
-      formatTimecode(tk.tUs, 30, 1),
-    );
   });
 
   it("puts a committed clip edge on its own tick an hour in", () => {
@@ -492,6 +480,14 @@ describe("marker windowing", () => {
       marker({ id: "after", t_us: 4_000_000 }),
     ], { scrollLeftPx: 1000, viewportWidthPx: 1000 });
     expect(views.map((v) => v.id)).toEqual(["inside"]);
+    // The count follows the window, never the project: a shot-detection sweep
+    // drops hundreds of markers in one commit.
+    const many = Array.from({ length: 500 }, (_, i) =>
+      marker({ id: `m${i}`, t_us: i * 1_000_000 }),
+    );
+    expect(
+      markersIn(many, { scrollLeftPx: 0, viewportWidthPx: 1000 }).map((v) => v.id),
+    ).toEqual(["m0", "m1"]);
   });
 
   it("keeps a region that only overlaps the window at one edge", () => {
@@ -523,15 +519,6 @@ describe("marker windowing", () => {
       overscanPx: RULER_OVERSCAN_PX,
     });
     expect(pastIt).toEqual([]);
-  });
-
-  it("costs nothing per off-screen marker on a project carrying hundreds", () => {
-    // The count must follow the window, never the project — a shot-detection
-    // sweep drops hundreds of markers in one commit.
-    const many = Array.from({ length: 500 }, (_, i) =>
-      marker({ id: `m${i}`, t_us: i * 1_000_000 }),
-    );
-    expect(markersIn(many, { scrollLeftPx: 0, viewportWidthPx: 1000 })).toHaveLength(2);
   });
 
   it("has no layout to compute at a non-positive zoom", () => {

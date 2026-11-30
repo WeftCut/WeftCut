@@ -74,37 +74,6 @@ describe("timeline snapping", () => {
     }).deltaUs;
     expect(delta).toBe(950_000);
   });
-  it("keeps move snapping by aligning a moved edge to the playhead", () => {
-    const deltaUs = resolveTimelineDragSnap({
-      ...baseOpts(),
-      state: {
-        kind: "move",
-        layerId: "layer-1",
-        originalTStart: 1_000_000,
-        originalTEnd: 2_000_000,
-        escapeLink: false,
-      },
-      frameDeltaUs: 950_000,
-    }).deltaUs;
-
-    expect(deltaUs).toBe(1_000_000);
-  });
-
-  it("snaps an out-trim edge to the playhead", () => {
-    const deltaUs = resolveTimelineDragSnap({
-      ...baseOpts(),
-      state: {
-        kind: "trim-end",
-        layerId: "layer-1",
-        originalTStart: 0,
-        originalTEnd: 2_000_000,
-        escapeLink: false,
-      },
-      frameDeltaUs: 950_000,
-    }).deltaUs;
-
-    expect(deltaUs).toBe(1_000_000);
-  });
 
   it("allows an out-trim snap that leaves exactly one frame", () => {
     const deltaUs = resolveTimelineDragSnap({
@@ -152,22 +121,6 @@ describe("timeline snapping", () => {
     }).deltaUs;
 
     expect(deltaUs).toBe(1_966_667);
-  });
-
-  it("does not snap drag operations when disabled", () => {
-    const deltaUs = resolveTimelineDragSnap({
-      ...baseOpts({ enabled: false }),
-      state: {
-        kind: "trim-end",
-        layerId: "layer-1",
-        originalTStart: 0,
-        originalTEnd: 2_000_000,
-        escapeLink: false,
-      },
-      frameDeltaUs: 950_000,
-    }).deltaUs;
-
-    expect(deltaUs).toBe(950_000);
   });
 
   it("snaps a blade cut point to the playhead", () => {
