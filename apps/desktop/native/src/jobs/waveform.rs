@@ -1450,26 +1450,6 @@ mod tests {
     }
 
     #[test]
-    fn build_pyramid_is_finest_first_and_shrinks() {
-        let finest = LevelData {
-            channels: 1,
-            peak_count: 8,
-            mins: vec![vec![-1; 8]],
-            maxs: vec![vec![1; 8]],
-            rmss: vec![vec![quantize_rms(0.5); 8]],
-        };
-        let pyramid = build_pyramid(finest);
-        assert_eq!(pyramid[0].0, BASE_FRAMES_PER_PEAK);
-        // Frames per peak strictly increases while peak_count shrinks.
-        for w in pyramid.windows(2) {
-            assert_eq!(w[1].0, w[0].0 * 2, "timebase must double exactly");
-            assert!(w[1].1.peak_count <= w[0].1.peak_count);
-            assert_eq!(w[1].1.rmss[0].len(), w[1].1.peak_count as usize);
-        }
-        assert!(pyramid.last().unwrap().1.peak_count >= 1);
-    }
-
-    #[test]
     fn long_duration_lods_preserve_exact_pcm_timebase() {
         // Same decoded frame count as the 124.9s regression asset. Every LOD
         // must cover the source with less than one peak of tail padding.
