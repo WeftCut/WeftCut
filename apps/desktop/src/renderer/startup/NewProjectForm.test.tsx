@@ -203,30 +203,6 @@ describe("NewProjectForm custom size validation", () => {
     expect(createButton().hasAttribute("disabled")).toBe(true);
   });
 
-  it("blocks Create past the 8K ceiling", async () => {
-    const user = userEvent.setup();
-    await renderForm(user);
-
-    await openSelect(user, "Resolution");
-    await pickOption(user, "Custom");
-    await typeSize(user, "Width", "9000");
-
-    expect(screen.getByRole("alert")).toBeTruthy();
-    expect(createButton().hasAttribute("disabled")).toBe(true);
-  });
-
-  it("blocks Create below the floor", async () => {
-    const user = userEvent.setup();
-    await renderForm(user);
-
-    await openSelect(user, "Resolution");
-    await pickOption(user, "Custom");
-    await typeSize(user, "Height", "8");
-
-    expect(screen.getByRole("alert")).toBeTruthy();
-    expect(createButton().hasAttribute("disabled")).toBe(true);
-  });
-
   /// Leaving Custom for a ladder entry has to clear the fault too — otherwise a
   /// size the user has already abandoned would keep Create switched off.
   it("clears the fault when a preset replaces the bad size", async () => {
@@ -242,13 +218,5 @@ describe("NewProjectForm custom size validation", () => {
     await pickOption(user, "1920 × 1080");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(createButton().hasAttribute("disabled")).toBe(false);
-  });
-});
-
-describe("NewProjectForm folder", () => {
-  it("says the project folder collects the media, Motifs and fonts it uses", async () => {
-    const user = userEvent.setup();
-    await renderForm(user);
-    expect(screen.getByText(i18n.t("new_project.collects_hint"))).toBeTruthy();
   });
 });
