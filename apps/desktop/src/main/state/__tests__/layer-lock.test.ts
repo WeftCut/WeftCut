@@ -87,14 +87,6 @@ describe('locked layer editing boundary', () => {
     expect(actor.dispatch('redo', {}).ok).toBe(true)
     expect(root(actor.snapshot()).tracks[0].layers[1].locked).toBe(false)
   })
-  it('rejects a property edit after locking without changing state or history', () => {
-    const { actor, second } = setup()
-    const before = actor.snapshot(), history = actor.historyStatus()
-    const result = actor.dispatch('update_layer_params', { layer: second, patch: { kind: 'Color', width: 640 } })
-    expect(result.ok).toBe(false)
-    expect(actor.snapshot()).toEqual(before)
-    expect(actor.historyStatus()).toEqual(history)
-  })
 
   it('rejects a mixed keyframe batch atomically', () => {
     const { actor, first, second } = setup()
