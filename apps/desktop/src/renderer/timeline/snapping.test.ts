@@ -123,16 +123,20 @@ describe("timeline snapping", () => {
     expect(deltaUs).toBe(1_966_667);
   });
 
-  it("snaps a blade cut point to the playhead", () => {
+  it("passes over a blade snap target the cut rejects for the nearest one it accepts", () => {
+    // Frame 86 at 30 fps, ~2.867 s: farther from the cut than the playhead at
+    // 3 s, still inside the snap strength.
+    const edgeUs = timeUsAtFrame(86, 30, 1);
     const snappedUs = resolveTimelineTimeSnap({
-      ...baseOpts(),
+      ...baseOpts({
+        visibleTracks: [track([layer("layer-2", 1_000_000, edgeUs)])],
+      }),
       timeUs: 2_950_000,
       layerId: "layer-1",
-      isValidSnap: (boundaryUs) =>
-        boundaryUs > 1_000_000 && boundaryUs < 4_000_000,
+      isValidSnap: (boundaryUs) => boundaryUs !== 3_000_000,
     }).timeUs;
 
-    expect(snappedUs).toBe(3_000_000);
+    expect(snappedUs).toBe(edgeUs);
   });
 
   it("snaps a blade cut point to visible layer boundaries", () => {

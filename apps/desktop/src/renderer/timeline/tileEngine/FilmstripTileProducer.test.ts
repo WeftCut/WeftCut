@@ -7,7 +7,6 @@ import {
   filmstripTileKey,
   registerFilmstripProducer,
   FILMSTRIP_KIND,
-  FILMSTRIP_INVALIDATE_ON,
   FILMSTRIP_MAX_CONCURRENT_FETCHES,
   type FilmstripTileValue,
 } from "./FilmstripTileProducer";
@@ -99,15 +98,35 @@ describe("filmstrip tile producer (shared engine)", () => {
   registerFilmstripProducer(engine);
   const producer = registerSpy.mock.calls[0]![0] as TileProducer<FilmstripTileValue>;
 
-  it("registers the producer contract: kind, invalidateOn, and the bytes formula", () => {
-    expect(registerSpy).toHaveBeenCalledTimes(1);
-    expect(producer.kind).toBe(FILMSTRIP_KIND);
-    expect(producer.invalidateOn).toEqual(FILMSTRIP_INVALIDATE_ON);
-    const value: FilmstripTileValue = {
-      bitmap: { width: 12, height: 34 } as unknown as ImageBitmap,
-      tUs: 0,
+  it("drops a media's tiles and closes their bitmaps when its proxy or quick proxy job completes", async () => {
+    const mediaId = "m-job-complete";
+    const key = filmstripTileKey(mediaId, 0, 0);
+    vi.mocked(getFilmstripTile).mockReset();
+    vi.mocked(getFilmstripTile).mockResolvedValue({ path: "job.jpg", widthPx: 8, heightPx: 8 });
+    const loadTile = async () => {
+      const close = vi.fn();
+      createImageBitmapMock.mockResolvedValueOnce(
+        { width: 8, height: 8, close } as unknown as ImageBitmap,
+      );
+      engine.request(key);
+      await vi.waitFor(() => expect(engine.get(key)?.state).toBe("ready"));
+      return close;
     };
-    expect(producer.bytes(value)).toBe(12 * 34 * 4);
+
+    // A job the filmstrip does not derive from leaves the tile alone.
+    const kept = await loadTile();
+    engine.handleJobComplete(mediaId, "waveform");
+    expect(engine.get(key)?.state).toBe("ready");
+    expect(kept).not.toHaveBeenCalled();
+
+    engine.handleJobComplete(mediaId, "proxy");
+    expect(engine.get(key)).toBeUndefined();
+    expect(kept).toHaveBeenCalledTimes(1);
+
+    const second = await loadTile();
+    engine.handleJobComplete(mediaId, "quick_proxy");
+    expect(engine.get(key)).toBeUndefined();
+    expect(second).toHaveBeenCalledTimes(1);
   });
 
   it("caps in-flight fetches at FILMSTRIP_MAX_CONCURRENT_FETCHES", async () => {

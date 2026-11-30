@@ -77,5 +77,9 @@ describe("timeline surfaces", () => {
     // A stale cleanup arriving after the remount must not drop the live entry.
     stale();
     expect(foreignCompositionAtPoint(ROOT, 700, 40)).toBe(GROUP);
+    // The live entry's own release does drop it.
+    const liveGroup = releases.splice(0, 1)[0]!;
+    liveGroup();
+    expect(foreignCompositionAtPoint(ROOT, 700, 40)).toBeNull();
   });
 });
