@@ -18,17 +18,15 @@ const SOURCE = readFileSync('src/main/state/migrate.ts', 'utf8')
 const CODE = SOURCE.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
 
 describe('migrate.ts authoring contract', () => {
-  it('never imports the live model', () => {
-    expect(CODE).not.toMatch(/from\s+['"]\.\/model['"]/)
-  })
-
   it('imports nothing at all', () => {
-    // Stricter than the rule above, and deliberately so: `./model` is merely the
-    // most tempting door. Anything imported here can be edited later by someone
-    // who has no idea a five-year-old migration reads it. If a step genuinely
-    // needs a helper, inline it — and if that becomes untenable, loosening this
-    // is a decision to make on purpose, in the ADR, not by deleting a test.
-    const imports = CODE.split('\n').filter((l) => /^\s*import[\s{*]/.test(l))
+    // `./model` is merely the most tempting door. Anything imported here can be
+    // edited later by someone who has no idea a five-year-old migration reads
+    // it. If a step genuinely needs a helper, inline it — and if that becomes
+    // untenable, loosening this is a decision to make on purpose, in the ADR,
+    // not by deleting a test. A re-export (`export … from`), a dynamic
+    // `import()` and `require()` are doors too.
+    const imports = CODE.split('\n').filter((l) =>
+      /^\s*import[\s{*]/.test(l) || /\bfrom\s+['"]/.test(l) || /\bimport\s*\(/.test(l) || /\brequire\s*\(/.test(l))
     expect(imports).toEqual([])
   })
 

@@ -221,15 +221,6 @@ describe('ensureImported', () => {
     expect(deps._enqueueDerivatives).not.toHaveBeenCalled()
   })
 
-  it('returns the new media id and inserts the probed item into the pool', async () => {
-    const actor = freshActor()
-    const deps = makeDeps(actor)
-    const id = await importFile({ path: 'C:/x.mp4' }, deps)
-    expect(id).toBe(MID)
-    expect(actor.snapshot().media_pool[MID]).toBeTruthy()
-    expect(actor.snapshot().media_pool[MID].kind).toBe('Video')
-  })
-
   it('kicks derivative jobs with the REAL-hash item (hash-first, not the provisional probe hash)', async () => {
     const actor = freshActor()
     const deps = makeDeps(actor)

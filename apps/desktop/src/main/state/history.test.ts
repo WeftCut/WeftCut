@@ -335,18 +335,11 @@ describe('History', () => {
       // ops[i]'s absolute index is window_start + i.
       expect(windowed.window_start + windowed.ops.length).toBe(windowed.len)
       expect(windowed.ops[0].op_id).toBe('op6')
-      expect(windowed.ops[windowed.cursor - windowed.window_start].op_id).toBe('op9')
-    })
-
-    it('places the cursor OUTSIDE the returned array when the window is narrow', () => {
-      const h = new History(freshProject('0'), U, 'op0')
-      for (let i = 1; i < 10; i++) h.record(entry(freshProject(`${i}`), `op${i}`))
-      const v = h.view(3)
-      // cursor 9 against a 3-element array: absolute, not an offset. Nothing but
+      // cursor 9 against a 4-element array: absolute, not an offset. Nothing but
       // window_start can tell a consumer that.
-      expect(v.cursor).toBe(9)
-      expect(v.cursor).toBeGreaterThanOrEqual(v.ops.length)
-      expect(v.window_start).toBe(7)
+      expect(windowed.cursor).toBe(9)
+      expect(windowed.cursor).toBeGreaterThanOrEqual(windowed.ops.length)
+      expect(windowed.ops[windowed.cursor - windowed.window_start].op_id).toBe('op9')
     })
 
     it('is independent of `evicted` — they answer different questions', () => {
