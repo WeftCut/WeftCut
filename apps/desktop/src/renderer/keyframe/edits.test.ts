@@ -4,7 +4,8 @@ import {
   retimeKeyframe, setSegmentEasing, setSegmentCoeffs, setAuto, setTangent, setContinuity, setExtrapolation,
 } from "./edits";
 import type { AnimTrack, Rgba } from "../ipc";
-import { resolveAnimated } from "../render/animated";
+import { resolveAnimated, resolveAnimatedColor } from "../render/animated";
+import { inIdentity, outIdentity } from "../../shared/keyframe";
 import { solveAutoTangents } from "../../shared/tangents";
 
 /// What main does on write: the marks `setAuto` leaves become numbers here, so
@@ -14,9 +15,6 @@ const solve = (t: AnimTrack<number>): AnimTrack<number> =>
 
 // resolveAnimated is wasm-backed now; the wasm is loaded by the global test
 // setup (vitest.config.ts setupFiles).
-
-const kf = (id: string, t: number, value: number): AnimTrack<number> =>
-  ({ mode: "Keyframed", extrapolate: { before: "Hold", after: "Hold" }, value: [{ id, t_us: t, value, in: { x: 2 / 3, y: 2 / 3, mode: "Free" }, out: { x: 1 / 3, y: 1 / 3, mode: "Free" }, continuity: "Broken", segment: { kind: "Linear" } }] });
 
 describe("liftToKeyframed", () => {
   it("makes a single-key track at tUs", () => {
@@ -40,7 +38,7 @@ describe("collapseToStatic", () => {
 });
 
 describe("upsertKeyframe", () => {
-  it("lifts a Static track, keying current value at other times too", () => {
+  it("lifts a Static track to a single key holding the new value", () => {
     const tr = upsertKeyframe({ mode: "Static", value: 0.2 }, 2_000_000, 0.9);
     if (tr.mode !== "Keyframed") throw new Error();
     expect(tr.value.map((k) => [k.t_us, k.value])).toEqual([[2_000_000, 0.9]]);
@@ -62,10 +60,18 @@ describe("setSegmentEasing", () => {
     expect(out.extrapolate).toEqual({ before: "Loop", after: "Hold" });
   });
   it("a non-Spline easing resets both sides to the identity", () => {
-    const out = setSegmentEasing(kf("a", 0, 0), "a", { kind: "Hold" });
+    const tr: AnimTrack<number> = {
+      mode: "Keyframed", extrapolate: { before: "Hold", after: "Hold" },
+      value: [
+        { ...mkKf("a", 0, 0), out: { x: 0.42, y: 0, mode: "Free" }, segment: { kind: "Spline" } },
+        { ...mkKf("b", 1_000_000, 1), in: { x: 0.58, y: 1, mode: "Free" } },
+      ],
+    };
+    const out = setSegmentEasing(tr, "a", { kind: "Hold" });
     if (out.mode !== "Keyframed") throw new Error();
     expect(out.value[0]!.segment).toEqual({ kind: "Hold" });
-    expect(out.value[0]!.out).toEqual({ x: 1 / 3, y: 1 / 3, mode: "Free" });
+    expect(out.value[0]!.out).toEqual(outIdentity());
+    expect(out.value[1]!.in).toEqual(inIdentity());
   });
   it("setSegmentCoeffs is the cubic form the curve-graph handles commit", () => {
     const tr: AnimTrack<number> = {
@@ -226,5 +232,15 @@ describe("the same edits over a colour track", () => {
     expect(collapseToStaticRgba({ mode: "Static", value: red }, 0, blue)).toEqual({ mode: "Static", value: red });
     expect(collapseToStaticRgba(track, 2_000_000, red)).toEqual({ mode: "Static", value: blue });
     expect(collapseToStaticRgba(track, 0, blue)).toEqual({ mode: "Static", value: red });
+    // Between keys only the colour leaf decides the value, so the frozen colour
+    // is the one the preview shows there and not a channel-wise sRGB blend.
+    const mid = collapseToStaticRgba(track, 500_000, blue);
+    expect(mid).toEqual({ mode: "Static", value: resolveAnimatedColor(track, 500_000, blue) });
+    if (mid.mode !== "Static") throw new Error();
+    const srgbMid = { r: (red.r + green.r) / 2, g: (red.g + green.g) / 2, b: (red.b + green.b) / 2 };
+    const srgbDistance = Math.max(
+      Math.abs(mid.value.r - srgbMid.r), Math.abs(mid.value.g - srgbMid.g), Math.abs(mid.value.b - srgbMid.b),
+    );
+    expect(srgbDistance).toBeGreaterThan(2);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   animatableParams,
+  paramRange,
   readNumberTrack,
   readParamTrack,
   readRgbaTrack,
@@ -89,21 +90,20 @@ describe("readParamTrack", () => {
   });
 });
 
-/// The numeric descriptor for a key — narrowing here is what makes the widget
-/// assertions below type-check, and a colour key reaching this is the bug.
-const byKey = (kind: string, key: string) => {
-  const d = animatableParams(kind).find((x) => x.paramKey === key);
-  if (!d || d.valueKind !== "number") throw new Error(`${kind}.${key} is not a numeric param`);
-  return d;
-};
-
 describe("ParamDescriptor metadata", () => {
-  it("gain_db is a number field -30..20 step 0.5; pan is a slider -1..1 step 0.05", () => {
-    const g = byKey("Audio", "gain_db");
-    expect([g.step, g.min, g.max]).toEqual([0.5, -30, 20]);
-    expect(g.widgets).toEqual(["number"]);
-    const p = byKey("Audio", "pan");
-    expect([p.step, p.min, p.max]).toEqual([0.05, -1, 1]);
-    expect(p.widgets).toEqual(["slider"]);
+  // Main refuses an authored value outside `paramRange` (authoredValue), so a
+  // field bounded any wider offers values that fail, and any narrower hides
+  // values main accepts.
+  it("a ranged param's field is bounded by exactly the range main refuses outside of", () => {
+    const checked = new Set<string>();
+    for (const kind of ["VideoClip", "ImageOverlay", "Text", "Motif", "Audio", "Color"]) {
+      for (const d of animatableParams(kind)) {
+        const range = paramRange(d.paramKey);
+        if (d.valueKind !== "number" || range === null) continue;
+        expect([d.min, d.max], `${kind}.${d.paramKey}`).toEqual([...range]);
+        checked.add(d.paramKey);
+      }
+    }
+    expect(checked.size).toBeGreaterThan(0);
   });
 });

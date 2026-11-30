@@ -28,11 +28,19 @@ it.each(["release", "cancel", "escape", "blur", "unmount", "replacement"])(
     else if (ending === "unmount") unmount();
     else result.current(9, { move: vi.fn(), release: vi.fn(), cancel: vi.fn() });
 
+    const ended = () => {
+      expect(gesture.move).toHaveBeenCalledOnce();
+      expect(gesture.release).toHaveBeenCalledTimes(ending === "release" ? 1 : 0);
+      expect(gesture.cancel).toHaveBeenCalledTimes(ending === "release" ? 0 : 1);
+    };
     fireEvent.pointerMove(window, { pointerId: 7 });
     fireEvent.pointerUp(window, { pointerId: 7 });
     fireEvent.pointerCancel(window, { pointerId: 7 });
-    expect(gesture.move).toHaveBeenCalledOnce();
-    expect(gesture.release).toHaveBeenCalledTimes(ending === "release" ? 1 : 0);
-    expect(gesture.cancel).toHaveBeenCalledTimes(ending === "release" ? 0 : 1);
+    ended();
+    // Each later ending is checked on its own, so a leak names its listener.
+    fireEvent.keyDown(window, { key: "Escape" });
+    ended();
+    fireEvent.blur(window);
+    ended();
   },
 );

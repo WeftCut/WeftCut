@@ -22,7 +22,7 @@ describe("effect IPC wrappers", () => {
       patch: { enabled: false },
     });
   });
-  it("moveEffect sends a 0-based newIndex", async () => {
+  it("moveEffect sends layerId, effectId, newIndex", async () => {
     invoke.mockResolvedValue(undefined);
     await moveEffect("L1", "E1", 0);
     expect(invoke).toHaveBeenCalledWith("move_effect", { layerId: "L1", effectId: "E1", newIndex: 0 });
