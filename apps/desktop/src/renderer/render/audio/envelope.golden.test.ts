@@ -9,7 +9,7 @@ import { ENVELOPE_STEP_US, type Envelope, evalEnvelope, sampleGain, samplePan } 
 import type { AnimTrack } from "../animated";
 import { panCoeffsAt } from "./panGraph";
 import { SAMPLE_RATE } from "./chunkSchedule";
-import { crossfadeGain, panCoeff } from "../../eval";
+import { crossfadeGain, dbToLinear, panCoeff } from "../../eval";
 
 interface Case {
   name: string;
@@ -70,10 +70,16 @@ describe("audio pan golden vectors (cross-language)", () => {
   }
 });
 
-it("multiplies user gain and fades with equal-power transitions", () => {
+it("multiplies a fade by an incoming equal-power crossfade", () => {
   const e = sampleGain({ mode: "Static", value: 0 }, 1_000_000, 0, 2_000_000,
     [{ startUs: 0, durationUs: 1_000_000, incoming: true }]);
   expect(evalEnvelope(e, 500_000)).toBeCloseTo(0.5 * Math.SQRT1_2, 6);
+});
+
+it("multiplies user gain into the faded, crossfaded envelope", () => {
+  const e = sampleGain({ mode: "Static", value: -6 }, 1_000_000, 0, 2_000_000,
+    [{ startUs: 0, durationUs: 1_000_000, incoming: true }]);
+  expect(evalEnvelope(e, 500_000)).toBeCloseTo(dbToLinear(-6) * 0.5 * Math.SQRT1_2, 6);
 });
 
 // Layer edges sit on frames, so the span rarely lands on the 10 ms grid.

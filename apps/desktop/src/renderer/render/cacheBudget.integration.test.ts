@@ -16,7 +16,9 @@ it('real video rings reclaim borrowed animation retention and both owners releas
     // With idle video/tiles, animation can exceed its ~151 MiB baseline share.
     expect(animation.size()).toBe(50);
     for (let i = 0; i < 10; i++) video.push(frame(3840, 2160), i * 33333, 33333);
-    expect(animation.size()).toBeLessThan(30);
+    expect(animation.size()).toBeLessThan(50);
+    expect(cacheBudget.snapshot().used.motif_cache_mib)
+      .toBeLessThanOrEqual(cacheBudget.ownerAllowance('motif_cache_mib', animation));
     expect(video.size()).toBe(10);
     expect(cacheBudget.snapshot().total).toBeLessThanOrEqual(512 * MIB);
   } finally { animation.dispose(); video.dispose(); }

@@ -91,7 +91,7 @@ describe("ExportFrameStore.waitForPts", () => {
     expect(resolved).toBe(true);
   });
 
-  it("resolves synchronously when the exact target PTS is already held", async () => {
+  it("resolves without a later frame when the exact target PTS is already held", async () => {
     const store = new ExportFrameStore();
     store.push(fakeFrame(0, 33333));
     await expect(store.waitForPts(0)).resolves.toBeUndefined();
@@ -329,16 +329,21 @@ describe("ExportFrameStore EOS finalization", () => {
     // A backward clip-reuse jump rebuilds the decoder: new frames CAN arrive
     // again, so finalized clamping must deactivate...
     store.clearEosDrain();
-    const outcome = await Promise.race([
-      store.waitForPts(500_000).then(() => "resolved" as const),
-      new Promise<"parked">((r) => setTimeout(() => r("parked"), 150)),
-    ]);
-    expect(outcome).toBe("parked");
+    let resolved = false;
+    const waited = store.waitForPts(500_000).then(() => {
+      resolved = true;
+    });
+    await Promise.resolve();
+    expect(resolved).toBe(false);
     // ...and eviction keeps the immediate lower neighbour needed to resolve
     // the re-decoded target deterministically. It is replaced as newer lower
     // PTS frames arrive, instead of being discarded before the next wait.
     store.evictBefore(1_000_000);
     expect(store.size()).toBe(1);
+    // The re-decoded later frame is what releases the parked wait.
+    store.push(fakeFrame(533_333, 33_333));
+    await waited;
+    expect(resolved).toBe(true);
   });
 
   it("clearEosDrain invalidates range completion from the previous decode generation", async () => {

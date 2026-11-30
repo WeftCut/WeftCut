@@ -66,8 +66,14 @@ describe("planChunks", () => {
   });
 
   it("caps total live chunks", () => {
-    const live = Array.from({ length: MAX_LIVE_CHUNKS }, (_, i) => i * CHUNK_FRAMES);
-    expect(planChunks({ ...base(), liveChunkStarts: live })).toEqual([]);
+    // Live chunks far past the lookahead window, so only the cap can hold back
+    // the chunks the window wants.
+    const liveOutside = (n: number) =>
+      Array.from({ length: n }, (_, i) => (20 + i) * CHUNK_FRAMES);
+    expect(planChunks({ ...base(), liveChunkStarts: liveOutside(MAX_LIVE_CHUNKS) })).toEqual([]);
+    expect(
+      planChunks({ ...base(), liveChunkStarts: liveOutside(MAX_LIVE_CHUNKS - 1) }),
+    ).toHaveLength(1);
   });
 
   it("starts a late chunk now with a compensating buffer offset", () => {

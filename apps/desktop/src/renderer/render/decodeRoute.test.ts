@@ -31,8 +31,12 @@ describe("resolveDecode — full route × readiness matrix", () => {
 });
 
 describe("DecodeRoute wire shape", () => {
-  it("matches the cross-language golden tags", () => {
-    expect(golden.tags).toEqual(["bypass", "direct-export", "native-sw", "proxied"]);
+  it("resolves every cross-language golden tag to its own route", () => {
+    const samples = golden.samples as Record<string, DecodeRoute>;
+    for (const tag of golden.tags) {
+      const r = resolveDecode({ kind: "Video", path: "orig.mp4", decode_route: samples[tag]! });
+      expect(r?.route, tag).toBe(tag);
+    }
   });
   it("type literals construct each sample", () => {
     const bypass: DecodeRoute = { route: "bypass" };
