@@ -36,7 +36,8 @@ const merged = mergeMcpCatalog(
 const DESCRIPTION_CAP = 700
 /** Tools whose contract genuinely does not fit the default — a two-target
  *  geometry, a ripple's refusal list, an engine-selection rule. Adding a name
- *  here is a review decision, not a way past the gate: the list is capped too. */
+ *  here is a review decision, not a way past the gate: the list is capped too
+ *  (`COMPLEX_LIMIT`). */
 const COMPLEX_CAP = 1100
 const COMPLEX: ReadonlySet<string> = new Set([
   'add_effect', 'add_transition', 'update_transition', 'update_composition', 'update_layer_params',
@@ -46,6 +47,10 @@ const COMPLEX: ReadonlySet<string> = new Set([
   // Three tools' contracts in one (ADR 0074).
   'update_keyframe',
 ])
+/** Most names `COMPLEX` may hold. Raising it is a second, visible edit: the
+ *  long form belongs in docs/mcp.md, so a growing list means descriptions are
+ *  absorbing it. */
+const COMPLEX_LIMIT = 17
 /** A nested schema `description` is a hint on one field, not a second essay. */
 const PROPERTY_DESCRIPTION_CAP = 260
 /** The tools array in compact UTF-8 JSON — descriptions,
@@ -70,8 +75,8 @@ describe('MCP catalog context budget', () => {
     expect(over, 'descriptions over budget (name, length, cap)').toEqual([])
   })
 
-  it('keeps the complex allowlist small and honest', () => {
-    expect(COMPLEX.size).toBeLessThanOrEqual(17)
+  it('keeps the complex allowlist within its limit, naming only advertised tools', () => {
+    expect(COMPLEX.size).toBeLessThanOrEqual(COMPLEX_LIMIT)
     const names = new Set(merged.map((t) => t.name))
     for (const n of COMPLEX) expect(names.has(n), `${n} is allowlisted but not advertised`).toBe(true)
   })

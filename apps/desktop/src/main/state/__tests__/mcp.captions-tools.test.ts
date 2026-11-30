@@ -150,7 +150,7 @@ describe('correct_caption_text { script }', () => {
       call(a, 'correct_caption_text', { script: 'Hello Wicked Media.\nWe make videos every day.' }))
     expect(out.changed).toBe(out.changes.length)
     expect(out.changes[0]).toEqual({ layer_id: ids[0], before: 'hello wicked media', after: expect.stringContaining('Wicked Media') })
-    expect(out.match_ratio).toBeGreaterThanOrEqual(0.5)
+    expect(out.match_ratio, 'every caption word is in the script').toBe(1)
     const after = spans(a, ids)
     expect(after.map(([s, e]) => [s, e])).toEqual(before.map(([s, e]) => [s, e]))
     expect(root(a.snapshot()).tracks.flatMap((t) => t.layers).filter((l) => l.params.kind === 'Text')).toHaveLength(3)

@@ -18,7 +18,7 @@ import { EXPORT_TOOL_DEFS } from "../../mcp/exportTools";
 // stays REGEN-FREE (no napi-addon dependency at test time).
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { MCP_TOOL_DEFS } from '../mcp-commands'
+import { MCP_TOOL_DEFS, McpArgError } from '../mcp-commands'
 import { routeMcpTool, HYBRID_TOOLS } from '../../mcp/mutationTools'
 import { MOTIF_TOOL_DEFS } from '../../mcp/motifToolDefs'
 import { mergeMcpCatalog } from '../../mcp/mcpCatalog'
@@ -108,22 +108,23 @@ describe('MCP catalog↔handler bijection (permanent gate)', () => {
     for (const d of MCP_TOOL_DEFS) {
       const required = ((d.inputSchema as { required?: string[] }).required) ?? []
       const parse = d.parseArgs ?? d.parseDedicated
-      if (!parse) continue
+      if (!parse || required.length === 0) continue
       const excluded = STRUCTURAL_REQUIRED[d.name] ?? new Set<string>()
+      const valid: Record<string, unknown> = {}
+      for (const r of required) valid[r] = sampleFor(d.name, r)
+      Object.assign(valid, ACCEPTED_ARGS[d.name])
+      // The control: with every required field present the parser accepts, so
+      // a refusal below is caused by the omission alone.
+      expect(() => parse(valid), `${d.name}: the sample args must parse`).not.toThrow()
 
       for (const field of required) {
         if (excluded.has(field)) continue
-        // Build args with all OTHER required fields present (valid values) and
-        // the probed field omitted. A compliant parser must throw — omitting a
-        // required scalar is invalid input.
-        const args: Record<string, unknown> = {}
-        for (const r of required) {
-          if (r !== field) args[r] = sampleFor(d.name, r)
-        }
-        expect(
-          () => parse(args),
-          `${d.name}: missing required '${field}' should reject`,
-        ).toThrow()
+        const args = { ...valid }
+        delete args[field]
+        let refusal: unknown
+        try { parse(args) } catch (e) { refusal = e }
+        expect(refusal, `${d.name}: missing required '${field}' should reject`).toBeInstanceOf(Error)
+        expect(namesField(refusal as Error, field), `${d.name}: the refusal names '${field}', got: ${(refusal as Error).message}`).toBe(true)
       }
     }
   })
@@ -159,6 +160,44 @@ describe('MCP catalog↔handler bijection (permanent gate)', () => {
   })
 })
 
+/** A refusal names the field through `McpArgError.field` or as a whole word
+ *  of its message (`layer_id` is not named by `anchor_layer_id`). */
+function namesField(e: Error, field: string): boolean {
+  if (e instanceof McpArgError && e.field === field) return true
+  return new RegExp(`(^|[^a-z_])${field}([^a-z_]|$)`).test(e.message)
+}
+
+const SAMPLE_UUID = '00000000-0000-7000-8000-000000000001'
+// Per tool, args beyond the per-field samples that its parser needs to accept
+// the call: a valid value where the field-name convention gives none, or the
+// optional field a "needs at least one of" rule asks for.
+const ACCEPTED_ARGS: Record<string, Record<string, unknown>> = {
+  set_position: { position: { mode: 'XY', x: { mode: 'Static', value: 0 }, y: { mode: 'Static', value: 0 } } },
+  translate_position: { dx: 1, dy: 0 },
+  set_track_flags: { enabled: true },
+  paste_layers: { t_start_us: 0 },
+  set_layer_flags: { enabled: true },
+  update_layer_params: { patch: { kind: 'Color', width: 640 } },
+  move_layers: { t_start_us: 0 },
+  shift_layers: { delta_us: 1_000_000 },
+  restack_layer: { position: 'above', anchor_track_id: SAMPLE_UUID },
+  retime_layers: { preserve_pitch: true },
+  update_link: { add_layer_ids: [SAMPLE_UUID] },
+  update_effect: { patch: { enabled: true } },
+  set_project_settings: { patch: { prefer_proxies: true } },
+  update_marker: { patch: { label: 'x' } },
+  set_role_flags: { muted: true },
+  add_layers: { layers: [{ track_id: SAMPLE_UUID, t_start_us: 0, t_end_us: 1_000_000, content: { kind: 'color', color: { r: 0, g: 0, b: 0, a: 255 } } }] },
+  apply_transcripts: { transcripts: [] },
+  split_layer: { t_cut_us: [1_000_000] },
+  update_keyframe: { t_us: 0 },
+  export_captions: { format: 'srt' },
+  create_tacks: { tacks: [{ label: 'x', t_us: 0 }] },
+  update_tack: { patch: { label: 'x' } },
+  read_project: { view: 'settings' },
+  open_project: { path: '/home/u/project' },
+}
+
 // sampleFor: minimal valid value per (tool, field) so the "omit one required"
 // probe isolates the missing field. Keyed first by (tool, field) for narrow
 // overrides, then by field-name convention.
@@ -176,14 +215,12 @@ function sampleFor(tool: string, field: string): unknown {
   if (field === 'patch') return {}
 
   // field-name convention defaults
-  if (field.endsWith('_id') || field === 'link' || field === 'layer') {
-    return '00000000-0000-7000-8000-000000000001'
-  }
+  if (field.endsWith('_id') || field === 'link' || field === 'layer') return SAMPLE_UUID
   if (field.endsWith('_us') || field === 'gain_db' || field === 'value') return 0
   if (field === 'role') return 'music'
   if (field === 'color') return { r: 0, g: 0, b: 0, a: 255 }
   if (field === 'operations') return []
-  if (field === 'layer_ids') return ['00000000-0000-7000-8000-000000000001']
+  if (field === 'layer_ids') return [SAMPLE_UUID]
   if (field === 'new_position') return 0
   if (field === 'new_index') return 0
   if (field === 'edge') return 'in'
