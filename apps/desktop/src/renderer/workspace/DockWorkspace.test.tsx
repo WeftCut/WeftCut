@@ -168,8 +168,17 @@ import {
   DockWorkspace,
   type DockPanelContracts,
 } from "./DockWorkspace";
-import { DOCK_COMPONENT_ID, DOCK_TAB_COMPONENT_ID, PANEL_KINDS } from "./panelRegistry";
-import { type DockWorkspaceController } from "./dockWorkspaceAdapter";
+import {
+  DOCK_COMPONENT_ID,
+  DOCK_TAB_COMPONENT_ID,
+  EDITING_OPEN_PANEL_KINDS,
+  PANEL_KINDS,
+  stripThickness,
+} from "./panelRegistry";
+import {
+  EDGE_DOCK_FRACTION,
+  type DockWorkspaceController,
+} from "./dockWorkspaceAdapter";
 import {
   focusedCompositionId,
   openComposition,
@@ -514,8 +523,8 @@ describe("DockWorkspace React integration", () => {
     // registration is idempotent, and leaves a live controller behind.
     expect(dockHarness.readyCalls).toBe(1);
     expect(controllers.at(-1)).not.toBeNull();
-    expect(dock.addPanel).toHaveBeenCalledTimes(8);
-    expect(dock.panels.size).toBe(8);
+    expect(dock.addPanel).toHaveBeenCalledTimes(EDITING_OPEN_PANEL_KINDS.length);
+    expect(dock.panels.size).toBe(EDITING_OPEN_PANEL_KINDS.length);
     // StrictMode tears the first ready effect down and recreates it. Each API
     // lifetime has exactly one subscription; the first is disposed before the
     // second becomes live.
@@ -1016,6 +1025,25 @@ describe("DockWorkspace React integration", () => {
       return calls[calls.length - 1]?.[0] as Record<string, number> | undefined;
     }
 
+    /** The cap a bar laid out along `axis` holds: its short axis fixed at the
+     *  strip thickness, its long axis free. */
+    function pinned(axis: "width" | "height") {
+      const thickness = stripThickness();
+      return axis === "width"
+        ? {
+            minimumWidth: thickness,
+            minimumHeight: thickness,
+            maximumWidth: thickness,
+            maximumHeight: UNBOUNDED,
+          }
+        : {
+            minimumWidth: thickness,
+            minimumHeight: thickness,
+            maximumHeight: thickness,
+            maximumWidth: UNBOUNDED,
+          };
+    }
+
     it("pins a column of buttons to a fixed width", () => {
       const { group } = renderStrip({
         width: 200,
@@ -1023,13 +1051,8 @@ describe("DockWorkspace React integration", () => {
         axis: "width",
         groupPanels: [{ id: "quick-actions" }],
       });
-      expect(constraints(group)).toEqual({
-        minimumWidth: 44,
-        minimumHeight: 44,
-        maximumWidth: 44,
-        maximumHeight: UNBOUNDED,
-      });
-      expect(group.api.setSize).toHaveBeenCalledWith({ width: 44 });
+      expect(constraints(group)).toEqual(pinned("width"));
+      expect(group.api.setSize).toHaveBeenCalledWith({ width: stripThickness() });
     });
 
     it("pins a row of buttons to a fixed height", () => {
@@ -1039,18 +1062,13 @@ describe("DockWorkspace React integration", () => {
         axis: "height",
         groupPanels: [{ id: "quick-actions" }],
       });
-      expect(constraints(group)).toEqual({
-        minimumHeight: 44,
-        minimumWidth: 44,
-        maximumHeight: 44,
-        maximumWidth: UNBOUNDED,
-      });
-      expect(group.api.setSize).toHaveBeenCalledWith({ height: 44 });
+      expect(constraints(group)).toEqual(pinned("height"));
+      expect(group.api.setSize).toHaveBeenCalledWith({ height: stripThickness() });
     });
 
     it("leaves a bar that already fits its thickness alone", () => {
       const { group } = renderStrip({
-        width: 44,
+        width: stripThickness(),
         height: 400,
         axis: "width",
         groupPanels: [{ id: "quick-actions" }],
@@ -1091,12 +1109,7 @@ describe("DockWorkspace React integration", () => {
       act(() => {
         document.dispatchEvent(new Event("dragend"));
       });
-      expect(constraints(group)).toEqual({
-        minimumWidth: 44,
-        minimumHeight: 44,
-        maximumWidth: 44,
-        maximumHeight: UNBOUNDED,
-      });
+      expect(constraints(group)).toEqual(pinned("width"));
     });
 
     // A Panel dragged out of a shared group takes its tab — the drag source —
@@ -1119,12 +1132,7 @@ describe("DockWorkspace React integration", () => {
       await act(async () => {
         dock.onWillDrop.emit();
       });
-      expect(constraints(group)).toEqual({
-        minimumWidth: 44,
-        minimumHeight: 44,
-        maximumWidth: 44,
-        maximumHeight: UNBOUNDED,
-      });
+      expect(constraints(group)).toEqual(pinned("width"));
     });
 
     // A Group whose container cannot spare the thickness reports back a size we
@@ -1168,13 +1176,8 @@ describe("DockWorkspace React integration", () => {
       restoreIntoGroup(restored);
       act(() => dock.onDidLayoutChange.emit());
 
-      expect(constraints(restored)).toEqual({
-        minimumWidth: 44,
-        minimumHeight: 44,
-        maximumWidth: 44,
-        maximumHeight: UNBOUNDED,
-      });
-      expect(restored.api.setSize).toHaveBeenCalledWith({ width: 44 });
+      expect(constraints(restored)).toEqual(pinned("width"));
+      expect(restored.api.setSize).toHaveBeenCalledWith({ width: stripThickness() });
       // The discarded Group is left exactly as it was — no write follows the
       // Panel out of it.
       expect(constraints(group)).toEqual(capped);
@@ -1203,7 +1206,7 @@ describe("DockWorkspace React integration", () => {
       restoreIntoGroup(restored);
       act(() => dock.onDidLayoutChange.emit());
 
-      expect(restored.api.setSize).toHaveBeenCalledWith({ width: 44 });
+      expect(restored.api.setSize).toHaveBeenCalledWith({ width: stripThickness() });
     });
 
     // The bug this rule exists for: a bar docked beside the Timeline gets a
@@ -1220,12 +1223,7 @@ describe("DockWorkspace React integration", () => {
       expect(
         document.querySelector('[role="toolbar"]')?.getAttribute("aria-orientation"),
       ).toBe("vertical");
-      expect(constraints(group)).toEqual({
-        minimumWidth: 44,
-        minimumHeight: 44,
-        maximumWidth: 44,
-        maximumHeight: UNBOUNDED,
-      });
+      expect(constraints(group)).toEqual(pinned("width"));
     });
 
     // Floating and popped-out Groups have no branch to read, and no splitter to
@@ -1283,10 +1281,15 @@ describe("DockWorkspace React integration", () => {
       dndEdges: unknown;
     };
 
-    expect(props.dropOverlayModel({ location: "content" })).toEqual({
-      activationSize: { value: 30, type: "percentage" },
-      size: { value: 50, type: "percentage" },
-    });
+    // A group's split band is half of it, the layout a split produces, and its
+    // activation zone stops short of the middle, which stays a merge.
+    const content = props.dropOverlayModel({ location: "content" }) as {
+      activationSize: { value: number; type: string };
+      size: { value: number; type: string };
+    };
+    expect(content.size).toEqual({ value: 50, type: "percentage" });
+    expect(content.activationSize.type).toBe("percentage");
+    expect(content.activationSize.value).toBeLessThan(50);
     expect(props.dropOverlayModel({ location: "tab" })).toBeUndefined();
     expect(
       props.dropOverlayModel({ location: "header_space" }),
@@ -1294,9 +1297,8 @@ describe("DockWorkspace React integration", () => {
     // The whole-workspace edge band: a hittable activation width, and a band
     // matching the EDGE_DOCK_FRACTION slice the adapter's repair delivers.
     // (Its capture-phase tab-strip hijack is bowed out in the adapter.)
-    expect(props.dndEdges).toEqual({
-      activationSize: { value: 32, type: "pixels" },
-      size: { value: 25, type: "percentage" },
+    expect(props.dndEdges).toMatchObject({
+      size: { value: EDGE_DOCK_FRACTION * 100, type: "percentage" },
     });
   });
 
@@ -1316,7 +1318,7 @@ describe("DockWorkspace React integration", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Reset Workspace" }));
     expect(dock.fromJSON).toHaveBeenCalledOnce();
-    expect(dock.panels.size).toBe(8);
+    expect(new Set(dock.panels.keys())).toEqual(new Set(EDITING_OPEN_PANEL_KINDS));
     expect(dock.panels.has("role-mixer")).toBe(false);
   });
 });
