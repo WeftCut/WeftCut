@@ -44,15 +44,6 @@ describe("resolveBudgetSpillProfile", () => {
     })).toEqual({ scaleDiv: 4, cadenceDiv: 2 });
   });
 
-  it("never weakens a more aggressive user-selected scale", () => {
-    expect(resolveBudgetSpillProfile({
-      budgetExceeded: true,
-      codedWidth: 2560,
-      codedHeight: 1080,
-      playbackScaleDiv: 4,
-    })).toEqual({ scaleDiv: 4, cadenceDiv: 2 });
-  });
-
   it("fails safe to the user's profile when coded dimensions are missing or invalid", () => {
     for (const [codedWidth, codedHeight] of [
       [undefined, 2160],

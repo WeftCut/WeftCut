@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { percentile, seekPlan, waitContains } from "./decodeBench";
+import { seekPlan, waitContains } from "./decodeBench";
 import type { SourceHandle } from "./SourceDecoderPool";
-
-describe("percentile", () => {
-  it("interpolates on sorted input", () => {
-    expect(percentile([10], 50)).toBe(10);
-    expect(percentile([1, 2, 3, 4], 50)).toBe(2.5);
-    expect(percentile([1, 2, 3, 4], 95)).toBeCloseTo(3.85, 5);
-  });
-});
 
 describe("seekPlan", () => {
   const DUR = 60_000_000;

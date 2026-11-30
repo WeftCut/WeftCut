@@ -1,6 +1,6 @@
 // Test helper: serves HTTP Range requests against an in-memory buffer, so
 // MediaRangeSource / mediabunny can read a fixture lazily in node vitest
-// without a real weftcut-media:// server. Tracks total bytes served for laziness
+// without a real weftcut-media:// server. Counts requests for laziness
 // assertions.
 
 export interface RangeFetchMock {
@@ -9,8 +9,6 @@ export interface RangeFetchMock {
     input: string | URL,
     init?: { headers?: Record<string, string> },
   ) => Promise<Response>;
-  /// Sum of body bytes returned across all calls.
-  bytesServed: () => number;
   /// Count of UNRANGED requests (no `Range` header → full-file 200). A lazy
   /// reader should never do this; it's the access pattern that blows the heap.
   fullFetches: () => number;
@@ -34,7 +32,6 @@ export function makeRangeFetchMock(
   options: RangeFetchMockOptions = {},
 ): RangeFetchMock {
   const cap = options.cap ?? Infinity;
-  let served = 0;
   let fullFetches = 0;
   let readCalls = 0;
   const fetchImpl = async (
@@ -45,7 +42,6 @@ export function makeRangeFetchMock(
     const range = init?.headers?.["Range"] ?? init?.headers?.["range"];
     if (!range) {
       fullFetches += 1;
-      served += buffer.byteLength;
       return new Response(new Uint8Array(buffer), {
         status: 200,
         headers: { "Content-Length": String(buffer.byteLength) },
@@ -58,7 +54,6 @@ export function makeRangeFetchMock(
     // Truncate the served window to the per-response cap (see above).
     const end = Number.isFinite(cap) ? Math.min(reqEnd, start + cap - 1) : reqEnd;
     const slice = buffer.subarray(start, end + 1);
-    served += slice.byteLength;
     return new Response(new Uint8Array(slice), {
       status: 206,
       headers: {
@@ -69,7 +64,6 @@ export function makeRangeFetchMock(
   };
   return {
     fetch: fetchImpl,
-    bytesServed: () => served,
     fullFetches: () => fullFetches,
     readCalls: () => readCalls,
   };

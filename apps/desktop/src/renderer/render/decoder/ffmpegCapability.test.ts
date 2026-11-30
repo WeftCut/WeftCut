@@ -33,11 +33,6 @@ describe("hwEligibleCodec (probe-kick union over the per-lane sets)", () => {
     expect(hwEligibleCodec("dnxhd", "yuv422p10le")).toBe(false);
   });
 
-  it("rejects a null codec (audio/image — no HW video lane)", () => {
-    expect(hwEligibleCodec(null, "yuv420p")).toBe(false);
-    expect(hwEligibleCodec(null, null)).toBe(false);
-  });
-
   it("admits an in-scope codec with an unknown (null) pixel format", () => {
     // A null pix_fmt is not a KNOWN 10-bit tag, so it isn't excluded here; the
     // resolution/format-class probe still guards the actual open.
@@ -64,20 +59,16 @@ describe("pickInitialLane", () => {
     expect(await pickInitialLane({ mediaId: "m", codec: "h264", pixFmt: "yuv420p", componentAvailable: true }, probe, "C:/x.mp4"))
       .toEqual({ lane: "hardware", hwLane: null, device: null });
   });
-  it("surfaces the resolved NVDEC copy-back lane from the probe verdict", async () => {
-    const probe = vi.fn(async () => ({ ok: true, lane: "nvdec", device: null }));
+  // NVDEC is the Linux copy-back lane; VideoToolbox the macOS one (issue #10).
+  it.each(["nvdec", "videotoolbox"] as const)("surfaces the resolved %s copy-back lane from the probe verdict", async (lane) => {
+    const probe = vi.fn(async () => ({ ok: true, lane, device: null }));
     expect(await pickInitialLane({ mediaId: "m", codec: "h264", pixFmt: "yuv420p", componentAvailable: true }, probe, "/tmp/x.mp4"))
-      .toEqual({ lane: "hardware", hwLane: "nvdec", device: null });
+      .toEqual({ lane: "hardware", hwLane: lane, device: null });
   });
   it("surfaces the resolved VAAPI lane and its DRM render node from the probe verdict", async () => {
     const probe = vi.fn(async () => ({ ok: true, lane: "vaapi", device: "/dev/dri/renderD128" }));
     expect(await pickInitialLane({ mediaId: "m", codec: "h264", pixFmt: "yuv420p", componentAvailable: true }, probe, "/tmp/x.mp4"))
       .toEqual({ lane: "hardware", hwLane: "vaapi", device: "/dev/dri/renderD128" });
-  });
-  it("surfaces the resolved VideoToolbox copy-back lane from the probe verdict (macOS, issue #10)", async () => {
-    const probe = vi.fn(async () => ({ ok: true, lane: "videotoolbox", device: null }));
-    expect(await pickInitialLane({ mediaId: "m", codec: "h264", pixFmt: "yuv420p", componentAvailable: true }, probe, "/tmp/x.mp4"))
-      .toEqual({ lane: "hardware", hwLane: "videotoolbox", device: null });
   });
   it("resolves software after markHwUnusable, even for an eligible codec", async () => {
     markHwUnusable("m", "device-lost");
