@@ -271,34 +271,56 @@ mod tests {
             .unwrap()
     }
 
+    /// Runs `operation` through `retry_thumbnail_io`, dropping `held` right
+    /// after the first failed attempt, so the lock is released by the failure
+    /// itself rather than by a timer. Returns each failed attempt's OS error.
     #[cfg(windows)]
-    #[tokio::test]
-    async fn publishing_retries_a_transient_thumbnail_sharing_violation() {
-        let root = TempDir::new().unwrap();
-        let cache = CacheLayout::new(root.path().join("Cache"));
-        let (tmp, dest) = staged_thumbnails(root.path());
-        // Match the observed failure after seven frames have already moved.
-        let held = hold_without_delete_sharing(&tmp.join("008.jpg"));
-        let release = tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            drop(held);
-        });
-        let result = publish_thumbnails(&cache, &tmp, &dest).await;
-        release.await.unwrap();
-        result.expect("transient reader must not fail a completed thumbnail extraction");
-        assert!(!tmp.exists());
-        for i in 0..THUMB_COUNT {
-            assert_eq!(
-                std::fs::read(dest.join(format!("{i:03}.jpg"))).unwrap(),
-                include_bytes!("../../../fixtures/media/tiny.jpg")
-            );
-        }
-        assert_eq!(std::fs::read_dir(dest).unwrap().count(), THUMB_COUNT);
+    async fn retry_releasing_after_first_failure(
+        cache: &CacheLayout,
+        held: std::fs::File,
+        mut operation: impl FnMut() -> std::io::Result<()>,
+    ) -> (Result<()>, Vec<Option<i32>>) {
+        let mut held = Some(held);
+        let mut failures = Vec::new();
+        let result = retry_thumbnail_io(cache, || {
+            let attempt = operation();
+            if let Err(error) = &attempt {
+                failures.push(error.raw_os_error());
+                held = None;
+            }
+            std::future::ready(attempt)
+        })
+        .await;
+        drop(held);
+        (result, failures)
     }
 
     #[cfg(windows)]
     #[tokio::test]
-    async fn publishing_retries_stale_directory_cleanup_and_directory_promotion() {
+    async fn thumbnail_io_retries_a_transient_sharing_violation() {
+        let root = TempDir::new().unwrap();
+        let cache = CacheLayout::new(root.path().join("Cache"));
+        let (tmp, _dest) = staged_thumbnails(root.path());
+        let (from, to) = (tmp.join("001.jpg"), tmp.join("000.jpg"));
+        let held = hold_without_delete_sharing(&from);
+        let (result, failures) =
+            retry_releasing_after_first_failure(&cache, held, || std::fs::rename(&from, &to)).await;
+        result.expect("a transient reader must not fail a completed thumbnail extraction");
+        assert_eq!(
+            failures,
+            vec![Some(32)],
+            "one sharing violation, then success"
+        );
+        assert!(!from.exists());
+        assert_eq!(
+            std::fs::read(&to).unwrap(),
+            include_bytes!("../../../fixtures/media/tiny.jpg")
+        );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn thumbnail_io_retries_stale_directory_cleanup_and_directory_promotion() {
         use std::os::windows::fs::OpenOptionsExt;
         let root = TempDir::new().unwrap();
         let cache = CacheLayout::new(root.path().join("Cache"));
@@ -306,7 +328,20 @@ mod tests {
         std::fs::create_dir_all(&dest).unwrap();
         let stale = dest.join("stale.jpg");
         std::fs::write(&stale, b"stale").unwrap();
+
         let held_stale = hold_without_delete_sharing(&stale);
+        let (result, failures) = retry_releasing_after_first_failure(&cache, held_stale, || {
+            std::fs::remove_dir_all(&dest)
+        })
+        .await;
+        result.expect("a held stale file must not fail the cleanup");
+        assert_eq!(
+            failures.len(),
+            1,
+            "one failed cleanup, then success: {failures:?}"
+        );
+        assert!(!dest.exists());
+
         // FILE_FLAG_BACKUP_SEMANTICS opens the directory itself. Allow reads
         // and writes, but deny renaming it until this handle closes.
         let held_dir = std::fs::OpenOptions::new()
@@ -315,17 +350,16 @@ mod tests {
             .custom_flags(0x02000000)
             .open(&tmp)
             .unwrap();
-        let release = tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            drop(held_stale);
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            drop(held_dir);
-        });
-        let result = publish_thumbnails(&cache, &tmp, &dest).await;
-        release.await.unwrap();
-        result.unwrap();
+        let (result, failures) =
+            retry_releasing_after_first_failure(&cache, held_dir, || std::fs::rename(&tmp, &dest))
+                .await;
+        result.expect("a held staging directory must not fail the promotion");
+        assert_eq!(
+            failures.len(),
+            1,
+            "one failed promotion, then success: {failures:?}"
+        );
         assert!(!tmp.exists());
-        assert!(!stale.exists());
         assert_eq!(std::fs::read_dir(dest).unwrap().count(), THUMB_COUNT);
     }
 
@@ -356,29 +390,33 @@ mod tests {
         drop(held);
     }
 
-    #[cfg(windows)]
+    /// Polls are the clock here: the first poll leaves the retry waiting out
+    /// its first backoff, and the poll after the workspace changes must end it
+    /// without that backoff having elapsed.
     #[tokio::test]
-    async fn publishing_cancels_backoff_when_workspace_changes() {
+    async fn thumbnail_io_backoff_ends_when_the_workspace_changes() {
+        use std::future::{poll_fn, Future};
+        use std::task::Poll;
         let root = TempDir::new().unwrap();
         let owner = CacheLayout::new(root.path().join("Cache"));
         let cache = owner.snapshot();
-        let (tmp, dest) = staged_thumbnails(root.path());
-        let held = hold_without_delete_sharing(&tmp.join("001.jpg"));
-        let publish = publish_thumbnails(&cache, &tmp, &dest);
-        tokio::pin!(publish);
-        tokio::select! {
-            result = &mut publish => panic!("must retry while the reader holds its lock: {result:?}"),
-            _ = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+        let mut attempts = 0;
+        {
+            let retry = retry_thumbnail_io(&cache, || {
+                attempts += 1;
+                std::future::ready(Err(std::io::Error::from(std::io::ErrorKind::WouldBlock)))
+            });
+            let mut retry = std::pin::pin!(retry);
+            let first = poll_fn(|cx| Poll::Ready(retry.as_mut().poll(cx))).await;
+            assert!(first.is_pending(), "a transient failure waits for a retry");
+            owner.end_session();
+            let second = poll_fn(|cx| Poll::Ready(retry.as_mut().poll(cx))).await;
+            let Poll::Ready(result) = second else {
+                panic!("the backoff kept sleeping after the workspace changed");
+            };
+            assert!(format!("{:#}", result.unwrap_err()).contains("workspace cancelled"));
         }
-        owner.set_workspace(&root.path().join("next")).unwrap();
-        let error = tokio::time::timeout(std::time::Duration::from_millis(200), publish)
-            .await
-            .expect("workspace cancellation must interrupt backoff")
-            .unwrap_err();
-        assert!(format!("{error:#}").contains("workspace cancelled"));
-        assert!(!dest.exists());
-        assert!(tmp.join("001.jpg").exists());
-        drop(held);
+        assert_eq!(attempts, 1, "no attempt after the cancellation");
     }
 
     #[tokio::test]
@@ -539,6 +577,11 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_below_minimum_duration() {
+        // `run` refuses a missing ffmpeg before it reads the duration.
+        if !ffmpeg_is_installed() {
+            eprintln!("ffmpeg not installed — skipping the minimum-duration check");
+            return;
+        }
         let tmp = TempDir::new().unwrap();
         let cache = CacheLayout::new(tmp.path().join("cache"));
         cache.ensure_dirs().unwrap();

@@ -413,12 +413,28 @@ mod tests {
         }))
         .unwrap();
 
+        // A sidecar old enough that any read of it would bump its mtime (the
+        // disk-LRU clock) through `touch_if_stale`.
+        let path = cache.shot_stats(&cache_key("cafef00d", "orig"));
+        write_json_atomic(&path, &seeded(), "shot span stats")
+            .await
+            .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - 2 * crate::cache::TOUCH_THROTTLE)
+            .unwrap();
+        let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+
         assert!(attach_span_stats(&cache, &media, &[])
             .await
             .unwrap()
             .is_empty());
-        assert!(!crate::cache::cached_ok(
-            &cache.shot_stats(&cache_key("cafef00d", "orig"))
-        ));
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            before,
+            "an empty request must not touch the sidecar"
+        );
     }
 }

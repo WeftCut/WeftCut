@@ -507,9 +507,10 @@ mod tests {
     fn dark() -> Sample {
         Sample { luma: 0.03, ..ok() }
     }
+    /// Well under [`SPAN_SOFT_RATIO`] of an all-`ok` source's median.
     fn soft() -> Sample {
         Sample {
-            sharpness: 0.2,
+            sharpness: SPAN_SOFT_RATIO / 2.0 * ok().sharpness,
             ..ok()
         }
     }
@@ -541,17 +542,19 @@ mod tests {
 
     #[test]
     fn a_dark_run_at_the_minimum_is_a_span_and_one_below_is_not() {
-        // One dark sample covers one 0.5 s step: exactly the minimum.
-        let spans = assemble(&stream(10, &[(4..5, dark)]), STEP, 5_000_000);
-        assert_eq!(shape(&spans), vec![(SpanKind::Dark, 2_000_000, 2_500_000)]);
-        assert_eq!(spans[0].value, 0.03);
+        // One dark sample covers one step: at a step of the minimum, exactly it.
+        let step = SPAN_DARK_MIN_US;
+        let spans = assemble(&stream(10, &[(4..5, dark)]), step, 10 * step);
+        assert_eq!(shape(&spans), vec![(SpanKind::Dark, 4 * step, 5 * step)]);
+        assert_eq!(spans[0].value, dark().luma);
 
-        // At a 0.25 s step the same single sample is half the minimum.
-        let spans = assemble(&stream(20, &[(8..9, dark)]), 250_000, 5_000_000);
+        // At half that step the same single sample is half the minimum.
+        let half = (SPAN_DARK_MIN_US as u64).div_ceil(2) as i64;
+        let spans = assemble(&stream(20, &[(8..9, dark)]), half, 20 * half);
         assert!(spans.is_empty(), "{spans:?}");
         // Two consecutive samples merge into one run that reaches it.
-        let spans = assemble(&stream(20, &[(8..10, dark)]), 250_000, 5_000_000);
-        assert_eq!(shape(&spans), vec![(SpanKind::Dark, 2_000_000, 2_500_000)]);
+        let spans = assemble(&stream(20, &[(8..10, dark)]), half, 20 * half);
+        assert_eq!(shape(&spans), vec![(SpanKind::Dark, 8 * half, 10 * half)]);
     }
 
     #[test]
@@ -577,24 +580,36 @@ mod tests {
 
     #[test]
     fn soft_is_relative_to_the_source_median_and_needs_a_second() {
-        // Sharpness 0.2 against a median of 1.0: under 35 %.
-        let spans = assemble(&stream(20, &[(4..6, soft)]), STEP, 10_000_000);
-        assert_eq!(shape(&spans), vec![(SpanKind::Soft, 2_000_000, 3_000_000)]);
-        assert_eq!(spans[0].value, 0.2);
-        // One soft sample is half a second, under the minimum.
-        assert!(assemble(&stream(20, &[(4..5, soft)]), STEP, 10_000_000).is_empty());
+        // The ok samples are the majority, so their sharpness is the median.
+        let median = ok().sharpness;
+        // Samples a run needs to last SPAN_SOFT_MIN_US.
+        let need = (SPAN_SOFT_MIN_US as u64).div_ceil(STEP as u64) as usize;
+        let n = 10 + 4 * need;
+        let duration = n as i64 * STEP;
+
+        let spans = assemble(&stream(n, &[(4..4 + need, soft)]), STEP, duration);
+        assert_eq!(
+            shape(&spans),
+            vec![(SpanKind::Soft, 4 * STEP, (4 + need) as i64 * STEP)]
+        );
+        assert_eq!(
+            spans[0].value,
+            span(SpanKind::Soft, 0, 0, soft().sharpness / median).value
+        );
+        // One sample short of the minimum is no span.
+        assert!(assemble(&stream(n, &[(4..3 + need, soft)]), STEP, duration).is_empty());
 
         // The same absolute sharpness in a uniformly soft source is its median,
         // so nothing is soft relative to it.
-        let all_soft = stream(20, &[(0..20, soft)]);
-        assert!(assemble(&all_soft, STEP, 10_000_000).is_empty());
+        let all_soft = stream(n, &[(0..n, soft)]);
+        assert!(assemble(&all_soft, STEP, duration).is_empty());
 
-        // 0.4 is 40 % of the median: not soft.
-        let mut s = stream(20, &[(4..8, soft)]);
-        for x in &mut s[4..8] {
-            x.sharpness = 0.4;
+        // Just above SPAN_SOFT_RATIO of the median: not soft.
+        let mut s = stream(n, &[(4..4 + 2 * need, soft)]);
+        for x in &mut s[4..4 + 2 * need] {
+            x.sharpness = SPAN_SOFT_RATIO * median * 1.1;
         }
-        assert!(assemble(&s, STEP, 10_000_000).is_empty());
+        assert!(assemble(&s, STEP, duration).is_empty());
     }
 
     #[test]
@@ -612,23 +627,31 @@ mod tests {
 
     #[test]
     fn frozen_spans_the_pairs_and_needs_a_second() {
-        // Samples 4..=6 each repeat their predecessor: pairs (3,4) (4,5) (5,6)
-        // hold from sample 3's time to sample 6's.
-        let mut s = stream(20, &[(4..7, still)]);
+        // Repeated pairs a run needs to last SPAN_FROZEN_MIN_US.
+        let need = (SPAN_FROZEN_MIN_US as u64).div_ceil(STEP as u64) as usize;
+        let n = 10 + 2 * need;
+        let duration = n as i64 * STEP;
+
+        // Samples 4..=4+need each repeat their predecessor: the pairs from
+        // (3,4) on hold from sample 3's time to sample (4+need)'s.
+        let mut s = stream(n, &[(4..5 + need, still)]);
         s[5].ssim_prev = Some(0.99);
-        let spans = assemble(&s, STEP, 10_000_000);
+        let spans = assemble(&s, STEP, duration);
         assert_eq!(
             shape(&spans),
-            vec![(SpanKind::Frozen, 1_500_000, 3_000_000)]
+            vec![(SpanKind::Frozen, 3 * STEP, (4 + need) as i64 * STEP)]
         );
         assert_eq!(spans[0].value, 0.99, "the lowest SSIM in the run");
 
-        // One repeated pair is half a second: under the minimum.
-        assert!(assemble(&stream(20, &[(4..5, still)]), STEP, 10_000_000).is_empty());
-        // At exactly FREEZE_SSIM a pair counts.
-        let mut s = stream(20, &[(4..6, still)]);
+        // One pair short of the minimum is no span.
+        assert!(assemble(&stream(n, &[(4..3 + need, still)]), STEP, duration).is_empty());
+        // Exactly the minimum is a span, and a pair at exactly FREEZE_SSIM counts.
+        let mut s = stream(n, &[(4..4 + need, still)]);
         s[4].ssim_prev = Some(FREEZE_SSIM);
-        assert_eq!(assemble(&s, STEP, 10_000_000).len(), 1);
+        assert_eq!(
+            shape(&assemble(&s, STEP, duration)),
+            vec![(SpanKind::Frozen, 3 * STEP, (3 + need) as i64 * STEP)]
+        );
     }
 
     #[test]
@@ -741,7 +764,10 @@ mod tests {
         let short = scan_timeout(10_000_000);
         let long = scan_timeout(3_600_000_000);
         assert!(short >= crate::ffmpeg::FRAME_TIMEOUT);
-        assert_eq!(long - short, Duration::from_secs((3_600 - 10) * 2));
+        assert_eq!(
+            long - short,
+            Duration::from_secs((3_600 - 10) * SCAN_WALL_PER_SOURCE_SECOND)
+        );
     }
 
     fn test_media(path: &Path, hash: &str, duration_us: Option<i64>) -> MediaItem {
@@ -785,8 +811,18 @@ mod tests {
         let got = cached_source_spans(&cache, &media, STEP).await.unwrap();
         assert_eq!(got.spans, seeded.spans);
         assert!(cached_source_spans(&cache, &media, 250_000).await.is_err());
-        // Out of range is refused before any lookup.
-        assert!(cached_source_spans(&cache, &media, 50_000).await.is_err());
+
+        // Out of range is refused before any lookup: even a sidecar at that
+        // step is not served.
+        let below = SPAN_STEP_RANGE_US.start() - 1;
+        let path = cache.shot(&cache_key("cafef00d", "orig", below));
+        write_json_atomic(&path, &seeded, "span report")
+            .await
+            .unwrap();
+        let err = cached_source_spans(&cache, &media, below)
+            .await
+            .expect_err("an out-of-range step is refused");
+        assert!(err.to_string().contains("outside"), "got: {err:#}");
     }
 
     /// The live decode: a generated clip with a black, a frozen and a blurred

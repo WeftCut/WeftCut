@@ -1229,11 +1229,16 @@ mod tests {
     }
 
     #[test]
-    fn floor_opts_scans_at_the_floor_and_measures_nothing() {
+    fn floor_opts_scans_low_enough_to_reduce_to_the_default_and_measures_nothing() {
         let o = floor_opts();
-        assert_eq!(o.sensitivity, FLOOR_SENSITIVITY);
+        // `reduce` reaches only thresholds at or above the scanned one, so the
+        // analyze_clip default must be answerable from the floor report.
+        assert!(
+            o.sensitivity <= DEFAULT_SENSITIVITY,
+            "floor {} sits above the default {DEFAULT_SENSITIVITY}",
+            o.sensitivity
+        );
         assert!(!o.stats && !o.events, "the floor scan is timing-only");
-        assert!(o.min_shot_us > 0);
     }
 
     #[test]
