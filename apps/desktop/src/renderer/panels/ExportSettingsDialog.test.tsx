@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { changeExportPresets, exportPresetValues } from '../../shared/export-presets';
-import { mergeSettings } from '../../shared/exportSettings';
+import { BUILTIN_EXPORT_PRESETS, changeExportPresets, exportPresetValues } from '../../shared/export-presets';
+import { computeBitrate, DEFAULT_EXPORT_SETTINGS, defaultCrf, mergeSettings } from '../../shared/exportSettings';
 
 //
 // Covers the export dialog's rate-control group: which bitrate fields each
@@ -59,9 +59,8 @@ import { useAppSettingsStore } from '../settings/appSettingsStore';
 
 const COMP = { width: 1920, height: 1080, fps_num: 30, fps_den: 1 };
 const DURATION_US = 10_000_000;
-/// Medium H.264 at 1080p30: 1920×1080×30×0.129 = 8_024_832 bps, the bpp
-/// heuristic's value, displayed rounded to 10 kbps.
-const MEDIUM_MBPS = "8.02";
+/// A bitrate as the dialog's Mbps fields show it: rounded to 10 kbps.
+const asMbpsField = (bps: number) => String(Number((bps / 1_000_000).toFixed(2)));
 
 const onConfirm = vi.fn();
 const onCancel = vi.fn();
@@ -162,7 +161,7 @@ beforeEach(async () => {
   ipc.workspaceDir.mockReset().mockResolvedValue("C:/ws");
 });
 
-describe("export dialog accessibility", () => {
+describe("export dialog filename collision and overwrite preference", () => {
   it('keeps overwrite off if saving fails and allows retrying the preference', async () => {
     const user = userEvent.setup();
     await renderDialog(user);
@@ -297,6 +296,9 @@ describe("export dialog accessibility", () => {
     await user.click(screen.getByRole('checkbox', { name: 'Automatically overwrite files with the same name on export' }));
     expect(exportButton().disabled).toBe(false);
   });
+});
+
+describe("export dialog accessibility", () => {
   // The dialog labels each row with a plain sibling <span>, which names nothing
   // as far as assistive tech is concerned — a screen reader reading the Video
   // pane got a column of unnamed dropdowns. Every AppSelect therefore passes
@@ -313,8 +315,10 @@ describe("export dialog accessibility", () => {
       document.querySelectorAll<HTMLElement>('[role="combobox"]'),
     );
     // Guard the guard: if AppSelect ever stops rendering role=combobox, an
-    // empty list would make this test vacuously pass.
-    expect(triggers.length).toBeGreaterThanOrEqual(15);
+    // empty list would make this test vacuously pass. The pane in view has
+    // dropdowns (`getAllByRole` throws on none), and the DOM query reaches at
+    // least those.
+    expect(triggers.length).toBeGreaterThanOrEqual(screen.getAllByRole("combobox").length);
     const unnamed = triggers.filter(
       (el) =>
         !(el.getAttribute("aria-label") ?? "").trim() &&
@@ -332,9 +336,10 @@ describe("export dialog rate control", () => {
     expect(screen.getByRole("combobox", { name: "Quality" }).textContent).toContain(
       "Medium",
     );
+    // The bpp heuristic's own value for the comp, not a copy of its tuning.
     expect(screen.getByLabelText("Target bitrate")).toHaveProperty(
       "value",
-      MEDIUM_MBPS,
+      asMbpsField(computeBitrate(DEFAULT_EXPORT_SETTINGS, COMP.width, COMP.height, COMP.fps_num / COMP.fps_den)),
     );
   });
 
@@ -411,7 +416,10 @@ describe("export dialog rate control", () => {
     expect(screen.queryByRole("combobox", { name: "Quality" })).toBeNull();
     expect(screen.queryByLabelText("Target bitrate")).toBeNull();
     expect(screen.queryByLabelText("Maximum bitrate")).toBeNull();
-    expect(screen.getByLabelText("CRF")).toHaveProperty("value", "18");
+    expect(screen.getByLabelText("CRF")).toHaveProperty(
+      "value",
+      String(defaultCrf(DEFAULT_EXPORT_SETTINGS.codec)),
+    );
   });
 
   it("restores a saved peak and buffer on reopen", async () => {
@@ -492,7 +500,13 @@ describe('export presets workflow', () => {
     await typeNumber(user, 'Target bitrate', '6');
     await openPresetMenu(user);
     await user.click(screen.getByRole('menuitem', { name: 'Restore' }));
-    expect(screen.getByLabelText('Target bitrate')).toHaveProperty('value', '8');
+    // A 1080p30 comp is the preset's own nominal frame, so Restore lands on
+    // its stored bitrate unscaled.
+    const fullHd = BUILTIN_EXPORT_PRESETS.find(p => p.id === 'builtin:fullhd')!;
+    expect(screen.getByLabelText('Target bitrate')).toHaveProperty(
+      'value',
+      asMbpsField(fullHd.values.customBitrate!),
+    );
   });
   it('manages recipes in the export menu without making selection a default change', async () => {
     const user = userEvent.setup();

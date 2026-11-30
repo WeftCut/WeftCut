@@ -412,10 +412,18 @@ describe("AttributePanel envelope command routing", () => {
     fireEvent.change(label, { target: { value: "Card" } });
     fireEvent.blur(label);
 
-    await new Promise((r) => setTimeout(r, 50));
     expect(moveLayer).not.toHaveBeenCalled();
     expect(trimLayer).not.toHaveBeenCalled();
     expect(updateLayer).not.toHaveBeenCalled();
+
+    // Witness: a real edit does reach the command, and it is the only one.
+    fireEvent.change(label, { target: { value: "Card 2" } });
+    fireEvent.blur(label);
+    await vi.waitFor(() =>
+      expect(updateLayer).toHaveBeenCalledExactlyOnceWith("layer-1", { label: "Card 2" }),
+    );
+    expect(moveLayer).not.toHaveBeenCalled();
+    expect(trimLayer).not.toHaveBeenCalled();
   });
 
   it("ignores nonnumeric frame input without a command", async () => {
@@ -423,9 +431,15 @@ describe("AttributePanel envelope command routing", () => {
     const start = within(timingSection()).getByLabelText("Start");
     fireEvent.change(within(start).getByLabelText("frames"), { target: { value: "not-a-timecode" } });
     fireEvent.blur(start);
-    await new Promise((r) => setTimeout(r, 50));
     expect(moveLayer).not.toHaveBeenCalled();
     expectTimecode(start, "00:00:00:00");
+
+    // Witness: a valid edit afterwards is the one and only move.
+    changeTimecode(start, "00:00:01:00");
+    fireEvent.blur(start);
+    await vi.waitFor(() =>
+      expect(moveLayer).toHaveBeenCalledExactlyOnceWith("layer-1", "track-1", 1_000_000, false),
+    );
   });
 
   it("disables content edits on a locked Layer, keeping its lock control available", () => {
@@ -658,8 +672,15 @@ describe("AttributePanel Audio fade guards", () => {
     const fadeIn = screen.getByLabelText("Fade-in duration");
     fireEvent.change(within(fadeIn).getByLabelText("frames"), { target: { value: "0" } });
     fireEvent.blur(fadeIn);
-    await new Promise((r) => setTimeout(r, 50));
     expect(updateLayerParams).not.toHaveBeenCalled();
+
+    // Witness: a changed fade-out commits, and it is the only fade command.
+    const fadeOut = screen.getByLabelText("Fade-out duration");
+    fireEvent.change(within(fadeOut).getByLabelText("frames"), { target: { value: "15" } });
+    fireEvent.blur(fadeOut);
+    await vi.waitFor(() =>
+      expect(updateLayerParams).toHaveBeenCalledExactlyOnceWith("layer-a1", { kind: "Audio", fade_out_us: 500_000 }),
+    );
   });
 });
 

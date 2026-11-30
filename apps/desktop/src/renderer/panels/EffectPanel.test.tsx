@@ -36,6 +36,7 @@ vi.mock("../properties/EffectsSection", async () => {
 });
 
 import { EffectPanel } from "./EffectPanel";
+import { AUDIO_EFFECTS } from "../../shared/audioEffects/catalog";
 
 afterEach(() => cleanup());
 
@@ -124,7 +125,9 @@ describe("EffectPanel boundary", () => {
     expect(screen.getByRole("complementary", { name: "Effects" })).toBeTruthy();
     const chain = screen.getByTestId("effect-chain");
     expect(chain.getAttribute("data-layer-id")).toBe("layer-1");
-    expect(chain.getAttribute("data-kinds")).toBe("audio.denoise");
+    expect(chain.getAttribute("data-kinds")).toBe(
+      Object.values(AUDIO_EFFECTS).map((d) => d.kind).join(","),
+    );
   });
 
   it("offers no audio kinds to a visual Layer", () => {

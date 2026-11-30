@@ -223,8 +223,14 @@ describe("MarkerPanel", () => {
     expect(within(asleep[0]!).getByRole("button", { name: /reveal the anchoring clip/ }).textContent)
       .toBe("00:01:01.500");
     expect(within(asleep[0]!).getByText("shot 4")).toBeTruthy();
-    for (const row of rowsUnder("Timeline"))
-      expect(within(row).queryByText("worth keeping")).toBeNull();
+    // Label and note are field values, so they are found by display value.
+    expect(within(asleep[0]!).getByDisplayValue("dog blinks")).toBeTruthy();
+    expect(within(asleep[0]!).getByDisplayValue("worth keeping")).toBeTruthy();
+    for (const name of ["Timeline", "Group 1", "Group 2"]) {
+      const region = screen.getByRole("region", { name });
+      expect(within(region).queryByDisplayValue("dog blinks")).toBeNull();
+      expect(within(region).queryByDisplayValue("worth keeping")).toBeNull();
+    }
   });
 
   it("reveals the anchoring clip from a hibernating row instead of seeking a time", () => {

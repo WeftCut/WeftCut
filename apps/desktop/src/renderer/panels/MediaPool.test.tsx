@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "../i18n"; // initialize i18next so useTranslation() resolves
@@ -171,13 +172,12 @@ describe("MediaPool import button", () => {
 
 describe("MediaPool context menu", () => {
   it("keeps card chrome action-free and omits proxy choices for Bypass media", () => {
-    const { container } = renderPool([
-      makeMedia("m-bypass", { route: "bypass" }),
-    ]);
+    const { container } = renderPool([makeMedia("m-bypass", { route: "bypass" })]);
+    const card = container.querySelector(".media-item") as HTMLElement;
 
-    expect(container.querySelector(".media-proxy-pill")).toBeNull();
-    expect(container.querySelector(".media-analyze-shots")).toBeNull();
-    expect(container.querySelector(".media-remove-button")).toBeNull();
+    // The card's one control is the import-cancel button, and only while a
+    // copy is in flight; a settled card carries none.
+    expect(within(card).queryAllByRole("button")).toHaveLength(0);
 
     openMediaMenu("m-bypass");
     expect(screen.queryAllByRole("menuitemradio")).toHaveLength(0);
@@ -253,7 +253,7 @@ describe("MediaPool context menu", () => {
     );
 
     expect(analyzeShots).toHaveBeenCalledWith("video-1");
-    expect(container.querySelector(".media-analyze-shots")).toBeNull();
+    expect(within(card).queryByRole("button", { name: "Analyze shots" })).toBeNull();
   });
 });
 
@@ -275,7 +275,6 @@ describe("MediaPool card metadata", () => {
     expect(thumbnail?.querySelector(".media-duration-badge")?.textContent).toBe(
       "61:05",
     );
-    expect(container.querySelector(".media-item-info")).toBeNull();
     expect(container.querySelector(".media-item-name")?.textContent).toBe(
       "long-media",
     );
