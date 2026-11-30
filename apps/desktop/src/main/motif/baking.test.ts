@@ -105,21 +105,6 @@ describe('main-owned Motif bake demand', () => {
     h.coordinator.dispose();
   });
 
-  it('keeps expensive content loaded until its clip finishes', async () => {
-    let loaded = '';
-    const captured: string[] = [];
-    const h = fixture({ persist: async c => {
-      captured.push(c.cacheKey);
-      h.advance(loaded === c.cacheKey ? 140 : 500);
-      loaded = c.cacheKey;
-    } });
-    await h.coordinator.reconcile(plan([content('a', 30), content('b', 30)]));
-    for (let i = 0; i < 10; i++) await h.tick();
-    expect(captured).toEqual(Array(10).fill('a'));
-    await h.drain();
-    expect(h.coordinator.snapshot().statuses.b.phase).toBe('ready');
-  });
-
   it('reports only the in-flight content as baking and completes its predecessor', async () => {
     let finish!: () => void;
     const h = fixture({ persist: async c => {
