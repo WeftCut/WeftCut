@@ -6,7 +6,6 @@ import { seededGen } from '../state/ids'
 import { applyAddLayer } from '../state/mutations/add'
 import { audioParams, mediaItemTemplate, videoClipParams } from '../state/mutations/media'
 import { recordPlayback, replay } from './rangePlayback'
-import { resolveAnimated } from '../../renderer/render/animated'
 import { fadeMultiplier } from '../../renderer/render/audio/envelope'
 import { TackStore } from './tacks'
 
@@ -109,27 +108,6 @@ describe('Tack range contract — adversarial cases', () => {
     s.mcp('undo', {})
     expect(replay(s.actor.snapshot(), inside)!.same).toBe(true)
   })
-  it('an animation edit after the reviewed segment must not outdate it', () => {
-    const s = setup(false, true)
-    const pb = s.record(1, 2)
-    const before = s.actor.snapshot()
-    const next = produce(before, d => {
-      const params = root(d).tracks[0]!.layers[0]!.params
-      if (params.kind !== 'VideoClip' || params.opacity.mode !== 'Keyframed') throw new Error('fixture')
-      params.opacity.value[2]!.value = 0.5 // Only the segment [3, 7] changes; [1, 2] stays constant 1.
-    })
-    const was = root(before).tracks[0]!.layers[0]!.params
-    const now = root(next).tracks[0]!.layers[0]!.params
-    if (was.kind !== 'VideoClip' || now.kind !== 'VideoClip') throw new Error('fixture')
-    for (let frame = 30; frame < 60; frame++) {
-      const t = Math.round(frame * S / 30)
-      expect(resolveAnimated(was.opacity, t, 1)).toBe(1)
-      expect(resolveAnimated(now.opacity, t, 1)).toBe(1)
-    }
-    expect(replay(before, pb)!.same).toBe(true)
-    expect(replay(next, pb)!.same).toBe(true)
-  })
-
   it('a transition at [7, 8) must not outdate a tack at [1, 2)', () => {
     const s = setup(true)
     const pb = s.record(1, 2)
@@ -196,7 +174,7 @@ describe('Tack range contract — adversarial cases', () => {
     const changed = produce(before, d => {
       const params = root(d).tracks[0]!.layers[0]!.params
       if (params.kind !== 'VideoClip' || params.opacity.mode !== 'Keyframed') throw new Error('fixture')
-      params.opacity.value[2]!.value = 0.5
+      params.opacity.value[2]!.value = 0.5 // Only the segment [3, 7] changes; [1, 2] stays constant 1.
     })
     expect(replay(changed, short)!.same).toBe(true)
     expect(replay(changed, long)!.same).toBe(false)

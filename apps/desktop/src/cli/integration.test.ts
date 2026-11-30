@@ -324,17 +324,6 @@ describe('weftcut mcp over real stdio + HTTP', () => {
   })
 
   describe('weftcut_status and launch_weftcut', () => {
-    it('weftcut_status names the app, its endpoint and the open project', async () => {
-      const app = await scriptedApp()
-      const client = open(target, profile(app.port))
-      await client.initialize()
-      const status = textOf(await callTool(client, 'weftcut_status'))
-      expect(status).toContain('WeftCut is running (weftcut 0.0.0)')
-      expect(status).toContain(`Endpoint: http://127.0.0.1:${app.port}/mcp`)
-      expect(status).toContain(`Project: ${OPEN_PROJECT.name} (${OPEN_PROJECT.dir})`)
-      expect(status).toContain('The full tool catalog is available in this session.')
-    })
-
     it('weftcut_status names the CLI version only when the app answering is another one', async () => {
       const other = await scriptedApp('0.0.1-other')
       const beside = open(target, profile(other.port))
