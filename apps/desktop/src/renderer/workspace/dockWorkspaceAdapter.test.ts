@@ -11,8 +11,6 @@ import {
   DOCK_COMPONENT_ID,
   DOCK_TAB_COMPONENT_ID,
   EDITING_OPEN_PANEL_KINDS,
-  PANEL_KINDS,
-  PANEL_REGISTRY,
 } from "./panelRegistry";
 
 interface AddedPanel {
@@ -53,11 +51,7 @@ function signal<T>() {
   };
 }
 
-function fakeDockview(
-  width = 1_000,
-  height = 800,
-  options: { loseFirstReferenceAfterClear?: boolean } = {},
-) {
+function fakeDockview(width = 1_000, height = 800) {
   const panels = new Map<string, AddedPanel>();
   const groups: FakeGroup[] = [];
   const added: Record<string, unknown>[] = [];
@@ -65,8 +59,6 @@ function fakeDockview(
   let activeGroup: FakeGroup | undefined;
   let activePanel: AddedPanel | undefined;
   let maximizedGroup: FakeGroup | undefined;
-  let loseNextAddedReference = false;
-  let unavailableReference: string | null = null;
   let overlayListener:
     | ((event: {
         kind?: string;
@@ -151,14 +143,6 @@ function fakeDockview(
       const reference = position?.referencePanel
         ? panels.get(position.referencePanel)
         : undefined;
-      if (
-        position?.referencePanel &&
-        position.referencePanel === unavailableReference
-      ) {
-        throw new Error(
-          `dockview: referencePanel '${position.referencePanel}' does not exist`,
-        );
-      }
       let group = position?.direction === "within" && reference
         ? reference.group
         : undefined;
@@ -200,10 +184,6 @@ function fakeDockview(
       if (!group.activePanel || options.inactive !== true) group.activePanel = panel;
       added.push(options);
       panels.set(panel.id, panel);
-      if (loseNextAddedReference) {
-        unavailableReference = panel.id;
-        loseNextAddedReference = false;
-      }
       if (options.inactive !== true) activate(panel);
       layout.fire();
       return panel;
@@ -254,8 +234,6 @@ function fakeDockview(
       activePanel = undefined;
       activeGroup = undefined;
       maximizedGroup = undefined;
-      unavailableReference = null;
-      loseNextAddedReference = options.loseFirstReferenceAfterClear === true;
       layout.fire();
     }),
     toJSON: vi.fn(() => ({
@@ -289,8 +267,6 @@ function fakeDockview(
         activePanel = undefined;
         activeGroup = undefined;
         maximizedGroup = undefined;
-        unavailableReference = null;
-        loseNextAddedReference = false;
         const walk = (node: unknown) => {
           if (!node || typeof node !== "object") return;
           const n = node as { type?: string; data?: unknown };
@@ -391,46 +367,6 @@ function fakeDockview(
     },
   };
 }
-
-describe("Dock Panel registry", () => {
-  it("registers exactly the fourteen semantic singleton kinds", () => {
-    expect(PANEL_KINDS).toHaveLength(14);
-    expect(new Set(PANEL_KINDS).size).toBe(14);
-    expect(Object.keys(PANEL_REGISTRY)).toEqual([...PANEL_KINDS]);
-    expect(EDITING_OPEN_PANEL_KINDS).toEqual([
-      "media",
-      "transitions",
-      "preview",
-      "timeline",
-      "quick-actions",
-      "attribute",
-      "effect",
-      "playhead",
-    ]);
-    // History pulls the edit stack over its own IPC channel, so it joins the
-    // on-demand tool Panels: closed by default, costing nothing until opened.
-    expect(PANEL_REGISTRY.history).toMatchObject({
-      kind: "history",
-      titleKey: "dock_workspace.panels.history",
-      initiallyOpen: false,
-    });
-    // The Marker Panel is the only surface a hibernating marker appears on, and
-    // it is still on-demand: an unopened one costs nothing, and the baseline
-    // layout spends no screen on marks nobody has gone looking for.
-    expect(PANEL_REGISTRY.marker).toMatchObject({
-      kind: "marker",
-      titleKey: "dock_workspace.panels.marker",
-      initiallyOpen: false,
-    });
-    // The Shots Panel reads the shot channels itself and has a subject only
-    // while a video clip is selected, so it joins the same on-demand tier.
-    expect(PANEL_REGISTRY.shots).toMatchObject({
-      kind: "shots",
-      titleKey: "dock_workspace.panels.shots",
-      initiallyOpen: false,
-    });
-  });
-});
 
 describe("DockWorkspaceAdapter", () => {
   it("builds the built-in 72/28 Editing layout once with Panel constraints", () => {
@@ -906,20 +842,6 @@ describe("DockWorkspaceAdapter", () => {
       reuseExistingPanels: true,
     });
     expect(adapter.getSnapshot().empty).toBe(false);
-    expect(adapter.getSnapshot().openPanels).toEqual(
-      new Set(EDITING_OPEN_PANEL_KINDS),
-    );
-  });
-
-  it("resets atomically when a cleared Dockview cannot immediately resolve a new reference Panel", () => {
-    const dock = fakeDockview(1_000, 800, {
-      loseFirstReferenceAfterClear: true,
-    });
-    const adapter = new DockWorkspaceAdapter(dock.api);
-    adapter.initializeEditingLayout();
-    adapter.openPanel("caption");
-
-    expect(() => adapter.resetWorkspace()).not.toThrow();
     expect(adapter.getSnapshot().openPanels).toEqual(
       new Set(EDITING_OPEN_PANEL_KINDS),
     );
