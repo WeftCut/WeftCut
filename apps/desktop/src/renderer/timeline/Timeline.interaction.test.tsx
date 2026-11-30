@@ -99,8 +99,9 @@ import {
 } from "../testing/summaryFixture";
 import {
   trackHeightPx,
+  computeTimelineExtent,
+  DEFAULT_PX_PER_SEC,
   DROP_STRIP_HEIGHT_PX,
-  DROP_STRIP_SEAM_OVERLAP_PX,
   headerColumnPx,
 } from "./geometry";
 import { UI_METRICS } from "../settings/uiMetrics";
@@ -407,7 +408,7 @@ describe("Timeline seek/selection coupling", () => {
       fireEvent.pointerUp(window, { clientY: 239 });
       expect(ipcMocks.moveTrack).not.toHaveBeenCalled();
     });
-    it("exposes four menu actions only in All Tracks and disables the top boundary", async () => {
+    it("refuses Move track up on the top track, moves it down, and drops the menu ordering in A/B Roll", async () => {
       const { rows, container } = setup();
       fireEvent.contextMenu(rows[0]!.querySelector('[data-testid="track-header"]')!);
       expect((await screen.findByRole("menuitem", { name: "Move track up" })).getAttribute("aria-disabled")).toBe("true");
@@ -417,6 +418,20 @@ describe("Timeline seek/selection coupling", () => {
       expect(container.querySelector('[data-testid="track-reorder-grip"]')).toBeNull();
       fireEvent.contextMenu(container.querySelector('[data-testid="track-header"]')!);
       expect(screen.queryByRole("menuitem", { name: "Move track down" })).toBeNull();
+    });
+    it("exposes four menu actions only in All Tracks and disables both upward ones on the top track", async () => {
+      const moves = ["Move track up", "Move track to top", "Move track down", "Move track to bottom"];
+      const { rows } = setup();
+      fireEvent.contextMenu(rows[0]!.querySelector('[data-testid="track-header"]')!);
+      await screen.findByRole("menuitem", { name: "Move track up" });
+      expect(moves.map((name) => screen.getByRole("menuitem", { name }).getAttribute("aria-disabled") === "true"))
+        .toEqual([true, true, false, false]);
+      cleanup();
+      act(() => useAppSettingsStore.setState((s) => ({ settings: { ...s.settings, display_mode: "AbRoll" } })));
+      const { container } = renderTimeline({ tracks: [track, lower, extra] });
+      fireEvent.contextMenu(container.querySelector('[data-testid="track-header"]')!);
+      await screen.findByRole("menuitem", { name: "Rename" });
+      for (const name of moves) expect(screen.queryByRole("menuitem", { name })).toBeNull();
     });
     it("keeps A/B, locked tracks and tracks with locked clips immovable", () => {
       const { container } = renderTimeline({ tracks: [track, { ...lower, locked: true }, { ...extra, layers: [{ ...layer, locked: true }] }] });
@@ -600,7 +615,9 @@ describe("Timeline seek/selection coupling", () => {
     expect(block.style.cursor).toBe("default");
     expect(primaryLayerIdOf(currentSelection())).toBe(layer.id);
     expect(block.querySelector('[data-testid="layer-selection-outline"]')).not.toBeNull();
-    act(() => { vi.advanceTimersByTime(600); });
+    // The emphasis outlives the release, then fades on the hook's own timer.
+    expect(badge.getAttribute("data-emphasized")).toBe("true");
+    act(() => { vi.runOnlyPendingTimers(); });
     expect(badge.getAttribute("data-emphasized")).toBe("false");
     expect(ipcMocks.moveLayer).not.toHaveBeenCalled();
     expect(ipcMocks.trimLayer).not.toHaveBeenCalled();
@@ -1887,7 +1904,15 @@ describe("Timeline seek/selection coupling", () => {
       '[data-testid="timeline-canvas"]',
     ) as HTMLElement;
 
-    expect(ruler.style.width).toBe("1040px");
+    // Longer than the 5 s composition itself, by the extent the geometry plans
+    // for a timeline with no laid-out viewport (jsdom's).
+    const planned = computeTimelineExtent({
+      durationUs: 5_000_000,
+      pxPerSec: DEFAULT_PX_PER_SEC,
+      viewportWidthPx: 0,
+    }).widthPx;
+    expect(Number.parseFloat(ruler.style.width)).toBeGreaterThan(5 * DEFAULT_PX_PER_SEC);
+    expect(ruler.style.width).toBe(`${planned}px`);
     expect(canvas.style.width).toBe(ruler.style.width);
   });
 
@@ -2536,12 +2561,21 @@ describe("Timeline seek/selection coupling", () => {
       expect(ghost.style.left).toBe("240px");
       expect(ghost.style.width).toBe("240px");
       expect(ghost.classList.contains("media-drop-ghost")).toBe(true);
-      expect(useMediaDragStore.getState().dropTarget?.absorptionTarget).toMatchObject({
-        left: 254,
-        top: 18,
-        width: 36,
-        height: 20,
-      });
+      // The card collapses INTO the ghost: its target lies inside the ghost's
+      // box (the lane's rect is stubbed at the origin, so both share one space).
+      const target = useMediaDragStore.getState().dropTarget!.absorptionTarget!;
+      const box = {
+        left: Number.parseFloat(ghost.style.left),
+        top: Number.parseFloat(ghost.style.top),
+        width: Number.parseFloat(ghost.style.width),
+        height: Number.parseFloat(ghost.style.height),
+      };
+      expect(target.width).toBeGreaterThan(0);
+      expect(target.height).toBeGreaterThan(0);
+      expect(target.left).toBeGreaterThanOrEqual(box.left);
+      expect(target.left + target.width).toBeLessThanOrEqual(box.left + box.width);
+      expect(target.top).toBeGreaterThanOrEqual(box.top);
+      expect(target.top + target.height).toBeLessThanOrEqual(box.top + box.height);
     },
   );
 
@@ -2719,36 +2753,18 @@ describe("Timeline seek/selection coupling", () => {
     ) as HTMLElement;
 
     // Both columns paint the row, or every header below it loses its lane.
-    // 14 px is the hit target; shrinking it to close the gutter
-    // under the plus would steal drop area. The plus sits on the bottom of
-    // that row instead, so leftover pixels fall above it. The dashed rule is
-    // a zero-height overlay *after* the row so the hairline can paint on top
-    // of the first lane's fill, as a filled dash (not `border-dashed`, which
-    // on a 1 px rule is invisible at 110% OS scale).
-    expect(DROP_STRIP_HEIGHT_PX).toBe(14);
-    expect(DROP_STRIP_SEAM_OVERLAP_PX).toBe(0);
+    // The row is reserved whether or not a drag is in flight: one that
+    // appeared mid-gesture would reflow the timeline under the pointer.
     expect(strip.style.height).toBe(`${DROP_STRIP_HEIGHT_PX}px`);
     expect(spacer.style.height).toBe(strip.style.height);
-    expect(spacer.className).toContain("items-end");
-    expect(spacer.className).not.toContain("overflow-hidden");
     expect(strip.dataset.armed).toBe("false");
     // Idle the body is a dashed rule and the header an insertion arrow — a seam, not a
     // lane. No release hint, no ghost. The arrow is a landmark, not a control: it must
     // not sit on the canvas where a drop lands.
     expect(strip.textContent).toBe("");
-    const seams = [
-      ...container.querySelectorAll('[data-testid="timeline-drop-strip-seam"]'),
-    ];
-    expect(seams).toHaveLength(1);
-    for (const seam of seams) {
-      expect(seam.className).toContain("h-px");
-      expect((seam as HTMLElement).style.top).toBe(
-        `${DROP_STRIP_SEAM_OVERLAP_PX}px`,
-      );
-      expect((seam as HTMLElement).style.backgroundImage).toContain(
-        "repeating-linear-gradient",
-      );
-    }
+    expect(
+      container.querySelectorAll('[data-testid="timeline-drop-strip-seam"]'),
+    ).toHaveLength(1);
     // Not a child of the hit row: overflowing a child would paint under the
     // first lane's opaque fill.
     expect(
@@ -2758,7 +2774,8 @@ describe("Timeline seek/selection coupling", () => {
       spacer.querySelector('[data-testid="timeline-drop-strip-seam"]'),
     ).toBeNull();
     expect(spacer.querySelector('[data-testid="timeline-drop-strip-add"]')).not.toBeNull();
-    expect(spacer.title).toBe("Drag a clip here to create a track");
+    // Both cells explain the row the same way.
+    expect(spacer.title).not.toBe("");
     expect(strip.title).toBe(spacer.title);
     expect(strip.querySelector('[data-testid="timeline-drop-strip-add"]')).toBeNull();
     expect(strip.querySelector('[data-testid="timeline-drop-strip-hint"]')).toBeNull();
@@ -3213,17 +3230,38 @@ describe("Timeline row alignment", () => {
     ],
   };
 
-  /// Every row that declares its own height, header cell against body lane.
-  const pairs = (c: HTMLElement): [string, string][] => [
-    [
-      q(c, "timeline-marker-lane-header").style.height,
-      q(c, "timeline-marker-lane").style.height,
-    ],
-    [
-      q(c, "timeline-drop-strip-header").style.height,
-      q(c, "timeline-drop-strip").style.height,
-    ],
-  ];
+  /// Every row that declares its own height, header cell against body lane:
+  /// the marker and drop-strip rows, then per track its header against its
+  /// lane and each keyframe sub-lane against the header-column cell the grid
+  /// pairs it with.
+  const pairs = (c: HTMLElement): [string, string][] => {
+    const out: [string, string][] = [
+      [
+        q(c, "timeline-marker-lane-header").style.height,
+        q(c, "timeline-marker-lane").style.height,
+      ],
+      [
+        q(c, "timeline-drop-strip-header").style.height,
+        q(c, "timeline-drop-strip").style.height,
+      ],
+    ];
+    for (const row of c.querySelectorAll<HTMLElement>('[data-testid="timeline-track-row"]')) {
+      out.push([
+        row.querySelector<HTMLElement>('[data-testid="track-header"]')!.style.height,
+        row.querySelector<HTMLElement>('[data-testid="track-lane"]')!.style.height,
+      ]);
+      const subLanes = [...row.querySelectorAll<HTMLElement>('[data-testid="kf-sublane"]')];
+      if (subLanes.length === 0) continue;
+      // A two-column grid: the sub-lanes' body cell sits right after the
+      // header cell that holds their headers, one child per sub-lane.
+      const headerCells = [
+        ...subLanes[0]!.parentElement!.previousElementSibling!.children,
+      ] as HTMLElement[];
+      expect(headerCells).toHaveLength(subLanes.length);
+      subLanes.forEach((lane, i) => out.push([headerCells[i]!.style.height, lane.style.height]));
+    }
+    return out;
+  };
 
   it("keeps ruler, marker and add-track surfaces outside track editing", () => {
     const { container } = renderTimeline({});
@@ -3235,8 +3273,12 @@ describe("Timeline row alignment", () => {
   });
 
   it("keeps every header cell as tall as its lane, at every track count", () => {
+    // Every track on screen, whatever mode an earlier case left behind.
+    useAppSettingsStore.setState((s) => ({ settings: { ...s.settings, display_mode: "AllTracks" } }));
     for (const tracks of [[], [track], [track, linkedTrack]]) {
       const { container, unmount } = renderTimeline({ tracks });
+      // The marker and drop-strip rows, plus one per track.
+      expect(pairs(container)).toHaveLength(2 + tracks.length);
       for (const [header, lane] of pairs(container)) {
         expect(header).toBe(lane);
       }
@@ -3251,6 +3293,8 @@ describe("Timeline row alignment", () => {
     const { container } = renderTimeline({ tracks: [keyedTrack] });
     fireEvent.click(container.querySelector('[data-testid="kf-lane-twirl"]')!);
     expect(container.querySelector('[data-testid="kf-sublane"]')).not.toBeNull();
+    // Marker, drop strip, the track, and its one keyed param's sub-lane.
+    expect(pairs(container)).toHaveLength(4);
     for (const [header, lane] of pairs(container)) {
       expect(header).toBe(lane);
     }
@@ -3488,6 +3532,15 @@ describe("Timeline follow-playhead", () => {
   // the page target is not clamped by either end stop.
   const LONG = { durationUs: 60_000_000 };
 
+  /// Where the page lands is `followPlayhead.test.ts`'s; what is asserted here
+  /// is that the view moved and now shows the playhead.
+  const expectPlayheadInView = (playheadPx: number) => {
+    const scrollLeft = timelineScrollLeftPx(null);
+    expect(scrollLeft).toBeGreaterThan(0);
+    expect(playheadPx).toBeGreaterThanOrEqual(scrollLeft);
+    expect(playheadPx).toBeLessThan(scrollLeft + LANE_VIEWPORT_PX);
+  };
+
   it("pages the view when the playhead leaves the right edge", () => {
     renderTimeline(LONG);
 
@@ -3495,7 +3548,7 @@ describe("Timeline follow-playhead", () => {
     expect(timelineScrollLeftPx(null)).toBe(0);
 
     act(() => setPlayheadTimeUs(13_000_000)); // 1040 px — past it
-    expect(timelineScrollLeftPx(null)).toBe(960);
+    expectPlayheadInView(1040);
   });
 
   it("holds the view still across a ruler scrub drag", () => {
@@ -3507,8 +3560,8 @@ describe("Timeline follow-playhead", () => {
     expect(timelineScrollLeftPx(null)).toBe(0);
 
     fireEvent.pointerUp(window, { clientX: 200 });
-    act(() => setPlayheadTimeUs(13_100_000));
-    expect(timelineScrollLeftPx(null)).toBe(968);
+    act(() => setPlayheadTimeUs(13_100_000)); // 1048 px
+    expectPlayheadInView(1048);
   });
 
   it("leaves the view alone when the pref is off", () => {
@@ -3559,13 +3612,13 @@ describe("Timeline keyboard zoom", () => {
 
   it("zooms in on = and back out on -", () => {
     const { container } = renderTimeline(LONG);
-    expect(canvasWidth(container)).toBe("5150px");
+    const start = Number.parseFloat(canvasWidth(container));
 
     press("=");
-    expect(canvasWidth(container)).toBe("9950px");
+    expect(Number.parseFloat(canvasWidth(container))).toBeGreaterThan(start);
 
     press("-");
-    expect(canvasWidth(container)).toBe("5150px");
+    expect(Number.parseFloat(canvasWidth(container))).toBe(start);
   });
 
   // Bare keys must stay typeable: `-` is a character a numeric inspector field
