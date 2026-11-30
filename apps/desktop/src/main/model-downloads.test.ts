@@ -74,7 +74,10 @@ describe("managed model download ownership", () => {
     expect(() => storage.removeContent("whisper-model-base")).toThrow("Unsafe download path");
     expect(rm).not.toHaveBeenCalled();
   });
-  it("waits until every overlapping inference reader has finished", () => {
+});
+
+describe("model usage leases", () => {
+  it("refuses idle while any overlapping lease is held", () => {
     const releaseA = beginModelUse(), releaseB = beginModelUse();
     try {
       expect(() => assertModelsIdle()).toThrow("in use");

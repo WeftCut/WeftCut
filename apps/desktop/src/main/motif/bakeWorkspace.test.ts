@@ -6,6 +6,7 @@ import { MotifBakeWorkspace, validateBakePlan } from './bakeWorkspace';
 import type { MotifCaptureService } from './captureService';
 import type { MotifFrameStore } from './frameStore';
 import { hashCacheKey } from '../../shared/motifs/cacheKey';
+import { MOTIF_LIMITS } from '../../shared/motifs/limits';
 import type { MotifBakeContent, MotifBakePlan, MotifBakeSnapshot } from '../../shared/motifs/baking';
 
 const roots: string[] = [];
@@ -85,8 +86,10 @@ describe('Motif workspace ownership', () => {
     expect(valid()).toBe(false);
     finish();
     await until(() => h.workspace.snapshot().generation === 2);
-    await new Promise(resolve => setTimeout(resolve, 15));
+    // The late write has run its course once the persist call it belongs to has settled.
+    await Promise.allSettled([h.persist.mock.results[0]!.value]);
     expect(h.workspace.snapshot().coverage).toEqual({});
+    expect(await h.workspace.store().inventory(c.hash)).toEqual([]);
     await expect(h.workspace.reconcile(plan([c], 1))).rejects.toThrow('superseded');
     await h.workspace.reconcile(plan([c], 2));
     await until(() => h.workspace.snapshot().statuses.old.phase === 'ready');
@@ -161,12 +164,12 @@ describe('Motif workspace ownership', () => {
     const good = plan([content('example')]);
     expect(() => validateBakePlan(good)).not.toThrow();
     const largest = structuredClone(good);
-    largest.contents[0]!.capture.width = 8192; largest.contents[0]!.capture.height = 8192;
+    largest.contents[0]!.capture.width = MOTIF_LIMITS.maxDimension; largest.contents[0]!.capture.height = MOTIF_LIMITS.maxDimension;
     expect(() => validateBakePlan(largest)).not.toThrow();
     for (const mutate of [
       (p: MotifBakePlan) => { p.contents[0]!.hash = 'bad'; },
-      (p: MotifBakePlan) => { p.contents[0]!.capture.width = 8193; },
-      (p: MotifBakePlan) => { p.contents[0]!.capture.height = 8193; },
+      (p: MotifBakePlan) => { p.contents[0]!.capture.width = MOTIF_LIMITS.maxDimension + 1; },
+      (p: MotifBakePlan) => { p.contents[0]!.capture.height = MOTIF_LIMITS.maxDimension + 1; },
       (p: MotifBakePlan) => { p.contents[0]!.capture.width = 1.5; },
       (p: MotifBakePlan) => { p.contents[0]!.capture.propsJson = 'null'; },
       (p: MotifBakePlan) => { p.contents[0]!.ranges[0]!.end = 2; },

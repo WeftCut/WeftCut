@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ModelManager, type ModelManagerDeps } from "./model-manager";
 import { freshModelSettings, verifiedIdentity } from "./model-settings";
-import { MODEL_DEFINITIONS, type ModelLocalConfig } from "../shared/inference-models";
+import { ENDPOINT_CONCURRENCY_MAX, ENDPOINT_CONCURRENCY_MIN, ENDPOINT_FRAMES_PER_REQUEST_MAX, ENDPOINT_FRAMES_PER_REQUEST_MIN, ENDPOINT_TIMEOUT_MAX_S, ENDPOINT_TIMEOUT_MIN_S, MODEL_DEFINITIONS, type ModelLocalConfig } from "../shared/inference-models";
 
 const local = (id: string): ModelLocalConfig => ({ binary: `/managed/${id}/run.exe`, model: `/managed/${id}/weights`, ...(id === "qwen3-vl-4b" ? { mmproj: "/managed/projector" } : {}), ...(id === "paraformer-zh" ? { tokens: "/managed/tokens" } : {}) });
 function deferred<T>() { let resolve!: (v: T) => void; let reject!: (e: Error) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
@@ -88,13 +88,21 @@ describe("model preparation and activation", () => {
     expect(manager.active("speech")?.local).toEqual({ ...local("paraformer-zh"), device: "cpu" });
     expect(state().profiles.some(p => p.custom)).toBe(false);
   });
-  it("restoring automatic configuration keeps downloads and verifies the defaults", async () => {
+  it("restoring automatic configuration restores the managed paths and verifies the defaults", async () => {
     const { manager, deps } = setup();
     manager.use({ id: "whisper-base", local: { ...local("whisper-base"), threads: 4, device: "cpu" } }); await settle();
     manager.use({ id: "whisper-base", restore: true }); await settle();
     expect(manager.active("speech")?.local).toEqual(local("whisper-base"));
     expect(manager.view().models.find(p => p.id === "whisper-base")?.customized).toBe(false);
     expect(deps.verify).toHaveBeenCalledTimes(2);
+  });
+  it("restoring automatic configuration keeps downloads", async () => {
+    const { manager, deps } = setup();
+    manager.use({ id: "whisper-base", local: { ...local("whisper-base"), threads: 4, device: "cpu" } }); await settle();
+    manager.use({ id: "whisper-base", restore: true }); await settle();
+    expect(manager.active("speech")?.id).toBe("whisper-base");
+    expect(deps.removeContent).not.toHaveBeenCalled();
+    expect(deps.cancelContent).not.toHaveBeenCalled();
   });
   it("waits for explicit component installation, then continues verification", async () => {
     let missing = true;
@@ -274,10 +282,10 @@ describe("model library lifecycle", () => {
     expect(state().profiles.filter(p => p.custom)).toHaveLength(1);
     expect(state().profiles.find(p => p.id === "custom-test")?.endpoint).toMatchObject({ frames_per_request: 32, concurrency: 4 });
     expect(deps.verify).toHaveBeenCalledTimes(1);
-    for (const bad of [{ frames_per_request: 0 }, { frames_per_request: 65 }, { frames_per_request: 2.5 }]) {
+    for (const bad of [{ frames_per_request: ENDPOINT_FRAMES_PER_REQUEST_MIN - 1 }, { frames_per_request: ENDPOINT_FRAMES_PER_REQUEST_MAX + 1 }, { frames_per_request: ENDPOINT_FRAMES_PER_REQUEST_MIN + 0.5 }]) {
       expect(() => manager.use({ id: "custom-test", endpoint: { ...endpoint, ...bad } })).toThrow(/Frames per request/);
     }
-    for (const bad of [{ concurrency: 0 }, { concurrency: 9 }]) {
+    for (const bad of [{ concurrency: ENDPOINT_CONCURRENCY_MIN - 1 }, { concurrency: ENDPOINT_CONCURRENCY_MAX + 1 }, { concurrency: ENDPOINT_CONCURRENCY_MIN + 0.5 }]) {
       expect(() => manager.use({ id: "custom-test", endpoint: { ...endpoint, ...bad } })).toThrow(/Concurrent requests/);
     }
     manager.use({ id: "speech-online", name: "Whisper", saveOnly: true,
@@ -287,10 +295,10 @@ describe("model library lifecycle", () => {
     expect(speech.endpoint).not.toHaveProperty("frames_per_request");
     expect(speech.endpoint).not.toHaveProperty("concurrency");
   });
-  it("refuses a request timeout outside 10–3600 whole seconds", () => {
+  it("refuses a request timeout outside ENDPOINT_TIMEOUT_MIN_S–ENDPOINT_TIMEOUT_MAX_S whole seconds", () => {
     const { manager } = setup();
     const endpoint = { url: "http://localhost/v1/chat/completions", model: "vision" };
-    for (const timeout_s of [5, 3601, 30.5]) {
+    for (const timeout_s of [ENDPOINT_TIMEOUT_MIN_S - 1, ENDPOINT_TIMEOUT_MAX_S + 1, ENDPOINT_TIMEOUT_MIN_S + 0.5]) {
       expect(() => manager.use({ id: "vlm-online", name: "x", endpoint: { ...endpoint, timeout_s } })).toThrow(/Request timeout/);
     }
   });
