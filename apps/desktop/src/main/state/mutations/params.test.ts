@@ -382,8 +382,8 @@ describe('animatable params are writable on both sides of the IPC boundary', () 
 
   for (const kind of KINDS) {
     for (const linked of [false, true]) {
-      it(`${kind}${linked ? ' (scale-linked)' : ''}: every offered key resolves to a writable slot`, () => {
-        const layer = layerForKind(kind)
+      it(`${kind}${linked ? ' (scale-linked)' : ''}: every offered key is readable and accepts a write`, () => {
+        const { p, id } = projectForKind(kind)
         const descs = animatableParams(kind, linked)
         expect(descs.length, `${kind} must offer at least one animatable param`).toBeGreaterThan(0)
         for (const d of descs) {
@@ -393,7 +393,11 @@ describe('animatable params are writable on both sides of the IPC boundary', () 
           const resolve = d.valueKind === 'rgba' ? resolveAnimatedRgba : resolveAnimatedF64
           // A composite descriptor writes to its fan-out keys, not just its own.
           for (const key of [d.paramKey, ...(d.fanOutKeys ?? [])]) {
-            expect(resolve(layer, key), `${kind}.${key} must be readable`).not.toBeNull()
+            const read = resolve(layerOf(p, id), key)
+            expect(read, `${kind}.${key} must be readable`).not.toBeNull()
+            // The write side is a separate lens table: writing back what was read
+            // is the edit a stopwatch makes, and must not answer UnknownKeyframeParam.
+            expect(() => applyUpdateLayerParamTrack(p, id, key, structuredClone(read!)), `${kind}.${key} must be writable`).not.toThrow()
           }
         }
       })
@@ -410,9 +414,15 @@ describe('animatable params are writable on both sides of the IPC boundary', () 
     expect(resolveAnimatedF64(layerForKind('Color'), 'color')).toBeNull()
   })
 
-  /** A minimal Layer of `kind`, built through the production param factories so
-   *  the transform shape can't drift from what the app actually creates. */
   function layerForKind(kind: string): Layer {
+    const { p, id } = projectForKind(kind)
+    return layerOf(p, id)
+  }
+
+  /** A project holding one minimal Layer of `kind`, built through the production
+   *  param factories so the transform shape can't drift from what the app
+   *  actually creates. */
+  function projectForKind(kind: string): { p: Project; id: string } {
     const g = seededGen()
     const p = blankProject(g, 'gate')
     const params: LayerParams =
@@ -423,7 +433,7 @@ describe('animatable params are writable on both sides of the IPC boundary', () 
       : kind === 'ImageOverlay' ? { kind: 'ImageOverlay', media: '00000000-0000-0000-0000-0000000000a2', transform: textParamsDefaultTransform(), opacity: { mode: 'Static', value: 1 }, blend_mode: 'Normal', fade_in_us: 0, fade_out_us: 0, graphic_role: null } as LayerParams
       : videoClipParams('00000000-0000-0000-0000-0000000000a3', 0, 1_000_000)
     const id = applyAddLayer(p, g, root(p).tracks[0].id, params, 0, 1_000_000)
-    return layerOf(p, id)
+    return { p, id }
   }
 })
 

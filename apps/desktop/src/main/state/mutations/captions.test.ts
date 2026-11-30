@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { cueToTextParams, applyAddCaptionTrack, applyRestyleCaptions, type Cue, type CueStyle } from './captions'
 import { seededGen } from '../ids'
+import { DEFAULT_CAPTION_FONT_FAMILY } from '../../../shared/fonts'
 import { blankProject } from '../model'
 import type { TextParams } from '../model'
 import { group, groupedProject, root } from '../__tests__/fixtures/project'
@@ -20,7 +21,7 @@ const staticAnchor = (p: TextParams): [number, number] => {
 describe('cueToTextParams (mirror subtitles/layout.rs)', () => {
   it('styleless cue → bottom-center default look', () => {
     const p = cueToTextParams(cue(), 1920, 1080)
-    expect(p.font.family).toBe('Liberation Sans, Noto Sans SC')
+    expect(p.font.family).toBe(DEFAULT_CAPTION_FONT_FAMILY)
     expect(p.font.size_px).toBe(54) // round(1080 * 0.05)
     expect(p.outline).not.toBeNull()
     // No shadow on a styleless cue: the outline is the legibility device, and a
@@ -247,10 +248,19 @@ describe('applyRestyleCaptions (project-wide)', () => {
     expect((aRoll.layers[0].params as TextParams).font.size_px).toBe(before)
   })
 
-  it('no-op (no throw) when the project has zero caption tracks', () => {
+  it('no-op when the project has zero caption tracks: restyles nothing and writes nothing', () => {
     const gen = seededGen(); const p = blankProject(gen, 'c')
     expect(root(p).tracks.some((t) => t.role === 'Caption')).toBe(false)
-    expect(() => applyRestyleCaptions(p, { font_size_px: 60 })).not.toThrow()
+    // A title on a non-caption track is the layer a stray restyle would reach.
+    root(p).tracks[0].layers.push({
+      id: 'title', label: null, t_start_us: 0, t_end_us: 1_000_000, enabled: true, locked: false,
+      metadata: {},
+      params: cueToTextParams({ start_us: 0, end_us: 1, text: 'a title', style: CLEAN }, 1920, 1080),
+      effects: [],
+    })
+    const before = structuredClone(p)
+    expect(applyRestyleCaptions(p, { font_size_px: 60 })).toBe(0)
+    expect(p).toEqual(before)
   })
 })
 

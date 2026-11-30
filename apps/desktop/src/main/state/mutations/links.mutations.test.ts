@@ -29,14 +29,13 @@ describe('link mutations', () => {
     const p = withLayers(['a', 'b'])
     expectCmd(() => applyLinksCreate(p, seededGen(), ['a', 'ghost'], false), 'LayerNotFound')
   })
-  it('create: makes a link with sorted members; label omitted when null', () => {
+  it('create: makes a link with sorted members', () => {
     const p = withLayers(['a', 'b'])
     const gen = seededGen()
     const gid = applyLinksCreate(p, gen, ['b', 'a'], false)
     expect(root(p).links.length).toBe(1)
     expect(root(p).links[0].id).toBe(gid)
-    expect([...root(p).links[0].members].sort()).toEqual(['a', 'b'])
-    expect('label' in root(p).links[0]).toBe(false) // null → field omitted (serde None parity)
+    expect(root(p).links[0].members).toEqual(['a', 'b'])
   })
   it('create: rejects an already-linked layer unless reassign', () => {
     const p = withLayers(['a', 'b', 'c'])

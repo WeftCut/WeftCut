@@ -26,9 +26,16 @@ describe('delete + duplicate', () => {
     expect(applyDeleteLayer(p, a)).toBe(tx)
     expect(root(p).tracks.find((t) => t.id === tx)).toBeUndefined()
   })
-  it('rejects deleting a missing layer / locked track', () => {
+  it('rejects deleting a missing layer', () => {
     const g = seededGen(); const p = blankProject(g, 't')
     try { applyDeleteLayer(p, 'ghost'); throw new Error('x') } catch (e) { expect(isCommandFailure(e) && e.err.error).toBe('LayerNotFound') }
+  })
+  it('rejects deleting a layer on a locked track and keeps the layer', () => {
+    const g = seededGen(); const p = blankProject(g, 't')
+    const a = applyAddLayer(p, g, root(p).tracks[0].id, colorParams({ r: 0, g: 0, b: 0, a: 255 }, 1, 1), 0, 1_000_000)
+    root(p).tracks[0].locked = true
+    try { applyDeleteLayer(p, a); throw new Error('x') } catch (e) { expect(isCommandFailure(e) && e.err.error).toBe('TrackLocked') }
+    expect(root(p).tracks[0].layers.map((l) => l.id)).toEqual([a])
   })
   it('a clone carries its effects under fresh ids, so no two layers share one', () => {
     const g = seededGen(); const p = blankProject(g, 't')
@@ -41,7 +48,7 @@ describe('delete + duplicate', () => {
     expect(find(dup).effects[0].id).not.toBe(fx)
     expect(find(a).effects[0].id).toBe(fx)
   })
-  it('duplicates with a fresh id, offset, sorted insert, and no link join', () => {
+  it('duplicates with a fresh id, offset, and no link join', () => {
     const g = seededGen(); const p = blankProject(g, 't')
     const a = applyAddLayer(p, g, root(p).tracks[0].id, colorParams({ r: 0, g: 0, b: 0, a: 255 }, 1, 1), 0, 1_000_000)
     const dup = applyPasteLayers(p, g, [a], 2_000_000, null).get(a)!
@@ -49,6 +56,14 @@ describe('delete + duplicate', () => {
     const copy = root(p).tracks[0].layers.find((l) => l.id === dup)!
     expect(copy.t_start_us).toBe(2_000_000); expect(copy.t_end_us).toBe(3_000_000)
     expect(root(p).links).toHaveLength(0)
+  })
+  it('inserts a duplicate pasted between two layers in start order', () => {
+    const g = seededGen(); const p = blankProject(g, 't')
+    const tid = root(p).tracks[0].id
+    const a = applyAddLayer(p, g, tid, colorParams({ r: 0, g: 0, b: 0, a: 255 }, 1, 1), 0, 1_000_000)
+    const b = applyAddLayer(p, g, tid, colorParams({ r: 0, g: 0, b: 0, a: 255 }, 1, 1), 4_000_000, 5_000_000)
+    const dup = applyPasteLayers(p, g, [a], 2_000_000, null).get(a)!
+    expect(root(p).tracks[0].layers.map((l) => l.id)).toEqual([a, dup, b])
   })
   it('snaps the duplicate onto the frame grid at a fractional rate', () => {
     // Both edges land on the grid via the snap-start-then-carry-the-delta model (duplicate.ts).
