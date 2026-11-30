@@ -29,16 +29,13 @@ describe("textBoxModeOf", () => {
 describe("textBoxPatchFor", () => {
   const measured = { w: 420.4, h: 96.6 };
 
-  it("nulls BOTH axes for auto width, in one patch", () => {
+  it("nulls BOTH axes for auto width, in one patch, with or without a measurement", () => {
     // The mutation layer refuses `{ box_w: null }` alone on a Fixed layer, so
     // the pair is the contract, not a convenience.
     expect(textBoxPatchFor("auto_width", { boxW: 600, boxH: 200 }, measured)).toEqual({
       box_w: null,
       box_h: null,
     });
-  });
-
-  it("needs no measurement for auto width", () => {
     expect(textBoxPatchFor("auto_width", { boxW: 600, boxH: 200 }, null)).toEqual({
       box_w: null,
       box_h: null,
