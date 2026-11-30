@@ -364,6 +364,7 @@ describe("MotifFrameCache — L0 LRU", () => {
     c.setFrame("k", 1, 1, b); // a is now the LRU → evicted
     expect(a.close).toHaveBeenCalledTimes(1);
     expect(c.size()).toBe(1);
+    expect(new MotifFrameCache(7).capacityBytes()).toBe(7);
   });
 
   test("hasFrame peeks without changing recency", () => {
@@ -378,8 +379,6 @@ describe("MotifFrameCache — L0 LRU", () => {
     expect(cache.hasFrame("k", 1, 1)).toBe(true);
     expect(cache.hasFrame("k", 2, 1)).toBe(true);
   });
-
-  test("capacityBytes returns the budget", () => { expect(new MotifFrameCache(7).capacityBytes()).toBe(7); });
 });
 
 describe("MotifFrameCache — divisors", () => {

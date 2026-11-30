@@ -12,15 +12,12 @@ describe("throughputFps", () => {
     expect(throughputFps({ count: 10, atMs: 500 }, { count: 40, atMs: 1000 })).toBe(60);
   });
 
-  it("reads as 0 on a stall (counter unchanged) rather than a stale rate", () => {
+  it("reads as 0 on a stall (counter unchanged) or a counter reset (decoder rebuild) rather than a stale rate", () => {
     expect(throughputFps({ count: 40, atMs: 1000 }, { count: 40, atMs: 1500 })).toBe(0);
+    expect(throughputFps({ count: 40, atMs: 1000 }, { count: 5, atMs: 1500 })).toBe(0);
   });
 
   it("returns 0 for a non-positive time delta (clock didn't advance)", () => {
     expect(throughputFps({ count: 10, atMs: 1000 }, { count: 40, atMs: 1000 })).toBe(0);
-  });
-
-  it("returns 0 when the counter went backwards (decoder rebuild reset it)", () => {
-    expect(throughputFps({ count: 40, atMs: 1000 }, { count: 5, atMs: 1500 })).toBe(0);
   });
 });
