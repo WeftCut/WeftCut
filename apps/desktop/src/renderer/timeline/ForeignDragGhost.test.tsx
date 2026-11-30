@@ -307,7 +307,6 @@ describe("ForeignDragGhost", () => {
     expect(mountGhost({ fpsNum: 30 }).only().dataset.startUs).toBe(
       String(LANDING_AT_30FPS),
     );
-    expect(LANDING_AT_30FPS % 40_000).not.toBe(0);
   });
 
   it("keeps the clip under the grab point the user took hold of", () => {
@@ -458,23 +457,28 @@ describe("ForeignDragGhost", () => {
     // A clip in the destination whose head sits one frame off the grid answer,
     // inside the pull. Nothing in the source composition is a target here — the
     // targets are read from this Panel's own lanes.
-    const view = mountGhost({
-      tracks: [
-        track("d-1", [layer("dest-neighbour", 1_280_000, 1_600_000)]),
-        track("d-2", []),
-      ],
-      pointer: OVER_LANE_2,
-      tailSnap: true,
-    });
+    const withNeighbour = (tailSnap: boolean) =>
+      mountGhost({
+        tracks: [
+          track("d-1", [layer("dest-neighbour", 1_280_000, 1_600_000)]),
+          track("d-2", []),
+        ],
+        pointer: OVER_LANE_2,
+        tailSnap,
+      });
 
+    // Proof it is the boundary and not the grid: with the boundary snap off,
+    // the same pointer over the same lanes lands a frame later, on the grid.
+    expect(withNeighbour(false).only().dataset.startUs).toBe(String(LANDING_AT_25FPS));
+    cleanup();
+    useLayerDragStore.getState().end();
+
+    const view = withNeighbour(true);
     expect(view.only().dataset.startUs).toBe("1280000");
     const guide = () => document.querySelector('[data-testid="timeline-snap-guide"]');
     expect(guide()?.getAttribute("data-snap-boundary-us")).toBe("1280000");
     view.move(OVER_SOURCE);
     expect(guide()).toBeNull();
-    // Proof it is the boundary and not the grid: the grid alone answers a frame
-    // later.
-    expect(LANDING_AT_25FPS).toBe(1_320_000);
   });
 
   it("draws nothing while Alt is held, and claims nothing", () => {

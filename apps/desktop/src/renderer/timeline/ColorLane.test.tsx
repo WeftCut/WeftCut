@@ -52,8 +52,7 @@ describe("stripColumnTimeUs", () => {
     expect(stripColumnTimeUs(49, geom())).toBeCloseTo(495_000, 6);
   });
 
-  it("counts one sample per DEVICE column, so a 2x display samples twice as finely", () => {
-    expect(stripColumnCount(geom({ dpr: 2 }))).toBe(200);
+  it("places columns per DEVICE pixel, so a 2x display samples twice as finely", () => {
     expect(stripColumnTimeUs(0, geom({ dpr: 2 }))).toBeCloseTo(2_500, 6);
   });
 
@@ -63,6 +62,12 @@ describe("stripColumnTimeUs", () => {
 
   it("a zoom change moves the same column to a different time", () => {
     expect(stripColumnTimeUs(10, geom({ pxPerSec: 50 }))).toBeCloseTo(210_000, 6);
+  });
+});
+
+describe("stripColumnCount", () => {
+  it("counts one sample per DEVICE column, so a 2x display paints twice as many", () => {
+    expect(stripColumnCount(geom({ dpr: 2 }))).toBe(200);
   });
 
   it("never asks for fewer than one column, however narrow the segment", () => {
@@ -157,8 +162,19 @@ describe("ColorLane layout and painting", () => {
 
   it("tiles a wide strip into several canvases instead of one enormous element", () => {
     renderLane({ clipDurationUs: 60_000_000 });
-    // 60 s at 100 px/s is 6000 px — three 2048 px tiles.
-    expect(screen.getAllByTestId("kf-color-strip")).toHaveLength(3);
+    const laneWidth = parseFloat(screen.getByTestId("kf-color-lane").style.width);
+    const tiles = screen.getAllByTestId("kf-color-strip");
+    expect(tiles.length).toBeGreaterThan(1);
+    // Edge to edge with no gap or overlap, none wider than the first, and
+    // together exactly the lane: the tile size is the component's to choose.
+    const widths = tiles.map((c) => parseFloat(c.style.width));
+    let edge = 0;
+    tiles.forEach((c, i) => {
+      expect(parseFloat(c.style.left)).toBe(edge);
+      expect(widths[i]).toBeLessThanOrEqual(widths[0]!);
+      edge += widths[i]!;
+    });
+    expect(edge).toBe(laneWidth);
   });
 
   it("takes no pointer events, so the row keeps its marquee and its diamonds", () => {
