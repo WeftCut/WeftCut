@@ -150,12 +150,12 @@ describe("validateManifest", () => {
   it("accepts a sane manifest", () => {
     expect(() => validateManifest(base())).not.toThrow();
   });
-  it("rejects empty name / zero / huge size", () => {
+  it("rejects empty name / zero / negative / huge size", () => {
     expect(() => validateManifest({ ...base(), name: "  " })).toThrow();
     expect(() => validateManifest({ ...base(), size: [0, 100] })).toThrow();
+    expect(() => validateManifest({ ...base(), size: [-1, 100] })).toThrow();
     expect(() => validateManifest({ ...base(), size: [99999, 100] })).toThrow();
   });
-  it("rejects negative size", () => { expect(() => validateManifest({ ...base(), size: [-1, 100] })).toThrow(); });
   it("takes sizes up to the frame limit in whole pixels", () => {
     expect(() => validateManifest({ ...base(), size: [8192, 8192] })).not.toThrow();
     expect(() => validateManifest({ ...base(), size: [8193, 100] })).toThrow(/within \[1,8192\]/);
