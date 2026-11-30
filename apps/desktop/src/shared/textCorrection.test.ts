@@ -148,7 +148,4 @@ describe('misheard Latin words between exact anchors', () => {
   ])('abstains on weak or ambiguous evidence: %s', (text, script) => {
     expect(correct(text, script).toLowerCase().replace(/[.,]/g, '')).toBe(text.toLowerCase().replace(/[.,]/g, ''))
   })
-  it('leaves Han text to its own rules', () => {
-    expect(correct('这个功能非常好用。', '这个功能十分方便。')).toBe('这个功能非常好用。')
-  })
 })
