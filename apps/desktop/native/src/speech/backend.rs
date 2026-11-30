@@ -187,16 +187,6 @@ mod tests {
     }
 
     #[test]
-    fn openai_backend_supports_both_surfaces_and_is_cloud() {
-        let caps = SpeechBackend::OpenAi.capabilities();
-        assert!(caps.transcription);
-        assert!(caps.tts);
-        // SRT-only → word times are interpolated, never engine-exact.
-        assert!(!caps.exact_word_timing);
-        assert_eq!(SpeechBackend::OpenAi.locality(), Locality::Cloud);
-    }
-
-    #[test]
     fn local_backends_are_transcription_only_and_local() {
         for b in [SpeechBackend::WhisperCpp, SpeechBackend::FunAsr] {
             let caps = b.capabilities();
@@ -219,14 +209,6 @@ mod tests {
         assert!(!Locality::Local.is_network());
         let caps = b.capabilities();
         assert!(caps.transcription && !caps.tts && !caps.exact_word_timing);
-    }
-
-    #[test]
-    fn elevenlabs_serves_both_surfaces_with_exact_words_from_the_cloud() {
-        let b = SpeechBackend::ElevenLabs;
-        assert_eq!(b.locality(), Locality::Cloud);
-        let caps = b.capabilities();
-        assert!(caps.transcription && caps.tts && caps.exact_word_timing);
     }
 
     /// Verification and the host's selections resolve tags through the

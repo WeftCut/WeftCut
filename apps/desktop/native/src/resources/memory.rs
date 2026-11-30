@@ -103,6 +103,11 @@ mod tests {
             reclaimable_bytes(8 * 1024 * 1024 * 1024, page_size, free, inactive, purgeable),
             Some(2080374784)
         );
+        // Few reclaimable pages still report low memory.
+        assert_eq!(
+            reclaimable_bytes(8 * 1024 * 1024 * 1024, 16384, 1024, 2048, 0),
+            Some(48 * 1024 * 1024)
+        );
     }
 
     #[test]
@@ -112,13 +117,5 @@ mod tests {
         assert_eq!(valid_available_bytes(1024, 0), Some(0));
         assert_eq!(reclaimable_bytes(1024, 0, 1, 0, 0), None);
         assert_eq!(reclaimable_bytes(u64::MAX, 16384, u64::MAX, 1, 0), None);
-    }
-
-    #[test]
-    fn few_reclaimable_pages_still_report_low_memory() {
-        assert_eq!(
-            reclaimable_bytes(8 * 1024 * 1024 * 1024, 16384, 1024, 2048, 0),
-            Some(48 * 1024 * 1024)
-        );
     }
 }
