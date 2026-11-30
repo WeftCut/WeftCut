@@ -794,11 +794,6 @@
         "windows-latest": 29,
         "macos-latest": 27
       },
-      "ts-actor-bringup.spec.ts": {
-        "ubuntu-latest": 1,
-        "windows-latest": 2,
-        "macos-latest": 1
-      },
       "ts-actor-flip.spec.ts": {
         "ubuntu-latest": 1,
         "windows-latest": 2,
