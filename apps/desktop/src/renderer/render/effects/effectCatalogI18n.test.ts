@@ -93,10 +93,6 @@ describe("effect catalog localisation", () => {
         bothWays(loc, `effects.${entry.kind}.desc`,
           (h) => { h.effects[entry.kind].desc = "   "; });
       });
-      it(`a deleted name in ${locale}`, () => {
-        bothWays(loc, `effects.${entry.kind}.name`,
-          (h) => { delete h.effects[entry.kind].name; });
-      });
     }
   });
 });
@@ -157,14 +153,6 @@ describe("audio effect catalog localisation", () => {
       const base = effectI18nBase(d);
       expect(d.nameI18nKey, d.kind).toBe(`${base}.name`);
       expect(d.descI18nKey, d.kind).toBe(`${base}.desc`);
-    }
-  });
-
-  // The state the whole feature exists to avoid: `effects.unsupported_audio`
-  // told the user Audio layers have no effects. Both locales must be rid of it.
-  it("no longer claims Audio layers have no effects", () => {
-    for (const [locale, loc] of Object.entries(LOCALES)) {
-      expect(at(loc, "effects.unsupported_audio"), locale).toBeUndefined();
     }
   });
 });

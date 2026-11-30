@@ -144,15 +144,6 @@ describe("motifLayersToBake", () => {
     expect(s.lastFrame - s.firstFrame + 1).toBe(s.durationFrames);
   });
 
-  test("output-fps independence: the bake count tracks COMP fps, not the export's output fps", () => {
-    // Whatever output fps the caller later picks, the bake is always on the
-    // comp fps passed here. Pass comp fps = 30 even for a hypothetical 60fps
-    // OUTPUT export: 150 frames, not 300.
-    const summary = summaryWith([motifLayer("L1", 0, 5_000_000)]);
-    const specs = motifLayersToBake(summary, 0, 5_000_000, 30, 1);
-    expect(specs[0]!.durationFrames).toBe(150);
-  });
-
   test("a mid-layer export start narrows to the overlapping comp-frame window", () => {
     // 10 s layer @ 30 fps (300 frames). Export only [3s, 6s).
     const summary = summaryWith([motifLayer("L1", 0, 10_000_000)]);

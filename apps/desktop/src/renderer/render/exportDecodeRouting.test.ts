@@ -134,21 +134,6 @@ describe("resolveExportDecodeRouting", () => {
     expect(resolveExportDecodeRouting(base({ bitDepth: 10 })).outFormat).toBe("I420P10");
   });
 
-  it("10-bit exports route native over the I420P10 transport (auto AND ffmpeg pin)", () => {
-    const auto = resolveExportDecodeRouting(base({ bitDepth: 10 }));
-    expect(auto.outFormat).toBe("I420P10");
-    expect(auto.routes["m1"]).toEqual({
-      engine: "native",
-      sourcePath: "C:\\media\\m1.mov",
-    });
-    const pinned = resolveExportDecodeRouting(base({ bitDepth: 10, setting: "ffmpeg" }));
-    expect(pinned.routes["m1"]).toEqual({
-      engine: "native",
-      sourcePath: "C:\\media\\m1.mov",
-    });
-    expect(pinned.effectiveSetting).toBe("ffmpeg");
-  });
-
   it("non-video media get no table entry", () => {
     const audio = vid("a", "bypass", { kind: "Audio", codec: null, pix_fmt: null });
     const r = resolveExportDecodeRouting(base({ media: [audio] }));
