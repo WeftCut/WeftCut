@@ -6,7 +6,7 @@ import {
   normalizeLayout,
   resolveWorkspaceLayout,
 } from "./workspaceLayout";
-import { DOCK_COMPONENT_ID, DOCK_TAB_COMPONENT_ID } from "./panelRegistry";
+import { DOCK_COMPONENT_ID, DOCK_TAB_COMPONENT_ID, stripThickness } from "./panelRegistry";
 
 /** Build a leaf grid node (a Dock Group) for a set of Panel-kind views. */
 function leaf(views: string[], extra: Record<string, unknown> = {}) {
@@ -310,10 +310,13 @@ describe("createEditingLayout", () => {
       height: 800,
     });
 
+    // The strip is a fixed-width UI metric; the body takes the rest.
+    const stripWidth = stripThickness();
+    const bodyWidth = 1_000 - stripWidth;
     const [strip, body] = kids(dockview.grid.root);
-    expect(strip).toMatchObject({ type: "leaf", size: 44 });
+    expect(strip).toMatchObject({ type: "leaf", size: stripWidth });
     expect(leaf(strip!).views).toEqual(["quick-actions"]);
-    expect(body).toMatchObject({ type: "branch", size: 956 });
+    expect(body).toMatchObject({ type: "branch", size: bodyWidth });
 
     // Body rows: the 72/28 editor/timeline split (sizes = heights).
     const [editor, timeline] = kids(body!);
@@ -323,14 +326,14 @@ describe("createEditingLayout", () => {
 
     // Editor columns: library / Preview / the right column (sizes = widths).
     const [library, preview, right] = kids(editor!);
-    expect(library).toMatchObject({ type: "leaf", size: 210 });
+    expect(library).toMatchObject({ type: "leaf", size: Math.round(bodyWidth * 0.22) });
     expect(leaf(library!).views).toEqual(["media", "transitions"]);
-    expect(preview).toMatchObject({ type: "leaf", size: 507 });
+    expect(preview).toMatchObject({ type: "leaf", size: Math.round(bodyWidth * 0.53) });
     expect(leaf(preview!).views).toEqual(["preview"]);
 
     // The right column alternates back to vertical: the Playhead Panel gets
     // 40% of the editor row on its own, the inspector tabs the remainder.
-    expect(right).toMatchObject({ type: "branch", size: 239 });
+    expect(right).toMatchObject({ type: "branch", size: Math.round(bodyWidth * 0.25) });
     const [playhead, inspector] = kids(right!);
     expect(playhead).toMatchObject({ type: "leaf", size: 230 });
     expect(leaf(playhead!)).toMatchObject({
