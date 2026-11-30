@@ -252,13 +252,14 @@ describe('evicted on the actor-served view', () => {
     const initial = blankProject(gen, 'ev')
     const actor = createActor({ initial, idGen: gen, clock: () => '<TS>' })
     const track = root(initial).tracks[0].id
-    for (let i = 0; i < 205; i++)
+    const cap = actor.historyCapacity()
+    for (let i = 0; i < cap + 5; i++)
       actor.dispatch('add_layer', { track, kind: 'color', t_start_us: i * 1_000_000, t_end_us: i * 1_000_000 + 500_000 })
-    const overflowed = actor.historyView(200)
+    const overflowed = actor.historyView(cap)
     expect(overflowed.evicted).toBeGreaterThan(0)
-    expect(overflowed.len).toBe(200)
+    expect(overflowed.len).toBe(cap)
 
     actor.dispatch('replace_state', { name: 'fresh' })
-    expect(actor.historyView(200)).toMatchObject({ evicted: 0, len: 1 })
+    expect(actor.historyView(cap)).toMatchObject({ evicted: 0, len: 1 })
   })
 })

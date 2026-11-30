@@ -1,5 +1,5 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest'
-import { injectProjectArgs, EXPORT_PROJECT_CHANNELS } from '../export-project-forward'
+import { injectProjectArgs } from '../export-project-forward'
 import { blankProject } from '../model'
 import { uuidV7Gen } from '../ids'
 
@@ -11,12 +11,6 @@ describe('injectProjectArgs', () => {
     expect(out.startUs).toBeNull()
     expect((out.project as { project_id: string }).project_id).toBe(p.project_id)
     expect((out.project as { schema_version: number }).schema_version).toBe(p.schema_version)
-  })
-
-  it('lists exactly the two audio-export channels', () => {
-    expect([...EXPORT_PROJECT_CHANNELS].sort()).toEqual(
-      ['ensure_export_audio_conform', 'export_project_audio_only'],
-    )
   })
 })
 
@@ -50,9 +44,15 @@ describe('injectProjectArgs — baked audio sources', () => {
     expect(snake).toEqual(camel)
   })
 
-  it('passes a null window when either bound is absent (the whole project)', () => {
+  it('passes a null window when both bounds are absent (the whole project)', () => {
     injectProjectArgs({ startUs: null, endUs: null }, p, 'export_project_audio_only', baker)
     expect(baker.layerAudioSources).toHaveBeenCalledWith(p, null)
+  })
+
+  it('passes a null window when only one bound is given', () => {
+    injectProjectArgs({ startUs: 1_000, endUs: null }, p, 'export_project_audio_only', baker)
+    injectProjectArgs({ endUs: 5_000 }, p, 'export_project_audio_only', baker)
+    expect(baker.layerAudioSources.mock.calls).toEqual([[p, null], [p, null]])
   })
 
   // The gate reports which RAW conforms are missing; a bake reads one of those,

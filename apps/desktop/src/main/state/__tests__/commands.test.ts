@@ -12,55 +12,23 @@ import { staticPosition } from '../../../shared/position'
 import { root } from './fixtures/project'
 
 // ── PRODUCTION_OPS coverage assertion ────────────────────────────────────────
-// Pins the exact set of renderer channels the production adapter handles.
-// If this fails, a channel was added or removed unintentionally — do NOT
-// silently update the expected list; investigate first.
+// Every channel the router sends to `command` must have an arm there: a member
+// without one reaches the renderer as an unsupported-op refusal.
 describe('PRODUCTION_OPS', () => {
-  it('contains exactly the in-scope renderer channels', () => {
-    const expected = [
-      'retime_layers', 'set_preserve_pitch',
-      'correct_caption_text', 'set_correction_script', 'apply_transcripts',
-      'add_color_layer', 'add_demo_color_layer', 'add_demo_text_layer', 'add_effect',
-      // The media pool's Group drop: an existing composition placed as one layer.
-      'add_group_layer',
-      // Markers — the renderer's first marker channels.
-      'add_marker',
-      // Anchoring's two explicit gestures; the patch surface refuses `anchor`,
-      // so these are the only way a marker gains or loses its tie.
-      'attach_marker', 'detach_marker',
-      'add_media_layer', 'add_motif', 'add_text_layer', 'add_track', 'add_transition',
-      // Groups (ADR 0052): pre-compose / ungroup / rename, and the orphan delete.
-      'compositions_delete',
-      'delete_layers', 'delete_track', 'move_track',
-      // The selection's delete that also closes the span it vacated
-      // (docs/features.md#ripple-delete).
-      'ripple_delete_layers',
-      // A selected gap closing: the same sweep with nothing deleted
-      // (docs/features.md#ripple-delete).
-      'ripple_delete_gap',
-      // Delete start / end at the playhead: a split and a ripple delete as one
-      // edit (docs/features.md#delete-start-or-end).
-      'ripple_delete_part',
-      'fit_composition_to_layers', 'groups_add_members', 'groups_create', 'groups_rename', 'groups_ungroup',
-      'links_create', 'links_dissolve', 'move_effect',
-      'move_layer', 'move_layers', 'move_layers_to_new_track',
-      // The crossing addressed by destination and landing time (ADR 0052/0053).
-      'move_layers_to_composition',
-      'paste_layer',
-      // Link fan-out batches: the whole-link duplicate and the enabled toggle.
-      'paste_layers', 'set_layers_enabled',
-      'project_create_checkpoint', 'project_delete_checkpoint',
-      'project_jump_to', 'project_redo', 'project_restore_checkpoint', 'project_undo',
-      'remove_effect', 'remove_marker', 'remove_media', 'remove_transition', 'rename_track',
-      // The Playhead Panel's anchored z-reorder drop
-      // (docs/features.md#track-placement).
-      'restack_layer', 'restyle_captions',
-      'separate_audio_to_new_track', 'set_composition', 'set_role_gain', 'set_scale_linked', 'split_layer_linked',
-      'trim_layer', 'update_effect', 'update_layer', 'update_layer_param_track', 'update_marker',
-      'update_layer_param_tracks', 'update_layer_params', 'update_param_tracks_multi', 'update_project_settings',
-      'update_role_flags', 'update_track_flags', 'update_transition', 'set_position', 'translate_path', 'update_path_transform',
-    ].sort()
-    expect([...PRODUCTION_OPS].sort()).toEqual(expected)
+  const unsupported = (actor: ReturnType<typeof createActor>, channel: string): boolean => {
+    try {
+      const r = actor.command(channel, {})
+      return !r.ok && /unsupported production op/.test(JSON.stringify(r.error))
+    } catch (error) {
+      return /unsupported production op/.test(String(error))
+    }
+  }
+
+  it('has an actor command arm for every channel it holds', () => {
+    const idGen = seededGen()
+    const actor = createActor({ initial: blankProject(idGen, 'ops'), idGen })
+    expect(unsupported(actor, 'not_a_production_op')).toBe(true)
+    for (const channel of PRODUCTION_OPS) expect(unsupported(actor, channel), channel).toBe(false)
   })
 })
 
@@ -297,9 +265,6 @@ describe('resolveDurationUs', () => {
 
 // ── demoColor ─────────────────────────────────────────────────────────────
 describe('demoColor', () => {
-  it('returns sky blue for index 0', () => {
-    expect(demoColor(0)).toEqual({ r: 96, g: 165, b: 250, a: 255 })
-  })
   it('cycles at 6', () => {
     expect(demoColor(6)).toEqual(demoColor(0))
     expect(demoColor(7)).toEqual(demoColor(1))

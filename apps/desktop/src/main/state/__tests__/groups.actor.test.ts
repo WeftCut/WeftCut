@@ -129,7 +129,7 @@ describe('groups — actor dispatch', () => {
   // Why the ordinal counter is monotonic rather than `max + 1`: undo of a
   // delete puts a composition back, and a reusing counter would by then have
   // handed its number to someone else.
-  it('a deleted Group comes back from undo under its original number', () => {
+  it('a Group made after a delete takes the next number, not the freed one', () => {
     const { actor, v, w } = pairActor()
     const first = actor.dispatch('groups_create', { layers: [v, w], label: null })
     if (!first.ok) throw new Error('fixture')
@@ -146,7 +146,7 @@ describe('groups — actor dispatch', () => {
     const g2 = (second.value as { composition_id: Uuid })
     expect(actor.snapshot().compositions[g2.composition_id].ordinal).toBe(2)
 
-    // Undo back past the delete: both exist, still 1 and 2.
+    // Undo back past the delete restores the first under its own number.
     for (let i = 0; i < 3; i++) expect(actor.dispatch('undo', {}).ok).toBe(true)
     const back = actor.snapshot()
     expect(back.compositions[g1.composition_id].ordinal).toBe(1)

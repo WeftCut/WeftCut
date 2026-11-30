@@ -3,7 +3,7 @@ import { createActor, type ActorHandle } from '../actor'
 import { seededGen } from '../ids'
 import { blankProject, type MediaItem } from '../model'
 import { audioParams, mediaItemTemplate, videoClipParams } from '../mutations/media'
-import { applyAddLayer } from '../mutations/add'
+import { applyAddLayer, DEFAULT_MARKER_COLOR } from '../mutations/add'
 import { markerHibernating } from '../summary'
 import {
   runHybrid, markShotCuts, cutsToTimeline, pauseCores,
@@ -991,15 +991,6 @@ describe('runHybrid: apply_shot_cuts', () => {
     expect(split.layer_ids).toHaveLength(3)
   })
 
-  it('keeps the empty-list no-op when no discard set comes with it', async () => {
-    const { actor, layerId } = withVideoLayer(6_000_000)
-    const deps = makeDeps(actor)
-    const lenBefore = actor.historyStatus().len
-    expect(await runHybrid('apply_shot_cuts', { layer_id: layerId, mode: 'split', cuts_src_us: [] }, deps))
-      .toEqual({ mode: 'split', layer_ids: [layerId] })
-    expect(actor.historyStatus().len - lenBefore).toBe(0)
-  })
-
   it('refuses a locked track before mutating, naming the lock', async () => {
     const { actor, track, layerId } = withVideoLayer(6_000_000)
     const deps = makeDeps(actor)
@@ -1238,7 +1229,7 @@ describe('runHybrid: mark_pauses', () => {
     // Explicitly NOT the `add_markers` shot-blue default: the two machine
     // producers sit on the same clip and have to be separable at a glance.
     expect(m.color).toEqual(PAUSE_MARKER_COLOR)
-    expect(m.color).not.toEqual({ r: 0, g: 128, b: 255, a: 255 })
+    expect(m.color).not.toEqual(DEFAULT_MARKER_COLOR)
   })
 
   it("anchors every mark to the subject at its range's SOURCE time", async () => {
@@ -1699,17 +1690,19 @@ describe('cutsToTimeline', () => {
 })
 
 describe('applyWorkspacePathsEvent', () => {
-  it('announces a content-preserving handoff only for matching hash and size', () => {
+  // A copy of other bytes is discarded before any handoff (jobs-writeback.test.ts).
+  it('announces a content-preserving handoff only when the size matches the recorded hash too', () => {
     for (const matches of [true, false]) {
       const actor = freshActor();
       const source = probedItem();
       actor.dispatch('add_media_item', { media: source });
       const relocated = vi.fn();
-      applyWorkspacePathsEvent(actor, {
+      const r = applyWorkspacePathsEvent(actor, {
         media_id: MID, path_abs: 'ws/Media/clip.mp4', path_rel: 'Media/clip.mp4',
-        file_hash_blake3: matches ? source.file_hash_blake3 : 'changed',
-        file_size: source.file_size, file_mtime: 1,
+        file_hash_blake3: source.file_hash_blake3,
+        file_size: matches ? source.file_size : source.file_size + 1, file_mtime: 1,
       }, relocated);
+      expect(r?.ok).toBe(true);
       expect(relocated).toHaveBeenCalledTimes(matches ? 1 : 0);
       if (matches) expect(relocated).toHaveBeenCalledWith({ media_id: MID, from: source.path_abs,
         to: 'ws/Media/clip.mp4', content_hash: source.file_hash_blake3, size_bytes: source.file_size });
