@@ -111,12 +111,14 @@ describe('check_composition v1', () => {
 
   it('keeps the revision while nothing changes, and narrows to a range', () => {
     const { p, bRoll, put, text } = setup()
-    put(bRoll, text('Title', { graphic_role: 'title' }), 0, 2)
-    put(bRoll, text('Later', { graphic_role: 'title' }), 20, 21)
+    const early = put(bRoll, text('Title', { graphic_role: 'title' }), 0, 2)
+    const later = put(bRoll, text('Later', { graphic_role: 'title' }), 20, 21)
     const t = taste()
     const a = checkComposition(p, p.root_id, t)
     expect(checkComposition(p, p.root_id, t).revision).toBe(a.revision)
-    expect(checkComposition(p, p.root_id, t, [15 * S, 30 * S]).findings.every((f) => f.range[0] >= 20 * S)).toBe(true)
+    const ranged = checkComposition(p, p.root_id, t, [15 * S, 30 * S]).findings
+    expect(ranged.find((f) => f.rule === 'title-hold')?.layers).toEqual([later.id])
+    expect(ranged).toEqual(a.findings.filter((f) => !f.layers.includes(early.id)))
     p.compositions[p.root_id]!.tracks[1]!.layers[0]!.t_end_us = 5 * S
     expect(checkComposition(p, p.root_id, t).revision).not.toBe(a.revision)
   })
@@ -134,14 +136,15 @@ describe('check_composition over Motif layers (H2)', () => {
     expect(rules(checkComposition(p, p.root_id, styled()))).toEqual(['title-hold'])
   })
 
-  it('leaves the choice of Motif to the agent: plain text and two different title Motifs raise nothing', () => {
+  it('leaves the choice of Motif to the agent: a styled text title and two different title Motifs raise nothing', () => {
     const { p, bRoll, put, text } = setup()
-    put(bRoll, text('A title', { graphic_role: 'title', intro: 'FadeIn', outro: 'FadeOut' }), 0, 4)
+    const t = styled()
+    const title = t.tokens.text!.title!
+    put(bRoll, text('A title', { graphic_role: 'title', font: { family: 'Liberation Sans, Noto Sans SC', size_px: title.size_px!, weight: title.weight!, italic: false }, intro: 'FadeIn', outro: 'FadeOut',
+      transform: { ...text('x').transform, position: { mode: 'XY', x: { mode: 'Static', value: 960 }, y: { mode: 'Static', value: 170 } } } }), 0, 4)
     put(bRoll, motif(text, 'paper-title', 'title'), 5, 9)
     put(bRoll, motif(text, 'big-title', 'title'), 10, 14)
-    const found = rules(checkComposition(p, p.root_id, styled()))
-    expect(found).not.toContain('role-inconsistency')
-    expect(found).not.toContain('role-motif')
+    expect(checkComposition(p, p.root_id, t).findings).toEqual([])
   })
 
   describe('motif-off-frame', () => {

@@ -18,9 +18,11 @@ describe('the craft table', () => {
 
   it('lets a floor tighten a threshold and never loosen it', () => {
     const min = CRAFT_RULES.find((r) => r.id === 'title-hold')!, max = CRAFT_RULES.find((r) => r.id === 'caption-line-length')!
-    expect(effectiveThreshold(min, 4)).toBe(4)
-    expect(effectiveThreshold(min, 1)).toBe(3)
-    expect(effectiveThreshold(max, 32)).toBe(32)
-    expect(effectiveThreshold(max, 80)).toBe(42)
+    expect(min.direction).toBe('min')
+    expect(max.direction).toBe('max')
+    expect(effectiveThreshold(min, min.threshold! + 1)).toBe(min.threshold! + 1)
+    expect(effectiveThreshold(min, min.threshold! - 1)).toBe(min.threshold)
+    expect(effectiveThreshold(max, max.threshold! - 1)).toBe(max.threshold! - 1)
+    expect(effectiveThreshold(max, max.threshold! + 1)).toBe(max.threshold)
   })
 })

@@ -27,11 +27,13 @@ describe('mergeMcpCatalog', () => {
     expect(names.filter((n) => n === 'read_motif').length).toBe(1)
   })
 
-  it('advertises the TS table inputSchema for ts-routed tools', () => {
+  it('advertises the TS table description and inputSchema for ts-routed tools, in place of the Rust entry', () => {
     const rust = [{ name: 'add_track', description: 'RUST DESC', inputSchema: { type: 'object', properties: {} } }]
     const merged = mergeMcpCatalog(rust, [...tsDefs, ...motifDefs])
-    const addTrack = merged.find((t) => t.name === 'add_track')!
-    expect(addTrack.description).not.toBe('RUST DESC')        // TS table wins for ts tools
+    const def = MCP_TOOL_DEFS.find((d) => d.name === 'add_track')!
+    expect(merged.filter((t) => t.name === 'add_track')).toEqual([
+      expect.objectContaining({ description: def.description, inputSchema: def.inputSchema }),
+    ])
   })
 })
 

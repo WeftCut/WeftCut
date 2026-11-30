@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { routeMcpTool, HYBRID_TOOLS, MOTIF_TOOLS } from './mutationTools'
 import { MCP_TOOLS } from '../state/mcp-commands'
+import { OPEN_COMPANION } from './companionTool'
+import { handleCallTool } from './server'
 
 describe('routeMcpTool', () => {
   it('routes ported mutations + reads to ts', () => {
@@ -35,12 +37,6 @@ describe('routeMcpTool', () => {
     expect(routeMcpTool('auto_split_by_shot')).toBe('hybrid')
     expect(routeMcpTool('remove_pauses')).toBe('hybrid')
   })
-  it('single-writer invariant: every TS-def tool routes to ts (or hybrid for a TS-owned hybrid), never rust', () => {
-    // No TS-def tool may reach the Rust project writer. Almost all route 'ts';
-    // the TS-owned hybrids route 'hybrid' (HYBRID_TOOLS is consulted first) —
-    // their edits still write through the TS actor, so single-writer holds.
-    for (const t of MCP_TOOLS) expect(routeMcpTool(t), t).toBe(HYBRID_TOOLS.has(t) ? 'hybrid' : 'ts')
-  })
   it('the hybrid tools with a TS-owned def are apply_subtitles, auto_split_by_shot and remove_pauses (the rest are Rust-catalog-sourced)', () => {
     // import_media / synthesize_speech advertise via the Rust catalog, so they
     // are NOT in MCP_TOOLS. The three whose defs are TS-owned — they must merge
@@ -49,5 +45,20 @@ describe('routeMcpTool', () => {
     for (const t of HYBRID_TOOLS) {
       expect(MCP_TOOLS.has(t), t).toBe(TS_OWNED.has(t))
     }
+  })
+})
+
+describe('single-writer invariant through the dispatcher', () => {
+  it('every TS-def tool but a TS-owned hybrid is served by the TS actor and never reaches the Rust backend', async () => {
+    // TS-owned hybrids compute in Rust by design; the companion link is the
+    // host's own answer, given before any actor.
+    const owned = [...MCP_TOOLS].filter((t) => !HYBRID_TOOLS.has(t) && t !== OPEN_COMPANION)
+    const touched: string[] = []
+    const backend = new Proxy({}, { get: (_, key) => { touched.push(String(key)); return async () => { throw new Error('the Rust backend was reached') } } })
+    const served: string[] = []
+    const host = { mcpCall: (name: string) => { served.push(name); return { ok: true, result: { content: [] } } } }
+    for (const t of owned) await handleCallTool(backend as never, () => host as never, t, {})
+    expect(served).toEqual(owned)
+    expect(touched).toEqual([])
   })
 })

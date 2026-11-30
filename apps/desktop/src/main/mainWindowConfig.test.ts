@@ -1,18 +1,15 @@
 import { describe, expect, it } from "vitest";
 
+import { LAYOUT_MINIMUM_WINDOW, LAYOUT_THEME_IDS, LAYOUT_THEMES } from "../shared/layout-theme";
 import { mainWindowGeometryDefaults } from "./mainWindowConfig";
 
 describe("main window constraints", () => {
-  it.each([
-    ['1080p-standard', 960, 640],
-    ['1080p-wide', 1200, 704],
-    ['2k-standard', 1152, 768],
-    ['2k-wide', 1440, 845],
-    ['4k-standard', 1440, 960],
-    ['4k-wide', 1800, 1056],
-  ])('scales native minimum bounds for %s', (theme, minWidth, minHeight) => {
-    expect(mainWindowGeometryDefaults(theme, { width: 3840, height: 2160 }))
-      .toMatchObject({ minWidth, minHeight });
+  it.each(LAYOUT_THEME_IDS)('scales native minimum bounds for %s', (theme) => {
+    const { widthScale, fontScale } = LAYOUT_THEMES[theme];
+    expect(mainWindowGeometryDefaults(theme, { width: 3840, height: 2160 })).toMatchObject({
+      minWidth: Math.round(LAYOUT_MINIMUM_WINDOW.width * widthScale),
+      minHeight: Math.round(LAYOUT_MINIMUM_WINDOW.height * fontScale),
+    });
   });
   it('caps minimums to the available logical work area, even below baseline', () => {
     expect(mainWindowGeometryDefaults('4k-wide', { width: 1280, height: 720 }))

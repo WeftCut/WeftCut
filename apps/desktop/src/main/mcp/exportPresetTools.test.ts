@@ -3,6 +3,7 @@ import { createAppSettingsStore, type AppSettingsFs } from '../app-settings';
 import type { TsActorHost } from '../state/ts-actor-host';
 import { handleCallTool } from './server';
 import { EXPORT_PRESET_TOOL_DEFS } from './exportTools';
+import { DEFAULT_EXPORT_PRESET_ID, EXPORT_PRESET_NAME_LIMIT } from '../../shared/export-presets';
 
 function setup() {
   const files = new Map<string, string>();
@@ -33,14 +34,14 @@ describe('MCP export preset library without an open project', () => {
   it('advertises portable snake_case settings with valid JSON Schema keywords', async () => {
     const s = setup();
     const listed = await s.ok('list_export_presets');
-    expect(listed).toMatchObject({ default_preset_id: 'builtin:match', name_limit: 40 });
+    expect(listed).toMatchObject({ default_preset_id: DEFAULT_EXPORT_PRESET_ID, name_limit: EXPORT_PRESET_NAME_LIMIT });
     expect(listed.presets).toHaveLength(4);
     expect(listed.presets.every((p: any) => p.read_only)).toBe(true);
-    expect(listed.presets.filter((p: any) => p.is_default).map((p: any) => p.id)).toEqual(['builtin:match']);
+    expect(listed.presets.filter((p: any) => p.is_default).map((p: any) => p.id)).toEqual([DEFAULT_EXPORT_PRESET_ID]);
     // The settings schema is advertised once, in the input schemas, not in every result.
     expect(listed).not.toHaveProperty('settings_schema');
     const create = EXPORT_PRESET_TOOL_DEFS.find(t => t.name === 'create_export_preset')!;
-    expect(create.inputSchema).toMatchObject({ properties: { name: { maxLength: 40 }, settings: { additionalProperties: false, properties: {
+    expect(create.inputSchema).toMatchObject({ properties: { name: { maxLength: EXPORT_PRESET_NAME_LIMIT }, settings: { additionalProperties: false, properties: {
       audio: { additionalProperties: false, properties: { sample_rate: expect.any(Object) } },
       custom_bitrate: { minimum: 1 },
     } } } });
@@ -63,8 +64,8 @@ describe('MCP export preset library without an open project', () => {
     expect(created.preset).not.toHaveProperty('bitrate_by_frame_rate');
     await s.ok('update_export_preset', { preset_id: id, default: true });
     await s.ok('update_export_preset', { preset_id: id, settings: { custom_bitrate: 6_000_000, include_audio: false } });
-    const renamed = await s.ok('update_export_preset', { preset_id: id, name: 'R'.repeat(40) });
-    expect(renamed.preset).toMatchObject({ is_default: true, name: 'R'.repeat(40), settings: {
+    const renamed = await s.ok('update_export_preset', { preset_id: id, name: 'R'.repeat(EXPORT_PRESET_NAME_LIMIT) });
+    expect(renamed.preset).toMatchObject({ is_default: true, name: 'R'.repeat(EXPORT_PRESET_NAME_LIMIT), settings: {
       custom_bitrate: 6_000_000, include_audio: false, audio: { include: false, channels: 1, bitrate: 192_000 },
     } });
     const copy = await s.ok('create_export_preset', { name: 'Copy', base_preset_id: id });
@@ -72,7 +73,7 @@ describe('MCP export preset library without an open project', () => {
     expect(copy.preset.settings).toEqual(renamed.preset.settings);
     expect(s.restart().get().default_export_preset_id).toBe(id);
     const deleted = await s.ok('delete_export_preset', { preset_id: id });
-    expect(deleted).toEqual({ deleted_preset_id: id, default_preset_id: 'builtin:match' });
+    expect(deleted).toEqual({ deleted_preset_id: id, default_preset_id: DEFAULT_EXPORT_PRESET_ID });
     const listed = await s.ok('list_export_presets');
     expect(listed.presets.find((p: any) => p.id === copy.preset.id).settings).toEqual(copy.preset.settings);
     expect(listed.presets.find((p: any) => p.id === 'builtin:fullhd').settings.custom_bitrate).toBe(8_000_000);
@@ -98,7 +99,7 @@ describe('MCP export preset library without an open project', () => {
     const before = [...s.files];
     const cases: Array<[string, Record<string, unknown>, string]> = [
       ['create_export_preset', { name: '  existing  ' }, 'invalid_params'],
-      ['create_export_preset', { name: 'x'.repeat(41) }, 'invalid_params'],
+      ['create_export_preset', { name: 'x'.repeat(EXPORT_PRESET_NAME_LIMIT + 1) }, 'invalid_params'],
       ['create_export_preset', { name: ' ' }, 'invalid_params'],
       ['create_export_preset', { name: 'x', base_preset_id: null }, 'invalid_params'],
       ['create_export_preset', { name: 'x', base_preset_id: 'missing' }, 'ExportPresetNotFound'],
