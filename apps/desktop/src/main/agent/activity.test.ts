@@ -205,7 +205,7 @@ describe('structured activity', () => {
     expect(service.snapshot().activities[0]).toMatchObject({ state: 'cancelled', error: null })
   })
 
-  it('associates restore with its real history ID and does not associate unrecorded preferences', async () => {
+  it('associates restore with its real history ID; undoing it marks it reverted and records no history ID of its own', async () => {
     const { actor, service, run, add } = setup()
     const cp = actor.checkpoint('Before')
     await run('one', add)

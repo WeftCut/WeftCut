@@ -11,7 +11,7 @@ import { AGENT_ACTIVITY_EVENT, TACK_REPLY_LIMIT, USER_TACK_LABEL_LENGTH, type Ag
 
 const MEDIA = '00000000-0000-0000-0000-0000000000cc'
 const stops: Array<() => void> = []
-afterEach(() => { stops.splice(0).forEach(stop => stop()) })
+afterEach(() => { stops.splice(0).forEach(stop => stop()); vi.useRealTimers() })
 
 /** A 10 s video item placed as source [2 s, 6 s) at timeline [1 s, 5 s) on the
  *  A roll of a 30 fps root, under a real actor and activity service. */
@@ -482,6 +482,8 @@ describe('tack conversations (ADR 0185)', () => {
   })
 
   it("mark the user's messages seen, and only theirs", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
     const s = setup()
     const id = userTack(s)
     await s.run('one', () => s.service.tacks.reply(id, 'agent', 'On it'))
@@ -491,8 +493,10 @@ describe('tack conversations (ADR 0185)', () => {
     expect(seen.seen_at).not.toBeNull()
     expect(seen.replies.map(r => [r.author, r.seen_at !== null])).toEqual([['agent', false], ['user', true]])
     // A later read keeps the stamp it found.
+    vi.setSystemTime(new Date('2026-01-01T00:01:00Z'))
     s.service.tacks.markSeen([id])
     expect(s.view(id).seen_at).toBe(seen.seen_at)
+    expect(s.view(id).replies[1]!.seen_at).toBe(seen.replies[1]!.seen_at)
   })
 
   it('never report a user tack to an agent as one of its own', async () => {

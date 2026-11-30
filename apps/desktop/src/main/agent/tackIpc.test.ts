@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createTsActorHost } from '../state/ts-actor-host'
-import { rootComposition } from '../state/model'
+import { blankProject, rootComposition } from '../state/model'
+import { seededGen } from '../state/ids'
+import { applyAddLayer } from '../state/mutations/add'
+import { mediaItemTemplate, videoClipParams } from '../state/mutations/media'
 import { AGENT_ACTIVITY_EVENT, type AgentActivityUpdate } from '../../shared/agent-activity'
 
 // The panel's tack actions, end to end through the host's channel routing:
@@ -27,6 +30,7 @@ function makeHost() {
   return { host, send, create, statuses }
 }
 const flush = () => new Promise<void>((r) => queueMicrotask(r))
+const MEDIA = '00000000-0000-0000-0000-0000000000cc'
 
 describe('panel tack actions', () => {
   it('resolve, dismiss and reopen through the activity delta without recording history', async () => {
@@ -56,7 +60,17 @@ describe('panel tack actions', () => {
     host.stop()
   })
 
-  it('clears by ids, by work session (null: outside one) and by status', async () => {
+  it('clears by ids, and refuses a list naming an unknown id before deleting anything', async () => {
+    const { host, create, statuses } = makeHost()
+    const [a, b] = await create(['A', 'B'])
+    expect(await host.handleInvoke('agent_tacks_delete', { tack_ids: [a] })).toEqual({ deleted_tack_ids: [a] })
+    expect(statuses()).toEqual({ B: 'open' })
+    await expect(host.handleInvoke('agent_tacks_delete', { tack_ids: [b, 'gone'] })).rejects.toThrow(/tack gone not found/)
+    expect(statuses()).toEqual({ B: 'open' })
+    host.stop()
+  })
+
+  it('clears by work session (null: outside one) and by status', async () => {
     const { host, create, statuses } = makeHost()
     const [inSession] = await create(['S'], true)
     const [outside, closed] = await (async () => { host.agent.end('user'); return create(['O', 'C']) })()
@@ -73,10 +87,17 @@ describe('panel tack actions', () => {
 
   it('the convert path: add_marker carries label, note and anchor as one recorded, undoable entry', async () => {
     const { host } = makeHost()
+    // Source [2 s, 4 s) at timeline [1 s, 3 s): the anchor's source 2.5 s plays at 1.5 s.
+    const gen = seededGen()
+    const project = blankProject(gen, 'tacks')
+    project.media_pool[MEDIA] = mediaItemTemplate(MEDIA, 'Video', 10_000_000)
+    const clip = applyAddLayer(project, gen, rootComposition(project).tracks[0]!.id, videoClipParams(MEDIA, 2_000_000, 4_000_000), 1_000_000, 3_000_000)
+    host.actor.replaceState(project)
     const before = host.actor.historyStatus().len
-    await host.handleInvoke('add_marker', { tUs: 0, endTUs: null, label: 'Pause', note: 'Keep it?', compositionId: null, anchor: null })
+    const anchor = { layer: clip, src_us: 2_500_000 }
+    await host.handleInvoke('add_marker', { tUs: 1_500_000, endTUs: null, label: 'Pause', note: 'Keep it?', compositionId: null, anchor })
     const [marker] = rootComposition(host.actor.snapshot()).markers
-    expect(marker).toMatchObject({ label: 'Pause', note: 'Keep it?', anchor: null })
+    expect(marker).toMatchObject({ label: 'Pause', note: 'Keep it?', anchor, t_us: 1_500_000 })
     expect(host.actor.historyStatus().len).toBe(before + 1)
     await host.handleInvoke('project_undo', {})
     expect(rootComposition(host.actor.snapshot()).markers).toEqual([])

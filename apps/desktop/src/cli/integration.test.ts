@@ -74,6 +74,10 @@ const CATALOG_CHANGED = [
 
 /// A tool-call idle window short enough to wait out in a case.
 const SHORT_IDLE_MS = 300
+/// An idle window that outlasts the hop from the shim forwarding a call to the
+/// app receiving it, so it runs out only after a case froze the app on receipt.
+/// A liveness margin, never the thing asserted.
+const FREEZE_IDLE_MS = 3_000
 /// An idle window several beats long: a `heartbeat` call stays inside it for
 /// as long as its beats keep arriving.
 const BEATING_IDLE_MS = 10 * BEAT_MS
@@ -581,12 +585,18 @@ describe('weftcut mcp over real stdio + HTTP', () => {
 
     it('past the idle window with an app that no longer answers: the down error, and the catalog change', async () => {
       const app = await scriptedApp()
-      const client = open(target, profile(app.port), { WEFTCUT_MCP_TOOL_TIMEOUT_MS: String(SHORT_IDLE_MS) })
+      const client = open(target, profile(app.port), { WEFTCUT_MCP_TOOL_TIMEOUT_MS: String(FREEZE_IDLE_MS) })
       await client.initialize()
-      const slow = client.start('tools/call', { name: 'slow', arguments: {} })
-      await app.seen.when('the app received the call', () => app.calls.some((c) => c.name === 'slow'))
+      await callTool(client, 'add_marker')
       const mark = await markAfterSessionUp(client)
-      app.freeze() // every later request, the liveness ping included, goes unanswered
+      const slow = client.start('tools/call', { name: 'slow', arguments: {} })
+      // Frozen in the same turn the app receives the call: every later request,
+      // the liveness ping included, goes unanswered.
+      await app.seen.when('the app received the call', () => {
+        if (!app.calls.some((c) => c.name === 'slow')) return false
+        app.freeze()
+        return true
+      })
       const answer = await slow.answer()
       expect(answer.error?.code).toBe(ErrorCode.InternalError)
       expect(answer.error?.message).toContain(`WeftCut is not running (nothing answering at http://127.0.0.1:${app.port}/mcp)`)
