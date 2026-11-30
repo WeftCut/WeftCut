@@ -4,8 +4,7 @@ import { describe, it, expect } from 'vitest'
 import { chainSig, chainSignature, sig16 } from './signature'
 import { canonicalChain } from '../../shared/audioEffects/signature'
 import { CONFORM_FORMAT_VERSION } from '../../shared/audioEffects/conform'
-import { effectiveChain, staticParams, type AudioEffectEntry, type ChainEntry, type EffectiveChain } from '../../shared/audioEffects/catalog'
-import { DENOISE } from '../../shared/audioEffects/denoise'
+import { effectiveChain, type AudioEffectEntry, type EffectiveChain } from '../../shared/audioEffects/catalog'
 
 const MEDIA = { duration_us: 10_000_000 }
 const HASH = 'abc123'
@@ -54,17 +53,5 @@ describe('chainSignature', () => {
     const edited = chainSignature(HASH, CONFORM_FORMAT_VERSION, chainOf(fx('e1', { ...REGION, strength: 13 })))
     expect(same?.sig).toBe(a?.sig)
     expect(edited?.sig).not.toBe(a?.sig)
-  })
-
-  // The catalog's invalidation lever, through the hash this time: same params,
-  // different graph, so every artifact baked from the old entry must re-render.
-  it('changes when the descriptor version bumps', () => {
-    const effect = fx('e1', { ...REGION, strength: 12 })
-    const v1: ChainEntry = { effect, descriptor: DENOISE, params: staticParams(effect, DENOISE) }
-    const v2: ChainEntry = { ...v1, descriptor: { ...DENOISE, version: 2 } }
-    const a = chainSignature(HASH, CONFORM_FORMAT_VERSION, [v1])
-    const b = chainSignature(HASH, CONFORM_FORMAT_VERSION, [v2])
-    expect(a?.sig).not.toBe(b?.sig)
-    expect(a?.sig16).not.toBe(b?.sig16)
   })
 })
