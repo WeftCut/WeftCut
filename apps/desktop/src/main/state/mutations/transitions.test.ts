@@ -68,10 +68,9 @@ describe('extendLayerTEnd / shrinkLayerTEnd', () => {
   it('extend color layer touches only t_end_us', () => {
     const { p, a1 } = twoAdjacent()
     const l: Layer = layerOf(p, a1)
-    const before = l.t_end_us
+    const before = structuredClone(l)
     extendLayerTEnd(l, 1_000_000)
-    expect(l.t_end_us).toBe(before + 1_000_000)
-    expect(l.params.kind).toBe('Color') // no src_out_us on color
+    expect(l).toEqual({ ...before, t_end_us: before.t_end_us + 1_000_000 })
   })
   it('extend then shrink an Audio layer touches t_end_us AND src_out_us (saturating at 0)', () => {
     const l: Layer = {
@@ -86,21 +85,18 @@ describe('extendLayerTEnd / shrinkLayerTEnd', () => {
     shrinkLayerTEnd(l, 5_000_000) // over-shrink saturates at 0
     expect([l.t_end_us, (l.params as { src_out_us: number }).src_out_us]).toEqual([0, 0])
   })
-  it('extend then shrink a VideoClip touches t_end_us AND src_out_us (saturating at 0)', () => {
+  it('extend then shrink an ImageOverlay touches t_end_us AND content_window.out_us (saturating at 0)', () => {
     const l: Layer = {
       id: 'x', label: null, t_start_us: 0, t_end_us: 2_000_000, enabled: true, locked: false,
       metadata: {}, effects: [],
-      params: { kind: 'VideoClip', media: 'm', src_in_us: 0, src_out_us: 2_000_000,
-        transform: { position: { mode: 'XY' as const, x: { mode: 'Static', value: 0 }, y: { mode: 'Static', value: 0 } },
-          scale_x: { mode: 'Static', value: 1 }, scale_y: { mode: 'Static', value: 1 },
-          rotation_deg: { mode: 'Static', value: 0 }, anchor_x: { mode: 'Static', value: 0.5 }, anchor_y: { mode: 'Static', value: 0.5 }, scale_linked: true },
-        opacity: { mode: 'Static', value: 1 }, crop: null, flip_h: false, flip_v: false,
-        blend_mode: 'Normal', fade_in_us: 0, fade_out_us: 0 },
+      params: { kind: 'ImageOverlay', media: 'm', transform: defaultTransform(), opacity: { mode: 'Static', value: 1 },
+        blend_mode: 'Normal', fade_in_us: 0, fade_out_us: 0, graphic_role: null, content_window: { in_us: 0, out_us: 2_000_000 } },
     }
+    const contentWindow = () => (l.params as { content_window?: { in_us: number; out_us: number } }).content_window
     extendLayerTEnd(l, 500_000)
-    expect([l.t_end_us, (l.params as { src_out_us: number }).src_out_us]).toEqual([2_500_000, 2_500_000])
+    expect([l.t_end_us, contentWindow()]).toEqual([2_500_000, { in_us: 0, out_us: 2_500_000 }])
     shrinkLayerTEnd(l, 5_000_000) // over-shrink saturates at 0
-    expect([l.t_end_us, (l.params as { src_out_us: number }).src_out_us]).toEqual([0, 0])
+    expect([l.t_end_us, contentWindow()]).toEqual([0, { in_us: 0, out_us: 0 }])
   })
 })
 
@@ -136,11 +132,18 @@ describe('applyAddTransition', () => {
       expect(root(p).transitions[0].extended_us).toBe(0) // nothing borrowed
     }
   })
-  it('gap or wrong overlap → TransitionLayersNotAdjacent (no id minted)', () => {
+  it('gap → TransitionLayersNotAdjacent (no id minted)', () => {
     const { p, gen, a1, a2 } = twoAdjacent()
     layerOf(p, a2).t_start_us = 3_000_000; layerOf(p, a2).t_end_us = 5_000_000 // gap [2M..3M]
     expectCmd(() => applyAddTransition(p, gen, a1, a2, 1_000_000, CROSSFADE), 'TransitionLayersNotAdjacent')
     expect(applyAddLayer(p, gen, root(p).tracks[1].id, color(), 0, 1_000_000)).toBe('00000000-0000-0000-0000-000000000007') // #8, not #8 → no burn
+  })
+  it('an overlap that is neither 0 nor the duration → TransitionLayersNotAdjacent (no id minted)', () => {
+    const { p, gen, a1, a2 } = twoAdjacent()
+    layerOf(p, a2).t_start_us = 1_500_000 // overlaps A by 500k against d = 1M
+    expectCmd(() => applyAddTransition(p, gen, a1, a2, 1_000_000, CROSSFADE), 'TransitionLayersNotAdjacent')
+    expect(root(p).transitions).toEqual([])
+    expect(applyAddLayer(p, gen, root(p).tracks[1].id, color(), 0, 1_000_000)).toBe('00000000-0000-0000-0000-000000000007') // #7 → no burn
   })
   it('missing from/to layer → LayerNotFound (no id minted)', () => {
     const { p, gen, a1, a2 } = twoAdjacent()
@@ -181,10 +184,19 @@ describe('applyAddTransition overlap-placement refusals (all pre-id-mint, never 
     expect(root(p).transitions).toEqual([])
     expect(applyAddLayer(p, gen, root(p).tracks[1].id, color(), 0, 1_000_000)).toBe('00000000-0000-0000-0000-000000000007') // #7 → no burn
   })
-  it("shared link does NOT block placement 'extend' (nothing moves there) or a pre-overlapped classify", () => {
+  it("shared link does NOT block placement 'extend' (nothing moves there)", () => {
     const { p, gen, a1, a2 } = twoAdjacent()
     root(p).links.push({ id: 'g', members: [a1, a2].sort() })
-    expect(() => addT(p, gen, a1, a2, 1_000_000, 'extend')).not.toThrow()
+    const tid = addT(p, gen, a1, a2, 1_000_000, 'extend')
+    expect(root(p).transitions).toEqual([{ id: tid, from_layer: a1, to_layer: a2, duration_us: 1_000_000, kind: CROSSFADE, extended_us: 1_000_000 }])
+  })
+  it('shared link does NOT block a pre-overlapped classify: nothing moves, extended_us 0', () => {
+    const { p, gen, a1, a2 } = twoAdjacent()
+    root(p).links.push({ id: 'g', members: [a1, a2].sort() })
+    layerOf(p, a1).t_end_us = 3_000_000 // hand-position a pre-overlap of 1M
+    const tid = addT(p, gen, a1, a2, 1_000_000)
+    expect([layerOf(p, a1).t_end_us, layerOf(p, a2).t_start_us]).toEqual([3_000_000, 2_000_000])
+    expect(root(p).transitions).toEqual([{ id: tid, from_layer: a1, to_layer: a2, duration_us: 1_000_000, kind: CROSSFADE, extended_us: 0 }])
   })
   it('a link sibling pushed across t = 0 → ValidationFailed(NegativeLayerStart) naming the SIBLING; nothing moves, NO id burned', () => {
     const { p, gen, a1, a2 } = twoAdjacent()

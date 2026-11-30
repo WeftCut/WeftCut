@@ -308,8 +308,9 @@ describe('English captions against a corrected transcript', () => {
     for (const [i, t] of after.entries()) if (t !== CUES[i]) for (const line of t.split('\n')) expect(line.length).toBeLessThanOrEqual(MAX_CHARS)
     expect(out.changed).toBe(3)
     expect(out.changes.map(x => x.layer_id)).toEqual([before[0]!.id, before[1]!.id, before[3]!.id])
-    // Substituted words count as aligned; only the ad lib does not.
-    expect(out.match_ratio).toBeGreaterThan(0.95)
+    // Substituted words count as aligned; only the two ad-lib words ("you know,") do not.
+    const cueWords = CUES.join(' ').split(/\s+/).length
+    expect(out.match_ratio).toBe(Math.round(((cueWords - 2) / cueWords) * 100) / 100)
     expect(applyTextCorrection(p, ids, c.id, null, undefined, { kind: 'text_only', script: SCRIPT }, MAX_CHARS).changed).toBe(0)
   })
   it('text only without a line limit keeps a changed cue\'s line breaks where they were', () => {
