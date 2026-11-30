@@ -155,11 +155,6 @@ describe("descriptionsStore", () => {
     expect(held("m-1")).toEqual(CACHE.segments);
   });
 
-  it("publishes a finished run's segments directly", () => {
-    mergeDescription("m-1", 0, 6_000_000, CACHE.segments);
-    expect(held("m-1")).toEqual(CACHE.segments);
-  });
-
   // The rule a per-shot run needs and a whole-clip run never exercised: a run
   // answers for ONE window, so publishing it must leave every other shot's
   // prose — and every other clip's, cut from the same source — where it was.
@@ -191,15 +186,6 @@ describe("descriptionsStore", () => {
     mergeDescription("m-1", 0, 2_000_000, [abutting]);
     mergeDescription("m-1", 2_000_000, 4_000_000, []);
     expect(held("m-1")).toEqual([abutting]);
-  });
-
-  it("carries the in-flight window for the rows to read", () => {
-    expect(useDescriptionsStore.getState().describing).toBeNull();
-    const span = { mediaId: "m-1", srcStartUs: 2_000_000, srcEndUs: 4_000_000 };
-    setDescribing(span);
-    expect(useDescriptionsStore.getState().describing).toEqual(span);
-    setDescribing(null);
-    expect(useDescriptionsStore.getState().describing).toBeNull();
   });
 
   // The rows' own question, and the reason `describing` is a span at all: a

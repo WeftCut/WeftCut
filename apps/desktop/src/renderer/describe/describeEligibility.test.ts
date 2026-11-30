@@ -94,8 +94,10 @@ const TRACKS = [
 ];
 
 describe("describeState", () => {
-  it("admits a normal-speed VideoClip", () => {
+  it("admits a VideoClip at normal speed or retimed", () => {
     expect(describeState("l-video", TRACKS, false)).toBe("describe");
+    // A retimed clip is described through its source window, so speed never refuses it.
+    expect(describeState("l-fast", TRACKS, false)).toBe("describe");
   });
 
   it("asks for a selection when nothing is selected, or when the summary has no such layer", () => {
@@ -108,10 +110,6 @@ describe("describeState", () => {
   // the wrong kind here.
   it("names the wrong kind for an Audio layer rather than admitting it", () => {
     expect(describeState("l-audio", TRACKS, false)).toBe("needs_video_kind");
-  });
-
-  it("admits retimed clips using source-window projection", () => {
-    expect(describeState("l-fast", TRACKS, false)).toBe("describe");
   });
 
   // The state the command surface lives or dies by: `runDescribe` refuses a
