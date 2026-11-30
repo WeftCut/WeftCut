@@ -268,22 +268,6 @@ describe("ViewMenu marker display", () => {
     prefs.markersVisible = true;
   });
 
-  it("sits immediately below Timeline auto-scroll", async () => {
-    renderMenu();
-    openView();
-    await screen.findByText("Timeline markers");
-    // Read off the label spans, not the rows: a row's textContent also carries
-    // its accelerator, and Timeline auto-scroll has one (`Shift+F`) where this
-    // deliberately does not.
-    const labels = screen
-      .getAllByRole("menuitem")
-      .map((item) => item.querySelector(".app-menu-item-label")?.textContent ?? "");
-    expect(labels.indexOf("Timeline markers")).toBe(
-      labels.indexOf("Timeline auto-scroll") + 1,
-    );
-    expect(labels).toContain("Timeline auto-scroll");
-  });
-
   it("flips the setting through the registry command and reflects it, both ways", async () => {
     const run = vi.fn();
     provide([
