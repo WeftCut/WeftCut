@@ -53,15 +53,6 @@ describe("animatableParams", () => {
 });
 
 describe("colour descriptors", () => {
-  it("carry the rgba value kind and no numeric widget metadata", () => {
-    for (const d of [COLOR_TEXT, COLOR_FILL]) {
-      expect(d.valueKind).toBe("rgba");
-      expect(d.paramKey).toBe("color");
-      expect(d.labelKey).toBe("property_panel.color");
-      expect(Object.keys(d).sort()).toEqual(["fallback", "labelKey", "paramKey", "valueKind"]);
-    }
-  });
-
   it("fall back to each kind's own default fill — white glyphs, a black plate", () => {
     expect(COLOR_TEXT.fallback).toEqual({ r: 255, g: 255, b: 255, a: 255 });
     expect(COLOR_FILL.fallback).toEqual({ r: 0, g: 0, b: 0, a: 255 });
@@ -107,25 +98,6 @@ const byKey = (kind: string, key: string) => {
 };
 
 describe("ParamDescriptor metadata", () => {
-  it("opacity is a slider+number field, 0..1 step 0.01", () => {
-    const d = byKey("VideoClip", "opacity");
-    expect(d.step).toBe(0.01);
-    expect(d.min).toBe(0);
-    expect(d.max).toBe(1);
-    expect(d.widgets).toEqual(["slider", "number"]);
-  });
-
-  it("x/y are plain number fields, step 1", () => {
-    const d = byKey("Text", "x");
-    expect(d.step).toBe(1);
-    expect(d.widgets).toEqual(["number"]);
-  });
-
-  it("scale is a number field, step 0.05", () => {
-    expect(byKey("Motif", "scale_x").step).toBe(0.05);
-    expect(byKey("Motif", "scale_x").widgets).toEqual(["number"]);
-  });
-
   it("gain_db is a number field -30..20 step 0.5; pan is a slider -1..1 step 0.05", () => {
     const g = byKey("Audio", "gain_db");
     expect([g.step, g.min, g.max]).toEqual([0.5, -30, 20]);

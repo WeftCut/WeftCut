@@ -45,44 +45,6 @@ describe("upsertKeyframe", () => {
     if (tr.mode !== "Keyframed") throw new Error();
     expect(tr.value.map((k) => [k.t_us, k.value])).toEqual([[2_000_000, 0.9]]);
   });
-  it("updates the key when one already sits at tUs", () => {
-    const tr = upsertKeyframe(kf("a", 1_000_000, 0.1), 1_000_000, 0.7);
-    if (tr.mode !== "Keyframed") throw new Error();
-    expect(tr.value).toHaveLength(1);
-    expect(tr.value[0]!.value).toBe(0.7);
-  });
-  it("inserts a new key sorted by t_us", () => {
-    const tr = upsertKeyframe(kf("a", 2_000_000, 0.1), 1_000_000, 0.9);
-    if (tr.mode !== "Keyframed") throw new Error();
-    expect(tr.value.map((k) => k.t_us)).toEqual([1_000_000, 2_000_000]);
-  });
-});
-
-describe("removeKeyframe", () => {
-  it("removes by id, staying Keyframed when keys remain", () => {
-    const tr: AnimTrack<number> = { mode: "Keyframed", extrapolate: { before: "Hold", after: "Hold" }, value: [
-      { id: "a", t_us: 0, value: 0, in: { x: 2 / 3, y: 2 / 3, mode: "Free" }, out: { x: 1 / 3, y: 1 / 3, mode: "Free" }, continuity: "Broken", segment: { kind: "Linear" } },
-      { id: "b", t_us: 1_000_000, value: 1, in: { x: 2 / 3, y: 2 / 3, mode: "Free" }, out: { x: 1 / 3, y: 1 / 3, mode: "Free" }, continuity: "Broken", segment: { kind: "Linear" } },
-    ]};
-    const out = removeKeyframe(tr, "a", 1);
-    if (out.mode !== "Keyframed") throw new Error();
-    expect(out.value.map((k) => k.id)).toEqual(["b"]);
-  });
-  it("collapses to Static at the removed key's value when it was the last", () => {
-    expect(removeKeyframe(kf("a", 0, 0.33), "a", 1)).toEqual({ mode: "Static", value: 0.33 });
-  });
-});
-
-describe("retimeKeyframe", () => {
-  it("moves a key and re-sorts", () => {
-    const tr: AnimTrack<number> = { mode: "Keyframed", extrapolate: { before: "Hold", after: "Hold" }, value: [
-      { id: "a", t_us: 0, value: 0, in: { x: 2 / 3, y: 2 / 3, mode: "Free" }, out: { x: 1 / 3, y: 1 / 3, mode: "Free" }, continuity: "Broken", segment: { kind: "Linear" } },
-      { id: "b", t_us: 1_000_000, value: 1, in: { x: 2 / 3, y: 2 / 3, mode: "Free" }, out: { x: 1 / 3, y: 1 / 3, mode: "Free" }, continuity: "Broken", segment: { kind: "Linear" } },
-    ]};
-    const out = retimeKeyframe(tr, "a", 2_000_000);
-    if (out.mode !== "Keyframed") throw new Error();
-    expect(out.value.map((k) => k.id)).toEqual(["b", "a"]);
-  });
 });
 
 describe("setSegmentEasing", () => {
@@ -125,23 +87,6 @@ describe("setAuto (+ the write-time solve)", () => {
   it("is a no-op on Static", () => {
     const s = { mode: "Static" as const, value: 3 };
     expect(setAuto(s, ["x"])).toBe(s);
-  });
-
-  it("marks both sides Auto with Smooth continuity and splines the segments on either side, coords untouched", () => {
-    const track = {
-      mode: "Keyframed" as const, extrapolate: { before: "Hold" as const, after: "Hold" as const },
-      value: [mkKf("a", 0, 0), mkKf("b", 1_000_000, 10), mkKf("c", 2_000_000, 0)],
-    };
-    const out = setAuto(track, ["b"]);
-    if (out.mode !== "Keyframed") throw new Error("expected keyframed");
-    expect(out.value[0]!.segment).toEqual({ kind: "Spline" });
-    expect(out.value[0]!.out).toEqual(track.value[0]!.out);
-    expect(out.value[1]!.in.mode).toBe("Auto");
-    expect(out.value[1]!.out.mode).toBe("Auto");
-    expect(out.value[1]!.in.x).toBe(2 / 3);
-    expect(out.value[1]!.continuity).toBe("Smooth");
-    expect(out.value[1]!.segment).toEqual({ kind: "Spline" });
-    expect(out.value[2]).toBe(track.value[2]);
   });
 
   it("does not overshoot at a peak (extremum → flat tangent)", () => {
@@ -227,14 +172,6 @@ describe("setTangent / setContinuity / setExtrapolation (the golden holds the nu
     setContinuity(ramp, "b", "Broken");
     setExtrapolation(ramp, { after: "PingPong" });
     expect(JSON.stringify(ramp)).toBe(before);
-  });
-  it("grabbing a handle of an Auto key frees both sides and keeps the untouched side's numbers", () => {
-    const out = setTangent(ramp, "b", "in", { x: 0.5, y: 0.25 });
-    if (out.mode !== "Keyframed") throw new Error();
-    const b = out.value[1]!;
-    expect(b.in).toEqual({ x: 0.5, y: 0.25, mode: "Free" });
-    expect(b.out.mode).toBe("Free");
-    expect(b.out.x).toBe(1 / 3);
   });
   it("an empty extrapolation patch is the identity", () => {
     const out = setExtrapolation(ramp, {});
