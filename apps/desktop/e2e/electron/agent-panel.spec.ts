@@ -49,6 +49,10 @@ test('agent panel separates views, work sessions and connection lifetime', async
     await menu(/^Agent$/)
     await expect(dockPanel(page, 'agent')).toHaveCount(1)
     await call('begin_agent_session', { reason: 'Retry begin' })
+    // Witness: the repeat's finished row in the docked panel. Main publishes it
+    // after begin() returns, so a view switch sent from begin() lands first.
+    const retry = (await snapshot()).activities.filter(a => a.tool === 'begin_agent_session').at(-1)!
+    await expect(dockPanel(page, 'agent').locator(`.agent-activity.state-done[data-agent-anchor="${retry.id}"]`)).toHaveCount(1)
     await expect(page.locator('.agent-mode-shell')).toHaveCount(0)
     expect((await snapshot()).checkpoints).toHaveLength(1)
     const other = await connect('Second client')
@@ -87,8 +91,16 @@ test('agent panel separates views, work sessions and connection lifetime', async
     await expect.poll(async () => (await snapshot()).session).toBeNull()
     expect((await snapshot()).lock_reason).toBeNull()
     expect((await snapshot()).sessions.at(-1)?.end_reason).toBe('disconnected')
-    await expect(page.locator('.agent-mode-shell')).toBeVisible()
-    expect(await page.getByRole('button', { name: 'Locate object' }).count()).toBe(0)
+    const shell = page.locator('.agent-mode-shell')
+    await expect(shell).toBeVisible()
+    // Locate is an editor action: an expanded row in the agent view whose
+    // layer still exists offers none (the editor's row would).
+    const added = (await snapshot()).activities.filter(a => a.tool === 'add_layers' && a.session_id === null).at(-1)!
+    expect(added.affected.some(r => r.kind === 'Layer')).toBe(true)
+    const addedRow = shell.locator(`.agent-activity[data-agent-anchor="${added.id}"]`)
+    await addedRow.locator('.agent-activity-main').click()
+    await expect(addedRow.locator('.agent-activity-details')).toContainText('add_layers')
+    await expect(shell.getByRole('button', { name: 'Locate object' })).toHaveCount(0)
   } finally {
     await Promise.allSettled(clients.map(c => c.close()))
     await app.close()

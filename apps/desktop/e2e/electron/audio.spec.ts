@@ -253,20 +253,35 @@ test.describe('audio envelope conformance (Electron)', () => {
   })
 
   test('two overlapping layers sum and the limiter holds the -1 dB ceiling', async () => {
-    test.setTimeout(220000)
-    // The same clip stacked twice (0 dB + −6 dB). The summed peak must never
-    // exceed the alimiter ceiling (−1 dB ≈ −0.9 dBFS with codec slop).
-    const output = path.join(tmpDir('weftcut-e2e-audio-env-out-'), 'overlap.m4a')
-    await bootAndExport({ output, audioPatches: [{}, { gain_db: -6 }] })
+    test.setTimeout(660000)
+    // The alimiter ceiling (−1 dB ≈ −0.9 dBFS with codec slop) and the
+    // analyzer's own envelope bound (media_conformance.rs ENVELOPE_TOL_DB).
+    const CEILING_DBFS = -0.9
+    const TOL_DB = 1.5
+    const BOOST_DB = 18
+    const out = tmpDir('weftcut-e2e-audio-env-out-')
+    const exportLevels = async (name: string, audioPatches: Array<Record<string, unknown>>) => {
+      const output = path.join(out, name)
+      await bootAndExport({ output, audioPatches })
+      const report = analyzeAudioEnvelope({ output, expects: [{ t_s: 5.0, expect_rms_db_delta: 0.0 }], peakMaxDb: CEILING_DBFS })
+      console.log(`[e2e] ${name} report:`, JSON.stringify(report))
+      return report
+    }
 
-    const report = analyzeAudioEnvelope({
-      output,
-      expects: [{ t_s: 5.0, expect_rms_db_delta: 0.0 }],
-      peakMaxDb: -0.9,
-    })
-    console.log('[e2e] overlap+limiter report:', JSON.stringify(report))
-    expect(report.peak_ceiling_pass).toBe(true)
-    expect(report.pass).toBe(true)
+    // One copy is the reference; the same clip stacked (0 dB + −6 dB) is the
+    // same waveform in phase, so the mix is its amplitude sum: 1 + 10^(−6/20).
+    const single = await exportLevels('single.m4a', [{}])
+    const stacked = await exportLevels('overlap.m4a', [{}, { gain_db: -6 }])
+    const sumRiseDb = 20 * Math.log10(1 + 10 ** (-6 / 20))
+    expect(Math.abs(stacked.ref_rms_dbfs - single.ref_rms_dbfs - sumRiseDb), 'the stack is the amplitude sum of its layers')
+      .toBeLessThanOrEqual(TOL_DB)
+
+    // Both copies boosted: their sum peaks past full scale before the limiter,
+    // by the single copy's own measured peak, and the limiter must hold it.
+    const limited = await exportLevels('overload.m4a', [{ gain_db: BOOST_DB }, { gain_db: BOOST_DB }])
+    expect(single.peak_dbfs + BOOST_DB + 20 * Math.log10(2), 'the unlimited sum would pass full scale').toBeGreaterThan(0)
+    expect(limited.peak_dbfs, 'the limiter holds the ceiling').toBeLessThanOrEqual(CEILING_DBFS)
+    expect(limited.ref_rms_dbfs, 'the boost reached the limiter rather than silencing the mix').toBeGreaterThan(stacked.ref_rms_dbfs)
   })
 
   test('pan -0.8 lands the equal-power L/R energy ratio', async () => {
