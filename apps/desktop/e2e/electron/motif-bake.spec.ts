@@ -179,7 +179,13 @@ test(`Motif pre-bake survives a cold app restart and captures only missing frame
       { timeout: 30_000 }).toBe('ready')
     await running.page.evaluate(layerId => (window as any).__weftcutTest.revealLayer({ layerId }), layerId)
     // The one-second fixture is too narrow for the status dot at default zoom.
-    await running.page.locator(`[data-layer-id="${layerId}"]`).hover()
+    // Raw pointer at the clip's box rather than `locator.hover()`: that scrolls
+    // the target into view first, and a clip at t = 0 sits at the scroll
+    // origin, where the scroll can slide it under the sticky header column and
+    // the hover never lands. Ctrl+wheel zooms anywhere on the timeline.
+    const clip = await running.page.locator(`[data-layer-id="${layerId}"]`).boundingBox()
+    if (!clip) throw new Error('the Motif clip has no layout box')
+    await running.page.mouse.move(clip.x + clip.width / 2, clip.y + clip.height / 2)
     await running.page.keyboard.down('Control')
     await running.page.mouse.wheel(0, -1200)
     await running.page.keyboard.up('Control')
@@ -190,8 +196,10 @@ test(`Motif pre-bake survives a cold app restart and captures only missing frame
         h.clearMotifCacheKey(key)
         h.weftcutSeekUs(us)
       }, { key, us })
-      await expect(dot).toHaveAttribute('title', 'Baked')
+      // The sample composites the frame at the new position, so the dot is read
+      // after the seek and the cleared cache have reached the preview.
       await running.page.evaluate(() => (window as any).__weftcutTest.weftcutSampleComposite(240, 240))
+      await expect(dot).toHaveAttribute('title', 'Baked')
     }
     expect(await running.page.evaluate(() => (globalThis as any).__staleMotifMissDelivered)).toBe(true)
     const diagnostics = await invokeCmd<CaptureDiagnostics>(running.page, 'motif_capture_diagnostics')
@@ -253,6 +261,7 @@ for (const mode of ['native', 'bitmap', 'readback-failure', 'warm-cache'] as con
         try { await (window as any).__weftcutTest.weftcutSampleComposite(240, 240); return true }
         catch (error) { return String(error) }
       }), { timeout: 15_000, intervals: [25] }).toBe(true)
+      let warmedStored = 0
       if (mode === 'warm-cache') {
         await page.evaluate(async () => {
           await (window as any).__weftcutTest.renderMotifSpriteFrames({
@@ -260,6 +269,13 @@ for (const mode of ['native', 'bitmap', 'readback-failure', 'warm-cache'] as con
             times: Array.from({ length: 30 }, (_, i) => ({ tInLayerUs: Math.round(i * 1_000_000 / 30) })),
           })
         })
+        const key = await page.evaluate(id => (window as any).__weftcutTest.cacheKeyForLayer(id), layerId) as string
+        const warmedDir = path.join(await invokeCmd<string>(page, 'workspace_dir'), 'Cache', 'raster', hashCacheKey(key))
+        const storedCount = async () => (await fs.readdir(warmedDir).catch(() => [] as string[])).filter(f => f.endsWith('.wfrm')).length
+        // A live write lands after the frame is displayed, so the count is
+        // polled until warming has stored something to skip.
+        await expect.poll(storedCount, { timeout: 15_000 }).toBeGreaterThan(0)
+        warmedStored = await storedCount()
       }
       const beforeBake = capturesFor(await invokeCmd<CaptureDiagnostics>(page, 'motif_capture_diagnostics'), 'countdown')
       const baked = await page.evaluate(async layerId => {
@@ -294,9 +310,12 @@ for (const mode of ['native', 'bitmap', 'readback-failure', 'warm-cache'] as con
       }
       if (mode === 'warm-cache') {
         // Warming stored its frames, so the bake captures only those it skipped.
-        // Renderer L0 is display-owned: nothing crosses back from it.
+        // Renderer L0 is display-owned: nothing crosses back from it. A bound,
+        // not an equality: a warming write that lands after the count is not
+        // captured again either (ADR 0160: a request after the lease waits for
+        // the write).
         const backgroundCaptures = capturesFor(await invokeCmd<CaptureDiagnostics>(page, 'motif_capture_diagnostics'), 'countdown') - beforeBake
-        expect(backgroundCaptures).toBeLessThanOrEqual(30)
+        expect(backgroundCaptures).toBeLessThanOrEqual(30 - warmedStored)
       }
       console.log(`[motif-bake:${mode}] ${JSON.stringify(decoded.stats)}`)
     } finally { await app.close() }
