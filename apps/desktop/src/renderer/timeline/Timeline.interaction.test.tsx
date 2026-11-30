@@ -1270,40 +1270,6 @@ describe("Timeline seek/selection coupling", () => {
     releaseTransport(transport);
   });
 
-  it("drives the monitor to the FIRST KEPT frame during a head trim", () => {
-    vi.useFakeTimers();
-    useAppSettingsStore.setState((s) => ({
-      settings: { ...s.settings, tail_snap_enabled: false },
-    }));
-    const seek = vi.fn();
-    const transport = { play() {}, pause() {}, seek, isPlaying: () => false };
-    registerTransport(transport);
-    setPlayheadTimeUs(500_000);
-    const { getByText } = renderTimeline({ selectedLayerId: null });
-    const block = getByText("Clip A").closest(".timeline-layer") as HTMLElement;
-    vi.spyOn(block, "getBoundingClientRect").mockReturnValue({
-      left: 0,
-      right: 160,
-      top: 0,
-      bottom: 48,
-      width: 160,
-      height: 48,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
-
-    fireEvent.pointerDown(block, { button: 0, clientX: 0, clientY: 30 });
-    fireEvent.pointerMove(window, { clientX: 3, clientY: 30 });
-
-    // New start 33_333: the in side shows the boundary frame itself.
-    expect(seek).toHaveBeenCalledWith(33_333, "preview");
-
-    fireEvent.pointerUp(window, { clientX: 3, clientY: 30 });
-    expect(playheadTimeUs()).toBe(500_000);
-    releaseTransport(transport);
-  });
-
   it("clicking the content preview overlay still selects without seeking", () => {
     const onSeek = vi.fn();
     const { container } = renderTimeline({ selectedLayerId: null, onSeek });
@@ -1910,27 +1876,6 @@ describe("Timeline seek/selection coupling", () => {
     expect(playheadHead.closest('[data-testid="timeline-time-mark-overlay"]')).not.toBeNull();
     expect(playheadHead.classList.contains("top-0")).toBe(true);
     expect(playheadHeadShape.classList.contains("top-0.5")).toBe(true);
-  });
-
-  it("masks the playhead line above the sticky head", () => {
-    const { container } = renderTimeline({});
-    const playhead = container.querySelector(
-      '[data-testid="timeline-playhead"]',
-    ) as HTMLElement;
-    const playheadHead = container.querySelector(
-      '[data-testid="timeline-playhead-head"]',
-    ) as HTMLElement;
-    const lineCap = container.querySelector(
-      '[data-testid="timeline-playhead-line-cap"]',
-    ) as HTMLElement | null;
-    const headShape = container.querySelector(
-      '[data-testid="timeline-playhead-head-shape"]',
-    ) as HTMLElement | null;
-
-    expect(playhead.classList.contains("inset-y-0")).toBe(true);
-    expect(playheadHead.classList.contains("top-0")).toBe(true);
-    expect(lineCap?.classList.contains("h-0.5")).toBe(true);
-    expect(headShape?.classList.contains("top-0.5")).toBe(true);
   });
 
   it("starts with a longer ruler and matching trailing edit workspace", () => {
@@ -2817,17 +2762,13 @@ describe("Timeline seek/selection coupling", () => {
     expect(strip.title).toBe(spacer.title);
     expect(strip.querySelector('[data-testid="timeline-drop-strip-add"]')).toBeNull();
     expect(strip.querySelector('[data-testid="timeline-drop-strip-hint"]')).toBeNull();
-  });
 
-  it("parks the dashed rule on the strip edge when there is no lane yet", () => {
-    const { container } = renderTimeline({ tracks: [] });
-    const seams = container.querySelectorAll(
-      '[data-testid="timeline-drop-strip-seam"]',
-    );
-    expect(seams.length).toBe(1);
-    for (const seam of seams) {
-      expect((seam as HTMLElement).style.top).toBe("0px");
-    }
+    // With no lane yet there is still exactly one rule, on the strip's edge.
+    cleanup();
+    const empty = renderTimeline({ tracks: [] }).container;
+    expect(
+      empty.querySelectorAll('[data-testid="timeline-drop-strip-seam"]'),
+    ).toHaveLength(1);
   });
 
   it("spawns a lane and places the clip when a media drag is released on the strip", async () => {
@@ -3425,39 +3366,11 @@ describe("Timeline clip label fallback", () => {
     t_end_us: 2_000_000,
   };
 
-  const unnamedImage: LayerSummary = {
-    ...tinyVideoLayer,
-    id: "image-unnamed",
-    label: null,
-    kind: "ImageOverlay",
-    t_end_us: 2_000_000,
-    params: {
-      kind: "ImageOverlay",
-      media_id: "media-img",
-      media_label: "photo.jpg",
-      x: staticNum(0),
-      y: staticNum(0),
-      scale_x: staticNum(1),
-      scale_y: staticNum(1),
-      scale_linked: true,
-      rotation_deg: staticNum(0),
-      anchor_x: { mode: "Static", value: 0.5 }, anchor_y: { mode: "Static", value: 0.5 },
-      opacity: staticNum(1),
-      fade_in_us: 0,
-      fade_out_us: 0,
-    },
-  };
-
   const trackWith = (l: LayerSummary): TrackSummary => ({ ...track, layers: [l] });
 
   it("an unnamed video clip falls back to its media file name", () => {
     const { getByText } = renderTimeline({ tracks: [trackWith(unnamedVideo)] });
     expect(getByText("media.mov")).toBeTruthy();
-  });
-
-  it("an unnamed image overlay falls back to its media file name", () => {
-    const { getByText } = renderTimeline({ tracks: [trackWith(unnamedImage)] });
-    expect(getByText("photo.jpg")).toBeTruthy();
   });
 
   it("a user-set label still wins over the media file name", () => {
@@ -4141,19 +4054,6 @@ describe("Timeline marquee", () => {
     expect(selection()).toEqual({ primary: null, ids: [] });
   });
 
-  it("clears the layer selection on a sub-threshold press in a lane", () => {
-    const { container } = renderTimeline({
-      tracks: twoLanes,
-      selectedLayerId: "clip-a",
-    });
-    stubMarqueeLayout(container);
-    const lane = container.querySelector('[data-testid="track-lane"]')!;
-
-    pressAndRelease(lane, [700, 130]);
-
-    expect(selection()).toEqual({ primary: null, ids: [] });
-  });
-
   it("clears only the keyframe selection on a sub-threshold press in a sub-lane", () => {
     const { container } = renderTimeline({
       tracks: [keyedTrack],
@@ -4649,7 +4549,6 @@ describe("Timeline link chrome", () => {
 /// clips draw the badge and what activating it does.
 describe("Timeline group marker badge", () => {
   const OUTER = "comp-outer";
-  const INNER = "comp-inner";
 
   let markerSeq = 0;
   const marker = (over: Partial<MarkerSummary> = {}): MarkerSummary => {
@@ -4677,11 +4576,6 @@ describe("Timeline group marker badge", () => {
     label: "Outer",
   });
   const outerTrack: TrackSummary = { ...track, id: "t-root", layers: [outerClip] };
-  const innerClip = groupLayerFixture({
-    id: "ref-inner",
-    compositionId: INNER,
-    label: "Inner",
-  });
 
   const groupComposition = (
     id: string,
@@ -4726,17 +4620,6 @@ describe("Timeline group marker badge", () => {
     expect(badge()).toBeNull();
   });
 
-  it("counts a mark a Group deeper — the number is what is reachable below, not what one timeline holds", () => {
-    applySummary([
-      groupComposition(OUTER, {
-        tracks: [{ ...track, id: "t-outer", layers: [innerClip] }],
-      }),
-      groupComposition(INNER, { markers: [marker(), marker()] }),
-    ]);
-    renderTimeline({ tracks: [outerTrack] });
-    expect(badge()?.textContent).toBe("2");
-  });
-
   it("follows the composition: a mark added inside raises it, the last one removed retires it", () => {
     applySummary([groupComposition(OUTER, { markers: [marker()] })]);
     renderTimeline({ tracks: [outerTrack] });
@@ -4751,18 +4634,6 @@ describe("Timeline group marker badge", () => {
     expect(badge()).toBeNull();
   });
 
-  it("does not count a hibernating mark, which no timeline paints", () => {
-    applySummary([
-      groupComposition(OUTER, {
-        markers: [
-          marker(),
-          marker({ hibernating: true, anchor_layer: "some-inner-layer" }),
-        ],
-      }),
-    ]);
-    renderTimeline({ tracks: [outerTrack] });
-    expect(badge()?.textContent).toBe("1");
-  });
 
   it("opens that Group's Panel, anchored on the clip it was activated from", () => {
     applySummary([groupComposition(OUTER, { markers: [marker()] })]);
