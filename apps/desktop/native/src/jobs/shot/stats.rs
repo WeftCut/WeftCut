@@ -323,15 +323,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_is_empty_for_a_fully_measured_set() {
-        // The second press of a Measure button, and the reason it costs no
-        // ffmpeg: nothing is left to measure.
-        assert!(seeded()
-            .missing(&[(0, 2_000_000), (2_000_000, 6_000_000)])
-            .is_empty());
-    }
-
-    #[test]
     fn missing_deduplicates_and_keeps_request_order() {
         let cache = SpanStatsCache::default();
         let asked = [

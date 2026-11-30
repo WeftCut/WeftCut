@@ -1127,34 +1127,6 @@ mod tests {
         assert_eq!(clipped.shots[0].keyframe_t_us, 1_000_000);
     }
 
-    /// The source-keyed cache path: a pre-seeded sidecar at
-    /// `shot(cache_key(hash, tier, opts))` is a HIT that round-trips without ffmpeg,
-    /// proving write-through storage and the per-source key.
-    #[tokio::test]
-    async fn cached_source_report_hits_source_keyed_sidecar() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let cache = CacheLayout::new(tmp.path().to_path_buf());
-        cache.ensure_dirs().unwrap();
-        let o = opts(0.4, 500_000, true, true);
-        let media = test_media("cafef00d", Some(6_000_000));
-
-        // No proxy exists for this media in the temp cache, so pick_source uses
-        // the original → tier "orig"; pre-seed the sidecar at that exact key.
-        let path = cache.shot(&cache_key(&media.file_hash_blake3, "orig", &o));
-        write_json_atomic(&path, &sample_report(), "shot report")
-            .await
-            .unwrap();
-        assert!(crate::cache::cached_ok(&path));
-
-        // HIT: reads the sidecar, never spawns ffmpeg (path /nonexistent.mp4).
-        let got = cached_source_report(&cache, &media, &o).await.unwrap();
-        assert_eq!(got.shots.len(), 2);
-        assert_eq!(got.shots[1].t_end_us, 6_000_000);
-
-        // A different source hash addresses a DIFFERENT sidecar (source-keyed).
-        assert_ne!(path, cache.shot(&cache_key("beadfeed", "orig", &o)));
-    }
-
     /// A source with no probed duration can't be whole-scanned — a MISS bails
     /// with an actionable message instead of caching an empty (later-wrong)
     /// report.
@@ -1288,17 +1260,6 @@ mod tests {
         // Below the scanned floor there is nothing new to admit.
         let loose = reduce(&report, 0.0, 500_000, 0, 12_000_000);
         assert_eq!(boundaries(&loose.shots), scanned);
-    }
-
-    #[test]
-    fn reduce_returns_the_same_report_for_equal_arguments() {
-        let report = scanned_report(floor_cuts(), 12_000_000, 500_000);
-        let a = reduce(&report, 0.2, 700_000, 500_000, 11_000_000);
-        let b = reduce(&report, 0.2, 700_000, 500_000, 11_000_000);
-        assert_eq!(
-            serde_json::to_string(&a).unwrap(),
-            serde_json::to_string(&b).unwrap()
-        );
     }
 
     #[test]

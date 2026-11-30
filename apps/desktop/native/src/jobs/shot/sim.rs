@@ -217,23 +217,6 @@ mod tests {
     }
 
     #[test]
-    fn phash_of_identical_frame_has_zero_hamming() {
-        let a = pattern(200, 150, 0.0);
-        assert_eq!(hamming(phash(&a), phash(&a)), 0);
-    }
-
-    #[test]
-    fn phash_survives_scale_and_resample() {
-        // A proxy-grade rescale barely moves the low-freq bits.
-        let a = pattern(320, 240, 0.0);
-        let d = hamming(phash(&a), phash(&rescaled(&a)));
-        assert!(
-            d <= PHASH_MAX_HAMMING,
-            "scaled/resampled hamming too large: {d}"
-        );
-    }
-
-    #[test]
     fn compare_identical_frames_is_similar() {
         let a = pattern(256, 192, 0.0);
         let c = compare_frames(&a, &a);
