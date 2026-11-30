@@ -8,6 +8,8 @@ describe("toolStore", () => {
   });
 
   it("defaults to the selection tool", () => {
+    // The store's own opening state, not the beforeEach reset.
+    useToolStore.setState(useToolStore.getInitialState(), true);
     expect(activeTool()).toBe("select");
   });
 

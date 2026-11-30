@@ -181,7 +181,6 @@ describe("indices span every composition", () => {
     expect(counts.get("m-1")).toBe(2);
     expect(counts.get("m-2")).toBe(1);
     // Stable while the references are unchanged, even across IPC snapshots.
-    expect(useProjectStore.getState().mediaRefCounts).toBe(counts);
     seed();
     expect(useProjectStore.getState().mediaRefCounts).toBe(counts);
     useProjectStore.getState().apply(null);

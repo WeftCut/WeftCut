@@ -17,6 +17,8 @@ describe("rangeStore", () => {
   });
 
   it("starts unmarked", () => {
+    // The store's own opening state, not the beforeEach reset.
+    useRangeStore.setState(useRangeStore.getInitialState(), true);
     expect(rangeInUs()).toBeNull();
     expect(rangeOutUs()).toBeNull();
     expect(hasMarkedRange()).toBe(false);
