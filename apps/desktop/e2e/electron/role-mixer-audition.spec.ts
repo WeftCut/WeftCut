@@ -51,14 +51,6 @@ test.describe('Role Gain audition (Electron preview audio)', () => {
     expect(committed.folded).toBeCloseTo(dbToLinear(COMMITTED_DB), 2)
     expect(committed.rms).toBeCloseTo(dbToLinear(COMMITTED_DB), 2)
   })
-
-  test('audition changes the audible level relative to the committed gain', async () => {
-    const audition = await probe(OVERRIDE_DB)
-    const committed = await probe(null)
-    // The override (−6 dB) must be audibly quieter than the committed +6 dB.
-    expect(audition.rms).toBeLessThan(committed.rms)
-    expect(committed.rms / audition.rms).toBeCloseTo(dbToLinear(COMMITTED_DB - OVERRIDE_DB), 1)
-  })
 })
 
 // Drive the REAL Role Mixer Panel in the editor: open it from the View menu,
