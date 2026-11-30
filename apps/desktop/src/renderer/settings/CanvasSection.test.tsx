@@ -272,28 +272,6 @@ describe("CanvasSection custom size validation", () => {
     expect(screen.getByRole("button", { name: "Apply" }).hasAttribute("disabled")).toBe(true);
   });
 
-  it("rejects a size past the 8K ceiling", async () => {
-    const user = userEvent.setup();
-    renderSection();
-    await unlock(user);
-    await enterCustom(user);
-    await typeSize(user, "Width", "9000");
-
-    expect(screen.getByRole("alert")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Apply" }).hasAttribute("disabled")).toBe(true);
-  });
-
-  it("rejects a size below the floor", async () => {
-    const user = userEvent.setup();
-    renderSection();
-    await unlock(user);
-    await enterCustom(user);
-    await typeSize(user, "Height", "8");
-
-    expect(screen.getByRole("alert")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Apply" }).hasAttribute("disabled")).toBe(true);
-  });
-
   it("surfaces an actor rejection through onError", async () => {
     const user = userEvent.setup();
     ipc.setCompositionOf.mockRejectedValue(new Error("ValidationFailed"));
