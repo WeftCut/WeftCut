@@ -345,7 +345,8 @@ describe("addToGroupForSelection", () => {
 
   // "All in one composition" is structural, not checked: `selectedWithTracks`
   // walks the FOCUSED composition only, so a layer selected elsewhere is not
-  // found and the answer is the one the focused composition alone gives.
+  // found and the answer is the one the focused composition alone gives. The
+  // off-composition layer is locked, so counting it would answer `locked`.
   it("ignores a selected layer that lives in another composition", () => {
     useProjectStore.getState().apply(
       summaryFixture({
@@ -353,7 +354,7 @@ describe("addToGroupForSelection", () => {
         groups: [
           compositionFixture({
             id: "comp-group",
-            tracks: [track("t2", [colorLayer("inner")])],
+            tracks: [track("t2", [colorLayer("inner", { locked: true })])],
           }),
         ],
       }),

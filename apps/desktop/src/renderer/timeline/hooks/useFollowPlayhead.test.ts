@@ -88,11 +88,17 @@ describe("useFollowPlayhead", () => {
 
   it("brings the playhead back after a backward jump", () => {
     const rootRef = root();
+    rootRef.el.scrollLeft = 5000;
     setTimelineScrollLeftPx(null, 5000);
+    // 5500 px: inside the [5000, 6000) window, so the mount has nothing to page.
+    usePlayheadStore.setState({ timeUs: 55_000_000 });
     renderHook(() => useFollowPlayhead({ compositionId: null, rootRef, ...VIEW }));
+    expect(rootRef.el.scrollLeft).toBe(5000);
 
-    act(() => setPlayheadTimeUs(2_000_000)); // 200 px, far left of the window
-    expect(rootRef.el.scrollLeft).toBe(0);
+    // 2000 px, far left of the window. A jump of more than a screen lands the
+    // playhead a lead (8 % of 1000 px) in from the left edge.
+    act(() => setPlayheadTimeUs(20_000_000));
+    expect(rootRef.el.scrollLeft).toBe(1920);
   });
 
   it("holds the view still while the ruler is being scrubbed", () => {

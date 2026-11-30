@@ -184,10 +184,13 @@ describe("useTimelineView wheel zoom", () => {
   // (`hooks/useWheelScroll.ts`). Precedence between the two listeners on this
   // node is decided by the modifier, never by which effect registered first —
   // so this handler must not even claim the event.
-  it("leaves an unmodified wheel to the scroll gesture", () => {
+  it.each([
+    ["an unmodified", {}],
+    ["a Shift", { shiftKey: true }],
+  ] as const)("leaves %s wheel to the scroll gesture", (_name, modifier) => {
     const { ref, el } = root();
     const { result } = renderHook(() => useTimelineView({ rootRef: ref, ...LONG }));
-    const { event, preventDefault } = notch({ shiftKey: true });
+    const { event, preventDefault } = notch(modifier);
 
     act(() => el.wheel?.(event));
 

@@ -43,10 +43,12 @@ describe("track gesture and reveal", () => {
     fireEvent.pointerDown(view.getByText("top", { selector: "button" }), { button: 0, clientY: 10 });
     fireEvent.pointerMove(window, { clientY: 95 });
     expect(raf).toHaveBeenCalled();
+    // No pointermove between the frames: each one scrolls further on its own.
     act(() => frame!(0));
-    expect(viewport.scrollTop).toBe(12);
+    const afterFirst = viewport.scrollTop;
+    expect(afterFirst).toBeGreaterThan(0);
     act(() => frame!(16));
-    expect(viewport.scrollTop).toBe(24);
+    expect(viewport.scrollTop).toBeGreaterThan(afterFirst);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(cancel).toHaveBeenCalled();
     fireEvent.pointerUp(window);

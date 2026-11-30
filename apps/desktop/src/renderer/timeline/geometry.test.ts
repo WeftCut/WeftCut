@@ -21,6 +21,9 @@ import {
   trackIdAtClientY,
   trackKeyframeProperties,
   visualOrderedTracks,
+  MIN_TIMELINE_END_PADDING_PX,
+  MIN_TIMELINE_SECONDS,
+  TIMELINE_END_PADDING_VIEWPORT_RATIO,
 } from "./geometry";
 import type { LayerSummary, TrackSummary } from "../ipc";
 import { UI_METRICS } from "../settings/uiMetrics";
@@ -67,33 +70,45 @@ describe("clamp", () => {
 
 describe("computeTimelineExtent", () => {
   it("gives a new project a longer ruler plus minimum edit padding", () => {
+    const pxPerSec = 80;
+    const widthPx = MIN_TIMELINE_SECONDS * pxPerSec + MIN_TIMELINE_END_PADDING_PX;
     expect(
       computeTimelineExtent({
         durationUs: 0,
-        pxPerSec: 80,
+        pxPerSec,
         viewportWidthPx: 0,
       }),
-    ).toEqual({ widthPx: 1040, totalSec: 13 });
+    ).toEqual({ widthPx, totalSec: widthPx / pxPerSec });
   });
 
-  it("fills a wide viewport and keeps 35% trailing NLE workspace", () => {
+  it("fills a wide viewport and keeps a viewport-proportional trailing NLE workspace", () => {
+    const pxPerSec = 80;
+    const viewportWidthPx = 1000;
+    // The premise: the viewport is wider than the minimum ruler, and its
+    // proportional padding beats the floor.
+    expect(viewportWidthPx).toBeGreaterThan(MIN_TIMELINE_SECONDS * pxPerSec);
+    expect(viewportWidthPx * TIMELINE_END_PADDING_VIEWPORT_RATIO).toBeGreaterThan(
+      MIN_TIMELINE_END_PADDING_PX,
+    );
+    const widthPx = viewportWidthPx + viewportWidthPx * TIMELINE_END_PADDING_VIEWPORT_RATIO;
     expect(
-      computeTimelineExtent({
-        durationUs: 0,
-        pxPerSec: 80,
-        viewportWidthPx: 1000,
-      }),
-    ).toEqual({ widthPx: 1350, totalSec: 16.875 });
+      computeTimelineExtent({ durationUs: 0, pxPerSec, viewportWidthPx }),
+    ).toEqual({ widthPx, totalSec: widthPx / pxPerSec });
   });
 
   it("adds pixel-stable trailing workspace after a long composition", () => {
+    const pxPerSec = 80;
+    const viewportWidthPx = 1000;
+    const durationSec = 30;
+    const widthPx =
+      durationSec * pxPerSec + viewportWidthPx * TIMELINE_END_PADDING_VIEWPORT_RATIO;
     expect(
       computeTimelineExtent({
-        durationUs: 30_000_000,
-        pxPerSec: 80,
-        viewportWidthPx: 1000,
+        durationUs: durationSec * 1_000_000,
+        pxPerSec,
+        viewportWidthPx,
       }),
-    ).toEqual({ widthPx: 2750, totalSec: 34.375 });
+    ).toEqual({ widthPx, totalSec: widthPx / pxPerSec });
   });
 });
 

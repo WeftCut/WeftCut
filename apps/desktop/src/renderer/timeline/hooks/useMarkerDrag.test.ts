@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 
-import type { AnimTrack, LayerSummary, TrackSummary } from "../../ipc";
-import { markerDragSnap, type MarkerDragContext } from "./useMarkerDrag";
+import type { AnimTrack, LayerSummary, MarkerSummary, TrackSummary } from "../../ipc";
+import { useAppSettingsStore } from "../../settings/appSettingsStore";
+import { useProjectStore } from "../../state/projectStore";
+import { summaryFixture } from "../../testing/summaryFixture";
+import { markerDragSnap, useMarkerDrag, type MarkerDragContext } from "./useMarkerDrag";
 
 const staticNum = (value: number): AnimTrack<number> => ({
   mode: "Static",
@@ -101,15 +106,6 @@ describe("markerDragSnap", () => {
     expect(markerDragSnap(ctx, 10_000, PLAYHEAD_US).timeUs).toBe(2_000_000);
   });
 
-  // Measured from the press, never accumulated per move: after a clamp has held
-  // the glyph still, the pointer coming back has to bring it straight back with
-  // it rather than resuming from where it was pinned.
-  it("reads the pointer's total travel, so a return trip lands where it started", () => {
-    const ctx = context({ anchored: true, bounds: { minUs: 1_000_000, maxUs: 2_966_667 } });
-    expect(markerDragSnap(ctx, 5_000_000, PLAYHEAD_US).timeUs).toBe(2_966_667);
-    expect(markerDragSnap(ctx, 0, PLAYHEAD_US).timeUs).toBe(2_000_000);
-  });
-
   it("stops an anchored marker at its clip's edges instead of running past them", () => {
     const ctx = context({ anchored: true, bounds: { minUs: 1_000_000, maxUs: 2_966_667 } });
     expect(markerDragSnap(ctx, 9_000_000, PLAYHEAD_US).timeUs).toBe(2_966_667);
@@ -151,6 +147,70 @@ describe("markerDragSnap", () => {
     // upper bound, which is where the clamp would have parked a snapped-past-it
     // preview.
     expect(markerDragSnap(ctx, 900_000, PLAYHEAD_US).timeUs).toBe(2_900_000);
+  });
+});
+
+describe("useMarkerDrag", () => {
+  afterEach(() => {
+    cleanup();
+    useProjectStore.getState().apply(null);
+  });
+
+  /// A point marker at 2 s anchored to CLIP, so its drag is clamped to
+  /// [1 s, 2 966 667 µs] — the last frame start inside the clip at 30 fps.
+  const anchoredMarker: MarkerSummary = {
+    id: "marker-1",
+    t_us: 2_000_000,
+    end_t_us: null,
+    label: "",
+    note: "",
+    color_hint: "#ff8800",
+    anchor_layer: CLIP.id,
+    anchor_src_us: 3_000_000,
+    hibernating: false,
+  };
+
+  const pointerAt = (clientX: number) =>
+    act(() => {
+      window.dispatchEvent(new MouseEvent("pointermove", { clientX }));
+    });
+
+  // Measured from the press, never accumulated per move: after a clamp has held
+  // the glyph still, the pointer coming back has to bring it straight back with
+  // it rather than resuming from where it was pinned.
+  it("reads the pointer's total travel, so a return trip lands where it started", () => {
+    useAppSettingsStore.setState((s) => ({
+      settings: { ...s.settings, tail_snap_enabled: false },
+    }));
+    useProjectStore
+      .getState()
+      .apply(summaryFixture({ root: { tracks: [TRACK], markers: [anchoredMarker] } }));
+    const { result } = renderHook(() =>
+      useMarkerDrag({ compositionId: null, pxPerSec: 2000 }),
+    );
+
+    act(() =>
+      result.current.beginMarkerDrag(anchoredMarker.id)({
+        button: 0,
+        clientX: 0,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        stopPropagation: () => {},
+        preventDefault: () => {},
+      } as unknown as React.PointerEvent),
+    );
+    expect(result.current.preview?.tUs).toBe(2_000_000);
+
+    // 5 s of travel at 2000 px/s runs far past the clip's end: the clamp holds.
+    pointerAt(10_000);
+    expect(result.current.preview?.tUs).toBe(2_966_667);
+
+    // Back over the press point: the glyph is back where it started, not 5 s
+    // behind the place it was pinned.
+    pointerAt(0);
+    expect(result.current.preview?.tUs).toBe(2_000_000);
   });
 });
 
