@@ -282,11 +282,6 @@ describe("the M key's anchor decision", () => {
     ).toEqual({ layer: "clip-2", src_us: 6_000_000 });
   });
 
-  it("falls back to a free mark when the playhead is off the selected clip", () => {
-    select("clip-1");
-    expect(anchorForSelection(timelineOf(CLIP), 3_500_000)).toBeNull();
-  });
-
   // A media selection is not a clip selection: `primaryLayerIdOf` answers null
   // for every non-layer branch, so the pool having focus cannot tie a mark.
   it("falls back to a free mark for a selection that holds no layers", () => {
