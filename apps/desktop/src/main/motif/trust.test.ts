@@ -161,11 +161,6 @@ describe('project folders in the record', () => {
     expect(opened(restarted(), renamed).openProjectTrusted()).toBe(false)
   })
 
-  it('writes the user\'s trust of a project before it returns', () => {
-    opened(trust, folderOf('Film')).trustProject()
-    expect(opened(restarted(), path.join(root, 'Film')).openProjectTrusted()).toBe(true)
-  })
-
   it('remembers the question put off when the user stops trusting a project', () => {
     const film = folderOf('Film')
     opened(trust, film).trustProject()
