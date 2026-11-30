@@ -218,14 +218,6 @@ describe('applyAddTransition overlap placement: geometry consequences', () => {
     applyRemoveTransition(p, tid, gen)
     expect(root(p).duration_us).toBe(4_000_000)
   })
-  it('add → remove round-trip on an overlap add restores the original geometry exactly', () => {
-    const { p, gen, a1, a2 } = twoAdjacent()
-    const before = JSON.stringify(root(p).tracks)
-    const tid = addT(p, gen, a1, a2, 1_000_000)
-    applyRemoveTransition(p, tid, gen)
-    expect(JSON.stringify(root(p).tracks)).toBe(before)
-    expect(layerOf(p, a2).t_start_us).toBe(layerOf(p, a1).t_end_us) // adjacency restored exactly
-  })
 })
 
 describe("applyAddTransition tail-handle pre-check (placement 'extend' only)", () => {
@@ -820,13 +812,15 @@ describe('transition durations enter the composition frame grid', () => {
     expect(layerOf(p, a2).t_start_us).toBe(layerOf(p, a1).t_end_us)
   })
 
-  it.each(RATES)('%i/%i: overlap add → remove is the identity on BOTH layers (e = 0 routes the whole restore through B)', (num, den) => {
+  it.each(RATES)('%i/%i: overlap add → remove is the identity on BOTH layers and every track (e = 0 routes the whole restore through B)', (num, den) => {
     const { p, gen, a1, a2 } = adjacentAt(num, den, 61, 60)
     const before = [layerOf(p, a1).t_start_us, layerOf(p, a1).t_end_us, layerOf(p, a2).t_start_us, layerOf(p, a2).t_end_us]
+    const tracksBefore = JSON.stringify(root(p).tracks)
     const tid = addT(p, gen, a1, a2, 500_000)
     applyRemoveTransition(p, tid, gen)
     expect([layerOf(p, a1).t_start_us, layerOf(p, a1).t_end_us, layerOf(p, a2).t_start_us, layerOf(p, a2).t_end_us]).toEqual(before)
     expect(layerOf(p, a2).t_start_us).toBe(layerOf(p, a1).t_end_us)
+    expect(JSON.stringify(root(p).tracks)).toBe(tracksBefore)
   })
 
   it.each(RATES)('%i/%i: a duration under half a frame fails InvalidArgument — never a 0-length transition', (num, den) => {
@@ -913,6 +907,9 @@ describe('applyRemoveTransition', () => {
     const { p, gen, a1, a2 } = videoThenColor(4_000_000)
     const tid = addT(p, gen, a1, a2, 1_000_000, 'extend') // A.end 3M, src_out 3M, e = 1M
     applyUpdateTransition(p, tid, { duration_us: 1_000_000, extended_us: 500_000 }) // A.end 2.5M, B.start 1.5M
+    // B lands flush against A's shrunk-back tail. The restore pre-check judges
+    // against A's POST-restore end, or every extend-flavoured remove with
+    // m > 0 would refuse against A's stale tail.
     applyRemoveTransition(p, tid, gen)
     expect([layerOf(p, a1).t_end_us, srcOutOf(p, a1)]).toEqual([2_000_000, 2_000_000]) // back to the sacred end
     expect([layerOf(p, a2).t_start_us, layerOf(p, a2).t_end_us]).toEqual([2_000_000, 4_000_000]) // original geometry
@@ -1046,15 +1043,6 @@ describe('applyRemoveTransition restore-collision pre-check', () => {
       .toEqual({ error: 'TransitionRestoreCollision', layer: aud })
     expect(root(p).transitions.map((t) => t.id)).toEqual([tid])
     expect([layerOf(p, aud).t_start_us, layerOf(p, blocker).t_start_us]).toEqual([2_000_000, 4_500_000])
-  })
-  it('landing flush against the shrunk-back tail is NOT a collision (B.start′ = A.end′ by design)', () => {
-    // The pre-check must judge against A's POST-restore end (S), or every
-    // extend-flavoured remove with m > 0 would refuse against A's stale tail.
-    const { p, gen, a1, a2 } = videoThenColor(4_000_000)
-    const tid = addT(p, gen, a1, a2, 1_000_000, 'extend')
-    applyUpdateTransition(p, tid, { duration_us: 1_000_000, extended_us: 500_000 }) // e = 500k, m = 500k
-    expect(() => applyRemoveTransition(p, tid, gen)).not.toThrow()
-    expect(layerOf(p, a2).t_start_us).toBe(layerOf(p, a1).t_end_us)
   })
 })
 
