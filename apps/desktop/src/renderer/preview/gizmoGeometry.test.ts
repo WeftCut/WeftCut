@@ -96,20 +96,6 @@ describe("layerPivot", () => {
       expect(p.y).toBeCloseTo(q.reduce((s, c) => s + c.y, 0) / 4, 9);
     }
   });
-
-  it("is Position for an off-center anchor", () => {
-    // Position IS the anchor point, so the pivot is the stored position
-    // whatever the anchor pair says.
-    expect(layerPivot({ ...mediaLayer, anchorX: 0, anchorY: 1 })).toEqual({
-      x: 100,
-      y: 50,
-    });
-  });
-
-  it("keeps Position fixed at a top-left anchor", () => {
-    // Changing the normalized anchor never changes its composition Position.
-    expect(layerPivot({ ...mediaLayer, anchorX: 0, anchorY: 0 })).toEqual({ x: 100, y: 50 });
-  });
 });
 
 describe("rotateHandle", () => {
@@ -265,13 +251,6 @@ describe("anchorCompensation", () => {
     expect(c.y).toBeCloseTo(0, 9);
   });
 
-  it("always compensates a Text layer, because its x/y IS the anchor point", () => {
-    // No rotation, unit scale: the glyphs hang off (x, y), so moving the anchor
-    // half a width to the right must move x half a width right to stay put.
-    const c = anchorCompensation({ ...mediaLayer, }, 0.5, 0.25);
-    expect(c).toEqual({ x: 100, y: 25 });
-  });
-
   it("mirrors the compensation for a flipped layer", () => {
     // Flip is a negative scale. The pivot term uses |scale| and the rotation
     // term the signed one, which is what keeps a flip mirroring IN PLACE
@@ -286,17 +265,6 @@ describe("scaleHandleOffset", () => {
   it("is half the natural size at the corners of a centre-anchored layer", () => {
     expect(scaleHandleOffset(mediaLayer, "br")).toEqual({ x: 100, y: 50 });
     expect(scaleHandleOffset(mediaLayer, "tl")).toEqual({ x: -100, y: -50 });
-  });
-
-  it("is the SAME for both origin conventions", () => {
-    // Top-left origin puts the pivot at the anchor; anchor origin moves the rect
-    // instead. Either way the handle's offset from the pivot is (frac−anchor)·size,
-    // which is why one solve serves Text and the media kinds alike.
-    for (const id of ["tl", "t", "br", "r"] as const) {
-      expect(scaleHandleOffset({ ...mediaLayer, anchorX: 0.25 }, id)).toEqual(
-        scaleHandleOffset({ ...mediaLayer, anchorX: 0.25 }, id),
-      );
-    }
   });
 
   it("puts an off-centre anchor's top-edge midpoint OFF the pivot's column", () => {

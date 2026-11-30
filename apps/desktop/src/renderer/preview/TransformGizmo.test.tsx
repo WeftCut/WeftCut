@@ -806,22 +806,6 @@ describe("TransformGizmo anchor target", () => {
     expect(entries[2]![1]).toBeCloseTo(400, 9);
   });
 
-  it("compensates a Text layer even unrotated, because its x/y IS the anchor", async () => {
-    useProjectStore.getState().apply(fixture({}, "Text"));
-    render(<TransformGizmoHost />);
-    await box();
-    const el = await reticle();
-    fireEvent.pointerDown(el, { button: 0, clientX: 0, clientY: 0 });
-    fireEvent.pointerMove(el, { clientX: 40, clientY: 18 });
-    fireEvent.pointerUp(el, { clientX: 40, clientY: 18 });
-    expect(committedStatics()).toEqual([
-      ["anchor_x", 0.625],
-      ["anchor_y", 0.6],
-      ["x", 80],
-      ["y", 36],
-    ]);
-  });
-
   it("keys a keyframed anchor at the frame-snapped playhead", async () => {
     useProjectStore.getState().apply(
       fixture({

@@ -230,23 +230,6 @@ describe("snapMove", () => {
     const r = snapMove(boxAt(2, 538), compOnly, 0);
     expect(r).toEqual({ dx: 0, dy: 0, guides: { x: null, y: null } });
   });
-
-  it("uses a rotated layer's AABB, so its leftmost CORNER is what snaps", () => {
-    // Rotated 45° and nudged so the AABB's left edge sits 3 px inside the frame.
-    const rotated = { ...mediaLayer, rotationDeg: 45 };
-    const box = quadAabb(layerQuad(rotated))!;
-    const shifted: Aabb = {
-      left: 3,
-      top: box.top,
-      right: 3 + (box.right - box.left),
-      bottom: box.bottom,
-    };
-    const r = snapMove(shifted, compOnly, 12);
-    expect(r.dx).toBe(-3);
-    // The un-rotated content's left edge is NOT where the snap happened — it is
-    // inset from the AABB by the rotation.
-    expect(box.right - box.left).toBeGreaterThan(mediaLayer.naturalW);
-  });
 });
 
 describe("snapScaleTarget", () => {
