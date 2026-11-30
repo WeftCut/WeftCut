@@ -26,9 +26,7 @@ describe('chainSig / sig16', () => {
   })
 
   it('sig16 is the first 16 hex chars', () => {
-    const sig = chainSig('weftcut')
-    expect(sig16(sig)).toBe(sig.slice(0, 16))
-    expect(sig16(sig)).toHaveLength(16)
+    expect(sig16(chainSig(''))).toBe('e3b0c44298fc1c14')
   })
 })
 

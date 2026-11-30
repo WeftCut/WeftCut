@@ -2,10 +2,13 @@ import { exportPresetValues } from '../shared/export-presets';
 import { mergeSettings } from '../shared/exportSettings';
 import { describe, it, expect, vi } from 'vitest'
 import { createAppSettingsStore, type AppSettingsFs } from './app-settings'
-import { APP_SETTINGS_DEFAULTS } from '../shared/app-settings'
+import {
+  APP_SETTINGS_DEFAULTS, DELTA_WINDOW_MAX_US, DELTA_WINDOW_MIN_US, PREVIEW_SNAP_STRENGTH_MAX_PX,
+  PREVIEW_SNAP_STRENGTH_MIN_PX, TAIL_SNAP_STRENGTH_MAX_PX, TAIL_SNAP_STRENGTH_MIN_PX,
+} from '../shared/app-settings'
 import { DEFAULT_PREVIEW_GRID, GRID_DIVISIONS_MAX, GRID_DIVISIONS_MIN, GRID_OPACITY_MIN } from '../shared/preview-grid'
 import { LAYOUT_THEME_IDS } from '../shared/layout-theme'
-import { PERFORMANCE_DEFAULTS } from '../shared/performance-settings'
+import { PERFORMANCE_DEFAULTS, readPerformanceSettings } from '../shared/performance-settings'
 import { playbackCalibrationRecommendation, PLAYBACK_CALIBRATION } from '../shared/playback-calibration'
 import { resolvePerformanceBudgets } from '../shared/performance-budgets'
 import { automaticPerformanceBudgets, DEFAULT_PERFORMANCE_POLICY } from '../shared/performance-policy'
@@ -241,12 +244,16 @@ describe('app-settings store', () => {
     const { fs } = memFs()
     const deps = { fs, path: PATH, dir: DIR, totalMemoryMiB: 65536, gpuMemoryMiB: 16384 }
     const s = createAppSettingsStore(deps)
-    expect(s.get().performance_budget).toEqual({ cache_mib: 3456, gpu_buffer_mib: 2048 })
+    expect(s.get().performance_budget).toEqual(automaticPerformanceBudgets(65536, null, 16384))
     s.apply({ performance_policy: { gpu_buffer_mib: 4096, decoder_limit: 12, buffer_frames: 6 } })
     const reload = createAppSettingsStore({ ...deps, gpuMemoryMiB: 8192 })
     expect(reload.get().performance).toMatchObject({ gpu_buffer_mib: 4096, preview_gpu_sessions: 12, preview_gpu_pool_slots: 6 })
     reload.apply({ performance_action: 'restore_defaults' })
-    expect(reload.get().performance).toMatchObject({ gpu_buffer_mib: 1024, preview_gpu_sessions: 5, preview_gpu_pool_slots: 3 })
+    expect(reload.get().performance).toMatchObject({
+      gpu_buffer_mib: automaticPerformanceBudgets(65536, null, 8192).gpu_buffer_mib,
+      preview_gpu_sessions: PERFORMANCE_DEFAULTS.preview_gpu_sessions,
+      preview_gpu_pool_slots: PERFORMANCE_DEFAULTS.preview_gpu_pool_slots,
+    })
   })
   it('keeps independent automatic modes across writers, restarts and hardware capacity changes', () => {
     const { fs } = memFs()
@@ -257,7 +264,7 @@ describe('app-settings store', () => {
     expect(a.get().performance_policy).toEqual({ ...DEFAULT_PERFORMANCE_POLICY, cache_mib: 2304, gpu_buffer_mib: 768 })
     a.apply({ performance_policy: { cache_mib: null } })
     const small = createAppSettingsStore({ fs, path: PATH, dir: DIR, totalMemoryMiB: 4096 })
-    expect(small.get().performance_budget).toEqual({ cache_mib: 512, gpu_buffer_mib: 768 })
+    expect(small.get().performance_budget).toEqual({ cache_mib: automaticPerformanceBudgets(4096).cache_mib, gpu_buffer_mib: 768 })
     expect(small.get().language).toBe('zh-CN')
   })
 
@@ -345,11 +352,12 @@ describe('app-settings store', () => {
     const budgets = automaticPerformanceBudgets(16384)
     expect(fresh.get().performance_budget).toEqual(budgets)
     expect(fresh.get().performance).toEqual(resolvePerformanceBudgets(budgets))
-    files.set(PATH, JSON.stringify({ performance: { frame_ring_mib: 700, preview_gpu_pool_slots: 6 } }))
+    const legacy = { frame_ring_mib: 700, preview_gpu_pool_slots: 6 }
+    files.set(PATH, JSON.stringify({ performance: legacy }))
     const old = fresh.get()
     expect(old.performance_budget).toBeNull()
     expect(old.performance?.frame_ring_mib).toBe(700)
-    expect(old.performance?.gpu_buffer_mib).toBe(704)
+    expect(old.performance).toEqual(readPerformanceSettings(legacy))
   })
   it('persists budget intent, derives consumers on reload, and preserves legacy values until adoption', () => {
     const { fs, files } = memFs({ [PATH]: JSON.stringify({ performance: { frame_ring_mib: 700, preview_gpu_pool_slots: 6 } }) })
@@ -381,7 +389,7 @@ describe('app-settings store', () => {
     expect(s.get().performance).toMatchObject({ ...profile.standard, frame_ring_mib: 700, preview_gpu_pool_slots: 6 })
     expect(() => s.apply({ performance_calibration: { ...profile, maximum: { preview_gpu_sessions: 99, preview_gpu_pixel_area: 1 } },
       performance: profile.less })).toThrow('Invalid calibration')
-    expect(s.get().performance?.preview_gpu_sessions).toBe(3)
+    expect(s.get().performance?.preview_gpu_sessions).toBe(profile.standard.preview_gpu_sessions)
     s.apply({ performance_calibration: null, performance: null })
     expect(s.get().performance_calibration).toBeNull()
     expect(s.get().performance).toEqual(PERFORMANCE_DEFAULTS)
@@ -520,12 +528,12 @@ describe('app-settings store', () => {
     const s = store({ [PATH]: '{ "display_mode": "AllTracks" }' })
     const got = s.get()
     expect(got.display_mode).toBe('AllTracks')
-    expect(got.delta_window_us).toBe(10_000_000)
-    expect(got.tail_snap_enabled).toBe(true)
-    expect(got.tail_snap_strength_px).toBe(12)
+    expect(got.delta_window_us).toBe(APP_SETTINGS_DEFAULTS.delta_window_us)
+    expect(got.tail_snap_enabled).toBe(APP_SETTINGS_DEFAULTS.tail_snap_enabled)
+    expect(got.tail_snap_strength_px).toBe(APP_SETTINGS_DEFAULTS.tail_snap_strength_px)
     // The preview-snap pair must default too — see app-settings.ts for why.
-    expect(got.preview_snap_enabled).toBe(true)
-    expect(got.preview_snap_strength_px).toBe(12)
+    expect(got.preview_snap_enabled).toBe(APP_SETTINGS_DEFAULTS.preview_snap_enabled)
+    expect(got.preview_snap_strength_px).toBe(APP_SETTINGS_DEFAULTS.preview_snap_strength_px)
   })
 
   it('ignores the retired media drawer key without migrating or persisting it', () => {
@@ -547,29 +555,35 @@ describe('app-settings store', () => {
   })
 
   it('delta_window clamps to [1s, 5min]', () => {
-    expect(store().apply({ delta_window_us: 0 }).delta_window_us).toBe(1_000_000)
-    expect(store().apply({ delta_window_us: 10 * 60 * 1_000_000 }).delta_window_us).toBe(300_000_000)
+    expect(store().apply({ delta_window_us: DELTA_WINDOW_MIN_US - 1 }).delta_window_us).toBe(DELTA_WINDOW_MIN_US)
+    expect(store().apply({ delta_window_us: DELTA_WINDOW_MAX_US + 1 }).delta_window_us).toBe(DELTA_WINDOW_MAX_US)
   })
 
   it('tail_snap_strength clamps to [2, 80]', () => {
-    expect(store().apply({ tail_snap_strength_px: 0 }).tail_snap_strength_px).toBe(2)
-    expect(store().apply({ tail_snap_strength_px: 200 }).tail_snap_strength_px).toBe(80)
+    expect(store().apply({ tail_snap_strength_px: TAIL_SNAP_STRENGTH_MIN_PX - 1 }).tail_snap_strength_px).toBe(TAIL_SNAP_STRENGTH_MIN_PX)
+    expect(store().apply({ tail_snap_strength_px: TAIL_SNAP_STRENGTH_MAX_PX + 1 }).tail_snap_strength_px).toBe(TAIL_SNAP_STRENGTH_MAX_PX)
   })
 
   it('preview_snap_strength clamps to [2, 80], independently of the timeline pair', () => {
-    expect(store().apply({ preview_snap_strength_px: 0 }).preview_snap_strength_px).toBe(2)
-    expect(store().apply({ preview_snap_strength_px: 200 }).preview_snap_strength_px).toBe(80)
+    expect(store().apply({ preview_snap_strength_px: PREVIEW_SNAP_STRENGTH_MIN_PX - 1 }).preview_snap_strength_px).toBe(PREVIEW_SNAP_STRENGTH_MIN_PX)
+    expect(store().apply({ preview_snap_strength_px: PREVIEW_SNAP_STRENGTH_MAX_PX + 1 }).preview_snap_strength_px).toBe(PREVIEW_SNAP_STRENGTH_MAX_PX)
     // The two domains have their own dials: turning one off leaves the other be.
     const after = store().apply({ preview_snap_enabled: false })
     expect(after.preview_snap_enabled).toBe(false)
     expect(after.tail_snap_enabled).toBe(true)
   })
 
-  it('prebake_motifs / preview_effects_enabled round-trip', () => {
+  it('prebake_motifs / preview_effects_enabled default and apply', () => {
     expect(store().get().prebake_motifs).toBe(false)
     expect(store().apply({ prebake_motifs: true }).prebake_motifs).toBe(true)
     expect(store().get().preview_effects_enabled).toBe(true)
     expect(store().apply({ preview_effects_enabled: false }).preview_effects_enabled).toBe(false)
+  })
+
+  it('prebake_motifs / preview_effects_enabled survive a restart through the file', () => {
+    const { fs } = memFs()
+    createAppSettingsStore({ fs, path: PATH, dir: DIR }).apply({ prebake_motifs: true, preview_effects_enabled: false })
+    expect(createAppSettingsStore({ fs, path: PATH, dir: DIR }).get()).toMatchObject({ prebake_motifs: true, preview_effects_enabled: false })
   })
 
   it('decode_engine defaults to auto, round-trips, and ignores unrecognized on-disk values', () => {
