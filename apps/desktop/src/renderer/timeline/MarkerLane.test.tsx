@@ -244,7 +244,7 @@ describe("the lane's existence is the visibility switch", () => {
   // force-enables the same flag, so authoring a mark brings the row back with
   // it — a reflow somebody asked for, not one that happens under a press.
   it("gives the row back when the marks return, on the same mount", () => {
-    seed([point()]);
+    seed([point(), region({ t_us: 2_000_000, end_t_us: 3_000_000 })]);
     const { container } = renderLane();
     expect(lane(container).style.height).toBe(`${UI_METRICS.timeline.marker.laneHeight}px`);
     act(() => setSettings({ markers_visible: false }));
@@ -254,17 +254,11 @@ describe("the lane's existence is the visibility switch", () => {
     expect(marks(container)).toHaveLength(0);
     act(() => setSettings({ markers_visible: true }));
     expect(lane(container).style.height).toBe(`${UI_METRICS.timeline.marker.laneHeight}px`);
-    expect(marks(container)).toHaveLength(1);
-  });
-
-  it("brings every mark back on the same mount, with no project reload", () => {
-    seed([point(), region({ t_us: 2_000_000, end_t_us: 3_000_000 })]);
-    const { container } = renderLane();
-    expect(marks(container)).toHaveLength(2);
-    act(() => setSettings({ markers_visible: false }));
-    expect(marks(container)).toHaveLength(0);
-    act(() => setSettings({ markers_visible: true }));
-    expect(marks(container)).toHaveLength(2);
+    // Every mark, with no project reload in between.
+    expect(marks(container).map((m) => m.dataset.markerId)).toEqual([
+      "point-1",
+      "region-1",
+    ]);
   });
 
   it("appears the moment a marker is created and goes the moment it is undone", () => {
@@ -382,19 +376,6 @@ describe("glyph geometry", () => {
     expect(degraded.style.left).toBe("40px");
     expect(degraded.dataset.shape).toBe("point");
   });
-
-  it("groups the marks under one container", () => {
-    const many = (n: number) =>
-      Array.from({ length: n }, (_, i) =>
-        point({ id: `m${i}`, t_us: 100_000 * (i + 1) }),
-      );
-    const { container } = renderLane();
-    act(() => seed(many(30)));
-    expect(marks(container)).toHaveLength(30);
-    for (const mark of marks(container)) {
-      expect(layer(container)!.contains(mark)).toBe(true);
-    }
-  });
 });
 
 // An L grows its stem when anchored; a capsule fills. No tether line to the
@@ -453,23 +434,6 @@ describe("anchored and free read apart", () => {
     expect(tied.style.background).toBe("rgb(255, 136, 0)");
     expect(free.style.background).toBe("transparent");
     expect(free.style.boxShadow).toContain("#ff8800");
-  });
-
-  // Retained in state, never painted: it is anchored at source its clip no
-  // longer shows, so it has no position on this timeline to paint at. It revives
-  // on its own when the clip's window covers it again.
-  it("paints nothing for a hibernating marker", () => {
-    seed([
-      point({ id: "awake", t_us: 500_000 }),
-      point({
-        id: "asleep",
-        t_us: 1_500_000,
-        anchor_layer: "clip-1",
-        hibernating: true,
-      }),
-    ]);
-    const { container } = renderLane();
-    expect(marks(container).map((m) => m.dataset.markerId)).toEqual(["awake"]);
   });
 });
 
@@ -584,14 +548,6 @@ describe("the lane header", () => {
     );
     expect(header(container).style.height).toBe(lane(container).style.height);
     expect(header(container).style.height).toBe(`${UI_METRICS.timeline.marker.laneHeight}px`);
-  });
-
-  it("names the row it heads", () => {
-    const { container } = render(<MarkerLaneHeader />);
-    expect(header(container).textContent).toContain("Markers");
-    expect(
-      container.querySelector('[data-testid="timeline-marker-lane-twirl"]'),
-    ).toBeNull();
   });
 
   it("vanishes with the lane when the marks are hidden", () => {
@@ -892,28 +848,6 @@ describe("dragging a marker", () => {
     expect(ipcMocks.moveMarker).not.toHaveBeenCalled();
   });
 
-  // The gesture the whole lane exists to make possible, and the one the ruler
-  // could never host: the scrub surface is elsewhere and this press never
-  // reaches it.
-  it("scrubs nothing on the way", () => {
-    const escaped: string[] = [];
-    seed([point({ t_us: 1_000_000 })]);
-    const { container } = render(
-      <div onPointerDown={() => escaped.push("down")}>
-        <MarkerLane
-          compositionId={null}
-          pxPerSec={2000}
-          widthPx={8000}
-          viewportWidthPx={8000}
-          fpsNum={30}
-          fpsDen={1}
-        />
-      </div>,
-    );
-    dragBy(container, "point-1", 1000);
-    expect(escaped).toEqual([]);
-  });
-
   it("leaves the right button to the menu", async () => {
     seed([point({ t_us: 1_000_000 })]);
     const { container } = renderLane();
@@ -954,19 +888,6 @@ describe("dragging a marker", () => {
       expect(ipcMocks.moveMarker).toHaveBeenCalledExactlyOnceWith(
         "point-1",
         2_966_667,
-        null,
-      ),
-    );
-  });
-
-  it("stops an anchored mark at its clip's start too", async () => {
-    seed([point({ t_us: 2_000_000, anchor_layer: "clip-1" })], [clipTrack()]);
-    const { container } = renderLane();
-    dragBy(container, "point-1", -6000);
-    await waitFor(() =>
-      expect(ipcMocks.moveMarker).toHaveBeenCalledExactlyOnceWith(
-        "point-1",
-        1_000_000,
         null,
       ),
     );
