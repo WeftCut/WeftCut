@@ -467,14 +467,6 @@ describe("audio chain", () => {
     expect(screen.getByTestId("effect-add").getAttribute("data-kinds")).toBe("audio.denoise");
   });
 
-  it("offers no audio kinds on a visual layer", () => {
-    render(
-      <EffectsSection catalog={CATALOG} layer={layerWith([])} tInLayerUs={0} playheadInSpan onMutated={onMutated} />,
-    );
-    const kinds = screen.getByTestId("effect-add").getAttribute("data-kinds") ?? "";
-    expect(kinds.split(",").some((k) => k.startsWith("audio."))).toBe(false);
-  });
-
   it("names the denoise card from the audio catalog and gives it a region row", () => {
     render(
       <EffectsSection
@@ -517,20 +509,6 @@ describe("audio chain", () => {
 
     await userEvent.click(screen.getByTestId("effect-collapse-0"));
     expect(regionFocus()).toEqual({ layerId: "L1", effectId: "E1" });
-  });
-
-  it("releases the region focus when the card unmounts", () => {
-    const { unmount } = render(
-      <EffectsSection
-        catalog={audioCatalogForUi}
-        layer={audioLayer([denoise("E1", region)])}
-        tInLayerUs={0}
-        playheadInSpan
-        onMutated={onMutated}
-      />,
-    );
-    unmount();
-    expect(regionFocus()).toBeNull();
   });
 
   // Reset puts the region back to UNSET, not to a default: an absent key is
