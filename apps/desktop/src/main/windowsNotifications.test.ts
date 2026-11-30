@@ -37,18 +37,15 @@ function fakeHost(shortcut: ShortcutDetails | null, opts: { writeFails?: boolean
 const packaged = (onActivation = () => {}) => ({ identity: PACKAGED_WINDOWS_IDENTITY, installerShortcut: LNK, onActivation })
 
 describe('installWindowsNotifications', () => {
-  it('stamps the installer shortcut with the app CLSID before Electron registers the activator', () => {
-    const f = fakeHost({ target: EXE, description: 'WeftCut video editor desktop app' })
+  it.each([
+    { carrying: 'no CLSID', clsid: {} },
+    { carrying: 'a CLSID Electron generated on an earlier run', clsid: { toastActivatorClsid: '{922BE7BE-C794-4A8D-A2F7-FEDBF908BBA7}' } },
+  ])('stamps an installer shortcut carrying $carrying with the app CLSID before Electron registers the activator', ({ clsid }) => {
+    const f = fakeHost({ target: EXE, description: 'WeftCut video editor desktop app', ...clsid })
     expect(installWindowsNotifications(f.host, packaged())).toBe('stamped')
     expect(f.log.indexOf(`update ${PACKAGED_WINDOWS_IDENTITY.toastActivatorClsid}`)).toBeLessThan(f.log.indexOf('registerActivator'))
     expect(f.log.indexOf(`clsid ${PACKAGED_WINDOWS_IDENTITY.toastActivatorClsid}`)).toBeLessThan(f.log.indexOf('registerActivator'))
     expect(f.shortcut()).toMatchObject({ target: EXE, description: 'WeftCut video editor desktop app', toastActivatorClsid: PACKAGED_WINDOWS_IDENTITY.toastActivatorClsid })
-  })
-
-  it('replaces a CLSID Electron generated on an earlier run', () => {
-    const f = fakeHost({ target: EXE, toastActivatorClsid: '{922BE7BE-C794-4A8D-A2F7-FEDBF908BBA7}' })
-    expect(installWindowsNotifications(f.host, packaged())).toBe('stamped')
-    expect(f.shortcut()?.toastActivatorClsid).toBe(PACKAGED_WINDOWS_IDENTITY.toastActivatorClsid)
   })
 
   it('leaves a shortcut that already carries the app CLSID untouched, whatever its case', () => {

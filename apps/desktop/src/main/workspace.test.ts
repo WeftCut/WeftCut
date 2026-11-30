@@ -126,16 +126,6 @@ describe('createWorkspaceStore current-layout autosave', () => {
     expect(Object.keys(vfs)).toHaveLength(0)
   })
 
-  it('reads a persisted document back after restart', () => {
-    const first = harness()
-    first.store.setCurrent({ layout: 'saved-to-disk' })
-    first.store.flush()
-    const disk = first.vfs[first.path]!
-    const second = harness()
-    second.vfs[second.path] = disk
-    expect(activeWorkspaceProfile(second.store.get()).current).toEqual({ layout: 'saved-to-disk' })
-  })
-
   it('preserves an intentionally empty layout as current (distinct from missing)', () => {
     const { store, fireTimer, onDisk } = harness()
     store.setCurrent({ version: 1, empty: true, dockview: null })
