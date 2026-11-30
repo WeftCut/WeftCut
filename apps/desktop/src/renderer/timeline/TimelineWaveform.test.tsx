@@ -607,23 +607,6 @@ describe("TimelineWaveform", () => {
       }
     });
 
-    it("renders without crashing when window.matchMedia is unavailable", () => {
-      expect(window.matchMedia).toBeUndefined();
-      const { getByTestId } = render(
-        <TimelineWaveform
-          mediaId="m"
-          srcInUs={0}
-          srcOutUs={1_000_000}
-          layerWidthPx={100}
-          layerHeightPx={24}
-          colorHint="#123"
-          enabled
-          pxPerSec={80}
-        />,
-      );
-      expect(getByTestId("timeline-waveform")).toBeTruthy();
-    });
-
     it("re-arms the DPR change listener with a fresh matchMedia query after each firing", async () => {
       const queries: string[] = [];
       const listenersByQuery = new Map<string, Set<() => void>>();

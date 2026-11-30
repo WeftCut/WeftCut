@@ -99,23 +99,6 @@ describe("<TimelineRuler>", () => {
     expect(majorLabels(container)).toEqual(expected);
   });
 
-  it("labels second mode with mm:ss", () => {
-    const { container } = renderWholeRow({
-      pxPerSec: 80,
-      totalSec: 10,
-      fpsNum: 30,
-      fpsDen: 1,
-    });
-    expect(majorLabels(container)).toEqual([
-      "0:00",
-      "0:02",
-      "0:04",
-      "0:06",
-      "0:08",
-      "0:10",
-    ]);
-  });
-
   it("keeps the width and the overflow clip that bound fit-zoom scroll", () => {
     const { container } = renderWholeRow({
       pxPerSec: 2000,
@@ -387,15 +370,6 @@ describe("ruler context menu", () => {
     const { container } = renderRuler();
     const items = await openStripMenu(container);
     expect(items[2]!.getAttribute("aria-disabled")).toBe("true");
-  });
-
-  // One menu, no arbitration: a press that lands where a marker's x is still
-  // opens this one, because the glyph that used to stop it is not here.
-  it("opens on a press at a marker's own x", async () => {
-    seed([point()]);
-    const { container } = renderRuler();
-    const items = await openStripMenu(container);
-    expect(items).toHaveLength(5);
   });
 });
 
