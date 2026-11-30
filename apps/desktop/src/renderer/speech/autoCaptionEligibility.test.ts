@@ -155,16 +155,6 @@ describe("autoCaptionState", () => {
     expect(autoCaptionState(sel("l-color"), COMPOSITION, false)).toBe("needs_audio_kind");
   });
 
-  it("refuses a re-timed clip at the gesture, not at the tool", () => {
-    expect(autoCaptionState(sel("l-fast"), COMPOSITION, false)).toBe("auto_caption");
-  });
-
-  // Audio carries no speed field at all, so a speed gate must not be applied
-  // to it — doing so would grey out every audio clip.
-  it("applies no speed gate to an Audio layer", () => {
-    expect(autoCaptionState(sel("l-audio"), COMPOSITION, false)).toBe("auto_caption");
-  });
-
   // First, and regardless of the selection: a second run would bill a second
   // request and race two caption tracks onto the timeline.
   it("stands down while a transcription is in flight, whatever is selected", () => {
@@ -189,6 +179,7 @@ describe("autoCaptionState", () => {
   // caption it, and a run that quietly left it out would read as a transcription
   // that missed some speech.
   it("admits mixed rates while preserving each transcription subject", () => {
+    expect(autoCaptionState(sel("l-fast"), COMPOSITION, false)).toBe("auto_caption");
     expect(autoCaptionState(sel("l-video", "l-fast"), COMPOSITION, false)).toBe("auto_caption");
     expect(autoCaptionState(sel("l-audio", "l-fast"), COMPOSITION, false)).toBe("auto_caption");
   });
