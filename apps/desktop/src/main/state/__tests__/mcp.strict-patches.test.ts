@@ -89,7 +89,7 @@ describe('update_layer_params — unknown keys are refused, naming the kind\'s s
     expect(refusal(call(a, 'update_layer_params', { layer_id: id, patch: { kind: 'Text', color: '#fff' } }))).toContain('{r,g,b,a}')
   })
 
-  it('Text outline is advertised and writable', () => {
+  it('Text outline_width and outline_color write the layer\'s outline', () => {
     const a = freshActor()
     const id = textLayer(a)
     ok(call(a, 'update_layer_params', { layer_id: id, patch: { kind: 'Text', outline_width: 3, outline_color: { r: 255, g: 0, b: 0, a: 255 } } }))
