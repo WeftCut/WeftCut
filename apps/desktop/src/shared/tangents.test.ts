@@ -126,17 +126,35 @@ describe('solveAutoTangents', () => {
     expect(solveAutoTangents(mk({}, 1), identity)[1]!.in).toEqual(freeSide(0.5, 0.2)) // dvPrev = 0
   })
 
-  it('Smooth does not fire when either side is Auto or either segment is not Spline', () => {
-    const autoIn = [
-      key('a', 0, 0, { segment: { kind: 'Spline' } }),
-      key('b', S, 1, { in: auto(0.5, 0.2), continuity: 'Smooth', segment: { kind: 'Hold' } }),
+  describe('Smooth does not fire when one of its conditions fails', () => {
+    // With both sides Free and both segments Spline, `b` is Smooth and its in-handle
+    // is re-aimed from y = 0 to 2/3; each case breaks exactly one of those conditions.
+    const smoothKeys = (overB: Partial<Keyframe<number>>, overA: Partial<Keyframe<number>> = {}) => [
+      key('a', 0, 0, { segment: { kind: 'Spline' }, ...overA }),
+      key('b', S, 1, { in: freeSide(2 / 3, 0), continuity: 'Smooth', segment: { kind: 'Spline' }, ...overB }),
       key('c', 2 * S, 2),
     ]
-    const out = solveAutoTangents(autoIn, identity)
-    // Auto in solved on the arriving Spline; Hold leaving → no Smooth rule.
-    expect(out[1]!.in.x).toBe(2 / 3)
-    expect(out[1]!.in.y).toBeCloseTo(2 / 3, 9)
-    expect(out[1]!.in.mode).toBe('Auto')
+
+    it('fires on the unbroken keys', () => {
+      expect(solveAutoTangents(smoothKeys({}), identity)[1]!.in.y).toBeCloseTo(2 / 3, 12)
+    })
+    it('the out side is Auto', () => {
+      const out = solveAutoTangents(smoothKeys({ out: auto(1 / 3, 1 / 3) }), identity)
+      expect(out[1]!.in).toEqual(freeSide(2 / 3, 0))
+    })
+    it('the in side is Auto: the Auto rule solves it and it stays Auto', () => {
+      const out = solveAutoTangents(smoothKeys({ in: auto(0.5, 0.2) }), identity)
+      expect(out[1]!.in.mode).toBe('Auto')
+      expect(out[1]!.in.x).toBe(2 / 3)
+    })
+    it('the leaving segment is not Spline', () => {
+      const out = solveAutoTangents(smoothKeys({ segment: { kind: 'Hold' } }), identity)
+      expect(out[1]!.in).toEqual(freeSide(2 / 3, 0))
+    })
+    it('the arriving segment is not Spline', () => {
+      const out = solveAutoTangents(smoothKeys({}, { segment: { kind: 'Linear' } }), identity)
+      expect(out[1]!.in).toEqual(freeSide(2 / 3, 0))
+    })
   })
 
   it('returns the same object for keys whose sides did not change', () => {

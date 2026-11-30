@@ -85,7 +85,7 @@ describe('reference text correction', () => {
     const once = fix('今天介绍自动剪缉功能价格是三百九十九元').text
     expect(fix(once).text).toBe(once)
   })
-  it('finds late text without quadratic full-manuscript alignment', () => {
+  it('finds text at the end of a long manuscript', () => {
     const script = '这是一段无关的开场白。'.repeat(1000) + '今天我们介绍自动剪辑功能。'
     expect(correct('今天我们介绍自动剪缉功能', script)).toBe('今天我们介绍自动剪辑功能。')
   })
