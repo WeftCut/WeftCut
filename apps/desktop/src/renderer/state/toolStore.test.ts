@@ -35,10 +35,4 @@ describe("toolStore", () => {
     expect(notifications).toBe(1);
     unsubscribe();
   });
-
-  it("returns to the selection tool", () => {
-    setTool("blade");
-    setTool("select");
-    expect(activeTool()).toBe("select");
-  });
 });

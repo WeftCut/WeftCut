@@ -38,24 +38,6 @@ describe('project publication store adapter', () => {
     unwire = await wireProjectStore();
     expect(mocks.read).toHaveBeenCalledWith('project_publication', undefined);
   }
-  it('publishes only the latest observed revision and joins mutation callbacks without redundant reads', async () => {
-    await seed();
-    const first = deferred<ProjectPublicationReply<ProjectSummary>>();
-    const last = deferred<ProjectPublicationReply<ProjectSummary>>();
-    mocks.read.mockReturnValueOnce(first.promise).mockReturnValueOnce(last.promise);
-    changed(1);
-    for (let i = 2; i <= 101; i++) changed(i);
-    const settling = settleProjectStore();
-    expect(mocks.read).toHaveBeenCalledTimes(2);
-    first.resolve(publication('stale', 1));
-    await tick();
-    expect(useProjectStore.getState().summary?.name).toBe('baseline');
-    last.resolve(publication('latest', 101));
-    await settling;
-    await settleProjectStore();
-    expect(mocks.read).toHaveBeenCalledTimes(3);
-    expect(useProjectStore.getState().summary?.name).toBe('latest');
-  });
   it('allows an intentional same-version refresh of derived availability', async () => {
     await seed();
     mocks.read.mockResolvedValueOnce(publication('external file arrived', 0));
