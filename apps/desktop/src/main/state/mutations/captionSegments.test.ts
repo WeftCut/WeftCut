@@ -17,9 +17,10 @@ describe('breakLines', () => {
 
   it('breaks on the fewest lines, balanced, at a word boundary', () => {
     const out = breakLines('the quick brown fox jumps over the lazy dog and keeps on running', 42)
-    expect(lines(out)).toHaveLength(2)
+    // 64 characters need two lines; of the word-boundary breaks, 30 + 33 makes
+    // the longer line shortest (25 + 38 and 34 + 29 are the neighbours).
+    expect(out).toBe('the quick brown fox jumps over\nthe lazy dog and keeps on running')
     expect(Math.max(...lines(out).map((l) => l.length))).toBeLessThanOrEqual(42)
-    expect(Math.abs(lines(out)[0]!.length - lines(out)[1]!.length)).toBeLessThanOrEqual(8)
     expect(out.replace('\n', ' ')).toBe('the quick brown fox jumps over the lazy dog and keeps on running')
   })
 
@@ -86,7 +87,13 @@ describe('planCues', () => {
     for (let i = 20; i < seg.words.length; i++) { if (i > 20) seg.words[i]!.t_start_us += 5_000_000; seg.words[i]!.t_end_us += 5_000_000 }
     seg.t_end_us += 5_000_000
     const cues = planCues(seg, LIMITS)
+    expect(cues.length).toBeGreaterThan(1)
     for (let k = 0; k + 1 < cues.length; k++) expect(cues[k]!.t_end_us).toBeLessThanOrEqual(cues[k + 1]!.t_start_us)
+    const [beforePause, afterPause] = [seg.words[19]!, seg.words[20]!]
+    const held = cues.find((c) => c.words.at(-1)!.text === beforePause.text)!
+    expect(held).toBeDefined()
+    expect(held.t_end_us).toBeGreaterThan(beforePause.t_end_us)
+    expect(held.t_end_us).toBeLessThanOrEqual(afterPause.t_start_us)
   })
 
   it('spreads time over the characters when the words are missing, and says so', () => {
@@ -96,7 +103,12 @@ describe('planCues', () => {
     expect(cues.every((c) => c.estimated)).toBe(true)
     expect(cues[0]!.t_start_us).toBe(0)
     expect(cues[1]!.t_end_us).toBe(8_000_000)
-    expect(cues[0]!.t_end_us).toBeGreaterThan(2_000_000)
+    // Time follows character position: the second cue starts where its text
+    // does, as that share of the 8 s.
+    const at = text.indexOf(cues[1]!.raw)
+    expect(at).toBeGreaterThan(0)
+    expect(cues[0]!.t_end_us).toBe(Math.round(8_000_000 * at / text.length))
+    expect(cues[1]!.t_start_us).toBe(cues[0]!.t_end_us)
   })
 
   it('splits CJK transcripts with per-character words', () => {

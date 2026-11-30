@@ -9,6 +9,7 @@ import { blankProject, type MediaItem } from './model'
 import { mediaItemTemplate } from './mutations/media'
 import { createMediaImporter, type MediaImportDeps } from './mediaImport'
 import { applyWorkspacePathsEvent } from './jobs-writeback'
+import { PBT_RUNS, PBT_SEED } from './__tests__/pbt/harness'
 
 const PROJECT = '/proj'
 /** Outside files an import may name, and copies the workspace copy writes. */
@@ -112,10 +113,14 @@ function host(workspace: boolean) {
 
 describe('ensureImported against a model file system', () => {
   it.each([true, false])('answers an item whose own file holds the source bytes (workspace: %s)', async (workspace) => {
+    // A hundred times the suite's run count: a reuse that skips the byte check
+    // only shows on a narrow shape (write, import, overwrite the held file,
+    // import again), which a tenth of these runs does not draw at PBT_SEED.
+    // WEFTCUT_PBT_RUNS still scales it.
     await fc.assert(fc.asyncProperty(fc.array(op, { maxLength: 14 }), async (ops) => {
       const h = host(workspace)
       for (const o of ops) { await h.run(o); h.checkSettled() }
-    }), { numRuns: 2000 })
+    }), { seed: PBT_SEED, numRuns: PBT_RUNS * 100 })
   })
 
   // The audit's case, kept as a named example of the property above.

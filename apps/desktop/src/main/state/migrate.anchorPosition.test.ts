@@ -61,7 +61,9 @@ describe('schema v3 → v4 anchor Position', () => {
 
   it('keeps Text unchanged and does not require source metadata', () => {
     const { wire } = fixture('Text')
-    expect(migrate(wire).wire.compositions).toEqual(wire.compositions)
+    // No pool dimensions and no size lookups: a Text layer needs neither.
+    const bare = { ...wire, media_pool: {} }
+    expect(upgradeWire(bare, 3, 4).wire.compositions).toEqual(wire.compositions)
   })
 
   it('translates position curves without changing timing, tangents or extrapolation', () => {

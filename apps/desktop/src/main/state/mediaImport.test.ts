@@ -247,11 +247,16 @@ describe('ensureImported', () => {
     const deps = makeDeps(actor)
     const order: string[] = []
     deps._probeMedia.mockImplementation(async () => { order.push('probe'); return JSON.stringify(probedItem()) })
-    deps._hashMediaSource.mockImplementation(async () => { order.push('hash'); return 'realhash-deadbeef' })
+    deps._hashMediaSource.mockImplementation(async () => {
+      const row = actor.snapshot().media_pool[MID]
+      order.push(row ? `hash, pool holds ${row.file_hash_blake3}` : 'hash, pool empty')
+      return 'realhash-deadbeef'
+    })
     deps._enqueueDerivatives.mockImplementation(async () => { order.push('enqueue') })
     await importFile({ path: 'C:/x.mp4' }, deps)
-    // probe (stat-only) → hash pass → enqueue: the real hash is known before any job.
-    expect(order).toEqual(['probe', 'hash', 'enqueue'])
+    // probe (stat-only) → hash pass over the provisional row → enqueue: the
+    // real hash is known before any job.
+    expect(order).toEqual(['probe', `hash, pool holds ${probedItem().file_hash_blake3}`, 'enqueue'])
   })
 
   it('enqueues the workspace copy when a workspace exists', async () => {
@@ -483,9 +488,15 @@ describe('ensureImported', () => {
     it('does not hash early when no hashed item has the source size', async () => {
       const actor = freshActor()
       actor.dispatch('add_media_item', { media: { ...mediaItemTemplate(HELD, 'Video', 4_000_000), path_abs: 'C:/proj/Media/y.mp4', file_hash_blake3: 'pending-y' } })
-      const { id, deps } = await reimport(actor, 'D:/footage/x.mp4')
-      expect(id).toBe(MID)
-      expect(deps._hashMediaSource).toHaveBeenCalledTimes(1)
+      const deps = makeDeps(actor, { workspaceDir: 'C:/proj' })
+      // What the pool holds for the new item at each read: an early read finds no row.
+      const rowAtRead: Array<string | undefined> = []
+      deps._hashMediaSource.mockImplementation(async () => {
+        rowAtRead.push(actor.snapshot().media_pool[MID]?.file_hash_blake3)
+        return 'realhash-deadbeef'
+      })
+      expect(await importFile({ path: 'D:/footage/x.mp4' }, deps)).toBe(MID)
+      expect(rowAtRead).toEqual([probedItem().file_hash_blake3])
       expect(actor.snapshot().media_pool[MID].file_hash_blake3).toBe('realhash-deadbeef')
     })
 
@@ -702,11 +713,11 @@ describe('ensureImported', () => {
   it('throws when the actor rejects the insert (e.g. invalid item)', async () => {
     const actor = freshActor()
     const deps = makeDeps(actor)
-    deps.compute.probeMedia = vi.fn(async () => JSON.stringify({ ...probedItem(), kind: 'Video', metadata: { duration_us: -1, video: null, audio: null, container_format: null } }))
-    // duration_us negative → validation failure on insert. (If validate tolerates
-    // it, this still exercises the !r.ok throw path defensively.)
-    const r = await importFile({ path: 'C:/x.mp4' }, deps).then(() => 'ok', () => 'threw')
-    expect(['ok', 'threw']).toContain(r)
+    // A path_rel outside the project is refused by add_media_item itself.
+    deps.compute.probeMedia = vi.fn(async () => JSON.stringify({ ...probedItem(), path_rel: '../x.mp4' }))
+    await expect(importFile({ path: 'C:/x.mp4' }, deps)).rejects.toThrow(/"field":"path_rel"/)
+    expect(actor.snapshot().media_pool).toEqual({})
+    expect(deps._hashMediaSource).not.toHaveBeenCalled()
   })
 })
 

@@ -39,7 +39,7 @@ describe('animated traversal', () => {
     expect(a).toEqual({ mode: 'Static', value: 42 })
   })
 
-  it('forEachAnimatedF64 visits opacity + 5 transform tracks on Text, none on Color', () => {
+  it('forEachAnimatedF64 visits opacity + 7 transform tracks on Text, none on Color', () => {
     const text: LayerParams = {
       kind: 'Text', content: 'x', font: {} as any, color: { mode: 'Static', value: { r: 0, g: 0, b: 0, a: 255 } },
       align: 'left' as any,
@@ -53,11 +53,19 @@ describe('animated traversal', () => {
     let m = 0; forEachAnimatedF64(color, () => { m++ }); expect(m).toBe(0)
   })
 
-  it('forEachAnimatedRgba visits color on Color/Text, none on Audio', () => {
+  it('forEachAnimatedRgba visits color on Color, none on Audio', () => {
     const color: LayerParams = { kind: 'Color', color: { mode: 'Static', value: { r: 1, g: 2, b: 3, a: 4 } }, width: 1, height: 1 }
     let n = 0; forEachAnimatedRgba(color, () => { n++ }); expect(n).toBe(1)
     const audio: LayerParams = { kind: 'Audio', media: 'm', src_in_us: 0, src_out_us: 1, gain_db: { mode: 'Static', value: 0 }, pan: { mode: 'Static', value: 0 }, fade_in_us: 0, fade_out_us: 0, mute: false, role: 'music' } as any
     let z = 0; forEachAnimatedRgba(audio, () => { z++ }); expect(z).toBe(0)
+  })
+
+  it('forEachAnimatedRgba visits the color of a Text layer once', () => {
+    const color: Animated<{ r: number; g: number; b: number; a: number }> = { mode: 'Static', value: { r: 9, g: 8, b: 7, a: 6 } }
+    const text = { kind: 'Text', content: 'x', color } as unknown as LayerParams
+    const seen: unknown[] = []; forEachAnimatedRgba(text, (a) => { seen.push(a) })
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toBe(color)
   })
 })
 

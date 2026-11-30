@@ -8,11 +8,14 @@ import { group, groupedProject, mkComposition, root, withGroup } from '../__test
 
 describe('additive mutations', () => {
   it('applyAddLayer snaps both edges, inserts t-start-sorted, autofits, returns id', () => {
-    const g = seededGen(); const p = blankProject(g, 't') // ids 1,2,3 used
-    const a = applyAddLayer(p, g, root(p).tracks[0].id, colorParams({ r: 255, g: 0, b: 0, a: 255 }, 1920, 1080), 1_000_000, 2_000_000)
+    const g = seededGen(); const p = blankProject(g, 't') // ids 1-4 used
+    // Off the 30 fps grid: 1.01 s is frame 30.3, 2.09 s is frame 62.7.
+    const a = applyAddLayer(p, g, root(p).tracks[0].id, colorParams({ r: 255, g: 0, b: 0, a: 255 }, 1920, 1080), 1_010_000, 2_090_000)
     expect(a).toBe('00000000-0000-0000-0000-000000000005') // first post-blank id
     expect(root(p).tracks[0].layers).toHaveLength(1)
-    expect(root(p).duration_us).toBe(2_000_000)
+    // Frames 30 and 63.
+    expect([root(p).tracks[0].layers[0].t_start_us, root(p).tracks[0].layers[0].t_end_us]).toEqual([1_000_000, 2_100_000])
+    expect(root(p).duration_us).toBe(2_100_000)
     // insert sorted: add an earlier layer, it goes to index 0
     applyAddLayer(p, g, root(p).tracks[0].id, colorParams({ r: 0, g: 0, b: 0, a: 255 }, 1, 1), 0, 500_000)
     expect(root(p).tracks[0].layers[0].t_start_us).toBe(0)
