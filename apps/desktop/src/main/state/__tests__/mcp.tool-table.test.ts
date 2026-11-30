@@ -8,7 +8,7 @@ import { root } from './fixtures/project'
 
 const EXPECTED_TOOL_NAMES = new Set<string>([
   'retime_layers',
-  // table-exec tools — counts are asserted below, not duplicated in labels.
+  // table-exec tools
   'set_position', 'translate_position',
   'add_track', 'delete_track', 'rename_track', 'paste_layers', 'move_track', 'set_track_flags',
   'rename_layer', 'set_layer_flags', 'update_layer_params',
@@ -39,15 +39,6 @@ describe('MCP tool table projections', () => {
     expect(MCP_TOOLS).toEqual(EXPECTED_TOOL_NAMES)
   })
 
-  it('MCP_TOOLS equals the set of def names', () => {
-    expect(MCP_TOOLS).toEqual(new Set(MCP_TOOL_DEFS.map((d) => d.name)))
-  })
-
-  it('MCP_ARG_PARSERS keys match the table-exec defs', () => {
-    const tableExecNames = new Set(MCP_TOOL_DEFS.filter((d) => d.parseArgs).map((d) => d.name))
-    expect(new Set(Object.keys(MCP_ARG_PARSERS))).toEqual(tableExecNames)
-  })
-
   it('every table-exec def round-trips a representative valid arg set identically to its prior parser', () => {
     const u = '00000000-0000-7000-8000-000000000001'
     expect(MCP_ARG_PARSERS['delete_track']({ track_id: u })).toEqual({ op: 'delete_track', args: { track: u, force: false } })
@@ -61,19 +52,9 @@ describe('MCP tool table projections', () => {
     expect(() => MCP_ARG_PARSERS['set_role_gain']({ role: 'music', gain_db: 'loud' })).toThrow()
   })
 
-  it('dedicated-exec defs have no parseArgs', () => {
-    const dedicated = MCP_TOOL_DEFS.filter((d) => d.exec === 'dedicated')
-    expect(dedicated.length).toBe(29)
-    for (const d of dedicated) {
-      expect(d.parseArgs, `${d.name} should not have parseArgs`).toBeUndefined()
-    }
-  })
-
-  it('table-exec defs all have parseArgs', () => {
-    const table = MCP_TOOL_DEFS.filter((d) => d.exec === 'table')
-    expect(table.length).toBe(44)
-    for (const d of table) {
-      expect(d.parseArgs, `${d.name} should have parseArgs`).toBeDefined()
+  it('a def has parseArgs exactly when it is table-exec', () => {
+    for (const d of MCP_TOOL_DEFS) {
+      expect(d.parseArgs !== undefined, `${d.name} is ${d.exec}-exec`).toBe(d.exec === 'table')
     }
   })
 

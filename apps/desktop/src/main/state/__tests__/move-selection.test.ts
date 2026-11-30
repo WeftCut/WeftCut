@@ -78,19 +78,7 @@ describe('selection move', () => {
     expect(positions()).toEqual(before)
   })
 
-  it.each(['collision', 'track lock', 'clip lock'] as const)('refuses the entire edit on %s', (reason) => {
-    const { a, move, positions, tB, second } = setup()
-    if (reason === 'collision') idOf(a.dispatch('add_layer', { track: tB, kind: 'color', t_start_us: 3 * S, t_end_us: 4 * S }))
-    if (reason === 'track lock') expect(a.dispatch('update_track_flags', { track: tB, patch: { locked: true } }).ok).toBe(true)
-    if (reason === 'clip lock') expect(a.dispatch('update_layer', { layer: second, patch: { locked: true } }).ok).toBe(true)
-    const before = positions()
-    const count = a.historyStatus().len
-    expect(move(3 * S, tB).ok).toBe(false)
-    expect(positions()).toEqual(before)
-    expect(a.historyStatus().len).toBe(count)
-  })
-
-  it.each(['duplicate', 'missing anchor', 'missing track', 'other composition', 'locked destination', 'locked clip'] as const)(
+  it.each(['duplicate', 'missing anchor', 'missing track', 'other composition', 'locked destination', 'locked clip', 'collision'] as const)(
     'reports the specific refusal for %s without changing the project or history', (reason) => {
       const { a, first, second, tA, tB } = setup(true)
       let placements = [first, second].map((layerId) => ({ layerId, trackId: tB }))
@@ -110,9 +98,12 @@ describe('selection move', () => {
       } else if (reason === 'locked destination') {
         expect(a.dispatch('update_track_flags', { track: tB, patch: { locked: true } }).ok).toBe(true)
         error = { error: 'TrackLocked', track: tB }
-      } else {
+      } else if (reason === 'locked clip') {
         expect(a.dispatch('update_layer', { layer: second, patch: { locked: true } }).ok).toBe(true)
         error = { error: 'InvalidArgument', field: 'placements', detail: `layer ${second} is locked` }
+      } else {
+        const blocker = idOf(a.dispatch('add_layer', { track: tB, kind: 'color', t_start_us: 2 * S, t_end_us: 4 * S }))
+        error = { error: 'ValidationFailed', detail: { rule: 'LayerOverlap', track: tB, a: blocker, a_start: 2 * S, a_end: 4 * S, b: first, b_start: 3 * S, b_end: 4 * S } }
       }
       const before = a.snapshot()
       const history = a.historyStatus()

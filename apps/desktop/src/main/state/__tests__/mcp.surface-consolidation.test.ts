@@ -110,12 +110,6 @@ describe('update_keyframe', () => {
     expect(e.message).toMatch(/at least one of t_us, easing, in, out, continuity/)
     expect(a.historyStatus().len).toBe(before)
   })
-
-  it('the three retired names are gone, not aliased', () => {
-    const a = actorWithPool()
-    for (const old of ['retime_keyframe', 'set_keyframe_easing', 'set_keyframe_tangents'])
-      expect(refusal(call(a, old, {})).code).toBe('not_found')
-  })
 })
 
 describe('update_link', () => {
@@ -171,11 +165,6 @@ describe('update_composition { duration_us: null }', () => {
     const e = refusal(call(a, 'update_composition', { patch: { duration_us: null, width: 640 } }))
     expect(e.code).toBe('invalid_params')
     expect(e.message).toMatch(/duration_us: null.*width/)
-  })
-
-  it('the retired fit tool is gone', () => {
-    const a = actorWithPool()
-    expect(refusal(call(a, 'fit_composition_to_layers', {})).code).toBe('not_found')
   })
 })
 
@@ -263,7 +252,9 @@ describe('renamed tools', () => {
       'groups_create', 'groups_add_members', 'groups_ungroup', 'groups_rename',
       // Spec ticket 09: merged into move_layers / shift_layers / set_layer_flags / retime_layers, no aliases.
       'move_layer', 'update_layer', 'set_layers_enabled', 'ripple_delete_gap', 'separate_audio_to_new_track',
-      'set_preserve_pitch', 'set_frame_interpolation', 'get_frame_interpolation_capabilities'])
+      'set_preserve_pitch', 'set_frame_interpolation', 'get_frame_interpolation_capabilities',
+      // Merged into update_keyframe and update_composition { duration_us: null } (ADR 0074).
+      'retime_keyframe', 'set_keyframe_easing', 'set_keyframe_tangents', 'fit_composition_to_layers'])
       expect(refusal(call(a, old, {})).code, old).toBe('not_found')
   })
 })

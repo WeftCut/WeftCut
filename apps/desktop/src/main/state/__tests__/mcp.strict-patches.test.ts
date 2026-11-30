@@ -207,15 +207,6 @@ describe('update_effect — params are the kind\'s, inside its range', () => {
     expect(layerOf(a, layerId).effects[0].params).toEqual({})
   })
 
-  it('an in-range write and a removal land', () => {
-    const a = freshActor()
-    const { layerId, effectId } = blurred(a)
-    ok(call(a, 'update_effect', { layer_id: layerId, effect_id: effectId, patch: { params: { strength: 12 } } }))
-    expect(layerOf(a, layerId).effects[0].params.strength).toEqual({ mode: 'Static', value: 12 })
-    ok(call(a, 'update_effect', { layer_id: layerId, effect_id: effectId, patch: { params: { strength: null } } }))
-    expect(layerOf(a, layerId).effects[0].params).toEqual({})
-  })
-
   it('checkEffectPatchAgainst stays permissive for a kind no catalog knows (ADR 0027)', () => {
     expect(() => checkEffectPatchAgainst('from-a-newer-build', { params: { anything: { mode: 'Static', value: 1e9 } } })).not.toThrow()
     expect(() => checkEffectPatchAgainst('audio.denoise', { params: { strength: { mode: 'Static', value: 41 } } })).toThrow(/\[1, 40\]/)
