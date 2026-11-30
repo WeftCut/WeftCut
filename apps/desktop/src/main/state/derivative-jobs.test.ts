@@ -3,7 +3,7 @@
 // as failed, never as "not generated yet" (sim L4: /tmp filled, the waveform
 // job died, and detect_pauses said "wait" for ten minutes).
 import { afterEach, describe, expect, it } from 'vitest'
-import { derivativeStates, hasFailedDerivative, recordDerivativeJob, recordDerivativePlan, resetDerivativeJobs, withDerivativeState } from './derivative-jobs'
+import { DERIVATIVE_RETRY_AFTER_S, derivativeStates, hasFailedDerivative, recordDerivativeJob, recordDerivativePlan, resetDerivativeJobs, withDerivativeState } from './derivative-jobs'
 import { mediaItemTemplate } from './mutations/media'
 import type { MediaItem } from './model'
 
@@ -80,7 +80,7 @@ describe('withDerivativeState', () => {
     recordDerivativeJob('media:job_started', { media_id: MID, kind: 'waveform' })
     const out = withDerivativeState(notReady('waveform'))
     expect(out.message).toMatch(/^waveform not generated yet/)
-    expect(out.data).toMatchObject({ error: 'DerivativeNotReady', derivative: 'waveform', state: 'running', retry_after_s: 5 })
+    expect(out.data).toMatchObject({ error: 'DerivativeNotReady', derivative: 'waveform', state: 'running', retry_after_s: DERIVATIVE_RETRY_AFTER_S.running })
   })
 
   it('says a failed job failed, with its reason and the re-run, and no retry hint', () => {
@@ -94,7 +94,7 @@ describe('withDerivativeState', () => {
   })
 
   it('names the thumbnail reader\'s derivative as the card does', () => {
-    expect(withDerivativeState(notReady('thumbnail')).data).toMatchObject({ derivative: 'thumbnails', state: 'pending', retry_after_s: 10 })
+    expect(withDerivativeState(notReady('thumbnail')).data).toMatchObject({ derivative: 'thumbnails', state: 'pending', retry_after_s: DERIVATIVE_RETRY_AFTER_S.pending })
   })
 
   it('leaves any other refusal alone', () => {

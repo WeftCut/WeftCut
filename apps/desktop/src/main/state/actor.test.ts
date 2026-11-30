@@ -10,7 +10,7 @@ import { group, groupedProject, root, withGroup } from './__tests__/fixtures/pro
 
 function fresh() {
   const idGen = seededGen()
-  const initial = blankProject(idGen, 'replay') // ids 1,2,3
+  const initial = blankProject(idGen, 'replay') // ids 1-4
   const actor = createActor({ initial, idGen, clock: () => '<TS>' })
   return { actor, idGen, aRoll: root(initial).tracks[0].id, bRoll: root(initial).tracks[1].id }
 }
@@ -23,6 +23,8 @@ describe('actor commit pipeline', () => {
     const actor = createActor({initial,idGen,assertWritable:()=>{if(locked) throw new Error('ExportInProgress');}});
     actor.dispatch('add_layer',{track:root(initial).tracks[0].id,kind:'color',t_start_us:0,t_end_us:1_000_000});
     const before = actor.snapshot();
+    const historyBefore = actor.historyStatus();
+    const checkpointsBefore = actor.listCheckpoints();
     locked = true;
     for (const write of [
       () => actor.dispatch('add_layer',{track:root(initial).tracks[1].id,kind:'color',t_start_us:0,t_end_us:1_000_000}),
@@ -30,9 +32,10 @@ describe('actor commit pipeline', () => {
       () => actor.dispatch('undo',{}), () => actor.replaceState(initial), () => actor.checkpoint('blocked'),
     ]) expect(write).toThrow('ExportInProgress');
     expect(actor.snapshot()).toBe(before);
-    expect(actor.historyView(10).len).toBeGreaterThan(0);
+    expect(actor.historyStatus()).toEqual(historyBefore);
+    expect(actor.listCheckpoints()).toEqual(checkpointsBefore);
   });
-  it('seeds the initial history entry with one id (#4); first add_layer is #5', () => {
+  it('seeds the initial history entry with one id (#5); first add_layer is #6', () => {
     const { actor, aRoll } = fresh()
     const r = actor.dispatch('add_layer', { track: aRoll, kind: 'color', t_start_us: 0, t_end_us: 1_000_000 })
     expect(r).toEqual({ ok: true, value: '00000000-0000-0000-0000-000000000006' })
@@ -748,12 +751,20 @@ describe('dispatch: effect chain', () => {
   })
 
   it('add_effect on a missing layer fails LayerNotFound but burns the id', () => {
-    const { actor, l } = setup()
-    const r = actor.dispatch('add_effect', { layer: '00000000-0000-0000-0000-000000000000', kind: 'blur' })
-    expect(r.ok).toBe(false); expect((r as { ok: false; error: { error: string } }).error.error).toBe('LayerNotFound')
-    // the burned id shifts the next add_effect's id forward by one.
-    const eAfter = (actor.dispatch('add_effect', { layer: l, kind: 'blur' }) as { ok: true; value: string }).value
-    expect(fx(actor, l)).toHaveLength(1); expect(fx(actor, l)[0].id).toBe(eAfter)
+    // The same script with and without the refused add: the seeded idGen makes
+    // the burned id visible as the next effect's id shifted forward by one.
+    const nextEffectId = (withFailedAdd: boolean): string => {
+      const { actor, l } = setup()
+      if (withFailedAdd) {
+        const r = actor.dispatch('add_effect', { layer: '00000000-0000-0000-0000-000000000000', kind: 'blur' })
+        expect(r.ok).toBe(false); expect((r as { ok: false; error: { error: string } }).error.error).toBe('LayerNotFound')
+      }
+      const eAfter = (actor.dispatch('add_effect', { layer: l, kind: 'blur' }) as { ok: true; value: string }).value
+      expect(fx(actor, l).map((e) => e.id)).toEqual([eAfter])
+      return eAfter
+    }
+    const seq = (id: string) => parseInt(id.replace(/-/g, ''), 16)
+    expect(seq(nextEffectId(true))).toBe(seq(nextEffectId(false)) + 1)
   })
   it('one move_effect dispatch records exactly one history entry (pointer drop = one undo)', () => {
     const { actor, l } = setup()
@@ -803,12 +814,25 @@ describe('dispatch: transitions', () => {
     expect(actor.dispatch('remove_transition', { transition: (t as { ok: true; value: string }).value }).ok).toBe(true)
     expect(fromEnd(actor, a1)).toBe(2_000_000)
   })
-  it('add_transition with cross-track to-layer fails LayerNotFound (no id burned)', () => {
+  it('add_transition with cross-track to-layer fails LayerNotFound', () => {
     const { actor, a1 } = setup()
     const far = (actor.dispatch('add_layer', { track: root(actor.snapshot()).tracks[1].id, kind: 'color', t_start_us: 9_000_000, t_end_us: 10_000_000 }) as { ok: true; value: string }).value
     const r = actor.dispatch('add_transition', { from: a1, to: far, duration_us: 1_000_000 })
     expect(r.ok).toBe(false)
     expect((r as { ok: false; error: { error: string } }).error.error).toBe('LayerNotFound') // far is on a different track → not found on a1's track
+  })
+  it('a cross-track add_transition refusal burns no id', () => {
+    // A control actor runs the same script without the refused add: the next
+    // minted id must match.
+    const nextLayerId = (withFailedAdd: boolean): string => {
+      const { actor, a1 } = setup()
+      const far = (actor.dispatch('add_layer', { track: root(actor.snapshot()).tracks[1].id, kind: 'color', t_start_us: 9_000_000, t_end_us: 10_000_000 }) as { ok: true; value: string }).value
+      if (withFailedAdd) expect(actor.dispatch('add_transition', { from: a1, to: far, duration_us: 1_000_000 }).ok).toBe(false)
+      const r = actor.dispatch('add_layer', { track: root(actor.snapshot()).tracks[0].id, kind: 'color', t_start_us: 5_000_000, t_end_us: 6_000_000 })
+      expect(r.ok).toBe(true)
+      return r.ok ? (r.value as string) : ''
+    }
+    expect(nextLayerId(true)).toBe(nextLayerId(false))
   })
   it('remove_transition unknown id → TransitionNotFound', () => {
     const { actor } = setup()
@@ -1103,10 +1127,17 @@ describe('dispatch: set_composition full', () => {
     expect(root(actor.snapshot()).width).toBe(1280)
     expect(root(actor.snapshot()).tracks[0].layers).toHaveLength(0)
   })
-  it('pins duration on explicit duration write; autofit overflow guard holds', () => {
+  it('pins duration on explicit duration write', () => {
     const actor = withTwoLayers()
     expect(actor.dispatch('set_composition', { duration_us: 10_000_000 }).ok).toBe(true)
     expect(root(actor.snapshot()).duration_us).toBe(10_000_000)
+    expect(root(actor.snapshot()).duration_pinned).toBe(true)
+  })
+  it('floors a duration pinned below the content end at that end', () => {
+    const actor = withTwoLayers()
+    const contentEnd = Math.max(...root(actor.snapshot()).tracks.flatMap((t) => t.layers.map((l) => l.t_end_us)))
+    expect(actor.dispatch('set_composition', { duration_us: contentEnd / 2 }).ok).toBe(true)
+    expect(root(actor.snapshot()).duration_us).toBe(contentEnd)
     expect(root(actor.snapshot()).duration_pinned).toBe(true)
   })
   it('valid mixed canvas + duration', () => {
@@ -1129,15 +1160,17 @@ describe('dispatch: set_composition full', () => {
     expect(root(actor.snapshot()).duration_pinned).toBe(false)
   })
   it('fps + duration combined pins duration at the frame-snapped value', () => {
-    // Layer-less: the rate lock rejects a combined patch too, and it rejects the
-    // WHOLE patch — so the duration half must not land either (tested below).
+    // Layer-less, because the rate lock refuses the whole patch once a layer
+    // exists (tested below).
     const idGen = seededGen(); const initial = blankProject(idGen, 'sc-fps-dur')
     const actor = createActor({ initial, idGen, clock: () => '<TS>' })
-    const r = actor.dispatch('set_composition', { fps: { num: 24, den: 1 }, duration_us: 3_000_000 })
+    // 3.02 s is frame 72.48 at 24 fps, so it lands on frame 72. Snapped on the
+    // old 30 fps grid first it would land on frame 73 instead.
+    const r = actor.dispatch('set_composition', { fps: { num: 24, den: 1 }, duration_us: 3_020_000 })
     expect(r.ok).toBe(true)
     expect(root(actor.snapshot()).fps).toEqual({ num: 24, den: 1 })
     expect(root(actor.snapshot()).duration_pinned).toBe(true)
-    expect(root(actor.snapshot()).duration_us).toBe(3_000_000)
+    expect(root(actor.snapshot()).duration_us).toBe(72 * 1_000_000 / 24)
   })
 
   it('the lock rejects the whole patch — a bundled duration/canvas write does not slip through', () => {
@@ -1645,24 +1678,43 @@ describe('replace_state (wholesale swap + history reset)', () => {
     const gen = seededGen()
     const actor = createActor({ initial: blankProject(gen, 'orig'), idGen: gen, clock: () => '<TS>' })
     actor.dispatch('add_track', { label: 'x' })            // cursor 1, len 2
+    actor.checkpoint('before replace')
+    expect(actor.dispatch('undo', {}).ok).toBe(true)       // the add is now a redo
+    expect(actor.historyStatus().can_redo).toBe(true)
+    expect(actor.listCheckpoints()).toHaveLength(1)
     actor.lockHistory('busy')
     actor.replaceState(blankProject(gen, 'replaced'))
     const s = actor.historyStatus()
     expect([s.cursor, s.len, s.can_undo, s.can_redo]).toEqual([0, 1, false, false])
+    expect(actor.listCheckpoints()).toEqual([])
     expect(s.lock_reason).toBeUndefined()                  // reset clears the lock
     expect(actor.snapshot().metadata.name).toBe('replaced')
   })
   it('a validate-failure leaves history untouched (validate runs first, mints no id)', () => {
-    const gen = seededGen()
-    const actor = createActor({ initial: blankProject(gen, 'orig'), idGen: gen, clock: () => '<TS>' })
-    actor.dispatch('add_track', { label: 'x' })
-    const before = actor.snapshot()
-    // A link with <2 members violates the link-size invariant (§2.4) → the
-    // simplest deterministic ValidationFailed without constructing layer params.
-    const bad: Project = blankProject(seededGen(), 'bad')
-    root(bad).links = [{ id: '00000000-0000-0000-0000-0000000000b1', members: ['00000000-0000-0000-0000-0000000000a1'] }]
-    expect(() => actor.replaceState(bad)).toThrow()
-    expect(actor.snapshot()).toEqual(before)               // history + state unchanged
+    // A control actor runs the same script without the refused replace: the
+    // next minted id must match.
+    const nextLayerId = (withFailedReplace: boolean): string => {
+      const gen = seededGen()
+      const actor = createActor({ initial: blankProject(gen, 'orig'), idGen: gen, clock: () => '<TS>' })
+      actor.dispatch('add_track', { label: 'x' })
+      if (withFailedReplace) {
+        const before = actor.snapshot()
+        const historyBefore = actor.historyStatus()
+        // A link with <2 members violates the link-size invariant (§2.4) → the
+        // simplest deterministic ValidationFailed without constructing layer params.
+        const bad: Project = blankProject(seededGen(), 'bad')
+        root(bad).links = [{ id: '00000000-0000-0000-0000-0000000000b1', members: ['00000000-0000-0000-0000-0000000000a1'] }]
+        let thrown: unknown
+        try { actor.replaceState(bad) } catch (e) { thrown = e }
+        expect(thrown).toMatchObject({ err: { error: 'ValidationFailed' } })
+        expect(actor.snapshot()).toEqual(before)
+        expect(actor.historyStatus()).toEqual(historyBefore)
+      }
+      const r = actor.dispatch('add_layer', { track: root(actor.snapshot()).tracks[0].id, kind: 'color', t_start_us: 0, t_end_us: 1_000_000 })
+      expect(r.ok).toBe(true)
+      return r.ok ? (r.value as string) : ''
+    }
+    expect(nextLayerId(true)).toBe(nextLayerId(false))
   })
   it('does not touch modified_at (loading a project is not a dirty edit)', () => {
     const gen = seededGen()
@@ -1696,16 +1748,20 @@ describe('media-pool mutations dispatch', () => {
     expect(a.snapshot().media_pool[MID].decode_route)
       .toEqual({ route: 'proxied', quick_proxy: null, full_proxy: 'media/p.mp4' })
   })
-  it('set_media_workspace_paths: success sets path_rel + hash', () => {
+  it('set_media_workspace_paths: success sets the paths, hash, size and mtime', () => {
     const a = actorWithMedia()
-    expect(a.dispatch('set_media_workspace_paths', { media: MID, paths: { path_abs: 'ws/c.bin', path_rel: 'media/c.bin', file_hash_blake3: 'abc', file_size: 9, file_mtime: 7 } }).ok).toBe(true)
-    expect(a.snapshot().media_pool[MID].path_rel).toBe('media/c.bin')
+    const paths = { path_abs: 'ws/c.bin', path_rel: 'media/c.bin', file_hash_blake3: 'abc', file_size: 9, file_mtime: 7 }
+    expect(a.dispatch('set_media_workspace_paths', { media: MID, paths }).ok).toBe(true)
+    expect(a.snapshot().media_pool[MID]).toMatchObject(paths)
   })
   it('set_media_hash: replaces the pool item hash (unrecorded); MediaNotFound for absent id', () => {
     const a = actorWithMedia()
+    const len = a.historyStatus().len
     expect(a.dispatch('set_media_hash', { media: MID, file_hash_blake3: 'realhash-abc' }).ok).toBe(true)
     expect(a.snapshot().media_pool[MID].file_hash_blake3).toBe('realhash-abc')
-    expect(a.dispatch('set_media_hash', { media: '00000000-0000-0000-0000-0000000000ff', file_hash_blake3: 'x' }).ok).toBe(false)
+    expect(a.historyStatus().len).toBe(len)
+    const r = a.dispatch('set_media_hash', { media: '00000000-0000-0000-0000-0000000000ff', file_hash_blake3: 'x' })
+    expect(!r.ok && r.error.error).toBe('MediaNotFound')
   })
   it('metadata.modified_at takes the commit timestamp on a recorded edit, and an unrecorded write leaves it', () => {
     const a = actorWithMedia()
