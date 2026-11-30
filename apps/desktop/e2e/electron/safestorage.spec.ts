@@ -31,6 +31,11 @@ test('launch leaves the keyring alone; a key save without one fails and raises t
       ((await page.evaluate(() => (window as any).api.app.notices())) as Array<{ code: string }>)
         .some((n) => n.code === 'keyring_unavailable')
 
+    // Launch is over once the start screen is up and the splash has gone; a
+    // notice read before that could only miss a launch-time keyring check. On a
+    // keyring host a check raises no notice, so there this half cannot fail.
+    await expect(page.locator('.splash-screen')).toHaveCount(0)
+    await expect(page.locator('.startup-settings-toggle')).toBeVisible()
     expect(await keyringNoticeStands()).toBe(false)
 
     const available = await app.evaluate(({ safeStorage }) => safeStorage.isEncryptionAvailable())

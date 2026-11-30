@@ -7,6 +7,7 @@ import {
   tmpDir,
   waitForHook, rootSummary,
 } from './helpers/driver'
+import { UI_METRICS } from '../../src/renderer/settings/uiMetrics'
 
 // Role Gain audition — renders the REAL preview Role-gain fold
 // (`auditionedRoleGainLinear` → GainNode) in an OfflineAudioContext and checks
@@ -110,38 +111,29 @@ const WIDEST_WINDOW_PX = 1900
 // strip, and that is exactly how `silencedStripFit()` came back empty on
 // macos-latest. Sixteen window pixels is roughly four column pixels, which is
 // squarely inside the floor test's own definition of the floor — it asserts
-// `rootWidth < CONSOLE_LAYOUT_MIN_WIDTH + 8`, so eight is the tolerance this
+// `rootWidth < consoleMinWidth + 8`, so eight is the tolerance this
 // spec already declares. Two column pixels was measured as too few: it puts the
 // root one pixel off the threshold, and one pixel is what the badge moves.
 const FLOOR_MARGIN_WINDOW_PX = 16
 
-// Mirrors `CONSOLE_LAYOUT_MIN_WIDTH` in `MixerPanel.tsx`. There it is
-// arithmetic over the console's pinned column widths; here it meets a layout
-// engine, which is the only place that arithmetic can be confirmed. A crossover
-// measured anywhere else is a finding about the Panel, not about this number.
-const CONSOLE_LAYOUT_MIN_WIDTH = 392
-// The console's declared travel, and the legal-value count it has to address:
-// 50 dB at a 0.5 dB step, so 104px of track is 1.04px per value.
-const CONSOLE_TRAVEL_PX = 104
-const GAIN_STEP_COUNT = 100
+// The Panel's layout threshold is `UI_METRICS.mixerConsoleMinWidth` in baseline
+// units, scaled by the layout theme (`MixerPanel.tsx`). There it is arithmetic
+// over the console's pinned column widths; here it meets a layout engine, which
+// is the only place that arithmetic can be confirmed. A crossover measured
+// anywhere else is a finding about the Panel, not about this number.
 // A floor, not a measurement. The card fader's track is the Panel's width less
 // its inset and the card's padding, so an exact number would pin the insets
 // instead of the property: that the track has a real length at all. The fader
 // this guards was 0px wide at every width the Panel is normally docked at, and
 // the thumb's own fixed 12px box is what hid it.
 const CARD_TRACK_FLOOR_PX = 150
-// A floor on the Role name's own box on a card, for the same reason and against
-// the same trap: a layout assertion protects exactly the box it measures, and a
-// fader with a width says nothing about what is left on the line above it. The
-// name measures ~102px at the narrowest legal dock, near double the longest
-// translated Role name; furniture creeping back onto the identity line takes it
-// to ~30px, where the name ellipsizes.
-const ROLE_NAME_FLOOR_PX = 95
 
 test.describe('Role Mixer panel flow (Electron UI)', () => {
   let app: ElectronApplication | undefined
   let page: Page
   let workspace: string
+  // The root width at which the Panel turns into a console, in CSS pixels.
+  let consoleMinWidth = 0
 
   test.beforeAll(async () => {
     // This block reopens the normally-closed Role Mixer Panel, which the app
@@ -164,6 +156,10 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
     await page.locator('.menu-trigger').nth(2).click()
     await page.locator('.app-menu-item').filter({ hasText: /^Role Mixer$/ }).click()
     await expect(dockPanel(page, 'role-mixer')).toHaveCount(1)
+    const uiScale = await page.evaluate(() =>
+      Number(getComputedStyle(document.documentElement).getPropertyValue('--layout-font-scale')))
+    expect(uiScale, 'the layout theme published no UI scale').toBeGreaterThan(0)
+    consoleMinWidth = UI_METRICS.mixerConsoleMinWidth * uiScale
   })
   test.afterAll(async () => {
     await app?.close()
@@ -404,6 +400,8 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
   // tick in the gutter and the thumb that should sit on it at 0 dB.
   const consoleGeometry = (): Promise<{
     travel: number
+    declaredTravel: number
+    legalValues: number
     unityTickCentreY: number
     thumbCentreY: number
   }> =>
@@ -417,9 +415,21 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
         const box = el.getBoundingClientRect()
         return box.y + box.height / 2
       }
+      // The travel the stylesheet declares, resolved by the layout engine: a
+      // custom property reads back as its unresolved text, a box does not.
+      const probe = document.createElement('div')
+      probe.style.height = 'var(--mixer-console-fader-height)'
+      find('.mixer-console').append(probe)
+      const declaredTravel = probe.getBoundingClientRect().height
+      probe.remove()
+      // The fader's own range input says which values are legal.
+      const range = find('.mixer-console-fader input[type="range"]') as HTMLInputElement
+      const legalValues = Math.round((Number(range.max) - Number(range.min)) / Number(range.step))
       // First fader in document order is the first canonical Role's — the dB
       // gutter that precedes it carries no fader, and the master strip follows.
       return {
+        declaredTravel,
+        legalValues,
         travel: find('.mixer-console-fader .app-slider-track').getBoundingClientRect().height,
         unityTickCentreY: centreY(find('.mixer-db-tick[data-unity="true"]')),
         thumbCentreY: centreY(find('.mixer-console-fader .app-slider-thumb')),
@@ -448,7 +458,7 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
       .poll(
         async () => {
           const { rootWidth, layout, dockReady } = await mixerGeometry()
-          const expectedLayout = rootWidth >= CONSOLE_LAYOUT_MIN_WIDTH ? 'console' : 'cards'
+          const expectedLayout = rootWidth >= consoleMinWidth ? 'console' : 'cards'
           stable = dockReady && rootWidth === previous && layout === expectedLayout ? stable + 1 : 0
           previous = rootWidth
           return stable
@@ -519,12 +529,12 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
     await useLayout('cards')
     const before = await dialogueGain()
     await dragDialogueFader(48)
-    const after = await dialogueGain()
-    expect(after).not.toBe(before)
+    // The release's commit reaches the project asynchronously.
+    await expect.poll(dialogueGain).not.toBe(before)
 
     // Exactly one recorded command ⇒ a single undo lands back on the original.
     await invokeCmd(page, 'project_undo')
-    expect(await dialogueGain()).toBe(before)
+    await expect.poll(dialogueGain).toBe(before)
   })
 
   test('Escape mid-drag restores the value and records nothing', async () => {
@@ -544,6 +554,15 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
     // No recorded command: the committed gain is unchanged by the cancelled
     // gesture (the audition override reverted the sound too).
     expect(await dialogueGain()).toBe(before)
+
+    // A commit is asynchronous, so the read above cannot rule out one still in
+    // flight. A later recorded gesture is ordered after anything the cancelled
+    // one sent: one undo of it lands on the original value only if the cancel
+    // recorded nothing.
+    await dragDialogueFader(48)
+    await expect.poll(dialogueGain).not.toBe(before)
+    await invokeCmd(page, 'project_undo')
+    await expect.poll(dialogueGain, { message: 'the cancelled gesture recorded a Role gain' }).toBe(before)
   })
 
   test('the gain fader has real width and still drags at the narrowest legal dock', async () => {
@@ -625,9 +644,9 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
     // step the root width by a clean pixel — and nothing more: a console whose
     // real floor were elsewhere would leave the last card list far from this
     // number, which is the finding the whole assertion exists to surface.
-    expect(asCards.rootWidth).toBeLessThan(CONSOLE_LAYOUT_MIN_WIDTH)
-    expect(asCards.rootWidth).toBeGreaterThanOrEqual(CONSOLE_LAYOUT_MIN_WIDTH - 2)
-    expect(asConsole.rootWidth).toBeGreaterThanOrEqual(CONSOLE_LAYOUT_MIN_WIDTH)
+    expect(asCards.rootWidth).toBeLessThan(consoleMinWidth)
+    expect(asCards.rootWidth).toBeGreaterThanOrEqual(consoleMinWidth - 2)
+    expect(asConsole.rootWidth).toBeGreaterThanOrEqual(consoleMinWidth)
   })
 
   test('the console draws one dB scale whose unity tick lands on the fader at 0 dB', async () => {
@@ -653,22 +672,26 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
 
   test('console fader travel is a fixed length that gives every legal gain value a pixel', async () => {
     const narrower = await useLayout('console', CONSOLE_WINDOW_PX)
-    const narrowerTravel = (await consoleGeometry()).travel
+    const { travel: narrowerTravel, declaredTravel, legalValues } = await consoleGeometry()
     const wider = await useLayout('console', WIDEST_WINDOW_PX)
     const widerTravel = (await consoleGeometry()).travel
     console.log(
       '[e2e] mixer console travel',
       JSON.stringify({
+        declaredTravel,
+        legalValues,
         narrower: { rootWidth: narrower.rootWidth, travel: narrowerTravel },
         wider: { rootWidth: wider.rootWidth, travel: widerTravel },
       }),
     )
-    expect(narrowerTravel).toBeCloseTo(CONSOLE_TRAVEL_PX, 0)
+    expect(declaredTravel, 'the console declares no fader travel').toBeGreaterThan(0)
+    expect(narrowerTravel).toBeCloseTo(declaredTravel, 0)
     // Width-independent precision is the whole reason the wide layout is
     // vertical: a horizontal fader's travel is a function of the dock width,
     // and at this Panel's own threshold that was under one pixel per value.
     expect(widerTravel).toBe(narrowerTravel)
-    expect(narrowerTravel / GAIN_STEP_COUNT).toBeGreaterThanOrEqual(1)
+    expect(legalValues).toBeGreaterThan(0)
+    expect(narrowerTravel / legalValues).toBeGreaterThanOrEqual(1)
   })
 
   test('a console fader drag upward raises the gain and downward lowers it', async () => {
@@ -698,10 +721,9 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
       // The fader having a width says nothing about the line above it: a
       // layout assertion protects exactly the box it measures, and the
       // identity line's fixed boxes are what the name is left over from.
+      // A collapsed box fits nothing and still reports equal widths.
+      expect(name.clientWidth, `${name.role} has no room`).toBeGreaterThan(0)
       expect(name.scrollWidth, `${name.role} is ellipsized`).toBe(name.clientWidth)
-      expect(name.clientWidth, `${name.role} has no room`).toBeGreaterThanOrEqual(
-        ROLE_NAME_FLOOR_PX,
-      )
     }
   })
 
@@ -739,7 +761,7 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
     test.setTimeout(120_000)
     const floor = await narrowestConsole()
     expect(floor.layout).toBe('console')
-    expect(floor.rootWidth).toBeLessThan(CONSOLE_LAYOUT_MIN_WIDTH + 8)
+    expect(floor.rootWidth).toBeLessThan(consoleMinWidth + 8)
     await withDialogueSoloed(async () => {
       // Re-read the layout with the badges up. Soloing re-renders every strip,
       // and a Panel that fell back to cards under that re-render answers

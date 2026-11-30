@@ -6,7 +6,7 @@ import { AUTOMATIC_DISK_RANGE, DEFAULT_RESOURCE_POLICY, resolveResourcePolicy } 
 
 const addon = fileURLToPath(new URL('../../native/index.js', import.meta.url))
 
-test('IPC and native resource entries reject numeric truncation without creating leases', async ({}, testInfo) => {
+test('IPC and native resource entries reject numeric truncation', async ({}, testInfo) => {
   const { app, page } = await launchApp()
   try {
     const nativeResults = await app.evaluate((_electron, addon) => {
@@ -45,11 +45,9 @@ test('resource intent survives an application restart and defaults use the actua
   const userDataDir = tmpDir('weftcut-resource-restart-')
   let { app, page } = await launchApp({ userDataDir, locale: 'zh-CN' })
   try {
-    const host = await app.evaluate(async ({ app }) => {
+    const host = await app.evaluate(() => {
       const os = process.getBuiltinModule('os')
-      const info = await app.getGPUInfo('complete') as { gpuDevice?: Array<{ active?: boolean; vendorId?: number }> }
-      return { memoryMiB: os.totalmem() / 1048576, cores: os.availableParallelism(), platform: process.platform,
-        arch: process.arch, graphicsVendor: info.gpuDevice?.find(device => device.active)?.vendorId }
+      return { memoryMiB: os.totalmem() / 1048576, cores: os.availableParallelism() }
     })
     const initial = await invokeCmd<AppSettings>(page, 'app_settings_get')
     // Automatic temporary cache space follows the disk size measured by the app.
@@ -73,33 +71,43 @@ test('resource intent survives an application restart and defaults use the actua
     expect(high.resource_allocation).toEqual(resolveResourcePolicy(high.resource_policy!, host.memoryMiB, host.cores))
     expect(high.resource_allocation!.memory_mib).toBe(3072)
     expect(high.resource_allocation!.disk_cache_mib).toBe(1024)
+    await testInfo.attach('host-resource-allocation', { contentType: 'application/json', body: JSON.stringify({ host, initial: initial.resource_allocation, restored: restored.resource_allocation, high: high.resource_allocation }, null, 2) })
+  } finally { await app.close() }
+})
+
+// Calibration runs only on Windows; elsewhere the Performance pane says so.
+if (process.platform !== 'win32') test('off Windows, calibration is unavailable and the Performance pane says so', async ({}, testInfo) => {
+  const { app, page } = await launchApp({ locale: 'zh-CN' })
+  try {
+    const host = await app.evaluate(async ({ app }) => {
+      const info = await app.getGPUInfo('complete') as { gpuDevice?: Array<{ active?: boolean; vendorId?: number }> }
+      return { platform: process.platform, arch: process.arch, graphicsVendor: info.gpuDevice?.find(device => device.active)?.vendorId }
+    })
     const calibration = await page.evaluate(() => window.api.performanceCalibration.status())
-    if (host.platform !== 'win32') {
-      expect(calibration).toMatchObject({ available: false, unavailableReason: 'platform', running: false })
-      await page.locator('.startup-settings-toggle').click()
-      await page.getByRole('tab', { name: '性能', exact: true }).click()
-      const pane = page.locator('#settings-panel-performance')
-      if (host.platform === 'linux') {
-        // Wait for hardware discovery before checking absence: the initial
-        // loading render has not yet selected the platform-specific controls.
-        await expect(pane.getByRole('button', { name: '硬件诊断', exact: true })).toBeVisible()
-        await expect(pane.getByRole('button', { name: '进行基准测试', exact: true })).toHaveCount(0)
-        await expect(pane.getByRole('heading', { name: '本机性能测试（实验性）', exact: true })).toHaveCount(0)
-      } else {
-        await expect(pane.getByRole('button', { name: '进行基准测试', exact: true })).toBeDisabled()
-        await expect(pane.getByText('测试目前仅支持 Windows。', { exact: true })).toBeVisible()
-      }
-      const resources = await page.evaluate(() => window.api.performanceResources.info())
-      if (host.platform === 'darwin' && host.arch === 'arm64' && host.graphicsVendor === 0x106b) {
-        expect(resources.graphics?.memory_kind).toBe('unified')
-        expect(resources.graphics?.name).toBeTruthy()
-        await expect(pane.getByText(resources.graphics!.name!, { exact: true })).toBeVisible()
-        await expect(pane.getByText('图形内存', { exact: true })).toBeVisible()
-        await expect(pane.getByText('使用共享内存', { exact: true })).toBeVisible()
-      }
-      await page.screenshot({ path: testInfo.outputPath('platform-resource-settings.png'), animations: 'disabled' })
+    expect(calibration).toMatchObject({ available: false, unavailableReason: 'platform', running: false })
+    await page.locator('.startup-settings-toggle').click()
+    await page.getByRole('tab', { name: '性能', exact: true }).click()
+    const pane = page.locator('#settings-panel-performance')
+    if (host.platform === 'linux') {
+      // Wait for hardware discovery before checking absence: the initial
+      // loading render has not yet selected the platform-specific controls.
+      await expect(pane.getByRole('button', { name: '硬件诊断', exact: true })).toBeVisible()
+      await expect(pane.getByRole('button', { name: '进行基准测试', exact: true })).toHaveCount(0)
+      await expect(pane.getByRole('heading', { name: '本机性能测试（实验性）', exact: true })).toHaveCount(0)
+    } else {
+      await expect(pane.getByRole('button', { name: '进行基准测试', exact: true })).toBeDisabled()
+      await expect(pane.getByText('测试目前仅支持 Windows。', { exact: true })).toBeVisible()
     }
-    await testInfo.attach('host-resource-allocation', { contentType: 'application/json', body: JSON.stringify({ host, initial: initial.resource_allocation, restored: restored.resource_allocation, high: high.resource_allocation, calibration }, null, 2) })
+    const resources = await page.evaluate(() => window.api.performanceResources.info())
+    if (host.platform === 'darwin' && host.arch === 'arm64' && host.graphicsVendor === 0x106b) {
+      expect(resources.graphics?.memory_kind).toBe('unified')
+      expect(resources.graphics?.name).toBeTruthy()
+      await expect(pane.getByText(resources.graphics!.name!, { exact: true })).toBeVisible()
+      await expect(pane.getByText('图形内存', { exact: true })).toBeVisible()
+      await expect(pane.getByText('使用共享内存', { exact: true })).toBeVisible()
+    }
+    await page.screenshot({ path: testInfo.outputPath('platform-resource-settings.png'), animations: 'disabled' })
+    await testInfo.attach('host-calibration', { contentType: 'application/json', body: JSON.stringify({ host, calibration }, null, 2) })
   } finally { await app.close() }
 })
 
