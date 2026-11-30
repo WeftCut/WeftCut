@@ -259,6 +259,32 @@ describe("syncDescriptions", () => {
     expect(held("m-2")).toEqual(CACHE.segments);
   });
 
+  it("invalidates both purposes when the source is relinked or removed", async () => {
+    await syncDescriptions(new Map([["m-1", "a.mp4"]]));
+    await hydrateDescription("m-1", "shot");
+    mocks.getMediaDescription.mockResolvedValue(null);
+    await syncDescriptions(new Map([["m-1", "b.mp4"]]));
+    expect(held("m-1")).toBeNull();
+    expect(getDescriptionSegments("m-1", "shot")).toBeNull();
+    await hydrateDescription("m-1", "shot");
+    await syncDescriptions(new Map());
+    expect(held("m-1")).toBeUndefined();
+    expect(useDescriptionsStore.getState().shotContents.has("m-1")).toBe(false);
+  });
+
+  it("does not let an old shot read repopulate the cache after relinking", async () => {
+    await syncDescriptions(new Map([["m-1", "a.mp4"]]));
+    let settle!: (cache: DescriptionCache) => void;
+    mocks.getMediaDescription.mockReturnValueOnce(new Promise<DescriptionCache>((resolve) => { settle = resolve; }));
+    const pending = hydrateDescription("m-1", "shot");
+    mocks.getMediaDescription.mockResolvedValue(null);
+    await syncDescriptions(new Map([["m-1", "b.mp4"]]));
+    settle(CACHE);
+    await pending;
+    expect(getDescriptionSegments("m-1", "shot")).toBeNull();
+    expect(held("m-1")).toBeNull();
+  });
+
   // The subject read's own idempotence guard closes only once an answer has
   // landed, so the two paths need a guard that closes at the request.
   it("does not race the Panel's own read for the same source", async () => {
@@ -321,32 +347,6 @@ describe("resyncDescriptionsForView", () => {
     expect(held("m-1")).toBeNull();
     expect(getDescriptionSegments("m-1", "shot")).toBeNull();
     expect(mocks.getMediaDescription).toHaveBeenCalledTimes(4);
-  });
-
-  it("invalidates both purposes when the source is relinked or removed", async () => {
-    await syncDescriptions(new Map([["m-1", "a.mp4"]]));
-    await hydrateDescription("m-1", "shot");
-    mocks.getMediaDescription.mockResolvedValue(null);
-    await syncDescriptions(new Map([["m-1", "b.mp4"]]));
-    expect(held("m-1")).toBeNull();
-    expect(getDescriptionSegments("m-1", "shot")).toBeNull();
-    await hydrateDescription("m-1", "shot");
-    await syncDescriptions(new Map());
-    expect(held("m-1")).toBeUndefined();
-    expect(useDescriptionsStore.getState().shotContents.has("m-1")).toBe(false);
-  });
-
-  it("does not let an old shot read repopulate the cache after relinking", async () => {
-    await syncDescriptions(new Map([["m-1", "a.mp4"]]));
-    let settle!: (cache: DescriptionCache) => void;
-    mocks.getMediaDescription.mockReturnValueOnce(new Promise<DescriptionCache>((resolve) => { settle = resolve; }));
-    const pending = hydrateDescription("m-1", "shot");
-    mocks.getMediaDescription.mockResolvedValue(null);
-    await syncDescriptions(new Map([["m-1", "b.mp4"]]));
-    settle(CACHE);
-    await pending;
-    expect(getDescriptionSegments("m-1", "shot")).toBeNull();
-    expect(held("m-1")).toBeNull();
   });
 
   it("drops what is held and reads every source again", async () => {

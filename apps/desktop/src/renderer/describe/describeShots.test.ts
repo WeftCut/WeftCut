@@ -133,6 +133,15 @@ describe("describeShotRows", () => {
     expect(useDescriptionsStore.getState().batch).toBeNull();
   });
 
+  it("stops a sweep when a shot's job is cancelled", async () => {
+    mocks.describeClip
+      .mockResolvedValueOnce(answer("a hallway"))
+      .mockRejectedValueOnce(new ComputeCancelledError("job-4"));
+    await describeShotRows([shot(0), shot(1), shot(2)], SUBJECT);
+    expect(mocks.describeClip).toHaveBeenCalledTimes(2);
+    expect(useDescriptionsStore.getState().batch).toBeNull();
+  });
+
   // A cancel that outlived its sweep would silently kill the next one's first
   // shot — which is why the request is cleared on the way out AND on the way in.
   it("does not carry a cancel into the next pass", async () => {
@@ -245,14 +254,5 @@ describe("describeOneShot", () => {
     });
     expect(useDescriptionsStore.getState().errors.shot).toBe("");
     expect(useDescriptionsStore.getState().describing).toBeNull();
-  });
-
-  it("stops a sweep when a shot's job is cancelled", async () => {
-    mocks.describeClip
-      .mockResolvedValueOnce(answer("a hallway"))
-      .mockRejectedValueOnce(new ComputeCancelledError("job-4"));
-    await describeShotRows([shot(0), shot(1), shot(2)], SUBJECT);
-    expect(mocks.describeClip).toHaveBeenCalledTimes(2);
-    expect(useDescriptionsStore.getState().batch).toBeNull();
   });
 });

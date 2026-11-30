@@ -151,8 +151,8 @@ describe("describeForSelection", () => {
   // A greyed row still has to be able to say which clip it meant, so the target
   // answers whatever the verdict is.
   it("names the primary layer even when the gesture is not live", () => {
-    setLayerSelection("l-fast", ["l-fast"]);
-    expect(describeForSelection()).toBe("describe");
-    expect(describeTarget()?.id).toBe("l-fast");
+    setLayerSelection("l-audio", ["l-audio"]);
+    expect(describeForSelection()).toBe("needs_video_kind");
+    expect(describeTarget()?.id).toBe("l-audio");
   });
 });

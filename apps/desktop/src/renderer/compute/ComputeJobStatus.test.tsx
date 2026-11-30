@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@/bridge/ipc", () => ({ invoke: mocks.invoke }));
 
 import { ComputeJobStatus } from "./ComputeJobStatus";
-import { STALL_AFTER_MS, type ComputeJobSubject } from "./computeJobView";
+import { formatComputeDuration, STALL_AFTER_MS, type ComputeJobSubject } from "./computeJobView";
 import type { ComputePhase, ComputeTool } from "../ipc";
 
 const NOW = Date.parse("2026-10-18T12:00:00Z");
@@ -79,7 +79,7 @@ describe("ComputeJobStatus — working", () => {
     expect(status().querySelector(".compute-job-stalled")).toBeNull();
     act(() => { vi.advanceTimersByTime(3000); });
     expect(status().classList.contains("is-stalled")).toBe(true);
-    expect(screen.getByText("No progress for 1m 31s")).toBeTruthy();
+    expect(screen.getByText(`No progress for ${formatComputeDuration(i18n.t, STALL_AFTER_MS + 1000)}`)).toBeTruthy();
     // A count change moves phase_since: progress again.
     rerender(<ComputeJobStatus job={job({ kind: "loading_model" }, { phase_since: new Date(Date.now()).toISOString() })} />);
     expect(status().querySelector(".compute-job-stalled")).toBeNull();
