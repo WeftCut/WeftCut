@@ -32,6 +32,10 @@ const current = (frame: number, scaleDiv: MotifReaderDiv = 1) =>
   acquireMotifFrame(desc('long', frame), { scaleDiv, priority: 'current', signal: new AbortController().signal }).lease;
 /** Lookahead captures the send window keeps in main at once. */
 const sendWindow = MOTIF_TUNING_DEFAULTS.captureRequests;
+/** Saved-frame reads the scheduler runs at once. */
+const readSlots = motifTuning().readsInFlight;
+/** The frames one batch of read slots takes, from `first` on. */
+const readWindow = (first: number) => Array.from({ length: readSlots }, (_, i) => first + i);
 let cleanup: (() => void)[];
 let captures: {
   request: MotifCaptureRequest; answer: (reply: MotifCaptureReply) => void;
@@ -88,12 +92,12 @@ function warm(keys = ['long']) {
   return { ...h, specs };
 }
 
-it('pipelines three saved frames of an incomplete long Motif without capture', async () => {
+it('pipelines one saved frame per read slot of an incomplete long Motif without capture', async () => {
   sharedBakedKeyIndex.restoreFrames('long', new Set(Array.from({ length: 100 }, (_, i) => i)));
   read.mockImplementation(() => new Promise(resolve => { cleanup.push(() => resolve(bitmap())); }));
   warm();
   await settle();
-  expect(read.mock.calls.map(([, frame]) => frame)).toEqual([0, 1, 2]);
+  expect(read.mock.calls.map(([, frame]) => frame)).toEqual(readWindow(0));
   expect(captureMotif).not.toHaveBeenCalled();
 });
 
@@ -165,23 +169,23 @@ it('retries a failed disk read only after main publishes repaired coverage', asy
 });
 
 it('reads saved frames beyond several missing frames while captures are slow', async () => {
-  sharedBakedKeyIndex.restoreFrames('long', new Set([3, 4, 5, 6, 7]));
+  sharedBakedKeyIndex.restoreFrames('long', new Set(readWindow(3).concat(3 + readSlots, 4 + readSlots)));
   read.mockImplementation((_key, frame) => {
     if (frame < 3) return Promise.resolve(null);
     return new Promise(resolve => { cleanup.push(() => resolve(bitmap())); });
   });
   warm();
   await settle();
-  expect(read.mock.calls.map(([, frame]) => frame)).toEqual([3, 4, 5]);
+  expect(read.mock.calls.map(([, frame]) => frame)).toEqual(readWindow(3));
   expect(captureMotif).toHaveBeenCalledTimes(sendWindow);
 });
 
 it('an uncached sibling does not reduce saved-frame read concurrency', async () => {
-  sharedBakedKeyIndex.restoreFrames('long', new Set([0, 1, 2, 3, 4]));
+  sharedBakedKeyIndex.restoreFrames('long', new Set(readWindow(0).concat(readSlots, readSlots + 1)));
   read.mockImplementation(() => new Promise(resolve => { cleanup.push(() => resolve(bitmap())); }));
   warm(['cold', 'long']);
   await settle();
-  expect(read.mock.calls).toEqual([['long', 0, 1, {}], ['long', 1, 1, {}], ['long', 2, 1, {}]]);
+  expect(read.mock.calls).toEqual(readWindow(0).map(frame => ['long', frame, 1, {}]));
   expect(captureMotif).toHaveBeenCalledTimes(sendWindow);
 });
 
@@ -263,7 +267,8 @@ it('a playhead that passes a lookahead capture demotes it in main, and a seek ba
   h.set([spec('long', 0, 1_000, 2)]);
   h.callbacks.shift()!();
   await settle();
-  expect(captures.map(call => [call.request.address!.frame, call.request.priority])).toEqual([[0, 'ahead'], [1, 'ahead']]);
+  expect(captures.map(call => [call.request.address!.frame, call.request.priority]))
+    .toEqual(Array.from({ length: sendWindow }, (_, frame) => [frame, 'ahead']));
   h.set([spec('long', 1, 1_000, 2)]);
   await settle();
   expect(vi.mocked(captures[0]!.setPriority).mock.calls).toEqual([['background']]);
@@ -286,14 +291,14 @@ it('seek cancels queued old-window work and closes late admitted results', async
   await settle();
   h.set([spec('long', 100)]);
   h.callbacks.shift()!();
-  finish.slice(0, 3).forEach(fn => fn());
+  finish.slice(0, readSlots).forEach(fn => fn());
   await settle();
-  expect(read.mock.calls.map(([, frame]) => frame)).toEqual([0, 1, 2, 100, 101, 102]);
-  expect(values.slice(0, 3).every(value => vi.mocked(value.close).mock.calls.length === 1)).toBe(true);
+  expect(read.mock.calls.map(([, frame]) => frame)).toEqual([...readWindow(0), ...readWindow(100)]);
+  expect(values.slice(0, readSlots).every(value => vi.mocked(value.close).mock.calls.length === 1)).toBe(true);
   h.prewarmer.dispose();
-  finish.slice(3).forEach(fn => fn());
+  finish.slice(readSlots).forEach(fn => fn());
   await settle();
-  expect(read).toHaveBeenCalledTimes(6);
+  expect(read).toHaveBeenCalledTimes(2 * readSlots);
   expect(sharedMotifFrameCache.size()).toBe(0);
   expect(captureMotif).not.toHaveBeenCalled();
 });
@@ -311,7 +316,7 @@ it('current demand promotes a queued lookahead read without acquiring it twice',
   await settle();
   finish.get(0)!();
   await settle();
-  expect(read.mock.calls.map(([, frame]) => frame)).toEqual([0, 1, 2, 9]);
+  expect(read.mock.calls.map(([, frame]) => frame)).toEqual([...readWindow(0), 9]);
   finish.get(9)!();
   (await shown).release();
   await settle();

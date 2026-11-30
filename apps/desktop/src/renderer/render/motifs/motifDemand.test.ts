@@ -240,7 +240,8 @@ describe('planMotifDemand', () => {
     const holes = lookahead(summary, 0, { scaleDiv: 2, budget });
     expect(holes).toHaveLength(4);
     expect(holes.every(t => t.scaleDiv === 2)).toBe(true);
-    expect(lookahead(summary, 0, { scaleDiv: 2, budget, complete: () => true }).length).toBeGreaterThanOrEqual(13);
+    const savedFrameBytes = Math.ceil(renderW / 2) * Math.ceil(renderH / 2) * 4;
+    expect(lookahead(summary, 0, { scaleDiv: 2, budget, complete: () => true })).toHaveLength(Math.floor(capBytes / savedFrameBytes));
   });
 });
 
@@ -354,7 +355,8 @@ describe('planMotifPresence', () => {
       as(motif('later', 1_800_000, 4_000_000), 'text-fx'),
     ])] } });
     expect(ids(presence(summary, 600_000))).toEqual({ visible: ['countdown'], next: 'lower-third' });
-    expect(presence(summary, 600_000).next).toMatchObject({ inMs: 600, width: 1280, height: 320 });
+    const [thirdW, thirdH] = getMotif('lower-third')!.manifest.size;
+    expect(presence(summary, 600_000).next).toMatchObject({ inMs: 600, width: thirdW, height: thirdH });
     expect(presence(summary, 600_000).visible[0]!.contentHash).toBe(getMotif('countdown')!.manifest.content_hash ?? '');
     // Beyond the lookahead, nothing is next.
     expect(ids(presence(summary, 600_000, 500_000))).toEqual({ visible: ['countdown'], next: null });

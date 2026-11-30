@@ -31,7 +31,6 @@ const args = { motifId: 'm', tSec: 0, propsJson: '{}', width: 2, height: 2, cont
 const capture = (request: Partial<MotifCaptureRequest> = {}) => captureMotif({ ...args, priority: 'current', address: cache, ...request });
 const unaddressed = () => captureMotif({ ...args, priority: 'current' });
 const controls = () => requests.filter(r => r.control).map(r => r.control);
-const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('captureMotif', () => {
   it('sends the request as given, each with its own request id', async () => {
@@ -71,13 +70,15 @@ describe('captureMotif', () => {
   });
 
   it('sends no control after the reply', async () => {
-    replies = [{ bitmap: { width: 2 } }];
+    replies = [{ bitmap: { width: 2 } }, { bitmap: { width: 2 } }];
     const call = capture();
     await call.reply;
     call.setPriority('background');
     call.cancel();
-    await settle();
-    expect(controls()).toEqual([]);
+    // The port is FIFO: once a later capture is answered, the preload has seen
+    // every message sent before it.
+    await capture().reply;
+    expect(requests.map(r => (r.control ? 'control' : 'capture'))).toEqual(['capture', 'capture']);
   });
 
   it('a capture that times out withdraws itself from main', async () => {
