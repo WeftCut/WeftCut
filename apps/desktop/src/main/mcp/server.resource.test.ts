@@ -12,6 +12,7 @@ import { recordDerivativeJob, resetDerivativeJobs } from '../state/derivative-jo
 import { createActor } from '../state/actor'
 import { uuidV7Gen } from '../state/ids'
 import { blankProject, rootComposition } from '../state/model'
+import { EFFECT_KINDS, effectParamDefault, effectParamSpecs } from '../../shared/effects/params'
 
 // A still's thumbnail goes through Electron's image decoder. Unit jobs install
 // no Electron binary, and loading `electron` without one downloads it
@@ -91,13 +92,22 @@ describe('handleReadResource', () => {
     expect(spy.mock.calls[0][0]).toBe('project://compiled')
     expect(JSON.parse(spy.mock.calls[0][1] as string).project.project_id).toBe(ts.actor.snapshot().project_id)
   })
-  it('forwards media://{id} with the resolved MediaItem (null when absent)', async () => {
+  it('forwards a media://{id}/thumbnail read of an id the pool lacks with a null MediaItem', async () => {
     const ts = tsHostStub()
     const spy = vi.fn(async (_u: string, _s?: string) => '{"ok":true,"result":{"contents":[]}}')
     await handleReadResource(fakeBackend(spy), () => ts, 'media://gone/thumbnail')
     const injected = JSON.parse(spy.mock.calls[0][1] as string)
     expect('media' in injected).toBe(true)
     expect(injected.media).toBeNull()
+  })
+  it('forwards a media://{id}/thumbnail read of a pooled video with its MediaItem from the pool', async () => {
+    const ts = tsHostStub()
+    const VID = '00000000-0000-0000-0000-0000000000ae'
+    ts.actor.dispatch('add_media_item', { media: mediaItemTemplate(VID, 'Video', 4_000_000) })
+    const spy = vi.fn(async (_u: string, _s?: string) => '{"ok":true,"result":{"contents":[]}}')
+    await handleReadResource(fakeBackend(spy), () => ts, `media://${VID}/thumbnail`)
+    expect(spy.mock.calls[0][0]).toBe(`media://${VID}/thumbnail`)
+    expect(JSON.parse(spy.mock.calls[0][1] as string).media).toEqual(ts.actor.snapshot().media_pool[VID])
   })
   // media://{id}/description is the READ half of the description cache key, and
   // the tool is the write half (`server.flip.test.ts`). One provider fills both,
@@ -229,12 +239,23 @@ describe('one media item as a resource', () => {
     expect(client.getServerCapabilities()?.resources).toMatchObject({ listChanged: true })
   })
 
-  it('read_project view media with an id reads the same card', async () => {
+  it('read_project view media with an id answers that item\'s card, named by media_id and label', async () => {
     const ts = pooled()
     const r = ts.actor.mcpCall('read_project', JSON.stringify({ view: 'media', id: MID }))
     if (!r.ok) throw new Error(r.error.message)
     const text = (r.result.content[0] as { text: string }).text
     expect(JSON.parse(text)).toMatchObject({ media_id: MID, label: 'Interview A' })
+  })
+
+  it('read_project view media with an id reads the same card media://{id} serves', async () => {
+    const ts = pooled()
+    const track = rootComposition(ts.actor.snapshot()).tracks[0].id
+    expect(ts.actor.dispatch('add_layer', { kind: 'video', track, media: MID, src_in_us: 0, src_out_us: 2_000_000, t_start_us: 0, t_end_us: 2_000_000 }).ok).toBe(true)
+    const r = ts.actor.mcpCall('read_project', JSON.stringify({ view: 'media', id: MID }))
+    if (!r.ok) throw new Error(r.error.message)
+    const view = JSON.parse((r.result.content[0] as { text: string }).text)
+    const card = JSON.parse(contents(await handleReadResource(fakeBackend(async () => { throw new Error('no backend') }), () => ts, `media://${MID}`))[0].text)
+    expect(view).toEqual(card)
   })
 })
 
@@ -301,9 +322,20 @@ describe('effects://catalog: the effect vocabulary is readable, not learned from
     ts.mcpCall = (n: string, a: string) => ts.actor.mcpCall(n, a)
     const out = await handleReadResource(fakeBackend(async () => { throw new Error('no backend') }), () => ts, 'effects://catalog')
     const body = JSON.parse(contents(out)[0].text) as { kinds: Array<{ kind: string; target: string; params: Record<string, { default: number; range: [number, number] }> }>; param_key: string }
-    const blur = body.kinds.find((k) => k.kind === 'blur')!
-    expect(blur.target).toBe('visual')
-    expect(blur.params.strength).toEqual({ default: 8, range: [0, 100] })
+    // What is advertised is what the parser accepts: the kinds, and each
+    // param's range and default, from the catalogs it refuses against.
+    expect(body.kinds.map((k) => k.kind)).toEqual([...EFFECT_KINDS])
+    for (const k of body.kinds) {
+      const specs = effectParamSpecs(k.kind)!
+      expect(Object.keys(k.params), k.kind).toEqual(Object.keys(specs))
+      for (const [key, spec] of Object.entries(specs)) {
+        expect(k.params[key]!.range, `${k.kind}.${key}`).toEqual(spec.range)
+        const d = effectParamDefault(k.kind, key)
+        if (d === null) expect(k.params[key], `${k.kind}.${key}`).not.toHaveProperty('default')
+        else expect(k.params[key]!.default, `${k.kind}.${key}`).toBe(d)
+      }
+    }
+    expect(body.kinds.find((k) => k.kind === 'blur')!.target).toBe('visual')
     const denoise = body.kinds.find((k) => k.kind.startsWith('audio.'))!
     expect(denoise.target).toBe('audio')
     expect(Object.keys(denoise.params).length).toBeGreaterThan(0)

@@ -7,7 +7,7 @@
 // is read (ME18: no catalog listing).
 import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { decodePng, encodePng } from './motifSheet'
+import { decodePng, encodePng, SHEET_LABEL_PX, SHEET_MAX_COLUMNS } from './motifSheet'
 
 /** A capture of the size it was asked for, one colour, as base64 PNG. */
 function frame(args: { width: number; height: number; scale?: number }): string {
@@ -74,24 +74,29 @@ describe('preview_motif renders what add_layers would place', () => {
       motifId: 'lower-third', tSec: 1, width: 1920, height: 1080, scale: 1 / 3, contentHash: 'rev-1',
       propsJson: JSON.stringify({ subtitle: 'Role', title: 'Name Surname' }),
     }))
-    expect(record(out)).toMatchObject({ motif_id: 'lower-third', revision: 'rev-1', canvas: [1920, 1080], image: [640, 360], local_t_s: [1], sheet: { width: 640, height: 386, columns: 1 } })
+    expect(record(out)).toMatchObject({ motif_id: 'lower-third', revision: 'rev-1', canvas: [1920, 1080], image: [640, 360], local_t_s: [1], sheet: { width: 640, height: 360 + SHEET_LABEL_PX, columns: 1 } })
     // ME18: no catalog listing, one read.
     expect(reads).toEqual(['read_motif'])
   })
 
   it('every time lands on one labelled contact sheet, in order, up to four columns (ME6)', async () => {
     capture.mockClear()
-    const times = [0, 0.5, 1, 2, 3, 4.5]
+    // More times than fit on one row, so the sheet wraps.
+    const times = Array.from({ length: SHEET_MAX_COLUMNS + 2 }, (_, i) => i * 0.75)
     const out = await preview({ motif_id: 'lower-third', local_t_s: times }) as Res
     expect(out.content.filter((c) => c.type === 'image')).toHaveLength(1)
     expect(capture.mock.calls.map((c) => (c[0] as unknown as { tSec: number }).tSec)).toEqual(times)
-    expect(record(out).sheet).toEqual({ width: 4 * 640, height: 2 * (360 + 26), columns: 4 })
+    const cellH = 360 + SHEET_LABEL_PX
+    expect(record(out).sheet).toEqual({ width: SHEET_MAX_COLUMNS * 640, height: 2 * cellH, columns: SHEET_MAX_COLUMNS })
     const sheet = sheetOf(out)
-    expect([sheet.width, sheet.height]).toEqual([2560, 772])
-    // A cell keeps the frame's own pixels under its label strip.
+    expect([sheet.width, sheet.height]).toEqual([SHEET_MAX_COLUMNS * 640, 2 * cellH])
+    // A cell keeps the frame's own pixels under its label strip, which never paints over them.
     const at = (x: number, y: number) => Array.from(sheet.pixels.subarray((y * sheet.width + x) * 4, (y * sheet.width + x) * 4 + 4))
-    expect(at(700, 26 + 10)).toEqual([200, 200, 200, 200])
-    expect(at(700 + 200, 2)).toEqual([30, 30, 30, 255])
+    const framePixel = [200, 200, 200, 200]
+    expect(at(640 + 60, SHEET_LABEL_PX)).toEqual(framePixel)
+    expect(at(640 + 60, cellH + SHEET_LABEL_PX)).toEqual(framePixel)
+    expect(at(640 + 200, 2)).not.toEqual(framePixel)
+    expect(at(640 + 200, SHEET_LABEL_PX - 1)).not.toEqual(framePixel)
   })
 
   it('a requested size scales the whole canvas to fit; it never crops', async () => {

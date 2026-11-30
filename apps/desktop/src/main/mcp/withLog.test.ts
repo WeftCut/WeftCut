@@ -122,10 +122,12 @@ describe('every MCP tool reaches the LogBus', () => {
     // Canary for the derivation above: this tool belongs to no name set, so a
     // union rebuilt from the sets alone silently stops covering it.
     expect(EVERY_TOOL).toContain('preview_motif')
+    // The clock never reaches the slow-op threshold, so a call is one row
+    // however long the runner takes; the slow path has its own cases below.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     for (const name of EVERY_TOOL) {
       const { entries, deps } = collector()
       await decoratedCallTool(deps)(name)
-      // One row, not two: a call this fast never reaches the Started threshold.
       expect(entries.length, name).toBe(1)
       expect(entries[0].category.kind, name).toBe('Mcp')
       expect(entries[0].source, name).toEqual({ kind: 'Agent', client: 'mcp' })
@@ -160,6 +162,8 @@ function spyRegistrations(): Map<unknown, (req: unknown, extra: unknown) => Prom
 
 describe('all six request handlers are decorated', () => {
   it('every schema is registered and every registered handler emits', async () => {
+    // A frozen clock keeps every handler under the slow-op threshold: one row each.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const registered = spyRegistrations()
     const { entries, deps } = collector()
     buildMcpServer(fakeBackend(), { log: deps })
