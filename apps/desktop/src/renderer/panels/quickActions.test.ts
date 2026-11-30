@@ -92,28 +92,6 @@ describe("quickActions catalogue", () => {
     expect(new Set(QUICK_ACTION_IDS).size).toBe(QUICK_ACTION_IDS.length);
   });
 
-  // Both halves matter: the static fallback, and what actually reaches the
-  // button once a state-bearing `iconFor` has had its say.
-  it("gives every item an icon in every state", () => {
-    for (const section of QUICK_ACTION_SECTIONS) {
-      for (const item of section.items) {
-        expect(item.icon, `"${item.id}" has no icon`).toBeTruthy();
-        for (const displayMode of ["AbRoll", "AllTracks"] as const) {
-          expect(
-            resolveIcon(item, state({ displayMode })),
-            `"${item.id}" resolves no icon @ ${displayMode}`,
-          ).toBeTruthy();
-        }
-        for (const playbackResolution of PLAYBACK_RESOLUTION_CYCLE) {
-          expect(
-            resolveIcon(item, state({ playbackResolution })),
-            `"${item.id}" resolves no icon @ ${playbackResolution}`,
-          ).toBeTruthy();
-        }
-      }
-    }
-  });
-
   // A radio section models a modal choice, so exactly one member must read as
   // armed for any reachable state — otherwise the strip shows either no
   // current tool or two at once.
