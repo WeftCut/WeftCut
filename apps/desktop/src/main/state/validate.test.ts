@@ -96,7 +96,7 @@ describe('validate', () => {
     root(r).links = [{ id: 'g1', members: ['a', 'b'] }, { id: 'g2', members: ['a', 'b'] }]; expectRule(r, 'LayerInMultipleLinks')
   })
 
-  it('does NOT reject out-of-range keyframes (intentional, validate.rs:495-509)', () => {
+  it('does NOT reject out-of-range keyframes (intentional, see validateLayerParams)', () => {
     const p = blankProject(seededGen(), 't')
     const l = colorLayer('a', 0, 100_000)
     ;(l.params as any).color = { mode: 'Keyframed', extrapolate: { before: 'Hold', after: 'Hold' }, value: [{ id: 'k', t_us: -50_000, value: { r: 1, g: 2, b: 3, a: 4 }, in: { x: 2 / 3, y: 2 / 3, mode: 'Free' }, out: { x: 1 / 3, y: 1 / 3, mode: 'Free' }, continuity: 'Broken', segment: { kind: 'Linear' } }] }
@@ -184,7 +184,7 @@ describe('validate — frame-grid backstop', () => {
     expectRule(withAudio([audioLayer('a', 'm', f(0), f(31)), audioLayer('b', 'm', f(30), f(60))]), 'LayerOverlap')
   })
 
-  it('accepts canonical endpoints at a fractional rate and rejects the neighbouring µs', () => {
+  it('accepts canonical endpoints at a fractional rate; an off-grid duration is refused before its layers', () => {
     // At 30000/1001 frame 1 is 33_367 µs, not 33_366 — the divergence that makes a
     // hand-computed grid wrong.
     const p = blankProject(seededGen(), 't')
@@ -197,6 +197,20 @@ describe('validate — frame-grid backstop', () => {
     root(q).duration_us = 33_366
     root(q).tracks[0].layers = [colorLayer('a', 0, 33_366)]
     expectRule(q, 'OffGridTime') // composition duration is checked first
+  })
+
+  it('rejects a layer end one µs short of a frame at a fractional rate, naming that frame', () => {
+    const fps = { num: 30000, den: 1001 }
+    const p = blankProject(seededGen(), 't')
+    root(p).fps = fps
+    root(p).duration_us = timeUsAtFrame(2, fps.num, fps.den)
+    const frame1 = timeUsAtFrame(1, fps.num, fps.den)
+    root(p).tracks[0].layers = [colorLayer('a', 0, frame1 - 1)]
+    try { validate(p); throw new Error('expected OffGridLayerBoundary, but validate passed') }
+    catch (e) {
+      if (!isValidationFailure(e)) throw e
+      expect(e.err).toEqual({ rule: 'OffGridLayerBoundary', layer: 'a', field: 't_end_us', t: frame1 - 1, fps, grid: 'frame', snap_to: frame1 })
+    }
   })
 
   it('rejects a negative t_start_us as a BOUNDS failure, not an off-grid one', () => {
