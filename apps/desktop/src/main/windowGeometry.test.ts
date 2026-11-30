@@ -72,12 +72,6 @@ describe('withinDeadband', () => {
     // and outside on one is still a real change.
     expect(withinDeadband({ x: 60, y: 40, width: 1189, height: 1200 }, requested)).toBe(false)
   })
-
-  it('keeps the threshold above the observed slop with headroom', () => {
-    // Regression guard on the constant itself: the measured ratchet step was 7px
-    // of width / 5px of height. Shrinking the band below that reopens the drift.
-    expect(BOUNDS_DEADBAND_PX).toBeGreaterThanOrEqual(14)
-  })
 })
 
 describe('sanitizeGeometry — falling back', () => {

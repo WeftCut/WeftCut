@@ -58,6 +58,10 @@ describe("vlm-config store", () => {
   it("backfills auto for a wrong-typed / unrecognized preferred_engine", () => {
     expect(store({ [PATH]: '{ "preferred_engine": true }' }).get().preferred_engine).toBe("auto");
     expect(store({ [PATH]: '{ "preferred_engine": "bogus" }' }).get().preferred_engine).toBe("auto");
+    // "cloud" is what a config written before the cloud backend was removed
+    // holds: it must degrade like any other unknown tag, not survive as one no
+    // resolver knows.
+    expect(store({ [PATH]: '{ "preferred_engine": "cloud", "local": {} }' }).get().preferred_engine).toBe("auto");
   });
 
   it("corrupt JSON degrades to defaults", () => {
@@ -101,14 +105,6 @@ describe("vlm-config store", () => {
     });
     s.apply({ endpoint: null });
     expect(createVlmConfigStore({ fs, path: PATH, dir: DIR }).get().endpoint).toBeUndefined();
-  });
-
-  // A `preferred_engine` of "cloud" is what a config written before the cloud
-  // backend was removed holds. It must degrade to "auto", not survive as a tag
-  // no resolver knows.
-  it("degrades a retired preferred_engine tag to auto", () => {
-    const s = store({ [PATH]: '{ "preferred_engine": "cloud", "local": {} }' });
-    expect(s.get().preferred_engine).toBe("auto");
   });
 
   it("never reads a legacy plaintext endpoint api_key back into the config", () => {
