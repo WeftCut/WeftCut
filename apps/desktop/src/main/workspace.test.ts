@@ -7,38 +7,51 @@ import {
   type WorkspaceDocument,
 } from '../shared/workspace'
 
-/** In-memory fs + a manual timer so debounce/flush are deterministic. A
- *  monotonic id counter makes created profile ids predictable. */
+/** In-memory fs + a manual timer so debounce/flush are deterministic. The timer
+ *  keeps every callback not yet cleared, so a timer the store forgot to clear
+ *  still fires. A monotonic id counter makes created profile ids predictable. */
 function harness() {
+  const path = '/cfg/workspaces.json'
   const vfs: Record<string, string> = {}
   const dirs = new Set<string>()
+  let landed = 0
   const fs: WorkspaceFs = {
     exists: (p) => Object.prototype.hasOwnProperty.call(vfs, p) || dirs.has(p),
     readFile: (p) => {
       if (!Object.prototype.hasOwnProperty.call(vfs, p)) throw new Error(`enoent: ${p}`)
       return vfs[p]!
     },
-    writeFile: (p, t) => { vfs[p] = t },
-    rename: (a, b) => { vfs[b] = vfs[a]!; delete vfs[a] },
+    writeFile: (p, t) => {
+      if (p === path) landed++
+      vfs[p] = t
+    },
+    rename: (a, b) => {
+      if (b === path) landed++
+      vfs[b] = vfs[a]!
+      delete vfs[a]
+    },
     mkdirp: (d) => { dirs.add(d) },
   }
-  let scheduled: (() => void) | null = null
+  const live = new Map<number, () => void>()
   let sets = 0
-  let clears = 0
   const timer: WorkspaceTimer = {
-    set: (cb) => { sets++; scheduled = cb; return { id: sets } },
-    clear: () => { clears++; scheduled = null },
+    set: (cb) => { sets++; live.set(sets, cb); return sets },
+    clear: (handle) => { live.delete(handle as number) },
   }
   let ids = 0
-  const path = '/cfg/workspaces.json'
   const store = createWorkspaceStore({ fs, path, dir: '/cfg', timer, newId: () => `ws-${++ids}` })
   return {
     store,
     vfs,
     path,
-    fireTimer: () => { const cb = scheduled; scheduled = null; cb?.() },
-    hasPending: () => scheduled !== null,
-    counts: () => ({ sets, clears }),
+    fireTimer: () => {
+      const due = [...live.values()]
+      live.clear()
+      for (const cb of due) cb()
+    },
+    hasPending: () => live.size > 0,
+    /** Documents that reached `path`, by a direct write or an atomic promote. */
+    writesLanded: () => landed,
     onDisk: () => JSON.parse(vfs[path]!) as WorkspaceDocument,
   }
 }
@@ -101,12 +114,13 @@ describe('createWorkspaceStore current-layout autosave', () => {
   })
 
   it('coalesces rapid writes: the last value wins and only one write lands', () => {
-    const { store, fireTimer, counts, onDisk } = harness()
+    const { store, fireTimer, writesLanded, onDisk } = harness()
     store.setCurrent({ n: 1 })
     store.setCurrent({ n: 2 })
     store.setCurrent({ n: 3 })
-    expect(counts().clears).toBe(2)
+    expect(writesLanded()).toBe(0)
     fireTimer()
+    expect(writesLanded()).toBe(1)
     expect(activeWorkspaceProfile(onDisk()).current).toEqual({ n: 3 })
   })
 
@@ -179,8 +193,10 @@ describe('createWorkspaceStore profile CRUD', () => {
   })
 
   it('setActive with an unknown id falls back to Editing', () => {
-    const { store } = harness()
+    const { store, onDisk } = harness()
+    store.createProfile('Cutting', null) // active = ws-1
     expect(store.setActive('does-not-exist').activeId).toBe(EDITING_WORKSPACE_ID)
+    expect(onDisk().activeId).toBe(EDITING_WORKSPACE_ID)
   })
 
   it('renames a custom profile but refuses to rename Editing', () => {

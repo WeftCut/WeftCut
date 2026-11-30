@@ -91,7 +91,8 @@ describe('AgentPanel', () => {
     expect(live.textContent).toBe('Cut interview')
     expect(live.title).toBe('Client · Cut interview')
     expect(within(row).getByRole('button', { name: 'MCP status unavailable' })).toBeTruthy()
-    expect(document.querySelectorAll('.agent-session-header, .agent-connection-header')).toHaveLength(0)
+    expect(document.querySelectorAll('.agent-status-row')).toHaveLength(1)
+    expect(screen.getAllByRole('status'), 'no second row repeats the session').toEqual([live])
     fireEvent.click(within(row).getByRole('button', { name: 'End work session' }))
     await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('agent_session_end'))
     act(() => useAgentActivity.getState().receive({ ...useAgentActivity.getState().snapshot!, revision: 2, session: null, sessions: [{ ...session, ended_at: 'now', end_reason: 'user' }] }))
@@ -326,8 +327,8 @@ describe('AgentPanel Tacks tab', () => {
       { tack_ids: ['t1'], status: 'resolved' }, { tack_ids: ['t1'], status: 'dismissed' }, { tack_ids: ['t2'], status: 'open' }]))
     // The group resolves its open tacks at once, and clears only its closed ones.
     fireEvent.click(screen.getByRole('button', { name: 'Resolve all' }))
-    await vi.waitFor(() => expect(calls('agent_tacks_set_status')).toContainEqual({ tack_ids: ['t1'], status: 'resolved' }))
-    expect(calls('agent_tacks_set_status')).toHaveLength(4)
+    await vi.waitFor(() => expect(calls('agent_tacks_set_status')).toHaveLength(4))
+    expect(calls('agent_tacks_set_status').at(-1)).toEqual({ tack_ids: ['t1'], status: 'resolved' })
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
     await vi.waitFor(() => expect(calls('agent_tacks_delete')).toEqual([{ tack_ids: ['t2'] }]))
   })
@@ -474,6 +475,10 @@ describe('AgentPanel Tacks tab', () => {
     fireEvent.change(box, { target: { value: 'Kept' } })
     fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
     await vi.waitFor(() => expect(calls('agent_tacks_reply')).toHaveLength(2))
+    // The refused send has settled once Send is enabled again, or once the
+    // draft is gone (an empty draft keeps Send disabled).
+    const send = within(row).getByRole('button', { name: 'Send' }) as HTMLButtonElement
+    await vi.waitFor(() => expect(box.value === '' || !send.disabled).toBe(true))
     expect(box.value).toBe('Kept')
   })
 })
