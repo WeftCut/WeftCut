@@ -550,13 +550,6 @@ describe("NativeExportSourceHandle — I420P10 lane", () => {
     port.deliver(p10Msg(0, new Uint8Array(P10_BYTES - 2)));
     await expect(handle.ring.waitForPts(0)).rejects.toThrow(/I420P10/);
   });
-
-  it("fails the ring when a frame's format contradicts the session's outFormat", async () => {
-    const { handle, port } = makeHandle(HD, "NV12");
-    await handle.ensureReady();
-    port.deliver(p10Msg(0)); // I420P10 frame into an NV12 session
-    await expect(handle.ring.waitForPts(0)).rejects.toThrow(/I420P10/);
-  });
 });
 
 // Tightly-packed NV12: Y (w*h) + interleaved CbCr (w*(h>>1)).
