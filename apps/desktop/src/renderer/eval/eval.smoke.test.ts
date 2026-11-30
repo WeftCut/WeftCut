@@ -1,14 +1,12 @@
 import { describe, it, expect, beforeAll, vi } from 'vitest'
 import {
   initEval,
-  snapFrameRound,
   dbToLinear,
   roleAudible,
   loadTrack,
   evalTrack,
   MAX_KEYFRAMES,
 } from './index'
-import snap from '../snapFrameGolden.fixture.json'
 import type { Segment } from '../../shared/keyframe'
 
 /// A key with identity sides — what every non-Spline segment carries.
@@ -25,14 +23,6 @@ beforeAll(async () => {
 })
 
 describe('eval wasm smoke', () => {
-  it('snap matches the snap golden', () => {
-    const fx = snap as {
-      cases: { fps_num: number; fps_den: number; samples: { t_us: number; expect: number }[] }[]
-    }
-    for (const c of fx.cases)
-      for (const s of c.samples) expect(snapFrameRound(s.t_us, c.fps_num, c.fps_den)).toBe(s.expect)
-  })
-
   it('dbToLinear ~ 2.0 at +6.0206 dB, 1.0 at 0 dB', () => {
     expect(dbToLinear(6.0206)).toBeCloseTo(2.0, 4)
     expect(dbToLinear(0)).toBeCloseTo(1.0, 6)

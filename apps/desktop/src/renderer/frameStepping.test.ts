@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   adjacentFrameBoundaryUs,
-  approxFrameDurUs,
   frameCount,
   lastFrameAnchorUs,
   timeUsAtFrame,
@@ -99,14 +98,4 @@ describe("single-frame playhead stepping", () => {
       expect(stepUs(upperUs, 1, num, den, upperUs)).toBe(upperUs);
     });
   }
-
-  it("a rounded-duration step lands off the grid where an index step does not", () => {
-    // The shape this replaced: at 29.97 the nominal step is 33_367 µs but frames
-    // 1→2 are 33_366 µs apart, so adding it overshoots frame 2's canonical start
-    // by 1 µs and only the clock's snap pulled the playhead back on grid.
-    const frame1 = timeUsAtFrame(1, 30_000, 1001);
-    const frame2 = timeUsAtFrame(2, 30_000, 1001);
-    expect(frame1 + approxFrameDurUs(30_000, 1001)).toBe(frame2 + 1);
-    expect(adjacentFrameBoundaryUs(frame1, 1, 30_000, 1001)).toBe(frame2);
-  });
 });

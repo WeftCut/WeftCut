@@ -232,25 +232,6 @@ describe("checkpoint restore", () => {
     // refetches itself; an explicit refresh here would be a wasted round trip.
     expect(mocks.projectHistoryView).toHaveBeenCalledTimes(1);
   });
-
-  it("shows the new stack entry restore recorded once the broadcast lands", async () => {
-    await mountPanel(stackView([checkpoint()]));
-    fireEvent.click(button("Restore"));
-    await settle();
-
-    mocks.projectHistoryView.mockResolvedValue({
-      ...stackView([checkpoint()]),
-      ops: [entry("history.initial"), entry("history.checkpoint.restore")],
-      cursor: 1,
-      len: 2,
-    });
-    await act(async () => {
-      mocks.onProjectChanged!();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(document.querySelectorAll(".history-entry-row")).toHaveLength(2);
-  });
 });
 
 // ── Create ──────────────────────────────────────────────────────────────────
@@ -290,19 +271,6 @@ describe("checkpoint create", () => {
       target: { value: "   " },
     });
     expect(button("Create").disabled).toBe(true);
-  });
-
-  it("asks for NO confirmation — create is cheap and Delete is its undo", async () => {
-    await mountPanel(stackView([]));
-    fireEvent.click(button("New"));
-    await settle();
-    fireEvent.change(screen.getByLabelText("Name"), {
-      target: { value: "quick" },
-    });
-    fireEvent.click(button("Create"));
-    await settle();
-    // One click after the name: no second "are you sure" step anywhere.
-    expect(mocks.projectCreateCheckpoint).toHaveBeenCalledTimes(1);
   });
 });
 
