@@ -352,13 +352,6 @@ describe("library package actions", () => {
     expect(ipcMocks.exportMotif).toHaveBeenLastCalledWith("other", "/shared/other.zip", "library");
   });
 
-  it("exports a project Motif from the project", async () => {
-    await renderPicker({ project: [proj({ id: "lower" })], library: [] });
-    vi.mocked(save).mockResolvedValueOnce("/shared/lower.zip");
-    fireEvent.click(within(cardOf("lower", "This project")).getByRole("button", { name: "Export Motif ZIP" }));
-    await waitFor(() => expect(ipcMocks.exportMotif).toHaveBeenCalledWith("lower", "/shared/lower.zip", undefined));
-  });
-
   it("hides delete and version history for built-ins while retaining export and keyboard menu access", async () => {
     await renderPicker({ project: [], library: [lib({ status: "builtin" })] });
     fireEvent.keyDown(within(group("Library")).getByTitle("badge"), { key: "F10", shiftKey: true });
@@ -447,6 +440,23 @@ describe("library package actions", () => {
     expect(within(group("Library")).queryByText("MyMotif")).toBeNull();
   });
 
+  it("shows export failures in the picker", async () => {
+    await renderPicker();
+    vi.mocked(save).mockResolvedValueOnce("/shared/badge.zip");
+    ipcMocks.exportMotif.mockRejectedValueOnce(new Error("Disk full"));
+    fireEvent.click(within(cardOf("badge", "Library")).getByRole("button", { name: "Export Motif ZIP" }));
+    await waitFor(() => expect(screen.getByText("Error: Disk full")).toBeTruthy());
+  });
+});
+
+describe("project package actions", () => {
+  it("exports a project Motif from the project", async () => {
+    await renderPicker({ project: [proj({ id: "lower" })], library: [] });
+    vi.mocked(save).mockResolvedValueOnce("/shared/lower.zip");
+    fireEvent.click(within(cardOf("lower", "This project")).getByRole("button", { name: "Export Motif ZIP" }));
+    await waitFor(() => expect(ipcMocks.exportMotif).toHaveBeenCalledWith("lower", "/shared/lower.zip", undefined));
+  });
+
   it("imports a ZIP into the project, accepting only ZIP and respecting cancellation", async () => {
     await renderPicker();
     ipcMocks.importMotif.mockResolvedValue("scene");
@@ -458,14 +468,6 @@ describe("library package actions", () => {
     fireEvent.click(button);
     await waitFor(() => expect(ipcMocks.importMotif).toHaveBeenCalledWith("/shared/scene.zip"));
     expect(open).toHaveBeenLastCalledWith({ multiple: false, filters: [{ name: "Motif ZIP", extensions: ["zip"] }] });
-  });
-
-  it("shows export failures in the picker", async () => {
-    await renderPicker();
-    vi.mocked(save).mockResolvedValueOnce("/shared/badge.zip");
-    ipcMocks.exportMotif.mockRejectedValueOnce(new Error("Disk full"));
-    fireEvent.click(within(cardOf("badge", "Library")).getByRole("button", { name: "Export Motif ZIP" }));
-    await waitFor(() => expect(screen.getByText("Error: Disk full")).toBeTruthy());
   });
 });
 
