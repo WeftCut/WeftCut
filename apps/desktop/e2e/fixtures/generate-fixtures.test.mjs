@@ -188,6 +188,35 @@ async function withCapturedLogs(run) {
   return lines
 }
 
+/// How far a patch centre of a limited-range YCbCr chart may read from its
+/// authored RGB. Rounding Y, Cb and Cr to their codes costs up to about two
+/// levels once the inverse matrix scales chroma (Cb reaches B at about twice
+/// its weight), and crf 18 adds about one on a flat patch centre.
+const YCBCR_PATCH_TOLERANCE = 3
+/// The same for an RGB chart encoded lossily (libx264rgb, crf 18): no matrix
+/// rounding, only the encoder's error on a flat patch centre.
+const LOSSY_RGB_PATCH_TOLERANCE = 2
+
+/// The first frame of `media`, read through `filter` as RGB, against the chart
+/// manifest: the largest per-channel error over the patch centres, with the
+/// patch it was found on and what that patch read.
+function worstPatchError(media, { width, height, patches }, filter) {
+  const rgb = spawnSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-i', media, '-frames:v', '1',
+    ...(filter ? ['-vf', filter] : []), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-',
+  ], { maxBuffer: 1 << 26 })
+  assert.equal(rgb.status, 0, `ffmpeg failed:\n${rgb.stderr}`)
+  assert.equal(rgb.stdout.length, width * height * 3)
+  let worst = { error: -1 }
+  for (const patch of patches) {
+    const at = ((patch.y + Math.floor(patch.h / 2)) * width + patch.x + Math.floor(patch.w / 2)) * 3
+    const read = [...rgb.stdout.subarray(at, at + 3)]
+    const error = Math.max(...read.map((value, c) => Math.abs(value - patch.rgb[c])))
+    if (error > worst.error) worst = { error, patch, read }
+  }
+  return worst
+}
+
 test('the fixture matrix has one unique output name per entry', () => {
   const names = MATRIX.map(outputName)
 
@@ -462,23 +491,19 @@ test('the tagged colour charts carry their colour tags and decode as their matri
       for (const [field, value] of Object.entries(tags)) assert.equal(stream[field], value, `${name}: ${field}`)
 
       // The chart was converted with its own matrix: decoding with it gives the
-      // authored patches back, primaries untouched.
-      const { width, height, patches } = JSON.parse(readFileSync(path.join(outputDir, manifest), 'utf8'))
-      const rgb = spawnSync('ffmpeg', [
-        '-hide_banner', '-loglevel', 'error', '-i', media, '-frames:v', '1',
-        '-vf', `scale=in_color_matrix=${matrix}:in_range=tv`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-',
-      ], { maxBuffer: 1 << 26 })
-      assert.equal(rgb.status, 0, `ffmpeg failed:\n${rgb.stderr}`)
-      assert.equal(rgb.stdout.length, width * height * 3)
-      for (const patch of patches) {
-        const at = ((patch.y + Math.floor(patch.h / 2)) * width + patch.x + Math.floor(patch.w / 2)) * 3
-        for (let c = 0; c < 3; c += 1) {
-          assert.ok(
-            Math.abs(rgb.stdout[at + c] - patch.rgb[c]) <= 3,
-            `${name}: ${patch.id} reads ${[...rgb.stdout.subarray(at, at + 3)]}, authored ${patch.rgb}`,
-          )
-        }
-      }
+      // authored patches back, primaries untouched, and more closely than
+      // decoding as BT.709 (no chart here is converted with that one).
+      const chart = JSON.parse(readFileSync(path.join(outputDir, manifest), 'utf8'))
+      const own = worstPatchError(media, chart, `scale=in_color_matrix=${matrix}:in_range=tv`)
+      assert.ok(
+        own.error <= YCBCR_PATCH_TOLERANCE,
+        `${name}: ${own.patch.id} reads ${own.read}, authored ${own.patch.rgb}`,
+      )
+      const bt709 = worstPatchError(media, chart, 'scale=in_color_matrix=bt709:in_range=tv')
+      assert.ok(
+        own.error < bt709.error,
+        `${name}: decoding as ${matrix} is off by ${own.error}, as bt709 by ${bt709.error}`,
+      )
     }
   } finally {
     rmSync(parent, { recursive: true, force: true })
@@ -560,16 +585,17 @@ test('the RGB colour charts hold RGB samples, tagged as their encoder tags them,
   const parent = mkdtempSync(path.join(tmpdir(), 'weftcut fixture rgb '))
   const outputDir = path.join(parent, 'media with spaces')
   const shapes = [
-    // libx264rgb declares its RGB matrix itself; QuickTime Animation declares nothing.
-    { entry: { colorRgb: 'h264' }, pixFmt: 'gbrp', colorSpace: 'gbr' },
-    { entry: { colorRgb: 'qtrle' }, pixFmt: 'rgb24', colorSpace: undefined },
+    // libx264rgb declares its RGB matrix itself; QuickTime Animation declares
+    // nothing, and is lossless, so its patches come back exact.
+    { entry: { colorRgb: 'h264' }, pixFmt: 'gbrp', colorSpace: 'gbr', tolerance: LOSSY_RGB_PATCH_TOLERANCE },
+    { entry: { colorRgb: 'qtrle' }, pixFmt: 'rgb24', colorSpace: undefined, tolerance: 0 },
   ]
 
   try {
     await withCapturedLogs(() => ensureFixtures(outputDir, { matrix: shapes.map(({ entry }) => entry) }))
-    const { width, height, patches } = JSON.parse(readFileSync(path.join(outputDir, 'color_manifest.json'), 'utf8'))
+    const chart = JSON.parse(readFileSync(path.join(outputDir, 'color_manifest.json'), 'utf8'))
 
-    for (const { entry, pixFmt, colorSpace } of shapes) {
+    for (const { entry, pixFmt, colorSpace, tolerance } of shapes) {
       const name = outputName(entry)
       const media = path.join(outputDir, name)
       const probe = spawnSync('ffprobe', [
@@ -582,21 +608,11 @@ test('the RGB colour charts hold RGB samples, tagged as their encoder tags them,
       assert.equal(stream.color_space === 'unknown' ? undefined : stream.color_space, colorSpace, `${name}: matrix tag`)
 
       // RGB samples need no matrix to read: the authored patches come back.
-      const rgb = spawnSync('ffmpeg', [
-        '-hide_banner', '-loglevel', 'error', '-i', media, '-frames:v', '1',
-        '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-',
-      ], { maxBuffer: 1 << 26 })
-      assert.equal(rgb.status, 0, `ffmpeg failed:\n${rgb.stderr}`)
-      assert.equal(rgb.stdout.length, width * height * 3)
-      for (const patch of patches) {
-        const at = ((patch.y + Math.floor(patch.h / 2)) * width + patch.x + Math.floor(patch.w / 2)) * 3
-        for (let c = 0; c < 3; c += 1) {
-          assert.ok(
-            Math.abs(rgb.stdout[at + c] - patch.rgb[c]) <= 2,
-            `${name}: ${patch.id} reads ${[...rgb.stdout.subarray(at, at + 3)]}, authored ${patch.rgb}`,
-          )
-        }
-      }
+      const worst = worstPatchError(media, chart)
+      assert.ok(
+        worst.error <= tolerance,
+        `${name}: ${worst.patch.id} reads ${worst.read}, authored ${worst.patch.rgb}`,
+      )
     }
   } finally {
     rmSync(parent, { recursive: true, force: true })
