@@ -12,7 +12,7 @@ import { applyAddLayer, colorParams } from '../../mutations/add'
 import { applyMoveLayer } from '../../mutations/move'
 import { applyTrimLayer, clampSigned, trimDeltaBounds } from '../../mutations/trim'
 import { applyLinksCreate } from '../../mutations/links'
-import { ValidationFailure, isCommandFailure } from '../../errors'
+import { ValidationFailure, isCommandFailure, isValidationFailure } from '../../errors'
 import { root } from '../fixtures/project'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -377,30 +377,24 @@ describe('validate: transition structural integrity', () => {
 })
 
 // ── validate.ts: pairKey — empty string mutation (template literal) ───────────
-// Mutants: template literal ${a}|${b} → '' — key always empty, lookup always fails.
+// Mutant: template literal ${a}|${b} → '' — every pair shares one key, so one
+// transition would authorize every same-length overlap on the lane.
 describe('validate: pairKey produces a non-empty canonical key', () => {
-  it('transition overlap is authorized only if the exact key matches (non-empty)', () => {
-    // The pairKey empty-string mutant would store '' in authorized → the lookup for
-    // any pair would also produce '' → incorrectly authorize ALL overlaps.
-    // Prove by showing a valid transition passes AND an invalid one fails.
+  it('a transition authorizes only its own pair: an equal overlap elsewhere on the lane is refused', () => {
     const p = mkProject()
-    root(p).tracks[0].layers = [
-      colorLayer('aaa', 0, 1_000_000),
-      colorLayer('bbb', 800_000, 1_800_000),
-    ]
-    // Valid: 200µs overlap authorized.
+    const lane = root(p).tracks[0]
+    lane.layers = [colorLayer('aaa', 0, 1_000_000), colorLayer('bbb', 800_000, 1_800_000)]
     root(p).transitions.push({ id: 'tr1', from_layer: 'aaa', to_layer: 'bbb', duration_us: 200_000, kind: { kind: 'Crossfade' }, extended_us: 0 })
     root(p).duration_us = 1_800_000
     expect(() => validate(p)).not.toThrow()
 
-    // Now change the overlap to 300µs without updating the transition → mismatch.
-    const p2 = mkProject()
-    root(p2).tracks[0].layers = [
-      colorLayer('aaa', 0, 1_000_000),
-      colorLayer('bbb', 700_000, 1_700_000), // overlap = 300_000
-    ]
-    root(p2).transitions.push({ id: 'tr1', from_layer: 'aaa', to_layer: 'bbb', duration_us: 200_000, kind: { kind: 'Crossfade' }, extended_us: 0 })
-    root(p2).duration_us = 1_700_000
-    expect(() => validate(p2)).toThrow(ValidationFailure)
+    // Same 200 000 µs overlap on the same lane, with no transition of its own.
+    lane.layers.push(colorLayer('ccc', 2_000_000, 3_000_000), colorLayer('ddd', 2_800_000, 3_800_000))
+    root(p).duration_us = 3_800_000
+    try { validate(p); throw new Error('expected LayerOverlap for ccc/ddd, but validate passed') }
+    catch (e) {
+      if (!isValidationFailure(e)) throw e
+      expect(e.err).toMatchObject({ rule: 'LayerOverlap', track: lane.id, a: 'ccc', b: 'ddd' })
+    }
   })
 })

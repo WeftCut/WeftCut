@@ -78,7 +78,7 @@ const commands = [
 ]
 
 describe('model-based oracle (exact-field intent on success)', () => {
-  it('actor matches the simplified model for add/move/delete/undo', () => {
+  it('a successful add/move/delete lands exactly as asked, and invariants hold after every command, undo included', () => {
     fc.assert(fc.property(fc.commands(commands, { maxCommands: 30 }), (cmds) => {
       const setup = () => {
         const real = freshActor()

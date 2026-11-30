@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest'
 import { freshActor, aRollId, bRollId } from './pbt/harness'
 import { DEFAULT_CAPTION_FONT_FAMILY } from '../../../shared/fonts'
 import { root } from './fixtures/project'
+import { textParamsDefault } from '../mutations/add'
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -75,13 +76,10 @@ describe('production adapter routing — add_text_layer (rich)', () => {
     expect(typeof layerId).toBe('string')
     const track = root(a.snapshot()).tracks.find((t) => t.id === trackId)!
     expect(track.layers).toHaveLength(1)
-    expect(track.layers[0].params.kind).toBe('Text')
-    // Defaults come from the one factory (mutations/add.ts textParamsDefault) —
+    // Defaults come from the one factory, whose values commands.test.ts owns;
     // the bundled family is what makes cross-OS determinism true here.
-    const params = track.layers[0].params as { kind: 'Text'; content: string; font: { family: string; size_px: number } }
-    expect(params.content).toBe('Text')
-    expect(params.font.family).toBe(DEFAULT_CAPTION_FONT_FAMILY)
-    expect(params.font.size_px).toBe(72)
+    expect(track.layers[0].params).toEqual(textParamsDefault('Text', root(a.snapshot())))
+    expect((track.layers[0].params as { font: { family: string } }).font.family).toBe(DEFAULT_CAPTION_FONT_FAMILY)
   })
 
   it('tStartUs missing (not a number) → structured InvalidArgument error, no throw', () => {
@@ -260,13 +258,16 @@ describe('production adapter routing — update_layer (mechanical)', () => {
 
   it('malformed layerId (absent) → structured LayerNotFound error, no throw, layer unchanged', () => {
     const a = freshActor()
+    const trackId = aRollId(a)
+    const layerId = addColorLayerCmd(a, trackId)
     const r = a.command('update_layer', { patch: { label: 'x' } })
+    // The patch lands on no layer, the one present included.
+    const track = root(a.snapshot()).tracks.find((t) => t.id === trackId)!
+    expect(track.layers.map((l) => [l.id, l.label])).toEqual([[layerId, null]])
     expect(r.ok).toBe(false)
     if (r.ok) return
     // layerId forwarded as undefined → checkTrackLock can't locate it → LayerNotFound
     expect(r.error.error).toBe('LayerNotFound')
-    // No layers were mutated
-    expect(totalLayerCount(a)).toBe(0)
   })
 })
 
@@ -348,13 +349,15 @@ describe('production adapter routing — delete_layers (mechanical)', () => {
     expect(totalLayerCount(a)).toBe(0)
   })
 
-  it('non-existent layerId → structured LayerNotFound error, no throw', () => {
+  it('non-existent layerId beside a real one → structured LayerNotFound error, no throw, nothing deleted', () => {
     const a = freshActor()
-    const r = a.command('delete_layers', { layerIds: ['00000000-0000-0000-0000-000000000000'] })
+    const layerId = addColorLayerCmd(a, aRollId(a))
+    const r = a.command('delete_layers', { layerIds: [layerId, '00000000-0000-0000-0000-000000000000'] })
+    // The refusal is atomic: the real layer named in the same call survives.
+    expect(root(a.snapshot()).tracks.flatMap((t) => t.layers).map((l) => l.id)).toEqual([layerId])
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.error.error).toBe('LayerNotFound')
-    expect(totalLayerCount(a)).toBe(0)
   })
 })
 
