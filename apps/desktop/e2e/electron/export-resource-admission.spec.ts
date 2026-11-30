@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { analyze, analyzeGradientRow } from '../lib/analyze.mjs'
 import { launchApp, newProject, driveExport, importAndPlaceMedia, invokeCmd, tmpDir, exportSsimFloor, dockPanel, waitForHook } from './helpers/driver'
-import { exportDecoderMiB } from '../../src/shared/export-resources'
+import { exportDecoderMiB, EXPORT_FRAME_WINDOW } from '../../src/shared/export-resources'
 import { mergeSettings } from '../../src/shared/exportSettings'
 import { exportTerminal, type ExportJob } from '../../src/shared/exportJob'
 
@@ -51,6 +51,7 @@ for (const memoryMiB of [2304, 4096]) test(`bounded WebCodecs 10-bit export drai
   try {
     await newProject(page, { parentFolder: tmpDir('weftcut-bounded10-project-'), name: 'Bounded 10-bit', canvas: { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1 } })
     await invokeCmd(page, 'app_settings_set', { patch: { resource_policy: { memory_mib: memoryMiB } } })
+    const { resource_allocation: { work_mib: workMiB } } = await invokeCmd<{ resource_allocation: { work_mib: number } }>(page, 'app_settings_get')
     const output = path.join(tmpDir('weftcut-bounded10-output-'), 'export.mp4')
     const result = await driveExport(page, {
       mediaAbsPath: path.join(MEDIA, 'test_1080p_gradient10_h264.mp4'), outputAbsPath: output,
@@ -59,8 +60,13 @@ for (const memoryMiB of [2304, 4096]) test(`bounded WebCodecs 10-bit export drai
     expect(result.done.ok, result.done.error).toBe(true)
     const perf = await page.evaluate(() => (window as any).__weftcutExportPerf)
     await testInfo.attach('export-performance', { body: JSON.stringify(perf), contentType: 'application/json' })
-    expect(perf.resourcePlan.memoryMiB).toBeLessThanOrEqual(Math.floor(memoryMiB * .4))
-    expect(perf.sources[0].buffer.capacityFrames).toBe(memoryMiB === 2304 ? 12 : 24)
+    expect(perf.resourcePlan.memoryMiB).toBeLessThanOrEqual(workMiB)
+    // The decoder holds the frame window its admitted plan gave it: the full
+    // window when the target fits it, a reduced one at the smaller target.
+    const admittedWindow = perf.resourcePlan.frameWindows[perf.sources[0].mediaId]
+    expect(perf.sources[0].buffer.capacityFrames).toBe(admittedWindow)
+    if (memoryMiB === 2304) expect(admittedWindow).toBeLessThan(EXPORT_FRAME_WINDOW)
+    else expect(admittedWindow).toBe(EXPORT_FRAME_WINDOW)
     expect(perf.nativeHandles).toBe(0)
     expect(perf.totalFrames).toBe(30)
     expect(perf.sources[0].buffer.peakFrames).toBeLessThanOrEqual(perf.sources[0].buffer.capacityFrames)
@@ -84,9 +90,15 @@ test('cancelling bounded production releases export leases and permits a subsequ
       const acquire = ipcMain._invokeHandlers.get('resources:acquire')!
       const leases = new Set<string>()
       ;(globalThis as any).__cancelExportLeases = leases
+      ;(globalThis as any).__cancelExportClaims = 0
       ipcMain._invokeHandlers.set('resources:acquire', async (event: any, request: any) => {
         const result = await acquire(event, request)
-        leases.add(request.id)
+        // The export's own: claims that borrow from its plan. The editor's
+        // leases (preview, audio, thumbnails) come and go on their own.
+        if (request.finalizationToken) {
+          leases.add(request.id)
+          ;(globalThis as any).__cancelExportClaims++
+        }
         return result
       })
       const plan = ipcMain._invokeHandlers.get('resources:plan-export')!
@@ -112,6 +124,8 @@ test('cancelling bounded production releases export leases and permits a subsequ
       return true
     })
     await page.waitForFunction(() => (window as any).__cancelExportDone)
+    // Production had begun, so its worker and decoder claims were taken.
+    expect(await app.evaluate(() => (globalThis as any).__cancelExportClaims), 'export claims seen before the cancel').toBeGreaterThan(0)
     await expect.poll(() => app.evaluate(() => (globalThis as any).__cancelExportLeases.size)).toBe(0)
     const result = await driveExport(page, { outputAbsPath: path.join(outDir, 'completed.mp4'), settings: { decodeEngine: 'webcodecs', audio: { include: false } } }, { hook: 'exportTimeline' })
     expect(result.done.ok, result.done.error).toBe(true)
@@ -145,6 +159,7 @@ test('trimmed long-GOP export fits the working allowance and preserves source fr
   try {
     await newProject(page, { parentFolder: tmpDir('weftcut-preroll-project-'), name: 'Preroll', canvas: { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1 } })
     await invokeCmd(page, 'app_settings_set', { patch: { resource_policy: { memory_mib: 4096 } } })
+    const { resource_allocation: { work_mib: workMiB } } = await invokeCmd<{ resource_allocation: { work_mib: number } }>(page, 'app_settings_get')
     const source = path.join(MEDIA, 'test_1080p_30fps_eostail.mp4')
     const outDir = tmpDir('weftcut-preroll-output-')
     const output = path.join(outDir, 'trimmed.mp4')
@@ -153,11 +168,15 @@ test('trimmed long-GOP export fits the working allowance and preserves source fr
     const result = await driveExport(page, {
       mediaAbsPath: source, outputAbsPath: output,
       range: { startUs: 4_500_000, endUs: 4_800_000 },
-      settings: { includeAudio: false },
+      settings: { includeAudio: false, decodeEngine: 'webcodecs' },
     })
     expect(result.done.ok, result.done.error).toBe(true)
     const perf = await page.evaluate(() => (window as any).__weftcutExportPerf)
     expect(perf.totalFrames).toBe(9)
+    expect(perf.resourcePlan.memoryMiB).toBeLessThanOrEqual(workMiB)
+    const buffer = perf.sources[0].buffer
+    expect(buffer.capacityFrames).toBeLessThan(135)
+    expect(buffer.peakFrames).toBeLessThanOrEqual(buffer.capacityFrames)
     const reference = path.join(outDir, 'reference.mp4')
     const trimmed = spawnSync(process.env.FFMPEG || 'ffmpeg', [
       // The analyzer also compares the two neighbours after each sample.

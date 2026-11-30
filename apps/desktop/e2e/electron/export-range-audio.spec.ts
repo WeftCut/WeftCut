@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { analyze } from '../lib/analyze.mjs'
 import { launchApp, newProject, waitForHook, driveExport, importAndPlaceMedia, invokeCmd, summary, tmpDir, exportSsimFloor } from './helpers/driver'
+import { gopFrames } from '../../src/shared/exportSettings'
 
 // Runtime smoke for the export-range + audio-settings feature, end-to-end
 // through the real renderer + real ffmpeg mux. Reuses the per-second
@@ -129,16 +130,17 @@ function keyframeTimestamps(file: string): number[] | null {
     .sort((a, b) => a - b)
 }
 
-/// ffprobe a file for audio streams. Returns true/false, or null when ffprobe
-/// isn't on PATH (caller soft-skips).
-function hasAudioStream(file: string): boolean | null {
+/// ffprobe a file's stream types in stream order. Returns null when ffprobe
+/// isn't on PATH (caller soft-skips); a file ffprobe cannot read throws.
+function streamTypes(file: string): string[] | null {
   const r = spawnSync(
     'ffprobe',
-    ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', file],
+    ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'json', file],
     { encoding: 'utf8' },
   )
   if (r.error) return null // ffprobe not found
-  return r.stdout.trim().length > 0
+  if (r.status !== 0) throw new Error(`ffprobe streams failed (${r.status}): ${r.stderr ?? ''}`)
+  return (JSON.parse(r.stdout).streams as { codec_type: string }[]).map((s) => s.codec_type)
 }
 
 test.describe('export range + audio settings (Electron)', () => {
@@ -518,28 +520,34 @@ test.describe('export range + audio settings (Electron)', () => {
 
     await bootAndExport({ output, settings: { audio: { include: false } } })
 
-    const audio = hasAudioStream(output)
-    test.skip(audio === null, 'ffprobe not on PATH — skipping the no-audio-track assertion')
-    expect(audio).toBe(false)
+    const streams = streamTypes(output)
+    test.skip(streams === null, 'ffprobe not on PATH — skipping the no-audio-track assertion')
+    expect(streams).toEqual(['video'])
   })
 
   test('keyframe interval setting controls the GOP cadence', async () => {
     test.setTimeout(240000)
-    // Whole-clip export with a 2 s keyframe interval. The export sink forces a
-    // keyframe every round(fps×2) frames (gopFrames), so ffprobe should see
-    // keyframes ~2 s apart — clearly not the 1 s default.
+    // Whole-clip export with a 2 s keyframe interval. The native sink passes
+    // gopFrames as -g/-keyint_min, and the software encoder (libx264) runs
+    // with scene-cut keyframes off, so keyframes land exactly every gop frames.
     const output = path.join(tmpDir('weftcut-e2e-gop-'), 'gop.mp4')
+    const fps = 30
+    const gop = gopFrames(2, fps)
 
-    await bootAndExport({ output, settings: { keyframeIntervalSec: 2 } })
+    const { perf } = await bootAndExport({
+      output,
+      settings: { keyframeIntervalSec: 2, encoderEngine: 'native', hwAccel: 'software' },
+    })
 
     const kf = keyframeTimestamps(output)
     test.skip(kf === null, 'ffprobe not on PATH — skipping the keyframe-spacing assertion')
     console.log('[e2e] keyframe timestamps (s):', JSON.stringify(kf))
-    expect(kf!.length).toBeGreaterThanOrEqual(3)
-    const gaps = kf!.slice(1).map((t, i) => t - kf![i]!).sort((a, b) => a - b)
-    const medianGap = gaps[Math.floor(gaps.length / 2)]!
-    expect(medianGap).toBeGreaterThan(1.5)
-    expect(medianGap).toBeLessThan(2.5)
+    expect(perf).not.toBeNull()
+    // The first picture is always a keyframe, so frame indices count from it.
+    const keyframeIndices = kf!.map((t) => Math.round((t - kf![0]!) * fps))
+    expect(keyframeIndices).toEqual(
+      Array.from({ length: Math.ceil(perf!.totalFrames / gop) }, (_, i) => i * gop),
+    )
   })
 
   test('range export re-conforms only in-range audio after cache invalidation', async () => {

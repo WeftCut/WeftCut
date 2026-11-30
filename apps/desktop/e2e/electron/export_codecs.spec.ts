@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { analyze } from '../lib/analyze.mjs'
-import { launchApp, tmpDir, newProject, driveExport } from './helpers/driver'
+import { launchApp, tmpDir, newProject, driveExport, exportSsimFloor } from './helpers/driver'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const MEDIA_DIR = process.env.WEFTCUT_TEST_MEDIA || path.resolve(__dirname, '../fixtures/media')
@@ -176,7 +176,7 @@ test.describe('multi-codec export smoke (Electron)', () => {
   // AV1, pinned `encoderEngine:'webcodecs'` (WebCodecs sw encode → ffmpeg
   // mux_export) — why the pin: see AV1_SETTINGS.
   // Source: test_1080p_30fps_6s.mp4 (the short standard fixture, always present).
-  // Asserts: export completes, output is frame-aligned (analyze SSIM ≥ 0.6).
+  // Asserts: export completes, output is frame-aligned with SSIM ≥ exportSsimFloor().
   // Deliberately does NOT assert the explicit bt709/limited color 4-tuple —
   // that's the native sink's contract; the WebCodecs/mux_export lane relies
   // on implicit/inferred tags instead.
@@ -206,14 +206,11 @@ test.describe('multi-codec export smoke (Electron)', () => {
       console.log('[e2e] AV1 output stream:', JSON.stringify(st))
       expect(st.codec_name).toBe('av1')
 
-      // Frame alignment + SSIM floor. AV1 sw encode is lossy; 0.6 is a loose floor
-      // that still catches a gross decode/composite regression (colour-matrix mismatch
-      // scored ~0.47 before that fix).
-      const SSIM_FLOOR = 0.6
-      const report = analyze({ output: OUTPUT, source: SOURCE, samples: [30, 150], ssimMin: SSIM_FLOOR })
+      // Frame alignment + the leg's export SSIM floor, which catches a gross
+      // decode/composite regression (a colour-matrix mismatch scored ~0.47).
+      const report = analyze({ output: OUTPUT, source: SOURCE, samples: [30, 150], ssimMin: exportSsimFloor() })
       console.log('[e2e] AV1 conformance report:', JSON.stringify(report))
-      const misaligned = report.samples.filter((s: any) => !s.aligned)
-      expect(misaligned, JSON.stringify(misaligned)).toHaveLength(0)
+      expect(report.pass, JSON.stringify(report)).toBe(true)
     } finally {
       await app.close()
     }
@@ -250,11 +247,9 @@ test.describe('multi-codec export smoke (Electron)', () => {
       console.log('[e2e] WebCodecs H.264 output stream:', JSON.stringify(st))
       expect(st.codec_name).toBe('h264')
 
-      const SSIM_FLOOR = 0.6
-      const report = analyze({ output: OUTPUT, source: SOURCE, samples: [30, 150], ssimMin: SSIM_FLOOR })
+      const report = analyze({ output: OUTPUT, source: SOURCE, samples: [30, 150], ssimMin: exportSsimFloor() })
       console.log('[e2e] WebCodecs H.264 conformance report:', JSON.stringify(report))
-      const misaligned = report.samples.filter((s: any) => !s.aligned)
-      expect(misaligned, JSON.stringify(misaligned)).toHaveLength(0)
+      expect(report.pass, JSON.stringify(report)).toBe(true)
     } finally {
       await app.close()
     }
@@ -266,7 +261,7 @@ test.describe('multi-codec export smoke (Electron)', () => {
   // Asserts: export completes, output is HEVC-tagged + 8-bit, carries the
   // explicit bt709/limited color 4-tuple (the native sink's assertable
   // color-tagging contract, same as the pinned-native H.264 cell below), and
-  // is frame-aligned (SSIM ≥ 0.6).
+  // is frame-aligned (SSIM ≥ exportSsimFloor()).
   // -------------------------------------------------------------------------
   test('HEVC export produces an aligned file (Electron)', async () => {
     test.skip(!existsSync(SOURCE), `source media not found at ${SOURCE} (set WEFTCUT_TEST_MEDIA)`)
@@ -294,10 +289,8 @@ test.describe('multi-codec export smoke (Electron)', () => {
       )
       console.log('[e2e] HEVC output stream:', JSON.stringify(st))
       expect(st.codec_name).toBe('hevc')
-      // 8-bit HEVC — pixel format must NOT be a 10-bit format.
-      if (st.pix_fmt) {
-        expect(['p010le', 'yuv420p10le']).not.toContain(st.pix_fmt)
-      }
+      // 8-bit HEVC: the sink asks every 8-bit encode for yuv420p.
+      expect(st.pix_fmt).toBe('yuv420p')
       // Native-sink codecs all get the explicit bt709/limited 4-tuple
       // (setparams + -colorspace/-color_primaries/-color_trc/-color_range in
       // videosink.rs) — HEVC-on-auto is no exception now that it rides the
@@ -307,11 +300,9 @@ test.describe('multi-codec export smoke (Electron)', () => {
       expect(st.color_primaries).toBe('bt709')
       expect(st.color_range).toBe('tv')
 
-      const SSIM_FLOOR = 0.6
-      const report = analyze({ output: OUTPUT, source: SOURCE, samples: [30, 150], ssimMin: SSIM_FLOOR })
+      const report = analyze({ output: OUTPUT, source: SOURCE, samples: [30, 150], ssimMin: exportSsimFloor() })
       console.log('[e2e] HEVC conformance report:', JSON.stringify(report))
-      const misaligned = report.samples.filter((s: any) => !s.aligned)
-      expect(misaligned, JSON.stringify(misaligned)).toHaveLength(0)
+      expect(report.pass, JSON.stringify(report)).toBe(true)
     } finally {
       await app.close()
     }
@@ -391,7 +382,7 @@ test.describe('multi-codec export smoke (Electron)', () => {
   // Source: test_1080p_30fps_6s.mp4.
   // Asserts: export completes, output is h264/yuv420p, EXPLICIT bt709/limited
   // color tags (the native sink's assertable color-tagging contract), and
-  // frame-aligned (SSIM ≥ 0.6).
+  // frame-aligned (SSIM ≥ exportSsimFloor()).
   // -------------------------------------------------------------------------
   test('pinned-native H.264 export is conformant with explicit color tags (Electron)', async () => {
     test.skip(!existsSync(SOURCE), `source media not found at ${SOURCE} (set WEFTCUT_TEST_MEDIA)`)
@@ -428,11 +419,9 @@ test.describe('multi-codec export smoke (Electron)', () => {
       expect(st.color_primaries).toBe('bt709')
       expect(st.color_range).toBe('tv')
 
-      const SSIM_FLOOR = 0.6
-      const report = analyze({ output: OUTPUT, source: SOURCE, samples: [30, 150], ssimMin: SSIM_FLOOR })
+      const report = analyze({ output: OUTPUT, source: SOURCE, samples: [30, 150], ssimMin: exportSsimFloor() })
       console.log('[e2e] native H.264 conformance report:', JSON.stringify(report))
-      const misaligned = report.samples.filter((s: any) => !s.aligned)
-      expect(misaligned, JSON.stringify(misaligned)).toHaveLength(0)
+      expect(report.pass, JSON.stringify(report)).toBe(true)
     } finally {
       await app.close()
     }
@@ -442,7 +431,7 @@ test.describe('multi-codec export smoke (Electron)', () => {
   // ProRes 422 (intermediate; native ffmpeg video sink, f16 10-bit composite →
   // prores_ks). Source: test_1080p_30fps_6s.mp4.
   // Asserts: export completes, output is prores/yuv422p10le with an explicit
-  // tv (limited) color_range in a MOV container, and frame-aligned (SSIM ≥ 0.6).
+  // tv (limited) color_range in a MOV container, and frame-aligned (SSIM ≥ exportSsimFloor()).
   // Timeout matches the 10-bit HEVC cell (600000/560000): ProRes composites at
   // 10-bit (same f16/PackYuvPlanar pipeline cost) even though the source here
   // is 8-bit test_1080p_30fps_6s.mp4.
@@ -484,11 +473,9 @@ test.describe('multi-codec export smoke (Electron)', () => {
       expect(st.color_primaries).toBe('bt709')
       expect(st.color_range).toBe('tv')
 
-      const SSIM_FLOOR = 0.6
-      const report = analyze({ output: OUTPUT, source: SOURCE, samples: [30, 150], ssimMin: SSIM_FLOOR })
+      const report = analyze({ output: OUTPUT, source: SOURCE, samples: [30, 150], ssimMin: exportSsimFloor() })
       console.log('[e2e] ProRes conformance report:', JSON.stringify(report))
-      const misaligned = report.samples.filter((s: any) => !s.aligned)
-      expect(misaligned, JSON.stringify(misaligned)).toHaveLength(0)
+      expect(report.pass, JSON.stringify(report)).toBe(true)
     } finally {
       await app.close()
     }
@@ -499,7 +486,7 @@ test.describe('multi-codec export smoke (Electron)', () => {
   // Source: test_1080p_30fps_6s.mp4.
   // Asserts: export completes, output is dnxhd/yuv422p (ffprobe reports the
   // codec FAMILY name `dnxhd`, with the specific profile string carrying the
-  // "DNXHR SQ" flavor), and frame-aligned (SSIM ≥ 0.6).
+  // "DNXHR SQ" flavor), and frame-aligned (SSIM ≥ exportSsimFloor()).
   // -------------------------------------------------------------------------
   test('DNxHR SQ export lands in MOV as 8-bit 4:2:2 (Electron) @matrix', async () => {
     test.skip(!existsSync(SOURCE), `source media not found at ${SOURCE} (set WEFTCUT_TEST_MEDIA)`)
@@ -527,11 +514,9 @@ test.describe('multi-codec export smoke (Electron)', () => {
       expect(st.pix_fmt).toBe('yuv422p')
       expect(String(st.profile)).toMatch(/DNXHR SQ/i)
 
-      const SSIM_FLOOR = 0.6
-      const report = analyze({ output: OUTPUT, source: SOURCE, samples: [30, 150], ssimMin: SSIM_FLOOR })
+      const report = analyze({ output: OUTPUT, source: SOURCE, samples: [30, 150], ssimMin: exportSsimFloor() })
       console.log('[e2e] DNxHR conformance report:', JSON.stringify(report))
-      const misaligned = report.samples.filter((s: any) => !s.aligned)
-      expect(misaligned, JSON.stringify(misaligned)).toHaveLength(0)
+      expect(report.pass, JSON.stringify(report)).toBe(true)
     } finally {
       await app.close()
     }

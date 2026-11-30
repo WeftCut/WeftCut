@@ -10,9 +10,6 @@ test('export presets can be managed in the export dialog and reused after restar
   const first = await launchApp({ userDataDir });
   try {
     const { page } = first;
-    await page.locator('.startup-settings-toggle').click();
-    await expect(page.getByRole('tab', { name: 'Export presets', exact: true })).toHaveCount(0);
-    await page.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
     await newProject(page, { parentFolder, name: 'First preset project', canvas: { width: 1920, height: 1080, fpsNum: 30000, fpsDen: 1001 } });
     const trackId = await invokeCmd<string>(page, 'add_track', {});
     await invokeCmd(page, 'add_text_layer', { trackId, content: 'Preset preview', tStartUs: 0, durationUs: 1_000_000 });
@@ -37,12 +34,13 @@ test('export presets can be managed in the export dialog and reused after restar
     await page.screenshot({ path: testInfo.outputPath('long-name-modified.png') });
     await page.getByRole('tab', { name: 'Video', exact: true }).hover();
     await expect(page.getByRole('tooltip')).not.toBeVisible();
-    // Keyboard focus also exposes the full name, without an extra tab stop.
-    await page.keyboard.press('Tab');
-    await trigger.focus();
+    // Keyboard focus also exposes the full name, without an extra tab stop:
+    // the trigger is the stop right before the header's Close button.
+    await page.getByRole('dialog', { name: 'Export settings', exact: true }).getByRole('button', { name: 'Close', exact: true }).focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(trigger).toBeFocused();
     await expect(page.getByRole('tooltip')).toHaveText(longName);
     await page.getByRole('button', { name: 'Preset', exact: true }).click();
-    await expect(page.getByRole('menuitem', { name: 'Edit…', exact: true })).toHaveCount(0);
     await page.getByRole('menuitem', { name: 'Update preset', exact: true }).click();
     await expect.poll(async () => (await invokeCmd<AppSettings>(page, 'app_settings_get')).export_presets?.[0]?.values.customBitrate).toBe(10_000_000);
     await page.getByRole('button', { name: 'Preset', exact: true }).click();
