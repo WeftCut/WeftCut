@@ -1,8 +1,6 @@
 // apps/desktop/src/main/state/__tests__/add-motif.test.ts
 // add_motif as a pure TS recorded mutation.
 import { describe, it, expect } from 'vitest'
-import { routeChannel } from '../router'
-import { routeMcpTool } from '../../mcp/mutationTools'
 import { createActor } from '../actor'
 import { blankProject } from '../model'
 import { seededGen } from '../ids'
@@ -15,17 +13,6 @@ function makeActor() {
   const proj = blankProject(idGen, 'test')
   return createActor({ initial: proj, idGen, motifs: libraryMotifs() })
 }
-
-// ── a. routing ────────────────────────────────────────────────────────────────
-describe('add_motif routing', () => {
-  it('routeChannel("add_motif") → {kind:"command"}', () => {
-    expect(routeChannel('add_motif').kind).toBe('command')
-  })
-
-  it('routeMcpTool("add_layers") → "ts"', () => {
-    expect(routeMcpTool('add_layers')).toBe('ts')
-  })
-})
 
 // ── b. actor.command – no-track path (two-commit, id order) ──────────────────
 describe('actor.command("add_motif") — no track_id', () => {

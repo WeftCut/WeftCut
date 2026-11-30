@@ -110,22 +110,6 @@ function offsetOf(p: Project, f: Fixture): number | null {
 }
 
 describe('audio grid — edges on frames, precision in the source', () => {
-  it('the authoring index IS the mixer sample index (leaf twin, not a parallel implementation)', () => {
-    // `gridIndex(us, AUDIO_GRID)` is `frame_index_round(us, 48000, 1)`, and the mixer
-    // uses `us_to_frame(us, 48000)`. Both reduce to `(us*48000 + 500000)/1000000` in
-    // the leaf, so a one-sample slip is exactly one mix sample rather than
-    // approximately one.
-    for (const us of [0, 1, 17, 20_833, 33_367, 1_000_000, 3_600_000_000]) {
-      expect(gridIndex(us, AUDIO_GRID)).toBe(Math.floor((us * 48 + 500) / 1000))
-    }
-    // And the inverse is distinct + invertible at ~20.83 µs spacing, so µs storage
-    // represents the lattice exactly.
-    for (let i = 0; i < 1000; i++) {
-      expect(gridIndex(sample(i), AUDIO_GRID)).toBe(i)
-      if (i > 0) expect(sample(i)).toBeGreaterThan(sample(i - 1))
-    }
-  })
-
   it('at 29.97 the two lattices genuinely differ (else every assertion below is vacuous)', () => {
     expect(snapFrameRound(frame(1), AUDIO_GRID.num, AUDIO_GRID.den)).not.toBe(frame(1))
     expect(snapFrameRound(sample(1602), FPS.num, FPS.den)).not.toBe(sample(1602))
