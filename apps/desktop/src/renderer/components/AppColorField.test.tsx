@@ -25,11 +25,10 @@ describe("AppColorField", () => {
     expect(onValueChange).toHaveBeenCalledWith("#ff0000");
   });
 
-  it("applies the swatch skin and is disableable", () => {
+  it("disables both the swatch and the eyedropper", () => {
     render(<AppColorField value="#fff" onValueChange={() => {}} disabled ariaLabel="c" />);
-    const el = screen.getByLabelText("c") as HTMLInputElement;
-    expect(el.className).toContain("app-color-swatch");
-    expect(el.disabled).toBe(true);
+    expect((screen.getByLabelText("c") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("colorpick.pick") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("eyedropper button commits a pick through onValueChange", async () => {

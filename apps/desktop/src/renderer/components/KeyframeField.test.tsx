@@ -97,7 +97,7 @@ describe("KeyframeField widget composition", () => {
         fireEvent.keyDown(slider, { key: "End" });
       }
       expect(slider.getAttribute("aria-valuenow")).toBe("1");
-      await act(async () => { vi.advanceTimersByTime(250); });
+      await act(async () => { vi.runOnlyPendingTimers(); });
       expect(onCommitTrack).toHaveBeenCalledTimes(1);
       expect(onCommitTrack.mock.calls[0]).toEqual(["opacity", expect.objectContaining({
         mode: "Keyframed", value: [expect.objectContaining({ t_us: 0, value: 1 })],
@@ -144,28 +144,39 @@ describe("KeyframeField widget composition", () => {
         widgets={["slider", "number"]} step={0.01} min={0} max={1} showStopwatch={false}
       />,
     );
-    expect(screen.getByRole("slider")).toBeTruthy();
+    const slider = screen.getByRole("slider");
     // AppSlider also renders a visually-hidden <input type="range" aria-label>,
     // so getByLabelText("opacity") matches two inputs in jsdom. Scope to the
-    // number field's input (type="text", aria-roledescription="Number field");
-    // both inputs share the one draft value, so 0.5 still asserts the binding.
+    // number field's input (type="text", aria-roledescription="Number field").
     const numberInput = screen
       .getAllByLabelText("opacity")
       .find((el) => (el as HTMLInputElement).type === "text") as HTMLInputElement;
+    expect(slider.getAttribute("aria-valuenow")).toBe("0.5");
     expect(numberInput.value).toBe("0.5");
+    // Moving the slider writes the shared draft, so the number field follows
+    // before any commit lands.
+    fireEvent.keyDown(slider, { key: "End" });
+    expect(slider.getAttribute("aria-valuenow")).toBe("1");
+    expect(numberInput.value).toBe("1");
   });
 });
 
 describe("KeyframeField (stopwatch / inspector mode)", () => {
-  it("renders the stopwatch toggle when showStopwatch is set", () => {
-    render(
+  it("renders the stopwatch toggle only when showStopwatch is set", () => {
+    const field = (showStopwatch: boolean) => (
       <KeyframeField
         layerId="L1" paramKey="x" label="x" track={keyed(0, 0)} fallback={0}
         tInLayerUs={0} playheadInSpan onCommitTrack={vi.fn()}
-        widgets={["number"]} showStopwatch onMutated={async () => {}}
-      />,
+        widgets={["number"]} showStopwatch={showStopwatch} onMutated={async () => {}}
+      />
     );
-    expect(document.querySelector(".anim-stopwatch")).toBeTruthy();
+    // The number field's steppers are buttons too; only the toggle is pressable.
+    const toggles = () => screen.queryAllByRole("button").filter((b) => b.hasAttribute("aria-pressed"));
+    const { rerender } = render(field(true));
+    // Lit, because the bound track is keyframed.
+    expect(toggles().map((b) => b.getAttribute("aria-pressed"))).toEqual(["true"]);
+    rerender(field(false));
+    expect(toggles()).toEqual([]);
   });
 });
 
@@ -188,12 +199,12 @@ describe("KeyframeField pending edits", () => {
     render(field(save));
     const slider = screen.getByRole("slider");
     fireEvent.keyDown(slider, { key: "End" });
-    await act(async () => { vi.advanceTimersByTime(250); });
+    await act(async () => { vi.runOnlyPendingTimers(); });
     fireEvent.keyDown(slider, { key: "ArrowLeft" });
     expect(slider.getAttribute("aria-valuenow")).toBe("0.99");
     await act(async () => { first.resolve(); });
     expect(slider.getAttribute("aria-valuenow")).toBe("0.99");
-    await act(async () => { vi.advanceTimersByTime(250); });
+    await act(async () => { vi.runOnlyPendingTimers(); });
     expect(save.mock.calls[1]![1].value[0].value).toBe(0.99);
     expect(slider.getAttribute("aria-valuenow")).toBe("0.99");
   });
@@ -207,7 +218,7 @@ describe("KeyframeField pending edits", () => {
     fireEvent.change(number, { target: { value: "0.5" } });
     fireEvent.blur(number);
     expect(save).toHaveBeenCalledTimes(1);
-    await act(async () => { vi.advanceTimersByTime(300); });
+    await act(async () => { vi.runOnlyPendingTimers(); });
     expect(save).toHaveBeenCalledTimes(1);
     expect(save.mock.calls[0]).toEqual(["opacity", expect.objectContaining({
       value: [expect.objectContaining({ value: 0.5 })],
@@ -220,7 +231,7 @@ describe("KeyframeField pending edits", () => {
     const { rerender } = render(field(save));
     fireEvent.keyDown(screen.getByRole("slider"), { key: "End" });
     rerender(field(save, "other-motif"));
-    await act(async () => { vi.advanceTimersByTime(250); });
+    await act(async () => { vi.runOnlyPendingTimers(); });
     expect(save).not.toHaveBeenCalled();
     expect(screen.getByRole("slider").getAttribute("aria-valuenow")).toBe("0");
   });
@@ -230,7 +241,9 @@ describe("KeyframeField pending edits", () => {
     const save = vi.fn(() => oldSave.promise);
     const { rerender } = render(field(save));
     fireEvent.keyDown(screen.getByRole("slider"), { key: "End" });
-    await act(async () => { vi.advanceTimersByTime(250); });
+    await act(async () => { vi.runOnlyPendingTimers(); });
+    // The old layer's save is in flight, so the race below is real.
+    expect(save).toHaveBeenCalledTimes(1);
     rerender(field(save, "other-motif"));
     fireEvent.keyDown(screen.getByRole("slider"), { key: "ArrowRight" });
     await act(async () => { oldSave.resolve(); });
@@ -242,7 +255,7 @@ describe("KeyframeField pending edits", () => {
     const report = vi.spyOn(mutationErrors, "logMutationFailure").mockImplementation(() => {});
     render(field(() => pending.promise));
     fireEvent.keyDown(screen.getByRole("slider"), { key: "End" });
-    await act(async () => { vi.advanceTimersByTime(250); });
+    await act(async () => { vi.runOnlyPendingTimers(); });
     expect(screen.getByRole("slider").getAttribute("aria-valuenow")).toBe("1");
     const error = new Error("Save refused");
     await act(async () => { pending.reject(error); });
