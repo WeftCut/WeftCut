@@ -21,11 +21,16 @@ describe("Motif export credits", () => {
   });
   it("starts before later reads finish and budgets reading, transferred and retained frames together", async () => {
     const reads = Array.from({ length: 1000 }, () => deferred<ImageBitmap>());
+    // The frames whose read began, in order. Not plan calls: the producer plans
+    // a frame before checking its budget.
+    const started: number[] = [];
     const send = vi.fn(), fail = vi.fn(), plan = vi.fn(index => [{
-      layerId: 'm', frame: index, bytes: 16, read: () => reads[index]!.promise,
+      layerId: 'm', frame: index, bytes: 16, read: () => { started.push(index); return reads[index]!.promise; },
     }]);
     const producer = new MotifFrameProducer({ totalFrames: 1000, maxBytes: 64, maxFrames: 3, plan, send, fail });
     producer.start();
+    // Two 16-byte frames, each reserving a second surface, fill the 64-byte budget.
+    expect(started).toEqual([0, 1]);
     reads[0]!.resolve(bitmap());
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(send.mock.calls[0]![0].index).toBe(0);
@@ -33,8 +38,9 @@ describe("Motif export credits", () => {
     reads[1]!.resolve(bitmap());
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     // Transfer is not a release. It must not admit frame 2 before consumption.
-    expect(send.mock.calls.map(c => c[0].index)).toEqual([0, 1]);
+    expect(started).toEqual([0, 1]);
     producer.release(0);
+    expect(started).toEqual([0, 1, 2]);
     reads[2]!.resolve(bitmap());
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
     expect(producer.stats.peakBytes).toBe(64);

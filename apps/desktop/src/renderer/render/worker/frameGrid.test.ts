@@ -7,8 +7,8 @@ describe("frameTimeUs", () => {
   // numeric difference changes source identity depends on the decoder's own
   // quantization; the composition timestamp itself must remain exact-rational.
   it("places frame 2 at 66667us, not the drifted 66666us (30fps)", () => {
+    // The drifted 2 * round(1e6 / 30) gives 66666.
     expect(frameTimeUs(0, 2, 30, 1)).toBe(66667);
-    expect(2 * Math.round(1_000_000 / 30)).toBe(66666); // the old, wrong value
   });
 
   it("honors startUs offset and other fps", () => {
@@ -23,7 +23,6 @@ describe("exportFrameCount", () => {
   // duplicate); the predicate count returns 300.
   it("counts 300 frames for a 10s 30fps composition (not 301)", () => {
     expect(exportFrameCount(0, 10_000_000, 30, 1)).toBe(300);
-    expect(Math.ceil(10_000_000 / Math.round(1_000_000 / 30))).toBe(301); // old, wrong
   });
 
   // Tail edge case: a non-frame-aligned trim range. `endUs`

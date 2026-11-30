@@ -43,13 +43,11 @@ describe("dropCopiesOnceLost", () => {
     expect(copies).toEqual(["live"]);
   });
 
-  it("guards a device once however often it is adopted", async () => {
-    const { device, copies, lose } = fakeDevice();
+  it("guards a device once however often it is adopted", () => {
+    const { device } = fakeDevice();
     dropCopiesOnceLost(device);
+    const guardedCopy = device.queue.copyExternalImageToTexture;
     dropCopiesOnceLost(device);
-    copy(device, "live");
-    await lose();
-    copy(device, "lost");
-    expect(copies).toEqual(["live"]);
+    expect(device.queue.copyExternalImageToTexture).toBe(guardedCopy);
   });
 });
