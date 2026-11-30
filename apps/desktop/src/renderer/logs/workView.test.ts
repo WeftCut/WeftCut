@@ -48,7 +48,7 @@ describe("workView", () => {
     expect(v.count).toBe(1);
   });
 
-  it("keeps an agent call whose job is not held back by the show delay under the job, not the agent", () => {
+  it("keeps an agent call under its job while that job waits out the show delay", () => {
     const fresh = job("j1", undefined, T0);
     const v = view({ jobs: [fresh], activities: [call("a1", { jobId: "j1" })] });
     expect(v.count).toBe(0);
