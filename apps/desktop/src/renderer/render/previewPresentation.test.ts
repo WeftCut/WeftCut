@@ -52,8 +52,10 @@ describe("setPixiPresentationVisible", () => {
     // listener would leak and Pixi would render twice per tick.
     expect(remove.mock.calls[1]![0]).toBe(add.mock.calls[0]![0]);
   });
+});
 
-  it("installTimedPresent swaps Pixi's listener exactly once", () => {
+describe("installTimedPresent", () => {
+  it("swaps Pixi's listener exactly once", () => {
     const add = vi.fn();
     const remove = vi.fn();
     const render = vi.fn();

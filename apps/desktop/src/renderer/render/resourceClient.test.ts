@@ -28,7 +28,8 @@ it('waits for a transient claim to drain before admitting the decoder', async ()
 it('keeps permanent capacity refusal bounded and preserves the original error', async () => {
   acquire.mockRejectedValue(busy);
   const verdict = acquireExportResources(381).catch(error => error);
-  await vi.advanceTimersByTimeAsync(15_000);
+  // A liveness bound several times the retry deadline, not a copy of it.
+  await vi.advanceTimersByTimeAsync(60_000);
   expect(await verdict).toBe(busy);
   expect(release).not.toHaveBeenCalled();
   const attempts = acquire.mock.calls.length;
@@ -53,10 +54,13 @@ it('cancels a waiting export without acquiring or leaking a lease', async () => 
   acquire.mockRejectedValue(busy);
   const controller = new AbortController();
   const verdict = acquireExportResources(381, 0, undefined, controller.signal).catch(error => error);
-  await vi.advanceTimersByTimeAsync(50);
+  // Abort once the first refusal has it waiting on its retry timer.
+  await vi.advanceTimersByTimeAsync(0);
+  expect(acquire).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(1);
   controller.abort();
   expect(await verdict).toBe(controller.signal.reason);
-  await vi.advanceTimersByTimeAsync(15_000);
+  await vi.advanceTimersByTimeAsync(60_000);
   expect(acquire).toHaveBeenCalledOnce();
   expect(release).not.toHaveBeenCalled();
 });

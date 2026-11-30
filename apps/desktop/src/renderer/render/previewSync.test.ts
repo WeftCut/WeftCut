@@ -28,7 +28,11 @@ it("does not count legitimate frame repetition as late; reports future and missi
 
 it("keeps missing output information explicit and bounds history", () => {
   const s = new PreviewSyncTracker(); s.begin(0); s.frame(0, null);
-  for (let i = 0; i < 1000; i++) s.submit(i * 10, null);
-  expect(s.snapshot()).toMatchObject({ samples: 1000, clockSkewMs: null,
-    videoLateMs: null, videoLeadMs: null, submitIntervalMs: { p99: 10 } });
+  // Slow early submits, then a long steady run: only a bounded history lets
+  // the early 100 ms gaps fall out of the statistics.
+  let now = 0;
+  for (let i = 0; i < 10; i++) s.submit(now += 100, null);
+  for (let i = 0; i < 1000; i++) s.submit(now += 10, null);
+  expect(s.snapshot()).toMatchObject({ samples: 1010, clockSkewMs: null,
+    videoLateMs: null, videoLeadMs: null, submitIntervalMs: { p99: 10, max: 10 } });
 });

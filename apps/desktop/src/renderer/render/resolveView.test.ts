@@ -86,16 +86,10 @@ describe("resolveView", () => {
     };
     const v: ColorView = { color: colorTrack, width: 1920, height: 1080 };
     const resolved = resolveColorView(v, 500_000);
-    // OkLab midpoint red→green: anchored {208,168,0,255}, ±1 per channel.
-    // Crucially, it must NOT be the first keyframe red {255,0,0,255}.
-    expect(resolved.color.r).not.toBe(255);
-    expect(resolved.color.r).toBeGreaterThanOrEqual(207);
-    expect(resolved.color.r).toBeLessThanOrEqual(209);
-    expect(resolved.color.g).toBeGreaterThanOrEqual(167);
-    expect(resolved.color.g).toBeLessThanOrEqual(169);
-    expect(resolved.color.b).toBeGreaterThanOrEqual(0);
-    expect(resolved.color.b).toBeLessThanOrEqual(1);
-    expect(resolved.color.a).toBe(255);
+    // The OkLab red→green midpoint: the `red_to_green` sample of
+    // animatedColorGolden.fixture.json, exact because the Wasm math is
+    // deterministic. Neither keyframe's colour, nor an sRGB-space mix.
+    expect(resolved.color).toEqual({ r: 208, g: 168, b: 0, a: 255 });
   });
   it("passes weight/italic/align/anchor/outline/shadow and the layout box through", () => {
     const v = resolveTextView(

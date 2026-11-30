@@ -89,7 +89,9 @@ describe("cannotDraw", () => {
     expect(cannotDraw(WEBGPU, drawNeeds(p, ROOT_ID, 3 * S, 3 * S + 1))).toBeNull();
     expect(cannotDraw(capabilityOf("webgl", true), drawNeeds(p, ROOT_ID, 3 * S, 3 * S + 1))).toBeNull();
   });
+});
 
+describe("rendererNameOf", () => {
   it("reads an unknown Pixi renderer name as the canvas fallback", () => {
     expect(rendererNameOf("webgpu")).toBe("webgpu");
     expect(rendererNameOf("canvas")).toBe("canvas");
