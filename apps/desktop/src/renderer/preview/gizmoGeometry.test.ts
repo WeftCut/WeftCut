@@ -229,9 +229,9 @@ describe("compDeltaToLocal", () => {
 });
 
 describe("anchorCompensation", () => {
-  it("is ZERO for an unrotated, unflipped media layer at any scale", () => {
-    // The pivot moves and the picture does not — so the gesture writes the
-    // anchor pair alone, and no redundant key lands on x/y.
+  it("moves Position by the scaled anchor shift on an unrotated layer", () => {
+    // x/y IS the anchor point, so holding the picture still moves Position by
+    // the anchor's shift in composition pixels, scaled with the layer.
     for (const scale of [1, 3, 0.25]) {
       const c = anchorCompensation(
         { ...mediaLayer, scaleX: scale, scaleY: scale },

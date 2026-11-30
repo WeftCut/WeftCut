@@ -217,13 +217,17 @@ describe("snapMove", () => {
   });
 
   it("is tie-break stable regardless of target order", () => {
-    // Same distance from two layer boxes on either side; the composition's own
-    // line is equidistant too and must win from whichever position it occupies.
-    const targets = snapTargets(COMP_W, COMP_H, [
-      { left: -6, top: 900, right: 94, bottom: 1000 },
-      { left: 6, top: 900, right: 106, bottom: 1000 },
-    ]);
-    expect(snapMove(boxAt(0, 700), targets, 12).guides.x).toBe(0);
+    // The box's left edge at 6 is as far from the composition's x=0 as from a
+    // layer line at 12; the composition must win from either side of the list.
+    const layerLine = { at: 12, source: "layer" as const };
+    for (const xs of [
+      [layerLine, ...compOnly.xs],
+      [...compOnly.xs, layerLine],
+    ]) {
+      const r = snapMove(boxAt(6, 700), { xs, ys: compOnly.ys }, 12);
+      expect(r.guides.x).toBe(0);
+      expect(r.dx).toBe(-6);
+    }
   });
 
   it("does nothing at a zero threshold — the off switch and Ctrl share it", () => {
@@ -349,11 +353,17 @@ describe("snapUniformScale", () => {
   });
 
   it("respects the driven-axis mask", () => {
+    // At t = 1.08 the handle sits at y = 532, 8 px short of the centre line at
+    // 540, while every vertical line is far out of reach.
     const pivot = { x: 960, y: 100 };
-    // The ray heads straight down; y is in easy reach of the centre line but the
-    // handle does not drive y.
-    const r = snapUniformScale(pivot, { x: 0, y: 400 }, 1.1, { x: false, y: false }, compOnly, 80);
-    expect(r.t).toBe(1.1);
+    const ray = { x: 100, y: 400 };
+    const masked = snapUniformScale(pivot, ray, 1.08, { x: true, y: false }, compOnly, 80);
+    expect(masked.t).toBe(1.08);
+    expect(masked.guides).toEqual({ x: null, y: null });
+    // Control: the same gesture driving y lands on the line.
+    const driven = snapUniformScale(pivot, ray, 1.08, { x: true, y: true }, compOnly, 80);
+    expect(driven.t).toBeCloseTo(1.1, 9);
+    expect(driven.guides).toEqual({ x: null, y: 540 });
   });
 
   it("returns the raw factor at a zero threshold", () => {

@@ -8,7 +8,7 @@ import { quadAabb } from "./previewSnap";
 const COMP_W = 1280;
 const COMP_H = 720;
 
-/// A media layer: `x`/`y` is the unrotated top-left, 640×360 of content.
+/// A 640×360 layer whose `x`/`y` is its anchor point, the centre here.
 const media: LayerQuadInput = {
   x: 0,
   y: 0,
@@ -21,9 +21,6 @@ const media: LayerQuadInput = {
   rotationDeg: 0,
 };
 
-/// A Text layer: same size, but `x`/`y` IS the anchor point (ADR 0049).
-const text: LayerQuadInput = { ...media, };
-
 /// Where the layer's visible box sits after `x`/`y` take the shift — the only
 /// thing these commands promise.
 function centreAfterShift(frame: LayerQuadInput): { x: number; y: number } {
@@ -35,18 +32,13 @@ function centreAfterShift(frame: LayerQuadInput): { x: number; y: number } {
 const CENTRE = { x: COMP_W / 2, y: COMP_H / 2 };
 
 describe("centerShift", () => {
-  // The slice's acceptance criterion: one formula, two origin conventions.
-  it("centres a media layer and a Text layer alike, from different stored origins", () => {
+  it("centres a layer's footprint", () => {
     expect(centerShift(media, COMP_W, COMP_H)).toEqual({ x: 640, y: 360 });
-    // Text's x/y is the anchor, and a 0.5 anchor hangs the glyphs symmetrically
-    // around it — so the same picture needs a different number.
-    expect(centerShift(text, COMP_W, COMP_H)).toEqual({ x: 640, y: 360 });
     expect(centreAfterShift(media)).toEqual(CENTRE);
-    expect(centreAfterShift(text)).toEqual(CENTRE);
   });
 
   it("is already zero for a layer sitting on the centre", () => {
-    expect(centerShift({ ...text, x: 640, y: 360 }, COMP_W, COMP_H)).toEqual({ x: 0, y: 0 });
+    expect(centerShift({ ...media, x: 640, y: 360 }, COMP_W, COMP_H)).toEqual({ x: 0, y: 0 });
   });
 
   // Per-origin arithmetic (`comp/2 − natural/2`) would answer 320 here. Going
@@ -59,7 +51,7 @@ describe("centerShift", () => {
 
   it("centres a non-uniformly scaled and a mirrored layer by their footprint", () => {
     expect(centreAfterShift({ ...media, scaleX: 2, scaleY: 0.5 })).toEqual(CENTRE);
-    expect(centreAfterShift({ ...text, scaleX: -1, rotationDeg: 30 })).toEqual(CENTRE);
+    expect(centreAfterShift({ ...media, scaleX: -1, rotationDeg: 30 })).toEqual(CENTRE);
   });
 });
 
