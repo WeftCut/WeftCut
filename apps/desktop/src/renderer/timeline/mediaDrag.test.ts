@@ -2,12 +2,14 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { LayerSummary, MediaSummary, TrackSummary } from "../ipc";
 import { snapFrameRound } from "../frames";
+import { isMac } from "../platform";
 import { useCompositionAnchorStore } from "../state/compositionAnchorStore";
 import {
   MEDIA_DRAG_CURSOR_OFFSET_PX,
   compositionDragPayload,
   mediaDragPayload,
   mediaDropInvalid,
+  mediaDropSnapAt,
   mediaPlacementDurationUs,
   parseMediaDrag,
   planMediaDrop,
@@ -179,6 +181,8 @@ describe("media drag placement", () => {
     expect(plan.tStartUs).toBe(2_000_000);
     expect(plan.tEndUs).toBe(5_000_000);
     expect(plan.validity).toBe("valid");
+    // The guide names the exact edge the drop snapped to.
+    expect(plan.snapBoundaryUs).toBe(2_000_000);
   });
 
   it("keeps the unsnapped frame position when tail snap is disabled", () => {
@@ -496,22 +500,24 @@ describe("composition drag placement", () => {
 });
 
 describe("media drop snap guide and Mod override", () => {
-  it("reports the exact clip-edge target and suspends only magnetic snapping", () => {
+  it("Mod held on the event suspends magnetic snapping and keeps the frame grid", () => {
     const target = track([visualLayer("previous", 0, 2_000_000)]);
-    const input = {
-      compositionId: null, track: target, media: mediaDragPayload(media()),
-      pointerXPx: MEDIA_DRAG_CURSOR_OFFSET_PX + 190,
-      pxPerSec: 100, fpsNum: 30, fpsDen: 1,
-      snap: {
-        visibleTracks: [target], links: [],
-        linkByLayerId: new Map<string, string>(),
-        currentTimeUs: 10_000_000, enabled: true, strengthPx: 20,
-      },
+    const setup = {
+      visibleTracks: [target], links: [],
+      linkByLayerId: new Map<string, string>(),
+      enabled: true, strengthPx: 20,
     };
-    const magnetic = planMediaDrop(input);
-    expect(magnetic.snapBoundaryUs).toBe(2_000_000);
-    expect(magnetic.tStartUs).toBe(2_000_000);
-    const bypass = planMediaDrop({ ...input, snap: { ...input.snap, enabled: false } });
+    const planWith = (e: { ctrlKey: boolean; metaKey: boolean }) =>
+      planMediaDrop({
+        compositionId: null, track: target, media: mediaDragPayload(media()),
+        // The pointer puts the start at 1.9 s, inside the 200 ms radius of
+        // the clip edge at 2 s.
+        pointerXPx: MEDIA_DRAG_CURSOR_OFFSET_PX + 190,
+        pxPerSec: 100, fpsNum: 30, fpsDen: 1,
+        snap: mediaDropSnapAt(setup, null, e),
+      });
+    expect(planWith({ ctrlKey: false, metaKey: false }).tStartUs).toBe(2_000_000);
+    const bypass = planWith({ ctrlKey: !isMac, metaKey: isMac });
     expect(bypass.snapBoundaryUs).toBeNull();
     expect(bypass.tStartUs).toBe(1_900_000);
     expect(bypass.tStartUs).toBe(snapFrameRound(bypass.tStartUs, 30, 1));

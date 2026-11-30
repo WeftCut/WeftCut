@@ -1,16 +1,25 @@
 import { describe, expect, it } from "vitest";
+import type { LayerParamsView } from "../ipc";
 import { timelineLayerTheme } from "./layerTheme";
 
+// A record, not an array, so a new content kind fails to compile here until
+// it is listed.
+const CONTENT_KINDS: Record<Exclude<LayerParamsView["kind"], "Color">, true> = {
+  VideoClip: true,
+  Audio: true,
+  ImageOverlay: true,
+  Text: true,
+  Motif: true,
+  CompositionRef: true,
+};
+
 describe("timelineLayerTheme", () => {
-  it("uses a stable low-chroma palette for content layers", () => {
-    expect(timelineLayerTheme("VideoClip", "#ff0000")).toEqual({
-      surface: "#1a222d",
-      accent: "#6f91b8",
-    });
-    expect(timelineLayerTheme("Audio", "#00ff00")).toEqual({
-      surface: "#152723",
-      accent: "#55b09d",
-    });
+  it("themes content layers by kind alone, never by the project's color hint", () => {
+    for (const kind of Object.keys(CONTENT_KINDS) as (keyof typeof CONTENT_KINDS)[]) {
+      const red = timelineLayerTheme(kind, "#ff0000");
+      expect(timelineLayerTheme(kind, "#00ff00"), kind).toEqual(red);
+      expect([red.surface, red.accent], kind).not.toContain("#ff0000");
+    }
   });
 
   it("preserves the real fill for color layers", () => {
