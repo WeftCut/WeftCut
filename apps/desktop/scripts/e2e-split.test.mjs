@@ -127,10 +127,17 @@ test('a leg restricts to its own files', () => {
   }
 })
 
-test('the pack is deterministic', () => {
+test('the pack does not depend on the order the spec files are listed in', () => {
   // Every leg of a commit packs on its own runner; they agree only because the
-  // pack is a pure function of the listing and the snapshot.
-  for (const os of OSES) assert.deepEqual(pack(os), pack(os))
+  // pack is a pure function of the set of spec files and the snapshot, whatever
+  // order a runner's file system lists them in.
+  for (const os of OSES) {
+    const files = specFilesFor(os)
+    const interleaved = [...files.filter((_, i) => i % 2), ...files.filter((_, i) => !(i % 2))]
+    for (const listing of [[...files].reverse(), interleaved]) {
+      assert.deepEqual(pack(os, { files: listing }), pack(os), os)
+    }
+  }
 })
 
 // ── balance: the reason the split exists ──────────────────────────────────

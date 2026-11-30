@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import childProcess from 'node:child_process'
+import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { CARRIERS, LEGS, osLabelFor, sliceEnv, slicesFor, specFilesFor } from '../e2e/slices.mjs'
 import {
   foldRunStatuses,
@@ -10,6 +13,7 @@ import {
   planSlicedRuns,
   prepareE2EEnv,
   reportFileForRun,
+  runE2E,
   splitFullFlag,
   splitGateFlags,
   splitSliceFlag,
@@ -124,21 +128,6 @@ test('a flag that merely looks like a gate is left for Playwright to reject', ()
   )
 })
 
-test('no gate flag or --slice survives into any planned Playwright run', () => {
-  // The composition `runE2E` actually performs — split first, then plan. This is
-  // the assertion that breaks if a future gate is added to EXTRA_GATES but the
-  // split is bypassed at the call site.
-  const { gates, args: afterGates } = splitGateFlags(['--ruler-gate', '--slice=' + SERIAL_SLICE, 'dock-workspace.spec.ts'])
-  const { slice, args } = splitSliceFlag(afterGates)
-  const runs = planSlicedRuns(planE2ERuns(args), slice, PLATFORM).map((run) => run.args)
-  assert.deepEqual(runs, [
-    ['--project=serial', '--pass-with-no-tests', 'dock-workspace.spec.ts'],
-    ['--project=parallel', '--pass-with-no-tests', 'dock-workspace.spec.ts'],
-  ])
-  for (const run of runs) for (const gate of gates) assert.ok(!run.includes(gate))
-  for (const run of runs) assert.ok(!run.some((arg) => arg.startsWith('--slice=')))
-})
-
 // ── splitSliceFlag / planSlicedRuns ────────────────────────────────────────
 // `--slice=<name>` reproduces one electron-ci runner's share of the suite. Which
 // files each slice takes is e2e/slices.mjs's business (and e2e-split.test.mjs
@@ -225,6 +214,68 @@ test('an explicit serial run under a slice that does not own it plans nothing', 
   // runE2E turns the empty plan into a preflight error: having run nothing and
   // exited 0 is indistinguishable from a green suite.
   assert.deepEqual(planSlicedRuns(planE2ERuns(['--project=serial']), OTHER_SLICE, PLATFORM), [])
+})
+
+// ── runE2E ─────────────────────────────────────────────────────────────────
+// The splits and the plan above only protect Playwright if runE2E composes them
+// at its call site, so this drives runE2E itself with its child processes
+// intercepted.
+
+const PLAYWRIGHT_CLI = createRequire(import.meta.url).resolve('@playwright/test/cli')
+const RENDERER_DIR = path.join(fileURLToPath(new URL('..', import.meta.url)), 'out', 'renderer')
+
+/** runE2E(argv) with every child process it would start recorded instead of
+ * started; the Playwright runs answer with `statuses` in turn. runE2E reaches
+ * spawnSync and fs through named imports of the builtin modules, which
+ * syncBuiltinESMExports points at the stand-ins. The preflight's e2e build
+ * check reads out/renderer, which is answered as one chunk carrying the hook. */
+function runE2EIntercepted(argv, statuses) {
+  const real = {
+    spawnSync: childProcess.spawnSync,
+    existsSync: fs.existsSync,
+    readdirSync: fs.readdirSync,
+    readFileSync: fs.readFileSync,
+    log: console.log,
+    error: console.error,
+    display: process.env.DISPLAY,
+  }
+  const chunk = path.join(RENDERER_DIR, 'index.js')
+  const pending = [...statuses]
+  const playwright = []
+  childProcess.spawnSync = (command, args = []) => {
+    if (args[0] !== PLAYWRIGHT_CLI) return { status: 0 }
+    playwright.push(args.slice(args.indexOf('playwright.config.ts') + 1))
+    return { status: pending.shift() }
+  }
+  fs.existsSync = (file) => file === RENDERER_DIR || real.existsSync(file)
+  fs.readdirSync = (dir, options) =>
+    dir === RENDERER_DIR ? [{ name: 'index.js', isDirectory: () => false }] : real.readdirSync(dir, options)
+  fs.readFileSync = (file, options) => (file === chunk ? 'window.__weftcutTest={}' : real.readFileSync(file, options))
+  console.log = console.error = () => {}
+  process.env.DISPLAY = ':0'
+  syncBuiltinESMExports()
+  try {
+    return { status: runE2E(argv), playwright }
+  } finally {
+    Object.assign(childProcess, { spawnSync: real.spawnSync })
+    Object.assign(fs, { existsSync: real.existsSync, readdirSync: real.readdirSync, readFileSync: real.readFileSync })
+    Object.assign(console, { log: real.log, error: real.error })
+    if (real.display === undefined) delete process.env.DISPLAY
+    else process.env.DISPLAY = real.display
+    syncBuiltinESMExports()
+  }
+}
+
+test('runE2E hands Playwright no gate flag or --slice, and runs the parallel project after a red serial one', () => {
+  const { status, playwright } = runE2EIntercepted(
+    ['--ruler-gate', '--slice=' + SERIAL_SLICE, 'dock-workspace.spec.ts'],
+    [1, 0],
+  )
+  assert.deepEqual(playwright, [
+    ['--project=serial', '--pass-with-no-tests', 'dock-workspace.spec.ts'],
+    ['--project=parallel', '--pass-with-no-tests', 'dock-workspace.spec.ts'],
+  ])
+  assert.equal(status, 1, 'the red serial project is the run status')
 })
 
 // ── prepareE2EEnv ──────────────────────────────────────────────────────────
