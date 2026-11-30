@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { launchApp, newProject, importAndPlaceMedia, invokeCmd, rootSummary, driveExport, tmpDir, waitForHook } from './helpers/driver';
+import { highlightsReference } from '../../src/renderer/render/effects/filters/highlightsReference';
 
 const require = createRequire(import.meta.url);
 const { PNG } = require('pngjs');
@@ -25,6 +26,17 @@ async function sample(page: Page, x: number, y: number) {
     return hook.weftcutSampleComposite(x, y);
   }, { x, y });
 }
+
+/** The 8-bit level the CPU reference gives a grey `level` at `amount`. */
+const expectedGrey = (level: number, amount: number) => highlightsReference([level / 255, level / 255, level / 255, 1], amount)[0]! * 255;
+/** Preview against the reference, in 8-bit levels, where the curve moves the
+ *  tone: two 8-bit quantisations (the effect's output and the readback), half a
+ *  level each, plus the shader's float arithmetic against the reference's
+ *  double, rounded up. */
+const PREVIEW_LEVELS = 2;
+/** Below the curve's pivot the shader returns its input untouched, so only the
+ *  readback rounds. */
+const PROTECTED_LEVELS = 1;
 
 function exportedPixel(video: string, x: number, y: number) {
   const rgb = execFileSync(ffmpeg, ['-v', 'error', '-i', video, '-vf', `crop=2:2:${x}:${y}`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
@@ -64,17 +76,22 @@ test('highlights: picker, MCP, both directions, protected shadows, undo, save/re
     const result = await client.callTool({ name: 'update_effect', arguments: { layer_id: placed.layerId, effect_id: effectId, patch: { params: { amount: -40 } } } });
     expect(result.isError).not.toBe(true);
     await waitForHook(page, 'weftcutSampleComposite');
-    await expect.poll(async () => (await sample(page, 320, 64)).r, { timeout: 20_000 }).toBeGreaterThan(185);
-    await expect.poll(async () => (await sample(page, 320, 64)).r).toBeLessThan(197);
+    // The hook is installed before the preview registers its bridge, and until
+    // then it throws, which `expect.poll` does not retry.
+    await page.waitForFunction(() => {
+      try { (window as any).__weftcutTest.weftcutSeekUs(0); return true; } catch { return false; }
+    });
+    const lowerMid = expectedGrey(204, -40);
+    await expect.poll(async () => Math.abs((await sample(page, 320, 64)).r - lowerMid), { timeout: 20_000 }).toBeLessThanOrEqual(PREVIEW_LEVELS);
     expect((await sample(page, 64, 64)).r).toBeCloseTo(64, 0);
-    expect((await sample(page, 192, 64)).r).toBeGreaterThan(100);
-    expect((await sample(page, 192, 64)).r).toBeLessThan(104);
+    // 102 sits below the curve's pivot: protected, unchanged by the reference.
+    expect(Math.abs((await sample(page, 192, 64)).r - expectedGrey(102, -40))).toBeLessThanOrEqual(PROTECTED_LEVELS);
     expect((await sample(page, 448, 64)).r).toBeCloseTo(255, 0);
     const lowered = await sample(page, 320, 64);
     const raised = await client.callTool({ name: 'update_effect', arguments: { layer_id: placed.layerId, effect_id: effectId, patch: { params: { amount: 40 } } } });
     expect(raised.isError).not.toBe(true);
-    await expect.poll(async () => (await sample(page, 320, 64)).r).toBeGreaterThan(210);
-    await expect.poll(async () => (await sample(page, 320, 64)).r).toBeLessThan(222);
+    const raiseMid = expectedGrey(204, 40);
+    await expect.poll(async () => Math.abs((await sample(page, 320, 64)).r - raiseMid)).toBeLessThanOrEqual(PREVIEW_LEVELS);
     expect((await sample(page, 64, 64)).r).toBeCloseTo(64, 0);
     expect((await sample(page, 448, 64)).r).toBeCloseTo(255, 0);
     const restored = await client.callTool({ name: 'update_effect', arguments: { layer_id: placed.layerId, effect_id: effectId, patch: { params: { amount: -40 } } } });
