@@ -7,6 +7,7 @@ import {
   PLAYBACK_RESOLUTION_CYCLE,
 } from "../commands/appCommands";
 import type { AppSettings } from "../ipc";
+import { playbackScaleDiv } from "../render/decoder/playbackResolution";
 import { ACTION_DEFS, type ActionId } from "../shortcuts/defs";
 import type { HandlerMap } from "../shortcuts/useShortcuts";
 import {
@@ -448,7 +449,13 @@ describe("quickActions catalogue", () => {
     // playback stutters. That is the reverse of the Settings slider's
     // `RESOLUTION_STOPS`, whose right-hand end has to be the better picture.
     it("walks down the quality ladder", () => {
-      expect([...PLAYBACK_RESOLUTION_CYCLE]).toEqual(["full", "half", "quarter"]);
+      // Read off the divisor the decoder ships each rung at: every step sheds
+      // resolution.
+      const divisors = PLAYBACK_RESOLUTION_CYCLE.map(playbackScaleDiv);
+      expect(divisors.length).toBeGreaterThan(1);
+      for (let step = 1; step < divisors.length; step += 1) {
+        expect(divisors[step], `rung ${step} sheds no resolution`).toBeGreaterThan(divisors[step - 1]!);
+      }
     });
 
     // A settings file predating the field, or a hand edit, is not on the
@@ -465,7 +472,7 @@ describe("quickActions catalogue", () => {
   // re-render per frame, which the playhead gate forbids. The command no-ops
   // over a gap instead, so the button must not claim a hint that promises a
   // disabled state it will never render.
-  it("leaves the playhead split ungated and unhinted", () => {
+  it("leaves the playhead split unhinted", () => {
     const item = QUICK_ACTION_SECTIONS.flatMap((s) => s.items).find(
       (i) => i.id === "splitAtPlayhead",
     );

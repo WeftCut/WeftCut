@@ -329,18 +329,18 @@ describe("restackTargetForGap", () => {
   });
 
   it("derives anchors from the visible rows only (filtered-out neighbours never anchor)", () => {
-    // A category chip hid "mid": the function sees exactly what the user
-    // sees, so the drop below the remaining top row anchors on "bottom" —
-    // never on the hidden layer between them.
-    const visible = [
-      item("top", "ImageOverlay", { trackIndex: 5 }),
-      item("bottom", "VideoClip", { trackIndex: 1 }),
-    ];
-    expect(restackTargetForGap(visible, 1, 0)).toEqual({
+    // The Video chip hides the Text clip "mid": the stack the panel hands in
+    // holds what the user sees, so a drop next to the remaining rows anchors
+    // on them — never on the hidden layer between them.
+    const stack = stackWithMiddleFilteredOut();
+    const at = (id: string) => stack.findIndex((row) => stackRowId(row) === id);
+    // One visible step up from the bottom lands above "top".
+    expect(restackTargetForGap(stack, at("bottom"), at("bottom") - 1)).toEqual({
       anchor: { kind: "layer", id: "top" },
       position: "above",
     });
-    expect(restackTargetForGap(visible, 0, 2)).toEqual({
+    // One visible step down from the top lands below "bottom".
+    expect(restackTargetForGap(stack, at("top"), at("top") + 2)).toEqual({
       anchor: { kind: "layer", id: "bottom" },
       position: "below",
     });
@@ -416,22 +416,33 @@ describe("restackMenuTargets", () => {
   });
 
   it("derives anchors from the visible rows only (filtered-out neighbours never anchor)", () => {
-    // A category chip hid "mid": the menu sees exactly what the user sees
-    // and no more, so the remaining pair anchor on each other.
-    const visible = [
-      item("top", "ImageOverlay", { trackIndex: 5 }),
-      item("bottom", "VideoClip", { trackIndex: 1 }),
-    ];
-    expect(restackMenuTargets(visible, 0).sendBackward).toEqual({
+    // The Video chip hides the Text clip "mid": the menu sees exactly what
+    // the user sees and no more, so the remaining pair anchor on each other.
+    const stack = stackWithMiddleFilteredOut();
+    const at = (id: string) => stack.findIndex((row) => stackRowId(row) === id);
+    expect(restackMenuTargets(stack, at("top")).sendBackward).toEqual({
       anchor: { kind: "layer", id: "bottom" },
       position: "below",
     });
-    expect(restackMenuTargets(visible, 1).bringToFront).toEqual({
+    expect(restackMenuTargets(stack, at("bottom")).bringForward).toEqual({
       anchor: { kind: "layer", id: "top" },
       position: "above",
     });
   });
 });
+
+/// Three clips spanning the playhead, bottom to top VideoClip / Text /
+/// ImageOverlay, run through the panel's own pipeline with only the Video
+/// chip checked: the Text clip between the other two is filtered out of the
+/// stack the restack helpers receive.
+function stackWithMiddleFilteredOut() {
+  const tracks = [
+    track("t-bottom", null, [layer("bottom", 0, 2 * NOW, "VideoClip")]),
+    track("t-mid", null, [layer("mid", 0, 2 * NOW, "Text")]),
+    track("t-top", null, [layer("top", 0, 2 * NOW, "ImageOverlay")]),
+  ];
+  return splitPlayheadSections(buildPlayheadItems(tracks, NOW, NOW, T), new Set(["video"])).stack;
+}
 
 function layer(
   id: string,
@@ -675,7 +686,7 @@ describe("buildPlayheadItems linked clips", () => {
     expect(sections.nearby.map(i => i.layer.id)).toEqual(["soon", "partner"]);
   });
 
-  it("marks a clip whose linked partner is on a reserved lane", () => {
+  it("keeps the link identity of a clip whose partner is on a reserved lane, which is not listed", () => {
     const items = buildPlayheadItems([
       track("t-hidden", null, [layer("hidden", 800_000, 1_200_000)]),
       track("t-shown", "a-roll", [layer("shown", 800_000, 1_200_000)]),
