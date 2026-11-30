@@ -131,7 +131,7 @@ function layerAt(
 }
 
 describe("shotRows", () => {
-  it("keeps description windows inside a clip whose source span is one microsecond longer", () => {
+  it("clamps a row's timeline span to the layer envelope when the source span is a microsecond longer", () => {
     const layer = layerAt(1_000_000, 2_000_000, 5_000_001);
     layer.t_end_us = 4_000_000;
     const report: ShotReport = {

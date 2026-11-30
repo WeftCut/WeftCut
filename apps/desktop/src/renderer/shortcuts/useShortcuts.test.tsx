@@ -208,16 +208,18 @@ describe("useShortcuts — NLE-style global accelerators", () => {
     input.remove();
   });
 
-  it("leaves M unbound and ignores a stale retired Media Pool override", () => {
+  it("ignores a stale override for a retired action, so its key keeps its live binding", () => {
+    const addMarkerAtPlayhead = vi.fn();
     render(
       <Harness
-        handlers={{}}
+        handlers={{ addMarkerAtPlayhead }}
         overrides={{ toggleMediaPool: ["M"] } as unknown as OverrideMap}
       />,
     );
 
     const event = dispatchKey(document.body, "m");
-    expect(event.defaultPrevented).toBe(false);
+    expect(addMarkerAtPlayhead).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(true);
   });
 
   it("leaves Delete in the bubble phase so a capture-phase listener can preempt it", () => {
