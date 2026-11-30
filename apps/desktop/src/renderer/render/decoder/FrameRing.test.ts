@@ -137,9 +137,10 @@ describe("FrameRing.frameAt", () => {
     r.push(makeBitmap(1_016_667), 1_016_667, 16667);
     expect(r.frameAt(0)).toBeNull();
     expect(r.frameAt(500_000)).toBeNull();
-    // Right at the threshold (100ms gap): still returns null
-    // because the check is strict-greater.
-    expect(ptsOf(r.frameAt(900_001))).toBe(1_000_000);
+    // The clamp reaches exactly 100 ms before the first entry and no further:
+    // a gap of 100 ms still clamps, one microsecond more returns null.
+    expect(ptsOf(r.frameAt(900_000))).toBe(1_000_000);
+    expect(r.frameAt(899_999)).toBeNull();
     // Inside the threshold: clamp to first.
     expect(ptsOf(r.frameAt(950_000))).toBe(1_000_000);
   });
@@ -435,24 +436,26 @@ describe("FrameRing byte budget", () => {
   });
 
   it("keeps a single 1080p clip's window intact — the case that measures well today", () => {
+    // The budget must hold one 1080p clip's whole lookbehind + lookahead window
+    // at 30 fps, or it trades a 4K fix for a 1080p regression. The window comes
+    // from the ring's own defaults through `needsFrameAt`.
     const ring = new FrameRing();
-    // 47 frames is what a smooth 1080p single-clip session held before the
-    // budget existed; it must still fit or this change trades a 4K fix for a
-    // 1080p regression.
-    for (let i = 0; i < 47; i++) {
+    const anchorUs = 2_000_000;
+    ring.setAnchor(anchorUs);
+    let pushed = 0;
+    for (let i = 0; ; i++) {
       const ptsUs = Math.round((i * 1_000_000) / 30);
+      if (ptsUs > anchorUs && !ring.needsFrameAt(ptsUs)) break;
+      if (!ring.needsFrameAt(ptsUs)) continue;
+      // Only the time arm may pause the pump inside the window: the byte arm
+      // firing here would stop a sole 1080p clip short of its window.
+      expect(ring.isLookaheadFull()).toBe(false);
       ring.push(make1080p(), ptsUs, 33_333);
+      pushed += 1;
     }
-    // 47 × 8.3 MB = 390 MB, comfortably inside this sole ring's 1 GiB share, so
-    // the byte arm never fires and eviction is still driven purely by the time
-    // window.
-    // (`isLookaheadFull` is true here on the TIME arm — 47 frames at 30 fps
-    // spans 1.53 s past a 1 s lookahead — which is pre-existing behaviour.)
-    expect(ring.retainedBytes).toBe(47 * BYTES_1080P);
+    expect(ring.size()).toBe(pushed);
+    expect(ring.retainedBytes).toBe(pushed * BYTES_1080P);
     expect(ring.retainedBytes).toBeLessThan(frameRingByteBudget());
-    expect(ring.size()).toBe(47);
-    ring.setAnchor(Math.round((15 * 1_000_000) / 30));
-    expect(ring.size()).toBe(47); // nothing trimmed: not over budget
   });
 
   it("dispose is idempotent, so a double call can't shrink every other ring", () => {

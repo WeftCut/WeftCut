@@ -430,6 +430,7 @@ describe("PacketPump", () => {
 
     pump.requestFrameAt(0);
     await tick();
+    const coldFrontier = dec.decoded.at(-1)!.timestamp;
 
     // Advance the playhead a frame at a time while staying far ahead of the
     // frontier — exactly what a clip that has fallen behind under load sees.
@@ -443,8 +444,9 @@ describe("PacketPump", () => {
 
     expect(dec.resets).toBe(0);
     expect(ring.flushes).toBe(0);
-    // Forward progress is the point: a livelocked pump parks on the key.
-    expect((dec.decoded.at(-1)?.timestamp ?? 0)).toBeGreaterThan(0.5);
+    // Forward progress is the point: a livelocked pump parks on the key, so
+    // the frontier never passes what the cold start alone decoded.
+    expect(dec.decoded.at(-1)!.timestamp).toBeGreaterThan(coldFrontier);
   });
 
   it("a far-forward seek into a LATER GOP does reset and re-seek — but still does not flush", async () => {

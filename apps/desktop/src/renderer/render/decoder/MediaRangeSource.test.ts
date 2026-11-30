@@ -40,7 +40,7 @@ describe("MediaRangeSource", () => {
     vi.unstubAllGlobals();
   });
 
-  it("dispose aborts; subsequent read rejects with AbortError", async () => {
+  it("dispose aborts an in-flight read, which rejects with AbortError", async () => {
     vi.stubGlobal(
       "fetch",
       (_u: string, init?: { signal?: AbortSignal }) =>

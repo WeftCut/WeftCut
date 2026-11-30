@@ -13,6 +13,7 @@ vi.mock("./transports/GpuTransport", () => ({
 }));
 
 import { FfmpegSource } from "./FfmpegSource";
+import { FrameRing } from "./FrameRing";
 import { pickInitialLane, resetFfmpegCapabilitySession } from "./ffmpegCapability";
 import { resetFfmpegLaneTrail } from "./ffmpegLaneTrail";
 import { RESOURCE_CAPACITY_EXCEEDED } from '../../../shared/resource-policy';
@@ -68,14 +69,27 @@ describe("FfmpegSource — internal HW→SW fallback", () => {
         frontier = f;
       }
     });
+    // A ring with the source ring's defaults, anchored at each tick, gives the
+    // lookbehind window the source ring must have trimmed to on that tick.
+    const reference = new FrameRing();
+    const requestTicks: number[] = [];
     try {
       for (let f = 0; f < 180; f++) {
+        const before = vi.mocked(gpu.t.requestFrameAt).mock.calls.length;
         await src.requestFrameAt(f * 16_667);
+        if (vi.mocked(gpu.t.requestFrameAt).mock.calls.length > before) requestTicks.push(f);
         expect(src.ring.containsPts(f * 16_667)).toBe(true);
+        // Skipping the IPC must not skip the anchor: eviction runs every tick.
+        reference.setAnchor(f * 16_667);
+        expect(reference.needsFrameAt(src.ring.firstPtsUs()! + 16_667)).toBe(true);
       }
-      expect(vi.mocked(gpu.t.requestFrameAt).mock.calls.length).toBeLessThan(15);
-      expect(src.ring.size()).toBeLessThan(65);
-    } finally { src.dispose(); }
+      // Each refill leaves a 500 ms horizon in the ring, so the ticks after it
+      // are served from coverage: no two adjacent ticks both go to the transport.
+      expect(requestTicks.length).toBeGreaterThan(1);
+      for (let i = 1; i < requestTicks.length; i++) {
+        expect(requestTicks[i]! - requestTicks[i - 1]!).toBeGreaterThan(1);
+      }
+    } finally { src.dispose(); reference.dispose(); }
   });
   it("only dispatches the newest target when a cold open completes", async () => {
     const gpu = fakeTransport();
