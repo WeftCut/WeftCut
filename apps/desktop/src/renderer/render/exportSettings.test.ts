@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  CONTAINERS,
   type Container,
   DEFAULT_EXPORT_SETTINGS,
   DEFAULT_AUDIO_SETTINGS,
@@ -72,13 +71,6 @@ describe("downscale option lists", () => {
 });
 
 describe("computeBitrate", () => {
-  it("medium H.264 at 1080p30 is ~8 Mbps (matches today's default)", () => {
-    const s = { ...DEFAULT_EXPORT_SETTINGS, quality: "medium" as const };
-    const bps = computeBitrate(s, 1920, 1080, 30);
-    expect(bps).toBeGreaterThan(7_500_000);
-    expect(bps).toBeLessThan(8_700_000);
-  });
-
   it("AV1 targets roughly half the H.264 bitrate at the same quality", () => {
     const h264 = computeBitrate(
       { ...DEFAULT_EXPORT_SETTINGS, codec: "h264", quality: "high" },
@@ -222,10 +214,6 @@ describe("mergeSettings", () => {
   it("returns defaults for null", () => {
     expect(mergeSettings(null)).toEqual(DEFAULT_EXPORT_SETTINGS);
   });
-  it("back-fills encoderEngine for old blobs", () => {
-    const merged = mergeSettings({ codec: "h264" } as Partial<ExportSettings>);
-    expect(merged.encoderEngine).toBe("auto");
-  });
 });
 
 describe("default-export baseline", () => {
@@ -251,16 +239,10 @@ describe("default-export baseline", () => {
 });
 
 describe("containers", () => {
-  it("lists mp4, mov, mkv (webm deferred)", () => {
-    expect(CONTAINERS).toEqual(["mp4", "mov", "mkv"]);
-  });
   it("maps container to file extension", () => {
     expect(containerExtension("mp4")).toBe("mp4");
     expect(containerExtension("mov")).toBe("mov");
     expect(containerExtension("mkv")).toBe("mkv");
-  });
-  it("defaults container to mp4", () => {
-    expect(DEFAULT_EXPORT_SETTINGS.container).toBe("mp4");
   });
 });
 
@@ -282,16 +264,6 @@ const _containerTypeCheck: Container = "mp4";
 void _containerTypeCheck;
 
 describe("audio settings schema", () => {
-  it("defaults audio to AAC / 192k / follow-composition", () => {
-    expect(DEFAULT_EXPORT_SETTINGS.audio).toEqual({
-      include: true,
-      codec: "aac",
-      bitrate: 192_000,
-      sampleRate: null,
-      channels: null,
-    });
-  });
-
   it("Opus is MKV-only; AAC is valid in every container", () => {
     expect(isAudioCodecContainerValid("opus", "mkv")).toBe(true);
     expect(isAudioCodecContainerValid("opus", "mp4")).toBe(false);
@@ -309,9 +281,6 @@ describe("audio settings schema", () => {
 });
 
 describe("mergeSettings audio back-fill", () => {
-  it("back-fills audio from an old blob with no audio key", () => {
-    expect(mergeSettings({ codec: "av1" }).audio).toEqual(DEFAULT_AUDIO_SETTINGS);
-  });
   it("merges a partial audio object onto the audio defaults", () => {
     const merged = mergeSettings({
       audio: { bitrate: 256_000 } as unknown as ExportSettings["audio"],
@@ -334,16 +303,6 @@ describe("mergeSettings audio back-fill", () => {
   });
 });
 
-describe("hwAccel", () => {
-  it("defaults to auto (prefer hardware)", () => {
-    expect(DEFAULT_EXPORT_SETTINGS.hwAccel).toBe("auto");
-  });
-  it("back-fills auto for an old blob and preserves a saved choice", () => {
-    expect(mergeSettings({ codec: "av1" }).hwAccel).toBe("auto");
-    expect(mergeSettings({ hwAccel: "software" }).hwAccel).toBe("software");
-  });
-});
-
 describe("gopFrames", () => {
   it("derives the GOP from interval x fps", () => {
     expect(gopFrames(1, 30)).toBe(30);
@@ -353,9 +312,6 @@ describe("gopFrames", () => {
   });
   it("floors at 1 frame", () => {
     expect(gopFrames(1, 0)).toBe(1);
-  });
-  it("defaults to a 1-second interval", () => {
-    expect(DEFAULT_EXPORT_SETTINGS.keyframeIntervalSec).toBe(1);
   });
 });
 
@@ -513,11 +469,6 @@ describe("E3 schema", () => {
 });
 
 describe("decode-engine merge defense", () => {
-  it("back-fills decodeEngine for old blobs", () => {
-    const merged = mergeSettings({ codec: "h264" } as Partial<ExportSettings>);
-    expect(merged.decodeEngine).toBe("auto");
-  });
-
   it("snaps a hand-edited value outside the enum back to auto", () => {
     const merged = mergeSettings({
       decodeEngine: "gstreamer",

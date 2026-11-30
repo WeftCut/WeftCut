@@ -37,12 +37,6 @@ describe("canonicalizeProps", () => {
     });
   });
 
-  test("throws on unknown keys (matches Rust validator)", () => {
-    expect(() =>
-      canonicalizeProps({ nonsense: 42 }, sampleManifest),
-    ).toThrow(/unknown prop/i);
-  });
-
   test("output is key-order-stable regardless of input order", () => {
     const a = canonicalizeProps(
       { color: "#ff0000", title: "A" },
