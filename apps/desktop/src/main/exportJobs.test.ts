@@ -1,4 +1,4 @@
-import { exportPresetValues, type ExportPresetPreferences } from '../shared/export-presets';
+import { BUILTIN_EXPORT_PRESETS, exportPresetValues, type ExportPresetPreferences } from '../shared/export-presets';
 import { mergeSettings } from '../shared/exportSettings';
 import { afterEach, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
@@ -15,6 +15,8 @@ import { motifLayerParams } from './state/mutations/motif';
 
 const cleanup: string[] = [];
 const USER = { kind: 'user' } as const;
+const READY_TIMEOUT_MS = 40;
+const flushMicrotasks = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 it('suggests an unused numbered name without creating or replacing any file', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'weftcut-export-name-'));
   cleanup.push(dir);
@@ -52,7 +54,7 @@ async function setup(exportPreferences?: () => ExportPresetPreferences) {
     if (channel === 'export_publish_output') { await fs.writeFile(String(args.output), 'complete'); return args.output; }
     return null;
   });
-  const jobs = new ExportJobs({ host: () => host, send, native, readyTimeoutMs: 40, exportPreferences });
+  const jobs = new ExportJobs({ host: () => host, send, native, readyTimeoutMs: READY_TIMEOUT_MS, exportPreferences });
   const ready = () => jobs.rendererReady('renderer', project.root_id);
   const run = () => send.mock.calls.find(([event]) => event === 'export:run')![1] as ExportRun;
   return { jobs, dir, project, send, native, ready, run, close: () => { opened = null; } };
@@ -97,22 +99,30 @@ it('waits for the matching renderer and rejects stale ownership', async () => {
 it('get_export_status { wait_s }: wakes on a state change, not on progress, and at once when terminal', async () => {
   const s = await setup(); s.ready(); const job = await s.jobs.start({});
   await s.jobs.update(job.job_id, 'renderer', { state: 'rendering', progress: 0.1 });
-  let woke = false;
-  const waiting = s.jobs.waitForStateChange(job.job_id, 5_000).then(() => { woke = true; });
-  await s.jobs.update(job.job_id, 'renderer', { state: 'rendering', progress: 0.5 });
-  await new Promise(r => setTimeout(r, 10));
-  expect(woke).toBe(false);
-  await s.jobs.update(job.job_id, 'renderer', { state: 'finalizing', phase: 'mux' });
-  await waiting;
-  expect(s.jobs.status(job.job_id)?.state).toBe('finalizing');
-  // Without a change the wait ends when it elapses: returning is the assertion.
-  await s.jobs.waitForStateChange(undefined, 30);
-  await s.jobs.cancel(job.job_id, USER); await s.jobs.update(job.job_id, 'renderer', { state: 'cancelled' });
-  // A terminal job does not sit out the wait it was given.
+  vi.useFakeTimers();
   const wait = 5_000;
-  const before = Date.now();
-  await s.jobs.waitForStateChange(job.job_id, wait);
-  expect(Date.now() - before).toBeLessThan(wait);
+  const woke = vi.fn();
+  void s.jobs.waitForStateChange(job.job_id, wait).then(woke);
+  await s.jobs.update(job.job_id, 'renderer', { state: 'rendering', progress: 0.5 });
+  await vi.advanceTimersByTimeAsync(wait - 1);
+  expect(woke).not.toHaveBeenCalled();
+  await s.jobs.update(job.job_id, 'renderer', { state: 'finalizing', phase: 'mux' });
+  await flushMicrotasks();
+  expect(woke).toHaveBeenCalledOnce();
+  expect(s.jobs.status(job.job_id)?.state).toBe('finalizing');
+  // Without a change the wait ends when it elapses, and not before.
+  const elapsed = vi.fn();
+  void s.jobs.waitForStateChange(undefined, 30).then(elapsed);
+  await vi.advanceTimersByTimeAsync(29);
+  expect(elapsed).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(elapsed).toHaveBeenCalledOnce();
+  await s.jobs.cancel(job.job_id, USER); await s.jobs.update(job.job_id, 'renderer', { state: 'cancelled' });
+  // A terminal job does not sit out the wait it was given: no clock moves.
+  const answered = vi.fn();
+  void s.jobs.waitForStateChange(job.job_id, wait).then(answered);
+  await flushMicrotasks();
+  expect(answered).toHaveBeenCalledOnce();
 });
 
 it('a job waiting for admission reads queued with its holders, and get_export_status { wait_s } wakes when it is admitted', async () => {
@@ -187,12 +197,22 @@ it('releases a cancelled export only after its one native stop ends, even when t
   const stopped = new Promise<void>(resolve => { stop = () => { order.push('stopped'); resolve(); }; });
   s.native.mockImplementation(async (channel: string) => { if (channel === 'export_cancel') await stopped; return null; });
   s.send.mockImplementation((event: string, payload: { state?: string } | null) => { if (event === 'export:status' && payload?.state === 'cancelled') order.push('released'); });
-  const cancelling = s.jobs.cancel(job.job_id, USER);
-  const settled = s.jobs.update(job.job_id, 'renderer', { state: 'cancelled' });
-  stop(); await cancelling; await settled;
-  expect(order).toEqual(['stopped', 'released']);
-  expect(s.jobs.isActive()).toBe(false);
-  expect(s.native.mock.calls.filter(([c]) => c === 'export_cancel')).toHaveLength(1);
+  // Cleanup of the job's files is the first step after the native stop.
+  const rm = vi.spyOn(fs, 'rm');
+  try {
+    const cancelling = s.jobs.cancel(job.job_id, USER);
+    const settled = s.jobs.update(job.job_id, 'renderer', { state: 'cancelled' });
+    await vi.waitFor(() => expect(s.native.mock.calls.some(([c]) => c === 'export_cancel')).toBe(true));
+    // The renderer has settled, but native has not stopped: the job keeps the lock.
+    expect(rm).not.toHaveBeenCalled();
+    expect(s.jobs.isActive()).toBe(true);
+    expect(order).toEqual([]);
+    stop(); await cancelling; await settled;
+    expect(rm).toHaveBeenCalled();
+    expect(order).toEqual(['stopped', 'released']);
+    expect(s.jobs.isActive()).toBe(false);
+    expect(s.native.mock.calls.filter(([c]) => c === 'export_cancel')).toHaveLength(1);
+  } finally { rm.mockRestore(); }
 });
 
 it('retains files for finalization retry and removes overwrite approval for a new filename', async () => {
@@ -216,8 +236,14 @@ it('reports completion when publication wins a cancellation race', async () => {
 });
 
 it('times out waiting for initialization without retaining the edit lock', async () => {
-  const s = await setup(); const job = await s.jobs.start({});
-  await vi.waitFor(() => expect(s.jobs.status(job.job_id)?.state).toBe('failed'));
+  const s = await setup();
+  vi.useFakeTimers();
+  const job = await s.jobs.start({});
+  expect(job.phase).toBe('waiting_for_renderer');
+  await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS - 1);
+  expect(s.jobs.isActive()).toBe(true);
+  await vi.advanceTimersByTimeAsync(1);
+  await vi.waitFor(() => expect(s.jobs.status(job.job_id)).toMatchObject({ state: 'failed', error: { code: 'renderer_unavailable' } }));
   expect(s.jobs.isActive()).toBe(false);
 });
 
@@ -375,7 +401,8 @@ it('uses the personal default for MCP options while keeping saved project settin
   saved = mergeSettings({ quality: 'custom', customBitrate: 3_000_000, hwAccel: 'software', decodeEngine: 'ffmpeg' });
   expect(await jobs.options()).toMatchObject({ settings: { custom_bitrate: 3_000_000 } });
   expect(await jobs.options(preset.id)).toMatchObject({ settings: { custom_bitrate: 7_000_000, hw_accel: 'software', decode_engine: 'ffmpeg' } });
-  expect(await jobs.options('builtin:hd')).toMatchObject({ settings: { resolution_height: 720, custom_bitrate: 5_000_000 } });
+  const hd = BUILTIN_EXPORT_PRESETS.find(p => p.id === 'builtin:hd')!;
+  expect(await jobs.options(hd.id)).toMatchObject({ settings: { resolution_height: hd.values.resolutionHeight, custom_bitrate: hd.values.customBitrate } });
   expect(saved).toMatchObject({ customBitrate: 3_000_000 });
   await expect(jobs.options('missing')).rejects.toMatchObject({ code: 'preset_not_found' });
   await expect(jobs.options(null)).rejects.toMatchObject({ code: 'invalid_params' });

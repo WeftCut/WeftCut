@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createDecodeCapabilityStore, parseClassKey, resolveHwLane, coalesceHwLaneResolution, HW_LANE_PRIORITY } from './decode-capability'
+import { createDecodeCapabilityStore, classKeyOf, parseClassKey, resolveHwLane, coalesceHwLaneResolution, HW_LANE_PRIORITY, type HwLaneResolution } from './decode-capability'
 import type { AppSettingsFs } from './app-settings'
 
 function memFs(): AppSettingsFs {
@@ -36,8 +36,23 @@ describe('decode capability cache', () => {
     const request = { path: '/original.mp4', classKey: 'h264::yuv420p:hd' }
     await expect(probe(request)).rejects.toThrow('IPC failed')
     await expect(probe(request)).rejects.toThrow('IPC failed')
-    await expect(probe({ ...request, classKey: 'hevc::yuv420p10le:hd' })).rejects.toThrow('IPC failed')
-    expect(resolve).toHaveBeenCalledTimes(3)
+    expect(resolve).toHaveBeenCalledTimes(2)
+
+    // Two classes in flight at once from the same file: each gets its own resolution.
+    const finishers: Array<(value: HwLaneResolution) => void> = []
+    const resolveHeld = vi.fn((_request: { path: string; classKey: string }) =>
+      new Promise<HwLaneResolution>(r => { finishers.push(r) }))
+    const held = coalesceHwLaneResolution(resolveHeld)
+    const h264 = held(request)
+    const hevc = held({ ...request, classKey: 'hevc::yuv420p10le:hd' })
+    await Promise.resolve()
+    expect(resolveHeld.mock.calls.map(([r]) => r.classKey)).toEqual(['h264::yuv420p:hd', 'hevc::yuv420p10le:hd'])
+    const h264Verdict = { ok: true, lane: 'videotoolbox' as const, device: null, reason: null }
+    const hevcVerdict = { ok: false, lane: null, device: null, reason: 'no hw lane passed' }
+    finishers[0]!(h264Verdict)
+    finishers[1]!(hevcVerdict)
+    expect(await h264).toEqual(h264Verdict)
+    expect(await hevc).toEqual(hevcVerdict)
   })
   it('preserves native rejection details across cached resolutions', async () => {
     const s = createDecodeCapabilityStore({ fs: memFs(), path: '/x/c.json', dir: '/x' })
@@ -341,9 +356,15 @@ describe('resolveHwLane (advertisement-gated multi-lane HW probe)', () => {
 
 // Inverse of `classKeyOf` — see decode-capability.ts for the why.
 describe('parseClassKey', () => {
-  it('round-trips classKeyOf-shaped keys', () => {
-    expect(parseClassKey('prores::yuv422p10le:hd')).toEqual({ codec: 'prores', pixFmt: 'yuv422p10le' })
-    expect(parseClassKey('h264::yuv420p:uhd')).toEqual({ codec: 'h264', pixFmt: 'yuv420p' })
+  it('round-trips keys built by classKeyOf', () => {
+    for (const [codec, pixFmt, width, height] of [
+      ['prores', 'yuv422p10le', 1920, 1080],
+      ['h264', 'yuv420p', 3840, 2160],
+      ['hevc', 'yuv420p10le', 7680, 4320],
+      ['h264', null, 640, 360],
+    ] as const) {
+      expect(parseClassKey(classKeyOf(codec, pixFmt, width, height))).toEqual({ codec, pixFmt })
+    }
   })
   it('maps the "unknown" pix_fmt interpolation back to null', () => {
     expect(parseClassKey('h264::unknown:sd')).toEqual({ codec: 'h264', pixFmt: null })

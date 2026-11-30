@@ -157,6 +157,20 @@ describe.skipIf(!addon)('native export-decode session (napi seam)', () => {
     openSessions.delete(id)
   }
 
+  /** Every frame of `file` from one LINEAR decode (no seek), the reference a
+   *  seeked range must reproduce exactly. */
+  async function linearFrames(id: string, file: string): Promise<Array<{ pts: number; dur: number }>> {
+    const { msgs } = open(id, file)
+    await drainRange(ctx, id, 0, 10_000_000)
+    close(id)
+    return framesOf(msgs).map((f) => ({ pts: f.ptsUs, dur: f.durUs }))
+  }
+
+  /** The linear frames a range [a, b] intersects, in order. */
+  function linearSubset(all: Array<{ pts: number; dur: number }>, a: number, b: number): number[] {
+    return all.filter((f) => f.pts + Math.max(f.dur, 1) > a && f.pts <= b).map((f) => f.pts)
+  }
+
   it('open returns dimensions, color tags, and start PTS', () => {
     const { info } = open('open', PRORES)
     expect(info.width).toBe(320)
@@ -253,18 +267,16 @@ describe.skipIf(!addon)('native export-decode session (napi seam)', () => {
     close('backfwd')
   })
 
-  it('long-GOP (MPEG-2) sub-range covers densely, monotonically, within bounds', async () => {
+  it('long-GOP (MPEG-2) range from the start covers exactly the linear-decode subset', async () => {
+    // MPEG-2 IBBP, container start_time 0.533s → source-normalized. B-frame
+    // decode-order reordering must not leak into delivery, and no frame of the
+    // window may be dropped or added: the same set and order a linear pass gives.
+    const expected = linearSubset(await linearFrames('gop-lin', MPEG2), 0, 600_000)
+    expect(expected.length).toBeGreaterThan(0)
     const { info, msgs } = open('gop', MPEG2)
     expect(info.width).toBe(320)
-    // MPEG-2 IBBP, container start_time 0.533s → source-normalized. A 0.6s window
-    // at 30fps is ~18 frames; B-frame decode-order reordering must not leak into
-    // delivery (pts strictly increasing), and every frame must intersect [0,600k].
     await drainRange(ctx, 'gop', 0, 600_000)
-    const pts = framesOf(msgs).map((f) => f.ptsUs)
-    expect(pts.length).toBeGreaterThanOrEqual(18)
-    expect(pts.every((p, i) => i === 0 || p > pts[i - 1]!)).toBe(true)
-    expect(pts[0]).toBeLessThan(40_000)
-    expect(pts.every((p) => p <= 600_000)).toBe(true)
+    expect(framesOf(msgs).map((f) => f.ptsUs)).toEqual(expected)
     close('gop')
   })
 
@@ -296,15 +308,12 @@ describe.skipIf(!addon)('native export-decode session (napi seam)', () => {
     // chain must be rebuilt. Cross-check exactness against a full LINEAR decode —
     // the mid-stream seek must deliver exactly the frames the linear pass produced
     // in that window, same set and order.
-    const linear = open('lin', MPEG2)
-    await drainRange(ctx, 'lin', 0, 10_000_000)
-    const all = framesOf(linear.msgs).map((f) => ({ pts: f.ptsUs, dur: f.durUs }))
-    close('lin')
+    const all = await linearFrames('lin', MPEG2)
     expect(all.length).toBe(60)
 
     const a = 700_000
     const b = 1_100_000
-    const expected = all.filter((f) => f.pts + Math.max(f.dur, 1) > a && f.pts <= b).map((f) => f.pts)
+    const expected = linearSubset(all, a, b)
     expect(expected.length).toBeGreaterThanOrEqual(10)
 
     const mid = open('mid', MPEG2)
@@ -313,17 +322,17 @@ describe.skipIf(!addon)('native export-decode session (napi seam)', () => {
     close('mid')
   })
 
-  it('a backward clip-reuse range on a long-GOP source re-seeks correctly', async () => {
+  it('a backward clip-reuse range on a long-GOP source re-seeks to exactly the linear-decode subset', async () => {
+    const all = await linearFrames('gopback-lin', MPEG2)
     const { msgs } = open('gopback', MPEG2)
     await drainRange(ctx, 'gopback', 1_400_000, 1_700_000)
     const lateCount = framesOf(msgs).length
     // Jump backward into an earlier GOP: must re-seek and deliver earlier frames.
     await drainRange(ctx, 'gopback', 400_000, 700_000)
     const early = framesOf(msgs).slice(lateCount).map((f) => f.ptsUs)
-    expect(early.length).toBeGreaterThan(0)
-    expect(early.every((p, i) => i === 0 || p > early[i - 1]!)).toBe(true) // monotonic
-    expect(early.every((p) => p + 33_333 > 400_000 && p <= 700_000)).toBe(true)
-    expect(early[0]).toBeLessThan(450_000) // first covers a≈400k
+    const expected = linearSubset(all, 400_000, 700_000)
+    expect(expected.length).toBeGreaterThan(0)
+    expect(early).toEqual(expected)
     close('gopback')
   })
 
@@ -367,9 +376,9 @@ describe.skipIf(!addon)('native export-decode session (napi seam)', () => {
   })
 
   it('closing a session parked on an exhausted window tears down without deadlock', async () => {
-    open('parked', PRORES, 'NV12', 1)
+    const { msgs } = open('parked', PRORES, 'NV12', 1)
     ctx.backend.exportDecodeRange('parked', 0, 875_000)
-    await sleep(80) // producer emits 1, parks on the exhausted window
+    await parkedAt(msgs, 1) // producer emits 1, parks on the exhausted window
     // A clean return (no hang) is the assertion; close unblocks the producer.
     expect(() => close('parked')).not.toThrow()
   })
