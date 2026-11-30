@@ -378,7 +378,7 @@ describe("wall-clock honesty beside NDF durations", () => {
   });
 });
 
-test("frameIndexInLayer is exact-rational and clamped", () => {
+test("frameIndexInLayer floors on the canonical grid and clamps", () => {
   expect(frameIndexInLayer(0, 30000, 1001)).toBe(0);
   expect(frameIndexInLayer(33_367, 30000, 1001)).toBe(1); // exact start of frame 1 at 29.97
   expect(frameIndexInLayer(33_366, 30000, 1001)).toBe(0); // 1µs before → still frame 0
@@ -386,4 +386,10 @@ test("frameIndexInLayer is exact-rational and clamped", () => {
   // degenerate fps clamps to 0
   expect(frameIndexInLayer(1000, 0, 1)).toBe(0);
   expect(frameIndexInLayer(1000, 30000, 0)).toBe(0);
+});
+
+test("frameIndexInLayer counts a canonical start as its frame where an exact-rational floor would not", () => {
+  // Frame 1 at 30 fps is canonical 33_333, a third of a µs before its exact start
+  // 33_333.33: an exact-rational floor still reads frame 0 there.
+  expect(frameIndexInLayer(33_333, 30, 1)).toBe(1);
 });

@@ -377,10 +377,6 @@ describe("checkpoint section under lock_reason", () => {
     expect(button("New").disabled).toBe(false);
     expect(button("Delete").disabled).toBe(false);
 
-    fireEvent.click(button("Restore"));
-    await settle();
-    expect(mocks.projectRestoreCheckpoint).not.toHaveBeenCalled();
-
     fireEvent.click(button("Delete"));
     await settle();
     fireEvent.click(footerButton("Delete"));
@@ -389,16 +385,12 @@ describe("checkpoint section under lock_reason", () => {
   });
 
   // An empty reason is still a lock: `null` is the only unlocked value on the
-  // wire. Testing truthiness would disable Restore (its `disabled` already reads
-  // `!== null`) while the tooltip claimed it was available, and let the click
-  // handler through.
+  // wire, so a truthiness test anywhere would leave Restore enabled or claim in
+  // its tooltip that it is available. The click handler's own guard is not
+  // reachable from here: React drops a click on a disabled button.
   it("treats an EMPTY lock reason as a lock on Restore", async () => {
     await mountPanel(stackView([checkpoint()], { lock_reason: "" }));
     expect(button("Restore").disabled).toBe(true);
     expect(button("Restore").title).toBe("History is locked: ");
-
-    fireEvent.click(button("Restore"));
-    await settle();
-    expect(mocks.projectRestoreCheckpoint).not.toHaveBeenCalled();
   });
 });

@@ -5,10 +5,13 @@ import {
   lastFrameAnchorUs,
   timeUsAtFrame,
 } from "./frames";
+import { clampSeekUs } from "./state/navigation";
+import { useProjectStore } from "./state/projectStore";
+import { summaryFixture } from "./testing/summaryFixture";
 
 // Acceptance for the single-frame playhead step (App.tsx `seekFrameBack` /
 // `seekFrameForward`). The step moves the frame INDEX and asks the grid for that
-// frame's time, so every assertion here is against the grid alone: the clock's
+// frame's time, then `seekTo` clamps it to the root composition; the clock's
 // setPosition snap is deliberately not in the loop.
 
 /// The spec's rate matrix: four broadcast fractional rates and their integer
@@ -92,10 +95,21 @@ describe("single-frame playhead stepping", () => {
     });
 
     it(`${num}/${den}: back at frame 0 is a no-op and forward at the last frame clamps`, () => {
-      const { upperUs, durationUs } = hourLongComp(num, den);
-      expect(durationUs).toBeGreaterThan(upperUs);
-      expect(stepUs(0, -1, num, den, upperUs)).toBe(0);
-      expect(stepUs(upperUs, 1, num, den, upperUs)).toBe(upperUs);
+      const { totalFrames, durationUs } = hourLongComp(num, den);
+      useProjectStore.getState().apply(
+        summaryFixture({ root: { fps_num: num, fps_den: den, duration_us: durationUs } }),
+      );
+      const lastFrameUs = timeUsAtFrame(totalFrames - 1, num, den);
+
+      // The grid steps past the last frame to the exclusive end, so only seekTo's
+      // clamp (`clampSeekUs`) keeps the playhead on the last frame.
+      const pastEnd = adjacentFrameBoundaryUs(lastFrameUs, 1, num, den);
+      expect(pastEnd).toBe(durationUs);
+      expect(clampSeekUs(pastEnd)).toBe(lastFrameUs);
+
+      const beforeStart = adjacentFrameBoundaryUs(0, -1, num, den);
+      expect(beforeStart).toBe(0);
+      expect(clampSeekUs(beforeStart)).toBe(0);
     });
   }
 });
