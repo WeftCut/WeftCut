@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Real i18n (same side-effect import AppMenuBar pulls in): the assertions
@@ -133,11 +133,16 @@ describe("HelpMenu", () => {
   });
 
   it("offers What's New only for a version that has release notes", async () => {
-    stubApi();
+    const { versions } = stubApi();
+    // Older than every bundled note: any later version shows the newest notes at or below it.
+    versions.mockResolvedValue({ ...VERSIONS, app: "0.0.1" });
     render(<HelpMenu />);
+    // The item is disabled until the version is known too: let main's reply
+    // land first, so only the missing notes can keep it disabled.
+    await act(async () => { await versions.mock.results[0]!.value; });
 
     fireEvent.click(screen.getByRole("button", { name: /Help/ }));
-    await vi.waitFor(() =>
-      expect(screen.getByText("What's New…").closest("[aria-disabled='true'],[data-disabled]")).not.toBeNull());
+    const item = await screen.findByText("What's New…");
+    expect(item.closest("[aria-disabled='true'],[data-disabled]")).not.toBeNull();
   });
 });

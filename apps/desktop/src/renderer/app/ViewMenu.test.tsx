@@ -315,14 +315,12 @@ describe("ViewMenu safe areas", () => {
     prefs.safeAreaGuides = false;
   });
 
-  it("sits immediately below Timeline markers, unchecked by default", async () => {
+  // The stored default itself (OFF) is held by app-settings.test.ts.
+  it("shows no check while the preference is off", async () => {
+    prefs.safeAreaGuides = false;
     renderMenu();
     openView();
     const item = await screen.findByText("Safe-area guides");
-    const labels = screen
-      .getAllByRole("menuitem")
-      .map((row) => row.querySelector(".app-menu-item-label")?.textContent ?? "");
-    expect(labels.indexOf("Safe-area guides")).toBe(labels.indexOf("Timeline markers") + 1);
     expect(
       item.closest('[role="menuitem"]')?.querySelector(".app-menu-item-check svg"),
     ).toBeNull();

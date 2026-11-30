@@ -376,7 +376,7 @@ describe('activity highlight', () => {
     expect([...selectHighlight(useReview.getState()).layers.keys()]).toEqual(['op-b'])
   })
 
-  it('the row\'s own button re-selects it after a clear; it holds only while the row is expanded', async () => {
+  it('the row\'s own button re-selects it after a clear', async () => {
     answer()
     act(() => useAgentActivity.getState().toggle('a'))
     await flush()
@@ -394,7 +394,18 @@ describe('activity highlight', () => {
     expect(selectHighlight(useReview.getState())).toBe(useReview.getState().highlight)
   })
 
-  it('refetches when the selected call commits more or is undone', async () => {
+  it('refetches when the selected call commits more', async () => {
+    answer()
+    act(() => useAgentActivity.getState().toggle('a'))
+    await flush()
+    const snap = useAgentActivity.getState().snapshot!
+    act(() => useAgentActivity.setState({ snapshot: { ...snap, revision: 2, activities: snap.activities.map(x => x.id === 'a' ? { ...x, history_ids: ['op-a', 'op-a2'] } : x) } }))
+    await flush()
+    expect(mocks.invoke).toHaveBeenCalledWith('review_activity_view', { history_ids: ['op-a', 'op-a2'] })
+    expect(useReview.getState().activity).toMatchObject({ activityId: 'a', status: 'ready', historyIds: ['op-a', 'op-a2'] })
+  })
+
+  it('refetches when the selected call is undone', async () => {
     answer()
     act(() => useAgentActivity.getState().toggle('a'))
     await flush()

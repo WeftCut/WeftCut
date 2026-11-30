@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppSettingsPatch } from '../../shared/app-settings'
 import '../i18n'
@@ -7,15 +7,15 @@ import { UpdateDialog } from './UpdateDialog'
 import { UpdateButton } from './UpdateButton'
 import { useAppSettingsStore } from '../settings/appSettingsStore'
 
-/** How long a test waits for the screen to follow a status the app polls for
- * in real time. It only ends a wait for a poll that never comes. */
-const STATUS_POLL_SEEN_MS = 10_000
-
-
 const mocks = vi.hoisted(() => ({ set: vi.fn() }))
 vi.mock('../ipc', async importOriginal => ({ ...await importOriginal<object>(), appSettingsSet: mocks.set }))
 
-afterEach(() => { cleanup(); vi.unstubAllEnvs() })
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.useRealTimers() })
+
+/** Status polling runs on a fake interval; the screen's own waits stay real. */
+const fakePollClock = () => vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+/** Fire the next status poll (every pending interval once) and let its reply land. */
+const nextPoll = () => act(() => vi.runOnlyPendingTimersAsync())
 
 function setup(autoInstall = true, skipped?: string) {
   useAppSettingsStore.setState(state => {
@@ -83,6 +83,7 @@ describe('update dialog', () => {
   })
 
   it('keeps a manual download in the dialog through progress and failure, then allows retry', async () => {
+    fakePollClock()
     const api = setup(false)
     api.check.mockResolvedValue({ phase: 'available', version: '1.2.0' })
     api.status.mockResolvedValue({ phase: 'available', version: '1.2.0' })
@@ -91,14 +92,16 @@ describe('update dialog', () => {
     render(<UpdateDialog onClose={vi.fn()} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Download and install' }))
     api.status.mockResolvedValue({ phase: 'downloading', version: '1.2.0', percent: 25 })
-    await screen.findByText('Downloading 1.2.0… 25%', {}, { timeout: STATUS_POLL_SEEN_MS })
+    await nextPoll()
+    await screen.findByText('Downloading 1.2.0… 25%')
     api.status.mockResolvedValue({ phase: 'error', version: '1.2.0' })
     fail('download-failed')
     expect((await screen.findByRole('alert')).textContent).toContain('Could not download the update')
-    const retry = await screen.findByRole('button', { name: 'Download and install' }, { timeout: STATUS_POLL_SEEN_MS })
+    await nextPoll()
+    const retry = await screen.findByRole('button', { name: 'Download and install' })
     expect((retry as HTMLButtonElement).disabled).toBe(false)
     expect(api.download).toHaveBeenCalledOnce()
-  }, 3 * STATUS_POLL_SEEN_MS)
+  })
 
   it('skips the offered version and closes', async () => {
     const api = setup(false)
@@ -117,8 +120,11 @@ describe('update dialog', () => {
     api.check.mockResolvedValue({ phase: 'available', version: '1.2.0' })
     render(<UpdateDialog onClose={vi.fn()} />)
     await screen.findByText(/1\.2\.0 is available/)
-    expect(screen.queryByText(/skipped/i)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Download and install' }))
+    // The ordinary offer: the skip stays available and the download is enabled.
+    expect(screen.getByRole('button', { name: 'Skip this version' })).toBeTruthy()
+    const download = screen.getByRole('button', { name: 'Download and install' }) as HTMLButtonElement
+    expect(download.disabled).toBe(false)
+    fireEvent.click(download)
     await waitFor(() => expect(api.download).toHaveBeenCalledOnce())
     expect(mocks.set).toHaveBeenCalledExactlyOnceWith({ skipped_update_version: '' })
     expect(mocks.set.mock.invocationCallOrder[0]!).toBeLessThan(api.download.mock.invocationCallOrder[0]!)
@@ -204,12 +210,15 @@ describe('start-screen update icon', () => {
 
   it('hides the release icon for a skipped version but not for a newer one', async () => {
     vi.stubEnv('DEV', false)
+    fakePollClock()
     const api = setup(false, '1.2.0')
     api.status.mockResolvedValue({ phase: 'available', version: '1.2.0' })
     render(<UpdateButton />)
-    await waitFor(() => expect(api.status).toHaveBeenCalled())
+    // The skipped reply has landed, so the icon's absence is the skip's doing.
+    await act(async () => { await api.status.mock.results[0]!.value })
     expect(screen.queryByRole('button')).toBeNull()
     api.status.mockResolvedValue({ phase: 'available', version: '1.3.0' })
-    await screen.findByRole('button', { name: 'A new version is available' }, { timeout: STATUS_POLL_SEEN_MS })
-  }, 2 * STATUS_POLL_SEEN_MS)
+    await nextPoll()
+    await screen.findByRole('button', { name: 'A new version is available' })
+  })
 })

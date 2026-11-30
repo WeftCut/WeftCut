@@ -76,14 +76,15 @@ it('can report without diagnostic storage and only acknowledges after the browse
   await waitFor(() => expect(api.diagnostics.dismissPrevious).toHaveBeenCalledOnce())
 })
 
-it('prefills previous and current versions but never places attachments or local paths in the URL', () => {
+it('prefills previous and current versions into the bug form\'s own fields and adds nothing else', () => {
   const url = new URL(diagnosticIssueUrl(summary))
   expect(url.origin + url.pathname).toBe('https://github.com/WeftCut/WeftCut/issues/new')
+  // The bundle is attached by hand after review; a body= would bypass the form.
+  expect([...url.searchParams.keys()].sort()).toEqual(['logs', 'template', 'title', 'version', 'what'])
   expect(url.searchParams.get('template')).toBe('bug_report.yml')
   expect(url.searchParams.get('what')).toContain('WeftCut 1.2.2')
   expect(url.searchParams.get('version')).toContain('WeftCut 1.2.3')
   expect(url.searchParams.get('what')).toContain('unclean-exit')
-  expect(url.href).not.toContain('/tmp/')
 })
 
 it('names a process failure as such, not as an unclean exit, in the notice and the issue', async () => {

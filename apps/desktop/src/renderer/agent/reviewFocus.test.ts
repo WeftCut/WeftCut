@@ -110,7 +110,8 @@ describe('buildFocusPaint', () => {
   })
 
   it('focusing a removal never outlines neighbouring changed clips', () => {
-    const list = [...changes, change({ id: 'Layer:after' })]
+    // Layer:after starts where the removed clip's footprint ends, in the same lane.
+    const list = [...changes, change({ id: 'Layer:after', ranges: [{ composition_id: 'root', track_id: null, t_start_us: 5 * S, t_end_us: 6 * S }] })]
     const focused = buildFocusPaint({ kind: 'change', source: 'review', id: 'Layer:gone' }, null, [], of(list))
     expect([...focused.layers]).toEqual([])
     expect([...focused.ghosts]).toEqual([['Layer:gone', 'change']])
@@ -378,7 +379,7 @@ describe('a changed range as the focus', () => {
     expect([focus(), range()]).toEqual([null, null])
   })
 
-  it('is focused from its list and shown in the Changes tab, never seeking', () => {
+  it('is focused from its list and shown in the Changes tab', () => {
     selectRange(pair)
     expect(useAgentActivity.getState().tab).toBe('changes')
     expect(focus()).toMatchObject({ kind: 'range', source: 'review', id: rangeKey(pair), step: null })
