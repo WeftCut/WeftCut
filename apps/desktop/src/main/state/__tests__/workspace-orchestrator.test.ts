@@ -268,10 +268,22 @@ describe('openProject', () => {
     }
     const withProxy = { ...project, media_pool: { m1: item } }
     const json = serializeProjectToJson(withProxy)
-    const fs = memFs({ [`/ws/${PROJECT_FILE}`]: json }); fs.dirs.add('/ws')
+    const fs = memFs({ [`/ws/${PROJECT_FILE}`]: json, [quickProxyPath]: 'proxy bytes' }); fs.dirs.add('/ws')
     const d = deps({ fs })
+    // The project file holds no derivative path: the cache's hydration answers it.
+    d.napi.hydrateDerivatives = vi.fn(async () => JSON.stringify({ m1: { quick_proxy_landed: quickProxyPath } }))
     await openProject(d, '/ws')
-    expect(fs.rm).not.toHaveBeenCalled()
+    expect(fs.files.get(quickProxyPath)).toBe('proxy bytes')
+    const installed = vi.mocked(d.actor.replaceState).mock.calls[0][0] as { media_pool: Record<string, MediaItem> }
+    expect(installed.media_pool.m1.decode_route).toEqual({ route: 'direct-export', quick_proxy: quickProxyPath })
+  })
+
+  it('runs the injected enqueueDerivatives after replaceState', async () => {
+    const fs = memFs({ [`/ws/${PROJECT_FILE}`]: projectJson }); fs.dirs.add('/ws')
+    const d = deps({ fs })
+    d.enqueueDerivatives = () => { d.calls.push('enqueue') }
+    await openProject(d, '/ws')
+    expect(d.calls).toEqual(['commit:/ws', 'replaceState', 'recent:/ws:Demo', 'enqueue'])
   })
 })
 
@@ -457,10 +469,16 @@ describe('makeEnqueueDerivatives', () => {
   it('serializes the media pool values and calls the napi once', () => {
     const calls: string[] = []
     const enqueue = makeEnqueueDerivatives({ enqueueJobsForMedia: (json) => { calls.push(json) } })
-    const project = blankProject(seededGen(), 'D') // empty pool → "[]"
+    const project = blankProject(seededGen(), 'D')
+    const item = (id: string, hash: string): MediaItem => ({ id, label: null, path_abs: `/ws/Media/${id}`, path_rel: parseProjectPath(`Media/${id}`), kind: 'Video',
+      metadata: { duration_us: 1 }, file_hash_blake3: hash, file_size: 1, file_mtime: 1, imported_at: '2026-01-01T00:00:00Z',
+      decode_route: { route: 'bypass' }, conform_path: null, waveform_path: null, thumbnails_dir: null })
+    const settled = '00000000-0000-0000-0000-0000000000aa', importing = '00000000-0000-0000-0000-0000000000bb'
+    project.media_pool = { [settled]: item(settled, 'h'), [importing]: item(importing, 'pending-1') }
     enqueue(project)
     expect(calls).toHaveLength(1)
-    expect(JSON.parse(calls[0])).toEqual([])
+    const wire = serializeProject(project) as { media_pool: Record<string, unknown> }
+    expect(JSON.parse(calls[0])).toEqual([wire.media_pool[settled]])
   })
 
   // A derivative regenerated from a file that no longer holds the item's
@@ -479,14 +497,6 @@ describe('makeEnqueueDerivatives', () => {
     await vi.waitFor(() => expect(calls).toHaveLength(1))
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(calls.flatMap(c => (JSON.parse(c) as MediaItem[]).map(m => [m.id, m.file_mtime]))).toEqual([[held, 9]])
-  })
-
-  it('openProject runs the injected enqueueDerivatives after replaceState', async () => {
-    const fs = memFs({ [`/ws/${PROJECT_FILE}`]: serializeProjectToJson(blankProject(seededGen(), 'Demo')) }); fs.dirs.add('/ws')
-    const seen: unknown[] = []
-    const d = deps({ fs, enqueueDerivatives: (p) => seen.push(p) })
-    await openProject(d, '/ws')
-    expect(seen).toHaveLength(1)
   })
 })
 

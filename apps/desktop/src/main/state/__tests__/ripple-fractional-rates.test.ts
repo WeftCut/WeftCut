@@ -16,10 +16,8 @@ import { seededGen } from '../ids'
 import { blankProject, type Project } from '../model'
 import { frameGrid, gridIndex, isCanonicalOnGrid, timeUsAtGridIndex } from '../snap'
 import { root } from './fixtures/project'
+import { FPS_OPTIONS } from '../../../shared/newProject'
 
-const RATES: ReadonlyArray<[number, number]> = [
-  [24000, 1001], [24, 1], [25, 1], [30000, 1001], [30, 1], [50, 1], [60000, 1001], [60, 1],
-]
 const MEDIA = 'ripple-fractional-av'
 const CLIP_FRAMES = 30
 const CLIPS = 4
@@ -108,7 +106,7 @@ function expectRelationsKept(before: Project, after: Project, pairs: readonly Pa
   for (const pair of pairs) expect(relation(after, pair), `pair ${pair.v}`).toEqual(relation(before, pair))
 }
 
-for (const [num, den] of RATES) {
+for (const { num, den } of FPS_OPTIONS) {
   describe(`at ${num}/${den}`, () => {
     for (let cutFrame = 1; cutFrame < CLIP_FRAMES; cutFrame++) {
       it(`closes the start of a clip cut at frame ${cutFrame}, by ripple delete and by shift_layers`, () => {
