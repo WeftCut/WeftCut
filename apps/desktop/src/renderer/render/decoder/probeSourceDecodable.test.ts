@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { raceFirstDecode } from "./probeSourceDecodable";
 
 // Minimal fake matching the Pick<VideoDecoder, "configure"|"decode"|"close"|"flush">
@@ -45,8 +45,17 @@ describe("raceFirstDecode", () => {
   });
 
   it("undecodable on the silent-stall timeout (no output, no error)", async () => {
-    const ok = await raceFirstDecode({ config: cfg, keyChunk: fakeChunk, makeDecoder: makeFake("silent"), deadlineMs: 30 });
-    expect(ok).toBe(false);
+    vi.useFakeTimers();
+    try {
+      let verdict: boolean | undefined;
+      void raceFirstDecode({ config: cfg, keyChunk: fakeChunk, makeDecoder: makeFake("silent"), deadlineMs: 2500 })
+        .then((ok) => { verdict = ok; });
+      // The stall is judged by the deadline, never before it.
+      await vi.advanceTimersByTimeAsync(2499);
+      expect(verdict).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(verdict).toBe(false);
+    } finally { vi.useRealTimers(); }
   });
 
   it("decodable when the first frame only emits after a flush (B-frame reorder)", async () => {

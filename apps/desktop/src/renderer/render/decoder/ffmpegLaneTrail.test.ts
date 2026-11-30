@@ -11,7 +11,12 @@ import { noteLaneOpen, resetFfmpegLaneTrail, noteHardwareSelection, noteHardware
 
 const messages = () => bus.rows.map((r) => r.message);
 
-describe("ffmpegLaneTrail.noteLaneOpen", () => {
+beforeEach(() => {
+  bus.rows.length = 0;
+  resetFfmpegLaneTrail();
+});
+
+describe("ffmpegLaneTrail.hardwareDecodeEvidence", () => {
   it('retains fallback history across a source reopen and hardware re-promotion', () => {
     resetFfmpegLaneTrail();
     noteHardwareSelection('L', 'm');
@@ -20,6 +25,9 @@ describe("ffmpegLaneTrail.noteLaneOpen", () => {
     expect(hardwareDecodeEvidence('L', 'm')).toEqual({ diagnostic: null, fallbackCount: 1 });
     expect(hardwareDecodeEvidence('L', 'different-media').fallbackCount).toBe(0);
   });
+});
+
+describe("ffmpegLaneTrail.noteHardwareSelection", () => {
   it('logs the first failed hardware selection and suppresses identical repeats', () => {
     const diagnostic = { kind: 'failed' as const, reason: 'timeout' };
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -31,11 +39,9 @@ describe("ffmpegLaneTrail.noteLaneOpen", () => {
       expect(warning).toHaveBeenCalledTimes(1);
     } finally { warning.mockRestore(); }
   });
-  beforeEach(() => {
-    bus.rows.length = 0;
-    resetFfmpegLaneTrail();
-  });
+});
 
+describe("ffmpegLaneTrail.noteLaneOpen", () => {
   it("records a clip's first open without emitting (that is the resolution trail's row)", () => {
     noteLaneOpen({ layerId: "L1", mediaId: "m1", lane: "hardware" });
     expect(bus.rows).toEqual([]);

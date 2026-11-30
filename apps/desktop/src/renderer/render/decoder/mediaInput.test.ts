@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import { UnsupportedInputFormatError } from "mediabunny";
 import { fileURLToPath } from "node:url";
 import { makeRangeFetchMock } from "./testing/rangeFetchMock";
 import { openMediaInput } from "./mediaInput";
@@ -42,9 +43,9 @@ describe.each([["tiny.mp4"], ["tiny.mkv"]])("openMediaInput(%s)", (name) => {
 });
 
 describe("openMediaInput error handling", () => {
-  it("throws when the source has no video track", async () => {
+  it("rejects an unrecognised container", async () => {
     vi.stubGlobal("fetch", makeRangeFetchMock(new Uint8Array([1, 2, 3, 4])).fetch);
-    await expect(openMediaInput("weftcut-media://bad")).rejects.toThrow();
+    await expect(openMediaInput("weftcut-media://bad")).rejects.toBeInstanceOf(UnsupportedInputFormatError);
     vi.unstubAllGlobals();
   });
 });
