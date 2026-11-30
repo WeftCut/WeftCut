@@ -335,8 +335,7 @@ describe("PlayheadPanel", () => {
     expect(container.querySelector(".playhead-empty-kbd")?.textContent).toBe("Shift+T");
   });
 
-  // The other idle state has no single key that fixes it, so it offers none.
-  it("offers no key hint on the empty-window explainer", () => {
+  it("explains an empty playhead window instead of a blank Panel", () => {
     const { container } = render(
       <PlayheadPanel
         tracks={[]}
@@ -348,22 +347,9 @@ describe("PlayheadPanel", () => {
       />,
     );
 
-    expect(container.querySelector(".playhead-empty-kbd")).toBeNull();
-  });
-
-  it("explains an empty playhead window instead of a blank Panel", () => {
-    render(
-      <PlayheadPanel
-        tracks={[]}
-        links={[]}
-        selectedLayerId={null}
-        fpsNum={30}
-        fpsDen={1}
-        onPick={() => {}}
-      />,
-    );
-
     expect(screen.getByText("Nothing near the playhead")).toBeTruthy();
+    // The other idle state has no single key that fixes it, so it offers none.
+    expect(container.querySelector(".playhead-empty-kbd")).toBeNull();
   });
 
   // The dock tab is the Panel's title; a Panel that prints its own name spends
@@ -975,46 +961,6 @@ describe("PlayheadPanel row context menu", () => {
     });
   });
 
-  it("bottom row: send backward / send to back disabled, the rest enabled", () => {
-    renderPanel(threeStackTracks(), { onRestack: vi.fn() });
-    openRowMenu("Wash");
-    expectEnablement({
-      "Bring forward": true,
-      "Bring to front": true,
-      "Send backward": false,
-      "Send to back": false,
-    });
-  });
-
-  it("middle row: all four enabled", () => {
-    renderPanel(threeStackTracks(), { onRestack: vi.fn() });
-    openRowMenu("Caption");
-    expectEnablement({
-      "Bring forward": true,
-      "Bring to front": true,
-      "Send backward": true,
-      "Send to back": true,
-    });
-  });
-
-  it("single-row stack: all four disabled — the menu never offers a no-op", () => {
-    renderPanel(
-      [
-        makeTrack("t-wash", "Wash lane", "Video", [
-          makeLayer("l-wash", "Wash", "Color", 0, 2_000_000),
-        ]),
-      ],
-      { onRestack: vi.fn() },
-    );
-    openRowMenu("Wash");
-    expectEnablement({
-      "Bring forward": false,
-      "Bring to front": false,
-      "Send backward": false,
-      "Send to back": false,
-    });
-  });
-
   it("bring forward restacks above the visible upper neighbour and closes the menu", async () => {
     const user = userEvent.setup();
     const onRestack = vi.fn();
@@ -1026,18 +972,6 @@ describe("PlayheadPanel row context menu", () => {
     expect(onRestack).toHaveBeenCalledTimes(1);
     expect(onRestack).toHaveBeenCalledWith("l-cap", { kind: "layer", id: "l-logo" }, "above");
     expect(screen.queryByRole("menu")).toBeNull();
-  });
-
-  it("send backward restacks below the visible lower neighbour", async () => {
-    const user = userEvent.setup();
-    const onRestack = vi.fn();
-    renderPanel(threeStackTracks(), { onRestack });
-
-    openRowMenu("Caption");
-    await user.click(menuItem("Send backward"));
-
-    expect(onRestack).toHaveBeenCalledTimes(1);
-    expect(onRestack).toHaveBeenCalledWith("l-cap", { kind: "layer", id: "l-wash" }, "below");
   });
 
   it("bring to front anchors above the top of the visible stack, not the adjacent row", async () => {

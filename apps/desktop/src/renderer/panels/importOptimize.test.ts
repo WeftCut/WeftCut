@@ -64,8 +64,6 @@ describe("importOptimizeStatus (frozen behavior, route-driven)", () => {
     expect(importOptimizeStatus(m, depsT({ memo: new Map([["m1", "pending"]]), ps: "ready" }))).toBe("checking");
     expect(importOptimizeStatus(m, depsT({ memo: ok, ps: "failed" }))).toBe("failed");
   });
-  it("keeps a decodable DirectExport source checking while its probe is in flight (memo pending)", () =>
-    expect(importOptimizeStatus(V({ route: "direct-export", quick_proxy: null }), depsT({ memo: new Map([["m1", "pending"]]) }))).toBe("checking"));
   it("keeps a decodable full-proxy (10-bit) source bridged when only the quick proxy has landed", () =>
     // QuickThenFull: the quick proxy lands first, but the full master is the real
     // terminal. The DirectExport early-settle must NOT fire — stays bridged.

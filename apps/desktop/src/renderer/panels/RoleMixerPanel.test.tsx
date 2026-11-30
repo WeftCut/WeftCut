@@ -154,27 +154,16 @@ afterEach(() => {
 });
 
 describe("RoleMixerPanel", () => {
-  it("keeps Dialogue/Music/SFX/Voiceover as the fixed grouping axis with every control", () => {
+  it("keeps Dialogue/Music/SFX/Voiceover as the fixed grouping axis, naming its Role in every control", () => {
     render(<RoleMixerPanel onMutated={vi.fn().mockResolvedValue(undefined)} />);
 
     expect(screen.getByRole("region", { name: "Mixer" })).toBeTruthy();
+    // Exactly the four Roles, no fifth strip.
+    expect(screen.getAllByRole("slider")).toHaveLength(4);
     // All four Roles render even when the store omits some (SFX/Voiceover fall
     // back to a neutral bus).
-    for (const name of ["Dialogue", "Music", "SFX", "Voiceover"]) {
-      expect(screen.getByText(name)).toBeTruthy();
-    }
-    // Each Role exposes a fader, a dB readout, mute, solo, and reset.
-    expect(screen.getAllByRole("slider")).toHaveLength(4);
-    expect(screen.getAllByLabelText(/gain \(dB\)$/)).toHaveLength(4);
-    expect(screen.getAllByLabelText(/^Mute .+ everywhere$/)).toHaveLength(4);
-    expect(screen.getAllByLabelText(/^Solo .+ \(mutes the others\)$/)).toHaveLength(4);
-    expect(screen.getAllByLabelText(/^Reset .+ gain to 0 dB$/)).toHaveLength(4);
-  });
-
-  it("names its Role in the accessible name of every control on a card", () => {
-    render(<RoleMixerPanel onMutated={vi.fn().mockResolvedValue(undefined)} />);
-
     for (const role of ["Dialogue", "Music", "SFX", "Voiceover"]) {
+      expect(screen.getByText(role)).toBeTruthy();
       expect(screen.getByLabelText(`${role} gain fader`)).toBeTruthy();
       expect(screen.getByLabelText(`${role} gain (dB)`)).toBeTruthy();
       expect(screen.getByLabelText(`Mute ${role} everywhere`)).toBeTruthy();
