@@ -28,7 +28,8 @@ describe("MarqueeOverlay", () => {
     expect(el.style.top).toBe("40px");
     expect(el.style.width).toBe("200px");
     expect(el.style.height).toBe("80px");
-    expect(el.className).toContain("border");
+    // The token, not a substring: every tint class starts with `border-`.
+    expect(el.classList.contains("border")).toBe(true);
   });
 
   it("never sizes itself with a transform", () => {

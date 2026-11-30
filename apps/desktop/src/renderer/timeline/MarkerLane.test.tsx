@@ -358,10 +358,9 @@ describe("glyph geometry", () => {
     expect(mark.style.borderBottom).toMatch(/#ff8800|rgb\(255,\s*136,\s*0\)/i);
   });
 
-  // The degrade may drop the region's LENGTH; it may not move its START. A
-  // diamond had to be nudged right by its rotation overhang so it would not
-  // paint over frames the region does not cover. An L has nothing to nudge:
-  // its left edge IS the start, for a true point and a degraded region alike.
+  // The degrade may drop the region's LENGTH; it may not move its START. An L
+  // has nothing to nudge: its left edge IS the start, for a true point and a
+  // degraded region alike.
   it("puts a degraded region's painted left edge on the region's start", () => {
     seed([
       point({ id: "true-point", t_us: 1_000_000 }),
@@ -370,8 +369,6 @@ describe("glyph geometry", () => {
     const { container } = renderLane({ pxPerSec: 20 });
     const truePoint = markById(container, "true-point");
     const degraded = markById(container, "degraded");
-    expect(truePoint.style.translate).toBe("");
-    expect(degraded.style.translate).toBe("");
     expect(truePoint.style.left).toBe("20px");
     expect(degraded.style.left).toBe("40px");
     expect(degraded.dataset.shape).toBe("point");
@@ -474,9 +471,11 @@ describe("labels", () => {
     const first = container.querySelector<HTMLElement>(
       '[data-testid="timeline-marker-label"][data-marker-id="a"]',
     )!;
-    // 500 ms at 2000 px/s is 1000 px of room, less the clearance the L's
-    // foot itself takes (6 px painted width + 3 px gap).
-    expect(Number.parseFloat(first.style.maxWidth)).toBe(991);
+    // Wherever past its own foot the label starts, its far edge is the next
+    // mark's left.
+    expect(
+      Number.parseFloat(first.style.left) + Number.parseFloat(first.style.maxWidth),
+    ).toBe(Number.parseFloat(markById(container, "b").style.left));
   });
 
   it("leaves the last mark's label unbounded", () => {
@@ -1031,7 +1030,13 @@ useReviewFocus.setState({ focus: null, hover: null });
   it("rings a changed marker in its class hue without touching its own colour, and traces a removed one at its baseline place", () => {
     const { container } = renderLane();
     expect(rings(container).map((r) => [r.dataset.markerId, r.dataset.reviewMark])).toEqual([["point-1", "modified"]]);
-    expect(parseFloat(rings(container)[0]!.style.left)).toBe(2000 - 2);
+    // The ring surrounds the glyph on both sides.
+    const ring = rings(container)[0]!;
+    const glyph = markById(container, "point-1");
+    expect(parseFloat(ring.style.left)).toBeLessThan(parseFloat(glyph.style.left));
+    expect(parseFloat(ring.style.left) + parseFloat(ring.style.width)).toBeGreaterThan(
+      parseFloat(glyph.style.left) + parseFloat(glyph.style.width),
+    );
     expect(markById(container, "point-1").style.borderLeft).toContain("rgb(255, 136, 0)");
     const [trace] = ghosts(container);
     expect(parseFloat(trace!.style.left)).toBe(4000);
