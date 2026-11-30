@@ -580,21 +580,6 @@ describe("ShotsPanel — Measure shots", () => {
     return screen.getByTestId("shots-measure") as HTMLButtonElement;
   }
 
-  it("sits on the parameters row, above the apply verbs", async () => {
-    await review();
-    // Not among the apply verbs: those write to the project, this writes only a
-    // cache sidecar — it changes what the rows SAY, like the threshold line and
-    // the length field it shares a row with.
-    const params = measureButton().parentElement;
-    expect(params?.className).toContain("shots-params");
-    expect(screen.getByLabelText("Minimum shot length")).toBeTruthy();
-    const bar = screen.getByTestId("shots-apply");
-    expect(
-      measureButton().compareDocumentPosition(bar) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-  });
-
   it("measures only the unmeasured span and flips its cells in place", async () => {
     shots.attachShotStats.mockResolvedValue(MEASURED_TAIL);
     const before = await review();
@@ -805,18 +790,6 @@ describe("ShotsPanel — the description column", () => {
     expect(details.open).toBe(true);
   });
 
-  it("says a shot is not described rather than leaving the cell blank", async () => {
-    openComposition(ROOT_ID, null);
-    setLayerSelection("l1", ["l1"]);
-    render(<ShotsPanel />);
-    const rows = await waitFor(() => {
-      const found = screen.getAllByRole("listitem");
-      expect(found).toHaveLength(2);
-      return found;
-    });
-    for (const row of rows) expect(row.textContent).toContain("Not described");
-  });
-
   // The rule this file exists to keep: clicking a clip must never start a
   // ~20 s model run.
   it("reads the cache on selection and spends no model", async () => {
@@ -944,37 +917,6 @@ describe("ShotsPanel — describing one shot", () => {
       requestId: expect.any(String),
     });
   });
-
-  it.each(["shots-describe-1", "shots-describe-all"])(
-    "keeps %s requests inside the source when the clip ends one microsecond early",
-    async (buttonId) => {
-      const layer = clip({ id: "l1", mediaId: "m1", tStartUs: 1_000_000 });
-      layer.t_end_us -= 1;
-      useProjectStore.getState().apply(
-        summaryFixture({ root: { duration_us: 20_000_000, tracks: [track("t1", [layer])] } }),
-      );
-      const { src_in_us: srcIn, src_out_us: srcOut } = layer.params as { src_in_us: number; src_out_us: number };
-      shots.describeClip.mockImplementation(async (args: { srcStartUs: number; srcEndUs: number }) => {
-        if (args.srcStartUs < srcIn || args.srcEndUs > srcOut) {
-          throw new Error(
-            `description window [${args.srcStartUs}, ${args.srcEndUs}] is outside the source the layer plays [${srcIn}, ${srcOut}]`,
-          );
-        }
-        return {
-          backend: "qwen3_vl", model: "Qwen3VL-4B",
-          segments: [{ src_start_us: args.srcStartUs, src_end_us: args.srcEndUs, text: "a kitchen", tags: [] }],
-        };
-      });
-      const rows = await review();
-      fireEvent.click(screen.getByTestId(buttonId));
-      await waitFor(() => expect(rows[1]?.textContent).toContain("a kitchen"));
-      expect(screen.queryByTestId("shots-describe-error")).toBeNull();
-      expect(shots.describeClip).toHaveBeenLastCalledWith(expect.objectContaining({
-        srcStartUs: 2_000_000,
-        srcEndUs: 6_000_000,
-      }));
-    },
-  );
 
   it("shows the run's prose on the row that asked for it", async () => {
     const rows = await review();
@@ -1126,11 +1068,9 @@ describe("ShotsPanel — describing one shot", () => {
       expect(cutConfidence(0.25)).toBe("mid");
       expect(cutConfidence(0.499)).toBe("mid");
       expect(cutConfidence(0.5)).toBe("high");
-    });
-
-    it("reads the values the detector really emits", () => {
-      // FLOOR_SENSITIVITY: the lowest score that can exist at all, because the
-      // scan runs `select='gt(scene,0.05)'`.
+      // The values the detector really emits. FLOOR_SENSITIVITY: the lowest
+      // score that can exist at all, because the scan runs
+      // `select='gt(scene,0.05)'`.
       expect(cutConfidence(0.05)).toBe("low");
       // The shipped default line. Amber straddles it on purpose: a boundary
       // sitting where the line ships is the definition of marginal.

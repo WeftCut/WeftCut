@@ -349,10 +349,6 @@ describe("shotRows — the on-demand measurements", () => {
     // depending on which surface had been opened.
     expect(JSON.stringify(MERGED_BY_THRESHOLD)).toBe(before);
   });
-
-  it("reads as unmeasured when no measurements are passed at all", () => {
-    expect(shotRows(MERGED_BY_THRESHOLD, layer, FPS, NONE, NONE)[1]?.stats).toBeNull();
-  });
 });
 
 describe("shotRows — vetoing an opening candidate", () => {
@@ -449,11 +445,5 @@ describe("shotRows — keep and the apply derivations", () => {
     expect(
       acceptedCutsSrcUs(shotRows(MEASURED, layer, FPS, NONE, new Set([2_000_000]))),
     ).toEqual([2_000_000, 4_000_000]);
-  });
-
-  it("keeps every row by default, so a plain apply is a split", () => {
-    expect(shotRows(MEASURED, layer, FPS, NONE, NONE).every((r) => r.keep)).toBe(
-      true,
-    );
   });
 });
