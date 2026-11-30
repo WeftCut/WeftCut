@@ -10,6 +10,7 @@ import {
   publishRoleMetersSilent,
   resetMasterPeakHold,
   roleMeterDemandWanted,
+  SILENCE_DB,
   subscribeRoleMeterDemand,
   useMasterMeterStore,
 } from "./masterMeterStore";
@@ -48,15 +49,15 @@ describe("masterMeterStore", () => {
   it("normalizes analyser silence and clears a disposed owner", () => {
     publishMasterMeter({ rmsDb: -Infinity, peakDb: Number.NaN }, 9);
     expect(useMasterMeterStore.getState()).toMatchObject({
-      rmsDb: -120,
-      peakDb: -120,
+      rmsDb: SILENCE_DB,
+      peakDb: SILENCE_DB,
       sampledAtMs: 9,
     });
 
     clearMasterMeter();
     expect(useMasterMeterStore.getState()).toMatchObject({
-      rmsDb: -120,
-      peakDb: -120,
+      rmsDb: SILENCE_DB,
+      peakDb: SILENCE_DB,
       sampledAtMs: null,
     });
   });
@@ -68,7 +69,7 @@ describe("masterMeterStore", () => {
     publishMasterMeterSilent();
 
     const state = useMasterMeterStore.getState();
-    expect(state).toMatchObject({ rmsDb: -120, peakDb: -120 });
+    expect(state).toMatchObject({ rmsDb: SILENCE_DB, peakDb: SILENCE_DB });
     // A sample, not a clear: the reading is fresh silence, so it carries a time.
     expect(state.sampledAtMs).not.toBeNull();
     // The two publications stay independent in this direction too.
@@ -95,16 +96,16 @@ describe("masterMeterStore peak hold", () => {
 
     publishMasterMeterSilent();
     // The reading is silence; the loudest moment of the pass is still on record.
-    expect(useMasterMeterStore.getState()).toMatchObject({ peakDb: -120, peakHoldDb: -6 });
+    expect(useMasterMeterStore.getState()).toMatchObject({ peakDb: SILENCE_DB, peakHoldDb: -6 });
 
     resetMasterPeakHold();
-    expect(useMasterMeterStore.getState().peakHoldDb).toBe(-120);
+    expect(useMasterMeterStore.getState().peakHoldDb).toBe(SILENCE_DB);
     // The next sample is the new hold, not the floor.
     publishMasterMeter({ rmsDb: -20, peakDb: -9 }, 2);
     expect(useMasterMeterStore.getState().peakHoldDb).toBe(-9);
 
     clearMasterMeter();
-    expect(useMasterMeterStore.getState().peakHoldDb).toBe(-120);
+    expect(useMasterMeterStore.getState().peakHoldDb).toBe(SILENCE_DB);
   });
 
   it("reads analyser silence as the floor, so it cannot raise the hold", () => {
@@ -129,7 +130,7 @@ describe("masterMeterStore per-Role slice", () => {
     expect(state.roleSampledAtMs).toBe(7);
     // The two publications are independent: a Role sample leaves the master
     // reading (and its own sample time) alone.
-    expect(state.rmsDb).toBe(-120);
+    expect(state.rmsDb).toBe(SILENCE_DB);
     expect(state.sampledAtMs).toBeNull();
   });
 
@@ -139,8 +140,8 @@ describe("masterMeterStore per-Role slice", () => {
       3,
     );
     expect(useMasterMeterStore.getState().roleLevels.sfx).toEqual({
-      rmsDb: -120,
-      peakDb: -120,
+      rmsDb: SILENCE_DB,
+      peakDb: SILENCE_DB,
     });
   });
 
@@ -150,8 +151,8 @@ describe("masterMeterStore per-Role slice", () => {
 
     for (const role of AUDIO_ROLES) {
       expect(useMasterMeterStore.getState().roleLevels[role]).toEqual({
-        rmsDb: -120,
-        peakDb: -120,
+        rmsDb: SILENCE_DB,
+        peakDb: SILENCE_DB,
       });
     }
   });
@@ -163,7 +164,7 @@ describe("masterMeterStore per-Role slice", () => {
 
     const state = useMasterMeterStore.getState();
     for (const role of AUDIO_ROLES) {
-      expect(state.roleLevels[role]).toEqual({ rmsDb: -120, peakDb: -120 });
+      expect(state.roleLevels[role]).toEqual({ rmsDb: SILENCE_DB, peakDb: SILENCE_DB });
     }
     expect(state.roleSampledAtMs).toBeNull();
   });
