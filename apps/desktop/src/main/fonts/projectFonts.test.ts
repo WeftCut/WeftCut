@@ -252,10 +252,16 @@ describe('closing', () => {
     await Promise.all([opening, draining])
     expect(h.calls.indexOf('drained')).toBeGreaterThan(h.calls.indexOf('rename .Example-Regular.ttf.u1.part -> Example-Regular.ttf'))
     expect(inFonts()).toEqual(['Example-Regular.ttf'])
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     fs.rmSync(path.join(fontsDir(), 'Example-Regular.ttf'))
+    await h.store.rescan()
     h.edit([textLayer('ab', 'Example')])
+    vi.advanceTimersByTime(USE_DEBOUNCE_MS)
     await h.store.settled()
     expect(inFonts()).toEqual([])
+    h.store.projectChanged(projectDir)
+    await h.store.settled()
+    expect(inFonts()).toEqual(['Example-Regular.ttf'])
   })
 
   it('drain copies back a collected face that left Fonts/ while the project was open, so Save As and a pack carry it', async () => {
