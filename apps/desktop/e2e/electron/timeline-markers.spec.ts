@@ -386,6 +386,10 @@ test('the marker keys walk the marks in order and go dead at each end of the lis
     await expect.poll(playheadUs).toBe(1_000_000)
     await page.keyboard.press(`${MOD}+Shift+M`)
     expect(await playheadUs()).toBe(1_000_000)
+    // The forward press is the witness for the dead one: from 1 s it lands on
+    // 5 s, while a back press that had wrapped to 9 s would leave it dead there.
+    await page.keyboard.press('Shift+M')
+    await expect.poll(playheadUs).toBe(5_000_000)
   } finally {
     await app.close()
   }

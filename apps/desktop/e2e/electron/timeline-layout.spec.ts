@@ -210,16 +210,26 @@ test('a clip never draws over its neighbour, however far the timeline zooms out'
       tUs += durationUs
     }
     await expect(page.locator(`.timeline-layer[data-layer-id="${ids.at(-1)}"]`)).toBeVisible()
-    // `-` stops at fit-to-project, so pressing past it parks there.
+    // `-` stops at fit-to-project, where the whole project fills the lane: the
+    // last clip's right edge reaching the lane's right edge is the witness that
+    // the stop was reached, not a press that had not rendered yet.
     const first = page.locator(`.timeline-layer[data-layer-id="${ids[0]}"]`)
     const widthOfFirst = () => first.evaluate(el => el.getBoundingClientRect().width)
-    let previous = await widthOfFirst()
-    for (;;) {
+    const initialWidth = await widthOfFirst()
+    const projectFitsLane = () => page.evaluate(lastId => {
+      const lane = document.querySelector('[data-testid="timeline-track-viewport"]')!
+      const laneRight = lane.getBoundingClientRect().left + lane.clientLeft + lane.clientWidth
+      const last = document.querySelector(`.timeline-layer[data-layer-id="${lastId}"]`)!
+      return last.getBoundingClientRect().right <= laneRight + 1
+    }, ids.at(-1)!)
+    expect(await projectFitsLane(), 'the default zoom already fits the project').toBe(false)
+    // Pressing past the stop parks there, so a press that lands late costs nothing.
+    await expect.poll(async () => {
+      if (await projectFitsLane()) return true
       await page.keyboard.press('-')
-      const next = await widthOfFirst()
-      if (next >= previous) break
-      previous = next
-    }
+      return false
+    }, { timeout: 30_000 }).toBe(true)
+    expect(await widthOfFirst(), 'zooming out shrank the clips').toBeLessThan(initialWidth)
 
     const boxes = await page.evaluate(layerIds => layerIds.map(id => {
       const box = document.querySelector(`.timeline-layer[data-layer-id="${id}"]`)!.getBoundingClientRect()

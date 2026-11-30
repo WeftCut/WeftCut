@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { SHOT_CUTS } from '../fixtures/generate.mjs'
 import {
   dockPanel,
   invokeCmd,
@@ -28,8 +29,8 @@ import {
  * `test_shot_cuts_6s.mp4` is the one fixture in the suite that has cuts at all
  * — every other video is `testsrc2` / `color=` / `nullsrc`, whose per-frame
  * scene scores peak at 0.0326, below any usable threshold. Its two candidates
- * score 1.000 and 0.520, and that pair is the point: they straddle the
- * detector's 0.4 default, so a line raised past 0.52 drops exactly one of them.
+ * score 1.000 and 0.520, and that pair is the point: both sit above the
+ * detector's default, so a line raised past the weaker drops exactly one of them.
  * The fixture's own manifest pins those numbers (`e2e/fixtures/generate.mjs`,
  * `SHOT_CUTS`), and the scores are identical whichever tier `pick_source`
  * hands the detector — original, quick proxy or full master — so the
@@ -49,20 +50,28 @@ const FIXTURE = path.resolve(__dirname, '../fixtures/media/test_shot_cuts_6s.mp4
 const CANVAS = { width: 640, height: 360, fpsNum: 30, fpsDen: 1 }
 const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
 
-/// The detector's own default, as `shot_default_opts` states it
-/// (`native/src/jobs/shot/mod.rs`). Asserted rather than assumed: the line's
-/// opening position is what decides whether the first row list a reviewer sees
-/// is the three-shot one.
-const DEFAULT_SENSITIVITY = '0.4'
-/// The whole-source scan's threshold — the lowest the line may sit, since a
-/// value under it can only ask for candidates the scan never emitted.
-const FLOOR_SENSITIVITY = 0.05
-/// Two PageUp presses from the default: above the 0.520 candidate and below the
-/// 1.000 one, so exactly one of the two survives the line.
-const RAISED_SENSITIVITY = '0.6'
+/// The fixture's candidates by role: the strong cut survives a line raised past
+/// the weak one's score, the weak one does not.
+const [STRONG_CUT, WEAK_CUT] = [...SHOT_CUTS].sort((a, b) => b.score - a.score)
+const CUT_A_US = STRONG_CUT!.timeUs
+const CUT_B_US = WEAK_CUT!.timeUs
 
-const CUT_A_US = 2_000_000
-const CUT_B_US = 4_000_000
+/// `HH:MM:SS:FF` on the canvas clock, as a shot row prints its start.
+function timecode(us: number): string {
+  const fps = CANVAS.fpsNum / CANVAS.fpsDen
+  const frames = Math.round((us * fps) / 1_000_000)
+  const ff = frames % fps
+  const totalSeconds = (frames - ff) / fps
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return [
+    Math.floor(totalSeconds / 3600),
+    Math.floor(totalSeconds / 60) % 60,
+    totalSeconds % 60,
+    ff,
+  ]
+    .map(pad)
+    .join(':')
+}
 
 /// Only the fields this spec reads.
 interface WireLayer {
@@ -94,6 +103,42 @@ const scoreTick = (page: Page, srcUs: number): Locator =>
   page.locator(`[data-testid="shots-score-strip"] .shots-tick[data-src-us="${srcUs}"]`)
 const thresholdHandle = (page: Page): Locator =>
   page.locator('[data-testid="shots-score-strip"] .shots-threshold[role="slider"]')
+/// Numeric, not a string compare: values that crossed the napi boundary as an
+/// `f32` widened to `f64` carry their binary expansion rather than the literal.
+const thresholdNow = async (page: Page): Promise<number> =>
+  Number(await thresholdHandle(page).getAttribute('aria-valuenow'))
+
+/// Steps the line with `key` until `reached` holds, waiting for each press to
+/// move the value. Returns the number of presses, so the walk can be retraced.
+async function stepThresholdUntil(
+  page: Page,
+  key: 'PageUp' | 'PageDown',
+  reached: (value: number) => boolean,
+): Promise<number> {
+  let presses = 0
+  let value = await thresholdNow(page)
+  while (!reached(value)) {
+    const before = value
+    await thresholdHandle(page).press(key)
+    presses += 1
+    await expect.poll(() => thresholdNow(page)).not.toBe(before)
+    value = await thresholdNow(page)
+  }
+  return presses
+}
+
+/// Presses `key` `count` times, waiting for each press to move the value.
+async function stepThreshold(
+  page: Page,
+  key: 'PageUp' | 'PageDown',
+  count: number,
+): Promise<void> {
+  for (let i = 0; i < count; i += 1) {
+    const before = await thresholdNow(page)
+    await thresholdHandle(page).press(key)
+    await expect.poll(() => thresholdNow(page)).not.toBe(before)
+  }
+}
 
 /// The primary selection, which is the Panel's whole subject. The hook wait is
 /// what names a missing control surface: `expect.poll` swallows the callback's
@@ -195,55 +240,55 @@ test.describe('Shots Panel', () => {
       // because within a solid-colour segment consecutive frames are identical
       // and score zero. A third tick would mean the chain invented a candidate.
       await expect(scoreTicks(page)).toHaveCount(2)
-      await expect(thresholdHandle(page)).toHaveAttribute(
-        'aria-valuenow',
-        DEFAULT_SENSITIVITY,
-      )
+      // The line opens at the detector's own default and bottoms out at the
+      // floor scan's threshold, both as Rust states them: the opening position
+      // decides whether the first row list a reviewer sees is the three-shot
+      // one, and a value under the floor could only ask for candidates the scan
+      // never emitted.
+      const defaults = await invokeCmd<{ sensitivity: number }>(page, 'shot_default_opts')
+      const floor = await invokeCmd<number>(page, 'shot_floor_sensitivity')
+      await expect.poll(() => thresholdNow(page)).toBeCloseTo(defaults.sensitivity)
       await expect(thresholdHandle(page)).toHaveAttribute('aria-valuemax', '1')
-      // Numeric and not a string compare: the floor crosses the napi boundary
-      // as an `f32` widened to `f64`, so the attribute carries 0.05's binary
-      // expansion rather than the literal.
       expect(
         Number(await thresholdHandle(page).getAttribute('aria-valuemin')),
-      ).toBeCloseTo(FLOOR_SENSITIVITY)
+      ).toBeCloseTo(floor)
+      // The fixture straddles the default, which is what makes the line's
+      // movement below observable at all.
+      expect(WEAK_CUT!.score).toBeGreaterThan(defaults.sensitivity)
       // At the default both candidates are boundaries, which is why the list
       // opens at three shots.
       await expect(scoreTick(page, CUT_A_US)).toHaveAttribute('data-accepted', 'true')
       await expect(scoreTick(page, CUT_B_US)).toHaveAttribute('data-accepted', 'true')
 
-      // ── Raise the line past 0.520: the weaker cut stops being a boundary ───
+      // ── Raise the line past the weak score: that cut stops being a boundary ─
       // The keyboard rather than a drag, because a press is an exact value
       // where a pointer y is a geometry the dock's width decides.
-      await thresholdHandle(page).press('PageUp')
-      await thresholdHandle(page).press('PageUp')
-      await expect(thresholdHandle(page)).toHaveAttribute(
-        'aria-valuenow',
-        RAISED_SENSITIVITY,
+      const raisePresses = await stepThresholdUntil(
+        page,
+        'PageUp',
+        (value) => value > WEAK_CUT!.score,
       )
+      // Still under the strong score, so exactly one of the two survives.
+      expect(await thresholdNow(page)).toBeLessThan(STRONG_CUT!.score)
       await expect(scoreTick(page, CUT_B_US)).toHaveAttribute('data-accepted', 'false')
       await expect(scoreTick(page, CUT_A_US)).toHaveAttribute('data-accepted', 'true')
       // The EFFECT, which is the whole reason this Panel is worth opening: the
       // rows are Rust's answer at the new threshold, not a client-side filter.
       await expect(shotRows(page)).toHaveCount(2)
-      // …and the one that survives opens on the 2 s cut. Read off the row's own
-      // timecode, so the assertion is the sentence a reviewer reads.
+      // …and the one that survives opens on the strong cut. Read off the row's
+      // own timecode, so the assertion is the sentence a reviewer reads.
       await expect(
         page.locator('[data-testid="shots-list"] .shots-row[data-index="1"] .shots-timecode'),
-      ).toHaveText('00:00:02:00')
+      ).toHaveText(timecode(CUT_A_US))
 
       // ── Lower it back: the line is what drives the list, both ways ─────────
-      await thresholdHandle(page).press('PageDown')
-      await thresholdHandle(page).press('PageDown')
-      await expect(thresholdHandle(page)).toHaveAttribute(
-        'aria-valuenow',
-        DEFAULT_SENSITIVITY,
-      )
+      await stepThreshold(page, 'PageDown', raisePresses)
+      await expect.poll(() => thresholdNow(page)).toBeCloseTo(defaults.sensitivity)
       await expect(shotRows(page)).toHaveCount(3)
       await expect(scoreTick(page, CUT_B_US)).toHaveAttribute('data-accepted', 'true')
 
       // ── Split at cuts, at one boundary ────────────────────────────────────
-      await thresholdHandle(page).press('PageUp')
-      await thresholdHandle(page).press('PageUp')
+      await stepThreshold(page, 'PageUp', raisePresses)
       await expect(shotRows(page)).toHaveCount(2)
 
       await page.locator('[data-testid="shots-apply-split"]').click()

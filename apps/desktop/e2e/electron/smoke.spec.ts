@@ -13,29 +13,30 @@ interface SmokeSummary {
 /// built on it would keep passing while every route a user actually has is
 /// broken. Renaming is reachable by double-clicking a track header, and its
 /// null-clearing half round-trips the derived-name model in the same gesture.
-test('boots, creates a project, rename_track round-trips through the bridge', async () => {
+test('boots to a blank project, rename_track round-trips through the bridge', async () => {
   // Launch the built app through the shared driver (isolated throwaway
   // userData; launchApp awaits firstWindow + domcontentloaded).
   const { app, page } = await launchApp()
+  try {
+    // The blank project boots with the reserved A/B-roll skeleton; read the count
+    // rather than hardcoding it, so changing the skeleton does not fail here.
+    const summary0 = await rootSummary<SmokeSummary>(page)
+    expect(typeof summary0.track_count).toBe('number')
+    expect(summary0.track_count).toBeGreaterThan(0)
+    const target = summary0.tracks[0]!
+    // A reserved lane stores no label — its name derives from `role`.
+    expect(target.label).toBeNull()
 
-  // The blank project boots with the reserved A/B-roll skeleton; read the count
-  // rather than hardcoding it, so changing the skeleton does not fail here.
-  const summary0 = await rootSummary<SmokeSummary>(page)
-  expect(typeof summary0.track_count).toBe('number')
-  expect(summary0.track_count).toBeGreaterThan(0)
-  const target = summary0.tracks[0]!
-  // A reserved lane stores no label — its name derives from `role`.
-  expect(target.label).toBeNull()
+    await invokeCmd(page, 'rename_track', { trackId: target.id, label: 'Smoke' })
+    const summary1 = await rootSummary<SmokeSummary>(page)
+    expect(summary1.tracks.find((t) => t.id === target.id)!.label).toBe('Smoke')
+    expect(summary1.track_count).toBe(summary0.track_count)
 
-  await invokeCmd(page, 'rename_track', { trackId: target.id, label: 'Smoke' })
-  const summary1 = await rootSummary<SmokeSummary>(page)
-  expect(summary1.tracks.find((t) => t.id === target.id)!.label).toBe('Smoke')
-  expect(summary1.track_count).toBe(summary0.track_count)
-
-  // Clearing writes null, which is what hands the lane back to its derived name.
-  await invokeCmd(page, 'rename_track', { trackId: target.id, label: null })
-  const summary2 = await rootSummary<SmokeSummary>(page)
-  expect(summary2.tracks.find((t) => t.id === target.id)!.label).toBeNull()
-
-  await app.close()
+    // Clearing writes null, which is what hands the lane back to its derived name.
+    await invokeCmd(page, 'rename_track', { trackId: target.id, label: null })
+    const summary2 = await rootSummary<SmokeSummary>(page)
+    expect(summary2.tracks.find((t) => t.id === target.id)!.label).toBeNull()
+  } finally {
+    await app.close()
+  }
 })

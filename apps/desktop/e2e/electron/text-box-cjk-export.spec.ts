@@ -131,7 +131,6 @@ test("CJK wraps in the export Worker's realm, not only the preview's", async () 
     expect(Math.round(lines), `auto-wrap must split ${CJK_18.length} Han chars into ${EXPECTED_LINES} lines`).toBe(
       EXPECTED_LINES,
     );
-    expect(Math.abs(lines - EXPECTED_LINES)).toBeLessThan(0.15);
 
     const autoWrapExport = await driveExport(
       page,

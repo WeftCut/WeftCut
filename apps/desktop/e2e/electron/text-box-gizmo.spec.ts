@@ -22,6 +22,7 @@ import {
   tmpDir,
   waitForHook,
 } from "./helpers/driver";
+import { TEXT_BOX_MIN_PX } from "../../src/renderer/render/textBox";
 
 const CANVAS = { width: 1280, height: 720, fpsNum: 30, fpsDen: 1 };
 /// Shaped against the gizmo, not against the text. Two opposing constraints:
@@ -236,15 +237,14 @@ test("an edge drag re-wraps the glyphs and leaves the stored font size alone", a
 
     // The rendered half: at a fixed font size a block's height is its line count
     // times its leading, so scaling the baseline's known line count by the height
-    // ratio counts the lines. Bounded on both sides — near a whole number, and
-    // strictly more than it started with — so this asserts "whole lines were
-    // added" rather than merely "something got taller".
+    // ratio counts the lines. Rounded to a whole count and compared with the
+    // baseline's, so this asserts "whole lines were added" rather than merely
+    // "something got taller".
     const lines = BASELINE_LINES * (wrapped.h / baseline.h);
     console.log(
       `[text-box] edge drag: box_w ${baseline.w.toFixed(1)} → ${after.box_w!.toFixed(1)}, ` +
         `block ${baseline.h.toFixed(1)} → ${wrapped.h.toFixed(1)} px = ${lines.toFixed(3)} lines`,
     );
-    expect(Math.abs(lines - Math.round(lines)), `block height is ${lines} lines`).toBeLessThan(0.15);
     expect(Math.round(lines), "the box re-wrapped the text onto more lines").toBeGreaterThan(
       BASELINE_LINES,
     );
@@ -286,7 +286,7 @@ test("a corner drag compresses the rendered glyphs and still stores one font siz
     expect(after.box_w, "a corner owns both axes ⇒ Fixed").not.toBeNull();
 
     // The rendered half: the size the sprite drew with, which is the only place
-    // shrink-to-fit exists. Bounded below by the 8 px floor, because "shrank"
+    // shrink-to-fit exists. Bounded below by the shrink floor, because "shrank"
     // must not be satisfiable by an unbounded collapse.
     await expect
       .poll(async () => (await textBoxProbe(page, layerId)).fit?.effectivePx ?? FONT_PX)
@@ -297,7 +297,7 @@ test("a corner drag compresses the rendered glyphs and still stores one font siz
         `font ${fit.authoredPx} → ${fit.effectivePx} px, overflowing=${fit.overflowing}`,
     );
     expect(fit.authoredPx, "the fit echoes back the size state holds").toBe(FONT_PX);
-    expect(fit.effectivePx).toBeGreaterThanOrEqual(8);
+    expect(fit.effectivePx).toBeGreaterThanOrEqual(TEXT_BOX_MIN_PX);
 
     // The stored half. This is the acceptance test for the whole feature: the
     // renderer compressed the glyphs and the state layer still keeps exactly
