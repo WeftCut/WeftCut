@@ -280,7 +280,7 @@ mod tests {
             .await
             .expect_err("the nonexistent source still fails, but later");
         assert!(
-            !err.message.contains("at most"),
+            err.message.starts_with("audio extract:"),
             "60 s exactly must pass the cap and fail at extraction instead, got: {}",
             err.message,
         );
@@ -506,12 +506,29 @@ mod tests {
             "16 kHz",
         );
         assert_eq!(u16::from_le_bytes([wav[34], wav[35]]), 16, "16-bit");
-        // 2 s of mono 16 kHz s16 is ~64 KB; generous slack for ffmpeg's `-t`.
+        // The data chunk holds the whole window, overshooting it by no more than
+        // the slack the read ceiling grants a full-length extract.
+        let data_len = wav_data_len(&wav);
+        let window = 2 * BYTES_PER_SECOND;
+        let slack = MAX_AUDIO_BYTES - (MAX_DURATION_US as usize / 1_000_000) * BYTES_PER_SECOND;
         assert!(
-            (50_000..=80_000).contains(&wav.len()),
-            "expected ~64KB of audio, got {} bytes",
-            wav.len(),
+            (window..=window + slack).contains(&data_len),
+            "expected {window} bytes of PCM plus at most {slack}, got {data_len}",
         );
+    }
+
+    /// The length of a RIFF/WAVE file's `data` chunk, found by walking the
+    /// chunks: ffmpeg may write others (`LIST`) between `fmt ` and `data`.
+    fn wav_data_len(wav: &[u8]) -> usize {
+        let mut at = 12;
+        while at + 8 <= wav.len() {
+            let len = u32::from_le_bytes(wav[at + 4..at + 8].try_into().unwrap()) as usize;
+            if &wav[at..at + 4] == b"data" {
+                return len;
+            }
+            at += 8 + len + (len & 1);
+        }
+        panic!("no data chunk in the WAV");
     }
 
     /// The MCP content-block wire shape: `type: "audio"` alongside a camelCase
@@ -535,16 +552,9 @@ mod tests {
     /// The read ceiling must never be the thing that rejects a legal maximum
     /// window — if it ever drops below a full 60 s extract, the tool's
     /// advertised cap becomes unreachable.
-    #[test]
-    fn read_ceiling_clears_a_full_length_extract() {
-        let full_window = (MAX_DURATION_US as usize / 1_000_000) * BYTES_PER_SECOND;
-        assert!(
-            MAX_AUDIO_BYTES > full_window,
-            "{MAX_AUDIO_BYTES} must exceed the {full_window} bytes a 60 s extract writes",
-        );
-        assert!(
-            MAX_AUDIO_BYTES - full_window >= 2 * BYTES_PER_SECOND,
-            "at least 2 s of slack for the header and ffmpeg's -t overshoot",
-        );
-    }
+    const _: () = assert!(
+        MAX_AUDIO_BYTES
+            >= (MAX_DURATION_US as usize / 1_000_000) * BYTES_PER_SECOND + 2 * BYTES_PER_SECOND,
+        "the read ceiling needs at least 2 s of slack over a full 60 s extract",
+    );
 }

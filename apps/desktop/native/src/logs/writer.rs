@@ -193,24 +193,22 @@ mod tests {
     #[tokio::test]
     async fn prunes_keeps_most_recent_20() {
         let dir = tempdir().expect("tmp");
-        // Create 25 fake session files with sortable names.
-        for i in 0..25 {
-            let name = format!("session-2026010{:02}-000000.jsonl", i % 10);
-            // Distinct names so the set is 25 unique entries.
-            let unique = format!("session-2026-{i:03}-000000.jsonl");
-            let p = dir.path().join(unique);
-            fs::write(&p, name.as_bytes()).await.expect("write");
+        // Five more sessions than are kept; names sort by their index.
+        let total = RETAIN_SESSIONS + 5;
+        let name = |i: usize| format!("session-2026-{i:03}-000000.jsonl");
+        for i in 0..total {
+            fs::write(dir.path().join(name(i)), b"{}\n")
+                .await
+                .expect("write");
         }
         prune_old_sessions(dir.path()).await.expect("prune");
         let mut read = fs::read_dir(dir.path()).await.expect("read");
-        let mut count = 0;
+        let mut left = BTreeSet::new();
         while let Some(ent) = read.next_entry().await.expect("next") {
-            let n = ent.file_name();
-            let s = n.to_string_lossy();
-            if s.starts_with("session-") && s.ends_with(".jsonl") {
-                count += 1;
-            }
+            left.insert(ent.file_name().to_string_lossy().into_owned());
         }
-        assert_eq!(count, RETAIN_SESSIONS);
+        // The newest names survive; the oldest are the ones deleted.
+        let newest: BTreeSet<String> = (total - RETAIN_SESSIONS..total).map(name).collect();
+        assert_eq!(left, newest);
     }
 }

@@ -154,9 +154,12 @@ impl LogEntry {
 mod tests {
     use super::*;
 
+    /// The wire shape the renderer's `LogEntry` type (`src/renderer/ipc`) and
+    /// the JSONL readers consume.
     #[test]
-    fn log_entry_round_trips_json() {
-        let input = LogEntryInput {
+    fn log_entry_serializes_to_the_shape_the_renderer_reads() {
+        let op_id = Uuid::now_v7();
+        let entry = LogEntry::from_input(LogEntryInput {
             level: LogLevel::Warn,
             category: LogCategory::Mcp,
             source: LogSource::Agent {
@@ -165,16 +168,49 @@ mod tests {
             message: "MCP tool call failed".into(),
             i18n_key: Some("log.mcp.failed".into()),
             i18n_args: Some(serde_json::json!({ "tool": "add_layer" })),
-            op_id: Some(Uuid::now_v7()),
+            op_id: Some(op_id),
             op_state: Some(OpState::Err),
             details: Some(serde_json::json!({ "err": "bad arg" })),
-        };
-        let entry = LogEntry::from_input(input);
-        let json = serde_json::to_string(&entry).expect("ser");
-        let parsed: LogEntry = serde_json::from_str(&json).expect("de");
-        assert_eq!(parsed.message, entry.message);
-        assert_eq!(parsed.level, entry.level);
-        assert_eq!(parsed.category, entry.category);
+        });
+        let mut v = serde_json::to_value(&entry).expect("ser");
+        let ts = v.as_object_mut().unwrap().remove("ts").expect("ts");
+        assert_eq!(
+            ts.as_str()
+                .expect("ts is a string")
+                .parse::<DateTime<Utc>>()
+                .unwrap(),
+            entry.ts
+        );
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "id": entry.id.to_string(),
+                "level": "warn",
+                "category": { "kind": "Mcp" },
+                "source": { "kind": "Agent", "client": "claude-desktop" },
+                "message": "MCP tool call failed",
+                "i18n_key": "log.mcp.failed",
+                "i18n_args": { "tool": "add_layer" },
+                "op_id": op_id.to_string(),
+                "op_state": { "state": "Err" },
+                "details": { "err": "bad arg" },
+            })
+        );
+
+        // Unset optional fields are omitted, not sent as null.
+        let bare = serde_json::to_value(LogEntry::from_input(LogEntryInput {
+            message: "bare".into(),
+            ..Default::default()
+        }))
+        .expect("ser");
+        let mut keys: Vec<&str> = bare
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["category", "id", "level", "message", "source", "ts"]);
     }
 
     #[test]
@@ -210,22 +246,22 @@ mod tests {
 
     #[test]
     fn category_other_round_trips() {
-        let cat = LogCategory::Other("custom".into());
-        let s = serde_json::to_string(&cat).expect("ser");
-        let back: LogCategory = serde_json::from_str(&s).expect("de");
-        assert_eq!(back, cat);
+        // The literal renderer producers send (`SourceDecoderPool`).
+        let wire = serde_json::json!({ "kind": "Other", "name": "Render" });
+        let cat: LogCategory = serde_json::from_value(wire.clone()).expect("de");
+        assert_eq!(cat, LogCategory::Other("Render".into()));
+        assert_eq!(serde_json::to_value(&cat).expect("ser"), wire);
     }
 
     #[test]
     fn op_state_progress_serializes() {
-        let s = serde_json::to_string(&OpState::Progress(0.42)).expect("ser");
-        // serde tag-content form on a tuple variant produces
-        // `{"state":"Progress","progress":0.42}`.
-        assert!(s.contains("Progress"));
-        let back: OpState = serde_json::from_str(&s).expect("de");
-        match back {
-            OpState::Progress(v) => assert!((v - 0.42).abs() < 1e-6),
-            other => panic!("expected Progress, got {other:?}"),
-        }
+        // The `{state, progress}` form main sends with `log_emit`.
+        let wire = serde_json::json!({ "state": "Progress", "progress": 0.5 });
+        assert_eq!(
+            serde_json::to_value(OpState::Progress(0.5)).expect("ser"),
+            wire
+        );
+        let back: OpState = serde_json::from_value(wire).expect("de");
+        assert_eq!(back, OpState::Progress(0.5));
     }
 }

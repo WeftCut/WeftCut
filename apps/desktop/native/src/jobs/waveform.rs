@@ -1449,31 +1449,37 @@ mod tests {
         );
     }
 
-    #[test]
-    fn long_duration_lods_preserve_exact_pcm_timebase() {
+    #[tokio::test]
+    async fn long_duration_lods_preserve_exact_pcm_timebase() {
         // Same decoded frame count as the 124.9s regression asset. Every LOD
-        // must cover the source with less than one peak of tail padding.
+        // the shipped disk pyramid writes must cover the source with less than
+        // one peak of tail padding.
         let source_frames: u64 = 2_754_663;
-        let finest_count = source_frames.div_ceil(BASE_FRAMES_PER_PEAK as u64) as usize;
-        let finest = LevelData {
-            channels: 1,
-            peak_count: finest_count as u32,
-            mins: vec![vec![0; finest_count]],
-            maxs: vec![vec![0; finest_count]],
-            rmss: vec![vec![0; finest_count]],
+        let finest_count = source_frames.div_ceil(BASE_FRAMES_PER_PEAK as u64) as u32;
+        let dir = TempDir::new().unwrap();
+        let cache = CacheLayout::new(dir.path().join("cache"));
+        let mut peaks = tempfile::tempfile_in(dir.path()).unwrap();
+        std::io::Write::write_all(&mut peaks, &vec![0u8; finest_count as usize * 6]).unwrap();
+        let finest = DiskLevel {
+            frames_per_peak: BASE_FRAMES_PER_PEAK,
+            peak_count: finest_count,
+            files: vec![tokio::fs::File::from_std(peaks)],
         };
-        let pyramid = build_pyramid(finest);
-        for (frames_per_peak, level) in pyramid {
-            let covered_frames = level.peak_count as u64 * frames_per_peak as u64;
-            assert!(covered_frames >= source_frames);
+        let levels = build_disk_pyramid(finest, dir.path(), &cache)
+            .await
+            .unwrap();
+        assert!(levels.len() > 1, "a long source gets coarser levels");
+        for level in &levels {
+            let frames_per_peak = level.frames_per_peak as u64;
+            let covered_frames = level.peak_count as u64 * frames_per_peak;
             assert!(
-                covered_frames - source_frames < frames_per_peak as u64,
+                covered_frames >= source_frames,
+                "level {frames_per_peak} covers {covered_frames} of {source_frames} frames"
+            );
+            assert!(
+                covered_frames - source_frames < frames_per_peak,
                 "level {frames_per_peak} padded by more than one peak"
             );
-            let pps = SAMPLE_RATE as f64 / frames_per_peak as f64;
-            let covered_seconds = level.peak_count as f64 / pps;
-            let exact_seconds = covered_frames as f64 / SAMPLE_RATE as f64;
-            assert!((covered_seconds - exact_seconds).abs() < 1e-12);
         }
     }
 }
