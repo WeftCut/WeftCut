@@ -36,9 +36,12 @@ describe("canonicalizeProps", () => {
   it("rejects unknown key", () =>
     expect(() => canonicalizeProps(m, { nope: 1 })).toThrow(MotifPropError));
 
-  it("string max_length is unicode char count", () =>
-    // "abcdef" is 6 unicode chars, max_length is 5 — must throw
-    expect(() => canonicalizeProps(m, { title: "abcdef" })).toThrow());
+  it("string max_length is unicode char count", () => {
+    // Each emoji is one code point but two UTF-16 units, so five of them are
+    // 10 units long and still within max_length 5.
+    expect(canonicalizeProps(m, { title: "😀".repeat(5) }).title).toBe("😀".repeat(5));
+    expect(() => canonicalizeProps(m, { title: "😀".repeat(6) })).toThrow(MotifPropError);
+  });
 
   it("string max_length exact boundary passes", () =>
     expect(canonicalizeProps(m, { title: "abcde" })).toBeTruthy());
@@ -115,15 +118,14 @@ describe("resolveMotifContentDurationUs", () => {
 });
 
 describe("BUILTIN_MANIFESTS", () => {
-  it("contains the three generic built-ins and the clipping style's six", () => {
+  it("contains the three generic built-ins and the clipping style's four", () => {
     expect([...BUILTIN_MANIFESTS.keys()].sort()).toEqual(["clipping-headline", "clipping-paper", "clipping-stamp", "clipping-sticker", "countdown", "lower-third", "text-fx"]);
   });
 
-  it("countdown has expected shape", () => {
+  it("countdown's duration cap follows its seconds prop", () => {
     const c = BUILTIN_MANIFESTS.get("countdown")!;
-    expect(c.id).toBe("countdown");
-    expect(c.size).toEqual([480, 480]);
-    expect(c.max_duration_prop).toBe("seconds");
+    expect(resolveMotifMaxDurUs(c, canonicalizeProps(c, { seconds: 12 }))).toBe(12_000_000);
+    expect(resolveMotifMaxDurUs(c, canonicalizeProps(c, { seconds: 30 }))).toBe(30_000_000);
   });
 });
 

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  HW_DECODE_LANES,
   hwEligibleOnAnyLane,
   hwEligibleOnLane,
   isHwDecodeLane,
@@ -86,7 +85,11 @@ describe("isTenBitPixFmt / isHwDecodeLane", () => {
     expect(isTenBitPixFmt(null)).toBe(false);
   });
   it("names exactly the four advertised HW lanes", () => {
-    for (const lane of HW_DECODE_LANES) expect(isHwDecodeLane(lane)).toBe(true);
-    expect(isHwDecodeLane("software")).toBe(false);
+    for (const lane of ["nvdec", "vaapi", "d3d11va", "videotoolbox"]) {
+      expect(isHwDecodeLane(lane), lane).toBe(true);
+    }
+    for (const lane of ["software", "sw", "quicksync", ""]) {
+      expect(isHwDecodeLane(lane), lane).toBe(false);
+    }
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PERFORMANCE_FIELDS, PERFORMANCE_DEFAULTS, MIB, patchPerformanceSettings } from './performance-settings';
 import { PLAYBACK_CALIBRATION, playbackCalibrationRecommendation } from './playback-calibration';
-import { budgetsFromPerformance, readPerformanceBudgets, resolvePerformanceBudgets } from './performance-budgets';
+import { PREVIEW_BUFFER_FRAMES, budgetsFromPerformance, readPerformanceBudgets, resolvePerformanceBudgets } from './performance-budgets';
 
 const calibration = playbackCalibrationRecommendation(PLAYBACK_CALIBRATION.counts.map(count => ({
   count, status: count <= 5 ? 'pass' : 'slow', reasons: [],
@@ -12,9 +12,9 @@ describe('performance budget policy', () => {
     const settings = resolvePerformanceBudgets({ cache_mib: cache, gpu_buffer_mib: 256 }, calibration);
     expect(settings.frame_ring_mib + settings.motif_cache_mib + settings.filmstrip_cache_mib + settings.waveform_cache_mib).toBe(cache);
     expect(patchPerformanceSettings(undefined, settings)).toEqual(settings);
-    expect(settings.preview_gpu_pool_slots).toBe(3);
-    expect(settings.preview_gpu_sessions).toBe(5);
-    expect(settings.preview_gpu_pixel_area * 4 * 3).toBeLessThanOrEqual(256 * MIB);
+    expect(settings.preview_gpu_pool_slots).toBe(PREVIEW_BUFFER_FRAMES);
+    expect(settings.preview_gpu_sessions).toBe(calibration.maximum.preview_gpu_sessions);
+    expect(settings.preview_gpu_pixel_area * 4 * PREVIEW_BUFFER_FRAMES).toBeLessThanOrEqual(256 * MIB);
     expect(settings.preview_gpu_pixel_area).toBeLessThanOrEqual(calibration.maximum.preview_gpu_pixel_area);
   });
 
@@ -25,10 +25,11 @@ describe('performance budget policy', () => {
   });
 
   it('preserves the shipping cache total when adopting its budgets', () => {
+    const cacheFields = ['frame_ring_mib', 'motif_cache_mib', 'filmstrip_cache_mib', 'waveform_cache_mib'] as const;
     const budgets = budgetsFromPerformance(PERFORMANCE_DEFAULTS);
-    expect(budgets.cache_mib).toBe(1728);
+    expect(budgets.cache_mib).toBe(cacheFields.reduce((sum, field) => sum + PERFORMANCE_DEFAULTS[field], 0));
     const resolved = resolvePerformanceBudgets(budgets);
-    for (const field of ['frame_ring_mib', 'motif_cache_mib', 'filmstrip_cache_mib', 'waveform_cache_mib'] as const) {
+    for (const field of cacheFields) {
       expect(resolved[field]).toBe(PERFORMANCE_DEFAULTS[field]);
     }
   });

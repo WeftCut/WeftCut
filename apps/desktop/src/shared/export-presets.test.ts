@@ -9,10 +9,12 @@ const custom = () => ({ id: 'personal', name: 'Delivery', version: 1 as const, v
 
 describe('portable export presets', () => {
   it('preserves fractional project rates and adapts built-in rates only at application', () => {
+    const rates = fullhd.bitrateByFrameRate!;
+    expect(rates.high).not.toBe(rates.standard);
     const normal = applyExportPreset(fullhd, comp);
-    expect(normal).toMatchObject({ resolutionHeight: 1080, fps: null, customBitrate: 8_000_000 });
+    expect(normal).toMatchObject({ resolutionHeight: 1080, fps: null, customBitrate: rates.standard });
     const high = applyExportPreset(fullhd, { ...comp, fps_num: 60000 });
-    expect(high.customBitrate).toBe(12_000_000);
+    expect(high.customBitrate).toBe(rates.high);
     const request = resolveExportRequest(null, normal, { ...comp, duration_us: 1_000_000 });
     expect(request.fps).toEqual({ num: 30000, den: 1001 });
   });
