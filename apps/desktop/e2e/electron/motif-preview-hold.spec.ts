@@ -13,20 +13,6 @@ const PINK_MOTIF = `<!doctype html><html><body style="margin:0;background:transp
     c.fillStyle='#e02080'; c.fillRect(0,0,640,360); }});
   </script></body></html>`;
 
-/// A host's first frame waits about 1.5 s for setup, longer than a visit in
-/// the second test lasts. A Worker's timer runs in real time; the page's own
-/// timers follow the Motif clock.
-const SLOW_SETUP_MOTIF = `<!doctype html><html><body style="margin:0;background:transparent">
-  <canvas id="c" width="640" height="360"></canvas><script>
-  motif.define({
-    async setup(){
-      const url = URL.createObjectURL(new Blob(['setTimeout(() => postMessage(1), 1500)'], {type:'text/javascript'}));
-      try { await new Promise(resolve => { new Worker(url).onmessage = resolve; }); } finally { URL.revokeObjectURL(url); }
-    },
-    frame(){ const c=document.getElementById('c').getContext('2d');
-      c.fillStyle='#e02080'; c.fillRect(0,0,640,360); }});
-  </script></body></html>`;
-
 interface Sample { r: number; g: number; b: number; a: number }
 const sample = (page: Page) => page.evaluate(() => (window as any).__weftcutTest.weftcutSampleComposite(320, 180)) as Promise<Sample>;
 const isRed = (p: Sample) => p.r > 200 && p.g < 40 && p.b < 40;
@@ -77,30 +63,46 @@ test('a Motif left before its frame landed holds again when the playhead returns
     await invokeCmd(page, 'app_settings_set', { patch: { prebake_motifs: false } });
     await waitForHook(page, 'weftcutSampleComposite');
     await invokeCmd<string>(page, 'add_color_layer', { tStartUs: 0, durationUs: 3_000_000, color: { r: 255, g: 0, b: 0, a: 255 } });
+    // Main holds every preview capture until released, so no frame of the
+    // Motif can land while the playhead moves, however fast the host is.
+    await app.evaluate(({ ipcMain }) => {
+      const g = globalThis as any;
+      g.__holdCaptures = 0;
+      g.__holdGate = new Promise<void>(resolve => { g.__holdRelease = resolve; });
+      const capture = ipcMain._invokeHandlers.get('motif:capture')!;
+      ipcMain._invokeHandlers.set('motif:capture', async (event, ...args) => {
+        g.__holdCaptures++;
+        await g.__holdGate;
+        return capture(event, ...args);
+      });
+    });
     const motifId = await createMotif(page, {
-      name: 'Hold slow', version: 1, size: [640, 360], default_duration_s: 5, props_schema: {},
-    }, SLOW_SETUP_MOTIF);
+      name: 'Hold return', version: 1, size: [640, 360], default_duration_s: 5, props_schema: {},
+    }, PINK_MOTIF);
     await invokeCmd<string>(page, 'add_motif', { motifId, tStartUs: 3_000_000, tEndUs: 8_000_000 });
     await expect.poll(async () => {
       try { await seek(page, 1_000_000); return isRed(await sample(page)); } catch { return false; }
     }, { timeout: 15_000 }).toBe(true);
 
-    // A visit too short for its first frame, then back to red, then onto an
-    // earlier frame of the same Motif while its host is still in setup. That a
-    // hold starts again on the return is MotifSprite.test.ts's, in fake time;
-    // here the canvas is watched across the same moves.
+    // A visit that asks for a frame and gets none, then back to red, then onto
+    // an earlier frame of the same Motif, still without a frame. That a hold
+    // starts again on the return is MotifSprite.test.ts's, in fake time; here
+    // the canvas is watched across the same moves.
     await seek(page, 6_500_000);
-    await new Promise(resolve => setTimeout(resolve, 40));
+    await expect.poll(() => app.evaluate(() => (globalThis as any).__holdCaptures as number),
+      { message: 'the visit asked main for a frame' }).toBeGreaterThan(0);
     await seek(page, 1_000_000);
-    await new Promise(resolve => setTimeout(resolve, 600));
-    expect(isRed(await sample(page))).toBe(true);
+    await expect.poll(async () => isRed(await sample(page))).toBe(true);
     await seek(page, 3_300_000);
+    // Inside the return's hold (`MOTIF_DEADLINES.previewHoldMs`), which this
+    // window and the release after it stay well within.
     const seen: string[] = [];
     const started = Date.now();
     while (Date.now() - started < 400) {
       const p = await sample(page);
       seen.push(isRed(p) ? 'red' : isPink(p) ? 'pink' : `other ${p.r},${p.g},${p.b},${p.a}`);
     }
+    await app.evaluate(() => (globalThis as any).__holdRelease());
     expect(seen.filter(s => s.startsWith('other')), `samples after the return: ${seen.join(' | ')}`).toEqual([]);
     await expect.poll(async () => isPink(await sample(page)), { timeout: 15_000 }).toBe(true);
   } finally { await app.close(); }

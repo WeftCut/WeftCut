@@ -386,16 +386,18 @@ test('an edit made while an untrusted project was closed asks for trust', async 
   try {
     await newProject(page, { parentFolder: tmpDir('weftcut-trust-closed-'), name: 'Closed edit', canvas: CANVAS })
     await waitForHook(page, 'addMotifLayer')
-    const id = await createMotif(page, manifest('Closed edit'), fillPage(FULL, css(RED)))
+    // Green, which the placeholder test rejects: the placeholder sample below
+    // cannot pass on this revision's frame.
+    const id = await createMotif(page, manifest('Closed edit'), fillPage(FULL, css(GREEN)))
     await addLayer(page, id, 2_000_000)
-    await settledSamples(page, 500_000, IN_DISC, shows(RED), 'the Motif renders')
+    await settledSamples(page, 500_000, IN_DISC, shows(GREEN), 'the Motif renders')
     const projectPath = await invokeCmd<string>(page, 'workspace_dir')
     const before = (await projectRow(page, id))!
 
     // Another project opens; this one's folder is edited while it is closed.
     await newProject(page, { parentFolder: tmpDir('weftcut-trust-closed-other-'), name: 'Elsewhere', canvas: CANVAS })
     const index = path.join(before.path, 'index.html')
-    writeFileSync(index, readFileSync(index, 'utf8').replace(css(RED), css(BLUE)))
+    writeFileSync(index, readFileSync(index, 'utf8').replace(css(GREEN), css(BLUE)))
 
     // Opened again, it asks by itself.
     await reopen(page, projectPath)
