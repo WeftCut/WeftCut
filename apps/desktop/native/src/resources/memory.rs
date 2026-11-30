@@ -89,16 +89,12 @@ mod tests {
     #[test]
     fn compressed_memory_does_not_erase_reclaimable_pages() {
         let page_size = 16384;
-        let free = 8192u64;
+        let free = 8192;
         let inactive = 114688;
         let purgeable = 4096;
-        let compressor = 155648;
-        // Regression: the old subtraction saturates to zero, despite ~2 GiB
-        // of reclaimable pages. Compressor occupancy is not an input anymore.
-        assert_eq!(
-            (free + inactive + purgeable).saturating_sub(compressor),
-            0u64
-        );
+        // A compressed-memory Mac with 155648 compressor pages: subtracting
+        // them from free + inactive + purgeable saturates to zero despite
+        // ~2 GiB of reclaimable pages, so compressor occupancy is not an input.
         assert_eq!(
             reclaimable_bytes(8 * 1024 * 1024 * 1024, page_size, free, inactive, purgeable),
             Some(2080374784)

@@ -255,9 +255,18 @@ mod tests {
         let source = tmp.path().join("src.wav");
         make_test_source(&source, 5).await.expect("test fixture");
 
-        let path = extract_audio_window(&cache, &source, "src-hash-stable", 1_000_000, 3_000_000)
-            .await
-            .expect("audio extract");
+        let mut admissions = Vec::new();
+        let path = extract_audio_window_with_observer(
+            &cache,
+            &source,
+            "src-hash-stable",
+            1_000_000,
+            3_000_000,
+            |block| admissions.push(block),
+        )
+        .await
+        .expect("audio extract");
+        assert_eq!(admissions.last(), Some(&None), "the slice was admitted");
         assert!(cached_ok(&path), "wav not written");
         assert!(
             path.starts_with(cache.transcribe_audio_dir()),
@@ -270,19 +279,34 @@ mod tests {
         assert_eq!(sample_rate, SAMPLE_RATE_HZ, "must be 16 kHz");
         assert_eq!(bits, 16, "must be 16-bit PCM");
 
-        // 2 sec * 16000 Hz * 2 bytes ≈ 64000 data bytes + 44-byte header.
-        // Allow generous slack — ffmpeg's `-t` isn't sample-perfect.
-        let size = std::fs::metadata(&path).unwrap().len() as i64;
-        assert!(
-            (50_000..=80_000).contains(&size),
-            "expected ~64KB output, got {size} bytes",
-        );
+        // The 2 s window holds 2 s of 16-bit samples, within the same edge
+        // the two-stage seek test allows.
+        let bytes = std::fs::read(&path).unwrap();
+        let data = bytes
+            .windows(4)
+            .position(|w| w == b"data")
+            .expect("data chunk");
+        let samples = (bytes.len() - (data + 8)) as i64 / 2;
+        let expected = 2 * SAMPLE_RATE_HZ as i64;
+        assert!((samples - expected).abs() < 32, "{samples} samples");
 
-        // Second call hits the content-addressed cache.
-        let path2 = extract_audio_window(&cache, &source, "src-hash-stable", 1_000_000, 3_000_000)
-            .await
-            .expect("audio extract second call");
+        // Second call hits the content-addressed cache: no admission, no ffmpeg.
+        let mut admissions = Vec::new();
+        let path2 = extract_audio_window_with_observer(
+            &cache,
+            &source,
+            "src-hash-stable",
+            1_000_000,
+            3_000_000,
+            |block| admissions.push(block),
+        )
+        .await
+        .expect("audio extract second call");
         assert_eq!(path, path2);
+        assert!(
+            admissions.is_empty(),
+            "a cache hit must not be admitted: {admissions:?}"
+        );
     }
 
     #[test]

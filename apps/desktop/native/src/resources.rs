@@ -1366,7 +1366,8 @@ mod tests {
             ..Limits::default()
         })
         .unwrap();
-        let long = g.acquire(true, 128).await.unwrap();
+        // Holds the one CPU slot and no memory: only the CPU limit blocks.
+        let long = g.acquire(true, 0).await.unwrap();
         let mut pending = Box::pin(g.acquire_preparation());
         assert!(matches!(
             pending
@@ -1411,15 +1412,22 @@ mod tests {
         // process tree so the comparison is about threads, not those jobs.
         const CHILD: &str = "WEFTCUT_MEMORY_SAMPLE_TEST_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "resources::tests::memory_sampling_does_not_multiply_rss_by_live_threads",
-                ])
+            // libtest names tests by their path inside the crate, without the crate name.
+            let (_crate, module) = module_path!().split_once("::").unwrap();
+            let name = format!("{module}::memory_sampling_does_not_multiply_rss_by_live_threads");
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([name.as_str(), "--exact"])
                 .env(CHILD, "1")
-                .status()
+                .output()
                 .unwrap();
-            assert!(status.success());
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "child failed:\n{stdout}\n{stderr}");
+            // A filter that matches nothing also exits 0; require that the body ran.
+            assert!(
+                stdout.contains("1 passed"),
+                "child did not run the test:\n{stdout}\n{stderr}"
+            );
             return;
         }
         // Exercise the sampler itself with an Electron-like threaded process.
@@ -1790,6 +1798,8 @@ mod tests {
             let g = g.clone();
             async move { g.acquire(false, 128).await }
         });
+        // Release only once the task waits, so admission rests on the wake.
+        until(|| g.snapshot().waiting == 1).await;
         g.release(id);
         let permit = tokio::time::timeout(std::time::Duration::from_secs(1), task)
             .await

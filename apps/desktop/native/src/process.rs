@@ -107,17 +107,37 @@ mod tests {
 
     #[tokio::test]
     async fn stderr_lines_are_seen_live_and_both_streams_are_kept() {
-        let child = tokio::process::Command::new("sh")
-            .args(["-c", "echo out; echo one >&2; printf 'two' >&2; exit 3"])
+        // The child blocks on stdin after its first stderr line, and stdin is
+        // closed only once the callback has seen that line: a version that
+        // reports lines at exit never gets there.
+        let mut child = tokio::process::Command::new("sh")
+            .args([
+                "-c",
+                "echo out; echo one >&2; read line; printf 'two' >&2; exit 3",
+            ])
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
             .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let (seen, mut first) = tokio::sync::mpsc::unbounded_channel();
         let mut lines = Vec::new();
-        let output = super::output_watching_stderr(child, |l| lines.push(l.to_string()))
-            .await
-            .unwrap();
+        let watch = super::output_watching_stderr(child, |l| {
+            lines.push(l.to_string());
+            let _ = seen.send(l.to_string());
+        });
+        let release = async move {
+            // Bounds a broken version's hang; a live line arrives at once.
+            let line = tokio::time::timeout(std::time::Duration::from_secs(30), first.recv())
+                .await
+                .expect("no stderr line reached the callback while the child was running");
+            assert_eq!(line.as_deref(), Some("one"));
+            drop(stdin);
+        };
+        let (output, ()) = tokio::join!(watch, release);
+        let output = output.unwrap();
         assert_eq!(lines, ["one", "two"]);
         assert_eq!(output.stdout, b"out\n");
         assert_eq!(output.stderr, b"one\ntwo");
