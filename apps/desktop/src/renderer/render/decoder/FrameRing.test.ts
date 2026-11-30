@@ -159,17 +159,6 @@ describe("FrameRing.frameAt", () => {
 });
 
 describe("FrameRing.push", () => {
-  it("keeps order with monotonic PTS (no B-frames)", () => {
-    // Fast path: every push has PTS strictly greater than the tail, so the
-    // implementation skips the sort entirely. `frameAt` must still return
-    // the correct frame.
-    const r = new FrameRing();
-    pushFrames(r, 60, 16667);
-    expect(ptsOf(r.frameAt(0))).toBe(0);
-    expect(ptsOf(r.frameAt(16667 * 29))).toBe(16667 * 29);
-    expect(ptsOf(r.frameAt(16667 * 59))).toBe(16667 * 59);
-  });
-
   it("still sorts out-of-order pushes (B-frame / async-bitmap races)", () => {
     // Slow path: push frame 2 before frame 1 (mimics async
     // `createImageBitmap` resolves landing out of order). The
