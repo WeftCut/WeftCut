@@ -642,6 +642,9 @@ describe("PausesSection", () => {
     // Another source, and another job on this one: neither is the event.
     act(() => fire({ payload: { media_id: "m-2", kind: "waveform" } }));
     act(() => fire({ payload: { media_id: "m-1", kind: "proxy" } }));
+    // Re-detection waits out a debounce; flush it so a wrongly accepted event
+    // would have reached detectPauses by now.
+    await act(async () => { vi.runOnlyPendingTimers(); });
     expect(mocks.detectPauses).toHaveBeenCalledTimes(1);
     act(() => fire({ payload: { media_id: "m-1", kind: "waveform" } }));
     await waitFor(() => expect(mocks.detectPauses).toHaveBeenCalledTimes(2));
