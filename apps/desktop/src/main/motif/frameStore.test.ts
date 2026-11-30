@@ -4,6 +4,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { MotifFrameStore, type MotifTextureLane } from './frameStore'
 import { MotifError } from '../../shared/motifs/errors'
+import { MOTIF_LIMITS } from '../../shared/motifs/limits'
 
 const roots: string[] = []
 const hash = 'a'.repeat(32)
@@ -50,8 +51,8 @@ describe('MotifFrameStore', () => {
     ['a short file', Buffer.from('WCMFRM03')],
     ['a former format', Buffer.concat([Buffer.from('WCMFRM02'), frameHeader(2, 2).subarray(8)])],
     ['a zero width', frameHeader(0, 2)],
-    ['a width beyond the frame limit', frameHeader(8193, 2)],
-    ['a height beyond the frame limit', frameHeader(2, 8193)],
+    ['a width beyond the frame limit', frameHeader(MOTIF_LIMITS.maxDimension + 1, 2)],
+    ['a height beyond the frame limit', frameHeader(2, MOTIF_LIMITS.maxDimension + 1)],
   ])('reads a bad header (%s) as a miss', async (_, bytes) => {
     const { store, gpu, changed } = await fixture()
     await (await store.prepareWrite(hash, 1))!.encoded(bytes)

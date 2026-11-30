@@ -49,16 +49,21 @@ describe('motifColdStart', () => {
   })
 
   it.each([
-    ['outside a dev build', (root: string) => [root, deps({ enabled: false })] as const],
-    ['for a relative folder', () => ['some/project', deps()] as const],
-    ['for a folder without project.wcpr', (root: string) => { fs.rmSync(path.join(root, 'project.wcpr')); return [root, deps()] as const }],
-    ['for the open project', (root: string) => [root, deps({ openFolders: () => [path.join(root, '.')] })] as const],
-    ['while a project opens or closes', (root: string) => [root, deps({ transitioning: () => true })] as const],
-  ])('refuses %s and touches nothing', async (_name, setup) => {
+    ['outside a dev build', /dev builds only/, (root: string) => [root, deps({ enabled: false })] as const],
+    ['for a relative folder', /absolute/, () => ['some/project', deps()] as const],
+    ['for a folder without project.wcpr', /WeftCut project folder/, (root: string) => { fs.rmSync(path.join(root, 'project.wcpr')); return [root, deps()] as const }],
+    // Open under another name: a link that resolves to the folder.
+    ['for the open project', /Close the project/, (root: string) => {
+      const link = path.join(project(), 'Film')
+      fs.symlinkSync(root, link, 'junction')
+      return [root, deps({ openFolders: () => [link] })] as const
+    }],
+    ['while a project opens or closes', /Close the project/, (root: string) => [root, deps({ transitioning: () => true })] as const],
+  ])('refuses %s and touches nothing', async (_name, refusal, setup) => {
     const root = project()
     const [dir, d] = setup(root)
 
-    await expect(motifColdStart(dir, d)).rejects.toThrow()
+    await expect(motifColdStart(dir, d)).rejects.toThrow(refusal)
     expect(d.retireHosts).not.toHaveBeenCalled()
     expect(fs.existsSync(path.join(root, 'Cache', 'raster', 'a'.repeat(32), '0.wfrm'))).toBe(true)
   })

@@ -6,6 +6,7 @@ import path from 'node:path'
 import { MotifGpuTransport } from './gpuTransport'
 import { MotifFrameStore, type MotifTextureLane } from './frameStore'
 import { MotifError } from '../../shared/motifs/errors'
+import { MOTIF_DEADLINES } from '../../shared/motifs/tuning'
 import { MIB, hydratePerformanceSettings, performanceSettings } from '../../shared/performance-settings'
 import { createGpuBufferBudget } from '../gpuBufferBudget'
 import type { MotifReadUnavailable, MotifTextureFrame, MotifUploadTiming } from '../../shared/motifs/frameTransport'
@@ -291,8 +292,10 @@ describe('Motif GPU leases', () => {
 
   it('bounds allocation waits while retired imports remain held, then recovers on release', async () => {
     vi.useFakeTimers()
+    const sessions = 3
+    hydratePerformanceSettings({ motif_gpu_sessions: sessions })
     const released: (() => void)[] = []
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < sessions; i++) {
       vi.mocked(sharedTexture.importSharedTexture).mockImplementationOnce(options => {
         released.push(options.allReferencesReleased!)
         return { release: vi.fn() } as unknown as ReturnType<typeof sharedTexture.importSharedTexture>
@@ -300,7 +303,7 @@ describe('Motif GPU leases', () => {
     }
     const { owner, pools, transport } = fixture()
     try {
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < sessions; i++) {
         const frame = await texture(transport.read(owner, 'frame', 128 + i, 128, 1))
         transport.release(owner, frame.token)
       }
@@ -311,11 +314,11 @@ describe('Motif GPU leases', () => {
       // Later frames must take the utility lane immediately, rather than each
       // waiting through the same unavailable allocation.
       expect(await transport.read(owner, 'next', 256, 128, 1)).toEqual({ kind: 'unavailable', reason: 'read', generation: 0 })
-      expect(pools).toHaveLength(8)
+      expect(pools).toHaveLength(sessions)
       for (const pool of pools) expect(pool.close).not.toHaveBeenCalled()
       released.shift()!()
       const recovered = await texture(transport.read(owner, 'recovered', 256, 128, 1))
-      expect(pools).toHaveLength(9)
+      expect(pools).toHaveLength(sessions + 1)
       transport.release(owner, recovered.token)
     } finally {
       transport.close(owner)
@@ -352,7 +355,9 @@ describe('Motif GPU leases', () => {
     const { owner, pools, transport } = fixture()
     const a = await texture(transport.read(owner, 'a', 128, 128, 1))
     const next = texture(transport.read(owner, 'b', 128, 128, 1))
-    await vi.advanceTimersByTimeAsync(5000)
+    await vi.advanceTimersByTimeAsync(MOTIF_DEADLINES.gpuLeaseMs - 1)
+    expect(pools[0]!.close).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
     const b = await next
     expect(b.key).not.toBe(a.key)
     expect(pools[0]!.close).toHaveBeenCalledOnce()
@@ -361,12 +366,15 @@ describe('Motif GPU leases', () => {
   })
 
   it('reserves budget across concurrent imports, never evicts a busy slot and shares pools a lane cannot afford', async () => {
+    // A 4096x2048 upload pool is a 32 MiB slot and its staging texture.
+    const uploadPoolMib = 4096 * 2048 * 4 * 2 / MIB
+    hydratePerformanceSettings({ motif_gpu_mib: 2 * uploadPoolMib })
     const { owner, pools, transport, create } = fixture(3)
     const a = texture(transport.read(owner, 'a', 4096, 2048, 1))
     const b = texture(transport.read(owner, 'b', 4096, 2048, 1))
     const c = texture(transport.read(owner, 'c', 4096, 2048, 1))
     const frames = await Promise.all([a, b])
-    expect(pools).toHaveLength(2) // two 32 MiB slots with their staging exhaust the budget
+    expect(pools).toHaveLength(2) // two pools exhaust the budget
     expect(pools.every(pool => pool.close.mock.calls.length === 0)).toBe(true)
     transport.release(owner, frames[0]!.token)
     // The third lane takes the pool a's read left idle rather than rebuilding it.
