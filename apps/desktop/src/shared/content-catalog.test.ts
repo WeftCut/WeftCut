@@ -261,6 +261,7 @@ describe("the macOS arm64 slice is present verbatim", () => {
       "funasr-model-paraformer-zh",
       "qwen3-vl-4b-model",
       "qwen3-vl-4b-mmproj",
+      "whisper-model-base",
     ]) {
       const item = CONTENT_CATALOG.find((i) => i.id === id);
       expect(item?.platforms["darwin-arm64"], id).toEqual(
@@ -289,11 +290,6 @@ describe("the macOS arm64 whisper-cli is present verbatim", () => {
       binary: "whisper-cli-v1.9.1-macos-arm64/whisper-cli",
     });
     expect(mac?.prerequisiteKey).toBeUndefined();
-  });
-
-  it("the Base model is the same bytes as everywhere else", () => {
-    const item = CONTENT_CATALOG.find((i) => i.id === "whisper-model-base");
-    expect(item?.platforms["darwin-arm64"]).toEqual(item?.platforms["win32-x64"]);
   });
 });
 

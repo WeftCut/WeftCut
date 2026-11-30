@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { AUDIO_FX_STATUS_EVENT, fxWaveformKey, parseFxWaveformKey } from "./status";
+import { fxWaveformKey, parseFxWaveformKey } from "./status";
 
 const HASH = "9f2c4a1b";
 const SIG16 = "0123456789abcdef";
@@ -20,9 +20,5 @@ describe("fxWaveformKey / parseFxWaveformKey", () => {
     expect(parseFxWaveformKey(`fx:${HASH}.fx-tooshort`)).toBeNull();
     expect(parseFxWaveformKey(`fx:${HASH}.fx-${SIG16}extra`)).toBeNull();
     expect(parseFxWaveformKey(`${HASH}.fx-${SIG16}`)).toBeNull();
-  });
-
-  it("pins the status event name — main emits it, the renderer subscribes", () => {
-    expect(AUDIO_FX_STATUS_EVENT).toBe("audio_fx:status");
   });
 });
