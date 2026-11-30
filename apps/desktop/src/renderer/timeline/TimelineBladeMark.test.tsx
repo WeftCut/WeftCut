@@ -68,13 +68,21 @@ describe("TimelineBladeMark", () => {
     expect(spans()).toEqual({ a: [120 - 80, 40], c: [240 - 80, 40] });
   });
 
-  it("clips a span to the viewport, and drops a clip scrolled out of it", () => {
+  it("clips a span to the part of its clip inside the viewport", () => {
     boxes.set("a", { top: 80, bottom: 140 });
     boxes.set("b", { top: 180, bottom: 220 });
     renderMark(["a", "b"]);
     // Clip a starts above the viewport: only its visible part is solid, so the
     // span never paints over the ruler.
     expect(spans()).toEqual({ a: [100 - 80, 40], b: [180 - 80, 40] });
+  });
+
+  it("drops a cut clip that lies wholly outside the viewport", () => {
+    boxes.set("a", { top: 20, bottom: 60 });
+    boxes.set("b", { top: 180, bottom: 220 });
+    boxes.set("c", { top: 320, bottom: 360 });
+    renderMark(["a", "b", "c"]);
+    expect(spans()).toEqual({ b: [180 - 80, 40] });
   });
 
   it("re-measures on the viewport's scroll", () => {

@@ -175,7 +175,7 @@ describe("transition chip", () => {
     expect(chip.style.width).toBe("40px");
   });
 
-  it("click selects the chip and deselects layers; lane background click deselects the chip", () => {
+  it("click selects the chip and deselects layers; selecting a layer evicts the chip", () => {
     const { container } = renderTimeline({
       tracks: [makeTrack([extendedA, layerB])],
       transitions: [transition],
@@ -193,6 +193,25 @@ describe("transition chip", () => {
 
     // Selecting a layer evicts the chip selection (mutual exclusion).
     setLayerSelection("layer-b", ["layer-b"]);
+    expect(transitionIdOf(currentSelection())).toBeNull();
+  });
+
+  it("lane background click deselects the chip", () => {
+    const { container } = renderTimeline({
+      tracks: [makeTrack([extendedA, layerB])],
+      transitions: [transition],
+    });
+    fireEvent.pointerDown(
+      container.querySelector('[data-testid="transition-chip"]')!,
+      { button: 0 },
+    );
+    expect(transitionIdOf(currentSelection())).toBe("tr-1");
+
+    // 360 px is 4.5 s at 80 px/s: trailing space after clip B, not a gap, so
+    // the press clears rather than selecting anything.
+    const lane = container.querySelector('[data-testid="track-lane"]')!;
+    fireEvent.pointerDown(lane, { button: 0, clientX: 360 });
+    fireEvent.pointerUp(window, { clientX: 360 });
     expect(transitionIdOf(currentSelection())).toBeNull();
   });
 
@@ -222,11 +241,16 @@ describe("transition chip", () => {
   });
 
   it("Delete does nothing when no chip is selected", () => {
+    // The timeline owns the keyboard, so only the empty chip selection can be
+    // what keeps the preemptor from claiming the key.
+    setActiveRegion("timeline");
     renderTimeline({
       tracks: [makeTrack([extendedA, layerB])],
       transitions: [transition],
     });
-    fireEvent.keyDown(window, { key: "Delete" });
+    expect(transitionIdOf(currentSelection())).toBeNull();
+    // `fireEvent` returns false when a listener called preventDefault.
+    expect(fireEvent.keyDown(window, { key: "Delete" })).toBe(true);
     expect(ipcMocks.removeTransition).not.toHaveBeenCalled();
   });
 });
