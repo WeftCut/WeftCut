@@ -38,11 +38,20 @@ describe('media props at capture', () => {
   it.skipIf(!hasFfmpeg)('take a video frame once, at full size, keyed by hash and time', async () => {
     const { dir, pool } = setup()
     const vid = path.join(dir, 'clip.mp4')
-    spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=10:duration=1', '-pix_fmt', 'yuv420p', vid])
+    const [width, height] = [320, 180]
+    spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `testsrc=size=${width}x${height}:rate=10:duration=1`, '-pix_fmt', 'yuv420p', vid])
     pool.vid = { kind: 'Video', path_abs: vid, file_hash_blake3: 'hv' }
     const out = await resolveMotifMediaProps('m', manifest, { photo: 'vid@500000', label: '' })
     expect(out.photo).toBe(`motif://m/.media/${encodeURIComponent('hv@500000')}`)
     const served = servedMotifMedia('.media/hv@500000')!
-    expect(fs.readFileSync(served.file).subarray(1, 4).toString()).toBe('PNG')
+    const png = fs.readFileSync(served.file)
+    expect(png.subarray(1, 4).toString()).toBe('PNG')
+    // IHDR: width and height, big-endian, right after the signature and chunk header.
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([width, height])
+    // Once: with the clip gone, the same key still resolves to the frame already taken.
+    fs.rmSync(vid)
+    expect((await resolveMotifMediaProps('m', manifest, { photo: 'vid@500000', label: '' })).photo).toBe(out.photo)
+    expect(servedMotifMedia('.media/hv@500000')!.file).toBe(served.file)
+    expect(fs.readFileSync(served.file)).toEqual(png)
   })
 })

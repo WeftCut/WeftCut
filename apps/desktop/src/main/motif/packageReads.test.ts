@@ -73,7 +73,9 @@ describe('an installed package with a model', () => {
   })
 
   it('is read again while its files changed too recently for their times to be trusted', () => {
-    const store = new UserMotifStore(root)
+    // Every stamp is taken at the moment of the install, however slow the runner.
+    const installedAt = Date.now()
+    const store = new UserMotifStore(root, { revisions: new PackageRevisions(null, '', () => installedAt) })
     install(store)
     const first = listed(store)
 

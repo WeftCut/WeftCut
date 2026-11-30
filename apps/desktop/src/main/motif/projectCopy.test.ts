@@ -1,11 +1,29 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { composeMotifHtml } from '../../shared/motifs/catalog'
 import { MotifBackups } from './backups'
 import { declaredPackage } from './motifPackage'
 import { copyProjectMotifs } from './projectCopy'
+
+// The step of a copy that fails: copying the files into the staging folder,
+// or moving that folder into place. The copy runs before it throws, so a
+// staging folder is there to clean up.
+const failing = vi.hoisted(() => ({ step: null as 'copy' | 'move' | null }))
+vi.mock('node:fs', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs')>()
+  const staging = (p: unknown) => /[\\/]\.stage-[^\\/]*$/.test(String(p))
+  const cpSync: typeof fs.cpSync = (source, target, options) => {
+    fs.cpSync(source, target, options)
+    if (failing.step === 'copy' && staging(target)) throw new Error('EIO: synthetic copy failure')
+  }
+  const renameSync: typeof fs.renameSync = (from, to) => {
+    if (failing.step === 'move' && staging(from)) throw new Error('EPERM: synthetic rename failure')
+    fs.renameSync(from, to)
+  }
+  return { ...fs, cpSync, renameSync, default: { ...fs, cpSync, renameSync } }
+})
 
 const roots: string[] = []
 function project(): string {
@@ -18,7 +36,7 @@ function write(dir: string, rel: string, text: string): void {
   mkdirSync(path.dirname(file), { recursive: true })
   writeFileSync(file, text)
 }
-afterEach(() => { for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { failing.step = null; for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true }) })
 
 describe('copyProjectMotifs', () => {
   it('copies the named folders whole and nothing else', () => {
@@ -51,8 +69,11 @@ describe('copyProjectMotifs', () => {
   it('leaves the folders alone when saving over the same project', () => {
     const dir = project()
     write(dir, 'Motifs/title-card/index.html', '<p>title</p>')
+    const folder = statSync(path.join(dir, 'Motifs/title-card')).ino
     copyProjectMotifs(dir, dir, ['title-card'])
     expect(readFileSync(path.join(dir, 'Motifs/title-card/index.html'), 'utf8')).toBe('<p>title</p>')
+    // Not copied over itself: the folder is the one that was there.
+    expect(statSync(path.join(dir, 'Motifs/title-card')).ino).toBe(folder)
   })
 })
 
@@ -70,18 +91,18 @@ describe('copyProjectMotifs onto the same folder under another name', () => {
   })
 })
 
-// Unreadable by the owner only where the owner is not exempt from modes.
-const modesBind = process.platform !== 'win32' && process.getuid?.() !== 0
-
 describe('a copy that fails', () => {
-  it.runIf(modesBind)('keeps the folder the target held', () => {
+  it.each([
+    ['copying the files', 'copy', /synthetic copy failure/],
+    ['moving the copy into place', 'move', /synthetic rename failure/],
+  ] as const)('keeps the folder the target held and leaves no staging behind, when %s fails', (_name, step, failure) => {
     const from = project(), to = project()
     write(from, 'Motifs/title-card/index.html', '<p>new</p>')
-    write(from, 'Motifs/title-card/locked.js', 'secret()')
-    chmodSync(path.join(from, 'Motifs/title-card/locked.js'), 0o000)
     write(to, 'Motifs/title-card/index.html', '<p>old</p>')
-    expect(() => copyProjectMotifs(from, to, ['title-card'])).toThrow()
+    failing.step = step
+    expect(() => copyProjectMotifs(from, to, ['title-card'])).toThrow(failure)
     expect(readFileSync(path.join(to, 'Motifs/title-card/index.html'), 'utf8')).toBe('<p>old</p>')
+    expect(readdirSync(path.join(to, 'Motifs'))).toEqual(['title-card'])
   })
 })
 
