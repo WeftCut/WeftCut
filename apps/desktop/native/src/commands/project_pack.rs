@@ -930,7 +930,12 @@ mod tests {
             7,
             &run,
         );
-        assert!(matches!(err, Err(PackError::Failed(_))));
+        // The collision check names it on every OS; a case-sensitive volume
+        // would otherwise fail later, on the missing `Media/A.mp4`.
+        assert!(
+            matches!(&err, Err(PackError::Failed(m)) if m.contains("collides")),
+            "{err:?}"
+        );
     }
 
     #[test]
