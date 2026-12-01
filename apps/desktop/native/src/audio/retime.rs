@@ -201,8 +201,7 @@ fn composition<'a>(
                 let duration = layer.t_end_us - layer.t_start_us;
                 match &layer.params {
                     LayerParams::Audio(p)
-                        if !layer.locked
-                            && !p.mute
+                        if !p.mute
                             && super::mix::role_audible(
                                 &project.role_mix(p.role),
                                 super::mix::any_role_solo(project.audio_roles.values()),
@@ -503,14 +502,19 @@ mod tests {
         }
     }
 
-    /// Through the Group walk: a Group at rate 1/2 (pitch kept) restores the
-    /// duration of a rate-2 Audio layer inside it while keeping that layer's
-    /// pitch policy. Flattening the two rates to 1 would bring back 440 Hz
-    /// for the pitch-shifted child.
-    #[tokio::test]
-    async fn a_group_rate_applies_to_its_stems_and_keeps_the_childs_pitch() {
+    /// Writes 2 s of a 440 Hz mono tone to `path`.
+    fn write_tone(path: &Path) {
+        let samples: Vec<f32> = (0..96_000)
+            .map(|i| (i as f64 * 440.0 * std::f64::consts::TAU / 48000.0).sin() as f32 * 0.2)
+            .collect();
+        write_vconf(path, 1, &samples);
+    }
+
+    /// Root, then a Group at rate 1/2 (pitch kept) holding one rate-2 Audio
+    /// layer that plays the tone at `source` with `pitch` as its pitch policy.
+    /// Returns the project and its root id.
+    fn tone_group_project(source: &Path, pitch: bool) -> (Project, Uuid) {
         use crate::state::animated::Animated;
-        use crate::state::audio_role::AudioRole;
         use crate::state::composition::Composition;
         use crate::state::decode_route::DecodeRoute;
         use crate::state::layer::{AudioParams, CompositionRefParams, Layer};
@@ -551,6 +555,98 @@ mod tests {
             c
         }
 
+        let media = Uuid::new_v4();
+        let (root_id, group_id) = (Uuid::new_v4(), Uuid::new_v4());
+        // The child plays 2 s of tone in 1 s; the Group stretches that
+        // second back over 2 s of the root.
+        let child = layer(
+            1_000_000,
+            LayerParams::Audio(AudioParams {
+                timing: timing(2, 1, pitch),
+                media,
+                src_in_us: 0,
+                src_out_us: 2_000_000,
+                gain_db: Animated::Static(0.0),
+                pan: Animated::Static(0.0),
+                fade_in_us: 0,
+                fade_out_us: 0,
+                mute: false,
+                role: AudioRole::Dialogue,
+            }),
+        );
+        let group = layer(
+            2_000_000,
+            LayerParams::CompositionRef(CompositionRefParams {
+                timing: timing(1, 2, true),
+                composition: group_id,
+                src_in_us: 0,
+                src_out_us: 1_000_000,
+                transform: Transform::default(),
+                opacity: Animated::Static(1.0),
+                blend_mode: BlendMode::Normal,
+            }),
+        );
+        let now = chrono::Utc::now();
+        let project = Project {
+            schema_version: 1,
+            project_id: Uuid::new_v4(),
+            metadata: ProjectMetadata {
+                name: "retime test".into(),
+                created_at: now,
+                modified_at: now,
+                description: None,
+            },
+            compositions: [
+                composition(root_id, group, 2_000_000),
+                composition(group_id, child, 1_000_000),
+            ]
+            .into_iter()
+            .map(|c| (c.id, c))
+            .collect(),
+            root_id,
+            next_group_ordinal: 1,
+            media_pool: std::iter::once((
+                media,
+                MediaItem {
+                    id: media,
+                    label: None,
+                    path_abs: source.to_path_buf(),
+                    path_rel: None,
+                    kind: MediaKind::Audio,
+                    metadata: MediaMetadata {
+                        duration_us: Some(2_000_000),
+                        video: None,
+                        audio: Some(AudioStreamMeta {
+                            sample_rate: 48_000,
+                            channels: 1,
+                            codec: "pcm_f32le".into(),
+                            start_pts_us: None,
+                        }),
+                        ..Default::default()
+                    },
+                    decode_route: DecodeRoute::Bypass,
+                    waveform_path: None,
+                    conform_path: Some(source.to_path_buf()),
+                    thumbnails_dir: None,
+                    file_hash_blake3: "0000000000000000".into(),
+                    file_size: 1,
+                    file_mtime: 0,
+                    imported_at: now,
+                },
+            ))
+            .collect(),
+            audio_roles: imbl::HashMap::new(),
+            settings: ProjectSettings::default(),
+        };
+        (project, root_id)
+    }
+
+    /// Through the Group walk: a Group at rate 1/2 (pitch kept) restores the
+    /// duration of a rate-2 Audio layer inside it while keeping that layer's
+    /// pitch policy. Flattening the two rates to 1 would bring back 440 Hz
+    /// for the pitch-shifted child.
+    #[tokio::test]
+    async fn a_group_rate_applies_to_its_stems_and_keeps_the_childs_pitch() {
         assert!(
             crate::ffmpeg::ffmpeg_is_installed(),
             "this integration test requires ffmpeg"
@@ -558,93 +654,8 @@ mod tests {
         for pitch in [true, false] {
             let dir = tempfile::tempdir().unwrap();
             let source = dir.path().join("tone.vconf");
-            let samples: Vec<f32> = (0..96_000)
-                .map(|i| (i as f64 * 440.0 * std::f64::consts::TAU / 48000.0).sin() as f32 * 0.2)
-                .collect();
-            write_vconf(&source, 1, &samples);
-            let media = Uuid::new_v4();
-            let (root_id, group_id) = (Uuid::new_v4(), Uuid::new_v4());
-            // The child plays 2 s of tone in 1 s; the Group stretches that
-            // second back over 2 s of the root.
-            let child = layer(
-                1_000_000,
-                LayerParams::Audio(AudioParams {
-                    timing: timing(2, 1, pitch),
-                    media,
-                    src_in_us: 0,
-                    src_out_us: 2_000_000,
-                    gain_db: Animated::Static(0.0),
-                    pan: Animated::Static(0.0),
-                    fade_in_us: 0,
-                    fade_out_us: 0,
-                    mute: false,
-                    role: AudioRole::Dialogue,
-                }),
-            );
-            let group = layer(
-                2_000_000,
-                LayerParams::CompositionRef(CompositionRefParams {
-                    timing: timing(1, 2, true),
-                    composition: group_id,
-                    src_in_us: 0,
-                    src_out_us: 1_000_000,
-                    transform: Transform::default(),
-                    opacity: Animated::Static(1.0),
-                    blend_mode: BlendMode::Normal,
-                }),
-            );
-            let now = chrono::Utc::now();
-            let project = Project {
-                schema_version: 1,
-                project_id: Uuid::new_v4(),
-                metadata: ProjectMetadata {
-                    name: "retime test".into(),
-                    created_at: now,
-                    modified_at: now,
-                    description: None,
-                },
-                compositions: [
-                    composition(root_id, group, 2_000_000),
-                    composition(group_id, child, 1_000_000),
-                ]
-                .into_iter()
-                .map(|c| (c.id, c))
-                .collect(),
-                root_id,
-                next_group_ordinal: 1,
-                media_pool: std::iter::once((
-                    media,
-                    MediaItem {
-                        id: media,
-                        label: None,
-                        path_abs: source.clone(),
-                        path_rel: None,
-                        kind: MediaKind::Audio,
-                        metadata: MediaMetadata {
-                            duration_us: Some(2_000_000),
-                            video: None,
-                            audio: Some(AudioStreamMeta {
-                                sample_rate: 48_000,
-                                channels: 1,
-                                codec: "pcm_f32le".into(),
-                                start_pts_us: None,
-                            }),
-                            ..Default::default()
-                        },
-                        decode_route: DecodeRoute::Bypass,
-                        waveform_path: None,
-                        conform_path: Some(source.clone()),
-                        thumbnails_dir: None,
-                        file_hash_blake3: "0000000000000000".into(),
-                        file_size: 1,
-                        file_mtime: 0,
-                        imported_at: now,
-                    },
-                ))
-                .collect(),
-                audio_roles: imbl::HashMap::new(),
-                settings: ProjectSettings::default(),
-            };
+            write_tone(&source);
+            let (project, root_id) = tone_group_project(&source, pitch);
 
             let stems = prepare(&project, root_id, &HashMap::new()).await.unwrap();
             assert_eq!(stems.len(), 1, "one role, one stem");
@@ -658,5 +669,50 @@ mod tests {
                 "pitch {pitch}: got {hz} Hz, want {want}"
             );
         }
+    }
+
+    /// A lock guards edits and never sound (docs/data-model.md#track): with
+    /// the Group layer, its Audio child and both their tracks locked, the
+    /// renderer prepares the stems of the same project unlocked. Stem paths
+    /// carry a digest of the whole project, so the stems compare by content.
+    #[tokio::test]
+    async fn a_lock_changes_no_retimed_stem() {
+        assert!(
+            crate::ffmpeg::ffmpeg_is_installed(),
+            "this integration test requires ffmpeg"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("tone.vconf");
+        write_tone(&source);
+        let (project, root_id) = tone_group_project(&source, true);
+        let mut locked = project.clone();
+        let ids: Vec<Uuid> = locked.compositions.keys().copied().collect();
+        for id in ids {
+            let c = locked.compositions.get_mut(&id).unwrap();
+            for track in c.tracks.iter_mut() {
+                track.locked = true;
+                for layer in track.layers.iter_mut() {
+                    layer.locked = true;
+                }
+            }
+        }
+
+        let heard = |stems: Vec<Stem>| -> Vec<(AudioRole, i64, String)> {
+            stems
+                .into_iter()
+                .map(|s| {
+                    let pcm = std::fs::read(&s.path).unwrap();
+                    (
+                        s.role,
+                        s.duration_us,
+                        blake3::hash(&pcm).to_hex().to_string(),
+                    )
+                })
+                .collect()
+        };
+        let unlocked = heard(prepare(&project, root_id, &HashMap::new()).await.unwrap());
+        assert_eq!(unlocked.len(), 1, "the fixture's clip is heard");
+        let locked = heard(prepare(&locked, root_id, &HashMap::new()).await.unwrap());
+        assert_eq!(locked, unlocked, "locking must not change a retimed stem");
     }
 }

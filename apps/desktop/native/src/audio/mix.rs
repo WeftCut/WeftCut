@@ -149,7 +149,7 @@ struct PlacedAudio<'a> {
 /// and `f` receives a placement already clipped to the window.
 ///
 /// Gates here are structural only — `track.enabled` and `layer.enabled` on
-/// every layer, Audio or ref, and the window. Roles, mute and lock are the
+/// every layer, Audio or ref, and the window. Roles and mute are the
 /// caller's (`audible_audio_layers`). A ref whose composition does not
 /// resolve contributes nothing: validation rejects it, Rust never panics on
 /// data.
@@ -213,9 +213,10 @@ fn for_each_audio_layer<'a>(
 /// time. Whole-track and layer disable plus the window are the walk's
 /// (`for_each_audio_layer`); audio mute/solo gating lives on ROLES, not
 /// tracks (docs/audio.md) — role mute, the role solo set (mute wins over
-/// solo) — plus the layer's own lock and mute. Shared by `plan_for_project`
+/// solo) — plus the layer's own mute. Shared by `plan_for_project`
 /// and `conform_waiting_media` so the export-readiness gate and the mix plan
-/// can never disagree on selection.
+/// can never disagree on selection. A lock is no gate here or in the retime
+/// renderer: it guards edits, never sound (docs/data-model.md#track).
 fn audible_audio_layers<'a>(
     project: &'a Project,
     w_start_us: i64,
@@ -243,9 +244,7 @@ fn audible_audio_layers<'a>(
                 for layer in track.layers.iter().filter(|l| l.enabled) {
                     match &layer.params {
                         LayerParams::Audio(a)
-                            if !layer.locked
-                                && !a.mute
-                                && role_audible(&p.role_mix(a.role), solo) =>
+                            if !a.mute && role_audible(&p.role_mix(a.role), solo) =>
                         {
                             out.push(PlacedAudio {
                                 layer,
@@ -274,7 +273,7 @@ fn audible_audio_layers<'a>(
         (w_start_us, w_end_us),
         0,
         &mut |placed| {
-            if placed.layer.locked || placed.params.mute {
+            if placed.params.mute {
                 return;
             }
             let role = project.role_mix(placed.params.role);
@@ -877,10 +876,6 @@ mod tests {
                 solo: false,
             },
         );
-        // Locked layer.
-        project.root_mut().tracks[1].layers[0].locked = true;
-        assert!(conform_waiting_media(&project, None).is_empty());
-        project.root_mut().tracks[1].layers[0].locked = false;
         // Solo'd out by the Dialogue role (track A).
         set_role(
             &mut project,
@@ -948,6 +943,100 @@ mod tests {
             tmp.path().join("a.conform"),
             "a bake the LRU dropped must not break the export"
         );
+    }
+
+    // ── locks ────────────────────────────────────────────────────────────────
+
+    /// Root: an Audio layer on one track and, on another, a Group layer whose
+    /// composition holds a second Audio layer. `rate` is the direct layer's
+    /// speed; anything but 1 sends the plan through the retime selection walk.
+    fn direct_and_grouped_audio(dir: &std::path::Path, rate: i64) -> Project {
+        use crate::state::timing::{Fraction, TimeMap};
+        let conform = ramp_conform(dir);
+        let media = Uuid::new_v4();
+        let (root_id, group_id) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut direct = audio_layer(media, AudioRole::Dialogue, 0, S, 0, S);
+        if let LayerParams::Audio(a) = &mut direct.params {
+            a.timing.time_map = Some(TimeMap::Affine {
+                rate: Fraction { num: rate, den: 1 },
+            });
+        }
+        project_of(
+            root_id,
+            vec![
+                composition_of(
+                    root_id,
+                    vec![
+                        track_of(vec![direct]),
+                        track_of(vec![ref_layer(group_id, 2 * S, 3 * S, 0, S)]),
+                    ],
+                    4 * S,
+                ),
+                composition_of(
+                    group_id,
+                    vec![track_of(vec![audio_layer(
+                        media,
+                        AudioRole::Music,
+                        0,
+                        S,
+                        0,
+                        S,
+                    )])],
+                    S,
+                ),
+            ],
+            vec![audio_media(media, conform)],
+        )
+    }
+
+    /// `project` with every track and every layer locked, in every
+    /// composition: Audio layers, the Group layer and the tracks holding them.
+    fn locked_everywhere(project: &Project) -> Project {
+        let mut locked = project.clone();
+        let ids: Vec<CompositionId> = locked.compositions.keys().copied().collect();
+        for id in ids {
+            let c = locked.compositions.get_mut(&id).unwrap();
+            for track in c.tracks.iter_mut() {
+                track.locked = true;
+                for layer in track.layers.iter_mut() {
+                    layer.locked = true;
+                }
+            }
+        }
+        locked
+    }
+
+    /// A lock guards edits and never sound (docs/data-model.md#track): a
+    /// locked project plans exactly the mix of the same project unlocked.
+    fn assert_lock_changes_no_plan(project: &Project) {
+        let unlocked = plan_for_project(project, None, None).unwrap();
+        assert_eq!(
+            unlocked.layers.len(),
+            2,
+            "the fixture's two clips are heard"
+        );
+        let locked = plan_for_project(&locked_everywhere(project), None, None).unwrap();
+        assert_eq!(
+            format!("{locked:?}"),
+            format!("{unlocked:?}"),
+            "locking must not change the mix plan"
+        );
+    }
+
+    #[test]
+    fn a_lock_changes_no_plan() {
+        let tmp = TempDir::new().unwrap();
+        let project = direct_and_grouped_audio(tmp.path(), 1);
+        assert!(!super::super::retime::needed(&project));
+        assert_lock_changes_no_plan(&project);
+    }
+
+    #[test]
+    fn a_lock_changes_no_plan_on_the_retime_walk() {
+        let tmp = TempDir::new().unwrap();
+        let project = direct_and_grouped_audio(tmp.path(), 2);
+        assert!(super::super::retime::needed(&project));
+        assert_lock_changes_no_plan(&project);
     }
 
     // ── plan_for_project window gating ──────────────────────────────────────
