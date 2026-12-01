@@ -230,8 +230,10 @@ describe("QuickActionsPanel", () => {
 
   it("shows the effective binding in the tooltip", () => {
     render(<QuickActionsPanel geometry={geometry(400, 44)} />);
-    expect(button("toggleBladeMode").title).toContain("Blade tool");
-    expect(button("toggleBladeMode").title).toContain("C");
+    expect(button("toggleBladeMode").getAttribute("aria-label")).toContain("Blade tool");
+    expect(button("toggleBladeMode").getAttribute("aria-description")).toContain("C");
+    // The custom tooltip is the only one: a native `title` would open a second.
+    expect(button("toggleBladeMode").hasAttribute("title")).toBe(false);
   });
 
   describe("orientation", () => {
@@ -397,8 +399,8 @@ describe("QuickActionsPanel", () => {
     // button teaches the key.
     it("teaches the I / O bindings through the tooltip", () => {
       render(<QuickActionsPanel geometry={geometry(400, 44)} />);
-      expect(button("markIn").title).toContain("I");
-      expect(button("markOut").title).toContain("O");
+      expect(button("markIn").getAttribute("aria-description")).toContain("I");
+      expect(button("markOut").getAttribute("aria-description")).toContain("O");
     });
   });
 
@@ -516,9 +518,10 @@ describe("QuickActionsPanel", () => {
     // empty "( )".
     it("shows no accelerator in its tooltip", () => {
       render(<QuickActionsPanel geometry={geometry(400, 44)} />);
-      expect(button("toggleMarkersVisible").title).toBe(
+      expect(button("toggleMarkersVisible").getAttribute("aria-label")).toBe(
         "Showing timeline markers. Click to hide.",
       );
+      expect(button("toggleMarkersVisible").hasAttribute("aria-description")).toBe(false);
     });
   });
 
