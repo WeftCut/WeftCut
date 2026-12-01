@@ -315,9 +315,9 @@ export function createActor(opts: ActorOptions): ActorHandle {
    *  validation failure.
    *
    *  Reconcile (Policy B, spec § Edit-interaction policy) runs on EVERY commit
-   *  — trim/move/split/delete/link ops stay transition-blind — inside the same
-   *  produce(), so the drop lands in the SAME snapshot as the edit (one undo
-   *  restores both). add/update/remove_transition need no exemption either:
+   *  — trim/move/split/delete/link ops never repair a transition's geometry —
+   *  inside the same produce(), so the drop lands in the SAME snapshot as the
+   *  edit (one undo restores both). add/update/remove_transition need no exemption either:
    *  their OWN transition holds by construction after apply, and when
    *  update/remove move the incoming layer through a FOLLOWING transition's
    *  geometry (B is also from_layer of some B→C), reconcile dropping that

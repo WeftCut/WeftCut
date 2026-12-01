@@ -173,27 +173,54 @@ describe('ripple_delete_part keeps the surviving part the same clip', () => {
     expect(marker?.t_us).toBe(2 * S) // its source moment, now 5 s earlier
   })
 
-  it('after deleting the start, an outgoing transition stays on the kept part — the edit a plain split of that clip refuses', () => {
+  // A transition sits on the outgoing clip's end and the incoming clip's start;
+  // whichever half keeps the id, the transition goes to the half holding that end.
+  const crossfadeOut = () => {
     const { a, tA } = setup()
     const out = color(a, tA, 0, 2 * S)
     const next = color(a, tA, 2 * S, 4 * S)
     const tid = idOf(a.dispatch('add_transition', { from: out, to: next, duration_us: S, placement: 'extend' }))
-    expect(a.dispatch('split_layer', { layer: out, at_t_us: S / 2 }).ok).toBe(false)
-    val(deletePart(a, [out], S / 2, 'start'))
-    const transitions = root(a.snapshot()).transitions
-    expect(transitions.map((t) => [t.id, t.from_layer, t.to_layer])).toEqual([[tid, out, next]])
+    return { a, out, next, tid }
+  }
+
+  it('an outgoing transition stays on the part holding the clip’s end: the kept part after Delete start, the fresh tail after Split', () => {
+    {
+      const { a, out, next, tid } = crossfadeOut()
+      val(deletePart(a, [out], S / 2, 'start'))
+      const transitions = root(a.snapshot()).transitions
+      expect(transitions.map((t) => [t.id, t.from_layer, t.to_layer])).toEqual([[tid, out, next]])
+    }
+    {
+      const { a, out, next, tid } = crossfadeOut()
+      const { left, right } = val(a.dispatch('split_layer', { layer: out, at_t_us: S / 2 })) as { left: string; right: string }
+      expect(left).toBe(out)
+      const transitions = root(a.snapshot()).transitions
+      expect(transitions.map((t) => [t.id, t.from_layer, t.to_layer])).toEqual([[tid, right, next]])
+    }
   })
 
   it('after deleting the end, the outgoing transition goes with the end it crossed into', () => {
-    const { a, tA } = setup()
-    const out = color(a, tA, 0, 2 * S)
-    const next = color(a, tA, 2 * S, 4 * S)
-    idOf(a.dispatch('add_transition', { from: out, to: next, duration_us: S, placement: 'extend' }))
+    const { a, out, next } = crossfadeOut()
     val(deletePart(a, [out], S / 2, 'end'))
     const p = a.snapshot()
     expect(root(p).transitions).toEqual([])
     expect(spanOf(p, out)).toEqual([0, S / 2])
     expect(spanOf(p, next)![0]).toBe(S / 2)
+  })
+
+  it('an incoming transition stays with the part holding the clip’s start: kept by Delete end, gone with Delete start', () => {
+    {
+      const { a, out, next, tid } = crossfadeOut()
+      const end = spanOf(a.snapshot(), next)![1]
+      val(deletePart(a, [next], end - S / 2, 'end'))
+      expect(root(a.snapshot()).transitions.map((t) => [t.id, t.from_layer, t.to_layer])).toEqual([[tid, out, next]])
+    }
+    {
+      const { a, next } = crossfadeOut()
+      const end = spanOf(a.snapshot(), next)![1]
+      val(deletePart(a, [next], end - S / 2, 'start'))
+      expect(root(a.snapshot()).transitions).toEqual([])
+    }
   })
 })
 

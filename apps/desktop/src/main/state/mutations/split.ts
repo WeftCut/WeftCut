@@ -21,10 +21,12 @@ function splitTrackHalf<T>(a: Animated<T>, splitOffset: number, right: boolean):
 }
 
 /** Which half of a cut keeps the layer's id; the other half draws a fresh one.
- *  Everything that names a layer by id — the transitions it takes part in, the
- *  markers anchored to it, the selection — stays with the half that keeps it, so
- *  an edit that cuts and then deletes one half keeps the id on the half that
- *  survives (`applyRippleDeletePart`). A plain split keeps it on the left. */
+ *  The id carries identity: the selection, history and the markers anchored to
+ *  the layer stay with the half that keeps it, so an edit that cuts and then
+ *  deletes one half keeps the id on the half that survives
+ *  (`applyRippleDeletePart`). A plain split keeps it on the left. What is
+ *  attached to one end of the clip goes with the half holding that end instead
+ *  (`splitSingleLayer`). */
 export type SplitKeep = 'left' | 'right'
 
 /** The two halves one layer was cut into. */
@@ -68,6 +70,14 @@ function splitSingleLayer(p: Project, idGen: IdGen, id: Uuid, atTUsRaw: number, 
   if (keep === 'right') { left.id = right.id; right.id = id }
   track.layers[li] = left
   track.layers.splice(li + 1, 0, right)
+  // A transition is attached to its incoming clip's start and its outgoing
+  // clip's end, so each record goes to the half holding that end, whichever
+  // half kept the id. A cut inside the overlap still leaves both halves over
+  // the partner, and validate refuses it (ADR 0035).
+  for (const tr of c.transitions) {
+    if (tr.to_layer === id) tr.to_layer = left.id
+    if (tr.from_layer === id) tr.from_layer = right.id
+  }
   return { left: left.id, right: right.id }
 }
 

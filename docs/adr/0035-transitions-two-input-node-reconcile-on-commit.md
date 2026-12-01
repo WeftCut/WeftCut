@@ -42,9 +42,13 @@ callers in `main/state/validate.ts`: `validateTransitions` fails on it,
 `reconcileTransitions` drops on it. Reconcile runs inside every commit (and
 `dryRun`) after the mutation and before validate; each drop emits a status
 row and lands in the same history entry as the edit. A drop never shrinks the
-outgoing layer back. Layer mutations stay transition-blind. Structural
-corruption (duplicate id, self-reference, a layer in two transitions) stays
-validate-only.
+outgoing layer back. Ordinary edits never repair a transition's geometry. A
+mutation that gives a clip new ids or a new composition carries the
+transitions that name it: duplicate, Group creation and ungroup, and split,
+which hands each transition to the half holding the clip end it sits on (the
+outgoing clip's end, the incoming clip's start), whichever half keeps the id.
+Structural corruption (duplicate id, self-reference, a layer in two
+transitions) stays validate-only.
 
 Placement of the overlap is ADR 0048's.
 
@@ -54,7 +58,10 @@ Placement of the overlap is ADR 0048's.
 - Side RTs are 8-bit (`rgba8unorm`), so the 10-bit export lane quantizes
   inside a transition window. Float RTs would need
   `EXT_color_buffer_float`, which preview's WebGL fallback cannot assume.
-- A split inside the overlap leaves it covered by a non-participant; after the
+- A split outside the overlap keeps the transition on the half holding its
+  end, so the outgoing clip can be cut before the window and the incoming
+  one after it. A split
+  inside the overlap leaves part of it covered by a non-participant; after the
   drop, validate's `LayerOverlap` rejects the whole commit. That is
   geometrically necessary; the generic error message is known debt. A group
   move containing both participants keeps the transition. Truth table:

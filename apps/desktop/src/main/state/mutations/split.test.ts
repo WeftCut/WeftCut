@@ -1,7 +1,8 @@
 // apps/desktop/src/main/state/mutations/split.test.ts
 import { describe, it, expect } from 'vitest'
 import { seededGen } from '../ids'
-import { blankProject, type Layer, type LayerParams, type Marker, type Project } from '../model'
+import { blankProject, type Layer, type LayerParams, type Marker, type Project, type Transition } from '../model'
+import { validate } from '../validate'
 import { applySplitLayer, applySplitLinked } from './split'
 import { videoClipParams } from './media'
 import { markerHibernating } from '../summary'
@@ -65,6 +66,25 @@ describe('applySplitLayer', () => {
     applySplitLayer(p, gen, 'v', 400_000, false)
     expect(root(p).tracks[0].layers[0].id).toBe('v')     // the left half keeps the id the anchor names
     expect(markerHibernating(root(p), mk)).toBe(true)    // …and its window is now [500 k, 900 k)
+  })
+
+  it('whichever half keeps the id, the head takes a transition on the clip’s start and the tail one on its end', () => {
+    for (const keep of ['left', 'right'] as const) {
+      const gen = seededGen()
+      const p = blankProject(gen, 't')
+      // x → b → y, each pair overlapping by 1 s under its own transition.
+      root(p).tracks[0].layers = [color('x', 0, 3_000_000), color('b', 2_000_000, 6_000_000), color('y', 5_000_000, 8_000_000)]
+      const crossfade = (id: string, from: string, to: string): Transition =>
+        ({ id, from_layer: from, to_layer: to, duration_us: 1_000_000, kind: { kind: 'Crossfade' }, extended_us: 0 })
+      root(p).transitions = [crossfade('in', 'x', 'b'), crossfade('out', 'b', 'y')]
+      validate(p)
+      const [halves] = applySplitLinked(p, gen, 'b', 4_000_000, false, keep, 'partition')
+      expect(halves[keep]).toBe('b')
+      const byId = new Map(root(p).transitions.map((t) => [t.id, t]))
+      expect(byId.get('in')).toMatchObject({ from_layer: 'x', to_layer: halves.left })
+      expect(byId.get('out')).toMatchObject({ from_layer: halves.right, to_layer: 'y' })
+      expect(() => validate(p)).not.toThrow()
+    }
   })
 
   it('link spanning split: left and right halves form separate links', () => {
