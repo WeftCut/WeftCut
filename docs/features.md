@@ -746,6 +746,22 @@ lane), recomputed per gesture. Pressing into a stop does nothing. Geometry:
 `renderer/timeline/zoom.ts`; state and the `scrollLeft` write:
 `hooks/useTimelineView.ts`.
 
+A **trackpad pinch** zooms the same way, about the cursor. Chromium sends each
+frame of a pinch as a wheel event with Ctrl set, so a pinch and a Ctrl+wheel
+notch share one rule, and the preview uses the same one
+([Preview zoom and pan](#preview-zoom-and-pan)): a Ctrl-chorded event scales by
+`exp(-deltaY / 100)`, which inverts Chromium's pinch encoding so the zoom
+follows the fingers 1:1, held to 1.25× per event either way. A pinch frame
+stays under that cap; a mouse notch, about 100 px, lands on it. The size of the
+delta never decides which device it was. **Alt+wheel** keeps the wheel's own
+rate, about 10 % a notch. Code: `renderer/lib/ctrlWheelZoom.ts`
+(`PINCH_DELTA_PER_LN_SCALE`, `CTRL_WHEEL_MAX_STEP_RATIO`).
+
+Wheel events outrun rendering, so each one starts from the scale the previous
+one asked for and none is dropped between two frames; the view re-anchors once
+per frame, from the first of them. A burst that ends on the scale already on
+screen renders nothing and leaves nothing to re-anchor from.
+
 A clip draws only inside its own time span, at every zoom, so it never covers
 its neighbour; one narrower than a pixel is a hairline. As it narrows it drops,
 in order, its full label, then its label and corner badges (the `⚑N` of a Group
@@ -787,7 +803,10 @@ abandons a clip drag; Escape or pointer cancel abandons a marker drag. Solver:
 ## Preview zoom and pan
 
 The wheel or a trackpad pinch over the preview zooms about the pointer;
-two-finger scroll zooms like the wheel. Middle-drag pans under any tool. `Z`
+two-finger scroll zooms like the wheel. A pinch and **Ctrl+wheel** follow the
+rule the timeline uses ([Timeline zoom](#timeline-zoom)): the pinch tracks the
+fingers 1:1, and one event scales by at most 1.25× either way, so a Ctrl notch
+is a 25 % step. The bare wheel keeps its own rate, about 16 % a notch. Middle-drag pans under any tool. `Z`
 (also View › *Fit preview to window*) returns to Fit, recentred.
 
 The toolbar zoom readout is a menu: `Fit`, 25, 50, 75, 100, 150, 200, 300, 400 %.

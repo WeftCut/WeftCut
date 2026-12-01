@@ -7,6 +7,7 @@ import {
   MIN_PX_PER_SEC_FLOOR,
   clamp,
 } from "../geometry";
+import { ctrlWheelZoomRatio } from "../../lib/ctrlWheelZoom";
 import {
   fitPxPerSec,
   steppedPxPerSec,
@@ -148,7 +149,10 @@ export function useTimelineView(opts: {
     };
     // The header column follows the layout theme without resizing the root.
   }, [rootRef, uiScale]);
-  useEffect(() => {
+  // A layout effect: the wheel handler advances this ref itself between
+  // renders, and a passive effect could land after a later wheel event and
+  // put the ref back to the scale that event had already moved on from.
+  useLayoutEffect(() => {
     pxPerSecRef.current = pxPerSec;
   }, [pxPerSec]);
   useEffect(() => {
@@ -236,19 +240,33 @@ export function useTimelineView(opts: {
       // (`timeline/wheelScroll.ts`) so a notch means the same travel in both.
       const px = wheelPixels(e.deltaY, e.deltaMode);
       // Exponential zoom: small wheel ticks scale by ~ε near 1.0, big
-      // ones don't snap-jump. Negative px (scrolling up) zooms in.
-      const factor = Math.exp(-px * 0.001);
+      // ones don't snap-jump. Negative px (scrolling up) zooms in. Ctrl is
+      // also how a trackpad pinch arrives, and takes the rule the preview
+      // shares (`lib/ctrlWheelZoom.ts`); Alt alone is a wheel.
+      const factor = e.ctrlKey ? ctrlWheelZoomRatio(px) : Math.exp(-px * 0.001);
       const oldPxPerSec = pxPerSecRef.current;
       // Lower bound = "fit-to-viewport" zoom (`zoom.fitPxPerSec`), recomputed
       // every tick so it tracks viewport resize + project growth.
       const fitMin = fitPxPerSec(laneWidthPx(root), durationUsRef.current);
       const newPxPerSec = clamp(oldPxPerSec * factor, fitMin, MAX_PX_PER_SEC);
       if (newPxPerSec === oldPxPerSec) return;
-      zoomPendingRef.current = {
+      // A trackpad sends wheel events faster than React renders, so an event
+      // starts from the scale the previous one asked for, not the last
+      // rendered one: read off the rendered scale, the events between two
+      // renders all start from the same value and only the last one counts.
+      // The re-anchor record keeps the FIRST of them, whose scroll offset and
+      // scale are the ones still on screen when the layout effect applies the
+      // lot.
+      pxPerSecRef.current = newPxPerSec;
+      const pending = zoomPendingRef.current ?? {
         scrollLeft: root.scrollLeft,
         anchorXInViewport: cursorXInViewport,
         oldPxPerSec,
       };
+      // Events that net back to the scale on screen leave nothing to render,
+      // so the layout effect that consumes the record never runs: drop it
+      // here, or the next gesture would re-anchor from this one's offset.
+      zoomPendingRef.current = newPxPerSec === pending.oldPxPerSec ? null : pending;
       // The gesture owns the offset from here; a still-unapplied restore would
       // fight the re-anchor below for it.
       setPendingScrollLeftPx(null);

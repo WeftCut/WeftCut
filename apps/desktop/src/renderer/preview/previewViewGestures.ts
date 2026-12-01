@@ -16,6 +16,7 @@
 // gesture that starts from that rect cannot fight a stored overshoot.
 import { useEffect } from "react";
 
+import { ctrlWheelZoomRatio } from "../lib/ctrlWheelZoom";
 import {
   clampPreviewPan,
   panAfterZoom,
@@ -32,23 +33,17 @@ import {
 /// same RATIO at every magnification. Chromium reports ~100 px per mouse
 /// notch, making that ~16 %; a trackpad's two-finger scroll reports smaller
 /// deltas and moves proportionally less, which is what lets one constant serve
-/// the wheel and scrolling both. A pinch is not one of them — see below.
+/// the wheel and scrolling both. A pinch and Ctrl+wheel are not among them:
+/// a Ctrl-chorded event takes the rule the timeline shares
+/// (`lib/ctrlWheelZoom.ts`).
 const WHEEL_ZOOM_PER_PIXEL = 0.0015;
 /// `deltaMode` 1 is lines, not pixels. Chromium reports it for only a few
 /// device/driver combinations — but a 3-line notch read as 3 px would make the
 /// wheel look broken on exactly those.
 const WHEEL_LINE_PX = 16;
-/// A trackpad PINCH arrives as a wheel event with `ctrlKey` set: outside Safari
-/// there is no separate gesture event, and the pinch is synthesized onto the
-/// wheel. Its deltas are an order of magnitude smaller than a notch's, so it
-/// needs its own constant or a spread would barely move the picture. Holding
-/// Ctrl on a real wheel lands here too — the conventional zoom chord anyway,
-/// and the per-event ceiling below keeps its 100 px notch in proportion.
-const PINCH_ZOOM_PER_PIXEL = 0.01;
-/// The most ONE event may scale by, either way. A pinch frame never approaches
-/// it; a mouse notch read under the pinch constant, or a driver that batches a
-/// whole sweep into one delta, would cross half the range without it.
-const MAX_STEP_RATIO = 1.5;
+/// The most ONE bare-wheel event may scale by, either way: a driver that
+/// batches a whole sweep into one delta would cross half the range without it.
+const WHEEL_MAX_STEP_RATIO = 1.5;
 
 /// A pan in flight. Holds the extents measured at pointer-down: the picture
 /// cannot resize mid-drag without the scale changing, and a scale change voids
@@ -133,21 +128,16 @@ export function usePreviewViewGestures(surface: HTMLElement | null): void {
       const frame = canvas.getBoundingClientRect();
       if (!(host.width > 0 && host.height > 0 && frame.width > 0 && frame.height > 0)) return;
       const from = previewScale();
-      // A pinch is always reported in pixels, so the `deltaMode` conversion is
-      // the scrolling path's alone.
-      const pinch = event.ctrlKey;
-      const travel = pinch
-        ? event.deltaY
-        : event.deltaY *
-          (event.deltaMode === 1 ? WHEEL_LINE_PX : event.deltaMode === 2 ? host.height : 1);
-      const step = Math.exp(-travel * (pinch ? PINCH_ZOOM_PER_PIXEL : WHEEL_ZOOM_PER_PIXEL));
-      const rolled = Math.min(
-        PREVIEW_ZOOM_MAX,
-        Math.max(
-          PREVIEW_ZOOM_MIN,
-          from * Math.min(MAX_STEP_RATIO, Math.max(1 / MAX_STEP_RATIO, step)),
-        ),
-      );
+      const travel =
+        event.deltaY *
+        (event.deltaMode === 1 ? WHEEL_LINE_PX : event.deltaMode === 2 ? host.height : 1);
+      const step = event.ctrlKey
+        ? ctrlWheelZoomRatio(travel)
+        : Math.min(
+            WHEEL_MAX_STEP_RATIO,
+            Math.max(1 / WHEEL_MAX_STEP_RATIO, Math.exp(-travel * WHEEL_ZOOM_PER_PIXEL)),
+          );
+      const rolled = Math.min(PREVIEW_ZOOM_MAX, Math.max(PREVIEW_ZOOM_MIN, from * step));
       // Land ON a labelled rung when the roll passes within a percent of one:
       // the readout is a menu of those rungs, and "100 %" reading 99 % would be
       // both an odd number to look at and a second entry in the list.
