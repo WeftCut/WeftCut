@@ -628,7 +628,8 @@ mod tests {
     #[tokio::test]
     async fn cancellation_reaps_child_during_finish() {
         let shared = dummy_shared();
-        let child = fixture_child();
+        let mut child = fixture_child();
+        *shared.stdin.lock().unwrap() = child.take_stdin();
         *shared.child.lock().unwrap() = Some(child);
         let state = Arc::new(VideoSinkState(Mutex::new(Some(ActiveSink {
             shared: shared.clone(),
@@ -636,7 +637,15 @@ mod tests {
         }))));
         let finish_state = state.clone();
         let finish = tokio::spawn(async move { export_video_sink_finish(&finish_state).await });
-        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        // Finish drops stdin just before its poll loop; cancelling any sooner
+        // tests a finish that has not begun.
+        tokio::time::timeout(HANG, async {
+            while shared.stdin.lock().unwrap().is_some() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("finish reaches its poll loop");
         tokio::time::timeout(HANG, export_video_sink_cancel(&state))
             .await
             .unwrap()
@@ -797,7 +806,7 @@ mod tests {
     }
 
     #[test]
-    fn tenbit_pix_fmt_still_defaults_and_gates() {
+    fn omitted_pix_fmt_and_rate_constraints_take_their_defaults() {
         // serde default keeps old TS callers valid.
         let v: VideoSinkStartArgs = serde_json::from_str(
             r#"{"width":64,"height":64,"fpsNum":30,"fpsDen":1,
@@ -810,6 +819,16 @@ mod tests {
         // the pre-existing uncapped/derived behavior, not a deserialize error.
         assert_eq!(v.max_bitrate, None);
         assert_eq!(v.buffer_size, None);
+    }
+
+    #[test]
+    fn an_unknown_pix_fmt_is_rejected_at_the_intent() {
+        let mut args = args_8bit("h264");
+        args.pix_fmt = "rgba".into();
+        assert!(matches!(
+            encoder_intent(&args),
+            Err(EncodeUnavailable::InvalidIntent { ref field, .. }) if field == "pixFmt"
+        ));
     }
 
     // The resolved encoder must be user-reachable, not tracing-stderr-only:
