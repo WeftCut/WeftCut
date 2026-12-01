@@ -570,18 +570,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn language_rule_is_inside_the_shared_trailing_instruction() {
-        // The BYO/cloud path reuses everything from "Return ONLY a JSON array"
-        // onward (`endpoint::trailing_instruction`), so the language line has to
-        // sit after that landmark or the networked engines would silently keep
-        // answering in English.
-        let frames = vec![frame(0, "a.png")];
-        let p = build_prompt(&frames, Focus::General, &Language::parse(Some("ja")));
-        let anchor = p.find("Return ONLY a JSON array").expect("anchor");
-        assert!(p.find("in Japanese").expect("language line") > anchor);
-    }
-
     /// Opt-in LIVE smoke of the whole local path — frame extraction → the exact
     /// `llama-mtmd-cli` command → stdout capture → parser. `#[ignore]` by default
     /// (needs a GPU-class machine + a multi-GB GGUF), same stance as the

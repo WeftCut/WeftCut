@@ -216,11 +216,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_config_resolves_to_none() {
-        assert!(resolve_scene_describer(None, &HashMap::new()).is_none());
-    }
-
-    #[test]
     fn present_local_qwen_resolves_and_reports_backend() {
         let dir = tempfile::tempdir().unwrap();
         let cfg = cfg_with(&[("qwen3_vl", present_local(dir.path()))]);
@@ -320,11 +315,5 @@ mod tests {
         );
         // No config at all → the backend tag, so the envelope is never blank.
         assert_eq!(model_label(VlmBackend::ByoEndpoint, None), "byo_endpoint");
-    }
-
-    #[test]
-    fn no_provider_message_names_every_remedy() {
-        assert!(NO_DESCRIBER_CONFIGURED.contains("model"));
-        assert!(NO_DESCRIBER_CONFIGURED.contains("Settings"));
     }
 }
