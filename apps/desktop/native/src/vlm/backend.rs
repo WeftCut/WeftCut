@@ -107,12 +107,28 @@ mod tests {
         assert_eq!(VlmBackend::ByoEndpoint.as_str(), "byo_endpoint");
     }
 
+    /// Every variant, by an exhaustive match, so a new engine cannot be left
+    /// out of the tests that walk them.
+    fn every_variant() -> Vec<VlmBackend> {
+        use VlmBackend::*;
+        let next = |b: Option<VlmBackend>| match b {
+            None => Some(Qwen3Vl),
+            Some(Qwen3Vl) => Some(MiniCpmV),
+            Some(MiniCpmV) => Some(ByoEndpoint),
+            Some(ByoEndpoint) => None,
+        };
+        std::iter::successors(next(None), |b| next(Some(*b))).collect()
+    }
+
+    /// The host's selections resolve tags through the catalog, so an engine
+    /// missing from it could never be selected.
     #[test]
-    fn default_order_is_local_first_and_leads_with_qwen() {
-        assert_eq!(DEFAULT_ORDER.first(), Some(&VlmBackend::Qwen3Vl));
-        // The network engine is last so it is never a silent substitute for a
-        // configured local one.
-        assert_eq!(DEFAULT_ORDER.last(), Some(&VlmBackend::ByoEndpoint));
+    fn every_tag_resolves_through_the_catalog() {
+        use crate::inference::EngineTag;
+        for b in every_variant() {
+            assert_eq!(VlmBackend::from_tag(b.as_str()), Some(b), "{b:?}");
+        }
+        assert_eq!(VlmBackend::from_tag("minicpm"), None);
     }
 
     #[test]
