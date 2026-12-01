@@ -44,12 +44,9 @@ pub fn motif_limits() -> MotifLimits {
 mod tests {
     use super::*;
 
+    /// Drift from the TS mirror is main's load-time check (`assertMotifLimits`).
     #[test]
-    fn the_limits_are_their_mirrors_values() {
-        // LANDMINE: twin of `src/shared/motifs/limits.test.ts`; change both.
-        assert_eq!(MAX_DIMENSION, 8192);
-        assert_eq!(MAX_FRAME_BYTES, 256 * 1024 * 1024);
-        assert_eq!(MAX_TEXTURE_BYTES, 128 * 1024 * 1024);
+    fn a_full_size_frame_is_max_dimension_squared_in_rgba() {
         assert_eq!(
             u64::from(MAX_DIMENSION) * u64::from(MAX_DIMENSION) * 4,
             u64::from(MAX_FRAME_BYTES)

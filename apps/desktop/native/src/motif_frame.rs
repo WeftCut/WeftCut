@@ -584,9 +584,14 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_payload_that_inflates_past_its_dimensions() {
+    fn rejects_a_payload_that_inflates_past_or_short_of_its_rows() {
+        // A 2×2 frame is one band of 16 bytes.
         assert!(decode(&with_bands(2, 2, &[checked(&[23; 20])])).is_err());
-        assert!(decode(&with_bands(2, 2, &[checked(&[23; 8]), checked(&[23; 12])])).is_err());
+        let short = decode(&with_bands(2, 2, &[checked(&[23; 12])])).unwrap_err();
+        assert!(
+            format!("{short:#}").contains("invalid motif frame length"),
+            "{short:#}"
+        );
     }
 
     #[test]
@@ -789,25 +794,27 @@ mod tests {
             .collect())
     }
 
+    /// A kept band buffer still holds an earlier frame's bytes
+    /// (`Scratch::with`), so the scale must write every byte it hands on. The
+    /// process keeps none until `motif_configure` runs, so the earlier frame is
+    /// laid under the scale here rather than left by a read.
     #[test]
-    fn a_read_into_rows_apart_matches_a_read_of_its_own_whatever_came_before() {
+    fn a_read_into_rows_apart_matches_the_whole_frame_whatever_its_buffers_held() {
         let dir = tempfile::tempdir().unwrap();
-        // Opaque colour, then transparent noise into the same kept buffers: no
-        // byte of an earlier frame may survive, transparent texels included.
-        let opaque = [200, 100, 50, 255].repeat(37 * 70);
-        for (w, h, pixels) in [
-            (37, 70, opaque),
-            (37, 70, noise(37, 70, 7)),
-            (8, 9, noise(8, 9, 3)),
-        ] {
+        for (w, h, pixels) in [(37, 70, noise(37, 70, 7)), (8, 9, noise(8, 9, 3))] {
             let path = write_frame(dir.path(), &encode(w, h, &pixels).unwrap());
             for div in [1, 2, 4] {
-                let (sw, sh, fresh, _) = read_scaled(&path, div).unwrap();
+                let (sw, sh, whole) = downscale(pixels.clone(), w, h, div);
                 assert_eq!(
                     read_padded(&path, div, (sw, sh)).unwrap(),
-                    fresh,
+                    whole,
                     "{w}x{h} div {div}"
                 );
+                if div > 1 {
+                    let mut held = [200, 100, 50, 255].repeat(whole.len() / 4);
+                    scale_into(&pixels, w, h, div, &mut held);
+                    assert_eq!(held, whole, "{w}x{h} div {div} over an opaque frame");
+                }
             }
         }
     }
@@ -843,7 +850,11 @@ mod tests {
             .into_owned();
         let miss = reader.read(absent.clone(), 1).await.err().unwrap();
         assert!(miss.reason.starts_with("[motif:miss] "), "{}", miss.reason);
-        assert_eq!(holders(), before + 1, "a finished read lets go of its hold");
+        assert_eq!(
+            Arc::strong_count(reader.hold.as_ref().unwrap()),
+            1,
+            "a finished read lets go of its hold"
+        );
         reader.close();
         assert_eq!(holders(), before);
         let closed = reader.read(absent, 1).await.err().unwrap();
