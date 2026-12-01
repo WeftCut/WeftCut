@@ -8,7 +8,7 @@ import { invokeCmd, launchApp, newProject, tmpDir, waitForHook, rootSummary } fr
 /**
  * Ripple delete in the packaged app: the KEY, the linked partner, a downstream
  * transition, and a refusal that was predicted before it was sent (docs/features.md#ripple-delete).
- * The last test splits a transition's outgoing clip at the playhead, which
+ * The last two tests split a transition's outgoing clip at the playhead, which
  * reuses this file's transition setup and needs no media fixture.
  *
  * What only a real window can answer. The planner and the mutation are covered
@@ -727,6 +727,109 @@ test('Split at Playhead on the outgoing clip before the overlap cuts it, and the
       incoming.t_start_us,
       incoming.t_end_us,
     ])
+  } finally {
+    await app.close()
+  }
+})
+
+// The same gesture at the overlap start of an extended transition, where the
+// tail it leaves is nothing but borrowed material (ADR 0048). Removing the
+// transition returns that material, so the tail goes and the head abuts the
+// incoming clip again.
+test('Split at Playhead at an extended transition’s start leaves a borrowed tail, and removing the transition takes the tail with it', async () => {
+  test.setTimeout(150_000)
+  const { app, page } = await launchApp()
+  try {
+    await openBlankProject(page)
+    // Extend placement keeps both clips where they are and lengthens the
+    // outgoing one: outgoing [1 s, 4 s), incoming [3 s, 5 s), overlap [3 s, 4 s).
+    const bRoll = trackWithRole(await wire(page), 'b-roll')
+    const fromLayerId = await invokeCmd<string>(page, 'add_color_layer', {
+      trackId: bRoll,
+      color: { r: 255, g: 0, b: 0, a: 255 },
+      tStartUs: 1_000_000,
+      durationUs: 2_000_000,
+    })
+    const toLayerId = await invokeCmd<string>(page, 'add_color_layer', {
+      trackId: bRoll,
+      color: { r: 0, g: 0, b: 255, a: 255 },
+      tStartUs: 3_000_000,
+      durationUs: 2_000_000,
+    })
+    const transitionId = await invokeCmd<string>(page, 'add_transition', {
+      fromLayerId,
+      toLayerId,
+      durationUs: 1_000_000,
+      kind: 'Crossfade',
+      placement: 'extend',
+    })
+    const before = await wire(page)
+    expect(before.transitions, 'setup: the transition borrows its whole duration').toMatchObject([
+      { id: transitionId, from_layer: fromLayerId, to_layer: toLayerId, extended_us: 1_000_000 },
+    ])
+    const outgoing = layerById(before, fromLayerId)
+    const incoming = layerById(before, toLayerId)
+    const cutUs = incoming.t_start_us // the overlap start, a whole frame at 30 fps
+    expect(outgoing.t_end_us - cutUs, 'setup: what lies past the cut is all borrowed').toBe(1_000_000)
+
+    const outgoingBlock = block(page, fromLayerId)
+    await expect(outgoingBlock).toBeVisible()
+    const box = await outgoingBlock.boundingBox()
+    if (!box) throw new Error('setup: the outgoing clip has no layout box')
+    await outgoingBlock.click({ position: { x: box.width / 4, y: box.height / 2 } })
+    expect(await selectedLayerIds(page), 'setup: the click selected the outgoing clip').toEqual([fromLayerId])
+
+    await waitForHook(page, 'transportSeekUs')
+    await waitForHook(page, 'getPlayheadUs')
+    type TransportHook = { __weftcutTest: { transportSeekUs(us: number): void; getPlayheadUs(): number } }
+    await expect
+      .poll(
+        async () => {
+          await page.evaluate((us) => (window as unknown as TransportHook).__weftcutTest.transportSeekUs(us), cutUs)
+          return page.evaluate(() => (window as unknown as TransportHook).__weftcutTest.getPlayheadUs())
+        },
+        { message: 'setup: the playhead reaches the cut time' },
+      )
+      .toBe(cutUs)
+
+    const logBefore = new Set((await invokeCmd<LogRow[]>(page, 'log_list')).map((row) => row.id))
+    await page.keyboard.press('ControlOrMeta+b')
+    await expect
+      .poll(async () => (await finishedRowsOf(page, 'splitAtPlayhead', logBefore)).length, {
+        message: 'Mod+B finished a splitAtPlayhead dispatch',
+        timeout: 20_000,
+      })
+      .toBeGreaterThan(0)
+    const rows = await finishedRowsOf(page, 'splitAtPlayhead', logBefore)
+    expect(
+      rows.map((row) => ({ level: row.level, i18n_key: row.i18n_key, message: row.message })),
+      'the split surfaced no refusal',
+    ).toEqual([{ level: 'info', i18n_key: 'log.shortcut_ok', message: expect.any(String) }])
+
+    const split = await wire(page)
+    const moved = split.transitions.find((tr) => tr.id === transitionId)
+    expect(moved, 'the transition survived the split').toBeTruthy()
+    expect(moved!.from_layer, 'the transition moved to the tail').not.toBe(fromLayerId)
+    const tail = layerById(split, moved!.from_layer)
+    expect([tail.t_start_us, tail.t_end_us], 'the tail is exactly the borrowed overlap').toEqual([
+      cutUs,
+      outgoing.t_end_us,
+    ])
+
+    await invokeCmd(page, 'remove_transition', { transitionId })
+
+    const after = await wire(page)
+    const lane = after.tracks
+      .find((t) => t.id === bRoll)!
+      .layers.slice()
+      .sort((a, b) => a.t_start_us - b.t_start_us)
+      .map((l) => [l.id, l.t_start_us, l.t_end_us])
+    expect(lane, 'the tail is gone and the head abuts the incoming clip').toEqual([
+      [fromLayerId, outgoing.t_start_us, cutUs],
+      [toLayerId, incoming.t_start_us, incoming.t_end_us],
+    ])
+    expect(after.transitions, 'the transition is gone').toEqual([])
+    expect(after.history.len, 'the removal is one commit').toBe(split.history.len + 1)
   } finally {
     await app.close()
   }

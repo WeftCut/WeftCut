@@ -536,6 +536,9 @@ menu and palette. Resolution: `apps/desktop/src/renderer/commands/splitAtPlayhea
 - **Never disabled** — gating would subscribe Quick Actions to the playhead and
   re-render per frame. Over a gap it no-ops.
 - N straddling clips are N commits and N undo steps.
+- **A cut at an extended transition's start** (the Blade snaps there) leaves an
+  outgoing tail made only of the material the transition borrowed. Deleting
+  that transition deletes the tail with it, in one undo step (ADR 0048).
 
 ## Ripple delete
 

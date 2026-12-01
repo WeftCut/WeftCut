@@ -60,8 +60,9 @@ Placement of the overlap is ADR 0048's.
   `EXT_color_buffer_float`, which preview's WebGL fallback cannot assume.
 - A split outside the overlap keeps the transition on the half holding its
   end, so the outgoing clip can be cut before the window and the incoming
-  one after it. A split
-  inside the overlap leaves part of it covered by a non-participant; after the
+  one after it. A cut exactly at the window's start leaves an outgoing tail
+  made only of borrowed material; removing the transition then deletes it
+  (ADR 0048). A split inside the overlap leaves part of it covered by a non-participant; after the
   drop, validate's `LayerOverlap` rejects the whole commit. That is
   geometrically necessary; the generic error message is known debt. A group
   move containing both participants keeps the transition. Truth table:
