@@ -15,6 +15,10 @@ pub use export_plan::{export_audio, interactive_export};
 #[cfg(test)]
 pub(crate) use export_plan::{release_test_export_plan, test_export_plan, EXPORT_AUDIO_MIX_MIB};
 
+/// Tasks that may queue for admission at once; one more is refused with
+/// `resource-capacity-exceeded` instead of waiting.
+const MAX_QUEUED: u32 = 256;
+
 #[derive(Clone, Deserialize)]
 pub struct Limits {
     pub cpu_threads: u32,
@@ -434,7 +438,7 @@ impl Governor {
         }
         let (waiting, occupying) = {
             let mut s = self.state.lock().unwrap();
-            if s.waiting >= 256 {
+            if s.waiting >= MAX_QUEUED {
                 return Err("resource-capacity-exceeded: Too many queued tasks; retry when current work finishes".into());
             }
             s.waiting += 1;
@@ -516,7 +520,7 @@ impl Governor {
     ) -> Result<Permit, String> {
         let waiting = {
             let mut s = self.state.lock().unwrap();
-            if s.waiting >= 256 {
+            if s.waiting >= MAX_QUEUED {
                 return Err("resource-capacity-exceeded: Too many queued tasks; retry when current work finishes".into());
             }
             s.waiting += 1;
@@ -819,7 +823,7 @@ impl Governor {
         };
         let mut waiting = {
             let mut s = self.state.lock().unwrap();
-            if s.waiting >= 256 {
+            if s.waiting >= MAX_QUEUED {
                 drop(s);
                 let message = "resource-capacity-exceeded: Too many queued tasks; retry when current work finishes".to_string();
                 trace.emit(LogLevel::Warn, "refused", Some(first), Some(&message));
@@ -1584,12 +1588,12 @@ mod tests {
         let id = g.reserve_finalization().unwrap();
         g.state.lock().unwrap().playing = true;
         let mut queued = tokio::task::JoinSet::new();
-        for _ in 0..256 {
+        for _ in 0..MAX_QUEUED {
             let g = g.clone();
             queued.spawn(async move { g.acquire(true, 64).await });
         }
         tokio::time::timeout(std::time::Duration::from_secs(1), async {
-            while g.snapshot().waiting < 256 {
+            while g.snapshot().waiting < MAX_QUEUED {
                 tokio::task::yield_now().await;
             }
         })
@@ -1597,7 +1601,7 @@ mod tests {
         .unwrap();
         let permit = g.acquire_finalization(id, |_| {}).await.unwrap();
         assert_eq!(g.snapshot().cpu_threads, 1);
-        assert_eq!(g.snapshot().waiting, 256);
+        assert_eq!(g.snapshot().waiting, MAX_QUEUED);
         queued.abort_all();
         while queued.join_next().await.is_some() {}
         assert_eq!(g.snapshot().waiting, 0);

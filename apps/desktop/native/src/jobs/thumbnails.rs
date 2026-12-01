@@ -20,6 +20,9 @@ const THUMB_WIDTH: u32 = 320;
 /// Below this, the fps filter pushes too high and ffmpeg refuses (or emits
 /// fewer than N frames). Skip thumbnail generation for these.
 const MIN_DURATION_US: i64 = 100_000;
+/// Backoff before each retry of a transient thumbnail file operation; one
+/// retry per entry, so an operation runs at most `len() + 1` times.
+const RETRY_DELAYS_MS: [u64; 5] = [50, 100, 200, 400, 800];
 
 pub async fn run(cache: &CacheLayout, media: &MediaItem) -> Result<PathBuf> {
     if !ffmpeg_is_installed() {
@@ -196,7 +199,6 @@ where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = std::io::Result<()>>,
 {
-    const RETRY_DELAYS_MS: [u64; 5] = [50, 100, 200, 400, 800];
     let mut delays = RETRY_DELAYS_MS.into_iter();
     loop {
         cache.check_active()?;
@@ -442,7 +444,7 @@ mod tests {
         })
         .await
         .unwrap_err();
-        assert_eq!(attempts, 6);
+        assert_eq!(attempts, RETRY_DELAYS_MS.len() + 1);
     }
 
     fn ffmpeg_available() -> bool {
