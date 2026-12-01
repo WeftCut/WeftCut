@@ -65,12 +65,23 @@ describe("hwEligibleOnLane — non-HW lane names are never eligible", () => {
 describe("hwEligibleOnAnyLane — the renderer's probe-kick union", () => {
   it("admits what any lane admits (8-bit trio everywhere; ProRes/10-bit via videotoolbox)", () => {
     expect(hwEligibleOnAnyLane("h264", "yuv420p")).toBe(true);
+    expect(hwEligibleOnAnyLane("hevc", "yuv420p")).toBe(true);
+    expect(hwEligibleOnAnyLane("vp9", "yuv420p")).toBe(true);
     expect(hwEligibleOnAnyLane("prores", "yuv422p10le")).toBe(true);
     expect(hwEligibleOnAnyLane("hevc", "yuv420p10le")).toBe(true);
+    expect(hwEligibleOnAnyLane("hevc", "P010")).toBe(true); // case-insensitive tag
+  });
+  it("admits an in-scope codec with an unknown (null) pixel format", () => {
+    // A null pix_fmt is not a known 10-bit tag, so it is not excluded here; the
+    // resolution/format-class probe still guards the actual open.
+    expect(hwEligibleOnAnyLane("h264", null)).toBe(true);
   });
   it("rejects what no lane admits", () => {
+    // MPEG-2 is the production hang: the driver HW-decodes it, the one-frame
+    // probe passes, a backward seek wedges. It must never reach any HW lane.
     expect(hwEligibleOnAnyLane("mpeg2video", "yuv420p")).toBe(false);
     expect(hwEligibleOnAnyLane("av1", "yuv420p")).toBe(false);
+    expect(hwEligibleOnAnyLane("dnxhd", "yuv422p10le")).toBe(false);
     expect(hwEligibleOnAnyLane(null, null)).toBe(false);
   });
 });

@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  hwEligibleCodec,
   pickInitialLane,
   markHwUnusable,
   markFfmpegUnusable,
@@ -9,36 +8,6 @@ import {
 } from "./ffmpegCapability";
 
 beforeEach(() => resetFfmpegCapabilitySession());
-
-// Pins the probe-kick union over the per-lane sets in
-// shared/hwLaneEligibility.ts (tested per lane in hwLaneEligibility.test.ts).
-describe("hwEligibleCodec (probe-kick union over the per-lane sets)", () => {
-  it("admits 8-bit H.264 / HEVC / VP9 (every lane)", () => {
-    expect(hwEligibleCodec("h264", "yuv420p")).toBe(true);
-    expect(hwEligibleCodec("hevc", "yuv420p")).toBe(true);
-    expect(hwEligibleCodec("vp9", "yuv420p")).toBe(true);
-  });
-
-  it("admits ProRes and 10-bit formats (the videotoolbox lane hosts them)", () => {
-    expect(hwEligibleCodec("prores", "yuv422p10le")).toBe(true);
-    expect(hwEligibleCodec("hevc", "yuv420p10le")).toBe(true);
-    expect(hwEligibleCodec("hevc", "P010")).toBe(true); // case-insensitive tag
-  });
-
-  it("rejects codecs no lane admits (MPEG-2, AV1) regardless of pixel format", () => {
-    // MPEG-2 is the production hang: driver HW-decodes it, one-frame probe
-    // passes, backward seek wedges — must never reach any HW lane.
-    expect(hwEligibleCodec("mpeg2video", "yuv420p")).toBe(false);
-    expect(hwEligibleCodec("av1", "yuv420p")).toBe(false);
-    expect(hwEligibleCodec("dnxhd", "yuv422p10le")).toBe(false);
-  });
-
-  it("admits an in-scope codec with an unknown (null) pixel format", () => {
-    // A null pix_fmt is not a KNOWN 10-bit tag, so it isn't excluded here; the
-    // resolution/format-class probe still guards the actual open.
-    expect(hwEligibleCodec("h264", null)).toBe(true);
-  });
-});
 
 describe("pickInitialLane", () => {
   it('preserves a failed hardware probe instead of silently erasing its cause', async () => {

@@ -1,6 +1,6 @@
 // apps/desktop/src/main/state/__tests__/commands.test.ts
 // Unit tests for production param builders in commands.ts.
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { prodColorParams, prodTextParams, prodMediaLayer, resolveDurationUs, demoColor, pickFreeOverlayTrack, PRODUCTION_OPS, parseMechanical } from '../commands'
 import type { LayerParams, Project, Composition } from '../model'
 import { createActor } from '../actor'
@@ -10,6 +10,11 @@ import { textParamsDefault } from '../mutations/add'
 import { DEFAULT_CAPTION_FONT_FAMILY } from '../../../shared/fonts'
 import { staticPosition } from '../../../shared/position'
 import { root } from './fixtures/project'
+import { addEffect, updateEffect, moveEffect, removeEffect } from '../../../renderer/ipc'
+
+const invoke = vi.fn()
+vi.mock('@/bridge/ipc', () => ({ invoke: (...a: unknown[]) => invoke(...a) }))
+vi.mock('@/bridge/events', () => ({ listen: vi.fn() }))
 
 // ── PRODUCTION_OPS coverage assertion ────────────────────────────────────────
 // Every channel the router sends to `command` must have an arm there: a member
@@ -29,6 +34,33 @@ describe('PRODUCTION_OPS', () => {
     const actor = createActor({ initial: blankProject(idGen, 'ops'), idGen })
     expect(unsupported(actor, 'not_a_production_op')).toBe(true)
     for (const channel of PRODUCTION_OPS) expect(unsupported(actor, channel), channel).toBe(false)
+  })
+})
+
+// The renderer's effect wrappers and main's command table are two halves of
+// one wire: what the wrappers send must be what `command` reads.
+describe('the renderer effect wrappers drive main\'s effect ops', () => {
+  it('add, update, move (0 = first) and remove reach the layer\'s effect chain', async () => {
+    const idGen = seededGen()
+    const actor = createActor({ initial: blankProject(idGen, 'fx'), idGen })
+    const added = actor.dispatch('add_layer', { track: root(actor.snapshot()).tracks[0].id, kind: 'color', t_start_us: 0, t_end_us: 1_000_000 })
+    if (!added.ok) throw new Error(JSON.stringify(added.error))
+    const layerId = added.value as string
+    invoke.mockImplementation(async (channel: string, args: Record<string, unknown>) => {
+      const r = actor.command(channel, args)
+      if (!r.ok) throw new Error(JSON.stringify(r.error))
+      return r.value
+    })
+    const chain = () => root(actor.snapshot()).tracks[0].layers.find((l) => l.id === layerId)!.effects
+    const blur = await addEffect(layerId, 'blur')
+    const brightness = await addEffect(layerId, 'brightness')
+    expect(chain().map((e) => [e.id, e.kind])).toEqual([[blur, 'blur'], [brightness, 'brightness']])
+    await updateEffect(layerId, blur, { enabled: false })
+    expect(chain().find((e) => e.id === blur)!.enabled).toBe(false)
+    await moveEffect(layerId, brightness, 0)
+    expect(chain().map((e) => e.id)).toEqual([brightness, blur])
+    await removeEffect(layerId, blur)
+    expect(chain().map((e) => e.id)).toEqual([brightness])
   })
 })
 

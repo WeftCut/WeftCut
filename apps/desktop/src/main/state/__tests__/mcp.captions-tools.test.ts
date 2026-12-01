@@ -104,12 +104,6 @@ describe('merge_captions', () => {
 })
 
 describe('the caption family over MCP (ticket 14)', () => {
-  it('has no restyle_captions: a caption look is a token edit plus restyle_to_taste', () => {
-    const { a } = captioned()
-    const r = call(a, 'restyle_captions', { font_size_px: 40 })
-    expect(!r.ok && r.error.code).toBe('not_found')
-  })
-
   it('apply_transcripts answers the cue ids in time order', () => {
     const { a, ids } = captioned()
     const gen = seededGen()

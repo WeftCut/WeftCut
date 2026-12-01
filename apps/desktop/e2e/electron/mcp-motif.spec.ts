@@ -54,13 +54,13 @@ test('MCP motif tools are advertised and callable', async ({ motifSession: { pag
   const countdown = catalog.find((m: { id: string }) => m.id === 'countdown')
   expect(countdown).toBeDefined()
 
-  // add_layers places a Motif layer and returns its record
+  // Placing countdown brings it into the project, whose copy preview_motif
+  // renders below. The placement's own record is ts-actor-motif-flip.spec.ts's.
   const addResult = await client.callTool({
     name: 'add_layers',
     arguments: { layers: [{ t_start_us: 0, t_end_us: 5_000_000, content: { kind: 'motif', motif_id: 'countdown' } }] },
   })
-  const layerId = (JSON.parse((addResult.content as Array<{ text: string }>)[0]!.text) as { layers: Array<{ layer_id: string }> }).layers[0]!.layer_id
-  expect(layerId).toMatch(/^[0-9a-f-]{36}$/)
+  expect(addResult.isError ?? false).toBe(false)
 
   // preview_motif returns image content (JS-side capture)
   const previewResult = await test.step('Capture a Motif preview over MCP', () => client.callTool({

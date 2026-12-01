@@ -285,18 +285,8 @@
         "windows-latest": 6,
         "macos-latest": 8
       },
-      "import-probe.spec.ts": {
-        "windows-latest": 0,
-        "ubuntu-latest": 0,
-        "macos-latest": 0
-      },
       "import-reopen.spec.ts": {
         "ubuntu-latest": 2,
-        "windows-latest": 2,
-        "macos-latest": 3
-      },
-      "ipc-handlers.spec.ts": {
-        "ubuntu-latest": 1,
         "windows-latest": 2,
         "macos-latest": 3
       },

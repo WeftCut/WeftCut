@@ -54,7 +54,6 @@ vi.mock("@/bridge/events", () => ({
 
 vi.mock("@/bridge/path", () => ({
   join: async (...parts: string[]) => parts.join("/"),
-  tempDir: async () => "/tmp",
 }));
 
 vi.mock("@/bridge/window", () => ({

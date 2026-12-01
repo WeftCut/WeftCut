@@ -291,6 +291,7 @@ describe('buildProjectSummary (mirror commands/mod.rs:322 build_project_summary)
       '00000000-0000-0000-0000-0000000000bb', '00000000-0000-0000-0000-0000000000aa',
     ])
     expect(s.media[0]).toMatchObject({ label: 'clip.bin', kind: 'Audio', available: false, decode_route: { route: 'bypass' } })
+    expect(s.media.map((m) => m.duration_us)).toEqual([3_000_000, 5_000_000])
     expect(s.media[0].changed).toBeUndefined()
     // A file that is there but holds other bytes is unavailable, and says why.
     const changed = buildProjectSummary(actor.snapshot(), actor.historyStatus(),

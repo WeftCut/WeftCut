@@ -16,15 +16,6 @@ const sampleManifest: MotifManifest = {
 };
 
 describe("canonicalizeProps", () => {
-  test("fills missing keys from schema defaults", () => {
-    const out = canonicalizeProps({}, sampleManifest);
-    expect(out).toEqual({
-      title: "Title",
-      subtitle: "",
-      color: "#0050ff",
-    });
-  });
-
   test("keeps provided values and fills the rest", () => {
     const out = canonicalizeProps(
       { title: "Custom" },
@@ -35,17 +26,5 @@ describe("canonicalizeProps", () => {
       subtitle: "",
       color: "#0050ff",
     });
-  });
-
-  test("output is key-order-stable regardless of input order", () => {
-    const a = canonicalizeProps(
-      { color: "#ff0000", title: "A" },
-      sampleManifest,
-    );
-    const b = canonicalizeProps(
-      { title: "A", color: "#ff0000" },
-      sampleManifest,
-    );
-    expect(JSON.stringify(a)).toBe(JSON.stringify(b));
   });
 });

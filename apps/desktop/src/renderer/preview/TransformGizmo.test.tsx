@@ -472,6 +472,22 @@ describe("snapping", () => {
     expect(guide("x").style.display).toBe("none");
   });
 
+  it("snaps a rotated layer by its axis-aligned bounds, not its unrotated box", async () => {
+    setSnap(true);
+    // Turned 90° about its centre (320, 180), the 640×360 layer's bounds are
+    // 360 wide: left edge at 140, where the unrotated box's would be at 0.
+    useProjectStore.getState().apply(fixture({ rotation_deg: stat(90) }));
+    render(<TransformGizmoHost />);
+    const el = await box();
+    // −130 puts the bounds' left edge at 10, inside the 24 px radius of x=0.
+    // The unrotated box's edges (−130, 510) and centre (190) are near no line.
+    fireEvent.pointerDown(el, { button: 0, clientX: 160, clientY: 90 });
+    fireEvent.pointerMove(el, { clientX: 95, clientY: 90 });
+    const o = transformOverrideFor("l1")!;
+    expect(o.dx).toBeCloseTo(-140, 6);
+    expect(o.dy).toBe(0);
+  });
+
   it("snaps to another layer's edge, and the guide names that line", async () => {
     setSnap(true);
     useProjectStore.getState().apply(twoLayerFixture());

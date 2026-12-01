@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   canonicalizePropsLenient,
-  resolveMotifContentDurationUs,
   getMotif,
   motifUnavailable,
   setProjectMotifs,
@@ -24,25 +23,6 @@ const base: MotifManifest = {
   max_duration_prop: "seconds",
   props_schema: { seconds: { type: "number", default: 5, min: 1, max: 60 } },
 };
-
-describe("resolveMotifContentDurationUs", () => {
-  it("prefers content_duration_s over a max_duration cap", () => {
-    const m: any = {
-      content_duration_s: 0.8,
-      max_duration_s: 5,
-      max_duration_prop: "seconds",
-      props_schema: {},
-    };
-    expect(resolveMotifContentDurationUs(m, { seconds: 5 })).toBe(800_000);
-  });
-  it("falls back to max_duration_s when the prop is missing/invalid/non-number", () => {
-    expect(resolveMotifContentDurationUs(base, {})).toBe(5_000_000);
-    expect(resolveMotifContentDurationUs(base, { seconds: -3 })).toBe(5_000_000);
-    expect(resolveMotifContentDurationUs(base, { seconds: "x" })).toBe(5_000_000);
-    expect(resolveMotifContentDurationUs(base, { seconds: "6" })).toBe(5_000_000); // string not coerced (Rust parity)
-    expect(resolveMotifContentDurationUs(base, { seconds: true })).toBe(5_000_000); // bool not coerced
-  });
-});
 
 const userManifest = {
   id: "user-demo",

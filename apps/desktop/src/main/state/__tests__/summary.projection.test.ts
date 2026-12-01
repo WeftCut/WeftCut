@@ -57,21 +57,6 @@ describe('ProjectSummary projection', () => {
     expect(bRoll.layers[0].t_end_us).toBe(4_000_000)
   })
 
-  it('marks a media item available and returns the label when its source is present', () => {
-    const a = freshActor()
-    const mediaId = 'bbbbbbbb-0000-0000-0000-000000000002'
-    a.dispatch('add_media_item', { media: mediaItemTemplate(mediaId, 'Video', 8_000_000) })
-
-    const s = buildProjectSummary(a.snapshot(), a.historyStatus(), ALL_THERE)
-
-    expect(s.media).toHaveLength(1)
-    const m = s.media[0]
-    expect(m.available).toBe(true)
-    // mediaItemTemplate sets path_abs='media/clip.bin'; label derives from basename
-    expect(m.label).toBe('clip.bin')
-    expect(m.duration_us).toBe(8_000_000)
-  })
-
   it('projects history flags (can_undo / can_redo) correctly before and after a mutation', () => {
     const a = freshActor()
 

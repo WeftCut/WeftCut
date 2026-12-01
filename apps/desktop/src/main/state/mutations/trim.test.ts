@@ -281,6 +281,7 @@ describe.each(RATES)('trim bounds on the %s/%s grid', (num, den) => {
       // moved by the SAME canonical delta, still not on the frame grid
       expect(l.params.src_in_us).toBe(777 + at(39) - at(10))
       expect(l.params.src_in_us).toBeLessThan(l.params.src_out_us)
+      expect(l.params.src_out_us).toBe(777 + at(40) - at(10)) // Out was not trimmed
     }
   })
 })

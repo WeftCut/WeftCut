@@ -22,6 +22,7 @@ import { MCP_TOOL_DEFS, McpArgError } from '../mcp-commands'
 import { routeMcpTool, HYBRID_TOOLS } from '../../mcp/mutationTools'
 import { MOTIF_TOOL_DEFS } from '../../mcp/motifToolDefs'
 import { mergeMcpCatalog } from '../../mcp/mcpCatalog'
+import { handleCallTool } from '../../mcp/server'
 
 const rust = JSON.parse(readFileSync('fixtures/mcp/rust-catalog-snapshot.json', 'utf8')) as {
   tools: Array<{ name: string }>
@@ -98,6 +99,37 @@ describe('MCP catalog↔handler bijection (permanent gate)', () => {
     }
   })
 
+  it('4b. the dispatcher hands each motif def to the motif store, preview_motif to its capture and each TS-owned hybrid to the hybrid runner', async () => {
+    // A route names a branch; this drives each name into it. Every other TS def
+    // is driven to the actor by mcpRouter.test.ts's single-writer test.
+    const touched: string[] = []
+    const backend = new Proxy({}, { get: (_, key) => { touched.push(String(key)); return async () => { throw new Error('the Rust backend was reached') } } })
+    const motifCalls: string[] = []
+    const hybridRuns: string[] = []
+    let calling = ''
+    const host = {
+      mcpCall: () => { throw new Error('the TS actor was reached') },
+      motifTool: (name: string) => { motifCalls.push(name); return undefined },
+      get hybridDeps() { hybridRuns.push(calling); return { actor: {} } },
+    }
+    const call = (name: string, args: Record<string, unknown>) => { calling = name; return handleCallTool(backend as never, () => host as never, name, args) }
+
+    const motifTools = [...motifNames].filter((n) => n !== 'preview_motif')
+    for (const n of motifTools) await call(n, MOTIF_ARGS[n] ?? {})
+    expect(motifCalls, 'a motif tool without MOTIF_ARGS is refused by its schema first').toEqual(motifTools)
+
+    motifCalls.length = 0
+    await call('preview_motif', { motif_id: 'm', local_t_s: [0] })
+    // The capture reads the Motif from the store before it renders anything.
+    expect(motifCalls).toEqual(['read_motif'])
+
+    const hybrids = MCP_TOOL_DEFS.filter((d) => HYBRID_TOOLS.has(d.name))
+    expect(hybrids.length).toBeGreaterThan(0)
+    for (const d of hybrids) await call(d.name, acceptedArgs(d))
+    expect([...new Set(hybridRuns)]).toEqual(hybrids.map((d) => d.name))
+    expect(touched).toEqual([])
+  })
+
   it('5. every rust-native snapshot tool routes to rust or hybrid (never a TS engine)', () => {
     // The snapshot is the surface the backend owns; none of it may be claimed by a TS
     // engine.
@@ -110,9 +142,7 @@ describe('MCP catalog↔handler bijection (permanent gate)', () => {
       const parse = d.parseArgs ?? d.parseDedicated
       if (!parse || required.length === 0) continue
       const excluded = STRUCTURAL_REQUIRED[d.name] ?? new Set<string>()
-      const valid: Record<string, unknown> = {}
-      for (const r of required) valid[r] = sampleFor(d.name, r)
-      Object.assign(valid, ACCEPTED_ARGS[d.name])
+      const valid = acceptedArgs(d)
       // The control: with every required field present the parser accepts, so
       // a refusal below is caused by the omission alone.
       expect(() => parse(valid), `${d.name}: the sample args must parse`).not.toThrow()
@@ -168,6 +198,22 @@ function namesField(e: Error, field: string): boolean {
 }
 
 const SAMPLE_UUID = '00000000-0000-7000-8000-000000000001'
+/** Args a TS def's parser accepts: a sample per required field plus the tool's
+ *  ACCEPTED_ARGS (test 6 holds the parse as its control). */
+function acceptedArgs(d: (typeof MCP_TOOL_DEFS)[number]): Record<string, unknown> {
+  const valid: Record<string, unknown> = {}
+  for (const r of ((d.inputSchema as { required?: string[] }).required) ?? []) valid[r] = sampleFor(d.name, r)
+  return Object.assign(valid, ACCEPTED_ARGS[d.name])
+}
+/** Args each motif def's schema accepts, so a call reaches the store. */
+const MOTIF_ARGS: Record<string, Record<string, unknown>> = {
+  create_motif: { source: { kind: 'copy', motif_id: 'm' } },
+  read_motif: { motif_id: 'm' },
+  update_motif_files: { motif_id: 'm', expected_revision: 'r', files: [{ path: 'index.html', text: '' }] },
+  install_motif: { motif_id: 'm' },
+  export_motif: { motif_id: 'm', path: '/home/u/m.zip' },
+  delete_motif: { motif_id: 'm' },
+}
 // Per tool, args beyond the per-field samples that its parser needs to accept
 // the call: a valid value where the field-name convention gives none, or the
 // optional field a "needs at least one of" rule asks for.

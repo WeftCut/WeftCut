@@ -78,15 +78,6 @@ describe('validate', () => {
     expectRule(p, 'DuplicateLayerId')
   })
 
-  it('rejects audio referencing missing media and an invalid src range', () => {
-    const p = blankProject(seededGen(), 't'); root(p).tracks[0].layers = [audioLayer('a', 'nope', 0, 100_000)]
-    expectRule(p, 'MissingMedia')
-    const q = blankProject(seededGen(), 't')
-    q.media_pool['m'] = { id: 'm', label: null, path_abs: '/x', path_rel: null, kind: 'Audio', metadata: { duration_us: null }, file_hash_blake3: '', file_size: 0, file_mtime: 0, imported_at: '<TS>', decode_route: { route: 'bypass' }, conform_path: null, waveform_path: null, thumbnails_dir: null }
-    const al = audioLayer('a', 'm', 0, 100_000); (al.params as any).src_in_us = 100; (al.params as any).src_out_us = 50
-    root(q).tracks[0].layers = [al]; expectRule(q, 'InvalidSrcRange')
-  })
-
   it('rejects a link below 2 members, a missing member, and a layer in two links', () => {
     const p = blankProject(seededGen(), 't'); root(p).tracks[0].layers = [colorLayer('a', 0, 100_000)]
     root(p).links = [{ id: 'g', members: ['a'] }]; expectRule(p, 'LinkBelowMinSize')

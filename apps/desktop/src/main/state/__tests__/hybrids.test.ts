@@ -1703,31 +1703,13 @@ describe('applyWorkspacePathsEvent', () => {
         file_size: matches ? source.file_size : source.file_size + 1, file_mtime: 1,
       }, relocated);
       expect(r?.ok).toBe(true);
+      // The item records the copy's size either way: the copy is its file now.
+      expect(actor.snapshot().media_pool[MID].file_size).toBe(matches ? source.file_size : source.file_size + 1);
       expect(relocated).toHaveBeenCalledTimes(matches ? 1 : 0);
       if (matches) expect(relocated).toHaveBeenCalledWith({ media_id: MID, from: source.path_abs,
         to: 'ws/Media/clip.mp4', content_hash: source.file_hash_blake3, size_bytes: source.file_size });
     }
   });
-  it('updates the media item path/rel/hash/size/mtime via the set_media_workspace_paths dispatch', () => {
-    const actor = freshActor()
-    // Insert the item first (otherwise MediaNotFound), hashed as the copy's
-    // bytes are: a copy of other bytes is discarded (jobs-writeback.test.ts).
-    const r0 = actor.dispatch('add_media_item', { media: { ...probedItem(), file_hash_blake3: 'deadbeef' } })
-    expect(r0.ok).toBe(true)
-    const r = applyWorkspacePathsEvent(actor, {
-      media_id: MID,
-      path_abs: 'ws/Media/clip.mp4',
-      path_rel: 'Media/clip.mp4',
-      file_hash_blake3: 'deadbeef',
-      file_size: 2048,
-      file_mtime: 1700000001,
-    })
-    expect(r?.ok).toBe(true)
-    const item = actor.snapshot().media_pool[MID]
-    expect([item.path_abs, item.path_rel, item.file_hash_blake3, item.file_size, item.file_mtime])
-      .toEqual(['ws/Media/clip.mp4', 'Media/clip.mp4', 'deadbeef', 2048, 1700000001])
-  })
-
   it('is MediaNotFound-tolerant (logs, returns the failed result, does not throw)', () => {
     const actor = freshActor()
     const r = applyWorkspacePathsEvent(actor, {

@@ -30,7 +30,16 @@ const m: Manifest = {
 
 describe("canonicalizeProps", () => {
   it("fills defaults + alphabetical key order", () => {
-    expect(Object.keys(canonicalizeProps(m, {}))).toEqual(["color", "mode", "n", "title"]);
+    const out = canonicalizeProps(m, {});
+    expect(Object.keys(out)).toEqual(["color", "mode", "n", "title"]);
+    expect(out).toEqual({ color: "#fff", mode: "a", n: 1, title: "Hi" });
+  });
+
+  it("key order does not follow the input's order", () => {
+    const a = canonicalizeProps(m, { title: "A", n: 2, color: "#000" });
+    const b = canonicalizeProps(m, { color: "#000", n: 2, title: "A" });
+    expect(Object.keys(a)).toEqual(["color", "mode", "n", "title"]);
+    expect(JSON.stringify(a)).toBe(JSON.stringify(b));
   });
 
   it("rejects unknown key", () =>
@@ -101,7 +110,9 @@ describe("resolveMotifTEndUs", () => {
 
 describe("resolveMotifContentDurationUs", () => {
   it("returns content_duration_s first when set", () => {
-    expect(resolveMotifContentDurationUs({ ...m, content_duration_s: 0.8 }, {})).toBe(800_000);
+    // Both caps compete and lose.
+    const capped = { ...m, content_duration_s: 0.8, max_duration_s: 5, max_duration_prop: "n" };
+    expect(resolveMotifContentDurationUs(capped, { n: 3 })).toBe(800_000);
   });
 
   it("returns max_duration_prop value when set and valid", () => {
@@ -110,6 +121,16 @@ describe("resolveMotifContentDurationUs", () => {
 
   it("falls back to max_duration_s", () => {
     expect(resolveMotifContentDurationUs({ ...m, max_duration_s: 10 }, {})).toBe(10_000_000);
+  });
+
+  it("falls back to max_duration_s when the prop is missing, non-positive or not a number", () => {
+    const withProp = { ...m, max_duration_prop: "n", max_duration_s: 10 };
+    expect(resolveMotifContentDurationUs(withProp, {})).toBe(10_000_000);
+    expect(resolveMotifContentDurationUs(withProp, { n: -3 })).toBe(10_000_000);
+    expect(resolveMotifContentDurationUs(withProp, { n: "x" })).toBe(10_000_000);
+    // Strings and booleans are not coerced, as in the Rust resolver.
+    expect(resolveMotifContentDurationUs(withProp, { n: "6" })).toBe(10_000_000);
+    expect(resolveMotifContentDurationUs(withProp, { n: true })).toBe(10_000_000);
   });
 
   it("returns null when nothing is set", () => {

@@ -125,21 +125,6 @@ describe('trimDeltaBounds: VideoClip/Audio src-bound constraints', () => {
     expect(b.min).toBe(-1_000_000)
   })
 
-  it('applies VideoClip src trim correctly through applyTrimLayer', () => {
-    const p = projectWithMedia()
-    p.media_pool['media-1'].metadata.duration_us = 10_000_000
-    // Layer at [0, 2s], src_in=0, src_out=2s.
-    root(p).tracks[0].layers = [videoClipLayer('v1', 0, 2_000_000, 0, 2_000_000)]
-    // Trim In to 500_000: delta = +500_000; src_in shifts by +500_000 → 500_000.
-    applyTrimLayer(p, 'v1', 'In', 500_000, false)
-    const l = root(p).tracks[0].layers.find((x) => x.id === 'v1')!
-    expect(l.t_start_us).toBe(500_000)
-    // src_in should advance by the same delta (glued to content).
-    const pa = l.params as { kind: 'VideoClip'; src_in_us: number; src_out_us: number }
-    expect(pa.src_in_us).toBe(500_000)
-    expect(pa.src_out_us).toBe(2_000_000) // unchanged (Out was not trimmed)
-  })
-
   it('trim Out on VideoClip adjusts src_out correctly', () => {
     const p = projectWithMedia()
     p.media_pool['media-1'].metadata.duration_us = 10_000_000

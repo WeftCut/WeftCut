@@ -254,7 +254,11 @@ describe('renamed tools', () => {
       'move_layer', 'update_layer', 'set_layers_enabled', 'ripple_delete_gap', 'separate_audio_to_new_track',
       'set_preserve_pitch', 'set_frame_interpolation', 'get_frame_interpolation_capabilities',
       // Merged into update_keyframe and update_composition { duration_us: null } (ADR 0074).
-      'retime_keyframe', 'set_keyframe_easing', 'set_keyframe_tangents', 'fit_composition_to_layers'])
+      'retime_keyframe', 'set_keyframe_easing', 'set_keyframe_tangents', 'fit_composition_to_layers',
+      // The keyframe family of five: set_param_track, update_keyframe { smooth } and translate_position.
+      'clear_keyframes', 'smooth_keyframes', 'set_extrapolation', 'set_scale_linked', 'translate_path',
+      // A caption look is a token edit plus restyle_to_taste.
+      'restyle_captions'])
       expect(refusal(call(a, old, {})).code, old).toBe('not_found')
   })
 })

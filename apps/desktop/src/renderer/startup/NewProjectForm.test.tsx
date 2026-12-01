@@ -24,7 +24,6 @@ vi.mock("@/bridge/dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 vi.mock("@/bridge/path", () => ({
   documentDir: vi.fn(async () => "C:\\Docs"),
   join: vi.fn(),
-  tempDir: vi.fn(),
 }));
 
 import i18n from "../i18n";

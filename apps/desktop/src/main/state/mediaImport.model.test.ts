@@ -113,17 +113,15 @@ function host(workspace: boolean) {
 
 describe('ensureImported against a model file system', () => {
   it.each([true, false])('answers an item whose own file holds the source bytes (workspace: %s)', async (workspace) => {
-    // A hundred times the suite's run count: a reuse that skips the byte check
-    // only shows on a narrow shape (write, import, overwrite the held file,
-    // import again), which a tenth of these runs does not draw at PBT_SEED.
-    // WEFTCUT_PBT_RUNS still scales it.
     await fc.assert(fc.asyncProperty(fc.array(op, { maxLength: 14 }), async (ops) => {
       const h = host(workspace)
       for (const o of ops) { await h.run(o); h.checkSettled() }
-    }), { seed: PBT_SEED, numRuns: PBT_RUNS * 100 })
+    }), { seed: PBT_SEED, numRuns: PBT_RUNS })
   })
 
-  // The audit's case, kept as a named example of the property above.
+  // The narrow shape a reuse that skips the byte check fails on (write,
+  // import, overwrite the held file, import again): the property's runs do not
+  // reliably draw it, so it stands here as a named example.
   it('does not answer an item whose file was overwritten when its backup is imported', async () => {
     const h = host(true)
     await h.run({ kind: 'write', path: '/footage/a.mp4', content: CONTENTS[0], keepMtime: false })
