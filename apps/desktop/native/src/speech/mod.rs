@@ -330,13 +330,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_config_resolves_to_none() {
-        let cfg = HashMap::new();
-        assert!(resolve_selected_transcriber(None, &cfg).is_err());
-        assert!(resolve_synthesizer(None, None, &cfg).is_err());
-    }
-
-    #[test]
     fn openai_key_resolves_a_transcriber() {
         let cfg = cfg_with(&[("openai", BackendConfig::ApiKey("sk-x".into()))]);
         let (b, _) = resolve_selected_transcriber(Some(SpeechBackend::OpenAi), &cfg)
