@@ -729,8 +729,17 @@ Code: `apps/desktop/src/renderer/timeline/placement.ts`, `DropStrip.tsx`,
 The timeline stacks fixed rows (ruler, marker lane, review lane, add-track
 strip — each a `TimelineFixedRow`) above one **track viewport**
 (`timeline-track-viewport`), the only scroller, owning both scroll offsets. Fixed
-rows follow horizontal scroll through `timelineScrollStore` with transforms,
-without re-rendering tracks. Track decorations, cursors and height handles are
+rows and the time-mark layer follow horizontal scroll through a CSS scroll
+timeline on the viewport (`.timeline-follow-scroll-x`, `styles/editor.css`):
+no script writes their position, tracks do not re-render, and they move in the
+frame that scrolls the lanes. The lanes scroll on the compositor, and a
+transform written from the scroll event would land a frame behind them, which
+shows as the ruler's ticks trembling against the clips. The timeline maps onto
+the viewport's exact scroll range, which `Timeline.tsx` measures into
+`--timeline-max-scroll-x`; `timeline-fixed-rows-follow-scroll.spec.ts` holds a
+time on the ruler and the same time on a lane to one x across the range.
+`timelineScrollStore` carries the offset only for what windows its content by
+it (ruler ticks, markers). Track decorations, cursors and height handles are
 clipped inside the viewport so nothing can hit-test over the ruler (a shared
 scroller once let a height handle steal ruler presses). One pointer-inert
 playhead overlay (`TimelinePlayhead.tsx`) spans all rows. Drag destinations

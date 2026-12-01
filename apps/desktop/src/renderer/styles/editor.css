@@ -10,6 +10,28 @@
   flex-direction: column;
 }
 
+/* The fixed rows above the tracks (ruler, markers, review, add-track) and the
+   time-mark layer share the track viewport's horizontal scroll without being
+   inside it. They take it from a scroll timeline, not from script: the lanes
+   scroll on the compositor, and a transform written from a scroll event lands
+   a frame behind them, which shows as ticks trembling against the clips.
+   `--timeline-max-scroll-x` is the scroller's scroll range, set by
+   `Timeline.tsx`; with no range the timeline is inactive and nothing moves. */
+.timeline-shell {
+  timeline-scope: --timeline-scroll-x;
+}
+.timeline-track-viewport {
+  scroll-timeline: --timeline-scroll-x x;
+}
+.timeline-follow-scroll-x {
+  animation: timeline-follow-scroll-x linear both;
+  animation-timeline: --timeline-scroll-x;
+}
+@keyframes timeline-follow-scroll-x {
+  from { transform: translateX(0); }
+  to { transform: translateX(calc(-1 * var(--timeline-max-scroll-x, 0px))); }
+}
+
 /* Timeline blade-tool cursor. The only legacy timeline rule that
    survives the Tailwind migration — a data-URI SVG cursor is kept as
    CSS for readability. `.timeline-layer` is a bare JS hook class with
