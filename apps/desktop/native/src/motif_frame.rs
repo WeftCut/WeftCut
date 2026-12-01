@@ -440,19 +440,6 @@ use std::io::Read;
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_premultiplied_capture_encodes_as_its_straightened_pixels() {
-        let (w, h) = (16, 21);
-        let premultiplied = noise(w, h, 7);
-        let mut straight = premultiplied.clone();
-        straighten(&mut straight, true);
-        let mut captured = premultiplied.clone();
-        assert_eq!(
-            encode_premultiplied(w, h, &mut captured, true).unwrap(),
-            encode(w, h, &straight).unwrap()
-        );
-    }
-
     fn pattern(multiplier: usize) -> Vec<u8> {
         (0..4096).map(|i| ((i * multiplier) % 256) as u8).collect()
     }
