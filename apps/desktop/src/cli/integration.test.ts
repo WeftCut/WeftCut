@@ -748,7 +748,7 @@ describe('weftcut mcp over real stdio + HTTP', () => {
       expect(app.sessions.length).toBeGreaterThan(0)
     })
 
-    it.skipIf(process.platform === 'win32')('a client that stops reading is a client gone: the session is deleted, exit 0', async () => {
+    it('a client that stops reading is a client gone: the session is deleted, exit 0', async () => {
       const app = await scriptedApp()
       const client = open(target, profile(app.port))
       await client.initialize()
