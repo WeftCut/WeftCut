@@ -29,7 +29,7 @@ function tsHostStub() {
     statPath: () => ({ kind: 'file' as const, readable: true }),
     snapshotComposition: () => root(actor.snapshot()),
   }
-  return { actor, mcpCall: (name: string, argsJson: string) => actor.mcpCall(name, argsJson), hybridDeps, mediaImporter: createMediaImporter(hybridDeps), handleInvoke: async () => null, start: () => {}, stop: () => {}, beginAgentSessionSlot: () => {},
+  return { actor, mcpCall: (name: string, argsJson: string) => actor.mcpCall(name, argsJson), hybridDeps, mediaImporter: createMediaImporter(hybridDeps), handleInvoke: async () => null, start: () => {}, stop: () => {},
     // Every source holds its bytes unless a test says otherwise.
     poolFiles: { settle: vi.fn(async () => 'present') } } as any
 }

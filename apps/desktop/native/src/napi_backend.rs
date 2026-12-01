@@ -14,9 +14,6 @@ use napi::threadsafe_function::ThreadsafeFunction;
 use napi_derive::napi;
 use serde::Serialize;
 
-use chrono::Utc;
-
-use crate::agent_session::AgentSessionSlot;
 use crate::cache::CacheLayout;
 use crate::events::{EventSink, TsfnEventSink};
 use crate::logs::{self, LogBusSlot};
@@ -37,7 +34,6 @@ pub struct Backend {
     #[cfg(feature = "export")]
     pub(crate) encoder_registry: crate::export::EncoderRegistry,
     pub(crate) workspace: WorkspaceSlot,
-    pub(crate) agent_session: AgentSessionSlot,
     pub(crate) log_slot: LogBusSlot,
     /// Clip-compute jobs started with a host-injected `job_id`, so the host can
     /// cancel one by id (`cancel_compute_job`).
@@ -88,7 +84,6 @@ fn build_backend(events: Arc<dyn EventSink>, config_dir: String, cache_dir: Stri
         #[cfg(feature = "export")]
         encoder_registry: crate::export::EncoderRegistry::default(),
         workspace: WorkspaceSlot::new(),
-        agent_session: AgentSessionSlot::new(),
         log_slot,
         compute_jobs: crate::compute_jobs::ComputeJobs::default(),
     }
@@ -252,10 +247,9 @@ impl Backend {
             .map_err(Error::from_reason)
     }
 
-    /// Re-point cache + workspace, end any in-flight agent session, and rotate
-    /// the per-workspace LogBus — the pre-broadcast workspace bundle shared by
-    /// open / save-as / new-workspace (cache.set_workspace → workspace.set →
-    /// agent_session::end_and_emit → log_slot.install). The TS persistence
+    /// Re-point cache + workspace and rotate the per-workspace LogBus — the
+    /// pre-broadcast workspace bundle shared by open / save-as / new-workspace
+    /// (cache.set_workspace → workspace.set → log_slot.install). The TS persistence
     /// orchestrator calls this BEFORE `replace_state` so any `project:changed`
     /// consumer sees the new workspace first.
     ///
@@ -271,7 +265,6 @@ impl Backend {
         #[cfg(feature = "jobs")]
         self.import_queue.cancel_all();
         self.workspace.set(path.clone());
-        let _ = crate::agent_session::end_and_emit(&*self.events, &self.agent_session);
         self.log_slot.install(crate::logs::LogBus::spawn(
             &path,
             self.cache.scoped_events(self.events.clone()),
@@ -675,31 +668,6 @@ impl Backend {
             .map(|rel| rel.as_str().to_owned()))
     }
 
-    /// Open the agent-session slot: installs a new session with the given
-    /// `client` ("mcp" for tool-initiated sessions, "local" for UI-initiated
-    /// ones) and `reason`, then emits `agent_session:changed` so the UI
-    /// switches to agent mode. Called by the TS MCP host after `actor.mcpCall`
-    /// mints the auto-checkpoint, or by the `agent_session_begin` renderer
-    /// channel. Idempotent — a second call while
-    /// a session is already open replaces it (last writer wins, as per slot API).
-    #[napi]
-    pub fn begin_agent_session_slot(&self, reason: String, client: String) {
-        let session = crate::agent_session::AgentSession {
-            client,
-            reason,
-            started_at: Utc::now(),
-        };
-        crate::agent_session::begin_and_emit(self.events.as_ref(), &self.agent_session, session);
-    }
-
-    /// Close the agent-session slot and emit `agent_session:changed` (null
-    /// payload) so the UI exits agent mode. Idempotent — safe to call when no
-    /// session is active. Called by the TS MCP host at agent-session end.
-    #[napi]
-    pub fn end_agent_session_slot(&self) {
-        crate::agent_session::end_and_emit(self.events.as_ref(), &self.agent_session);
-    }
-
     /// Cancel the clip-compute job the host started with this `job_id`
     /// (`transcribe_clip` / `describe_clip`). True when a live job was found:
     /// its `mcp_call_tool` then resolves with error code `cancelled`, and the
@@ -863,9 +831,8 @@ impl Backend {
         // synthesize_speech_compute / …), not this match.
         match cmd {
             "ping" => Ok(serde_json::to_string(crate::commands::prefs::ping()).unwrap()),
-            // ---- prefs / settings / logs / agent ----
+            // ---- prefs / settings / logs ----
             "workspace_dir" => ser(crate::commands::prefs::workspace_dir(self).await),
-            "agent_session_get" => ser(crate::commands::prefs::agent_session_get(self).await),
             "log_list" => ser(crate::commands::prefs::log_list(self).await),
             "log_clear" => ser(crate::commands::prefs::log_clear(self).await),
             "log_emit" => {
@@ -1229,6 +1196,8 @@ pub(crate) fn ser<T: Serialize>(
 
 #[cfg(test)]
 mod tests {
+    use chrono::Utc;
+
     use super::*;
     use crate::events::VecEventSink;
 

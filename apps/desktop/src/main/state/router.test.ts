@@ -74,7 +74,7 @@ const ALL_CHANNELS: readonly string[] = [
   'export_settings_set', 'workspace_dir', 'recents_list', 'recents_remove',
   'recents_get_reopen_on_launch', 'recents_set_reopen_on_launch', 'recents_most_recent',
   'recents_last_new_project_parent', 'keybindings_get', 'keybindings_set', 'keybindings_reset_all',
-  'keybindings_export', 'keybindings_import', 'agent_session_get', 'log_list', 'log_clear',
+  'keybindings_export', 'keybindings_import', 'log_list', 'log_clear',
   'log_emit', 'log_dir_path',
 ]
 
@@ -240,7 +240,7 @@ describe('routeChannel', () => {
     expect(PRODUCTION_OPS.has('project_history_view')).toBe(false)
   })
   it('forwards independent stores + media/jobs/export to rust', () => {
-    for (const ch of ['agent_session_get','log_list','ensure_full_proxy','generate_quick_proxy','export_video_sink_start','workspace_dir','ping'])
+    for (const ch of ['log_list','ensure_full_proxy','generate_quick_proxy','export_video_sink_start','workspace_dir','ping'])
       expect(routeChannel(ch).kind).toBe('rust')
   })
   it('routes export_settings_get/set to the exportSettings TS handler (migrated off rust)', () => {

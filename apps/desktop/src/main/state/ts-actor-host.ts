@@ -1215,7 +1215,6 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
     if (channel === 'project_publication') return runEditTrace(editTraceId(args[EDIT_TRACE_ARG]), 'main.summary',
       () => answerPublication(publication(), (args[PUBLICATION_BASE_ARG] as number | undefined) ?? null))
     if (channel === 'agent_activity_snapshot') return agent.snapshot()
-    if (channel === 'agent_session_get') return agent.snapshot().session
     if (channel === 'agent_unlock_history') { agent.unlock(); return null }
     const route = routeChannel(channel)
     switch (route.kind) {

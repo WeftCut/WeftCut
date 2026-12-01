@@ -75,7 +75,6 @@ function tsHostStub(compute: Record<string, unknown> = {}) {
     actor, hybridDeps, mediaImporter: createMediaImporter(hybridDeps),
     mcpCall: (name: string, argsJson: string) => actor.mcpCall(name, argsJson),
     motifTool: () => [],
-    beginAgentSessionSlot: () => {},
   } as any
 }
 

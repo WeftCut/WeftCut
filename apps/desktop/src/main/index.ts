@@ -1926,7 +1926,7 @@ void app.whenReady().then(async () => {
     if (channel === 'agent_connections') return mcpHost.connectionSnapshot()
     if (channel === COMPUTE_JOBS_SNAPSHOT_CHANNEL) return computeJobs!.snapshot()
     if (channel === COMPUTE_JOB_CANCEL_CHANNEL) return computeJobs!.cancel(String((args as { job_id?: unknown })?.job_id ?? ''))
-    if (channel === 'agent_activity_snapshot' || channel === 'agent_session_get' || channel === 'agent_unlock_history') {
+    if (channel === 'agent_activity_snapshot' || channel === 'agent_unlock_history') {
       return tsHost!.handleInvoke(channel, args ?? {})
     }
     // Motif runtime registration: renderer sends its clock-takeover source once
