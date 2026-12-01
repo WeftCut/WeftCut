@@ -8,6 +8,8 @@ import { invokeCmd, launchApp, newProject, tmpDir, waitForHook, rootSummary } fr
 /**
  * Ripple delete in the packaged app: the KEY, the linked partner, a downstream
  * transition, and a refusal that was predicted before it was sent (docs/features.md#ripple-delete).
+ * The last test splits a transition's outgoing clip at the playhead, which
+ * reuses this file's transition setup and needs no media fixture.
  *
  * What only a real window can answer. The planner and the mutation are covered
  * by colocated Vitest suites that hand `planRipple` a hand-built view, and
@@ -157,6 +159,17 @@ const selectedLayerIds = async (page: Page): Promise<string[]> => {
 const block = (page: Page, layerId: string): Locator =>
   page.locator(`.timeline-layer[data-layer-id="${layerId}"]`)
 
+async function openBlankProject(page: Page): Promise<void> {
+  await newProject(page, {
+    parentFolder: tmpDir('weftcut-e2e-ripple-'),
+    name: 'e2e-ripple-' + Date.now(),
+    canvas: CANVAS,
+  })
+  // REQUIRED before any pointer gesture: the launch splash is a full-window
+  // overlay that outlives the first timeline render.
+  await expect(page.locator('.splash-screen')).toHaveCount(0, { timeout: 15_000 })
+}
+
 /// Boot into an editor holding the fixture's linked A/V pair at t = 0 on the A
 /// roll, cut at every time in `cutsUs`. The cuts are applied in DESCENDING order
 /// and every one targets the SAME id: `applySplitLayer` gives the LEFT half the
@@ -166,14 +179,7 @@ async function seedSplitPair(
   page: Page,
   cutsUs: readonly number[],
 ): Promise<{ videoLayerId: string; audioLayerId: string }> {
-  await newProject(page, {
-    parentFolder: tmpDir('weftcut-e2e-ripple-'),
-    name: 'e2e-ripple-' + Date.now(),
-    canvas: CANVAS,
-  })
-  // REQUIRED before any pointer gesture: the launch splash is a full-window
-  // overlay that outlives the first timeline render.
-  await expect(page.locator('.splash-screen')).toHaveCount(0, { timeout: 15_000 })
+  await openBlankProject(page)
 
   const mediaId = await invokeCmd<string>(page, 'import_media', { path: FIXTURE })
   const videoLayerId = await invokeCmd<string>(page, 'add_media_layer', {
@@ -582,4 +588,146 @@ test.describe('ripple delete', () => {
       await app.close()
     }
   })
+})
+
+interface LogRow {
+  id: string
+  level: string
+  category: { kind: string }
+  message: string
+  i18n_key?: string | null
+  i18n_args?: { actionId?: string } | null
+  op_state?: { state: string } | null
+  details?: { action?: string } | null
+}
+
+/// The rows one dispatch of `actionId` left in the activity log, `Started`
+/// excluded: a success row carries the id in `i18n_args`, a refusal row in
+/// `details` (`useShortcuts.ts` `runCommandWithLogging`).
+const finishedRowsOf = async (page: Page, actionId: string, since: ReadonlySet<string>): Promise<LogRow[]> =>
+  (await invokeCmd<LogRow[]>(page, 'log_list')).filter(
+    (row) =>
+      !since.has(row.id) &&
+      row.category.kind === 'Shortcut' &&
+      (row.i18n_args?.actionId === actionId || row.details?.action === actionId) &&
+      row.op_state?.state !== 'Started',
+  )
+
+// Split at the playhead beside a transition (docs/features.md#split-at-the-playhead,
+// ADR 0035). The actor tests prove the hand-over; this proves the user's own
+// gesture reaches it: `Mod+B` from a focused timeline goes through
+// `splitAtPlayhead`'s target resolution and the link-aware split, and no
+// renderer check refuses a clip that takes part in a transition. Needs no
+// fixture, so it sits outside the `ripple delete` block's skip.
+test('Split at Playhead on the outgoing clip before the overlap cuts it, and the transition stays on the piece that reaches the overlap', async () => {
+  test.setTimeout(150_000)
+  const { app, page } = await launchApp()
+  try {
+    await openBlankProject(page)
+    // Overlap placement (the backend default) moves the incoming clip left by
+    // the duration: outgoing [1 s, 4 s), incoming [3 s, 5 s), overlap [3 s, 4 s).
+    // On the B roll so both are on screen in the default A/B Roll display mode.
+    const bRoll = trackWithRole(await wire(page), 'b-roll')
+    const fromLayerId = await invokeCmd<string>(page, 'add_color_layer', {
+      trackId: bRoll,
+      color: { r: 255, g: 0, b: 0, a: 255 },
+      tStartUs: 1_000_000,
+      durationUs: 3_000_000,
+    })
+    const toLayerId = await invokeCmd<string>(page, 'add_color_layer', {
+      trackId: bRoll,
+      color: { r: 0, g: 0, b: 255, a: 255 },
+      tStartUs: 4_000_000,
+      durationUs: 2_000_000,
+    })
+    const transitionId = await invokeCmd<string>(page, 'add_transition', {
+      fromLayerId,
+      toLayerId,
+      durationUs: 1_000_000,
+      kind: 'Crossfade',
+    })
+    const before = await wire(page)
+    const transitionBefore = before.transitions.find((tr) => tr.id === transitionId)
+    expect(transitionBefore, 'setup: add_transition left a transition').toBeTruthy()
+    expect(transitionBefore, 'setup: the transition joins the two colour clips').toMatchObject({
+      from_layer: fromLayerId,
+      to_layer: toLayerId,
+    })
+    const outgoing = layerById(before, fromLayerId)
+    const incoming = layerById(before, toLayerId)
+    const overlapStartUs = incoming.t_start_us
+    expect(overlapStartUs, 'setup: the incoming clip overlaps the outgoing one').toBeLessThan(outgoing.t_end_us)
+
+    // A whole frame at 30 fps, inside the outgoing clip and before the overlap.
+    const cutUs = 2_000_000
+    expect(cutUs, 'setup: the cut sits inside the outgoing clip').toBeGreaterThan(outgoing.t_start_us)
+    expect(cutUs, 'setup: the cut sits before the overlap').toBeLessThan(overlapStartUs)
+
+    // The click selects the outgoing clip and focuses the timeline, which
+    // `Mod+B`'s panel scope requires. At a quarter of the block, well before
+    // the overlap, where the incoming block is drawn over it.
+    const outgoingBlock = block(page, fromLayerId)
+    await expect(outgoingBlock).toBeVisible()
+    const box = await outgoingBlock.boundingBox()
+    if (!box) throw new Error('setup: the outgoing clip has no layout box')
+    await outgoingBlock.click({ position: { x: box.width / 4, y: box.height / 2 } })
+    expect(await selectedLayerIds(page), 'setup: the click selected the outgoing clip').toEqual([fromLayerId])
+
+    // `transportSeekUs` no-ops until the preview bridge registers, hence the
+    // seek inside the poll.
+    await waitForHook(page, 'transportSeekUs')
+    await waitForHook(page, 'getPlayheadUs')
+    type TransportHook = { __weftcutTest: { transportSeekUs(us: number): void; getPlayheadUs(): number } }
+    await expect
+      .poll(
+        async () => {
+          await page.evaluate((us) => (window as unknown as TransportHook).__weftcutTest.transportSeekUs(us), cutUs)
+          return page.evaluate(() => (window as unknown as TransportHook).__weftcutTest.getPlayheadUs())
+        },
+        { message: 'setup: the playhead reaches the cut time' },
+      )
+      .toBe(cutUs)
+
+    const logBefore = new Set((await invokeCmd<LogRow[]>(page, 'log_list')).map((row) => row.id))
+    await page.keyboard.press('ControlOrMeta+b')
+
+    // Witness: the dispatch's own finished row, success or refusal.
+    await expect
+      .poll(async () => (await finishedRowsOf(page, 'splitAtPlayhead', logBefore)).length, {
+        message: 'Mod+B finished a splitAtPlayhead dispatch',
+        timeout: 20_000,
+      })
+      .toBeGreaterThan(0)
+    const rows = await finishedRowsOf(page, 'splitAtPlayhead', logBefore)
+    // `message` rides along so a refusal names itself in the failure output.
+    expect(
+      rows.map((row) => ({ level: row.level, i18n_key: row.i18n_key, message: row.message })),
+      'the split surfaced no refusal',
+    ).toEqual([{ level: 'info', i18n_key: 'log.shortcut_ok', message: expect.any(String) }])
+
+    const after = await wire(page)
+    const pieces = after.tracks
+      .find((t) => t.id === bRoll)!
+      .layers.filter((l) => l.id !== toLayerId)
+      .sort((a, b) => a.t_start_us - b.t_start_us)
+    expect(
+      pieces.map((l) => [l.t_start_us, l.t_end_us]),
+      'the outgoing clip is two pieces cut at the playhead',
+    ).toEqual([
+      [outgoing.t_start_us, cutUs],
+      [cutUs, outgoing.t_end_us],
+    ])
+    expect(after.history.len, 'the split is one commit').toBe(before.history.len + 1)
+    const tail = pieces[1]!
+    expect(after.transitions, 'the transition is still there, on the piece that reaches the overlap').toEqual([
+      { ...transitionBefore!, from_layer: tail.id },
+    ])
+    const incomingAfter = layerById(after, toLayerId)
+    expect([incomingAfter.t_start_us, incomingAfter.t_end_us], 'the incoming clip did not move').toEqual([
+      incoming.t_start_us,
+      incoming.t_end_us,
+    ])
+  } finally {
+    await app.close()
+  }
 })
