@@ -178,8 +178,8 @@ test.describe('audio-only format matrix (Electron)', () => {
 // ─── 3. Audio envelope conformance ───────────────────────────────────────────
 // Audio-engine conformance (docs/audio.md): the deterministic Rust mixer
 // upgrades audio assertions from perceptual (Goertzel tones) to ANALYTIC —
-// windowed-RMS envelopes against closed-form expectations, the alimiter
-// ceiling, and the equal-power pan law's L/R energy ratio.
+// windowed-RMS envelopes against closed-form expectations, the limiter's
+// headroom, and the equal-power pan law's L/R energy ratio.
 test.describe('audio envelope conformance (Electron)', () => {
   let app: ElectronApplication | undefined
   let page: Page
@@ -252,21 +252,44 @@ test.describe('audio envelope conformance (Electron)', () => {
     expect(report.pass).toBe(true)
   })
 
-  test('two overlapping layers sum and the limiter holds the -1 dB ceiling', async () => {
-    test.setTimeout(220000)
-    // The same clip stacked twice (0 dB + −6 dB). The summed peak must never
-    // exceed the alimiter ceiling (−1 dB ≈ −0.9 dBFS with codec slop).
-    const output = path.join(tmpDir('weftcut-e2e-audio-env-out-'), 'overlap.m4a')
-    await bootAndExport({ output, audioPatches: [{}, { gain_db: -6 }] })
+  test('two overlapping layers sum, and the limiter keeps an overloaded export below full scale', async () => {
+    test.setTimeout(660000)
+    const BOOST_DB = 18
+    const out = tmpDir('weftcut-e2e-audio-env-out-')
+    const exportLevels = async (name: string, audioPatches: Array<Record<string, unknown>>) => {
+      const output = path.join(out, name)
+      await bootAndExport({ output, audioPatches })
+      const report = analyzeAudioEnvelope({ output, expects: [{ t_s: 5.0, expect_rms_db_delta: 0.0 }] })
+      console.log(`[e2e] ${name} report:`, JSON.stringify(report))
+      return report
+    }
 
-    const report = analyzeAudioEnvelope({
-      output,
-      expects: [{ t_s: 5.0, expect_rms_db_delta: 0.0 }],
-      peakMaxDb: -0.9,
-    })
-    console.log('[e2e] overlap+limiter report:', JSON.stringify(report))
-    expect(report.peak_ceiling_pass).toBe(true)
-    expect(report.pass).toBe(true)
+    // One copy is the reference; the same clip stacked (0 dB + −6 dB) is the
+    // same waveform in phase, so the mix is its amplitude sum. The nearest
+    // wrong outcome is a power sum (layers mixed as if uncorrelated); half the
+    // gap between the two tells them apart.
+    const single = await exportLevels('single.m4a', [{}])
+    const stacked = await exportLevels('overlap.m4a', [{}, { gain_db: -6 }])
+    const amplitudeSumDb = 20 * Math.log10(1 + 10 ** (-6 / 20))
+    const powerSumDb = 10 * Math.log10(1 + 10 ** (-6 / 10))
+    expect(
+      Math.abs(stacked.ref_rms_dbfs - single.ref_rms_dbfs - amplitudeSumDb),
+      'the stack is the amplitude sum of its layers',
+    ).toBeLessThan((amplitudeSumDb - powerSumDb) / 2)
+
+    // docs/audio.md § Export mixer: the limiter's −1 dBFS sample-peak ceiling
+    // holds ahead of the lossy encoder, and that headroom keeps the encoded
+    // file below full scale. Only the second half is observable here: every
+    // export format is lossy, so the limiter's own samples never reach a file.
+    // Both copies boosted: by the single copy's own peak, their sum would pass
+    // full scale unlimited.
+    const limited = await exportLevels('overload.m4a', [{ gain_db: BOOST_DB }, { gain_db: BOOST_DB }])
+    expect(single.peak_dbfs + BOOST_DB + 20 * Math.log10(2), 'the unlimited sum would pass full scale').toBeGreaterThan(0)
+    // Strictly below, on the analyzer's float decode: an over reads above
+    // 0 dBFS. An integer decode would clamp it to full scale or a hair under,
+    // hiding how far over the file went.
+    expect(limited.peak_dbfs, 'the encoded file stays below full scale').toBeLessThan(0)
+    expect(limited.ref_rms_dbfs, 'the boost reached the limiter rather than silencing the mix').toBeGreaterThan(stacked.ref_rms_dbfs)
   })
 
   test('pan -0.8 lands the equal-power L/R energy ratio', async () => {
