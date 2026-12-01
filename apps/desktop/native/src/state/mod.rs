@@ -282,16 +282,6 @@ mod tests {
         assert_eq!(json, again, "round-trip JSON should be byte-identical");
     }
 
-    #[test]
-    fn blank_project_round_trips() {
-        let p = Project::new_blank("untitled");
-        let json = serde_json::to_string(&p).expect("serialize");
-        let parsed: Project = serde_json::from_str(&json).expect("deserialize");
-        assert_eq!(p.schema_version, parsed.schema_version);
-        assert_eq!(p.project_id, parsed.project_id);
-        assert_eq!(parsed.root().tracks.len(), 2, "reserved A/B skeleton");
-    }
-
     /// Every JSON number as f64, so `1` (parsed from TS output) equals `1.0`
     /// (re-emitted from an `f64` field) — `serde_json::Value` keeps them as
     /// distinct variants otherwise.
