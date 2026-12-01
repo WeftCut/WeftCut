@@ -1335,16 +1335,19 @@ mod tests {
             "all seconds must align: {r:?}"
         );
         assert!(
-            (r.drift_slope - 1.0).abs() < 0.01,
+            (r.drift_slope - 1.0).abs() <= AUDIO_DRIFT_SLOPE_TOL,
             "slope {} not ~1",
             r.drift_slope
         );
         assert!(
-            r.offset_ms.abs() < 30.0,
+            r.offset_ms.abs() <= AUDIO_OFFSET_TOL_MS,
             "offset {}ms too large",
             r.offset_ms
         );
-        assert!(r.samples.iter().all(|s| s.snr_db > 15.0), "snr floor");
+        assert!(
+            r.samples.iter().all(|s| s.snr_db >= AUDIO_SNR_FLOOR_DB),
+            "snr floor"
+        );
         assert!(r.pass);
     }
 
@@ -1421,16 +1424,17 @@ mod tests {
     }
 
     #[test]
-    fn best_match_of_self_is_same_index() {
-        // Using the same clip as both "output" and "source", frame 10's best
-        // match within a +/-2 window must be index 10 (identity alignment).
+    fn best_match_finds_the_matching_index_off_the_window_centre() {
+        // Using the same clip as both "output" and "source", frame 10 searched
+        // in [10, 14] (centre 12) must be found at index 10, not the centre the
+        // search starts from.
         let clip = std::path::Path::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../fixtures/media/tiny.mp4"
         ));
         let out10 = extract_frame_png(clip, 10).unwrap();
-        let (best, score) = best_match_index(&out10, clip, 10, 2).unwrap();
-        assert_eq!(best, 10, "self best-match must be the same index");
+        let (best, score) = best_match_index(&out10, clip, 12, 2).unwrap();
+        assert_eq!(best, 10, "the search must find the matching index");
         assert!(score > 0.999);
     }
 

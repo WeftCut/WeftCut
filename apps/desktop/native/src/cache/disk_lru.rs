@@ -417,11 +417,18 @@ mod tests {
         p
     }
 
+    /// Dirs only, not `ensure_dirs`: that also registers the layout in the
+    /// process-wide set every background `sweep_soon` walks, and a sweep from
+    /// another test would then race this test's own files.
     fn layout() -> (TempDir, CacheLayout) {
         let tmp = TempDir::new().unwrap();
         let l = CacheLayout::new(tmp.path().to_path_buf());
-        l.ensure_dirs().unwrap();
+        l.create_dirs().unwrap();
         (tmp, l)
+    }
+
+    fn older_than_the_tmp_floor(now: SystemTime) -> SystemTime {
+        now - TMP_MAX_AGE - Duration::from_secs(1)
     }
 
     #[test]
@@ -519,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn raster_frames_join_lru_but_models_and_canonical_audio_are_protected() {
+    fn raster_frames_are_lru_units() {
         let (_dir, layout) = layout();
         let now = SystemTime::now();
         let raster = layout.current_root().join("raster").join("hash");
@@ -528,8 +535,9 @@ mod tests {
         fs::write(&frame, [0u8; 600]).unwrap();
         let audio = layout.audio_conform_dir().join("original.conform");
         fs::write(&audio, [0u8; 600]).unwrap();
-        sweep(&layout, 500, now);
+        let report = sweep(&layout, 500, now);
         assert!(!frame.exists());
+        assert_eq!(report.units_deleted, 1, "the raster frame is one unit");
         assert!(audio.exists());
     }
 
@@ -665,8 +673,8 @@ mod tests {
         fs::write(&aged, b"interrupted").unwrap();
         fs::write(&fresh, b"mid-write").unwrap();
         fs::write(&raw, b"conform job").unwrap();
-        set_mtime(&aged, hours_ago(now, 2));
-        set_mtime(&raw, hours_ago(now, 2));
+        set_mtime(&aged, older_than_the_tmp_floor(now));
+        set_mtime(&raw, older_than_the_tmp_floor(now));
 
         sweep(&l, u64::MAX, now);
         assert!(!aged.exists(), "interrupted-bake leftover");
@@ -680,7 +688,7 @@ mod tests {
         let now = SystemTime::now();
         let aged = l.waveforms_dir().join("a.v4.peaks.tmp");
         fs::write(&aged, b"zzz").unwrap();
-        set_mtime(&aged, hours_ago(now, 2));
+        set_mtime(&aged, older_than_the_tmp_floor(now));
         let fresh = put_tile(&l, "h", 0, 0, 10, now); // reuse tile helper dirs
         let fresh_tmp = fresh.with_extension("jpg.tmp");
         fs::write(&fresh_tmp, b"mid-write").unwrap();
@@ -726,8 +734,8 @@ mod tests {
         sweep(&l, 200, now);
         assert!(!t.exists());
         assert!(
-            l.filmstrip_root().join("gone").exists(),
-            "empty destination directories remain usable by concurrent writers"
+            t.parent().unwrap().exists(),
+            "the emptied lod directory a writer opens its temp in remains"
         );
     }
 
