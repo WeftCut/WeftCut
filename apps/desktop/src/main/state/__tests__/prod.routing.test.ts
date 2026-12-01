@@ -8,6 +8,7 @@ import { freshActor, aRollId, bRollId } from './pbt/harness'
 import { DEFAULT_CAPTION_FONT_FAMILY } from '../../../shared/fonts'
 import { root } from './fixtures/project'
 import { textParamsDefault } from '../mutations/add'
+import { COLOR_FILL, COLOR_TEXT } from '../../../renderer/keyframe/descriptors'
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -90,6 +91,27 @@ describe('production adapter routing — add_text_layer (rich)', () => {
     if (r.ok) return
     expect(r.error.error).toBe('InvalidArgument')
     expect(totalLayerCount(a)).toBe(0)
+  })
+})
+
+// ── The colour these arms create is the inspector's fallback ──────────────────
+
+// An unkeyed colour swatch shows its descriptor's fallback
+// (renderer/keyframe/descriptors.ts), so it reads true only while that value is
+// the one the Insert arms create the layer with.
+describe('add_color_layer / add_text_layer — a layer made without a colour carries the swatch fallback', () => {
+  const colorOf = (a: ReturnType<typeof freshActor>, id: string): unknown => {
+    const layer = root(a.snapshot()).tracks.flatMap((t) => t.layers).find((l) => l.id === id)!
+    return (layer.params as { color?: unknown }).color
+  }
+
+  it('a plate is COLOR_FILL.fallback, a title COLOR_TEXT.fallback', () => {
+    const a = freshActor()
+    const plate = addColorLayerCmd(a, aRollId(a))
+    expect(colorOf(a, plate)).toEqual({ mode: 'Static', value: COLOR_FILL.fallback })
+    const title = a.command('add_text_layer', { trackId: aRollId(a), tStartUs: 5_000_000 })
+    if (!title.ok) throw new Error('setup add_text_layer must succeed')
+    expect(colorOf(a, title.value as string)).toEqual({ mode: 'Static', value: COLOR_TEXT.fallback })
   })
 })
 
@@ -186,59 +208,6 @@ describe('production adapter routing — paste_layer (rich)', () => {
     if (r.ok) return
     expect(r.error.error).toBe('LayerNotFound')
     expect(root(a.snapshot()).tracks).toHaveLength(2)
-  })
-})
-
-// ── Rich channel: add_demo_color_layer ────────────────────────────────────────
-
-describe('production adapter routing — add_demo_color_layer (rich)', () => {
-  it('valid call routes with no args, places a Color layer on the first track', () => {
-    const a = freshActor()
-    const trackId = aRollId(a)
-    const r = a.command('add_demo_color_layer', {})
-    expect(r.ok).toBe(true)
-    if (!r.ok) return
-    const layerId = r.value as string
-    expect(typeof layerId).toBe('string')
-    // Layer lands on the first (A-roll) track
-    const track = root(a.snapshot()).tracks.find((t) => t.id === trackId)!
-    expect(track.layers).toHaveLength(1)
-    expect(track.layers[0].id).toBe(layerId)
-    expect(track.layers[0].params.kind).toBe('Color')
-    // Duration is 2s (actor.ts's add_demo_color_layer arm)
-    expect(track.layers[0].t_end_us - track.layers[0].t_start_us).toBe(2_000_000)
-  })
-
-  it('consecutive calls append layers sequentially', () => {
-    const a = freshActor()
-    a.command('add_demo_color_layer', {})
-    a.command('add_demo_color_layer', {})
-    const track = root(a.snapshot()).tracks[0]
-    expect(track.layers).toHaveLength(2)
-    // Second layer starts where first ends
-    expect(track.layers[1].t_start_us).toBe(track.layers[0].t_end_us)
-  })
-})
-
-// ── Rich channel: add_demo_text_layer ─────────────────────────────────────────
-
-describe('production adapter routing — add_demo_text_layer (rich)', () => {
-  it('valid call routes with no args, places a Text layer on the last track', () => {
-    const a = freshActor()
-    const r = a.command('add_demo_text_layer', {})
-    expect(r.ok).toBe(true)
-    if (!r.ok) return
-    const layerId = r.value as string
-    const snap = a.snapshot()
-    const lastTrack = root(snap).tracks[root(snap).tracks.length - 1]
-    expect(lastTrack.layers.some((l) => l.id === layerId)).toBe(true)
-    const layer = lastTrack.layers.find((l) => l.id === layerId)!
-    expect(layer.params.kind).toBe('Text')
-    const params = layer.params as Extract<typeof layer.params, { kind: 'Text' }>
-    expect(params.content).toBe('TEXT')
-    expect(params.font.size_px).toBe(96)
-    // Duration is 3s (actor.ts's add_demo_text_layer arm)
-    expect(layer.t_end_us - layer.t_start_us).toBe(3_000_000)
   })
 })
 

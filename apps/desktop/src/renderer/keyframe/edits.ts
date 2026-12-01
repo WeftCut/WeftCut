@@ -181,16 +181,6 @@ export function setSegmentEasing<T extends TrackValue>(
   return { ...track, value: keys };
 }
 
-/// The segment leaving `leftId` becomes the cubic `[x1, y1, x2, y2]` (both
-/// sides Free) — the whole-segment form MCP `set_keyframe_easing` speaks.
-export function setSegmentCoeffs<T extends TrackValue>(
-  track: AnimTrack<T>,
-  leftId: string,
-  [x1, y1, x2, y2]: [number, number, number, number],
-): AnimTrack<T> {
-  return setSegmentEasing(track, leftId, { kind: "Bezier", p1: [x1, y1], p2: [x2, y2] });
-}
-
 /// Mark keys `ids` Auto on both sides with Smooth continuity, and make the
 /// segments on either side of each `Spline` so the solved tangents are read.
 /// Coordinates are untouched — main's write step (shared/tangents.ts) produces

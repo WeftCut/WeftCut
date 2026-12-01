@@ -7,24 +7,11 @@
 
 import { roleTokens, styleText } from '../taste/apply'
 import type { Tokens } from '../taste/schema'
-import type { LayerParams, Project, Rgba } from './model'
+import type { LayerParams, Project } from './model'
 import { textParamsDefault } from './mutations/add'
 import { videoClipParams, audioParams, imageOverlayParams, mediaExtent } from './mutations/media'
 import { McpArgError, parseGraphicRoleOpt, parseRgba, parseNumOpt, parseStr, parseStrOpt } from './mcp-commands'
 import { staticPosition } from '../../shared/position'
-
-/** 6-color palette cycled by layer index. */
-const DEMO_PALETTE: Rgba[] = [
-  { r: 96, g: 165, b: 250, a: 255 },
-  { r: 244, g: 114, b: 182, a: 255 },
-  { r: 74, g: 222, b: 128, a: 255 },
-  { r: 251, g: 191, b: 36, a: 255 },
-  { r: 167, g: 139, b: 250, a: 255 },
-  { r: 248, g: 113, b: 113, a: 255 },
-]
-export function demoColor(idx: number): Rgba {
-  return DEMO_PALETTE[idx % DEMO_PALETTE.length]
-}
 
 /** Default color layer: BLACK at composition size. */
 export function prodColorParams(a: Record<string, unknown>, comp: { width: number; height: number }): LayerParams {
@@ -266,7 +253,6 @@ export const PRODUCTION_OPS = new Set<string>([
   'retime_layers', 'set_preserve_pitch',
   'add_track', 'update_layer',
   'add_color_layer', 'add_text_layer', 'add_media_layer', 'paste_layer',
-  'add_demo_color_layer', 'add_demo_text_layer',
   // Remaining mechanical + meta channels
   'move_layer', 'move_layers', 'move_layers_to_new_track', 'restack_layer', 'trim_layer', 'delete_layers', 'ripple_delete_layers', 'ripple_delete_gap', 'ripple_delete_part', 'remove_media', 'paste_layers', 'set_layers_enabled', 'split_layer_linked',
   'links_create', 'links_dissolve',

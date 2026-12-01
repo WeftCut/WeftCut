@@ -72,7 +72,7 @@ const SAMPLES: { [K in CommandError['error']]: Array<Extract<CommandError, { err
   GapNotFound: [{ error: 'GapNotFound', track: T1, s: 1, e: 2 }],
   SplitOutsideLayer: [{ error: 'SplitOutsideLayer', layer: L1, at_t: 9 }],
   LinkLockedMember: [{ error: 'LinkLockedMember', link: X1, locked_layer: L1, touched: L2 }],
-  TrimEdgeOutOfRange: [{ error: 'TrimEdgeOutOfRange', layer: L1, new_t: 0, cur_start: 0, cur_end: 9 }],
+  TrimEdgeOutOfRange: [{ error: 'TrimEdgeOutOfRange', layer: L1, new_t: 0, cur_start: 0, cur_end: 9, edge: 'Out', window: { lo: 1, hi: 9 } }],
   LayerParamsKindMismatch: [{ error: 'LayerParamsKindMismatch', layer: L1, actual: 'Text', patch: 'Color' }],
   LinkNotFound: [{ error: 'LinkNotFound', link: X1 }],
   LayerAlreadyLinked: [{ error: 'LayerAlreadyLinked', layer: L1, existing: X1 }],

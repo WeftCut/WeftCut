@@ -151,8 +151,7 @@ export function isHiddenTwinAxis(paramKey: string, params: LayerSummary["params"
 /// Read the `AnimTrack<number>` for `paramKey` off the flattened params view.
 /// `null` if the kind doesn't carry that param. Call ONLY with keys whose
 /// descriptor is `valueKind: "number"`: `"color"` is an `AnimTrack<Rgba>` and
-/// would come back mis-typed. Where the descriptor is in hand, prefer
-/// `readNumberTrack` / `readRgbaTrack`, which make the compiler check that.
+/// would come back mis-typed.
 export function readParamTrack(
   params: LayerSummary["params"],
   paramKey: string,
@@ -163,24 +162,6 @@ export function readParamTrack(
     return v as AnimTrack<number>;
   }
   return null;
-}
-
-/// The descriptor-typed reads. Same lookup as `readParamTrack`, with the
-/// descriptor's `valueKind` standing in for the runtime check the flattened
-/// params view cannot give us: the caller has to hold the matching descriptor,
-/// so a colour track cannot reach a number field by naming its key.
-export function readNumberTrack(
-  params: LayerSummary["params"],
-  desc: NumberParamDescriptor,
-): AnimTrack<number> | null {
-  return readParamTrack(params, desc.paramKey);
-}
-
-export function readRgbaTrack(
-  params: LayerSummary["params"],
-  desc: RgbaParamDescriptor,
-): AnimTrack<Rgba> | null {
-  return readParamTrack(params, desc.paramKey) as AnimTrack<Rgba> | null;
 }
 
 // ── Numeric precision policy ───────────────────────────────────────────────

@@ -1,7 +1,7 @@
 // apps/desktop/src/main/state/__tests__/commands.test.ts
 // Unit tests for production param builders in commands.ts.
 import { describe, it, expect, vi } from 'vitest'
-import { prodColorParams, prodTextParams, prodMediaLayer, resolveDurationUs, demoColor, pickFreeOverlayTrack, PRODUCTION_OPS, parseMechanical } from '../commands'
+import { prodColorParams, prodTextParams, prodMediaLayer, resolveDurationUs, pickFreeOverlayTrack, PRODUCTION_OPS, parseMechanical } from '../commands'
 import type { LayerParams, Project, Composition } from '../model'
 import { createActor } from '../actor'
 import { blankProject, SCHEMA_VERSION } from '../model'
@@ -266,19 +266,6 @@ describe('prodTextParams', () => {
     const p = prodTextParams({ x: -50, y: 5000 }, COMP) as Extract<LayerParams, { kind: 'Text' }>
     expect(p.transform.position).toEqual(staticPosition(-50, 5000))
   })
-
-  // Size is the demo op's only legitimate divergence from the factory — a family
-  // or a colour of its own there would be a second default.
-  it('the demo op differs from the factory in size alone', () => {
-    const gen = seededGen()
-    const a = createActor({ initial: blankProject(gen, 'demo'), idGen: gen, clock: () => '<TS>' })
-    expect(a.command('add_demo_text_layer', {}).ok).toBe(true)
-    const layers = root(a.snapshot()).tracks.flatMap((t) => t.layers)
-    const demo = layers.find((l) => l.params.kind === 'Text')?.params as Extract<LayerParams, { kind: 'Text' }>
-    const base = textParamsDefault('TEXT', root(a.snapshot()))
-    expect(demo.font.size_px).toBe(96)
-    expect({ ...demo, font: { ...demo.font, size_px: base.font.size_px } }).toEqual(base)
-  })
 })
 
 // ── resolveDurationUs ─────────────────────────────────────────────────────
@@ -292,14 +279,6 @@ describe('resolveDurationUs', () => {
   it('enforces 100ms floor', () => {
     expect(resolveDurationUs(0)).toBe(100_000)
     expect(resolveDurationUs(50_000)).toBe(100_000)
-  })
-})
-
-// ── demoColor ─────────────────────────────────────────────────────────────
-describe('demoColor', () => {
-  it('cycles at 6', () => {
-    expect(demoColor(6)).toEqual(demoColor(0))
-    expect(demoColor(7)).toEqual(demoColor(1))
   })
 })
 

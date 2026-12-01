@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   liftToKeyframed, collapseToStatic, collapseToStaticRgba, upsertKeyframe, removeKeyframe,
-  retimeKeyframe, setSegmentEasing, setSegmentCoeffs, setAuto, setTangent, setContinuity, setExtrapolation,
+  retimeKeyframe, setSegmentEasing, setAuto, setTangent, setContinuity, setExtrapolation,
 } from "./edits";
 import type { AnimTrack, Rgba } from "../ipc";
 import { resolveAnimated, resolveAnimatedColor } from "../render/animated";
@@ -72,16 +72,6 @@ describe("setSegmentEasing", () => {
     expect(out.value[0]!.segment).toEqual({ kind: "Hold" });
     expect(out.value[0]!.out).toEqual(outIdentity());
     expect(out.value[1]!.in).toEqual(inIdentity());
-  });
-  it("setSegmentCoeffs is the cubic form the curve-graph handles commit", () => {
-    const tr: AnimTrack<number> = {
-      mode: "Keyframed", value: [mkKf("a", 0, 0), mkKf("b", 1_000_000, 1)],
-      extrapolate: { before: "Hold", after: "Hold" },
-    };
-    const out = setSegmentCoeffs(tr, "a", [0.2, 0.8, 0.8, 0.2]);
-    if (out.mode !== "Keyframed") throw new Error();
-    expect(out.value[0]!.out).toEqual({ x: 0.2, y: 0.8, mode: "Free" });
-    expect(out.value[1]!.in).toEqual({ x: 0.8, y: 0.2, mode: "Free" });
   });
 });
 

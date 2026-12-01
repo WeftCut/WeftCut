@@ -2,15 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   animatableParams,
   paramRange,
-  readNumberTrack,
   readParamTrack,
-  readRgbaTrack,
   readScaleLinked,
   COLOR_FILL,
-  COLOR_TEXT,
-  OPACITY,
 } from "./descriptors";
-import type { AnimTrack, LayerSummary, Rgba } from "../ipc";
+import type { AnimTrack, LayerSummary } from "../ipc";
 
 describe("animatableParams", () => {
   // The anchor pair is part of "the complete transform": it is a keyframeable
@@ -53,13 +49,6 @@ describe("animatableParams", () => {
   });
 });
 
-describe("colour descriptors", () => {
-  it("fall back to each kind's own default fill — white glyphs, a black plate", () => {
-    expect(COLOR_TEXT.fallback).toEqual({ r: 255, g: 255, b: 255, a: 255 });
-    expect(COLOR_FILL.fallback).toEqual({ r: 0, g: 0, b: 0, a: 255 });
-  });
-});
-
 describe("readScaleLinked", () => {
   it("true only for an explicit true on the params view", () => {
     expect(readScaleLinked({ kind: "VideoClip", scale_linked: true } as unknown as LayerSummary["params"])).toBe(true);
@@ -74,19 +63,6 @@ describe("readParamTrack", () => {
     const params = { kind: "VideoClip", opacity: track } as unknown as LayerSummary["params"];
     expect(readParamTrack(params, "opacity")).toBe(track);
     expect(readParamTrack(params, "nope")).toBeNull();
-  });
-
-  it("the descriptor-typed reads answer the same track, each for its own value kind", () => {
-    const opacity: AnimTrack<number> = { mode: "Static", value: 0.5 };
-    const color: AnimTrack<Rgba> = { mode: "Static", value: { r: 1, g: 2, b: 3, a: 255 } };
-    const params = { kind: "Text", opacity, color } as unknown as LayerSummary["params"];
-    expect(readNumberTrack(params, OPACITY)).toBe(opacity);
-    expect(readRgbaTrack(params, COLOR_TEXT)).toBe(color);
-    // A kind that carries neither answers null on both, so a caller cannot mistake
-    // an absent track for a static one.
-    const bare = { kind: "Color" } as unknown as LayerSummary["params"];
-    expect(readNumberTrack(bare, OPACITY)).toBeNull();
-    expect(readRgbaTrack(bare, COLOR_FILL)).toBeNull();
   });
 });
 
