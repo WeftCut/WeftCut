@@ -1763,9 +1763,12 @@ mod tests {
     /// The tool's refusal message, after checking the call was refused.
     #[cfg(all(feature = "mcp", any(feature = "jobs", feature = "speech")))]
     async fn refusal(b: &Backend, tool: &str, args: serde_json::Value) -> String {
-        let reply: serde_json::Value =
-            serde_json::from_str(&b.mcp_call_tool(tool.into(), args.to_string()).await.unwrap())
-                .unwrap();
+        let reply: serde_json::Value = serde_json::from_str(
+            &b.mcp_call_tool(tool.into(), args.to_string())
+                .await
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(reply["ok"], false, "{reply}");
         reply["error"]["message"].as_str().unwrap_or("").to_string()
     }

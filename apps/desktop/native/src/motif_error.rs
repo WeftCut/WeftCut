@@ -107,7 +107,9 @@ mod tests {
             Miss | Transient | Oversize | Device | Closed => (),
         };
         let ts = include_str!("../../src/shared/motifs/errors.ts");
-        let (_, after) = ts.split_once("const CODES").expect("errors.ts declares CODES");
+        let (_, after) = ts
+            .split_once("const CODES")
+            .expect("errors.ts declares CODES");
         let (codes, _) = after.split_once("])").expect("CODES is one literal array");
         for code in [Miss, Transient, Oversize, Device, Closed] {
             let wire = code.wire();

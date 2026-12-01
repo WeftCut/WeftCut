@@ -393,4 +393,31 @@ mod tests {
             scaled_timeout_from_bytes(44 + 3_200_000) > scaled_timeout_from_bytes(44 + 320_000)
         );
     }
+
+    /// Both engines' thread flags end up within `1..=allocation`; a request
+    /// inside it is kept, and a flag without a value is left for the engine.
+    #[test]
+    fn thread_flags_clamp_to_the_admitted_allocation() {
+        let clamped = |args: &[&str]| {
+            let mut args: Vec<OsString> = args.iter().map(OsString::from).collect();
+            clamp_threads(&mut args, 4);
+            args.into_iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(clamped(&["-m", "m", "-t", "64"]), ["-m", "m", "-t", "4"]);
+        assert_eq!(
+            clamped(&["--num-threads=64", "w"]),
+            ["--num-threads=4", "w"]
+        );
+        assert_eq!(
+            clamped(&["-t", "2", "--num-threads=3"]),
+            ["-t", "2", "--num-threads=3"]
+        );
+        assert_eq!(clamped(&["-t", "0"]), ["-t", "1"]);
+        assert_eq!(clamped(&["--num-threads=0"]), ["--num-threads=1"]);
+        assert_eq!(clamped(&["-t", "many"]), ["-t", "4"]);
+        assert_eq!(clamped(&["--num-threads=x"]), ["--num-threads=4"]);
+        assert_eq!(clamped(&["-f", "w", "-t"]), ["-f", "w", "-t"]);
+    }
 }
