@@ -45,6 +45,15 @@ pub(crate) fn generous_limits() {
     .expect("limits");
 }
 
+/// A loopback port free a moment ago, for a server the test starts; a fixed
+/// port collides with whatever else the machine runs.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a free loopback port")
+        .port()
+}
+
 /// Start `program` and wait until `ready_url` answers 200 (llama-server says 503
 /// while it loads). The child dies with the returned handle.
 async fn serve(
@@ -107,16 +116,19 @@ async fn llama_server(port: u16) -> tokio::process::Child {
 #[ignore = "whisper-server, a whisper model and speech WAVs required"]
 async fn live_endpoint_whisper_server_transcribes_short_and_long_audio() {
     use crate::speech::{
-        backends::endpoint::OpenAiCompatTranscriber, split::transcribe_network,
+        backends::endpoint::OpenAiCompatTranscriber,
+        split::{piece_secs, transcribe_network, SEARCH_SECS},
         transcriber::TranscribeRequest,
+        SpeechBackend,
     };
+    let port = free_port();
     let args = [
         "-m".to_string(),
         installed("WEFTCUT_WHISPER_MODEL").display().to_string(),
         "--host".into(),
         "127.0.0.1".into(),
         "--port".into(),
-        "18080".into(),
+        port.to_string(),
         "--inference-path".into(),
         "/v1/audio/transcriptions".into(),
         "-t".into(),
@@ -125,12 +137,13 @@ async fn live_endpoint_whisper_server_transcribes_short_and_long_audio() {
     let _server = serve(
         installed("WEFTCUT_WHISPER_SERVER"),
         &args,
-        "http://127.0.0.1:18080/",
+        &format!("http://127.0.0.1:{port}/"),
         Duration::from_secs(120),
     )
     .await;
+    let piece = piece_secs(SpeechBackend::ByoEndpoint).unwrap();
     let engine = OpenAiCompatTranscriber::new(
-        "http://127.0.0.1:18080/v1/audio/transcriptions".into(),
+        format!("http://127.0.0.1:{port}/v1/audio/transcriptions"),
         None,
         None,
         None,
@@ -150,7 +163,7 @@ async fn live_endpoint_whisper_server_transcribes_short_and_long_audio() {
                 language: Some("en".into()),
                 want_word_timing: true,
             },
-            crate::speech::split::piece_secs(crate::speech::SpeechBackend::ByoEndpoint).unwrap(),
+            piece,
             &observe,
         )
         .await
@@ -190,15 +203,17 @@ async fn live_endpoint_whisper_server_transcribes_short_and_long_audio() {
             .max(1);
         assert!(pieces >= min_pieces, "{var}: {pieces} pieces");
         if min_pieces > 1 {
-            // The closing sentence sits after the first cut: shifted, not
+            // The closing sentence sits after the first cut, which lands no
+            // earlier than SEARCH_SECS before the piece length: shifted, not
             // restarted at zero.
+            let first_cut_us = ((piece - SEARCH_SECS) * 1_000_000) as i64;
             let closing = transcript
                 .segments
                 .iter()
                 .find(|s| s.text.to_lowercase().contains("pineapple"))
                 .unwrap();
             assert!(
-                closing.t_start_us > 600_000_000,
+                closing.t_start_us > first_cut_us,
                 "{var}: closing sentence at {} us",
                 closing.t_start_us
             );
@@ -208,16 +223,17 @@ async fn live_endpoint_whisper_server_transcribes_short_and_long_audio() {
 
 #[tokio::test]
 #[ignore = "llama-server, a vision model + projector and a test video required"]
-async fn live_endpoint_llama_server_describes_jpeg_frames_and_honors_timeout() {
+async fn live_endpoint_llama_server_describes_jpeg_frames() {
     use crate::vlm::{
         describer::{DescribeRequest, Focus, Language, SceneDescriber},
         endpoint::OpenAiCompatDescriber,
         frame_extract::{plan_anchors, sample_frames},
         parser::parse_raw,
-        VlmBackend, VlmError,
+        VlmBackend,
     };
     generous_limits();
-    let _server = llama_server(18081).await;
+    let port = free_port();
+    let _server = llama_server(port).await;
 
     let dir = tempfile::tempdir().unwrap();
     let anchors = plan_anchors(0, 16_000_000, 1.0);
@@ -234,32 +250,19 @@ async fn live_endpoint_llama_server_describes_jpeg_frames_and_honors_timeout() {
     assert!(frames
         .iter()
         .all(|f| f.path.extension().is_some_and(|e| e == "jpg")));
-    let request = || DescribeRequest {
-        frames: frames.clone(),
+    let request = DescribeRequest {
+        frames,
         focus: Focus::General,
         language: Language::default(),
         task: crate::vlm::Task::Timeline,
     };
-    let url = "http://127.0.0.1:18081/v1/chat/completions".to_string();
-
-    // A ceiling the server cannot meet names itself.
-    let hurried = OpenAiCompatDescriber::new(
-        url.clone(),
-        None,
-        "qwen3-vl".into(),
-        VlmBackend::ByoEndpoint,
-        Some(Duration::from_secs(1)),
-    );
-    match hurried.describe(request()).await {
-        Err(VlmError::EndpointTimeout { secs: 1, .. }) => {}
-        Err(other) => panic!("expected the 1 s endpoint timeout, got {other}"),
-        Ok(_) => panic!("a 16-frame request cannot finish within 1 s"),
-    }
-
+    // The request timeout is `vlm::endpoint`'s silent-server test, not a
+    // race against a real model here.
+    let url = format!("http://127.0.0.1:{port}/v1/chat/completions");
     let patient =
         OpenAiCompatDescriber::new(url, None, "qwen3-vl".into(), VlmBackend::ByoEndpoint, None);
     let started = Instant::now();
-    let raw = patient.describe(request()).await.expect("describe");
+    let raw = patient.describe(request).await.expect("describe");
     let segments = parse_raw(raw).expect("parse");
     println!("{} segments in {:?}", segments.len(), started.elapsed());
     for s in &segments {
@@ -288,13 +291,15 @@ async fn live_endpoint_llama_server_describes_jpeg_frames_and_honors_timeout() {
 #[ignore = "llama-server, a vision model + projector and a four-scene test video required"]
 async fn live_endpoint_describe_clip_chunks_a_long_window() {
     generous_limits();
-    let _server = llama_server(18082).await;
+    let port = free_port();
+    let server = llama_server(port).await;
     describe_four_scenes(
         "byo_endpoint",
         serde_json::json!({
-            "kind": "endpoint", "url": "http://127.0.0.1:18082/v1/chat/completions",
+            "kind": "endpoint", "url": format!("http://127.0.0.1:{port}/v1/chat/completions"),
             "model": "qwen3-vl", "frames_per_request": 16, "concurrency": 2,
         }),
+        Some(server),
     )
     .await;
 }
@@ -314,14 +319,21 @@ async fn live_local_describe_clip_chunks_a_long_window() {
             "model": installed("WEFTCUT_VLM_MODEL"),
             "mmproj": installed("WEFTCUT_VLM_MMPROJ"),
         }),
+        None,
     )
     .await;
 }
 
 /// Describe `WEFTCUT_SCENES_MP4` whole through `backend`, then assert each 16 s
-/// scene got its own prose and that the same call again is a cache hit.
+/// scene got its own prose and that the same call again is a cache hit: it
+/// samples no frame and runs no model, and with `server` stopped first, any
+/// request it sent would fail the call.
 #[cfg(feature = "mcp")]
-async fn describe_four_scenes(backend_tag: &str, backend_config: serde_json::Value) {
+async fn describe_four_scenes(
+    backend_tag: &str,
+    backend_config: serde_json::Value,
+    server: Option<tokio::process::Child>,
+) {
     use crate::state::{
         new_id, DecodeRoute, Layer, LayerParams, MediaItem, MediaKind, MediaMetadata,
         VideoClipParams,
@@ -370,15 +382,15 @@ async fn describe_four_scenes(backend_tag: &str, backend_config: serde_json::Val
         }),
         effects: Vec::new(),
     };
-    let backend = crate::napi_backend::Backend::new_for_test_with_sink(std::sync::Arc::new(
-        crate::events::VecEventSink::new(),
-    ));
+    let sink = std::sync::Arc::new(crate::events::VecEventSink::new());
+    let backend = crate::napi_backend::Backend::new_for_test_with_sink(sink.clone());
+    let backend = &backend;
     let args = serde_json::json!({
         "layer_id": layer.id.to_string(), "backend": backend_tag, "fps": 1.0,
         "layer": layer, "media": media,
         "vlm_config": { backend_tag: backend_config },
     });
-    let call = || async {
+    let call = |args: serde_json::Value| async move {
         let reply: serde_json::Value = serde_json::from_str(
             &backend
                 .mcp_call_tool("describe_clip".into(), args.to_string())
@@ -392,7 +404,7 @@ async fn describe_four_scenes(backend_tag: &str, backend_config: serde_json::Val
     };
 
     let started = Instant::now();
-    let body = call().await;
+    let body = call(args.clone()).await;
     println!("{backend_tag}: described 64 s in {:?}", started.elapsed());
     // Four chunks: longer than one request, so the run ends in a summary.
     let summary = body["summary"].as_str().expect("summary").to_string();
@@ -427,12 +439,27 @@ async fn describe_four_scenes(backend_tag: &str, backend_config: serde_json::Val
         );
     }
 
-    let started = Instant::now();
-    let again = call().await;
+    if let Some(mut server) = server {
+        server.kill().await.expect("stop the server");
+    }
+    let mut again_args = args.clone();
+    again_args["job_id"] = serde_json::json!("again");
+    let again = call(again_args).await;
     assert_eq!(again["segments"].as_array().unwrap(), segments, "cache hit");
     assert_eq!(again["summary"].as_str(), Some(summary.as_str()));
+    let work: Vec<_> = sink
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(name, p)| {
+            name == crate::events::EVENT_COMPUTE_JOB_PHASE && p["job_id"] == "again"
+        })
+        .filter_map(|(_, p)| p["phase"]["kind"].as_str().map(str::to_owned))
+        .filter(|kind| ["extracting", "loading_model", "inferring"].contains(&kind.as_str()))
+        .collect();
     assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "a cache hit sends nothing"
+        work.is_empty(),
+        "a cache hit samples and runs nothing: {work:?}"
     );
 }

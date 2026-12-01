@@ -377,7 +377,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_server_that_never_answers_trips_the_per_request_timeout() {
-        let server = serve(vec![None]).await;
+        // A silent reply for every attempt the loop may make, so a retry would
+        // be accepted and counted rather than refused.
+        let server = serve((0..MAX_RETRY_ATTEMPTS).map(|_| None).collect()).await;
         let err = send_with_retry(
             || shared_client().get(&server.url),
             Duration::from_millis(300),

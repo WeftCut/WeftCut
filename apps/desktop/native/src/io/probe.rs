@@ -556,22 +556,37 @@ mod tests {
         f.write_all(b"hello").unwrap();
         drop(f);
 
-        let (size, _mtime) = stat_file(&path).unwrap();
+        let (size, mtime) = stat_file(&path).unwrap();
         assert_eq!(size, 5);
+        let modified = std::fs::metadata(&path)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert_ne!(mtime, 0, "the unreadable-mtime fallback is not a time");
+        assert_eq!(mtime, modified);
     }
 
     #[test]
-    fn hash_is_deterministic() {
+    fn hash_is_the_blake3_of_the_contents() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("a.bin");
-        let mut f = File::create(&path).unwrap();
-        f.write_all(b"hello weftcut").unwrap();
-        drop(f);
+        std::fs::write(&path, b"hello weftcut").unwrap();
+        let facts = hash_and_stat(&path).unwrap();
+        assert_eq!(
+            facts.blake3_hex,
+            blake3::hash(b"hello weftcut").to_hex().to_string()
+        );
+        assert_eq!(facts.size, 13);
 
-        let a = hash_and_stat(&path).unwrap();
-        let b = hash_and_stat(&path).unwrap();
-        assert_eq!(a.blake3_hex, b.blake3_hex);
-        assert_eq!(a.size, 13);
+        std::fs::write(&path, b"hello weftcuT").unwrap();
+        assert_ne!(
+            hash_and_stat(&path).unwrap().blake3_hex,
+            facts.blake3_hex,
+            "one changed byte changes the hash"
+        );
     }
 
     #[test]
@@ -1009,22 +1024,15 @@ mod tests {
     /// shape with ffmpeg and assert `probe_metadata` + `detect_kind` classify
     /// it correctly. The JSON-fixture tests above pin the parsing logic; this
     /// one catches ffprobe OUTPUT drift (new field names, changed defaults).
-    /// Self-skips (whole test or per-case) when ffmpeg/an encoder is missing.
+    /// Needs the ffmpeg/ffprobe the crate resolves; only a case whose encoder
+    /// is an optional external library (libmp3lame) may be skipped, and the
+    /// skipped ones are named in every failure.
     #[test]
     fn detect_kind_against_real_ffprobe() {
         use std::process::Command as StdCommand;
-        let ffmpeg_ok = StdCommand::new("ffmpeg")
-            .arg("-version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        if !ffmpeg_ok || !ffprobe_is_installed() {
-            eprintln!("ffmpeg/ffprobe not on PATH — skipping real-probe classification");
-            return;
-        }
         let dir = TempDir::new().unwrap();
         let gen = |args: &[&str], out: &std::path::Path| -> bool {
-            StdCommand::new("ffmpeg")
+            StdCommand::new(crate::ffmpeg::ffmpeg_path())
                 .args(["-y", "-hide_banner", "-loglevel", "error"])
                 .args(args)
                 .arg(out)
@@ -1140,13 +1148,18 @@ mod tests {
                 false,
             ),
         ];
+        let mut skipped: Vec<&str> = Vec::new();
         for (name, args, kind, has_video) in derived {
             let out = dir.path().join(name);
             let argv: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
             if !gen(&argv, &out) {
-                // Encoder missing on this build (e.g. no libmp3lame) — skip
-                // the case rather than fail the suite.
-                eprintln!("ffmpeg could not generate {name} — skipping case");
+                // libmp3lame is an optional library of an ffmpeg build; every
+                // other case uses an encoder built into ffmpeg itself.
+                assert!(
+                    name.ends_with(".mp3"),
+                    "ffmpeg could not generate {name} (skipped so far: {skipped:?})"
+                );
+                skipped.push(*name);
                 continue;
             }
             cases.push((out, *kind, *has_video));
@@ -1157,17 +1170,18 @@ mod tests {
             assert_eq!(
                 meta.video.is_some(),
                 *has_video,
-                "{} video-meta presence",
+                "{} video-meta presence (skipped: {skipped:?})",
                 file.display()
             );
             assert_eq!(
                 &detect_kind(file, &meta),
                 want,
-                "{} classification (meta: video={:?} audio={:?} dur={:?})",
+                "{} classification (meta: video={:?} audio={:?} dur={:?}; skipped: {:?})",
                 file.display(),
                 meta.video.as_ref().map(|v| (&v.codec, v.nb_frames)),
                 meta.audio.as_ref().map(|a| &a.codec),
                 meta.duration_us,
+                skipped,
             );
         }
     }
