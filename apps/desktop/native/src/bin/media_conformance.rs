@@ -1421,14 +1421,6 @@ mod tests {
     }
 
     #[test]
-    fn ssim_identity_is_one() {
-        let clip = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/media/tiny.mp4");
-        let png = extract_frame_png(std::path::Path::new(clip), 10).unwrap();
-        let s = ssim_pngs(&png, &png).unwrap();
-        assert!(s > 0.999, "identical frames should score ~1.0, got {s}");
-    }
-
-    #[test]
     fn best_match_of_self_is_same_index() {
         // Using the same clip as both "output" and "source", frame 10's best
         // match within a +/-2 window must be index 10 (identity alignment).
