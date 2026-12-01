@@ -44,7 +44,6 @@ function exportedPixel(video: string, x: number, y: number) {
 }
 
 test('highlights: picker, MCP, both directions, protected shadows, undo, save/reopen and native export', async () => {
-  test.skip(process.env.WEFTCUT_E2E_NO_EXPORT === '1', 'Preview pixel readback and native export require a real GPU; verified locally');
   test.setTimeout(120_000);
   const parent = tmpDir('weftcut-highlights-');
   const png = new PNG({ width: 512, height: 128 });

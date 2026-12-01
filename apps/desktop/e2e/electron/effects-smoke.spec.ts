@@ -7,12 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { launchApp, newProject, importAndPlaceMedia, invokeCmd, summary, driveExport, tmpDir } from './helpers/driver'
 
-// Effect gates on the live compositor. Every test here is GPU-dependent, so
-// all of them are local-only (mirrors motif-export.spec.ts): the Pixi
-// BlurFilter is a no-op under the Linux headless software-GL runner
-// (xvfb/llvmpipe), so `blur` reads back byte-identical to `sharp`, and the
-// export legs need WebCodecs H.264 hardware encode. Each `test.skip` below
-// carries only what is extra for that test.
+// Effect gates on the live compositor.
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 /// Twenty solid colour patches on a 5×4 grid (384×270 px each at 1920×1080) —
@@ -116,10 +111,6 @@ function totalVariation(rgb: Buffer, w: number, h: number): number {
 }
 
 test('effects: add a blur via MCP renders + persists, undo removes it', async () => {
-  test.skip(
-    process.env.WEFTCUT_E2E_NO_EXPORT === '1',
-    'blur pixel-diff + export need a real GPU not on headless CI; verified locally',
-  )
   test.setTimeout(120_000)
   const { app, page } = await launchApp()
 
@@ -221,10 +212,6 @@ test('effects: add a blur via MCP renders + persists, undo removes it', async ()
 })
 
 test('effects: blur on a Motif layer renders + exports + undo', async () => {
-  test.skip(
-    process.env.WEFTCUT_E2E_NO_EXPORT === '1',
-    'blur pixel-diff + motif export need a real GPU not on headless CI; verified locally',
-  )
   // Two exports, each with its own 150 s liveness bound.
   test.setTimeout(420_000)
   const { app, page } = await launchApp()
@@ -321,10 +308,6 @@ test('effects: blur on a Motif layer renders + exports + undo', async () => {
 })
 
 test('effects UI: add/edit/reorder/remove a blur from the inspector panel', async () => {
-  test.skip(
-    process.env.WEFTCUT_E2E_NO_EXPORT === '1',
-    'blur pixel-diff needs a real GPU not on headless CI; verified locally',
-  )
   test.setTimeout(120_000)
   const { app, page } = await launchApp()
 
@@ -459,10 +442,6 @@ test('effects UI: add/edit/reorder/remove a blur from the inspector panel', asyn
 // both frames then travel the identical filter path (sprite → pool intermediate →
 // filter blit) and only the uniform differs, so what it isolates is the kernel.
 test('effects: sharpen rings a chart in the live preview, and amount 0 undoes it', async () => {
-  test.skip(
-    process.env.WEFTCUT_E2E_NO_EXPORT === '1',
-    'frame-diffing the live preview needs a real GPU not on headless CI; verified locally',
-  )
   test.skip(!existsSync(CHART), `chart fixture not found at ${CHART} (run: cd apps/desktop/e2e && npm run fixtures)`)
   test.setTimeout(120_000)
   const { app, page } = await launchApp()
@@ -601,10 +580,6 @@ test('effects: sharpen rings a chart in the live preview, and amount 0 undoes it
 })
 
 test('effects: chromakey keys out a green color layer; viewMatte previews the matte', async () => {
-  test.skip(
-    process.env.WEFTCUT_E2E_NO_EXPORT === '1',
-    'pixel sampling needs a real GPU not on headless CI; verified locally',
-  )
   test.setTimeout(120_000)
   const { app, page } = await launchApp()
   const parent = tmpDir('weftcut-chromakey-smoke-')

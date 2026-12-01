@@ -68,7 +68,6 @@ async function setupDesktopPick() {
 }
 
 for (const backend of ['auto', 'webgl'] as const) test(`colorpick: samples the actual effect input under grading, occlusion and transforms (${backend})`, async ({}, info) => {
-  test.skip(process.env.WEFTCUT_E2E_NO_EXPORT === '1', 'requires real GPU input readback')
   test.setTimeout(120_000)
   const { app, page } = await launchApp()
   page.on('console', message => {
@@ -166,7 +165,7 @@ for (const backend of ['auto', 'webgl'] as const) test(`colorpick: samples the a
 })
 
 test('colorpick: desktop overlay commits once, undo restores, Escape cancels @serial', async ({}, info) => {
-  test.skip(process.platform !== 'win32' || process.env.WEFTCUT_E2E_NO_EXPORT === '1',
+  test.skip(process.platform !== 'win32',
     'real interactive Windows desktop capture; other platforms need their own capture/permission gate')
   test.setTimeout(120_000)
   const { app, page, layerId, button } = await setupDesktopPick()
@@ -271,7 +270,6 @@ test('colorpick: desktop overlay commits once, undo restores, Escape cancels @se
 })
 
 test('colorpick: desktop capture failure returns to usable in-app picking @serial', async () => {
-  test.skip(process.env.WEFTCUT_E2E_NO_EXPORT === '1', 'real preview pixel extraction')
   test.setTimeout(120_000)
   const { app, page, layerId, button } = await setupDesktopPick()
   try {

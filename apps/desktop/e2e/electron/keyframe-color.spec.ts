@@ -309,12 +309,6 @@ async function addBackdrop(page: Page): Promise<void> {
 }
 
 test('colour keyframing: preview and export agree on the OkLab mix at the sampled frames', async () => {
-  // Local-only like the other export gates: the export leg needs the real
-  // GPU/WebCodecs encode path, absent on headless CI.
-  test.skip(
-    process.env.WEFTCUT_E2E_NO_EXPORT === '1',
-    'colour keyframe export leg needs a real GPU/WebCodecs encoder not on headless CI; verified locally',
-  )
   const ffmpeg = ffmpegBin()
   test.skip(ffmpeg === null, 'ffmpeg not available (set FFMPEG or run `npm run ffmpeg:fetch`) — cannot decode the export leg')
   // A cost bound, not the failure detector: `driveExport`'s stall probe is what
