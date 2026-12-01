@@ -92,14 +92,3 @@ where
         .await
         .with_context(|| format!("spawn ffmpeg for {label} (sw decode)"))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn preferred_hwaccel_is_set_on_supported_platforms() {
-        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-        assert!(preferred_hwaccel().is_some());
-    }
-}

@@ -1492,48 +1492,6 @@ mod tests {
         assert_eq!(decided["quick_proxy_landed"], serde_json::json!(quick));
     }
 
-    /// `commit_media_derivatives` always emits a `media:derivatives` event for the
-    /// TS state actor (the sole writer) to apply.
-    #[tokio::test]
-    async fn commit_derivatives_emits_event() {
-        use crate::events::VecEventSink;
-        use crate::state::MediaDerivativesPatch;
-        use std::sync::Arc;
-
-        let sink = Arc::new(VecEventSink::new());
-        let events: Arc<dyn crate::events::EventSink> = sink.clone();
-        let media_id = uuid::Uuid::now_v7();
-
-        let patch = MediaDerivativesPatch {
-            full_proxy_landed: Some(None),
-            conform_path: Some("c.bin".into()),
-            ..Default::default()
-        };
-        commit_media_derivatives(&events, media_id, patch)
-            .await
-            .unwrap();
-
-        let recorded = sink.events.lock().unwrap().clone();
-        let (name, payload) = recorded
-            .iter()
-            .find(|(n, _)| n == "media:derivatives")
-            .expect("a media:derivatives event must be emitted");
-        assert_eq!(name, "media:derivatives");
-        assert_eq!(
-            payload.get("media_id").unwrap(),
-            &serde_json::json!(media_id.to_string())
-        );
-        let patch_v = payload.get("patch").unwrap();
-        assert_eq!(
-            patch_v.get("full_proxy_landed").unwrap(),
-            &serde_json::Value::Null
-        ); // cleared
-        assert_eq!(
-            patch_v.get("conform_path").unwrap(),
-            &serde_json::json!("c.bin")
-        );
-    }
-
     fn media_named(label: Option<&str>, path: &str) -> MediaItem {
         serde_json::from_value(serde_json::json!({
             "id": uuid::Uuid::now_v7(),

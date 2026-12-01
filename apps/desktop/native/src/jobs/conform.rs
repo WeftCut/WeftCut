@@ -259,33 +259,6 @@ mod tests {
             .unwrap_or(false)
     }
 
-    /// 1-second 1 kHz MONO sine at 44.1 kHz — exercises both the resample
-    /// (44.1→48k) and the mono-stays-mono channel policy.
-    async fn make_test_audio(dest: &std::path::Path) -> Result<()> {
-        let status = Command::new("ffmpeg")
-            .args([
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=frequency=1000:duration=1",
-                "-ac",
-                "1",
-                "-ar",
-                "44100",
-            ])
-            .arg(dest)
-            .status()
-            .await?;
-        if !status.success() {
-            anyhow::bail!("fixture ffmpeg failed: {status}");
-        }
-        Ok(())
-    }
-
     fn media_for(path: PathBuf, channels: u8, hash: &str) -> MediaItem {
         MediaItem {
             id: new_id(),
@@ -371,45 +344,6 @@ mod tests {
         assert!(read_header(&path).is_err(), "torn trailing frame");
     }
 
-    #[tokio::test]
-    async fn conform_mono_roundtrip_against_real_ffmpeg() {
-        if !ffmpeg_available() {
-            eprintln!("ffmpeg not on PATH — skipping conform smoke");
-            return;
-        }
-        let tmp = TempDir::new().unwrap();
-        let cache = CacheLayout::new(tmp.path().join("cache"));
-        cache.ensure_dirs().unwrap();
-        let audio = tmp.path().join("source.wav");
-        make_test_audio(&audio).await.expect("fixture");
-
-        let path = run(&cache, &media_for(audio, 1, "deadbeef-cf"))
-            .await
-            .expect("conform");
-        assert!(cached_ok(&path));
-
-        let h = read_header(&path).expect("header");
-        assert_eq!(h.sample_rate, CONFORM_SAMPLE_RATE);
-        assert_eq!(h.channels, 1, "mono source must stay mono");
-        // 1 s at 48 kHz, resampler edge tolerance.
-        assert!(
-            (47_900..=48_100).contains(&(h.frame_count as i64)),
-            "expected ~48000 frames, got {}",
-            h.frame_count
-        );
-        // Body length must match the header exactly.
-        let len = std::fs::metadata(&path).unwrap().len();
-        assert_eq!(len, h.byte_offset_of_frame(h.frame_count));
-        // Sanity on content: a sine's max |sample| is well above silence
-        // and below clipping.
-        let bytes = std::fs::read(&path).unwrap();
-        let mut max = 0.0_f32;
-        for c in bytes[HEADER_LEN as usize..].as_chunks::<4>().0 {
-            max = max.max(f32::from_le_bytes(*c).abs());
-        }
-        assert!(max > 0.05 && max <= 1.01, "max sample {max}");
-    }
-
     /// The conform contract across the audio formats the import dialog
     /// offers (wav/mp3/flac/m4a/ogg) plus opus: every one must decode to a
     /// well-formed 48 kHz mono VCONF. The decoder is ffmpeg's auto-discovery
@@ -462,6 +396,7 @@ mod tests {
             let path = run(&cache, &media_for(src, 1, &format!("hash-{name}")))
                 .await
                 .unwrap_or_else(|e| panic!("conform {name}: {e:#}"));
+            assert!(cached_ok(&path), "{name}: conform promoted to the cache");
             let h = read_header(&path).expect("header");
             assert_eq!(h.sample_rate, CONFORM_SAMPLE_RATE, "{name}");
             assert_eq!(h.channels, 1, "{name}: mono stays mono");
