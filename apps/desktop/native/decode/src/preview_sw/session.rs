@@ -615,6 +615,22 @@ mod tests {
         "/tests/fixtures/tiny_prores.mov"
     );
     const MPEG2: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny_mpeg2.mpg");
+    /// 640x360, so its long edge clears the scaling floor at divisor 2.
+    const WIDE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/tiny_h264_640.mp4"
+    );
+
+    /// The ProRes fixture's frame step: 8 frames at 8 fps.
+    const PRORES_FRAME_US: i64 = 125_000;
+
+    /// The ProRes frames one request at `target_us` delivers: the target's
+    /// frame through the horizon.
+    fn prores_horizon(target_us: i64) -> Vec<i64> {
+        (target_us..=target_us + LOOKAHEAD_HORIZON_US)
+            .step_by(PRORES_FRAME_US as usize)
+            .collect()
+    }
 
     /// How long a test watches for a message that must not come. Only a
     /// negative reads after it: a slower machine makes the check weaker, never
@@ -643,6 +659,7 @@ mod tests {
         lease: u32,
         request_id: Option<u32>,
         pts: i64,
+        dur: i64,
         width: u32,
         height: u32,
         len: usize,
@@ -656,16 +673,17 @@ mod tests {
             DecodeMsg::Bytes {
                 lease,
                 pts_us,
+                dur_us,
                 width,
                 height,
                 format,
                 data,
                 request_id,
-                ..
             } => Seen::Frame(Frame {
                 lease,
                 request_id,
                 pts: pts_us as i64,
+                dur: dur_us as i64,
                 width,
                 height,
                 len: data.len(),
@@ -751,22 +769,29 @@ mod tests {
 
     #[test]
     fn open_reports_the_shipped_dimensions_and_honors_the_small_source_floor() {
-        // The 320x240 fixture is already at the floor, so even a ¼ request ships
-        // full size — and `open`'s reply must agree with the frames, or the
-        // renderer sizes its texture against a resolution that never arrives.
+        // `open`'s reply must agree with the frames, or the renderer sizes its
+        // texture against a resolution that never arrives. The 640x360 source
+        // halves; the 320x240 one is already at the floor, so even a quarter
+        // request ships it full size.
         let s = Arc::new(PreviewSessions::new());
-        let options = PreviewOpenOptions {
-            out_scale: OutScale::from_divisor(4),
-            ..PreviewOpenOptions::default()
-        };
-        let (info, log) = open(&s, "sc1", PRORES, options, true).unwrap();
-        assert_eq!((info.width, info.height), (320, 240));
-        s.fill_from("sc1", 0, 1).unwrap();
-        assert!(wait_for(|| !frames(&log).is_empty()), "no frame arrived");
-        s.close("sc1").unwrap();
-        let first = &frames(&log)[0];
-        assert_eq!((first.width, first.height), (info.width, info.height));
-        assert_eq!(first.len, (320 * 240) + (320 * 240 / 2));
+        for (id, path, divisor, shipped) in [
+            ("sc1", WIDE, 2, ((640 / 2) & !1, (360 / 2) & !1)),
+            ("sc2", PRORES, 4, (320, 240)),
+        ] {
+            let options = PreviewOpenOptions {
+                out_scale: OutScale::from_divisor(divisor),
+                ..PreviewOpenOptions::default()
+            };
+            let (info, log) = open(&s, id, path, options, true).unwrap();
+            assert_eq!((info.width, info.height), shipped, "{id} open reply");
+            s.fill_from(id, 0, 1).unwrap();
+            assert!(wait_for(|| !frames(&log).is_empty()), "no frame arrived");
+            s.close(id).unwrap();
+            let first = &frames(&log)[0];
+            assert_eq!((first.width, first.height), shipped, "{id} frame");
+            let (w, h) = (shipped.0 as usize, shipped.1 as usize);
+            assert_eq!(first.len, w * h + w * h / 2, "{id} NV12 length");
+        }
     }
 
     // The wired session path for the macOS copy-back lane (issue #10): the
@@ -840,10 +865,12 @@ mod tests {
         s.fill_from("m1", 800_000, 1).unwrap(); // ~frame 24, mid-GOP
         assert!(wait_for(|| !frames(&log).is_empty()), "no frame arrived");
         s.close("m1").unwrap();
-        let first = pts(&log)[0];
+        let first = frames(&log)[0].clone();
         assert!(
-            (700_000..=900_000).contains(&first),
-            "first delivered pts {first} should cover target 800_000, not the keyframe (~500_000)"
+            first.pts <= 800_000 && 800_000 < first.pts + first.dur,
+            "first delivered frame {}+{} us should cover target 800_000, not the keyframe (~500_000)",
+            first.pts,
+            first.dur
         );
     }
 
@@ -952,37 +979,77 @@ mod tests {
 
     #[test]
     fn scrub_storm_coalesces_to_latest_target() {
-        // Latest-wins drain: a queued scrub storm must NOT be served FIFO.
-        //
-        // "Exactly one burst" is not assertable — the session thread races the
-        // send loop and may serve a few drain generations. The two invariants
-        // that hold under every interleaving: (a) the LAST target's burst IS
-        // emitted, and (b) target 0 was served at most once (its low-pts frames
-        // fit inside a single burst).
-        let s = Arc::new(PreviewSessions::new());
-        let log = open_keeping_up(&s, "lw1", MPEG2);
-        // N-1 superseded requests at target 0 (burst pts ~0..135_000), then ONE
-        // final request at 800_000 (burst pts >= 700_000, proven by
-        // `long_gop_request_forward_decodes_to_target`). The two targets are
-        // distinguishable by pts range with a wide dead zone between.
-        const N: usize = 100;
-        for _ in 0..(N - 1) {
-            s.fill_from("lw1", 0, 1).unwrap();
+        // Latest-wins drain: a queued scrub storm must NOT be served FIFO. The
+        // storm is queued before the loop starts, so the first wake sees all of
+        // it. One request id throughout, alternating targets, so each request
+        // served on its own would deliver frames; the final target's burst is
+        // disjoint from theirs and runs into the end of the ~2 s material.
+        const FINAL_US: i64 = 1_700_000;
+        let shared = Arc::new(PreviewShared::new());
+        shared.newest.store(1, Ordering::Release);
+        let (tx, rx) = mpsc::channel();
+        for i in 0..99 {
+            tx.send(PreviewCmd::Request {
+                target_us: if i % 2 == 0 { 0 } else { 800_000 },
+                request_id: 1,
+            })
+            .unwrap();
         }
-        s.fill_from("lw1", 800_000, 2).unwrap();
-        // The wait only runs out if the final request is never served at all.
-        wait_for(|| pts(&log).iter().any(|&v| v >= 700_000));
-        s.close("lw1").unwrap();
-        let pts = pts(&log);
-        assert!(
-            pts.iter().any(|&v| (700_000..=900_000).contains(&v)),
-            "final target's burst missing from {pts:?}"
+        tx.send(PreviewCmd::Request {
+            target_us: FINAL_US,
+            request_id: 1,
+        })
+        .unwrap();
+        let delivered: Arc<Mutex<Vec<(i64, i64)>>> = Arc::default();
+        let ended = Arc::new(AtomicU32::new(0));
+        let (delivered2, ended2, shared2) = (
+            Arc::clone(&delivered),
+            Arc::clone(&ended),
+            Arc::clone(&shared),
         );
-        let low = pts.iter().filter(|&&v| v < 500_000).count();
+        // Hands each lease straight back, as a renderer that keeps up would.
+        let ctx = SessionCtx::for_test(Box::new(move |msg| match msg {
+            DecodeMsg::Bytes {
+                lease,
+                pts_us,
+                dur_us,
+                ..
+            } => {
+                delivered2
+                    .lock()
+                    .unwrap()
+                    .push((pts_us as i64, dur_us as i64));
+                shared2.window.release(lease);
+            }
+            DecodeMsg::End { .. } => {
+                ended2.fetch_add(1, Ordering::SeqCst);
+            }
+            _ => {}
+        }));
+        let session = thread::spawn(move || {
+            let stream = SwVideoStream::open_with_accel(
+                MPEG2,
+                SwOutFormat::Nv12,
+                DecodeAccel::Software,
+                OutScale::FULL,
+                PlaneColor::BT709_LIMITED,
+            )
+            .unwrap();
+            run_session("lw1".into(), stream, rx, ctx, shared);
+        });
+        // The channel stays open until the final burst ends: a closed one
+        // stops a request that yielded on its work slice.
+        let finished = wait_for(|| ended.load(Ordering::SeqCst) > 0);
+        drop(tx);
+        session.join().unwrap();
+        assert!(finished, "the final target's burst never reached the end");
+        let delivered = delivered.lock().unwrap();
+        assert!(!delivered.is_empty(), "the final target delivered nothing");
         assert!(
-            low <= MAX_BURST_FRAMES,
-            "target 0 was served more than once ({low} low-pts frames, one burst is at most {MAX_BURST_FRAMES}); the {} superseded requests are not being coalesced",
-            N - 1
+            delivered
+                .iter()
+                .all(|&(pts, dur)| pts + dur > FINAL_US && pts <= FINAL_US + LOOKAHEAD_HORIZON_US),
+            "a superseded request was served: {delivered:?}"
         );
     }
 
@@ -1039,19 +1106,20 @@ mod tests {
 
     #[test]
     fn one_request_fills_exactly_the_horizon() {
-        // The fixture is 8 frames at 8 fps (125 ms each), so a 500 ms horizon from
-        // target 0 is frames 0..=4 and nothing more — an exact count, no timing
-        // slack. Intra, so the seek lands on the covering frame with no prefix.
+        // An exact count, no timing slack: the fixture's frames from target 0
+        // through the horizon and nothing more. Intra, so the seek lands on the
+        // covering frame with no prefix.
+        let expected = prores_horizon(0);
         let s = Arc::new(PreviewSessions::new());
         let log = open_keeping_up(&s, "hz1", PRORES);
         s.fill_from("hz1", 0, 1).unwrap();
-        // Wait for the five, then leave time for a sixth to show.
-        wait_for(|| pts(&log).len() >= 5);
+        // Wait for the horizon, then leave time for one frame more to show.
+        wait_for(|| pts(&log).len() >= expected.len());
         thread::sleep(QUIET);
         s.close("hz1").unwrap();
         assert_eq!(
             pts(&log),
-            vec![0, 125_000, 250_000, 375_000, 500_000],
+            expected,
             "one request must deliver exactly the horizon"
         );
     }
@@ -1189,12 +1257,15 @@ mod tests {
     }
 
     /// Open `id` on the 1 s ProRes fixture with leases left to the test, and
-    /// fill its window: request 1 at 0 takes the five frames of its horizon,
+    /// fill its window: request 1 at 0 takes the frames of its horizon,
     /// request 2 at 500 ms the rest of the window. Returns the log.
     fn open_with_a_full_window(s: &Arc<PreviewSessions>, id: &str) -> Log {
         let (_, log) = open(s, id, PRORES, PreviewOpenOptions::default(), false).unwrap();
         s.fill_from(id, 0, 1).unwrap();
-        assert!(wait_for(|| frames(&log).len() == 5), "request 1's horizon");
+        assert!(
+            wait_for(|| frames(&log).len() == prores_horizon(0).len()),
+            "request 1's horizon"
+        );
         s.fill_from(id, 500_000, 2).unwrap();
         assert!(
             wait_for(|| frames(&log).len() == WINDOW_FRAMES as usize),
@@ -1295,7 +1366,10 @@ mod tests {
         let s = Arc::new(PreviewSessions::new());
         let log = open_keeping_up(&s, "r1", PRORES);
         s.fill_from("r1", 0, 7).unwrap();
-        assert!(wait_for(|| frames(&log).len() == 5), "request 7's horizon");
+        assert!(
+            wait_for(|| frames(&log).len() == prores_horizon(0).len()),
+            "request 7's horizon"
+        );
         s.fill_from("r1", 250_000, 8).unwrap();
         assert!(
             wait_for(|| frames(&log).iter().any(|f| f.request_id == Some(8))),
