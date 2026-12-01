@@ -529,15 +529,18 @@ mod tests {
         assert!(matches!(err, SpeechError::MissingKey { .. }));
     }
 
+    /// With nothing selected and nothing configured, the refusal names the
+    /// Settings remedy and offers no engine to name in `backend`.
     #[test]
-    fn no_provider_message_names_both_remedies() {
-        // Acceptance #1: the message the tool layer surfaces when nothing can
-        // run must name the Settings remedy.
+    fn no_selection_and_nothing_configured_refuses_with_the_settings_remedy_only() {
         let Err(err) = resolve_selected_transcriber(None, &HashMap::new()) else {
             panic!("nothing configured must not resolve");
         };
+        assert!(
+            err.starts_with("no transcription model is selected"),
+            "{err}"
+        );
         assert!(err.contains(NO_TRANSCRIBER_CONFIGURED_REMEDY), "{err}");
-        assert!(NO_TRANSCRIBER_CONFIGURED_REMEDY.contains("Settings"));
-        assert!(NO_TRANSCRIBER_CONFIGURED_REMEDY.contains("model"));
+        assert!(!err.contains("`backend:"), "no engine is ready: {err}");
     }
 }
