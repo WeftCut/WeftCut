@@ -363,16 +363,20 @@ fn best_match_index(out_png: &[u8], source: &Path, center: u64, window: u64) -> 
 
 const AUDIO_SAMPLE_RATE: f64 = 48000.0;
 
-/// Decode `mp4`'s audio to mono f32 PCM at 48 kHz via ffmpeg (edit list
-/// applied, so AAC priming is compensated at the decoder). Returns samples in [-1,1].
-fn extract_audio_pcm(mp4: &Path) -> Result<Vec<f32>> {
-    if !mp4.exists() {
-        anyhow::bail!("mp4 not found: {}", mp4.display());
+/// Decode `media`'s audio to interleaved f32 PCM via ffmpeg (edit list
+/// applied, so AAC priming is compensated at the decoder). `layout` holds the
+/// channel/rate args; empty keeps the file's own channels and rate. Returns
+/// samples in [-1,1].
+fn decode_audio_f32(media: &Path, layout: &[&str]) -> Result<Vec<f32>> {
+    if !media.exists() {
+        anyhow::bail!("media not found: {}", media.display());
     }
     let out = Command::new(ffmpeg_path())
         .args(["-hide_banner", "-nostats", "-loglevel", "error", "-i"])
-        .arg(mp4)
-        .args(["-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", "-"])
+        .arg(media)
+        .arg("-vn")
+        .args(layout)
+        .args(["-f", "f32le", "-"])
         .stdin(Stdio::null())
         .stderr(Stdio::piped())
         .output()
@@ -380,7 +384,7 @@ fn extract_audio_pcm(mp4: &Path) -> Result<Vec<f32>> {
     if !out.status.success() {
         anyhow::bail!(
             "ffmpeg audio decode failed for {}: {}",
-            mp4.display(),
+            media.display(),
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
@@ -389,9 +393,21 @@ fn extract_audio_pcm(mp4: &Path) -> Result<Vec<f32>> {
         pcm.push(f32::from_le_bytes(*chunk));
     }
     if pcm.is_empty() {
-        anyhow::bail!("no audio samples decoded from {}", mp4.display());
+        anyhow::bail!("no audio samples decoded from {}", media.display());
     }
     Ok(pcm)
+}
+
+/// Mono at 48 kHz: the envelope and tone analyses read one signal.
+fn extract_audio_pcm(mp4: &Path) -> Result<Vec<f32>> {
+    decode_audio_f32(mp4, &["-ac", "1", "-ar", "48000"])
+}
+
+/// Every channel as the file holds it, for the sample peak. A downmix cannot
+/// stand in: ffmpeg folds in-phase L and R at 0.707 each, which reads 3.01 dB
+/// over either channel.
+fn extract_audio_pcm_every_channel(media: &Path) -> Result<Vec<f32>> {
+    decode_audio_f32(media, &[])
 }
 
 const AUDIO_BASE_HZ: f64 = 400.0;
@@ -584,9 +600,12 @@ fn rms_window(pcm: &[f32], sr: f64, t_s: f64, win_s: f64) -> f64 {
 /// Windowed-RMS envelope assertions against analytic expectations. The
 /// reference level is the file's LOUDEST 100 ms window (hop = 50 ms), so
 /// deltas are gain-staging-independent; the deterministic Rust mixer makes
-/// ±1.5 dB a comfortable bound even through AAC.
+/// ±1.5 dB a comfortable bound even through AAC. `pcm` is the mono signal the
+/// windows read; the sample peak comes from `every_channel` (see
+/// `extract_audio_pcm_every_channel`).
 fn analyze_audio_envelope(
     pcm: &[f32],
+    every_channel: &[f32],
     expects: &[EnvelopeExpect],
     peak_max_dbfs: Option<f64>,
 ) -> EnvelopeReport {
@@ -614,7 +633,7 @@ fn analyze_audio_envelope(
         })
         .collect();
 
-    let peak = pcm.iter().fold(0.0f32, |m, &s| m.max(s.abs())) as f64;
+    let peak = every_channel.iter().fold(0.0f32, |m, &s| m.max(s.abs())) as f64;
     let peak_dbfs = db(peak);
     let peak_ceiling_pass = peak_max_dbfs.map(|max| peak_dbfs <= max);
 
@@ -631,28 +650,7 @@ fn analyze_audio_envelope(
 
 /// Decode STEREO f32 PCM at 48 kHz (interleaved L R L R …).
 fn extract_audio_pcm_stereo(mp4: &Path) -> Result<Vec<f32>> {
-    if !mp4.exists() {
-        anyhow::bail!("mp4 not found: {}", mp4.display());
-    }
-    let out = Command::new(ffmpeg_path())
-        .args(["-hide_banner", "-nostats", "-loglevel", "error", "-i"])
-        .arg(mp4)
-        .args(["-vn", "-ac", "2", "-ar", "48000", "-f", "f32le", "-"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .context("spawn ffmpeg (stereo audio)")?;
-    if !out.status.success() {
-        anyhow::bail!(
-            "ffmpeg stereo decode failed for {}: {}",
-            mp4.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    let mut pcm = Vec::with_capacity(out.stdout.len() / 4);
-    for chunk in out.stdout.as_chunks::<4>().0 {
-        pcm.push(f32::from_le_bytes(*chunk));
-    }
+    let pcm = decode_audio_f32(mp4, &["-ac", "2", "-ar", "48000"])?;
     if pcm.len() < 4 {
         anyhow::bail!("no stereo audio decoded from {}", mp4.display());
     }
@@ -1075,9 +1073,13 @@ fn main() -> std::process::ExitCode {
                 return std::process::ExitCode::from(2);
             }
         };
-        return match extract_audio_pcm(Path::new(&output)) {
-            Ok(pcm) => {
-                let report = analyze_audio_envelope(&pcm, &expects, peak_max);
+        let output = Path::new(&output);
+        let decoded = extract_audio_pcm(output).and_then(|pcm| {
+            extract_audio_pcm_every_channel(output).map(|every_channel| (pcm, every_channel))
+        });
+        return match decoded {
+            Ok((pcm, every_channel)) => {
+                let report = analyze_audio_envelope(&pcm, &every_channel, &expects, peak_max);
                 println!("{}", serde_json::to_string_pretty(&report).unwrap());
                 if report.pass {
                     std::process::ExitCode::SUCCESS
@@ -1244,7 +1246,7 @@ mod tests {
                 expect_rms_db_delta: 0.0,
             }, // unity
         ];
-        let r = analyze_audio_envelope(&pcm, &expects, None);
+        let r = analyze_audio_envelope(&pcm, &pcm, &expects, None);
         assert!(
             r.pass,
             "fade-in envelope should pass: {}",
@@ -1259,7 +1261,7 @@ mod tests {
             t_s: 0.25,
             expect_rms_db_delta: 0.0,
         }];
-        let r = analyze_audio_envelope(&pcm, &expects, None);
+        let r = analyze_audio_envelope(&pcm, &pcm, &expects, None);
         assert!(!r.pass, "−12 dB window asserted as unity must fail");
     }
 
@@ -1270,12 +1272,35 @@ mod tests {
             t_s: 1.5,
             expect_rms_db_delta: 0.0,
         }];
-        let ok = analyze_audio_envelope(&pcm, &expects, Some(-0.9));
+        let ok = analyze_audio_envelope(&pcm, &pcm, &expects, Some(-0.9));
         assert_eq!(ok.peak_ceiling_pass, Some(true));
         assert!(ok.pass);
-        let too_low = analyze_audio_envelope(&pcm, &expects, Some(-3.0));
+        let too_low = analyze_audio_envelope(&pcm, &pcm, &expects, Some(-3.0));
         assert_eq!(too_low.peak_ceiling_pass, Some(false));
         assert!(!too_low.pass);
+    }
+
+    #[test]
+    fn envelope_peak_reads_the_channels_not_the_downmix() {
+        // Identical L and R peaking at 0.8, and the mono signal ffmpeg folds
+        // them into (0.707 each), which peaks 3.01 dB higher.
+        let channel = fade_in_sine();
+        let every_channel: Vec<f32> = channel.iter().flat_map(|&s| [s, s]).collect();
+        let downmix: Vec<f32> = channel
+            .iter()
+            .map(|&s| s * 2.0 * std::f32::consts::FRAC_1_SQRT_2)
+            .collect();
+        let expects = vec![EnvelopeExpect {
+            t_s: 1.5,
+            expect_rms_db_delta: 0.0,
+        }];
+        let r = analyze_audio_envelope(&downmix, &every_channel, &expects, Some(-1.0));
+        assert!(
+            (r.peak_dbfs - db(0.8)).abs() < 0.01,
+            "peak {} dBFS",
+            r.peak_dbfs
+        );
+        assert_eq!(r.peak_ceiling_pass, Some(true));
     }
 
     #[test]

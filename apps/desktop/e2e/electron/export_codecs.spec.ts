@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { analyze } from '../lib/analyze.mjs'
-import { launchApp, tmpDir, newProject, driveExport, exportSsimFloor } from './helpers/driver'
+import { launchApp, tmpDir, newProject, driveExport, exportSsimFloor, exportSsimFloorOverridden } from './helpers/driver'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const MEDIA_DIR = process.env.WEFTCUT_TEST_MEDIA || path.resolve(__dirname, '../fixtures/media')
@@ -176,7 +176,8 @@ test.describe('multi-codec export smoke (Electron)', () => {
   // AV1, pinned `encoderEngine:'webcodecs'` (WebCodecs sw encode → ffmpeg
   // mux_export) — why the pin: see AV1_SETTINGS.
   // Source: test_1080p_30fps_6s.mp4 (the short standard fixture, always present).
-  // Asserts: export completes, output is frame-aligned with SSIM ≥ exportSsimFloor().
+  // Asserts: export completes, codec shape, frame alignment; SSIM ≥
+  // exportSsimFloor() only on legs without their own floor (see below).
   // Deliberately does NOT assert the explicit bt709/limited color 4-tuple —
   // that's the native sink's contract; the WebCodecs/mux_export lane relies
   // on implicit/inferred tags instead.
@@ -201,16 +202,35 @@ test.describe('multi-codec export smoke (Electron)', () => {
       )
       expect(existsSync(OUTPUT), 'AV1 output file must exist').toBe(true)
 
-      // Codec-shape smoke: verify the output is actually AV1.
-      const st = probeVideoStream(OUTPUT, 'codec_name')
-      console.log('[e2e] AV1 output stream:', JSON.stringify(st))
+      // Codec shape: an 8-bit 4:2:0 AV1 stream holding every source frame
+      // over the source's span (within one frame period of the 30 fps canvas).
+      const st = probeVideoStream(OUTPUT, 'codec_name,pix_fmt,nb_frames,duration')
+      const src = probeVideoStream(SOURCE, 'nb_frames,duration')
+      console.log('[e2e] AV1 output stream:', JSON.stringify(st), 'source:', JSON.stringify(src))
       expect(st.codec_name).toBe('av1')
+      expect(st.pix_fmt).toBe('yuv420p')
+      expect(Number(src.nb_frames), 'the source reports its frame count').toBeGreaterThan(0)
+      expect(Number(st.nb_frames), 'every source frame is in the file').toBe(Number(src.nb_frames))
+      expect(Math.abs(Number(st.duration) - Number(src.duration)), 'the file spans the source').toBeLessThanOrEqual(1 / 30)
 
-      // Frame alignment + the leg's export SSIM floor, which catches a gross
-      // decode/composite regression (a colour-matrix mismatch scored ~0.47).
-      const report = analyze({ output: OUTPUT, source: SOURCE, samples: [30, 150], ssimMin: exportSsimFloor() })
+      // Frame alignment always. SSIM gates only where a floor exists for AV1
+      // on this leg: the default floor on real-GPU legs. A leg's own
+      // WEFTCUT_E2E_SSIM_FLOOR was measured on the H.264 gates (e2e/README.md
+      // § Export SSIM floors), so there the SSIM is reported, not gated.
+      const floor = exportSsimFloor()
+      const report = analyze({ output: OUTPUT, source: SOURCE, samples: [30, 150], ssimMin: floor })
       console.log('[e2e] AV1 conformance report:', JSON.stringify(report))
-      expect(report.pass, JSON.stringify(report)).toBe(true)
+      await test.info().attach('av1-conformance.json', { body: JSON.stringify(report, null, 2), contentType: 'application/json' })
+      const misaligned = report.samples.filter((s: any) => !s.aligned)
+      expect(misaligned, JSON.stringify(misaligned)).toHaveLength(0)
+      if (exportSsimFloorOverridden()) {
+        test.info().annotations.push({
+          type: 'ssim-ungated',
+          description: `AV1 SSIM ${report.samples.map((s: any) => s.ssim).join(', ')}: no AV1 floor for this leg`,
+        })
+      } else {
+        expect(report.pass, JSON.stringify(report)).toBe(true)
+      }
     } finally {
       await app.close()
     }

@@ -146,8 +146,15 @@ export function tmpDir(prefix: string): string {
 /// ±1-2 LSB, SSIM-visible but PSNR-flat) overrides it to its measured healthy
 /// baseline minus margin via WEFTCUT_E2E_SSIM_FLOOR — see e2e/README.md.
 export function exportSsimFloor(dflt = 0.8): number {
+  return exportSsimFloorOverridden() ? Number(process.env.WEFTCUT_E2E_SSIM_FLOOR) : dflt
+}
+
+/// Whether this leg sets its own WEFTCUT_E2E_SSIM_FLOOR. The leg floors were
+/// measured on the H.264 gates only, so a codec those gates do not cover has
+/// no calibrated floor on such a leg.
+export function exportSsimFloorOverridden(): boolean {
   const v = Number(process.env.WEFTCUT_E2E_SSIM_FLOOR)
-  return Number.isFinite(v) && v > 0 ? v : dflt
+  return Number.isFinite(v) && v > 0
 }
 
 /// Same calibration idea for the color gates' per-channel error ceiling: the
