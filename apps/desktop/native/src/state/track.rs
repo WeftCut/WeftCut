@@ -35,7 +35,7 @@ pub struct Track {
     /// `ARoll`, B-roll → `BRoll`); a role-stamped track carries no stored
     /// `label`, its name deriving from the role instead (`docs/data-model.md#track`). The
     /// `AudioA`/`AudioB` variants stamp the audio side of a roll pair (see
-    /// `TrackRole::paired`). `None` for every track created afterwards.
+    /// `TrackRole`). `None` for every track created afterwards.
     #[serde(default)]
     pub role: Option<TrackRole>,
     /// `true` marks a track as NOT part of the reserved skeleton, which is
@@ -103,44 +103,9 @@ pub enum TrackRole {
     Caption,
 }
 
-impl TrackRole {
-    /// The audio role paired with a video role, and vice versa. Used by the
-    /// link-fanout path when a layer is dragged across the V/A boundary
-    /// onto an A or B track.
-    /// Caption has no audio pair; it maps to itself so callers that always
-    /// call `paired()` don't have to special-case it.
-    pub fn paired(self) -> Self {
-        match self {
-            TrackRole::ARoll => TrackRole::AudioA,
-            TrackRole::BRoll => TrackRole::AudioB,
-            TrackRole::AudioA => TrackRole::ARoll,
-            TrackRole::AudioB => TrackRole::BRoll,
-            TrackRole::Caption => TrackRole::Caption,
-        }
-    }
-
-    /// True for the two video-side roles. Used by the importer + UI filter.
-    pub fn is_video(self) -> bool {
-        matches!(self, TrackRole::ARoll | TrackRole::BRoll)
-    }
-
-    /// True only for `Caption` tracks. Keyed on by the subtitle import path
-    /// and any UI / MCP surface that needs to locate the caption lane.
-    pub fn is_caption(self) -> bool {
-        matches!(self, TrackRole::Caption)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn caption_role_is_not_video_and_reports_caption() {
-        assert!(TrackRole::Caption.is_caption());
-        assert!(!TrackRole::Caption.is_video());
-        assert!(!TrackRole::ARoll.is_caption());
-    }
 
     /// Old `.vproj` JSON (written before muted/solo existed) must load
     /// with both flags defaulting to false.

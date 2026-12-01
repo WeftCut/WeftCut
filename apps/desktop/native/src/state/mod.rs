@@ -17,7 +17,6 @@ pub mod composition;
 pub mod decode_route;
 pub mod effect;
 pub mod ids;
-pub mod keyframe_edits;
 pub mod layer;
 pub mod link;
 pub mod marker;
@@ -50,7 +49,7 @@ pub use layer::{
     LayerParams, MotifParams, Outline, Shadow, TextAlign, TextAnimPreset, TextParams, VAlign,
     VideoClipParams,
 };
-pub use link::{index_links, Link};
+pub use link::Link;
 pub use marker::Marker;
 pub use media::{
     AudioStreamMeta, MediaItem, MediaKind, MediaMetadata, ProxyRecipe, VideoStreamMeta,
