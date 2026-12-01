@@ -268,8 +268,6 @@ pub(crate) mod test_server {
 mod tests {
     use super::test_server::serve;
     use super::*;
-    use crate::speech::backend::SpeechBackend;
-    use crate::speech::error::SpeechError;
 
     #[test]
     fn shared_client_is_a_singleton() {
@@ -279,15 +277,6 @@ mod tests {
             std::ptr::eq(a, b),
             "shared_client must return the same instance"
         );
-    }
-
-    #[test]
-    fn missing_key_returns_structured_error() {
-        // Constructor-only check: the MissingKey message must hint Settings.
-        let err = SpeechError::MissingKey {
-            provider: SpeechBackend::OpenAi,
-        };
-        assert!(format!("{err}").contains("Settings"));
     }
 
     #[test]

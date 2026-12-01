@@ -575,27 +575,6 @@ mod tests {
     }
 
     #[test]
-    fn detect_kind_falls_back_to_extension() {
-        let empty = MediaMetadata::default();
-        assert_eq!(
-            detect_kind(Path::new("/x/movie.mov"), &empty),
-            MediaKind::Video
-        );
-        assert_eq!(
-            detect_kind(Path::new("/x/song.mp3"), &empty),
-            MediaKind::Audio
-        );
-        assert_eq!(
-            detect_kind(Path::new("/x/poster.png"), &empty),
-            MediaKind::Image
-        );
-        assert_eq!(
-            detect_kind(Path::new("/x/captions.srt"), &empty),
-            MediaKind::Subtitle
-        );
-    }
-
-    #[test]
     fn stream_duration_overrides_shorter_format_duration() {
         // H.264 with 2-frame B-reorder offset: mvhd duration (`format`)
         // is 10s but the sample table extends to ~10.067s. Probe should
@@ -1000,18 +979,22 @@ mod tests {
     fn detect_kind_extension_fallback_full_matrix() {
         let empty = MediaMetadata::default();
         let cases: &[(&str, MediaKind)] = &[
+            ("/x/a.mov", MediaKind::Video),
             ("/x/a.m4v", MediaKind::Video),
             ("/x/a.webm", MediaKind::Video),
+            ("/x/a.mp3", MediaKind::Audio),
             ("/x/a.opus", MediaKind::Audio),
             ("/x/a.m4a", MediaKind::Audio),
             ("/x/a.flac", MediaKind::Audio),
             ("/x/a.ogg", MediaKind::Audio),
+            ("/x/a.png", MediaKind::Image),
             ("/x/a.webp", MediaKind::Image),
             ("/x/a.bmp", MediaKind::Image),
             ("/x/a.tiff", MediaKind::Image),
             ("/x/a.gif", MediaKind::Image),
             ("/x/a.avif", MediaKind::Image),
             ("/x/a.apng", MediaKind::Image),
+            ("/x/a.srt", MediaKind::Subtitle),
             ("/x/a.ass", MediaKind::Subtitle),
             ("/x/a.vtt", MediaKind::Subtitle),
             ("/x/a.unknown-ext", MediaKind::Video),
