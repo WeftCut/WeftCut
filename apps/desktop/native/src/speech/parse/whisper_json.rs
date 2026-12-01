@@ -208,11 +208,22 @@ mod tests {
         assert_eq!(words[1].t_end_us, 2_000_000); // extended by the "." token
     }
 
+    /// A marker between two pieces of one word carries no leading space, so it
+    /// would read as a continuation; it is skipped instead of glued in.
     #[test]
     fn skips_internal_marker_tokens() {
-        let t = WhisperJsonParser.parse(SAMPLE).expect("parse");
-        // The [_BEG_] marker must not become a word.
-        assert!(t.segments[0].words.iter().all(|w| !w.text.contains("[_")));
+        let json = r#"{"transcription":[{"offsets":{"from":0,"to":900},"text":" Hello","tokens":[
+            {"text":" Hel","offsets":{"from":0,"to":400}},
+            {"text":"[_TT_50]","offsets":{"from":1000,"to":1000}},
+            {"text":"lo","offsets":{"from":400,"to":900}}
+        ]}]}"#;
+        let t = WhisperJsonParser.parse(json).expect("parse");
+        let words: Vec<_> = t.segments[0]
+            .words
+            .iter()
+            .map(|w| (w.text.as_str(), w.t_start_us, w.t_end_us))
+            .collect();
+        assert_eq!(words, [("Hello", 0, 900_000)]);
     }
 
     #[test]
