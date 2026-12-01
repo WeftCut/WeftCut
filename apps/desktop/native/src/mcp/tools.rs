@@ -1107,10 +1107,7 @@ mod tests {
         // smallest, 0.09.
         let peaks: Vec<f32> = (0..100).map(|i| i as f32 / 100.0).collect();
         let floor = noise_floor_p10(&peaks, 0, 1_000_000, 100, 1);
-        assert!(
-            (floor - 0.1).abs() < 0.02,
-            "P10 of a 0..1 ramp should sit near 0.1, got {floor}"
-        );
+        assert_eq!(floor, 9.0 / 100.0, "a rank one off lands on a neighbour");
     }
 
     #[cfg(feature = "jobs")]
@@ -1284,8 +1281,9 @@ mod tests {
             .await
             .expect_err("a minimum the bridge would swallow is refused");
         assert!(
-            err.message
-                .starts_with("min_pause_us 80000 must be above 80000"),
+            err.message.starts_with(&format!(
+                "min_pause_us {PAUSE_BRIDGE_US} must be above {PAUSE_BRIDGE_US}"
+            )),
             "{}",
             err.message
         );
@@ -1298,7 +1296,10 @@ mod tests {
     #[cfg(feature = "jobs")]
     #[test]
     fn pause_levels_convert_between_dbfs_and_amplitude() {
-        assert!((amp_from_db(DEFAULT_PAUSE_THRESHOLD_DB) - 0.019_95).abs() < 1e-4);
+        assert!((amp_from_db(-20.0) - 0.1).abs() < 1e-6);
+        for db in [-48.0, DEFAULT_PAUSE_THRESHOLD_DB, -20.0, -6.0, 0.0] {
+            assert_eq!(db_from_amp(amp_from_db(db)), Some(db), "{db} dBFS");
+        }
         assert_eq!(db_from_amp(0.0), None);
         assert_eq!(db_from_amp(1.0), Some(0.0));
         assert_eq!(db_from_amp(0.004), Some(-48.0));
@@ -1320,7 +1321,6 @@ mod tests {
         let mut amps = vec![0.5f32; 200];
         amps[25..75].fill(0.004);
         write_test_peaks(&fx_peaks, &amps).await;
-        assert_eq!(25 * TEST_US_PER_PEAK, 500_000);
 
         let layer = audio_layer(0, 2_000_000);
         let result = detect_pauses(
@@ -1341,14 +1341,14 @@ mod tests {
             serde_json::from_str(v["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(body["peaks_source"], "fx");
         assert_eq!(body["pauses"].as_array().unwrap().len(), 1);
-        assert_eq!(body["pauses"][0]["t_start_us"], 500_000);
-        assert_eq!(body["pauses"][0]["t_end_us"], 1_500_000);
+        assert_eq!(body["pauses"][0]["t_start_us"], 25 * TEST_US_PER_PEAK);
+        assert_eq!(body["pauses"][0]["t_end_us"], 75 * TEST_US_PER_PEAK);
         let floor = body["noise_floor_db"]
             .as_f64()
             .expect("a floor is reported");
-        assert!(
-            (floor + 48.0).abs() < 1.0,
-            "the floor is the room tone, not the speech over it; got {floor}"
+        assert_eq!(
+            floor, -48.0,
+            "the floor is the room tone, not the speech over it"
         );
 
         // An override that is not on disk falls back to the raw path, which
@@ -1497,24 +1497,26 @@ mod tests {
             stats,
             events: stats,
         };
-        let whole = ShotReport {
+        // Only the sampled sidecar carries a brightness, so a null one in the
+        // answer says which sidecar the call read.
+        let whole = |brightness| ShotReport {
             shots: vec![Shot {
                 index: 0,
                 t_start_us: 0,
                 t_end_us: 20_000_000,
                 keyframe_t_us: 10_000_000,
-                brightness: None,
+                brightness,
                 motion: None,
                 sharpness: None,
                 flags: Vec::new(),
             }],
             cut_scores: Vec::new(),
         };
-        for stats in [false, true] {
+        for (stats, brightness) in [(false, None), (true, Some(0.5))] {
             let path = b
                 .cache
                 .shot(&shot::cache_key(&hash, "orig", &shot_of(stats)));
-            shot::write_json_atomic(&path, &whole, "shot report")
+            shot::write_json_atomic(&path, &whole(brightness), "shot report")
                 .await
                 .unwrap();
         }
@@ -1578,9 +1580,10 @@ mod tests {
         assert_eq!(got["shots"][0]["src_start_us"], 4_000_000);
         assert!(got["shots"][0]["brightness"].is_null(), "no per-shot stats");
 
-        // The default passes leave spans out of the answer.
+        // The default passes sample the shots and leave spans out of the answer.
         let got = body(analyze_clip(&b, args(None, None)).await.unwrap());
         assert!(got.get("spans").is_none(), "{got}");
+        assert_eq!(got["shots"][0]["brightness"], 0.5);
 
         let err = analyze_clip(&b, args(None, Some(250_000)))
             .await
@@ -1590,7 +1593,8 @@ mod tests {
             "{}",
             err.message
         );
-        for step in [99_999, 10_000_001] {
+        let range = &shot::SPAN_STEP_RANGE_US;
+        for step in [range.start() - 1, range.end() + 1] {
             let err = analyze_clip(&b, args(Some(vec![ShotPass::Spans]), Some(step)))
                 .await
                 .expect_err("step_us out of range");
@@ -1696,7 +1700,8 @@ mod tests {
     }
 
     /// M7: pooled media is described and scanned without a layer — the whole
-    /// item by default, no mapping; a layer of another media is refused.
+    /// item by default, no mapping; a media id the host did not inject is
+    /// refused.
     #[cfg(feature = "speech")]
     #[test]
     fn media_addressed_targets_cover_the_whole_item_without_a_mapping() {
@@ -1724,6 +1729,50 @@ mod tests {
                 .err()
                 .expect("a media id the host did not inject is not in the pool");
         assert!(err.message.starts_with("a.media"), "{}", err.message);
+    }
+
+    /// A layer and a media id that disagree are refused, not resolved to
+    /// either one.
+    #[cfg(feature = "speech")]
+    #[test]
+    fn a_layer_of_another_media_is_refused() {
+        use crate::state::{Transform, VideoClipParams};
+        let mut media = audio_media("layer-video");
+        media.kind = crate::state::MediaKind::Video;
+        let mut layer = audio_layer(0, 2_000_000);
+        layer.params = LayerParams::VideoClip(VideoClipParams {
+            timing: Default::default(),
+            media: media.id,
+            src_in_us: 0,
+            src_out_us: 2_000_000,
+            transform: Transform::default(),
+            opacity: Default::default(),
+            crop: None,
+            flip_h: false,
+            flip_v: false,
+            blend_mode: Default::default(),
+            fade_in_us: 0,
+            fade_out_us: 0,
+        });
+        let layer_id = layer.id.to_string();
+        let other = crate::state::new_id().to_string();
+        let err = resolve_video_target(
+            Some(&other),
+            Some(&layer_id),
+            Some(&layer),
+            Some(&media),
+            "analyze_clip",
+            "a.",
+        )
+        .err()
+        .expect("a layer of another media is refused");
+        assert_eq!(
+            err.message,
+            format!(
+                "a.layer {layer_id} plays media {}, not a.media_id {other}",
+                media.id
+            )
+        );
     }
 
     // Subtitle cue-shift + parse coverage lives in the subtitles module tests +
@@ -3465,15 +3514,20 @@ echo '[{"t_start": 0.5, "t_end": 1.5, "text": "a test pattern", "tags": ["patter
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn describe_refuses_a_window_over_the_frame_cap_before_any_work() {
-        // 4000 s at 1 fps: 4000 frames, over the 3600 a call may sample.
-        let Some(t) = endpoint(vec![answer("never")], 4_000_000_000, 1).await else {
+        use crate::vlm::frame_extract::MAX_FRAMES_PER_CALL;
+        // At 1 fps a second is a frame: 400 s past the cap is 400 frames over it.
+        let frames = MAX_FRAMES_PER_CALL + 400;
+        let Some(t) = endpoint(vec![answer("never")], frames as i64 * 1_000_000, 1).await else {
             return;
         };
         let reply = call(&t.backend, "describe_clip", &t.args).await;
         assert_eq!(reply["ok"], false, "{reply}");
         let message = reply.to_string();
-        assert!(message.contains("4000 frames"), "{message}");
-        assert!(message.contains("at most 3600 s"), "{message}");
+        assert!(message.contains(&format!("{frames} frames")), "{message}");
+        assert!(
+            message.contains(&format!("at most {MAX_FRAMES_PER_CALL} s")),
+            "{message}"
+        );
         assert_eq!(t.server.hits(), 0);
     }
 }
@@ -3567,6 +3621,19 @@ mod voiceover_placement_tests {
             "{}",
             err.message
         );
+
+        // Synthesis with a project open, so the selection is what it lacks.
+        let ws = TempDir::new().unwrap();
+        let b = Backend::new_for_test(std::sync::Arc::new(crate::events::VecEventSink::new()));
+        b.workspace.set(ws.path().to_path_buf());
+        let args: SynthesizeSpeechArgs = serde_json::from_value(serde_json::json!({
+            "text": "hello", "voice": "alloy",
+            "speech_config": { "openai": { "kind": "api_key", "key": "sk-x" } }
+        }))
+        .unwrap();
+        let err = synthesize_speech_audio(&b, &args).await.unwrap_err();
+        assert!(matches!(err.code, McpErrorCode::InvalidRequest), "{err:?}");
+        assert_eq!(err.message, speech::NO_VOICEOVER_SELECTED);
     }
 
     /// ElevenLabs runs the model the host injects, so one it does not list
@@ -3630,5 +3697,10 @@ mod voiceover_placement_tests {
                 .unwrap();
         let err = synthesize_speech_audio(&b, &args).await.unwrap_err();
         assert!(matches!(err.code, McpErrorCode::InvalidRequest), "{err:?}");
+        assert!(
+            err.message.starts_with("no project is open"),
+            "{}",
+            err.message
+        );
     }
 }
