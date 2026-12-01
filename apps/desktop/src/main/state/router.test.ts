@@ -100,7 +100,7 @@ const SRC = fileURLToPath(new URL('../../', import.meta.url))
 function sources(dir: string): Array<[string, string]> {
   return readdirSync(join(SRC, dir), { recursive: true, encoding: 'utf8' })
     .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
-    .map((f) => [`${dir}/${f}`, readFileSync(join(SRC, dir, f), 'utf8')])
+    .map((f) => [`${dir}/${f.replaceAll('\\', '/')}`, readFileSync(join(SRC, dir, f), 'utf8')])
 }
 
 /** The channel names the renderer passes to `invoke` / `invokeRaw`: a string
