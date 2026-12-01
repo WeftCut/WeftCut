@@ -27,9 +27,13 @@ import {
   workspaceDir,
   type AudioPatch,
   type CanvasPreset,
+  type LayerSummary,
   type MediaSummary,
   type ProjectSummary,
 } from "../ipc";
+import { layerRateNumber, sourceIn, sourceOut } from "../layerTiming";
+import { approximateTime } from "../timeMapping";
+import { layerFxState, readyPeaksKey } from "../state/audioFxStore";
 import { captureMotifFrame } from "../render/motifs/host";
 import { syncProjectMotifsFromBackend } from "../render/motifs/syncCatalog";
 import { hashCacheKey } from "../render/motifs/frameCache";
@@ -83,12 +87,7 @@ import { decodeAnimatedImage } from "../render/sprite/animatedImageCache";
 import type { ResolvedImageOverlayView } from "../render/resolveView";
 import { convertFileSrc, invoke } from "@/bridge/ipc";
 import { buildPanGraph, constantPanGains } from "../render/audio/panGraph";
-import { auditionedRoleGainLinear } from "../render/audio/roleGate";
-import {
-  clearRoleGainOverride,
-  setRoleGainOverride,
-} from "../render/audio/roleGainOverrides";
-import type { AudioRole, RoleMixView } from "../ipc";
+import type { AudioRole } from "../ipc";
 import type { MotifBakeSnapshot } from "../../shared/motifs/baking";
 import {
   decodeBenchRun,
@@ -113,6 +112,8 @@ import { useDerivativeJobsStore } from "../state/derivativeJobsStore";
 import {
   ensureWaveformWindow,
   registerWaveformProducer,
+  type WaveformSourceLike,
+  type WaveformWindow,
 } from "../timeline/tileEngine/WaveformTileProducer";
 
 type RunExport = (
@@ -207,6 +208,19 @@ export interface E2EHook {
     windowMs?: number;
     timeoutMs?: number;
   }): Promise<{ peaksPerSecond: number; rms: number[] }>;
+  /// The same tile path, sampled at COMPOSITION times on one Audio layer's
+  /// strip: each time maps into the source window the strip spans
+  /// (`sourceIn`..`sourceOut` laid across the layer, as TimelineVisualPreview
+  /// hands it to TimelineWaveform), at the strip's LOD (`pxPerSec` over the
+  /// layer's rate), from the peaks the strip reads (a ready effect bake, else
+  /// the media). `sourceUs` echoes each mapped source time.
+  sampleLayerWaveformRms(args: {
+    layerId: string;
+    timesUs: number[];
+    pxPerSec?: number;
+    windowMs?: number;
+    timeoutMs?: number;
+  }): Promise<{ peaksPerSecond: number; rms: number[]; sourceUs: number[] }>;
   /// Place a Motif (a library one is copied into the project) at t=0
   /// (default duration) and export to
   /// `outputAbsPath`. No video clip is needed — the export composites the
@@ -420,19 +434,11 @@ export interface E2EHook {
     pan: number;
     frames: number;
   }): Promise<{ l: number; r: number }>;
-  /// Render a constant-1.0 mono source through a GainNode set to the REAL
-  /// preview Role-gain fold (`auditionedRoleGainLinear`) in an OfflineAudio
-  /// context, and return the output RMS. Proves the live fader audition:
-  /// with `overrideDb` set, the renderer-local override folds in place of the
-  /// committed Role gain (audible immediately); with it null, the committed
-  /// gain folds instead. `folded` echoes the linear gain applied. Clears the
-  /// override before resolving. No media fixtures required. Dev/e2e only.
-  roleGainAuditionProbe(args: {
-    role: AudioRole;
-    committedDb: number;
-    overrideDb: number | null;
-    frames: number;
-  }): Promise<{ rms: number; folded: number }>;
+  /// What the session's preview audio engine folds for `role`, read off the
+  /// engine itself (`PreviewAudioEngine.roleGainFolds`): per placed audio
+  /// layer of that Role, the linear Role gain and the gain on its mixer's
+  /// GainNode. Null while no engine is running. Read-only.
+  previewRoleGainFolds(role: AudioRole): Array<{ layerId: string; roleGain: number; nodeGain: number | null }> | null;
   /// decode-bench (docs/decode-bench.md): run one benchmark scenario against
   /// a private decoder pool. Orchestrated by e2e/scripts/decode-bench.mjs.
   decodeBenchRun(args: BenchArgs): Promise<BenchResult>;
@@ -1219,6 +1225,53 @@ function mediaFromStore(mediaId: string) {
   return useProjectStore.getState().mediaById.get(mediaId);
 }
 
+/// Channel 0 of a waveform window over [loUs, hiUs) of source time, polled
+/// through the producer's pending/not_ready states until it assembles.
+async function settledWaveformWindow(
+  source: WaveformSourceLike,
+  loUs: number,
+  hiUs: number,
+  pxPerSec: number,
+  timeoutMs: number,
+): Promise<WaveformWindow> {
+  registerWaveformProducer();
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const win = await ensureWaveformWindow(source, 0, loUs, hiUs, pxPerSec);
+    if (win !== "pending" && win !== "not_ready") return win;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  const name = typeof source === "string" ? source : source.waveformKey;
+  throw new Error(`waveform ${name} not ready within ${timeoutMs}ms`);
+}
+
+/// RMS around each source time: the peak it rounds to (`windowMs` 0), or
+/// the mean over `windowMs` of peaks centred on it. Outside the window: 0.
+function waveformRmsAt(win: WaveformWindow, sourceUs: number[], windowMs: number): number[] {
+  return sourceUs.map((timeUs) => {
+    const globalPeak = Math.round((timeUs / 1_000_000) * win.peaksPerSecond);
+    const center = globalPeak - win.startPeak;
+    if (windowMs === 0) return win.rms[center] ?? 0;
+    const radius = Math.max(1, Math.round((windowMs / 2_000) * win.peaksPerSecond));
+    const lo = Math.max(0, center - radius);
+    const hi = Math.min(win.rms.length, center + radius);
+    let sum = 0;
+    for (let i = lo; i < hi; i++) sum += win.rms[i]!;
+    return sum / Math.max(1, hi - lo);
+  });
+}
+
+function layerFromStore(layerId: string): LayerSummary {
+  const summary = useProjectStore.getState().summary;
+  for (const comp of Object.values(summary?.compositions ?? {})) {
+    for (const track of comp.tracks) {
+      const layer = track.layers.find((l) => l.id === layerId);
+      if (layer) return layer;
+    }
+  }
+  throw new Error(`layer ${layerId} is in no composition of the project store`);
+}
+
 /// A failed export sets exportState to `error` and resolves normally, so "no
 /// output file" is all a spec would see. Reading the window mirror here is
 /// race-free: the `exists()` IPC round trip preceding every call has already
@@ -1293,31 +1346,40 @@ export function installExportHook(
     windowMs = 80,
     timeoutMs = 60_000,
   }) => {
-    registerWaveformProducer();
     const maxUs = Math.max(1, ...timesUs) + 100_000;
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const win = await ensureWaveformWindow(mediaId, 0, 0, maxUs, pxPerSec);
-      if (win !== "pending" && win !== "not_ready") {
-        const rms = timesUs.map((timeUs) => {
-          const globalPeak = Math.round((timeUs / 1_000_000) * win.peaksPerSecond);
-          const center = globalPeak - win.startPeak;
-          if (windowMs === 0) return win.rms[center] ?? 0;
-          const radius = Math.max(
-            1,
-            Math.round((windowMs / 2_000) * win.peaksPerSecond),
-          );
-          const lo = Math.max(0, center - radius);
-          const hi = Math.min(win.rms.length, center + radius);
-          let sum = 0;
-          for (let i = lo; i < hi; i++) sum += win.rms[i]!;
-          return sum / Math.max(1, hi - lo);
-        });
-        return { peaksPerSecond: win.peaksPerSecond, rms };
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw new Error(`waveform ${mediaId} not ready within ${timeoutMs}ms`);
+    const win = await settledWaveformWindow(mediaId, 0, maxUs, pxPerSec, timeoutMs);
+    return { peaksPerSecond: win.peaksPerSecond, rms: waveformRmsAt(win, timesUs, windowMs) };
+  };
+
+  hookSlot().sampleLayerWaveformRms = async ({
+    layerId,
+    timesUs,
+    pxPerSec = 100,
+    windowMs = 80,
+    timeoutMs = 60_000,
+  }) => {
+    const layer = layerFromStore(layerId);
+    if (layer.params.kind !== "Audio") throw new Error(`layer ${layerId} is not an Audio layer`);
+    // The strip lays [srcInUs, srcOutUs) evenly across the layer's span.
+    const srcInUs = approximateTime(sourceIn(layer.params));
+    const srcOutUs = approximateTime(sourceOut(layer));
+    const spanUs = layer.t_end_us - layer.t_start_us;
+    const sourceUs = timesUs.map(
+      (t) => srcInUs + ((t - layer.t_start_us) / spanUs) * (srcOutUs - srcInUs),
+    );
+    const source = {
+      mediaId: layer.params.media_id,
+      waveformKey: readyPeaksKey(layerFxState(layer.id)) ?? layer.params.media_id,
+      layerId: layer.id,
+    };
+    // Media time before 0 is silence with no peaks (ADR 0038).
+    const loUs = Math.max(0, Math.min(...sourceUs) - 100_000);
+    const hiUs = Math.max(loUs + 1, ...sourceUs) + 100_000;
+    const win = await settledWaveformWindow(
+      source, loUs, hiUs, pxPerSec / layerRateNumber(layer.params), timeoutMs,
+    );
+    const rms = waveformRmsAt(win, sourceUs, windowMs).map((v, i) => (sourceUs[i]! < 0 ? 0 : v));
+    return { peaksPerSecond: win.peaksPerSecond, rms, sourceUs };
   };
 
   hookSlot().exportClip = async ({
@@ -1413,7 +1475,8 @@ export function installExportHook(
   };
 }
 
-/// Root-side: install audio test hooks (preview pan-graph probe). Lives at Root
+/// Root-side: install audio test hooks (preview pan-graph probe, the preview
+/// engine's Role-gain fold). Lives at Root
 /// level — no App/export state needed. Called once on boot from main.tsx.
 export function installAudioTestHooks(): void {
   // Render the preview pan matrix graph offline and return mean L/R energy.
@@ -1447,36 +1510,11 @@ export function installAudioTestHooks(): void {
     return { l: Math.sqrt(l / frames), r: Math.sqrt(r / frames) };
   };
 
-  // Render the REAL preview Role-gain fold (audition override → committed gain)
-  // through a GainNode so the e2e observes the audition wiring end to end, not
-  // math. A constant-1.0 source makes the output RMS equal the folded linear
-  // gain, so the spec can assert the override wins while active and the
-  // committed gain returns once cleared.
-  hookSlot().roleGainAuditionProbe = async ({ role, committedDb, overrideDb, frames }) => {
-    const sr = 48_000;
-    const roles: RoleMixView[] = [
-      { role, gain_db: committedDb, muted: false, solo: false },
-    ];
-    if (overrideDb !== null) setRoleGainOverride(role, overrideDb);
-    try {
-      const folded = auditionedRoleGainLinear(role, roles);
-      const ctx = new OfflineAudioContext(1, frames, sr);
-      const buf = ctx.createBuffer(1, frames, sr);
-      buf.copyToChannel(new Float32Array(frames).fill(1), 0);
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      const gain = ctx.createGain();
-      gain.gain.value = folded;
-      src.connect(gain);
-      gain.connect(ctx.destination);
-      src.start();
-      const rendered = await ctx.startRendering();
-      const ch = rendered.getChannelData(0);
-      let sum = 0;
-      for (let i = 0; i < frames; i++) sum += ch[i]! * ch[i]!;
-      return { rms: Math.sqrt(sum / frames), folded };
-    } finally {
-      clearRoleGainOverride(role);
-    }
+  hookSlot().previewRoleGainFolds = (role: AudioRole) => {
+    const engine = activePreviewAudioEngine();
+    if (!engine) return null;
+    return engine.roleGainFolds()
+      .filter((fold) => fold.role === role)
+      .map(({ layerId, roleGain, nodeGain }) => ({ layerId, roleGain, nodeGain }));
   };
 }

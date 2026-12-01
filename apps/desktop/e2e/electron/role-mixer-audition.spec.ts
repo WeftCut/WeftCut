@@ -1,6 +1,9 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import path from 'node:path'
 import {
   dockPanel,
+  importAndPlaceMedia,
   invokeCmd,
   launchApp,
   newProject,
@@ -9,48 +12,126 @@ import {
 } from './helpers/driver'
 import { UI_METRICS } from '../../src/renderer/settings/uiMetrics'
 
-// Role Gain audition — renders the REAL preview Role-gain fold
-// (`auditionedRoleGainLinear` → GainNode) in an OfflineAudioContext and checks
-// that a renderer-local audition override folds in place of the committed Role
-// gain (audible immediately), then that clearing it returns the committed gain.
-// A constant-1.0 source makes the output RMS equal the folded linear gain, so
-// each case is analytic. Covers the audition WIRING that the headless override
-// and fold goldens cannot reach — the real Web Audio path preview playback runs.
-// Role Mixer behavior and gain semantics are documented in docs/audio.md.
+// Role Gain audition: a held fader drag in the Role Mixer folds its gain into
+// the preview audio engine in place of the committed Role gain (audible before
+// it commits), and Escape returns the engine to the committed gain. Both are
+// read off the session's PreviewAudioEngine (`previewRoleGainFolds`): the Role
+// gain its refresh folded into the layer, and the gain on that layer's mixer
+// GainNode. Role Mixer behavior and gain semantics are documented in
+// docs/audio.md.
 test.describe('Role Gain audition (Electron preview audio)', () => {
   let app: ElectronApplication | undefined
   let page: Page
+  let layerId: string
+  // On the fader's step grid, and far enough from unity that folding the
+  // wrong gain cannot pass for it.
+  const COMMITTED_DB = 6
+  const dbToLinear = (db: number): number => 10 ** (db / 20)
+
+  type Fold = { layerId: string; roleGain: number; nodeGain: number | null }
+  const foldOf = async (): Promise<Fold | null> => {
+    const folds = (await page.evaluate(
+      () => (window as any).__weftcutTest.previewRoleGainFolds('dialogue'),
+    )) as Fold[] | null
+    return folds?.find((fold) => fold.layerId === layerId) ?? null
+  }
+  const committedDb = async (): Promise<number> => {
+    const s = await rootSummary<{ audio_roles?: Array<{ role: string; gain_db: number }> }>(page)
+    return s.audio_roles?.find((r) => r.role === 'dialogue')?.gain_db ?? 0
+  }
+  const thumb = () => dockPanel(page, 'role-mixer').getByLabel('Dialogue gain fader')
+  // The value the fader shows mid-gesture: the draft the audition writes.
+  const auditionDb = async (): Promise<number> => Number(await thumb().getAttribute('aria-valuenow'))
+
+  // Press the Dialogue thumb and move it down-left WITHOUT releasing: a gain
+  // decrease whichever layout the Panel picked (the card fader runs
+  // horizontally, the console's vertically), so this needs no window pin.
+  const holdDrag = async (): Promise<void> => {
+    const box = await thumb().boundingBox()
+    if (!box) throw new Error('Dialogue fader has no bounding box')
+    const cx = box.x + box.width / 2
+    const cy = box.y + box.height / 2
+    await page.mouse.move(cx, cy)
+    await page.mouse.down()
+    await page.mouse.move(cx - 48, cy + 48, { steps: 8 })
+    await expect.poll(auditionDb, { message: 'the held drag did not move the Dialogue fader' })
+      .not.toBe(COMMITTED_DB)
+  }
+
   test.beforeAll(async () => {
+    test.setTimeout(180_000)
     ;({ app, page } = await launchApp())
-    // The hook surface mounts async (main.tsx dynamic-imports e2eHook after
-    // React mounts); evaluating before it lands races → undefined __weftcutTest.
-    await waitForHook(page, 'roleGainAuditionProbe')
+    const dir = tmpDir('weftcut-e2e-role-audition-')
+    const tone = path.join(dir, 'tone.wav')
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=4',
+      '-c:a', 'pcm_s16le', tone])
+    await newProject(page, {
+      parentFolder: dir,
+      name: 'role-audition',
+      canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 },
+    })
+    await importAndPlaceMedia(page, { mediaAbsPath: tone })
+    const placed = await rootSummary<{ tracks: Array<{ layers: Array<{ id: string; params: { kind: string } }> }> }>(page)
+    const audio = placed.tracks.flatMap((t) => t.layers).filter((l) => l.params.kind === 'Audio')
+    expect(audio, 'the tone should place exactly one Audio layer').toHaveLength(1)
+    layerId = audio[0]!.id
+    await invokeCmd(page, 'update_layer_params', { layerId, patch: { kind: 'Audio', role: 'dialogue' } })
+    await invokeCmd(page, 'set_role_gain', { role: 'dialogue', gainDb: COMMITTED_DB })
+    expect(await committedDb(), 'the committed Dialogue gain').toBe(COMMITTED_DB)
+
+    // Role Mixer is closed in the built-in Editing workspace — reopen it from
+    // the View menu (index 2, matching dock-workspace.spec.ts).
+    await page.locator('.menu-trigger').nth(2).click()
+    await page.locator('.app-menu-item').filter({ hasText: /^Role Mixer$/ }).click()
+    await expect(dockPanel(page, 'role-mixer')).toHaveCount(1)
+
+    // The layer's mixer exists once its conform lands; from then on its
+    // GainNode carries the committed gain.
+    await waitForHook(page, 'previewRoleGainFolds')
+    await expect.poll(async () => (await foldOf())?.roleGain ?? null,
+      { message: 'the preview engine never folded the committed Dialogue gain', timeout: 90_000 })
+      .toBeCloseTo(dbToLinear(COMMITTED_DB), 4)
+    await expect.poll(async () => (await foldOf())?.nodeGain ?? null,
+      { message: "the layer's GainNode never carried the committed Dialogue gain", timeout: 90_000 })
+      .toBeCloseTo(dbToLinear(COMMITTED_DB), 4)
   })
   test.afterAll(async () => { await app?.close() })
 
-  const dbToLinear = (db: number): number => 10 ** (db / 20)
-  const FRAMES = 48_000
-  const COMMITTED_DB = 6.0206 // ≈ 2.0×
-  const OVERRIDE_DB = -6.0206 // ≈ 0.5×
-
-  const probe = (overrideDb: number | null) =>
-    page.evaluate(
-      (a) => (window as any).__weftcutTest.roleGainAuditionProbe(a),
-      { role: 'dialogue', committedDb: COMMITTED_DB, overrideDb, frames: FRAMES },
-    ) as Promise<{ rms: number; folded: number }>
-
   test('an active override folds its gain in place of the committed Role gain', async () => {
-    const audition = await probe(OVERRIDE_DB)
-    console.log('[e2e] role audition override', JSON.stringify(audition))
-    expect(audition.folded).toBeCloseTo(dbToLinear(OVERRIDE_DB), 2)
-    expect(audition.rms).toBeCloseTo(dbToLinear(OVERRIDE_DB), 2)
+    await holdDrag()
+    try {
+      const db = await auditionDb()
+      await expect.poll(async () => (await foldOf())?.roleGain ?? null,
+        { message: `the engine did not fold the auditioned ${db} dB` })
+        .toBeCloseTo(dbToLinear(db), 4)
+      await expect.poll(async () => (await foldOf())?.nodeGain ?? null,
+        { message: `the layer's GainNode does not carry the auditioned ${db} dB` })
+        .toBeCloseTo(dbToLinear(db), 4)
+      expect(await committedDb(), 'an audition must not record a Role gain').toBe(COMMITTED_DB)
+    } finally {
+      await page.keyboard.press('Escape')
+      await page.mouse.up()
+    }
   })
 
   test('clearing the override returns the committed Role gain', async () => {
-    const committed = await probe(null)
-    console.log('[e2e] role audition committed', JSON.stringify(committed))
-    expect(committed.folded).toBeCloseTo(dbToLinear(COMMITTED_DB), 2)
-    expect(committed.rms).toBeCloseTo(dbToLinear(COMMITTED_DB), 2)
+    await holdDrag()
+    try {
+      const db = await auditionDb()
+      await expect.poll(async () => (await foldOf())?.nodeGain ?? null,
+        { message: `precondition: the engine never folded the auditioned ${db} dB` })
+        .toBeCloseTo(dbToLinear(db), 4)
+      // Escape cancels the gesture: it clears the override and records nothing.
+      await page.keyboard.press('Escape')
+      await expect.poll(async () => (await foldOf())?.roleGain ?? null,
+        { message: 'the engine kept folding the cleared override' })
+        .toBeCloseTo(dbToLinear(COMMITTED_DB), 4)
+      await expect.poll(async () => (await foldOf())?.nodeGain ?? null,
+        { message: "the layer's GainNode kept the cleared override" })
+        .toBeCloseTo(dbToLinear(COMMITTED_DB), 4)
+    } finally {
+      await page.mouse.up()
+    }
   })
 })
 
