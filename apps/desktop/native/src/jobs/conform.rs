@@ -251,14 +251,6 @@ mod tests {
 
     use crate::state::{new_id, AudioStreamMeta, DecodeRoute, MediaKind, MediaMetadata};
 
-    fn ffmpeg_available() -> bool {
-        StdCommand::new("ffmpeg")
-            .arg("-version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    }
-
     fn media_for(path: PathBuf, channels: u8, hash: &str) -> MediaItem {
         MediaItem {
             id: new_id(),
@@ -303,10 +295,15 @@ mod tests {
         header.extend_from_slice(&CONFORM_SAMPLE_RATE.to_le_bytes());
         header.extend_from_slice(&1u32.to_le_bytes());
         header.extend_from_slice(&1u64.to_le_bytes());
-        std::fs::write(&dest, &header).unwrap();
-        assert!(cached_path(&cache, &media).is_none());
-        header[8..12].copy_from_slice(&CONFORM_FORMAT_VERSION.to_le_bytes());
+        // The one sample body is whole, so only the old version differs from
+        // the file accepted below.
         header.extend_from_slice(&0f32.to_le_bytes());
+        std::fs::write(&dest, &header).unwrap();
+        assert!(
+            cached_path(&cache, &media).is_none(),
+            "an old-format conform is not restored"
+        );
+        header[8..12].copy_from_slice(&CONFORM_FORMAT_VERSION.to_le_bytes());
         std::fs::write(&dest, &header).unwrap();
         assert_eq!(cached_path(&cache, &media), Some(dest));
     }
@@ -346,52 +343,60 @@ mod tests {
 
     /// The conform contract across the audio formats the import dialog
     /// offers (wav/mp3/flac/m4a/ogg) plus opus: every one must decode to a
-    /// well-formed 48 kHz mono VCONF. The decoder is ffmpeg's auto-discovery
-    /// (no allowlist in `run`), so this is the test that actually pins the
-    /// supported-format range. Lossy codecs carry encoder priming/padding, so
-    /// their frame-count tolerance is wider than the lossless ones'.
+    /// well-formed 48 kHz mono VCONF as long as its source. The decoder is
+    /// ffmpeg's auto-discovery (no allowlist in `run`), so this is the test
+    /// that actually pins the supported-format range.
     #[tokio::test]
     async fn conform_format_matrix_against_real_ffmpeg() {
-        if !ffmpeg_available() {
-            eprintln!("ffmpeg not on PATH — skipping conform format matrix");
-            return;
-        }
+        // swresample's default `filter_size`: the most a resample's flush may
+        // add or drop, in source samples.
+        const RESAMPLER_FLUSH: u32 = 32;
         let tmp = TempDir::new().unwrap();
         let cache = CacheLayout::new(tmp.path().join("cache"));
         cache.ensure_dirs().unwrap();
 
-        // (file, extra encode args, lossless). 1 s of 1 kHz mono sine;
-        // 44.1 kHz source except opus (libopus wants 48 k).
-        let cases: &[(&str, &[&str], bool)] = &[
-            ("tone.wav", &[], true),
-            ("tone.flac", &[], true),
-            ("tone.mp3", &[], false),
-            ("tone.m4a", &["-c:a", "aac"], false),
-            ("tone.ogg", &["-c:a", "libvorbis"], false),
-            ("tone.opus", &["-c:a", "libopus"], false),
+        // (file, extra encode args, source rate, slack in source samples,
+        // encoder is an optional library). 1 s of 1 kHz mono sine. A lossy
+        // codec's priming and padding stay under one of its frames: AAC 1024,
+        // MP3 1152, Vorbis long block 2048, Opus 960 (20 ms at 48 kHz, the
+        // only rate libopus takes).
+        let cases: &[(&str, &[&str], u32, u32, bool)] = &[
+            ("tone.wav", &[], 44_100, RESAMPLER_FLUSH, false),
+            ("tone.flac", &[], 44_100, RESAMPLER_FLUSH, false),
+            ("tone.mp3", &[], 44_100, 1152, true),
+            ("tone.m4a", &["-c:a", "aac"], 44_100, 1024, false),
+            ("tone.ogg", &["-c:a", "libvorbis"], 44_100, 2048, true),
+            ("tone.opus", &["-c:a", "libopus"], 48_000, 960, true),
         ];
-        for (name, extra, lossless) in cases {
+        let mut skipped = Vec::new();
+        for (name, extra, rate, slack, optional) in cases {
             let src = tmp.path().join(name);
-            let rate = if *name == "tone.opus" {
-                "48000"
-            } else {
-                "44100"
-            };
-            let status = Command::new("ffmpeg")
+            let status = Command::new(crate::ffmpeg::ffmpeg_path())
                 .args(["-y", "-hide_banner", "-loglevel", "error"])
                 .args(["-f", "lavfi", "-i", "sine=frequency=1000:duration=1"])
-                .args(["-ac", "1", "-ar", rate])
+                .args(["-ac", "1", "-ar", &rate.to_string()])
                 .args(*extra)
                 .arg(&src)
                 .status()
                 .await
                 .expect("spawn ffmpeg");
             if !status.success() {
-                // Encoder not in this ffmpeg build (e.g. no libmp3lame) —
-                // skip the case rather than fail the suite.
+                // Only an external encoder library may be missing from a build.
+                assert!(*optional, "ffmpeg could not encode {name}");
                 eprintln!("ffmpeg could not encode {name} — skipping case");
+                skipped.push(*name);
                 continue;
             }
+            let probed = StdCommand::new(crate::ffmpeg::ffprobe_path())
+                .args(["-v", "error", "-show_entries", "format=duration"])
+                .args(["-of", "csv=p=0"])
+                .arg(&src)
+                .output()
+                .expect("spawn ffprobe");
+            let source_secs: f64 = String::from_utf8_lossy(&probed.stdout)
+                .trim()
+                .parse()
+                .unwrap_or_else(|e| panic!("{name}: ffprobe duration: {e}"));
 
             let path = run(&cache, &media_for(src, 1, &format!("hash-{name}")))
                 .await
@@ -400,14 +405,11 @@ mod tests {
             let h = read_header(&path).expect("header");
             assert_eq!(h.sample_rate, CONFORM_SAMPLE_RATE, "{name}");
             assert_eq!(h.channels, 1, "{name}: mono stays mono");
-            let range = if *lossless {
-                47_900..=48_100
-            } else {
-                46_000..=50_500
-            };
+            let expected = source_secs * f64::from(CONFORM_SAMPLE_RATE);
+            let tolerance = f64::from(*slack) * f64::from(CONFORM_SAMPLE_RATE) / f64::from(*rate);
             assert!(
-                range.contains(&(h.frame_count as i64)),
-                "{name}: expected ~48000 frames, got {}",
+                (h.frame_count as f64 - expected).abs() <= tolerance,
+                "{name}: {} frames, expected {expected} ± {tolerance}",
                 h.frame_count
             );
             let len = std::fs::metadata(&path).unwrap().len();
@@ -423,6 +425,7 @@ mod tests {
             }
             assert!(max > 0.05 && max <= 1.01, "{name}: max sample {max}");
         }
+        eprintln!("optional encoders missing from this ffmpeg: {skipped:?}");
     }
 
     #[tokio::test]

@@ -1000,13 +1000,17 @@ mod tests {
         let landed = copy.dest_rel.to_native(ws.path());
         assert_eq!(std::fs::read(&landed).unwrap(), b"hello video");
         assert_eq!(copy.facts.size, 11);
-        assert!(!copy.facts.blake3_hex.is_empty());
+        // The hash taken in the copy pass is the media identity written back
+        // through `media:workspace_paths`.
+        assert_eq!(
+            copy.facts.blake3_hex,
+            blake3::hash(b"hello video").to_hex().to_string()
+        );
     }
 
     /// A test sink that cancels the running import the moment `import:started`
-    /// fires. That event is emitted before the copy loop starts, so the loop's
-    /// first per-buffer cancel check already sees the flag — a deterministic
-    /// mid-copy cancel with no timing dependency.
+    /// fires. That event is emitted before the copy begins, so the copy sees
+    /// the flag at its entry check, with no timing dependency.
     struct CancelOnStarted {
         queue: Mutex<Option<ImportQueue>>,
         media_id: MediaId,
@@ -1023,10 +1027,10 @@ mod tests {
     }
 
     // Guards the cancel arm's terminal row: a `Started` is already out when a
-    // mid-copy cancel lands, so the op must close (as `Ok` — a user cancel is
-    // not an error) or the running-ops badge never clears.
+    // cancel after start lands, so the op must close (as `Ok` — a user cancel
+    // is not an error) or the running-ops badge never clears.
     #[tokio::test]
-    async fn cancel_mid_copy_closes_the_log_op() {
+    async fn cancel_after_start_closes_the_log_op() {
         let ws = TempDir::new().unwrap();
         let ext = TempDir::new().unwrap();
         let src = ext.path().join("video.mp4");

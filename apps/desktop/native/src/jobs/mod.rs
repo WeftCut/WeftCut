@@ -1388,25 +1388,34 @@ mod tests {
         let events: Arc<dyn EventSink> = sink.clone();
         spawn_proxy_decision(events, crate::logs::LogBusSlot::new(), cache.clone(), media);
 
-        // The adopt commit is the first thing the spawned task does; poll for it.
-        let mut adopted = None;
-        for _ in 0..200 {
-            let recorded = sink.events.lock().unwrap().clone();
-            adopted = recorded
-                .into_iter()
-                .find(|(n, p)| {
-                    n == "media:derivatives"
-                        && p.get("patch")
-                            .and_then(|patch| patch.get("full_proxy_landed"))
-                            .is_some()
-                })
-                .map(|(_, p)| p);
-            if adopted.is_some() {
-                break;
+        // The adopt branch ends by planning the quick proxy alone. A fall-through
+        // into the decision would queue its gop probe before the task's next
+        // await, so once that plan is recorded, so is any probe.
+        let planned = |events: &[(String, serde_json::Value)]| {
+            events.iter().any(|(n, p)| {
+                n == "import:diagnostic-plan"
+                    && p["media_id"] == media_id.to_string()
+                    && p["stages"] == serde_json::json!(["quick_proxy"])
+            })
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while !planned(&sink.events.lock().unwrap()) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        let payload = adopted.expect("the on-disk master must be adopted");
+        })
+        .await
+        .expect("the adopt branch plans the quick proxy");
+        let recorded = sink.events.lock().unwrap().clone();
+        let payload = recorded
+            .iter()
+            .find(|(n, p)| {
+                n == "media:derivatives"
+                    && p.get("patch")
+                        .and_then(|patch| patch.get("full_proxy_landed"))
+                        .is_some()
+            })
+            .map(|(_, p)| p.clone())
+            .expect("the on-disk master must be adopted");
         assert_eq!(
             payload.get("media_id").unwrap(),
             &serde_json::json!(media_id.to_string())
@@ -1421,8 +1430,14 @@ mod tests {
             &serde_json::json!(cache.proxy(hash, ProxyRecipe::Ycbcr))
         );
 
-        // No re-decision: nothing may carry a set_route reset.
-        let recorded = sink.events.lock().unwrap().clone();
+        // No re-decision: no keyframe probe, and nothing carries a set_route
+        // reset.
+        assert!(
+            !recorded
+                .iter()
+                .any(|(n, p)| n == "import:diagnostic" && p["stage"] == "gop_probe"),
+            "the heal must not probe the source to re-decide its route"
+        );
         assert!(
             recorded.iter().all(|(n, p)| n != "media:derivatives"
                 || p.get("patch")
@@ -1608,7 +1623,7 @@ mod tests {
         let media = media_named(None, "/nonexistent/source.mp4");
         let hash = &media.file_hash_blake3;
         std::fs::create_dir_all(cache.thumbnails(hash)).unwrap();
-        for i in 0..10 {
+        for i in 0..thumbnails::THUMB_COUNT {
             std::fs::write(
                 cache.thumbnail(hash, i),
                 include_bytes!("../../../fixtures/media/tiny.jpg"),

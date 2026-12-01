@@ -461,12 +461,12 @@ mod tests {
     }
 
     #[test]
-    fn hevc_10bit_proxies_both() {
-        // 10-bit pixfmt is not browser-friendly → full proxy regardless of codec.
+    fn ten_bit_h264_proxies_both() {
+        // 10-bit pixfmt is not browser-friendly → full proxy regardless of
+        // codec. H.264 would otherwise export from the original and bypass, so
+        // only the pix_fmt gates can route it.
         let item = video(|m| {
-            let v = m.metadata.video.as_mut().unwrap();
-            v.codec = "hevc".into();
-            v.pix_fmt = "yuv420p10le".into();
+            m.metadata.video.as_mut().unwrap().pix_fmt = "yuv420p10le".into();
         });
         assert_eq!(decide(&item, Some(0.2)), BOTH_PROXY);
     }
