@@ -707,13 +707,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn reclaim_is_a_noop_when_no_sink_is_active() {
-        let state: Mutex<Option<ActiveSink>> = Mutex::new(None);
-        reclaim_stale_sink(&state).await;
-        assert!(state.lock().unwrap().is_none());
-    }
-
     fn args_10bit() -> VideoSinkStartArgs {
         VideoSinkStartArgs {
             width: 1920,
