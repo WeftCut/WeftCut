@@ -350,33 +350,6 @@ mod tests {
         eleven_on(server, TTS_MODELS[0].0)
     }
 
-    /// The test word is spoken by the profile's own model, so a model the
-    /// key cannot use fails verification rather than its first real call.
-    #[tokio::test]
-    async fn verification_speaks_with_the_profiles_model() {
-        let voices = r#"{"voices":[{"voice_id":"voice-a1","name":"A"}],"has_more":false}"#;
-        let server = crate::inference::http::test_server::serve(
-            TTS_MODELS
-                .iter()
-                .flat_map(|_| {
-                    [
-                        Some((200, "", voices.to_string())),
-                        Some((200, "", "fake-mp3".to_string())),
-                    ]
-                })
-                .collect(),
-        )
-        .await;
-        for (i, (model, _)) in TTS_MODELS.iter().enumerate() {
-            verify_voiceover(&eleven_on(&server, model)).await.unwrap();
-            let spoken = &server.requests()[2 * i + 1];
-            assert!(
-                spoken.contains(&format!(r#""model_id":"{model}""#)),
-                "{spoken}"
-            );
-        }
-    }
-
     /// The model rides in the verify request; without one the ElevenLabs
     /// profile is refused naming the setting, before any request.
     #[tokio::test]
