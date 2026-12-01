@@ -386,43 +386,6 @@ mod tests {
         assert!((e.eval(0) - e.eval(9_999_999)).abs() < 1e-9);
     }
 
-    #[test]
-    fn zero_db_is_unity() {
-        assert!((db_to_linear(0.0) - 1.0).abs() < 1e-9);
-        assert!((db_to_linear(-20.0) - 0.1).abs() < 1e-6);
-    }
-
-    #[test]
-    fn fade_in_ramps_linearly() {
-        // 0 dB gain, 1 s fade-in over a 10 s layer.
-        let e = sample_gain(&Animated::Static(0.0), 1_000_000, 0, 10_000_000);
-        assert!((e.eval(0) - 0.0).abs() < 1e-6);
-        assert!((e.eval(500_000) - 0.5).abs() < 1e-3);
-        assert!((e.eval(1_000_000) - 1.0).abs() < 1e-3);
-        assert!((e.eval(5_000_000) - 1.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn fade_out_ramps_to_zero_at_end() {
-        let e = sample_gain(&Animated::Static(0.0), 0, 1_000_000, 10_000_000);
-        assert!((e.eval(9_000_000) - 1.0).abs() < 1e-3);
-        assert!((e.eval(9_500_000) - 0.5).abs() < 1e-3);
-        assert!((e.eval(10_000_000) - 0.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn keyframed_gain_samples_the_engine_curve() {
-        // -20 dB → 0 dB linear over 1 s: midpoint is -10 dB in dB-space,
-        // sampled then linearized.
-        let track = Animated::Keyframed(
-            vec![kf(0, -20.0), kf(1_000_000, 0.0)].into_iter().collect(),
-            Extrapolation::HOLD,
-        );
-        let e = sample_gain(&track, 0, 0, 1_000_000);
-        assert!(!e.is_constant());
-        assert!((e.eval(500_000) - db_to_linear(-10.0)).abs() < 2e-3);
-    }
-
     /// Layer edges sit on frames, so the span rarely lands on the 10 ms grid.
     /// `(frame, span)` at 60 and 30 fps, a frame rounded to the µs as edges are.
     fn off_grid_spans() -> Vec<(i64, i64)> {

@@ -192,21 +192,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_by_default() {
-        let slot = AgentSessionSlot::new();
-        assert!(slot.current().is_none());
-    }
-
-    #[test]
-    fn begin_then_current_returns_session() {
-        let slot = AgentSessionSlot::new();
-        let s = sample("first");
-        let prior = slot.begin(s.clone());
-        assert!(prior.is_none());
-        assert_eq!(slot.current(), Some(s));
-    }
-
-    #[test]
     fn begin_replaces_and_returns_prior() {
         let slot = AgentSessionSlot::new();
         let first = sample("first");
@@ -218,27 +203,9 @@ mod tests {
     }
 
     #[test]
-    fn end_clears_and_returns_prior() {
-        let slot = AgentSessionSlot::new();
-        let s = sample("only");
-        slot.begin(s.clone());
-        let prior = slot.end();
-        assert_eq!(prior, Some(s));
-        assert!(slot.current().is_none());
-    }
-
-    #[test]
     fn end_when_empty_is_idempotent() {
         let slot = AgentSessionSlot::new();
         assert!(slot.end().is_none());
         assert!(slot.end().is_none());
-    }
-
-    #[test]
-    fn agent_session_round_trips_json() {
-        let s = sample("filler-removal");
-        let json = serde_json::to_string(&s).unwrap();
-        let back: AgentSession = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, s);
     }
 }

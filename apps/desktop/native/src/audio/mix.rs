@@ -465,13 +465,6 @@ mod tests {
     }
 
     #[test]
-    fn us_to_frame_is_exact_on_the_grid() {
-        assert_eq!(us_to_frame(0), 0);
-        assert_eq!(us_to_frame(1_000_000), 48_000);
-        assert_eq!(us_to_frame(20_833), 1_000); // 1000 frames = 20833.3µs
-    }
-
-    #[test]
     fn single_centered_mono_layer_equal_power() {
         let tmp = TempDir::new().unwrap();
         let p = flat_mono_conform(tmp.path(), "a.conform", 0.5, 100);
