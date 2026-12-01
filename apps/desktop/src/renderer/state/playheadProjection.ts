@@ -42,7 +42,7 @@ import {
   useFocusedCompositionId,
   usePreviewRenderTargetId,
 } from "./compositionAnchorStore";
-import { seekToClamped } from "./navigation";
+import { holdTimelineViewAcross, seekToClamped } from "./navigation";
 import {
   notePlayheadSeek,
   playheadTimeUs,
@@ -215,6 +215,19 @@ export function focusedRootUs(localUs: number): number {
 /// composition, so there is no moment of the film its position could name.
 export function seekLocalUs(compositionId: string | null, localUs: number): void {
   seekIn(compositionId, anchorFrameOf(compositionId), localUs);
+}
+
+/// `seekLocalUs` for an edit that moved the playhead together with what the
+/// user was looking at (Delete start to playhead): the timeline showing
+/// `compositionId` scrolls by the playhead's shift first, so the playhead keeps
+/// its place on screen and the follow sees a view that already holds it. The
+/// view moves before the seek because the follow reads the offset when the
+/// seek lands. Where the view goes is `heldScrollLeft`
+/// (`timeline/followPlayhead.ts`).
+export function seekLocalUsKeepingScreenX(compositionId: string | null, toUs: number): void {
+  const fromUs = playheadClockUs(compositionId);
+  holdTimelineViewAcross(compositionId, fromUs, toUs - fromUs);
+  seekLocalUs(compositionId, toUs);
 }
 
 /// The write half, given an already-resolved frame — shared with the preview's

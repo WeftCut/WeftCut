@@ -73,3 +73,30 @@ export function followPageScrollLeft(view: FollowViewport): number | null {
   // subsequent frame a write.
   return clamped === scrollLeftPx ? null : clamped;
 }
+
+export interface HeldView {
+  scrollLeftPx: number;
+  /// Visible lane width, as `FollowViewport.viewportPx`.
+  viewportPx: number;
+  /// Where the playhead stood before the edit, in content px.
+  playheadPx: number;
+  /// How far the edit moved the playhead, in content px; negative is toward
+  /// earlier time.
+  shiftPx: number;
+}
+
+/// The offset that keeps the playhead where it was on screen across an edit
+/// that moved it by `shiftPx` (Delete start to playhead), or `null` when the
+/// view stays where it is.
+///
+/// The view moves by the playhead's shift and stops at 0: near the timeline's
+/// start there is less to scroll than the edit removed, and the playhead moves
+/// the rest of the way on screen. A view lying wholly before the playhead
+/// showed nothing that moved, and stays put. The far end is the DOM's to
+/// clamp: the caller reads the offset back after writing it.
+export function heldScrollLeft(view: HeldView): number | null {
+  const { scrollLeftPx, viewportPx, playheadPx, shiftPx } = view;
+  if (playheadPx > scrollLeftPx + viewportPx) return null;
+  const next = Math.max(0, scrollLeftPx + shiftPx);
+  return next === scrollLeftPx ? null : next;
+}

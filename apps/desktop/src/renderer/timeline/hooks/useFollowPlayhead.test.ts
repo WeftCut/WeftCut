@@ -3,6 +3,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { usePlaybackStore } from "../../state/playbackStore";
+import { seekLocalUsKeepingScreenX } from "../../state/playheadProjection";
 import {
   seekPlayheadTimeUs,
   setPlayheadTimeUs,
@@ -12,6 +13,8 @@ import {
   setTimelineScrollLeftPx,
   timelineScrollLeftPx,
 } from "../../state/timelineScrollStore";
+import { useProjectStore } from "../../state/projectStore";
+import { summaryFixture } from "../../testing/summaryFixture";
 import { useFollowPlayhead } from "./useFollowPlayhead";
 
 /// A stand-in scroll root. The hook only ever WRITES `scrollLeft` (it reads the
@@ -304,6 +307,58 @@ describe("useFollowPlayhead", () => {
 
       act(() => setPlayheadTimeUs(19_500_000)); // the next right edge
       expect(rootRef.el.scrollLeft).toBe(1871);
+    });
+  });
+
+  describe("an edit that moves the playhead with the content", () => {
+    // A seek clamps to the film's length, so there has to be a film: 100 s.
+    beforeEach(() => {
+      useProjectStore.getState().apply(summaryFixture({ root: { duration_us: 100_000_000 } }));
+    });
+    afterEach(() => {
+      useProjectStore.getState().apply(null);
+    });
+
+    /// The view at 5000 px with the playhead at 5500 px: 500 px in from the
+    /// left edge.
+    function editingAt5500(): ReturnType<typeof root> {
+      const rootRef = root();
+      rootRef.el.scrollLeft = 5000;
+      setTimelineScrollLeftPx(null, 5000);
+      usePlayheadStore.setState({ timeUs: 55_000_000 });
+      return rootRef;
+    }
+
+    it("moves the view by the playhead's shift, so the playhead keeps its place on screen", () => {
+      const rootRef = editingAt5500();
+      renderHook(() => useFollowPlayhead({ compositionId: null, rootRef, ...VIEW }));
+
+      act(() => seekLocalUsKeepingScreenX(null, 52_000_000)); // 3 s deleted: 300 px
+      expect(rootRef.el.scrollLeft).toBe(4700);
+      expect(timelineScrollLeftPx(null)).toBe(4700);
+      expect((usePlayheadStore.getState().timeUs / 1_000_000) * VIEW.pxPerSec - 4700).toBe(500);
+    });
+
+    it("keeps following when playback starts from the view it moved", () => {
+      const rootRef = editingAt5500();
+      renderHook(() => useFollowPlayhead({ compositionId: null, rootRef, ...VIEW }));
+      act(() => seekLocalUsKeepingScreenX(null, 52_000_000));
+      // The scroll event of the move lands and publishes the same offset.
+      act(() => setTimelineScrollLeftPx(null, rootRef.el.scrollLeft));
+
+      act(() => usePlaybackStore.setState({ playing: true }));
+      act(() => setPlayheadTimeUs(56_000_000)); // 5600 px, still in view
+      expect(rootRef.el.scrollLeft).toBe(4700);
+      act(() => setPlayheadTimeUs(57_000_000)); // 5700 px, the right edge
+      expect(rootRef.el.scrollLeft).toBe(5620);
+    });
+
+    it("moves the view with the follow switched off", () => {
+      const rootRef = editingAt5500();
+      renderHook(() => useFollowPlayhead({ compositionId: null, rootRef, ...VIEW, enabled: false }));
+
+      act(() => seekLocalUsKeepingScreenX(null, 52_000_000));
+      expect(rootRef.el.scrollLeft).toBe(4700);
     });
   });
 });

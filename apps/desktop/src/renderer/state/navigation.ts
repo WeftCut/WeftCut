@@ -66,6 +66,39 @@ export function registerScrollToTime(fn: ScrollToTimeFn): () => void {
   };
 }
 
+/// `(fromUs, shiftUs)` on the composition's own clock: the playhead stands at
+/// `fromUs` and is about to move by `shiftUs`.
+type HoldTimelineViewFn = (fromUs: number, shiftUs: number) => void;
+
+/// One per mounted timeline Panel, keyed like `timelineScrollStore`: several
+/// Panels can stand open, and an edit holds the view of the one it was made in.
+const holdViewFns = new Map<string, HoldTimelineViewFn>();
+
+/// The Panel's half of `seekLocalUsKeepingScreenX`
+/// (`state/playheadProjection.ts`): the timeline showing `compositionId`
+/// registers how it moves its own view.
+export function registerHoldTimelineView(
+  compositionId: string | null,
+  fn: HoldTimelineViewFn,
+): () => void {
+  const key = compositionId ?? "";
+  holdViewFns.set(key, fn);
+  return () => {
+    if (holdViewFns.get(key) === fn) holdViewFns.delete(key);
+  };
+}
+
+/// Move the view of the timeline showing `compositionId` by a playhead shift
+/// that is about to land. Commands call `seekLocalUsKeepingScreenX`, which
+/// pairs this with the seek; nothing else calls it.
+export function holdTimelineViewAcross(
+  compositionId: string | null,
+  fromUs: number,
+  shiftUs: number,
+): void {
+  holdViewFns.get(compositionId ?? "")?.(fromUs, shiftUs);
+}
+
 export function registerRevealMedia(fn: RevealMediaFn): () => void {
   revealMediaFn = fn;
   if (pendingRevealMediaId !== null) {
