@@ -229,8 +229,27 @@ impl Default for ProjectSettings {
     }
 }
 
+/// The settings fields TS owns and Rust only carries through.
+#[cfg(test)]
+mod settings_wire {
+    use super::Project;
+
+    /// Puts `ts` (a value as TS writes it) under `settings[key]`, reads the
+    /// project into Rust and writes it back out as JSON text, the form the host
+    /// receives; returns what came back under the same key.
+    pub(super) fn ts_settings_round_trip(key: &str, ts: &serde_json::Value) -> serde_json::Value {
+        let mut v = serde_json::to_value(Project::new_blank("t")).unwrap();
+        v["settings"][key] = ts.clone();
+        let p: Project = serde_json::from_value(v).expect("TS settings deserialize");
+        let text = serde_json::to_string(&p).unwrap();
+        let back: serde_json::Value = serde_json::from_str(&text).unwrap();
+        back["settings"][key].clone()
+    }
+}
+
 #[cfg(test)]
 mod shot_review_tests {
+    use super::settings_wire::ts_settings_round_trip;
     use super::*;
 
     /// A project written before the field existed carries no `shot_review`; it
@@ -244,22 +263,17 @@ mod shot_review_tests {
         assert_eq!(back.settings.shot_review, None);
     }
 
+    /// Keys and values as `state/model.ts` `ShotReviewSettings` writes them.
     #[test]
     fn shot_review_round_trips_the_pair_ts_writes() {
-        let mut p = Project::new_blank("t");
-        let reviewed = ShotReviewSettings {
-            sensitivity: 0.35,
-            min_shot_us: 750_000,
-        };
-        p.settings.shot_review = Some(reviewed.clone());
-        let json = serde_json::to_string(&p).unwrap();
-        let back: Project = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.settings.shot_review, Some(reviewed));
+        let ts = serde_json::json!({ "sensitivity": 0.35, "min_shot_us": 750_000 });
+        assert_eq!(ts_settings_round_trip("shot_review", &ts), ts);
     }
 }
 
 #[cfg(test)]
 mod pause_review_tests {
+    use super::settings_wire::ts_settings_round_trip;
     use super::*;
 
     /// A project written before the field existed carries no `pause_review`; it
@@ -276,23 +290,21 @@ mod pause_review_tests {
         assert_eq!(back.settings.pause_review, None);
     }
 
+    /// Keys and values as `state/model.ts` `PauseReviewSettings` writes them.
     #[test]
     fn pause_review_round_trips_the_triple_ts_writes() {
-        let mut p = Project::new_blank("t");
-        let reviewed = PauseReviewSettings {
-            threshold_amp: 0.02,
-            min_pause_us: 500_000,
-            pad_us: 100_000,
-        };
-        p.settings.pause_review = Some(reviewed.clone());
-        let json = serde_json::to_string(&p).unwrap();
-        let back: Project = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.settings.pause_review, Some(reviewed));
+        let ts = serde_json::json!({
+            "threshold_amp": 0.02,
+            "min_pause_us": 500_000,
+            "pad_us": 100_000,
+        });
+        assert_eq!(ts_settings_round_trip("pause_review", &ts), ts);
     }
 }
 
 #[cfg(test)]
 mod excluded_fonts_tests {
+    use super::settings_wire::ts_settings_round_trip;
     use super::*;
 
     /// A project written before the field carries no `excluded_fonts`; it
@@ -309,14 +321,12 @@ mod excluded_fonts_tests {
         assert!(back.settings.excluded_fonts.is_empty());
     }
 
+    /// The list as TS writes it, deliberately not sorted, so a reorder on the
+    /// way through shows.
     #[test]
     fn excluded_fonts_round_trip_in_order() {
-        let mut p = Project::new_blank("t");
-        let families = vec!["Example Serif".to_owned(), "Noto Sans CJK SC".to_owned()];
-        p.settings.excluded_fonts = families.clone();
-        let json = serde_json::to_string(&p).unwrap();
-        let back: Project = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.settings.excluded_fonts, families);
+        let ts = serde_json::json!(["Noto Sans CJK SC", "Example Serif"]);
+        assert_eq!(ts_settings_round_trip("excluded_fonts", &ts), ts);
     }
 }
 

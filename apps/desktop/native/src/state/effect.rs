@@ -36,20 +36,17 @@ pub struct EffectPatch {
 mod tests {
     use super::*;
 
+    /// The keyframed wire shape of a param is pinned by the TS fixture in
+    /// `state::tests::ts_fixture_deserialises_and_round_trips`.
     #[test]
-    fn effect_serde_roundtrip_static_param() {
-        let mut params = std::collections::BTreeMap::new();
-        params.insert("strength".to_string(), Animated::Static(8.0));
-        let e = Effect {
-            id: crate::state::ids::new_id(),
-            kind: "blur".into(),
-            enabled: true,
-            params,
-        };
-        let json = serde_json::to_string(&e).unwrap();
-        let back: Effect = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.kind, "blur");
-        assert!(back.enabled);
-        assert!(matches!(back.params.get("strength"), Some(Animated::Static(v)) if *v == 8.0));
+    fn effect_without_enabled_or_params_reads_as_enabled_with_no_params() {
+        let e: Effect = serde_json::from_value(serde_json::json!({
+            "id": "00000000-0000-0000-0000-000000000021",
+            "kind": "blur",
+        }))
+        .expect("an effect naming only id and kind deserializes");
+        assert_eq!(e.kind, "blur");
+        assert!(e.enabled);
+        assert!(e.params.is_empty());
     }
 }
