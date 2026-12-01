@@ -191,7 +191,7 @@ fn composition<'a>(
 ) -> Pin<Box<dyn Future<Output = Result<Vec<Stem>>> + Send + 'a>> {
     Box::pin(async move {
         check_cancelled(cancel)?;
-        anyhow::ensure!(depth <= 32, "audio composition nesting exceeds 32");
+        super::mix::check_nesting(depth)?;
         let comp = project
             .composition(&id)
             .context("audio composition missing")?;
