@@ -362,6 +362,8 @@ mod tests {
     #[derive(Default)]
     struct Hook {
         closed: AtomicBool,
+        /// Set by the test through `with`.
+        touched: AtomicBool,
     }
 
     impl SessionShared for Hook {
@@ -508,8 +510,10 @@ mod tests {
         .unwrap();
         rt.send("s", 1).unwrap();
         assert!(wait_for(|| len(&log) >= 1));
+        // A liveness bound, not `CLOSE_GRACE`: how fast an unwound thread
+        // exits is the runner's speed, not a product bound.
         assert_eq!(
-            rt.close_with_grace("s", CLOSE_GRACE),
+            rt.close_with_grace("s", MUST_HAPPEN),
             Ok(CloseOutcome::Reaped)
         );
         let seen = log.lock().unwrap();
@@ -553,8 +557,9 @@ mod tests {
         let rt = Rt::new("test");
         let (sink, _log) = recording_sink();
         open_echo(&rt, "s", sink).unwrap();
+        // A liveness bound, not `CLOSE_GRACE`, which exists for wedged threads.
         assert_eq!(
-            rt.close_with_grace("s", CLOSE_GRACE),
+            rt.close_with_grace("s", MUST_HAPPEN),
             Ok(CloseOutcome::Reaped)
         );
         assert!(rt.close("s").is_err(), "a second close finds nothing");
@@ -614,24 +619,38 @@ mod tests {
 
     #[test]
     fn with_reaches_the_shared_state_while_the_loop_is_busy() {
-        let rt = Rt::new("test");
+        let rt = Arc::new(Rt::new("test"));
         let (sink, _log) = recording_sink();
+        let hook = Arc::new(Hook::default());
         let (gate_tx, gate_rx) = mpsc::channel::<()>();
         let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        rt.open("s", sink, Arc::default(), move |_ctx, rx: Receiver<u32>| {
-            Ok(((), move || {
-                if rx.recv().is_ok() {
-                    entered_tx.send(()).unwrap();
-                    let _ = gate_rx.recv();
-                }
-            }))
-        })
+        rt.open(
+            "s",
+            sink,
+            Arc::clone(&hook),
+            move |_ctx, rx: Receiver<u32>| {
+                Ok(((), move || {
+                    if rx.recv().is_ok() {
+                        entered_tx.send(()).unwrap();
+                        let _ = gate_rx.recv();
+                    }
+                }))
+            },
+        )
         .unwrap();
         rt.send("s", 0).unwrap();
         entered_rx.recv_timeout(MUST_HAPPEN).unwrap();
-        rt.with("s", |hook| hook.closed.store(true, Ordering::SeqCst))
-            .expect("with does not queue behind the busy loop");
+        // On its own thread, so a `with` that queued behind the gated loop
+        // fails the wait below instead of hanging the test.
+        let rt2 = Arc::clone(&rt);
+        let caller =
+            thread::spawn(move || rt2.with("s", |hook| hook.touched.store(true, Ordering::SeqCst)));
+        let returned = wait_for(|| caller.is_finished());
+        let touched = hook.touched.load(Ordering::SeqCst);
         gate_tx.send(()).unwrap();
+        assert!(returned, "with queued behind the busy loop");
+        caller.join().unwrap().expect("with finds the open session");
+        assert!(touched, "with ran on another state than the session's");
         rt.close("s").unwrap();
     }
 }

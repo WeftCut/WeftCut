@@ -105,9 +105,16 @@ fn explicit_bake_retains_grid_and_capacity() {
     let result = convert(source).unwrap();
     assert_eq!(result.tracks[0].keys.len(), 61);
     assert_eq!(result.tracks[1].keys.len(), 61);
+    // One baked key per frame, so the last frame that fits is MAX_KEYS - 1.
     let mut source = request(vec![key(0.0, 0.0), key(2e6, 1.0)]);
     source.options.xy_mode = XyMode::Bake;
-    source.options.end_frame = 4096;
+    source.options.end_frame = MAX_KEYS as i64 - 1;
+    let result = convert(source).unwrap();
+    assert_eq!(result.tracks[0].keys.len(), MAX_KEYS);
+    assert_eq!(result.tracks[1].keys.len(), MAX_KEYS);
+    let mut source = request(vec![key(0.0, 0.0), key(2e6, 1.0)]);
+    source.options.xy_mode = XyMode::Bake;
+    source.options.end_frame = MAX_KEYS as i64;
     assert_eq!(convert(source).err(), Some("conversion_capacity_error"));
 }
 #[test]
@@ -121,11 +128,13 @@ fn long_sparse_conversion_has_no_arbitrary_frame_range_cap() {
 #[test]
 fn dense_source_with_extra_clip_endpoints_can_still_simplify() {
     let mut source = request(
-        (1..=4096)
-            .map(|f| key(options().time(f), f as f64 / 4096.0))
+        (1..=MAX_KEYS as i64)
+            .map(|f| key(options().time(f), f as f64 / MAX_KEYS as f64))
             .collect(),
     );
-    source.options.end_frame = 4200;
+    // Frame 0 and this end both lie outside the keys: a full input plus two
+    // clip endpoints is more spans than MAX_KEYS before simplification.
+    source.options.end_frame = MAX_KEYS as i64 + 104;
     let result = convert(source).unwrap();
     assert!(result.within_tolerance);
     assert_eq!(result.tracks[0].keys.len(), 2);
@@ -179,16 +188,26 @@ fn curved_path_respects_joint_pixel_error() {
     nodes[0].outgoing = Point { x: 0.0, y: 300.0 };
     nodes[1].incoming = Point { x: 0.0, y: 300.0 };
     let original = Compiled::new(nodes);
+    let progress = source.tracks[0].clone();
+    let options = source.options.clone();
     let result = convert(source).unwrap();
     assert!(result.within_tolerance);
-    assert!(result.sample_count < 30);
-    for i in 0..480 {
-        let t = i as f64 * 2e6 / 480.0;
+    let bake_count = (options.end_frame - options.start_frame + 1) as usize;
+    assert!(
+        result.sample_count < bake_count,
+        "{} keys is no fewer than one per frame ({bake_count})",
+        result.sample_count
+    );
+    // The joint error is checked on the product's quarter-frame grid.
+    for quarter in options.start_frame * 4..=options.end_frame * 4 {
+        let t =
+            weftcut_eval::time_us_at_frame(quarter, options.fps_num * 4, options.fps_den) as f64;
         let actual = Point {
             x: result.tracks[0].at(t),
             y: result.tracks[1].at(t),
         };
-        assert!(actual.distance(original.at(t / 2e6)) < 0.6);
+        let error = actual.distance(original.at(progress.at(t)));
+        assert!(error <= options.tolerance_px, "{error} px at {t} us");
     }
 }
 #[test]
@@ -202,13 +221,25 @@ fn spatial_fitter_retains_circle_order_and_node_limit() {
             }
         })
         .collect();
-    let fit = spatial::fit(&points, 0.1);
+    let tolerance = 0.1;
+    let fit = spatial::fit(&points, tolerance);
     assert!(!fit.limited);
-    assert!(fit.nodes.len() < 32);
+    // Fewer nodes than the shortest chord polyline within the same tolerance:
+    // each chord of a radius-100 circle may span at most 2 * acos(1 - tol / 100).
+    let chords = (std::f64::consts::TAU / (2.0 * (1.0 - tolerance / 100.0).acos())).ceil();
+    assert!(
+        (fit.nodes.len() as f64) < chords + 1.0,
+        "{} nodes, a polyline needs {}",
+        fit.nodes.len(),
+        chords + 1.0
+    );
     assert!(fit.progress.windows(2).all(|p| p[0] <= p[1]));
-    let path = Compiled::new(&fit.nodes);
+    // The fit holds `tolerance` on the curve; compiling it into samples adds
+    // up to the flattening tolerance.
+    let compiled = Compiled::new(&fit.nodes);
     for (i, p) in points.iter().enumerate() {
-        assert!(path.at(fit.progress[i]).distance(*p) < 0.12);
+        let error = compiled.at(fit.progress[i]).distance(*p);
+        assert!(error <= tolerance + path::TOLERANCE, "{error} at point {i}");
     }
     let points: Vec<_> = (0..600)
         .map(|i| Point {
@@ -218,5 +249,5 @@ fn spatial_fitter_retains_circle_order_and_node_limit() {
         .collect();
     let fit = spatial::fit(&points, 0.01);
     assert!(fit.limited);
-    assert_eq!(fit.nodes.len(), 128);
+    assert_eq!(fit.nodes.len(), path::MAX_NODES);
 }
