@@ -22,8 +22,7 @@ export type EaseDir = "In" | "Out" | "InOut";
 /// a key stores a `Segment` class plus two tangents (shared/keyframe.ts), and
 /// `segmentEasing` / `applySegmentEasing` below are the only conversion:
 /// `Bezier` is a `Spline` segment whose `p1` is the left key's `out` and `p2`
-/// the right key's `in`. TWIN: `native/src/state/keyframe_edits.rs::Interpolation`
-/// (serde tag "kind"). Named ease presets are a display-layer concept — they
+/// the right key's `in`. Tagged by "kind" on the wire. Named ease presets are a display-layer concept — they
 /// bake through `applySegmentEasing` at authoring time (see `EASING_PRESETS`),
 /// so the schema carries no named variants.
 export type Interpolation =
@@ -180,8 +179,7 @@ export function cloneInterp(i: Interpolation): Interpolation {
 // two, and `presetIdForSegment` is the reverse lookup the record's exact
 // (un-mirrored) `in` exists for: a preset applied through `applySegmentEasing`
 // reads back as the same id with no arithmetic in between.
-// TWIN: `native/src/state/keyframe_edits.rs::segment_easing` /
-// `apply_segment_easing` (golden-locked through keyframeEditsGolden.fixture.json).
+// Golden-locked through keyframeEditsGolden.fixture.json.
 // ---------------------------------------------------------------------------
 
 /// The easing of segment `left → right` as a value: a Spline is its two

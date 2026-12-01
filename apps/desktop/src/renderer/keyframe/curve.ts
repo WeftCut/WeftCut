@@ -97,8 +97,3 @@ const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 export function handleToCoeff(px: number, py: number, size: number): [number, number] {
   return [clamp01(px / size), 1 - py / size];
 }
-
-/// normalized coeff → px (origin top-left).
-export function coeffToHandle(cx: number, cy: number, size: number): [number, number] {
-  return [cx * size, (1 - cy) * size];
-}

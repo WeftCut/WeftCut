@@ -500,8 +500,7 @@ export function parseEffectParamKey(key: string): [Uuid, string] | null {
 
 export const TRANSFORM_F64_KEYS = ['x', 'y', 'scale_x', 'scale_y', 'rotation_deg', 'anchor_x', 'anchor_y']
 
-/** layer.rs `resolve_animated_f64_mut` / `resolve_animated_f64_mut_on_layer` —
- *  resolve a param-key to a setter for its Animated<f64> slot, or null if the key
+/** Resolve a param-key to a setter for its Animated<f64> slot, or null if the key
  *  is unknown / invalid on this kind. Effect-param paths look in layer.effects
  *  (and require the param slot to already exist). */
 function f64Lens(layer: Layer, key: string): { set(v: Animated<number>): void } | null {
@@ -527,7 +526,7 @@ function f64Lens(layer: Layer, key: string): { set(v: Animated<number>): void } 
   return null
 }
 
-/** layer.rs:286-374 read sibling of f64Lens — resolve a param-key to its CURRENT
+/** Read sibling of f64Lens — resolve a param-key to its CURRENT
  *  Animated<f64> (a reference into the layer), or null if unknown/invalid on this
  *  kind. Effect-param paths read layer.effects (None when the param slot is
  *  absent → caller maps to UnknownKeyframeParam). Read-only: never inserts. */

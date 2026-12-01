@@ -6,10 +6,9 @@ import type { Animated, Keyframe, LayerParams, Rgba } from '../model'
 import type { Transform } from '../model'
 import { visitPositionTracks } from '../../../shared/position'
 
-/** Mirror native/src/state/layer.rs:for_each_animated_f64 — every Animated<f64>
- *  track stored on the params (opacity + the 7 transform tracks for visual kinds;
- *  gain_db + pan for Audio). Operates on params ONLY (effects are not traversed by
- *  the Rust split/trim path). */
+/** Every Animated<f64> track stored on the params (opacity + the 7 transform
+ *  tracks for visual kinds; gain_db + pan for Audio). Operates on params ONLY
+ *  (effects are not traversed by the split/trim path). */
 export function forEachAnimatedF64(p: LayerParams, fn: (a: Animated<number>) => void): void {
   switch (p.kind) {
     case 'Color': break
@@ -55,7 +54,7 @@ export function lastKeyframeValue<T>(a: Animated<T>): T | null {
   return kfs.length ? kfs[kfs.length - 1].value : null
 }
 /** Rewrite `a` in place into Static(value) — used to collapse an emptied
- *  Keyframed half (animated.rs split semantics). The Keyframed-only
+ *  Keyframed half after a split. The Keyframed-only
  *  `extrapolate` is removed rather than left dangling: the wire shape of a
  *  Static track has exactly two keys, and the Rust twin would otherwise carry
  *  an unknown field through every round trip. */
@@ -65,8 +64,7 @@ export function collapseToStatic<T>(a: Animated<T>, value: T): void {
   delete m.extrapolate
 }
 
-/** native/src/state/animated.rs `normalize_keyframes` — canonicalize a Keyframed
- *  track: snap each t_us, stable-sort by t_us, dedupe same-snapped-time KEEPING
+/** Canonicalize a Keyframed track: snap each t_us, stable-sort by t_us, dedupe same-snapped-time KEEPING
  *  THE LAST (JS Array.sort is stable on Node 22; the write path appends the
  *  edited key last → last-write-wins on a collision). Tangents, continuity,
  *  segment and `extrapolate` ride along untouched — solving Auto sides is

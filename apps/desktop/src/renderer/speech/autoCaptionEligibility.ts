@@ -60,7 +60,7 @@ export type AudioClipState =
   | "needs_audio_kind";
 
 /// `auto_caption` is the live direction; the rest are the disabled reasons, one
-/// per tooltip string. The middle three are `AudioClipState`'s, carried through
+/// per tooltip string. The middle two are `AudioClipState`'s, carried through
 /// unchanged so one gate can explain itself in either vocabulary.
 export type AutoCaptionState =
   | "auto_caption"
@@ -87,8 +87,7 @@ export function primarySelectedLayer(
 }
 
 /// The order of the checks is the order the instructions get harder: select
-/// something, select something with audio, then go and split a speed-1 segment
-/// off it.
+/// something, then select something with audio.
 ///
 /// Pure, so the store reads belong to the forms below it.
 export function audioClipState(
@@ -190,7 +189,7 @@ export function transcribeSubjects(
   });
   // Same media, same in-point, same start, same RATE: a re-timed copy of a clip
   // plays different audio over the same span, so it is a subject of its own
-  // (and the gate then refuses it by name rather than quietly reading its twin).
+  // rather than a repeat of its twin.
   const bySpan = new Map<string, AudioBearingLayer>();
   for (const layer of spoken) {
     const speed = JSON.stringify([layerRate(layer.params), sourceIn(layer.params)]);
@@ -203,12 +202,8 @@ export function transcribeSubjects(
 
 /// Transcription's verdict over the whole selection. The order of the checks is
 /// the order the instructions get harder, as in `audioClipState`, and the
-/// wording is shared with it: "pick a clip", "pick one with sound", "split a
-/// normal-speed segment off" are the same errands whether one clip or six are
-/// selected. A re-timed subject ANYWHERE in the selection refuses the whole
-/// press rather than skipping that clip: the user selected it meaning to
-/// caption it, and a run that quietly left one clip out would read as a
-/// transcription that missed some speech.
+/// wording is shared with it: "pick a clip" and "pick one with sound" are the
+/// same errands whether one clip or six are selected.
 ///
 /// `transcribing` comes in rather than being read here so the whole verdict
 /// stays one pure function — the store read belongs to the subscribed form.

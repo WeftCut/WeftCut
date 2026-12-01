@@ -17,7 +17,7 @@ import { tenBitExportCapable, type ExportDecodeEngine } from "./exportSettings";
 /// this OS? The lane otherwise pins prefer-software as the black-frame
 /// workaround: on Linux/NVIDIA a HARDWARE-decoded VideoFrame is an opaque GPU
 /// handle NO JS import path can read (drawImage / createImageBitmap /
-/// texImage2D / copyTo all return zeros — importProbe.ts), with no decoder
+/// texImage2D / copyTo all return zeros — issue #7), with no decoder
 /// error to trip the HW→SW fallback, so every exported frame goes silently
 /// black. Windows is hardware-verified faithful (Chromium's ANGLE→D3D11
 /// backend composites GPU-backed frames correctly); macOS likewise (Apple

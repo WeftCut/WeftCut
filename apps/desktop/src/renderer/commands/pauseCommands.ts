@@ -48,9 +48,9 @@ export const PAUSES_SECTION_ID = "pauses";
 /// The shared audio-clip verdict plus the one condition that belongs to pauses
 /// alone: a clip whose sound is played by nobody has no subject to measure.
 ///
-/// `plays_no_sound` is last for a reason — it is only reachable once the kind
-/// and speed checks have passed, so a re-timed VideoClip still reads
-/// `speed_not_one` and gets the instruction that actually unblocks it.
+/// `plays_no_sound` is last for a reason — it is only reachable once the
+/// selection and kind checks have passed, so a layer that is not a clip at all
+/// still reads `needs_audio_kind` and gets the instruction that unblocks it.
 export type PauseSubjectState = AudioClipState | "plays_no_sound";
 
 /// The Audio layer a detection reads and both verbs write to, or `null`.

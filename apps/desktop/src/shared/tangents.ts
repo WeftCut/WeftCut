@@ -7,8 +7,8 @@ import { keyTimeUs } from './keyframe';
 // / move do NOT re-solve: explicit numbers keep the motion byte-identical
 // across a cut. Lives in src/shared/ because the renderer's editors preview the
 // same numbers main will store.
-// TWIN: `native/src/state/keyframe_edits.rs::solve_auto_tangents`, golden-locked
-// through keyframeEditsGolden.fixture.json (the `solve` cases). ADR 0058.
+// Golden-locked through keyframeEditsGolden.fixture.json (the `solve` cases).
+// ADR 0058.
 import {
   IN_IDENTITY,
   OUT_IDENTITY,
@@ -20,7 +20,7 @@ import {
 /// `<=` / `>=` rather than `<` / `>` so a solved `-0` (a zero slope over a
 /// falling segment) is stored as `0`: the two are `===`-equal but not
 /// `Object.is`-equal, and a stored coordinate must survive a JSON round trip
-/// and an `Object.is` comparison unchanged. Same rule in the Rust twin.
+/// and an `Object.is` comparison unchanged.
 const clamp01 = (v: number) => (v <= 0 ? 0 : v >= 1 ? 1 : v);
 
 // ---------------------------------------------------------------------------
@@ -32,7 +32,6 @@ const clamp01 = (v: number) => (v <= 0 ? 0 : v >= 1 ? 1 : v);
 // `null` when no finite answer exists — a handle pointing nowhere in time
 // (`out.x = 0`, `in.x = 1`), a segment with no span, or a flat segment
 // (`dv = 0`) for the inverse direction.
-// TWIN: the same four functions in `native/src/state/keyframe_edits.rs`.
 // ---------------------------------------------------------------------------
 
 /// Slope the LEAVING side gives its segment: `out.y·dvNext / (out.x·dtNext)`.

@@ -2367,7 +2367,6 @@ void app.whenReady().then(async () => {
   ipcMain.handle('window:focus', (e) => ctlWin(e)?.focus())
   ipcMain.handle('path:documentDir', () => app.getPath('documents'))
   ipcMain.handle('path:join', (_e, payload: { parts?: string[]; paths?: string[] }) => path.join(...(payload.parts ?? payload.paths ?? [])))
-  ipcMain.handle('path:tempDir', () => app.getPath('temp'))
 
   // Open a path or URL in the OS default handler. Files/folders → the file
   // manager; http(s) → the default browser (openExternal refuses non-web
