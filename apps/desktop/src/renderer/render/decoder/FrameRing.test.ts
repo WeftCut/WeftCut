@@ -14,6 +14,7 @@ import {
   resetFrameRingBudgetForTest,
 } from "./frameRingBudget";
 import { nv12FrameFromBytes } from "./nv12Frame";
+import { MIN_LOOKAHEAD_FRAMES } from "../../../shared/tuning";
 
 // Rings register themselves against a SHARED byte budget, so a ring left
 // undisposed by an earlier test would shrink every later ring's share and make
@@ -302,9 +303,6 @@ describe("strandedAheadOf", () => {
 
 // These lock the byte arm that bounds ring memory — and the floors that keep it
 // from degrading into thrash. Why the budget exists: frameRingBudget.ts.
-/// Mirrors the module's private floors. Not exported from `FrameRing` because
-/// they are policy the tests below assert, not configuration a caller sets.
-const MIN_LOOKAHEAD_FRAMES = 10;
 const BYTES_4K = 3840 * 2160 * 4;
 const BYTES_1080P = 1920 * 1080 * 4;
 
@@ -391,8 +389,8 @@ describe("FrameRing byte budget", () => {
   it("counts an entry exactly ON the anchor toward the lookahead floor", () => {
     // The floor's contract is frames at-or-AFTER the anchor, but the binary
     // search classes an anchor-exact entry as at-or-before — uncorrected, the
-    // effective floor is 10 or 11 depending on whether the frame grid lands a
-    // PTS exactly on the anchor. One lookbehind entry keeps the whole-ring-
+    // effective floor is MIN_LOOKAHEAD_FRAMES or one more depending on whether
+    // the frame grid lands a PTS exactly on the anchor. One lookbehind entry keeps the whole-ring-
     // ahead early return out of play, and the tail stays inside the 1 s time
     // window so only the byte arm answers.
     const rings = [new FrameRing(), new FrameRing(), new FrameRing(), new FrameRing()];
@@ -408,7 +406,7 @@ describe("FrameRing byte budget", () => {
     expect(ring.isLookaheadFull()).toBe(true);
   });
 
-  it("stays below the floor at 9 frames ahead even when the first sits on the anchor", () => {
+  it("stays below the floor one frame under it even when the first sits on the anchor", () => {
     const rings = [new FrameRing(), new FrameRing(), new FrameRing(), new FrameRing()];
     const ring = rings[0]!;
     ring.push(make4k(), 466_667, 33_333);

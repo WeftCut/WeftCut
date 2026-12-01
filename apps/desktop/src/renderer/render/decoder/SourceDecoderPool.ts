@@ -26,9 +26,9 @@ import { PacketPump, type PumpDeps } from "./PacketPump";
 import { FfmpegSource, type FfmpegSourceInit } from "./FfmpegSource";
 import type { SourceHandleInit, PreviewDecodeDevice } from "./session";
 import { isResourceCapacityError } from "../../../shared/resource-policy";
+import { CAPACITY_RETRY_MS } from "../../../shared/tuning";
 
 const IDLE_DISPOSE_MS = 5_000;
-const CAPACITY_RETRY_MS = 1_000;
 
 /// Shared per-source state: the opened mediabunny `Input` (lazily-read
 /// proxy) + its `EncodedPacketSink`, plus the once-per-source decoder

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LogoPulsePaths } from "./LogoPulsePaths";
 import type { StartupProgress } from "./initializeRenderer";
+import { SPLASH_EXIT_DURATION_MS, SPLASH_INTRO_DURATION_MS } from "../../shared/tuning";
 
 interface Props {
   /** Whether every launch dependency has settled and the destination is ready. */
@@ -19,8 +20,6 @@ interface Props {
   onComplete: () => void;
 }
 
-const SPLASH_INTRO_DURATION_MS = 2500;
-const SPLASH_EXIT_DURATION_MS = 200;
 const REDUCED_MOTION_INTRO_DURATION_MS = 120;
 const REDUCED_MOTION_EXIT_DURATION_MS = 120;
 

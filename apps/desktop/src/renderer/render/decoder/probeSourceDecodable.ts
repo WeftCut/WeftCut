@@ -7,6 +7,7 @@
 
 import { openMediaInput, type OpenedMedia } from "./mediaInput";
 import { acquireRenderResources, backgroundResourcesAvailable, resourcePressure } from "../resourceClient";
+import { MAX_PROBES } from "../../../shared/tuning";
 
 type DecoderLike = Pick<VideoDecoder, "configure" | "decode" | "close" | "flush">;
 
@@ -173,7 +174,6 @@ interface ProbeTask {
   result: Promise<WebcodecsDecodeVerdict>;
 }
 const probes = new Map<string, ProbeTask>();
-const MAX_PROBES = 2;
 
 /** Coalesce consumers of a source and bound all import/export readiness callers,
  * including overlapping React effects. A busy authority is never evidence that

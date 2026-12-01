@@ -6,6 +6,7 @@ import {
   UnderrunTracker,
   type UnderrunSnapshot,
 } from "./underrunTracker";
+import { FALLBACK_FRESH_GAP_US, INDICATOR_QUIET_MS } from "../../shared/tuning";
 
 const FRAME_US = 33_333; // 30 fps comp grid used throughout
 
@@ -66,12 +67,12 @@ describe("judgeFrameSelection", () => {
     ).toBe("fresh");
   });
 
-  it("falls back to the 100 ms gap when duration is unreported", () => {
+  it("falls back to the FALLBACK_FRESH_GAP_US gap when duration is unreported", () => {
     expect(
       judgeFrameSelection({
         selectedPtsUs: 1_000_000,
         selectedDurationUs: 0,
-        srcTUs: 1_090_000,
+        srcTUs: 1_000_000 + FALLBACK_FRESH_GAP_US,
         mediaDurationUs: null,
       }),
     ).toBe("fresh");
@@ -79,7 +80,7 @@ describe("judgeFrameSelection", () => {
       judgeFrameSelection({
         selectedPtsUs: 1_000_000,
         selectedDurationUs: 0,
-        srcTUs: 1_150_000,
+        srcTUs: 1_000_000 + FALLBACK_FRESH_GAP_US + 1,
         mediaDurationUs: null,
       }),
     ).toBe("late");
@@ -133,13 +134,13 @@ function makeTracker(opts: { holdMs?: number; graceMaxMs?: number; minEmitInterv
 }
 
 describe("UnderrunTracker", () => {
-  it("clears the indicator after three quiet seconds but preserves diagnostic totals", () => {
+  it("clears the indicator after INDICATOR_QUIET_MS without a problem but preserves diagnostic totals", () => {
     const { tracker, emissions, advance, frame } = makeTracker();
     tracker.beginPlay();
     tracker.judgeSweep(true, 0);
     frame(100);
     tracker.judgeSweep(true, FRAME_US); // also one late frame
-    advance(2_999);
+    advance(INDICATOR_QUIET_MS - 1);
     tracker.tickDecay();
     expect(emissions.at(-1)).toEqual({ active: false, droppedFrames: 2, lateFrames: 1 });
     advance(1);
@@ -163,10 +164,10 @@ describe("UnderrunTracker", () => {
     const { tracker, emissions, advance } = makeTracker();
     tracker.beginPlay();
     tracker.judgeSweep(true, 0);
-    advance(2_900);
+    advance(INDICATOR_QUIET_MS - 100);
     tracker.tickDecay();
     tracker.judgeSweep(true, 0); // same frame: no new count, still unhealthy
-    advance(2_999);
+    advance(INDICATOR_QUIET_MS - 1);
     tracker.tickDecay();
     expect(emissions.at(-1)!.droppedFrames).toBe(1);
     advance(1);
@@ -185,7 +186,7 @@ describe("UnderrunTracker", () => {
       const { tracker, emissions, advance, frame } = makeTracker();
       tracker.beginPlay();
       tracker.judgeSweep(true, 0);
-      advance(3_000);
+      advance(INDICATOR_QUIET_MS);
       tracker.tickDecay(); // take a candidate reading, do not clear yet
       expect(emissions.at(-1)!.droppedFrames).toBe(1);
       const before = emissions.length;
@@ -197,7 +198,7 @@ describe("UnderrunTracker", () => {
         lateFrames: cause === 'late tick' ? 1 : 0 };
       expect(emissions.at(-1)).toEqual(expected);
       expect(emissions.slice(before).every(s => s.droppedFrames > 0 || s.lateFrames > 0)).toBe(true);
-      advance(2_999);
+      advance(INDICATOR_QUIET_MS - 1);
       tracker.tickDecay();
       expect(emissions.at(-1)!.droppedFrames).toBe(expected.droppedFrames);
       advance(1);
@@ -213,7 +214,7 @@ describe("UnderrunTracker", () => {
     const { tracker, emissions, advance } = makeTracker();
     tracker.beginPlay();
     tracker.judgeSweep(true, 0);
-    advance(3_000);
+    advance(INDICATOR_QUIET_MS);
     tracker.tickDecay();
     advance(16);
     tracker.tickDecay();

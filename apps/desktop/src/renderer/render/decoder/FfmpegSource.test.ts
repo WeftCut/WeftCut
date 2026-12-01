@@ -17,6 +17,7 @@ import { FrameRing } from "./FrameRing";
 import { pickInitialLane, resetFfmpegCapabilitySession } from "./ffmpegCapability";
 import { resetFfmpegLaneTrail } from "./ffmpegLaneTrail";
 import { RESOURCE_CAPACITY_EXCEEDED } from '../../../shared/resource-policy';
+import { CAPACITY_RETRY_MS } from "../../../shared/tuning";
 import {
   HW_BUDGET_EXCEEDED,
   HW_BUDGET_RESERVATION_MISMATCH,
@@ -665,7 +666,10 @@ describe("FfmpegSource — HW open failure: capacity vs capability", () => {
         expect(fatal).not.toHaveBeenCalled();
         expect(await nextOpenLane('m-cap')).toEqual({ lane: 'hardware', probed: true });
         vi.mocked(transport.t.open).mockResolvedValue(undefined);
-        time.mockReturnValue(1001);
+        time.mockReturnValue(CAPACITY_RETRY_MS - 1);
+        await expect(src.ensureReady()).rejects.toThrow(RESOURCE_CAPACITY_EXCEEDED);
+        expect(transport.t.open).toHaveBeenCalledTimes(1);
+        time.mockReturnValue(CAPACITY_RETRY_MS);
         await src.ensureReady();
         expect(transport.t.open).toHaveBeenCalledTimes(2);
         expect(src.currentLane()).toBe(lane === 'software' ? 'software' : 'hardware');
@@ -1190,10 +1194,11 @@ describe("FfmpegSource — one transport switch at a time", () => {
       expect(src.currentDecodeDevice()).toBeNull();
       expect(src.isCapacityBlocked()).toBe(true);
 
+      time.mockReturnValue(CAPACITY_RETRY_MS - 1);
       await src.requestFrameAt(0);
       expect(makeSw).toHaveBeenCalledTimes(2); // still inside the backoff
 
-      time.mockReturnValue(1001);
+      time.mockReturnValue(CAPACITY_RETRY_MS);
       await src.requestFrameAt(0);
       expect(makeSw).toHaveBeenCalledTimes(3);
       expect(src.isCapacityBlocked()).toBe(false);
@@ -1318,7 +1323,7 @@ describe("FfmpegSource — one transport switch at a time", () => {
       gpu.fail("device lost");
       await vi.waitFor(() => expect(plan).toHaveLength(1));
       await tick();
-      time.mockReturnValue(1001);
+      time.mockReturnValue(CAPACITY_RETRY_MS);
       await src.ensureReady();
       expect(src.currentLane()).toBe("software");
       expect(src.isDowngraded()).toBe(true);

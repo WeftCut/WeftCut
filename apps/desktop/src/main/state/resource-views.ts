@@ -1,5 +1,6 @@
 import type { ServerResult } from '@modelcontextprotocol/sdk/types.js'
 import { pauseDbFromAmp } from '../../shared/pauseLevel'
+import { ENVELOPE_TEXT_CHARS } from '../../shared/tuning'
 import type { ActorHandle } from './actor'
 import type { Animated, Composition, Layer, MediaItem, Project } from './model'
 import { linkRecord, markerRecord, mediaRecord, transitionRecord } from './mcp-results'
@@ -73,10 +74,6 @@ export function keyframedParams(layer: Layer): string[] {
   for (const e of layer.effects) for (const [k, track] of Object.entries(e.params)) note(`effects[${e.id}].params[${k}]`, track)
   return out
 }
-
-/** How much of a Text layer's `content` an envelope carries: enough to tell
- *  one title from another, not the paragraph. */
-const ENVELOPE_TEXT_CHARS = 80
 
 /** A layer as `project://tracks` lists it: the envelope an agent plans against
  *  — where it sits, what it is, what it plays, what is on it — without the

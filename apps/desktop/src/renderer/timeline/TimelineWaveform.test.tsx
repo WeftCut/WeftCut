@@ -15,6 +15,7 @@ import {
   getWaveformChannelCount,
   type WaveformWindow,
 } from "./tileEngine/WaveformTileProducer";
+import { RENDER_TILE_PX } from "../../shared/tuning";
 
 vi.mock("./tileEngine/WaveformTileProducer", () => ({
   registerWaveformProducer: vi.fn(),
@@ -255,13 +256,15 @@ describe("TimelineWaveform", () => {
       max: new Float32Array(1000),
       rms: new Float32Array(1000),
     });
+    // Many tiles, the last one partial.
+    const layerWidthPx = 50 * RENDER_TILE_PX + RENDER_TILE_PX / 2;
 
     const { getAllByTestId, getByTestId } = render(
       <TimelineWaveform
         mediaId="m"
         srcInUs={0}
         srcOutUs={600_000_000}
-        layerWidthPx={200000}
+        layerWidthPx={layerWidthPx}
         layerHeightPx={40}
         colorHint="#123"
         enabled
@@ -274,9 +277,9 @@ describe("TimelineWaveform", () => {
       );
     });
     const tiles = getAllByTestId("timeline-waveform-tile") as HTMLCanvasElement[];
-    expect(tiles.length).toBeGreaterThan(1);
+    expect(tiles).toHaveLength(Math.ceil(layerWidthPx / RENDER_TILE_PX));
     for (const c of tiles) {
-      expect(c.width).toBeLessThanOrEqual(2048 * window.devicePixelRatio);
+      expect(c.width).toBeLessThanOrEqual(RENDER_TILE_PX * window.devicePixelRatio);
     }
   });
 
@@ -807,7 +810,7 @@ describe("TimelineWaveform", () => {
       fireVisibility(io, tiles[0]!, true);
       await flushMicrotasks();
       // Only the visible segment allocates (placeholder draw included).
-      expect(tiles[0]!.width).toBe(2048);
+      expect(tiles[0]!.width).toBe(RENDER_TILE_PX * window.devicePixelRatio);
       expect(tiles[1]!.width).toBe(0);
       expect(tiles[2]!.width).toBe(0);
 

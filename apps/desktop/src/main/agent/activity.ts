@@ -6,6 +6,7 @@ import { resolveEntityLabels } from '../state/history-labels'
 import type { EntityRef } from '../state/history'
 import { eachLayer } from '../state/model'
 import { projectPathBase } from '../../shared/projectPath'
+import { ACTIVITY_DETAILS_MAX_BYTES } from '../../shared/tuning'
 import type { AgentActivity, AgentActivityCompute, AgentActivitySnapshot, AgentWorkSession } from '../../shared/agent-activity'
 import { AGENT_ACTIVITY_EVENT, AGENT_VIEW_EVENT, TACK_CAPACITY } from '../../shared/agent-activity'
 import { appendToolResultField } from '../state/mcp-results'
@@ -19,7 +20,7 @@ interface CallContext { workspace: string; activity: AgentActivity; committed: b
 
 /** Bound diagnostic details before crossing IPC. Never retain binary/tool results. */
 export function activityDetails(value: unknown): unknown {
-  let budget = 4096
+  let budget = ACTIVITY_DETAILS_MAX_BYTES
   const walk = (input: unknown, depth: number): unknown => {
     if (depth > 5 || budget <= 0) return '[omitted]'
     budget -= 16
@@ -49,7 +50,7 @@ export function activityDetails(value: unknown): unknown {
   }
   const result = walk(value, 0)
   const text = JSON.stringify(result)
-  return text && Buffer.byteLength(text) > 4096 ? { truncated: true, preview: text.slice(0, 1000) } : result
+  return text && Buffer.byteLength(text) > ACTIVITY_DETAILS_MAX_BYTES ? { truncated: true, preview: text.slice(0, 1000) } : result
 }
 
 /** Who holds the work session or the history lock, as a refusal names it. */

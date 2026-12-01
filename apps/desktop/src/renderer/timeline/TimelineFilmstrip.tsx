@@ -12,12 +12,9 @@ import {
   visibleTileRange,
   type FilmstripTileValue,
 } from "./tileEngine/FilmstripTileProducer";
+import { RENDER_TILE_PX } from "../../shared/tuning";
 
 registerFilmstripProducer();
-
-/// Max CSS width of one render tile canvas — same fixed-size-segment pattern
-/// as TimelineWaveform's RENDER_TILE_PX (see that file for the rationale).
-const RENDER_TILE_PX = 2048;
 
 /// Param-churn (pxPerSec / trim / height) re-request delay: coalesces a burst
 /// of zoom-wheel or trim-drag frames into one request pass instead of one per

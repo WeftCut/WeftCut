@@ -11,6 +11,7 @@ import { ExportDecoderPool, ExportSourceHandle } from "./ExportDecoderPool";
 import { openMediaInput } from "./mediaInput";
 import { resolveSourceColor } from "./ffprobeColorSpace";
 import { EXPORT_FRAME_WINDOW, exportDecoderMiB } from "../../../shared/export-resources";
+import { REORDER_MARGIN } from "../../../shared/tuning";
 
 vi.mock("./mediaInput", () => ({ openMediaInput: vi.fn() }));
 
@@ -518,21 +519,22 @@ describe("ExportSourceHandle EOS tail", () => {
   // output (observed: source frame 12 composited at output 150 on a 5s-GOP
   // source; outputs 145..151 corrupted around the GOP boundary).
   it("treats a forward range under the overshot key frontier as covered/continuing, never a re-seek", async () => {
-    // Two GOPs: key@0 (+49 deltas to 0.98s), key@1.0 (+25 deltas to 1.5s).
+    // Two GOPs: key@0 (+49 deltas to 0.98s), key@1.0 (+ the margin and 9 more
+    // deltas, so packets remain past the margin).
     const packets = [pkt(0, "key")];
     for (let i = 1; i <= 49; i++) packets.push(pkt(i * 0.02, "delta"));
     packets.push(pkt(1.0, "key"));
-    for (let i = 1; i <= 25; i++) packets.push(pkt(1.0 + i * 0.02, "delta"));
+    for (let i = 1; i <= REORDER_MARGIN + 9; i++) packets.push(pkt(1.0 + i * 0.02, "delta"));
     sink = makeSink(packets);
     const h = makeHandle();
 
     // Chunk 1 [0..0.4s): stop-after-key dispatches through key@1.0, then the
-    // reorder margin adds 16 lead-in packets — coverage is still only
-    // "everything ≤ 1.0s" even though dispatch ran ahead to 1.32s.
+    // reorder margin adds REORDER_MARGIN lead-in packets — coverage is still
+    // only "everything ≤ 1.0s" even though dispatch ran ahead past it.
     await dispatchWithConsumer(h, 0, 400_000);
     const dec = FakeVideoDecoder.instances[0]!;
     const fedAfterChunk1 = dec.decoded.length;
-    expect(fedAfterChunk1).toBe(51 + 16); // key@0 + 49 deltas + key@1.0 + 16 margin
+    expect(fedAfterChunk1).toBe(51 + REORDER_MARGIN); // key@0 + 49 deltas + key@1.0 + the margin
 
     // Chunk 2 [0.4s..0.8s): fully covered by chunk 1's dispatch. Nothing to
     // feed — and CRUCIALLY no re-seek back to key@0 (the corruption source).
@@ -608,23 +610,23 @@ describe("ExportSourceHandle reorder margin", () => {
     expect(dec.decoded.length).toBe(11 + 13);
   });
 
-  // The 16-packet cap is enforced even when more than 16 packets remain
-  // after the stop key. Ensures the margin never grows unbounded on long-GOP
+  // The margin cap is enforced even when more packets than it remain after
+  // the stop key. Ensures the margin never grows unbounded on long-GOP
   // sources (e.g. a stream with a 250-packet GOP and the stop key near the start).
-  it("caps the reorder margin at exactly 16 packets when more than 16 remain after the stop key", async () => {
+  it("caps the reorder margin at exactly REORDER_MARGIN packets when more remain after the stop key", async () => {
     // key@0 + 9 deltas = 10 packets, then key@0.333 (stop key for 300_000µs bUs),
-    // then 20 more deltas — 20 remain after the stop key (above the cap of 16).
+    // then REORDER_MARGIN + 4 more deltas — more than the cap remain.
     const packets: FakePacket[] = [pkt(0, "key")];
     for (let i = 1; i <= 9; i++) packets.push(pkt(i * 0.02, "delta")); // 0.02..0.18s
     packets.push(pkt(0.333, "key")); // stop key
-    for (let i = 1; i <= 20; i++) packets.push(pkt(0.333 + i * 0.02, "delta")); // 20 more
+    for (let i = 1; i <= REORDER_MARGIN + 4; i++) packets.push(pkt(0.333 + i * 0.02, "delta"));
     sink = makeSink(packets);
 
     const h = makeHandle();
     await dispatchWithConsumer(h, 0, 300_000);
     const dec = FakeVideoDecoder.instances[0]!;
-    // 11 through the stop key + exactly 16 margin (not 17 or more).
-    expect(dec.decoded.length).toBe(11 + 16);
+    // 11 through the stop key + exactly the margin, not one more.
+    expect(dec.decoded.length).toBe(11 + REORDER_MARGIN);
   });
 });
 

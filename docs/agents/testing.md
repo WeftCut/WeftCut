@@ -143,7 +143,9 @@ behaviour is gone. CI retries hide it as flaky until both attempts fail.
   amount: a total carries everything else on the machine.
 - **A bound comes from the product.** Compare against the constant, plan or budget
   the code enforces, imported or read at run time. A literal copied from it keeps
-  passing after the product's limit changes.
+  passing after the product's limit changes. A module-private TypeScript constant
+  a test needs moves to `src/shared/tuning.ts` and is imported from there by its
+  owner and the test (ADR 0189).
 - **Wait for a witness.** Wait on something that proves the step was processed
   (an answered request, a state change), then assert. See
   `apps/desktop/e2e/README.md` § Waiting inside a spec, including its two

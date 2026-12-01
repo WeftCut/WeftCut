@@ -6,6 +6,7 @@ import { blankProject } from '../model'
 import { mediaItemTemplate } from '../mutations/media'
 import { groupedProject, root, withGroup } from './fixtures/project'
 import { applyAddLayer, colorParams } from '../mutations/add'
+import { ENVELOPE_TEXT_CHARS } from '../../../shared/tuning'
 
 function mkActor() {
   const idGen = uuidV7Gen()
@@ -342,12 +343,14 @@ describe('project://tracks lists envelopes', () => {
       if (!r.ok) throw new Error(r.error.message)
       return (JSON.parse(r.result.content[0].text) as { layers: Array<{ layer_id: string }> }).layers[0]!.layer_id
     }
-    const long = 'A title long enough that the envelope has to cut it short, because rows are not paragraphs at all'
+    const long = 'A title long enough that the envelope has to cut it short. '.repeat(Math.ceil((2 * ENVELOPE_TEXT_CHARS) / 60))
     const text1 = add({ kind: 'text', content: long }, 0)
     const music = add({ kind: 'audio', media_id: AID, src_in_us: 0, role: 'music' }, 0)
     const row = (id: string) => tracks().flatMap((t) => t.layers).find((l) => l.layer_id === id)!
-    expect([...(row(text1).content as string)]).toHaveLength(80)
-    expect((row(text1).content as string).endsWith('…')).toBe(true)
+    const cut = row(text1).content as string
+    expect([...cut]).toHaveLength(ENVELOPE_TEXT_CHARS)
+    expect(cut.endsWith('…')).toBe(true)
+    expect(long.startsWith(cut.slice(0, -1))).toBe(true)
     expect(row(music)).toMatchObject({ kind: 'Audio', media_id: AID, role: 'music' })
     const group = actor.mcpCall('create_group', JSON.stringify({ layer_ids: [text1] }))
     if (!group.ok) throw new Error(group.error.message)

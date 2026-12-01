@@ -43,6 +43,7 @@ import {
   useRangeStore,
 } from "../state/rangeStore";
 import { QuickActionsPanel } from "./QuickActionsPanel";
+import { ORIENTATION_DEADBAND } from "../../shared/tuning";
 
 /** A `StripGeometry` whose dimensions the test drives directly. */
 function geometry(width: number, height: number) {
@@ -271,9 +272,9 @@ describe("QuickActionsPanel", () => {
     it("holds its axis inside the near-square deadband", () => {
       const geo = geometry(400, 44);
       render(<QuickActionsPanel geometry={geo} />);
-      geo.resize(100, 110);
+      geo.resize(100, 100 + ORIENTATION_DEADBAND);
       expect(screen.getByRole("toolbar").dataset.orientation).toBe("horizontal");
-      geo.resize(100, 140);
+      geo.resize(100, 100 + ORIENTATION_DEADBAND + 1);
       expect(screen.getByRole("toolbar").dataset.orientation).toBe("vertical");
     });
   });

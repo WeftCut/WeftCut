@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { createHardwareDiagnosticsService } from './hardwareDiagnosticsService';
 import { untestedAcceleration, type HardwareDiagnostics } from '../shared/hardware-diagnostics';
+import { HARDWARE_INVENTORY_MAX_AGE_MS } from '../shared/tuning';
 
 function fixture() {
   let time = 100;
@@ -10,12 +11,13 @@ function fixture() {
   const probe = vi.fn(async (): Promise<ReturnType<typeof untestedAcceleration>> => ({ ...untestedAcceleration(), status: 'complete' }));
   const stop = vi.fn();
   const service = createHardwareDiagnosticsService({ inventory, probe, stop, chromium: () => snapshot.chromium, now: () => time });
-  return { service, inventory, probe, stop, advance: () => { time += 10_001; } };
+  return { service, inventory, probe, stop, advance: (ms: number) => { time += ms; } };
 }
 it('polls lightweight inventory with expiry and never probes media automatically', async () => {
   const f = fixture(); await f.service.read(); await f.service.read();
   expect(f.inventory).toHaveBeenCalledTimes(1); expect(f.probe).not.toHaveBeenCalled();
-  f.advance(); await f.service.read(); expect(f.inventory).toHaveBeenCalledTimes(2);
+  f.advance(HARDWARE_INVENTORY_MAX_AGE_MS - 1); await f.service.read(); expect(f.inventory).toHaveBeenCalledTimes(1);
+  f.advance(1); await f.service.read(); expect(f.inventory).toHaveBeenCalledTimes(2);
 });
 it('coalesces explicit tests from multiple windows and permits rerunning after completion', async () => {
   const f = fixture(); const first = f.service.probe(); const second = f.service.probe();

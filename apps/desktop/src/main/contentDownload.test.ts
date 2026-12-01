@@ -14,6 +14,7 @@ import {
   vlmAutofillPlan,
   sweepStalePartials,
 } from "./contentDownload";
+import { MAX_ATTEMPTS } from "../shared/tuning";
 
 // The whole lifecycle runs against an in-memory fs and a scripted http stream
 // — no network, no real disk. What these tests pin is the CONTRACT the
@@ -330,10 +331,11 @@ describe("downloadItem — transfer-stage failures retry, then fail loud", () =>
   it("sha mismatch: retries to the attempt cap, then reports the digest error", async () => {
     const wrong = new TextEncoder().encode("not-the-model-bytes---");
     expect(wrong.byteLength).toBe(PAYLOAD.byteLength);
-    const deps = makeDeps({ responses: [wrong, wrong, wrong] });
+    // One answer more than the cap: a further attempt would fetch it.
+    const deps = makeDeps({ responses: Array.from({ length: MAX_ATTEMPTS + 1 }, () => wrong) });
     const result = await downloadItem(deps, rawItem(), "win32-x64", noProgress, live());
 
-    expect(deps.fetches).toBe(3);
+    expect(deps.fetches).toBe(MAX_ATTEMPTS);
     expect(result.ok).toBe(false);
     expect(result.ok ? "" : "error" in result ? result.error : "").toContain(
       "sha256 mismatch",
@@ -543,10 +545,10 @@ describe("downloadItem — resume (a transfer failure never throws bytes away)",
 
   it("a non-2xx answer is a transfer failure: retried to the cap, reported with its status", async () => {
     const deps = makeDeps({
-      responses: [{ status: 503 }, { status: 503 }, { status: 503 }],
+      responses: Array.from({ length: MAX_ATTEMPTS + 1 }, () => ({ status: 503 })),
     });
     const result = await downloadItem(deps, rawItem(), "win32-x64", noProgress, live());
-    expect(deps.fetches).toBe(3);
+    expect(deps.fetches).toBe(MAX_ATTEMPTS);
     expect(result.ok).toBe(false);
     expect(result.ok ? "" : "error" in result ? result.error : "").toContain(
       "HTTP 503",

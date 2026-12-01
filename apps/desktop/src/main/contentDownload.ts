@@ -38,6 +38,7 @@ import type {
   ContentItemStatus,
   ContentPlatformKey,
 } from "../shared/content-download";
+import { MAX_ATTEMPTS } from "../shared/tuning";
 
 /** Minimal fs surface — in-memory in tests, node:fs at the call site. */
 export interface ContentFs {
@@ -137,7 +138,6 @@ class ZipSlipError extends Error {}
  *  other (retried, resumed) — its own class only so the message names the cause. */
 class StallError extends Error {}
 
-const MAX_ATTEMPTS = 3;
 /** Pause before attempt 2 and attempt 3. Short: the common cause is a dropped
  *  connection that is back within seconds, and the retry resumes anyway. */
 const RETRY_BACKOFF_MS = [1_000, 4_000] as const;

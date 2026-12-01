@@ -7,6 +7,7 @@ vi.mock('../resourceClient', () => ({
   resourcePressure: () => false,
 }));
 import { classifyWebcodecsDecodability } from './probeSourceDecodable';
+import { MAX_PROBES } from '../../../shared/tuning';
 
 const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 let closes: number;
@@ -61,14 +62,13 @@ describe('decode probe resource lifecycle', () => {
   });
   it('bounds concurrent sources and reports busy admission as unknown', async () => {
     const abort = new AbortController();
-    const a = classifyWebcodecsDecodability('a', 2500, abort.signal);
-    const b = classifyWebcodecsDecodability('b', 2500, abort.signal);
-    expect(await classifyWebcodecsDecodability('c')).toBe('unknown');
-    await settle(); expect(decoders).toBe(2);
-    abort.abort(); await Promise.all([a, b]); await settle();
+    const held = Array.from({ length: MAX_PROBES }, (_, i) => classifyWebcodecsDecodability(`source-${i}`, 2500, abort.signal));
+    expect(await classifyWebcodecsDecodability('one-too-many')).toBe('unknown');
+    await settle(); expect(decoders).toBe(MAX_PROBES);
+    abort.abort(); await Promise.all(held); await settle();
     mocks.acquire.mockRejectedValue(new Error('resources busy'));
     expect(await classifyWebcodecsDecodability('refused')).toBe('unknown');
-    expect(decoders).toBe(2);
+    expect(decoders).toBe(MAX_PROBES);
   });
   it('releases a late admission after its consumer cancels without opening input', async () => {
     let admit!: (release: () => void) => void;

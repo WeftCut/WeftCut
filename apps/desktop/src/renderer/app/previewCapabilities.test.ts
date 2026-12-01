@@ -3,6 +3,7 @@ import type { MediaSummary } from '../ipc';
 import type { ProbeState } from '../render/exportReadiness';
 import type { WebcodecsDecodeVerdict } from '../render/decoder/probeSourceDecodable';
 import { PreviewCapabilities } from './previewCapabilities';
+import { PREVIEW_PROBE_CONCURRENCY, PREVIEW_PROBE_RETRY_MS } from '../../shared/tuning';
 
 const media = (id = 'a', changes: Partial<MediaSummary> = {}) => ({
   id, kind: 'Video', path: `/${id}.mov`, size_bytes: 10, available: true,
@@ -71,15 +72,20 @@ describe('content-scoped preview capabilities', () => {
   });
   it('bounds concurrency, advances later files and retries unknown without condemning capability', async () => {
     vi.useFakeTimers(); const t = setup();
-    t.update(media('a'), media('b'), media('c'));
-    expect(t.jobs).toHaveLength(2);
+    // One file more than may probe at once.
+    const ids = Array.from({ length: PREVIEW_PROBE_CONCURRENCY + 1 }, (_, i) => `m${i}`);
+    t.update(...ids.map(id => media(id)));
+    expect(t.jobs).toHaveLength(PREVIEW_PROBE_CONCURRENCY);
     t.jobs[0]!.resolve('unknown'); await flush();
-    expect(t.jobs).toHaveLength(3); expect(t.jobs[2]!.media.id).toBe('c');
-    t.jobs[1]!.resolve('ok'); t.jobs[2]!.resolve('ok'); await flush();
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(t.jobs).toHaveLength(4); expect(t.jobs[3]!.media.id).toBe('a');
-    t.jobs[3]!.resolve('ok'); await flush();
-    expect([...t.memo.values()]).toEqual(['ok', 'ok', 'ok']);
+    expect(t.jobs).toHaveLength(ids.length); expect(t.jobs.at(-1)!.media.id).toBe(ids.at(-1));
+    for (const job of t.jobs.slice(1)) job.resolve('ok');
+    await flush();
+    await vi.advanceTimersByTimeAsync(PREVIEW_PROBE_RETRY_MS - 1);
+    expect(t.jobs).toHaveLength(ids.length);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.jobs).toHaveLength(ids.length + 1); expect(t.jobs.at(-1)!.media.id).toBe(ids[0]);
+    t.jobs.at(-1)!.resolve('ok'); await flush();
+    expect([...t.memo.values()]).toEqual(ids.map(() => 'ok'));
     t.capabilities.clear();
   });
   it('revokes evidence for a missing source and probes a reappearing source', async () => {

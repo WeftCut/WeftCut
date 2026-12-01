@@ -9,13 +9,9 @@ import {
   type WaveformSource,
   type WaveformWindow,
 } from "./tileEngine/WaveformTileProducer";
+import { RENDER_TILE_PX } from "../../shared/tuning";
 
 registerWaveformProducer();
-
-/// Max CSS width of one render tile canvas. Fixed + small so no single canvas
-/// approaches the browser's element-size limit; offscreen tiles are cheap and
-/// (with content-visibility) skip rasterization.
-const RENDER_TILE_PX = 2048;
 
 /// Below this row height, two 14px-ish lanes would be illegible; fall back to
 /// one merged lane spanning the full row instead.

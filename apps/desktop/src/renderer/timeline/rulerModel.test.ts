@@ -24,6 +24,7 @@ import {
   type RulerModelInput,
   type RulerTick,
 } from "./rulerModel";
+import { FRAME_MODE_THRESHOLD_PX } from "../../shared/tuning";
 import { UI_METRICS } from "../settings/uiMetrics";
 
 /// The spec's rate matrix — the broadcast fractional rates and their integer
@@ -322,13 +323,14 @@ describe("regime selection", () => {
       viewportWidthPx: VIEWPORT_PX,
     });
 
-  it("switches at 12 px per frame, using the nominal frame width", () => {
-    // 33_333 µs nominal at 30 fps → the threshold sits at 360.004 px/s.
-    expect(at(361, 30, 1).mode).toBe("frame");
-    expect(at(359, 30, 1).mode).toBe("second");
+  it("switches at FRAME_MODE_THRESHOLD_PX per frame, using the nominal frame width", () => {
+    // The zoom at which one nominal frame spans the threshold.
+    const threshold = (fps: number) => (FRAME_MODE_THRESHOLD_PX * US_PER_SEC) / approxFrameDurUs(fps, 1);
+    expect(at(threshold(30) * 1.001, 30, 1).mode).toBe("frame");
+    expect(at(threshold(30) * 0.999, 30, 1).mode).toBe("second");
     // Same density at 60 fps needs twice the zoom.
-    expect(at(361, 60, 1).mode).toBe("second");
-    expect(at(721, 60, 1).mode).toBe("frame");
+    expect(at(threshold(30) * 1.001, 60, 1).mode).toBe("second");
+    expect(at(threshold(60) * 1.001, 60, 1).mode).toBe("frame");
   });
 
   it("stays on the second ladder for a degenerate fps", () => {
@@ -378,13 +380,12 @@ describe("regime selection", () => {
 
 describe("the two grids agree across the frame-mode threshold", () => {
   /// Acceptance: zooming through the threshold must not jump tick positions.
-  /// The regime flips at 12 px per frame (`FRAME_MODE_THRESHOLD_PX`, not
-  /// exported), and both regimes map time to px with the same
-  /// `tUs / 1e6 * pxPerSec`.
+  /// The regime flips at `FRAME_MODE_THRESHOLD_PX` per frame, and both regimes
+  /// map time to px with the same `tUs / 1e6 * pxPerSec`.
   for (const [num, den] of RATES) {
     it(`${num}/${den}: flips to frame ticks at the threshold, same time on the same pixel`, () => {
       const frameDurUs = approxFrameDurUs(num, den);
-      const thresholdPxPerSec = (12 * US_PER_SEC) / frameDurUs;
+      const thresholdPxPerSec = (FRAME_MODE_THRESHOLD_PX * US_PER_SEC) / frameDurUs;
       const common = {
         fpsNum: num,
         fpsDen: den,

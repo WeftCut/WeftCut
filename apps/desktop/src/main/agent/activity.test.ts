@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentActivityService, activityDetails } from './activity'
+import { ACTIVITY_DETAILS_MAX_BYTES } from '../../shared/tuning'
 import { createActor } from '../state/actor'
 import { blankProject } from '../state/model'
 import { seededGen } from '../state/ids'
@@ -196,7 +197,8 @@ describe('structured activity', () => {
     expect(activityDetails({ token: 'secret', nested: { api_key: 'secret' } })).toEqual({ token: '[redacted]', nested: { api_key: '[redacted]' } })
     expect(activityDetails('Authorization: Bearer private-token; api_key=private-key')).not.toContain('private')
     const wide = Array.from({ length: 100 }, () => ({ values: Array.from({ length: 100 }, () => '字'.repeat(1000)) }))
-    expect(Buffer.byteLength(JSON.stringify(activityDetails(wide)))).toBeLessThanOrEqual(4096)
+    expect(Buffer.byteLength(JSON.stringify(wide))).toBeGreaterThan(ACTIVITY_DETAILS_MAX_BYTES)
+    expect(Buffer.byteLength(JSON.stringify(activityDetails(wide)))).toBeLessThanOrEqual(ACTIVITY_DETAILS_MAX_BYTES)
   })
 
   it('a cancelled clip-compute job ends as cancelled, not as a failure', async () => {

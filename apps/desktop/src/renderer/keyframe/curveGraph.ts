@@ -11,6 +11,7 @@
 import type { Keyframe, TangentMode } from "../ipc";
 import { resolveAnimated, type AnimTrack } from "../render/animated";
 import { HOLD_EXTRAPOLATION, inIdentity, outIdentity } from "../../shared/keyframe";
+import { EXTRAPOLATION_SAMPLES_MAX, EXTRAPOLATION_SAMPLES_MIN } from "../../shared/tuning";
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -166,18 +167,15 @@ export function segmentPolyline(
 /// One extrapolated sample: layer-local time and the engine's value there.
 export interface TimeValue { tUs: number; v: number; }
 
-/// Ceiling on one tail's samples: an Offset tail over a long clip is many
-/// periods, and past this the polyline is denser than the pixels it fills.
-const EXTRAPOLATION_SAMPLES_MAX = 512;
-
 /// How many samples a tail of `spanUs` gets: the per-segment density carried
 /// over, i.e. `SEGMENT_SAMPLES` per average segment length of the key range
-/// (`periodUs / segments`), clamped to `[2, EXTRAPOLATION_SAMPLES_MAX]`.
+/// (`periodUs / segments`), clamped to
+/// `[EXTRAPOLATION_SAMPLES_MIN, EXTRAPOLATION_SAMPLES_MAX]`.
 export function extrapolationSampleCount(spanUs: number, periodUs: number, segments: number): number {
-  if (spanUs <= 0 || periodUs <= 0 || segments <= 0) return 2;
+  if (spanUs <= 0 || periodUs <= 0 || segments <= 0) return EXTRAPOLATION_SAMPLES_MIN;
   const perSeg = periodUs / segments;
   const n = Math.ceil((spanUs / perSeg) * SEGMENT_SAMPLES);
-  return Math.max(2, Math.min(EXTRAPOLATION_SAMPLES_MAX, n));
+  return Math.max(EXTRAPOLATION_SAMPLES_MIN, Math.min(EXTRAPOLATION_SAMPLES_MAX, n));
 }
 
 /// The track's value over `[fromUs, toUs]` OUTSIDE its key range, sampled

@@ -21,6 +21,7 @@ import { uuidV7Gen } from '../state/ids'
 import { blankProject } from '../state/model'
 import { mediaItemTemplate } from '../state/mutations/media'
 import { root } from '../state/__tests__/fixtures/project'
+import { SLOW_OP_MS } from '../../shared/tuning'
 
 // The Rust-catalog reads are the fourth tool route, and the native module is not
 // loadable under Vitest — their names come from the committed catalog snapshot
@@ -231,7 +232,7 @@ describe('level follows the tool route', () => {
     // transcribe_clip routes 'rust' — Debug when quick, but a multi-second
     // transcription is what the user is waiting on, so both rows promote.
     const pending = withLog('tools/call', async () => { await gate; return {} }, deps)({ params: { name: 'transcribe_clip', arguments: {} } }, undefined)
-    await vi.advanceTimersByTimeAsync(300)
+    await vi.advanceTimersByTimeAsync(SLOW_OP_MS)
     release()
     await pending
     expect(entries.map((e) => e.level)).toEqual(['info', 'info'])
@@ -286,7 +287,9 @@ describe('slow ops are one op, fast ops are one row', () => {
     const gate = new Promise<void>((r) => { release = r })
     const pending = withLog('tools/call', async () => { await gate; return {} }, deps)({ params: { name: 'add_track', arguments: {} } }, undefined)
 
-    await vi.advanceTimersByTimeAsync(300)
+    await vi.advanceTimersByTimeAsync(SLOW_OP_MS - 1)
+    expect(entries).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1)
     expect(entries).toHaveLength(1)
     expect(entries[0].op_state).toEqual({ state: 'Started' })
 
@@ -295,7 +298,7 @@ describe('slow ops are one op, fast ops are one row', () => {
     expect(entries).toHaveLength(2)
     expect(entries[1].op_id).toBe(entries[0].op_id)
     expect(entries[1].op_state).toEqual({ state: 'Ok' })
-    expect(detailsOf(entries[1]).duration_ms as number).toBeGreaterThanOrEqual(250)
+    expect(detailsOf(entries[1]).duration_ms as number).toBeGreaterThanOrEqual(SLOW_OP_MS)
   })
 
   it('an op that crossed a workspace switch is one standalone row, not an orphaned pair', async () => {
@@ -306,7 +309,7 @@ describe('slow ops are one op, fast ops are one row', () => {
     const gate = new Promise<void>((r) => { release = r })
     const pending = withLog('tools/call', async () => { await gate; return {} }, deps)({ params: { name: 'add_track', arguments: {} } }, undefined)
 
-    await vi.advanceTimersByTimeAsync(300)
+    await vi.advanceTimersByTimeAsync(SLOW_OP_MS)
     workspace = 'C:/ws/after'
     release()
     await pending

@@ -17,18 +17,13 @@
 // `Compositor` hands it the frame-selection verdict once per composite
 // sweep, and the playback engine hands it each display frame's interval.
 
+import { FALLBACK_FRESH_GAP_US, INDICATOR_QUIET_MS } from "../../shared/tuning";
+
 /// Slack added to the selected frame's presentation window before it
 /// counts as stale. Absorbs ±1 µs rational-rounding jitter between the
 /// comp-frame grid and source PTS grids without masking a real one-frame
 /// lag.
 const DURATION_JITTER_US = 1_000;
-
-/// Freshness window when the source reported no per-frame duration
-/// (WebCodecs may emit `duration: null`). Same scale as the ring's
-/// `CLAMP_TO_FIRST_GAP_US`: generous enough for any real media frame
-/// interval (24 fps ≈ 42 ms), small enough that a visible freeze
-/// still trips it.
-const FALLBACK_FRESH_GAP_US = 100_000;
 
 /// Source times within this of the media's end are exempt from lateness:
 /// a clip trimmed to (or past) the last media frame legitimately holds
@@ -81,7 +76,7 @@ export interface UnderrunSnapshot {
   active: boolean;
   /// Comp frames painted from a stale ring. `snapshot()` reports session
   /// totals; `onChange` reports the current indicator episode, cleared after
-  /// three seconds without an observed problem (including while paused).
+  /// `INDICATOR_QUIET_MS` without an observed problem (including while paused).
   droppedFrames: number;
   /// Comp frames composited after a display-frame gap long enough to show a
   /// comp frame late or skip it (`lateFrameThresholdMs`). Same lifecycle as
@@ -114,7 +109,6 @@ export interface UnderrunTrackerInit {
 }
 
 const DEFAULT_HOLD_MS = 1_500;
-const INDICATOR_QUIET_MS = 3_000;
 const DEFAULT_GRACE_MAX_MS = 1_000;
 const DEFAULT_MIN_EMIT_INTERVAL_MS = 250;
 

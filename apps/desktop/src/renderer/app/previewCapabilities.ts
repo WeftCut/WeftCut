@@ -2,6 +2,7 @@ import type { MediaSummary } from '../ipc';
 import type { ProbeState } from '../render/exportReadiness';
 import type { WebcodecsDecodeVerdict } from '../render/decoder/probeSourceDecodable';
 import type { MediaSourceRelocated } from '../../shared/media-source-relocated';
+import { PREVIEW_PROBE_CONCURRENCY, PREVIEW_PROBE_RETRY_MS } from '../../shared/tuning';
 
 interface Entry { media: MediaSummary; abort?: AbortController; settled: boolean; retryAt: number; relocation?: MediaSourceRelocated }
 
@@ -66,7 +67,7 @@ export class PreviewCapabilities {
     if (!this.deps.available()) return;
     const now = Date.now();
     for (const [id, entry] of this.entries) {
-      if (this.active >= 2) break;
+      if (this.active >= PREVIEW_PROBE_CONCURRENCY) break;
       if (entry.settled || entry.abort || entry.retryAt > now) continue;
       if (this.deps.memo.get(id) === 'ok') { entry.settled = true; continue; }
       const abort = entry.abort = new AbortController();
@@ -75,7 +76,7 @@ export class PreviewCapabilities {
       void this.deps.probe(entry.media, abort.signal).catch(() => 'unknown' as const).then(verdict => {
         if (abort.signal.aborted || this.entries.get(id) !== entry) return;
         entry.settled = verdict !== 'unknown';
-        entry.retryAt = verdict === 'unknown' ? Date.now() + 1000 : 0;
+        entry.retryAt = verdict === 'unknown' ? Date.now() + PREVIEW_PROBE_RETRY_MS : 0;
         if (verdict === 'ok') this.deps.memo.set(id, 'ok');
         else this.deps.memo.delete(id);
         this.deps.verdict(entry.media, verdict);

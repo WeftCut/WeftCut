@@ -1,4 +1,5 @@
 import { untestedAcceleration, type HardwareAccelerationDiagnostics, type HardwareDiagnostics } from '../shared/hardware-diagnostics';
+import { HARDWARE_INVENTORY_MAX_AGE_MS } from '../shared/tuning';
 
 export interface HardwareDiagnosticsDependencies {
   inventory(): Promise<HardwareDiagnostics>;
@@ -18,7 +19,7 @@ export function createHardwareDiagnosticsService(deps: HardwareDiagnosticsDepend
   let generation = 0;
   let stopped = false;
   const read = async (refresh = false): Promise<HardwareDiagnostics> => {
-    if (!inventory || refresh || now() - inventory.sampled_at >= 10_000) {
+    if (!inventory || refresh || now() - inventory.sampled_at >= HARDWARE_INVENTORY_MAX_AGE_MS) {
       if (!inventoryTask) {
         const version = generation;
         inventoryTask = deps.inventory().then(result => {

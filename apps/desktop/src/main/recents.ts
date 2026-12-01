@@ -15,8 +15,7 @@
 // No :changed event — the renderer re-fetches via channel calls as needed.
 
 import type { RecentEntry } from '../shared/recents'
-
-const MAX_RECENTS = 10
+import { MAX_RECENTS } from '../shared/tuning'
 
 /** Minimal fs surface — injected so tests run in-memory; node:fs in production. */
 export interface RecentsFs {

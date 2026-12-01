@@ -4,6 +4,7 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { createRecentsStore } from './recents'
 import type { RecentsFs } from './recents'
+import { MAX_RECENTS } from '../shared/tuning'
 
 /** Build an in-memory fs for testing. */
 function makeFs(): RecentsFs & { _vfs: Record<string, string> } {
@@ -38,29 +39,26 @@ describe('recents store — empty when no file yet', () => {
 })
 
 describe('recents store — push dedupes and caps', () => {
-  it('caps at 10, newest first, dedup moves to top', () => {
+  it('caps at MAX_RECENTS, newest first, dedup moves to top', () => {
     const fs = makeFs()
     const store = fresh(fs)
-    // Push 15 entries (0..14).
-    for (let i = 0; i < 15; i++) {
+    const pushed = MAX_RECENTS + 5
+    for (let i = 0; i < pushed; i++) {
       store.push(`/proj/p${i}`, `p${i}`)
     }
     const entries = store.list()
-    expect(entries.length).toBe(10)
-    // Most recent first.
-    expect(entries[0]!.name).toBe('p14')
-    // p0..p4 were evicted; p5..p14 remain.
+    // The oldest five were evicted; the newest MAX_RECENTS remain, most recent first.
     expect(entries.map((e) => e.name)).toEqual(
-      ['p14', 'p13', 'p12', 'p11', 'p10', 'p9', 'p8', 'p7', 'p6', 'p5'],
+      Array.from({ length: MAX_RECENTS }, (_, k) => `p${pushed - 1 - k}`),
     )
 
     // Re-push an existing entry — should move to top, not duplicate.
-    store.push('/proj/p10', 'p10')
+    const middle = entries[Math.floor(MAX_RECENTS / 2)]!.name
+    store.push(`/proj/${middle}`, middle)
     const after = store.list()
-    expect(after.length).toBe(10)
-    expect(after[0]!.name).toBe('p10')
-    // p10 appears only once.
-    expect(after.filter((e) => e.name === 'p10').length).toBe(1)
+    expect(after.length).toBe(MAX_RECENTS)
+    expect(after[0]!.name).toBe(middle)
+    expect(after.filter((e) => e.name === middle).length).toBe(1)
   })
 })
 

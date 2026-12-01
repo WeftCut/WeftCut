@@ -11,6 +11,7 @@ import {
 } from "./WaveformTileProducer";
 import { ERROR_RETRY_COOLDOWN_MS, TileEngine } from "./TileEngine";
 import { audioFxReverify, getWaveformLevels, getWaveformTile } from "../../ipc";
+import { MAX_LEVEL_TABLES } from "../../../shared/tuning";
 
 vi.mock("@/bridge/events", () => ({ listen: vi.fn(async () => () => {}) }));
 // `parseFxWaveformKey` comes through REAL: it is the key-shape parser the
@@ -115,11 +116,17 @@ describe("waveform tile producer (shared engine)", () => {
 
   it("bounds metadata during repeated effect edits and re-reads evicted headers", async () => {
     vi.mocked(getWaveformLevels).mockResolvedValue({ channels: 1, levels: [] });
-    for (let index = 0; index < 300; index++) await getWaveformChannelCount(`bounded-${index}`);
+    // Each debounced effect edit mints a fresh fx key for the same media: one
+    // more than the cache holds.
+    const edit = (index: number) => ({
+      mediaId: "bounded-media",
+      waveformKey: `fx:b0b0.fx-${index.toString(16).padStart(16, "0")}`,
+    });
+    for (let index = 0; index <= MAX_LEVEL_TABLES; index++) await getWaveformChannelCount(edit(index));
     vi.mocked(getWaveformLevels).mockClear();
-    await getWaveformChannelCount("bounded-299");
+    await getWaveformChannelCount(edit(MAX_LEVEL_TABLES));
     expect(getWaveformLevels).not.toHaveBeenCalled();
-    await getWaveformChannelCount("bounded-0");
+    await getWaveformChannelCount(edit(0));
     expect(getWaveformLevels).toHaveBeenCalledTimes(1);
     vi.mocked(getWaveformLevels).mockClear();
   });

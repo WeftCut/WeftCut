@@ -1,13 +1,12 @@
 import type { ProjectPublication, ProjectPublicationReply } from '../../shared/projectPublication'
 import { diffSnapshot } from '../../shared/snapshotPatch'
+import { MAX_PATCHES } from '../../shared/tuning'
 
 /** Answers remembered as possible bases. A reply that lands behind the newest
  * event is not applied, so a burst of commits leaves the reader's base a few
  * answers old; a whole projection is the price of falling further behind. The
  * views share their unchanged branches, so holding them costs little. */
 const REMEMBERED_ANSWERS = 8
-/** Past this a difference is no cheaper to send than the projection. */
-const MAX_PATCHES = 2048
 
 /** Answers publication reads with the difference from the view the reader
  * holds, or the whole projection when that is all it can honestly do. The whole

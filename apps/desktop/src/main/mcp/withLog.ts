@@ -11,6 +11,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { routeMcpTool } from './mutationTools.js'
 import { isToolError, toolErrorCode, toolErrorText } from './toolResult.js'
 import { mcpActor } from '../state/mcp-actor.js'
+import { SLOW_OP_MS } from '../../shared/tuning.js'
 
 /** The six request methods `buildMcpServer` registers handlers for. */
 export type McpLoggedMethod =
@@ -79,11 +80,6 @@ export interface McpClientInfo {
   name: string
   version?: string
 }
-
-/** Slow-op threshold. Same number, and the same three-state shape, as the
- *  shortcut precedent `runWithLogging` (`renderer/shortcuts/useShortcuts.ts`),
- *  whose doc comment carries the rationale — one threshold in the codebase. */
-const SLOW_OP_MS = 250
 
 /** Strings this long are elided out of `details` before the payload crosses to
  *  Rust. `redact_and_cap` (`native/src/logs/redact.rs`) discards the WHOLE

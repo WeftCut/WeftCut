@@ -14,10 +14,10 @@
 // single-clip case, which is the one that measures well today.
 //
 // LANDMINE: this is a TARGET, not a hard cap. `FrameRing`'s frame floors
-// deliberately override it (see MIN_LOOKAHEAD_FRAMES there) — a ring starved
-// below a few frames would thrash and would break the warm-up gate, which is
-// worse than overshooting the byte target. Two 4K clips therefore settle above
-// this total, just bounded instead of unbounded.
+// deliberately override it (see MIN_LOOKAHEAD_FRAMES in shared/tuning.ts) — a
+// ring starved below a few frames would thrash and would break the warm-up gate,
+// which is worse than overshooting the byte target. Two 4K clips therefore
+// settle above this total, just bounded instead of unbounded.
 //
 // Preview only: export retains frames in `ExportFrameStore`, not here.
 

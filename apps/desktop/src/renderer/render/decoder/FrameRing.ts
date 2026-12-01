@@ -18,17 +18,11 @@ import { isNativeNv12Frame } from "./nv12Frame";
 import { cacheBudget } from '../cacheBudget';
 import { isTenBitFrame } from "./tenBitFrame";
 import type { TransportFrame } from "./transports/DecodeTransport";
+import { MIN_LOOKAHEAD_FRAMES } from "../../../shared/tuning";
 
 const DEFAULT_LOOKAHEAD_US = 1_000_000;
 const DEFAULT_LOOKBEHIND_US = 500_000;
 
-/// Frames ahead of the anchor the byte budget may NEVER pause the pump below.
-/// The window is what degrades under memory pressure, but not to the point of
-/// thrash: the floor keeps ~150 ms of ring past the play position (10 frames at
-/// 60 fps content). No consumer gates on that figure — `PlaybackEngine`'s only
-/// warm-up reason is `"audio-ready"` — so it is a thrash floor, not a contract.
-/// This floor OVERRIDES the budget — see frameRingBudget.ts.
-const MIN_LOOKAHEAD_FRAMES = 10;
 
 /// LANDMINE: lookbehind is evicted by its TIME window only — the byte budget
 /// deliberately does not trim it. An earlier version did, to reclaim the ~0.5 GB
@@ -192,7 +186,8 @@ export class FrameRing {
     const idx = this.findLatestAtOrBefore(this.anchorUs);
     // "At or after": an entry sitting exactly ON the anchor is ahead-inclusive,
     // and the binary search classes it as at-or-before — without the correction
-    // the MIN_LOOKAHEAD_FRAMES floor is 10 or 11 depending on grid alignment.
+    // the MIN_LOOKAHEAD_FRAMES floor is itself or one more depending on grid
+    // alignment.
     const atAnchor = this.entries[idx]!.ptsUs === this.anchorUs ? 1 : 0;
     return this.entries.length - 1 - idx + atAnchor;
   }
