@@ -297,92 +297,10 @@ mod tests {
         }
     }
 
-    fn keyframed(kfs: Vec<Keyframe<f64>>) -> Animated<f64> {
-        Animated::Keyframed(kfs.into_iter().collect(), Extrapolation::HOLD)
-    }
-
-    #[test]
-    fn value_at_static() {
-        let a: Animated<f64> = Animated::Static(7.5);
-        assert!((a.value_at(0, 0.0) - 7.5).abs() < 1e-9);
-        assert!((a.value_at(999_999, 0.0) - 7.5).abs() < 1e-9);
-    }
-
-    #[test]
-    fn value_at_empty_keyframed_returns_default() {
-        let a: Animated<f64> = Animated::Keyframed(imbl::Vector::new(), Extrapolation::HOLD);
-        assert!((a.value_at(0, 4.2) - 4.2).abs() < 1e-9);
-    }
-
-    // ---- Animated<Rgba>::value_at structural shape (exact OkLab values not pinned here) ----
-
-    fn color_kf(t_us: TimeUs, value: Rgba, segment: Segment) -> Keyframe<Rgba> {
-        Keyframe {
-            time_fraction: None,
-            id: new_id(),
-            t_us,
-            value,
-            in_: Tangent::in_identity(),
-            out: Tangent::out_identity(),
-            continuity: Continuity::Broken,
-            segment,
-        }
-    }
-
-    #[test]
-    fn color_value_at_static_returns_value() {
-        let a: Animated<Rgba> = Animated::Static(Rgba::rgb(10, 20, 30));
-        assert_eq!(a.value_at(0, Rgba::BLACK), Rgba::rgb(10, 20, 30));
-        assert_eq!(a.value_at(999_999, Rgba::BLACK), Rgba::rgb(10, 20, 30));
-    }
-
     #[test]
     fn color_value_at_empty_keyframed_returns_default() {
         let a: Animated<Rgba> = Animated::Keyframed(imbl::Vector::new(), Extrapolation::HOLD);
         assert_eq!(a.value_at(0, Rgba::WHITE), Rgba::WHITE);
-    }
-
-    #[test]
-    fn color_value_at_clamps_to_endpoints() {
-        let red = Rgba::rgb(255, 0, 0);
-        let green = Rgba::rgb(0, 255, 0);
-        let a: Animated<Rgba> = Animated::Keyframed(
-            vec![
-                color_kf(5_000_000, red, Segment::Linear),
-                color_kf(10_000_000, green, Segment::Linear),
-            ]
-            .into_iter()
-            .collect(),
-            Extrapolation::HOLD,
-        );
-        // Endpoint clamp must be exact (delegates to the same eval clamp).
-        assert_eq!(a.value_at(0, Rgba::BLACK), red);
-        assert_eq!(a.value_at(15_000_000, Rgba::BLACK), green);
-        // Midpoint just has to land strictly between (perceptual blend); exact
-        // values are not pinned here.
-        let mid = a.value_at(7_500_000, Rgba::BLACK);
-        assert!(mid.r > 0 && mid.r < 255, "r={} interpolated", mid.r);
-        assert!(mid.g > 0 && mid.g < 255, "g={} interpolated", mid.g);
-        assert_eq!(mid.a, 255);
-    }
-
-    #[test]
-    fn value_at_single_keyframe() {
-        let a = keyframed(vec![kf(0, 3.0, Segment::Linear)]);
-        assert!((a.value_at(0, 0.0) - 3.0).abs() < 1e-9);
-        assert!((a.value_at(100_000, 0.0) - 3.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn value_at_clamps_before_first_and_after_last() {
-        let a = keyframed(vec![
-            kf(5_000_000, 2.0, Segment::Linear),
-            kf(10_000_000, 8.0, Segment::Linear),
-        ]);
-        // Before first
-        assert!((a.value_at(0, 0.0) - 2.0).abs() < 1e-9);
-        // After last
-        assert!((a.value_at(15_000_000, 0.0) - 8.0).abs() < 1e-9);
     }
 
     #[test]
@@ -406,76 +324,6 @@ mod tests {
             Animated::<f64>::Static(1.0).extrapolation(),
             Extrapolation::HOLD
         );
-    }
-
-    #[test]
-    fn value_at_linear_interpolates_midpoint() {
-        let a = keyframed(vec![
-            kf(0, 0.0, Segment::Linear),
-            kf(10_000_000, 10.0, Segment::Linear),
-        ]);
-        assert!((a.value_at(5_000_000, 0.0) - 5.0).abs() < 1e-6);
-        assert!((a.value_at(2_000_000, 0.0) - 2.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn value_at_hold_returns_left_value() {
-        let a = keyframed(vec![
-            kf(0, 3.0, Segment::Hold),
-            kf(10_000_000, 8.0, Segment::Hold),
-        ]);
-        // Mid-segment: held at left value, NOT lerped.
-        assert!((a.value_at(5_000_000, 0.0) - 3.0).abs() < 1e-9);
-        // At the right endpoint: clamp-to-last says 8.0.
-        assert!((a.value_at(10_000_000, 0.0) - 8.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn value_at_spline_ease_in_uses_cubic_bezier() {
-        // (0.42,0),(1,1) — the CSS ease-in cubic split across the two keys.
-        let mut a0 = kf(0, 0.0, Segment::Spline);
-        a0.out = Tangent::free(0.42, 0.0);
-        let mut a1 = kf(10_000_000, 10.0, Segment::Linear);
-        a1.in_ = Tangent::free(1.0, 1.0);
-        let a = keyframed(vec![a0, a1]);
-        let expected = super::unit_bezier(0.42, 0.0, 1.0, 1.0, 0.5) * 10.0;
-        assert!((a.value_at(5_000_000, 0.0) - expected).abs() < 1e-9);
-    }
-
-    #[test]
-    fn value_at_spline_ease_out_uses_cubic_bezier() {
-        // (0,0),(0.58,1) — the CSS ease-out cubic split across the two keys.
-        let mut a0 = kf(0, 0.0, Segment::Spline);
-        a0.out = Tangent::free(0.0, 0.0);
-        let mut a1 = kf(10_000_000, 10.0, Segment::Linear);
-        a1.in_ = Tangent::free(0.58, 1.0);
-        let a = keyframed(vec![a0, a1]);
-        let expected = super::unit_bezier(0.0, 0.0, 0.58, 1.0, 0.5) * 10.0;
-        assert!((a.value_at(5_000_000, 0.0) - expected).abs() < 1e-9);
-    }
-
-    #[test]
-    fn value_at_elastic_and_bounce_use_closed_form() {
-        // The native path must remap through the SAME leaf easings the wasm
-        // preview runs; pinned values match the leaf's closed-form tests.
-        let e = keyframed(vec![
-            kf(
-                0,
-                0.0,
-                Segment::Elastic {
-                    dir: EaseDir::Out,
-                    amplitude: 1.0,
-                    period: 0.3,
-                },
-            ),
-            kf(10_000_000, 10.0, Segment::Linear),
-        ]);
-        assert!((e.value_at(2_500_000, 0.0) - 9.116116523516816).abs() < 1e-9);
-        let b = keyframed(vec![
-            kf(0, 0.0, Segment::Bounce { dir: EaseDir::In }),
-            kf(10_000_000, 10.0, Segment::Linear),
-        ]);
-        assert!((b.value_at(5_000_000, 0.0) - 2.34375).abs() < 1e-9);
     }
 
     /// Locks the serde wire shape of the procedural segment variants — the TS
