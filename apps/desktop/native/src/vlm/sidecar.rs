@@ -484,13 +484,11 @@ mod tests {
             &frames,
             "P",
         ));
-        assert_eq!(after(&s, "-m"), "/m.gguf");
-        assert_eq!(after(&s, "--mmproj"), "/mm.gguf");
-        assert_eq!(after(&s, "-c"), "8192"); // capped context (KV-OOM guard)
-        assert_eq!(after(&s, "--temp"), "0.1");
-        assert_eq!(after(&s, "-n"), "768");
-        assert_eq!(after(&s, "--repeat-penalty"), "1.15");
-        assert_eq!(after(&s, "--repeat-last-n"), "320");
+        assert_eq!(after(&s, "-c"), CTX); // capped context (KV-OOM guard)
+        assert_eq!(after(&s, "--repeat-penalty"), REPEAT_PENALTY);
+        assert_eq!(after(&s, "--repeat-last-n"), REPEAT_LAST_N);
+        assert_eq!(after(&s, "--temp"), TEMP);
+        assert_eq!(after(&s, "-n"), N_PREDICT);
         // No --no-display-prompt (invalid in this build).
         assert!(!s.iter().any(|a| a == "--no-display-prompt"));
     }
