@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import {
+  DEFAULT_IMAGE_DURATION_US,
+  FALLBACK_MEDIA_DURATION_US,
+  MIN_IMAGE_DURATION_US,
+} from "../../shared/tuning";
 import type { LayerSummary, MediaSummary, TrackSummary } from "../ipc";
 import { snapFrameRound } from "../frames";
 import { isMac } from "../platform";
@@ -124,15 +129,24 @@ function track(layers: LayerSummary[], locked = false): TrackSummary {
 
 describe("media drag placement", () => {
   it("uses source duration and the timeline defaults for missing durations", () => {
-    expect(mediaPlacementDurationUs(media())).toBe(3_000_000);
+    expect(mediaPlacementDurationUs(media({ duration_us: 4_200_000 }))).toBe(
+      4_200_000,
+    );
     expect(mediaPlacementDurationUs(media({ duration_us: null }))).toBe(
-      2_000_000,
+      FALLBACK_MEDIA_DURATION_US,
     );
     expect(
       mediaPlacementDurationUs(
         media({ kind: "Image", duration_us: null }),
       ),
-    ).toBe(3_000_000);
+    ).toBe(DEFAULT_IMAGE_DURATION_US);
+  });
+
+  it("keeps an image's probed duration from the minimum up, and places a shorter one as a still", () => {
+    const image = (durationUs: number) =>
+      mediaPlacementDurationUs(media({ kind: "Image", duration_us: durationUs }));
+    expect(image(MIN_IMAGE_DURATION_US)).toBe(MIN_IMAGE_DURATION_US);
+    expect(image(MIN_IMAGE_DURATION_US - 1)).toBe(DEFAULT_IMAGE_DURATION_US);
   });
 
   it("places the pointer a fixed distance inside the ghost", () => {

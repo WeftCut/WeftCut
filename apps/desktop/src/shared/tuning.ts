@@ -80,6 +80,21 @@ export const EXT_MIME: Readonly<Record<string, string>> = {
   jpeg: "image/jpeg",
 }
 
+/** Timeline span of a placed media item with no probed duration (µs). The pool
+ *  drag sizes its ghost from these placement spans, so they must be the spans
+ *  `add_media_layer` places (`main/state/commands.ts`). */
+export const FALLBACK_MEDIA_DURATION_US = 2_000_000
+
+/** Timeline span of a placed still image (µs): long enough to see and grab. */
+export const DEFAULT_IMAGE_DURATION_US = 3_000_000
+
+/** Shortest probed image duration a placement keeps as the span (µs); below it
+ *  the image is placed as a still. LANDMINE: `add_media_layer` also keeps a
+ *  shorter duration when the image has more than one frame, which the
+ *  renderer's `MediaSummary` does not carry, so the drag ghost of such an
+ *  image is longer than the clip its drop places. */
+export const MIN_IMAGE_DURATION_US = 500_000
+
 // ─── Decode and playback (renderer) ─────────────────────────────────────────
 
 /** How long a capacity refusal holds a source before a frame request retries

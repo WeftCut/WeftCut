@@ -60,7 +60,6 @@ import {
   currentSelection,
   gapOf,
   layerIdsOf,
-  primaryLayerIdOf,
   setLayerSelection,
   usePrimaryLayerId,
   type GapSelection,
@@ -166,7 +165,7 @@ import {
   addTextLayerIn,
 } from "./ipc/compositionScoped";
 import {
-  markerAnchorFor,
+  markerAnchorForSelection,
   markerStartingInFrame,
 } from "./timeline/markerAtFrame";
 import { MarkerRenameDialog } from "./timeline/MarkerRenameDialog";
@@ -1001,6 +1000,10 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
         inclusiveOutBoundaryUs(playheadTimeUs(), comp.fps_num, comp.fps_den),
       );
     },
+    // Agent mode has no editor timeline to drag on.
+    dragNewTack: () => {
+      if (!agentMode) armTackDrag();
+    },
     // The marker key. One frame, two meanings: a bare frame gets a marker, a
     // marked frame gets its rename dialog (the FCP/Resolve double-tap, which
     // also keeps M from stacking same-frame duplicates). Both branches turn a
@@ -1012,18 +1015,11 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     // The add branch has one more decision: an empty selection marks the
     // TIMELINE, a selection marks the CLIP. Selection and not "the clip under
     // the playhead", because stacked tracks give that phrase no single answer —
-    // Resolve settles it with the selection, and so do we. A multi-clip
-    // selection still makes exactly ONE marker, on the primary: M means "mark
-    // this instant", and one instant is one mark. N marks on one frame stack
-    // illegibly, and `markerStartingInFrame`'s one-winner-per-frame rule would
-    // send the NEXT M into renaming the first while the rest stayed unreachable.
-    // A playhead outside the selected clip, or a clip whose kind carries no
-    // source window, falls back to a free marker: a tie to material the mark
-    // does not touch means nothing (`markerAnchorFor` decides all of it).
-    // Agent mode has no editor timeline to drag on.
-    dragNewTack: () => {
-      if (!agentMode) armTackDrag();
-    },
+    // Resolve settles it with the selection, and so do we. A playhead outside
+    // the selected clip, or a clip whose kind carries no source window, falls
+    // back to a free marker: a tie to material the mark does not touch means
+    // nothing. `markerAnchorForSelection` decides all of it, the multi-clip
+    // case included.
     addMarkerAtPlayhead: () => {
       // Live store read, not the render-captured summary — same reason the
       // raise-selection handler reads its stores at press time, and the reason
@@ -1051,9 +1047,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
       }
       // Live read for the same reason `open` is one: what is selected NOW is
       // what the key was pressed about, not what App last rendered against.
-      const primary = primaryLayerIdOf(currentSelection());
-      const anchor =
-        primary === null ? null : markerAnchorFor(open, primary, frameUs);
+      const anchor = markerAnchorForSelection(open, currentSelection(), frameUs);
       void tryMutate(
         () => addMarkerAtIn(open.id, frameUs, anchor),
         "add_marker",

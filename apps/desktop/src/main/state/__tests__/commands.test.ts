@@ -9,6 +9,7 @@ import { seededGen } from '../ids'
 import { textParamsDefault } from '../mutations/add'
 import { DEFAULT_CAPTION_FONT_FAMILY } from '../../../shared/fonts'
 import { staticPosition } from '../../../shared/position'
+import { DEFAULT_IMAGE_DURATION_US, FALLBACK_MEDIA_DURATION_US } from '../../../shared/tuning'
 import { root } from './fixtures/project'
 import { addEffect, updateEffect, moveEffect, removeEffect } from '../../../renderer/ipc'
 
@@ -317,14 +318,14 @@ describe('prodMediaLayer', () => {
     expect(r.params.kind).toBe('VideoClip')
   })
 
-  it('video: defaults to 2s when duration_us null', () => {
+  it('video: takes the fallback span when duration_us is null', () => {
     const p = makeProject({ media_pool: { 'vid': { id: 'vid', label: null, path_abs: '', path_rel: null,
       kind: 'Video', metadata: { duration_us: null, video: null, audio: null, container_format: null },
       file_hash_blake3: '0', file_size: 0, file_mtime: 0, imported_at: '',
       decode_route: { route: 'bypass' }, conform_path: null,
       waveform_path: null, thumbnails_dir: null } } })
     const r = prodMediaLayer({ mediaId: 'vid' }, p)
-    expect(r.durationUs).toBe(2_000_000)
+    expect(r.durationUs).toBe(FALLBACK_MEDIA_DURATION_US)
   })
 
   it('audio: role=music in params', () => {
@@ -338,7 +339,7 @@ describe('prodMediaLayer', () => {
     if (r.params.kind === 'Audio') expect(r.params.role).toBe('music')
   })
 
-  it('image: still defaults to 3s', () => {
+  it('image: a still takes the default image span', () => {
     const p = makeProject({ media_pool: { 'img': { id: 'img', label: null, path_abs: '', path_rel: null,
       kind: 'Image', metadata: { duration_us: null, video: null, audio: null, container_format: null },
       file_hash_blake3: '0', file_size: 0, file_mtime: 0, imported_at: '',
@@ -346,7 +347,7 @@ describe('prodMediaLayer', () => {
       waveform_path: null, thumbnails_dir: null } } })
     const r = prodMediaLayer({ mediaId: 'img' }, p)
     expect(r.params.kind).toBe('ImageOverlay')
-    expect(r.durationUs).toBe(3_000_000)
+    expect(r.durationUs).toBe(DEFAULT_IMAGE_DURATION_US)
   })
 })
 

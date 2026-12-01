@@ -1,15 +1,66 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
-  SINGLE_MEDIA_CHANNELS, WAVEFORM_KEY_CHANNELS, resolveSingleMediaArgs, resolveWaveformKeyArg,
+  resolveSingleMediaArgs, resolveWaveformKeyArg, singleMediaForwardArgs,
 } from '../single-media-forward'
 import type { MediaItem } from '../model'
 
 const item = { id: 'm1', label: null, kind: 'Video', file_hash_blake3: 'h' } as never
 
-describe('resolveSingleMediaArgs', () => {
-  it('includes timeline filmstrip tiles in the single-media channel set', () => {
-    expect(SINGLE_MEDIA_CHANNELS.has('get_filmstrip_tile')).toBe(true)
+describe('singleMediaForwardArgs', () => {
+  const FX_KEY = 'fx:abc123.fx-0123456789abcdef'
+  const FX_PATH = '/cache/waveforms/abc123.fx-0123456789abcdef.v4.peaks'
+  const sources = () => ({
+    pool: vi.fn(() => ({ m1: item })),
+    resolveFxKey: vi.fn((): string | null => FX_PATH),
   })
+
+  it('forwards a timeline filmstrip tile with the resolved item', () => {
+    const s = sources()
+    expect(singleMediaForwardArgs('get_filmstrip_tile', { mediaId: 'm1', lod: 3, index: 7 }, s))
+      .toEqual({ item, lod: 3, index: 7 })
+  })
+
+  // Not a single-media channel: the gate leaves it to the later routes without
+  // paying for a project snapshot.
+  it('refuses a channel that takes no media item, without reading the pool', () => {
+    const s = sources()
+    expect(singleMediaForwardArgs('get_project', { mediaId: 'm1' }, s)).toBeNull()
+    expect(s.pool).not.toHaveBeenCalled()
+  })
+
+  it('turns an fx key into a waveformPath on both peaks-file channels', () => {
+    for (const channel of ['get_waveform_levels', 'get_waveform_tile']) {
+      const s = sources()
+      expect(singleMediaForwardArgs(channel, { mediaId: 'm1', level: 2, waveformKey: FX_KEY }, s))
+        .toEqual({ item, level: 2, waveformPath: FX_PATH })
+      expect(s.resolveFxKey).toHaveBeenCalledWith(FX_KEY)
+    }
+  })
+
+  // Thumbnails, whole-file peaks and filmstrips read no peaks file by key.
+  it('never consults the baker on the other single-media channels', () => {
+    for (const channel of ['get_waveform_peaks', 'get_filmstrip_tile', 'get_media_thumbnail']) {
+      const s = sources()
+      const out = singleMediaForwardArgs(channel, { mediaId: 'm1', waveformKey: FX_KEY }, s)
+      expect(out?.item).toBe(item)
+      expect(out).not.toHaveProperty('waveformPath')
+      expect(s.resolveFxKey).not.toHaveBeenCalled()
+    }
+  })
+
+  it('raises not_ready on a peaks-file channel whose fx key the baker cannot resolve', () => {
+    const s = { ...sources(), resolveFxKey: () => null }
+    expect(() => singleMediaForwardArgs('get_waveform_tile', { mediaId: 'm1', waveformKey: FX_KEY }, s))
+      .toThrow(/not_ready/)
+  })
+
+  it('throws a not-found error for a media id the pool does not hold', () => {
+    expect(() => singleMediaForwardArgs('get_filmstrip_tile', { mediaId: 'gone' }, sources()))
+      .toThrow(/media gone not found/)
+  })
+})
+
+describe('resolveSingleMediaArgs', () => {
   it('replaces { mediaId } with the resolved { item }', () => {
     const pool = { m1: item }
     expect(resolveSingleMediaArgs({ mediaId: 'm1' }, pool)).toEqual({ item })
@@ -31,10 +82,6 @@ describe('resolveSingleMediaArgs', () => {
 describe('resolveWaveformKeyArg', () => {
   const FX_KEY = 'fx:abc123.fx-0123456789abcdef'
   const FX_PATH = '/cache/waveforms/abc123.fx-0123456789abcdef.v4.peaks'
-
-  it('lists exactly the two channels that carry a waveform key', () => {
-    expect([...WAVEFORM_KEY_CHANNELS].sort()).toEqual(['get_waveform_levels', 'get_waveform_tile'])
-  })
 
   it('turns an fx key into the explicit waveformPath and keeps the other args', () => {
     const resolve = vi.fn(() => FX_PATH)

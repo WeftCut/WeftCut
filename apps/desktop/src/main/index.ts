@@ -93,7 +93,7 @@ import { applyDerivativesEvent, applyWorkspacePathsEvent } from './state/jobs-wr
 import { createImportCopies } from './state/importCopies.js'
 import { ComputeCancelledError, ComputeJobs } from './compute/jobs.js'
 import { COMPUTE_CANCELLED_FIELD, COMPUTE_JOB_CANCEL_CHANNEL, COMPUTE_JOBS_SNAPSHOT_CHANNEL, COMPUTE_REQUEST_ID_ARG } from '../shared/compute-jobs.js'
-import { SINGLE_MEDIA_CHANNELS, WAVEFORM_KEY_CHANNELS, resolveSingleMediaArgs, resolveWaveformKeyArg } from './state/single-media-forward.js'
+import { singleMediaForwardArgs, type SingleMediaSources } from './state/single-media-forward.js'
 import { EXPORT_PROJECT_CHANNELS, injectProjectArgs } from './state/export-project-forward.js'
 import { createAudioFxBaker, exportWindowFromArgs, type AudioFxBaker } from './audioFx/baker.js'
 import { createFxCacheLayout, createNodeAudioFxFs, fxCacheRoot } from './audioFx/fxPaths.js'
@@ -1838,6 +1838,11 @@ void app.whenReady().then(async () => {
     },
   })
   await motifCovers.prune(motifResolver.hosts())
+  // Read only after the gate below has checked `tsHost`.
+  const singleMediaSources: SingleMediaSources = {
+    pool: () => tsHost!.actor.snapshot().media_pool as Record<string, import('./state/model.js').MediaItem>,
+    resolveFxKey: (key) => audioFxBaker?.resolveWaveformKey(key) ?? null,
+  }
   const invokeBackend = async (_e: Electron.IpcMainInvokeEvent, { channel, args }: { channel: string; args?: any }): Promise<unknown> => {
     if (channel.startsWith('export_job_')) {
       if (_e.sender !== mainWindow?.webContents) throw new Error('Export jobs require the editor window');
@@ -2145,17 +2150,9 @@ void app.whenReady().then(async () => {
     }
     // Single-media compute: the TS actor owns state, so resolve the MediaItem
     // here and forward it — the Rust fns take it as a call argument.
-    if (tsHost && SINGLE_MEDIA_CHANNELS.has(channel)) {
-      const pool = tsHost.actor.snapshot().media_pool as Record<string, import('./state/model.js').MediaItem>
-      // A waveform read may ask for a BAKED clip's peaks, which live under a
-      // signature-keyed name the media item never carries — only the baker can
-      // turn that key into a path.
-      const raw = (args ?? {}) as Record<string, unknown>
-      const withWaveform = WAVEFORM_KEY_CHANNELS.has(channel)
-        ? resolveWaveformKeyArg(raw, (key) => audioFxBaker?.resolveWaveformKey(key) ?? null)
-        : raw
-      const resolved = resolveSingleMediaArgs(withWaveform as { mediaId?: string }, pool)
-      const json = await backend!.invoke(channel, JSON.stringify(resolved))
+    const singleMedia = tsHost ? singleMediaForwardArgs(channel, args, singleMediaSources) : null
+    if (singleMedia) {
+      const json = await backend!.invoke(channel, JSON.stringify(singleMedia))
       return JSON.parse(json)
     }
     // Audio export: the TS actor owns state, so inject the full project here

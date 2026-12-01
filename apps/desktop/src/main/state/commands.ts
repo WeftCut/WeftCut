@@ -12,6 +12,7 @@ import { textParamsDefault } from './mutations/add'
 import { videoClipParams, audioParams, imageOverlayParams, mediaExtent } from './mutations/media'
 import { McpArgError, parseGraphicRoleOpt, parseRgba, parseNumOpt, parseStr, parseStrOpt } from './mcp-commands'
 import { staticPosition } from '../../shared/position'
+import { DEFAULT_IMAGE_DURATION_US, FALLBACK_MEDIA_DURATION_US, MIN_IMAGE_DURATION_US } from '../../shared/tuning'
 
 /** Default color layer: BLACK at composition size. */
 export function prodColorParams(a: Record<string, unknown>, comp: { width: number; height: number }): LayerParams {
@@ -55,13 +56,12 @@ export function prodTextParams(a: Record<string, unknown>, comp: { width: number
   return params
 }
 
-/** Image layer span: still→3s, animated→duration_us. */
+/** Image layer span: a still takes the default, an animated image its own duration. */
 function imageLayerSpanUs(metadata: { duration_us: number | null; video?: { nb_frames?: number | null } | null }): number {
-  const STILL = 3_000_000
   const multiFrame = (metadata.video?.nb_frames ?? 0) > 1
   const d = metadata.duration_us
-  if (d != null && d > 0 && (multiFrame || d >= 500_000)) return d
-  return STILL
+  if (d != null && d > 0 && (multiFrame || d >= MIN_IMAGE_DURATION_US)) return d
+  return DEFAULT_IMAGE_DURATION_US
 }
 
 export interface MediaLayerResult {
@@ -82,7 +82,7 @@ export function prodMediaLayer(
   const mediaId = parseStr(a.mediaId, 'mediaId')
   const item = project.media_pool[mediaId]
   if (!item) throw new Error(`media not found in pool: ${mediaId}`)
-  const totalSrc = (item.metadata.duration_us as number | null | undefined) ?? 2_000_000
+  const totalSrc = (item.metadata.duration_us as number | null | undefined) ?? FALLBACK_MEDIA_DURATION_US
   switch (item.kind) {
     case 'Video': {
       const autoPair = item.metadata.audio != null && project.settings.auto_pair_audio_on_import

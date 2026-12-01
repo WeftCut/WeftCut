@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { displayedFrameStartUs } from "../frames";
 import type {
@@ -8,15 +8,12 @@ import type {
   MarkerSummary,
   TrackSummary,
 } from "../ipc";
-import {
-  currentSelection,
-  primaryLayerIdOf,
-  useSelectionStore,
-} from "../state/selectionStore";
+import type { Selection } from "../state/selectionStore";
 import { compositionFixture } from "../testing/summaryFixture";
 import {
   clampMarkerTimeUs,
   markerAnchorFor,
+  markerAnchorForSelection,
   markerDragBoundsUs,
   markerStartingInFrame,
 } from "./markerAtFrame";
@@ -181,8 +178,6 @@ function timelineOf(...layers: LayerSummary[]): CompositionSummary {
 /// `[2 s, 4 s)`, so a mark at 2 s names source 3 s.
 const CLIP = clip({ id: "clip-1", tStartUs: 1_000_000, tEndUs: 3_000_000 });
 
-afterEach(() => useSelectionStore.setState({ selection: { kind: "none" } }));
-
 describe("markerAnchorFor", () => {
   it("names the source instant under the mark, not the timeline one", () => {
     expect(markerAnchorFor(timelineOf(CLIP), "clip-1", 2_000_000)).toEqual({
@@ -233,31 +228,25 @@ describe("markerAnchorFor", () => {
   });
 });
 
-// The `M` key's decision, as `App.tsx` takes it: the live selection names the
-// clip, `markerAnchorFor` says whether the mark can be tied to it.
 describe("the M key's anchor decision", () => {
-  const anchorForSelection = (
-    comp: CompositionSummary,
-    frameUs: number,
-  ): ReturnType<typeof markerAnchorFor> => {
-    const primary = primaryLayerIdOf(currentSelection());
-    return primary === null ? null : markerAnchorFor(comp, primary, frameUs);
-  };
-  const select = (primary: string, ...rest: string[]) =>
-    useSelectionStore.setState({
-      selection: { kind: "layers", primary, ids: new Set([primary, ...rest]) },
-    });
+  /// A Layer selection whose primary is NOT the first id of the set, so a
+  /// decision that took "the first selected clip" would name another clip.
+  const layers = (primary: string, ...others: string[]): Selection => ({
+    kind: "layers",
+    primary,
+    ids: new Set([...others, primary]),
+  });
 
   it("marks the TIMELINE when nothing is selected", () => {
-    expect(anchorForSelection(timelineOf(CLIP), 2_000_000)).toBeNull();
+    expect(
+      markerAnchorForSelection(timelineOf(CLIP), { kind: "none" }, 2_000_000),
+    ).toBeNull();
   });
 
   it("marks the CLIP when one is selected", () => {
-    select("clip-1");
-    expect(anchorForSelection(timelineOf(CLIP), 2_000_000)).toEqual({
-      layer: "clip-1",
-      src_us: 3_000_000,
-    });
+    expect(
+      markerAnchorForSelection(timelineOf(CLIP), layers("clip-1"), 2_000_000),
+    ).toEqual({ layer: "clip-1", src_us: 3_000_000 });
   });
 
   // One instant, one mark: a multi-clip selection still yields ONE anchor, on
@@ -276,19 +265,25 @@ describe("the M key's anchor decision", () => {
       tEndUs: 3_000_000,
       srcInUs: 7_000_000,
     });
-    select("clip-2", "clip-1", "clip-3");
     expect(
-      anchorForSelection(timelineOf(CLIP, second, third), 2_000_000),
+      markerAnchorForSelection(
+        timelineOf(CLIP, second, third),
+        layers("clip-2", "clip-1", "clip-3"),
+        2_000_000,
+      ),
     ).toEqual({ layer: "clip-2", src_us: 6_000_000 });
   });
 
-  // A media selection is not a clip selection: `primaryLayerIdOf` answers null
-  // for every non-layer branch, so the pool having focus cannot tie a mark.
+  // A pool selection is not a clip selection, even when its id is a clip's:
+  // only the selection's kind keeps this mark free.
   it("falls back to a free mark for a selection that holds no layers", () => {
-    useSelectionStore.setState({
-      selection: { kind: "media", id: "media-1" },
-    });
-    expect(anchorForSelection(timelineOf(CLIP), 2_000_000)).toBeNull();
+    expect(
+      markerAnchorForSelection(
+        timelineOf(CLIP),
+        { kind: "media", id: "clip-1" },
+        2_000_000,
+      ),
+    ).toBeNull();
   });
 });
 
