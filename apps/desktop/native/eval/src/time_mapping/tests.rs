@@ -30,7 +30,7 @@ fn x(pair: [i64; 2]) -> Exact {
 }
 
 #[test]
-fn shared_vectors_match_native_and_wasm() {
+fn shared_vectors_match_native() {
     let fixture: Fixture = serde_json::from_str(include_str!(
         "../../../../fixtures/time-remapping/exact.json"
     ))

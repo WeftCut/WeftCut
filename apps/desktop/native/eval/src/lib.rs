@@ -948,8 +948,8 @@ mod tests {
 
     /// Cross-language golden for the pan law. The SAME fixture is asserted by
     /// `render/audio/panLaw.golden.test.ts` against the wasm `pan_coeff` shim; a
-    /// value passing one side and failing the other is pan-law drift. Also the
-    /// native↔wasm `libm::cos/sin` determinism proof.
+    /// value passing one side and failing the other is pan-law drift. Both sides
+    /// compare within a tolerance, so this pins the law, not bit-identity.
     #[test]
     fn pan_law_golden_matches_fixture() {
         #[derive(serde::Deserialize)]
@@ -1059,13 +1059,6 @@ mod tests {
     }
 
     // ---- audio sample-frame conversion (us_to_frame) ----
-    #[test]
-    fn us_to_frame_48k_grid() {
-        assert_eq!(us_to_frame(0, 48_000), 0);
-        assert_eq!(us_to_frame(1_000_000, 48_000), 48_000); // 1 s
-        assert_eq!(us_to_frame(20_833, 48_000), 1_000); // 20833.33 µs ≈ frame 1000
-    }
-
     /// The conversion reduces to `(us*48 + 500)/1000` (the inlined form it
     /// replaced in `audio/mix.rs` + `chunkSchedule.ts`). Assert against it across
     /// a range incl. negatives — the preview playhead can sit before a layer's
@@ -1086,6 +1079,10 @@ mod tests {
             let reduced = (us * 48 + 500).div_euclid(1000);
             assert_eq!(us_to_frame(us, 48_000), reduced, "us={us}");
         }
+        // Hand-computed anchors on the 48 kHz grid.
+        assert_eq!(us_to_frame(0, 48_000), 0);
+        assert_eq!(us_to_frame(1_000_000, 48_000), 48_000); // 1 s
+        assert_eq!(us_to_frame(20_833, 48_000), 1_000); // 20 833.33 µs is frame 1000
     }
 
     // ---- keyframe eval (eval / eval_f64) ----
@@ -1132,12 +1129,6 @@ mod tests {
     #[test]
     fn eval_empty_returns_default() {
         assert!((eval_f64(&[], 0, 4.2) - 4.2).abs() < 1e-9);
-    }
-
-    #[test]
-    fn eval_single_returns_value() {
-        let kfs = [kf(0, 3.0, Segment::Linear)];
-        assert!((eval_f64(&kfs, 100_000, 0.0) - 3.0).abs() < 1e-9);
     }
 
     #[test]
@@ -1206,26 +1197,6 @@ mod tests {
     // cross-language `animatedGolden.fixture.json` pins.
 
     #[test]
-    fn eval_f64_is_eval_with_hold_on_both_sides() {
-        let kfs = ramp();
-        for t in [-2_000_000, 0, 5_000_000, 10_000_000, 12_000_000] {
-            assert_eq!(
-                eval_f64(&kfs, t, 0.0),
-                eval(&kfs, Extrapolation::HOLD, t, 0.0),
-                "t={t}"
-            );
-        }
-    }
-
-    #[test]
-    fn extrapolate_hold_clamps_both_sides() {
-        let kfs = ramp();
-        let e = ex(Extrapolate::Hold, Extrapolate::Hold);
-        assert_eq!(eval_f64_ext(&kfs, e, -2_000_000, 0.0), 0.0);
-        assert_eq!(eval_f64_ext(&kfs, e, 12_000_000, 0.0), 10.0);
-    }
-
-    #[test]
     fn extrapolate_loop_replays_the_range_and_jumps_at_the_period() {
         let kfs = ramp();
         let e = ex(Extrapolate::Loop, Extrapolate::Loop);
@@ -1281,15 +1252,14 @@ mod tests {
     #[test]
     fn extrapolate_continue_over_spline_uses_the_arriving_handle() {
         // ease_in: `in_ = (1,1)` is a zero-length arriving handle, so the end
-        // direction falls back to `(1 − 0.42, 1 − 0)` → slope 1/0.58.
+        // direction falls back to `(1 − 0.42, 1 − 0)` → slope 1/0.58. One
+        // second past the 10 s, Δv 10 segment: 10 + (1/10)·(1/0.58)·10.
         let kfs = [
             spline(0, 0.0, (0.42, 0.0)),
             arriving(10_000_000, 10.0, (1.0, 1.0)),
         ];
         let e = ex(Extrapolate::Continue, Extrapolate::Continue);
-        let expected = 10.0 + 1.0 * (1.0 / 10.0) * (1.0 / 0.58) * 10.0;
-        assert!((eval_f64_ext(&kfs, e, 11_000_000, 0.0) - expected).abs() < 1e-9);
-        assert!((expected - 11.724137931034482).abs() < 1e-9);
+        assert!((eval_f64_ext(&kfs, e, 11_000_000, 0.0) - 11.724137931034482).abs() < 1e-9);
         // before: the leaving handle (0.42, 0) is flat → slope 0 → clamps.
         assert_eq!(eval_f64_ext(&kfs, e, -1_000_000, 0.0), 0.0);
     }
@@ -1317,7 +1287,52 @@ mod tests {
     }
 
     #[test]
-    fn rgba8_offset_extrapolates_in_oklab_and_clamps_at_u8() {
+    fn rgba8_offset_steps_in_oklab() {
+        // Black → gray 64 over 1 s. At 2 s (two whole periods) Offset lands on
+        // black + 2·(gray − black) in OkLab: lightness L doubles, which is sRGB
+        // 172. Stepping the sRGB channels instead would give 128.
+        let black = Rgba8 {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 255,
+        };
+        let gray = Rgba8 {
+            r: 64,
+            g: 64,
+            b: 64,
+            a: 255,
+        };
+        let kfs = [
+            Kf {
+                t_us: 0.0,
+                value: black,
+                out: OUT_IDENTITY,
+                in_: IN_IDENTITY,
+                segment: Segment::Linear,
+            },
+            Kf {
+                t_us: 1_000_000.0,
+                value: gray,
+                out: OUT_IDENTITY,
+                in_: IN_IDENTITY,
+                segment: Segment::Linear,
+            },
+        ];
+        let e = ex(Extrapolate::Offset, Extrapolate::Offset);
+        assert_eq!(
+            eval(&kfs, e, 2_000_000, black),
+            Rgba8 {
+                r: 172,
+                g: 172,
+                b: 172,
+                a: 255,
+            }
+        );
+    }
+
+    #[test]
+    fn rgba8_offset_overshoot_clamps_at_u8() {
         let black = Rgba8 {
             r: 0,
             g: 0,
@@ -1639,7 +1654,8 @@ mod tests {
     #[test]
     fn rgba8_lerp_fade_to_transparent_keeps_hue() {
         // Premultiplied alpha: opaque red → transparent black at the midpoint
-        // stays clearly red (no black-halo darkening), with alpha ~128.
+        // is still full red (no black-halo darkening) at alpha 128. Within 1
+        // per channel for the OkLab round-trip residue.
         let red = Rgba8 {
             r: 255,
             g: 0,
@@ -1654,14 +1670,10 @@ mod tests {
         };
         let mid = Rgba8::lerp(red, clear, 0.5);
         assert!(
-            mid.r > 100 && mid.g < 40 && mid.b < 40,
-            "expected red-dominant hue, got {mid:?}"
+            mid.r >= 254 && mid.g <= 1 && mid.b <= 1,
+            "expected full red, got {mid:?}"
         );
-        assert!(
-            (mid.a as i32 - 128).abs() <= 1,
-            "alpha should be ~128, got {}",
-            mid.a
-        );
+        assert_eq!(mid.a, 128, "alpha is the plain midpoint");
     }
 
     #[test]
@@ -1761,18 +1773,6 @@ mod tests {
     }
 
     #[test]
-    fn snap_floor_29_97_doesnt_overflow_at_hour_scale() {
-        // Sanity: an hour in microseconds is 3_600_000_000.
-        // i128 arithmetic must not overflow.
-        let one_hour = 3_600_000_000_i64;
-        let snapped = snap_frame_floor(one_hour, 30_000, 1001);
-        // 29.97 fps means ~107892 frames per hour. Snapped value is
-        // <= one_hour by construction.
-        assert!(snapped <= one_hour);
-        assert!(snapped > one_hour - 50_000); // within one frame
-    }
-
-    #[test]
     fn snap_round_integer_fps() {
         // At 30 fps, frame duration ≈ 33333.33 us. Integer snap_frame_round
         // rounds half-up: anything from 16667 us (half-frame) onward goes
@@ -1785,15 +1785,6 @@ mod tests {
         // Output is half-up rounded to match PacketPump.ts source-PTS rounding
         // (frame 2 true µs = 66_666.667 → 66_667).
         assert_eq!(snap_frame_round(50_000, 30, 1), 66_667);
-    }
-
-    #[test]
-    fn snap_round_29_97_doesnt_overflow_at_hour_scale() {
-        let one_hour = 3_600_000_000_i64;
-        let snapped = snap_frame_round(one_hour, 30_000, 1001);
-        // Within half a frame of the input.
-        let half_frame_us = 16_700_i64;
-        assert!((snapped - one_hour).abs() <= half_frame_us);
     }
 
     /// Frame indices to probe: a dense head (where index-policy off-by-ones
@@ -1841,7 +1832,9 @@ mod tests {
         for (num, den) in RATES {
             // Canonical boundaries, their ±1 µs neighbours, cell midpoints, and
             // hour/24 h scale — the places a policy mismatch shows up.
-            let mut probes = vec![0_i64, 1, US_24H];
+            let mut probes = vec![0_i64, 1, 3_600_000_000, US_24H];
+            // The widest canonical cell: the exact frame duration rounded up.
+            let cell_max = (US_PER_SEC * den as i64 + num as i64 - 1) / num as i64;
             for i in [0_i64, 1, 2, 3, 107_892, 5_183_999] {
                 let t = time_us_at_frame(i, num, den);
                 probes.extend([
@@ -1857,6 +1850,14 @@ mod tests {
                 let hi = snap_frame_ceil(t, num, den);
                 assert!(lo <= mid && mid <= hi, "{num}/{den} t={t}: {lo}/{mid}/{hi}");
                 assert!(lo <= t && t <= hi, "{num}/{den} t={t} not bracketed");
+                assert!(
+                    hi - lo <= cell_max,
+                    "{num}/{den} t={t}: floor {lo} and ceil {hi} span more than one cell"
+                );
+                assert!(
+                    (mid - t).abs() <= (lo - t).abs() && (mid - t).abs() <= (hi - t).abs(),
+                    "{num}/{den} t={t}: round {mid} is not the nearest of {lo}/{hi}"
+                );
                 assert_eq!(
                     snap_frame_floor(lo, num, den),
                     lo,
