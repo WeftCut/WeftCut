@@ -72,7 +72,8 @@ last one, however the playhead got there:
   frame of the current request when its session sends `end`, which follows
   the stream's last frame in band. The WebCodecs source reports the run's
   newest output once its end-of-stream flush resolves. The hardware lane
-  reports nothing yet.
+  reports the slot that came just before its session's `end`, which that
+  session sends only right after the stream's last frame.
 - **A seek does not show the pre-seek ring.** A seek is composited before the
   ring is re-anchored (see [Scrub](#scrub)). A time more than 100 ms past the
   anchor takes only a frame that covers it, or the stream's last frame, so
@@ -217,10 +218,23 @@ Export uses the same Automatic/Standard/Lite vocabulary through
   `GpuTransport` reports only an end naming its last request, since an older
   one may be in flight while the playhead jumps back from the tail, and
   latching it would stop the requests at the new position. A session still at
-  its end repeats `end` to each newer request. Slot textures are imported as RGBA tagged sRGB passthrough: the native
+  its end repeats `end` to each newer request. Every `end`, of any request,
+  also names the slot before it to the ring as the stream's last frame
+  (see the next item). Slot textures are imported as RGBA tagged sRGB passthrough: the native
   shader already converted to working-space RGB, so `createImageBitmap` is a
   byte copy. Motif's GPU frames use the same import and the same reader
   ([`motifs.md`](motifs.md#reading-stored-frames)).
+- **A hardware target past the last frame gets the last frame.** A decoded
+  surface lives only until the next frame is decoded, so the session holds
+  the newest frame its walk passed (a decoder buffer swap, no copy; it pins
+  one of the pool's spare surfaces). If the stream ends before the walk sends
+  a frame for the target, that frame goes out once, then `end`, with no
+  extra decode. `end` is sent only right after the stream's last frame: a
+  seek that decodes nothing (an index-less container landing past its end)
+  stops without one. Once the decoder has stopped, a target at or before the
+  last frame it decoded seeks again, even ahead of the session's anchor,
+  which stays behind while `FfmpegSource` sends nothing after the end;
+  a target past the end never seeks.
 - **A slot is released only after the GPU read completes. Delivery does not
   wait.** ffmpeg overwrites a released slot on its own D3D11 device, and
   Chromium cannot track that cross-device dependency. If the release comes too

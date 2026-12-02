@@ -251,6 +251,28 @@ describe("FfmpegSource — internal HW→SW fallback", () => {
     expect(sw.t.requestFrameAt).toHaveBeenLastCalledWith(12_033_333);
   });
 
+  it("on the hardware lane, an end both stops requests and names the last frame: a seek deep into the tail shows it", async () => {
+    // Paused in the picture's last half second: the session decodes to the
+    // end, then a seek lands more than a lookbehind past the last frame.
+    const gpu = fakeTransport();
+    const src = new FfmpegSource(
+      { layerId: "L", mediaId: "m", sourcePath: "C:/x.mp4", sourceColor: HD, codec: "h264", pixFmt: "yuv420p", componentAvailable: true },
+      { makeGpu: () => gpu.t, pickLane: async () => ({ lane: "hardware" as const, hwLane: "d3d11va", device: null }) },
+    );
+    await src.ensureReady();
+    await src.requestFrameAt(9_800_000);
+    for (const p of [9_800_000, 9_833_333, 9_866_667, 9_900_000, 9_933_333, 9_966_667]) gpu.emitFrame(p);
+    gpu.finishEof();
+    gpu.finishStream(9_966_667);
+    const asked = vi.mocked(gpu.t.requestFrameAt).mock.calls.length;
+    // Composited before the anchor moves, and after.
+    expect(src.ring.selectFrame(10_700_000)?.ptsUs).toBe(9_966_667);
+    await src.requestFrameAt(10_700_000);
+    expect(src.ring.selectFrame(10_700_000)?.ptsUs).toBe(9_966_667);
+    expect(vi.mocked(gpu.t.requestFrameAt).mock.calls.length, "past the end, nothing more is asked").toBe(asked);
+    src.dispose();
+  });
+
   it("threads media width/height into pickInitialLane for classKey correctness (mod C)", async () => {
     const gpu = fakeTransport();
     const sw = fakeTransport();

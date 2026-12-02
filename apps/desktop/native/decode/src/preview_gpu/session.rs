@@ -404,13 +404,41 @@ fn resync_threshold_us(key_interval_us: i64) -> i64 {
     key_interval_us.clamp(MIN_RESYNC_US, MAX_RESYNC_US)
 }
 
+/// Whether the decoder can still decode forward, for [`needs_seek`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Decoding {
+    Running,
+    /// Stopped on a decode or copy error (`eof` without `ended`).
+    Halted,
+    /// Drained at the stream's end.
+    Ended,
+}
+
 /// Pure seek decision for one `request_frame_at`. `anchor` is the PREVIOUS anchor,
 /// `frontier_pts` the furthest pts decoded (`i64::MIN` = nothing since open/seek).
-fn needs_seek(t: i64, anchor: i64, frontier_pts: i64, key_interval_us: i64) -> bool {
+fn needs_seek(
+    t: i64,
+    anchor: i64,
+    frontier_pts: i64,
+    key_interval_us: i64,
+    decoding: Decoding,
+) -> bool {
     if frontier_pts == i64::MIN {
         // Nothing decoded yet: seek only if the very first target is far from the
         // container start; a target near 0 is cheaper to reach by forward decode.
         return t > SEEK_FORWARD_THRESHOLD_US;
+    }
+    // A stopped decoder decodes nothing more, so a target it has passed needs
+    // a seek even when it lies ahead of the anchor: the consumer stops
+    // requesting once it hears the end, so the anchor can stay behind the
+    // frontier while the playhead moves on and comes back.
+    if decoding != Decoding::Running && t <= frontier_pts {
+        return true;
+    }
+    // Nothing exists past the end: a seek there would only drain to the same
+    // end again.
+    if decoding == Decoding::Ended {
+        return false;
     }
     // Playhead moved backward — forward decode can't rewind.
     //
@@ -571,11 +599,14 @@ struct SessionState {
     /// `SEEK_FORWARD_THRESHOLD_US`, then an EWMA over observed gaps — see
     /// `resync_threshold_us`.
     key_interval_us: i64,
-    /// Decoder is drained; the pump idles until a backward seek resets this.
+    /// Decoder is drained; the pump idles until a seek resets this.
     eof: bool,
     /// The decoder reached the stream's end, as opposed to halting on an
     /// error (which also sets `eof`). Cleared with `eof` by a seek.
     ended: bool,
+    /// A frame went out for the current anchor. Until one does, the pump
+    /// holds the newest frame it passed ([`SessionState::pass`]).
+    delivered_for_anchor: bool,
     /// The newest request served, which `End` names. The consumer counts an
     /// end only for the last request it sent: an end in flight while it asked
     /// for an earlier target would otherwise stop its requests there.
@@ -661,7 +692,17 @@ impl SessionState {
     fn on_request(&mut self, t: i64, request_id: u32, ctx: &SessionCtx) {
         let renewed = request_id != self.request_id;
         self.request_id = request_id;
-        let needs_seek = needs_seek(t, self.anchor, self.frontier_pts, self.key_interval_us);
+        let needs_seek = needs_seek(
+            t,
+            self.anchor,
+            self.frontier_pts,
+            self.key_interval_us,
+            self.decoding(),
+        );
+        // A frame sent for the last anchor says nothing about this one.
+        if t != self.anchor {
+            self.delivered_for_anchor = false;
+        }
         self.anchor = t;
         if needs_seek {
             match self.stream.seek(t) {
@@ -669,6 +710,7 @@ impl SessionState {
                     self.post_seek = true;
                     self.eof = false;
                     self.ended = false;
+                    self.delivered_for_anchor = false;
                     self.frontier_pts = i64::MIN;
                     self.last_delivered_pts = i64::MIN;
                     // The next keyframe after a seek is the landing key, not the
@@ -689,10 +731,151 @@ impl SessionState {
         // Still at the end: the consumer drops an end that names an older
         // request, so this request hears it again.
         if self.ended && renewed {
+            self.send_end(ctx);
+        }
+    }
+
+    fn decoding(&self) -> Decoding {
+        match (self.eof, self.ended) {
+            (_, true) => Decoding::Ended,
+            (true, false) => Decoding::Halted,
+            (false, false) => Decoding::Running,
+        }
+    }
+
+    /// The walk toward the anchor passed `frame`, the one `next_frame` just
+    /// returned. Until it delivers a frame for this anchor, it holds the
+    /// newest one passed: if the stream ends first, that frame is the one for
+    /// the anchor, the frame with the greatest PTS at or before it, as the
+    /// export defines it. The GPU twin of the software lane's `OwedFrame`
+    /// (`preview_sw/decoder.rs`); a decoded surface lives only until the next
+    /// `next_frame`, so the stream holds it ([`VideoStream::hold`]).
+    fn pass(&mut self, frame: StreamFrame) {
+        if !self.delivered_for_anchor {
+            self.stream.hold(frame);
+        }
+    }
+
+    /// Whether the newest slot this session sent is the stream's last frame:
+    /// a frame went out since the last seek, and the decoder ended on it.
+    fn last_slot_ends_stream(&self) -> bool {
+        self.frontier_pts != i64::MIN && self.last_delivered_pts == self.frontier_pts
+    }
+
+    /// `End` for the newest request, sent only right after the stream's last
+    /// frame: `GpuTransport` takes the slot before an end as that frame. With
+    /// nothing delivered since the last seek (an index-less container whose
+    /// seek landed past its end decodes nothing), no slot can be named, so the
+    /// session stops at the end without sending it.
+    fn send_end(&self, ctx: &SessionCtx) {
+        if self.last_slot_ends_stream() {
             ctx.emit(DecodeMsg::End {
-                request_id: Some(request_id),
+                request_id: Some(self.request_id),
             });
         }
+    }
+
+    /// Convert `frame` into the free slot `slot_idx` and announce it. False
+    /// when the pump must stop: the copy failed (reported) or halted it.
+    fn deliver(
+        &mut self,
+        slot_idx: usize,
+        frame: &StreamFrame,
+        decode_start: Instant,
+        ctx: &SessionCtx,
+    ) -> bool {
+        let copy = unsafe {
+            convert_frame_into_slot(
+                &self.context,
+                &mut self.convert,
+                &self.pool[slot_idx],
+                slot_idx,
+                &self.stream,
+                frame,
+                &self.timing,
+            )
+        };
+        match copy {
+            Ok(CopyOutcome::AcquireFailed(message)) => {
+                // Report it but don't halt the pump — return to the session
+                // loop so it re-services its mailbox (and notices a close)
+                // instead of retrying in a tight loop against a slot that
+                // may stay stuck.
+                //
+                // The frame WAS consumed from the stream whether or not
+                // the copy landed: the frontier is the decoder's position,
+                // not the delivery's, or the lookahead gate and
+                // `needs_seek` drift off the real position.
+                self.frontier_pts = frame.pts_us;
+                let free = self.free.iter().filter(|&&f| f).count() as u32;
+                if let Ok(mut t) = self.timing.lock() {
+                    t.note_acquire_failed(free, self.eof);
+                }
+                ctx.emit(DecodeMsg::Error {
+                    message,
+                    terminal: false,
+                });
+                return false;
+            }
+            Err(e) => {
+                self.eof = true;
+                self.frontier_pts = frame.pts_us;
+                let free = self.free.iter().filter(|&&f| f).count() as u32;
+                if let Ok(mut t) = self.timing.lock() {
+                    t.note_eof_return(free, true);
+                }
+                ctx.emit(DecodeMsg::Error {
+                    message: e,
+                    terminal: false,
+                });
+                return false;
+            }
+            Ok(CopyOutcome::Copied) => {}
+        }
+
+        let decode_copy_ns = decode_start.elapsed().as_nanos() as u64;
+        self.free[slot_idx] = false;
+        // The fill IS the generation boundary: from here this occupancy is
+        // named by the new token, and only an ack echoing it frees the slot.
+        self.slot_gen[slot_idx] = self.slot_gen[slot_idx].wrapping_add(1);
+        self.frontier_pts = frame.pts_us;
+        self.last_delivered_pts = frame.pts_us;
+        // The copy is submitted, so a held surface may go back to the decoder.
+        self.delivered_for_anchor = true;
+        self.stream.release_held();
+        // Close the ack->next-emit gap for this slot, if it was previously
+        // acked (its first fill has no prior ack -> `take` yields None -> no
+        // sample). Measured against the same `now` used to stamp the emit.
+        let now = Instant::now();
+        let ack_to_emit_ns = self
+            .slot_ack_at
+            .get_mut(slot_idx)
+            .and_then(Option::take)
+            .map(|ack_at| now.duration_since(ack_at).as_nanos() as u64);
+        // Session-level production cadence (any slot): gap since the previous emit.
+        let inter_emit_ns = self
+            .last_emit_at
+            .replace(now)
+            .map(|prev| now.duration_since(prev).as_nanos() as u64);
+        // Stamp the slot BEFORE emit so the matching ack can measure the full
+        // round-trip; record decode+copy (+ any gaps) for this delivered frame.
+        self.slot_emit[slot_idx] = Some(now);
+        if let Ok(mut t) = self.timing.lock() {
+            t.push_decode_copy(decode_copy_ns);
+            if let Some(gap_ns) = ack_to_emit_ns {
+                t.push_ack_to_emit(gap_ns);
+            }
+            if let Some(gap_ns) = inter_emit_ns {
+                t.push_inter_emit(gap_ns);
+            }
+        }
+        ctx.emit(DecodeMsg::Slot {
+            slot: slot_idx as u32,
+            gen: self.slot_gen[slot_idx],
+            pts_us: frame.pts_us as f64,
+            dur_us: frame.dur_us as f64,
+        });
+        true
     }
 
     /// Decode forward into free slots until the pool is full, the lookahead is
@@ -742,8 +925,23 @@ impl SessionState {
             let decoded = match self.stream.next_frame() {
                 Ok(Some(f)) => f,
                 Ok(None) => {
+                    // The stream ended before the walk sent a frame for the
+                    // anchor, which lies past the last frame: that frame,
+                    // held as the newest passed, is the one for it. It goes
+                    // out once, ahead of the end.
+                    if let Some(last) = self.stream.take_held() {
+                        if !self.deliver(slot_idx, &last, decode_start, ctx) {
+                            return;
+                        }
+                    }
                     self.eof = true;
                     self.ended = true;
+                    // Nothing decoded since the seek: the stream ends at or
+                    // before the anchor, so a later target past it must not
+                    // seek again (`needs_seek`).
+                    if self.frontier_pts == i64::MIN {
+                        self.frontier_pts = self.anchor;
+                    }
                     // Every pump exit must stamp the terminal snapshot, or a
                     // `take_timings` in this window reads the PREVIOUS exit's
                     // final_* (see `note_lookahead_gated_skip`'s landmine).
@@ -751,9 +949,7 @@ impl SessionState {
                     if let Ok(mut t) = self.timing.lock() {
                         t.note_eof_return(free, true);
                     }
-                    ctx.emit(DecodeMsg::End {
-                        request_id: Some(self.request_id),
-                    });
+                    self.send_end(ctx);
                     return;
                 }
                 Err(e) => {
@@ -786,6 +982,7 @@ impl SessionState {
             if self.post_seek {
                 if decoded.pts_us < self.anchor {
                     self.frontier_pts = decoded.pts_us;
+                    self.pass(decoded);
                     continue; // slot stays free
                 }
                 self.post_seek = false;
@@ -799,97 +996,13 @@ impl SessionState {
                 if let Ok(mut t) = self.timing.lock() {
                     t.note_late_frame_drop();
                 }
+                self.pass(decoded);
                 continue; // slot stays free
             }
 
-            let copy = unsafe {
-                convert_frame_into_slot(
-                    &self.context,
-                    &mut self.convert,
-                    &self.pool[slot_idx],
-                    slot_idx,
-                    &self.stream,
-                    &decoded,
-                    &self.timing,
-                )
-            };
-            match copy {
-                Ok(CopyOutcome::AcquireFailed(message)) => {
-                    // Report it but don't halt the pump — return to the session
-                    // loop so it re-services its mailbox (and notices a close)
-                    // instead of retrying in a tight loop against a slot that
-                    // may stay stuck.
-                    //
-                    // The frame WAS consumed from the stream whether or not
-                    // the copy landed: the frontier is the decoder's position,
-                    // not the delivery's, or the lookahead gate and
-                    // `needs_seek` drift off the real position.
-                    self.frontier_pts = decoded.pts_us;
-                    let free = self.free.iter().filter(|&&f| f).count() as u32;
-                    if let Ok(mut t) = self.timing.lock() {
-                        t.note_acquire_failed(free, self.eof);
-                    }
-                    ctx.emit(DecodeMsg::Error {
-                        message,
-                        terminal: false,
-                    });
-                    return;
-                }
-                Err(e) => {
-                    self.eof = true;
-                    self.frontier_pts = decoded.pts_us;
-                    let free = self.free.iter().filter(|&&f| f).count() as u32;
-                    if let Ok(mut t) = self.timing.lock() {
-                        t.note_eof_return(free, true);
-                    }
-                    ctx.emit(DecodeMsg::Error {
-                        message: e,
-                        terminal: false,
-                    });
-                    return;
-                }
-                Ok(CopyOutcome::Copied) => {}
+            if !self.deliver(slot_idx, &decoded, decode_start, ctx) {
+                return;
             }
-
-            let decode_copy_ns = decode_start.elapsed().as_nanos() as u64;
-            self.free[slot_idx] = false;
-            // The fill IS the generation boundary: from here this occupancy is
-            // named by the new token, and only an ack echoing it frees the slot.
-            self.slot_gen[slot_idx] = self.slot_gen[slot_idx].wrapping_add(1);
-            self.frontier_pts = decoded.pts_us;
-            self.last_delivered_pts = decoded.pts_us;
-            // Close the ack->next-emit gap for this slot, if it was previously
-            // acked (its first fill has no prior ack -> `take` yields None -> no
-            // sample). Measured against the same `now` used to stamp the emit.
-            let now = Instant::now();
-            let ack_to_emit_ns = self
-                .slot_ack_at
-                .get_mut(slot_idx)
-                .and_then(Option::take)
-                .map(|ack_at| now.duration_since(ack_at).as_nanos() as u64);
-            // Session-level production cadence (any slot): gap since the previous emit.
-            let inter_emit_ns = self
-                .last_emit_at
-                .replace(now)
-                .map(|prev| now.duration_since(prev).as_nanos() as u64);
-            // Stamp the slot BEFORE emit so the matching ack can measure the full
-            // round-trip; record decode+copy (+ any gaps) for this delivered frame.
-            self.slot_emit[slot_idx] = Some(now);
-            if let Ok(mut t) = self.timing.lock() {
-                t.push_decode_copy(decode_copy_ns);
-                if let Some(gap_ns) = ack_to_emit_ns {
-                    t.push_ack_to_emit(gap_ns);
-                }
-                if let Some(gap_ns) = inter_emit_ns {
-                    t.push_inter_emit(gap_ns);
-                }
-            }
-            ctx.emit(DecodeMsg::Slot {
-                slot: slot_idx as u32,
-                gen: self.slot_gen[slot_idx],
-                pts_us: decoded.pts_us as f64,
-                dur_us: decoded.dur_us as f64,
-            });
         }
     }
 
@@ -924,8 +1037,8 @@ enum CopyOutcome {
 ///
 /// # Safety
 /// `decoded.src_texture` must still be valid (no `next_frame` since it was
-/// produced), and `context`/`stream`/`convert` must be the ones the surface
-/// belongs to.
+/// produced, or the stream still holds it: `VideoStream::hold`), and
+/// `context`/`stream`/`convert` must be the ones the surface belongs to.
 unsafe fn convert_frame_into_slot(
     context: &ID3D11DeviceContext,
     convert: &mut ConvertPass,
@@ -1046,6 +1159,7 @@ fn init_session(
             key_interval_us: SEEK_FORWARD_THRESHOLD_US,
             eof: false,
             ended: false,
+            delivered_for_anchor: false,
             request_id: 0,
             timing,
             slot_emit,
@@ -1511,29 +1625,36 @@ mod tests {
     #[test]
     fn needs_seek_covers_cold_start_backward_and_forward_jumps() {
         const K: i64 = 3_000_000; // long-GOP source
-                                  // Cold start: a near-zero target is cheaper to reach by forward decode.
-        assert!(!needs_seek(0, i64::MIN, i64::MIN, K));
-        assert!(needs_seek(90_000_000, i64::MIN, i64::MIN, K));
+        const R: Decoding = Decoding::Running;
+        // Cold start: a near-zero target is cheaper to reach by forward decode.
+        assert!(!needs_seek(0, i64::MIN, i64::MIN, K, R));
+        assert!(needs_seek(90_000_000, i64::MIN, i64::MIN, K, R));
         // Backward move relative to the previous anchor.
-        assert!(needs_seek(1_000_000, 8_000_000, 8_500_000, K));
+        assert!(needs_seek(1_000_000, 8_000_000, 8_500_000, K, R));
         // Ordinary forward playback within the resync window: no seek. This is the
         // arm the late-frame drop relies on — catch up by dropping, not by seeking.
-        assert!(!needs_seek(8_100_000, 8_000_000, 8_500_000, K));
-        assert!(!needs_seek(10_000_000, 8_000_000, 8_500_000, K));
+        assert!(!needs_seek(8_100_000, 8_000_000, 8_500_000, K, R));
+        assert!(!needs_seek(10_000_000, 8_000_000, 8_500_000, K, R));
         // A forward jump past what a GOP re-decode would cost: seek.
-        assert!(needs_seek(20_000_000, 8_000_000, 8_500_000, K));
+        assert!(needs_seek(20_000_000, 8_000_000, 8_500_000, K, R));
         // Same gap on a SHORT-GOP source seeks much sooner (the adaptive part).
-        assert!(needs_seek(9_000_000, 8_000_000, 8_500_000, 400_000));
-        assert!(!needs_seek(9_000_000, 8_000_000, 8_500_000, K));
+        assert!(needs_seek(9_000_000, 8_000_000, 8_500_000, 400_000, R));
+        assert!(!needs_seek(9_000_000, 8_000_000, 8_500_000, K, R));
     }
 
     #[test]
     fn needs_seek_backstops_an_anchor_stranded_behind_the_frontier() {
         // THE WEDGE — see `needs_seek`'s frontier arm.
         // Re-requesting the SAME anchor must still be recognised as divergence.
-        assert!(needs_seek(0, 0, 12_500_000, 3_000_000));
+        assert!(needs_seek(0, 0, 12_500_000, 3_000_000, Decoding::Running));
         // ...and must not depend on the anchor having moved backward this call.
-        assert!(needs_seek(1_000_000, 1_000_000, 12_500_000, 3_000_000));
+        assert!(needs_seek(
+            1_000_000,
+            1_000_000,
+            12_500_000,
+            3_000_000,
+            Decoding::Running
+        ));
     }
 
     #[test]
@@ -1546,8 +1667,36 @@ mod tests {
             anchor,
             anchor,
             anchor + LOOKAHEAD_US,
-            3_000_000
+            3_000_000,
+            Decoding::Running
         ));
+    }
+
+    #[test]
+    fn a_stopped_decoder_seeks_for_a_target_it_has_passed_and_never_past_the_end() {
+        const K: i64 = 1_000_000;
+        // The stream ended at 9.967 s while the anchor sat at 9.6 s; the
+        // consumer then stopped requesting. A target back before the end lies
+        // ahead of that stale anchor, yet the drained decoder cannot reach it.
+        let (anchor, last) = (9_600_000, 9_966_667);
+        for t in [9_766_667, last] {
+            assert!(
+                needs_seek(t, anchor, last, K, Decoding::Ended),
+                "{t} after the end"
+            );
+            assert!(
+                needs_seek(t, anchor, last, K, Decoding::Halted),
+                "{t} after a halt"
+            );
+            // A decoder still running decodes forward to it.
+            assert!(!needs_seek(t, anchor, last, K, Decoding::Running));
+        }
+        // Past the end nothing is left to find, however far the jump.
+        for t in [last + 1, 12_000_000, 90_000_000] {
+            assert!(!needs_seek(t, anchor, last, K, Decoding::Ended), "{t}");
+        }
+        // A halt is not the end: a far jump past its frontier still seeks.
+        assert!(needs_seek(90_000_000, anchor, last, K, Decoding::Halted));
     }
 
     fn request(target_us: i64, request_id: u32) -> GpuCmd {
@@ -1667,6 +1816,48 @@ mod tests {
             .collect()
     }
 
+    fn ends(log: &Log) -> Vec<Option<u32>> {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter_map(|m| match m {
+                Seen::End(id) => Some(*id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The log as slot PTS and ends (`None`), in the order the session sent
+    /// them.
+    fn order(log: &Log) -> Vec<Option<i64>> {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter_map(|m| match m {
+                Seen::Slot { pts, .. } => Some(Some(*pts)),
+                Seen::End(_) => Some(None),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The frames a walk from 600 ms sends on session `id` before its end
+    /// (the fixture is 1 s long, so the lookahead reaches it): the stream's
+    /// tail as this lane stamps it, its last frame last.
+    fn walk_to_end(s: &Arc<PreviewGpuSessions>, id: &str) -> Option<Vec<i64>> {
+        let (_info, log) = open_live(s, id, 2, true)?;
+        s.request_frame_at(id, 600_000, 1).unwrap();
+        assert!(
+            wait_for(|| ends(&log) == [Some(1)]),
+            "the walk never reached the end: {:?}",
+            log.lock().unwrap()
+        );
+        s.close(id).unwrap();
+        let tail: Vec<i64> = slots(&log).iter().map(|f| f.2).collect();
+        assert!(!tail.is_empty(), "no frame before the end");
+        Some(tail)
+    }
+
     #[test]
     fn a_slot_is_refilled_only_after_a_release_of_its_current_generation() {
         let s = Arc::new(PreviewGpuSessions::new());
@@ -1751,16 +1942,6 @@ mod tests {
         let Some((_info, log)) = open_live(&s, "g", 2, true) else {
             return;
         };
-        let ends = |log: &Log| -> Vec<Option<u32>> {
-            log.lock()
-                .unwrap()
-                .iter()
-                .filter_map(|m| match m {
-                    Seen::End(id) => Some(*id),
-                    _ => None,
-                })
-                .collect()
-        };
         // The fixture is 1 s long: from 600 ms the lookahead reaches its end.
         s.request_frame_at("g", 600_000, 1).unwrap();
         assert!(
@@ -1768,9 +1949,9 @@ mod tests {
             "no end for the first request: {:?}",
             log.lock().unwrap()
         );
-        // A newer request at the end, which needs no seek, hears it again;
+        // A newer request past the end, which needs no seek, hears it again;
         // the consumer has dropped the end that names request 1.
-        s.request_frame_at("g", 700_000, 2).unwrap();
+        s.request_frame_at("g", 1_100_000, 2).unwrap();
         assert!(
             wait_for(|| ends(&log) == [Some(1), Some(2)]),
             "the end was not repeated for a newer request: {:?}",
@@ -1788,6 +1969,101 @@ mod tests {
         thread::sleep(QUIET);
         assert_eq!(ends(&log), [Some(1), Some(2)], "an end short of the end");
         s.close("g").unwrap();
+    }
+
+    #[test]
+    fn a_target_past_the_end_gets_the_last_frame_once_then_only_ends() {
+        let s = Arc::new(PreviewGpuSessions::new());
+        let Some(tail) = walk_to_end(&s, "w") else {
+            return;
+        };
+        let last = *tail.last().unwrap();
+        let Some((_info, log)) = open_live(&s, "g", 2, true) else {
+            return;
+        };
+        // A cold seek past the end: every frame from the landing key on ends
+        // before the target, so the walk passes them all.
+        s.request_frame_at("g", 5_000_000, 1).unwrap();
+        assert!(
+            wait_for(|| ends(&log) == [Some(1)]),
+            "no end: {:?}",
+            log.lock().unwrap()
+        );
+        // Ticks past the end, near and far: each hears the end, and nothing
+        // is decoded again.
+        s.request_frame_at("g", 5_033_333, 2).unwrap();
+        assert!(wait_for(|| ends(&log).len() == 2), "no end for request 2");
+        s.request_frame_at("g", 60_000_000, 3).unwrap();
+        assert!(wait_for(|| ends(&log).len() == 3), "no end for request 3");
+        thread::sleep(QUIET);
+        assert_eq!(
+            order(&log),
+            [Some(last), None, None, None],
+            "the last frame once, ahead of the first end"
+        );
+        assert_eq!(ends(&log), [Some(1), Some(2), Some(3)]);
+        s.close("g").unwrap();
+    }
+
+    #[test]
+    fn a_target_back_before_the_end_decodes_again_after_the_end() {
+        let s = Arc::new(PreviewGpuSessions::new());
+        let Some((_info, log)) = open_live(&s, "g", 2, true) else {
+            return;
+        };
+        // From 600 ms the lookahead reaches the end. The consumer stops
+        // requesting once it hears it, so the anchor stays at 600 ms while
+        // the playhead moves past the end and comes back.
+        s.request_frame_at("g", 600_000, 1).unwrap();
+        assert!(
+            wait_for(|| ends(&log) == [Some(1)]),
+            "no end: {:?}",
+            log.lock().unwrap()
+        );
+        let walked: Vec<i64> = slots(&log).iter().map(|f| f.2).collect();
+        assert!(walked.len() >= 3, "the walk sent too little: {walked:?}");
+        // A frame the walk sent, ahead of that anchor and before the end.
+        let back = walked[walked.len() - 3..].to_vec();
+        s.request_frame_at("g", back[0], 2).unwrap();
+        assert!(
+            wait_for(|| ends(&log) == [Some(1), Some(2)]),
+            "no end for request 2: {:?}",
+            log.lock().unwrap()
+        );
+        let again: Vec<i64> = slots(&log)[walked.len()..].iter().map(|f| f.2).collect();
+        assert_eq!(again, back, "the frames from the target to the end, again");
+        s.close("g").unwrap();
+    }
+
+    #[test]
+    fn a_forward_target_past_the_end_gets_the_last_frame_the_walk_passed() {
+        let s = Arc::new(PreviewGpuSessions::new());
+        let Some(tail) = walk_to_end(&s, "w") else {
+            return;
+        };
+        let last = *tail.last().unwrap();
+        // One slot, released by the test: the walk stops after one frame.
+        let Some((_info, log)) = open_live(&s, "g", 1, false) else {
+            return;
+        };
+        s.request_frame_at("g", 600_000, 1).unwrap();
+        assert!(wait_for(|| slots(&log).len() == 1), "no first frame");
+        // Past the end, near enough to decode on without a seek: every frame
+        // left ends too early for the target and is dropped as late.
+        s.request_frame_at("g", 1_200_000, 2).unwrap();
+        let (slot, gen, _) = slots(&log)[0];
+        s.release("g", slot, gen).unwrap();
+        assert!(
+            wait_for(|| ends(&log) == [Some(2)]),
+            "no end: {:?}",
+            log.lock().unwrap()
+        );
+        s.close("g").unwrap();
+        assert_eq!(
+            order(&log)[1..],
+            [Some(last), None],
+            "the last frame, then the end"
+        );
     }
 
     #[test]
