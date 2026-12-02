@@ -734,7 +734,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
       clearLayerSelection();
       await settle();
     } catch (err) {
-      logMutationFailure(err, "Delete layers");
+      logMutationFailure(err, "Delete clips");
     }
   }, [closeSelectedGap, settle]);
 
@@ -799,7 +799,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     } catch (err) {
       // Paste at the playhead is the one keyboard path that can genuinely
       // hit LayerOverlap — the curated line names both clips.
-      logMutationFailure(err, "Paste layer");
+      logMutationFailure(err, "Paste clip");
     }
   }, [settle]);
 

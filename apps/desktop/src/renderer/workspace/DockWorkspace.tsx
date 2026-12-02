@@ -465,7 +465,7 @@ function PlayheadDockPanel() {
           if (
             await tryMutate(
               () => updateLayer(layerId, { label: nextLabel }),
-              "Rename layer",
+              "Rename clip",
             )
           ) {
             await contracts.onMutated();
@@ -477,7 +477,7 @@ function PlayheadDockPanel() {
           if (
             await tryMutate(
               () => restackLayer(layerId, anchor, position),
-              "Restack layer",
+              "Restack clip",
             )
           ) {
             await contracts.onMutated();

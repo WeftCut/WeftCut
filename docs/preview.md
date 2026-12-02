@@ -128,7 +128,11 @@ key }`:
 - `key = ${engine}:${source}:${target}` is the swap identity. When it changes
   (engine or source flip, or an import moving to its project copy), the
   Compositor keeps the old frame on screen while the replacement decodes in the
-  layer's alternate pool slot (`swapKeys.ts`). A lane change inside Standard
+  layer's alternate pool slot (`swapKeys.ts`). The replacement hears every
+  composite's playhead, and takes over only once it holds the frame for the
+  playhead: one whose interval covers it, or past the end of the source the
+  frame the old source shows there. An earlier frame never qualifies, so a seek
+  during the swap cannot step the picture back. A lane change inside Standard
   does not change the key.
 
 | Setting | Label | Resolves to |
