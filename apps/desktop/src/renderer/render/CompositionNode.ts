@@ -1849,7 +1849,7 @@ export class CompositionNode {
   /// the layer points at the same composition. Refused — nothing drawn, one
   /// warning — past `MAX_COMPOSITION_DEPTH` and for a composition the summary
   /// does not carry (validation rejects both; this is the render-side
-  /// defence, the same silence as the Rust mixer).
+  /// defence. The Rust mixer refuses over-deep nesting with an error).
   private ensureCompositionRef(layer: LayerSummary): ActiveRef | null {
     if (layer.params.kind !== "CompositionRef") return null;
     const compositionId = layer.params.composition_id;

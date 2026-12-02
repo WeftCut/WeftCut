@@ -415,6 +415,13 @@ Muxing and the no-audio short-circuit are in [export.md](export.md).
   cannot signal this, since a stale path looks the same before and after a
   re-conform. A failed conform fails the export naming the media, never a
   silent drop.
+- **Export, nesting:** a Group nested past `MAX_COMPOSITION_DEPTH` (32, where a
+  composition cycle that slipped past validation also ends) inside the export
+  range, or anywhere once the project is retimed, fails the export at the
+  conform gate with "audio composition nesting exceeds 32". The mix
+  plan and the retime renderer refuse at the same depth through one check
+  (`audio::mix::check_nesting`); nothing is mixed from the levels above.
+  Non-retimed preview audio and video skip the deeper levels without an error.
 - **Export, effects:** the audio-effect gate follows (§ Seams).
 - **Preview:** see § States; a pending or failed bake never silences a layer.
 

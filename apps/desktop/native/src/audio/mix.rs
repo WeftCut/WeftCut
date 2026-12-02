@@ -79,6 +79,8 @@ pub enum PlanError {
     ConformMissing(String),
     #[error("layer references missing media {0}")]
     MissingMedia(String),
+    #[error("audio composition nesting exceeds {}", MAX_COMPOSITION_DEPTH)]
+    NestingTooDeep,
 }
 
 // ── Role-gate primitives ────────────────────────────────────────────────────
@@ -115,11 +117,24 @@ pub fn role_gain_linear(role: &RoleMixSettings) -> f32 {
     weftcut_eval::role_gain_linear(role.gain_db)
 }
 
-/// Deepest Group nesting the walk follows (root = 0). TS validation rejects
-/// composition cycles, but Rust never trusts data it did not validate: a
-/// corrupt file with a self-referencing Group stops here silently instead of
-/// recursing without bound. Far above any real nesting.
-const MAX_COMPOSITION_DEPTH: usize = 32;
+/// Deepest Group nesting the audio walks follow (root = 0). TS validation
+/// rejects composition cycles, but Rust never trusts data it did not validate:
+/// a self-referencing Group fails the plan here instead of recursing without
+/// bound (the windowed walk can end sooner, once its narrowing window empties).
+/// Far above any real nesting. No commit-time rule bounds an acyclic chain, so
+/// one this deep fails the same way.
+pub(crate) const MAX_COMPOSITION_DEPTH: usize = 32;
+
+/// The nesting gate of every audio walk: `for_each_audio_layer`, the retime
+/// selection in `audible_audio_layers` and the retime renderer
+/// (`retime.rs`). A composition entered past `MAX_COMPOSITION_DEPTH` fails
+/// with `NestingTooDeep`; no walk mixes the part it reached.
+pub(crate) fn check_nesting(depth: usize) -> Result<(), PlanError> {
+    if depth > MAX_COMPOSITION_DEPTH {
+        return Err(PlanError::NestingTooDeep);
+    }
+    Ok(())
+}
 
 /// An `Audio` layer the walk reached, placed in root time.
 struct PlacedAudio<'a> {
@@ -152,7 +167,7 @@ struct PlacedAudio<'a> {
 /// every layer, Audio or ref, and the window. Roles and mute are the
 /// caller's (`audible_audio_layers`). A ref whose composition does not
 /// resolve contributes nothing: validation rejects it, Rust never panics on
-/// data.
+/// data. Nesting past `MAX_COMPOSITION_DEPTH` fails the walk.
 fn for_each_audio_layer<'a>(
     project: &'a Project,
     comp_id: &CompositionId,
@@ -160,12 +175,13 @@ fn for_each_audio_layer<'a>(
     window: (i64, i64),
     depth: usize,
     f: &mut dyn FnMut(PlacedAudio<'a>),
-) {
-    if depth > MAX_COMPOSITION_DEPTH || window.0 >= window.1 {
-        return;
+) -> Result<(), PlanError> {
+    check_nesting(depth)?;
+    if window.0 >= window.1 {
+        return Ok(());
     }
     let Some(comp) = project.composition(comp_id) else {
-        return;
+        return Ok(());
     };
     for track in comp.tracks.iter() {
         if !track.enabled {
@@ -202,11 +218,12 @@ fn for_each_audio_layer<'a>(
                     (start_us, end_us),
                     depth + 1,
                     f,
-                ),
+                )?,
                 _ => {}
             }
         }
     }
+    Ok(())
 }
 
 /// Every audible audio layer in depth-first track order, placed in root
@@ -221,7 +238,7 @@ fn audible_audio_layers<'a>(
     project: &'a Project,
     w_start_us: i64,
     w_end_us: i64,
-) -> Vec<PlacedAudio<'a>> {
+) -> Result<Vec<PlacedAudio<'a>>, PlanError> {
     let any_solo = any_role_solo(project.audio_roles.values());
     let mut out = Vec::new();
     if super::retime::needed(project) {
@@ -233,12 +250,10 @@ fn audible_audio_layers<'a>(
             depth: usize,
             solo: bool,
             out: &mut Vec<PlacedAudio<'a>>,
-        ) {
-            if depth > MAX_COMPOSITION_DEPTH {
-                return;
-            }
+        ) -> Result<(), PlanError> {
+            check_nesting(depth)?;
             let Some(c) = p.compositions.get(id) else {
-                return;
+                return Ok(());
             };
             for track in c.tracks.iter().filter(|t| t.enabled) {
                 for layer in track.layers.iter().filter(|l| l.enabled) {
@@ -256,15 +271,16 @@ fn audible_audio_layers<'a>(
                             })
                         }
                         LayerParams::CompositionRef(r) => {
-                            visit(p, &r.composition, depth + 1, solo, out)
+                            visit(p, &r.composition, depth + 1, solo, out)?
                         }
                         _ => {}
                     }
                 }
             }
+            Ok(())
         }
-        visit(project, &project.root_id, 0, any_solo, &mut out);
-        return out;
+        visit(project, &project.root_id, 0, any_solo, &mut out)?;
+        return Ok(out);
     }
     for_each_audio_layer(
         project,
@@ -282,8 +298,8 @@ fn audible_audio_layers<'a>(
             }
             out.push(placed);
         },
-    );
-    out
+    )?;
+    Ok(out)
 }
 
 /// Walk every audible Audio layer (see `audible_audio_layers`) and resolve
@@ -301,7 +317,7 @@ pub fn plan_for_project(
 ) -> Result<MixPlan, PlanError> {
     let (w_start_us, w_end_us) = window_us.unwrap_or((0, project.root().duration_us));
     let mut layers = Vec::new();
-    for placed in audible_audio_layers(project, w_start_us, w_end_us) {
+    for placed in audible_audio_layers(project, w_start_us, w_end_us)? {
         let p = placed.params;
         let media = project
             .media_pool
@@ -361,11 +377,16 @@ pub fn plan_for_project(
 /// gate waits on these (kicking `ensure_conform`) before the audio stage.
 /// Media without an audio stream can never conform and are excluded;
 /// `plan_for_project` remains the backstop for that pathological case.
-pub fn conform_waiting_media(project: &Project, window_us: Option<(i64, i64)>) -> Vec<Uuid> {
+/// Nesting past `MAX_COMPOSITION_DEPTH` fails here as it fails the plan, so
+/// the export stops at the gate.
+pub fn conform_waiting_media(
+    project: &Project,
+    window_us: Option<(i64, i64)>,
+) -> Result<Vec<Uuid>, PlanError> {
     let (w_start_us, w_end_us) = window_us.unwrap_or((0, project.root().duration_us));
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    for placed in audible_audio_layers(project, w_start_us, w_end_us) {
+    for placed in audible_audio_layers(project, w_start_us, w_end_us)? {
         let p = placed.params;
         if !seen.insert(p.media) {
             continue;
@@ -385,7 +406,7 @@ pub fn conform_waiting_media(project: &Project, window_us: Option<(i64, i64)>) -
             out.push(p.media);
         }
     }
-    out
+    Ok(out)
 }
 
 /// Sum one output block (stereo interleaved f32) starting at absolute
@@ -834,12 +855,12 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let project = two_audio_tracks_project(tmp.path());
         assert!(
-            conform_waiting_media(&project, None).is_empty(),
+            conform_waiting_media(&project, None).unwrap().is_empty(),
             "everything conformed ⇒ nothing to wait on"
         );
         std::fs::remove_file(tmp.path().join("b.conform")).unwrap();
         assert_eq!(
-            conform_waiting_media(&project, None),
+            conform_waiting_media(&project, None).unwrap(),
             vec![layer_media(&project, 1)],
             "track B's media lost its conform cache"
         );
@@ -853,7 +874,9 @@ mod tests {
         // Out of window: the plan never reads it, so the gate never waits.
         project.root_mut().tracks[1].layers[0].t_start_us = 2_000_000;
         project.root_mut().tracks[1].layers[0].t_end_us = 3_000_000;
-        assert!(conform_waiting_media(&project, Some((0, 1_000_000))).is_empty());
+        assert!(conform_waiting_media(&project, Some((0, 1_000_000)))
+            .unwrap()
+            .is_empty());
         project.root_mut().tracks[1].layers[0].t_start_us = 0;
         project.root_mut().tracks[1].layers[0].t_end_us = 1_000_000;
         // Muted role (track B carries the Music role).
@@ -866,7 +889,7 @@ mod tests {
                 solo: false,
             },
         );
-        assert!(conform_waiting_media(&project, None).is_empty());
+        assert!(conform_waiting_media(&project, None).unwrap().is_empty());
         set_role(
             &mut project,
             AudioRole::Music,
@@ -886,7 +909,7 @@ mod tests {
                 solo: true,
             },
         );
-        assert!(conform_waiting_media(&project, None).is_empty());
+        assert!(conform_waiting_media(&project, None).unwrap().is_empty());
     }
 
     #[test]
@@ -898,14 +921,14 @@ mod tests {
         let mut extra = project.root().tracks[1].layers[0].clone();
         extra.id = uuid::Uuid::new_v4();
         project.root_mut().tracks[1].layers.push_back(extra);
-        assert_eq!(conform_waiting_media(&project, None).len(), 1);
+        assert_eq!(conform_waiting_media(&project, None).unwrap().len(), 1);
         // Media with no audio stream can never conform ⇒ excluded from the
         // wait set (plan_for_project's ConformMissing stays the backstop).
         let id_b = layer_media(&project, 1);
         let mut media_b = project.media_pool.get(&id_b).unwrap().clone();
         media_b.metadata.audio = None;
         project.media_pool.insert(id_b, media_b);
-        assert!(conform_waiting_media(&project, None).is_empty());
+        assert!(conform_waiting_media(&project, None).unwrap().is_empty());
     }
 
     // ── plan_for_project baked-source overrides ─────────────────────────────
@@ -1465,13 +1488,23 @@ mod tests {
             .is_empty());
         // The readiness gate agrees: nothing to conform for a silenced Group.
         std::fs::remove_file(&conform).unwrap();
-        assert_eq!(conform_waiting_media(&build(true, true), None), vec![media]);
-        assert!(conform_waiting_media(&build(false, true), None).is_empty());
+        assert_eq!(
+            conform_waiting_media(&build(true, true), None).unwrap(),
+            vec![media]
+        );
+        assert!(conform_waiting_media(&build(false, true), None)
+            .unwrap()
+            .is_empty());
     }
 
-    /// Hand-built cycle TS validation would reject: the walk must still end.
+    fn refused<T>(r: Result<T, PlanError>) -> bool {
+        matches!(r, Err(PlanError::NestingTooDeep))
+    }
+
+    /// Hand-built cycle TS validation would reject: the walk ends at the depth
+    /// limit and refuses the plan instead of mixing the copies it reached.
     #[test]
-    fn self_referencing_composition_terminates() {
+    fn self_referencing_composition_is_refused() {
         let tmp = TempDir::new().unwrap();
         let conform = ramp_conform(tmp.path());
         let media = Uuid::new_v4();
@@ -1495,10 +1528,85 @@ mod tests {
             ],
             vec![audio_media(media, conform)],
         );
-        let plan = plan_for_project(&project, None, None).unwrap();
-        // The Group is entered once per depth 1..=MAX; the window never
-        // shrinks, so only the guard could have ended the walk.
-        assert_eq!(plan.layers.len(), MAX_COMPOSITION_DEPTH);
+        // The window never shrinks, so only the depth limit can end the walk.
+        assert!(
+            refused(plan_for_project(&project, None, None)),
+            "a cycle fails the plan"
+        );
+        assert!(
+            refused(conform_waiting_media(&project, None)),
+            "a cycle fails the readiness gate"
+        );
+    }
+
+    /// Root, then `levels` nested Groups each spanning the whole window, with
+    /// one Audio layer in the deepest. `retimed` gives that layer rate 2, so
+    /// the project takes the retime selection walk (`retime::needed`).
+    fn nested_chain(levels: usize, media: Uuid, conform: PathBuf, retimed: bool) -> Project {
+        use crate::state::timing::{Fraction, TimeMap, TimingFields};
+        let ids: Vec<CompositionId> = (0..=levels).map(|_| Uuid::new_v4()).collect();
+        let mut comps: Vec<Composition> = (0..levels)
+            .map(|d| {
+                composition_of(
+                    ids[d],
+                    vec![track_of(vec![ref_layer(ids[d + 1], 0, S, 0, S)])],
+                    S,
+                )
+            })
+            .collect();
+        let mut leaf = audio_layer(media, AudioRole::Music, 0, S, 0, S);
+        if let (true, LayerParams::Audio(p)) = (retimed, &mut leaf.params) {
+            p.timing = TimingFields {
+                time_map: Some(TimeMap::Affine {
+                    rate: Fraction { num: 2, den: 1 },
+                }),
+                ..Default::default()
+            };
+        }
+        comps.push(composition_of(ids[levels], vec![track_of(vec![leaf])], S));
+        project_of(ids[0], comps, vec![audio_media(media, conform)])
+    }
+
+    /// The limit refuses, it does not truncate: a leaf exactly at
+    /// `MAX_COMPOSITION_DEPTH` is planned, one level deeper fails the plan and
+    /// the readiness gate.
+    fn assert_depth_limit_refuses(retimed: bool) {
+        let tmp = TempDir::new().unwrap();
+        let conform = ramp_conform(tmp.path());
+        let media = Uuid::new_v4();
+        let at_limit = nested_chain(MAX_COMPOSITION_DEPTH, media, conform.clone(), retimed);
+        assert_eq!(crate::audio::retime::needed(&at_limit), retimed);
+        let plan = plan_for_project(&at_limit, None, None)
+            .unwrap_or_else(|e| panic!("retimed={retimed}: a leaf at the limit plans: {e}"));
+        assert_eq!(
+            plan.layers.len(),
+            1,
+            "retimed={retimed}: the leaf at the limit is planned"
+        );
+        assert_eq!(plan.layers[0].conform_path, conform);
+        assert!(conform_waiting_media(&at_limit, None)
+            .unwrap_or_else(|e| panic!("retimed={retimed}: gate at the limit: {e}"))
+            .is_empty());
+
+        let past = nested_chain(MAX_COMPOSITION_DEPTH + 1, media, conform.clone(), retimed);
+        assert!(
+            refused(plan_for_project(&past, None, None)),
+            "retimed={retimed}: one level past the limit fails the plan"
+        );
+        assert!(
+            refused(conform_waiting_media(&past, None)),
+            "retimed={retimed}: one level past the limit fails the gate"
+        );
+    }
+
+    #[test]
+    fn windowed_walk_refuses_nesting_past_the_depth_limit() {
+        assert_depth_limit_refuses(false);
+    }
+
+    #[test]
+    fn retime_selection_refuses_nesting_past_the_depth_limit() {
+        assert_depth_limit_refuses(true);
     }
 
     #[test]
@@ -1530,11 +1638,13 @@ mod tests {
             ],
             vec![audio_media(media, conform.clone())],
         );
-        assert!(conform_waiting_media(&project, None).is_empty());
+        assert!(conform_waiting_media(&project, None).unwrap().is_empty());
         std::fs::remove_file(&conform).unwrap();
-        assert_eq!(conform_waiting_media(&project, None), vec![media]);
+        assert_eq!(conform_waiting_media(&project, None).unwrap(), vec![media]);
         // Out of the export window ⇒ not waited on, exactly as a root layer.
-        assert!(conform_waiting_media(&project, Some((0, S))).is_empty());
+        assert!(conform_waiting_media(&project, Some((0, S)))
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
