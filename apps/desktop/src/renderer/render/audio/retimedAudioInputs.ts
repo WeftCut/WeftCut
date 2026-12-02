@@ -33,7 +33,7 @@ export function retimedAudioInputs(
         retimed ||= layerRateNumber(p) !== 1 || p.source_phase !== undefined;
         if (p.kind === 'Audio') {
           const { media_label: _label, ...audio } = p;
-          layers.push([layer.id, layer.locked, layer.t_start_us, layer.t_end_us,
+          layers.push([layer.id, layer.t_start_us, layer.t_end_us,
             audio, layer.effects, resolveSource(layer.id, p.media_id), mediaById.get(p.media_id)?.content_hash]);
         } else {
           layers.push([layer.id, layer.t_start_us, layer.t_end_us,

@@ -165,7 +165,7 @@ monitor-only edit preview does not move the clock.
 
 ## Layer skip rules
 
-Preview and export share rules 1–6:
+Preview and export share these rules:
 
 1. `Track.enabled == false` (track `muted`/`solo` do not gate audio).
 2. The layer's role is muted.
@@ -173,7 +173,9 @@ Preview and export share rules 1–6:
 4. Mute wins over solo.
 5. `Layer.enabled == false`.
 6. `AudioParams.mute == true`.
-7. `Layer.locked == true` — **export only**; preview still plays locked layers.
+
+A lock, on the layer or its track, skips nothing: it guards edits, never sound
+([data-model.md](data-model.md#track)).
 
 Rules 2–4 run the shared `role_audible` leaf (export `audible_audio_layers`,
 preview `roleGate.ts`), guarded by `roleGateGolden.fixture.json`; the

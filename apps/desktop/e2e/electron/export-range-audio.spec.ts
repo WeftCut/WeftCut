@@ -624,6 +624,36 @@ test.describe('export range + audio settings (Electron)', () => {
     expect(dominantTone(pcm, 1, cands)).toBe(toneHz(1))
   })
 
+  test('a locked audio clip is heard in the export', async () => {
+    test.setTimeout(240000)
+    // A lock guards edits and never sound (docs/data-model.md#track): the
+    // export's native mix plays a locked clip as it plays an unlocked one.
+    const WAV = fixture('test_tones_10s.wav')
+    test.skip(!existsSync(WAV), `tone fixture not found under ${MEDIA_DIR}`)
+    const output = path.join(tmpDir('weftcut-e2e-locked-audio-'), 'locked.m4a')
+
+    await bootProject('e2e-locked-audio-')
+    const { layerId, kind } = await importAndPlaceMedia(page, { mediaAbsPath: WAV })
+    expect(kind).toBe('Audio')
+    await invokeCmd(page, 'update_layer', { layerId, patch: { locked: true } })
+    const placed = (await summary(page)).tracks.flatMap((t) => t.layers).find((l) => l.id === layerId)
+    expect(placed?.locked, 'the clip is locked before the export').toBe(true)
+
+    const r = await driveExport(
+      page,
+      { outputAbsPath: output, range: { startUs: 0, endUs: 3_000_000 }, settings: AUDIO_ONLY },
+      { hook: 'exportTimeline' },
+    )
+    if (!r.done.ok) throw new Error(`locked-clip export failed: ${r.done.error}`)
+
+    // Silence reads as the first candidate, so seconds 1 and 2 are the ones a
+    // dropped clip cannot pass.
+    const pcm = extractPcm(output)
+    const cands = [toneHz(0), toneHz(1), toneHz(2)]
+    expect(dominantTone(pcm, 1, cands), 'second 1 carries the locked clip').toBe(toneHz(1))
+    expect(dominantTone(pcm, 2, cands), 'second 2 carries the locked clip').toBe(toneHz(2))
+  })
+
   test('software encoder export stays frame-aligned with low loss', async () => {
     test.setTimeout(240000)
     // hwAccel:"software" forces the native sink's software H.264 encode (these
