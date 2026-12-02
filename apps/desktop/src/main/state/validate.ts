@@ -263,7 +263,7 @@ export interface DroppedTransition { id: Uuid; from_layer: Uuid; to_layer: Uuid;
 /** Reconcile-on-commit (Policy B): remove every transition whose invariant no
  *  longer holds, in every composition. The actor runs this inside commit's
  *  produce() — AFTER the mutation apply, BEFORE validate — so ordinary edits
- *  stay transition-blind and the removal lands in the SAME history snapshot
+ *  never repair a transition's geometry and the removal lands in the SAME history snapshot
  *  (one undo restores the edit and the transition together). Deliberately does
  *  NOT shrink the outgoing layer back: the user's edit defines the new shape
  *  (only the explicit applyRemoveTransition shrinks). Returns primitive drop

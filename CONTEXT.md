@@ -148,7 +148,8 @@ _Avoid_: start-at-cut, auto-extend, silent extend fallback
 **extended_us / borrowed handle**:
 Per-transition µs borrowed from the outgoing tail; `0` = pure placement. The
 outgoing layer's cut end is always `t_end_us − extended_us`, and removal
-inverts by it. See ADR 0048.
+inverts by it; a layer that holds nothing but the handle goes with it. See
+ADR 0048.
 _Avoid_: placement enum, extend flag
 
 **Audio transition**:

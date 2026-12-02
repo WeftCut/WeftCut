@@ -96,10 +96,9 @@ export function applyRippleDeleteLayers(p: Project, ids: readonly Uuid[]): Rippl
  * member outside the deleted part stays linked to the clip, and one only
  * partly inside meets the ripple's own refusals (it starts inside the hole, or
  * reaches across it while the clip moves). The SURVIVING half of every cut
- * layer keeps its id,
- * so its transitions, anchored markers and selection stay with it; with the id
- * on the deleted half, an outgoing transition would ride the deleted start and
- * leave the survivor overlapping the next clip with nothing authorizing it.
+ * layer keeps its id, so its anchored markers and selection stay with it. A
+ * transition goes with the half holding the clip end it sits on, whichever half
+ * keeps the id (`SplitKeep`).
  *
  * A target an earlier target's fan-out already cut is skipped; one the cut
  * does not fall strictly inside is `SplitOutsideLayer`; a cut strictly inside
