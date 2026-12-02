@@ -511,7 +511,7 @@ function PerfDashboard({
           <table className="perf-clips">
             <thead>
               <tr>
-                <th>Layer</th>
+                <th>Clip</th>
                 <th>Dec</th>
                 <th className="perf-num">fps</th>
                 <th className="perf-num">queue</th>
@@ -627,7 +627,7 @@ function PerfDashboard({
           <table className="perf-clips">
             <thead>
               <tr>
-                <th>Layer</th>
+                <th>Clip</th>
                 <th>State</th>
                 <th className="perf-num">queue</th>
                 <th className="perf-num">ring</th>

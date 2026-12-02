@@ -43,14 +43,34 @@ test.describe('Role Gain audition (Electron preview audio)', () => {
   // The value the fader shows mid-gesture: the draft the audition writes.
   const auditionDb = async (): Promise<number> => Number(await thumb().getAttribute('aria-valuenow'))
 
+  // Where to press the Dialogue thumb. The Panel can still be moving when the
+  // suite starts (the window finishes sizing after launch), so the point is
+  // good only once the thumb's box has stopped changing and its centre
+  // hit-tests to the thumb itself.
+  const thumbCentre = async (): Promise<{ x: number; y: number }> => {
+    let last = ''
+    let point = { x: 0, y: 0 }
+    await expect.poll(async () => {
+      const box = await thumb().boundingBox()
+      if (!box) return false
+      const now = JSON.stringify(box)
+      const still = now === last
+      last = now
+      point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      const onThumb = await thumb().evaluate((node, [x, y]) => {
+        const el = document.elementFromPoint(x!, y!)
+        return !!el && (el === node || node.contains(el) || !!el.closest('.app-slider-thumb'))
+      }, [point.x, point.y])
+      return still && onThumb
+    }, { message: 'the Dialogue fader thumb never came to rest under its own centre' }).toBe(true)
+    return point
+  }
+
   // Press the Dialogue thumb and move it down-left WITHOUT releasing: a gain
   // decrease whichever layout the Panel picked (the card fader runs
   // horizontally, the console's vertically), so this needs no window pin.
   const holdDrag = async (): Promise<void> => {
-    const box = await thumb().boundingBox()
-    if (!box) throw new Error('Dialogue fader has no bounding box')
-    const cx = box.x + box.width / 2
-    const cy = box.y + box.height / 2
+    const { x: cx, y: cy } = await thumbCentre()
     await page.mouse.move(cx, cy)
     await page.mouse.down()
     await page.mouse.move(cx - 48, cy + 48, { steps: 8 })
@@ -121,10 +141,8 @@ test.describe('Role Gain audition (Electron preview audio)', () => {
       await expect.poll(async () => (await foldOf())?.nodeGain ?? null,
         { message: `precondition: the engine never folded the auditioned ${db} dB` })
         .toBeCloseTo(dbToLinear(db), 4)
-      // Escape cancels the gesture: it clears the override and records nothing.
-      // The fader hears the key once its thumb holds focus, which the slider
-      // gives it a frame after the press.
-      await expect(thumb(), 'the held fader never took keyboard focus').toBeFocused()
+      // Escape cancels the gesture wherever focus is: it clears the override and
+      // records nothing.
       await page.keyboard.press('Escape')
       await expect.poll(async () => (await foldOf())?.roleGain ?? null,
         { message: 'the engine kept folding the cleared override' })
@@ -633,6 +651,9 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
     await page.mouse.down()
     await page.mouse.move(cx + 48, cy, { steps: 8 })
     await page.keyboard.press('Escape')
+    // The hand keeps moving with the button down: a cancelled gesture stays
+    // cancelled until the release.
+    await page.mouse.move(cx + 56, cy)
     await page.mouse.up()
 
     // No recorded command: the committed gain is unchanged by the cancelled
