@@ -186,8 +186,10 @@ test(`Motif pre-bake survives a cold app restart and captures only missing frame
     const clip = await running.page.locator(`[data-layer-id="${layerId}"]`).boundingBox()
     if (!clip) throw new Error('the Motif clip has no layout box')
     await running.page.mouse.move(clip.x + clip.width / 2, clip.y + clip.height / 2)
+    // One Ctrl+wheel event zooms by a capped step (`lib/ctrlWheelZoom.ts`), so
+    // widening the clip enough takes a few notches.
     await running.page.keyboard.down('Control')
-    await running.page.mouse.wheel(0, -1200)
+    for (let notch = 0; notch < 6; notch++) await running.page.mouse.wheel(0, -100)
     await running.page.keyboard.up('Control')
     const dot = running.page.locator(`[data-layer-id="${layerId}"] .motif-bake-dot`)
     for (const us of [900_000, 100_000, 700_000, 0]) {
