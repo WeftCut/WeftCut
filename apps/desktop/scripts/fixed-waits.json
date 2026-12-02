@@ -12,7 +12,6 @@
   "e2e/electron/motif-preview.spec.ts": 1,
   "e2e/electron/perfhud.spec.ts": 1,
   "e2e/electron/preview-motif-recovery.spec.ts": 3,
-  "e2e/electron/preview-sw-conformance.spec.ts": 3,
   "e2e/electron/preview-sync.spec.ts": 1,
   "e2e/electron/resource-recovery.spec.ts": 1,
   "e2e/electron/transitions-wysiwyg.spec.ts": 3,
