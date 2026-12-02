@@ -213,9 +213,12 @@ It renders a one-column card list below `UI_METRICS.mixerConsoleMinWidth`
 (392 baseline px × UI scale, `settings/uiMetrics.ts`) and a vertical-fader
 console with a master strip at or above it. Both use one gesture, `useRoleGain`:
 dragging auditions live through a renderer-local override
-(`auditionedRoleGainLinear`), release records one `set_role_gain`, Escape
-restores. A role silenced by another's solo dims off the same `roleAudible`
-predicate the audio pass uses. The Panel holds the meter lease only while
+(`auditionedRoleGainLinear`), release records one `set_role_gain`. Escape
+during a drag, wherever keyboard focus is, restores the committed gain and
+ends the gesture: later moves with the button held audition nothing, the
+release records nothing, and no other Escape action runs. Escape typed in an
+open dB readout only closes the readout. A role silenced by another's solo
+dims off the same `roleAudible` predicate the audio pass uses. The Panel holds the meter lease only while
 visible.
 
 ## Clip effects (baked)
