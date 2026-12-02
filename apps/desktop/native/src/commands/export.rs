@@ -106,7 +106,8 @@ pub async fn ensure_export_audio_conform(
         (Some(s), Some(e)) => Some((s, e)),
         _ => None,
     };
-    let waiting = crate::audio::mix::conform_waiting_media(&project, window);
+    let waiting =
+        crate::audio::mix::conform_waiting_media(&project, window).map_err(|e| e.to_string())?;
     for id in &waiting {
         let Some(item) = project.media_pool.get(id).cloned() else {
             continue;

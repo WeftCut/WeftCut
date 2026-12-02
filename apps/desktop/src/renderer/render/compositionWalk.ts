@@ -145,7 +145,8 @@ export function compositionLocalUs(
 /// and the Compositor's per-node acquire arrive at one `exportHandleKey`.
 ///
 /// A ref whose composition the summary does not carry, or one nested past
-/// `MAX_COMPOSITION_DEPTH`, contributes nothing — the same silence as Rust.
+/// `MAX_COMPOSITION_DEPTH`, contributes nothing. The Rust mixer refuses nesting
+/// past the same depth with an error instead.
 ///
 /// A caller that judges the Group layer itself too (its own effects, a
 /// transition it takes part in) passes `{ leaf, group }`: `group` sees each
