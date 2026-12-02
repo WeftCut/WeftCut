@@ -121,6 +121,10 @@ function MixerFlagButton({ active, activeClass, label, onToggle, children }: {
   );
 }
 
+/// The open readout's wrapper. The fader gesture's Escape listener matches it to
+/// leave a key typed into the readout to the readout.
+const READOUT_FIELD_CLASS = "mixer-readout-field";
+
 /// The card's dB value: a button carrying the number and its unit at rest, an
 /// `AppNumberField` once pressed. Both states take the SAME accessible name, so
 /// the swap does not rename the control mid-edit.
@@ -168,11 +172,11 @@ function GainReadout({ label, value, onCommit }: {
   return (
     <div
       ref={fieldRef}
-      className="mixer-readout-field"
+      className={READOUT_FIELD_CLASS}
       onKeyDown={(e) => {
         if (e.key !== "Escape") return;
-        // Keep the discard local: the card also listens for Escape to abandon a
-        // fader gesture, and closing the readout is not abandoning a drag.
+        // One Escape closes the readout and nothing else, so no window-level
+        // Escape handler sees it.
         e.stopPropagation();
         discardedRef.current = true;
         setEditing(false);
@@ -216,22 +220,64 @@ function useRoleGain(
   // draft, so a fader drag and the readout stay in sync. A non-null draft is
   // exactly "a fader audition is in flight".
   const [draft, setDraft] = useState<number | null>(null);
-  // Set by Escape so the pointer-release `onValueCommitted` that still fires
-  // after a cancel records nothing.
+  // Set by Escape and held until the gesture ends (the release, or failing
+  // that the next press): the slider keeps reporting a held pointer after a
+  // cancel, and none of those moves may audition, nor the release record.
   const cancelledRef = useRef(false);
+  // Detaches the in-flight audition's Escape listener; null while idle.
+  const detachEscapeRef = useRef<(() => void) | null>(null);
 
   useEffect(
     () => () => {
+      detachEscapeRef.current?.();
       clearRoleGainOverride(role);
     },
     [role],
   );
 
+  // Escape: abandon the gesture. Clear the override (restores the original
+  // sound), drop the draft (restores the displayed value), and hold the guard
+  // so the rest of the gesture does nothing.
+  const cancel = () => {
+    detachEscapeRef.current?.();
+    cancelledRef.current = true;
+    clearRoleGainOverride(role);
+    setDraft(null);
+  };
+  // Attached synchronously with the first audition, not from an effect on
+  // `draft`: the override is audible from this call on, and a render scheduled
+  // after a pointer move can land after a key pressed in between.
+  //
+  // On the window, so it is heard wherever focus is: Base UI moves focus to the
+  // thumb one frame after the press, and a busy renderer delays that frame, so
+  // focus can still be on the Panel root when Escape comes. Capture phase runs
+  // ahead of the bubble-phase shortcut dispatcher and the app's other Escape
+  // handlers, so stopping the key here makes one Escape do one thing (the
+  // precedent is `TransformGizmo`'s drag cancel).
+  const listenForEscape = () => {
+    if (detachEscapeRef.current) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // A key typed into a readout belongs to it: closing the readout is not
+      // abandoning a drag.
+      if (e.target instanceof Element && e.target.closest(`.${READOUT_FIELD_CLASS}`)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      cancel();
+    };
+    window.addEventListener("keydown", onKey, true);
+    detachEscapeRef.current = () => {
+      window.removeEventListener("keydown", onKey, true);
+      detachEscapeRef.current = null;
+    };
+  };
+
   // Live audition: the fader drives the draft (so the readout mirrors it) and a
   // renderer-local Role override the Compositor's audio pass folds in place of
   // the committed gain — audible immediately, recorded nowhere.
   const audition = (gainDb: number) => {
-    cancelledRef.current = false;
+    if (cancelledRef.current) return;
+    listenForEscape();
     setDraft(gainDb);
     setRoleGainOverride(role, gainDb);
   };
@@ -239,6 +285,7 @@ function useRoleGain(
   // pass returns to the committed value. Shared by fader release, readout
   // blur/Enter, and reset.
   const commitGain = (gainDb: number) => {
+    detachEscapeRef.current?.();
     clearRoleGainOverride(role);
     setDraft(null);
     void tryMutate(
@@ -246,8 +293,8 @@ function useRoleGain(
       "Set role gain",
     );
   };
-  // The fader's release. Swallows exactly the one release that follows an
-  // Escape, then re-arms.
+  // The fader's release: records the drag unless Escape abandoned it, and ends
+  // a cancelled gesture so the next one (pointer or keyboard step) runs.
   const commitDrag = (gainDb: number) => {
     if (cancelledRef.current) {
       cancelledRef.current = false;
@@ -255,16 +302,11 @@ function useRoleGain(
     }
     commitGain(gainDb);
   };
-  // Escape: abandon the gesture. Clear the override (restores the original
-  // sound), drop the draft (restores the displayed value), and arm the guard so
-  // the release commits nothing. Kept local so a global Escape handler does not
-  // also fire.
-  const cancelOnEscape = (e: React.KeyboardEvent) => {
-    if (e.key !== "Escape" || draft === null) return;
-    e.stopPropagation();
-    cancelledRef.current = true;
-    clearRoleGainOverride(role);
-    setDraft(null);
+  // A new press starts a new gesture, even when the cancelled one's release
+  // never reached the slider. Capture phase on the fader's cell, because Base
+  // UI auditions the press position from the control's own `pointerdown`.
+  const beginPress = (e: React.PointerEvent) => {
+    if (e.button === 0) cancelledRef.current = false;
   };
   const flip = (patch: { muted?: boolean; solo?: boolean }) => () => {
     void tryMutate(
@@ -278,7 +320,7 @@ function useRoleGain(
     audition,
     commitGain,
     commitDrag,
-    cancelOnEscape,
+    beginPress,
     flip,
   };
 }
@@ -376,11 +418,7 @@ function RoleChannel({ role, mix, silencedBySolo, onMutated }: RoleControlProps)
   const gain = useRoleGain(role, mix, onMutated);
 
   return (
-    <div
-      className="mixer-card"
-      data-silenced={silencedBySolo}
-      onKeyDown={gain.cancelOnEscape}
-    >
+    <div className="mixer-card" data-silenced={silencedBySolo}>
       <div className="mixer-card-head">
         <AppIcon icon={Glyph} className="mixer-role-glyph" size="label" aria-hidden />
         <span className="mixer-role-name">{roleLabel}</span>
@@ -390,7 +428,7 @@ function RoleChannel({ role, mix, silencedBySolo, onMutated }: RoleControlProps)
           onCommit={gain.commitGain}
         />
       </div>
-      <div className="mixer-card-fader">
+      <div className="mixer-card-fader" onPointerDownCapture={gain.beginPress}>
         <span
           className="mixer-unity-tick"
           aria-hidden
@@ -437,16 +475,12 @@ function RoleStrip({ role, mix, silencedBySolo, onMutated }: RoleControlProps) {
   const gain = useRoleGain(role, mix, onMutated);
 
   return (
-    <div
-      className="mixer-console-column mixer-strip"
-      data-silenced={silencedBySolo}
-      onKeyDown={gain.cancelOnEscape}
-    >
+    <div className="mixer-console-column mixer-strip" data-silenced={silencedBySolo}>
       <div className="mixer-strip-head">
         <AppIcon icon={Glyph} className="mixer-role-glyph" size="label" aria-hidden />
         <span className="mixer-role-name">{roleLabel}</span>
       </div>
-      <div className="mixer-strip-fader">
+      <div className="mixer-strip-fader" onPointerDownCapture={gain.beginPress}>
         <span
           className="mixer-strip-unity"
           aria-hidden

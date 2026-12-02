@@ -1,4 +1,5 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -253,12 +254,16 @@ test.describe('audio envelope conformance (Electron)', () => {
   })
 
   test('two overlapping layers sum, and the limiter keeps an overloaded export below full scale', async () => {
-    test.setTimeout(660000)
+    test.setTimeout(880000)
     const BOOST_DB = 18
     const out = tmpDir('weftcut-e2e-audio-env-out-')
-    const exportLevels = async (name: string, audioPatches: Array<Record<string, unknown>>) => {
+    const exportLevels = async (
+      name: string,
+      audioPatches: Array<Record<string, unknown>>,
+      settings?: Record<string, unknown>,
+    ) => {
       const output = path.join(out, name)
-      await bootAndExport({ output, audioPatches })
+      await bootAndExport({ output, audioPatches, settings })
       const report = analyzeAudioEnvelope({ output, expects: [{ t_s: 5.0, expect_rms_db_delta: 0.0 }] })
       console.log(`[e2e] ${name} report:`, JSON.stringify(report))
       return report
@@ -278,18 +283,33 @@ test.describe('audio envelope conformance (Electron)', () => {
     ).toBeLessThan((amplitudeSumDb - powerSumDb) / 2)
 
     // docs/audio.md § Export mixer: the limiter's −1 dBFS sample-peak ceiling
-    // holds ahead of the lossy encoder, and that headroom keeps the encoded
-    // file below full scale. Only the second half is observable here: every
-    // export format is lossy, so the limiter's own samples never reach a file.
-    // Both copies boosted: by the single copy's own peak, their sum would pass
-    // full scale unlimited.
-    const limited = await exportLevels('overload.m4a', [{ gain_db: BOOST_DB }, { gain_db: BOOST_DB }])
+    // holds ahead of the lossy encoder, in the layout and rate being encoded,
+    // and that headroom is meant to keep the encoded file below full scale.
+    // Only the second half is observable here: every export format is lossy,
+    // so the limiter's own samples never reach a file. Both copies boosted: by
+    // the single copy's own peak, their sum would pass full scale unlimited.
+    const overload = [{ gain_db: BOOST_DB }, { gain_db: BOOST_DB }]
+    const limited = await exportLevels('overload.m4a', overload)
     expect(single.peak_dbfs + BOOST_DB + 20 * Math.log10(2), 'the unlimited sum would pass full scale').toBeGreaterThan(0)
     // Strictly below, on the analyzer's float decode: an over reads above
     // 0 dBFS. An integer decode would clamp it to full scale or a hair under,
     // hiding how far over the file went.
     expect(limited.peak_dbfs, 'the encoded file stays below full scale').toBeLessThan(0)
     expect(limited.ref_rms_dbfs, 'the boost reached the limiter rather than silencing the mix').toBeGreaterThan(stacked.ref_rms_dbfs)
+
+    // The same stack folded to mono at 44.1 kHz: both conversions run ahead of
+    // the limiter, so the fold cannot sum two limited channels past it.
+    const monoName = 'overload-mono-44k.m4a'
+    const mono = await exportLevels(monoName, overload, { audio: { channels: 1, sampleRate: 44_100 } })
+    const probe = spawnSync(process.env.FFPROBE || 'ffprobe', [
+      '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=channels,sample_rate', '-of', 'json',
+      path.join(out, monoName),
+    ], { encoding: 'utf8' })
+    expect(probe.status, probe.stderr).toBe(0)
+    const stream = JSON.parse(probe.stdout).streams[0]
+    expect({ channels: stream.channels, sampleRate: Number(stream.sample_rate) }, 'the export is mono at 44.1 kHz')
+      .toEqual({ channels: 1, sampleRate: 44_100 })
+    expect(mono.peak_dbfs, 'the mono encoded file stays below full scale').toBeLessThan(0)
   })
 
   test('pan -0.8 lands the equal-power L/R energy ratio', async () => {

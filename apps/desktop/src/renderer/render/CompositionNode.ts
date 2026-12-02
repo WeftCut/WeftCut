@@ -29,7 +29,6 @@ import type { MotifReaderDiv } from "../../shared/motifs/readerProtocol";
 import type { FontIndex } from "../../shared/fonts/types";
 import type { Renderer } from "pixi.js";
 
-import { snapFrameFloor } from "../frames";
 import type {
   CompositionSummary,
   LayerSummary,
@@ -47,7 +46,7 @@ import {
   resolveVideoClipView,
 } from "./resolveView";
 import { SourceHandle } from "./decoder/SourceDecoderPool";
-import type { DecodeSession, DecoderPool } from "./decoder/session";
+import type { DecodeSession, DecoderPool, FrameStore } from "./decoder/session";
 import type { SourceColor } from "./decoder/ffprobeColorSpace";
 import type { HandoffTimingSummary } from "./decoder/transports/handoffTimings";
 import { FfmpegSource } from "./decoder/FfmpegSource";
@@ -368,9 +367,10 @@ interface ActiveClip {
 }
 
 /// An in-flight no-flash source-swap (preview only). Holds a SECOND decoder
-/// handle on the new URL until its ring has the current visible frame, then
-/// atomically repoints `ActiveClip.source` to it and releases the original.
-/// Keyed in `CompositionNode.swaps` by the clip's real layerId.
+/// handle on the new URL until its ring holds the frame for the playhead
+/// (`swapHoldsFrameFor`), then atomically repoints `ActiveClip.source` to it
+/// and releases the original. Keyed in `CompositionNode.swaps` by the clip's
+/// real layerId.
 interface SwapState {
   handle: DecodeSession;
   /// Free pool slot being warmed (key or key#swap).
@@ -383,6 +383,43 @@ interface SwapState {
   timer: ReturnType<typeof setInterval> | null;
   /// Safety deadline: abandon the swap if it never produces the frame.
   deadline: ReturnType<typeof setTimeout> | null;
+}
+
+/// Whether an incoming swap ring holds the frame `clip` should show at source
+/// time `srcTUs`, so completing the swap cannot step the picture back or
+/// forward. Either:
+/// - an entry whose presentation interval contains `srcTUs`
+///   (`FrameStore.containsPts`); or
+/// - at the head of the stream, a first frame stamped just after 0 (a CTS or
+///   edit-list offset), which the ring's clamp serves for any earlier time.
+///   Only there: elsewhere a ring starting after the playhead is the answer
+///   to an older, later request, and clamping to it shows a later frame; or
+/// - the outgoing source shows, for this very target, an earlier frame that
+///   does not reach it (past the end of a source shorter than the clip, a last
+///   frame of unknown duration, or an outgoing source lagging the playhead),
+///   and the incoming ring holds that frame's time: the incoming source then
+///   shows that frame or a later one, never an earlier one. Without this arm
+///   a swap past the end never completes and restarts at every deadline.
+///
+/// LANDMINE: never `frameAt(srcTUs) != null`. `frameAt` also answers with any
+/// EARLIER frame, so a swap begun before a seek would complete on the frames
+/// it decoded for the old playhead and show them until its decoder caught up.
+function swapHoldsFrameFor(clip: ActiveClip, ring: FrameStore, srcTUs: number): boolean {
+  if (ring.containsPts(srcTUs)) return true;
+  const first = ring.firstPtsUs();
+  // `frameAt(0)` answers only when the first entry is within the ring's clamp
+  // of the stream start.
+  if (first !== null && srcTUs < first && ring.frameAt(0) !== null) return true;
+  const shown = clip.boundFramePtsUs;
+  if (
+    shown === null ||
+    clip.boundFrameTargetUs !== srcTUs ||
+    clip.boundFrameSourceKey !== clip.builtFromKey ||
+    shown >= srcTUs
+  ) return false;
+  const duration = clip.boundFrameDurationUs ?? 0;
+  if (duration > 0 && srcTUs < shown + duration) return false;
+  return ring.containsPts(shown);
 }
 
 interface ActiveImage {
@@ -638,6 +675,13 @@ export class CompositionNode {
     effectOpts = { ...effectOpts, rootTimeUs: effectOpts.rootTimeUs ?? tUs };
     tUs = localAt(this.clock, effectOpts.rootTimeUs!);
     this.lastTUs = tUs;
+    // In-flight swaps hear the playhead in the same pass as the clips they
+    // replace (the anchor tick drives only `clip.source`), and may complete
+    // before anything below reads `clip.source`. Not while scrubbing, which
+    // holds decoder targets back the same way `setAnchorTime` does.
+    if (this.swaps.size > 0 && !this.host.scrubbing()) {
+      for (const layerId of this.swaps.keys()) this.pollSwap(layerId);
+    }
     // A retained clip sprite can still hold its TAIL from a previous pass even
     // after the pool reclaimed its decoder. Do not restage those pixels at an
     // earlier target while the new ring refills: the next decoded frame would
@@ -1315,10 +1359,10 @@ export class CompositionNode {
   /// Begin a no-flash overlap-swap of `clip` to a second handle decoding the
   /// freshly-resolved source `rs`. The original stays referenced by
   /// `clip.source` (so the preview never blanks) until `pollSwap` confirms the
-  /// new handle's ring holds the visible frame, at which point `completeSwap`
-  /// repoints atomically. `rs` may resolve to either engine — an ffmpeg
-  /// `sourcePath` or a WebCodecs URL — so a runtime ffmpeg failure
-  /// (`markFfmpegUnusable`) rides this same path.
+  /// new handle's ring holds the frame for the playhead (`swapHoldsFrameFor`),
+  /// at which point `completeSwap` repoints atomically. `rs` may resolve to
+  /// either engine — an ffmpeg `sourcePath` or a WebCodecs URL — so a runtime
+  /// ffmpeg failure (`markFfmpegUnusable`) rides this same path.
   private beginSwap(clip: ActiveClip, layer: LayerSummary, rs: ResolvedRendererSource): void {
     if (layer.params.kind !== "VideoClip") return;
     if (!rs.key) return;
@@ -1377,10 +1421,14 @@ export class CompositionNode {
     void handle.ensureReady().catch(() => {
       if (this.swaps.get(clip.layerId) === state) this.abandonSwap(clip.layerId);
     });
+    // Ask for the playhead now, so the new source opens decoding toward it.
+    poll();
   }
 
   /// Poll an in-flight swap: nudge the new handle toward the current frame and
-  /// complete once that frame is decoded. No-op once the swap is gone.
+  /// complete once it holds the frame for it. No-op once the swap is gone.
+  /// Runs on the swap's timer, its first frame, and every composite while it
+  /// is in flight.
   private pollSwap(layerId: string): void {
     const state = this.swaps.get(layerId);
     if (!state) return;
@@ -1390,29 +1438,21 @@ export class CompositionNode {
       this.abandonSwap(layerId);
       return;
     }
-    const tUsSnapped = snapFrameFloor(this.lastTUs, this.host.fpsNum(), this.host.fpsDen());
+    // The time `updateClip` draws this clip at: the last composite's local
+    // time, as is. `swapHoldsFrameFor` compares against the bound target, so
+    // this must not be re-snapped (the root's grid is not a nested node's).
+    const tUs = this.lastTUs;
     // Playhead off this clip → can't prove the proxy has the visible frame
     // yet; keep the original and retry on a later tick.
-    if (tUsSnapped < layer.t_start_us || tUsSnapped >= layer.t_end_us) return;
-    const srcTUs = contentAtUs(layer.params, tUsSnapped - layer.t_start_us);
+    if (tUs < layer.t_start_us || tUs >= layer.t_end_us) return;
+    const srcTUs = contentAtUs(layer.params, tUs - layer.t_start_us);
     void state.handle.requestFrameAt(srcTUs);
-    if (state.handle.ring.frameAt(srcTUs) != null) {
-      this.completeSwap(layerId, srcTUs);
-    }
+    if (swapHoldsFrameFor(clip, state.handle.ring, srcTUs)) this.completeSwap(layerId, clip, state);
   }
 
-  /// Atomically repoint `clip.source` to the swap handle (whose ring now holds
-  /// the frame at `srcTUs`) and release the original. Never swaps to an empty
-  /// ring — that black frame is exactly what this avoids.
-  private completeSwap(layerId: string, srcTUs: number): void {
-    const state = this.swaps.get(layerId);
-    const clip = this.clips.get(layerId);
-    if (!state) return;
-    if (!clip) {
-      this.abandonSwap(layerId);
-      return;
-    }
-    if (state.handle.ring.frameAt(srcTUs) == null) return; // lost the frame; wait
+  /// Atomically repoint `clip.source` to the swap handle (whose ring holds the
+  /// frame for the playhead) and release the original.
+  private completeSwap(layerId: string, clip: ActiveClip, state: SwapState): void {
     const old = clip.source;
     const oldPoolKey = clip.sourcePoolKey;
     clip.source = state.handle;

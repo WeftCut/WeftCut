@@ -165,7 +165,7 @@ monitor-only edit preview does not move the clock.
 
 ## Layer skip rules
 
-Preview and export share rules 1–6:
+Preview and export share these rules:
 
 1. `Track.enabled == false` (track `muted`/`solo` do not gate audio).
 2. The layer's role is muted.
@@ -173,7 +173,9 @@ Preview and export share rules 1–6:
 4. Mute wins over solo.
 5. `Layer.enabled == false`.
 6. `AudioParams.mute == true`.
-7. `Layer.locked == true` — **export only**; preview still plays locked layers.
+
+A lock, on the layer or its track, skips nothing: it guards edits, never sound
+([data-model.md](data-model.md#track)).
 
 Rules 2–4 run the shared `role_audible` leaf (export `audible_audio_layers`,
 preview `roleGate.ts`), guarded by `roleGateGolden.fixture.json`; the
@@ -213,9 +215,12 @@ It renders a one-column card list below `UI_METRICS.mixerConsoleMinWidth`
 (392 baseline px × UI scale, `settings/uiMetrics.ts`) and a vertical-fader
 console with a master strip at or above it. Both use one gesture, `useRoleGain`:
 dragging auditions live through a renderer-local override
-(`auditionedRoleGainLinear`), release records one `set_role_gain`, Escape
-restores. A role silenced by another's solo dims off the same `roleAudible`
-predicate the audio pass uses. The Panel holds the meter lease only while
+(`auditionedRoleGainLinear`), release records one `set_role_gain`. Escape
+during a drag, wherever keyboard focus is, restores the committed gain and
+ends the gesture: later moves with the button held audition nothing, the
+release records nothing, and no other Escape action runs. Escape typed in an
+open dB readout only closes the readout. A role silenced by another's solo
+dims off the same `roleAudible` predicate the audio pass uses. The Panel holds the meter lease only while
 visible.
 
 ## Clip effects (baked)
@@ -376,24 +381,29 @@ length matches the video range to the sample. Encode tail
 (`export/mod.rs`):
 
 ```
-ffmpeg -f f32le -ar 48000 -ac 2 -i - -af alimiter=limit=0.891:level=0 \
-       -ar {target_sr} -ac {target_ch} {codec args} <temp audio file>
+ffmpeg -f f32le -ar 48000 -ac 2 -i - \
+       -af aformat=sample_rates={target_sr}:channel_layouts={mono|stereo},alimiter=limit=0.891:level=0 \
+       -ar {target_sr} {codec args} <temp audio file>
 ```
 
+The fold to mono and the sample-rate conversion (`aformat`; ffmpeg inserts the
+same resampler an output `-ac`/`-ar` would) run first, so the limiter is the last
+stage before the encoder and works on the signal in the layout and rate the
+file will have. The trailing `-ar` restates that rate and converts nothing; it
+keeps ffmpeg from adding a resampler past the limiter when the encoder cannot
+take the rate (libopus has no 44.1 kHz), so such an export fails instead.
+
 The limiter is always on, for overlapping layers summing past full scale;
-`level=0` because alimiter's auto-normalize defaults on. Its promise has two
-parts:
+`level=0` because alimiter's auto-normalize defaults on. What holds:
 
-- **Before the encoder**, the mix's sample peak does not exceed −1 dBFS
-  (`limit=0.891`). This is a sample-peak bound, not true-peak.
-- **The encoded file** does not reach full scale (0 dBFS sample peak). Every
-  export codec is lossy (AAC or Opus), and the encoder's ripple can lift
-  peaks back over −1 dBFS; the 1 dB of headroom is there to absorb it.
-
-Both parts hold for a stereo export. The fold to mono and the sample-rate
-conversion run after the limiter (`-ac` and `-ar` apply past `-af`), so a mono
-export sums the two limited channels and can pass full scale. Moving them
-ahead of the limiter is open work, and so is true-peak limiting.
+- **Before the encoder**, the sample peak does not exceed −1 dBFS
+  (`limit=0.891`) in the layout and rate being encoded. This is a sample-peak
+  bound, not true-peak.
+- **The encoded file** is meant to stay below full scale (0 dBFS sample
+  peak). Every export codec is lossy (AAC or Opus), and the encoder's ripple
+  can lift peaks back over −1 dBFS; the 1 dB of headroom is there to absorb
+  it. That is the intent, not a guarantee: a hard enough transient can still
+  overshoot full scale until true-peak limiting exists (future work).
 
 Muxing and the no-audio short-circuit are in [export.md](export.md).
 
