@@ -107,7 +107,7 @@ the root and every Group share one shape, so there is one drawing path
   `duration_us` the texture is transparent.
 - **Audio** runs the same recursion (`native/src/audio/mix.rs`
   `for_each_audio_layer`, same offsets and window, same depth cap
-  `MAX_COMPOSITION_DEPTH`); a disabled Group layer silences everything below.
+  `MAX_COMPOSITION_DEPTH`, past which the mix is refused with an error); a disabled Group layer silences everything below.
 - **Preview draws its render target** (`state/compositionAnchorStore.ts`): the
   locked composition, or the focused one by default. Frame size, fps and
   clock follow the target. **Export always draws the root.**

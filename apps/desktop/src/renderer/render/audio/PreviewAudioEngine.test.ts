@@ -131,7 +131,7 @@ describe("session-owned preview audio transport", () => {
     } finally { engine.dispose(); }
   });
 
-  it('reprepares nested audio for Group timing, audio edits, role gates and landed sources', async () => {
+  it('reprepares nested audio for Group timing, audio edits, role gates and landed sources, never for a lock', async () => {
     const { engine: unused, graph, track } = setup(); unused.dispose();
     const group = groupLayerFixture({ tEndUs: 5_000_000, srcOutUs: 5_000_000 });
     if (group.params.kind !== 'CompositionRef') throw new Error('group fixture');
@@ -146,6 +146,12 @@ describe("session-owned preview audio transport", () => {
       summary = structuredClone(summary); change();
       engine.setProject(summary, ROOT_ID); await settle();
       expect(prepare).toHaveBeenCalledTimes(count + 1);
+    };
+    const unchanged = async (change: () => void) => {
+      const count = prepare.mock.calls.length;
+      summary = structuredClone(summary); change();
+      engine.setProject(summary, ROOT_ID); await settle();
+      expect(prepare, 'this change must not re-prepare retimed audio').toHaveBeenCalledTimes(count);
     };
     const groupParams = () => {
       const p = summary.compositions[ROOT_ID]!.tracks[0]!.layers[0]!.params;
@@ -171,7 +177,11 @@ describe("session-owned preview audio transport", () => {
       await update(() => { audio().role = 'music'; });
       await update(() => { audio().time_map = { kind: 'Affine', rate: { num: 2, den: 1 } }; });
       await update(() => { audio().preserve_pitch = false; });
-      await update(() => { child().locked = true; });
+      // A lock guards edits and never sound (docs/data-model.md#track).
+      await unchanged(() => {
+        child().locked = true; summary.compositions['comp-group']!.tracks[0]!.locked = true;
+        summary.compositions[ROOT_ID]!.tracks[0]!.layers[0]!.locked = true; summary.compositions[ROOT_ID]!.tracks[0]!.locked = true;
+      });
       await update(() => { child().effects = [{ id: 'fx', kind: 'test', enabled: true, params: {} }]; });
       await update(() => { summary.compositions['comp-group']!.duration_us += 100_000; });
       await update(() => { summary.audio_roles = [{ role: 'music', gain_db: -3, muted: true, solo: false }]; });

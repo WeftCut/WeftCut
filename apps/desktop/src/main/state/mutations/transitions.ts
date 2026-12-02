@@ -4,8 +4,9 @@ import type { Composition, Layer, Project, Transition, Uuid } from '../model'
 import type { IdGen } from '../ids'
 import { CommandFailure } from '../errors'
 import { frameIndexRound, timeUsAtFrame, travelBy, travelOnGrid, type Travel } from '../snap'
-import { applyDurationAutofit, hasSourceWindow, locateLayerIn, pickFreeOverlayTrack, requireLayer, sourceDurationUs } from './helpers'
+import { applyDurationAutofit, checkLayerEditable, hasSourceWindow, locateLayerIn, pickFreeOverlayTrack, requireLayer, sourceDurationUs } from './helpers'
 import { applyAddTrack } from './add'
+import { applyDeleteLayer } from './delete'
 import { checkLinkLock, linkedAudioPartner, linkSiblingsExcluding, indexLinks } from './links'
 
 // ── Geometry vocabulary (ADR 0048 — extended_us provenance and inverse-op routing) ──
@@ -45,6 +46,18 @@ export function shrinkLayerTEnd(layer: Layer, deltaUs: number): void {
   if (hasSourceWindow(pa) || pa.kind === 'Motif' || pa.kind === 'ImageOverlay')
     writeSourceWindow(pa, sourceIn(pa), out.num < 0 ? exactTime(0) : out);
   layer.t_end_us = Math.max(0, layer.t_end_us - deltaUs)
+}
+
+/** Plans the return of `borrowedUs` of borrowed tail to `layer`: checks now,
+ *  writes when the returned function runs. A layer made of nothing but borrowed
+ *  material has nothing left once it is returned, so it is deleted as
+ *  `delete_layers` deletes it: its link dissolves, its track may be pruned,
+ *  and commit's reconcile takes the markers and transitions that named it. A
+ *  lock on it refuses here, before any write (ADR 0048). */
+function planBorrowReturn(p: Project, layer: Layer, borrowedUs: number): () => void {
+  if (layer.t_end_us - borrowedUs > layer.t_start_us) return () => shrinkLayerTEnd(layer, borrowedUs)
+  checkLayerEditable(p, layer.id)
+  return () => { applyDeleteLayer(p, layer.id) }
 }
 
 /** Tail handle: source content remaining past src_out_us, in µs — media past
@@ -287,7 +300,8 @@ function linkedAudioTransition(c: Composition, visual: Transition): Transition |
  *  transition was shortened on its own, the visual one returns more than the
  *  audio still holds, and the rest would cut sound before the audio cut. A
  *  remove passes -Infinity: the audio returns all it borrows. A trim moves
- *  both sacred ends by the same frames. */
+ *  both sacred ends by the same frames. A returned borrow goes through
+ *  planBorrowReturn, so an audio clip holding nothing else goes with it. */
 function planAudioCarry(p: Project, c: Composition, visualFrom: Uuid, audio: Transition, borrowFrames: number, trimFrames = 0): (() => void) | null {
   const from = locateLayerIn(c, audio.from_layer)?.layer
   if (!from) return null
@@ -303,20 +317,22 @@ function planAudioCarry(p: Project, c: Composition, visualFrom: Uuid, audio: Tra
     if (available < deltaUs)
       throw new CommandFailure({ error: 'TransitionInsufficientHandle', layer: from.id, available_us: available })
   }
+  const returnBorrow = deltaUs < 0 && trimFrames === 0 ? planBorrowReturn(p, from, -deltaUs) : null
   return () => {
-    if (deltaUs > 0) extendLayerTEnd(from, deltaUs)
+    if (returnBorrow) returnBorrow()
+    else if (deltaUs > 0) extendLayerTEnd(from, deltaUs)
     else shrinkLayerTEnd(from, -deltaUs)
     audio.extended_us = Math.max(0, audio.extended_us + deltaUs)
   }
 }
 
 /** Re-derives a carried audio transition from the overlap its layers landed
- *  with, or removes it when none is left (ADR 0177). */
+ *  with, or removes it when none is left: a participant the carry deleted
+ *  (planBorrowReturn) leaves none (ADR 0177). */
 function settleAudioTransition(c: Composition, audio: Transition): void {
   const from = locateLayerIn(c, audio.from_layer)?.layer
   const to = locateLayerIn(c, audio.to_layer)?.layer
-  if (!from || !to) return // reconcile drops an orphan
-  const overlap = Math.min(from.t_end_us, to.t_end_us) - Math.max(from.t_start_us, to.t_start_us)
+  const overlap = from && to ? Math.min(from.t_end_us, to.t_end_us) - Math.max(from.t_start_us, to.t_start_us) : 0
   if (overlap > 0) {
     audio.duration_us = overlap
     audio.extended_us = Math.min(audio.extended_us, overlap)
@@ -558,6 +574,9 @@ export function applyUpdateTransition(p: Project, transitionId: Uuid, patch: { d
           throw new CommandFailure({ error: 'TransitionInsufficientHandle', layer: tr.from_layer, available_us: available })
       }
       const carryAudio = linkedAudio && planAudioCarry(p, c, tr.from_layer, linkedAudio, Math.max(eTargetFrames, 0) - eFrames, Math.min(eTargetFrames, 0))
+      // Never planBorrowReturn here: this transition stays and needs its
+      // outgoing clip, so a target that leaves the clip nothing is refused by
+      // validate instead of deleting the clip under it.
       if (endDelta > 0) extendLayerTEnd(fromLayerObj, endDelta)
       else if (endDelta < 0) shrinkLayerTEnd(fromLayerObj, -endDelta)
       if (carryAudio) carryAudio()
@@ -613,7 +632,9 @@ function precheckRestoreCollision(c: Composition, memberIds: readonly Uuid[], tr
  *  content of a pre-positioned overlap) and move the incoming layer RIGHT by
  *  `duration_us − extended_us` (its link siblings following by the same
  *  travel), restoring adjacency exactly: B.start′ = S = A.end′. Since e ≤ d
- *  the move is never negative, so B cannot cross 0 here.
+ *  the move is never negative, so B cannot cross 0 here. An outgoing layer
+ *  made of nothing but borrowed material (S = A.start) is deleted instead
+ *  (planBorrowReturn); then e = d, so nothing moves.
  *
  *  A locked home lane refuses first (TrackLocked), then the restore move is
  *  pre-checked for destination collisions (TransitionRestoreCollision) — both
@@ -637,13 +658,14 @@ export function applyRemoveTransition(p: Project, transitionId: Uuid, idGen: IdG
   // lock outranks the collision pre-check below (see checkTransitionTrackLock).
   for (const loc of [fromLoc, toLoc]) if (loc) checkTransitionTrackLock(c, loc.trackIndex)
   const audioPair = (fromLoc ?? toLoc)?.layer.params.kind === 'Audio'
+  const returnBorrow = fromLoc ? planBorrowReturn(p, fromLoc.layer, tr.extended_us) : null
 
   if (audioPair && toLoc && moveUs > 0
     && linkSiblingsExcluding(c, tr.to_layer).some((id) => locateLayerIn(c, id)?.layer.params.kind !== 'Audio')) {
     const layer = toLoc.layer
     checkLinkLock(c, tr.to_layer, [tr.to_layer])
     c.transitions.splice(idx, 1)
-    if (fromLoc) shrinkLayerTEnd(fromLoc.layer, tr.extended_us)
+    returnBorrow?.()
     const free = pickFreeOverlayTrack(c, layer.t_start_us, layer.t_end_us)
     const destId = free ?? applyAddTrack(p, idGen, null, undefined, c.id)
     const dest = c.tracks.find((t) => t.id === destId)!
@@ -669,7 +691,7 @@ export function applyRemoveTransition(p: Project, transitionId: Uuid, idGen: IdG
   const carryAudio = linkedAudio && fromLoc ? planAudioCarry(p, c, tr.from_layer, linkedAudio, -Infinity) : null
 
   c.transitions.splice(idx, 1)
-  if (fromLoc) shrinkLayerTEnd(fromLoc.layer, tr.extended_us)
+  returnBorrow?.()
   if (carryAudio) carryAudio()
   shiftLayerSet(c, moveSet, travel)
   if (linkedAudio) settleAudioTransition(c, linkedAudio)

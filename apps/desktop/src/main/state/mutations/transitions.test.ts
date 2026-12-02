@@ -930,6 +930,157 @@ describe('applyRemoveTransition', () => {
     const { p, gen } = twoAdjacent()
     expectCmd(() => applyRemoveTransition(p, 'ghost', gen), 'TransitionNotFound')
   })
+  it('a locked outgoing clip holding nothing but borrowed material refuses before anything is written', () => {
+    const { p, gen, a1, a2 } = twoAdjacent()
+    const tid = addT(p, gen, a1, a2, 1_000_000, 'extend') // a1 → [0, 3M]
+    Object.assign(layerOf(p, a1), { t_start_us: 2_000_000, locked: true }) // the in-edge trimmed to the overlap start
+    const before = structuredClone(p)
+    expect(expectCmdErr(() => applyRemoveTransition(p, tid, gen))).toEqual({ error: 'LayerLocked', layer: a1 })
+    expect(p).toEqual(before)
+  })
+})
+
+// The outgoing clip can hold nothing but borrowed material: a split exactly at
+// the overlap start (the Blade snaps there) or a trim of its in-edge to it.
+// Removing the transition returns everything it borrowed, so nothing of that
+// clip is left and the clip goes, as a delete takes it.
+describe('remove_transition when the outgoing clip is nothing but borrowed material', () => {
+  function borrowedActor() {
+    const idGen = seededGen()
+    const initial = blankProject(idGen, 'borrowed')
+    const logged: ActorLogEntry[] = []
+    const actor = createActor({ initial, idGen, clock: () => '<TS>', emitLog: (e) => logged.push(e) })
+    const track = root(initial).tracks[0].id
+    const add = (s: number, e: number) => ok(actor.dispatch('add_layer', { track, kind: 'color', t_start_us: s, t_end_us: e })) as string
+    const a = add(0, 2_000_000)
+    const b = add(2_000_000, 4_000_000)
+    const tid = ok(actor.dispatch('add_transition', { from: a, to: b, duration_us: 1_000_000, placement: 'extend' })) as string // a → [0, 3M]
+    return { actor, logged, track, a, b, tid }
+  }
+  function ok(r: { ok: true; value: unknown } | { ok: false; error: unknown }): unknown {
+    if (!r.ok) throw new Error(`expected ok, got ${JSON.stringify(r.error)}`)
+    return r.value
+  }
+  const spans = (p: Project, track: string) =>
+    root(p).tracks.find((t) => t.id === track)!.layers.map((l) => [l.id, l.t_start_us, l.t_end_us])
+  const memberSets = (p: Project) => root(p).links.map((l) => [...l.members].sort())
+
+  it('a split at the overlap start, then remove: the tail goes, the head abuts the incoming clip, and one undo brings both back', () => {
+    const { actor, logged, track, a, b, tid } = borrowedActor()
+    const { left, right } = ok(actor.dispatch('split_layer', { layer: a, at_t_us: 2_000_000, escape_link: false })) as { left: string; right: string }
+    expect(root(actor.snapshot()).transitions).toMatchObject([{ id: tid, from_layer: right, extended_us: 1_000_000 }])
+    const before = actor.snapshot()
+    const len = actor.historyView(50).len
+    ok(actor.dispatch('remove_transition', { transition: tid }))
+    expect(spans(actor.snapshot(), track)).toEqual([[left, 0, 2_000_000], [b, 2_000_000, 4_000_000]])
+    expect(root(actor.snapshot()).transitions).toEqual([])
+    expect(actor.historyView(50).len).toBe(len + 1)
+    expect(logged).toEqual([]) // nothing was dropped behind the user's back
+    ok(actor.dispatch('undo', {}))
+    expect(actor.snapshot()).toEqual(before)
+  })
+
+  it('a trim of the in-edge to the overlap start, then remove: the whole clip goes', () => {
+    const { actor, logged, track, a, b, tid } = borrowedActor()
+    ok(actor.dispatch('trim_layer', { layer: a, edge: 'in', new_t_us: 2_000_000 }))
+    const before = actor.snapshot()
+    ok(actor.dispatch('remove_transition', { transition: tid }))
+    expect(spans(actor.snapshot(), track)).toEqual([[b, 2_000_000, 4_000_000]])
+    expect(root(actor.snapshot()).transitions).toEqual([])
+    expect(logged).toEqual([])
+    ok(actor.dispatch('undo', {}))
+    expect(actor.snapshot()).toEqual(before)
+  })
+
+  it('a clip one frame longer than its borrow keeps that frame', () => {
+    const { actor, track, a, b, tid } = borrowedActor()
+    const { num, den } = root(actor.snapshot()).fps
+    const oneFrameIn = timeUsAtFrame(frameIndexRound(2_000_000, num, den) - 1, num, den)
+    const { left, right } = ok(actor.dispatch('split_layer', { layer: a, at_t_us: oneFrameIn, escape_link: false })) as { left: string; right: string }
+    ok(actor.dispatch('remove_transition', { transition: tid }))
+    expect(spans(actor.snapshot(), track)).toEqual([[left, 0, oneFrameIn], [right, oneFrameIn, 2_000_000], [b, 2_000_000, 4_000_000]])
+  })
+
+  it('a locked tail refuses the removal as LayerLocked and changes nothing', () => {
+    const { actor, a, tid } = borrowedActor()
+    const { right } = ok(actor.dispatch('split_layer', { layer: a, at_t_us: 2_000_000, escape_link: false })) as { left: string; right: string }
+    ok(actor.dispatch('update_layer', { layer: right, patch: { locked: true } }))
+    const before = actor.snapshot()
+    const r = actor.dispatch('remove_transition', { transition: tid })
+    expect(r).toMatchObject({ ok: false, error: { error: 'LayerLocked', layer: right } })
+    expect(actor.snapshot()).toBe(before)
+  })
+
+  it('an update that keeps the transition never removes its outgoing clip: returning the whole borrow while keeping the window is refused', () => {
+    const { actor, a, tid } = borrowedActor()
+    ok(actor.dispatch('trim_layer', { layer: a, edge: 'in', new_t_us: 2_000_000 }))
+    const before = actor.snapshot()
+    const r = actor.dispatch('update_transition', { transition: tid, extended_us: 0 })
+    expect(r).toMatchObject({ ok: false, error: { error: 'ValidationFailed', detail: { rule: 'InvalidLayerRange', layer: a } } })
+    expect(actor.snapshot()).toBe(before)
+  })
+
+  /** Linked picture and sound, each pair crossing with its own transition. */
+  function linkedBorrowedActor() {
+    const idGen = seededGen()
+    const initial = blankProject(idGen, 'borrowed-av')
+    const logged: ActorLogEntry[] = []
+    const actor = createActor({ initial, idGen, clock: () => '<TS>', emitLog: (e) => logged.push(e) })
+    const AV = '00000000-0000-0000-0000-0000000000ab'
+    ok(actor.dispatch('add_media', { id: AV, kind: 'Video', duration_us: 60_000_000, with_audio: true }))
+    const [vRoll, aRoll] = root(initial).tracks.map((t) => t.id)
+    const clip = (track: string, kind: 'video' | 'audio', s: number, e: number) =>
+      ok(actor.dispatch('add_layer', { track, kind, media: AV, src_in_us: s, src_out_us: e, t_start_us: s, t_end_us: e })) as string
+    const v1 = clip(vRoll, 'video', 0, 2_000_000), v2 = clip(vRoll, 'video', 2_000_000, 4_000_000)
+    const a1 = clip(aRoll, 'audio', 0, 2_000_000), a2 = clip(aRoll, 'audio', 2_000_000, 4_000_000)
+    ok(actor.dispatch('links_create', { layers: [v1, a1] }))
+    ok(actor.dispatch('links_create', { layers: [v2, a2] }))
+    const tid = ok(actor.dispatch('add_transition', { from: v1, to: v2, duration_us: 1_000_000, placement: 'extend' })) as string
+    return { actor, logged, vRoll, aRoll, v1, v2, a1, a2, tid }
+  }
+
+  it('linked picture and sound split at the overlap start: removing the visual transition takes both tails and the audio crossfade', () => {
+    const { actor, logged, vRoll, aRoll, v1, v2, a1, a2, tid } = linkedBorrowedActor()
+    ok(actor.dispatch('split_layer', { layer: v1, at_t_us: 2_000_000, escape_link: false }))
+    expect(root(actor.snapshot()).transitions).toHaveLength(2)
+    const before = actor.snapshot()
+    ok(actor.dispatch('remove_transition', { transition: tid }))
+    const p = actor.snapshot()
+    expect(spans(p, vRoll)).toEqual([[v1, 0, 2_000_000], [v2, 2_000_000, 4_000_000]])
+    expect(spans(p, aRoll)).toEqual([[a1, 0, 2_000_000], [a2, 2_000_000, 4_000_000]])
+    expect(root(p).transitions).toEqual([])
+    expect(memberSets(p)).toEqual(memberSets(before).filter((m) => m.includes(v1) || m.includes(v2))) // the tails' link went with them
+    expect(logged).toEqual([])
+    ok(actor.dispatch('undo', {}))
+    expect(actor.snapshot()).toEqual(before)
+  })
+
+  it('a marker anchored to the borrowed clip goes with it, named in the status log, and undo brings it back', () => {
+    const { actor, logged, v1, v2, a2, tid } = linkedBorrowedActor()
+    ok(actor.dispatch('trim_layer', { layer: v1, edge: 'in', new_t_us: 2_000_000 })) // the link trims a1 with it
+    const marker = ok(actor.dispatch('add_marker', { t_us: 2_500_000, label: 'borrowed', anchor: { layer: v1, src_us: 2_500_000 } })) as string
+    const before = actor.snapshot()
+    ok(actor.dispatch('remove_transition', { transition: tid }))
+    const p = actor.snapshot()
+    expect(root(p).markers).toEqual([])
+    expect(logged.map((e) => e.details)).toMatchObject([{ kind: 'MarkerReconcileDrop', marker, layer: v1 }])
+    expect(memberSets(p)).toEqual([[v2, a2].sort()])
+    ok(actor.dispatch('undo', {}))
+    expect(actor.snapshot()).toEqual(before)
+  })
+
+  it('shortening a visual transition past what its audio partner holds of its own removes that audio clip with its crossfade', () => {
+    const { actor, logged, vRoll, aRoll, v1, v2, a1, a2, tid } = linkedBorrowedActor()
+    ok(actor.dispatch('trim_layer', { layer: v1, edge: 'in', new_t_us: 2_000_000 })) // the link trims a1 with it
+    const audio = root(actor.snapshot()).transitions.find((t) => t.from_layer === a1)!
+    ok(actor.dispatch('update_transition', { transition: audio.id, duration_us: 500_000 })) // a1 → [2M, 2.5M], all borrowed
+    ok(actor.dispatch('update_transition', { transition: tid, duration_us: 500_000 })) // returns 0.5M: all a1 holds
+    const p = actor.snapshot()
+    expect(spans(p, vRoll)).toEqual([[v1, 2_000_000, 2_500_000], [v2, 2_000_000, 4_000_000]])
+    expect(spans(p, aRoll)).toEqual([[a2, 2_000_000, 4_000_000]])
+    expect(root(p).transitions).toMatchObject([{ id: tid, from_layer: v1, duration_us: 500_000, extended_us: 500_000 }])
+    expect(logged).toEqual([])
+  })
 })
 
 describe('link siblings follow the incoming layer', () => {

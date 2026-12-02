@@ -1,15 +1,16 @@
 // apps/desktop/src/main/state/reconcile.test.ts
 //
-// Reconcile-on-commit (Policy B): ordinary edits stay transition-blind; the
-// commit pipeline drops any transition whose invariant the edit broke, inside
-// the SAME recorded commit, with one status-log row per drop and NO shrink-back
-// of the outgoing layer. Exercised through the real actor dispatch path so the
-// full apply → reconcile → validate → record → log order is under test.
+// Reconcile-on-commit (Policy B): ordinary edits never repair a transition's
+// geometry; the commit pipeline drops any transition whose invariant the edit
+// broke, inside the SAME recorded commit, with one status-log row per drop and
+// NO shrink-back of the outgoing layer. Exercised through the real actor
+// dispatch path so the full apply → reconcile → validate → record → log order
+// is under test.
 import { describe, it, expect } from 'vitest'
 import { seededGen } from './ids'
 import { blankProject } from './model'
 import type { Layer, Marker, Project } from './model'
-import { createActor, type ActorLogEntry } from './actor'
+import { createActor, type ActorHandle, type ActorLogEntry } from './actor'
 import { reconcileMarkers, reconcileTransitions, validate } from './validate'
 import { ValidationFailure } from './errors'
 import { buildProjectSummary, markerHibernating } from './summary'
@@ -131,6 +132,13 @@ describe('reconcile-on-commit: drops', () => {
 })
 
 describe('reconcile-on-commit: splits', () => {
+  // A transition sits on the outgoing clip's end and the incoming clip's start;
+  // a split hands it to the half that holds that end, whichever half keeps the id.
+  const halves = (r: ReturnType<ActorHandle['dispatch']>) => {
+    if (!r.ok) throw new Error(`expected ok, got ${JSON.stringify(r.error)}`)
+    return r.value as { left: string; right: string }
+  }
+
   it('split of the to participant beyond the overlap: the transition SURVIVES on the left half', () => {
     const { actor, logged, a2, tid } = withTransition()
     const r = actor.dispatch('split_layer', { layer: a2, at_t_us: 3_500_000, escape_link: false })
@@ -140,31 +148,116 @@ describe('reconcile-on-commit: splits', () => {
     expect(logged).toEqual([])
   })
 
-  it('split of the from participant is rejected atomically: the dropped transition no longer authorizes the residual overlap', () => {
-    // Split preserves covered intervals: the right half [1M,3M] still physically
-    // overlaps the incoming layer's head by exactly the transition duration, but
-    // the transition rides the LEFT half's id, so reconcile drops it and validate
-    // then rejects the now-unauthorized overlap → the whole commit rolls back.
-    // Honest Policy-B outcome: a from-side split can never be mopped up by a
-    // remove-only reconcile (only geometry edits could legalize it).
-    const { actor, logged, a1, tid } = withTransition()
+  it('split of the from participant before the overlap: the transition moves to the tail, which holds the outgoing end', () => {
+    const { actor, logged, a1 } = withTransition()
+    const [before] = root(actor.snapshot()).transitions
+    const end = layerOf(actor.snapshot(), a1).t_end_us
+    const { left, right } = halves(actor.dispatch('split_layer', { layer: a1, at_t_us: 1_000_000, escape_link: false }))
+    expect(left).toBe(a1) // a plain split keeps the id on the head
+    expect(layerOf(actor.snapshot(), right).t_end_us).toBe(end)
+    // Same record, same duration and borrow; only the outgoing half changed.
+    expect(root(actor.snapshot()).transitions).toEqual([{ ...before, from_layer: right }])
+    expect(logged).toEqual([])
+  })
+
+  it('split of the from participant exactly at the overlap start leaves a tail that is the transition window', () => {
+    const { actor, logged, a1, a2 } = withTransition()
+    const [before] = root(actor.snapshot()).transitions
+    const window = [layerOf(actor.snapshot(), a2).t_start_us, layerOf(actor.snapshot(), a1).t_end_us]
+    const { right } = halves(actor.dispatch('split_layer', { layer: a1, at_t_us: window[0], escape_link: false }))
+    expect([layerOf(actor.snapshot(), right).t_start_us, layerOf(actor.snapshot(), right).t_end_us]).toEqual(window)
+    expect(root(actor.snapshot()).transitions).toEqual([{ ...before, from_layer: right }])
+    expect(logged).toEqual([])
+  })
+
+  it('a split of either participant inside the overlap is rejected atomically: neither half holds the whole overlap', () => {
+    for (const pick of ['from', 'to'] as const) {
+      const { actor, logged, a1, a2, tid } = withTransition()
+      const before = actor.snapshot()
+      const r = actor.dispatch('split_layer', { layer: pick === 'from' ? a1 : a2, at_t_us: 2_500_000, escape_link: false })
+      expect(r.ok).toBe(false)
+      if (!r.ok) {
+        expect(r.error.error).toBe('ValidationFailed')
+        expect((r.error as { error: 'ValidationFailed'; detail: { rule: string } }).detail.rule).toBe('LayerOverlap')
+      }
+      expect(actor.snapshot()).toBe(before) // state untouched — drop never landed
+      expect(root(actor.snapshot()).transitions.map((t) => t.id)).toEqual([tid])
+      expect(logged).toEqual([]) // rejected commit logs nothing
+    }
+  })
+
+  it('a clip with a transition at each end, split between them: the head takes the incoming one, the tail the outgoing one', () => {
+    const idGen = seededGen()
+    const initial = blankProject(idGen, 'rt-both')
+    const logged: ActorLogEntry[] = []
+    const actor = createActor({ initial, idGen, clock: () => '<TS>', emitLog: (e) => logged.push(e) })
+    const aRoll = root(initial).tracks[0].id
+    const l1 = val(actor.dispatch('add_layer', { track: aRoll, kind: 'color', t_start_us: 0, t_end_us: 2_000_000 }))
+    const mid = val(actor.dispatch('add_layer', { track: aRoll, kind: 'color', t_start_us: 2_000_000, t_end_us: 4_000_000 }))
+    const l3 = val(actor.dispatch('add_layer', { track: aRoll, kind: 'color', t_start_us: 4_000_000, t_end_us: 6_000_000 }))
+    const t1 = val(actor.dispatch('add_transition', { from: l1, to: mid, duration_us: 1_000_000, placement: 'extend' }))
+    const t2 = val(actor.dispatch('add_transition', { from: mid, to: l3, duration_us: 1_000_000, placement: 'extend' }))
+    const span = layerOf(actor.snapshot(), mid)
+    const at = (span.t_start_us + span.t_end_us) / 2 // between the two overlaps
+    const { left, right } = halves(actor.dispatch('split_layer', { layer: mid, at_t_us: at, escape_link: false }))
+    const p = actor.snapshot()
+    expect(layerOf(p, left).t_start_us).toBe(span.t_start_us)
+    expect(layerOf(p, right).t_end_us).toBe(span.t_end_us)
+    const byId = new Map(root(p).transitions.map((t) => [t.id, t]))
+    expect(byId.get(t1)).toMatchObject({ from_layer: l1, to_layer: left })
+    expect(byId.get(t2)).toMatchObject({ from_layer: right, to_layer: l3 })
+    expect(logged).toEqual([])
+  })
+
+  it('a linked picture and sound split before their transitions: each transition moves to its own clip’s tail', () => {
+    const idGen = seededGen()
+    const initial = blankProject(idGen, 'rt-av')
+    const actor = createActor({ initial, idGen, clock: () => '<TS>' })
+    const AV = '00000000-0000-0000-0000-0000000000ab'
+    val(actor.dispatch('add_media', { id: AV, kind: 'Video', duration_us: 60_000_000, with_audio: true }))
+    const [vRoll, aRoll] = root(initial).tracks.map((t) => t.id)
+    const clip = (track: string, kind: 'video' | 'audio', s: number, e: number) =>
+      val(actor.dispatch('add_layer', { track, kind, media: AV, src_in_us: s, src_out_us: e, t_start_us: s, t_end_us: e }))
+    const v1 = clip(vRoll, 'video', 0, 2_000_000), v2 = clip(vRoll, 'video', 2_000_000, 4_000_000)
+    const a1 = clip(aRoll, 'audio', 0, 2_000_000), a2 = clip(aRoll, 'audio', 2_000_000, 4_000_000)
+    val(actor.dispatch('links_create', { layers: [v1, a1] }))
+    val(actor.dispatch('links_create', { layers: [v2, a2] }))
+    val(actor.dispatch('add_transition', { from: v1, to: v2, duration_us: 1_000_000, placement: 'extend' }))
+    const before = root(actor.snapshot()).transitions
+    expect(before.map((t) => [t.from_layer, t.to_layer]).sort()).toEqual([[a1, a2], [v1, v2]].sort())
+    const ends = new Map([v1, a1].map((id) => [id, layerOf(actor.snapshot(), id).t_end_us]))
+    halves(actor.dispatch('split_layer', { layer: v1, at_t_us: 1_000_000, escape_link: false }))
+    const p = actor.snapshot()
+    const after = new Map(root(p).transitions.map((t) => [t.id, t]))
+    expect([...after.keys()].sort()).toEqual(before.map((t) => t.id).sort())
+    for (const tr of before) {
+      const moved = after.get(tr.id)!
+      expect(moved.to_layer).toBe(tr.to_layer)
+      expect(moved.from_layer).not.toBe(tr.from_layer)
+      const tail = layerOf(p, moved.from_layer)
+      expect(tail.t_end_us).toBe(ends.get(tr.from_layer)) // the half that holds the outgoing end
+      expect(layerOf(p, tr.from_layer).t_end_us).toBeLessThan(tail.t_end_us) // the id stayed on the head
+    }
+  })
+
+  it('an MCP split_layer with several cuts before the overlap leaves the transition on the last segment', () => {
+    const { actor, a1 } = withTransition()
+    const [before] = root(actor.snapshot()).transitions
+    const r = actor.mcpCall('split_layer', JSON.stringify({ layer_id: a1, t_cut_us: [500_000, 1_000_000] }))
+    if (!r.ok) throw new Error(JSON.stringify(r.error))
+    const ids = (JSON.parse(r.result.content[0].text) as { layer_ids: string[] }).layer_ids
+    expect(ids).toHaveLength(3)
+    expect(root(actor.snapshot()).transitions).toEqual([{ ...before, from_layer: ids[ids.length - 1] }])
+  })
+
+  it('a split next to a locked incoming clip is refused as LayerLocked: the split re-points a transition that names the locked clip', () => {
+    const { actor, a1, a2, tid } = withTransition()
+    expect(actor.dispatch('update_layer', { layer: a2, patch: { locked: true } }).ok).toBe(true)
     const before = actor.snapshot()
     const r = actor.dispatch('split_layer', { layer: a1, at_t_us: 1_000_000, escape_link: false })
     expect(r.ok).toBe(false)
-    if (!r.ok) {
-      expect(r.error.error).toBe('ValidationFailed')
-      expect((r.error as { error: 'ValidationFailed'; detail: { rule: string } }).detail.rule).toBe('LayerOverlap')
-    }
-    expect(actor.snapshot()).toBe(before) // state untouched — drop never landed
-    expect(root(actor.snapshot()).transitions.map((t) => t.id)).toEqual([tid])
-    expect(logged).toEqual([]) // rejected commit logs nothing
-  })
-
-  it('split of the to participant inside the overlap is likewise rejected atomically', () => {
-    const { actor, a2, tid } = withTransition()
-    const r = actor.dispatch('split_layer', { layer: a2, at_t_us: 2_500_000, escape_link: false })
-    expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.error.error).toBe('ValidationFailed')
+    if (!r.ok) expect(r.error).toMatchObject({ error: 'LayerLocked', layer: a2 })
+    expect(actor.snapshot()).toBe(before)
     expect(root(actor.snapshot()).transitions.map((t) => t.id)).toEqual([tid])
   })
 })

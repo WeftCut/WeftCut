@@ -536,6 +536,9 @@ menu and palette. Resolution: `apps/desktop/src/renderer/commands/splitAtPlayhea
 - **Never disabled** — gating would subscribe Quick Actions to the playhead and
   re-render per frame. Over a gap it no-ops.
 - N straddling clips are N commits and N undo steps.
+- **A cut at an extended transition's start** (the Blade snaps there) leaves an
+  outgoing tail made only of the material the transition borrowed. Deleting
+  that transition deletes the tail with it, in one undo step (ADR 0048).
 
 ## Ripple delete
 
@@ -634,10 +637,11 @@ undo. Both are rebindable in Settings → Keyboard and sit in the Edit menu unde
   wholly inside the deleted part goes with it, and every other member stays
   linked to the clip. A member only partly inside it refuses the edit, naming
   what stands in the way. Under Link override only the target is cut.
-- **The surviving part is the same clip**: it keeps its id, so its transitions,
-  anchored markers and selection stay with it. An outgoing transition survives a
-  deleted start, which a plain split of that clip refuses. A cut inside a
-  transition's overlap is refused, as Split refuses it.
+- **The surviving part is the same clip**: it keeps its id, so its anchored
+  markers and selection stay with it. A transition goes with the part holding
+  the clip end it sits on, as it does in a split: an outgoing transition stays
+  after *Delete start* and goes with a deleted end. A cut inside a transition's
+  overlap is refused, as Split refuses it.
 - **The playhead** goes to the cut after *Delete start*, where what followed now
   begins; after *Delete end* it is already there.
 - **No effect** with the playhead on a clip's edge or over nothing. The ripple's

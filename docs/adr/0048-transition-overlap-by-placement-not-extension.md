@@ -36,6 +36,14 @@ whenever the overlap was not born from extension.
   (`TransitionRestoreCollision`) when that destination is occupied. An audio
   transition whose move would carry a visual layer moves its incoming audio
   to a free lane instead (ADR 0177).
+- **A clip made only of borrowed material goes with the borrow.** A split at
+  the overlap start or a head trim to it leaves an outgoing clip whose whole
+  length is `extended_us`. Returning the borrow leaves nothing of it, so the
+  return deletes the clip as `delete_layers` deletes it: its link dissolves,
+  commit's reconcile takes what named it, and a lock on it refuses. The same
+  holds for a linked audio clip whose borrow a visual edit returns. An update
+  keeps its transition, which still needs the clip, so an update target that
+  would leave it nothing is refused instead.
 - **Implicit duration changes prefer the cut.** Presets, the inspector and
   patches omitting `extended_us` never grow the borrow; a shrink returns
   borrowed material before moving the incoming clip. Only the chip's right-edge
@@ -54,6 +62,8 @@ whenever the overlap was not born from extension.
 ## Consequences
 
 - Removal can refuse where it used to silently trim content.
+- Removal can delete a clip, the one made only of what the transition
+  borrowed; one undo restores both.
 - `(duration_us, extended_us)` fully determine both window edges; every mix of
   edge drags is reachable and invertible with two numbers.
 - Ripple and gap closing move transitions by re-deriving both values from the

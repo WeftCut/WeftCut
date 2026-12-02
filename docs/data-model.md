@@ -300,7 +300,8 @@ import lands.
   `shared/layerLocks.ts`), and refuses a locked track gaining layers. A lock-only
   patch is the one allowed write; an unlock bundled with content edits is
   refused. The check is on results, so every write path (UI, MCP, link fan-out)
-  is covered.
+  is covered. A lock never affects sound: preview, audition and export play a
+  locked layer, and every layer on a locked track, exactly as unlocked.
 - `enabled` / `locked` change through `update_track_flags`, which is
   **unrecorded** — undo never flips a track control.
 - `muted` / `solo` round-trip but gate nothing; audio mute/solo is per mixing
@@ -666,6 +667,7 @@ Command contracts not stated elsewhere:
 | `delete_layers(ids)` | one entry; ids de-duplicated; any locked member refuses the batch; no link fan-out |
 | `ripple_delete_layers(ids)` / `ripple_delete_gap(track, s, e)` | close what was vacated on every track of the composition, each on its own lattice; anchored markers follow, free markers and the playhead stay; refuses whole before writing. [features.md § Ripple delete](features.md#ripple-delete) |
 | `ripple_delete_part(ids, at_t_us, part, escape_link?)` | split every id at `at_t_us` (link fan-out as split) and ripple-delete the `start` or `end` side with the link members inside it, one entry; the surviving half keeps each id; answers where the cut sits afterwards. [features.md § Delete start or end](features.md#delete-start-or-end) |
+| `remove_transition(id)` | returns the borrowed tail (`extended_us`) and moves the incoming layer right by the rest (ADR 0048); an outgoing layer made only of borrowed material is deleted as `delete_layers` deletes it (a locked one refuses); a linked audio crossfade follows by the same rule, in the same entry |
 | `links_create(ids, reassign?)` and `links_*` | `LinkCreateNeedsTwoLayers`, `LayerAlreadyLinked` unless `reassign`, `LinkNotFound`, `LayerNotInLink` |
 | `groups_create(ids, label?)` | pre-compose into a new composition with the parent's settings and the A/B skeleton; never partial (locks refuse first); inside links and transitions move, straddling ones are trimmed / reconciled away; anchored markers follow their layer |
 | `add_group_layer(source, track_id, t_start_us)` | window `[0, duration_us)`, identity transform; refuses the root, a cycle, an empty source before any write |
