@@ -3,7 +3,7 @@ import { BufferImageSource, DOMAdapter, type Renderer } from "pixi.js";
 import { conversionUniforms, type IngestLayout } from "./PlaneIngest";
 import { NV12_LAYOUT, Nv12Ingest } from "../nv12/Nv12Ingest";
 import { TEN_BIT_LAYOUT, TenBitIngest } from "../tenbit/TenBitIngest";
-import { BT2020_NCL, BT601, BT709, columnMajor, inverseCoef, primariesToBt709 } from "./colourConversion";
+import { BT2020_NCL, BT601, BT709, DISPLAY_GAMMA, columnMajor, inverseCoef, primariesToBt709 } from "./colourConversion";
 import { nv12FrameFromBytes, type NativeNv12Frame } from "../decoder/nv12Frame";
 import { tenBitFrameFromBytes, type TenBitFrame } from "../decoder/tenBitFrame";
 import type { ColourStamp } from "../decoder/ffprobeColorSpace";
@@ -205,7 +205,12 @@ describe("PlaneIngest planes", () => {
     expect(glFragment).toContain("finalColor = vec4(clamp(toBt709(rgb), 0.0, 1.0), 1.0);");
     expect(wgsl).toContain("uGamut: mat3x3<f32>,");
     expect(wgsl).toContain("return vec4<f32>(clamp(toBt709(rgb), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);");
-    for (const source of [glFragment, wgsl]) expect(source).toContain("2.4");
+    // Decoded to linear light and re-encoded with the display gamma, written as a shader float.
+    const gamma = DISPLAY_GAMMA.toFixed(1);
+    for (const source of [glFragment, wgsl]) {
+      expect(source).toContain(`(${gamma}));`);
+      expect(source).toContain(`(1.0 / ${gamma}));`);
+    }
     expect(uniforms.uGamut).toEqual(columnMajor(primariesToBt709("bt2020")!));
   });
 

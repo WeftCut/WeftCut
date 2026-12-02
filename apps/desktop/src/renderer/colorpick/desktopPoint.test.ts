@@ -15,6 +15,9 @@ describe('physical desktop sampling', () => {
     expect(desktopPoint(-1,0,1,1920,1080)).toBeNull();
     expect(desktopPoint(1,1,NaN,1920,1080)).toBeNull();
   });
+});
+
+describe('magnifierPosition', () => {
   it('keeps the magnifier inside the actual visible extent', () => {
     expect(magnifierPosition(1919,1079,150,180,1920,1080)).toEqual({x:1766,y:896});
   });

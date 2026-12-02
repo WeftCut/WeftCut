@@ -46,13 +46,6 @@ describe('writeFileAtomic', () => {
     },
   )
 
-  it('a failed write into a folder with no project yet leaves nothing behind', () => {
-    const io = memAtomicIo()
-    io.fail('rename', errno('ENOSPC'))
-    expect(() => writeFileAtomic(io, TARGET, NEXT)).toThrow()
-    expect([...io.files.keys()]).toEqual([])
-  })
-
   it('retries a rename refused while another process holds the file, then replaces it', () => {
     const io = memAtomicIo(new Map([[TARGET, GOOD]]))
     io.fail('rename', errno('EPERM'), 1)

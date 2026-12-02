@@ -64,11 +64,22 @@ describe('app-level empty-track cleanup', () => {
     expect(actor.snapshot()).toEqual(before)
   })
 
-  it('keeps the default-on behavior isolated between actors', () => {
+  it('keeps each actor\'s injected preference isolated from the other\'s', () => {
     const off = setup(false), on = setup()
     off.actor.dispatch('delete_layers', { layers: [off.layer] })
     on.actor.dispatch('delete_layers', { layers: [on.layer] })
     expect(root(off.actor.snapshot()).tracks.some((t) => t.id === off.track)).toBe(true)
     expect(root(on.actor.snapshot()).tracks.some((t) => t.id === on.track)).toBe(false)
+  })
+
+  it('deletes an emptied track when the actor is given no preference', () => {
+    const idGen = seededGen()
+    const actor = createActor({ initial: blankProject(idGen, 'Cleanup default'), idGen })
+    const track = idOf(actor.dispatch('add_track', {}))
+    const layer = idOf(actor.dispatch('add_layer', {
+      track, kind: 'color', t_start_us: 0, t_end_us: 1_000_000,
+    }))
+    expect(actor.dispatch('delete_layers', { layers: [layer] }).ok).toBe(true)
+    expect(root(actor.snapshot()).tracks.some((t) => t.id === track)).toBe(false)
   })
 })

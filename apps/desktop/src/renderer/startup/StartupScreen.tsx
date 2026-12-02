@@ -489,8 +489,8 @@ function UnpackCard({ work: { job, opening } }: { work: OpenWork }) {
 }
 
 /// How many recents to show before the disclosure toggle appears. Main caps
-/// the store at 10 (`main/recents.ts::MAX_RECENTS`), so the "expanded" view
-/// reveals at most 7 additional entries.
+/// the store at `MAX_RECENTS` (`shared/tuning.ts`), so the "expanded" view
+/// reveals at most `MAX_RECENTS - COLLAPSED_RECENT_COUNT` more entries.
 const COLLAPSED_RECENT_COUNT = 3;
 
 /// The recents body is this many rows tall (see `.startup-recent` in

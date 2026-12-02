@@ -95,17 +95,19 @@ describe('keybindings store', () => {
     expect(Object.keys(s.get()).length).toBe(1)
   })
 
-  it('write is atomic: no .tmp file left behind after set', () => {
-    const { store: s, files } = storeWithFs()
-    s.set('undo', ['F3'])
-    expect(files.has(PATH + '.tmp')).toBe(false)
-    expect(files.has(PATH)).toBe(true)
-  })
-
-  it('write is atomic: no .tmp file left behind after resetAll', () => {
-    const { store: s, files } = storeWithFs()
+  it('write is atomic: set and resetAll write a temp file and rename it onto the store', () => {
+    const { fs, files } = memFs()
+    const log: string[] = []
+    const recorded: KeybindingsFs = {
+      ...fs,
+      writeFile: (p, t) => { log.push(`write ${p}`); fs.writeFile(p, t) },
+      rename: (a, b) => { log.push(`rename ${a} -> ${b}`); fs.rename(a, b) },
+    }
+    const s = createKeybindingsStore({ fs: recorded, path: PATH, dir: DIR })
     s.set('undo', ['F3'])
     s.resetAll()
+    const promote = [`write ${PATH}.tmp`, `rename ${PATH}.tmp -> ${PATH}`]
+    expect(log).toEqual([...promote, ...promote])
     expect(files.has(PATH + '.tmp')).toBe(false)
   })
 

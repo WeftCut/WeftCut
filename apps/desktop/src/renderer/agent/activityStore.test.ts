@@ -32,8 +32,12 @@ describe('agent view and snapshot state', () => {
     const receive = useAgentActivity.getState().receive
     receive(snapshot(4, work)); receive(snapshot(2))
     expect(useAgentActivity.getState().snapshot?.revision).toBe(4)
+    useAgentActivity.setState({ expanded: { entry: true }, filter: 'errors', following: false, anchor: { id: 'entry', offset: 2 } })
+    expect(useAgentActivity.getState().mode).toBe('agent')
     receive({ ...snapshot(5), workspace_id: 'reopened' })
-    expect(useAgentActivity.getState()).toMatchObject({ mode: 'editor', expanded: {}, following: true })
+    const state = useAgentActivity.getState()
+    expect(state).toMatchObject({ mode: 'editor', filter: 'all', anchor: null, following: true })
+    expect(state.expanded).toEqual({})
   })
   it('settles what is expanded as each snapshot arrives: an emptied closed section forgets it was open', () => {
     const receive = useAgentActivity.getState().receive

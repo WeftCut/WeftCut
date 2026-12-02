@@ -7,6 +7,7 @@ vi.mock('../resourceClient', () => ({
   resourcePressure: () => false,
 }));
 import { classifyWebcodecsDecodability } from './probeSourceDecodable';
+import { MAX_PROBES } from '../../../shared/tuning';
 
 const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 let closes: number;
@@ -14,21 +15,23 @@ let releases: number;
 let decoders: number;
 let disposals: number;
 let outputs: (() => void)[];
+/// Teardown and release events in the order they happened.
+let log: string[];
 beforeEach(() => {
-  vi.resetAllMocks(); closes = releases = decoders = disposals = 0; outputs = [];
+  vi.resetAllMocks(); closes = releases = decoders = disposals = 0; outputs = []; log = [];
   mocks.available.mockReturnValue(true);
-  mocks.acquire.mockImplementation(async () => () => { releases++; });
+  mocks.acquire.mockImplementation(async () => () => { releases++; log.push('release'); });
   mocks.open.mockImplementation(async () => ({
     videoTrack: { getDecoderConfig: async () => ({ codec: 'avc1', codedWidth: 640, codedHeight: 360 }) },
     packetSink: { getKeyPacket: async () => ({ toEncodedVideoChunk: () => ({}) }) },
-    dispose: () => { disposals++; },
+    dispose: () => { disposals++; log.push('dispose'); },
   }));
   vi.stubGlobal('VideoDecoder', class {
     constructor(private handlers: { output: (frame: { close(): void }) => void }) { decoders++; }
     configure() {}
     decode() { outputs.push(() => this.handlers.output({ close() {} })); }
     flush() { return Promise.resolve(); }
-    close() { closes++; }
+    close() { closes++; log.push('close'); }
     static isConfigSupported = async () => ({ supported: true });
   });
 });
@@ -44,6 +47,9 @@ describe('decode probe resource lifecycle', () => {
     outputs[0]!();
     expect(await Promise.all([a, b])).toEqual(['ok', 'ok']);
     expect([closes, disposals, releases]).toEqual([1, 1, 2]);
+    // Both admissions return only once the decoder and the input are gone.
+    const lastTeardown = Math.max(log.indexOf('close'), log.indexOf('dispose'));
+    expect(log.indexOf('release')).toBeGreaterThan(lastTeardown);
   });
   it('keeps shared work for remaining consumers, aborts after the last leaves', async () => {
     const first = new AbortController(), second = new AbortController();
@@ -56,14 +62,13 @@ describe('decode probe resource lifecycle', () => {
   });
   it('bounds concurrent sources and reports busy admission as unknown', async () => {
     const abort = new AbortController();
-    const a = classifyWebcodecsDecodability('a', 2500, abort.signal);
-    const b = classifyWebcodecsDecodability('b', 2500, abort.signal);
-    expect(await classifyWebcodecsDecodability('c')).toBe('unknown');
-    await settle(); expect(decoders).toBe(2);
-    abort.abort(); await Promise.all([a, b]); await settle();
+    const held = Array.from({ length: MAX_PROBES }, (_, i) => classifyWebcodecsDecodability(`source-${i}`, 2500, abort.signal));
+    expect(await classifyWebcodecsDecodability('one-too-many')).toBe('unknown');
+    await settle(); expect(decoders).toBe(MAX_PROBES);
+    abort.abort(); await Promise.all(held); await settle();
     mocks.acquire.mockRejectedValue(new Error('resources busy'));
     expect(await classifyWebcodecsDecodability('refused')).toBe('unknown');
-    expect(decoders).toBe(2);
+    expect(decoders).toBe(MAX_PROBES);
   });
   it('releases a late admission after its consumer cancels without opening input', async () => {
     let admit!: (release: () => void) => void;

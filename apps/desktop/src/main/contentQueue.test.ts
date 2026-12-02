@@ -49,6 +49,8 @@ function harness(opts: { installed?: string[]; tickMs?: number } = {}) {
   const events: Array<[string, ContentQueueItemEvent]> = [];
   const installed: string[] = [];
   const pending: string[][] = [];
+  // Installs and broadcasts in the one order they happened.
+  const log: string[] = [];
   let clock = 0;
   const queue = new ContentQueue({
     catalog: CATALOG,
@@ -62,8 +64,14 @@ function harness(opts: { installed?: string[]; tickMs?: number } = {}) {
           resolve({ ok: false, cancelled: true }),
         );
       }),
-    onChange: (s) => changes.push(s),
-    onInstalled: (i) => installed.push(i.id),
+    onChange: (s) => {
+      changes.push(s);
+      log.push(`change:${s.entries.map((e) => e.itemId).join(",")}`);
+    },
+    onInstalled: (i) => {
+      installed.push(i.id);
+      log.push(`installed:${i.id}`);
+    },
     onItemEvent: (i, e) => events.push([i.id, e]),
     onPendingChanged: (ids) => pending.push([...ids]),
     now: () => clock,
@@ -78,7 +86,7 @@ function harness(opts: { installed?: string[]; tickMs?: number } = {}) {
   const settle = () => new Promise<void>((r) => setTimeout(r, 0));
   const states = () => queue.snapshot().entries.map((e) => `${e.itemId}:${e.state}`);
   return {
-    queue, runs, run, changes, events, installed, pending, settle, states,
+    queue, runs, run, changes, events, installed, pending, log, settle, states,
     advance: (ms: number) => { clock += ms; },
   };
 }
@@ -129,6 +137,12 @@ describe("ContentQueue — one at a time", () => {
     ]);
     // The pending set shrank with the install.
     expect(h.pending.at(-1)).toEqual(["b"]);
+    // Autofill hears of `a` before any snapshot without `a` goes out.
+    const firstWithoutA = h.log.findIndex(
+      (e) => e.startsWith("change:") && !e.slice("change:".length).split(",").includes("a"),
+    );
+    expect(h.log.indexOf("installed:a")).toBeGreaterThanOrEqual(0);
+    expect(h.log.indexOf("installed:a")).toBeLessThan(firstWithoutA);
   });
 
   it("progress ticks map phases to states; download ticks are throttled, phase changes are not", () => {
@@ -252,6 +266,7 @@ describe("ContentQueue — model dependencies", () => {
     const controller = new AbortController();
     const first = h.queue.ensure(["a", "b"], controller.signal);
     const second = h.queue.ensure(["a"], controller.signal);
+    expect(h.states()).toEqual(["a:downloading", "b:queued"]);
     let complete = false;
     void first.then(() => { complete = true; });
     h.run("a").resolve({ ok: true, entryPath: "/a" });
@@ -261,6 +276,7 @@ describe("ContentQueue — model dependencies", () => {
     await first;
     expect(complete).toBe(true);
     expect(h.installed).toEqual(["a", "b"]);
+    expect(h.events.filter(([id, e]) => id === "a" && e.kind === "started")).toHaveLength(1);
   });
   it("aborting an observer leaves a shared transfer running", async () => {
     const h = harness(); const controller = new AbortController();

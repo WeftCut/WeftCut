@@ -36,10 +36,12 @@ async function picture(page: Page) {
   return { accent, hash: createHash('sha256').update(png.data).digest('hex'), grid: accentGrid(png), bytes }
 }
 
+const FPS = 30
+
 async function setup(page: Page) {
   await newProject(page, {
     parentFolder: tmpDir('weftcut-recovery-project-'), name: 'Recovery',
-    canvas: { width: 480, height: 480, fpsNum: 30, fpsDen: 1 },
+    canvas: { width: 480, height: 480, fpsNum: FPS, fpsDen: 1 },
   })
   await waitForHook(page, 'previewRecovery')
 }
@@ -94,19 +96,32 @@ test('@serial motif preview survives LRU eviction, GPU unload and a failed prese
     expect((await probe(page))!.positionUs).toBe(paused.positionUs)
     await page.evaluate(() => (window as unknown as { __weftcutTest: E2EHook }).__weftcutTest.transportPlay())
     await expect.poll(async () => (await probe(page))!.positionUs).toBeGreaterThan(paused.positionUs + 500_000)
-    await page.evaluate(() => {
+    // Both countdowns are placed at 0, so the seek time is their content time.
+    const seekUs = 2_500_000
+    const seekFrame = Math.round(seekUs * FPS / 1_000_000)
+    await page.evaluate((us) => {
       const hook = (window as unknown as { __weftcutTest: E2EHook }).__weftcutTest
       hook.transportPause()
-      hook.weftcutSeekUs(2_500_000)
-    })
-    const reference = await page.evaluate(() =>
+      hook.weftcutSeekUs(us)
+    }, seekUs)
+    // The witness that the recovered compositor bound the seeked content: every
+    // Motif's bound frame is its target, and the target is the seeked frame.
+    await expect.poll(() => page.evaluate(() =>
+      (window as unknown as { __weftcutTest: E2EHook }).__weftcutTest.compositorPerfSnapshot()?.motifs
+        ?.map((row) => ({ target: row.targetFrame, bound: row.boundFrame })) ?? []),
+    { timeout: 20_000 }).toEqual([{ target: seekFrame, bound: seekFrame }, { target: seekFrame, bound: seekFrame }])
+    const reference = await page.evaluate((tSec) =>
       (window as unknown as { __weftcutTest: E2EHook }).__weftcutTest.captureMotifFrame({
-        motifId: 'countdown', tSec: 2.5, props: { seconds: 5, accent: '#ff4d4d' }, width: 480, height: 480,
-      }))
+        motifId: 'countdown', tSec, props: { seconds: 5, accent: '#ff4d4d' }, width: 480, height: 480,
+      }), seekUs / 1_000_000)
     const expected = accentGrid(PNG.sync.read(Buffer.from(reference, 'base64')))
     const distance = (grid: number[]) => grid.reduce((sum, value, i) => sum + Math.abs(value - expected[i]!), 0) / grid.length
+    // The presented canvas, not just the binding, must show the seeked content:
+    // a picture still showing an earlier frame stays far from the reference.
     expect(distance(baseline.grid), 'reference must distinguish the initial frame').toBeGreaterThan(0.04)
-    await expect.poll(async () => distance((await picture(page)).grid), { timeout: 20_000 }).toBeLessThan(0.025)
+    await expect.poll(async () => distance((await picture(page)).grid), {
+      timeout: 20_000, message: 'the presented preview never showed the seeked Motif content',
+    }).toBeLessThan(0.025)
     expect(errors.filter((error) => !error.includes('[e2e] one failed preview present'))).toEqual([])
     await testInfo.attach('recovered-preview.png', { body: (await picture(page)).bytes, contentType: 'image/png' })
   } finally {
@@ -135,16 +150,25 @@ test('@serial paused motif recovers after real capture delivery failures without
       const capture = handlers.get('motif:capture')
       if (!capture) throw new Error('motif:capture has no handler')
       ;(globalThis as any).__previewRecoveryCaptureBlocked = true
+      ;(globalThis as any).__previewRecoveryCaptureRejected = 0
       handlers.set('motif:capture', async (event, args: unknown) => {
-        if ((globalThis as any).__previewRecoveryCaptureBlocked) throw new Error('[e2e] temporary capture delivery failure')
+        if ((globalThis as any).__previewRecoveryCaptureBlocked) {
+          ;(globalThis as any).__previewRecoveryCaptureRejected++
+          throw new Error('[e2e] temporary capture delivery failure')
+        }
         return capture(event, args)
       })
     })
     await page.evaluate(() => (window as unknown as { __weftcutTest: E2EHook }).__weftcutTest.motifAddCountdown())
     await expect.poll(() => probe(page), { timeout: 30_000 }).not.toBeNull()
     // Keep the outage past the first two retries. A finite three-attempt budget
-    // would strand this paused target after the producer becomes healthy.
-    await expect.poll(() => failures.length, { timeout: 30_000, intervals: [25] }).toBe(3)
+    // would strand this paused target after the producer becomes healthy. Main
+    // counts the captures it refused; the preview's failure lines say they
+    // reached the paused target's demand (the log is throttled, so it is
+    // complete only up to the third).
+    await expect.poll(() => app.evaluate(() => (globalThis as any).__previewRecoveryCaptureRejected as number),
+      { timeout: 30_000 }).toBeGreaterThanOrEqual(3)
+    await expect.poll(() => failures.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(3)
     expect((await picture(page)).accent).toBe(0)
     await app.evaluate(() => { (globalThis as any).__previewRecoveryCaptureBlocked = false })
     await expect.poll(async () => (await picture(page)).accent, { timeout: 20_000 }).toBeGreaterThan(200)

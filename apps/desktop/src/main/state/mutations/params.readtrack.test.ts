@@ -3,6 +3,7 @@ import { seededGen } from '../ids'
 import { blankProject } from '../model'
 import { createActor } from '../actor'
 import { readLayerTrack, resolveAnimatedF64 } from './params'
+import { isCommandFailure } from '../errors'
 import { applyAddLayer, textParamsDefault } from './add'
 import { group, groupedProject, root } from '../__tests__/fixtures/project'
 
@@ -15,14 +16,18 @@ function colorLayerProject() {
   return { proj: actor.snapshot(), layerId: r.ok ? (r.value as string) : '' }
 }
 
+function expectCmd(fn: () => void, code: string) {
+  try { fn(); throw new Error(`expected ${code}`) } catch (e) { expect(isCommandFailure(e) && e.err.error).toBe(code) }
+}
+
 describe('readLayerTrack', () => {
   it('LayerNotFound for an unknown layer id', () => {
     const { proj } = colorLayerProject()
-    expect(() => readLayerTrack(proj, '00000000-0000-0000-0000-0000000000ff', 'opacity')).toThrow(/LayerNotFound|Layer/)
+    expectCmd(() => readLayerTrack(proj, '00000000-0000-0000-0000-0000000000ff', 'opacity'), 'LayerNotFound')
   })
   it('UnknownKeyframeParam for a Color layer (no animatable params)', () => {
     const { proj, layerId } = colorLayerProject()
-    expect(() => readLayerTrack(proj, layerId, 'opacity')).toThrow(/UnknownKeyframeParam|Unknown/)
+    expectCmd(() => readLayerTrack(proj, layerId, 'opacity'), 'UnknownKeyframeParam')
   })
   it('resolveAnimatedF64 returns null for Color opacity', () => {
     const { proj, layerId } = colorLayerProject()

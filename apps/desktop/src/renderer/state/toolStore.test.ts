@@ -8,6 +8,8 @@ describe("toolStore", () => {
   });
 
   it("defaults to the selection tool", () => {
+    // The store's own opening state, not the beforeEach reset.
+    useToolStore.setState(useToolStore.getInitialState(), true);
     expect(activeTool()).toBe("select");
   });
 
@@ -34,11 +36,5 @@ describe("toolStore", () => {
     setTool("blade");
     expect(notifications).toBe(1);
     unsubscribe();
-  });
-
-  it("returns to the selection tool", () => {
-    setTool("blade");
-    setTool("select");
-    expect(activeTool()).toBe("select");
   });
 });

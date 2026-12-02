@@ -49,8 +49,17 @@ describe('Motif backups', () => {
     expect(restored).toEqual([...a.files].sort((x, y) => x.path < y.path ? -1 : 1))
   })
 
-  it('refuses a revision it never kept, changing nothing', () => {
+  it('refuses a revision it never kept', () => {
     expect(() => backups.restore('lower', 'a'.repeat(64))).toThrow(/no backup/)
+  })
+
+  it('a refused unknown revision leaves the restored project folder as it was', () => {
+    const kept = pkg('lower', page('lower', 'kept'), file('style.css', 'a{}'))
+    backups.backup('lower', kept.files, kept.revision)
+    backups.restore('lower', kept.revision)
+    const before = readMotifDirectory(path.join(projectDir, PROJECT_MOTIFS_DIR, 'lower'))
+    expect(() => backups.restore('lower', 'a'.repeat(64))).toThrow(/no backup/)
+    expect(readMotifDirectory(path.join(projectDir, PROJECT_MOTIFS_DIR, 'lower'))).toEqual(before)
   })
 
   it('refuses a record whose files make another revision than it names, changing nothing', () => {

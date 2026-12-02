@@ -216,11 +216,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_config_resolves_to_none() {
-        assert!(resolve_scene_describer(None, &HashMap::new()).is_none());
-    }
-
-    #[test]
     fn present_local_qwen_resolves_and_reports_backend() {
         let dir = tempfile::tempdir().unwrap();
         let cfg = cfg_with(&[("qwen3_vl", present_local(dir.path()))]);
@@ -280,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn endpoint_constructs_and_an_explicit_preference_outranks_a_local_engine() {
+    fn an_available_endpoint_is_used_only_when_selected() {
         let dir = tempfile::tempdir().unwrap();
         let cfg = cfg_with(&[
             (
@@ -290,9 +285,9 @@ mod tests {
             ("qwen3_vl", present_local(dir.path())),
         ]);
         assert!(resolve_scene_describer_exact(VlmBackend::ByoEndpoint, &cfg).is_ok());
-        // Automatic is local-first…
+        // Both a local engine and the endpoint are available, and still
+        // nothing is chosen until one is selected.
         assert_eq!(select_backend(None, &cfg), None);
-        // …but an available explicit preference wins over DEFAULT_ORDER.
         assert_eq!(
             select_backend(Some(VlmBackend::ByoEndpoint), &cfg),
             Some(VlmBackend::ByoEndpoint),
@@ -320,11 +315,5 @@ mod tests {
         );
         // No config at all → the backend tag, so the envelope is never blank.
         assert_eq!(model_label(VlmBackend::ByoEndpoint, None), "byo_endpoint");
-    }
-
-    #[test]
-    fn no_provider_message_names_every_remedy() {
-        assert!(NO_DESCRIBER_CONFIGURED.contains("model"));
-        assert!(NO_DESCRIBER_CONFIGURED.contains("Settings"));
     }
 }

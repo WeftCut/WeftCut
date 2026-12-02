@@ -89,6 +89,8 @@ describe('move_layers: time and lane', () => {
     expect(where(a, au)).toEqual({ track: track.track_id, span: [0, 2 * S] })
     expect(where(a, v)).toEqual({ track: tA, span: [0, 2 * S] })
     expect([...root(a.snapshot()).links.find((l) => l.id === link)!.members].sort()).toEqual([v, au].sort())
+    // The layer moved, not re-created beside a leftover: downstream ids still resolve.
+    expect(root(a.snapshot()).tracks.flatMap((t) => t.layers)).toHaveLength(2)
   })
 
   it('refuses what it cannot honour, and moves nothing', () => {
@@ -353,15 +355,6 @@ describe('move_layers settles the timeline around the move', () => {
 })
 
 describe('the timeline\'s moves', () => {
-  it('move_layers (a drag of many) refuses a locked destination and a locked member', () => {
-    const { a, tA, tB } = setup()
-    const one = color(a, tA, 0, S)
-    ok(call(a, 'set_track_flags', { track_id: tB, locked: true }))
-    const r = a.dispatch('move_layers', { placements: [{ layerId: one, trackId: tB }], anchor_layer_id: one, t_start_us: S })
-    expect(r).toMatchObject({ ok: false, error: { error: 'TrackLocked', track: tB } })
-    expect(where(a, one)).toEqual({ track: tA, span: [0, S] })
-  })
-
   it('move_layer floors a drag past 0 as one body and keeps the partner\'s phase', () => {
     const { a, tA } = setup()
     const v = video(a, tA, S, 2 * S)

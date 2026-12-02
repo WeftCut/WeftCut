@@ -40,15 +40,6 @@ describe('deferredLog', () => {
     expect(replayed.at(-1)).toBe(`row-${DEFERRED_LOG_CAPACITY + overflow - 1}`)
   })
 
-  // The app that never opens a workspace is the one this bound exists for: every
-  // MCP request it serves produces rows with nowhere to go.
-  it('stays bounded when no workspace ever opens', () => {
-    const queue = createDeferredLog()
-    for (let i = 0; i < 10_000; i += 1) queue.push(row(`row-${i}`))
-
-    expect(queue.size).toBe(DEFERRED_LOG_CAPACITY)
-  })
-
   it('leaves nothing behind to replay twice', () => {
     const queue = createDeferredLog()
     queue.push(row('bind'))

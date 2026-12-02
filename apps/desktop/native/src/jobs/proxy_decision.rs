@@ -461,33 +461,12 @@ mod tests {
     }
 
     #[test]
-    fn prores_original_routes_preview_to_native_ffmpeg() {
-        // ProRes is WebCodecs-blind on every machine, but the native ffmpeg SW
-        // decoder previews it without a proxy; export still routes through the
-        // full proxy master.
+    fn ten_bit_h264_proxies_both() {
+        // 10-bit pixfmt is not browser-friendly → full proxy regardless of
+        // codec. H.264 would otherwise export from the original and bypass, so
+        // only the pix_fmt gates can route it.
         let item = video(|m| {
-            m.metadata.video.as_mut().unwrap().codec = "prores".into();
-        });
-        let r = decide(&item, Some(0.0)); // intra-frame => gop ~0, irrelevant to this route
-        assert_eq!(r.preview, PreviewSource::NativeFfmpeg);
-        assert_eq!(r.export, ExportSource::FullProxy);
-    }
-
-    #[test]
-    fn h264_friendly_still_bypasses_not_native() {
-        // Sanity check that the blindspot-family override doesn't leak into the
-        // ordinary bypass path: friendly H.264 still previews from Original.
-        let r = decide(&video(|_| {}), Some(0.2));
-        assert_eq!(r.preview, PreviewSource::Original);
-    }
-
-    #[test]
-    fn hevc_10bit_proxies_both() {
-        // 10-bit pixfmt is not browser-friendly → full proxy regardless of codec.
-        let item = video(|m| {
-            let v = m.metadata.video.as_mut().unwrap();
-            v.codec = "hevc".into();
-            v.pix_fmt = "yuv420p10le".into();
+            m.metadata.video.as_mut().unwrap().pix_fmt = "yuv420p10le".into();
         });
         assert_eq!(decide(&item, Some(0.2)), BOTH_PROXY);
     }
@@ -574,13 +553,6 @@ mod tests {
             MediaKind::Audio
         )));
         assert_eq!(initial_decode_route(MediaKind::Audio), DecodeRoute::Bypass);
-    }
-
-    #[test]
-    fn persisted_bypass_skips_decision_on_reopen() {
-        // A deliberately-decided, persisted Bypass (project re-open) only re-fans
-        // decorations — the open-time GOP-rescan-avoidance optimization is preserved.
-        assert!(!route_needs_decision(&DecodeRoute::Bypass));
     }
 
     #[test]

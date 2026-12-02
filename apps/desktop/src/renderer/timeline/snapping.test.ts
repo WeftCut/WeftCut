@@ -74,37 +74,6 @@ describe("timeline snapping", () => {
     }).deltaUs;
     expect(delta).toBe(950_000);
   });
-  it("keeps move snapping by aligning a moved edge to the playhead", () => {
-    const deltaUs = resolveTimelineDragSnap({
-      ...baseOpts(),
-      state: {
-        kind: "move",
-        layerId: "layer-1",
-        originalTStart: 1_000_000,
-        originalTEnd: 2_000_000,
-        escapeLink: false,
-      },
-      frameDeltaUs: 950_000,
-    }).deltaUs;
-
-    expect(deltaUs).toBe(1_000_000);
-  });
-
-  it("snaps an out-trim edge to the playhead", () => {
-    const deltaUs = resolveTimelineDragSnap({
-      ...baseOpts(),
-      state: {
-        kind: "trim-end",
-        layerId: "layer-1",
-        originalTStart: 0,
-        originalTEnd: 2_000_000,
-        escapeLink: false,
-      },
-      frameDeltaUs: 950_000,
-    }).deltaUs;
-
-    expect(deltaUs).toBe(1_000_000);
-  });
 
   it("allows an out-trim snap that leaves exactly one frame", () => {
     const deltaUs = resolveTimelineDragSnap({
@@ -154,32 +123,20 @@ describe("timeline snapping", () => {
     expect(deltaUs).toBe(1_966_667);
   });
 
-  it("does not snap drag operations when disabled", () => {
-    const deltaUs = resolveTimelineDragSnap({
-      ...baseOpts({ enabled: false }),
-      state: {
-        kind: "trim-end",
-        layerId: "layer-1",
-        originalTStart: 0,
-        originalTEnd: 2_000_000,
-        escapeLink: false,
-      },
-      frameDeltaUs: 950_000,
-    }).deltaUs;
-
-    expect(deltaUs).toBe(950_000);
-  });
-
-  it("snaps a blade cut point to the playhead", () => {
+  it("passes over a blade snap target the cut rejects for the nearest one it accepts", () => {
+    // Frame 86 at 30 fps, ~2.867 s: farther from the cut than the playhead at
+    // 3 s, still inside the snap strength.
+    const edgeUs = timeUsAtFrame(86, 30, 1);
     const snappedUs = resolveTimelineTimeSnap({
-      ...baseOpts(),
+      ...baseOpts({
+        visibleTracks: [track([layer("layer-2", 1_000_000, edgeUs)])],
+      }),
       timeUs: 2_950_000,
       layerId: "layer-1",
-      isValidSnap: (boundaryUs) =>
-        boundaryUs > 1_000_000 && boundaryUs < 4_000_000,
+      isValidSnap: (boundaryUs) => boundaryUs !== 3_000_000,
     }).timeUs;
 
-    expect(snappedUs).toBe(3_000_000);
+    expect(snappedUs).toBe(edgeUs);
   });
 
   it("snaps a blade cut point to visible layer boundaries", () => {

@@ -107,7 +107,7 @@ try {
   // LANDMINE: the editor mounts BEHIND the splash screen, so the ruler exists
   // (and paints) while a full-window overlay still covers it. Anything
   // coordinate-addressed — hit-testing, pointer input — lands on the splash
-  // until it detaches, ~2.5 s in (SplashScreen.tsx SPLASH_INTRO_DURATION_MS).
+  // until it detaches, ~2.5 s in (SPLASH_INTRO_DURATION_MS in src/shared/tuning.ts).
   await page.waitForSelector('.splash-screen', { state: 'detached', timeout: 60_000 });
 
   /// Everything the gate reads off the live ruler in one page call: the node

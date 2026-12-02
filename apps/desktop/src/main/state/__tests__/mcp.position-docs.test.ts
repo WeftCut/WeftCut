@@ -29,14 +29,6 @@ describe('documented MCP position contract', () => {
       expect(positionDocs).toContain(term)
   })
 
-  it('keeps the runtime descriptions agents discover aligned with the document', () => {
-    const tool = (name: string) => MCP_TOOL_DEFS.find(d => d.name === name)!
-    expect(JSON.stringify(tool('set_keyframe').inputSchema)).toContain('path_progress')
-    expect(tool('get_param_track').description).toContain('path_progress in Path mode')
-    expect(tool('update_layer_params').description).toContain('Path mode refuses x/y: translate_position')
-    expect(JSON.stringify(tool('set_param_track').inputSchema)).toContain('path_progress takes Hold/Loop/PingPong')
-  })
-
   it('accepts the documentation JSON through the public position parser', () => {
     const example = JSON.parse(/```json\s*([\s\S]*?)```/.exec(positionDocs)![1]!)
     const parsed = MCP_ARG_PARSERS.set_position!(example)

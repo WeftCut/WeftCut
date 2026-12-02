@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   adjacentFrameBoundaryUs,
-  approxFrameDurUs,
   frameCount,
   lastFrameAnchorUs,
   timeUsAtFrame,
 } from "./frames";
+import { clampSeekUs } from "./state/navigation";
+import { useProjectStore } from "./state/projectStore";
+import { summaryFixture } from "./testing/summaryFixture";
 
 // Acceptance for the single-frame playhead step (App.tsx `seekFrameBack` /
 // `seekFrameForward`). The step moves the frame INDEX and asks the grid for that
-// frame's time, so every assertion here is against the grid alone: the clock's
+// frame's time, then `seekTo` clamps it to the root composition; the clock's
 // setPosition snap is deliberately not in the loop.
 
 /// The spec's rate matrix: four broadcast fractional rates and their integer
@@ -93,20 +95,21 @@ describe("single-frame playhead stepping", () => {
     });
 
     it(`${num}/${den}: back at frame 0 is a no-op and forward at the last frame clamps`, () => {
-      const { upperUs, durationUs } = hourLongComp(num, den);
-      expect(durationUs).toBeGreaterThan(upperUs);
-      expect(stepUs(0, -1, num, den, upperUs)).toBe(0);
-      expect(stepUs(upperUs, 1, num, den, upperUs)).toBe(upperUs);
+      const { totalFrames, durationUs } = hourLongComp(num, den);
+      useProjectStore.getState().apply(
+        summaryFixture({ root: { fps_num: num, fps_den: den, duration_us: durationUs } }),
+      );
+      const lastFrameUs = timeUsAtFrame(totalFrames - 1, num, den);
+
+      // The grid steps past the last frame to the exclusive end, so only seekTo's
+      // clamp (`clampSeekUs`) keeps the playhead on the last frame.
+      const pastEnd = adjacentFrameBoundaryUs(lastFrameUs, 1, num, den);
+      expect(pastEnd).toBe(durationUs);
+      expect(clampSeekUs(pastEnd)).toBe(lastFrameUs);
+
+      const beforeStart = adjacentFrameBoundaryUs(0, -1, num, den);
+      expect(beforeStart).toBe(0);
+      expect(clampSeekUs(beforeStart)).toBe(0);
     });
   }
-
-  it("a rounded-duration step lands off the grid where an index step does not", () => {
-    // The shape this replaced: at 29.97 the nominal step is 33_367 µs but frames
-    // 1→2 are 33_366 µs apart, so adding it overshoots frame 2's canonical start
-    // by 1 µs and only the clock's snap pulled the playhead back on grid.
-    const frame1 = timeUsAtFrame(1, 30_000, 1001);
-    const frame2 = timeUsAtFrame(2, 30_000, 1001);
-    expect(frame1 + approxFrameDurUs(30_000, 1001)).toBe(frame2 + 1);
-    expect(adjacentFrameBoundaryUs(frame1, 1, 30_000, 1001)).toBe(frame2);
-  });
 });

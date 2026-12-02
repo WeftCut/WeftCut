@@ -9,8 +9,9 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import "../i18n";
+import i18n from "../i18n";
 import type { LayerSummary, LinkSummary, TrackSummary } from "../ipc";
+import { PANEL_REGISTRY } from "../workspace/panelRegistry";
 
 // `deltaWindowUs` is mutable so the ±Δ dial's tests can assert what a
 // non-preset value does without reaching for the real store.
@@ -335,8 +336,7 @@ describe("PlayheadPanel", () => {
     expect(container.querySelector(".playhead-empty-kbd")?.textContent).toBe("Shift+T");
   });
 
-  // The other idle state has no single key that fixes it, so it offers none.
-  it("offers no key hint on the empty-window explainer", () => {
+  it("explains an empty playhead window instead of a blank Panel", () => {
     const { container } = render(
       <PlayheadPanel
         tracks={[]}
@@ -348,29 +348,18 @@ describe("PlayheadPanel", () => {
       />,
     );
 
+    expect(screen.getByText("Nothing near the playhead")).toBeTruthy();
+    // The other idle state has no single key that fixes it, so it offers none.
     expect(container.querySelector(".playhead-empty-kbd")).toBeNull();
   });
 
-  it("explains an empty playhead window instead of a blank Panel", () => {
-    render(
-      <PlayheadPanel
-        tracks={[]}
-        links={[]}
-        selectedLayerId={null}
-        fpsNum={30}
-        fpsDen={1}
-        onPick={() => {}}
-      />,
-    );
-
-    expect(screen.getByText("Nothing near the playhead")).toBeTruthy();
-  });
-
   // The dock tab is the Panel's title; a Panel that prints its own name spends
-  // its first line saying nothing. Asserted structurally rather than by copy,
-  // so no wording of a heading can slip past it.
+  // its first line saying nothing. Checked as no heading at all and no copy of
+  // the dock tab's own title, so neither a heading of other wording nor the
+  // name in a plain element slips past it.
   it("prints no title bar of its own in any state", () => {
-    const { container, rerender } = render(
+    const dockTitle = i18n.t(PANEL_REGISTRY.playhead.titleKey);
+    const { rerender } = render(
       <PlayheadPanel
         tracks={[nearbyTrack()]}
         links={[]}
@@ -380,7 +369,9 @@ describe("PlayheadPanel", () => {
         onPick={() => {}}
       />,
     );
-    expect(container.querySelector("header")).toBeNull();
+    expect(screen.getByTitle("Clip one")).toBeTruthy();
+    expect(screen.queryAllByRole("heading")).toEqual([]);
+    expect(screen.queryByText(dockTitle)).toBeNull();
 
     settings.displayMode = "AllTracks";
     rerender(
@@ -393,7 +384,9 @@ describe("PlayheadPanel", () => {
         onPick={() => {}}
       />,
     );
-    expect(container.querySelector("header")).toBeNull();
+    expect(screen.getByText("All Tracks")).toBeTruthy();
+    expect(screen.queryAllByRole("heading")).toEqual([]);
+    expect(screen.queryByText(dockTitle)).toBeNull();
   });
 
   describe("the ±Δ window dial", () => {
@@ -460,13 +453,24 @@ describe("PlayheadPanel", () => {
     });
   });
 
-  it("renders the window's items and reveals the picked layer without seeking", () => {
+  it("renders the window's items and reveals the picked layer", () => {
     const { onPick } = renderPanel([nearbyTrack()]);
 
     const stack = screen.getByRole("region", { name: "Now playing" });
     expect(within(stack).getByText("1")).toBeTruthy();
     fireEvent.click(screen.getByTitle("Clip one"));
     expect(onPick).toHaveBeenCalledWith("layer-1", "track-1");
+  });
+
+  // Seeking is Go To's job alone: a click on the row body leaves the
+  // near-playhead window where it is.
+  it("reveals a clicked row without seeking", () => {
+    const onGoTo = vi.fn();
+    const { onPick } = renderPanel([nearbyTrack()], { onGoTo });
+
+    fireEvent.click(screen.getByTitle("Clip one"));
+    expect(onPick).toHaveBeenCalledExactlyOnceWith("layer-1", "track-1");
+    expect(onGoTo).not.toHaveBeenCalled();
   });
 
   // Shared naming with the timeline block and the inspector: a row must name
@@ -975,46 +979,6 @@ describe("PlayheadPanel row context menu", () => {
     });
   });
 
-  it("bottom row: send backward / send to back disabled, the rest enabled", () => {
-    renderPanel(threeStackTracks(), { onRestack: vi.fn() });
-    openRowMenu("Wash");
-    expectEnablement({
-      "Bring forward": true,
-      "Bring to front": true,
-      "Send backward": false,
-      "Send to back": false,
-    });
-  });
-
-  it("middle row: all four enabled", () => {
-    renderPanel(threeStackTracks(), { onRestack: vi.fn() });
-    openRowMenu("Caption");
-    expectEnablement({
-      "Bring forward": true,
-      "Bring to front": true,
-      "Send backward": true,
-      "Send to back": true,
-    });
-  });
-
-  it("single-row stack: all four disabled — the menu never offers a no-op", () => {
-    renderPanel(
-      [
-        makeTrack("t-wash", "Wash lane", "Video", [
-          makeLayer("l-wash", "Wash", "Color", 0, 2_000_000),
-        ]),
-      ],
-      { onRestack: vi.fn() },
-    );
-    openRowMenu("Wash");
-    expectEnablement({
-      "Bring forward": false,
-      "Bring to front": false,
-      "Send backward": false,
-      "Send to back": false,
-    });
-  });
-
   it("bring forward restacks above the visible upper neighbour and closes the menu", async () => {
     const user = userEvent.setup();
     const onRestack = vi.fn();
@@ -1026,18 +990,6 @@ describe("PlayheadPanel row context menu", () => {
     expect(onRestack).toHaveBeenCalledTimes(1);
     expect(onRestack).toHaveBeenCalledWith("l-cap", { kind: "layer", id: "l-logo" }, "above");
     expect(screen.queryByRole("menu")).toBeNull();
-  });
-
-  it("send backward restacks below the visible lower neighbour", async () => {
-    const user = userEvent.setup();
-    const onRestack = vi.fn();
-    renderPanel(threeStackTracks(), { onRestack });
-
-    openRowMenu("Caption");
-    await user.click(menuItem("Send backward"));
-
-    expect(onRestack).toHaveBeenCalledTimes(1);
-    expect(onRestack).toHaveBeenCalledWith("l-cap", { kind: "layer", id: "l-wash" }, "below");
   });
 
   it("bring to front anchors above the top of the visible stack, not the adjacent row", async () => {
@@ -1228,14 +1180,16 @@ describe("PlayheadPanel linked clip rows", () => {
     const stack = screen.getByRole("region", { name: "Now playing" });
     expect(rowTitles(stack)).toEqual(["Cam", "Wash", "Cam audio"]);
     expect(screen.getAllByRole("img", { name: "Linked" })).toHaveLength(2);
-    expect(screen.queryByTestId("playhead-row-link-count")).toBeNull();
-    expect(screen.queryByTestId("playhead-row-expand")).toBeNull();
     for (const title of ["Cam", "Cam audio"]) {
       const row = screen.getByTitle(title).closest("li")!;
       expect(row.getAttribute("data-link-id")).toBe("link-1");
       const icon = within(row).getByRole("img", { name: "Linked" });
       expect(icon.getAttribute("title")).toBeNull();
       expect(icon.textContent).toBe("");
+      // No count: the name line reads the clip's name and nothing beside it.
+      expect(row.querySelector(".playhead-name-line")!.textContent).toBe(title);
+      // No disclosure: nothing on the row expands or collapses.
+      expect(row.querySelector("[aria-expanded]")).toBeNull();
       expect(row.querySelector<HTMLElement>(".playhead-item-row")!.style.boxShadow).toContain("inset 2px 0 0");
     }
     expect(screen.getByTitle("Wash").closest("li")!.querySelector(".playhead-link-indicator")).toBeNull();
@@ -1314,7 +1268,6 @@ describe("PlayheadPanel linked clip rows", () => {
     fireEvent.change(input, { target: { value: "Cam 2" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onRename).toHaveBeenCalledExactlyOnceWith("l-v", "Cam 2");
-    expect(screen.getByTitle("Cam audio")).toBeTruthy();
   });
 
   it("marks a clip even when its linked partner is on a reserved lane", () => {

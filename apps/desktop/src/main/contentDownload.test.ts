@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { posix } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import type {
   ContentArtifact,
   ContentDownloadProgress,
@@ -13,6 +14,7 @@ import {
   vlmAutofillPlan,
   sweepStalePartials,
 } from "./contentDownload";
+import { MAX_ATTEMPTS } from "../shared/tuning";
 
 // The whole lifecycle runs against an in-memory fs and a scripted http stream
 // — no network, no real disk. What these tests pin is the CONTRACT the
@@ -126,13 +128,18 @@ async function* streamThenThrow(
 
 /// Yields `data` up to `hangAfter` bytes, then never resolves again — a TCP
 /// connection that silently died. Only the stall watchdog gets out of this.
+/// `onHang` fires as the stream goes silent.
 async function* streamThenHang(
   data: Uint8Array,
   hangAfter: number,
+  onHang: () => void = () => {},
   chunkSize = 4,
 ): AsyncIterable<Uint8Array> {
   for (let i = 0; i < data.byteLength; i += chunkSize) {
-    if (i >= hangAfter) await new Promise<never>(() => {});
+    if (i >= hangAfter) {
+      onHang();
+      await new Promise<never>(() => {});
+    }
     yield data.slice(i, i + chunkSize);
   }
 }
@@ -160,7 +167,8 @@ function rangeServer(data: Uint8Array): Scripted {
 // One deps bundle per test: scripted http (one answer per fetch, in order),
 // optional zip entries, optional scripted tar extraction (entries the fake
 // extractor "unpacks"). `requests` records the range start of every fetch so a
-// test can assert WHERE a retry resumed from.
+// test can assert WHERE a retry resumed from; `signals` the abort signal each
+// fetch was handed.
 function makeDeps(opts: {
   fs?: ContentFs;
   responses: Scripted[];
@@ -170,23 +178,26 @@ function makeDeps(opts: {
 }): ContentDeps & {
   fetches: number;
   requests: Array<number | undefined>;
+  signals: AbortSignal[];
   extractCalls: string[][];
 } {
   const fs = opts.fs ?? memFs();
   const bundle = {
     fetches: 0,
     requests: [] as Array<number | undefined>,
+    signals: [] as AbortSignal[],
     extractCalls: [] as string[][],
     fs,
     http: {
       get: async (
         _url: string,
-        _signal: AbortSignal,
+        signal: AbortSignal,
         o?: { rangeStart?: number },
       ) => {
         const scripted = opts.responses[bundle.fetches];
         bundle.fetches += 1;
         bundle.requests.push(o?.rangeStart);
+        bundle.signals.push(signal);
         if (scripted === undefined) throw new Error("no scripted response left");
         const next =
           typeof scripted === "function" ? scripted(o?.rangeStart) : scripted;
@@ -320,10 +331,11 @@ describe("downloadItem — transfer-stage failures retry, then fail loud", () =>
   it("sha mismatch: retries to the attempt cap, then reports the digest error", async () => {
     const wrong = new TextEncoder().encode("not-the-model-bytes---");
     expect(wrong.byteLength).toBe(PAYLOAD.byteLength);
-    const deps = makeDeps({ responses: [wrong, wrong, wrong] });
+    // One answer more than the cap: a further attempt would fetch it.
+    const deps = makeDeps({ responses: Array.from({ length: MAX_ATTEMPTS + 1 }, () => wrong) });
     const result = await downloadItem(deps, rawItem(), "win32-x64", noProgress, live());
 
-    expect(deps.fetches).toBe(3);
+    expect(deps.fetches).toBe(MAX_ATTEMPTS);
     expect(result.ok).toBe(false);
     expect(result.ok ? "" : "error" in result ? result.error : "").toContain(
       "sha256 mismatch",
@@ -504,24 +516,39 @@ describe("downloadItem — resume (a transfer failure never throws bytes away)",
   });
 
   it("a stalled stream is cut by the watchdog and the retry resumes where it stopped", async () => {
-    const deps = makeDeps({
-      responses: [
-        { status: 200, stream: streamThenHang(PAYLOAD, 8) },
-        rangeServer(PAYLOAD),
-      ],
-      stallMs: 20,
-    });
-    const result = await downloadItem(deps, rawItem(), "win32-x64", noProgress, live());
-    expect(result.ok).toBe(true);
-    expect(deps.requests).toEqual([undefined, 8]);
+    vi.useFakeTimers();
+    try {
+      const stallMs = 1_000;
+      let wentSilent!: () => void;
+      const silent = new Promise<void>((resolve) => { wentSilent = resolve; });
+      const deps = makeDeps({
+        responses: [
+          { status: 200, stream: streamThenHang(PAYLOAD, 8, wentSilent) },
+          rangeServer(PAYLOAD),
+        ],
+        stallMs,
+      });
+      const done = downloadItem(deps, rawItem(), "win32-x64", noProgress, live());
+      await silent;
+      await vi.advanceTimersByTimeAsync(stallMs - 1);
+      expect(deps.signals[0]!.aborted).toBe(false);
+      expect(deps.requests).toEqual([undefined]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(deps.signals[0]!.aborted).toBe(true);
+      const result = await done;
+      expect(result.ok).toBe(true);
+      expect(deps.requests).toEqual([undefined, 8]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a non-2xx answer is a transfer failure: retried to the cap, reported with its status", async () => {
     const deps = makeDeps({
-      responses: [{ status: 503 }, { status: 503 }, { status: 503 }],
+      responses: Array.from({ length: MAX_ATTEMPTS + 1 }, () => ({ status: 503 })),
     });
     const result = await downloadItem(deps, rawItem(), "win32-x64", noProgress, live());
-    expect(deps.fetches).toBe(3);
+    expect(deps.fetches).toBe(MAX_ATTEMPTS);
     expect(result.ok).toBe(false);
     expect(result.ok ? "" : "error" in result ? result.error : "").toContain(
       "HTTP 503",
@@ -552,7 +579,15 @@ describe("downloadItem — zip extraction", () => {
   });
 
   it("a traversal entry aborts the install without retrying (the payload already hashed clean)", async () => {
+    const fs = memFs();
+    const written: string[] = [];
+    const writeBytes = fs.writeBytes;
+    fs.writeBytes = (path, data) => {
+      written.push(path);
+      writeBytes(path, data);
+    };
     const deps = makeDeps({
+      fs,
       responses: [archive, archive, archive],
       zipEntries: [
         { path: "../outside.exe", data: new TextEncoder().encode("bad") },
@@ -561,9 +596,9 @@ describe("downloadItem — zip extraction", () => {
     const result = await downloadItem(deps, zipItem(archive), "win32-x64", noProgress, live());
     expect(result.ok).toBe(false);
     expect(deps.fetches).toBe(1);
-    // Nothing escaped, nothing installed.
-    const files = (deps.fs as ReturnType<typeof memFs>).files;
-    expect([...files.keys()].filter((k) => k.includes("outside"))).toEqual([]);
+    // Nothing escaped, not even for a moment: no write ever resolved outside staging.
+    const staging = "root/downloads/test-runtime/.staging-1.0.0/";
+    expect(written.map((p) => posix.normalize(p)).filter((p) => !p.startsWith(staging))).toEqual([]);
     expect(
       deps.fs.statBytes("root/downloads/test-runtime/1.0.0/manifest.json"),
     ).toBeNull();

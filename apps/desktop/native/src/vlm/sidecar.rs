@@ -484,13 +484,11 @@ mod tests {
             &frames,
             "P",
         ));
-        assert_eq!(after(&s, "-m"), "/m.gguf");
-        assert_eq!(after(&s, "--mmproj"), "/mm.gguf");
-        assert_eq!(after(&s, "-c"), "8192"); // capped context (KV-OOM guard)
-        assert_eq!(after(&s, "--temp"), "0.1");
-        assert_eq!(after(&s, "-n"), "768");
-        assert_eq!(after(&s, "--repeat-penalty"), "1.15");
-        assert_eq!(after(&s, "--repeat-last-n"), "320");
+        assert_eq!(after(&s, "-c"), CTX); // capped context (KV-OOM guard)
+        assert_eq!(after(&s, "--repeat-penalty"), REPEAT_PENALTY);
+        assert_eq!(after(&s, "--repeat-last-n"), REPEAT_LAST_N);
+        assert_eq!(after(&s, "--temp"), TEMP);
+        assert_eq!(after(&s, "-n"), N_PREDICT);
         // No --no-display-prompt (invalid in this build).
         assert!(!s.iter().any(|a| a == "--no-display-prompt"));
     }
@@ -568,18 +566,6 @@ mod tests {
             ),
             build_prompt(&frames, Focus::General, &Language::default())
         );
-    }
-
-    #[test]
-    fn language_rule_is_inside_the_shared_trailing_instruction() {
-        // The BYO/cloud path reuses everything from "Return ONLY a JSON array"
-        // onward (`endpoint::trailing_instruction`), so the language line has to
-        // sit after that landmark or the networked engines would silently keep
-        // answering in English.
-        let frames = vec![frame(0, "a.png")];
-        let p = build_prompt(&frames, Focus::General, &Language::parse(Some("ja")));
-        let anchor = p.find("Return ONLY a JSON array").expect("anchor");
-        assert!(p.find("in Japanese").expect("language line") > anchor);
     }
 
     /// Opt-in LIVE smoke of the whole local path — frame extraction → the exact

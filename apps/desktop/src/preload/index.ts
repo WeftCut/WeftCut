@@ -175,7 +175,6 @@ const api: WeftcutApi = {
   path: {
     documentDir: (): Promise<string> => ipcRenderer.invoke('path:documentDir') as Promise<string>,
     join: (parts: string[]): Promise<string> => ipcRenderer.invoke('path:join', { parts }) as Promise<string>,
-    tempDir: (): Promise<string> => ipcRenderer.invoke('path:tempDir') as Promise<string>,
   },
 
   mcp: {

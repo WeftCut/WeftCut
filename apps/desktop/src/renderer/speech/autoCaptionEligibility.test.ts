@@ -155,16 +155,6 @@ describe("autoCaptionState", () => {
     expect(autoCaptionState(sel("l-color"), COMPOSITION, false)).toBe("needs_audio_kind");
   });
 
-  it("refuses a re-timed clip at the gesture, not at the tool", () => {
-    expect(autoCaptionState(sel("l-fast"), COMPOSITION, false)).toBe("auto_caption");
-  });
-
-  // Audio carries no speed field at all, so a speed gate must not be applied
-  // to it — doing so would grey out every audio clip.
-  it("applies no speed gate to an Audio layer", () => {
-    expect(autoCaptionState(sel("l-audio"), COMPOSITION, false)).toBe("auto_caption");
-  });
-
   // First, and regardless of the selection: a second run would bill a second
   // request and race two caption tracks onto the timeline.
   it("stands down while a transcription is in flight, whatever is selected", () => {
@@ -185,10 +175,10 @@ describe("autoCaptionState", () => {
     expect(autoCaptionState(sel("l-color", "l-gone"), COMPOSITION, false)).toBe("needs_audio_kind");
   });
 
-  // Refused, not skipped: the user selected the re-timed clip meaning to
-  // caption it, and a run that quietly left it out would read as a transcription
-  // that missed some speech.
-  it("admits mixed rates while preserving each transcription subject", () => {
+  // No speed gate: native analysis projects source intervals through the clip's
+  // time map, so a re-timed clip is admitted alone or beside others.
+  it("admits re-timed clips, alone or at mixed rates", () => {
+    expect(autoCaptionState(sel("l-fast"), COMPOSITION, false)).toBe("auto_caption");
     expect(autoCaptionState(sel("l-video", "l-fast"), COMPOSITION, false)).toBe("auto_caption");
     expect(autoCaptionState(sel("l-audio", "l-fast"), COMPOSITION, false)).toBe("auto_caption");
   });
@@ -249,6 +239,13 @@ describe("transcribeSubjects", () => {
     expect(new Set(ids(transcribeSubjects(sel("dup-short", "dup-long", "dup-slipped"), dups)))).toEqual(
       new Set(["dup-long", "dup-slipped"]),
     );
+  });
+
+  // The rate is part of the span's identity: `l-video` and `l-fast` are one
+  // media from one in-point at one start, at speeds 1 and 2, and play different
+  // audio over it.
+  it("one media over the same span at two rates is two subjects", () => {
+    expect(ids(transcribeSubjects(sel("l-video", "l-fast"), COMPOSITION))).toEqual(["l-video", "l-fast"]);
   });
 
   it("answers nothing for a selection with no layers, or with no composition to read", () => {

@@ -83,6 +83,16 @@ describe("model settings", () => {
     await act(async () => events.refresh());
     await waitFor(() => expect(screen.getByTestId("current-model-summary").textContent).toContain("Paraformer"));
   });
+  // A cloud provider needs its key and nothing else: ElevenLabs is not an
+  // endpoint, so a verified profile with its key switches without setup.
+  it("switches straight to a verified ElevenLabs profile whose key is saved", async () => {
+    const v = initial();
+    Object.assign(v.models.find(m => m.id === "elevenlabs-scribe")!, { verified: true, hasKey: true });
+    ipc.modelsList.mockResolvedValue(v);
+    const user = userEvent.setup(); render(<ModelSection family="speech" onError={vi.fn()} />);
+    await choose(user, /ElevenLabs Scribe/);
+    expect(ipc.modelsUse).toHaveBeenCalledExactlyOnceWith({ id: "elevenlabs-scribe" });
+  });
   it("opens explicit download setup without replacing the selected summary", async () => {
     const v = readySpeech(); v.models[1]!.installed = false; v.models[1]!.missingBytes = 123000000;
     const user = userEvent.setup(); render(<ModelSection family="speech" onError={vi.fn()} />);
@@ -106,16 +116,12 @@ describe("model settings", () => {
     await user.click(download);
     expect(ipc.modelsUse).toHaveBeenCalledExactlyOnceWith({ id: "paraformer-zh", local: { binary: "", model: "" } });
   });
-  it("points the setup card at the summary it replaces and leaves out the Edit toggle", async () => {
+  it("leaves the Edit toggle out of the setup card while the current model keeps its own", async () => {
     const v = readySpeech(); v.models[1]!.installed = false; v.models[1]!.missingBytes = 123000000;
     const user = userEvent.setup(); render(<ModelSection family="speech" onError={vi.fn()} />);
     await screen.findByTestId("current-model-summary");
-    expect(document.querySelector(".settings-model-swap")).toBeNull();
     await choose(user, /Paraformer/);
     const candidate = document.querySelector<HTMLElement>(".settings-model-candidate")!;
-    const swap = document.querySelector(".settings-model-swap")!;
-    expect(swap.nextElementSibling).toBe(candidate);
-    expect(swap.getAttribute("aria-hidden")).toBe("true");
     // Edit there would take the card away rather than collapse it; the current
     // model keeps its own toggle, which does collapse in place.
     expect(within(candidate).queryByRole("button", { name: "Edit" })).toBeNull();
@@ -280,7 +286,7 @@ describe("model settings", () => {
   });
 });
 
-describe("endpoint request timeout", () => {
+describe("endpoint editor", () => {
   function endpointModel(timeout_s?: number) {
     const base = initial().models.find(m => m.id === "vlm-online")!;
     return { ...base, id: "custom-ep", name: "Intranet", custom: true, customized: true, hasKey: false,
@@ -308,6 +314,21 @@ describe("endpoint request timeout", () => {
     await waitFor(() => expect(onUse).toHaveBeenCalledTimes(1));
     expect(onUse).toHaveBeenCalledWith(expect.objectContaining({ endpoint: { url: "http://intranet/v1/chat/completions", model: "vision" } }));
   });
+  it("saves frames per request and concurrency with a vision endpoint", async () => {
+    const onUse = vi.fn(async () => {});
+    const user = userEvent.setup();
+    render(<ModelEditor model={endpointModel()} name="Intranet" mode="edit" operation={undefined} submittingRequest={false}
+      onUse={onUse} onError={vi.fn()} onCancel={vi.fn()} />);
+    await user.type(screen.getByRole("textbox", { name: "Frames per request" }), "32");
+    await user.type(screen.getByRole("textbox", { name: "Concurrent requests" }), "2");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(onUse).toHaveBeenCalledTimes(1));
+    expect(onUse).toHaveBeenCalledWith(expect.objectContaining({
+      endpoint: { url: "http://intranet/v1/chat/completions", model: "vision", frames_per_request: 32, concurrency: 2 } }));
+  });
+});
+
+describe("voiceover providers", () => {
   // Open a Base UI Select by keyboard and pick an option by pointer: a click on
   // the trigger opens only the first Select a file touches (CanvasSection.test.tsx).
   async function pickModel(user: ReturnType<typeof userEvent.setup>, label: string) {
@@ -361,27 +382,5 @@ describe("endpoint request timeout", () => {
     expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Configure and use" }));
     expect(ipc.modelsUse).toHaveBeenCalledWith({ id: "openai-tts", apiKey: "sk-x" });
-  });
-  // A cloud provider needs its key and nothing else: ElevenLabs is not an
-  // endpoint, so a verified profile with its key switches without setup.
-  it("switches straight to a verified ElevenLabs profile whose key is saved", async () => {
-    const v = initial();
-    Object.assign(v.models.find(m => m.id === "elevenlabs-scribe")!, { verified: true, hasKey: true });
-    ipc.modelsList.mockResolvedValue(v);
-    const user = userEvent.setup(); render(<ModelSection family="speech" onError={vi.fn()} />);
-    await choose(user, /ElevenLabs Scribe/);
-    expect(ipc.modelsUse).toHaveBeenCalledExactlyOnceWith({ id: "elevenlabs-scribe" });
-  });
-  it("saves frames per request and concurrency with a vision endpoint", async () => {
-    const onUse = vi.fn(async () => {});
-    const user = userEvent.setup();
-    render(<ModelEditor model={endpointModel()} name="Intranet" mode="edit" operation={undefined} submittingRequest={false}
-      onUse={onUse} onError={vi.fn()} onCancel={vi.fn()} />);
-    await user.type(screen.getByRole("textbox", { name: "Frames per request" }), "32");
-    await user.type(screen.getByRole("textbox", { name: "Concurrent requests" }), "2");
-    await user.click(screen.getByRole("button", { name: "Save settings" }));
-    await waitFor(() => expect(onUse).toHaveBeenCalledTimes(1));
-    expect(onUse).toHaveBeenCalledWith(expect.objectContaining({
-      endpoint: { url: "http://intranet/v1/chat/completions", model: "vision", frames_per_request: 32, concurrency: 2 } }));
   });
 });

@@ -7,6 +7,7 @@ import { logEmit } from "../ipc";
 import type { LogEntryInput } from "../ipc";
 import { createExportLogMirror } from "./exportLog";
 import type { ExportJob } from "../../shared/exportJob";
+import { STARTED_AFTER_MS } from "../../shared/tuning";
 
 const rows = (): LogEntryInput[] =>
   vi.mocked(logEmit).mock.calls.map((c) => c[0]);
@@ -24,12 +25,14 @@ afterEach(() => {
 });
 
 describe("createExportLogMirror", () => {
-  it("slow run: Started at 250 ms, then Ok under the same op_id", () => {
+  it("slow run: Started at STARTED_AFTER_MS, then Ok under the same op_id", () => {
     const m = createExportLogMirror();
     m.job(JOB);
     m.observe({ kind: "starting", job: JOB });
+    vi.advanceTimersByTime(STARTED_AFTER_MS - 1);
     expect(logEmit).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(250);
+    vi.advanceTimersByTime(1);
+    expect(rows()).toHaveLength(1);
     m.observe({
       kind: "complete",
       payload: { outputPath: CTX.output, durationUs: 2_000_000 },
@@ -87,7 +90,7 @@ describe("createExportLogMirror", () => {
     const m = createExportLogMirror();
     m.job(JOB);
     m.observe({ kind: "preparing", labels: ["clip"], job: JOB });
-    vi.advanceTimersByTime(250);
+    vi.advanceTimersByTime(STARTED_AFTER_MS);
     m.observe(null);
 
     const [started, cancelled] = rows();
@@ -112,7 +115,7 @@ describe("createExportLogMirror", () => {
     m.job(next);
     m.observe({ kind: "starting", job: next });
     m.job({ ...next, output_path: "C:/out/second.mp4" });
-    vi.advanceTimersByTime(250);
+    vi.advanceTimersByTime(STARTED_AFTER_MS);
     m.observe(null);
     expect(rows().map((r) => r.details)).toEqual([
       { output: "C:/out/second.mp4", codec: "h264" },
@@ -128,7 +131,7 @@ describe("createExportLogMirror", () => {
     const m = createExportLogMirror();
     m.job(JOB);
     m.observe({ kind: "preparing", labels: ["clip"], job: JOB });
-    vi.advanceTimersByTime(250);
+    vi.advanceTimersByTime(STARTED_AFTER_MS);
     m.job({ ...JOB, phase: "cancelling", cancelled_by: by });
     m.observe(null);
     const cancelled = rows().at(-1)!;
@@ -144,7 +147,7 @@ describe("createExportLogMirror", () => {
     const m = createExportLogMirror();
     m.job(JOB);
     m.observe({ kind: "finalizing", step: "mux", job: JOB });
-    vi.advanceTimersByTime(250);
+    vi.advanceTimersByTime(STARTED_AFTER_MS);
     m.observe({ kind: "error", detail: "disk full", job: JOB });
     const awaiting = { ...JOB, state: "awaiting_retry" } as ExportJob;
     m.job(awaiting);
@@ -187,7 +190,7 @@ describe("createExportLogMirror", () => {
         progress: { progress, currentTimeUs: 0, frame: 0, fps: 0, speed: 0 },
       });
 
-    at(0.01); // flushes Started (before the 250 ms timer) + step 0
+    at(0.01); // flushes Started (before the STARTED_AFTER_MS timer) + step 0
     at(0.05); // same tenth — silent
     at(0.12); // step 1
     at(0.13); // same tenth — silent

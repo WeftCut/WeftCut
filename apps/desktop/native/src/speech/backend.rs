@@ -186,47 +186,47 @@ mod tests {
         assert_eq!(SpeechBackend::ByoEndpoint.as_str(), "byo_endpoint");
     }
 
-    #[test]
-    fn openai_backend_supports_both_surfaces_and_is_cloud() {
-        let caps = SpeechBackend::OpenAi.capabilities();
-        assert!(caps.transcription);
-        assert!(caps.tts);
-        // SRT-only → word times are interpolated, never engine-exact.
-        assert!(!caps.exact_word_timing);
-        assert_eq!(SpeechBackend::OpenAi.locality(), Locality::Cloud);
+    /// Every variant, walked by an exhaustive match: a new variant does not
+    /// compile until it is chained in here, independently of `ALL`.
+    fn every_variant() -> Vec<SpeechBackend> {
+        use SpeechBackend::*;
+        let next = |b: Option<SpeechBackend>| match b {
+            None => Some(OpenAi),
+            Some(OpenAi) => Some(ElevenLabs),
+            Some(ElevenLabs) => Some(WhisperCpp),
+            Some(WhisperCpp) => Some(FunAsr),
+            Some(FunAsr) => Some(ByoEndpoint),
+            Some(ByoEndpoint) => None,
+        };
+        std::iter::successors(next(None), |b| next(Some(*b))).collect()
     }
 
     #[test]
-    fn local_backends_are_transcription_only_and_local() {
-        for b in [SpeechBackend::WhisperCpp, SpeechBackend::FunAsr] {
-            let caps = b.capabilities();
-            assert!(caps.transcription, "{b:?} should transcribe");
-            assert!(!caps.tts, "{b:?} has no TTS");
-            assert!(
-                caps.exact_word_timing,
-                "{b:?} reports engine-exact word times"
-            );
-            assert_eq!(b.locality(), Locality::Local, "{b:?} is local");
+    fn local_backends_are_local_and_refuse_to_synthesize() {
+        let local: Vec<_> = every_variant()
+            .into_iter()
+            .filter(|b| b.locality() == Locality::Local)
+            .collect();
+        assert_eq!(local, [SpeechBackend::WhisperCpp, SpeechBackend::FunAsr]);
+        for b in local {
+            let Err(err) =
+                super::super::resolve_synthesizer(Some(b), None, &std::collections::HashMap::new())
+            else {
+                panic!("{b:?} resolved a synthesizer");
+            };
+            assert!(err.contains("cannot synthesize"), "{b:?}: {err}");
         }
     }
 
     #[test]
     fn endpoint_backend_transcribes_only_over_the_network() {
         let b = SpeechBackend::ByoEndpoint;
-        assert_eq!(b.as_str(), "byo_endpoint");
         assert_eq!(b.locality(), Locality::Endpoint);
         assert!(b.locality().is_network());
+        assert!(Locality::Cloud.is_network());
         assert!(!Locality::Local.is_network());
         let caps = b.capabilities();
-        assert!(caps.transcription && !caps.tts && !caps.exact_word_timing);
-    }
-
-    #[test]
-    fn elevenlabs_serves_both_surfaces_with_exact_words_from_the_cloud() {
-        let b = SpeechBackend::ElevenLabs;
-        assert_eq!(b.locality(), Locality::Cloud);
-        let caps = b.capabilities();
-        assert!(caps.transcription && caps.tts && caps.exact_word_timing);
+        assert!(caps.transcription && !caps.tts);
     }
 
     /// Verification and the host's selections resolve tags through the
@@ -234,12 +234,8 @@ mod tests {
     #[test]
     fn every_tag_resolves_through_the_catalog() {
         use crate::inference::EngineTag;
-        for b in SpeechBackend::ALL {
-            assert_eq!(SpeechBackend::from_tag(b.as_str()), Some(*b));
+        for b in every_variant() {
+            assert_eq!(SpeechBackend::from_tag(b.as_str()), Some(b), "{b:?}");
         }
-        assert_eq!(
-            SpeechBackend::from_tag("elevenlabs"),
-            Some(SpeechBackend::ElevenLabs)
-        );
     }
 }

@@ -377,12 +377,21 @@ mod tests {
 
     #[test]
     fn a_media_item_with_a_backslash_path_does_not_deserialize() {
-        #[derive(Deserialize)]
-        struct Item {
-            path_rel: Option<ProjectRelPath>,
-        }
-        let ok: Item = serde_json::from_str(r#"{"path_rel":"Media/x.mp4"}"#).unwrap();
+        let item = |path_rel: &str| {
+            serde_json::json!({
+                "id": "00000000-0000-0000-0000-000000000000",
+                "label": null, "path_abs": "/home/u/Project/Media/x.mp4",
+                "path_rel": path_rel, "kind": "Video",
+                "metadata": { "duration_us": null, "video": null, "audio": null },
+                "decode_route": { "route": "direct-export", "quick_proxy": null },
+                "waveform_path": null, "conform_path": null, "thumbnails_dir": null,
+                "file_hash_blake3": "abc", "file_size": 1, "file_mtime": 0,
+                "imported_at": "2026-05-29T00:00:00Z"
+            })
+        };
+        let ok: crate::state::MediaItem =
+            serde_json::from_value(item("Media/x.mp4")).expect("a forward-slash path loads");
         assert_eq!(ok.path_rel.unwrap().as_str(), "Media/x.mp4");
-        assert!(serde_json::from_str::<Item>(r#"{"path_rel":"Media\\x.mp4"}"#).is_err());
+        assert!(serde_json::from_value::<crate::state::MediaItem>(item("Media\\x.mp4")).is_err());
     }
 }

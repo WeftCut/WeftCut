@@ -9,6 +9,7 @@ import { MotifError } from '../../shared/motifs/errors';
 import { MotifGateRefusal } from './resolver';
 import { loadMotifNative, type MotifConversion } from './native';
 import { MOTIF_LIMITS } from '../../shared/motifs/limits';
+import { MotifFrameJobs } from './frameJobs';
 
 const pressure = vi.hoisted(() => ({ pause: undefined as 'memory' | 'playback' | undefined, refuse: false }));
 vi.mock('../resources', async original => ({
@@ -434,10 +435,18 @@ describe('Motif capture and persistence', () => {
     });
 
     it('a settled request takes no control', async () => {
-      const h = fixture();
-      const request = preview();
-      await h.service.capture(owner, request);
-      expect(() => h.service.control(owner.id, { requestId: request.requestId, action: 'cancel' })).not.toThrow();
+      const display = vi.spyOn(MotifFrameJobs.prototype, 'display');
+      try {
+        const h = fixture();
+        const request = preview();
+        await h.service.capture(owner, request);
+        const { handle } = display.mock.results[0]!.value as ReturnType<MotifFrameJobs['display']>;
+        const cancel = vi.spyOn(handle, 'cancel'), setPriority = vi.spyOn(handle, 'setPriority');
+        h.service.control(owner.id, { requestId: request.requestId, action: 'priority', priority: 'ahead' });
+        h.service.control(owner.id, { requestId: request.requestId, action: 'cancel' });
+        expect(setPriority).not.toHaveBeenCalled();
+        expect(cancel).not.toHaveBeenCalled();
+      } finally { display.mockRestore(); }
     });
   });
 
@@ -499,9 +508,19 @@ describe('Motif capture and persistence', () => {
 
       it('never while two frames are in flight; the third is still delivered', async () => {
         const h = fixture(false);
-        h.writer.encoded.mockReturnValue(new Promise<void>(() => {}));
-        for (const frame of [0, 1, 2]) await expect(h.service.capture(owner, at(frame))).resolves.toMatchObject({ kind: 'pixels' });
+        const held: (() => void)[] = [];
+        for (let i = 0; i < 2; i++) h.writer.encoded.mockImplementationOnce(() => new Promise<void>(r => { held.push(r); }));
+        for (const frame of [0, 1]) await expect(h.service.capture(owner, at(frame))).resolves.toMatchObject({ kind: 'pixels' });
+        // Both slots are taken: each write has reached the store.
         await vi.waitFor(() => expect(h.writer.encoded).toHaveBeenCalledTimes(2));
+        await expect(h.service.capture(owner, at(2))).resolves.toMatchObject({ kind: 'pixels' });
+        // The third offered its write: the room check comes right before the offer.
+        await vi.waitFor(() => expect(h.hasRoom).toHaveBeenCalledTimes(3));
+        // A write that waited for a slot instead of skipping would take the first one freed.
+        for (const release of held) release();
+        await expect(h.service.capture(owner, at(3))).resolves.toMatchObject({ kind: 'pixels' });
+        await vi.waitFor(() => expect(h.prepareWrite).toHaveBeenCalledWith(bake.hash, 3));
+        expect((h.prepareWrite.mock.calls as unknown as [string, number][]).map(([, frame]) => frame)).toEqual([0, 1, 3]);
       });
 
       it('never under memory pressure or without room', async () => {

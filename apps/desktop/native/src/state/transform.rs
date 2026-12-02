@@ -63,23 +63,6 @@ impl PositionAnimation {
             _ => None,
         }
     }
-    pub fn track_mut(&mut self, key: &str) -> Option<&mut Animated<f64>> {
-        match (self, key) {
-            (Self::XY { x, .. }, "x") => Some(x),
-            (Self::XY { y, .. }, "y") => Some(y),
-            (Self::Path { progress, .. }, "path_progress") => Some(progress),
-            _ => None,
-        }
-    }
-    pub fn visit(&mut self, f: &mut impl FnMut(&mut Animated<f64>)) {
-        match self {
-            Self::XY { x, y } => {
-                f(x);
-                f(y);
-            }
-            Self::Path { progress, .. } => f(progress),
-        }
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

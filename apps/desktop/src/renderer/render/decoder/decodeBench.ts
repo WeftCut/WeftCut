@@ -12,7 +12,6 @@ import type { FfmpegLane } from "./decodeEngine";
 import { isNativeNv12Frame } from "./nv12Frame";
 import { resolveSourceColor } from "./ffprobeColorSpace";
 import { percentile } from "../../../shared/msStats";
-export { percentile } from "../../../shared/msStats";
 
 /// Either decode strategy's handle. Both expose `ring: FrameRing` (so
 /// `ring.pushCount`/`lastPtsUs()`/`containsPts()` resolve without narrowing),

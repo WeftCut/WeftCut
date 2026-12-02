@@ -457,6 +457,17 @@ describe('an emptied chain', () => {
     expect(h.rust.of('cancel_audio_fx')).toEqual([])
   })
 
+  // A media removed under a layer that still references it is a real project
+  // state (remove_media leaves the layer), so it must read as "no chain".
+  it('drops the desired signature when the layer loses its media', async () => {
+    const h = oneLayerSetup()
+    h.change(h.project())
+    await h.timers.advance()
+    h.edit((p) => { delete p.media_pool.m1 })
+    await h.timers.advance()
+    expect(h.stateOf('L1')?.desired_sig).toBeNull()
+  })
+
   it('treats an incomplete region as no chain at all', async () => {
     // Below the filter's minimum sample span: baking a bad profile would be
     // audio nobody asked for, so the effect stays out of the chain entirely and
@@ -715,16 +726,6 @@ describe('reset', () => {
     expect(h.baker.snapshot().L1.ready?.peaks_path).toBe(peaksOf(h.sig))
   })
 
-  it('does not launch waveform work when an abandoned bake completes after suspend', async () => {
-    const h = oneLayerSetup()
-    h.change(h.project())
-    await h.timers.advance()
-    h.baker.suspend()
-    await h.rust.finish(h.sig, h.disk)
-    expect(h.rust.of('build_peaks_for_vconf')).toHaveLength(0)
-    expect(h.baker.snapshot()).toEqual({})
-  })
-
   it('gives a reopened same-signature bake a different cancellation key and ignores the old completion', async () => {
     const h = oneLayerSetup()
     const bakes: { key: string; result: Deferred<{ path: string; frame_count: number }> }[] = []
@@ -748,7 +749,7 @@ describe('reset', () => {
     await flush()
     expect(h.baker.snapshot().L1.ready?.sig).toBe(h.sig)
   })
-  it('cancels the in-flight bake, clears the armed timers, and rebuilds from the snapshot', async () => {
+  it('cancels the in-flight bake and rebuilds from the snapshot', async () => {
     const h = oneLayerSetup()
     h.change(h.project())
     await h.timers.advance()
@@ -775,13 +776,16 @@ describe('reset', () => {
     h.baker.reset()
     expect(h.timers.cleared).toHaveLength(1)
   })
+})
 
-  it('drops layers the new project does not have', async () => {
+describe('suspend', () => {
+  it('does not launch waveform work when an abandoned bake completes after suspend', async () => {
     const h = oneLayerSetup()
     h.change(h.project())
     await h.timers.advance()
-    h.edit((p) => { rootComposition(p).tracks[0].layers = [] })
-    expect(h.stateOf('L1')).toEqual({ desired_sig: null, ready: null, pending: null, error: null })
+    h.baker.suspend()
+    await h.rust.finish(h.sig, h.disk)
+    expect(h.rust.of('build_peaks_for_vconf')).toHaveLength(0)
     expect(h.baker.snapshot()).toEqual({})
   })
 })
@@ -832,6 +836,15 @@ describe('diff hints', () => {
     expect(h.stateOf('L1')?.desired_sig).toBeNull()
     expect(h.baker.snapshot()).toEqual({})
   })
+
+  it('forgets a layer a coarse change removed', async () => {
+    const h = oneLayerSetup()
+    h.change(h.project())
+    await h.timers.advance()
+    h.edit((p) => { rootComposition(p).tracks[0].layers = [] })
+    expect(h.stateOf('L1')).toEqual({ desired_sig: null, ready: null, pending: null, error: null })
+    expect(h.baker.snapshot()).toEqual({})
+  })
 })
 
 describe('exportWindowFromArgs', () => {
@@ -853,16 +866,5 @@ describe('event channel', () => {
     await h.rust.finish(h.sig, h.disk)
     expect(h.eventNames.length).toBeGreaterThan(0)
     expect([...new Set(h.eventNames)]).toEqual([AUDIO_FX_STATUS_EVENT])
-  })
-
-  // A media removed under a layer that still references it is a real project
-  // state (remove_media leaves the layer), so it must read as "no chain".
-  it('drops the desired signature when the layer loses its media', async () => {
-    const h = oneLayerSetup()
-    h.change(h.project())
-    await h.timers.advance()
-    h.edit((p) => { delete p.media_pool.m1 })
-    await h.timers.advance()
-    expect(h.stateOf('L1')?.desired_sig).toBeNull()
   })
 })

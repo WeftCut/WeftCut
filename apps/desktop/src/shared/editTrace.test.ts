@@ -31,9 +31,16 @@ describe('temporary edit timing scopes', () => {
 
   it('bounds recorded spans', () => {
     const log = vi.spyOn(console, 'info').mockImplementation(() => {})
-    const trace = new EditTrace('bounded', 'test')
-    for (let i = 0; i < 100; i++) trace.measure('nested', () => {})
-    trace.report()
-    expect(JSON.parse(String(log.mock.calls[0]![0]).slice(EDIT_TRACE_PREFIX.length + 1)).spans).toHaveLength(64)
+    const reportedSpans = (count: number): unknown[] => {
+      const trace = new EditTrace('bounded', 'test')
+      for (let i = 0; i < count; i++) trace.measure('nested', () => {})
+      trace.report()
+      return JSON.parse(String(log.mock.calls.at(-1)![0]).slice(EDIT_TRACE_PREFIX.length + 1)).spans
+    }
+    const some = reportedSpans(100)
+    expect(some.length).toBeGreaterThan(0)
+    expect(some.length).toBeLessThan(100)
+    // Twice the work reports no more: the cap, not the input, sets the size.
+    expect(reportedSpans(200)).toHaveLength(some.length)
   })
 })

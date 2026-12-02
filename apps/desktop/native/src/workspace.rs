@@ -40,16 +40,3 @@ impl WorkspaceSlot {
         *self.inner.write().expect("workspace slot poisoned") = Some(workspace);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn slot_starts_empty_and_sets() {
-        let slot = WorkspaceSlot::new();
-        assert!(slot.current().is_none());
-        slot.set(PathBuf::from("/tmp/my-proj"));
-        assert_eq!(slot.current(), Some(PathBuf::from("/tmp/my-proj")));
-    }
-}

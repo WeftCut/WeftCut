@@ -57,13 +57,6 @@ describe('update_layer_params — the Text box over the wire', () => {
     expect([textParams(a, id).box_w, textParams(a, id).box_h]).toEqual([800, 200])
   })
 
-  it('both axes in one patch land in fixed', () => {
-    const a = freshActor()
-    const id = addTextLayer(a)
-    expect(patch(a, id, { box_w: 800, box_h: 200 }).ok).toBe(true)
-    expect([textParams(a, id).box_w, textParams(a, id).box_h]).toEqual([800, 200])
-  })
-
   it('a height with no width refuses, names box_h in the message, and commits nothing', () => {
     const a = freshActor()
     const id = addTextLayer(a)

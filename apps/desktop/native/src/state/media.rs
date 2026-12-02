@@ -215,7 +215,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn media_item_round_trips_decode_route() {
+    fn media_item_deserializes_decode_route() {
         let json = serde_json::json!({
             "id": "00000000-0000-0000-0000-000000000000",
             "label": null, "path_abs": "clip.mp4", "path_rel": null, "kind": "Video",

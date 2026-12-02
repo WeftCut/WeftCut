@@ -106,7 +106,16 @@ async function flushDebounce(): Promise<void> {
 }
 
 describe("searchIndexStore", () => {
-  it("builds an initial index on wire and rebuilds after a debounced summary change", async () => {
+  it("builds an initial index on wire from the project already open", () => {
+    useProjectStore.getState().apply(fixtureSummary("beach.mp4"));
+    const v0 = useSearchIndexStore.getState().version;
+    teardown = wireSearchIndex();
+    const s = useSearchIndexStore.getState();
+    expect(s.version).toBe(v0 + 1);
+    expect(s.entries.some((e) => e.key === "media:m1")).toBe(true);
+  });
+
+  it("rebuilds after a debounced summary change", async () => {
     teardown = wireSearchIndex();
     const v0 = useSearchIndexStore.getState().version;
 

@@ -49,9 +49,12 @@ it('renews readiness after a workspace replacement without requiring the editor 
 
 it('subscribes before hydration and recovers if mounting races an in-flight project open', async () => {
   let opening = true;
+  // Read at the first hydration call; an expect thrown there would be taken
+  // for the busy project and swallowed.
+  let subscribedAtHydration: boolean | undefined;
   mock.invoke.mockImplementation(async channel => {
     if (channel === 'export_job_session') {
-      expect(mock.listeners.has('export:run')).toBe(true);
+      subscribedAtHydration ??= mock.listeners.has('export:run');
       if (opening) throw new Error('project_busy');
       return { root_id: 'new-root', generation: 3 };
     }
@@ -61,6 +64,7 @@ it('subscribes before hydration and recovers if mounting races an in-flight proj
   const c = controller();
   try {
     await c.mount(); opening = false;
+    expect(subscribedAtHydration).toBe(true);
     mock.listeners.get('export:session_ready')!({ payload: {} });
     await vi.waitFor(() => expect(mock.invoke).toHaveBeenCalledWith('export_job_ready', expect.objectContaining({ root_id: 'new-root', generation: 3 })));
   } finally { await c.dispose(); log.mockRestore(); }
@@ -115,7 +119,7 @@ it('aborts the run when main publishes cancelling, before export:cancel arrives'
 
 // Main may answer the terminal update before its status event arrives; the
 // job is still reported terminal once (a second report is `stale_renderer`).
-it('reports a cancelled job terminal once, whatever order main answers in', async () => {
+it('reports a cancelled job terminal once', async () => {
   runUntilAborted();
   const { c, run, cancel } = await mountedWithToken();
   run('a'); cancel('a');
@@ -123,6 +127,22 @@ it('reports a cancelled job terminal once, whatever order main answers in', asyn
   await new Promise(resolve => setTimeout(resolve, 10));
   expect(updatesFor('a')).toEqual(['cancelled']);
   await c.dispose();
+});
+
+it('reports a cancelled job terminal once when its status event lands before main answers', async () => {
+  runUntilAborted();
+  const { c, run, cancel } = await mountedWithToken();
+  const answered = mock.invoke.getMockImplementation()!;
+  let answer!: () => void;
+  mock.invoke.mockImplementation((channel: string, args: unknown) => channel === 'export_job_update'
+    ? new Promise<void>(resolve => { answer = resolve; }) : answered(channel, args));
+  run('a'); cancel('a');
+  await vi.waitFor(() => expect(updatesFor('a')).toEqual(['cancelled']));
+  emit('export:status', { ...(job('a') as object), state: 'cancelled' });
+  answer();
+  // Dispose waits for every queued step and settles the job once more.
+  await c.dispose();
+  expect(updatesFor('a')).toEqual(['cancelled']);
 });
 
 // Work queued for a cancelled job never reports for the job that follows it.

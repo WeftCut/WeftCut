@@ -178,8 +178,32 @@ describe("UserMotifStore rename", () => {
 
 describe("UserMotifStore path safety", () => {
   it("rejects traversal in reads", () => {
-    const s = new UserMotifStore(root);
+    // The store sits one level down so a target above it is still in the temp root.
+    const lib = path.join(root, "lib");
+    const s = new UserMotifStore(lib);
     install(s, "user-x", "X");
+    const proposal = path.join(lib, ".proposals", "p");
+    mkdirSync(proposal, { recursive: true });
+    writeFileSync(path.join(proposal, "index.html"), page("p", "Proposed", 1));
+    // Every file a traversing path below could reach exists, so only the check returns null.
+    const plant = (rel: string) => {
+      mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      writeFileSync(path.join(root, rel), "secret");
+    };
+    for (const dir of ["lib/user-x", "lib/.proposals"]) {
+      plant(`${dir}/secret.txt`);
+      plant(`${dir}/b`);
+    }
+    for (const dir of ["lib/user-x/v1", "lib/.proposals/p"]) {
+      plant(`${dir}/a\\b`);
+      // Windows refuses a colon in a file name.
+      if (process.platform !== "win32") plant(`${dir}/C:/foo`);
+    }
+    plant("v1/index.html");
+    plant("lib/index.html");
+    plant("lib/.proposals/v1/index.html");
+    expect(s.installedFile("user-x", "index.html")).not.toBeNull();
+    expect(s.proposalFile("p", "index.html")).not.toBeNull();
     for (const rel of ["../secret.txt", "a/../../b", "/etc/hosts", "a\\b", ".", "", "C:/foo"]) {
       expect(s.installedFile("user-x", rel), rel).toBeNull();
       expect(s.proposalFile("p", rel), rel).toBeNull();
@@ -187,8 +211,8 @@ describe("UserMotifStore path safety", () => {
     expect(s.installedFile("..", "index.html")).toBeNull();
     expect(s.installedFile(".proposals", "index.html")).toBeNull();
     expect(s.proposalFile("..", "index.html")).toBeNull();
-    mkdirSync(path.join(root, "drafts", "v1"), { recursive: true });
-    writeFileSync(path.join(root, "drafts", "v1", "index.html"), page("drafts", "Draft", 1));
+    mkdirSync(path.join(lib, "drafts", "v1"), { recursive: true });
+    writeFileSync(path.join(lib, "drafts", "v1", "index.html"), page("drafts", "Draft", 1));
     expect(s.installedFile("drafts", "index.html")).toBeNull();
   });
   it("rejects unsafe ids on the write surface", async () => {

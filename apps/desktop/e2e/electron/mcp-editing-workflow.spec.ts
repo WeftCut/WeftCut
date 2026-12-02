@@ -77,6 +77,12 @@ test('MCP creates, trims and moves clips, then exports the edited timeline', asy
     expect(await read('project://composition')).toMatchObject({
       width: 640, height: 360, fps: { num: 30, den: 1 }, duration_us: 2_000_000,
     })
+    // A failed tool answers with an `isError` RESULT, never a JSON-RPC
+    // rejection: the refusal is the tool's answer, and the model reads it.
+    // Asked before the export, which refuses edits for a reason of its own.
+    const refused = await client.callTool({ name: 'import_media', arguments: { paths: ['/nope.mp4'] } })
+    expect(refused.isError).toBe(true)
+    expect((refused.content as Array<{ type: string; text: string }>)[0].text).toContain('nope.mp4')
 
     const output = path.join(tmpDir('weftcut-mcp-workflow-output-'), 'sequence.mp4')
     const started = await call<{ job_id: string }>('start_export', {
@@ -103,14 +109,23 @@ test('MCP creates, trims and moves clips, then exports the edited timeline', asy
     expect(probe.streams).toHaveLength(1)
     expect(probe.streams[0]).toMatchObject({ width: 640, height: 360, r_frame_rate: '30/1', nb_read_frames: '60' })
     expect(Number(probe.streams[0].duration)).toBeCloseTo(2, 2)
-    for (const [frame, expected] of [[0, [255, 0, 0]], [29, [255, 0, 0]], [30, [0, 255, 0]], [59, [0, 255, 0]]] as const) {
+    // Each sample is classified as the nearest of the two authored colours and
+    // the empty canvas, not held to a closeness tolerance: the claim is which
+    // clip (or a gap) a frame shows, and the encode's colour error does not
+    // decide that.
+    const palette = { red: [255, 0, 0], green: [0, 255, 0], gap: [0, 0, 0] } as const
+    const distance = (a: readonly number[], b: readonly number[]) => a.reduce((sum, v, i) => sum + (v - b[i]!) ** 2, 0)
+    const nearest = (rgb: readonly number[]) => (Object.keys(palette) as Array<keyof typeof palette>)
+      .reduce((best, name) => distance(rgb, palette[name]) < distance(rgb, palette[best]) ? name : best)
+    for (const [frame, expected] of [[0, 'red'], [29, 'red'], [30, 'green'], [59, 'green']] as const) {
       const pixel = execFileSync(process.env.FFMPEG || 'ffmpeg', [
         '-v', 'error', '-i', completed.output_path,
         '-vf', `select=eq(n\\,${frame}),crop=2:2:320:180`, '-frames:v', '1',
         '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1',
       ], { timeout: 15_000 })
       expect(pixel.length).toBe(12)
-      expected.forEach((value, channel) => expect(Math.abs(pixel[channel] - value), `frame ${frame}, channel ${channel}`).toBeLessThanOrEqual(12))
+      const rgb = [pixel[0], pixel[1], pixel[2]]
+      expect(nearest(rgb), `frame ${frame}: rgb(${rgb.join(', ')})`).toBe(expected)
     }
     await testInfo.attach('edited-export', { body: JSON.stringify({ completed, probe }), contentType: 'application/json' })
   } finally {

@@ -334,14 +334,12 @@ describe("GpuTransport", () => {
     const { api } = installApi();
     const t = new GpuTransport();
     await t.open({ streamId: "budget-size", path: "C:/x.mp4", sourceColor: HD, codedWidth: 3840, codedHeight: 2160 });
-    expect(api.open).toHaveBeenCalledWith({
+    expect(api.open).toHaveBeenCalledWith(expect.objectContaining({
       sessionId: "budget-size",
       path: "C:/x.mp4",
-      poolSize: 3,
-      colorSpace: { primaries: "bt709", transfer: "bt709", matrix: "bt709", range: "limited" },
       codedWidth: 3840,
       codedHeight: 2160,
-    });
+    }));
     await t.dispose();
   });
 

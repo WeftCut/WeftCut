@@ -57,8 +57,7 @@ function applyOp(track: Track, op: string, args: Record<string, unknown>): Track
 
 const NEAR = 1e-9;
 /// `x` exact (an identity expression or a fixture literal on both sides), `y`
-/// within 1e-9 (a solved value), mode exact — the same rule the Rust runner
-/// applies.
+/// within 1e-9 (a solved value), mode exact.
 function tangentEq(got: Tangent, want: Tangent, what: string) {
   expect(got.x, `${what}.x`).toBe(want.x);
   expect(Math.abs(got.y - want.y), `${what}.y`).toBeLessThan(NEAR);
@@ -89,8 +88,6 @@ function assertTrackEqIgnoringIds(got: Track, want: Track) {
   throw new Error("mode mismatch");
 }
 
-// Same fixture as `native/src/state/keyframe_edits.rs::golden_vectors_match_fixture`;
-// a change that passes one language and fails the other is a Rust↔TS drift.
 describe("keyframe edits golden", () => {
   for (const c of fixture.cases as unknown as Case[]) {
     it(c.name, () => {

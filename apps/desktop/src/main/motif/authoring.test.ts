@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { UserMotifStore } from './store'
-import { composeMotifHtml, type Manifest } from '../../shared/motifs/catalog'
+import { BUILTIN_MANIFESTS, composeMotifHtml, type Manifest } from '../../shared/motifs/catalog'
 import { builtinMotifs, motifToPayload, listMotifsInner, type BuiltinMotif } from './authoring'
 import { motifContentHash } from './contentHash'
 
@@ -102,11 +102,12 @@ describe('builtinMotifs', () => {
     // Build a fake builtin dir with one motif.
     const bdir = mkdtempSync(path.join(tmpdir(), 'motif-builtins-'))
     mkdirSync(path.join(bdir, 'countdown'), { recursive: true })
-    writeFileSync(path.join(bdir, 'countdown', 'index.html'), doc(m('Countdown', 'countdown'), 'CD'))
+    // The disk island names another Motif, so the manifest's source shows.
+    writeFileSync(path.join(bdir, 'countdown', 'index.html'), doc(m('Disk island', 'disk-island'), 'CD'))
     const got = builtinMotifs(bdir)
     const cd = got.find((b) => b.id === 'countdown')
     expect(cd).toBeDefined()
-    expect(cd!.manifest.id).toBe('countdown') // manifest comes from BUILTIN_MANIFESTS, not the disk island
+    expect(cd!.manifest).toEqual(BUILTIN_MANIFESTS.get('countdown'))
     expect(cd!.html).toContain('CD')
     expect(cd!.hasParamsUi).toBe(false)
     rmSync(bdir, { recursive: true, force: true })

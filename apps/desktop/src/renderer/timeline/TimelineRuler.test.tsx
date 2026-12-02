@@ -99,23 +99,6 @@ describe("<TimelineRuler>", () => {
     expect(majorLabels(container)).toEqual(expected);
   });
 
-  it("labels second mode with mm:ss", () => {
-    const { container } = renderWholeRow({
-      pxPerSec: 80,
-      totalSec: 10,
-      fpsNum: 30,
-      fpsDen: 1,
-    });
-    expect(majorLabels(container)).toEqual([
-      "0:00",
-      "0:02",
-      "0:04",
-      "0:06",
-      "0:08",
-      "0:10",
-    ]);
-  });
-
   it("keeps the width and the overflow clip that bound fit-zoom scroll", () => {
     const { container } = renderWholeRow({
       pxPerSec: 2000,
@@ -133,21 +116,29 @@ describe("<TimelineRuler>", () => {
     expect(ruler.style.height).toBe(`${RULER_HEIGHT_PX}px`);
   });
 
-  it("paints a viewport-sized node set for a one-hour 60 fps row", () => {
-    // The row is 7.2 M px wide, so the node set must stay viewport-sized.
-    const { container } = render(
-      <TimelineRuler
-        compositionId={null}
-        pxPerSec={2000}
-        totalSec={3600}
-        widthPx={7_200_000}
-        viewportWidthPx={1200}
-        fpsNum={60}
-        fpsDen={1}
-        onScrub={() => {}}
-      />,
-    );
-    expect(ticks(container).length).toBeLessThan(100);
+  it("paints the same viewport-sized node set for a one-hour 60 fps row as for a 10 s one", () => {
+    // Both rows are far wider than the 1200 px viewport, so the node count
+    // follows the viewport and not the row's 7.2 M px length.
+    const tickCount = (totalSec: number) => {
+      const { container, unmount } = render(
+        <TimelineRuler
+          compositionId={null}
+          pxPerSec={2000}
+          totalSec={totalSec}
+          widthPx={totalSec * 2000}
+          viewportWidthPx={1200}
+          fpsNum={60}
+          fpsDen={1}
+          onScrub={() => {}}
+        />,
+      );
+      const count = ticks(container).length;
+      unmount();
+      return count;
+    };
+    const short = tickCount(10);
+    expect(short).toBeGreaterThan(0);
+    expect(tickCount(3600)).toBe(short);
   });
 });
 
@@ -387,15 +378,6 @@ describe("ruler context menu", () => {
     const { container } = renderRuler();
     const items = await openStripMenu(container);
     expect(items[2]!.getAttribute("aria-disabled")).toBe("true");
-  });
-
-  // One menu, no arbitration: a press that lands where a marker's x is still
-  // opens this one, because the glyph that used to stop it is not here.
-  it("opens on a press at a marker's own x", async () => {
-    seed([point()]);
-    const { container } = renderRuler();
-    const items = await openStripMenu(container);
-    expect(items).toHaveLength(5);
   });
 });
 

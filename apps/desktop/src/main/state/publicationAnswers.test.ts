@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createPublicationAnswers } from './publicationAnswers'
 import { applySnapshotPatches } from '../../shared/snapshotPatch'
+import { MAX_PATCHES } from '../../shared/tuning'
 
 type View = { n: number }
 const version = (revision: number, session = 1) => ({ session, revision })
@@ -24,9 +25,13 @@ describe('publication answers', () => {
 
   it('a reader a few answers behind still receives a difference; one too far behind does not', () => {
     const { answer, first } = start()
-    for (let r = 2; r <= 8; r++) answer(view(r), null)
-    expect(answer(view(9), first)).toHaveProperty('patches')
-    expect(answer(view(10), first)).toHaveProperty('summary')
+    const replies: Array<ReturnType<typeof answer>> = []
+    for (let r = 2; r < 1000 && !replies.some((x) => 'summary' in x); r++) replies.push(answer(view(r), first))
+    const forgotten = replies.findIndex((x) => 'summary' in x)
+    expect(forgotten, 'the first answer is never forgotten').not.toBe(-1)
+    expect(forgotten, 'no reader behind the newest answer receives a difference').toBeGreaterThan(0)
+    expect(replies.slice(0, forgotten).every((x) => 'patches' in x)).toBe(true)
+    expect(answer(view(1000), first)).toHaveProperty('summary')
   })
 
   it('never answers across a session, or for a closed workspace', () => {
@@ -50,9 +55,14 @@ describe('publication answers', () => {
     expect(answer({ version: version(1), summary: { n: 1 } }, first)).toMatchObject({ patches: [] })
   })
 
-  it('a difference larger than the projection is worth is not sent', () => {
+  it('a difference of MAX_PATCHES changes is sent; one more is not worth it', () => {
     const answer = createPublicationAnswers<{ list: number[] }>()
-    const list = (n: number) => Array.from({ length: 3000 }, (_, i) => i + n)
+    // Shifting every element by one changes each of the `length` entries.
+    const list = (n: number, length = MAX_PATCHES + 1) => Array.from({ length }, (_, i) => i + n)
+    const atCap = answer({ version: version(1), summary: { list: list(0, MAX_PATCHES) } }, null)
+    const atCapReply = answer({ version: version(2), summary: { list: list(1, MAX_PATCHES) } }, atCap.viewId)
+    if (!('patches' in atCapReply)) throw new Error('expected a difference')
+    expect(atCapReply.patches).toHaveLength(MAX_PATCHES)
     const first = answer({ version: version(1), summary: { list: list(0) } }, null)
     const next = { version: version(2), summary: { list: list(1) } }
     const second = answer(next, first.viewId)

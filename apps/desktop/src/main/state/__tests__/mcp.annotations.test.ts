@@ -9,7 +9,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { MCP_TOOL_DEFS, ANN_READ, type ToolAnnotations } from '../mcp-commands'
+import { MCP_TOOL_DEFS, type ToolAnnotations } from '../mcp-commands'
 import { MOTIF_TOOL_DEFS } from '../../mcp/motifToolDefs'
 import { mergeMcpCatalog } from '../../mcp/mcpCatalog'
 import { buildMcpServer } from '../../mcp/server'
@@ -35,20 +35,12 @@ const ann = (name: string): Ann => {
 }
 
 describe('every advertised tool carries annotations', () => {
-  it('Rust, TS and motif tools alike, each stating read-only or a destructive hint', () => {
-    const bare = merged.filter((t) => {
+  it('Rust, TS and motif tools alike: a read-only tool claims nothing else; a write says whether it destroys', () => {
+    const offenders = merged.filter((t) => {
       const a = (t.annotations ?? {}) as Ann
-      return a.readOnlyHint !== true && typeof a.destructiveHint !== 'boolean'
+      return a.readOnlyHint === true ? a.destructiveHint !== undefined : typeof a.destructiveHint !== 'boolean'
     }).map((t) => t.name)
-    expect(bare).toEqual([])
-  })
-
-  it('a read-only tool claims nothing else; a write says whether it destroys', () => {
-    for (const t of merged) {
-      const a = (t.annotations ?? {}) as Ann
-      if (a.readOnlyHint === true) expect(a.destructiveHint, t.name).toBeUndefined()
-      else expect(typeof a.destructiveHint, t.name).toBe('boolean')
-    }
+    expect(offenders).toEqual([])
   })
 })
 
@@ -178,8 +170,5 @@ describe('an unrecorded mutator says so', () => {
     for (const n of ['begin_agent_session', 'end_agent_session']) expect(desc(n), n).toContain('Unrecorded')
     // and a recorded edit does not carry the word
     for (const n of ['add_layers', 'delete_layers', 'rename_composition', 'set_role_gain']) expect(desc(n), n).not.toContain('Unrecorded')
-  })
-  it('ANN_READ is what the TS reads carry', () => {
-    for (const n of ['read_project', 'get_param_track', 'export_captions']) expect(MCP_TOOL_DEFS.find((d) => d.name === n)!.annotations).toBe(ANN_READ)
   })
 })

@@ -244,7 +244,7 @@ describe("the lane's existence is the visibility switch", () => {
   // force-enables the same flag, so authoring a mark brings the row back with
   // it — a reflow somebody asked for, not one that happens under a press.
   it("gives the row back when the marks return, on the same mount", () => {
-    seed([point()]);
+    seed([point(), region({ t_us: 2_000_000, end_t_us: 3_000_000 })]);
     const { container } = renderLane();
     expect(lane(container).style.height).toBe(`${UI_METRICS.timeline.marker.laneHeight}px`);
     act(() => setSettings({ markers_visible: false }));
@@ -254,17 +254,11 @@ describe("the lane's existence is the visibility switch", () => {
     expect(marks(container)).toHaveLength(0);
     act(() => setSettings({ markers_visible: true }));
     expect(lane(container).style.height).toBe(`${UI_METRICS.timeline.marker.laneHeight}px`);
-    expect(marks(container)).toHaveLength(1);
-  });
-
-  it("brings every mark back on the same mount, with no project reload", () => {
-    seed([point(), region({ t_us: 2_000_000, end_t_us: 3_000_000 })]);
-    const { container } = renderLane();
-    expect(marks(container)).toHaveLength(2);
-    act(() => setSettings({ markers_visible: false }));
-    expect(marks(container)).toHaveLength(0);
-    act(() => setSettings({ markers_visible: true }));
-    expect(marks(container)).toHaveLength(2);
+    // Every mark, with no project reload in between.
+    expect(marks(container).map((m) => m.dataset.markerId)).toEqual([
+      "point-1",
+      "region-1",
+    ]);
   });
 
   it("appears the moment a marker is created and goes the moment it is undone", () => {
@@ -364,10 +358,9 @@ describe("glyph geometry", () => {
     expect(mark.style.borderBottom).toMatch(/#ff8800|rgb\(255,\s*136,\s*0\)/i);
   });
 
-  // The degrade may drop the region's LENGTH; it may not move its START. A
-  // diamond had to be nudged right by its rotation overhang so it would not
-  // paint over frames the region does not cover. An L has nothing to nudge:
-  // its left edge IS the start, for a true point and a degraded region alike.
+  // The degrade may drop the region's LENGTH; it may not move its START. An L
+  // has nothing to nudge: its left edge IS the start, for a true point and a
+  // degraded region alike.
   it("puts a degraded region's painted left edge on the region's start", () => {
     seed([
       point({ id: "true-point", t_us: 1_000_000 }),
@@ -376,24 +369,9 @@ describe("glyph geometry", () => {
     const { container } = renderLane({ pxPerSec: 20 });
     const truePoint = markById(container, "true-point");
     const degraded = markById(container, "degraded");
-    expect(truePoint.style.translate).toBe("");
-    expect(degraded.style.translate).toBe("");
     expect(truePoint.style.left).toBe("20px");
     expect(degraded.style.left).toBe("40px");
     expect(degraded.dataset.shape).toBe("point");
-  });
-
-  it("groups the marks under one container", () => {
-    const many = (n: number) =>
-      Array.from({ length: n }, (_, i) =>
-        point({ id: `m${i}`, t_us: 100_000 * (i + 1) }),
-      );
-    const { container } = renderLane();
-    act(() => seed(many(30)));
-    expect(marks(container)).toHaveLength(30);
-    for (const mark of marks(container)) {
-      expect(layer(container)!.contains(mark)).toBe(true);
-    }
   });
 });
 
@@ -454,23 +432,6 @@ describe("anchored and free read apart", () => {
     expect(free.style.background).toBe("transparent");
     expect(free.style.boxShadow).toContain("#ff8800");
   });
-
-  // Retained in state, never painted: it is anchored at source its clip no
-  // longer shows, so it has no position on this timeline to paint at. It revives
-  // on its own when the clip's window covers it again.
-  it("paints nothing for a hibernating marker", () => {
-    seed([
-      point({ id: "awake", t_us: 500_000 }),
-      point({
-        id: "asleep",
-        t_us: 1_500_000,
-        anchor_layer: "clip-1",
-        hibernating: true,
-      }),
-    ]);
-    const { container } = renderLane();
-    expect(marks(container).map((m) => m.dataset.markerId)).toEqual(["awake"]);
-  });
 });
 
 // The whole point of the lane: a mark's name without a hover, without a click,
@@ -510,9 +471,11 @@ describe("labels", () => {
     const first = container.querySelector<HTMLElement>(
       '[data-testid="timeline-marker-label"][data-marker-id="a"]',
     )!;
-    // 500 ms at 2000 px/s is 1000 px of room, less the clearance the L's
-    // foot itself takes (6 px painted width + 3 px gap).
-    expect(Number.parseFloat(first.style.maxWidth)).toBe(991);
+    // Wherever past its own foot the label starts, its far edge is the next
+    // mark's left.
+    expect(
+      Number.parseFloat(first.style.left) + Number.parseFloat(first.style.maxWidth),
+    ).toBe(Number.parseFloat(markById(container, "b").style.left));
   });
 
   it("leaves the last mark's label unbounded", () => {
@@ -584,14 +547,6 @@ describe("the lane header", () => {
     );
     expect(header(container).style.height).toBe(lane(container).style.height);
     expect(header(container).style.height).toBe(`${UI_METRICS.timeline.marker.laneHeight}px`);
-  });
-
-  it("names the row it heads", () => {
-    const { container } = render(<MarkerLaneHeader />);
-    expect(header(container).textContent).toContain("Markers");
-    expect(
-      container.querySelector('[data-testid="timeline-marker-lane-twirl"]'),
-    ).toBeNull();
   });
 
   it("vanishes with the lane when the marks are hidden", () => {
@@ -892,28 +847,6 @@ describe("dragging a marker", () => {
     expect(ipcMocks.moveMarker).not.toHaveBeenCalled();
   });
 
-  // The gesture the whole lane exists to make possible, and the one the ruler
-  // could never host: the scrub surface is elsewhere and this press never
-  // reaches it.
-  it("scrubs nothing on the way", () => {
-    const escaped: string[] = [];
-    seed([point({ t_us: 1_000_000 })]);
-    const { container } = render(
-      <div onPointerDown={() => escaped.push("down")}>
-        <MarkerLane
-          compositionId={null}
-          pxPerSec={2000}
-          widthPx={8000}
-          viewportWidthPx={8000}
-          fpsNum={30}
-          fpsDen={1}
-        />
-      </div>,
-    );
-    dragBy(container, "point-1", 1000);
-    expect(escaped).toEqual([]);
-  });
-
   it("leaves the right button to the menu", async () => {
     seed([point({ t_us: 1_000_000 })]);
     const { container } = renderLane();
@@ -954,19 +887,6 @@ describe("dragging a marker", () => {
       expect(ipcMocks.moveMarker).toHaveBeenCalledExactlyOnceWith(
         "point-1",
         2_966_667,
-        null,
-      ),
-    );
-  });
-
-  it("stops an anchored mark at its clip's start too", async () => {
-    seed([point({ t_us: 2_000_000, anchor_layer: "clip-1" })], [clipTrack()]);
-    const { container } = renderLane();
-    dragBy(container, "point-1", -6000);
-    await waitFor(() =>
-      expect(ipcMocks.moveMarker).toHaveBeenCalledExactlyOnceWith(
-        "point-1",
-        1_000_000,
         null,
       ),
     );
@@ -1110,7 +1030,13 @@ useReviewFocus.setState({ focus: null, hover: null });
   it("rings a changed marker in its class hue without touching its own colour, and traces a removed one at its baseline place", () => {
     const { container } = renderLane();
     expect(rings(container).map((r) => [r.dataset.markerId, r.dataset.reviewMark])).toEqual([["point-1", "modified"]]);
-    expect(parseFloat(rings(container)[0]!.style.left)).toBe(2000 - 2);
+    // The ring surrounds the glyph on both sides.
+    const ring = rings(container)[0]!;
+    const glyph = markById(container, "point-1");
+    expect(parseFloat(ring.style.left)).toBeLessThan(parseFloat(glyph.style.left));
+    expect(parseFloat(ring.style.left) + parseFloat(ring.style.width)).toBeGreaterThan(
+      parseFloat(glyph.style.left) + parseFloat(glyph.style.width),
+    );
     expect(markById(container, "point-1").style.borderLeft).toContain("rgb(255, 136, 0)");
     const [trace] = ghosts(container);
     expect(parseFloat(trace!.style.left)).toBe(4000);

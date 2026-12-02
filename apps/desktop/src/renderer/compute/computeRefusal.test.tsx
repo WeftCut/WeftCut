@@ -47,7 +47,9 @@ describe("computeRefusalSummary", () => {
     expect(summary).toContain("设置 → 性能");
     expect(summary).not.toMatch(/resource-capacity-exceeded|lease|Waited/);
   });
+});
 
+describe("computeFailureText", () => {
   it("keeps any other failure's own sentence", () => {
     expect(computeFailureText(i18n.t, "transcribe_clip", "no transcription model available")).toBe(
       "no transcription model available",

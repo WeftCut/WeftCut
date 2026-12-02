@@ -247,10 +247,9 @@ describe("background export in the work pill", () => {
   const exportRegion = () => screen.queryByRole("group", { name: "Export" });
 
   it("shows the percent in a ring at once, with no dialog, leaving the editor usable", async () => {
-    const onPlay = vi.fn();
     render(
       <>
-        <button onClick={onPlay}>Play timeline</button>
+        <button>Play timeline</button>
         <WorkPill backgroundExport={encoding(0.5)} />
       </>,
     );
@@ -258,8 +257,12 @@ describe("background export in the work pill", () => {
     expect(screen.getByRole("progressbar", { name: "Encoding" }).getAttribute("aria-valuenow")).toBe("50");
     // The ring's value does not leak into the pill's name.
     expect(screen.getByRole("button", { name: "Export 50%" })).toBe(screen.getByTestId("status-bar-work"));
-    fireEvent.click(screen.getByRole("button", { name: "Play timeline" }));
-    expect(onPlay).toHaveBeenCalledOnce();
+    // jsdom has no hit-testing, so a click on the editor would land whatever
+    // the pill rendered: what keeps the editor usable is that nothing makes it
+    // inert or hidden, and nothing claims to be modal.
+    const editor = screen.getByRole("button", { name: "Play timeline" });
+    expect(editor.closest("[inert], [aria-hidden='true']")).toBeNull();
+    expect(document.querySelector("[aria-modal='true']")).toBeNull();
   });
 
   it("spins without a value before frames encode", () => {

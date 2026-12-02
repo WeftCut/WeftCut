@@ -195,7 +195,7 @@ describe("motifContentFrame", () => {
   });
 });
 
-describe("MotifSprite.refreshMotif", () => {
+describe("MotifSprite preview", () => {
   // A minimal Motif whose only varying field is `content_hash` — which the
   // descriptor folds into the frame cache key (motifFrameDescriptor), so a
   // project Motif edit (new content_hash) MUST produce a different requested key.
@@ -230,86 +230,97 @@ describe("MotifSprite.refreshMotif", () => {
     return calls[calls.length - 1]![0];
   }
 
-  it("refreshMotif re-fetches the motif so the next update re-evaluates the key", () => {
-    getFrameMock.mockClear();
-    // getMotif: construction (#1) sees "A"; refreshMotif() re-fetch (#2) sees "B".
-    getMotifMock.mockReset();
-    getMotifMock.mockReturnValueOnce(motifWith("A")).mockReturnValueOnce(motifWith("B"));
+  describe("refreshMotif", () => {
+    it("refreshMotif re-fetches the motif so the next update re-evaluates the key", () => {
+      getFrameMock.mockClear();
+      // getMotif: construction (#1) sees "A"; refreshMotif() re-fetch (#2) sees "B".
+      getMotifMock.mockReset();
+      getMotifMock.mockReturnValueOnce(motifWith("A")).mockReturnValueOnce(motifWith("B"));
 
-    const sprite = new MotifSprite({ layerId: "L1", motifId: "d1", fpsNum: 30, fpsDen: 1 });
-    sprite.update(view, 0, 5_000_000);
-    expect(getFrameMock).toHaveBeenCalledTimes(1);
-    const firstKey = lastRequestedCacheKey();
+      const sprite = new MotifSprite({ layerId: "L1", motifId: "d1", fpsNum: 30, fpsDen: 1 });
+      sprite.update(view, 0, 5_000_000);
+      expect(getFrameMock).toHaveBeenCalledTimes(1);
+      const firstKey = lastRequestedCacheKey();
 
-    // Same-time updates can discover prewarm progress without changing identity.
-    sprite.update(view, 0, 5_000_000);
-    expect(lastRequestedCacheKey()).toBe(firstKey);
+      // Same-time updates can discover prewarm progress without changing identity.
+      sprite.update(view, 0, 5_000_000);
+      expect(lastRequestedCacheKey()).toBe(firstKey);
 
-    // After refreshMotif the next same-time update must NOT no-op: it
-    // re-evaluates the key against the freshly-fetched motif ("B").
-    sprite.refreshMotif();
-    sprite.update(view, 0, 5_000_000);
-    const secondKey = lastRequestedCacheKey();
+      // After refreshMotif the next same-time update must NOT no-op: it
+      // re-evaluates the key against the freshly-fetched motif ("B").
+      sprite.refreshMotif();
+      sprite.update(view, 0, 5_000_000);
+      const secondKey = lastRequestedCacheKey();
 
-    // content_hash A→B is part of the cache key → the key changed.
-    expect(secondKey).not.toBe(firstKey);
+      // content_hash A→B is part of the cache key → the key changed.
+      expect(secondKey).not.toBe(firstKey);
+    });
+
+    it("refreshMotif is a no-op once the sprite is disposed", () => {
+      getMotifMock.mockReset();
+      getMotifMock.mockReturnValue(motifWith("A"));
+      getFrameMock.mockClear();
+      acquireLease.mockClear();
+      const sprite = new MotifSprite({ layerId: "L1", motifId: "d1", fpsNum: 30, fpsDen: 1 });
+      sprite.dispose();
+      getMotifMock.mockClear();
+      sprite.refreshMotif();
+      sprite.update(view, 0, 5_000_000);
+      expect(getMotifMock).not.toHaveBeenCalled();
+      expect(getFrameMock).not.toHaveBeenCalled();
+      expect(acquireLease).not.toHaveBeenCalled();
+    });
   });
 
-  it("holds the cache's bitmap for exactly as long as it is bound", () => {
-    // The shared cache may evict a bound frame at any time; the sprite's
-    // retain is what keeps it from being closed while Pixi can still re-upload
-    // it. The previous pin is released only after the source has been updated.
-    getMotifMock.mockReset();
-    getMotifMock.mockReturnValue(motifWith("A"));
-    const frame0 = { width: 480, height: 480 } as unknown as ImageBitmap;
-    const frame1 = { width: 480, height: 480 } as unknown as ImageBitmap;
-    getFrameMock.mockReset();
-    getFrameMock.mockReturnValueOnce(frame0).mockReturnValueOnce(frame1);
-    retainMock.mockClear();
-    releaseMock.mockClear();
+  describe("frame pins", () => {
+    it("holds the cache's bitmap for exactly as long as it is bound", () => {
+      // The shared cache may evict a bound frame at any time; the sprite's
+      // retain is what keeps it from being closed while Pixi can still re-upload
+      // it. The previous pin is released only after the source has been updated.
+      getMotifMock.mockReset();
+      getMotifMock.mockReturnValue(motifWith("A"));
+      const frame0 = { width: 480, height: 480 } as unknown as ImageBitmap;
+      const frame1 = { width: 480, height: 480 } as unknown as ImageBitmap;
+      getFrameMock.mockReset();
+      getFrameMock.mockReturnValueOnce(frame0).mockReturnValueOnce(frame1);
+      retainMock.mockClear();
+      releaseMock.mockClear();
 
-    const sprite = new MotifSprite({ layerId: "L1", motifId: "d1", fpsNum: 30, fpsDen: 1 });
-    sprite.update(view, 0, 5_000_000);
-    expect(retainMock.mock.calls).toEqual([[frame0]]);
-    expect(releaseMock).not.toHaveBeenCalled();
+      const sprite = new MotifSprite({ layerId: "L1", motifId: "d1", fpsNum: 30, fpsDen: 1 });
+      sprite.update(view, 0, 5_000_000);
+      expect(retainMock.mock.calls).toEqual([[frame0]]);
+      expect(releaseMock).not.toHaveBeenCalled();
 
-    sprite.update(view, 1_000_000, 5_000_000); // a later frame, also cached
-    expect(retainMock.mock.calls).toEqual([[frame0], [frame1]]);
-    expect(releaseMock.mock.calls).toEqual([[frame0]]);
+      sprite.update(view, 1_000_000, 5_000_000); // a later frame, also cached
+      expect(retainMock.mock.calls).toEqual([[frame0], [frame1]]);
+      expect(releaseMock.mock.calls).toEqual([[frame0]]);
 
-    sprite.dispose();
-    expect(releaseMock.mock.calls).toEqual([[frame0], [frame1]]);
-    getFrameMock.mockReset();
-    getFrameMock.mockImplementation(() => null);
-  });
+      sprite.dispose();
+      expect(releaseMock.mock.calls).toEqual([[frame0], [frame1]]);
+      getFrameMock.mockReset();
+      getFrameMock.mockImplementation(() => null);
+    });
 
-  it("releases the previous frame even when uploading the next one throws", () => {
-    getMotifMock.mockReset();
-    getMotifMock.mockReturnValue(motifWith("A"));
-    const frame0 = { width: 480, height: 480 } as unknown as ImageBitmap;
-    const frame1 = { width: 480, height: 480 } as unknown as ImageBitmap;
-    getFrameMock.mockReset();
-    getFrameMock.mockReturnValueOnce(frame0).mockReturnValueOnce(frame1);
-    releaseMock.mockClear();
+    it("releases the previous frame even when uploading the next one throws", () => {
+      getMotifMock.mockReset();
+      getMotifMock.mockReturnValue(motifWith("A"));
+      const frame0 = { width: 480, height: 480 } as unknown as ImageBitmap;
+      const frame1 = { width: 480, height: 480 } as unknown as ImageBitmap;
+      getFrameMock.mockReset();
+      getFrameMock.mockReturnValueOnce(frame0).mockReturnValueOnce(frame1);
+      releaseMock.mockClear();
 
-    const sprite = new MotifSprite({ layerId: "L1", motifId: "d1", fpsNum: 30, fpsDen: 1 });
-    sprite.update(view, 0, 5_000_000);
-    vi.spyOn(sprite.sprite.texture.source, "update").mockImplementationOnce(() => { throw new Error("upload failed"); });
-    expect(() => sprite.update(view, 1_000_000, 5_000_000)).toThrow("upload failed");
-    expect(releaseMock.mock.calls).toEqual([[frame0]]);
+      const sprite = new MotifSprite({ layerId: "L1", motifId: "d1", fpsNum: 30, fpsDen: 1 });
+      sprite.update(view, 0, 5_000_000);
+      vi.spyOn(sprite.sprite.texture.source, "update").mockImplementationOnce(() => { throw new Error("upload failed"); });
+      expect(() => sprite.update(view, 1_000_000, 5_000_000)).toThrow("upload failed");
+      expect(releaseMock.mock.calls).toEqual([[frame0]]);
 
-    sprite.dispose();
-    expect(releaseMock.mock.calls).toEqual([[frame0], [frame1]]);
-    getFrameMock.mockReset();
-    getFrameMock.mockImplementation(() => null);
-  });
-
-  it("refreshMotif is a no-op once the sprite is disposed", () => {
-    getMotifMock.mockReset();
-    getMotifMock.mockReturnValue(motifWith("A"));
-    const sprite = new MotifSprite({ layerId: "L1", motifId: "d1", fpsNum: 30, fpsDen: 1 });
-    sprite.dispose();
-    expect(() => sprite.refreshMotif()).not.toThrow();
+      sprite.dispose();
+      expect(releaseMock.mock.calls).toEqual([[frame0], [frame1]]);
+      getFrameMock.mockReset();
+      getFrameMock.mockImplementation(() => null);
+    });
   });
 
   describe("capture recovery", () => {
@@ -469,9 +480,10 @@ describe("MotifSprite.refreshMotif", () => {
         .mockResolvedValueOnce(leaseOf(recovered));
       sprite.update(view, 0, 5_000_000);
       await flush();
+      vi.advanceTimersByTime(MOTIF_DEADLINES.previewRetryMs[0]! - 1);
       for (let tick = 0; tick < 120; tick++) sprite.update(view, 0, 5_000_000);
       expect(acquireLease).toHaveBeenCalledTimes(1);
-      vi.advanceTimersByTime(250);
+      vi.advanceTimersByTime(1);
       sprite.update(view, 0, 5_000_000);
       await flush();
       expect(bound(sprite)).toBe(recovered);
@@ -484,7 +496,10 @@ describe("MotifSprite.refreshMotif", () => {
       sprite.update(view, 0, 5_000_000);
       await flush();
       let attempts = 1;
-      for (const delay of [250, 1_000, 4_000, 4_000]) {
+      // Each listed delay, then the last one again: it caps the backoff.
+      const retries = MOTIF_DEADLINES.previewRetryMs;
+      const cap = retries[retries.length - 1]!;
+      for (const delay of [...retries, cap]) {
         vi.advanceTimersByTime(delay - 1);
         for (let tick = 0; tick < 120; tick++) sprite.update(view, 0, 5_000_000);
         expect(acquireLease).toHaveBeenCalledTimes(attempts);
@@ -495,7 +510,7 @@ describe("MotifSprite.refreshMotif", () => {
       }
       const recovered = bitmap();
       acquireLease.mockResolvedValueOnce(leaseOf(recovered));
-      vi.advanceTimersByTime(4_000);
+      vi.advanceTimersByTime(cap);
       sprite.update(view, 0, 5_000_000);
       await flush();
       expect(bound(sprite)).toBe(recovered);
@@ -577,7 +592,18 @@ describe("MotifSprite.refreshMotif", () => {
       expect(acquireLease.mock.calls[0]![0].contentFrame).toBe(3);
     });
 
-    it("counts outdated holds but not time holding the correct capped content frame", async () => {
+    it("counts an outdated hold: the frames behind its target and the time since it bound", async () => {
+      const first = bitmap();
+      acquireLease.mockResolvedValueOnce(leaseOf(first)).mockReturnValue(new Promise(() => {}));
+      sprite.update(view, 0, 5_000_000, undefined, true);
+      await flush();
+      expect(sprite.playbackSnapshot()).toMatchObject({ boundFrame: 0, lagFrames: 0, heldMs: 0 });
+      vi.advanceTimersByTime(1_000);
+      sprite.update(view, 1_000_000, 5_000_000, undefined, true);
+      expect(sprite.playbackSnapshot()).toMatchObject({ targetFrame: 30, boundFrame: 0, lagFrames: 30, heldMs: 1_000 });
+    });
+
+    it("does not count time holding the correct capped content frame", async () => {
       const capped = motifWith('capped');
       capped.manifest.content_duration_s = 5;
       getMotifMock.mockReturnValue(capped);
@@ -704,7 +730,7 @@ describe("MotifSprite.refreshMotif", () => {
       expect(releaseMock).not.toHaveBeenCalled();
       sprite.update(view, 1_000_000, 5_000_000);
       expect(acquireLease).toHaveBeenCalledTimes(2);
-      vi.advanceTimersByTime(250);
+      vi.advanceTimersByTime(MOTIF_DEADLINES.previewRetryMs[0]!);
       sprite.update(view, 1_000_000, 5_000_000);
       expect(acquireLease).toHaveBeenCalledTimes(3);
     });
@@ -774,6 +800,7 @@ describe("MotifSprite overlay gesture lane", () => {
     bindMotifFrameWorkspace(null);
     resetMotifPreview();
     sharedMotifOverlayCache.clearAll();
+    sharedMotifFrameCache.clearAll();
   });
 
   it("routes gesture frames to the overlay lane, leaving the committed LRU untouched", async () => {
@@ -787,11 +814,14 @@ describe("MotifSprite overlay gesture lane", () => {
     expect(bound(sprite)).toBe(sharedMotifOverlayCache.getFrame(acquireLease.mock.calls[0]![0].cacheKey, 0, 1));
   });
 
-  it("uses the shared LRU exactly as before when no patch is pending", () => {
+  it("uses the shared LRU exactly as before when no patch is pending", async () => {
     sprite = new MotifSprite({ layerId: "L1", motifId: "d1", fpsNum: 30, fpsDen: 1 });
     sprite.update(overlayView, 0, 5_000_000);
     expect(getFrameMock).toHaveBeenCalledTimes(1);
+    expect(acquireLease.mock.calls[0]![0].overlayActive).toBe(false);
+    await settle();
     expect(sharedMotifOverlayCache.size()).toBe(0);
+    expect(sharedMotifFrameCache.size()).toBe(1); // the captured frame is committed content
   });
 
   it("wipes the lane when the gesture ends, keeping the bound frame alive via its pin", async () => {

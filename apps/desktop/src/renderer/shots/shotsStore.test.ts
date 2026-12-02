@@ -538,12 +538,17 @@ describe("invalidateShotSource", () => {
     mocks.shotFloorReportCached.mockResolvedValue(true);
     mocks.analyzeShotsFloor.mockResolvedValue(report([2_000_000]));
     await loadShotDefaults();
+    // m2 was reviewed earlier, so its report is held; the Panel is now on m1.
+    setShotSubject(subject("m2"));
+    await settle();
     setShotSubject(subject("m1"));
     await settle();
+    expect(useShotsStore.getState().reports.has("m2")).toBe(true);
     mocks.shotFloorReportCached.mockClear();
 
     invalidateShotSource("m2");
     await settle();
+    expect(useShotsStore.getState().reports.has("m2")).toBe(false);
     expect(mocks.shotFloorReportCached).not.toHaveBeenCalled();
     expect(useShotsStore.getState().reports.has("m1")).toBe(true);
   });
@@ -564,7 +569,9 @@ describe("the reviewer's two decisions", () => {
     setCandidateAccepted("m1", 2_000_000, true);
     expect([...(useShotsStore.getState().vetoed.get("m1") ?? [])]).toEqual([]);
   });
+});
 
+describe("the detection defaults", () => {
   it("reduces only once the detection defaults are known", async () => {
     mocks.shotFloorReportCached.mockResolvedValue(true);
     mocks.analyzeShotsFloor.mockResolvedValue(report([2_000_000]));

@@ -30,15 +30,27 @@ const m: Manifest = {
 
 describe("canonicalizeProps", () => {
   it("fills defaults + alphabetical key order", () => {
-    expect(Object.keys(canonicalizeProps(m, {}))).toEqual(["color", "mode", "n", "title"]);
+    const out = canonicalizeProps(m, {});
+    expect(Object.keys(out)).toEqual(["color", "mode", "n", "title"]);
+    expect(out).toEqual({ color: "#fff", mode: "a", n: 1, title: "Hi" });
+  });
+
+  it("key order does not follow the input's order", () => {
+    const a = canonicalizeProps(m, { title: "A", n: 2, color: "#000" });
+    const b = canonicalizeProps(m, { color: "#000", n: 2, title: "A" });
+    expect(Object.keys(a)).toEqual(["color", "mode", "n", "title"]);
+    expect(JSON.stringify(a)).toBe(JSON.stringify(b));
   });
 
   it("rejects unknown key", () =>
     expect(() => canonicalizeProps(m, { nope: 1 })).toThrow(MotifPropError));
 
-  it("string max_length is unicode char count", () =>
-    // "abcdef" is 6 unicode chars, max_length is 5 — must throw
-    expect(() => canonicalizeProps(m, { title: "abcdef" })).toThrow());
+  it("string max_length is unicode char count", () => {
+    // Each emoji is one code point but two UTF-16 units, so five of them are
+    // 10 units long and still within max_length 5.
+    expect(canonicalizeProps(m, { title: "😀".repeat(5) }).title).toBe("😀".repeat(5));
+    expect(() => canonicalizeProps(m, { title: "😀".repeat(6) })).toThrow(MotifPropError);
+  });
 
   it("string max_length exact boundary passes", () =>
     expect(canonicalizeProps(m, { title: "abcde" })).toBeTruthy());
@@ -98,7 +110,9 @@ describe("resolveMotifTEndUs", () => {
 
 describe("resolveMotifContentDurationUs", () => {
   it("returns content_duration_s first when set", () => {
-    expect(resolveMotifContentDurationUs({ ...m, content_duration_s: 0.8 }, {})).toBe(800_000);
+    // Both caps compete and lose.
+    const capped = { ...m, content_duration_s: 0.8, max_duration_s: 5, max_duration_prop: "n" };
+    expect(resolveMotifContentDurationUs(capped, { n: 3 })).toBe(800_000);
   });
 
   it("returns max_duration_prop value when set and valid", () => {
@@ -109,21 +123,30 @@ describe("resolveMotifContentDurationUs", () => {
     expect(resolveMotifContentDurationUs({ ...m, max_duration_s: 10 }, {})).toBe(10_000_000);
   });
 
+  it("falls back to max_duration_s when the prop is missing, non-positive or not a number", () => {
+    const withProp = { ...m, max_duration_prop: "n", max_duration_s: 10 };
+    expect(resolveMotifContentDurationUs(withProp, {})).toBe(10_000_000);
+    expect(resolveMotifContentDurationUs(withProp, { n: -3 })).toBe(10_000_000);
+    expect(resolveMotifContentDurationUs(withProp, { n: "x" })).toBe(10_000_000);
+    // Strings and booleans are not coerced, as in the Rust resolver.
+    expect(resolveMotifContentDurationUs(withProp, { n: "6" })).toBe(10_000_000);
+    expect(resolveMotifContentDurationUs(withProp, { n: true })).toBe(10_000_000);
+  });
+
   it("returns null when nothing is set", () => {
     expect(resolveMotifContentDurationUs(m, {})).toBeNull();
   });
 });
 
 describe("BUILTIN_MANIFESTS", () => {
-  it("contains the three generic built-ins and the clipping style's six", () => {
+  it("contains the three generic built-ins and the clipping style's four", () => {
     expect([...BUILTIN_MANIFESTS.keys()].sort()).toEqual(["clipping-headline", "clipping-paper", "clipping-stamp", "clipping-sticker", "countdown", "lower-third", "text-fx"]);
   });
 
-  it("countdown has expected shape", () => {
+  it("countdown's duration cap follows its seconds prop", () => {
     const c = BUILTIN_MANIFESTS.get("countdown")!;
-    expect(c.id).toBe("countdown");
-    expect(c.size).toEqual([480, 480]);
-    expect(c.max_duration_prop).toBe("seconds");
+    expect(resolveMotifMaxDurUs(c, canonicalizeProps(c, { seconds: 12 }))).toBe(12_000_000);
+    expect(resolveMotifMaxDurUs(c, canonicalizeProps(c, { seconds: 30 }))).toBe(30_000_000);
   });
 });
 

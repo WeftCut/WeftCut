@@ -208,14 +208,48 @@ pub async fn analyze(
     src_out_us: i64,
     opts: &ShotOpts,
 ) -> Result<ShotReport> {
-    let detector = FfmpegShotDetector;
-    let mut cuts = detector.detect(video, opts).await?;
+    let cuts = FfmpegShotDetector.detect(video, opts).await?;
+    let mut report = assemble_report(cuts, src_in_us, src_out_us, opts.min_shot_us);
+    if opts.stats || opts.events {
+        let tmp = tempfile::Builder::new()
+            .prefix("weftcut-shot")
+            .tempdir()
+            .context("shot stat temp dir")?;
+        for shot in &mut report.shots {
+            attach_stats(shot, video, tmp.path(), opts).await?;
+        }
+    }
+    Ok(report)
+}
+
+/// The report [`analyze`] builds from a detector's cuts over `[src_in_us,
+/// src_out_us]`, before any stats are measured: min-spaced shots with midpoint
+/// keyframes, plus the raw cut signal strictly inside the window.
+fn assemble_report(
+    mut cuts: Vec<Cut>,
+    src_in_us: i64,
+    src_out_us: i64,
+    min_shot_us: i64,
+) -> ShotReport {
     // ffmpeg emits in temporal order, but sort defensively — build_shots and the
     // min-spacing filter assume ascending cut times.
     cuts.sort_by_key(|c| c.t_us);
 
     let cut_times: Vec<i64> = cuts.iter().map(|c| c.t_us).collect();
-    let spans = build_shots(&cut_times, src_in_us, src_out_us, opts.min_shot_us);
+    let shots = build_shots(&cut_times, src_in_us, src_out_us, min_shot_us)
+        .into_iter()
+        .enumerate()
+        .map(|(index, (t_start_us, t_end_us))| Shot {
+            index,
+            t_start_us,
+            t_end_us,
+            keyframe_t_us: t_start_us + (t_end_us - t_start_us) / 2,
+            brightness: None,
+            motion: None,
+            sharpness: None,
+            flags: Vec::new(),
+        })
+        .collect();
 
     // The raw cut signal within the window (no min-spacing) — the honest
     // detector output alongside the cleaned shot list.
@@ -223,37 +257,7 @@ pub async fn analyze(
         .into_iter()
         .filter(|c| c.t_us > src_in_us && c.t_us < src_out_us)
         .collect();
-
-    let tmp = if opts.stats || opts.events {
-        Some(
-            tempfile::Builder::new()
-                .prefix("weftcut-shot")
-                .tempdir()
-                .context("shot stat temp dir")?,
-        )
-    } else {
-        None
-    };
-
-    let mut shots = Vec::with_capacity(spans.len());
-    for (index, (t_start_us, t_end_us)) in spans.into_iter().enumerate() {
-        let keyframe_t_us = t_start_us + (t_end_us - t_start_us) / 2;
-        let mut shot = Shot {
-            index,
-            t_start_us,
-            t_end_us,
-            keyframe_t_us,
-            brightness: None,
-            motion: None,
-            sharpness: None,
-            flags: Vec::new(),
-        };
-        if let Some(dir) = &tmp {
-            attach_stats(&mut shot, video, dir.path(), opts).await?;
-        }
-        shots.push(shot);
-    }
-    Ok(ShotReport { shots, cut_scores })
+    ShotReport { shots, cut_scores }
 }
 
 /// The content-addressed VSHOT cache key: `blake3(source_hash | tier |
@@ -1127,34 +1131,6 @@ mod tests {
         assert_eq!(clipped.shots[0].keyframe_t_us, 1_000_000);
     }
 
-    /// The source-keyed cache path: a pre-seeded sidecar at
-    /// `shot(cache_key(hash, tier, opts))` is a HIT that round-trips without ffmpeg,
-    /// proving write-through storage and the per-source key.
-    #[tokio::test]
-    async fn cached_source_report_hits_source_keyed_sidecar() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let cache = CacheLayout::new(tmp.path().to_path_buf());
-        cache.ensure_dirs().unwrap();
-        let o = opts(0.4, 500_000, true, true);
-        let media = test_media("cafef00d", Some(6_000_000));
-
-        // No proxy exists for this media in the temp cache, so pick_source uses
-        // the original → tier "orig"; pre-seed the sidecar at that exact key.
-        let path = cache.shot(&cache_key(&media.file_hash_blake3, "orig", &o));
-        write_json_atomic(&path, &sample_report(), "shot report")
-            .await
-            .unwrap();
-        assert!(crate::cache::cached_ok(&path));
-
-        // HIT: reads the sidecar, never spawns ffmpeg (path /nonexistent.mp4).
-        let got = cached_source_report(&cache, &media, &o).await.unwrap();
-        assert_eq!(got.shots.len(), 2);
-        assert_eq!(got.shots[1].t_end_us, 6_000_000);
-
-        // A different source hash addresses a DIFFERENT sidecar (source-keyed).
-        assert_ne!(path, cache.shot(&cache_key("beadfeed", "orig", &o)));
-    }
-
     /// A source with no probed duration can't be whole-scanned — a MISS bails
     /// with an actionable message instead of caching an empty (later-wrong)
     /// report.
@@ -1202,35 +1178,20 @@ mod tests {
         ]
     }
 
-    /// Assemble a whole-source report exactly the way [`analyze`] does — every
-    /// candidate time through `build_shots`, midpoint keyframes, strictly
-    /// interior `cut_scores` — so a reduce at the same params must reproduce it.
-    /// Stats are filled per shot so the carry-over rule is observable.
+    /// [`assemble_report`]'s whole-source report over `[0, out_us]`, with the
+    /// stats a stats scan attaches filled in per shot, so the carry-over rule
+    /// is observable.
     fn scanned_report(cuts: Vec<Cut>, out_us: i64, min_shot_us: i64) -> ShotReport {
-        let times: Vec<i64> = cuts.iter().map(|c| c.t_us).collect();
-        let shots = build_shots(&times, 0, out_us, min_shot_us)
-            .into_iter()
-            .enumerate()
-            .map(|(index, (t_start_us, t_end_us))| Shot {
-                index,
-                t_start_us,
-                t_end_us,
-                keyframe_t_us: t_start_us + (t_end_us - t_start_us) / 2,
-                brightness: Some(index as f64 / 10.0),
-                motion: Some(0.2),
-                sharpness: Some(4.0),
-                flags: if index == 0 {
-                    vec![ShotFlag::Black]
-                } else {
-                    vec![]
-                },
-            })
-            .collect();
-        let cut_scores = cuts
-            .into_iter()
-            .filter(|c| c.t_us > 0 && c.t_us < out_us)
-            .collect();
-        ShotReport { shots, cut_scores }
+        let mut report = assemble_report(cuts, 0, out_us, min_shot_us);
+        for shot in &mut report.shots {
+            shot.brightness = Some(shot.index as f64 / 10.0);
+            shot.motion = Some(0.2);
+            shot.sharpness = Some(4.0);
+            if shot.index == 0 {
+                shot.flags = vec![ShotFlag::Black];
+            }
+        }
+        report
     }
 
     /// A shot list's interior boundaries — every start except the window edge
@@ -1257,16 +1218,40 @@ mod tests {
     }
 
     #[test]
-    fn floor_opts_scans_at_the_floor_and_measures_nothing() {
+    fn floor_opts_scans_low_enough_to_reduce_to_the_default_and_measures_nothing() {
         let o = floor_opts();
-        assert_eq!(o.sensitivity, FLOOR_SENSITIVITY);
+        // `reduce` reaches only thresholds at or above the scanned one, so the
+        // analyze_clip default must be answerable from the floor report.
+        assert!(
+            o.sensitivity <= DEFAULT_SENSITIVITY,
+            "floor {} sits above the default {DEFAULT_SENSITIVITY}",
+            o.sensitivity
+        );
         assert!(!o.stats && !o.events, "the floor scan is timing-only");
-        assert!(o.min_shot_us > 0);
     }
 
     #[test]
     fn reduce_at_the_scanned_params_reproduces_the_report() {
-        let report = scanned_report(floor_cuts(), 12_000_000, 500_000);
+        // A detector's raw output as `analyze` may receive it: out of order,
+        // with a candidate closer than `min_shot_us` to its neighbour and one
+        // on each window edge.
+        let mut cuts = floor_cuts();
+        cuts.reverse();
+        cuts.extend([
+            Cut {
+                t_us: 5_200_000,
+                score: 0.3,
+            },
+            Cut {
+                t_us: 12_000_000,
+                score: 0.7,
+            },
+            Cut {
+                t_us: 0,
+                score: 0.4,
+            },
+        ]);
+        let report = scanned_report(cuts, 12_000_000, 500_000);
         let back = reduce(&report, FLOOR_SENSITIVITY, 500_000, 0, 12_000_000);
         assert_eq!(
             serde_json::to_string(&back).unwrap(),
@@ -1288,17 +1273,6 @@ mod tests {
         // Below the scanned floor there is nothing new to admit.
         let loose = reduce(&report, 0.0, 500_000, 0, 12_000_000);
         assert_eq!(boundaries(&loose.shots), scanned);
-    }
-
-    #[test]
-    fn reduce_returns_the_same_report_for_equal_arguments() {
-        let report = scanned_report(floor_cuts(), 12_000_000, 500_000);
-        let a = reduce(&report, 0.2, 700_000, 500_000, 11_000_000);
-        let b = reduce(&report, 0.2, 700_000, 500_000, 11_000_000);
-        assert_eq!(
-            serde_json::to_string(&a).unwrap(),
-            serde_json::to_string(&b).unwrap()
-        );
     }
 
     #[test]

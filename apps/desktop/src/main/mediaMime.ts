@@ -10,8 +10,8 @@
 /// outright (`createImageBitmap` sniffs bytes, `ImageDecoder` does not), so a
 /// generic type here freezes every animated image to its first frame. Every
 /// image the renderer's animated path decodes therefore needs its real type —
-/// twin of `EXT_MIME` in renderer/render/sprite/animatedImageCache.ts, the
-/// renderer's own fallback when this header is missing or generic.
+/// twin of `EXT_MIME` in shared/tuning.ts, the renderer's own fallback when
+/// this header is missing or generic.
 export function mediaMimeForExt(ext: string): string {
   switch (ext.toLowerCase()) {
     case '.mp4':

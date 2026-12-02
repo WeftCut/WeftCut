@@ -208,8 +208,13 @@ test('the preview zooms about the pointer and pans with no tool armed', async ()
     // has to move the picture.
     await page.keyboard.press('Z')
     await expect.poll(async () => (await box()).width).toBeCloseTo(480, 0)
+    await expect(zoom).toContainText('Fit')
+    const fit = (await box()).width
     await page.mouse.move(cx, cy)
     await page.mouse.wheel(0, -20)
+    // The scroll's nudge has landed before it is the bar the pinch must clear.
+    await expect(zoom).not.toContainText('Fit')
+    await expect.poll(async () => (await box()).width).toBeGreaterThan(fit)
     const scrolled = (await box()).width
     await page.keyboard.press('Z')
     await expect.poll(async () => (await box()).width).toBeCloseTo(480, 0)

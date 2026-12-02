@@ -1,13 +1,20 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import {
+  DEFAULT_IMAGE_DURATION_US,
+  FALLBACK_MEDIA_DURATION_US,
+  MIN_IMAGE_DURATION_US,
+} from "../../shared/tuning";
 import type { LayerSummary, MediaSummary, TrackSummary } from "../ipc";
 import { snapFrameRound } from "../frames";
+import { isMac } from "../platform";
 import { useCompositionAnchorStore } from "../state/compositionAnchorStore";
 import {
   MEDIA_DRAG_CURSOR_OFFSET_PX,
   compositionDragPayload,
   mediaDragPayload,
   mediaDropInvalid,
+  mediaDropSnapAt,
   mediaPlacementDurationUs,
   parseMediaDrag,
   planMediaDrop,
@@ -122,15 +129,24 @@ function track(layers: LayerSummary[], locked = false): TrackSummary {
 
 describe("media drag placement", () => {
   it("uses source duration and the timeline defaults for missing durations", () => {
-    expect(mediaPlacementDurationUs(media())).toBe(3_000_000);
+    expect(mediaPlacementDurationUs(media({ duration_us: 4_200_000 }))).toBe(
+      4_200_000,
+    );
     expect(mediaPlacementDurationUs(media({ duration_us: null }))).toBe(
-      2_000_000,
+      FALLBACK_MEDIA_DURATION_US,
     );
     expect(
       mediaPlacementDurationUs(
         media({ kind: "Image", duration_us: null }),
       ),
-    ).toBe(3_000_000);
+    ).toBe(DEFAULT_IMAGE_DURATION_US);
+  });
+
+  it("keeps an image's probed duration from the minimum up, and places a shorter one as a still", () => {
+    const image = (durationUs: number) =>
+      mediaPlacementDurationUs(media({ kind: "Image", duration_us: durationUs }));
+    expect(image(MIN_IMAGE_DURATION_US)).toBe(MIN_IMAGE_DURATION_US);
+    expect(image(MIN_IMAGE_DURATION_US - 1)).toBe(DEFAULT_IMAGE_DURATION_US);
   });
 
   it("places the pointer a fixed distance inside the ghost", () => {
@@ -179,6 +195,8 @@ describe("media drag placement", () => {
     expect(plan.tStartUs).toBe(2_000_000);
     expect(plan.tEndUs).toBe(5_000_000);
     expect(plan.validity).toBe("valid");
+    // The guide names the exact edge the drop snapped to.
+    expect(plan.snapBoundaryUs).toBe(2_000_000);
   });
 
   it("keeps the unsnapped frame position when tail snap is disabled", () => {
@@ -496,22 +514,24 @@ describe("composition drag placement", () => {
 });
 
 describe("media drop snap guide and Mod override", () => {
-  it("reports the exact clip-edge target and suspends only magnetic snapping", () => {
+  it("Mod held on the event suspends magnetic snapping and keeps the frame grid", () => {
     const target = track([visualLayer("previous", 0, 2_000_000)]);
-    const input = {
-      compositionId: null, track: target, media: mediaDragPayload(media()),
-      pointerXPx: MEDIA_DRAG_CURSOR_OFFSET_PX + 190,
-      pxPerSec: 100, fpsNum: 30, fpsDen: 1,
-      snap: {
-        visibleTracks: [target], links: [],
-        linkByLayerId: new Map<string, string>(),
-        currentTimeUs: 10_000_000, enabled: true, strengthPx: 20,
-      },
+    const setup = {
+      visibleTracks: [target], links: [],
+      linkByLayerId: new Map<string, string>(),
+      enabled: true, strengthPx: 20,
     };
-    const magnetic = planMediaDrop(input);
-    expect(magnetic.snapBoundaryUs).toBe(2_000_000);
-    expect(magnetic.tStartUs).toBe(2_000_000);
-    const bypass = planMediaDrop({ ...input, snap: { ...input.snap, enabled: false } });
+    const planWith = (e: { ctrlKey: boolean; metaKey: boolean }) =>
+      planMediaDrop({
+        compositionId: null, track: target, media: mediaDragPayload(media()),
+        // The pointer puts the start at 1.9 s, inside the 200 ms radius of
+        // the clip edge at 2 s.
+        pointerXPx: MEDIA_DRAG_CURSOR_OFFSET_PX + 190,
+        pxPerSec: 100, fpsNum: 30, fpsDen: 1,
+        snap: mediaDropSnapAt(setup, null, e),
+      });
+    expect(planWith({ ctrlKey: false, metaKey: false }).tStartUs).toBe(2_000_000);
+    const bypass = planWith({ ctrlKey: !isMac, metaKey: isMac });
     expect(bypass.snapBoundaryUs).toBeNull();
     expect(bypass.tStartUs).toBe(1_900_000);
     expect(bypass.tStartUs).toBe(snapFrameRound(bypass.tStartUs, 30, 1));

@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { routeMcpTool, HYBRID_TOOLS, MOTIF_TOOLS } from './mutationTools'
-import { MCP_TOOLS, MCP_TOOL_DEFS } from '../state/mcp-commands'
-import { mergeMcpCatalog } from './mcpCatalog'
-import { MOTIF_TOOL_DEFS } from './motifToolDefs'
+import { MCP_TOOLS } from '../state/mcp-commands'
+import { OPEN_COMPANION } from './companionTool'
+import { handleCallTool } from './server'
 
 describe('routeMcpTool', () => {
   it('routes ported mutations + reads to ts', () => {
@@ -37,12 +37,6 @@ describe('routeMcpTool', () => {
     expect(routeMcpTool('auto_split_by_shot')).toBe('hybrid')
     expect(routeMcpTool('remove_pauses')).toBe('hybrid')
   })
-  it('single-writer invariant: every TS-def tool routes to ts (or hybrid for a TS-owned hybrid), never rust', () => {
-    // No TS-def tool may reach the Rust project writer. Almost all route 'ts';
-    // the TS-owned hybrids route 'hybrid' (HYBRID_TOOLS is consulted first) —
-    // their edits still write through the TS actor, so single-writer holds.
-    for (const t of MCP_TOOLS) expect(routeMcpTool(t), t).toBe(HYBRID_TOOLS.has(t) ? 'hybrid' : 'ts')
-  })
   it('the hybrid tools with a TS-owned def are apply_subtitles, auto_split_by_shot and remove_pauses (the rest are Rust-catalog-sourced)', () => {
     // import_media / synthesize_speech advertise via the Rust catalog, so they
     // are NOT in MCP_TOOLS. The three whose defs are TS-owned — they must merge
@@ -54,30 +48,17 @@ describe('routeMcpTool', () => {
   })
 })
 
-describe('merged ListTools is a clean catalog↔handler bijection', () => {
-  // Simulate a Rust catalog that still advertises TS-executed names — the merge
-  // must stay a duplicate-free union where every name routes to exactly one engine.
-  const rust4a = [...MCP_TOOLS].map((n) => ({ name: n })).concat(
-    [{ name: 'list_motifs' }, { name: 'read_motif' }, { name: 'preview_motif' },
-     { name: 'detect_pauses' }, { name: 'transcribe_clip' }, { name: 'import_media' }, { name: 'apply_subtitles' },
-     { name: 'install_motif' }, { name: 'motif_staleness_report' }, { name: 'acknowledge_motif_staleness' }, { name: 'synthesize_speech' }],
-  )
-  const tsDefs = MCP_TOOL_DEFS.map((d) => ({ name: d.name, description: d.description, inputSchema: d.inputSchema }))
-  const motifDefs = MOTIF_TOOL_DEFS.map((d) => ({ name: d.name, description: d.description, inputSchema: d.inputSchema }))
-  const merged = mergeMcpCatalog(rust4a, [...tsDefs, ...motifDefs])
-
-  it('no duplicate names', () => {
-    const names = merged.map((t) => t.name)
-    expect(new Set(names).size).toBe(names.length)
-  })
-  it('no advertised-but-unhandled / handled-but-unadvertised', () => {
-    const advertised = new Set(merged.map((t) => t.name))
-    for (const n of MCP_TOOLS) expect(advertised.has(n)).toBe(true)   // every ts tool advertised
-    for (const t of merged) {
-      const r = routeMcpTool(t.name)
-      if (r === 'ts') expect(MCP_TOOLS.has(t.name)).toBe(true)
-      if (r === 'hybrid') expect(HYBRID_TOOLS.has(t.name)).toBe(true)
-      if (r === 'motif') expect(MOTIF_TOOLS.has(t.name)).toBe(true)
-    }
+describe('single-writer invariant through the dispatcher', () => {
+  it('every TS-def tool but a TS-owned hybrid is served by the TS actor and never reaches the Rust backend', async () => {
+    // TS-owned hybrids compute in Rust by design; the companion link is the
+    // host's own answer, given before any actor.
+    const owned = [...MCP_TOOLS].filter((t) => !HYBRID_TOOLS.has(t) && t !== OPEN_COMPANION)
+    const touched: string[] = []
+    const backend = new Proxy({}, { get: (_, key) => { touched.push(String(key)); return async () => { throw new Error('the Rust backend was reached') } } })
+    const served: string[] = []
+    const host = { mcpCall: (name: string) => { served.push(name); return { ok: true, result: { content: [] } } } }
+    for (const t of owned) await handleCallTool(backend as never, () => host as never, t, {})
+    expect(served).toEqual(owned)
+    expect(touched).toEqual([])
   })
 })

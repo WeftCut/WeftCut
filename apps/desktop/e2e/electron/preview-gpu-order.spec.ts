@@ -132,6 +132,18 @@ function expectFenceRan(proofs: number | null | undefined, where: string): void 
   ).toBe(0)
 }
 
+/// The walk covers [0, frameCount − 1) and reads every frame of it: none
+/// missing (never in the ring within the hook's per-frame budget), and none
+/// left unwalked when the hook's overall budget ran out. Both budgets are
+/// liveness bounds, not throughput targets.
+function expectEveryFrameRead(run: { checked: number; missing: number }, where: string, detail: string): void {
+  expect(run.missing, `${where} never received ${run.missing} frame(s):\n${detail}`).toBe(0)
+  expect(
+    run.checked,
+    `${where} read ${run.checked} of ${CLIP_META.frameCount - 1} frames — the walk stopped short of the clip:\n${detail}`,
+  ).toBe(CLIP_META.frameCount - 1)
+}
+
 async function runOrderCheck(
   page: Page,
   strategy: 'native' | 'native-copyback' | 'sw',
@@ -223,17 +235,15 @@ function expectConcurrentRunInOrder(r: ConcurrentOrderResult, sessions: number):
     // Per session: the fallback is per frame of each stream, so one session
     // falling back while its siblings fenced is drift this must not bury.
     expectFenceRan(s.readCompletionProofs, `session ${s.index}`)
-    // Short `checked` under contention is a CAPACITY finding, not a reason
-    // to lower the bar — the message carries every session's numbers so the
-    // shortfall can be read directly.
+    // Every session walks the whole clip and receives every frame. The hook's
+    // budgets are liveness bounds: running out of the walk's budget is a
+    // capacity finding, and a frame never received is a dropped frame — the
+    // message carries every session's numbers so either can be read directly.
     expect(
-      s.checked,
-      `session ${s.index} checked only ${s.checked} frames${s.timedOut ? ' (ran out of budget)' : ''} — ${sessions} concurrent sessions did not sustain throughput:\n${reportConcurrent(r)}`,
-    ).toBeGreaterThan(200)
-    expect(
-      s.missing,
-      `session ${s.index} never received ${s.missing} frame(s):\n${reportConcurrent(r)}`,
-    ).toBeLessThan(30)
+      s.timedOut,
+      `session ${s.index} ran out of the walk's budget after ${s.checked + s.missing} frames — ${sessions} concurrent sessions did not walk the clip:\n${reportConcurrent(r)}`,
+    ).toBe(false)
+    expectEveryFrameRead(s, `session ${s.index}`, reportConcurrent(r))
     expect(
       s.mismatches.length,
       `session ${s.index} presented ${s.mismatches.length} frame(s) whose pixels did not match their PTS (reorder under ${sessions}-session contention):\n${reportConcurrent(r)}`,
@@ -367,9 +377,9 @@ test.describe('ffmpeg engine hardware lane preview presents frames in order (Ele
           // eslint-disable-next-line no-console
           console.log(`[preview-gpu-order] hardware lane pool=${poolSize} ->\n` + report(r))
           expect(r.error, `order check errored: ${r.error}`).toBeUndefined()
-          // The clip has 300 frames; a functioning lane reads essentially all of
-          // them. A near-empty run means decode failed, not that order is "fine".
-          expect(r.checked, 'too few frames checked — hardware-lane decode did not run').toBeGreaterThan(200)
+          // Order is only proven over frames that were read: a short walk means
+          // decode failed or dropped, not that order is "fine".
+          expectEveryFrameRead(r, `hardware lane pool=${poolSize}`, report(r))
           expectFenceRan(r.readCompletionProofs, `hardware lane pool=${poolSize}`)
           expect(
             r.mismatches.length,
@@ -601,7 +611,7 @@ test.describe('ffmpeg engine hardware lane preview presents frames in order (Ele
           r.readCompletionProofs ?? null,
           `copy-back run read shared-texture slots — it did not run on the copy-back transport:\n${report(r)}`,
         ).toBeNull()
-        expect(r.checked, 'too few frames checked — copy-back decode did not run').toBeGreaterThan(200)
+        expectEveryFrameRead(r, `copy-back hardware lane (${r.hwLane})`, report(r))
         expect(
           r.mismatches.length,
           `copy-back hardware lane (${r.hwLane}) presented ${r.mismatches.length} frame(s) whose pixels did not match their PTS (reorder):\n${report(r)}`,
@@ -624,7 +634,7 @@ test.describe('ffmpeg engine hardware lane preview presents frames in order (Ele
       // eslint-disable-next-line no-console
       console.log('[preview-gpu-order] software lane (control) ->\n' + report(r))
       expect(r.error, `order check errored: ${r.error}`).toBeUndefined()
-      expect(r.checked, 'too few frames checked — software-lane decode did not run').toBeGreaterThan(200)
+      expectEveryFrameRead(r, 'software lane (control)', report(r))
       expect(
         r.mismatches.length,
         `software lane (control) reordered — harness/clip/reader is suspect, not the GPU path:\n${report(r)}`,

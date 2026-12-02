@@ -108,15 +108,6 @@ describe('one easing vocabulary', () => {
     expect(refusal(call(a, 'update_keyframe', { layer_id: layer, param_key: 'opacity', keyframe_id: mid, smooth: true, easing: { kind: 'Linear' } })).message).toMatch(/smooth sets both sides Auto, which easing would overwrite/)
     expect(refusal(call(a, 'update_keyframe', { layer_id: layer, param_key: 'opacity', keyframe_id: mid, smooth: false })).message).toMatch(/smooth takes only true/)
   })
-
-  it('the deleted tools are not dispatched under their names (ADR 0074)', () => {
-    const a = freshActor()
-    for (const name of ['clear_keyframes', 'smooth_keyframes', 'set_extrapolation', 'set_scale_linked', 'translate_path']) {
-      const r = call(a, name, {})
-      expect(r.ok, name).toBe(false)
-      if (!r.ok) expect(r.error.code, name).toBe('not_found')
-    }
-  })
 })
 
 describe('effects in one call, params as plain values', () => {

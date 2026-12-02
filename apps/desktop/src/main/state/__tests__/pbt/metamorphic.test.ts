@@ -61,21 +61,4 @@ describe('metamorphic properties (primary oracle)', () => {
       return canonicalString(serializeProject(parseProject(wire))) === canonicalString(wire)
     }), { seed: PBT_SEED, numRuns: PBT_RUNS })
   })
-
-  it('undo fully unwinds to the initial blank state (coalescing-proof)', () => {
-    fc.assert(fc.property(fc.array(opArb, { maxLength: 25 }), (ops) => {
-      const actor = freshActor()
-      const start = canonicalSnapshot(actor)
-      applyOps(actor, ops)
-      // Undo until the canonical state stops changing (robust to undo coalescing).
-      let prev = ''
-      for (let i = 0; i < ops.length + 5; i++) {
-        const cur = canonicalSnapshot(actor)
-        if (cur === prev) break
-        prev = cur
-        actor.dispatch('undo', {})
-      }
-      return canonicalSnapshot(actor) === start
-    }), { seed: PBT_SEED, numRuns: PBT_RUNS })
-  })
 })

@@ -104,12 +104,6 @@ describe('merge_captions', () => {
 })
 
 describe('the caption family over MCP (ticket 14)', () => {
-  it('has no restyle_captions: a caption look is a token edit plus restyle_to_taste', () => {
-    const { a } = captioned()
-    const r = call(a, 'restyle_captions', { font_size_px: 40 })
-    expect(!r.ok && r.error.code).toBe('not_found')
-  })
-
   it('apply_transcripts answers the cue ids in time order', () => {
     const { a, ids } = captioned()
     const gen = seededGen()
@@ -150,7 +144,7 @@ describe('correct_caption_text { script }', () => {
       call(a, 'correct_caption_text', { script: 'Hello Wicked Media.\nWe make videos every day.' }))
     expect(out.changed).toBe(out.changes.length)
     expect(out.changes[0]).toEqual({ layer_id: ids[0], before: 'hello wicked media', after: expect.stringContaining('Wicked Media') })
-    expect(out.match_ratio).toBeGreaterThanOrEqual(0.5)
+    expect(out.match_ratio, 'every caption word is in the script').toBe(1)
     const after = spans(a, ids)
     expect(after.map(([s, e]) => [s, e])).toEqual(before.map(([s, e]) => [s, e]))
     expect(root(a.snapshot()).tracks.flatMap((t) => t.layers).filter((l) => l.params.kind === 'Text')).toHaveLength(3)

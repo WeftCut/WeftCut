@@ -3,7 +3,8 @@ import { assertMotifLimits, fitsMotifFrame, fitsMotifTexture, MOTIF_LIMITS } fro
 
 describe('Motif limits', () => {
   it('are the native core\'s values', () => {
-    // LANDMINE: twin of the test in `native/src/motif_limits.rs`; change both.
+    // The constants of `native/src/motif_limits.rs`; an addon built with other
+    // values is refused when main loads it (`assertMotifLimits`).
     expect(MOTIF_LIMITS).toEqual({
       maxDimension: 8192,
       maxFrameBytes: 256 * 1024 * 1024,

@@ -29,7 +29,7 @@ function tsHostStub() {
     statPath: () => ({ kind: 'file' as const, readable: true }),
     snapshotComposition: () => root(actor.snapshot()),
   }
-  return { actor, mcpCall: (name: string, argsJson: string) => actor.mcpCall(name, argsJson), hybridDeps, mediaImporter: createMediaImporter(hybridDeps), handleInvoke: async () => null, start: () => {}, stop: () => {}, beginAgentSessionSlot: () => {},
+  return { actor, mcpCall: (name: string, argsJson: string) => actor.mcpCall(name, argsJson), hybridDeps, mediaImporter: createMediaImporter(hybridDeps), handleInvoke: async () => null, start: () => {}, stop: () => {},
     // Every source holds its bytes unless a test says otherwise.
     poolFiles: { settle: vi.fn(async () => 'present') } } as any
 }
@@ -88,26 +88,19 @@ describe('handleCallTool flip routing', () => {
     const layers = root(ts.actor.snapshot()).tracks.reduce((n: number, t: any) => n + t.layers.length, 0)
     expect(layers).toBe(1)
   })
-  it('routes synthesize_speech through the hybrid (not blocked)', async () => {
-    // synthesize_speech is a hybrid; it must NOT be rejected with -32600.
-    // The fake synthesizeSpeechCompute returns '{}'  (no media_item)
-    // so the arm throws an actor-write error — but NOT a -32600 blocked rejection.
+  it('routes synthesize_speech through the hybrid: compute synthesizes once, the actor places the voiceover', async () => {
     const ts = tsHostStub()
-    // An incomplete call is refused BEFORE compute, as an isError result naming
-    // the field — the argument gate the error-channel change added.
-    const refused = await handleCallTool(fakeBackend(async () => '{}'), () => ts, 'synthesize_speech', { text: 'hi' }) as { isError?: boolean; content: Array<{ text: string }> }
-    expect(refused.isError).toBe(true)
-    expect(refused.content[0].text).toContain('`voice`')
-    expect(ts.hybridDeps.compute.synthesizeSpeechCompute).not.toHaveBeenCalled()
-    const result = await handleCallTool(fakeBackend(async () => '{}'), () => ts, 'synthesize_speech', { text: 'hi', voice: 'alloy' })
-      .then((v) => ({ ok: true as const, v }), (e: Error) => ({ ok: false as const, e }))
-    // Must NOT have been rejected with code -32600 (that is the blocked path).
-    if (!result.ok) {
-      expect((result.e as { code?: number }).code).not.toBe(-32600)
-    }
-    // The hybrid path was entered (compute was called even though it returned '{}'
-    // which causes a downstream throw; what matters is -32600 is not raised).
-    expect(ts.hybridDeps.compute.synthesizeSpeechCompute).toHaveBeenCalled()
+    const VO = '00000000-0000-0000-0000-0000000000bb'
+    ts.hybridDeps.compute.synthesizeSpeechCompute.mockResolvedValue(JSON.stringify({ media_item: mediaItemTemplate(VO, 'Audio', 1_000_000, true), duration_us: 1_000_000, cached: false }))
+    const out = await handleCallTool(fakeBackend(async () => { throw new Error('rust must not be called') }), () => ts, 'synthesize_speech', { text: 'hi', voice: 'alloy' }) as { isError?: boolean; content: Array<{ text: string }> }
+    expect(out.isError, out.content[0].text).toBeFalsy()
+    expect(ts.hybridDeps.compute.synthesizeSpeechCompute).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(ts.hybridDeps.compute.synthesizeSpeechCompute.mock.calls[0][0])).toMatchObject({ text: 'hi', voice: 'alloy' })
+    const placed = JSON.parse(out.content[0].text) as { layer_id: string; media_id: string }
+    expect(placed.media_id).toBe(VO)
+    expect(ts.actor.snapshot().media_pool[VO]).toBeTruthy()
+    const layer = root(ts.actor.snapshot()).tracks.flatMap((t: any) => t.layers).find((l: any) => l.id === placed.layer_id)
+    expect(layer).toMatchObject({ params: { kind: 'Audio', media: VO, role: 'voiceover' } })
   })
   it('routes import_media through the hybrid (TS-write), returning one media record per path', async () => {
     const ts = tsHostStub()
@@ -161,13 +154,6 @@ describe('handleCallTool flip routing', () => {
     expect(JSON.parse(spy.mock.calls[0][1]).peaks_path).toBe('C:/cache/fx/abc.peaks')
     await handleCallTool(fakeBackend(spy), () => ts, 'detect_pauses', { layer_id: layerId })
     expect(JSON.parse(spy.mock.calls[1][1]).peaks_path).toBeNull()
-  })
-  it('begins work through the session service when the host provides it', async () => {
-    const ts = tsHostStub()
-    const begin = vi.fn(() => ({ id: 'session' }))
-    ;(ts as any).agent = { begin, snapshot: () => ({ session: null, sessions: [] }), locked: () => true }
-    await handleCallTool(fakeBackend(async () => { throw new Error('rust must not be called') }), () => ts, 'begin_agent_session', { reason: 'cleanup' })
-    expect(begin).toHaveBeenCalledWith('cleanup', { lock: undefined, force: false })
   })
   // ADR 0036: transcribe_clip selects by user preference THEN availability.
   // The host injects the stored preferred engine as the SOFT `preferred_backend`

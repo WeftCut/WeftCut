@@ -179,6 +179,12 @@ describe("transition selection (mutually exclusive with layer selection)", () =>
     setTransitionSelection("tr-1");
     clearTransitionSelection();
     expect(transitionIdOf(currentSelection())).toBeNull();
+
+    // A selection of another kind was never the chip's to clear.
+    setMediaSelection("media-1");
+    const media = currentSelection();
+    clearTransitionSelection();
+    expect(currentSelection()).toBe(media);
   });
 
   it("retainTransitionSelection drops a vanished id and keeps a surviving one", () => {

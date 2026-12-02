@@ -202,8 +202,10 @@ mod tests {
         assert_eq!(spacing_us(12), 1_024_000_000);
     }
 
+    // The cache hit is `cache_hit_refreshes_stale_mtime`'s: it answers with no
+    // source at all.
     #[tokio::test]
-    async fn extract_then_cache_hit() {
+    async fn extract_writes_a_tile_at_the_canonical_height() {
         if !ffmpeg_available() {
             eprintln!("ffmpeg not on PATH — skipping filmstrip smoke");
             return;
@@ -231,28 +233,21 @@ mod tests {
         .await
         .expect("first extract");
         assert!(cached_ok(&p1));
-        let len_before = tokio::fs::metadata(&p1).await.unwrap().len();
-
-        // Second call should hit the disk cache (path returned without
-        // re-running ffmpeg). We can't directly observe "didn't run ffmpeg"
-        // but we can observe the file is unchanged.
-        let p2 = extract_tile(
-            &cache,
-            TileSource {
-                path: &video,
-                tag: crate::cache::FilmstripSrc::Orig,
-                original: None,
-            },
-            "filmstrip-test",
-            Some(2_000_000),
-            2,
-            1,
-        )
-        .await
-        .expect("cached extract");
-        assert_eq!(p1, p2);
-        let len_after = tokio::fs::metadata(&p2).await.unwrap().len();
-        assert_eq!(len_before, len_after);
+        assert_eq!(
+            p1,
+            cache.filmstrip_tile("filmstrip-test", crate::cache::FilmstripSrc::Orig, 2, 1)
+        );
+        let probed = StdCommand::new(crate::ffmpeg::ffprobe_path())
+            .args(["-v", "error", "-select_streams", "v:0"])
+            .args(["-show_entries", "stream=height", "-of", "csv=p=0"])
+            .arg(&p1)
+            .output()
+            .expect("spawn ffprobe");
+        assert_eq!(
+            String::from_utf8_lossy(&probed.stdout).trim(),
+            FILMSTRIP_TILE_HEIGHT.to_string(),
+            "the tile is scaled to the canonical height"
+        );
     }
 
     #[tokio::test]

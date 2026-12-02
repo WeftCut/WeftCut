@@ -1,5 +1,5 @@
-import { test, expect, _electron as electron, type Page } from '@playwright/test'
-import { GL_SWITCHES, launchApp, MAIN, newProject, tmpDir } from './helpers/driver'
+import { test, expect, type Page } from '@playwright/test'
+import { launchApp, newProject, tmpDir } from './helpers/driver'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
@@ -21,15 +21,6 @@ const layerCount = (s: Summary) => rootOf(s).tracks.reduce((n, t) => n + t.layer
 const motifLayers = (s: Summary) =>
   rootOf(s).tracks.flatMap((t) => t.layers).filter((l) => l.params.kind === 'Motif')
 
-// Parse the `[mcp] connect: {…}` line the host logs in unpackaged runs (mcp/index.ts).
-function parseConnect(line: string): { url: string; token: string } | null {
-  const m = line.match(/\[mcp\] connect: (\{.*\})/)
-  if (!m) return null
-  const cfg = JSON.parse(m[1]) as { mcpServers: { weftcut: { url: string; headers: { Authorization: string } } } }
-  const s = cfg.mcpServers.weftcut
-  return { url: s.url, token: s.headers.Authorization.replace(/^Bearer /, '') }
-}
-
 test('TS actor: renderer add_motif (no track) lands a Motif layer + undo/redo', async () => {
   const ws = tmpDir('wc-motif-flip-')
   const { app, page } = await launchApp()
@@ -47,7 +38,7 @@ test('TS actor: renderer add_motif (no track) lands a Motif layer + undo/redo', 
     const motifs = motifLayers(afterAdd)
     expect(motifs.length).toBe(1)
     // The catalog resolved the built-in countdown (id stamped into the layer params).
-    expect(motifs[0]!.params.motif_id ?? 'countdown').toBe('countdown')
+    expect(motifs[0]!.params.motif_id).toBe('countdown')
 
     // It is a recorded mutation: undo removes the layer, redo restores it.
     await invoke(page, 'project_undo')
@@ -61,27 +52,16 @@ test('TS actor: renderer add_motif (no track) lands a Motif layer + undo/redo', 
 
 test('TS actor: MCP add_layers returns the layer id + the summary reflects a Motif layer', async () => {
   const ws = tmpDir('wc-motif-mcp-')
-  // Raw electron.launch (not launchApp): the stdout listener for the
-  // `[mcp] connect:` log line must attach synchronously right after launch,
-  // before firstWindow resolves — launchApp awaits firstWindow internally and
-  // the listener misses the line. Still boot over an isolated userData.
-  const userDataDir = tmpDir('wc-motif-mcp-userdata-')
-  let connect: { url: string; token: string } | null = null
-  const app = await electron.launch({
-    args: [...GL_SWITCHES, `--user-data-dir=${userDataDir}`, MAIN],
-    env: { ...process.env, WEFTCUT_SUPPRESS_ELEVATION_NOTICE: '1' } as Record<string, string>,
-  })
-  app.process().stdout!.on('data', (b: Buffer) => { const c = parseConnect(b.toString()); if (c) connect = c })
+  const { app, page } = await launchApp()
   try {
-    const page = await app.firstWindow({ timeout: 60_000 })
-    await page.waitForLoadState('domcontentloaded')
     await page.waitForFunction(() => !!(window as any).api?.backend?.invoke, undefined, { timeout: 30_000 })
     // Create a project and enter the editor, as the user would: MCP project
     // tools refuse while the app is on its start screen.
     await newProject(page, { parentFolder: ws, name: 'motif-mcp', canvas: { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1 } })
 
-    await expect.poll(() => connect, { timeout: 15_000 }).not.toBeNull()
-    const transport = new StreamableHTTPClientTransport(new URL(connect!.url), { requestInit: { headers: { Authorization: `Bearer ${connect!.token}` } } })
+    // The endpoint and token as the app itself reports them to its own UI.
+    const info = (await page.evaluate(() => (window as any).api.mcp.getInfo())) as { url: string; bearer_token: string }
+    const transport = new StreamableHTTPClientTransport(new URL(info.url), { requestInit: { headers: { Authorization: `Bearer ${info.bearer_token}` } } })
     const client = new Client({ name: 'e2e', version: '0.0.0' })
     await client.connect(transport)
     try {

@@ -691,7 +691,7 @@ describe('MotifFrameJobs: failures', () => {
     expect(resources.released).toBe(2);
   });
 
-  it('a live write failure reaches neither the display nor a later request', async () => {
+  it('a live write failure does not reach the display and is reported once', async () => {
     const h = harness(); const failure = new MotifError('disk', 'disk full');
     h.writer.encoded.mockRejectedValueOnce(failure);
     const display = h.display(1);
@@ -699,5 +699,22 @@ describe('MotifFrameJobs: failures', () => {
     await h.captures[0]!.lease();
     await expect(display.result).resolves.toMatchObject({ kind: 'texture' });
     await vi.waitFor(() => expect(h.session.liveWriteFailed).toHaveBeenCalledExactlyOnceWith(failure));
+  });
+
+  it('a request waiting on a live write that fails captures the frame again', async () => {
+    const h = harness(); const failure = new MotifError('disk', 'disk full');
+    const write = deferred();
+    h.writer.encoded.mockReturnValueOnce(write.promise);
+    const first = h.display(1);
+    await h.queued(1);
+    await h.captures[0]!.lease();
+    await first.result;
+    await vi.waitFor(() => expect(h.writer.encoded).toHaveBeenCalledOnce());
+    // Past its lease, the job's write decides what this request gets.
+    const late = h.display(2);
+    write.reject(failure);
+    await h.queued(2);
+    await h.captures[1]!.lease();
+    await expect(late.result).resolves.toEqual({ kind: 'texture', key: 'copy-2', token: 't', persisted: false });
   });
 });

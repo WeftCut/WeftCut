@@ -39,5 +39,8 @@ describe('application resource intent', () => {
   it('restores automatic machine defaults without accepting internal allocation fields', () => {
     expect(patchResourcePolicy({ ...DEFAULT_RESOURCE_POLICY, memory_mib: 8192 }, null)).toEqual(DEFAULT_RESOURCE_POLICY);
     expect(resolveResourcePolicy({ ...DEFAULT_RESOURCE_POLICY, memory_mib: 6144 }, 8192, 4).memory_mib).toBe(6144);
+    for (const internal of [{ cache_mib: 512 }, { work_mib: 512 }]) {
+      expect(() => patchResourcePolicy(DEFAULT_RESOURCE_POLICY, internal)).toThrow();
+    }
   });
 });

@@ -1,7 +1,8 @@
 // The empirical performance numbers of the Motif frame path, each with its
 // default and the range an override may take (docs/motifs.md#tuning), and the
-// protocol deadlines, which are not overridable. Correctness values (sizes,
-// formats, markers) live in `limits.ts`, `frameMarker.ts` and the native core.
+// protocol deadlines and bookkeeping caps, which are not overridable.
+// Correctness values (sizes, formats, markers) live in `limits.ts`,
+// `frameMarker.ts` and the native core.
 // Main resolves the overrides once (`src/main/motif/tuning.ts`) and hands the
 // result to every process that runs Motif code.
 
@@ -258,3 +259,8 @@ const deadlines = {
   storeReplaceBackoffMs: 10,
 }
 export const MOTIF_DEADLINES: Readonly<typeof deadlines> = Object.freeze(deadlines)
+
+/** Lanes (`motifId` + `contentHash`) the capture's lane policy remembers as
+ * failed, and as on probation, each. Drafts churn lane keys on every edit, so
+ * both sets are bounded FIFO. */
+export const LANE_CAP = 128

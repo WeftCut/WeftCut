@@ -3,6 +3,7 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayerSummary } from "../ipc";
 import { LAYER_PREVIEW_MIN_PX } from "./geometry";
+import { timelineLayerTheme } from "./layerTheme";
 import { FILMSTRIP_KIND } from "./tileEngine/FilmstripTileProducer";
 import { tileEngine } from "./tileEngine/TileEngine";
 import { TimelineVisualPreview } from "./TimelineVisualPreview";
@@ -284,9 +285,18 @@ describe("TimelineVisualPreview", () => {
       />,
     );
 
-    expect(getByTestId("timeline-visual-preview").getAttribute("style")).toContain(
-      "background-color: rgb(26, 34, 45)",
+    // jsdom serialises a colour as rgb(), so both sides go through a probe
+    // element to compare like with like.
+    const cssColor = (color: string) => {
+      const probe = document.createElement("div");
+      probe.style.backgroundColor = color;
+      return probe.style.backgroundColor;
+    };
+    const preview = getByTestId("timeline-visual-preview");
+    expect(preview.style.backgroundColor).toBe(
+      cssColor(timelineLayerTheme("VideoClip", videoLayer.color_hint).surface),
     );
+    expect(preview.getAttribute("style")).not.toContain(cssColor(videoLayer.color_hint));
   });
 
   it("treats color alpha as the same 0-255 channel used by the compositor", () => {

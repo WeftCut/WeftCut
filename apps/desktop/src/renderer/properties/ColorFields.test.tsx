@@ -106,9 +106,6 @@ function stopwatchOf(section: HTMLElement): HTMLButtonElement {
   return btn as HTMLButtonElement;
 }
 
-/// The debounced commit both paths share.
-const COMMIT_DEBOUNCE_MS = 250;
-
 describe("the Color section's fill row", () => {
   it.each(["clip", "track"])("keeps %s-locked properties readable and expandable but disables edits", async (lock) => {
     const track = trackWith(colorParams(stat(RED)));
@@ -145,7 +142,7 @@ describe("the Color section's fill row", () => {
     try {
       const { swatch } = renderPanel(colorParams(stat(RED)));
       fireEvent.change(swatch, { target: { value: "#00ff00" } });
-      act(() => { vi.advanceTimersByTime(COMMIT_DEBOUNCE_MS); });
+      act(() => { vi.runOnlyPendingTimers(); });
       expect(updateLayerParams).toHaveBeenCalledWith("layer-1", { kind: "Color", color: GREEN });
       expect(updateLayerParamTrack).not.toHaveBeenCalled();
     } finally {
@@ -177,7 +174,7 @@ describe("the Color section's fill row", () => {
     try {
       const { swatch } = renderPanel(colorParams(keyedColor), 500_000);
       fireEvent.change(swatch, { target: { value: "#0000ff" } });
-      act(() => { vi.advanceTimersByTime(COMMIT_DEBOUNCE_MS); });
+      act(() => { vi.runOnlyPendingTimers(); });
       expect(updateLayerParams).not.toHaveBeenCalled();
       expect(updateLayerParamTrack).toHaveBeenCalledTimes(1);
       const [, paramKey, next] = vi.mocked(updateLayerParamTrack).mock.calls[0]!;
@@ -197,7 +194,8 @@ describe("the Color section's fill row", () => {
       for (const v of ["#010000", "#020000", "#030000"]) {
         fireEvent.change(swatch, { target: { value: v } });
       }
-      act(() => { vi.advanceTimersByTime(COMMIT_DEBOUNCE_MS); });
+      expect(updateLayerParams).not.toHaveBeenCalled();
+      act(() => { vi.runOnlyPendingTimers(); });
       expect(updateLayerParams).toHaveBeenCalledTimes(1);
       expect(updateLayerParams).toHaveBeenCalledWith("layer-1", { kind: "Color", color: { r: 3, g: 0, b: 0, a: 255 } });
     } finally {
@@ -228,7 +226,7 @@ describe("the Text section's colour row", () => {
       const section = screen.getByRole("region", { name: "Text" });
       const swatch = within(section).getByLabelText("Color") as HTMLInputElement;
       fireEvent.change(swatch, { target: { value: "#0000ff" } });
-      act(() => { vi.advanceTimersByTime(COMMIT_DEBOUNCE_MS); });
+      act(() => { vi.runOnlyPendingTimers(); });
       expect(updateLayerParamTrack).toHaveBeenCalledTimes(1);
       const [, paramKey] = vi.mocked(updateLayerParamTrack).mock.calls[0]!;
       expect(paramKey).toBe("color");
@@ -252,7 +250,7 @@ describe("the Text section's colour row", () => {
       );
       const section = screen.getByRole("region", { name: "Text" });
       fireEvent.change(within(section).getByLabelText("Color"), { target: { value: "#00ff00" } });
-      act(() => { vi.advanceTimersByTime(COMMIT_DEBOUNCE_MS); });
+      act(() => { vi.runOnlyPendingTimers(); });
       expect(updateLayerParams).toHaveBeenCalledWith("layer-1", { kind: "Text", color: GREEN });
     } finally {
       vi.useRealTimers();

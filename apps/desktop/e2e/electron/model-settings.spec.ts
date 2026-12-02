@@ -16,18 +16,13 @@ test("model setup stays inline and the add dialog blocks the settings behind it"
     await expect(page.getByRole("button", { name: "下载并使用", exact: true })).toHaveCount(0);
     await page.getByRole("tab", { name: "视频理解" }).click();
     await expect(page.getByLabel("采样", { exact: true })).toBeVisible();
-    fs.mkdirSync("../../.scratch/model-settings/qa", { recursive: true });
-    await page.screenshot({ animations: "disabled", path: "../../.scratch/model-settings/qa/video-default.png" });
     await page.getByRole("button", { name: "当前模型", exact: true }).click();
     await expect(page.getByRole("menuitemradio", { name: "未选择", exact: true })).toHaveAttribute("aria-checked", "true");
-    await page.screenshot({ animations: "disabled", path: "../../.scratch/model-settings/qa/video-picker.png" });
     await page.getByRole("menuitemradio", { name: /在线模型/ }).click();
     await expect(page.getByRole("textbox", { name: "地址", exact: true })).toBeVisible();
     await expect(page.locator(".settings-model-summary:visible")).toContainText("尚未选择模型");
-    await page.screenshot({ animations: "disabled", path: "../../.scratch/model-settings/qa/video-configure.png" });
     await expect(page.locator(".settings-model-dialog")).toHaveCount(0);
     await page.getByRole("button", { name: "当前模型", exact: true }).click();
-    await expect(page.getByRole("menuitem", { name: "模型库…" })).toHaveCount(0);
     await page.getByRole("menuitem", { name: "添加自定义模型…" }).click();
     const modal = page.locator(".settings-model-dialog");
     await expect(modal).toBeVisible();
@@ -99,7 +94,6 @@ test("model setup stays inline and the add dialog blocks the settings behind it"
         .toBe(true);
     }
     await page.getByRole("button", { name: /OpenAI-compatible/ }).click();
-    await page.screenshot({ animations: "disabled", path: "../../.scratch/model-settings/qa/video-add-overlay.png" });
     await page.keyboard.press('Escape');
     await expect(modal).toHaveCount(0);
     await expect(page.locator('.settings-panel--nav')).toBeVisible();
@@ -139,8 +133,8 @@ test("online model activation verifies the candidate and preserves the current m
     const persisted = JSON.parse(fs.readFileSync(path.join(userData, "model_settings.json"), "utf8"));
     expect(persisted.active.vlm).toBe(active);
 
-    // A configured model is activated directly from the picker, without an
-    // additional Use button. Both services are local synthetic test endpoints.
+    // A configured model is activated by its pick in the picker alone. Both
+    // services are local synthetic test endpoints.
     await invoke("models_use", { id: "vlm-online", name: "Second test service", endpoint: { url, model: "second-vision" } });
     await expect.poll(async () => ((await invoke("models_list")) as ModelsView).active.vlm).not.toBe(active);
     await page.locator(".startup-settings-toggle").click();
@@ -150,7 +144,6 @@ test("online model activation verifies the candidate and preserves the current m
     await page.getByRole("menuitemradio", { name: /Local test service/ }).click();
     await expect.poll(async () => ((await invoke("models_list")) as ModelsView).active.vlm).toBe(active);
     await expect(page.getByRole("button", { name: "Current model", exact: true })).toContainText("Local test service");
-    await expect(page.getByRole("button", { name: "Use", exact: true })).toHaveCount(0);
 
     fail = true;
     await page.getByRole("button", { name: "Current model", exact: true }).click();

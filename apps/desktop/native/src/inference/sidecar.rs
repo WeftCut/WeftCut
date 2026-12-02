@@ -168,10 +168,6 @@ mod tests {
             }
             other => panic!("expected Exit, got {other:?}"),
         }
-    }
-
-    #[test]
-    fn signal_kill_is_an_exit_with_no_code() {
         // A child killed by a signal reports `status.code() == None`.
         assert!(matches!(
             exit_result(false, None, b"killed"),

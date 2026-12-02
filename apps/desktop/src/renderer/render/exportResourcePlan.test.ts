@@ -1,26 +1,28 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildExportResourcePlans, peakDecoderMiB, prepareExportResourcePlans } from './exportResourcePlan';
-import { exportDecoderMiB, minimumExportFrames, type ExportResourceBlock } from '../../shared/export-resources';
+import { EXPORT_FRAME_WINDOW, exportDecoderMiB, minimumExportFrames, type ExportResourceBlock } from '../../shared/export-resources';
 import type { MediaSummary, ProjectSummary } from '../ipc';
 import type { ExportDecodeRouting } from './exportDecodeRouting';
 import { hydrateResourceAllocation, resolveResourcePolicy, DEFAULT_RESOURCE_POLICY } from '../../shared/resource-policy';
 
 describe('export working-set plans', () => {
   it('fits the real 2304 MiB Main10 target by reducing dispatch, retaining private surfaces and quality', () => {
+    // The working allowance a 2304 MiB memory target admits.
+    const workMiB=resolveResourcePolicy({...DEFAULT_RESOURCE_POLICY,memory_mib:2304}).work_mib;
     const minimumFrames=minimumExportFrames({codec:'avc1.6e0028',codedWidth:1920,codedHeight:1080});
     expect(minimumFrames).toBe(12);
     const plans=buildExportResourcePlans({readbackFrames:1,readbackFrameBytes:0,sources:{a:{width:1920,height:1080,tenBit:true,minimumFrames}},
       clips:[{key:'a',mediaId:'a',start:0,end:100}],workerMiB:191,encoderMiB:192,motifBufferBytes:0});
-    expect(plans[0]!.memoryMiB).toBeGreaterThan(921);
-    expect(plans.at(-1)!.memoryMiB).toBeLessThanOrEqual(921);
+    expect(plans[0]!.memoryMiB).toBeGreaterThan(workMiB);
+    expect(plans.at(-1)!.memoryMiB).toBeLessThanOrEqual(workMiB);
     expect(plans.at(-1)!.frameWindows.a).toBe(12);
     expect(plans.at(-1)!.memoryMiB).toBe(191+192+exportDecoderMiB(1920,1080,true,12));
   });
   it('retains the shipping window when coded level or codec does not establish a smaller bound', () => {
     for (const codec of ['avc1.640033','av01.0.08M.08','hvc1.1.6.L120','avc1','avc1.6400ff']) {
-      expect(minimumExportFrames({codec,codedWidth:640,codedHeight:360})).toBe(24);
+      expect(minimumExportFrames({codec,codedWidth:640,codedHeight:360})).toBe(EXPORT_FRAME_WINDOW);
     }
-    expect(minimumExportFrames({codec:'avc1.640028'})).toBe(24);
+    expect(minimumExportFrames({codec:'avc1.640028'})).toBe(EXPORT_FRAME_WINDOW);
   });
   it('counts simultaneous decode identities, sharing one phase and releasing at exact cuts', () => {
     const a={key:'a:0',mediaId:'a',start:0,end:10};
@@ -31,8 +33,9 @@ describe('export working-set plans', () => {
   it('reduces Motif concurrency and buffering without reducing per-frame working memory', () => {
     const plans=buildExportResourcePlans({readbackFrames:1,readbackFrameBytes:0,sources:{},clips:[],workerMiB:335,encoderMiB:192,
       motifBufferBytes:144*1048576,motifFrameBytes:16*1048576,captureMiB:175});
-    expect(plans[0]!.memoryMiB).toBeGreaterThan(921);
-    const minimum=plans.at(-1)!;
+    const fullest=plans[0]!, minimum=plans.at(-1)!;
+    expect(fullest.motifFrames).toBeGreaterThan(minimum.motifFrames!);
+    expect(fullest.motifBufferBytes).toBe(144*1048576);
     expect(minimum.motifFrames).toBe(1);
     expect(minimum.motifBufferBytes).toBe(16*1048576);
     expect(minimum.memoryMiB).toBe(207+192+175);

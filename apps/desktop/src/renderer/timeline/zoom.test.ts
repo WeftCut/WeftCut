@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_PX_PER_SEC, MIN_PX_PER_SEC_FLOOR } from "./geometry";
+import {
+  MAX_PX_PER_SEC,
+  MIN_PX_PER_SEC_FLOOR,
+  MIN_TIMELINE_SECONDS,
+} from "./geometry";
 import {
   KEYBOARD_ZOOM_FACTOR,
   fitPxPerSec,
@@ -18,7 +22,8 @@ describe("fitPxPerSec", () => {
   // Short projects still get an editing surface rather than a five-second
   // strip, so the fit is against MIN_TIMELINE_SECONDS, not the real duration.
   it("never fits closer than the minimum timeline span", () => {
-    expect(fitPxPerSec(1000, 2_000_000)).toBe(100); // 10 s, not 2 s
+    const shortProjectUs = (MIN_TIMELINE_SECONDS / 5) * 1_000_000;
+    expect(fitPxPerSec(1000, shortProjectUs)).toBe(1000 / MIN_TIMELINE_SECONDS);
   });
 
   // A lane that has never laid out measures 0, and minus the sticky header

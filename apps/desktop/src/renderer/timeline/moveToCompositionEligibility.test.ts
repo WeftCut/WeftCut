@@ -250,17 +250,9 @@ describe("moveDestinations", () => {
     ]);
   });
 
-  // The root is an ordinary destination, and the one this gesture exists for:
-  // carrying a clip back out of a Group and into the film.
-  it("offers the root to a selection inside a Group", () => {
-    seed(nested(), G1);
-    setLayerSelection("inner-a", ["inner-a"]);
-    const root = moveDestinations(t).find((d) => d.compositionId === ROOT_ID);
-    expect(root?.state).toBe("eligible");
-  });
-
   // Present and greyed, never absent: a row that says "already here" tells the
-  // user where they are, and a missing one teaches nothing.
+  // user where they are, and a missing one teaches nothing. The root stays
+  // eligible: carrying a clip back out of a Group is what this gesture is for.
   it("keeps the selection's own composition in the list, marked already_there", () => {
     seed(nested(), G1);
     setLayerSelection("inner-a", ["inner-a"]);

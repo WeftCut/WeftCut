@@ -29,7 +29,6 @@ interface CaptureDiagnostics { lanes: { motifId: string; captures: number }[] }
 const contents = (dir: string) => readMotifDirectory(dir).map(f => [f.path, f.bytes.toString('base64')])
 
 test('a project copied to a profile whose library lacks its Motifs plays and exports identically @serial', async () => {
-  test.skip(process.env.WEFTCUT_E2E_NO_EXPORT === '1', 'Video encoding unavailable on this runner')
   test.setTimeout(420_000)
   const canvas = { width: 320, height: 320, fpsNum: 30, fpsDen: 1 }
   // Left column: a Motif saved in the first profile's library, copied in on

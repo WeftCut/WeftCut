@@ -4,6 +4,7 @@ import path from 'node:path'
 import { unzipSync, strFromU8 } from 'fflate'
 import { afterEach, expect, it } from 'vitest'
 import { DiagnosticsStore, redactDiagnosticText } from './diagnosticsStore'
+import { KEEP_SESSIONS, MAX_LOG_BYTES, MAX_PENDING_BYTES } from '../shared/tuning'
 
 const roots: string[] = []
 const stores: DiagnosticsStore[] = []
@@ -79,17 +80,25 @@ it('redacts common credentials, private paths, URLs and email addresses before p
 
 it('bounds log storms, rotates disk logs and prunes inactive sessions', () => {
   const dir = root()
-  for (let i = 0; i < 12; i++) start(dir).close(true)
-  expect(fs.readdirSync(dir)).toHaveLength(8)
+  for (let i = 0; i < KEEP_SESSIONS + 4; i++) start(dir).close(true)
+  expect(fs.readdirSync(dir)).toHaveLength(KEEP_SESSIONS)
   const s = stores.at(-1)!
-  for (let batch = 0; batch < 60; batch++) {
-    for (let i = 0; i < 100; i++) s.record('chatter', 'x'.repeat(4000))
+  // A storm: each flush is offered four times what one may append.
+  const message = 'x'.repeat(4000)
+  const storm = () => {
+    for (let i = 0; i < Math.ceil((4 * MAX_PENDING_BYTES) / message.length); i++) s.record('chatter', message)
     s.flush()
   }
+  storm()
+  const first = unzipSync(s.bundle({ app: '1.2.3' }))['current/events.jsonl']!.length
+  expect(first).toBeGreaterThan(0)
+  expect(first).toBeLessThanOrEqual(MAX_PENDING_BYTES)
+  // Enough storms to fill the log twice over, so it rotates.
+  for (let batch = 0; batch < Math.ceil((2 * MAX_LOG_BYTES) / first); batch++) storm()
   const files = unzipSync(s.bundle({ app: '1.2.3' }))
   expect(files['current/events.previous.jsonl']).toBeDefined()
-  expect(files['current/events.jsonl']!.length).toBeLessThanOrEqual(512 * 1024)
-  expect(files['current/events.previous.jsonl']!.length).toBeLessThanOrEqual(512 * 1024)
+  expect(files['current/events.jsonl']!.length).toBeLessThanOrEqual(MAX_LOG_BYTES)
+  expect(files['current/events.previous.jsonl']!.length).toBeLessThanOrEqual(MAX_LOG_BYTES)
 })
 
 it('reports storage failure without throwing into the application', () => {

@@ -278,6 +278,13 @@ export class AudioMixer {
     }
   }
 
+  /// The linear gain parked on the GainNode (layer gain × Role gain) while the
+  /// gain envelope is constant; null while it is a curve scheduled per chunk.
+  /// Read-only, for the E2E hook.
+  constantGain(): number | null {
+    return this.gainEnv.values.length === 1 ? this.gainNode.gain.value : null;
+  }
+
   /// Layer summary changed (trim, move, gain/pan/fade edit, mute). Re-derive
   /// envelopes and reschedule — the events already scheduled carry the old
   /// envelope, so a fresh schedule is the only correct move.

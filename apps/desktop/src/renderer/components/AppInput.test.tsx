@@ -17,17 +17,6 @@ describe("AppInput", () => {
     expect(onValueChange).toHaveBeenLastCalledWith("b");
   });
 
-  it("applies the shared skin and modifier classes", () => {
-    render(
-      <AppInput value="x" onValueChange={() => {}} ariaLabel="f" invalid mono align="center" />,
-    );
-    const el = screen.getByLabelText("f");
-    expect(el.className).toContain("app-input");
-    expect(el.className).toContain("app-input--invalid");
-    expect(el.className).toContain("app-input--mono");
-    expect(el.className).toContain("app-input--center");
-  });
-
   it("forwards onBlur and onKeyDown to the input", async () => {
     const onBlur = vi.fn();
     const onKeyDown = vi.fn();

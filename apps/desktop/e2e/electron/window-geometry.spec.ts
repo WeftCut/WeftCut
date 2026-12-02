@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import { expect, test, type ElectronApplication } from '@playwright/test'
 
+import { BOUNDS_DEADBAND_PX } from '../../src/main/windowGeometry'
 import { launchApp, tmpDir } from './helpers/driver'
 
 // The main window's position/size memory (src/main/windowGeometry.ts). The unit
@@ -24,8 +25,6 @@ import { launchApp, tmpDir } from './helpers/driver'
 // a bare launchApp() mints a fresh empty dir, so no saved geometry exists.
 
 const GEOMETRY_FILE = 'window_geometry.json'
-/// Must match BOUNDS_DEADBAND_PX in src/main/windowGeometry.ts.
-const DEADBAND_PX = 16
 
 interface Rect {
   x: number
@@ -62,7 +61,7 @@ function expectWithinDeadband(actual: Rect, expected: Rect, pair: readonly [stri
     expect(
       Math.abs(actual[key] - expected[key]),
       `${key}: ${pair[0]} ${actual[key]} vs ${pair[1]} ${expected[key]}`,
-    ).toBeLessThanOrEqual(DEADBAND_PX)
+    ).toBeLessThanOrEqual(BOUNDS_DEADBAND_PX)
   }
 }
 
@@ -89,12 +88,14 @@ test('the main window restores last session position and size', async () => {
 
   // ── first session: move + resize, then quit ─────────────────────────────────
   const first = await launchApp({ userDataDir })
+  let requested: Rect
   try {
     const workArea = await primaryWorkArea(first.app)
     skipUnlessRoomy(workArea)
+    requested = targetRect(workArea)
     await first.app.evaluate(async ({ BrowserWindow }, rect) => {
       BrowserWindow.getAllWindows()[0]!.setBounds(rect)
-    }, targetRect(workArea))
+    }, requested)
   } finally {
     // close() drives app shutdown, which is what exercises the geometry flush
     // (the window's own `close` handler plus the before-quit hook in index.ts).
@@ -103,9 +104,9 @@ test('the main window restores last session position and size', async () => {
 
   const saved = readGeometry(userDataDir)
   expect(saved).toMatchObject({ maximized: false, full_screen: false })
-  // The resize escaped the deadband, so what landed on disk is the real rect —
-  // not the 1440×900 default the window booted with.
-  expect(saved.width).not.toBe(1440)
+  // What landed on disk is the rect the session asked for, not the default the
+  // window booted with — which on a small display can be that same size.
+  expectWithinDeadband(saved, requested!, ['saved', 'requested'])
 
   // ── second session: the window opens where it was left ──────────────────────
   const second = await launchApp({ userDataDir })
@@ -153,10 +154,14 @@ test('a maximized window reopens maximized and keeps its restore-down size', asy
       return win.getNormalBounds()
     }, targetRect(workArea))
     await first.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.maximize())
-    // Maximize is a window-manager operation: bare xvfb runs without a WM, so
-    // the request can be a no-op there. Skip rather than assert a state the
-    // platform never entered.
-    const maximized = await first.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isMaximized())
+    // Maximize is a window-manager operation: a real WM applies it some frames
+    // later (macOS animates the zoom), and bare xvfb runs without one, so the
+    // request can be a no-op there. Wait for it, then skip rather than assert a
+    // state the platform never entered.
+    const maximized = await expect
+      .poll(() => first.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isMaximized()), { timeout: 3_000 })
+      .toBe(true)
+      .then(() => true, () => false)
     test.skip(!maximized, 'window manager did not honor maximize()')
   } finally {
     await first.app.close()

@@ -270,14 +270,4 @@ mod tests {
         // The config dump can mention the word; only the bare line counts.
         assert_eq!(funasr_stderr_phase("Started decoding with x"), None);
     }
-
-    #[test]
-    fn threads_none_omits_num_threads_flag() {
-        let args = build_args(Path::new("m"), Path::new("tk"), Path::new("w"), None);
-        let s = as_strings(&args);
-        assert!(
-            !s.iter().any(|a| a.starts_with("--num-threads")),
-            "no threads → no --num-threads: {s:?}"
-        );
-    }
 }

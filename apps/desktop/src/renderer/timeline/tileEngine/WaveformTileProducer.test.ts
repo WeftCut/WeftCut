@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, onTestFinished, vi } from "vitest";
 import {
   chooseLevel,
   tileRangeForWindow,
@@ -9,8 +9,9 @@ import {
   ensureWaveformWindow,
   getWaveformChannelCount,
 } from "./WaveformTileProducer";
-import { TileEngine } from "./TileEngine";
+import { ERROR_RETRY_COOLDOWN_MS, TileEngine } from "./TileEngine";
 import { audioFxReverify, getWaveformLevels, getWaveformTile } from "../../ipc";
+import { MAX_LEVEL_TABLES } from "../../../shared/tuning";
 
 vi.mock("@/bridge/events", () => ({ listen: vi.fn(async () => () => {}) }));
 // `parseFxWaveformKey` comes through REAL: it is the key-shape parser the
@@ -85,16 +86,12 @@ describe("tileRangeForWindow", () => {
     const durationUs = 124_928_000; // voice.mp4-equivalent source duration
     const r = tileRangeForWindow(exactPps, 100_000_000, durationUs);
 
-    expect(exactPps).toBeCloseTo(62.6420454545, 10);
+    // floor(100 s × 62.642…) and ceil(124.928 s × 62.642…); a density rounded
+    // to 62 would answer 6200 and 7746.
     expect(r.startPeak).toBe(6264);
     expect(r.endPeak).toBe(7826);
     expect(r.firstTile).toBe(3);
     expect(r.lastTile).toBe(3);
-
-    // The legacy integer density would be 80 peaks behind by the end of this
-    // file (about 1.29 seconds at the real density).
-    const rounded = tileRangeForWindow(62, 100_000_000, durationUs);
-    expect(r.endPeak - rounded.endPeak).toBe(80);
   });
 });
 
@@ -119,11 +116,17 @@ describe("waveform tile producer (shared engine)", () => {
 
   it("bounds metadata during repeated effect edits and re-reads evicted headers", async () => {
     vi.mocked(getWaveformLevels).mockResolvedValue({ channels: 1, levels: [] });
-    for (let index = 0; index < 300; index++) await getWaveformChannelCount(`bounded-${index}`);
+    // Each debounced effect edit mints a fresh fx key for the same media: one
+    // more than the cache holds.
+    const edit = (index: number) => ({
+      mediaId: "bounded-media",
+      waveformKey: `fx:b0b0.fx-${index.toString(16).padStart(16, "0")}`,
+    });
+    for (let index = 0; index <= MAX_LEVEL_TABLES; index++) await getWaveformChannelCount(edit(index));
     vi.mocked(getWaveformLevels).mockClear();
-    await getWaveformChannelCount("bounded-299");
+    await getWaveformChannelCount(edit(MAX_LEVEL_TABLES));
     expect(getWaveformLevels).not.toHaveBeenCalled();
-    await getWaveformChannelCount("bounded-0");
+    await getWaveformChannelCount(edit(0));
     expect(getWaveformLevels).toHaveBeenCalledTimes(1);
     vi.mocked(getWaveformLevels).mockClear();
   });
@@ -146,6 +149,7 @@ describe("waveform tile producer (shared engine)", () => {
       levels: [{ level: 0, peaksPerSecond: 1000, peakCount: 10_000 }],
     });
     vi.mocked(getWaveformTile).mockResolvedValue({ peaksPerSecond: 1000, min: [], max: [], rms: [] });
+    vi.mocked(getWaveformLevels).mockClear();
 
     await ensureWaveformWindow("m1", 0, 0, 1_000_000, 100, engine);
     expect(vi.mocked(getWaveformLevels)).toHaveBeenCalledTimes(1);
@@ -286,7 +290,11 @@ describe("waveform tile producer (shared engine)", () => {
       expect(vi.mocked(getWaveformLevels)).toHaveBeenCalledWith(mediaId, undefined);
     });
 
-    it("falls back to the raw waveform and re-verifies once when the sibling is gone", async () => {
+    it("falls back to the raw waveform and re-verifies once per cooldown when the sibling is gone", async () => {
+      // Date only: the cooldown reads `Date.now()`, the fetch chain below
+      // still needs real timers to settle.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      onTestFinished(() => { vi.useRealTimers(); });
       const goneKey = "fx:deadbeef.fx-fedcba9876543210";
       vi.mocked(audioFxReverify).mockClear();
       vi.mocked(getWaveformLevels).mockImplementation(
@@ -317,6 +325,11 @@ describe("waveform tile producer (shared engine)", () => {
       expect(win.rms[0]).toBe(0.25);
       expect(vi.mocked(audioFxReverify)).toHaveBeenCalledTimes(1);
       expect(vi.mocked(audioFxReverify)).toHaveBeenCalledWith("layer-2");
+
+      // Once the cooldown has run out, the next pass asks again.
+      vi.setSystemTime(Date.now() + ERROR_RETRY_COOLDOWN_MS);
+      expect(await getWaveformChannelCount(source)).toBe(1);
+      expect(vi.mocked(audioFxReverify)).toHaveBeenCalledTimes(2);
     });
 
     // One media accumulates a baked key per settled param edit, and
@@ -351,6 +364,10 @@ describe("waveform tile producer (shared engine)", () => {
     });
 
     it("drops the reverify stamps of the invalidated media, so a missing sibling is re-checked at once", async () => {
+      // A frozen clock keeps every stamp inside its cooldown, so only the
+      // invalidation can let a/b ask again.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      onTestFinished(() => { vi.useRealTimers(); });
       const mediaId = "m-fx-stamps";
       const other = "m-fx-stamps-other";
       const gone = (hash: string, tag: string): string => `fx:${hash}.fx-${tag}`;

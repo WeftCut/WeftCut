@@ -39,9 +39,16 @@ describe('isolated decode probe lifetime', () => {
     expect(f.kill).not.toHaveBeenCalled()
   })
 
-  it('times out even before ready, ignores late success, and retains admission until reaped', async () => {
+  it.each([
+    { when: 'before ready', ready: false },
+    { when: 'after the request was sent', ready: true },
+  ])('times out $when, ignores late success, and retains admission until reaped', async ({ ready }) => {
     const f = fixture()
     const pending = f.probe.probe(request)
+    if (ready) {
+      f.child.emit('message', { type: 'ready' })
+      expect(f.child.postMessage).toHaveBeenCalledWith(request)
+    }
     await vi.advanceTimersByTimeAsync(100)
     expect(f.kill).toHaveBeenCalledWith(f.child)
     f.child.emit('message', { type: 'result', verdict: { ok: true, reason: null } })
@@ -52,16 +59,6 @@ describe('isolated decode probe lifetime', () => {
     expect(await f.probe.probe(request)).toMatchObject({ ok: false, cacheable: false })
     expect(f.spawn).toHaveBeenCalledTimes(1)
     f.child.emit('exit', 9)
-    expect(f.release).toHaveBeenCalledTimes(1)
-  })
-
-  it('a blocked synchronous probe cannot postpone the parent deadline', async () => {
-    const f = fixture()
-    const pending = f.probe.probe(request)
-    f.child.emit('message', { type: 'ready' })
-    await vi.advanceTimersByTimeAsync(100)
-    f.child.emit('exit', 9)
-    expect(await pending).toMatchObject({ reason: 'timeout', cacheable: false })
     expect(f.release).toHaveBeenCalledTimes(1)
   })
 
@@ -89,7 +86,8 @@ describe('isolated decode probe lifetime', () => {
     const f = fixture()
     f.reserve.mockImplementation(() => { throw new Error('capacity') })
     const busy = f.probe.probe(request)
-    await vi.advanceTimersByTimeAsync(4_000)
+    // The admission retries run out at the product's own deadline.
+    await vi.runAllTimersAsync()
     expect(await busy).toMatchObject({ reason: 'resource-busy', cacheable: false })
     expect(f.probe.unavailableReason).toBeNull()
     expect(f.spawn).not.toHaveBeenCalled()
@@ -144,7 +142,7 @@ describe('isolated decode probe lifetime', () => {
     const pending = f.probe.probe(request)
     await Promise.resolve()
     expect(f.spawn).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(50)
+    await vi.advanceTimersToNextTimerAsync()
     expect(f.spawn).toHaveBeenCalledTimes(1)
     f.child.emit('message', { type: 'result', verdict: { ok: true, reason: null } })
     f.child.emit('exit', 0)
@@ -180,8 +178,11 @@ describe('isolated decode probe lifetime', () => {
   })
 })
 
-it('recovers from a real child blocked in a synchronous call while the parent stays responsive', async () => {
-  vi.useRealTimers()
+it('recovers from a real child blocked in a synchronous call: killed at the deadline, admission returned on its exit', async () => {
+  // Only the parent's timers are fake: the deadline fires once the child is
+  // proven blocked, however long its cold start took. IPC and exit stay real.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const timeoutMs = 2_000
   let child: ReturnType<typeof spawnChild> | undefined
   const release = vi.fn()
   let entered!: () => void
@@ -199,14 +200,16 @@ it('recovers from a real child blocked in a synchronous call while the parent st
       return Object.assign(child, { postMessage: (m: unknown) => child!.send!(m as object) })
     },
     kill: () => { child!.kill('SIGKILL') }, reserve: () => release,
-    timeoutMs: 2_000, reapMs: 1_000,
+    timeoutMs, reapMs: 1_000,
   })
   try {
     const result = probe.probe(request)
     await Promise.race([blocked, result.then(() => { throw new Error('Child exited before entering the blocking call') })])
-    expect(await new Promise(resolve => setTimeout(() => resolve('responsive'), 10))).toBe('responsive')
-    expect(await result).toMatchObject({ reason: 'timeout', cacheable: false })
-    await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(1))
+    expect(release).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(timeoutMs)
+    // Admission returns only on the child's real exit, which only the kill brings.
+    await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(1), { timeout: 5_000 })
     expect(child!.exitCode !== null || child!.signalCode !== null).toBe(true)
+    expect(await result).toMatchObject({ reason: 'timeout', cacheable: false })
   } finally { probe.stop(); child?.kill('SIGKILL') }
 }, 8_000)

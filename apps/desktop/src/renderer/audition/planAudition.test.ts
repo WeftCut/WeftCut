@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { planAudition } from "./planAudition";
+import { CONTEXT_US, MAX_JOINS, planAudition } from "./planAudition";
 
 /// A trimmed clip: `srcInUs` is not zero, so every assertion below is about the
 /// SOURCE axis and not about a timeline offset that happens to match it.
@@ -34,13 +34,25 @@ describe("planAudition anchoring", () => {
 
   // A playhead somewhere else entirely is not a position inside this clip, so
   // the clip's own start is the honest anchor.
+  // Past the clip's end, a playhead anchor would leave no join to choose.
   it("falls back to the clip start when the playhead is outside the clip", () => {
-    const plan = planAudition(PAUSES, PAD, CLIP, 5_000_000);
-    expect(plan.joins).toEqual([0, 1, 2]);
+    const atClipStart = planAudition(PAUSES, PAD, CLIP, CLIP.tStartUs);
+    expect(atClipStart.joins).toEqual([0, 1, 2]);
+    for (const playheadUs of [5_000_000, 45_000_000]) {
+      expect(planAudition(PAUSES, PAD, CLIP, playheadUs)).toEqual(atClipStart);
+    }
   });
 
-  it("covers at most three joins", () => {
-    expect(planAudition(PAUSES, PAD, CLIP, 0).joins).toHaveLength(3);
+  it("covers at most MAX_JOINS joins", () => {
+    // One 1 s pause every 2 s from 12 s: one more join than the plan may cover.
+    const pauses = Array.from({ length: MAX_JOINS + 1 }, (_, i) => ({
+      t_start_us: 12_000_000 + i * 2_000_000,
+      t_end_us: 13_000_000 + i * 2_000_000,
+    }));
+    const clip = { ...CLIP, tEndUs: 14_000_000 + (MAX_JOINS + 1) * 2_000_000 };
+    expect(planAudition(pauses, PAD, clip, 0).joins).toEqual(
+      Array.from({ length: MAX_JOINS }, (_, i) => i),
+    );
   });
 
   it("covers fewer joins when the clip holds fewer pauses", () => {
@@ -71,11 +83,11 @@ describe("planAudition segments", () => {
     ]);
   });
 
-  it("gives the first and last join a second of context", () => {
+  it("gives the first and last join CONTEXT_US of context", () => {
     const plan = planAudition(PAUSES.slice(0, 1), PAD, CLIP, 0);
     const [lead, tail] = plan.segments;
-    expect(lead!.srcEndUs - lead!.srcStartUs).toBe(1_000_000);
-    expect(tail!.srcEndUs - tail!.srcStartUs).toBe(1_000_000);
+    expect(lead!.srcEndUs - lead!.srcStartUs).toBe(CONTEXT_US);
+    expect(tail!.srcEndUs - tail!.srcStartUs).toBe(CONTEXT_US);
   });
 
   // A pause at the very head keeps no pad on the side that has nothing outside

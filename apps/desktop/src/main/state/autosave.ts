@@ -16,14 +16,10 @@ import type { Project, ProjectSettings } from './model'
 import { PROJECT_FILE } from '../../shared/projectFile'
 import { currentEditTrace, measureEditStage, runEditTrace } from '../../shared/editTrace'
 import { AUTOSAVE_INTERVAL_DEFAULT_SECS, AUTOSAVE_INTERVAL_MAX_SECS, AUTOSAVE_INTERVAL_MIN_SECS } from '../../shared/save-status'
+import { RETAIN_SNAPSHOTS, SNAPSHOT_EVERY_COMMITS, SNAPSHOT_EVERY_MS } from '../../shared/tuning'
 
 /** Quiet window before a write — a 10-event drag coalesces into one. */
 const DEBOUNCE_MS = 500
-/** Snapshot cadence: a copy to Backups/ once either threshold trips. */
-const SNAPSHOT_EVERY_COMMITS = 50
-const SNAPSHOT_EVERY_MS = 5 * 60 * 1000
-/** Backups/ beyond this many newest files are gc'd after each snapshot. */
-const RETAIN_SNAPSHOTS = 20
 export const BACKUPS_DIR = 'Backups'
 
 export interface AutosaveFs {

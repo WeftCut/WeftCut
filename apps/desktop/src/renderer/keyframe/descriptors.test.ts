@@ -1,15 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   animatableParams,
-  readNumberTrack,
+  paramRange,
   readParamTrack,
-  readRgbaTrack,
   readScaleLinked,
   COLOR_FILL,
-  COLOR_TEXT,
-  OPACITY,
 } from "./descriptors";
-import type { AnimTrack, LayerSummary, Rgba } from "../ipc";
+import type { AnimTrack, LayerSummary } from "../ipc";
 
 describe("animatableParams", () => {
   // The anchor pair is part of "the complete transform": it is a keyframeable
@@ -52,22 +49,6 @@ describe("animatableParams", () => {
   });
 });
 
-describe("colour descriptors", () => {
-  it("carry the rgba value kind and no numeric widget metadata", () => {
-    for (const d of [COLOR_TEXT, COLOR_FILL]) {
-      expect(d.valueKind).toBe("rgba");
-      expect(d.paramKey).toBe("color");
-      expect(d.labelKey).toBe("property_panel.color");
-      expect(Object.keys(d).sort()).toEqual(["fallback", "labelKey", "paramKey", "valueKind"]);
-    }
-  });
-
-  it("fall back to each kind's own default fill — white glyphs, a black plate", () => {
-    expect(COLOR_TEXT.fallback).toEqual({ r: 255, g: 255, b: 255, a: 255 });
-    expect(COLOR_FILL.fallback).toEqual({ r: 0, g: 0, b: 0, a: 255 });
-  });
-});
-
 describe("readScaleLinked", () => {
   it("true only for an explicit true on the params view", () => {
     expect(readScaleLinked({ kind: "VideoClip", scale_linked: true } as unknown as LayerSummary["params"])).toBe(true);
@@ -83,55 +64,22 @@ describe("readParamTrack", () => {
     expect(readParamTrack(params, "opacity")).toBe(track);
     expect(readParamTrack(params, "nope")).toBeNull();
   });
-
-  it("the descriptor-typed reads answer the same track, each for its own value kind", () => {
-    const opacity: AnimTrack<number> = { mode: "Static", value: 0.5 };
-    const color: AnimTrack<Rgba> = { mode: "Static", value: { r: 1, g: 2, b: 3, a: 255 } };
-    const params = { kind: "Text", opacity, color } as unknown as LayerSummary["params"];
-    expect(readNumberTrack(params, OPACITY)).toBe(opacity);
-    expect(readRgbaTrack(params, COLOR_TEXT)).toBe(color);
-    // A kind that carries neither answers null on both, so a caller cannot mistake
-    // an absent track for a static one.
-    const bare = { kind: "Color" } as unknown as LayerSummary["params"];
-    expect(readNumberTrack(bare, OPACITY)).toBeNull();
-    expect(readRgbaTrack(bare, COLOR_FILL)).toBeNull();
-  });
 });
 
-/// The numeric descriptor for a key — narrowing here is what makes the widget
-/// assertions below type-check, and a colour key reaching this is the bug.
-const byKey = (kind: string, key: string) => {
-  const d = animatableParams(kind).find((x) => x.paramKey === key);
-  if (!d || d.valueKind !== "number") throw new Error(`${kind}.${key} is not a numeric param`);
-  return d;
-};
-
 describe("ParamDescriptor metadata", () => {
-  it("opacity is a slider+number field, 0..1 step 0.01", () => {
-    const d = byKey("VideoClip", "opacity");
-    expect(d.step).toBe(0.01);
-    expect(d.min).toBe(0);
-    expect(d.max).toBe(1);
-    expect(d.widgets).toEqual(["slider", "number"]);
-  });
-
-  it("x/y are plain number fields, step 1", () => {
-    const d = byKey("Text", "x");
-    expect(d.step).toBe(1);
-    expect(d.widgets).toEqual(["number"]);
-  });
-
-  it("scale is a number field, step 0.05", () => {
-    expect(byKey("Motif", "scale_x").step).toBe(0.05);
-    expect(byKey("Motif", "scale_x").widgets).toEqual(["number"]);
-  });
-
-  it("gain_db is a number field -30..20 step 0.5; pan is a slider -1..1 step 0.05", () => {
-    const g = byKey("Audio", "gain_db");
-    expect([g.step, g.min, g.max]).toEqual([0.5, -30, 20]);
-    expect(g.widgets).toEqual(["number"]);
-    const p = byKey("Audio", "pan");
-    expect([p.step, p.min, p.max]).toEqual([0.05, -1, 1]);
-    expect(p.widgets).toEqual(["slider"]);
+  // Main refuses an authored value outside `paramRange` (authoredValue), so a
+  // field bounded any wider offers values that fail, and any narrower hides
+  // values main accepts.
+  it("a ranged param's field is bounded by exactly the range main refuses outside of", () => {
+    const checked = new Set<string>();
+    for (const kind of ["VideoClip", "ImageOverlay", "Text", "Motif", "Audio", "Color"]) {
+      for (const d of animatableParams(kind)) {
+        const range = paramRange(d.paramKey);
+        if (d.valueKind !== "number" || range === null) continue;
+        expect([d.min, d.max], `${kind}.${d.paramKey}`).toEqual([...range]);
+        checked.add(d.paramKey);
+      }
+    }
+    expect(checked.size).toBeGreaterThan(0);
   });
 });

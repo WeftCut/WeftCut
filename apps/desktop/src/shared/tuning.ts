@@ -1,0 +1,173 @@
+// The product's tuning values that a test or a second module needs to read:
+// retry counts, caps, durations and thresholds the code enforces. A value is
+// added here, and imported from here by its owner, as soon as anything besides
+// its owner reads it, so a test compares against the product's bound instead of
+// a copied literal (docs/agents/testing.md § Assert the intent, not a
+// measurement; ADR 0189). The Motif frame path keeps its own table in
+// `shared/motifs/tuning.ts`. A leaf: imports nothing, so main, preload,
+// renderer and workers can all read it.
+
+// EXT_MIME is the one table here that is not a number: main and the renderer
+// must agree on it, and neither process can import the other's module.
+
+// ─── Content downloads and diagnostics (main) ───────────────────────────────
+
+/** Fetches a content download makes before its transfer failure is reported. */
+export const MAX_ATTEMPTS = 3
+
+/** A diagnostics session's events log rotates to `events.previous.jsonl` past
+ *  this size, and the export bundle skips a larger file. */
+export const MAX_LOG_BYTES = 512 * 1024
+/** Diagnostic records held between flushes; past this, records are dropped
+ *  until the next flush, so a log storm never blocks or grows without bound. */
+export const MAX_PENDING_BYTES = 32 * 1024
+/** Diagnostics session folders kept, the running one included; older inactive
+ *  ones are pruned at startup. */
+export const KEEP_SESSIONS = 8
+
+/** How old a hardware inventory may be before a read samples it again (ms). */
+export const HARDWARE_INVENTORY_MAX_AGE_MS = 10_000
+
+// ─── Activity log ───────────────────────────────────────────────────────────
+
+/** Slow-op threshold of the MCP request log. Same number, and the same
+ *  three-state shape, as the shortcut precedent `runWithLogging`
+ *  (`renderer/shortcuts/useShortcuts.ts`), whose doc comment carries the
+ *  rationale — one threshold in the codebase. */
+export const SLOW_OP_MS = 250
+
+/** Slow-run threshold of the export log rows. Keep equal to
+ *  `runCommandWithLogging`'s — the 250 ms line is one project-wide definition
+ *  of "the user is waiting". */
+export const STARTED_AFTER_MS = 250
+
+/** The most bytes an agent activity's `details` carries across IPC; a larger
+ *  payload becomes a truncated preview. */
+export const ACTIVITY_DETAILS_MAX_BYTES = 4096
+
+// ─── Project store (main) ───────────────────────────────────────────────────
+
+/** Entries the recent-projects list keeps, newest first. */
+export const MAX_RECENTS = 10
+
+/** Autosave snapshot cadence: a copy to Backups/ once either threshold trips. */
+export const SNAPSHOT_EVERY_COMMITS = 50
+export const SNAPSHOT_EVERY_MS = 5 * 60 * 1000
+/** Backups/ beyond this many newest files are gc'd after each snapshot. */
+export const RETAIN_SNAPSHOTS = 20
+
+/** How much of a Text layer's `content` an envelope carries: enough to tell
+ *  one title from another, not the paragraph. */
+export const ENVELOPE_TEXT_CHARS = 80
+
+/** Past this a publication difference is no cheaper to send than the
+ *  projection. */
+export const MAX_PATCHES = 2048
+
+// ─── Media ──────────────────────────────────────────────────────────────────
+
+/** Map a bare file extension (no dot) to its canonical image MIME type: the
+ *  renderer's fallback when a response carries no usable type
+ *  (`imageMimeFor` in `renderer/render/sprite/animatedImageCache.ts`). Twin of
+ *  the image cases in `main/mediaMime.ts`, which its test checks against this. */
+export const EXT_MIME: Readonly<Record<string, string>> = {
+  gif: "image/gif",
+  webp: "image/webp",
+  png: "image/png",
+  apng: "image/apng", // Rare; APNG's standard path is .png-named files → image/png
+  avif: "image/avif",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+}
+
+/** Timeline span of a placed media item with no probed duration (µs). The pool
+ *  drag sizes its ghost from these placement spans, so they must be the spans
+ *  `add_media_layer` places (`main/state/commands.ts`). */
+export const FALLBACK_MEDIA_DURATION_US = 2_000_000
+
+/** Timeline span of a placed still image (µs): long enough to see and grab. */
+export const DEFAULT_IMAGE_DURATION_US = 3_000_000
+
+/** Shortest probed image duration a placement keeps as the span (µs); below it
+ *  the image is placed as a still. LANDMINE: `add_media_layer` also keeps a
+ *  shorter duration when the image has more than one frame, which the
+ *  renderer's `MediaSummary` does not carry, so the drag ghost of such an
+ *  image is longer than the clip its drop places. */
+export const MIN_IMAGE_DURATION_US = 500_000
+
+// ─── Decode and playback (renderer) ─────────────────────────────────────────
+
+/** How long a capacity refusal holds a source before a frame request retries
+ *  its open (ms). */
+export const CAPACITY_RETRY_MS = 1_000
+
+/** Frames ahead of the anchor a `FrameRing`'s byte budget may NEVER pause the
+ *  pump below. The window is what degrades under memory pressure, but not to
+ *  the point of thrash: the floor keeps ~150 ms of ring past the play position
+ *  (10 frames at 60 fps content). No consumer gates on that figure —
+ *  `PlaybackEngine`'s only warm-up reason is `"audio-ready"` — so it is a
+ *  thrash floor, not a contract. This floor OVERRIDES the budget — see
+ *  `renderer/render/decoder/frameRingBudget.ts`. */
+export const MIN_LOOKAHEAD_FRAMES = 10
+
+/** SW decoders hold a reorder/pipelining tail internally and the chunked
+ *  export model never mid-flushes, so feed a bounded lead-in past the stop key
+ *  to push the tail out; H.264's max DPB is 16. Applies to EVERY lane:
+ *  Chromium's macOS prefer-software H.264 decoder withholds the last 2 frames
+ *  of a fed window (4 with B-frames) until more input or a flush arrives —
+ *  wedging each short-GOP chunk's final frame against `waitForPts` (the macOS
+ *  Lite-export freeze: 61 packets fed, 59 emitted, queue 0, no error). */
+export const REORDER_MARGIN = 16
+
+/** Sources the WebCodecs decodability probe opens at once; a probe past it
+ *  answers `unknown`, never `unsupported`. */
+export const MAX_PROBES = 2
+/** Preview-capability probes in flight at once. */
+export const PREVIEW_PROBE_CONCURRENCY = 2
+/** How long a preview-capability probe that answered `unknown` waits before
+ *  it is probed again (ms). */
+export const PREVIEW_PROBE_RETRY_MS = 1000
+
+/** Freshness window when the source reported no per-frame duration
+ *  (WebCodecs may emit `duration: null`). Same scale as the ring's
+ *  `CLAMP_TO_FIRST_GAP_US`: generous enough for any real media frame
+ *  interval (24 fps ≈ 42 ms), small enough that a visible freeze
+ *  still trips it. */
+export const FALLBACK_FRESH_GAP_US = 100_000
+/** How long the underrun indicator keeps an episode's counts after the last
+ *  observed problem before it clears them (ms); never shorter than its hold. */
+export const INDICATOR_QUIET_MS = 3_000
+
+// ─── Timeline, editors and startup (renderer) ───────────────────────────────
+
+/** Max CSS width of one render tile canvas on a timeline strip (waveform,
+ *  filmstrip, colour lane). Fixed + small so no single canvas approaches the
+ *  browser's element-size limit; offscreen tiles are cheap and (with
+ *  content-visibility) skip rasterization. */
+export const RENDER_TILE_PX = 2048
+
+/** The ruler switches from second ticks to frame ticks at this many px per
+ *  nominal frame. */
+export const FRAME_MODE_THRESHOLD_PX = 12
+
+/** Waveform level tables (one per waveform key) the tile producer keeps; the
+ *  oldest are dropped past it. */
+export const MAX_LEVEL_TABLES = 256
+
+/** Ceiling on one extrapolated keyframe tail's samples: an Offset tail over a
+ *  long clip is many periods, and past this the polyline is denser than the
+ *  pixels it fills. */
+export const EXTRAPOLATION_SAMPLES_MAX = 512
+/** Floor on one extrapolated tail's samples: the two ends of its line. */
+export const EXTRAPOLATION_SAMPLES_MIN = 2
+
+/** Below this |width − height| the Quick Actions strip leaves its axis alone.
+ *  Resizing through square would otherwise flip the strip back and forth every
+ *  frame. */
+export const ORIENTATION_DEADBAND = 24
+
+/** The splash's intro motion, and its exit once launch is ready (ms).
+ *  LANDMINE: twins of the `2500ms` and `200ms` animations in
+ *  `renderer/styles/startup.css`; change both. */
+export const SPLASH_INTRO_DURATION_MS = 2500
+export const SPLASH_EXIT_DURATION_MS = 200

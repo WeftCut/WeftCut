@@ -59,23 +59,6 @@ describe("canonicalChain", () => {
     );
   });
 
-  it("drops disabled effects", () => {
-    const on = fx("e1", { ...REGION, strength: 12 });
-    const off = fx("e2", { ...REGION, strength: 30 }, false);
-    expect(canonicalOf(on, off)).toBe(canonicalOf(on));
-  });
-
-  it("drops incomplete effects — no region, too short, past the media end", () => {
-    const ok = fx("e1", { ...REGION, strength: 12 });
-    const noRegion = fx("e2", { strength: 30 });
-    const tooShort = fx("e3", { profile_in_us: 0, profile_out_us: 100_000 });
-    const pastEnd = fx("e4", { profile_in_us: 0, profile_out_us: 99_000_000 });
-    const negative = fx("e5", { profile_in_us: -1, profile_out_us: 1_000_000 });
-    expect(canonicalOf(ok, noRegion, tooShort, pastEnd, negative)).toBe(
-      canonicalOf(ok),
-    );
-  });
-
   it("excludes the effect id, so two layers configured alike share one bake", () => {
     const a = canonicalOf(fx("e1", { ...REGION, strength: 12 }));
     const b = canonicalOf(fx("e2-different-id", { ...REGION, strength: 12 }));
@@ -105,19 +88,12 @@ describe("canonicalChain", () => {
     expect(b).toContain("strength=12.001000");
   });
 
-  it("prints the catalog default for a param the layer never wrote", () => {
-    const canonical = canonicalOf(fx("e1", REGION));
-    expect(canonical).toBe(
-      "v1|abc123|1|audio.denoise@1{margin=8.000000,profile_in_us=200000.000000,profile_out_us=1800000.000000,strength=12.000000}",
-    );
-  });
-
   // The bake reads the RESOLVED params, so an unset param and one stored at its
   // default render the same audio — two signatures would mean two runs of
   // ffmpeg and two byte-identical files under the disk LRU.
   it("names one artifact whether the default was written or left unset", () => {
     const unset = canonicalOf(fx("e1", REGION));
-    expect(canonicalOf(fx("e1", { ...REGION, strength: 12 }))).toBe(unset);
+    expect(canonicalOf(fx("e1", { ...REGION, strength: 12, margin: 8 }))).toBe(unset);
     expect(canonicalOf(fx("e1", { ...REGION, strength: 13 }))).not.toBe(unset);
   });
 

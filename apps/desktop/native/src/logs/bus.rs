@@ -201,11 +201,39 @@ mod tests {
         }
     }
 
-    #[test]
-    fn slot_starts_empty() {
+    #[tokio::test]
+    async fn slot_drops_before_install_then_keeps_a_bounded_redacted_ring() {
+        let dir = tempfile::tempdir().unwrap();
+        let bus = LogBus::spawn(dir.path(), Arc::new(crate::events::VecEventSink::default()));
         let slot = LogBusSlot::new();
         assert!(slot.current().is_none());
-        // Emit on empty slot is a quiet no-op.
+        // Emit on an empty slot is a quiet drop, not a deferred write.
         slot.emit(input("ignored"));
+        slot.install(bus.clone());
+
+        for i in 0..=RING_CAPACITY {
+            slot.emit(LogEntryInput {
+                details: Some(serde_json::json!({
+                    "authorization": format!("Bearer secret-{i}"),
+                })),
+                ..input(&format!("entry {i}"))
+            });
+        }
+        let ring = bus.list();
+        assert_eq!(ring.len(), RING_CAPACITY);
+        // The oldest entry is evicted; the newest is kept.
+        assert_eq!(ring[0].message, "entry 1");
+        assert_eq!(
+            ring[RING_CAPACITY - 1].message,
+            format!("entry {RING_CAPACITY}")
+        );
+        assert!(ring.iter().all(|e| e.message != "ignored"));
+        // Details are redacted at emit time, before the ring holds them.
+        assert!(ring
+            .iter()
+            .all(|e| e.details.as_ref().unwrap()["authorization"] == "<redacted>"));
+
+        bus.clear();
+        assert!(bus.list().is_empty());
     }
 }

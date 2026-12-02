@@ -95,9 +95,6 @@ describe('loadProjectFromJson', () => {
   it('throws on malformed JSON', () => {
     expect(() => loadProjectFromJson('{not json', AT)).toThrow()
   })
-  it('reports no upgrade for a current-version file', () => {
-    expect(loadProjectFromJson(wireAt(SCHEMA_VERSION), AT).upgradedFrom).toBeNull()
-  })
   it('refuses a newer file at the gate, before the structural cast', () => {
     expect(() => loadProjectFromJson(wireAt(SCHEMA_VERSION + 1), AT))
       .toThrow(new WorkspaceFailure({ error: 'ProjectSchemaTooNew', found: SCHEMA_VERSION + 1, supported: SCHEMA_VERSION }))

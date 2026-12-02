@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { Animated, Layer, LayerParams, Marker, MediaItem, Rgba, Track } from './model'
 import {
-  layerKind, deriveTrackKindLabel, layerColorHint, hslToHex, markerColorHint, markerHibernating, markerShownEnd, mediaLabel, layerParamsView,
+  deriveTrackKindLabel, layerColorHint, hslToHex, markerColorHint, markerHibernating, markerShownEnd, mediaLabel, layerParamsView,
   buildProjectSummary,
 } from './summary'
 import { seededGen } from './ids'
@@ -41,10 +41,7 @@ describe('layerColorHint (commands/mod.rs:629)', () => {
   })
 })
 
-describe('layerKind / deriveTrackKindLabel', () => {
-  it('layerKind returns the discriminant', () => {
-    expect(layerKind(color({ r: 0, g: 0, b: 0, a: 255 }))).toBe('Color')
-  })
+describe('deriveTrackKindLabel', () => {
   it('a track with a visual layer is "Video"', () => {
     expect(deriveTrackKindLabel(track([layer('a', color({ r: 0, g: 0, b: 0, a: 255 }))]))).toBe('Video')
   })
@@ -135,24 +132,31 @@ describe('markerShownEnd', () => {
 
 describe('marker projection work', () => {
   it('resolves all anchors in linear work and preserves region and hibernation semantics', () => {
-    const p = mkProject()
-    const c = root(p)
-    let idReads = 0
-    const layers = Array.from({ length: 100 }, (_, i) => {
-      const l = layer(`layer-${i}`, clipParams)
-      Object.defineProperty(l, 'id', { enumerable: true, get: () => { idReads++; return `layer-${i}` } })
-      return l
-    })
-    c.tracks = [track(layers)]
-    c.markers = Array.from({ length: 100 }, (_, i) => ({
-      ...marker({ layer: 'layer-99', src_us: i % 2 === 0 ? 1_500_000 : 2_000_000 }),
-      id: `marker-${i}`, t_us: 500_000, end_t_us: 1_800_000,
-    }))
-    const history = { cursor: 0, len: 1, can_undo: false, can_redo: false, holds_layer_anywhere: true }
-    const projected = buildProjectSummary(p, history, NEVER).compositions[c.id].markers
-    // Count entity reads, not machine-dependent elapsed time. Three full anchor
-    // searches per region used to make this grow as markers * layers.
-    expect(idReads).toBeLessThanOrEqual(4 * layers.length)
+    const LAYERS = 100
+    /** The summary of `markers` markers anchored to the last of LAYERS layers, counting layer id reads. */
+    const summarized = (markers: number) => {
+      const p = mkProject()
+      const c = root(p)
+      let idReads = 0
+      const layers = Array.from({ length: LAYERS }, (_, i) => {
+        const l = layer(`layer-${i}`, clipParams)
+        Object.defineProperty(l, 'id', { enumerable: true, get: () => { idReads++; return `layer-${i}` } })
+        return l
+      })
+      c.tracks = [track(layers)]
+      c.markers = Array.from({ length: markers }, (_, i) => ({
+        ...marker({ layer: `layer-${LAYERS - 1}`, src_us: i % 2 === 0 ? 1_500_000 : 2_000_000 }),
+        id: `marker-${i}`, t_us: 500_000, end_t_us: 1_800_000,
+      }))
+      const history = { cursor: 0, len: 1, can_undo: false, can_redo: false, holds_layer_anywhere: true }
+      const projected = buildProjectSummary(p, history, NEVER).compositions[c.id].markers
+      return { c, projected, idReads }
+    }
+    const one = summarized(1)
+    const { c, projected, idReads } = summarized(100)
+    // Count entity reads, not machine-dependent elapsed time: anchors resolve
+    // through one index, so more markers read no more ids.
+    expect(idReads).toBe(one.idReads)
     for (let i = 0; i < projected.length; i++) {
       expect(projected[i].hibernating).toBe(i % 2 !== 0)
       expect(projected[i].end_t_us).toBe(i % 2 === 0 ? 1_000_000 : 1_800_000)
@@ -287,6 +291,7 @@ describe('buildProjectSummary (mirror commands/mod.rs:322 build_project_summary)
       '00000000-0000-0000-0000-0000000000bb', '00000000-0000-0000-0000-0000000000aa',
     ])
     expect(s.media[0]).toMatchObject({ label: 'clip.bin', kind: 'Audio', available: false, decode_route: { route: 'bypass' } })
+    expect(s.media.map((m) => m.duration_us)).toEqual([3_000_000, 5_000_000])
     expect(s.media[0].changed).toBeUndefined()
     // A file that is there but holds other bytes is unavailable, and says why.
     const changed = buildProjectSummary(actor.snapshot(), actor.historyStatus(),

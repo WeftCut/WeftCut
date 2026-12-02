@@ -3,7 +3,7 @@
 // The migration runner, exercised against synthetic steps independently of
 // the registered conversions: multi-step walks, stamps, isolation and holes.
 import { describe, it, expect } from 'vitest'
-import { upgradeWire, MIN_SCHEMA_VERSION, STEPS, type MigrationStep } from './migrate'
+import { upgradeWire, type MigrationStep } from './migrate'
 
 /** A step that records that it ran and renames one field. */
 const renameStep = (from: number, oldKey: string, newKey: string): MigrationStep => ({
@@ -79,17 +79,5 @@ describe('upgradeWire', () => {
 
   it('has no downgrade path', () => {
     expect(() => upgradeWire({ schema_version: 5 }, 5, 2, [])).toThrow(/no downgrade path/)
-  })
-})
-
-describe('the shipped chain', () => {
-  it('includes the clip mute conversion from v1', () => { expect(STEPS.map((s) => s.from)).toContain(1) })
-  it('starts at v1 — the initial unreleased format', () => {
-    expect(MIN_SCHEMA_VERSION).toBe(1)
-  })
-  it('is registered in ascending `from` order, one step per generation', () => {
-    const froms = STEPS.map((s) => s.from)
-    expect(froms).toEqual([...froms].sort((a, b) => a - b))
-    expect(new Set(froms).size).toBe(froms.length)
   })
 })

@@ -1,7 +1,5 @@
 import { MotifError, motifErrorCode } from '../../shared/motifs/errors.js'
-
-/// Drafts churn lane keys on every edit, so both sets are bounded FIFO.
-const LANE_CAP = 128
+import { LANE_CAP } from '../../shared/motifs/tuning.js'
 
 const laneKeyOf = (motifId: string, contentHash: string) => `${motifId}\0${contentHash}`
 

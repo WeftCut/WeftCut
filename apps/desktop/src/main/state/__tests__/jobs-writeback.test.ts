@@ -72,7 +72,8 @@ describe('applyWorkspacePathsEvent', () => {
   it('moves the item onto a copy of the bytes it records', () => {
     const a = actorWithMedia(), relocated = vi.fn(), discard = vi.fn()
     expect(applyWorkspacePathsEvent(a, { ...copy('x'), file_size: 0 }, relocated, discard)?.ok).toBe(true)
-    expect(a.snapshot().media_pool[MID]).toMatchObject({ path_abs: '/ws/Media/clip-2.mp4', file_hash_blake3: 'x' })
+    expect(a.snapshot().media_pool[MID]).toMatchObject({ path_abs: '/ws/Media/clip-2.mp4', path_rel: 'Media/clip-2.mp4',
+      file_hash_blake3: 'x', file_size: 0, file_mtime: 5 })
     expect(relocated).toHaveBeenCalledOnce()
     expect(discard).not.toHaveBeenCalled()
   })

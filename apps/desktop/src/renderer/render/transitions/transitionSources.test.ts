@@ -43,7 +43,9 @@ describe("transition shader sources", () => {
 
   it("crossfade is the premultiplied mix of the two sides", () => {
     expect(TRANSITION_SOURCES.Crossfade!.glFragment).toContain("mix(a, b, uProgress)");
-    expect(TRANSITION_SOURCES.Crossfade!.wgsl).toContain("transition.uProgress");
+    expect(TRANSITION_SOURCES.Crossfade!.wgsl).toContain(
+      "mix(a, b, vec4<f32>(transition.uProgress))",
+    );
   });
 
   it("unknown kinds fall back to Crossfade and say so", () => {

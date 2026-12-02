@@ -6,42 +6,25 @@
 
 import { test, expect } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
-import { invokeCmd, launchApp } from './helpers/driver'
+import { launchApp } from './helpers/driver'
 
-/// One frame of the library's lower-third. The channel returns the PNG BYTES
-/// (Uint8Array); the signature is checked in-page. A rejection comes back as its
-/// message so the caller can tell a timeout from any other failure.
-function captureLowerThird(page: Page): Promise<{ isPng: boolean } | { error: string }> {
-  return page.evaluate(async () => {
-    try {
-      const bytes = (await (window as any).api.backend.invoke('motif_capture_frame', {
-        motifId: 'lower-third--library',
-        tSec: 0.5,
-        propsJson: '{}',
-        width: 320,
-        height: 180,
-        contentHash: '',
-      })) as Uint8Array
-      // By signature, not size: a default lower-third is mostly transparent and
-      // compresses to well under a kilobyte.
-      return { isPng: bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 }
-    } catch (error) {
-      return { error: String(error) }
-    }
-  })
-}
-
-interface CapturePhases {
-  hostBuilds: number; failed: number; loadMs: number; readyMs: number; setupMs: number; renderMs: number; outputMs: number
-}
-
-/// Where the capture service's time went so far, phase by phase; a phase cut
-/// short by its deadline is counted too.
-async function capturePhases(page: Page): Promise<string> {
-  const d = await invokeCmd<CapturePhases>(page, 'motif_capture_diagnostics')
-  const ms = (v: number) => `${Math.round(v)} ms`
-  return `${d.hostBuilds} host builds, ${d.failed} failed; load ${ms(d.loadMs)}, ready ${ms(d.readyMs)}, ` +
-    `setup ${ms(d.setupMs)}, render ${ms(d.renderMs)}, output ${ms(d.outputMs)}`
+/// Ask for one frame of the library's lower-third, which builds the offscreen
+/// capture host. Fired and forgotten: this file is about quitting, and the
+/// frame's own fate (a cold first frame can outlast the capture deadline) is
+/// motif-capture-load.spec.ts's. The call dies with the page when the app quits.
+function startLowerThirdCapture(page: Page): void {
+  void page
+    .evaluate(() => (window as any).api.backend.invoke('motif_capture_frame', {
+      motifId: 'lower-third--library',
+      tSec: 0.5,
+      propsJson: '{}',
+      width: 320,
+      height: 180,
+      contentHash: '',
+    }))
+    .catch(() => {
+      // A capture refusal or "Target closed": neither is this test's subject.
+    })
 }
 
 /// Windows Electron itself counts — the offscreen capture host included.
@@ -75,24 +58,14 @@ test('closing the window quits the app after a Motif has been rendered', async (
     // One frame of a builtin Motif is enough to build the offscreen host. The
     // renderer registered the clock-takeover runtime at boot (main.tsx).
     // No project is open, so the built-in renders from the library's host.
-    //
-    // The first frame on a cold runner can outlast the capture deadline. A
-    // timeout is probation (docs/motifs.md, failure latching): one more attempt
-    // on a rebuilt host, a second consecutive timeout latches the lane. This test
-    // is about quitting, so it takes that one retry and no more; the deadline
-    // itself is motif-capture-load.spec.ts's.
-    let frame = await captureLowerThird(page)
-    console.log(`[app-quit] capture 1: ${'error' in frame ? frame.error : 'ok'}; ${await capturePhases(page)}`)
-    if ('error' in frame && frame.error.includes('[motif:timeout]')) {
-      frame = await captureLowerThird(page)
-      console.log(`[app-quit] capture 2: ${'error' in frame ? frame.error : 'ok'}; ${await capturePhases(page)}`)
-    }
-    expect('error' in frame ? frame.error : null, 'a frame of the lower-third').toBeNull()
-    expect('isPng' in frame && frame.isPng, 'the frame is a PNG').toBe(true)
+    startLowerThirdCapture(page)
 
-    // The root cause, asserted rather than assumed — the host is now one more
-    // window in Electron's own count.
-    expect(await listedWindows(app)).toBe(beforeCapture + 1)
+    // The root cause, asserted rather than assumed: the host is one more window
+    // in Electron's own count. The host builds its window before it loads
+    // anything, so the count shows it whatever the frame's fate.
+    await expect
+      .poll(() => listedWindows(app), { timeout: 30_000, message: 'the capture host never became a listed window' })
+      .toBe(beforeCapture + 1)
 
     pressCloseButton(page)
     await expectProcessExits(app, 'the window closed with a Motif capture host open')

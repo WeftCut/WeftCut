@@ -8,7 +8,7 @@ import { root } from './fixtures/project'
 
 const EXPECTED_TOOL_NAMES = new Set<string>([
   'retime_layers',
-  // table-exec tools — counts are asserted below, not duplicated in labels.
+  // table-exec tools
   'set_position', 'translate_position',
   'add_track', 'delete_track', 'rename_track', 'paste_layers', 'move_track', 'set_track_flags',
   'rename_layer', 'set_layer_flags', 'update_layer_params',
@@ -39,16 +39,7 @@ describe('MCP tool table projections', () => {
     expect(MCP_TOOLS).toEqual(EXPECTED_TOOL_NAMES)
   })
 
-  it('MCP_TOOLS equals the set of def names', () => {
-    expect(MCP_TOOLS).toEqual(new Set(MCP_TOOL_DEFS.map((d) => d.name)))
-  })
-
-  it('MCP_ARG_PARSERS keys match the table-exec defs', () => {
-    const tableExecNames = new Set(MCP_TOOL_DEFS.filter((d) => d.parseArgs).map((d) => d.name))
-    expect(new Set(Object.keys(MCP_ARG_PARSERS))).toEqual(tableExecNames)
-  })
-
-  it('every table-exec def round-trips a representative valid arg set identically to its prior parser', () => {
+  it('delete_track defaults force to false; set_role_gain passes role and gain through', () => {
     const u = '00000000-0000-7000-8000-000000000001'
     expect(MCP_ARG_PARSERS['delete_track']({ track_id: u })).toEqual({ op: 'delete_track', args: { track: u, force: false } })
     expect(MCP_ARG_PARSERS['set_role_gain']({ role: 'music', gain_db: -3 })).toEqual({ op: 'set_role_gain', args: { role: 'music', gain_db: -3 } })
@@ -61,19 +52,9 @@ describe('MCP tool table projections', () => {
     expect(() => MCP_ARG_PARSERS['set_role_gain']({ role: 'music', gain_db: 'loud' })).toThrow()
   })
 
-  it('dedicated-exec defs have no parseArgs', () => {
-    const dedicated = MCP_TOOL_DEFS.filter((d) => d.exec === 'dedicated')
-    expect(dedicated.length).toBe(29)
-    for (const d of dedicated) {
-      expect(d.parseArgs, `${d.name} should not have parseArgs`).toBeUndefined()
-    }
-  })
-
-  it('table-exec defs all have parseArgs', () => {
-    const table = MCP_TOOL_DEFS.filter((d) => d.exec === 'table')
-    expect(table.length).toBe(44)
-    for (const d of table) {
-      expect(d.parseArgs, `${d.name} should have parseArgs`).toBeDefined()
+  it('a def has parseArgs exactly when it is table-exec', () => {
+    for (const d of MCP_TOOL_DEFS) {
+      expect(d.parseArgs !== undefined, `${d.name} is ${d.exec}-exec`).toBe(d.exec === 'table')
     }
   })
 
@@ -483,14 +464,31 @@ describe('marker anchoring through mcpCall (the agent surface, end to end)', () 
 })
 
 describe('dedicated arms reject malformed scalars before commit', () => {
-  const mk = () => createActor({ initial: blankProject(uuidV7Gen(), 't'), idGen: uuidV7Gen(), clock: () => '2026-01-01T00:00:00.000Z' })
+  /** A real text layer, so the only thing wrong with each call is the scalar
+   *  under test: an unknown layer is refused as invalid_params too. */
+  const withText = () => {
+    const actor = createActor({ initial: blankProject(uuidV7Gen(), 't'), idGen: uuidV7Gen(), clock: () => '2026-01-01T00:00:00.000Z' })
+    const r = actor.mcpCall('add_layers', JSON.stringify({ layers: [{ track_id: root(actor.snapshot()).tracks[0]!.id, t_start_us: 0, t_end_us: 2_000_000, content: { kind: 'text', content: 'k' } }] }))
+    if (!r.ok) throw new Error(r.error.message)
+    const layerId = (r.result.structuredContent as { layers: Array<{ layer_id: string }> }).layers[0]!.layer_id
+    return { actor, layerId }
+  }
   it('set_keyframe rejects non-number t_us', () => {
-    const r = mk().mcpCall('set_keyframe', JSON.stringify({ layer_id: '00000000-0000-7000-8000-000000000001', param_key: 'opacity', t_us: 'soon', value: 1 }))
-    expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.error.code).toBe('invalid_params')
+    const { actor, layerId } = withText()
+    const before = actor.snapshot()
+    const history = actor.historyStatus().len
+    const r = actor.mcpCall('set_keyframe', JSON.stringify({ layer_id: layerId, param_key: 'opacity', t_us: 'soon', value: 1 }))
+    expect(r).toMatchObject({ ok: false, error: { code: 'invalid_params', message: expect.stringContaining('t_us must be a number') } })
+    expect(actor.snapshot()).toEqual(before)
+    expect(actor.historyStatus().len).toBe(history)
   })
   it('set_keyframe rejects non-string param_key', () => {
-    const r = mk().mcpCall('set_keyframe', JSON.stringify({ layer_id: '00000000-0000-7000-8000-000000000001', param_key: 42, t_us: 0, value: 1 }))
-    expect(r.ok).toBe(false)
+    const { actor, layerId } = withText()
+    const before = actor.snapshot()
+    const history = actor.historyStatus().len
+    const r = actor.mcpCall('set_keyframe', JSON.stringify({ layer_id: layerId, param_key: 42, t_us: 0, value: 1 }))
+    expect(r).toMatchObject({ ok: false, error: { code: 'invalid_params', message: expect.stringContaining('param_key must be a string') } })
+    expect(actor.snapshot()).toEqual(before)
+    expect(actor.historyStatus().len).toBe(history)
   })
 })

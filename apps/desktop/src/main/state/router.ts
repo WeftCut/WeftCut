@@ -167,7 +167,7 @@ export const PURE_NATIVE: ReadonlySet<string> = new Set([
 
 /** Backend stores (config-dir), not the project actor. */
 export const PERSISTENCE: ReadonlySet<string> = new Set([
-  'workspace_dir', 'agent_session_get', 'log_list', 'log_clear', 'log_emit', 'log_dir_path',
+  'workspace_dir', 'log_list', 'log_clear', 'log_emit', 'log_dir_path',
 ])
 
 export function routeChannel(channel: string): Route {

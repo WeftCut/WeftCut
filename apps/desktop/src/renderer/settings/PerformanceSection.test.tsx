@@ -58,13 +58,19 @@ it('omits the unsupported Windows benchmark on Linux without hiding resource con
 });
 
 it('does not present the rendering GPU as a decoding device without a preview session', async () => {
-  info.mockResolvedValue({ total_memory_mib: 8192, graphics: { name: 'Apple M-test', memory_kind: 'unified' },
-    gpu: null, gpu_buffers: { used_bytes: 0, limit_bytes: 416 * 1024 * 1024, preview_bytes: 0, motif_bytes: 0 } });
+  info.mockResolvedValue({ total_memory_mib: 8192,
+    gpu_buffers: { used_bytes: 0, limit_bytes: 416 * 1024 * 1024, preview_bytes: 0, motif_bytes: 0 },
+    hardware: { platform: 'linux', sampled_at: 1, render_device_id: 'gpu0', inventory_reason: null,
+      chromium: { compositing: 'enabled', video_decode: 'enabled', video_encode: 'disabled_software' },
+      acceleration: untestedAcceleration(), devices: [
+        { id: 'gpu0', pci_address: '0000:01:00.0', vendor_id: 0x10de, device_id: 0x2508, name: 'NVIDIA Example', name_source: 'nvml',
+          driver: 'nvidia', driver_version: 'example', render_nodes: ['/dev/dri/renderD128'],
+          memory: { kind: 'dedicated', total_mib: 6144, used_mib: 1024, free_mib: 5120, source: 'nvml', reason: null } },
+      ] } });
   render(<PerformanceSection onError={onError} />);
   expect(await screen.findByText('8.0 GiB')).toBeDefined();
-  expect(screen.queryByText('Apple M-test')).toBeNull();
+  expect(screen.queryByText('NVIDIA Example')).toBeNull();
   expect(screen.getByText('No decoding sessions')).toBeDefined();
-  expect(screen.queryByText('Dedicated graphics memory')).toBeNull();
 });
 
 it('puts computer information first and refreshes decoder state independently of hardware telemetry', async () => {
@@ -87,13 +93,15 @@ it('hides the Windows shared-texture ledger on copy-back platforms', async () =>
 
 it('edits a budget while resource telemetry is unavailable and preserves the other budget', async () => {
   info.mockRejectedValue(new Error('unavailable'));
+  store.apply({ performance_policy: { gpu_buffer_mib: 512 } });
+  useAppSettingsStore.getState().hydrate(store.get());
   const user = userEvent.setup();
   render(<PerformanceSection onError={onError} />);
   const input = screen.getByLabelText('Memory target') as HTMLInputElement;
   expect(input.disabled).toBe(false);
   await user.clear(input); await user.type(input, '4');
   await waitFor(() => expect(store.get().resource_policy?.memory_mib).toBe(4096));
-  expect(store.get().performance_policy?.gpu_buffer_mib).toBeNull();
+  expect(store.get().performance_policy?.gpu_buffer_mib).toBe(512);
   expect(document.activeElement).toBe(input);
   expect(input.disabled).toBe(false);
 });
@@ -126,7 +134,7 @@ it('keeps a failed edit visibly unsaved and allows retrying the same value', asy
   await waitFor(() => expect(store.get().resource_policy?.memory_mib).toBe(4096));
 });
 
-it('shows diagnostics as read-only details and restores default values without changing decode engine', async () => {
+it('shows diagnostics as read-only details and asks to restore defaults without touching the decode engine', async () => {
   const user = userEvent.setup();
   store.apply({ performance_policy: { cache_mib: 2304 }, decode_engine: 'webcodecs' });
   useAppSettingsStore.getState().hydrate(store.get());
@@ -142,6 +150,8 @@ it('shows diagnostics as read-only details and restores default values without c
   expect(screen.getByRole('combobox', { name: 'Processing effort' })).toBeDefined();
   expect(screen.queryByLabelText('Concurrent decoders')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Restore defaults' }));
-  await waitFor(() => expect(store.get().performance_budget).toEqual(BASELINE_BUDGETS));
-  expect(store.get().decode_engine).toBe('webcodecs');
+  // What restoring means is main's to apply; the section's part is asking for
+  // it without a decode_engine key.
+  await waitFor(() => expect(mocks.set).toHaveBeenCalledTimes(1));
+  expect(mocks.set.mock.calls[0]![0]).toStrictEqual({ resource_policy: null, performance_action: 'restore_defaults' });
 });

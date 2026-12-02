@@ -127,7 +127,7 @@ export function analyzeSelf({ output, samples, ssimMax }) {
 // against the deterministic Rust mixer's output. `expects` is
 // [{ t_s, expect_rms_db_delta }] — deltas relative to the file's loudest
 // 100 ms window. `peakMaxDb` additionally asserts the file's sample peak
-// stays at/below the given dBFS (the alimiter ceiling check).
+// stays at/below the given dBFS.
 /**
  * @param {{ output: string, expects: Array<{ t_s: number, expect_rms_db_delta: number }>,
  *   peakMaxDb?: number }} options

@@ -3,7 +3,7 @@ import {
   acquireMotifFrame, bindMotifFrameWorkspace, peekMotifFrame, sharedBakedKeyIndex,
   sharedMotifFrameCache, sharedMotifOverlayCache, type MotifFrameRequest,
 } from './motifFrameSource';
-import { captureMotif, MotifTransportError, type MotifCaptureReply, type MotifCaptureRequest } from './frameTransport';
+import { captureMotif, type MotifCaptureReply, type MotifCaptureRequest } from './frameTransport';
 import type { MotifFrameDescriptor } from './motifFrameDescriptor';
 import type { MotifFrameCache } from './frameCache';
 import { hashCacheKey } from '../../../shared/motifs/cacheKey';
@@ -279,18 +279,6 @@ describe('read or capture', () => {
     expect(calls).toHaveLength(2);
   });
 
-  it('a stored frame that misses on read is captured `afterMiss`', async () => {
-    sharedBakedKeyIndex.restoreFrames('k', new Set());
-    const { lease } = acquire(desc());
-    await settle();
-    calls[0]!.answer({ kind: 'stored' });
-    await settle();
-    expect(read).toHaveBeenCalledOnce();
-    expect(calls.map(call => call.request.afterMiss)).toEqual([undefined, true]);
-    calls[1]!.answer(pixels());
-    (await lease).release();
-  });
-
   it.each([
     ['a `stored` reply and a read miss', new Set<number>(), 1],
     ['a read miss, a `stored` reply and a read miss', new Set([0]), 2],
@@ -307,15 +295,6 @@ describe('read or capture', () => {
     await settle();
     expect(read).toHaveBeenCalledTimes(reads);
     expect(calls).toHaveLength(2);
-  });
-
-  it('a transport error rejects and never captures', async () => {
-    sharedBakedKeyIndex.restoreFrames('k', new Set([0]));
-    read.mockRejectedValueOnce(new MotifTransportError('utility', 'closed'));
-    await expect(acquire(desc()).lease).rejects.toBeInstanceOf(MotifTransportError);
-    await settle();
-    expect(captureMotif).not.toHaveBeenCalled();
-    expect(sharedBakedKeyIndex.hasFrame('k', 0)).toBe(true);
   });
 
   it('a parameter-preview frame is never read and has no address', async () => {

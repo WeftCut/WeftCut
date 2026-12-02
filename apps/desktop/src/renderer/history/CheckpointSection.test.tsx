@@ -232,25 +232,6 @@ describe("checkpoint restore", () => {
     // refetches itself; an explicit refresh here would be a wasted round trip.
     expect(mocks.projectHistoryView).toHaveBeenCalledTimes(1);
   });
-
-  it("shows the new stack entry restore recorded once the broadcast lands", async () => {
-    await mountPanel(stackView([checkpoint()]));
-    fireEvent.click(button("Restore"));
-    await settle();
-
-    mocks.projectHistoryView.mockResolvedValue({
-      ...stackView([checkpoint()]),
-      ops: [entry("history.initial"), entry("history.checkpoint.restore")],
-      cursor: 1,
-      len: 2,
-    });
-    await act(async () => {
-      mocks.onProjectChanged!();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(document.querySelectorAll(".history-entry-row")).toHaveLength(2);
-  });
 });
 
 // ── Create ──────────────────────────────────────────────────────────────────
@@ -290,19 +271,6 @@ describe("checkpoint create", () => {
       target: { value: "   " },
     });
     expect(button("Create").disabled).toBe(true);
-  });
-
-  it("asks for NO confirmation — create is cheap and Delete is its undo", async () => {
-    await mountPanel(stackView([]));
-    fireEvent.click(button("New"));
-    await settle();
-    fireEvent.change(screen.getByLabelText("Name"), {
-      target: { value: "quick" },
-    });
-    fireEvent.click(button("Create"));
-    await settle();
-    // One click after the name: no second "are you sure" step anywhere.
-    expect(mocks.projectCreateCheckpoint).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -409,10 +377,6 @@ describe("checkpoint section under lock_reason", () => {
     expect(button("New").disabled).toBe(false);
     expect(button("Delete").disabled).toBe(false);
 
-    fireEvent.click(button("Restore"));
-    await settle();
-    expect(mocks.projectRestoreCheckpoint).not.toHaveBeenCalled();
-
     fireEvent.click(button("Delete"));
     await settle();
     fireEvent.click(footerButton("Delete"));
@@ -421,16 +385,12 @@ describe("checkpoint section under lock_reason", () => {
   });
 
   // An empty reason is still a lock: `null` is the only unlocked value on the
-  // wire. Testing truthiness would disable Restore (its `disabled` already reads
-  // `!== null`) while the tooltip claimed it was available, and let the click
-  // handler through.
+  // wire, so a truthiness test anywhere would leave Restore enabled or claim in
+  // its tooltip that it is available. The click handler's own guard is not
+  // reachable from here: React drops a click on a disabled button.
   it("treats an EMPTY lock reason as a lock on Restore", async () => {
     await mountPanel(stackView([checkpoint()], { lock_reason: "" }));
     expect(button("Restore").disabled).toBe(true);
     expect(button("Restore").title).toBe("History is locked: ");
-
-    fireEvent.click(button("Restore"));
-    await settle();
-    expect(mocks.projectRestoreCheckpoint).not.toHaveBeenCalled();
   });
 });

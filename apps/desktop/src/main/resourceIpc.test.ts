@@ -32,9 +32,9 @@ afterEach(() => { mocks.quit.splice(0).forEach(fn => fn()); vi.useRealTimers(); 
 
 it('cannot release another window allocation, and releases each lease once on crash', () => {
   const a = sender(1), b = sender(2);
-  acquire(a); acquire(b);
+  acquire(a, 'a-only'); acquire(b, 'b-only');
   const [releaseA, releaseB] = mocks.reserve.mock.results.map(result => result.value);
-  mocks.listeners.get('resources:release')!({ sender: b }, 'unknown');
+  mocks.listeners.get('resources:release')!({ sender: b }, 'a-only');
   expect(releaseA).not.toHaveBeenCalled();
   b.emit('render-process-gone'); b.emit('destroyed');
   expect(releaseB).toHaveBeenCalledOnce(); expect(releaseA).not.toHaveBeenCalled();

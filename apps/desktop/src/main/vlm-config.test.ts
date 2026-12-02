@@ -4,7 +4,12 @@ import {
   modelProfileToVlmSnapshot,
   type VlmConfigFs,
 } from "./vlm-config";
-import { VLM_CONFIG_DEFAULTS, type VlmConfig } from "../shared/vlm-config";
+import {
+  VLM_CONFIG_DEFAULTS,
+  VLM_DESCRIBE_FPS_MAX,
+  VLM_DESCRIBE_FPS_MIN,
+  type VlmConfig,
+} from "../shared/vlm-config";
 
 const PATH = "/cfg/vlm_config.json";
 const DIR = "/cfg";
@@ -58,6 +63,10 @@ describe("vlm-config store", () => {
   it("backfills auto for a wrong-typed / unrecognized preferred_engine", () => {
     expect(store({ [PATH]: '{ "preferred_engine": true }' }).get().preferred_engine).toBe("auto");
     expect(store({ [PATH]: '{ "preferred_engine": "bogus" }' }).get().preferred_engine).toBe("auto");
+    // "cloud" is what a config written before the cloud backend was removed
+    // holds: it must degrade like any other unknown tag, not survive as one no
+    // resolver knows.
+    expect(store({ [PATH]: '{ "preferred_engine": "cloud", "local": {} }' }).get().preferred_engine).toBe("auto");
   });
 
   it("corrupt JSON degrades to defaults", () => {
@@ -101,14 +110,6 @@ describe("vlm-config store", () => {
     });
     s.apply({ endpoint: null });
     expect(createVlmConfigStore({ fs, path: PATH, dir: DIR }).get().endpoint).toBeUndefined();
-  });
-
-  // A `preferred_engine` of "cloud" is what a config written before the cloud
-  // backend was removed holds. It must degrade to "auto", not survive as a tag
-  // no resolver knows.
-  it("degrades a retired preferred_engine tag to auto", () => {
-    const s = store({ [PATH]: '{ "preferred_engine": "cloud", "local": {} }' });
-    expect(s.get().preferred_engine).toBe("auto");
   });
 
   it("never reads a legacy plaintext endpoint api_key back into the config", () => {
@@ -161,24 +162,26 @@ describe("takeLegacyEndpointKey", () => {
 describe("describe run params", () => {
   it("backfills both when the file predates them", () => {
     const s = store({ [PATH]: '{ "local": {} }' });
-    expect(s.get().describe_fps).toBe(1);
-    expect(s.get().describe_focus).toBe("general");
+    expect(s.get().describe_fps).toBe(VLM_CONFIG_DEFAULTS.describe_fps);
+    expect(s.get().describe_focus).toBe(VLM_CONFIG_DEFAULTS.describe_focus);
   });
 
   // CLAMPED rather than rejected: a hand-edited 60 is a legible intent to sample
   // as densely as the engine allows, and the run it would otherwise reach
   // refuses outright.
   it("clamps a stored sampling rate into the legal range", () => {
-    expect(store({ [PATH]: '{ "describe_fps": 60 }' }).get().describe_fps).toBe(30);
-    expect(store({ [PATH]: '{ "describe_fps": 0 }' }).get().describe_fps).toBe(0.1);
+    const stored = (fps: number) => store({ [PATH]: JSON.stringify({ describe_fps: fps }) }).get().describe_fps;
+    expect(stored(VLM_DESCRIBE_FPS_MAX * 2)).toBe(VLM_DESCRIBE_FPS_MAX);
+    expect(stored(VLM_DESCRIBE_FPS_MIN / 2)).toBe(VLM_DESCRIBE_FPS_MIN);
     expect(store({ [PATH]: '{ "describe_fps": 2.5 }' }).get().describe_fps).toBe(2.5);
   });
 
   it("defaults a wrong-typed rate and an unrecognized focus", () => {
-    expect(store({ [PATH]: '{ "describe_fps": "fast" }' }).get().describe_fps).toBe(1);
-    expect(store({ [PATH]: '{ "describe_fps": null }' }).get().describe_fps).toBe(1);
-    expect(store({ [PATH]: '{ "describe_focus": "bogus" }' }).get().describe_focus).toBe("general");
-    expect(store({ [PATH]: '{ "describe_focus": 7 }' }).get().describe_focus).toBe("general");
+    const { describe_fps, describe_focus } = VLM_CONFIG_DEFAULTS;
+    expect(store({ [PATH]: '{ "describe_fps": "fast" }' }).get().describe_fps).toBe(describe_fps);
+    expect(store({ [PATH]: '{ "describe_fps": null }' }).get().describe_fps).toBe(describe_fps);
+    expect(store({ [PATH]: '{ "describe_focus": "bogus" }' }).get().describe_focus).toBe(describe_focus);
+    expect(store({ [PATH]: '{ "describe_focus": 7 }' }).get().describe_focus).toBe(describe_focus);
   });
 
   it("a patch round-trips through an independent reader, clamped", () => {
@@ -193,7 +196,7 @@ describe("describe run params", () => {
     expect(reader.get().describe_focus).toBe("shot-type");
     // Out of range on the way IN, too — the setter and the reader share one
     // coercion, so the panel cannot store what a run would refuse.
-    expect(s.apply({ describe_fps: 99 }).describe_fps).toBe(30);
+    expect(s.apply({ describe_fps: VLM_DESCRIBE_FPS_MAX + 1 }).describe_fps).toBe(VLM_DESCRIBE_FPS_MAX);
     // An unrecognized focus is ignored rather than stored: the field is a wire
     // tag, and there is no meaning to clamp it to.
     expect(s.apply({ describe_focus: "bogus" as never }).describe_focus).toBe("shot-type");

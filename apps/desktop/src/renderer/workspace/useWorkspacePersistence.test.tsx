@@ -260,13 +260,15 @@ describe("useWorkspacePersistence", () => {
 
     const { result } = renderHook(() => useWorkspacePersistence(fake.controller));
     await waitFor(() => expect(fake.liveKind()).toBe("timeline"));
+    // Rearranged without a layout-change event, so only the switch's flush can
+    // carry this arrangement into Editing.
+    fake.setLiveKind("caption");
 
     act(() => result.current!.switchTo("ws-1"));
 
     await waitFor(() => expect(result.current!.activeId).toBe("ws-1"));
     await waitFor(() => expect(fake.liveKind()).toBe("media"));
-    // The outgoing Editing profile stayed auto-saved (still a valid current).
-    expect(holder.store!.get().profiles[0]?.current).toBeTruthy();
+    expect(holder.store!.get().profiles[0]?.current).toEqual(leaf("caption"));
   });
 
   it("Save As branches a custom profile from the live arrangement without restoring it", async () => {
@@ -292,7 +294,7 @@ describe("useWorkspacePersistence", () => {
     expect(created.saved).toEqual(leaf("attribute"));
   });
 
-  it("Save promotes a custom profile's current to its baseline (and is inert on Editing)", async () => {
+  it("Save promotes a custom profile's current to its baseline", async () => {
     holder.store!.createProfile("Cutting", leaf("media")); // ws-1 active
     const fake = fakeController();
 
@@ -307,6 +309,23 @@ describe("useWorkspacePersistence", () => {
         leaf("playhead"),
       ),
     );
+  });
+
+  it("Save is inert on the built-in Editing profile", async () => {
+    holder.store!.setCurrent(leaf("timeline")); // Editing
+    const fake = fakeController();
+
+    const { result } = renderHook(() => useWorkspacePersistence(fake.controller));
+    await waitFor(() => expect(fake.liveKind()).toBe("timeline"));
+    fake.setLiveKind("playhead");
+    const before = holder.store!.get();
+    const serialized = fake.calls.serialized;
+
+    // Save's write starts synchronously, so nothing to await before checking.
+    act(() => result.current!.save());
+
+    expect(fake.calls.serialized).toBe(serialized);
+    expect(holder.store!.get()).toEqual(before);
   });
 
   it("Reset restores the active profile's saved baseline", async () => {

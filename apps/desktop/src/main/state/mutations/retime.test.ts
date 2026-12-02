@@ -119,9 +119,11 @@ describe('time-remapping transactions', () => {
     expect(sourceOut(layer(split.left))).toEqual(sourceIn(layer(split.right).params));
     expect(sourceOut(layer(split.right))).toEqual(oldOut);
   });
+});
 
-  it('v2 migration discards inert video speed and preserves Motif props.speed', () => {
-    const { p, v, layer } = setup();
+describe('upgradeWire v2 → v3: retiming fields', () => {
+  it('discards inert video speed and preserves Motif props.speed', () => {
+    const { p, v, a, layer } = setup();
     const params = layer(v).params as unknown as Record<string, unknown>;
     params.speed = 9;
     const legacyProject = structuredClone(p);
@@ -129,9 +131,8 @@ describe('time-remapping transactions', () => {
     legacyMotif.params = { kind: 'Motif', src_in_us: 0, props: { speed: 9 } } as unknown as Layer['params'];
     const legacy = legacyProject as unknown as Record<string, unknown>;
     const result = upgradeWire(legacy, 2, 3).wire as unknown as typeof p;
-    const migrated = rootComposition(result).tracks.flatMap(t => t.layers).find(l => l.id === v)!;
-    expect(migrated.params).not.toHaveProperty('speed'); expect(layerRate(migrated.params)).toEqual({ num: 1, den: 1 });
-    const motif = { schema_version: 2, compositions: { c: { tracks: [{ layers: [{ t_start_us: 0, t_end_us: 10, params: { kind: 'Motif', props: { speed: 9 } } }] }] } } };
-    expect((upgradeWire(motif, 2, 3).wire as typeof motif).compositions.c.tracks[0].layers[0].params.props.speed).toBe(9);
+    const migrated = (id: string) => rootComposition(result).tracks.flatMap(t => t.layers).find(l => l.id === id)!;
+    expect(migrated(v).params).not.toHaveProperty('speed'); expect(layerRate(migrated(v).params)).toEqual({ num: 1, den: 1 });
+    expect((migrated(a).params as unknown as { props: Record<string, unknown> }).props.speed).toBe(9);
   });
 });

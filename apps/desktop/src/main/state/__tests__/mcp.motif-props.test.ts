@@ -83,11 +83,15 @@ describe('update_layer_params { kind: Motif, props }', () => {
     expect(rec.adjusted).toContainEqual({ field: 't_end_us', requested: 5_000_000, applied: 1_000_000, reason: 'content' })
   })
 
-  it('the Motif variant of the advertised schema carries props', () => {
-    const { actor, layerId } = placed()
-    // A wrong type is refused too — the manifest, not the storage, decides.
-    const [key] = Object.entries(placed().schema).find(([, s]) => s.type === 'number')!
+  it('refuses a wrong-typed prop against the manifest, naming the key and props_schema, and stores nothing', () => {
+    const { actor, layerId, schema, params } = placed()
+    const before = { ...params().props }
+    const [key] = Object.entries(schema).find(([, s]) => s.type === 'number')!
     const r = patch(actor, layerId, { [key]: 'not a number' })
     expect(r.ok).toBe(false)
+    if (r.ok) throw new Error('expected refusal')
+    expect(r.error.message).toContain(key)
+    expect(r.error.message).toContain('props_schema')
+    expect(params().props).toEqual(before)
   })
 })

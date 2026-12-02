@@ -61,9 +61,9 @@ test('post-drag timing correlates all phases on a dense synthetic timeline', asy
     ]))
     const refresh = correlated.find(r => r.phase === 'renderer.refresh')
     expect(refresh).toMatchObject({ applied: true, frameOpportunityObserved: true })
-    // One marker on a dense timeline crosses as a handful of patches, not a summary.
+    // One marker on a dense timeline crosses as patches, not a whole summary:
+    // the fact is recorded only for a patch reply. How many is diffSnapshot's.
     expect(refresh!.patches).toBeGreaterThan(0)
-    expect(refresh!.patches).toBeLessThan(16)
     expect(correlated.find(r => r.phase === 'main.autosave')?.spans.map((s: any) => s.stage))
       .toEqual(expect.arrayContaining(['serialize', 'write_file']))
     await info.attach('edit-latency', { body: JSON.stringify(correlated, null, 2), contentType: 'application/json' })

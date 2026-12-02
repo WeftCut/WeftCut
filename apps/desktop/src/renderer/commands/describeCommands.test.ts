@@ -64,7 +64,7 @@ describe("describeSelected", () => {
     mocks.runDescribe.mockReset().mockResolvedValue("");
   });
 
-  it("runs without a shots-panel dependency", async () => {
+  it("opens nothing when the describe succeeds", async () => {
     const d = deps();
     mocks.runDescribe.mockImplementation(async () => {
       d.order.push("run");

@@ -72,12 +72,28 @@ describe('derived affected', () => {
       affected: [{ kind: 'Layer', id: r.value.left }, { kind: 'Layer', id: r.value.right }],
     })
   })
-  it('does not run the callback when the commit is rejected', () => {
-    const { actor, l1 } = twoLayers()
+  it('a derived-affected commit that validation rejects records no entry, emits nothing and burns no op_id', () => {
+    const inner = seededGen()
+    let burned = 0
+    const idGen = () => { burned += 1; return inner() }
+    const initial = blankProject(idGen, 'hv'); const track = root(initial).tracks[0].id
+    const actor = createActor({ initial, idGen, clock: () => '<TS>' })
+    const add = (t0: number, media?: string) => actor.dispatch('add_layer', media === undefined
+      ? { track, kind: 'color', t_start_us: t0, t_end_us: t0 + 1_000_000 }
+      : { track, kind: 'audio', media, src_in_us: 0, src_out_us: 1_000_000, t_start_us: t0, t_end_us: t0 + 1_000_000 })
+    // An accepted add mints the layer's id, then the entry's op_id.
+    let before = burned
+    expect(add(0).ok).toBe(true)
+    const accepted = burned - before
+    const events: unknown[] = []
+    actor.subscribe((e) => { events.push(e) })
     const lenBefore = actor.historyView(50).len
-    // Off-grid split time → ValidationFailed after the recipe; no entry, no refs.
-    expect(actor.dispatch('split_layer', { layer: l1, at_t_us: 99_000_000 }).ok).toBe(false)
+    before = burned
+    // Media the pool does not hold: the recipe places the layer, validation refuses it.
+    expect(add(2_000_000, '00000000-0000-0000-0000-0000000000ff')).toMatchObject({ ok: false, error: { error: 'ValidationFailed', detail: { rule: 'MissingMedia' } } })
     expect(actor.historyView(50).len).toBe(lenBefore)
+    expect(events).toEqual([])
+    expect(burned - before).toBe(accepted - 1)
   })
 })
 

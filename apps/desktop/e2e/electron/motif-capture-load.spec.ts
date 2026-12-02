@@ -125,10 +125,18 @@ test.describe('Motif capture timeouts on the real host', () => {
       expect(warm.ok, warm.error).toBe(true);
       log(`warm ${warm.ms.toFixed(0)} ms`);
 
-      const strike1 = await probe(page, request(solid, 0.04, { hang: true }));
-      log(`strike 1: ${strike1.ms.toFixed(0)} ms ${strike1.error ?? ''}`);
-      expect(isTimeout(strike1)).toBe(true);
-      expect(strike1.ms).toBeGreaterThan(4500);
+      // A strike is a real attempt: it starts a capture on the page, where a
+      // latched lane's fast-reject is refused before one starts.
+      const strike = async (tSec: number) => {
+        const { captures } = await diagnostics(page);
+        const result = await probe(page, request(solid, tSec, { hang: true }));
+        return { result, started: (await diagnostics(page)).captures - captures };
+      };
+
+      const strike1 = await strike(0.04);
+      log(`strike 1: ${strike1.result.ms.toFixed(0)} ms ${strike1.result.error ?? ''}`);
+      expect(isTimeout(strike1.result)).toBe(true);
+      expect(strike1.started, 'the first strike reached the page').toBe(1);
 
       const before = await diagnostics(page);
       const retry = await probe(page, request(solid, 0.08, { hang: false }));
@@ -137,11 +145,13 @@ test.describe('Motif capture timeouts on the real host', () => {
       expect(retry.opaque).toBe(true);
       expect((await diagnostics(page)).hostBuilds, 'the hung host was rebuilt').toBe(before.hostBuilds + 1);
 
-      const strike2 = await probe(page, request(solid, 0.12, { hang: true }));
-      const strike3 = await probe(page, request(solid, 0.16, { hang: true }));
-      log(`strikes 2+3: ${strike2.ms.toFixed(0)} / ${strike3.ms.toFixed(0)} ms`);
-      expect(isTimeout(strike2) && strike2.ms > 4500).toBe(true);
-      expect(isTimeout(strike3) && strike3.ms > 4500, 'the second strike is still a real attempt').toBe(true);
+      const strike2 = await strike(0.12);
+      const strike3 = await strike(0.16);
+      log(`strikes 2+3: ${strike2.result.ms.toFixed(0)} / ${strike3.result.ms.toFixed(0)} ms`);
+      expect(isTimeout(strike2.result)).toBe(true);
+      expect(strike2.started, 'a success cleared probation: this strike reached the page').toBe(1);
+      expect(isTimeout(strike3.result)).toBe(true);
+      expect(strike3.started, 'the second strike is still a real attempt').toBe(1);
 
       const latched = await diagnostics(page);
       const verdict = await probe(page, request(solid, 0.2, { hang: false }));

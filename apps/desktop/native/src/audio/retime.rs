@@ -473,7 +473,7 @@ mod tests {
         crossings as f64 * 48000.0 / (end - start) as f64
     }
     #[tokio::test]
-    async fn duration_pitch_and_nested_policies_are_applied_per_scope() {
+    async fn a_layer_stretch_applies_its_duration_and_pitch_policy() {
         assert!(
             crate::ffmpeg::ffmpeg_is_installed(),
             "this integration test requires ffmpeg"
@@ -500,23 +500,163 @@ mod tests {
             assert_eq!(reader.header.frame_count, 48_000);
             let pcm = reader.read_frames(0, 48_000).unwrap();
             assert!((frequency(&pcm, 1) - if pitch { 440.0 } else { 880.0 }).abs() < 5.0);
-            // The outer Group restores duration while keeping the child pitch.
-            // Flattening the rates to 1 would incorrectly restore 440 Hz.
-            let nested = stretch(
-                &path,
-                &timing(1, 2, true),
-                0,
+        }
+    }
+
+    /// Through the Group walk: a Group at rate 1/2 (pitch kept) restores the
+    /// duration of a rate-2 Audio layer inside it while keeping that layer's
+    /// pitch policy. Flattening the two rates to 1 would bring back 440 Hz
+    /// for the pitch-shifted child.
+    #[tokio::test]
+    async fn a_group_rate_applies_to_its_stems_and_keeps_the_childs_pitch() {
+        use crate::state::animated::Animated;
+        use crate::state::audio_role::AudioRole;
+        use crate::state::composition::Composition;
+        use crate::state::decode_route::DecodeRoute;
+        use crate::state::layer::{AudioParams, CompositionRefParams, Layer};
+        use crate::state::media::{AudioStreamMeta, MediaItem, MediaKind, MediaMetadata};
+        use crate::state::project::{ProjectMetadata, ProjectSettings};
+        use crate::state::track::Track;
+        use crate::state::transform::{BlendMode, Transform};
+
+        fn layer(t_end_us: i64, params: LayerParams) -> Layer {
+            Layer {
+                id: Uuid::new_v4(),
+                label: None,
+                t_start_us: 0,
+                t_end_us,
+                enabled: true,
+                locked: false,
+                metadata: imbl::HashMap::new(),
+                params,
+                effects: vec![],
+            }
+        }
+        fn composition(id: Uuid, layer: Layer, duration_us: i64) -> Composition {
+            let track = Track {
+                id: Uuid::new_v4(),
+                label: None,
+                enabled: true,
+                locked: false,
+                muted: false,
+                solo: false,
+                removable: true,
+                role: None,
+                transient: false,
+                height_px: 64,
+                layers: std::iter::once(layer).collect(),
+            };
+            let mut c = Composition::from_skeleton(id, None, std::iter::once(track).collect());
+            c.duration_us = duration_us;
+            c
+        }
+
+        assert!(
+            crate::ffmpeg::ffmpeg_is_installed(),
+            "this integration test requires ffmpeg"
+        );
+        for pitch in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let source = dir.path().join("tone.vconf");
+            let samples: Vec<f32> = (0..96_000)
+                .map(|i| (i as f64 * 440.0 * std::f64::consts::TAU / 48000.0).sin() as f32 * 0.2)
+                .collect();
+            write_vconf(&source, 1, &samples);
+            let media = Uuid::new_v4();
+            let (root_id, group_id) = (Uuid::new_v4(), Uuid::new_v4());
+            // The child plays 2 s of tone in 1 s; the Group stretches that
+            // second back over 2 s of the root.
+            let child = layer(
                 1_000_000,
+                LayerParams::Audio(AudioParams {
+                    timing: timing(2, 1, pitch),
+                    media,
+                    src_in_us: 0,
+                    src_out_us: 2_000_000,
+                    gain_db: Animated::Static(0.0),
+                    pan: Animated::Static(0.0),
+                    fade_in_us: 0,
+                    fade_out_us: 0,
+                    mute: false,
+                    role: AudioRole::Dialogue,
+                }),
+            );
+            let group = layer(
                 2_000_000,
-                dir.path(),
-                &None,
-            )
-            .await
-            .unwrap();
-            let mut reader = ConformReader::open(&nested).unwrap();
-            assert_eq!(reader.header.frame_count, 96_000);
+                LayerParams::CompositionRef(CompositionRefParams {
+                    timing: timing(1, 2, true),
+                    composition: group_id,
+                    src_in_us: 0,
+                    src_out_us: 1_000_000,
+                    transform: Transform::default(),
+                    opacity: Animated::Static(1.0),
+                    blend_mode: BlendMode::Normal,
+                }),
+            );
+            let now = chrono::Utc::now();
+            let project = Project {
+                schema_version: 1,
+                project_id: Uuid::new_v4(),
+                metadata: ProjectMetadata {
+                    name: "retime test".into(),
+                    created_at: now,
+                    modified_at: now,
+                    description: None,
+                },
+                compositions: [
+                    composition(root_id, group, 2_000_000),
+                    composition(group_id, child, 1_000_000),
+                ]
+                .into_iter()
+                .map(|c| (c.id, c))
+                .collect(),
+                root_id,
+                next_group_ordinal: 1,
+                media_pool: std::iter::once((
+                    media,
+                    MediaItem {
+                        id: media,
+                        label: None,
+                        path_abs: source.clone(),
+                        path_rel: None,
+                        kind: MediaKind::Audio,
+                        metadata: MediaMetadata {
+                            duration_us: Some(2_000_000),
+                            video: None,
+                            audio: Some(AudioStreamMeta {
+                                sample_rate: 48_000,
+                                channels: 1,
+                                codec: "pcm_f32le".into(),
+                                start_pts_us: None,
+                            }),
+                            ..Default::default()
+                        },
+                        decode_route: DecodeRoute::Bypass,
+                        waveform_path: None,
+                        conform_path: Some(source.clone()),
+                        thumbnails_dir: None,
+                        file_hash_blake3: "0000000000000000".into(),
+                        file_size: 1,
+                        file_mtime: 0,
+                        imported_at: now,
+                    },
+                ))
+                .collect(),
+                audio_roles: imbl::HashMap::new(),
+                settings: ProjectSettings::default(),
+            };
+
+            let stems = prepare(&project, root_id, &HashMap::new()).await.unwrap();
+            assert_eq!(stems.len(), 1, "one role, one stem");
+            let mut reader = ConformReader::open(&stems[0].path).unwrap();
+            assert_eq!(reader.header.frame_count, 96_000, "the Group restores 2 s");
             let pcm = reader.read_frames(0, 96_000).unwrap();
-            assert!((frequency(&pcm, 1) - if pitch { 440.0 } else { 880.0 }).abs() < 5.0);
+            let hz = frequency(&pcm, reader.header.channels as usize);
+            let want = if pitch { 440.0 } else { 880.0 };
+            assert!(
+                (hz - want).abs() < 5.0,
+                "pitch {pitch}: got {hz} Hz, want {want}"
+            );
         }
     }
 }

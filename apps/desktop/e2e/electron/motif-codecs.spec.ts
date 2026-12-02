@@ -204,7 +204,6 @@ test('Motif local and Blob workers retain offline CSP and deny JS eval', async (
 })
 
 test('Motif Draco + Basis package animates through the export frame stream', async () => {
-  test.skip(process.env.WEFTCUT_E2E_NO_EXPORT === '1', 'Video encoding unavailable on this runner')
   test.setTimeout(180_000)
   const zip = path.join(tmpDir('motif-codec-export-'), 'model.zip')
   writeFileSync(zip, zipSync(packageFiles('etc1s.ktx2')))

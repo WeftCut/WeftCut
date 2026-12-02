@@ -77,7 +77,6 @@ export const SKIP_ON = {
     "mcp-playhead.spec.ts",
     "mcp-server.spec.ts",
     "motif-workspace.spec.ts",
-    "ts-actor-bringup.spec.ts",
     "ts-actor-flip.spec.ts",
     "ts-actor-motif-flip.spec.ts",
     "ts-actor-native-compute.spec.ts",
@@ -154,7 +153,6 @@ export const SKIP_ON = {
     "driver-diagnostics.spec.ts",
     "edit-latency.spec.ts",
     "fs-guard.spec.ts",
-    "ipc-handlers.spec.ts",
   ],
 };
 

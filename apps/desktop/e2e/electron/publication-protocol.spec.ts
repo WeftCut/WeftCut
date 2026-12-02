@@ -60,6 +60,10 @@ test('a delayed old publication never applies while the newer event waits for it
     await page.evaluate(() => {
       const gate = { captured: 0, active: 0, peak: 0, release: [] as Array<() => void> }
       ;(globalThis as any).__publicationRace = gate
+      // Every publication the renderer was told of, as the event carried it.
+      const announced: Array<{ session: number; revision: number }> = []
+      ;(globalThis as any).__publicationAnnounced = announced
+      ;(window as any).api.on('project:changed', (payload: any) => { announced.push(payload.publication) })
       ;(globalThis as any).__weftcutE2EBackendInvokeInterceptor = async (cmd: string, args: unknown, next: any) => {
         if (cmd !== 'project_publication') return next(cmd, args)
         gate.active++
@@ -74,9 +78,13 @@ test('a delayed old publication never applies while the newer event waits for it
     await invokeCmd(page, 'update_marker', { markerId, patch: { label: 'Stale' } })
     await page.waitForFunction(() => (globalThis as any).__publicationRace.captured === 1)
     await invokeCmd(page, 'update_marker', { markerId, patch: { label: 'Newest' } })
-    // Let the real project:changed event reach the renderer before returning
-    // the held snapshot. The marker label remains the last applied version.
-    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    // The raw command channel bypasses the held read, so this is the version
+    // the newer edit published. Wait until its project:changed event has
+    // reached the renderer before returning the held snapshot. The marker
+    // label remains the last applied version.
+    const newest = (await invokeCmd<any>(page, 'project_publication')).version as { session: number; revision: number }
+    await page.waitForFunction(({ session, revision }) => ((globalThis as any).__publicationAnnounced as Array<{ session: number; revision: number }>)
+      .some((v) => v.session === session && v.revision >= revision), newest)
     await page.evaluate(() => (globalThis as any).__publicationRace.release[0]())
     await page.waitForFunction(() => (globalThis as any).__publicationRace.captured === 2)
     const during = await page.evaluate(() => {

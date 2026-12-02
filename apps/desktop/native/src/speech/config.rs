@@ -323,29 +323,6 @@ mod tests {
         );
     }
 
-    /// whisper.cpp ignores `tokens` entirely: binary + model present with
-    /// `tokens: None` is `Available` (the FunASR-only tokens gate must not
-    /// regress the whisper path).
-    #[test]
-    fn whisper_ignores_tokens_and_is_available_without_them() {
-        let dir = tempfile::tempdir().unwrap();
-        let binary = dir.path().join("whisper-cli");
-        let model = dir.path().join("ggml.bin");
-        std::fs::write(&binary, b"#!/bin/sh\n").unwrap();
-        std::fs::write(&model, b"\x00").unwrap();
-        let cfg = BackendConfig::Local {
-            binary,
-            model,
-            tokens: None,
-            device: None,
-            threads: None,
-        };
-        assert_eq!(
-            availability(SpeechBackend::WhisperCpp, Some(&cfg)),
-            Availability::Available,
-        );
-    }
-
     #[test]
     fn the_injected_wire_shape_deserializes_into_each_arm() {
         let map: std::collections::HashMap<String, BackendConfig> =

@@ -146,10 +146,4 @@ describe('mapCommandError — TrimEdgeOutOfRange carries the window into the mes
     expect(out.message).toContain('[33333, ∞]')
     expect(out.data).toEqual({ error: 'TrimEdgeOutOfRange', layer: 'L1', requested_us: 0, span_us: [0, 3_000_000], window_us: [33_333, Number.MAX_SAFE_INTEGER] })
   })
-
-  it('still reads without a window (the legacy clamp-to-zero path)', () => {
-    const out = mapCommandError({ error: 'TrimEdgeOutOfRange', layer: 'L1', new_t: 0, cur_start: 0, cur_end: 3_000_000 })
-    expect(out.message).toContain('spans [0, 3000000)')
-    expect(out.message).not.toContain('within')
-  })
 })

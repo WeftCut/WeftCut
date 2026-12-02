@@ -25,6 +25,7 @@ vi.mock("../ipc", async (importOriginal) => {
 vi.mock("@/bridge/shell", () => ({ open: vi.fn(async () => {}) }));
 
 import { LogConsole, clearLogConsoleHeightMemory } from "./LogConsole";
+import { UI_METRICS } from "../settings/uiMetrics";
 
 afterEach(() => {
   cleanup();
@@ -55,18 +56,19 @@ describe("LogConsole resize sash", () => {
     fireEvent.pointerMove(sash, { clientY: 380 });
     expect(root.style.height).toBe("520px");
 
-    // Far past the top → clamped to 80 % of the 768 px jsdom viewport.
-    fireEvent.pointerMove(sash, { clientY: -400 });
-    expect(root.style.height).toBe(`${Math.round(768 * 0.8)}px`);
+    // Far past the top → clamped to 80 % of the viewport.
+    fireEvent.pointerMove(sash, { clientY: -4000 });
+    expect(root.style.height).toBe(`${Math.round(window.innerHeight * 0.8)}px`);
 
-    // Far past the bottom → clamped to the 200 px floor.
-    fireEvent.pointerMove(sash, { clientY: 900 });
-    expect(root.style.height).toBe("200px");
+    // Far past the bottom → clamped to the console floor.
+    const floor = `${UI_METRICS.logConsoleMinHeight}px`;
+    fireEvent.pointerMove(sash, { clientY: 4000 });
+    expect(root.style.height).toBe(floor);
 
     // Release detaches the move listener: further moves change nothing.
-    fireEvent.pointerUp(sash, { clientY: 900 });
+    fireEvent.pointerUp(sash, { clientY: 4000 });
     fireEvent.pointerMove(sash, { clientY: 380 });
-    expect(root.style.height).toBe("200px");
+    expect(root.style.height).toBe(floor);
   });
 
   it("resizes from the keyboard: arrows step, shift steps bigger", () => {

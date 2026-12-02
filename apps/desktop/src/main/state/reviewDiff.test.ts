@@ -65,14 +65,6 @@ describe('entity keys', () => {
 })
 
 describe('diffProjects — classes', () => {
-  it('a project against itself, or a deep copy of itself, is empty', () => {
-    const { a, tA } = setup()
-    color(a, tA, 0, S)
-    const p = a.snapshot()
-    expect(diffProjects(p, p)).toEqual([])
-    expect(diffProjects(structuredClone(p), p)).toEqual([])
-  })
-
   it('added and removed layers carry their footprint', () => {
     const { a, tA } = setup()
     const before = a.snapshot()
@@ -82,26 +74,6 @@ describe('diffProjects — classes', () => {
     const mid = a.snapshot()
     ok(a.dispatch('delete_layers', { layers: [id] }))
     expect(only(diffProjects(mid, a.snapshot()))).toMatchObject({ id: L(id), class: 'removed', ranges: [], before_ranges: [{ composition_id: before.root_id, track_id: tA, t_start_us: 2 * S, t_end_us: 3 * S }] })
-  })
-
-  it('modified says what differs: label, flags, params, keyframes, effects', () => {
-    const { a, tA } = setup()
-    ok(a.dispatch('add_media', { id: AV, kind: 'Video', duration_us: 20 * S, with_audio: false }))
-    const id = video(a, tA, 0, S)
-    const cases: Array<[() => void, Array<ChangeDetail['type']>]> = [
-      [() => ok(a.dispatch('update_layer', { layer: id, patch: { label: 'Intro' } })), ['label']],
-      [() => ok(a.dispatch('set_layers_enabled', { layers: [id], enabled: false })), ['enabled']],
-      [() => ok(a.dispatch('update_layer_param_track', { layer: id, param_key: 'opacity', track: { mode: 'Static', value: 0.5 } })), ['params']],
-      [() => ok(a.dispatch('update_layer_param_track', { layer: id, param_key: 'opacity', track: keyframed(0.2) })), ['keyframes']],
-      [() => ok(a.dispatch('add_effect', { layer: id, kind: 'blur' })), ['effect']],
-    ]
-    for (const [edit, types] of cases) {
-      const before = a.snapshot()
-      edit()
-      const c = only(diffProjects(before, a.snapshot()))
-      expect(c).toMatchObject({ class: 'modified', id: L(id) })
-      expect(says(c)).toEqual(types)
-    }
   })
 
   it('a trim says its times and the cut; a retime says its speed', () => {
@@ -232,13 +204,17 @@ describe('diffProjects — classes', () => {
     const { a, tA, tB } = setup()
     const x = color(a, tA, 0, S)
     const y = color(a, tB, 0, S)
+    const z = color(a, tA, 2 * S, 3 * S)
+    const { composition_id: inside } = ok(a.dispatch('groups_create', { layers: [z], label: 'Intro' })) as { composition_id: Uuid }
     const before = a.snapshot()
     ok(a.dispatch('rename_track', { track: tA, label: 'Dialogue' }))
     const link = ok(a.dispatch('links_create', { layers: [x, y] })) as Uuid
+    ok(a.dispatch('groups_rename', { composition: inside, label: 'Outro' }))
     const cs = diffProjects(before, a.snapshot())
-    expect(cs.map((c) => [c.class, changeKind(c), c.ranges])).toEqual([['added', 'Link', []], ['modified', 'Track', []]])
+    expect(cs.map((c) => [c.class, changeKind(c), c.ranges])).toEqual([['added', 'Link', []], ['modified', 'Track', []], ['modified', 'Composition', []]])
     expect(cs[0].id).toEqual(entityKey('Link', link))
     expect(cs[1].details).toEqual([{ type: 'label' }])
+    expect(cs[2]).toMatchObject({ id: entityKey('Composition', inside), details: [{ type: 'label' }] })
   })
 })
 
@@ -323,7 +299,7 @@ describe('diffProjects — direct timing facts', () => {
     ok(a.dispatch('delete_layers', { layers: [id] }))
     expect(locateChanges(changes, a.snapshot()).every(c => c.ranges.length === 0)).toBe(true)
   })
-  it('params and keyframes by wire key, effects per instance, label and flags with their value', () => {
+  it('each edit is one modification: params and keyframes by wire key, effects per instance, label and flags with their value', () => {
     const { a, id: v } = source()
     const cases: Array<[() => void, ChangeDetail[]]> = [
       [() => ok(a.dispatch('update_layer_param_track', { layer: v, param_key: 'opacity', track: { mode: 'Static', value: 0.5 } })), [{ type: 'params', keys: ['opacity'] }]],
@@ -336,7 +312,9 @@ describe('diffProjects — direct timing facts', () => {
     for (const [edit, details] of cases) {
       const before = a.snapshot()
       edit()
-      expect(detailsOf(before, a.snapshot(), v)).toEqual(details)
+      const c = only(diffProjects(before, a.snapshot()))
+      expect(c).toMatchObject({ class: 'modified', id: L(v) })
+      expect(c.details).toEqual(details)
     }
     const fx = a.snapshot().compositions[a.snapshot().root_id].tracks[0].layers[0].effects[0]
     const before = a.snapshot()

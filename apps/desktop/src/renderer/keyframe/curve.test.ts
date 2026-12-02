@@ -1,7 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  EXTRAPOLATE_MODES, coeffToHandle, extrapolateClass, extrapolateGlyph,
-  extrapolateLabelKey, handleToCoeff, interpGlyphClass, interpToCoeffs,
+  EXTRAPOLATE_MODES, extrapolateClass, extrapolateLabelKey, interpGlyphClass,
 } from "./curve";
 import en from "../i18n/locales/en-US";
 import { UI_METRICS } from "../settings/uiMetrics";
@@ -17,11 +17,6 @@ describe("interpGlyphClass", () => {
 });
 
 describe("extrapolation marks", () => {
-  it("lists the five modes with Hold first, and Hold alone draws no glyph", () => {
-    expect(EXTRAPOLATE_MODES).toEqual(["Hold", "Loop", "PingPong", "Offset", "Continue"]);
-    expect(extrapolateGlyph("Hold")).toBe("");
-    expect(EXTRAPOLATE_MODES.filter((m) => m !== "Hold").map(extrapolateGlyph)).toEqual(["↻", "↔", "⤴", "→"]);
-  });
   it("spells a mode one way in the class and the i18n key, and every key resolves", () => {
     for (const mode of EXTRAPOLATE_MODES) {
       const cls = extrapolateClass(mode);
@@ -32,33 +27,17 @@ describe("extrapolation marks", () => {
     }
     expect(extrapolateClass("PingPong")).toBe("kf-extrap kf-extrap-ping_pong");
   });
-  it("sits the mark clear of the 9px sub-lane diamond inside a collapsed row", () => {
+  it("sits the mark clear of the sub-lane diamond inside a collapsed row", () => {
     const { extrapGlyphGap, sublaneHeight } = UI_METRICS.timeline.keyframe;
+    // The glyph's side is the stylesheet's `--kf-diamond-size`, in `--ui-px`
+    // like the gap; take the largest any sub-lane variant sets.
+    const css = readFileSync(new URL("../styles/editor.css", import.meta.url), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "");
+    const sides = [...css.matchAll(/\.kf-sublane-diamond\b[^{]*\{[^}]*--kf-diamond-size:\s*calc\(([\d.]+) \* var\(--ui-px\)\)/g)]
+      .map(([, n]) => Number(n));
+    expect(sides.length).toBeGreaterThan(0);
     // A 45°-rotated square reaches half its diagonal from its centre.
-    expect(extrapGlyphGap).toBeGreaterThan((9 * Math.SQRT2) / 2);
+    expect(extrapGlyphGap).toBeGreaterThan((Math.max(...sides) * Math.SQRT2) / 2);
     expect(extrapGlyphGap).toBeLessThanOrEqual(sublaneHeight / 2);
-  });
-});
-
-describe("interpToCoeffs (spline-only)", () => {
-  it("maps Linear and Hold to the identity diagonal", () => {
-    expect(interpToCoeffs({ kind: "Linear" })).toEqual([0, 0, 1, 1]);
-    expect(interpToCoeffs({ kind: "Hold" })).toEqual([0, 0, 1, 1]);
-  });
-  it("passes Bezier through", () => {
-    expect(interpToCoeffs({ kind: "Bezier", p1: [0.2, 0.3], p2: [0.7, 0.9] }))
-      .toEqual([0.2, 0.3, 0.7, 0.9]);
-  });
-});
-
-describe("handle↔coeff (unit square, y inverted, px box of size 100)", () => {
-  it("clamps handle x into [0,1] but leaves y free", () => {
-    // a handle dragged past the right edge clamps x=1; above the top → y>1
-    expect(handleToCoeff(150, -20, 100)).toEqual([1, 1.2]);
-    expect(handleToCoeff(-30, 50, 100)).toEqual([0, 0.5]);
-  });
-  it("round-trips through coeffToHandle", () => {
-    const [hx, hy] = coeffToHandle(0.42, 0, 100);
-    expect(handleToCoeff(hx, hy, 100)).toEqual([0.42, 0]);
   });
 });

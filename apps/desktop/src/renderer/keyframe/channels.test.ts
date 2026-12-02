@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AnimTrack, EffectView, LayerSummary, TrackSummary } from "../ipc";
 import { HOLD_EXTRAPOLATION, inIdentity, outIdentity } from "../../shared/keyframe";
+import { VISUAL_EFFECT_PARAMS } from "../../shared/effects/params";
 import { effectParamDescriptor, keyframedParams, layerParams, readLayerParamTrack } from "./channels";
 import { resolveNavLayer } from "./nav";
 import { batchParamTrackEntries, removeKeys, selectionGroups } from "../timeline/keyframeBatch";
@@ -24,6 +25,7 @@ const track = (layers: LayerSummary[]): TrackSummary => ({
   muted: false, solo: false, role: null, transient: false, layers,
 });
 const paramKey = "effects[blur-a].params[strength]";
+const blurStrength = VISUAL_EFFECT_PARAMS.blur!.strength!;
 const selected = [{ layerId: "layer-a", paramKey, kfId: "k" }];
 
 describe("layer animation channels", () => {
@@ -36,9 +38,11 @@ describe("layer animation channels", () => {
   it("exposes absent defaults for editing without manufacturing a keyframed row", () => {
     const l = layer([effect("blur-a", {})]);
     const d = effectParamDescriptor(l.effects[0]!, "strength")!;
-    expect(d).toMatchObject({ fallback: 8, min: 0, max: 100, step: 1 });
+    expect(d).toMatchObject({
+      fallback: blurStrength.default, min: blurStrength.range[0], max: blurStrength.range[1], step: blurStrength.step,
+    });
     expect(layerParams(l).some((p) => p.paramKey === d.paramKey)).toBe(true);
-    expect(readLayerParamTrack(l, d)).toEqual({ mode: "Static", value: 8 });
+    expect(readLayerParamTrack(l, d)).toEqual({ mode: "Static", value: blurStrength.default });
     expect(keyframedParams([l])).toEqual([]);
   });
 
@@ -71,7 +75,7 @@ describe("layer animation channels", () => {
   it("uses the same effect track for navigation, selection, deletion, copying and pasting", () => {
     const l = layer([effect()]), tracks = [track([l])];
     expect(resolveNavLayer(tracks[0]!, paramKey, null)).toBe(l);
-    expect(selectionGroups({ tracks, selected })[0]).toMatchObject({ fallback: 8, track: l.effects[0]!.params.strength });
+    expect(selectionGroups({ tracks, selected })[0]).toMatchObject({ fallback: blurStrength.default, track: l.effects[0]!.params.strength });
     expect(batchParamTrackEntries({ tracks, selected, edit: removeKeys })).toEqual([
       [l.id, paramKey, { mode: "Static", value: 23 }],
     ]);

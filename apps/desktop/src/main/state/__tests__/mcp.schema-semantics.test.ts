@@ -134,6 +134,8 @@ describe('enums where the parser has one', () => {
   })
   it('add_layers audio role and the params role share the mixing buses, with no null in the enum', () => {
     const arm = def('add_layers').properties.layers.items.properties.content.oneOf.find((a: Schema) => a.properties.kind.const === 'audio')
+    const params = (def('update_layer_params').properties.patch.oneOf as Schema[]).find((v) => v.properties.kind.const === 'Audio')!
+    expect(arm.properties.role.enum).toEqual(params.properties.role.enum)
     expect(arm.properties.role.enum).toEqual(['dialogue', 'music', 'sfx', 'voiceover'])
   })
   it('add_layers content kinds are the parser\'s, one oneOf arm each', () => {
@@ -219,13 +221,7 @@ describe('null arms are advertised only where null means something omission does
   })
 })
 
-describe('the undo description and the proxy override', () => {
-  it('undo names each unrecorded surface once', () => {
-    const d = MCP_TOOL_DEFS.find((t) => t.name === 'undo')!.description
-    expect(d).not.toContain('`update_composition`, `update_composition`')
-    expect(d).toContain('`set_project_settings`')
-  })
-
+describe('the proxy override', () => {
   it('proxy_override for an id that names no media is MediaNotFound, and nothing is written', () => {
     const gen = seededGen()
     const p = blankProject(gen, 'settings')

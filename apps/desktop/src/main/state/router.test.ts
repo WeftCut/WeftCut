@@ -1,21 +1,29 @@
 import { describe, it, expect } from 'vitest'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   routeChannel,
   HYBRID_CHANNELS, SLICE_INJECTED_READS, PURE_NATIVE, PERSISTENCE, MOTIF_CHANNELS,
   CLIP_COMPUTE_CHANNELS, DIRECT_NAPI_READS, AUDIO_FX_CHANNELS, EXPORT_JOB_CHANNELS,
 } from './router'
 import { PRODUCTION_OPS } from './commands'
+import { SAVE_STATUS_CHANNEL } from '../../shared/save-status'
 
 // ── Partition gate manifest ──────────────────────────────────────────────────
 // Every renderer `cmd` string the router classifies. KEEP IN SYNC: adding a
 // channel requires adding it here AND classifying it into exactly one router
 // bucket, or the gate below fails (an unclassified channel routes to
-// {kind:'reject'}). This is the single-writer safety backstop: no
-// project-touching channel may reach Rust.
+// {kind:'reject'}). The renderer-scan test below fails on a channel the
+// renderer invokes that is listed nowhere. This is the single-writer safety
+// backstop: no project-touching channel may reach Rust.
 const ALL_CHANNELS: readonly string[] = [
   // category-A mutations → PRODUCTION_OPS (command)
-  'add_track', 'separate_audio_to_new_track', 'add_demo_color_layer', 'add_color_layer',
-  'add_media_layer', 'add_text_layer', 'add_demo_text_layer', 'update_layer', 'update_layer_params',
+  'retime_layers', 'set_preserve_pitch', 'move_layers', 'ripple_delete_gap', 'ripple_delete_part',
+  'add_group_layer', 'set_scale_linked', 'set_position', 'translate_path', 'update_path_transform',
+  'delete_track', 'move_track', 'correct_caption_text', 'apply_transcripts', 'set_correction_script',
+  'add_track', 'separate_audio_to_new_track', 'add_color_layer',
+  'add_media_layer', 'add_text_layer', 'update_layer', 'update_layer_params',
   'update_layer_param_track', 'update_layer_param_tracks', 'update_param_tracks_multi', 'add_effect', 'update_effect',
   'move_effect', 'remove_effect', 'move_layer', 'move_layers_to_new_track', 'restack_layer', 'trim_layer', 'split_layer_linked',
   'links_create', 'links_dissolve', 'paste_layer', 'paste_layers', 'set_layers_enabled', 'delete_layers', 'ripple_delete_layers', 'remove_media', 'set_composition',
@@ -28,11 +36,11 @@ const ALL_CHANNELS: readonly string[] = [
   'restyle_captions', 'add_motif',
   // router special-cases (summary / history read / settings / persistence seam / agent-session)
   'project_summary', 'project_publication', 'project_history_view', 'get_project_settings', 'project_open', 'project_save_as',
-  'project_new_workspace', 'project_save', 'project_save_status', 'agent_session_end', 'agent_session_begin',
+  'project_new_workspace', 'project_save', 'project_close', 'project_save_status', 'agent_session_end', 'agent_session_begin',
   'project_portability', 'project_trash_motif_folder',
   'project_pack_plan', 'project_pack', 'project_pack_cancel', 'project_unpack_inspect', 'project_unpack',
   'review_view', 'review_activity_view', 'review_approve_all', 'review_revert_all',
-  'agent_tacks_set_status', 'agent_tacks_delete',
+  'agent_tacks_set_status', 'agent_tacks_delete', 'agent_tacks_create', 'agent_tacks_reply',
   // motif route (TS authoring + read + install + project copy update)
   'list_motifs', 'read_motif', 'create_motif', 'update_motif_files', 'export_motif', 'delete_motif',
   'publish_motif', 'list_motif_proposals', 'approve_motif_proposal', 'reject_motif_proposal',
@@ -66,29 +74,83 @@ const ALL_CHANNELS: readonly string[] = [
   'export_settings_set', 'workspace_dir', 'recents_list', 'recents_remove',
   'recents_get_reopen_on_launch', 'recents_set_reopen_on_launch', 'recents_most_recent',
   'recents_last_new_project_parent', 'keybindings_get', 'keybindings_set', 'keybindings_reset_all',
-  'keybindings_export', 'keybindings_import', 'agent_session_get', 'log_list', 'log_clear',
+  'keybindings_export', 'keybindings_import', 'log_list', 'log_clear',
   'log_emit', 'log_dir_path',
 ]
 
-/** Curated set of channels allowed to route to {kind:'rust'}: read-only +
- *  config-store + pure-native — NONE touch the project actor for writes. The
- *  gate asserts no channel routes to rust outside this set. */
-const RUST_ALLOWLIST: ReadonlySet<string> = new Set<string>([
-  ...PURE_NATIVE, ...PERSISTENCE, ...SLICE_INJECTED_READS, ...DIRECT_NAPI_READS,
+/** Channels the renderer invokes that the router never classifies: main serves
+ *  each before `routeChannel` is consulted. */
+const NEVER_ROUTED: ReadonlySet<string> = new Set([
+  'agent_activity_snapshot', 'agent_connections', 'agent_unlock_history',
+  'calibration_devices', 'calibration_input', 'calibration_publish',
+  'companion_attach', 'companion_detach', 'companion_mirror_chunk', 'companion_mirror_config',
+  'companion_mirror_failed', 'companion_transport',
+  'compute_job_cancel', 'compute_jobs_snapshot',
+  'get_filmstrip_tile', 'get_waveform_levels', 'get_waveform_tile', 'import_diagnostic_milestone',
+  'models_cancel', 'models_clear_downloads', 'models_install_components', 'models_list',
+  'models_remove_custom', 'models_unselect', 'models_use',
+  'motif_bake_reconcile', 'motif_bake_session', 'motif_bake_snapshot', 'motif_capture_frame',
+  'motif_get_cover', 'motif_register_runtime',
+  'playhead_report', 'prepare_retimed_audio', 'vlm_describe_get', 'vlm_describe_set',
 ])
+
+const SRC = fileURLToPath(new URL('../../', import.meta.url))
+
+/** Every non-test TypeScript source under `src/<dir>`, as [path relative to src, text]. */
+function sources(dir: string): Array<[string, string]> {
+  return readdirSync(join(SRC, dir), { recursive: true, encoding: 'utf8' })
+    .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
+    .map((f) => [`${dir}/${f.replaceAll('\\', '/')}`, readFileSync(join(SRC, dir, f), 'utf8')])
+}
+
+/** The channel names the renderer passes to `invoke` / `invokeRaw`: a string
+ *  literal, or a constant renderer or shared code declares with one. An argument
+ *  that is neither is returned as `path: argument`. */
+function rendererInvokes(): { channels: Set<string>; unresolved: string[] } {
+  const renderer = sources('renderer')
+  const constants = new Map<string, string>()
+  for (const [, text] of [...renderer, ...sources('shared')])
+    for (const m of text.matchAll(/\bconst\s+([A-Z][A-Z0-9_]*)\s*=\s*['"]([a-z0-9_]+)['"]/g)) constants.set(m[1], m[2])
+  const channels = new Set<string>()
+  const unresolved: string[] = []
+  for (const [path, text] of renderer) {
+    // The argument of a call; a parameter declaration (`invoke<T>(cmd: string`) is skipped.
+    for (const m of text.matchAll(/\binvoke(?:Raw)?\s*(?:<(?:[^<>()]|<[^<>]*>)*>)?\(\s*([^,)\s:]+)(\s*:)?/g)) {
+      if (m[2]) continue
+      const literal = /^['"]([^'"]+)['"]$/.exec(m[1])?.[1] ?? constants.get(m[1])
+      if (literal) channels.add(literal)
+      else unresolved.push(`${path}: ${m[1]}`)
+    }
+  }
+  return { channels, unresolved }
+}
 
 describe('router partition gate', () => {
   it('export lifecycle channels are main-owned and never native fallthrough', () => {
     for (const channel of EXPORT_JOB_CHANNELS) expect(routeChannel(channel).kind).toBe('exportJob');
   });
-  it('every renderer channel is classified; no project-touching channel routes to rust', () => {
-    for (const ch of ALL_CHANNELS) {
-      const r = routeChannel(ch)
-      // Every known channel must be classified — a 'reject' here means an
-      // unclassified channel hit the default → out-of-sync manifest.
-      expect(r.kind, `${ch} unclassified (reject default)`).not.toBe('reject')
-      if (r.kind === 'rust') expect(RUST_ALLOWLIST.has(ch), `${ch} routes to rust`).toBe(true)
+  it('every channel the renderer invokes is in the manifest, or is one the router never classifies', () => {
+    const { channels, unresolved } = rendererInvokes()
+    // Only the generic forwarders take a channel the scan cannot name; another
+    // one would hide its channels from this gate.
+    expect(unresolved.sort()).toEqual(['renderer/bridge/ipc.ts: nextCmd', 'renderer/testhook/e2eHook.ts: command'])
+    for (const ch of channels)
+      expect(ALL_CHANNELS.includes(ch) || EXPORT_JOB_CHANNELS.has(ch) || NEVER_ROUTED.has(ch), `${ch} is listed nowhere`).toBe(true)
+    for (const ch of NEVER_ROUTED) {
+      expect(channels.has(ch), `${ch} is no longer invoked`).toBe(true)
+      expect(routeChannel(ch).kind, ch).toBe('reject')
     }
+  })
+  it('every renderer channel is classified; no project-touching channel routes to rust', () => {
+    const exported = [PRODUCTION_OPS, HYBRID_CHANNELS, CLIP_COMPUTE_CHANNELS, AUDIO_FX_CHANNELS, MOTIF_CHANNELS,
+      PURE_NATIVE, PERSISTENCE, SLICE_INJECTED_READS, DIRECT_NAPI_READS]
+    for (const ch of new Set([...ALL_CHANNELS, ...exported.flatMap((s) => [...s])])) {
+      // A 'reject' here means a channel hit the unclassified default.
+      expect(routeChannel(ch).kind, `${ch} unclassified (reject default)`).not.toBe('reject')
+    }
+    // Each project-touching set routes to its own TS kind, so none reaches rust.
+    for (const ch of PRODUCTION_OPS)
+      expect(routeChannel(ch).kind, ch).toBe('command')
     for (const ch of HYBRID_CHANNELS)
       expect(routeChannel(ch).kind, ch).toBe('hybrid')
     for (const ch of CLIP_COMPUTE_CHANNELS)
@@ -108,13 +170,20 @@ describe('router partition gate', () => {
     // by dedicated Route kinds. They must never appear in any named allowlist bucket —
     // if a future refactor accidentally adds one to e.g. PURE_NATIVE the disjointness
     // check here will catch it before the partition gate silently hides the duplicate.
-    const SPECIAL: ReadonlySet<string> = new Set([
-      'project_open', 'project_save', 'project_save_as', 'project_new_workspace',
-      'project_summary', 'project_history_view', 'get_project_settings', 'project_save_status',
-      'agent_session_end', 'agent_session_begin',
-      'review_view', 'review_activity_view', 'review_approve_all', 'review_revert_all',
-      'agent_tacks_set_status', 'agent_tacks_delete',
-    ])
+    // Read from routeChannel's own `case` labels: a set checked before the switch
+    // would take such a channel first, so its route kind cannot say it is special.
+    const routerSource = readFileSync(join(SRC, 'main/state/router.ts'), 'utf8')
+    const start = routerSource.indexOf('export function routeChannel')
+    const switchBody = routerSource.slice(start, routerSource.indexOf('\n}\n', start))
+    const caseConstants: Record<string, string> = { SAVE_STATUS_CHANNEL }
+    const SPECIAL: ReadonlySet<string> = new Set([...switchBody.matchAll(/\bcase\s+([^:]+):/g)].map((m) => {
+      const label = m[1].trim()
+      const literal = /^'([a-z_]+)'$/.exec(label)?.[1] ?? caseConstants[label]
+      if (!literal) throw new Error(`unknown case label ${label}: add it to caseConstants`)
+      return literal
+    }))
+    expect(SPECIAL).toContain('project_close')
+    expect(SPECIAL).toContain(SAVE_STATUS_CHANNEL)
     const buckets: Array<[string, ReadonlySet<string>]> = [
       ['PURE_NATIVE', PURE_NATIVE], ['PERSISTENCE', PERSISTENCE],
       ['SLICE_INJECTED_READS', SLICE_INJECTED_READS],
@@ -147,12 +216,6 @@ describe('routeChannel', () => {
     expect(routeChannel('agent_session_end').kind).toBe('agentSessionEnd')
     expect(routeChannel('agent_session_begin').kind).toBe('agentSessionBegin')
   })
-  it('routes add_motif to command (pure TS mutation, blocked sets ∅)', () => {
-    expect(routeChannel('add_motif').kind).toBe('command')
-  })
-  it('routes project_restore_checkpoint to command', () => {
-    expect(routeChannel('project_restore_checkpoint').kind).toBe('command')
-  })
   // The history panel's four channels: three actions ride the command route, but
   // the view is a READ and must never reach the command route — that is what
   // keeps it out of the undo stack and off the dirty flag.
@@ -177,7 +240,7 @@ describe('routeChannel', () => {
     expect(PRODUCTION_OPS.has('project_history_view')).toBe(false)
   })
   it('forwards independent stores + media/jobs/export to rust', () => {
-    for (const ch of ['agent_session_get','log_list','ensure_full_proxy','generate_quick_proxy','export_video_sink_start','workspace_dir','ping'])
+    for (const ch of ['log_list','ensure_full_proxy','generate_quick_proxy','export_video_sink_start','workspace_dir','ping'])
       expect(routeChannel(ch).kind).toBe('rust')
   })
   it('routes export_settings_get/set to the exportSettings TS handler (migrated off rust)', () => {
@@ -286,8 +349,5 @@ describe('routeChannel', () => {
       expect(PRODUCTION_OPS.has(ch), ch).toBe(false)
     }
     for (const ch of ['project_pack_inspect']) expect(routeChannel(ch).kind, ch).toBe('reject')
-  })
-  it('never routes a category-A state mutation to rust', () => {
-    for (const ch of PRODUCTION_OPS) expect(routeChannel(ch).kind).not.toBe('rust')
   })
 })

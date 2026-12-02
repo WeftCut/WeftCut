@@ -61,7 +61,9 @@ describe('package revision records', () => {
   })
 
   it('are not made of files changed within the settle window', () => {
-    const revisions = new PackageRevisions()
+    // Stamped one millisecond before the newest change leaves the window.
+    const changed = Math.max(...[path.join(pkg, 'index.html'), model].flatMap(file => [statSync(file).mtimeMs, statSync(file).ctimeMs]))
+    const revisions = new PackageRevisions(null, '', () => changed + STAMP_SETTLE_MS - 1)
     const stamp = revisions.stamp(pkg)
     revisions.record(pkg, stamp, { revision: 'r1' })
     expect(revisions.lookup(pkg, stamp)).toBeNull()

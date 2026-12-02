@@ -161,6 +161,7 @@ describe("segmentHandles", () => {
 import {
   extrapolationSampleCount, sampleExtrapolation, samplesToPolyline, SEGMENT_SAMPLES,
 } from "./curveGraph";
+import { EXTRAPOLATION_SAMPLES_MAX, EXTRAPOLATION_SAMPLES_MIN } from "../../shared/tuning";
 
 describe("extrapolation sampling", () => {
   const ramp: AnimTrack<number> = {
@@ -186,9 +187,14 @@ describe("extrapolation sampling", () => {
     expect(extrapolationSampleCount(2_000_000, 1_000_000, 1)).toBe(2 * SEGMENT_SAMPLES);
     // Three keys over 2 s → 1 s per segment; a 500 ms tail is half a segment.
     expect(extrapolationSampleCount(500_000, 2_000_000, 2)).toBe(SEGMENT_SAMPLES / 2);
-    expect(extrapolationSampleCount(1, 1_000_000, 1)).toBe(2);
-    expect(extrapolationSampleCount(1_000_000_000, 1_000_000, 1)).toBe(512);
-    expect(extrapolationSampleCount(1_000_000, 0, 1)).toBe(2);
+    expect(extrapolationSampleCount(1, 1_000_000, 1)).toBe(EXTRAPOLATION_SAMPLES_MIN);
+    // One 1 s segment: a tail of k seconds asks for k · SEGMENT_SAMPLES.
+    const secondsForSamples = (n: number) => Math.ceil(n / SEGMENT_SAMPLES) * 1_000_000;
+    const reachesCap = secondsForSamples(EXTRAPOLATION_SAMPLES_MAX);
+    expect(extrapolationSampleCount(reachesCap - 1_000_000, 1_000_000, 1)).toBeLessThan(EXTRAPOLATION_SAMPLES_MAX);
+    expect(extrapolationSampleCount(reachesCap, 1_000_000, 1)).toBe(EXTRAPOLATION_SAMPLES_MAX);
+    expect(extrapolationSampleCount(reachesCap * 1000, 1_000_000, 1)).toBe(EXTRAPOLATION_SAMPLES_MAX);
+    expect(extrapolationSampleCount(1_000_000, 0, 1)).toBe(EXTRAPOLATION_SAMPLES_MIN);
   });
   it("maps samples into the same px space as the segments", () => {
     const pts = samplesToPolyline([{ tUs: 1_000_000, v: 10 }, { tUs: 2_000_000, v: 0 }], { ...G2, vmin: 0, vmax: 10 });

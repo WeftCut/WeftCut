@@ -6,6 +6,7 @@
 // ref-count/single-flight/eviction logic is unit-testable without ImageDecoder.
 
 import { clampFrameDurationUs } from "./gifTiming";
+import { EXT_MIME } from "../../../shared/tuning";
 
 export interface DecodedAnimation {
   /// Cache-owned. Sprites wrap (never close) these in their own Texture.
@@ -101,19 +102,6 @@ export function createAnimatedImageCache(decode: DecodeFn): AnimatedImageCache {
     },
   };
 }
-
-/// Map a bare file extension (no dot) to its canonical image MIME type: the
-/// fallback when the response carries no usable type (`imageMimeFor`). Twin of
-/// the image cases in main/mediaMime.ts.
-const EXT_MIME: Record<string, string> = {
-  gif: "image/gif",
-  webp: "image/webp",
-  png: "image/png",
-  apng: "image/apng", // Rare; APNG's standard path is .png-named files → image/png
-  avif: "image/avif",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-};
 
 function mimeFromUrl(url: string): string {
   try {

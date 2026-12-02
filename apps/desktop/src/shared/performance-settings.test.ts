@@ -30,12 +30,13 @@ describe("performance settings contract", () => {
   });
 
   it("merges independent patches and resets without changing the defaults", () => {
+    const defaults = { ...PERFORMANCE_DEFAULTS };
     const a = patchPerformanceSettings(undefined, { preview_gpu_sessions: 2 });
     const b = patchPerformanceSettings(a, { motif_cache_mib: 64 });
     expect(b).toEqual({ ...PERFORMANCE_DEFAULTS, preview_gpu_sessions: 2, motif_cache_mib: 64 });
     expect(patchPerformanceSettings(b, null)).toEqual(PERFORMANCE_DEFAULTS);
     expect(Object.isFrozen(b)).toBe(true);
-    expect(PERFORMANCE_DEFAULTS.preview_gpu_sessions).toBe(5);
+    expect(PERFORMANCE_DEFAULTS).toEqual(defaults);
   });
 
   it('recovers the combined buffer allowance from an old custom texture pool', () => {

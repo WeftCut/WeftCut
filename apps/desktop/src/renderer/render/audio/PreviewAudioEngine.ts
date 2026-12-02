@@ -491,6 +491,13 @@ export class PreviewAudioEngine {
       outputLatencyMs: Number.isFinite(ctx.outputLatency) ? ctx.outputLatency * 1000 : null };
   }
   resetStats(): void { this.preparationMs = null; this.maxPreparationMs = 0; this.stopCommandMs = null; }
+  /// Read-only, for the E2E hook: per scheduled audio entry, the Role gain
+  /// `refresh()` folded into it and the gain its mixer's GainNode holds (null
+  /// before the mixer exists, or while its gain is a scheduled curve).
+  roleGainFolds(): { layerId: string; role: AudioRole; roleGain: number; nodeGain: number | null }[] {
+    return [...this.entries.values()].map((entry) => ({ layerId: entry.layerId, role: entry.view.role,
+      roleGain: entry.gain, nodeGain: entry.mixer?.constantGain() ?? null }));
+  }
   dispose(): void {
     if (this.disposed) return;
     this.pause(); this.disposed = true; this.clearEntries(); this.graph.dispose();

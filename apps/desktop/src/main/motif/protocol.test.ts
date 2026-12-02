@@ -30,14 +30,10 @@ import { motifPageFonts, setMotifFontSource } from './fontProps'
 const BUILTIN_DIR = path.resolve(__dirname, '../../shared/motifs/builtin')
 
 let root: string
-let resolver: MotifResolver
-/** Revisions this machine does not trust; every other one is trusted. */
-let untrusted: Set<string>
 beforeEach(() => {
   handler = null
   root = mkdtempSync(path.join(tmpdir(), 'motif-protocol-'))
-  untrusted = new Set()
-  resolver = new MotifResolver(new UserMotifStore(path.join(root, 'library')), builtinMotifs(BUILTIN_DIR), { trusted: revision => !untrusted.has(revision) })
+  const resolver = new MotifResolver(new UserMotifStore(path.join(root, 'library')), builtinMotifs(BUILTIN_DIR), { trusted: () => true })
   resolver.setProject(new ProjectMotifStore(path.join(root, 'Film')))
   registerMotifProtocol(motifProtocolHandler(resolver))
 })
@@ -54,8 +50,6 @@ function writePackage(dir: string, id: string, files: Record<string, string>): v
 }
 /// A Motif in the open project's `Motifs/<id>/`.
 const projectMotif = (id: string, files: Record<string, string> = {}) => writePackage(path.join(root, 'Film', 'Motifs', id), id, files)
-/// Version 1 of library Motif `id`.
-const libraryMotif = (id: string, files: Record<string, string> = {}) => writePackage(path.join(root, 'library', id, 'v1'), id, files)
 
 function serve(host: string, rest: string): Promise<Response> {
   return handler!(new Request(`motif://${host}/${rest}`))
@@ -157,37 +151,6 @@ describe('the font route', () => {
     expect(res.headers.get('Content-Security-Policy')).toBe(MOTIF_CSP)
     expect(await res.text()).toBe('font')
     expect((await serve('scene', `.fonts/${other}.ttf`)).status).toBe(404)
-  })
-})
-
-describe('what a host serves', () => {
-  it('serves a bare id from the project and its library host from the library', async () => {
-    projectMotif('badge', { 'art.svg': 'project' })
-    libraryMotif('badge', { 'art.svg': 'library' })
-    expect(await (await serve('badge', 'art.svg')).text()).toBe('project')
-    expect(await (await serve('badge--library', 'art.svg')).text()).toBe('library')
-  })
-
-  it('serves a built-in id only from the project, and its bundled package from its library host', async () => {
-    expect((await serve('countdown', 'index.html')).status).toBe(404)
-    projectMotif('countdown')
-    expect(await (await serve('countdown', 'index.html')).text()).toBe(page('countdown'))
-    expect(await (await serve('countdown--library', 'index.html')).text()).toContain('motif.define')
-  })
-
-  it('serves nothing of a Motif whose files make no package', async () => {
-    projectMotif('broken', { 'manifest.json': '{ not json', 'art.svg': 'x' })
-    expect((await serve('broken', 'index.html')).status).toBe(404)
-    expect((await serve('broken', 'art.svg')).status).toBe(404)
-  })
-
-  it('serves nothing of a Motif not trusted on this machine, its parameter page included, until it is', async () => {
-    projectMotif('received', { 'params.html': '<html>p</html>', 'art.svg': 'x' })
-    const revision = resolver.resolve('received').revision!
-    untrusted.add(revision)
-    for (const file of ['index.html', 'params.html', 'art.svg']) expect((await serve('received', file)).status, file).toBe(404)
-    untrusted.delete(revision)
-    for (const file of ['index.html', 'params.html', 'art.svg']) expect((await serve('received', file)).status, file).toBe(200)
   })
 })
 

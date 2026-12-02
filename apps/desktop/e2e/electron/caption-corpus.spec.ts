@@ -141,6 +141,7 @@ function storedCaptionParams(projectDir: string): StoredTextParams {
 /// the line running off the frame, and a wrap the importer never asked for would
 /// be somebody else's box.
 test("an unbroken transcript line is born with a wrap width inside the safe area, and breaks at it", async () => {
+  test.setTimeout(120_000);
   const { app, page } = await launchApp();
   try {
     const parent = tmpDir("weftcut-caption-wrap-");
@@ -156,14 +157,14 @@ test("an unbroken transcript line is born with a wrap width inside the safe area
     // The premise: one line, no newline to break on.
     expect(params.content).not.toContain("\n");
     expect(params.content.length).toBeGreaterThan(200);
-    // Auto height — (box_w, null): the cue wraps at the composition width less
-    // the 8% safe-area margin per side, and because Auto height never shrinks,
-    // the stored size is still the size the cue's style asked for. A whole
-    // number of pixels, because a box axis is an extent and not a position:
-    // 537.6 is not a width a glyph run can be laid out in.
-    expect(params.box_w).toBe(Math.round(CANVAS.width * (1 - 2 * 0.08))); // 538
+    // Auto height — (box_w, null): the cue is born with a wrap width, whose
+    // place inside the drawn title-safe band is checked below. A whole number
+    // of pixels, because a box axis is an extent and not a position: a
+    // fractional width is not one a glyph run can be laid out in. The width's
+    // and the size's values are cueToTextParams' (captions.test.ts).
+    expect(params.box_w).not.toBeNull();
+    expect(Number.isInteger(params.box_w)).toBe(true);
     expect(params.box_h).toBeNull();
-    expect(params.font.size_px).toBe(Math.round(CANVAS.height * 0.05));
 
     // The renderer's half. The cue spans [0, 3 s] and the playhead is at 0, so
     // the layer is staged: `naturalSizeOf` reports the box on the fixed axis and
@@ -171,7 +172,8 @@ test("an unbroken transcript line is born with a wrap width inside the safe area
     // observable at all.
     const layerId = (await captionLayers(page))[0]!.id;
     await expect(page.locator(".pixi-preview-canvas")).toBeVisible();
-    await expect(page.getByTestId("pixi-preview-initializing")).toBeHidden();
+    // A liveness bound: a cold preview's first init is not this test's subject.
+    await expect(page.getByTestId("pixi-preview-initializing")).toBeHidden({ timeout: 60_000 });
     await expect
       .poll(async () => (await renderedBlock(page, layerId)).w)
       .toBeCloseTo(params.box_w!, 0);

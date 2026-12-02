@@ -44,10 +44,16 @@ describe('actor checkpoint surface', () => {
     expect(() => actor.restoreCheckpoint('00000000-0000-0000-0000-0000000000ee')).toThrow(/CheckpointNotFound/)
   })
 
-  it('restore while history is locked throws HistoryLocked (before the presence check)', () => {
+  it('restore while history is locked throws HistoryLocked', () => {
     const { actor } = setup()
     const cp = actor.checkpoint('cp1')
     actor.lockHistory('agent batch')
     expect(() => actor.restoreCheckpoint(cp)).toThrow(/HistoryLocked/)
+  })
+
+  it('restore of an unknown checkpoint while history is locked reports the lock, not the missing checkpoint', () => {
+    const { actor } = setup()
+    actor.lockHistory('agent batch')
+    expect(() => actor.restoreCheckpoint('00000000-0000-0000-0000-0000000000ee')).toThrow(/HistoryLocked/)
   })
 })

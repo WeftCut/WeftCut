@@ -214,8 +214,9 @@ describe('validate: fields one kind owns', () => {
     expect(() => validate(withParams(colorParams({ graphic_role: 'Not A Role' })))).not.toThrow()
     expect(() => validate(withParams(videoParams({ graphic_role: 'Not A Role' })))).not.toThrow()
   })
-  it('an ImageOverlay\'s media must exist', () => {
-    expect(validationError(withParams(imageParams({ media: 'nope' })))).toEqual({ rule: 'MissingMedia', layer: 'l', media: 'nope' })
+  it('a VideoClip\'s, an Audio\'s and an ImageOverlay\'s media must exist', () => {
+    for (const make of [videoParams, audioParams, imageParams])
+      expect(validationError(withParams(make({ media: 'nope' })))).toEqual({ rule: 'MissingMedia', layer: 'l', media: 'nope' })
   })
 })
 

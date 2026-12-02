@@ -472,8 +472,8 @@ mod tests {
     /// End-to-end over the Rust mixer + ffmpeg encode tail: two overlapping
     /// flat mono conform layers (0.3 + 0.2) mix to (0.5·cos(π/4)) per
     /// channel, encode to AAC, decode back, and the mid-file peak must land
-    /// within lossy-codec tolerance of the analytic value. Self-skips
-    /// without ffmpeg on PATH.
+    /// nearer the analytic value than any wrong mix it could be mistaken for.
+    /// Needs the ffmpeg the crate resolves.
     #[tokio::test]
     async fn mix_and_encode_two_layer_roundtrip() {
         use crate::audio::conform_reader::write_vconf;
@@ -488,16 +488,6 @@ mod tests {
         };
         use chrono::Utc;
         use uuid::Uuid;
-
-        let ffmpeg_ok = std::process::Command::new("ffmpeg")
-            .arg("-version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        if !ffmpeg_ok {
-            eprintln!("ffmpeg not on PATH — skipping mix_and_encode smoke");
-            return;
-        }
 
         let tmp = TempDir::new().unwrap();
         let n = 48_000usize; // 1 s
@@ -605,11 +595,27 @@ mod tests {
             produced,
             "two audio layers in range -> should produce a file"
         );
+        assert!(
+            out.parent().unwrap().is_dir(),
+            "the missing output dir is created"
+        );
         assert!(out.is_file() && std::fs::metadata(&out).unwrap().len() > 0);
+
+        let probed = std::process::Command::new(crate::ffmpeg::ffprobe_path())
+            .args(["-v", "error", "-select_streams", "a:0"])
+            .args(["-show_entries", "stream=channels,sample_rate"])
+            .args(["-of", "json"])
+            .arg(&out)
+            .output()
+            .expect("probe the encode");
+        assert!(probed.status.success());
+        let stream: serde_json::Value = serde_json::from_slice(&probed.stdout).unwrap();
+        assert_eq!(stream["streams"][0]["channels"], 2, "{stream}");
+        assert_eq!(stream["streams"][0]["sample_rate"], "48000", "{stream}");
 
         // Decode back to f32 and inspect the middle 50% (skips AAC priming
         // and end padding).
-        let decoded = std::process::Command::new("ffmpeg")
+        let decoded = std::process::Command::new(crate::ffmpeg::ffmpeg_path())
             .args(["-hide_banner", "-loglevel", "error", "-i"])
             .arg(&out)
             .args(["-f", "f32le", "-ac", "2", "-ar", "48000", "-"])
@@ -624,10 +630,17 @@ mod tests {
             let s = f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
             peak = peak.max(s.abs());
         }
-        let expect = 0.5 * std::f32::consts::FRAC_PI_4.cos(); // ≈ 0.35355
+        let pan = std::f32::consts::FRAC_PI_4.cos();
+        let expect = 0.5 * pan;
+        // The nearest wrong outcome is alimiter auto-levelling (its default),
+        // which scales the output by 1/limit; the others (one layer only:
+        // 0.3·pan, unpanned: 0.5) sit further away. Half that gap tells the
+        // right mix from all of them.
+        let limit = 0.891_f32; // `alimiter=limit=` in `mix_and_encode`
+        let tolerance = (expect / limit - expect) / 2.0;
         assert!(
-            (peak - expect).abs() < expect * 0.10,
-            "decoded mid-file peak {peak}, expected ≈{expect}"
+            (peak - expect).abs() < tolerance,
+            "decoded mid-file peak {peak}, expected {expect} ± {tolerance}"
         );
     }
 

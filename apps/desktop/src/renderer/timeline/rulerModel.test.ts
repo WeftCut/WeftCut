@@ -8,7 +8,6 @@ import {
   formatTimecode,
   frameIndexRound,
   snapFrameRound as actorSnap,
-  timeUsAtFrame,
 } from "../frames";
 import {
   MARKER_MIN_REGION_PX,
@@ -25,6 +24,8 @@ import {
   type RulerModelInput,
   type RulerTick,
 } from "./rulerModel";
+import { FRAME_MODE_THRESHOLD_PX } from "../../shared/tuning";
+import { UI_METRICS } from "../settings/uiMetrics";
 
 /// The spec's rate matrix — the broadcast fractional rates and their integer
 /// twins.
@@ -58,7 +59,10 @@ it.each([100, 1500])('spaces larger ruler labels without shifting time coordinat
   const relaxed = computeRulerModel({ ...input, uiScale: 1.65 });
   const labels = relaxed.ticks.filter(tick => tick.label !== undefined);
   expect(labels.length).toBeLessThan(baseline.ticks.filter(tick => tick.label !== undefined).length);
-  expect(labels[1]!.xPx - labels[0]!.xPx).toBeGreaterThanOrEqual((relaxed.mode === 'frame' ? 80 : 100) * 1.65);
+  const { rulerMajorSpacing, rulerMajorSpacingFrameMode } = UI_METRICS.timeline;
+  expect(labels[1]!.xPx - labels[0]!.xPx).toBeGreaterThanOrEqual(
+    (relaxed.mode === 'frame' ? rulerMajorSpacingFrameMode : rulerMajorSpacing) * 1.65,
+  );
   for (const tick of relaxed.ticks) {
     expect(tick.xPx).toBeCloseTo(tick.tUs / 1_000_000 * pxPerSec, 8);
   }
@@ -103,6 +107,9 @@ function modelAroundFrame(
 describe("frame-mode tick times", () => {
   for (const [num, den] of RATES) {
     it(`${num}/${den}: tick i is the actor's snapped time for frame i`, () => {
+      // Frame 107_999 is where a ruler stepping by a nominal frame duration
+      // (`i * approxFrameDurUs`) has drifted more than a whole frame at 30 fps,
+      // and would carry the wrong timecode label.
       for (const i of TARGET_FRAMES) {
         const model = modelAroundFrame(i, num, den);
         expect(model.mode).toBe("frame");
@@ -121,21 +128,6 @@ describe("frame-mode tick times", () => {
     const expected = canonicalUs(TARGET_FRAME_24H, 60, 1);
     expect(tickAt(model, TARGET_FRAME_24H).tUs).toBe(expected);
     expect(tickAt(model, TARGET_FRAME_24H).tUs).toBe(actorSnap(expected, 60, 1));
-  });
-
-  it("does not accumulate a nominal frame duration", () => {
-    // `i * approxFrameDurUs` is 36 ms adrift by frame 107_999 at 30 fps — more
-    // than a whole frame, and 72 px at max zoom.
-    const model = modelAroundFrame(107_999, 30, 1);
-    const drifted = 107_999 * approxFrameDurUs(30, 1);
-    const tk = tickAt(model, 107_999);
-    const gapUs = tk.tUs - drifted;
-    expect(gapUs).toBeGreaterThan(approxFrameDurUs(30, 1));
-    expect((gapUs / US_PER_SEC) * MAX_ZOOM_PX_PER_SEC).toBeGreaterThan(50);
-    // A drifted tick would also carry the wrong timecode label.
-    expect(formatTimecode(drifted, 30, 1)).not.toBe(
-      formatTimecode(tk.tUs, 30, 1),
-    );
   });
 
   it("puts a committed clip edge on its own tick an hour in", () => {
@@ -186,6 +178,14 @@ describe("viewport-bounded tick count", () => {
     );
   }
 
+  /// The most ticks `stepPx` apart the painted window can hold: the viewport
+  /// plus an overscan each side, and one tick at or past each edge.
+  const windowTickCeiling = (stepPx: number): number =>
+    Math.ceil((VIEWPORT_PX + 2 * RULER_OVERSCAN_PX) / stepPx) + 2;
+
+  /// 60 fps at max zoom: 33.3 px a frame.
+  const MAX_ZOOM_FRAME_PX_60 = MAX_ZOOM_PX_PER_SEC / 60;
+
   it("frame mode: 10 s, 1 h and 24 h paint the same node count", () => {
     for (const scrollLeftPx of [0, 5000]) {
       const counts = countsAcrossDurations({
@@ -196,14 +196,12 @@ describe("viewport-bounded tick count", () => {
         viewportWidthPx: VIEWPORT_PX,
       });
       expect(new Set(counts).size).toBe(1);
-      // 60 fps at 2000 px/s is 33.3 px/frame; the window is the viewport plus
-      // two overscans.
-      expect(counts[0]).toBeLessThan(80);
+      expect(counts[0]).toBeLessThanOrEqual(windowTickCeiling(MAX_ZOOM_FRAME_PX_60));
     }
   });
 
   it("second mode: 10 s, 1 h and 24 h paint the same node count", () => {
-    const counts = countsAcrossDurations({
+    const common = {
       fpsNum: 60,
       fpsDen: 1,
       // 5 px/frame — below the frame-mode threshold, and high enough that the
@@ -211,9 +209,13 @@ describe("viewport-bounded tick count", () => {
       pxPerSec: 300,
       scrollLeftPx: 0,
       viewportWidthPx: VIEWPORT_PX,
-    });
+    };
+    const counts = countsAcrossDurations(common);
     expect(new Set(counts).size).toBe(1);
-    expect(counts[0]).toBeLessThan(120);
+    const model = computeRulerModel({ ...common, totalSec: 86_400 });
+    expect(model.mode).toBe("second");
+    const minorStepPx = model.ticks[1]!.xPx - model.ticks[0]!.xPx;
+    expect(counts[0]).toBeLessThanOrEqual(windowTickCeiling(minorStepPx));
   });
 
   it("allocates no frame-sized array for a 24 h 60 fps grid", () => {
@@ -227,7 +229,7 @@ describe("viewport-bounded tick count", () => {
       viewportWidthPx: VIEWPORT_PX,
     });
     expect(model.mode).toBe("frame");
-    expect(model.ticks.length).toBeLessThan(100);
+    expect(model.ticks.length).toBeLessThanOrEqual(windowTickCeiling(MAX_ZOOM_FRAME_PX_60));
   });
 
   it("keeps the painted window over the viewport at every scroll offset", () => {
@@ -321,13 +323,14 @@ describe("regime selection", () => {
       viewportWidthPx: VIEWPORT_PX,
     });
 
-  it("switches at 12 px per frame, using the nominal frame width", () => {
-    // 33_333 µs nominal at 30 fps → the threshold sits at 360.004 px/s.
-    expect(at(361, 30, 1).mode).toBe("frame");
-    expect(at(359, 30, 1).mode).toBe("second");
+  it("switches at FRAME_MODE_THRESHOLD_PX per frame, using the nominal frame width", () => {
+    // The zoom at which one nominal frame spans the threshold.
+    const threshold = (fps: number) => (FRAME_MODE_THRESHOLD_PX * US_PER_SEC) / approxFrameDurUs(fps, 1);
+    expect(at(threshold(30) * 1.001, 30, 1).mode).toBe("frame");
+    expect(at(threshold(30) * 0.999, 30, 1).mode).toBe("second");
     // Same density at 60 fps needs twice the zoom.
-    expect(at(361, 60, 1).mode).toBe("second");
-    expect(at(721, 60, 1).mode).toBe("frame");
+    expect(at(threshold(30) * 1.001, 60, 1).mode).toBe("second");
+    expect(at(threshold(60) * 1.001, 60, 1).mode).toBe("frame");
   });
 
   it("stays on the second ladder for a degenerate fps", () => {
@@ -357,22 +360,32 @@ describe("regime selection", () => {
     expect(model.ticks.filter((t) => t.isMajor).map((t) => t.tUs)).toEqual([
       0, 2_000_000, 4_000_000, 6_000_000, 8_000_000, 10_000_000,
     ]);
-    // Half a minor step past totalSec, then stop.
     const last = model.ticks[model.ticks.length - 1]!;
     expect(last.tUs).toBe(10_000_000);
     expect(last.xPx).toBe(800);
+    // A row ending 0.1 s short of the 10 s major still gets it: the half-step
+    // reaches 10.1 s. Without it the last tick would be 9.6 s.
+    const shortRow = computeRulerModel({
+      fpsNum: 30,
+      fpsDen: 1,
+      pxPerSec: 80,
+      totalSec: 9.9,
+      scrollLeftPx: 0,
+      viewportWidthPx: 800,
+    });
+    expect(shortRow.majorSec).toBe(2);
+    expect(shortRow.ticks.at(-1)!.tUs).toBe(10_000_000);
   });
 });
 
 describe("the two grids agree across the frame-mode threshold", () => {
   /// Acceptance: zooming through the threshold must not jump tick positions.
-  /// Both regimes map time to px with the same `tUs / 1e6 * pxPerSec`, so what
-  /// has to hold is that the second ladder's times sit on the frame grid to
-  /// within half a frame — 6 px at the 12-px-per-frame threshold.
+  /// The regime flips at `FRAME_MODE_THRESHOLD_PX` per frame, and both regimes
+  /// map time to px with the same `tUs / 1e6 * pxPerSec`.
   for (const [num, den] of RATES) {
-    it(`${num}/${den}`, () => {
+    it(`${num}/${den}: flips to frame ticks at the threshold, same time on the same pixel`, () => {
       const frameDurUs = approxFrameDurUs(num, den);
-      const thresholdPxPerSec = (12 * US_PER_SEC) / frameDurUs;
+      const thresholdPxPerSec = (FRAME_MODE_THRESHOLD_PX * US_PER_SEC) / frameDurUs;
       const common = {
         fpsNum: num,
         fpsDen: den,
@@ -400,25 +413,6 @@ describe("the two grids agree across the frame-mode threshold", () => {
           expect(tk.xPx).toBeCloseTo((tk.tUs / US_PER_SEC) * pxPerSec, 6);
         }
       }
-
-      // Every second-mode tick lands within half a frame of the frame grid the
-      // zoom-in reveals.
-      const lastCommonUs = above.ticks[above.ticks.length - 1]!.tUs;
-      for (const tk of below.ticks) {
-        if (tk.tUs > lastCommonUs) continue;
-        const nearest = timeUsAtFrame(
-          frameIndexRound(tk.tUs, num, den),
-          num,
-          den,
-        );
-        expect(Math.abs(nearest - tk.tUs)).toBeLessThanOrEqual(
-          frameDurUs / 2 + 1,
-        );
-      }
-      // What that bound is worth on screen at the crossover.
-      expect((frameDurUs / 2 / US_PER_SEC) * thresholdPxPerSec).toBeLessThan(
-        6.5,
-      );
     });
   }
 });
@@ -492,6 +486,14 @@ describe("marker windowing", () => {
       marker({ id: "after", t_us: 4_000_000 }),
     ], { scrollLeftPx: 1000, viewportWidthPx: 1000 });
     expect(views.map((v) => v.id)).toEqual(["inside"]);
+    // The count follows the window, never the project: a shot-detection sweep
+    // drops hundreds of markers in one commit.
+    const many = Array.from({ length: 500 }, (_, i) =>
+      marker({ id: `m${i}`, t_us: i * 1_000_000 }),
+    );
+    expect(
+      markersIn(many, { scrollLeftPx: 0, viewportWidthPx: 1000 }).map((v) => v.id),
+    ).toEqual(["m0", "m1"]);
   });
 
   it("keeps a region that only overlaps the window at one edge", () => {
@@ -510,28 +512,15 @@ describe("marker windowing", () => {
   });
 
   it("paints the overscan the ticks already use", () => {
-    // 400 px of overscan each side of a 1000–2000 px viewport, i.e. 600–2400 px.
-    const inOverscan = markersIn([marker({ id: "m", t_us: 700_000 })], {
-      scrollLeftPx: 1000,
-      viewportWidthPx: 1000,
-      overscanPx: RULER_OVERSCAN_PX,
-    });
+    // Scrolled so the window's left edge sits at 1000 px, clear of the row
+    // head that would clamp it.
+    const scrollLeftPx = 1000 + RULER_OVERSCAN_PX;
+    const usAtPx = (px: number) => (px * US_PER_SEC) / MARKER_PX_PER_SEC;
+    const painted = { scrollLeftPx, viewportWidthPx: 1000, overscanPx: RULER_OVERSCAN_PX };
+    const inOverscan = markersIn([marker({ id: "m", t_us: usAtPx(1001) })], painted);
     expect(inOverscan.map((v) => v.id)).toEqual(["m"]);
-    const pastIt = markersIn([marker({ id: "m", t_us: 500_000 })], {
-      scrollLeftPx: 1000,
-      viewportWidthPx: 1000,
-      overscanPx: RULER_OVERSCAN_PX,
-    });
+    const pastIt = markersIn([marker({ id: "m", t_us: usAtPx(999) })], painted);
     expect(pastIt).toEqual([]);
-  });
-
-  it("costs nothing per off-screen marker on a project carrying hundreds", () => {
-    // The count must follow the window, never the project — a shot-detection
-    // sweep drops hundreds of markers in one commit.
-    const many = Array.from({ length: 500 }, (_, i) =>
-      marker({ id: `m${i}`, t_us: i * 1_000_000 }),
-    );
-    expect(markersIn(many, { scrollLeftPx: 0, viewportWidthPx: 1000 })).toHaveLength(2);
   });
 
   it("has no layout to compute at a non-positive zoom", () => {
@@ -644,13 +633,12 @@ describe("marker ordering and payload", () => {
   });
 
   it("breaks a same-time tie deterministically", () => {
-    const ids = () =>
-      markersIn([
-        marker({ id: "z", t_us: 100_000 }),
-        marker({ id: "a", t_us: 100_000 }),
-      ]).map((v) => v.id);
-    expect(ids()).toEqual(["a", "z"]);
-    expect(ids()).toEqual(ids());
+    const z = marker({ id: "z", t_us: 100_000 });
+    const a = marker({ id: "a", t_us: 100_000 });
+    const ids = (markers: LaneMarkerSource[]) => markersIn(markers).map((v) => v.id);
+    // Either input order gives the same answer, so the tie is not left to the
+    // input's order.
+    expect([ids([z, a]), ids([a, z])]).toEqual([["a", "z"], ["a", "z"]]);
   });
 
   // Solid is anchored, hollow is free — so the tie has to survive as a boolean

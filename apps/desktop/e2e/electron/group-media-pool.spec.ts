@@ -296,14 +296,14 @@ test.describe("Groups in the media pool", () => {
       await expect(ghost).toContainText("cannot contain itself");
 
       // And releasing does nothing at all — not a refusal after the fact.
+      // The ghost goes in the same synchronous drop handler that would send the
+      // commit, so its going witnesses that the drop was handled, and any commit
+      // request was sent before the summary read below.
       await fireOnLane(page, { trackId: innerB, type: "drop", clientX: dropX });
-      await expect
-        .poll(async () => layersOf((await wire(page)).compositions[groupId]!).length, {
-          timeout: 10_000,
-          intervals: [250, 500],
-        })
-        .toBe(layersBefore);
-      expect(groupIdsOf(await wire(page))).toEqual([groupId]);
+      await expect(ghost).toHaveCount(0);
+      const after = await wire(page);
+      expect(layersOf(after.compositions[groupId]!)).toHaveLength(layersBefore);
+      expect(groupIdsOf(after)).toEqual([groupId]);
     } finally {
       await app.close();
     }

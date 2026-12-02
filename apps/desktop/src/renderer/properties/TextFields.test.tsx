@@ -57,16 +57,19 @@ afterEach(() => {
 
 /// Register a probe answering with a fixed measurement and/or fit. Omitting both
 /// models the layer the compositor has not staged (playhead outside its span).
+/// `textFitOf` is a spy, so a test can wait until the fit sampler has read it.
 function installProbe(answers: {
   natural?: { w: number; h: number };
   fit?: TextFit;
-}): void {
-  installed = {
+}) {
+  const probe = {
     canvasRect: () => null,
     naturalSizeOf: () => answers.natural ?? null,
-    textFitOf: () => answers.fit ?? null,
+    textFitOf: vi.fn((_layerId: string) => answers.fit ?? null),
   };
-  registerGizmoProbe(installed);
+  installed = probe;
+  registerGizmoProbe(probe);
+  return probe;
 }
 
 type TextParamsFixture = Extract<LayerSummary["params"], { kind: "Text" }>;
@@ -482,21 +485,28 @@ describe("Shrink notice", () => {
     await waitFor(() => expect(notice()?.textContent).toBe("overflowing — floored at 8 px"));
   });
 
+  // A second sample is the witness that the first one's fit has been rendered:
+  // the sampler commits a fit as it reads it, one frame before the next read.
+  const sampledTwice = (probe: ReturnType<typeof installProbe>) =>
+    waitFor(() =>
+      expect(probe.textFitOf.mock.calls.filter(([id]) => id === "layer-t1").length).toBeGreaterThanOrEqual(2),
+    );
+
   it("stays absent — not NaN — for a layer whose sprite is not staged", async () => {
+    const probe = installProbe({});
     renderTextPanel({ box_w: 600, box_h: 200 });
-    // Give the sampler several frames to prove it never invents a number.
-    await new Promise((r) => setTimeout(r, 50));
+    await sampledTwice(probe);
     expect(notice()).toBeNull();
     expect(screen.getByRole("region", { name: "Text" }).textContent).not.toContain("NaN");
   });
 
   it("stays absent when the box already fits", async () => {
-    installProbe({
+    const probe = installProbe({
       natural: { w: 600, h: 200 },
       fit: { authoredPx: 72, effectivePx: 72, overflowing: false },
     });
     renderTextPanel({ box_w: 600, box_h: 200 });
-    await new Promise((r) => setTimeout(r, 50));
+    await sampledTwice(probe);
     expect(notice()).toBeNull();
   });
 

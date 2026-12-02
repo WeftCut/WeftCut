@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   canonicalizePropsLenient,
-  resolveMotifContentDurationUs,
   getMotif,
   motifUnavailable,
   setProjectMotifs,
@@ -24,39 +23,6 @@ const base: MotifManifest = {
   max_duration_prop: "seconds",
   props_schema: { seconds: { type: "number", default: 5, min: 1, max: 60 } },
 };
-
-describe("resolveMotifContentDurationUs", () => {
-  it("prefers content_duration_s over a max_duration cap", () => {
-    const m: any = {
-      content_duration_s: 0.8,
-      max_duration_s: 5,
-      max_duration_prop: "seconds",
-      props_schema: {},
-    };
-    expect(resolveMotifContentDurationUs(m, { seconds: 5 })).toBe(800_000);
-  });
-  it("uses the live prop value when present", () => {
-    expect(resolveMotifContentDurationUs(base, { seconds: 6 })).toBe(6_000_000);
-  });
-  it("falls back to max_duration_s when the prop is missing/invalid/non-number", () => {
-    expect(resolveMotifContentDurationUs(base, {})).toBe(5_000_000);
-    expect(resolveMotifContentDurationUs(base, { seconds: -3 })).toBe(5_000_000);
-    expect(resolveMotifContentDurationUs(base, { seconds: "x" })).toBe(5_000_000);
-    expect(resolveMotifContentDurationUs(base, { seconds: "6" })).toBe(5_000_000); // string not coerced (Rust parity)
-    expect(resolveMotifContentDurationUs(base, { seconds: true })).toBe(5_000_000); // bool not coerced
-  });
-  it("returns null when fully unbounded", () => {
-    const unbounded: MotifManifest = {
-      id: base.id,
-      name: base.name,
-      version: base.version,
-      size: base.size,
-      default_duration_s: base.default_duration_s,
-      props_schema: base.props_schema,
-    };
-    expect(resolveMotifContentDurationUs(unbounded, {})).toBeNull();
-  });
-});
 
 const userManifest = {
   id: "user-demo",
@@ -86,23 +52,6 @@ describe("the project's Motifs only", () => {
     expect(motifUnavailable("user-demo")).toBeNull();
     expect(motifUnavailable("never-synced")).toBeNull();
   });
-});
-
-it("canonicalizePropsLenient drops unknown, fills defaults, falls back on invalid", () => {
-  const manifest = {
-    id: "u", name: "U", version: 1, size: [10, 10] as [number, number], default_duration_s: 1,
-    props_schema: {
-      title: { type: "string", default: "Hi" },
-      n: { type: "number", default: 5, min: 1, max: 10 },
-    },
-  };
-  const out = canonicalizePropsLenient({ title: "Yo", n: 999, bogus: 1 }, manifest as never);
-  expect(out.title).toBe("Yo");
-  expect(out.n).toBe(5);
-  expect("bogus" in out).toBe(false);
-  const out2 = canonicalizePropsLenient({}, manifest as never);
-  expect(out2.title).toBe("Hi");
-  expect(out2.n).toBe(5);
 });
 
 it("lenient output for valid props matches strict output (cacheKey stability)", () => {

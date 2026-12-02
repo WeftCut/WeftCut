@@ -190,7 +190,6 @@ function copyProject(project: string, prefix: string): string {
 }
 
 test('a project carries the family it draws, and draws from it where the font is not installed', async () => {
-  test.skip(process.env.WEFTCUT_E2E_NO_EXPORT === '1', 'the portable leg compares real exports')
   test.setTimeout(600_000)
   const outDir = tmpDir('weftcut-e2e-fonts-out-')
   const made = path.join(outDir, 'made.mp4')

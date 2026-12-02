@@ -479,7 +479,7 @@ async function runExport(req: Extract<ExportRequest, { type: "start" }>) {
             // 2D-canvas `drawImage` (VideoClipSprite.bindFromSnapshot). On
             // Linux/NVIDIA a HARDWARE-decoded VideoFrame is an opaque GPU handle
             // NO JS import path can read — drawImage / createImageBitmap /
-            // texImage2D / copyTo all return zeros (importProbe.ts) — with no
+            // texImage2D / copyTo all return zeros (issue #7) — with no
             // decoder error to trip the HW→SW fallback, so every exported frame
             // goes silently black. The lane therefore pins prefer-software
             // UNLESS the main thread's platform allowlist vouches that HW frames

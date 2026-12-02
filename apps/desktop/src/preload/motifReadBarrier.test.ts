@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MotifReadBarrier } from './motifReadBarrier'
+import { MOTIF_DEADLINES } from '../shared/motifs/tuning'
 
 const bitmap = () => ({ close: vi.fn() }) as unknown as ImageBitmap
 class FakeWorker {
@@ -49,10 +50,15 @@ describe('Motif shared-texture read barrier', () => {
   it('rejects every in-flight lease on timeout and closes late responses', async () => {
     vi.useFakeTimers()
     const { barrier, fallback } = fixture()
-    const a = expect(barrier.complete(bitmap())).rejects.toThrow('timed out')
-    const b = expect(barrier.complete(bitmap())).rejects.toThrow('timed out')
+    const settled = vi.fn()
+    const leases = [barrier.complete(bitmap()), barrier.complete(bitmap())]
+    for (const lease of leases) void lease.then(settled, settled)
+    const a = expect(leases[0]).rejects.toThrow('timed out')
+    const b = expect(leases[1]).rejects.toThrow('timed out')
     const worker = FakeWorker.instances[0]!
-    await vi.advanceTimersByTimeAsync(2000)
+    await vi.advanceTimersByTimeAsync(MOTIF_DEADLINES.readBarrierMs - 1)
+    expect(settled, 'no lease gives up before the deadline').not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
     await Promise.all([a, b])
     expect(worker.terminate).toHaveBeenCalledOnce()
     const late = bitmap()
@@ -84,15 +90,33 @@ describe('Motif shared-texture read barrier', () => {
     expect(fallback).toHaveBeenCalledOnce()
   })
 
-  it('proves the read with one pixel on an accelerated canvas, in the worker and its fallback', async () => {
+  it('proves the read with one pixel on an accelerated canvas in the worker', () => {
+    vi.useFakeTimers()
     const sources: string[] = []
     vi.stubGlobal('Blob', class { constructor(parts: string[]) { sources.push(parts.join('')) } })
     vi.stubGlobal('URL', { createObjectURL: () => 'blob:barrier', revokeObjectURL: () => {} })
     const { barrier } = fixture()
     void barrier.complete(bitmap())
+    const calls: unknown[][] = []
+    const ctx = {
+      drawImage: (...args: unknown[]) => { calls.push(['drawImage', ...args]) },
+      getImageData: (...args: unknown[]) => { calls.push(['getImageData', ...args]) },
+    }
+    class FakeOffscreenCanvas {
+      constructor(width: number, height: number) { calls.push(['OffscreenCanvas', width, height]) }
+      getContext(...args: unknown[]) { calls.push(['getContext', ...args]); return ctx }
+    }
+    const scope: { onmessage?: (event: { data: { id: number; bitmap: ImageBitmap } }) => void; postMessage: ReturnType<typeof vi.fn> } = { postMessage: vi.fn() }
+    new Function('self', 'OffscreenCanvas', sources[0]!)(scope, FakeOffscreenCanvas)
+    const frame = bitmap()
+    scope.onmessage!({ data: { id: 7, bitmap: frame } })
     // A CPU-backed canvas, or an unset hint, makes the 1x1 draw read the whole frame back.
-    expect(sources[0]).toContain("getContext('2d', {willReadFrequently: false})")
-    expect(sources[0]).toContain('drawImage(bitmap, 0, 0, 1, 1, 0, 0, 1, 1)')
-    expect(sources[0]).toContain('getImageData(0, 0, 1, 1)')
+    expect(calls).toEqual([
+      ['OffscreenCanvas', 1, 1],
+      ['getContext', '2d', { willReadFrequently: false }],
+      ['drawImage', frame, 0, 0, 1, 1, 0, 0, 1, 1],
+      ['getImageData', 0, 0, 1, 1],
+    ])
+    expect(scope.postMessage).toHaveBeenCalledWith({ id: 7, bitmap: frame, error: undefined }, [frame])
   })
 })

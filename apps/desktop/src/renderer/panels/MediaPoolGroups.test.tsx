@@ -406,24 +406,6 @@ describe("Group card interactions", () => {
     expect(useCompositionAnchorStore.getState().focusedId).toBe("comp-b");
   });
 
-  it("drops the selection when the composition leaves the project", () => {
-    seed();
-    setCompositionSelection("comp-b");
-    useProjectStore.getState().apply(
-      summaryFixture({
-        root: {
-          tracks: [
-            trackWith("track-1", [
-              groupLayerFixture({ id: "ref-1", compositionId: "comp-a" }),
-            ]),
-          ],
-        },
-        groups: [compositionFixture({ id: "comp-a", duration_us: 2_000_000 })],
-      }),
-    );
-    expect(currentSelection()).toEqual({ kind: "none" });
-  });
-
   it("offers Delete only on the orphan, and commits compositions_delete", async () => {
     seed();
     const { onMutated } = renderPool();
@@ -452,5 +434,25 @@ describe("Group card interactions", () => {
     expect(field.getAttribute("placeholder")).toBe("Group 1");
     await userEvent.type(field, "Intro{Enter}");
     await waitFor(() => expect(groupsRename).toHaveBeenCalledWith("comp-a", "Intro"));
+  });
+});
+
+describe("a selected composition", () => {
+  it("drops the selection when the composition leaves the project", () => {
+    seed();
+    setCompositionSelection("comp-b");
+    useProjectStore.getState().apply(
+      summaryFixture({
+        root: {
+          tracks: [
+            trackWith("track-1", [
+              groupLayerFixture({ id: "ref-1", compositionId: "comp-a" }),
+            ]),
+          ],
+        },
+        groups: [compositionFixture({ id: "comp-a", duration_us: 2_000_000 })],
+      }),
+    );
+    expect(currentSelection()).toEqual({ kind: "none" });
   });
 });

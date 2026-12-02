@@ -110,17 +110,6 @@ describe("buildHistoryItems — fold derivation", () => {
     expect((items[2] as HistoryGroupItem).jumpIndex).toBe(2);
   });
 
-  it("leaves a group starting at index 0 with no jump target", () => {
-    // Eviction does not spare the `Initial` entry, so after an overflow the
-    // stack can open mid-run and there is no index holding "before this run".
-    const items = buildHistoryItems([
-      entry(agent("claude")),
-      entry(agent("claude")),
-      entry(USER),
-    ], 0);
-    expect((items[0] as HistoryGroupItem).jumpIndex).toBeNull();
-  });
-
   it("returns nothing for an empty stack", () => {
     expect(buildHistoryItems([], 0)).toEqual([]);
   });
@@ -151,6 +140,8 @@ describe("buildHistoryItems — fold derivation", () => {
     );
     expect((windowed[0] as HistoryGroupItem).jumpIndex).toBe(49);
 
+    // Eviction does not spare the `Initial` entry, so after an overflow the
+    // stack can open mid-run and there is no index holding "before this run".
     const fromTheTop = buildHistoryItems(
       [entry(agent("claude")), entry(agent("claude")), entry(USER)],
       0,

@@ -54,7 +54,6 @@ vi.mock("@/bridge/events", () => ({
 
 vi.mock("@/bridge/path", () => ({
   join: async (...parts: string[]) => parts.join("/"),
-  tempDir: async () => "/tmp",
 }));
 
 vi.mock("@/bridge/window", () => ({
@@ -238,28 +237,33 @@ describe("exportRunner", () => {
     let suspended = false;
     const suspendedBy: string[] = [];
     const restore = vi.fn(() => { suspended = false; });
+    // Each stage records whether the preview was held when it ran; an expect
+    // thrown inside a stage would read as that stage failing.
+    const stages: Array<[string, boolean]> = [];
+    const reach = (stage: string) => { stages.push([stage, suspended]); };
     const pipeline = createRef<ExportHarness>();
     pipeline.current = {
       suspendPreview: (by: string) => { suspended = true; suspendedBy.push(by); return restore; },
       render: async () => {
-        expect(suspended).toBe(!background);
+        reach('render');
         if (outcome === 'worker failure') throw new Error('worker failed');
         return { framesEncoded: 60, totalFrames: 60, fpsNum: 30, fpsDen: 1 };
       },
     } as unknown as ExportHarness;
     bridge.answers.set("export_video_sink_start", () => {
+      reach('sink_start');
       // Reproduce the CI ledger: 4 retained preview decoders reserve 764 of
       // 921 MiB. The encoder cannot acquire its 192 MiB until preview yields.
       if (!suspended) throw new Error('Resources are busy');
       if (outcome === 'sink failure') throw new Error('encoder failed');
     });
     bridge.answers.set("export_video_sink_finish", () => {
-      expect(suspended).toBe(!background);
+      reach('sink_finish');
       if (outcome === 'finish failure') throw new Error('finish failed');
     });
-    bridge.answers.set("export_video_sink_cancel", () => { expect(suspended).toBe(outcome === "sink failure"); });
+    bridge.answers.set("export_video_sink_cancel", () => { reach('sink_cancel'); });
     bridge.answers.set("mux_export", () => {
-      expect(suspended).toBe(!background);
+      reach('mux');
       if (outcome === 'mux failure') throw new Error('mux failed');
     });
     const { result } = mount(pipeline, GPU, background);
@@ -269,7 +273,17 @@ describe("exportRunner", () => {
         audio: { ...DEFAULT_EXPORT_SETTINGS.audio, include: false },
       }, '/out/movie.mp4');
     });
-    expect(bridge.log).toContain('invoke export_video_sink_start');
+    // Admission runs with the preview yielded; encoding keeps the hold in the
+    // foreground only, and only a failed render cancels the started sink.
+    const held = !background;
+    const encoded: Array<[string, boolean]> = [['sink_start', true], ['render', held], ['sink_finish', held], ['mux', held]];
+    expect(stages).toEqual({
+      'success': encoded,
+      'sink failure': encoded.slice(0, 1),
+      'worker failure': [...encoded.slice(0, 2), ['sink_cancel', held]],
+      'finish failure': encoded.slice(0, 3),
+      'mux failure': encoded,
+    }[outcome]);
     expect(result.current.exportState?.kind).toBe(outcome === 'success' ? 'complete' : 'error');
     expect(restore).toHaveBeenCalledOnce();
     // The surface names who holds the preview; an export says so.

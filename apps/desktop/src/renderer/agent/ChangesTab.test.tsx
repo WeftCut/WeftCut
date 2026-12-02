@@ -214,6 +214,7 @@ describe('AgentPanel Changes tab', () => {
   it('locates in the editor only: reveals the clip and seeks to its footprint', async () => {
     const first = render(<AgentPanel />)
     await flush()
+    expect(rows()).toHaveLength(4)
     expect(screen.queryByRole('button', { name: 'Locate on the timeline' })).toBeNull()
     first.unmount()
     render(<AgentPanel editor />)

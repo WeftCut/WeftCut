@@ -2,7 +2,7 @@
 // both processes mint it: the Electron main process stamps it onto new Text and
 // caption layers (state/mutations/add.ts, state/mutations/captions.ts) and the
 // renderer registers the matching bytes and renders with it
-// (render/fonts/registry.ts, which re-exports this). Main must not import from
+// (render/fonts/registry.ts). Main must not import from
 // renderer/, so a shared home is the only way the two agree — same reason
 // DecodeRoute and textSnippet live here.
 //

@@ -15,10 +15,6 @@ describe('applyDeleteTrack', () => {
     applyDeleteTrack(p, t, false)
     expect(root(p).tracks.find((x) => x.id === t)).toBeUndefined()
   })
-  it('rejects a reserved (non-removable) track', () => {
-    const { p } = base()
-    expectCmd(() => applyDeleteTrack(p, root(p).tracks[0].id, false), 'TrackNotRemovable')
-  })
   it.each(['ARoll', 'BRoll'] as TrackRole[])('protects %s even with force and a legacy removable flag', (role) => {
     const { p } = base()
     const track = root(p).tracks.find((t) => t.role === role)!

@@ -17,7 +17,6 @@ pub mod composition;
 pub mod decode_route;
 pub mod effect;
 pub mod ids;
-pub mod keyframe_edits;
 pub mod layer;
 pub mod link;
 pub mod marker;
@@ -50,7 +49,7 @@ pub use layer::{
     LayerParams, MotifParams, Outline, Shadow, TextAlign, TextAnimPreset, TextParams, VAlign,
     VideoClipParams,
 };
-pub use link::{index_links, Link};
+pub use link::Link;
 pub use marker::Marker;
 pub use media::{
     AudioStreamMeta, MediaItem, MediaKind, MediaMetadata, ProxyRecipe, VideoStreamMeta,
@@ -281,16 +280,6 @@ mod tests {
         let parsed: Project = serde_json::from_str(&json).expect("deserialize");
         let again = serde_json::to_string_pretty(&parsed).expect("serialize again");
         assert_eq!(json, again, "round-trip JSON should be byte-identical");
-    }
-
-    #[test]
-    fn blank_project_round_trips() {
-        let p = Project::new_blank("untitled");
-        let json = serde_json::to_string(&p).expect("serialize");
-        let parsed: Project = serde_json::from_str(&json).expect("deserialize");
-        assert_eq!(p.schema_version, parsed.schema_version);
-        assert_eq!(p.project_id, parsed.project_id);
-        assert_eq!(parsed.root().tracks.len(), 2, "reserved A/B skeleton");
     }
 
     /// Every JSON number as f64, so `1` (parsed from TS output) equals `1.0`

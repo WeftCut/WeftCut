@@ -5,8 +5,8 @@ import { keyTimeUs } from '../../shared/keyframe';
 // solves Auto / Smooth tangents on write (shared/tangents.ts), so these need
 // only stay self-consistent and never solve. Times are layer-local
 // microseconds (the keyframe `t_us` base).
-// TWIN: native/src/state/keyframe_edits.rs, golden-locked through
-// keyframeEditsGolden.fixture.json (edits.golden.test.ts on this side).
+// The only implementation (main re-exports it: main/state/keyframeEdits.ts),
+// golden-locked through keyframeEditsGolden.fixture.json (edits.golden.test.ts).
 import type {
   AnimTrack,
   Continuity,
@@ -98,7 +98,7 @@ export function collapseToStaticRgba(
 /// when the ease lived on one key; no A → Linear with identity sides. A given
 /// `easing` is then applied to `(K, next)`. `mkId` is injected so the
 /// main-process MCP path can mint deterministic keyframe ids from the actor's
-/// seeded id generator (matching Rust `new_id()` order); the renderer keeps
+/// seeded id generator; the renderer keeps
 /// the `crypto.randomUUID` default.
 export function upsertKeyframe<T extends TrackValue>(
   track: AnimTrack<T>,
@@ -179,16 +179,6 @@ export function setSegmentEasing<T extends TrackValue>(
   keys[i] = l;
   if (r) keys[i + 1] = r;
   return { ...track, value: keys };
-}
-
-/// The segment leaving `leftId` becomes the cubic `[x1, y1, x2, y2]` (both
-/// sides Free) — the whole-segment form MCP `set_keyframe_easing` speaks.
-export function setSegmentCoeffs<T extends TrackValue>(
-  track: AnimTrack<T>,
-  leftId: string,
-  [x1, y1, x2, y2]: [number, number, number, number],
-): AnimTrack<T> {
-  return setSegmentEasing(track, leftId, { kind: "Bezier", p1: [x1, y1], p2: [x2, y2] });
 }
 
 /// Mark keys `ids` Auto on both sides with Smooth continuity, and make the

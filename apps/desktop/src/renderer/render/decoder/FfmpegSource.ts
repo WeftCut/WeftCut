@@ -23,10 +23,9 @@ import {
   type BudgetSpillCadenceDiv,
   type BudgetSpillScaleDiv,
 } from "./budgetSpillProfile";
+import { CAPACITY_RETRY_MS } from "../../../shared/tuning";
 
 const IDLE_DISPOSE_MS = 5_000;
-/// How long a capacity refusal holds the source before a frame request retries.
-const CAPACITY_RETRY_MS = 1_000;
 // Both native lanes autonomously fill 500 ms after a request. Refill with
 // 150 ms still available instead of sending a round trip every display tick.
 // Ring anchors/eviction still advance every tick; seeks bypass this gate when

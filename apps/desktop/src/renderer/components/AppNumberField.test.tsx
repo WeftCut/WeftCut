@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useState } from "react";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AppNumberField } from "./AppNumberField";
 import "../i18n";
@@ -39,20 +39,28 @@ describe("AppNumberField", () => {
     // drive Base UI's keyboard commit path.)
   });
 
-  // Real timers throughout: fake ones do not drive Base UI's inputBlur commit.
-  // The debounce's length is tuning; these tests wait for its commit.
+  // Real timers wherever a blur commits: fake ones do not drive Base UI's
+  // inputBlur commit. The debounce's length is tuning; these tests wait for its commit.
   const committed = (onCommit: ReturnType<typeof vi.fn>, value: number) =>
     vi.waitFor(() => expect(onCommit).toHaveBeenCalledWith(value), { timeout: 10_000 });
 
   it("auto-commits the typed value after the debounce window, not before", async () => {
-    const onCommit = vi.fn();
-    render(<AppNumberField value={0} onValueChange={() => {}} onCommit={onCommit} ariaLabel="x" />);
-    await userEvent.type(screen.getByLabelText("x"), "12");
-    // No keystroke commits by itself; the debounce does, once, with the whole value.
-    expect(onCommit).not.toHaveBeenCalled();
-    await committed(onCommit, 12);
-    expect(onCommit).toHaveBeenCalledTimes(1);
-  }, 20_000);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const onCommit = vi.fn();
+      render(<AppNumberField value={0} onValueChange={() => {}} onCommit={onCommit} ariaLabel="x" />);
+      const input = screen.getByLabelText("x");
+      fireEvent.change(input, { target: { value: "1" } });
+      fireEvent.change(input, { target: { value: "12" } });
+      // No keystroke commits by itself; the debounce does, once, with the whole value.
+      expect(onCommit).not.toHaveBeenCalled();
+      act(() => { vi.runOnlyPendingTimers(); });
+      expect(onCommit).toHaveBeenCalledTimes(1);
+      expect(onCommit).toHaveBeenCalledWith(12);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("auto-commits when the call site mirrors the value via onValueChange", async () => {
     const onCommit = vi.fn();
@@ -107,15 +115,12 @@ describe("AppNumberField", () => {
       <AppNumberField value={5} min={0.5} max={600} onValueChange={() => {}} ariaLabel="b" />
     </>);
     await userEvent.type(screen.getByLabelText("a"), "0");
-    await userEvent.type(screen.getByLabelText("b"), "0");
     expect(screen.queryByText(/Range/)).toBeNull();
-  });
-
-  it("does not emit null onValueChange when the field is cleared", async () => {
-    const onValueChange = vi.fn();
-    render(<AppNumberField value={3} onValueChange={onValueChange} ariaLabel="x" />);
-    await userEvent.clear(screen.getByLabelText("x"));
-    expect(onValueChange).not.toHaveBeenCalledWith(null);
+    // Out of range, so only the missing rangeHint keeps it quiet.
+    const b = screen.getByLabelText("b");
+    await userEvent.clear(b);
+    await userEvent.type(b, "700");
+    expect(screen.queryByText(/Range/)).toBeNull();
   });
 
   it("disables the input", () => {

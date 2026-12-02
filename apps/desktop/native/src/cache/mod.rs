@@ -997,10 +997,10 @@ mod tests {
         fs::write(&orphan, b"old").unwrap();
 
         layout.sweep_soon();
-        for _ in 0..200 {
-            if !orphan.exists() {
-                break;
-            }
+        // A liveness bound, not a speed claim: the sweep walks every
+        // registered layout, which on a loaded runner can take a while.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while orphan.exists() && std::time::Instant::now() < deadline {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         assert!(!orphan.exists(), "background sweep never ran");
@@ -1113,17 +1113,15 @@ mod tests {
         fs::write(&path, b"x").unwrap();
         let now = SystemTime::now();
 
-        // 30 min old: inside TOUCH_THROTTLE, must NOT be rewritten.
-        set_mtime(&path, now - Duration::from_secs(30 * 60));
+        // Half the throttle old: inside TOUCH_THROTTLE, must NOT be rewritten.
+        let fresh = now - TOUCH_THROTTLE / 2;
+        set_mtime(&path, fresh);
         touch_if_stale(&path);
         let m = fs::metadata(&path).unwrap().modified().unwrap();
-        assert!(
-            m < now - Duration::from_secs(29 * 60),
-            "fresh mtime rewritten"
-        );
+        assert!(m < fresh + Duration::from_secs(1), "fresh mtime rewritten");
 
-        // 2 h old: stale, must be refreshed to ~now.
-        set_mtime(&path, now - Duration::from_secs(2 * 3600));
+        // Twice the throttle old: stale, must be refreshed to ~now.
+        set_mtime(&path, now - TOUCH_THROTTLE * 2);
         touch_if_stale(&path);
         let m = fs::metadata(&path).unwrap().modified().unwrap();
         assert!(

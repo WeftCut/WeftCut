@@ -309,7 +309,6 @@ export interface WeftcutApi {
   path: {
     documentDir(): Promise<string>
     join(parts: string[]): Promise<string>
-    tempDir(): Promise<string>
   }
   /// `reinstallSkills` re-runs the startup skill refresh and returns what it
   /// found, so the Agent panel can recover a failed install without an app

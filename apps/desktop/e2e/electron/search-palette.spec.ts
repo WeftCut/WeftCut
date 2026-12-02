@@ -7,6 +7,7 @@ import {
   launchApp,
   newProject,
   invokeCmd,
+  rootSummary,
   tmpDir,
   waitForHook,
 } from './helpers/driver'
@@ -74,7 +75,12 @@ test('media search reopens and reveals the singleton Media Pool Panel', async ()
       .filter({ hasText: /Close Active Panel|关闭活动面板/ })
       .click()
     await expect(dockPanel(page, 'media')).toHaveCount(0)
+    // M now drops a marker at the playhead: the marker is the witness that the
+    // press was dispatched before the Panel is checked as still closed.
     await page.keyboard.press('M')
+    await expect
+      .poll(async () => (await rootSummary<{ markers: unknown[] }>(page)).markers.length)
+      .toBe(1)
     await expect(dockPanel(page, 'media')).toHaveCount(0)
 
     // The unused media result reveals directly (no usage sub-list). Navigation

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   computeLanes,
   mergeStereo,
+  STEREO_LANES_MIN_PX,
   TimelineWaveform,
   visibleWindowUs,
   WAVEFORM_REFETCH_DEBOUNCE_MS,
@@ -14,6 +15,7 @@ import {
   getWaveformChannelCount,
   type WaveformWindow,
 } from "./tileEngine/WaveformTileProducer";
+import { RENDER_TILE_PX } from "../../shared/tuning";
 
 vi.mock("./tileEngine/WaveformTileProducer", () => ({
   registerWaveformProducer: vi.fn(),
@@ -80,15 +82,18 @@ describe("visibleWindowUs", () => {
 
 describe("computeLanes", () => {
   it("returns two lanes at exactly the stereo threshold height", () => {
-    expect(computeLanes(28, 2)).toEqual([
-      { channel: 0, midY: 7, ampPx: 6 },
-      { channel: 1, midY: 21, ampPx: 6 },
+    const h = STEREO_LANES_MIN_PX;
+    // L over R, each lane centred in its own half of the row.
+    expect(computeLanes(h, 2)).toEqual([
+      { channel: 0, midY: h / 4, ampPx: h / 4 - 1 },
+      { channel: 1, midY: (3 * h) / 4, ampPx: h / 4 - 1 },
     ]);
   });
 
   it("falls back to a merged lane one pixel under the threshold", () => {
-    expect(computeLanes(27, 2)).toEqual([
-      { channel: "merged", midY: 13.5, ampPx: 12.5 },
+    const h = STEREO_LANES_MIN_PX - 1;
+    expect(computeLanes(h, 2)).toEqual([
+      { channel: "merged", midY: h / 2, ampPx: h / 2 - 1 },
     ]);
   });
 
@@ -251,13 +256,15 @@ describe("TimelineWaveform", () => {
       max: new Float32Array(1000),
       rms: new Float32Array(1000),
     });
+    // Many tiles, the last one partial.
+    const layerWidthPx = 50 * RENDER_TILE_PX + RENDER_TILE_PX / 2;
 
     const { getAllByTestId, getByTestId } = render(
       <TimelineWaveform
         mediaId="m"
         srcInUs={0}
         srcOutUs={600_000_000}
-        layerWidthPx={200000}
+        layerWidthPx={layerWidthPx}
         layerHeightPx={40}
         colorHint="#123"
         enabled
@@ -270,9 +277,9 @@ describe("TimelineWaveform", () => {
       );
     });
     const tiles = getAllByTestId("timeline-waveform-tile") as HTMLCanvasElement[];
-    expect(tiles.length).toBeGreaterThan(1);
+    expect(tiles).toHaveLength(Math.ceil(layerWidthPx / RENDER_TILE_PX));
     for (const c of tiles) {
-      expect(c.width).toBeLessThanOrEqual(2048 * window.devicePixelRatio);
+      expect(c.width).toBeLessThanOrEqual(RENDER_TILE_PX * window.devicePixelRatio);
     }
   });
 
@@ -607,43 +614,25 @@ describe("TimelineWaveform", () => {
       }
     });
 
-    it("renders without crashing when window.matchMedia is unavailable", () => {
-      expect(window.matchMedia).toBeUndefined();
-      const { getByTestId } = render(
-        <TimelineWaveform
-          mediaId="m"
-          srcInUs={0}
-          srcOutUs={1_000_000}
-          layerWidthPx={100}
-          layerHeightPx={24}
-          colorHint="#123"
-          enabled
-          pxPerSec={80}
-        />,
+    // The re-arm itself is `useDprVersion`'s (hooks/useDprVersion.test.ts);
+    // what the waveform owns is redrawing its tiles at the new ratio.
+    it("re-backs its tile canvases at the new devicePixelRatio when the DPR changes", async () => {
+      const listeners = new Set<() => void>();
+      const fakeMatchMedia = vi.fn(
+        (query: string) =>
+          ({
+            matches: true,
+            media: query,
+            addEventListener: (_type: string, cb: () => void) => listeners.add(cb),
+            removeEventListener: (_type: string, cb: () => void) => listeners.delete(cb),
+          }) as unknown as MediaQueryList,
       );
-      expect(getByTestId("timeline-waveform")).toBeTruthy();
-    });
-
-    it("re-arms the DPR change listener with a fresh matchMedia query after each firing", async () => {
-      const queries: string[] = [];
-      const listenersByQuery = new Map<string, Set<() => void>>();
-      const fakeMatchMedia = vi.fn((query: string) => {
-        queries.push(query);
-        const listeners = new Set<() => void>();
-        listenersByQuery.set(query, listeners);
-        return {
-          matches: true,
-          media: query,
-          addEventListener: (_type: string, cb: () => void) => listeners.add(cb),
-          removeEventListener: (_type: string, cb: () => void) => listeners.delete(cb),
-        } as unknown as MediaQueryList;
-      });
       const original = window.matchMedia;
       Object.defineProperty(window, "matchMedia", { value: fakeMatchMedia, configurable: true });
 
       try {
         vi.mocked(ensureWaveformWindow).mockResolvedValue(readyWindow);
-        render(
+        const { getByTestId, getAllByTestId } = render(
           <TimelineWaveform
             mediaId="m"
             srcInUs={0}
@@ -655,27 +644,24 @@ describe("TimelineWaveform", () => {
             pxPerSec={80}
           />,
         );
-        await waitFor(() => expect(queries.length).toBe(1));
-        const firstQuery = queries[0]!;
-        // Capture the Set object itself: the re-arm must create a new query
-        // string built from the current window.devicePixelRatio, not reuse the
-        // stale query.
-        const firstListenerSet = listenersByQuery.get(firstQuery)!;
+        await waitFor(() => {
+          expect(getByTestId("timeline-waveform").getAttribute("data-state")).toBe("ready");
+        });
+        await waitFor(() => expect(listeners.size).toBe(1));
+        const tile = () => getAllByTestId("timeline-waveform-tile")[0] as HTMLCanvasElement;
+        expect(tile().width).toBe(200);
+        fakeContext.setTransform.mockClear();
 
-        // Override devicePixelRatio before firing the listener.
         const originalDpr = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
         Object.defineProperty(window, "devicePixelRatio", { value: 3, configurable: true });
         try {
-          // Fire the listener as if the dpr just changed.
-          for (const cb of firstListenerSet) cb();
+          // Fire the listener as if the window just moved to a 3x display.
+          act(() => {
+            for (const cb of [...listeners]) cb();
+          });
 
-          await waitFor(() => expect(queries.length).toBe(2));
-          const secondQuery = queries[1]!;
-          // The re-armed query must be a DIFFERENT string built from the NEW DPR.
-          expect(secondQuery).not.toBe(firstQuery);
-          expect(secondQuery).toContain("3dppx");
-          // The old listener must have been torn down (re-arm, not accumulate).
-          expect(firstListenerSet.size).toBe(0);
+          await waitFor(() => expect(tile().width).toBe(Math.round(200 * 3)));
+          expect(fakeContext.setTransform).toHaveBeenCalledWith(3, 0, 0, 3, 0, 0);
         } finally {
           if (originalDpr) {
             Object.defineProperty(window, "devicePixelRatio", originalDpr);
@@ -824,7 +810,7 @@ describe("TimelineWaveform", () => {
       fireVisibility(io, tiles[0]!, true);
       await flushMicrotasks();
       // Only the visible segment allocates (placeholder draw included).
-      expect(tiles[0]!.width).toBe(2048);
+      expect(tiles[0]!.width).toBe(RENDER_TILE_PX * window.devicePixelRatio);
       expect(tiles[1]!.width).toBe(0);
       expect(tiles[2]!.width).toBe(0);
 

@@ -161,7 +161,7 @@ mod tests {
     #[test]
     fn styleless_cue_gets_bottom_center_default() {
         let p = cue_to_text_params(&cue(CueStyle::default()), 1920, 1080);
-        assert_eq!(p.font.family, "Liberation Sans, Noto Sans SC");
+        assert_eq!(p.font.family, DEFAULT_CAPTION_FONT);
         assert_eq!(p.font.size_px, 54.0); // round(1080 * 0.05)
         assert!(p.outline.is_some());
         // No shadow on a styleless cue: the outline is the legibility device, and
@@ -178,7 +178,9 @@ mod tests {
         ) {
             (Animated::Static(x), Animated::Static(y)) => {
                 assert_eq!(*x, 960.0);
-                assert!((*y - (1080.0 - 1080.0 * 0.08)).abs() < 0.5);
+                // 1080 less the 8% margin is 993.6, already on the tenth-pixel
+                // grid the layout rounds to, so it lands exactly.
+                assert_eq!(*y, 993.6);
             }
             _ => panic!("static xy expected"),
         }

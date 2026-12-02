@@ -215,9 +215,8 @@ describe("pauseSubjectForSelection", () => {
     expect(pauseSubjectForSelection()).toBe("needs_audio_kind");
   });
 
-  // The re-timed case outranks the subject rule: a speed-1 segment is what
-  // unblocks it, and naming the missing partner instead would send the user
-  // the wrong way.
+  // The picture clip's speed does not gate it: detection reads the linked
+  // Audio layer (`resolvePauseSubjectSummary`), which is what actually plays.
   it("resolves a retimed clip to its linked audio", () => {
     const video = videoLayer("v-1", "m-1", { speed: 2 });
     const audio = audioLayer("a-1", "m-1");

@@ -77,12 +77,21 @@ describe('apply_transcripts is born in the caption tokens', () => {
   const longest = (a: ActorHandle) => Math.max(...cues(a).flatMap((l) => (l.params as TextParams).content.split('\n').map((x) => x.length)))
 
   it('builds cues to the style\'s caption limits, keeping their word timing', () => {
-    const { a } = actor(tokens())
+    const t = tokens()
+    const maxChars = t.caption!.max_chars_per_line!
+    const maxLines = t.caption!.max_lines!
+    expect(said.length).toBeGreaterThan(maxChars) // the segment outgrows one line, so the limits shape it
+    const { a } = actor(t)
     call(a, 'apply_transcripts', long)
-    expect(cues(a)).toHaveLength(1)
-    expect((cues(a)[0]!.params as TextParams).content.split('\n')).toHaveLength(2)
-    expect(longest(a)).toBeLessThanOrEqual(42)
-    expect(cues(a)[0]!.metadata['weftcut.caption_timing']).toMatchObject({ provenance: 'exact', text: (cues(a)[0]!.params as TextParams).content })
+    for (const cue of cues(a)) {
+      const content = (cue.params as TextParams).content
+      expect(content.split('\n').length).toBeLessThanOrEqual(maxLines)
+      expect(cue.metadata['weftcut.caption_timing']).toMatchObject({ provenance: 'exact', text: content })
+    }
+    expect(longest(a)).toBeLessThanOrEqual(maxChars)
+    // A cue fills its lines before the next one starts, and no word is lost.
+    expect((cues(a)[0]!.params as TextParams).content.split('\n')).toHaveLength(maxLines)
+    expect(cues(a).map((l) => (l.params as TextParams).content.replace(/\n/g, ' ')).join(' ')).toBe(said)
   })
 
   it('splits cues in time when a TASTE asks for shorter lines', () => {

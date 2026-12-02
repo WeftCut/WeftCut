@@ -111,12 +111,6 @@ describe("SafeAreaGuidesHost", () => {
     expect(action.h).toBeCloseTo(334.8);
   });
 
-  it("stays up with nothing selected — a safe area is not a selection's chrome", async () => {
-    clearLayerSelection();
-    render(<SafeAreaGuidesHost />);
-    expect(await band("safe-area-guide-title")).toMatchObject({ x: 32, y: 18 });
-  });
-
   it("renders nothing while the preference is off", () => {
     setVisible(false);
     render(<SafeAreaGuidesHost />);

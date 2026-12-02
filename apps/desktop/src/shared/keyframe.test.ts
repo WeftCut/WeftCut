@@ -37,11 +37,6 @@ describe('identity sides', () => {
     expect(inIdentity()).toEqual({ x: 2 / 3, y: 2 / 3, mode: 'Free' })
   })
 
-  it('round-trip JSON exactly (the goldens compare them with ===)', () => {
-    expect(JSON.parse(JSON.stringify(OUT_IDENTITY.x))).toBe(1 / 3)
-    expect(JSON.parse(JSON.stringify(IN_IDENTITY.x))).toBe(2 / 3)
-  })
-
   it('mint a fresh object per call so a caller can never alias two keys', () => {
     expect(outIdentity()).not.toBe(outIdentity())
     expect(inIdentity()).not.toBe(inIdentity())

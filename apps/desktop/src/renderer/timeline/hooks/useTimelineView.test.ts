@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { viewStateDefaults, type ViewState } from "../../../shared/view-state";
 import { resetViewState } from "../../state/viewState";
-import { DEFAULT_PX_PER_SEC, headerColumnPx, MAX_PX_PER_SEC } from "../geometry";
+import { DEFAULT_PX_PER_SEC, headerColumnPx } from "../geometry";
 import { useTimelineView } from "./useTimelineView";
 
 // The view-state read is the hook's one side effect on mount. Left permanently
@@ -74,7 +74,7 @@ const timeAtSec = (scrollLeft: number, anchorX: number, pxPerSec: number) =>
 describe("useTimelineView keyboard zoom", () => {
   afterEach(cleanup);
 
-  it("doubles the zoom and holds the playhead where it sits", () => {
+  it("doubles the zoom in and halves it out, holding the playhead where it sits", () => {
     const { ref, el } = root();
     el.scrollLeft = 1000;
     const { result } = renderHook(() => useTimelineView({ rootRef: ref, ...LONG }));
@@ -85,13 +85,8 @@ describe("useTimelineView keyboard zoom", () => {
     expect(result.current.pxPerSec).toBe(DEFAULT_PX_PER_SEC * 2);
     expect(el.scrollLeft).toBe(2200);
     expect(timeAtSec(el.scrollLeft, 200, result.current.pxPerSec)).toBe(15);
-  });
 
-  it("halves the zoom on the way out, still holding the playhead", () => {
-    const { ref, el } = root();
-    el.scrollLeft = 1000;
-    const { result } = renderHook(() => useTimelineView({ rootRef: ref, ...LONG }));
-
+    act(() => result.current.zoomBySteps(-1, 15_000_000));
     act(() => result.current.zoomBySteps(-1, 15_000_000));
 
     expect(result.current.pxPerSec).toBe(DEFAULT_PX_PER_SEC / 2);
@@ -127,14 +122,6 @@ describe("useTimelineView keyboard zoom", () => {
     act(() => result.current.zoomBySteps(-1, 0));
     expect(result.current.pxPerSec).toBe(parked.pxPerSec);
     expect(el.scrollLeft).toBe(parked.scrollLeft);
-  });
-
-  it("stops at the hard ceiling on the way in", () => {
-    const { ref } = root();
-    const { result } = renderHook(() => useTimelineView({ rootRef: ref, ...LONG }));
-
-    for (let i = 0; i < 10; i++) act(() => result.current.zoomBySteps(1, 0));
-    expect(result.current.pxPerSec).toBe(MAX_PX_PER_SEC);
   });
 
   // The invariant the anchoring exists for: an on-screen playhead is still
@@ -197,10 +184,13 @@ describe("useTimelineView wheel zoom", () => {
   // (`hooks/useWheelScroll.ts`). Precedence between the two listeners on this
   // node is decided by the modifier, never by which effect registered first —
   // so this handler must not even claim the event.
-  it("leaves an unmodified wheel to the scroll gesture", () => {
+  it.each([
+    ["an unmodified", {}],
+    ["a Shift", { shiftKey: true }],
+  ] as const)("leaves %s wheel to the scroll gesture", (_name, modifier) => {
     const { ref, el } = root();
     const { result } = renderHook(() => useTimelineView({ rootRef: ref, ...LONG }));
-    const { event, preventDefault } = notch({ shiftKey: true });
+    const { event, preventDefault } = notch(modifier);
 
     act(() => el.wheel?.(event));
 

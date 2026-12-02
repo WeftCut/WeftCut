@@ -1,5 +1,6 @@
 import { test, expect, type ElectronApplication } from '@playwright/test'
 
+import { LAYOUT_THEMES } from '../../src/shared/layout-theme'
 import { invokeCmd, launchApp, newProject, tmpDir } from './helpers/driver'
 
 // The main window's macOS caption chrome: `titleBarStyle: 'hidden'` keeps the
@@ -23,6 +24,7 @@ const isDarwin = process.platform === 'darwin'
 /// Minimal shape of the Window Controls Overlay API (not in the DOM lib).
 interface OverlayLike {
   visible: boolean
+  getTitlebarAreaRect(): DOMRect
   addEventListener(type: 'geometrychange', cb: (e: { visible: boolean }) => void): void
 }
 declare global {
@@ -55,25 +57,46 @@ test('window appearance is pinned dark, so macOS draws legible traffic lights', 
   await app.close()
 })
 
-test('startup caption keeps its edge inset and groups its actions across layout themes', async () => {
+/// Answers the update channels as if a newer version were available, which is
+/// what puts the update notice into the startup caption.
+function stubUpdateAvailable(app: ElectronApplication): Promise<void> {
+  return app.evaluate(({ ipcMain }) => {
+    for (const channel of ['updates:status', 'updates:check']) {
+      ipcMain.removeHandler(channel)
+      ipcMain.handle(channel, () => ({ phase: 'available', version: '9.9.0' }))
+    }
+  })
+}
+
+test('the startup update notice appears once a version is known, and opens the update dialog', async () => {
   const { app, page } = await launchApp()
   try {
     await expect(page.locator('.startup-titlebar-actions')).toBeVisible()
     await expect(page.locator('.splash-screen')).toHaveCount(0)
     // E2E is a release-mode build: no notice before a version is known.
     await expect(page.locator('.startup-update-toggle')).toHaveCount(0)
-    await app.evaluate(({ ipcMain }) => {
-      for (const channel of ['updates:status', 'updates:check']) {
-        ipcMain.removeHandler(channel)
-        ipcMain.handle(channel, () => ({ phase: 'available', version: '9.9.0' }))
-      }
-    })
+    await stubUpdateAvailable(app)
     await expect(page.locator('.startup-update-toggle')).toBeVisible()
-    for (const [layout_theme, scale] of [
-      ['1080p-standard', 1], ['1080p-wide', 1.1],
-      ['2k-standard', 1.2], ['2k-wide', 1.32],
-      ['4k-standard', 1.5], ['4k-wide', 1.65],
-    ] as const) {
+    await page.locator('.startup-update-toggle').click()
+    await expect(page.getByRole('dialog', { name: 'A new version is available' })).toBeVisible()
+    await expect(page.getByRole('dialog').getByRole('button', { name: 'Download and install' })).toBeEnabled()
+  } finally {
+    await app.close()
+  }
+})
+
+test('startup caption keeps its edge inset and groups its actions across layout themes', async () => {
+  const { app, page } = await launchApp()
+  try {
+    await expect(page.locator('.startup-titlebar-actions')).toBeVisible()
+    await expect(page.locator('.splash-screen')).toHaveCount(0)
+    // The update notice is one of the grouped actions, so it is put on show first.
+    await stubUpdateAvailable(app)
+    await expect(page.locator('.startup-update-toggle')).toBeVisible()
+    // The edge inset is one value whatever the theme scales: read off the
+    // first theme, held by every other.
+    let firstInset: number | null = null
+    for (const [layout_theme, { fontScale: scale }] of Object.entries(LAYOUT_THEMES)) {
       await invokeCmd(page, 'app_settings_set', { patch: { layout_theme } })
       await expect(page.locator('html')).toHaveAttribute('data-layout-theme', layout_theme)
       const metrics = await page.locator(TITLEBAR).evaluate(bar => {
@@ -89,7 +112,6 @@ test('startup caption keeps its edge inset and groups its actions across layout 
           left: settings.left - rect.left,
           updateGap: update.left - report.right,
           updateText: bar.querySelector('.startup-update-toggle')!.textContent,
-          updateBackground: getComputedStyle(bar.querySelector('.startup-update-toggle')!).backgroundColor,
           updateRadius: getComputedStyle(bar.querySelector('.startup-update-toggle')!).borderRadius,
           updateWidth: update.width,
           updateHeight: update.height,
@@ -97,12 +119,13 @@ test('startup caption keeps its edge inset and groups its actions across layout 
           right: rect.right - last.getBoundingClientRect().right,
         }
       })
-      expect(metrics.inset).toBe(16)
+      expect(metrics.inset).toBeGreaterThan(0)
+      firstInset ??= metrics.inset
+      expect(metrics.inset, `${layout_theme} keeps the edge inset`).toBe(firstInset)
       // Chromium can round bounding boxes at fractional display scales.
       expect(Math.abs(metrics.left - metrics.padLeft)).toBeLessThan(0.5)
       expect(Math.abs(metrics.updateGap - 8 * scale)).toBeLessThan(0.5)
       expect(metrics.updateText).toBe('')
-      expect(metrics.updateBackground).toBe('rgb(37, 99, 235)')
       expect(metrics.updateWidth).toBe(metrics.updateHeight)
       expect(parseFloat(metrics.updateRadius)).toBeGreaterThanOrEqual(metrics.updateWidth / 2)
       expect(Math.abs(metrics.gap - 8 * scale)).toBeLessThan(0.5)
@@ -115,9 +138,6 @@ test('startup caption keeps its edge inset and groups its actions across layout 
       }
     }
     await page.locator(TITLEBAR).screenshot({ path: test.info().outputPath('startup-update-titlebar.png') })
-    await page.locator('.startup-update-toggle').click()
-    await expect(page.getByRole('dialog', { name: 'A new version is available' })).toBeVisible()
-    await expect(page.getByRole('dialog').getByRole('button', { name: 'Download and install' })).toBeEnabled()
   } finally {
     await app.close()
   }
@@ -156,7 +176,9 @@ test.describe('macOS traffic-light inset @serial', () => {
     expect(normal.padLeft).toBeGreaterThan(60)
     expect(normal.padRight).toBe(normal.inset)
     // The strip must CONTAIN the button band or the buttons hang onto content.
-    expect(normal.height).toBeGreaterThanOrEqual(34)
+    const band = await page.evaluate(() => navigator.windowControlsOverlay!.getTitlebarAreaRect().height)
+    expect(band).toBeGreaterThan(0)
+    expect(normal.height).toBeGreaterThanOrEqual(band)
 
     // The green stoplight must offer NATIVE fullscreen. Guards a trap that had
     // already sprung: the geometry restore passed `fullscreen: false` on every

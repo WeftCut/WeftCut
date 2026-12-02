@@ -20,15 +20,7 @@ import { openMediaInput, type OpenedMedia } from "./mediaInput";
 import { acquireRenderResources } from '../resourceClient';
 import type { NativeNv12Frame } from "./nv12Frame";
 import { copyToTenBit, isTenBitDecoderFormat, type TenBitFrame } from "./tenBitFrame";
-
-/// SW decoders hold a reorder/pipelining tail internally and the chunked
-/// model never mid-flushes, so feed a bounded lead-in past the stop key to
-/// push the tail out; H.264's max DPB is 16. Applies to EVERY lane: Chromium's
-/// macOS prefer-software H.264 decoder withholds the last 2 frames of a fed
-/// window (4 with B-frames) until more input or a flush arrives — wedging each
-/// short-GOP chunk's final frame against `waitForPts` (the macOS Lite-export
-/// freeze: 61 packets fed, 59 emitted, queue 0, no error).
-const REORDER_MARGIN = 16;
+import { REORDER_MARGIN } from "../../../shared/tuning";
 
 // Packets awaiting output, live pictures and copies share this window.
 // Keep headroom over the existing DPB-16 assumption.

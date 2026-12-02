@@ -1,7 +1,7 @@
 // apps/desktop/src/main/state/__tests__/commands.test.ts
 // Unit tests for production param builders in commands.ts.
-import { describe, it, expect } from 'vitest'
-import { prodColorParams, prodTextParams, prodMediaLayer, resolveDurationUs, demoColor, pickFreeOverlayTrack, PRODUCTION_OPS, parseMechanical } from '../commands'
+import { describe, it, expect, vi } from 'vitest'
+import { prodColorParams, prodTextParams, prodMediaLayer, resolveDurationUs, pickFreeOverlayTrack, PRODUCTION_OPS, parseMechanical } from '../commands'
 import type { LayerParams, Project, Composition } from '../model'
 import { createActor } from '../actor'
 import { blankProject, SCHEMA_VERSION } from '../model'
@@ -9,58 +9,59 @@ import { seededGen } from '../ids'
 import { textParamsDefault } from '../mutations/add'
 import { DEFAULT_CAPTION_FONT_FAMILY } from '../../../shared/fonts'
 import { staticPosition } from '../../../shared/position'
+import { DEFAULT_IMAGE_DURATION_US, FALLBACK_MEDIA_DURATION_US } from '../../../shared/tuning'
 import { root } from './fixtures/project'
+import { addEffect, updateEffect, moveEffect, removeEffect } from '../../../renderer/ipc'
+
+const invoke = vi.fn()
+vi.mock('@/bridge/ipc', () => ({ invoke: (...a: unknown[]) => invoke(...a) }))
+vi.mock('@/bridge/events', () => ({ listen: vi.fn() }))
 
 // ── PRODUCTION_OPS coverage assertion ────────────────────────────────────────
-// Pins the exact set of renderer channels the production adapter handles.
-// If this fails, a channel was added or removed unintentionally — do NOT
-// silently update the expected list; investigate first.
+// Every channel the router sends to `command` must have an arm there: a member
+// without one reaches the renderer as an unsupported-op refusal.
 describe('PRODUCTION_OPS', () => {
-  it('contains exactly the in-scope renderer channels', () => {
-    const expected = [
-      'retime_layers', 'set_preserve_pitch',
-      'correct_caption_text', 'set_correction_script', 'apply_transcripts',
-      'add_color_layer', 'add_demo_color_layer', 'add_demo_text_layer', 'add_effect',
-      // The media pool's Group drop: an existing composition placed as one layer.
-      'add_group_layer',
-      // Markers — the renderer's first marker channels.
-      'add_marker',
-      // Anchoring's two explicit gestures; the patch surface refuses `anchor`,
-      // so these are the only way a marker gains or loses its tie.
-      'attach_marker', 'detach_marker',
-      'add_media_layer', 'add_motif', 'add_text_layer', 'add_track', 'add_transition',
-      // Groups (ADR 0052): pre-compose / ungroup / rename, and the orphan delete.
-      'compositions_delete',
-      'delete_layers', 'delete_track', 'move_track',
-      // The selection's delete that also closes the span it vacated
-      // (docs/features.md#ripple-delete).
-      'ripple_delete_layers',
-      // A selected gap closing: the same sweep with nothing deleted
-      // (docs/features.md#ripple-delete).
-      'ripple_delete_gap',
-      // Delete start / end at the playhead: a split and a ripple delete as one
-      // edit (docs/features.md#delete-start-or-end).
-      'ripple_delete_part',
-      'fit_composition_to_layers', 'groups_add_members', 'groups_create', 'groups_rename', 'groups_ungroup',
-      'links_create', 'links_dissolve', 'move_effect',
-      'move_layer', 'move_layers', 'move_layers_to_new_track',
-      // The crossing addressed by destination and landing time (ADR 0052/0053).
-      'move_layers_to_composition',
-      'paste_layer',
-      // Link fan-out batches: the whole-link duplicate and the enabled toggle.
-      'paste_layers', 'set_layers_enabled',
-      'project_create_checkpoint', 'project_delete_checkpoint',
-      'project_jump_to', 'project_redo', 'project_restore_checkpoint', 'project_undo',
-      'remove_effect', 'remove_marker', 'remove_media', 'remove_transition', 'rename_track',
-      // The Playhead Panel's anchored z-reorder drop
-      // (docs/features.md#track-placement).
-      'restack_layer', 'restyle_captions',
-      'separate_audio_to_new_track', 'set_composition', 'set_role_gain', 'set_scale_linked', 'split_layer_linked',
-      'trim_layer', 'update_effect', 'update_layer', 'update_layer_param_track', 'update_marker',
-      'update_layer_param_tracks', 'update_layer_params', 'update_param_tracks_multi', 'update_project_settings',
-      'update_role_flags', 'update_track_flags', 'update_transition', 'set_position', 'translate_path', 'update_path_transform',
-    ].sort()
-    expect([...PRODUCTION_OPS].sort()).toEqual(expected)
+  const unsupported = (actor: ReturnType<typeof createActor>, channel: string): boolean => {
+    try {
+      const r = actor.command(channel, {})
+      return !r.ok && /unsupported production op/.test(JSON.stringify(r.error))
+    } catch (error) {
+      return /unsupported production op/.test(String(error))
+    }
+  }
+
+  it('has an actor command arm for every channel it holds', () => {
+    const idGen = seededGen()
+    const actor = createActor({ initial: blankProject(idGen, 'ops'), idGen })
+    expect(unsupported(actor, 'not_a_production_op')).toBe(true)
+    for (const channel of PRODUCTION_OPS) expect(unsupported(actor, channel), channel).toBe(false)
+  })
+})
+
+// The renderer's effect wrappers and main's command table are two halves of
+// one wire: what the wrappers send must be what `command` reads.
+describe('the renderer effect wrappers drive main\'s effect ops', () => {
+  it('add, update, move (0 = first) and remove reach the layer\'s effect chain', async () => {
+    const idGen = seededGen()
+    const actor = createActor({ initial: blankProject(idGen, 'fx'), idGen })
+    const added = actor.dispatch('add_layer', { track: root(actor.snapshot()).tracks[0].id, kind: 'color', t_start_us: 0, t_end_us: 1_000_000 })
+    if (!added.ok) throw new Error(JSON.stringify(added.error))
+    const layerId = added.value as string
+    invoke.mockImplementation(async (channel: string, args: Record<string, unknown>) => {
+      const r = actor.command(channel, args)
+      if (!r.ok) throw new Error(JSON.stringify(r.error))
+      return r.value
+    })
+    const chain = () => root(actor.snapshot()).tracks[0].layers.find((l) => l.id === layerId)!.effects
+    const blur = await addEffect(layerId, 'blur')
+    const brightness = await addEffect(layerId, 'brightness')
+    expect(chain().map((e) => [e.id, e.kind])).toEqual([[blur, 'blur'], [brightness, 'brightness']])
+    await updateEffect(layerId, blur, { enabled: false })
+    expect(chain().find((e) => e.id === blur)!.enabled).toBe(false)
+    await moveEffect(layerId, brightness, 0)
+    expect(chain().map((e) => e.id)).toEqual([brightness, blur])
+    await removeEffect(layerId, blur)
+    expect(chain().map((e) => e.id)).toEqual([brightness])
   })
 })
 
@@ -266,19 +267,6 @@ describe('prodTextParams', () => {
     const p = prodTextParams({ x: -50, y: 5000 }, COMP) as Extract<LayerParams, { kind: 'Text' }>
     expect(p.transform.position).toEqual(staticPosition(-50, 5000))
   })
-
-  // Size is the demo op's only legitimate divergence from the factory — a family
-  // or a colour of its own there would be a second default.
-  it('the demo op differs from the factory in size alone', () => {
-    const gen = seededGen()
-    const a = createActor({ initial: blankProject(gen, 'demo'), idGen: gen, clock: () => '<TS>' })
-    expect(a.command('add_demo_text_layer', {}).ok).toBe(true)
-    const layers = root(a.snapshot()).tracks.flatMap((t) => t.layers)
-    const demo = layers.find((l) => l.params.kind === 'Text')?.params as Extract<LayerParams, { kind: 'Text' }>
-    const base = textParamsDefault('TEXT', root(a.snapshot()))
-    expect(demo.font.size_px).toBe(96)
-    expect({ ...demo, font: { ...demo.font, size_px: base.font.size_px } }).toEqual(base)
-  })
 })
 
 // ── resolveDurationUs ─────────────────────────────────────────────────────
@@ -292,17 +280,6 @@ describe('resolveDurationUs', () => {
   it('enforces 100ms floor', () => {
     expect(resolveDurationUs(0)).toBe(100_000)
     expect(resolveDurationUs(50_000)).toBe(100_000)
-  })
-})
-
-// ── demoColor ─────────────────────────────────────────────────────────────
-describe('demoColor', () => {
-  it('returns sky blue for index 0', () => {
-    expect(demoColor(0)).toEqual({ r: 96, g: 165, b: 250, a: 255 })
-  })
-  it('cycles at 6', () => {
-    expect(demoColor(6)).toEqual(demoColor(0))
-    expect(demoColor(7)).toEqual(demoColor(1))
   })
 })
 
@@ -341,14 +318,14 @@ describe('prodMediaLayer', () => {
     expect(r.params.kind).toBe('VideoClip')
   })
 
-  it('video: defaults to 2s when duration_us null', () => {
+  it('video: takes the fallback span when duration_us is null', () => {
     const p = makeProject({ media_pool: { 'vid': { id: 'vid', label: null, path_abs: '', path_rel: null,
       kind: 'Video', metadata: { duration_us: null, video: null, audio: null, container_format: null },
       file_hash_blake3: '0', file_size: 0, file_mtime: 0, imported_at: '',
       decode_route: { route: 'bypass' }, conform_path: null,
       waveform_path: null, thumbnails_dir: null } } })
     const r = prodMediaLayer({ mediaId: 'vid' }, p)
-    expect(r.durationUs).toBe(2_000_000)
+    expect(r.durationUs).toBe(FALLBACK_MEDIA_DURATION_US)
   })
 
   it('audio: role=music in params', () => {
@@ -362,7 +339,7 @@ describe('prodMediaLayer', () => {
     if (r.params.kind === 'Audio') expect(r.params.role).toBe('music')
   })
 
-  it('image: still defaults to 3s', () => {
+  it('image: a still takes the default image span', () => {
     const p = makeProject({ media_pool: { 'img': { id: 'img', label: null, path_abs: '', path_rel: null,
       kind: 'Image', metadata: { duration_us: null, video: null, audio: null, container_format: null },
       file_hash_blake3: '0', file_size: 0, file_mtime: 0, imported_at: '',
@@ -370,7 +347,7 @@ describe('prodMediaLayer', () => {
       waveform_path: null, thumbnails_dir: null } } })
     const r = prodMediaLayer({ mediaId: 'img' }, p)
     expect(r.params.kind).toBe('ImageOverlay')
-    expect(r.durationUs).toBe(3_000_000)
+    expect(r.durationUs).toBe(DEFAULT_IMAGE_DURATION_US)
   })
 })
 

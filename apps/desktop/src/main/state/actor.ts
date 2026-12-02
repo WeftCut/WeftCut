@@ -58,7 +58,7 @@ import { applyAddCaptionTrack, applyRestyleCaptions, captionTracks, type Cue, ty
 import { applyRebindMotif, motifLayerParams } from './mutations/motif'
 import { canonicalizeProps, resolveMotifMaxDurUs, resolveMotifTEndUs, MotifPropError } from '../../shared/motifs/catalog'
 import { mediaPropProblem } from '../../shared/motifs/mediaProp'
-import { parseMechanical, prodColorParams, prodTextParams, prodMediaLayer, resolveDurationUs, pickFreeOverlayTrack, demoColor } from './commands'
+import { parseMechanical, prodColorParams, prodTextParams, prodMediaLayer, resolveDurationUs, pickFreeOverlayTrack } from './commands'
 import { mapCommandError, MCP_ARG_PARSERS, toolEmpty, toolText, checkEffectPatchAgainst, checkEffectParamValues, parseUuid, parseNum, parseNumOpt, parseStr, parseBool, parseTransitionKind, parseTransitionKindOpt, parseTransitionPlacement, parseTransitionAudio, McpArgError, shapeGetParamTrack, keyframePresent, mcpDef, easingSegment, TEXT_SCALE_RULE, type AddLayerSpec, type McpCallResult, type McpToolErrorJson, type TrackValue , SCOPED_PROJECT_VIEWS} from './mcp-commands'
 import { upsertKeyframe, removeKeyframe, retimeKeyframe, setSegmentEasing, setAuto, setTangent, setContinuity } from './keyframeEdits'
 import { MCP_RESULT_READERS, adjusted, committedTrackResult, keyframeByIdResult, linkRecord, markerRecord, newLayerIds, paramTrackResult, setKeyframeResult, splitSiblings, toolRecord, type ResultCtx } from './mcp-results'
@@ -1839,62 +1839,6 @@ export function createActor(opts: ActorOptions): ActorHandle {
               applyLinksCreate(d, idGen, [videoId, audioId], false))
           }
           return { ok: true, value: videoId }
-        }
-        case 'add_demo_color_layer': {
-          // add_demo_color_layer:
-          //   track=tracks.front() (spawn one if empty),
-          //   t_start=track.last_layer.t_end ?? 0, duration=2s,
-          //   color=demo_color(track.layers.len()), w/h=composition size.
-          const snap = scopeComposition(current(), wireCompositionId(wireArgs))
-          const firstTrack = snap.tracks[0]
-          if (firstTrack) {
-            const t0 = firstTrack.layers.at(-1)?.t_end_us ?? 0
-            const t1 = t0 + 2_000_000
-            const params = prodColorParams(
-              { color: demoColor(firstTrack.layers.length) },
-              snap,
-            )
-            const id = commit(HISTORY_SUMMARY.layerAdd, layerRef, { kind: 'Coarse' }, (d) =>
-              applyAddLayer(d, idGen, firstTrack.id, params, t0, t1))
-            return { ok: true, value: id }
-          }
-          // No tracks at all — spawn one then add the layer inside one commit.
-          // Unreachable in prod (reserved A/B-roll tracks are non-removable, so tracks is never empty); single-commit is fine. Do NOT mirror this onto the reachable no-trackId overlay path — that one resolves the track in its own commit, so the track add gets its own op_id.
-          const id = commit(HISTORY_SUMMARY.layerAdd, layerRef, { kind: 'Coarse' }, (d) => {
-            const newTrackId = applyAddTrack(d, idGen, null, undefined, snap.id)
-            const t0 = 0
-            const t1 = 2_000_000
-            const params = prodColorParams({ color: demoColor(0) }, compositionOf(d, snap.id))
-            return applyAddLayer(d, idGen, newTrackId, params, t0, t1)
-          })
-          return { ok: true, value: id }
-        }
-        case 'add_demo_text_layer': {
-          // add_demo_text_layer:
-          //   track=tracks.last() (spawn one if empty),
-          //   t_start=track.last_layer.t_end ?? 0, duration=3s.
-          // Params are textParamsDefault's, overriding only content and size —
-          // a demo op that minted its own family would be a fourth default.
-          const demoText = (comp: { width: number; height: number }): LayerParams => {
-            const p = textParamsDefault('TEXT', comp)
-            return { ...p, font: { ...p.font, size_px: 96 } }
-          }
-          const snap = scopeComposition(current(), wireCompositionId(wireArgs))
-          const lastTrack = snap.tracks.at(-1)
-          if (lastTrack) {
-            const t0 = lastTrack.layers.at(-1)?.t_end_us ?? 0
-            const t1 = t0 + 3_000_000
-            const params = demoText(snap)
-            const id = commit(HISTORY_SUMMARY.layerAdd, layerRef, { kind: 'Coarse' }, (d) =>
-              applyAddLayer(d, idGen, lastTrack.id, params, t0, t1))
-            return { ok: true, value: id }
-          }
-          // No tracks at all — same unreachable single-commit case as add_demo_color_layer.
-          const id = commit(HISTORY_SUMMARY.layerAdd, layerRef, { kind: 'Coarse' }, (d) => {
-            const newTrackId = applyAddTrack(d, idGen, null, undefined, snap.id)
-            return applyAddLayer(d, idGen, newTrackId, demoText(compositionOf(d, snap.id)), 0, 3_000_000)
-          })
-          return { ok: true, value: id }
         }
         case 'add_motif': {
           // add_motif — pure TS recorded mutation.

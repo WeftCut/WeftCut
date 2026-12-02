@@ -15,12 +15,18 @@ describe("hex conversion", () => {
   it("rgbToHex zero-pads and lowercases", () => {
     expect(rgbToHex(255, 0, 10)).toBe("#ff000a");
   });
-  it("hexToRgb01 round-trips", () => {
+  it("hexToRgb01 parses to 0..1 channels", () => {
     expect(hexToRgb01("#ff0000")).toEqual([1, 0, 0]);
     const [r, g, b] = hexToRgb01("#336699");
     expect(r).toBeCloseTo(0x33 / 255);
     expect(g).toBeCloseTo(0x66 / 255);
     expect(b).toBeCloseTo(0x99 / 255);
+  });
+  it("rgbToHex of hexToRgb01 scaled to 0..255 gives the hex back", () => {
+    for (const hex of ["#000000", "#336699", "#ff000a", "#ffffff"]) {
+      const [r, g, b] = hexToRgb01(hex).map((c) => c * 255) as [number, number, number];
+      expect(rgbToHex(r, g, b)).toBe(hex);
+    }
   });
 });
 

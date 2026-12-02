@@ -15,13 +15,21 @@ function color(id: string, t0: number, t1: number): Layer {
 }
 
 describe('applyMoveLayer', () => {
-  it('moves within a track, snapping both edges and preserving duration', () => {
+  it('moves within a track, preserving duration', () => {
     const g = seededGen(); const p = blankProject(g, 't')
     const a = applyAddLayer(p, g, root(p).tracks[0].id, colorParams({ r: 0, g: 0, b: 0, a: 255 }, 1, 1), 0, 1_000_000)
     applyMoveLayer(p, a, root(p).tracks[0].id, 2_000_000, false)
     const l = root(p).tracks[0].layers[0]
     expect(l.t_start_us).toBe(2_000_000)
     expect(l.t_end_us - l.t_start_us).toBe(1_000_000) // duration preserved
+  })
+  it('snaps both edges of an off-grid landing onto the frame grid', () => {
+    const g = seededGen(); const p = blankProject(g, 't')
+    const frame = (i: number) => timeUsAtGridIndex(i, frameGrid(root(p).fps))
+    const a = applyAddLayer(p, g, root(p).tracks[0].id, colorParams({ r: 0, g: 0, b: 0, a: 255 }, 1, 1), 0, frame(30))
+    applyMoveLayer(p, a, root(p).tracks[0].id, frame(60) + 16_000, false) // just under half a frame past 60 at 30 fps
+    const l = root(p).tracks[0].layers[0]
+    expect([l.t_start_us, l.t_end_us]).toEqual([frame(60), frame(90)])
   })
   /// The other half of a twin that spans the process boundary: the timeline's
   /// move projection promises where a drag will land, and `TrackLane` gives that
@@ -78,8 +86,9 @@ describe('move link lock checks (not corpus-gated)', () => {
     expect(() => applyMoveLayer(p, 'a', root(p).tracks[0].id, 500_000, true)).not.toThrow()
     expect(root(p).tracks[1].layers[0].t_start_us).toBe(0) // sibling unmoved
   })
+})
 
-  // ── The zero boundary: a move stops, it does not deform ────────────────────
+describe('move zero boundary: a move stops, it does not deform', () => {
   it('stops a lone layer at 0 with its duration intact instead of writing a negative start', () => {
     const p = blankProject(seededGen(), 't')
     root(p).tracks[0].layers = [color('a', 1_000_000, 2_000_000)]
@@ -129,7 +138,9 @@ describe('move link lock checks (not corpus-gated)', () => {
     expect([v.t_start_us, v.t_end_us]).toEqual([frame(1), frame(31)])
     expect(a.params).toMatchObject({ src_in_us: 979, src_out_us: 1_000_979 })
   })
+})
 
+describe('linked move fan-out', () => {
   it('cross-track link move changes only the target track and shifts siblings in place', () => {
     const p = blankProject(seededGen(), 't')
     root(p).tracks[0].layers = [

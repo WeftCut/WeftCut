@@ -57,9 +57,19 @@ describe('PlayheadReader', () => {
     expect((await second).t_us).toBe(2)
   })
 
-  it('rejects a malformed answer instead of resolving a read with it', () => {
+  it('throws on an answer whose report is malformed', () => {
     const reader = new PlayheadReader({ ask: () => true })
     expect(() => reader.answer({ request_id: 'x', report: { t_us: 'soon' } })).toThrow()
+  })
+
+  it('a malformed answer does not resolve the read it names; the next valid answer does', async () => {
+    let id = ''
+    const reader = new PlayheadReader({ ask: (m) => { id = m.request_id; return true } })
+    const read = reader.read()
+    expect(() => reader.answer({ request_id: id, report: { t_us: 'soon' } })).toThrow('playhead_report needs a report or an error')
+    const answer = report({ root_id: 'r', composition_id: 'r' })
+    reader.answer({ request_id: id, report: answer })
+    await expect(read).resolves.toEqual(answer)
   })
 })
 

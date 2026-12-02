@@ -2,8 +2,8 @@
 import { describe, it, expect } from 'vitest'
 import en from '../../renderer/i18n/locales/en-US'
 import zh from '../../renderer/i18n/locales/zh-CN'
-import { ENTITY_LABEL_KEYS, HISTORY_SUMMARY, HISTORY_SUMMARY_KEYS, groupAddMembersSummary, groupCreateSummary, layersEnabledSummary, moveToCompositionSummary, pastedLayersSummary,
-  removedMediaSummary, resolveEntityLabels, restoredCheckpointSummary, roleGainSummary,
+import { ENTITY_LABEL_KEYS, HISTORY_SUMMARY, HISTORY_SUMMARY_KEYS, addedLayersSummary, groupAddMembersSummary, groupCreateSummary, layersEnabledSummary, moveToCompositionSummary, pastedLayersSummary,
+  projectMotifSummary, removedMediaSummary, removedProjectMotifSummary, resolveEntityLabels, restoredCheckpointSummary, roleGainSummary, updatedProjectMotifSummary,
   type EntityLabel, type HistorySummary } from './history-labels'
 import type { EntityRef } from './history'
 import { blankProject, type Layer, type MediaItem, type Project } from './model'
@@ -27,7 +27,9 @@ const placeholders = (s: string): string[] => [...s.matchAll(/\{\{(\w+)\}\}/g)].
  *  namings: each pair is two keys, and the unnamed one supplies fewer args. */
 const TEMPLATED: HistorySummary[] = [
   removedMediaSummary('m-1', 2), roleGainSummary('music'), restoredCheckpointSummary('cp'),
-  pastedLayersSummary(3), layersEnabledSummary(true, 2), layersEnabledSummary(false, 2),
+  projectMotifSummary('Title card', true), projectMotifSummary('Title card', false),
+  removedProjectMotifSummary('Title card'), updatedProjectMotifSummary('Title card'),
+  addedLayersSummary(3), pastedLayersSummary(3), layersEnabledSummary(true, 2), layersEnabledSummary(false, 2),
   groupCreateSummary(2), groupAddMembersSummary(2),
   moveToCompositionSummary(2, 'Intro'), moveToCompositionSummary(2, null),
 ]
@@ -54,6 +56,9 @@ describe('history label keys', () => {
   // "{{media}}" in the panel; an arg with no placeholder silently drops the
   // detail. Both directions are checked, in both locales.
   it('gives every templated key the exact placeholders its builder supplies', () => {
+    // TEMPLATED is hand-kept: a builder missing from it would go unchecked.
+    const staticKeys = Object.values(HISTORY_SUMMARY).map((s) => s.key)
+    expect(sorted([...staticKeys, ...TEMPLATED.map((s) => s.key)])).toEqual(sorted(HISTORY_SUMMARY_KEYS))
     for (const [name, loc] of Object.entries(LOCALES)) {
       for (const s of TEMPLATED) {
         expect(placeholders(at(loc, s.key) as string), `${name} ${s.key}`).toEqual(sorted(Object.keys(s.label_args ?? {})))

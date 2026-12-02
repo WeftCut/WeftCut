@@ -131,7 +131,7 @@ function layerAt(
 }
 
 describe("shotRows", () => {
-  it("keeps description windows inside a clip whose source span is one microsecond longer", () => {
+  it("clamps a row's timeline span to the layer envelope when the source span is a microsecond longer", () => {
     const layer = layerAt(1_000_000, 2_000_000, 5_000_001);
     layer.t_end_us = 4_000_000;
     const report: ShotReport = {
@@ -349,10 +349,6 @@ describe("shotRows — the on-demand measurements", () => {
     // depending on which surface had been opened.
     expect(JSON.stringify(MERGED_BY_THRESHOLD)).toBe(before);
   });
-
-  it("reads as unmeasured when no measurements are passed at all", () => {
-    expect(shotRows(MERGED_BY_THRESHOLD, layer, FPS, NONE, NONE)[1]?.stats).toBeNull();
-  });
 });
 
 describe("shotRows — vetoing an opening candidate", () => {
@@ -449,11 +445,5 @@ describe("shotRows — keep and the apply derivations", () => {
     expect(
       acceptedCutsSrcUs(shotRows(MEASURED, layer, FPS, NONE, new Set([2_000_000]))),
     ).toEqual([2_000_000, 4_000_000]);
-  });
-
-  it("keeps every row by default, so a plain apply is a split", () => {
-    expect(shotRows(MEASURED, layer, FPS, NONE, NONE).every((r) => r.keep)).toBe(
-      true,
-    );
   });
 });

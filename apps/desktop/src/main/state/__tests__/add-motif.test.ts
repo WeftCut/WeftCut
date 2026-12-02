@@ -1,8 +1,7 @@
 // apps/desktop/src/main/state/__tests__/add-motif.test.ts
 // add_motif as a pure TS recorded mutation.
 import { describe, it, expect } from 'vitest'
-import { routeChannel } from '../router'
-import { routeMcpTool } from '../../mcp/mutationTools'
+import { BUILTIN_MANIFESTS } from '../../../shared/motifs/catalog'
 import { createActor } from '../actor'
 import { blankProject } from '../model'
 import { seededGen } from '../ids'
@@ -15,17 +14,6 @@ function makeActor() {
   const proj = blankProject(idGen, 'test')
   return createActor({ initial: proj, idGen, motifs: libraryMotifs() })
 }
-
-// ── a. routing ────────────────────────────────────────────────────────────────
-describe('add_motif routing', () => {
-  it('routeChannel("add_motif") → {kind:"command"}', () => {
-    expect(routeChannel('add_motif').kind).toBe('command')
-  })
-
-  it('routeMcpTool("add_layers") → "ts"', () => {
-    expect(routeMcpTool('add_layers')).toBe('ts')
-  })
-})
 
 // ── b. actor.command – no-track path (two-commit, id order) ──────────────────
 describe('actor.command("add_motif") — no track_id', () => {
@@ -83,19 +71,19 @@ describe('actor.command("add_motif") — no track_id', () => {
     expect(p.opacity).toEqual({ mode: 'Static', value: 1 })
   })
 
-  it('uses default duration from manifest when t_end_us is absent (countdown: 5s)', () => {
+  it('uses default duration from manifest when t_end_us is absent', () => {
     const actor = makeActor()
-    const result = actor.command('add_motif', { motifId: 'countdown', tStartUs: 1_000_000 })
+    const defaultUs = BUILTIN_MANIFESTS.get('countdown')!.default_duration_s * 1_000_000
+    // `seconds` caps the countdown's length; set above the default so the cap is not what decides it.
+    const seconds = defaultUs / 1_000_000 + 3
+    const result = actor.command('add_motif', { motifId: 'countdown', tStartUs: 1_000_000, props: { seconds } })
     expect(result.ok).toBe(true)
     const layerId = result.ok ? result.value as string : ''
     const snap = actor.snapshot()
     const layer = root(snap).tracks.flatMap((t) => t.layers).find((l) => l.id === layerId)
     expect(layer).toBeDefined()
-    // default_duration_s=5.0 → Math.trunc(5.0*1e6)+1e6 = 6_000_000
-    expect(layer!.t_end_us - layer!.t_start_us).toBeGreaterThan(0)
-    // t_start_us=1_000_000, t_end=1_000_000+5_000_000=6_000_000 before snap
-    // (snap may round to fps grid but direction is correct)
-    expect(layer!.t_end_us).toBeGreaterThan(layer!.t_start_us)
+    expect(layer!.t_start_us).toBe(1_000_000)
+    expect(layer!.t_end_us).toBe(1_000_000 + defaultUs)
   })
 })
 
@@ -220,9 +208,12 @@ describe('actor.mcpCall("add_layers") — kind motif', () => {
     const trackId = trackResult.ok ? trackResult.value as string : ''
     const trackCountBefore = root(actor.snapshot()).tracks.length
 
+    const historyBefore = actor.historyStatus().len
+
     const result = actor.mcpCall('add_layers', JSON.stringify({ layers: [{ t_start_us: 0, t_end_us: 2_000_000, track_id: trackId, content: { kind: 'motif', motif_id: 'countdown' } }] }))
     expect(result.ok).toBe(true)
     expect(root(actor.snapshot()).tracks.length).toBe(trackCountBefore)
+    expect(actor.historyStatus().len).toBe(historyBefore + 1)
   })
 })
 

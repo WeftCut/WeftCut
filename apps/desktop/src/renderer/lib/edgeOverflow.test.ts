@@ -193,11 +193,6 @@ describe("edgeScrollTarget", () => {
       ),
     ).toBe(0);
   });
-
-  it("handles an empty strip without moving", () => {
-    expect(edgeScrollTarget(view(), [], "end")).toBe(100);
-    expect(edgeScrollTarget(view({ scrollStart: 100 }), [], "start")).toBe(0);
-  });
 });
 
 describe("overlayClearTarget", () => {
@@ -240,8 +235,17 @@ describe("overlayClearTarget", () => {
     expect(overlayClearTarget(longView({ scrollStart: first! }), wide)).toBeNull();
   });
 
+  // The parked Group strip above: the last tab pokes 0.73 px past the band, so
+  // its correction clamps to the overstated limit 138, a sub-tolerance step
+  // from the 137.273 the browser already holds.
   it("declines a correction that would not move the scroller", () => {
-    expect(overlayClearTarget(longView({ scrollStart: 220 }), [240, 320])).toBeNull();
+    const parked = {
+      scrollStart: 137.273,
+      viewportSize: 236,
+      contentSize: 374,
+      overlaySize: 24,
+    };
+    expect(overlayClearTarget(parked, [300, 374])).toBeNull();
   });
 
   it("stays inside the scroller's travel", () => {

@@ -17,7 +17,7 @@
 // Token rotation sits above both layouts: it never puts the secret on screen,
 // so unlike Reveal and Copy it has no reason to hide behind the disclosure.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const ipc = vi.hoisted(() => ({
@@ -193,11 +193,14 @@ describe("AgentSection", () => {
     render(<AgentSection />);
     await snippetText();
     await userEvent.click(screen.getByRole("tab", { name: "Claude Code" }));
-    expect(await cliText()).toBe(
+    const masked = (await cliText())!;
+    expect(masked.startsWith(
       "claude mcp remove weftcut -s user; " +
         `claude mcp add -s user -t http weftcut ${INFO.url} ` +
-        "-H 'Authorization: Bearer ••••••••••••••••'",
-    );
+        "-H 'Authorization: Bearer ",
+    )).toBe(true);
+    expect(masked).toMatch(/Bearer •+'$/);
+    expect(masked).not.toContain(INFO.bearer_token);
 
     await userEvent.click(screen.getByRole("button", { name: "Reveal token" }));
     expect(await cliText()).toContain(
@@ -286,8 +289,13 @@ describe("AgentSection", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Try again" }),
     );
+    expect(ipc.reinstallSkills).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Try again" }).hasAttribute("disabled"),
+      ).toBe(false),
+    );
     expect(screen.getByText(/npm run build:skills/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
   it("a retry that throws is not mistaken for a recovery", async () => {
@@ -296,8 +304,13 @@ describe("AgentSection", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Try again" }),
     );
+    expect(ipc.reinstallSkills).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Try again" }).hasAttribute("disabled"),
+      ).toBe(false),
+    );
     expect(screen.getByText(/npm run build:skills/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 });
 

@@ -91,9 +91,12 @@ describe("PauseBands", () => {
     publish(TWO_PAUSES, { auditioning: [1] });
     renderBands();
     const [quiet, playing] = screen.getAllByTestId("pause-band");
-    expect(quiet!.className).toContain("bg-[#e6a028]/25");
-    expect(playing!.className).toContain("bg-[#e6a028]/60");
-    expect(playing!.className).toContain("outline-[#e6a028]");
+    // The tones are the product's to choose; what is asserted is that the
+    // auditioned band paints another fill and is the only one outlined.
+    const fill = (el: HTMLElement) => [...el.classList].filter((c) => c.startsWith("bg-"));
+    expect(fill(playing!)).not.toEqual(fill(quiet!));
+    expect(playing!.classList.contains("outline")).toBe(true);
+    expect(quiet!.classList.contains("outline")).toBe(false);
   });
 
   it("draws nothing on a block that is not the subject", () => {

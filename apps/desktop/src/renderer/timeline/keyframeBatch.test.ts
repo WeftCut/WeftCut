@@ -221,7 +221,7 @@ describe("removeKeys", () => {
   });
 });
 
-describe("applySegmentEasingKeys / setAutoKeys", () => {
+describe("applySegmentEasingKeys", () => {
   const tracks = [
     track("t1", [layer("l1", { opacity: keyed([kf("a", 0, 0), kf("b", 1_000_000, 1)]) })]),
     track("t2", [layer("l2", { opacity: keyed([kf("c", 0, 0), kf("d", 1_000_000, 1)]) })]),
@@ -242,17 +242,6 @@ describe("applySegmentEasingKeys / setAutoKeys", () => {
     // l1: only the selected `a` changed; l2: both selected keys did.
     expect(classes(entries[0]![2])).toEqual(["Hold", "Linear"]);
     expect(classes(entries[1]![2])).toEqual(["Hold", "Hold"]);
-  });
-
-  it("marks every selected key Auto and splines the segments between them", () => {
-    const t = keyed([kf("a", 0, 0), kf("b", 500_000, 1), kf("c", 1_000_000, 2)]);
-    const next = setAutoKeys(t, ["a", "b", "c"], 0);
-    expect(next.mode).toBe("Keyframed");
-    const keys = (next as KeyframedTrack).value;
-    // Every key is Auto/Smooth; the last key's leaving class has no segment to
-    // shape and stays as it was.
-    expect(keys.map((k) => k.segment.kind)).toEqual(["Spline", "Spline", "Linear"]);
-    expect(keys.every((k) => k.in.mode === "Auto" && k.out.mode === "Auto" && k.continuity === "Smooth")).toBe(true);
   });
 });
 

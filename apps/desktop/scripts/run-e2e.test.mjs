@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import childProcess from 'node:child_process'
+import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { CARRIERS, LEGS, osLabelFor, sliceEnv, slicesFor, specFilesFor } from '../e2e/slices.mjs'
 import {
   foldRunStatuses,
@@ -10,6 +13,7 @@ import {
   planSlicedRuns,
   prepareE2EEnv,
   reportFileForRun,
+  runE2E,
   splitFullFlag,
   splitGateFlags,
   splitSliceFlag,
@@ -92,12 +96,6 @@ test('every planned project contributes a status, and any red loses', () => {
   assert.equal(foldRunStatuses([0, 1]), 1)
 })
 
-test('no runs at all is a pass, not a spurious failure', () => {
-  // Defensive: planE2ERuns never returns empty today, but folding [] to 0
-  // keeps a future single-project plan from inventing an exit code.
-  assert.equal(foldRunStatuses([]), 0)
-})
-
 // ── splitGateFlags ─────────────────────────────────────────────────────────
 // The load-bearing property is negative: Playwright rejects unknown flags, so a
 // local gate flag that survives the split does not run an extra gate — it fails
@@ -130,19 +128,6 @@ test('a flag that merely looks like a gate is left for Playwright to reject', ()
   )
 })
 
-test('no gate flag survives into either planned Playwright run', () => {
-  // The composition `runE2E` actually performs — split first, then plan. This is
-  // the assertion that breaks if a future gate is added to EXTRA_GATES but the
-  // split is bypassed at the call site.
-  const { gates, args } = splitGateFlags(['--ruler-gate', 'dock-workspace.spec.ts'])
-  const runs = planE2ERuns(args)
-  assert.deepEqual(runs, [
-    ['--project=serial', '--pass-with-no-tests', 'dock-workspace.spec.ts'],
-    ['--project=parallel', '--pass-with-no-tests', 'dock-workspace.spec.ts'],
-  ])
-  for (const run of runs) for (const gate of gates) assert.ok(!run.includes(gate))
-})
-
 // ── splitSliceFlag / planSlicedRuns ────────────────────────────────────────
 // `--slice=<name>` reproduces one electron-ci runner's share of the suite. Which
 // files each slice takes is e2e/slices.mjs's business (and e2e-split.test.mjs
@@ -170,13 +155,6 @@ test('--slice is extracted and never reaches the Playwright argv', () => {
     slice: 'e2e-2',
     args: [],
   })
-})
-
-test('no --slice survives into any planned Playwright run', () => {
-  const { slice, args } = splitSliceFlag(['--slice=' + SERIAL_SLICE, 'audio.spec.ts'])
-  const plan = planSlicedRuns(planE2ERuns(args), slice, PLATFORM)
-  assert.ok(plan.length > 0)
-  for (const run of plan) assert.ok(!run.args.some((arg) => arg.startsWith('--slice=')))
 })
 
 test('the slice that owns the serial project runs it, unrestricted', () => {
@@ -236,6 +214,68 @@ test('an explicit serial run under a slice that does not own it plans nothing', 
   // runE2E turns the empty plan into a preflight error: having run nothing and
   // exited 0 is indistinguishable from a green suite.
   assert.deepEqual(planSlicedRuns(planE2ERuns(['--project=serial']), OTHER_SLICE, PLATFORM), [])
+})
+
+// ── runE2E ─────────────────────────────────────────────────────────────────
+// The splits and the plan above only protect Playwright if runE2E composes them
+// at its call site, so this drives runE2E itself with its child processes
+// intercepted.
+
+const PLAYWRIGHT_CLI = createRequire(import.meta.url).resolve('@playwright/test/cli')
+const RENDERER_DIR = path.join(fileURLToPath(new URL('..', import.meta.url)), 'out', 'renderer')
+
+/** runE2E(argv) with every child process it would start recorded instead of
+ * started; the Playwright runs answer with `statuses` in turn. runE2E reaches
+ * spawnSync and fs through named imports of the builtin modules, which
+ * syncBuiltinESMExports points at the stand-ins. The preflight's e2e build
+ * check reads out/renderer, which is answered as one chunk carrying the hook. */
+function runE2EIntercepted(argv, statuses) {
+  const real = {
+    spawnSync: childProcess.spawnSync,
+    existsSync: fs.existsSync,
+    readdirSync: fs.readdirSync,
+    readFileSync: fs.readFileSync,
+    log: console.log,
+    error: console.error,
+    display: process.env.DISPLAY,
+  }
+  const chunk = path.join(RENDERER_DIR, 'index.js')
+  const pending = [...statuses]
+  const playwright = []
+  childProcess.spawnSync = (command, args = []) => {
+    if (args[0] !== PLAYWRIGHT_CLI) return { status: 0 }
+    playwright.push(args.slice(args.indexOf('playwright.config.ts') + 1))
+    return { status: pending.shift() }
+  }
+  fs.existsSync = (file) => file === RENDERER_DIR || real.existsSync(file)
+  fs.readdirSync = (dir, options) =>
+    dir === RENDERER_DIR ? [{ name: 'index.js', isDirectory: () => false }] : real.readdirSync(dir, options)
+  fs.readFileSync = (file, options) => (file === chunk ? 'window.__weftcutTest={}' : real.readFileSync(file, options))
+  console.log = console.error = () => {}
+  process.env.DISPLAY = ':0'
+  syncBuiltinESMExports()
+  try {
+    return { status: runE2E(argv), playwright }
+  } finally {
+    Object.assign(childProcess, { spawnSync: real.spawnSync })
+    Object.assign(fs, { existsSync: real.existsSync, readdirSync: real.readdirSync, readFileSync: real.readFileSync })
+    Object.assign(console, { log: real.log, error: real.error })
+    if (real.display === undefined) delete process.env.DISPLAY
+    else process.env.DISPLAY = real.display
+    syncBuiltinESMExports()
+  }
+}
+
+test('runE2E hands Playwright no gate flag or --slice, and runs the parallel project after a red serial one', () => {
+  const { status, playwright } = runE2EIntercepted(
+    ['--ruler-gate', '--slice=' + SERIAL_SLICE, 'dock-workspace.spec.ts'],
+    [1, 0],
+  )
+  assert.deepEqual(playwright, [
+    ['--project=serial', '--pass-with-no-tests', 'dock-workspace.spec.ts'],
+    ['--project=parallel', '--pass-with-no-tests', 'dock-workspace.spec.ts'],
+  ])
+  assert.equal(status, 1, 'the red serial project is the run status')
 })
 
 // ── prepareE2EEnv ──────────────────────────────────────────────────────────

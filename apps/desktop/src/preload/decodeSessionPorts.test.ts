@@ -273,12 +273,25 @@ describe('decode session ports', () => {
 
   it('drops a message for a session that has ended or never opened', async () => {
     const { ports, open } = sessionPorts(vi.fn())
-    await open('a')
+    const ended = await open('a')
+    const toEnded: unknown[] = []
+    ended.onmessage = event => { toEnded.push(event.data) }
+    const live = await open('b')
     ports.end('a')
-    expect(() => {
-      ports.deliver('a', { kind: 'end' })
-      ports.deliver('never', frame(1, new Uint8Array(6)))
-      ports.end('never')
-    }).not.toThrow()
+    ports.deliver('a', { kind: 'end' })
+    ports.deliver('never', frame(1, new Uint8Array(6)))
+    ports.end('never')
+    // 'b' is posted after 'a', and its second message only after its first
+    // arrived: by then a message to 'a' would have arrived too.
+    const toLive: unknown[] = []
+    live.onmessage = event => { toLive.push(event.data) }
+    ports.deliver('b', { kind: 'end' })
+    await vi.waitFor(() => expect(toLive).toHaveLength(1))
+    ports.deliver('b', { kind: 'end' })
+    await vi.waitFor(() => expect(toLive).toHaveLength(2))
+    expect(toEnded).toEqual([])
+    ports.end('b')
+    ended.close()
+    live.close()
   })
 })

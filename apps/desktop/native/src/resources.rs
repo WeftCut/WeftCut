@@ -15,6 +15,10 @@ pub use export_plan::{export_audio, interactive_export};
 #[cfg(test)]
 pub(crate) use export_plan::{release_test_export_plan, test_export_plan, EXPORT_AUDIO_MIX_MIB};
 
+/// Tasks that may queue for admission at once; one more is refused with
+/// `resource-capacity-exceeded` instead of waiting.
+const MAX_QUEUED: u32 = 256;
+
 #[derive(Clone, Deserialize)]
 pub struct Limits {
     pub cpu_threads: u32,
@@ -434,7 +438,7 @@ impl Governor {
         }
         let (waiting, occupying) = {
             let mut s = self.state.lock().unwrap();
-            if s.waiting >= 256 {
+            if s.waiting >= MAX_QUEUED {
                 return Err("resource-capacity-exceeded: Too many queued tasks; retry when current work finishes".into());
             }
             s.waiting += 1;
@@ -516,7 +520,7 @@ impl Governor {
     ) -> Result<Permit, String> {
         let waiting = {
             let mut s = self.state.lock().unwrap();
-            if s.waiting >= 256 {
+            if s.waiting >= MAX_QUEUED {
                 return Err("resource-capacity-exceeded: Too many queued tasks; retry when current work finishes".into());
             }
             s.waiting += 1;
@@ -819,7 +823,7 @@ impl Governor {
         };
         let mut waiting = {
             let mut s = self.state.lock().unwrap();
-            if s.waiting >= 256 {
+            if s.waiting >= MAX_QUEUED {
                 drop(s);
                 let message = "resource-capacity-exceeded: Too many queued tasks; retry when current work finishes".to_string();
                 trace.emit(LogLevel::Warn, "refused", Some(first), Some(&message));
@@ -1366,7 +1370,8 @@ mod tests {
             ..Limits::default()
         })
         .unwrap();
-        let long = g.acquire(true, 128).await.unwrap();
+        // Holds the one CPU slot and no memory: only the CPU limit blocks.
+        let long = g.acquire(true, 0).await.unwrap();
         let mut pending = Box::pin(g.acquire_preparation());
         assert!(matches!(
             pending
@@ -1411,15 +1416,22 @@ mod tests {
         // process tree so the comparison is about threads, not those jobs.
         const CHILD: &str = "WEFTCUT_MEMORY_SAMPLE_TEST_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "resources::tests::memory_sampling_does_not_multiply_rss_by_live_threads",
-                ])
+            // libtest names tests by their path inside the crate, without the crate name.
+            let (_crate, module) = module_path!().split_once("::").unwrap();
+            let name = format!("{module}::memory_sampling_does_not_multiply_rss_by_live_threads");
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([name.as_str(), "--exact"])
                 .env(CHILD, "1")
-                .status()
+                .output()
                 .unwrap();
-            assert!(status.success());
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "child failed:\n{stdout}\n{stderr}");
+            // A filter that matches nothing also exits 0; require that the body ran.
+            assert!(
+                stdout.contains("1 passed"),
+                "child did not run the test:\n{stdout}\n{stderr}"
+            );
             return;
         }
         // Exercise the sampler itself with an Electron-like threaded process.
@@ -1576,12 +1588,12 @@ mod tests {
         let id = g.reserve_finalization().unwrap();
         g.state.lock().unwrap().playing = true;
         let mut queued = tokio::task::JoinSet::new();
-        for _ in 0..256 {
+        for _ in 0..MAX_QUEUED {
             let g = g.clone();
             queued.spawn(async move { g.acquire(true, 64).await });
         }
         tokio::time::timeout(std::time::Duration::from_secs(1), async {
-            while g.snapshot().waiting < 256 {
+            while g.snapshot().waiting < MAX_QUEUED {
                 tokio::task::yield_now().await;
             }
         })
@@ -1589,7 +1601,7 @@ mod tests {
         .unwrap();
         let permit = g.acquire_finalization(id, |_| {}).await.unwrap();
         assert_eq!(g.snapshot().cpu_threads, 1);
-        assert_eq!(g.snapshot().waiting, 256);
+        assert_eq!(g.snapshot().waiting, MAX_QUEUED);
         queued.abort_all();
         while queued.join_next().await.is_some() {}
         assert_eq!(g.snapshot().waiting, 0);
@@ -1790,6 +1802,8 @@ mod tests {
             let g = g.clone();
             async move { g.acquire(false, 128).await }
         });
+        // Release only once the task waits, so admission rests on the wake.
+        until(|| g.snapshot().waiting == 1).await;
         g.release(id);
         let permit = tokio::time::timeout(std::time::Duration::from_secs(1), task)
             .await

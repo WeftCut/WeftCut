@@ -3,6 +3,7 @@ import { MotifFrameReader, MotifTransportError, type MotifFrameReaderDeps, type 
 import type { MotifTextureRead } from './frameTransport';
 import type { MotifReaderWorkerIn, MotifReaderWorkerOut } from './motifReaderWorker';
 import type { MotifReadRequest } from '../../../shared/motifs/readerProtocol';
+import { motifTuning } from './tuning';
 
 const timing = { readMs: 1, decodeMs: 2 };
 function bitmap() { return { width: 2, height: 2, close: vi.fn() } as unknown as ImageBitmap; }
@@ -166,19 +167,22 @@ describe('MotifFrameReader utility lane', () => {
     await expect(read).resolves.toBeNull();
   });
 
-  it('keeps at most three reads in flight; extras queue', async () => {
+  it('keeps at most readsInFlight reads in flight; extras queue', async () => {
+    const n = motifTuning().readsInFlight;
+    const frames = Array.from({ length: n + 2 }, (_, i) => i);
     const h = setup();
-    const reads = [0, 1, 2, 3, 4].map(frame => h.reader.read('key', frame, 1));
+    const reads = frames.map(frame => h.reader.read('key', frame, 1));
     await flush();
-    expect(h.worker.reads.map(r => r.frame)).toEqual([0, 1, 2]);
+    expect(h.worker.reads.map(r => r.frame)).toEqual(frames.slice(0, n));
+    // Each answer frees one slot, and exactly one queued read takes it.
+    h.worker.answer({ id: h.worker.reads[0]!.id, miss: true });
+    await flush();
+    expect(h.worker.reads.map(r => r.frame)).toEqual(frames.slice(0, n + 1));
     h.worker.answer({ id: h.worker.reads[1]!.id, miss: true });
     await flush();
-    expect(h.worker.reads.map(r => r.frame)).toEqual([0, 1, 2, 3]);
+    expect(h.worker.reads.map(r => r.frame)).toEqual(frames);
     for (const request of h.worker.reads.slice(2)) h.worker.answer({ id: request.id, miss: true });
-    await flush();
-    expect(h.worker.reads.map(r => r.frame)).toEqual([0, 1, 2, 3, 4]);
-    for (const request of [h.worker.reads[0]!, h.worker.reads[4]!]) h.worker.answer({ id: request.id, miss: true });
-    await expect(Promise.all(reads)).resolves.toEqual([null, null, null, null, null]);
+    await expect(Promise.all(reads)).resolves.toEqual(frames.map(() => null));
   });
 
   it('closes a bitmap that arrives after its read failed', async () => {

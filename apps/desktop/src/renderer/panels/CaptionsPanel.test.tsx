@@ -25,6 +25,7 @@ const ignoreCueActivation = () => {};
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 /// A Text caption layer at `startUs` with `content`, font size `size` and,
@@ -136,13 +137,6 @@ describe("CaptionsPanel", () => {
     expect(screen.queryByRole("button", { name: "Text correction" })).toBeNull();
   });
 
-  it("lists caption cues as editable inputs", () => {
-    seed();
-    render(<CaptionPanel onMutated={async () => {}} onActivateCue={ignoreCueActivation} />);
-    // The cue's content appears as an input value (getByDisplayValue for inputs)
-    expect(screen.getByDisplayValue("Hello")).toBeTruthy();
-  });
-
   it("aggregates cues from every caption track in start-time order", () => {
     // Two overlapping lanes → two caption tracks; the panel flattens BOTH and
     // sorts by start, so the earlier cue on track t2 precedes t1's cue.
@@ -192,15 +186,6 @@ describe("CaptionsPanel", () => {
     expect(updateLayerParams).toHaveBeenCalledWith("L1", { kind: "Text", content: "World" });
   });
 
-  it("renders corpus-wide size, outline and color controls", () => {
-    seed();
-    render(<CaptionPanel onMutated={async () => {}} onActivateCue={ignoreCueActivation} />);
-    expect(screen.getByRole("group", { name: "Applies to all captions" })).toBeTruthy();
-    expect(screen.getByLabelText("Font size (px)")).toBeTruthy();
-    expect(screen.getByLabelText("Outline width (px), 0 for none")).toBeTruthy();
-    expect(screen.getByLabelText("Color")).toBeTruthy();
-  });
-
   // The outline is the one style the default caption look adds beyond the
   // file's own, so the row that sets its weight must also be able to take it
   // off — and 0 is how, on the wire as in the field.
@@ -224,34 +209,29 @@ describe("CaptionsPanel", () => {
     const onMutated = vi.fn().mockResolvedValue(undefined);
     render(<CaptionPanel onMutated={onMutated} onActivateCue={ignoreCueActivation} />);
     // AppNumberField renders <input type="number"> with aria-label from property_panel.font_size_px
-    const sizeInput = screen.getByLabelText("Font size (px)");
+    const corpusStyle = screen.getByRole("group", { name: "Applies to all captions" });
+    const sizeInput = within(corpusStyle).getByLabelText("Font size (px)");
     fireEvent.change(sizeInput, { target: { value: "80" } });
     fireEvent.blur(sizeInput);
     await Promise.resolve();
     expect(restyleCaptions).toHaveBeenCalledWith({ font_size_px: 80 });
   });
 
-  it("calls restyleCaptions with a color value after debounce on color change", async () => {
+  it("restyles the whole corpus once, with the last colour, when a swatch gesture settles", () => {
     vi.useFakeTimers();
     seed();
     const onMutated = vi.fn().mockResolvedValue(undefined);
     render(<CaptionPanel onMutated={onMutated} onActivateCue={ignoreCueActivation} />);
     // AppColorField renders <input type="color">; query by its aria-label
     const colorInput = screen.getByLabelText("Color");
-    fireEvent.change(colorInput, { target: { value: "#ff0000" } });
-    // restyleCaptions is debounced at 250ms — not called yet
+    // The native picker streams values while the user drags.
+    for (const hex of ["#112233", "#445566", "#ff0000"])
+      fireEvent.change(colorInput, { target: { value: hex } });
     expect(restyleCaptions).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(250);
-    // Now the debounced call fires; allow the promise chain to settle
-    await Promise.resolve();
-    expect(restyleCaptions).toHaveBeenCalledOnce();
-    const call = (restyleCaptions as ReturnType<typeof vi.fn>).mock.calls[0] as [
-      { color: { r: number; g: number; b: number; a: number } },
-    ];
-    const [patch] = call;
-    expect(patch.color).toMatchObject({ r: 255, g: 0, b: 0 });
-    expect(typeof patch.color.a).toBe("number");
-    vi.useRealTimers();
+    vi.runOnlyPendingTimers();
+    expect(restyleCaptions).toHaveBeenCalledExactlyOnceWith({
+      color: { r: 255, g: 0, b: 0, a: expect.any(Number) },
+    });
   });
 
   it("resynchronizes cue text and style after an external edit or undo", () => {

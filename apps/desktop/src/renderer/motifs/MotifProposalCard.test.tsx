@@ -110,7 +110,9 @@ describe("the Motifs panel's approval card", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Reject" }));
     await waitFor(() => expect(bridge.invoke).toHaveBeenCalledWith("reject_motif_proposal", { proposal_id: "p-1", note: "bigger title" }));
   });
+});
 
+describe("the status-bar proposal indicator", () => {
   it("the status-bar note shows only while a proposal waits", async () => {
     serve();
     render(<MotifProposalIndicator />);

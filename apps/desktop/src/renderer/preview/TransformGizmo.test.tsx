@@ -17,6 +17,8 @@ import { TEXT_BOX_MIN_PX, type TextFit } from "../render/textBox";
 import { clearGizmoProbe, registerGizmoProbe, type GizmoProbe } from "./gizmoProbeRegistry";
 import { bumpPreviewLayoutEpoch } from "./layoutRectCache";
 import { useAppSettingsStore } from "../settings/appSettingsStore";
+import { uiScaled } from "../settings/layoutTheme";
+import { UI_METRICS } from "../settings/uiMetrics";
 import { TransformGizmoHost } from "./TransformGizmo";
 import { rootOf, summaryFixture } from "../testing/summaryFixture";
 
@@ -470,6 +472,22 @@ describe("snapping", () => {
     expect(guide("x").style.display).toBe("none");
   });
 
+  it("snaps a rotated layer by its axis-aligned bounds, not its unrotated box", async () => {
+    setSnap(true);
+    // Turned 90° about its centre (320, 180), the 640×360 layer's bounds are
+    // 360 wide: left edge at 140, where the unrotated box's would be at 0.
+    useProjectStore.getState().apply(fixture({ rotation_deg: stat(90) }));
+    render(<TransformGizmoHost />);
+    const el = await box();
+    // −130 puts the bounds' left edge at 10, inside the 24 px radius of x=0.
+    // The unrotated box's edges (−130, 510) and centre (190) are near no line.
+    fireEvent.pointerDown(el, { button: 0, clientX: 160, clientY: 90 });
+    fireEvent.pointerMove(el, { clientX: 95, clientY: 90 });
+    const o = transformOverrideFor("l1")!;
+    expect(o.dx).toBeCloseTo(-140, 6);
+    expect(o.dy).toBe(0);
+  });
+
   it("snaps to another layer's edge, and the guide names that line", async () => {
     setSnap(true);
     useProjectStore.getState().apply(twoLayerFixture());
@@ -526,8 +544,12 @@ describe("snapping", () => {
 /// The fixture's pivot: a 640×360 layer at (0,0) with a centered anchor is
 /// centered on comp (320,180), which the half-scale canvas puts at (160,90).
 const PIVOT = { x: 160, y: 90 };
-/// The knob, UI_METRICS.gizmo.rotateGap above the box's top edge midpoint (160, 0).
-const KNOB = { clientX: 160, clientY: -26 };
+/// How far the knob hangs above the box's top edge, in screen pixels.
+const ROTATE_GAP = uiScaled(UI_METRICS.gizmo.rotateGap);
+/// The knob, ROTATE_GAP above the box's top edge midpoint (160, 0).
+const KNOB = { clientX: 160, clientY: -ROTATE_GAP };
+/// The knob's placement while the box is unrotated.
+const KNOB_TRANSFORM = `translate(160 ${-ROTATE_GAP})`;
 
 /// A client point at `deg` around the pivot — angles are measured clockwise
 /// because screen y grows downward.
@@ -570,14 +592,14 @@ describe("TransformGizmo rotation handle", () => {
     const el = await knob();
     // One translate on the group; the disc and its rotate glyph are drawn about
     // (0,0) and never turned with the box — the glyph is a label.
-    expect(el.getAttribute("transform")).toBe("translate(160 -26)");
+    expect(el.getAttribute("transform")).toBe(KNOB_TRANSFORM);
     const stalk = screen.getByTestId("transform-gizmo-stalk");
     // Root on the box's top edge, knob end coincident with the circle.
     expect(["x1", "y1", "x2", "y2"].map((a) => stalk.getAttribute(a))).toEqual([
       "160",
       "0",
       "160",
-      "-26",
+      String(-ROTATE_GAP),
     ]);
   });
 
@@ -590,7 +612,8 @@ describe("TransformGizmo rotation handle", () => {
     // Centred on the knob by its own viewport, so placing the whole affordance
     // stays ONE translate per frame — and that translate carries no rotation,
     // which is what keeps the label readable on an upside-down box.
-    expect([glyph!.getAttribute("x"), glyph!.getAttribute("y")]).toEqual(["-5.5", "-5.5"]);
+    const half = String(-uiScaled(UI_METRICS.gizmo.rotateGlyph) / 2);
+    expect([glyph!.getAttribute("x"), glyph!.getAttribute("y")]).toEqual([half, half]);
     expect(el.getAttribute("transform")).not.toContain("rotate");
     // The glyph sits on top of the disc; hit-testing it would swallow the
     // pointerdown that starts the gesture.
@@ -731,7 +754,7 @@ async function reticle(): Promise<HTMLElement> {
 }
 
 describe("TransformGizmo anchor target", () => {
-  it("sits on the pivot, and hides with the box off-span", async () => {
+  it("sits on the pivot", async () => {
     render(<TransformGizmoHost />);
     await box();
     await reticle();
@@ -739,6 +762,16 @@ describe("TransformGizmo anchor target", () => {
     expect(screen.getByTestId("transform-gizmo-anchor").getAttribute("transform")).toBe(
       `translate(${PIVOT.x} ${PIVOT.y})`,
     );
+  });
+
+  it("hides with the box when the playhead leaves the layer", async () => {
+    render(<TransformGizmoHost />);
+    await box();
+    await reticle();
+    const anchor = screen.getByTestId("transform-gizmo-anchor");
+    expect(anchor.style.display).not.toBe("none");
+    act(() => setPlayheadTimeUs(9_000_000));
+    await waitFor(() => expect(anchor.style.display).toBe("none"));
   });
 
   it("keeps the anchor target at Position when the normalized anchor changes", async () => {
@@ -804,22 +837,6 @@ describe("TransformGizmo anchor target", () => {
     expect(entries[1]![1]).toBeCloseTo(0.5 - 80 / 360, 9);
     // R·S·q = (+80,0); only Position X changes.
     expect(entries[2]![1]).toBeCloseTo(400, 9);
-  });
-
-  it("compensates a Text layer even unrotated, because its x/y IS the anchor", async () => {
-    useProjectStore.getState().apply(fixture({}, "Text"));
-    render(<TransformGizmoHost />);
-    await box();
-    const el = await reticle();
-    fireEvent.pointerDown(el, { button: 0, clientX: 0, clientY: 0 });
-    fireEvent.pointerMove(el, { clientX: 40, clientY: 18 });
-    fireEvent.pointerUp(el, { clientX: 40, clientY: 18 });
-    expect(committedStatics()).toEqual([
-      ["anchor_x", 0.625],
-      ["anchor_y", 0.6],
-      ["x", 80],
-      ["y", 36],
-    ]);
   });
 
   it("keys a keyframed anchor at the frame-snapped playhead", async () => {
@@ -1261,7 +1278,7 @@ describe("TransformGizmo Text box handles", () => {
     expect(patchedBox()).toEqual({ kind: "Text", box_w: 960 });
   });
 
-  it("floors a drag past the pivot at the 8 px minimum instead of flipping the box", async () => {
+  it("floors a drag past the pivot at the minimum box width instead of flipping the box", async () => {
     textLayer({ w: null, h: null });
     render(<TransformGizmoHost />);
     await box();
@@ -1271,7 +1288,7 @@ describe("TransformGizmo Text box handles", () => {
     fireEvent.pointerDown(r, { button: 0, clientX: 0, clientY: 0 });
     fireEvent.pointerMove(r, { clientX: -660, clientY: 0 });
     fireEvent.pointerUp(r, { clientX: -660, clientY: 0 });
-    expect(patchedBox()).toEqual({ kind: "Text", box_w: 8 });
+    expect(patchedBox()).toEqual({ kind: "Text", box_w: TEXT_BOX_MIN_PX });
   });
 
   it("pulls a box edge onto a snap line, and names it with a guide", async () => {
@@ -1448,9 +1465,9 @@ describe("a second gesture inside the commit round trip", () => {
     fireEvent.pointerMove(rot, at(0));
     fireEvent.pointerUp(rot, at(0));
     expect(committedStatics()).toEqual([["rotation_deg", 90]]);
-    // The knob rides the rotated box: 116 px above the pivot turns into 116 px
-    // to its right. Waiting for it is also waiting for the carry to be drawn.
-    await waitFor(() => expect(rot.getAttribute("transform")).not.toBe("translate(160 -26)"));
+    // The knob rides the rotated box: straight above the pivot turns into
+    // straight to its right. Waiting for it is also waiting for the carry to be drawn.
+    await waitFor(() => expect(rot.getAttribute("transform")).not.toBe(KNOB_TRANSFORM));
 
     const grab = placedAt(rot);
     const a0 = (Math.atan2(grab.clientY - PIVOT.y, grab.clientX - PIVOT.x) * 180) / Math.PI;

@@ -327,7 +327,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn missing_candidate_does_not_need_or_mutate_an_active_backend() {
+    async fn a_local_candidate_without_its_configuration_is_refused_naming_it() {
         let args = serde_json::from_str(r#"{"family":"speech","backend":"whisper_cpp"}"#).unwrap();
         assert!(verify_model(args)
             .await
@@ -350,44 +350,24 @@ mod tests {
         eleven_on(server, TTS_MODELS[0].0)
     }
 
-    /// The test word is spoken by the profile's own model, so a model the
-    /// key cannot use fails verification rather than its first real call.
-    #[tokio::test]
-    async fn verification_speaks_with_the_profiles_model() {
-        let voices = r#"{"voices":[{"voice_id":"voice-a1","name":"A"}],"has_more":false}"#;
-        let server = crate::inference::http::test_server::serve(
-            TTS_MODELS
-                .iter()
-                .flat_map(|_| {
-                    [
-                        Some((200, "", voices.to_string())),
-                        Some((200, "", "fake-mp3".to_string())),
-                    ]
-                })
-                .collect(),
-        )
-        .await;
-        for (i, (model, _)) in TTS_MODELS.iter().enumerate() {
-            verify_voiceover(&eleven_on(&server, model)).await.unwrap();
-            let spoken = &server.requests()[2 * i + 1];
-            assert!(
-                spoken.contains(&format!(r#""model_id":"{model}""#)),
-                "{spoken}"
-            );
-        }
-    }
-
-    /// The model rides in the verify request; without one the ElevenLabs
-    /// profile is refused naming the setting, before any request.
+    /// The profile's model rides in the verify request: none is refused as
+    /// unselected, and an unlisted one is refused naming it, which only
+    /// happens if the request's model reached the provider.
     #[tokio::test]
     async fn an_elevenlabs_voiceover_without_a_listed_model_is_refused() {
-        for model in [serde_json::Value::Null, serde_json::json!("eleven_unknown")] {
+        for (model, says) in [
+            (
+                serde_json::Value::Null,
+                "No ElevenLabs voiceover model is selected",
+            ),
+            (serde_json::json!("eleven_unknown"), "eleven_unknown"),
+        ] {
             let args = serde_json::from_value(serde_json::json!({
                 "family": "voiceover", "backend": "elevenlabs", "apiKey": "k", "model": model,
             }))
             .unwrap();
             let err = verify_model(args).await.unwrap_err();
-            assert!(err.contains("Settings → Voiceover"), "{err}");
+            assert!(err.contains(says), "{err}");
         }
     }
 

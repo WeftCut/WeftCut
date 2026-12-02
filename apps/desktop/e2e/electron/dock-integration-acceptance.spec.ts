@@ -51,9 +51,9 @@ const DEFAULT_PANELS = [
   "transitions",
 ];
 const PANEL_COUNT = DEFAULT_PANELS.length;
-/// Panel-body selector for the `rect()` / `settledWidth()` readers below, which
-/// go through `document.querySelector` and so have no strict-mode guard against
-/// the tab that also carries `data-panel-kind`. See `dockPanel` in driver.ts.
+/// Panel-body selector for the `rect()` reader below, which goes through
+/// `document.querySelector` and so has no strict-mode guard against the tab
+/// that also carries `data-panel-kind`. See `dockPanel` in driver.ts.
 const panelSel = (kind: string) => `.weft-dock-panel[data-panel-kind="${kind}"]`;
 
 interface DockProbe {
@@ -117,22 +117,6 @@ const rect = (page: Page, selector: string) =>
     return { x: b.x, y: b.y, width: b.width, height: b.height };
   }, selector);
 
-/// Read a number until two consecutive reads agree — waits out Dockview's
-/// post-relayout size settling (maximize/restore re-applies the grid across a
-/// couple of frames) before a geometry assertion measures it.
-async function settled(read: () => Promise<number>): Promise<number> {
-  let last = Number.NaN;
-  for (let i = 0; i < 40; i++) {
-    const value = await read();
-    if (Math.abs(value - last) < 0.5) return value;
-    last = value;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  return last;
-}
-const settledWidth = (page: Page, selector: string) =>
-  settled(async () => (await rect(page, selector)).width);
-
 const viewMenuTrigger = (page: Page) => page.locator(".menu-trigger").nth(2);
 const CLOSE_ACTIVE = /Close Active Panel|关闭活动面板/;
 const menuItem = (page: Page, text: RegExp) =>
@@ -185,8 +169,9 @@ test("focus cycles Panels in both directions and maximize/restore leaves the Doc
     await page.keyboard.press("Backquote");
     await expect.poll(() => maximizedPanel(page)).toBe("preview");
     expect(await panelKinds(page)).toEqual(DEFAULT_PANELS);
-    const maximized = await settledWidth(page, panelSel("preview"));
-    expect(maximized / workspaceWidth).toBeGreaterThan(0.9);
+    // Polled: maximize re-applies the grid across a couple of frames.
+    const previewShare = async () => (await rect(page, panelSel("preview"))).width / workspaceWidth;
+    await expect.poll(previewShare).toBeGreaterThan(0.9);
 
     // A second Backquote press reverses the overlay: no Panel is maximized,
     // the tree is still the built-in Panel set (maximize never persisted),
@@ -196,8 +181,7 @@ test("focus cycles Panels in both directions and maximize/restore leaves the Doc
     await page.keyboard.press("Backquote");
     await expect.poll(() => maximizedPanel(page)).toBeNull();
     expect(await panelKinds(page)).toEqual(DEFAULT_PANELS);
-    const restored = await settledWidth(page, panelSel("preview"));
-    expect(restored / workspaceWidth).toBeLessThan(0.8);
+    await expect.poll(previewShare).toBeLessThan(0.8);
     for (const kind of ["media", "timeline"]) {
       expect(await panelVisible(page, kind)).toBe(true);
       expect((await rect(page, panelSel(kind))).width).toBeGreaterThan(0);
@@ -385,7 +369,9 @@ test("Preview keeps its resource identity through maximize, restore, and a dock 
   const { app, page } = await launchApp();
   try {
     await setupEditor(page, "dock-preview-matrix");
-    await invokeCmd(page, "add_color_layer", { tStartUs: 0, durationUs: 3_000_000 });
+    // Long enough that playback cannot reach the end, and stop, before the
+    // last position read below.
+    await invokeCmd(page, "add_color_layer", { tStartUs: 0, durationUs: 60_000_000 });
 
     const readProbe = () =>
       page.evaluate(
@@ -426,11 +412,14 @@ test("Preview keeps its resource identity through maximize, restore, and a dock 
     await dockTab(page, "effect").dragTo(dockPanel(page, "preview"));
     await dockTab(page, "preview").click();
     const afterMove = (await readProbe())!;
-    expect(afterMove.generation).toBe(start.generation);
 
+    // The clock still advances after the move, and only then is the generation
+    // read: a re-create the move caused has happened by the time playback
+    // runs on past it.
     await expect
       .poll(async () => (await readProbe())!.positionUs)
-      .toBeGreaterThan(start.positionUs);
+      .toBeGreaterThan(afterMove.positionUs);
+    expect((await readProbe())!.generation).toBe(start.generation);
   } finally {
     await app.close();
   }
@@ -447,16 +436,19 @@ test("Workspace mutations never change Project undo depth, and a business edit a
     };
 
     const layers0 = await layerCount();
+    const h0 = await history(page);
 
-    // A business mutation advances the Project undo history and adds content.
-    await invokeCmd(page, "add_color_layer", { tStartUs: 0, durationUs: 1_000_000 });
+    // A business mutation adds content and exactly one undo entry. Placed on a
+    // named lane: with no lane given, a full overlay set spawns a track first,
+    // in a commit of its own. The composition autofit runs inside the add.
+    const s0 = await rootSummary<{ tracks: Array<{ id: string; role: string | null }> }>(page);
+    const aRoll = s0.tracks.find((t) => t.role === "a-roll");
+    if (!aRoll) throw new Error("the blank skeleton carries no a-roll");
+    await invokeCmd(page, "add_color_layer", { trackId: aRoll.id, tStartUs: 0, durationUs: 1_000_000 });
     await expect.poll(layerCount).toBe(layers0 + 1);
     const layers1 = layers0 + 1;
-    // Let any trailing commit (composition autofit) settle, then take the
-    // post-edit history as the baseline the layout ops must not disturb.
-    await settled(async () => (await history(page)).cursor);
     const h1 = await history(page);
-    expect(h1.cursor).toBeGreaterThan(0);
+    expect({ len: h1.len, cursor: h1.cursor }).toEqual({ len: h0.len + 1, cursor: h0.cursor + 1 });
 
     // Layout mutations — open a Panel, close it, maximize/restore, reset — go to
     // the app-level Workspace document only. None may dirty the Project or move
@@ -481,14 +473,12 @@ test("Workspace mutations never change Project undo depth, and a business edit a
     // The layout churn changed no Project content.
     expect(await layerCount()).toBe(layers1);
 
-    // The business edit still sits on the undo stack — the layout churn neither
-    // dirtied nor consumed history. Undoing returns the Project to its pre-edit
-    // layer set (bounded loop: the add is agnostic about its exact commit count).
-    for (let i = 0; i < 3 && (await layerCount()) > layers0; i++) {
-      await invokeCmd(page, "project_undo", {});
-    }
+    // The business edit still sits on top of the undo stack — the layout churn
+    // neither dirtied nor consumed history. One undo returns the Project to
+    // its pre-edit layer set.
+    await invokeCmd(page, "project_undo", {});
     expect(await layerCount()).toBe(layers0);
-    expect((await history(page)).cursor).toBeLessThan(h2.cursor);
+    expect((await history(page)).cursor).toBe(h0.cursor);
   } finally {
     await app.close();
   }

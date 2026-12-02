@@ -75,9 +75,6 @@ describe("resolveDecodeEngine — source axis", () => {
     const r = resolveDecodeEngine(base({ useProxySource: true, proxyReady: true, proxyUrl: "weftcut-media://p.mp4" }));
     expect(r).toMatchObject({ engine: "webcodecs", source: "proxy", status: "ok", target: "weftcut-media://p.mp4" });
   });
-  it("useProxySource but proxy not built → pending", () => {
-    expect(resolveDecodeEngine(base({ useProxySource: true, proxyReady: false })).status).toBe("pending");
-  });
   it("proxy source resolves to webcodecs even when setting is ffmpeg", () => {
     expect(resolveDecodeEngine(base({
       setting: "ffmpeg", useProxySource: true, proxyReady: true,

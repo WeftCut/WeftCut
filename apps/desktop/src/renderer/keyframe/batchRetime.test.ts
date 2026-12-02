@@ -285,9 +285,16 @@ describe("scaleSelection", () => {
     expect(scaleSelection([g], 0, 2, GRID)).toEqual({ entries: [], appliedK: 1 });
   });
 
-  it("commits nothing when the clamped factor leaves every key where it was", () => {
+  it("commits nothing for a factor of exactly 1", () => {
     const g = group({ track: keyed([kf("a", 0), kf("b", frames(10))]) });
     expect(scaleSelection([g], 0, 1, GRID).entries).toEqual([]);
+  });
+
+  it("commits nothing when the clamped factor leaves every key where it was", () => {
+    // The last key already sits on the clip's end wall, so any stretch about 0
+    // clamps back to 1.
+    const g = group({ track: keyed([kf("a", 0), kf("b", frames(10))]), durationUs: frames(10) });
+    expect(scaleSelection([g], 0, 2, GRID)).toEqual({ entries: [], appliedK: 1 });
   });
 });
 

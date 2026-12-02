@@ -1104,13 +1104,11 @@ function commandErrorArm(e: CommandError, tool?: string): McpToolErrorJson {
   }
   // The strict (agent) trim: the window is the fix, so it rides the message.
   if (e.error === 'TrimEdgeOutOfRange') {
-    const which = e.edge === 'Out' ? 't_end_us' : e.edge === 'In' ? 't_start_us' : 'the edge'
-    const bound = e.window
-      ? ` — ${which} may land within [${e.window.lo}, ${e.window.hi >= Number.MAX_SAFE_INTEGER ? '∞' : e.window.hi}] µs (the other edge, the source's length and every aligned link member bound it)`
-      : ''
-    return { code: 'invalid_params', message: `layer ${e.layer} cannot be trimmed to ${e.new_t} µs: it spans [${e.cur_start}, ${e.cur_end}) µs${bound}. Nothing was changed; a trim is never clamped — send a time inside the window, or split_layer / delete_layers for a cut.`, data: {
+    const which = e.edge === 'In' ? 't_start_us' : 't_end_us'
+    const hi = e.window.hi >= Number.MAX_SAFE_INTEGER ? '∞' : e.window.hi
+    return { code: 'invalid_params', message: `layer ${e.layer} cannot be trimmed to ${e.new_t} µs: it spans [${e.cur_start}, ${e.cur_end}) µs — ${which} may land within [${e.window.lo}, ${hi}] µs (the other edge, the source's length and every aligned link member bound it). Nothing was changed; a trim is never clamped — send a time inside the window, or split_layer / delete_layers for a cut.`, data: {
       error: 'TrimEdgeOutOfRange', layer: e.layer, requested_us: e.new_t, span_us: [e.cur_start, e.cur_end],
-      ...(e.window ? { window_us: [e.window.lo, e.window.hi] } : {}),
+      window_us: [e.window.lo, e.window.hi],
     } }
   }
   if (e.error === 'MediaInUse') {

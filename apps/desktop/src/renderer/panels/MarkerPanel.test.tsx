@@ -178,14 +178,10 @@ describe("MarkerPanel", () => {
     expect(headings()).toEqual(["Timeline (2)", "Group 1 (1)", "Group 2 (0)", "Hibernating (1)"]);
     expect(rowsUnder("Timeline")).toHaveLength(2);
     expect(rowsUnder("Group 1")).toHaveLength(1);
+    expect(
+      within(screen.getByRole("region", { name: "Group 2" })).queryAllByRole("listitem"),
+    ).toHaveLength(0);
     expect(screen.getAllByRole("textbox", { name: "Marker label" })).toHaveLength(4);
-  });
-
-  it("keeps the heading of a composition nothing is marked in, and reads it (0)", () => {
-    render(<MarkerPanel />);
-    const empty = screen.getByRole("region", { name: "Group 2" });
-    expect(within(empty).getByRole("heading").textContent).toBe("Group 2 (0)");
-    expect(within(empty).queryAllByRole("listitem")).toHaveLength(0);
   });
 
   // Standing on the root, as the pair below does: a seek means nothing until
@@ -227,8 +223,14 @@ describe("MarkerPanel", () => {
     expect(within(asleep[0]!).getByRole("button", { name: /reveal the anchoring clip/ }).textContent)
       .toBe("00:01:01.500");
     expect(within(asleep[0]!).getByText("shot 4")).toBeTruthy();
-    for (const row of rowsUnder("Timeline"))
-      expect(within(row).queryByText("worth keeping")).toBeNull();
+    // Label and note are field values, so they are found by display value.
+    expect(within(asleep[0]!).getByDisplayValue("dog blinks")).toBeTruthy();
+    expect(within(asleep[0]!).getByDisplayValue("worth keeping")).toBeTruthy();
+    for (const name of ["Timeline", "Group 1", "Group 2"]) {
+      const region = screen.getByRole("region", { name });
+      expect(within(region).queryByDisplayValue("dog blinks")).toBeNull();
+      expect(within(region).queryByDisplayValue("worth keeping")).toBeNull();
+    }
   });
 
   it("reveals the anchoring clip from a hibernating row instead of seeking a time", () => {

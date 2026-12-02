@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type TestInfo } from '@playwright/test'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -72,7 +72,6 @@ const HEVC10 = path.resolve(MEDIA_DIR, 'test_1080p_gradient10.mp4')
 // Shared across variants — every VARIANTS fixture is 1080p30, ≥ 1 s.
 const CANVAS = { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1 }
 const SEEK_US = 500_000
-const FRAME_IDX = Math.round((SEEK_US * CANVAS.fpsNum) / (1_000_000 * CANVAS.fpsDen))
 // SSIM floors, per FIXTURE rather than per lane: how high the score can reach
 // is a property of the content being compared, not of the decoder under test.
 // H.264/HEVC decode is bit-exact by specification, so the gate does not measure
@@ -82,8 +81,8 @@ const FRAME_IDX = Math.round((SEEK_US * CANVAS.fpsNum) / (1_000_000 * CANVAS.fps
 // correct frame never scores 1.0; and sampler sub-texel precision is
 // implementation-defined, so the exact value carries a machine fingerprint.
 // The floors are set from what a CORRECT decode actually scores, with headroom
-// for the next GPU; a garbage decode still matches NONE of the three candidate
-// frames (see the neighbor-frame note at the comparison). Raise one only with
+// for the next GPU; the score is taken against the one source frame the capture
+// reports as bound (see the note at the comparison). Raise one only with
 // measurements from MORE THAN ONE machine — a floor tuned to a single box
 // lands inside the machine-to-machine spread and flips the same correct decode
 // between pass and fail.
@@ -118,7 +117,7 @@ interface HwVariant {
   /// 10-bit ships I420P10 → TenBitIngest ('p10'); the Windows shared-texture
   /// lane binds an ImageBitmap snapshot ('browser').
   frameKind: 'nv12' | 'p10' | 'browser'
-  /// Floor the best-of-three SSIM must clear. Tracks `fixture`, never the
+  /// Floor the bound frame's SSIM must clear. Tracks `fixture`, never the
   /// lane — see the SSIM_FLOOR_* notes.
   ssimFloor: number
 }
@@ -148,6 +147,24 @@ function parseSsimAll(stderr: string): number | null {
   return m ? Number(m[1]) : null
 }
 
+interface PreviewFrameCapture {
+  pngBase64: string
+  positionUs: number
+  presentedCompositeCount: number
+  clip: {
+    boundFramePtsUs: number | null
+    boundFrameDurationUs: number | null
+    boundFrameSourceKey: string | null
+  } | null
+}
+
+/// Whether the frame bound for the captured pixels is the one whose display
+/// interval holds `targetUs`. Ring bounds alone do not say what was painted.
+const coversTarget = (clip: PreviewFrameCapture['clip'], targetUs: number): boolean => {
+  if (clip?.boundFramePtsUs == null || clip.boundFrameDurationUs == null) return false
+  return clip.boundFramePtsUs <= targetUs && targetUs < clip.boundFramePtsUs + Math.max(1, clip.boundFrameDurationUs)
+}
+
 /// Which transport the title names. Derived from `frameKind` rather than listed
 /// per lane: 'browser' IS the shared-texture shape (d3d11va binds an
 /// ImageBitmap snapshot), everything else copies back into NV12/I420P10 ship
@@ -157,7 +174,7 @@ const transportWord = (frameKind: HwVariant['frameKind']) =>
   frameKind === 'browser' ? 'shared-texture' : 'copy-back'
 
 for (const { lane, id, codec, fixture, frameKind, ssimFloor } of VARIANTS) {
-  test(`preview-hw: ffmpeg engine decodes interframe ${codec} on the ${lane} ${transportWord(frameKind)} lane + SSIM (issue #5 Block C3) @serial`, async () => {
+  test(`preview-hw: ffmpeg engine decodes interframe ${codec} on the ${lane} ${transportWord(frameKind)} lane + SSIM (issue #5 Block C3) @serial`, async ({}, testInfo: TestInfo) => {
     expect(existsSync(fixture), `${codec} fixture missing: ${fixture}`).toBe(true)
     test.setTimeout(240_000)
     const PROJECT_PARENT = tmpDir('weftcut-e2e-preview-hw-proj-')
@@ -236,7 +253,9 @@ for (const { lane, id, codec, fixture, frameKind, ssimFloor } of VARIANTS) {
       )
 
       // Seek ONCE into the clip; poll read-only until the ring holds the SEEKED
-      // frame bound to the sprite. Accept either HW (`native-gpu`) or the
+      // frame and the sprite is bound to it (a ring that already holds the
+      // target can still sit behind a sprite bound to an earlier frame).
+      // Accept either HW (`native-gpu`) or the
       // software fallback (`sw`) here; the evidence gate below decides whether
       // it is an allowed environmental skip or a failed hardware test.
       await page.evaluate(
@@ -254,11 +273,15 @@ for (const { lane, id, codec, fixture, frameKind, ssimFloor } of VARIANTS) {
             spriteWidth: number
             spriteHeight: number
             boundFrameKind: string | null
+            boundFramePtsUs: number | null
+            boundFrameDurationUs: number | null
           } | null } }).__weftcutTest.activeClipProbe(id)
           if (!p) return null
           if (p.sourceKind !== 'native-gpu' && p.sourceKind !== 'sw') return null
           if (p.ringLastPtsUs == null || p.ringLastPtsUs < target) return null
           if (!p.spriteBound) return null
+          if (p.boundFramePtsUs == null || p.boundFrameDurationUs == null) return null
+          if (p.boundFramePtsUs > target || target >= p.boundFramePtsUs + Math.max(1, p.boundFrameDurationUs)) return null
           return p
         },
         [layerId, SEEK_US] as const,
@@ -292,23 +315,38 @@ for (const { lane, id, codec, fixture, frameKind, ssimFloor } of VARIANTS) {
       const ffmpeg = ffmpegBin()
       expect(ffmpeg, 'ffmpeg is required for hardware SSIM verification').not.toBeNull()
 
-      // Capture the LIVE composited preview frame at composition resolution.
-      const b64 = (await page.evaluate(
-        () => (window as { __weftcutTest: { capturePreviewFramePng(): Promise<string> } }).__weftcutTest.capturePreviewFramePng(),
-      )) as string
+      // Capture the LIVE composited preview frame at composition resolution,
+      // together with the identity of the clip frame bound for those pixels.
+      const capture = (await page.evaluate(
+        (id) => (window as { __weftcutTest: { capturePreviewFrame(layerId?: string): Promise<PreviewFrameCapture> } }).__weftcutTest.capturePreviewFrame(id),
+        layerId,
+      )) as PreviewFrameCapture
       const rendered = path.join(OUT_DIR, `rendered-${id}.png`)
-      writeFileSync(rendered, Buffer.from(b64, 'base64'))
+      writeFileSync(rendered, Buffer.from(capture.pngBase64, 'base64'))
+      const capturedTarget = coversTarget(capture.clip, SEEK_US)
+      if (!capturedTarget) {
+        await testInfo.attach(`${id}-rendered`, { path: rendered, contentType: 'image/png' })
+        await testInfo.attach(`${id}-frame-diagnostics`, {
+          body: Buffer.from(JSON.stringify({ targetUs: SEEK_US, capture: { ...capture, pngBase64: undefined }, probe }, null, 2)),
+          contentType: 'application/json',
+        })
+      }
+      expect(
+        capturedTarget,
+        `captured frame does not cover target ${SEEK_US}: ${JSON.stringify(capture.clip)}`,
+      ).toBe(true)
 
-      // Compare against the SAME source frame decoded by ffmpeg. Robust to a ±1
-      // sub-frame PTS-rounding discrepancy between the native seek and ffmpeg's
-      // frame index by taking the best of the target frame and its immediate
-      // neighbors (a garbage decode matches NONE of the three at the floor).
+      // Compare against the source frame the capture says was painted, decoded
+      // by ffmpeg. The neighbours are scored for the failure message only: one
+      // of them winning names an off-by-one, not a pass.
+      const boundPtsUs = capture.clip!.boundFramePtsUs!
+      const idx = Math.round((boundPtsUs * CANVAS.fpsNum) / (1_000_000 * CANVAS.fpsDen))
       const scores: Array<{ idx: number; ssim: number | null }> = []
-      for (const idx of [FRAME_IDX - 1, FRAME_IDX, FRAME_IDX + 1].filter((n) => n >= 0)) {
-        const reference = path.join(OUT_DIR, `reference-${id}-${idx}.png`)
+      for (const i of [idx - 1, idx, idx + 1].filter((n) => n >= 0)) {
+        const reference = path.join(OUT_DIR, `reference-${id}-${i}.png`)
         execFileSync(ffmpeg!, [
           '-y', '-i', fixture,
-          '-vf', `select=eq(n\\,${idx})`,
+          '-vf', `select=eq(n\\,${i})`,
           '-vsync', '0', '-frames:v', '1', reference,
         ])
         const r = spawnSync(ffmpeg!, [
@@ -316,20 +354,27 @@ for (const { lane, id, codec, fixture, frameKind, ssimFloor } of VARIANTS) {
           '-lavfi', '[0:v]format=yuv420p[a];[1:v]format=yuv420p[b];[a][b]ssim',
           '-f', 'null', '-',
         ], { encoding: 'utf8' })
-        scores.push({ idx, ssim: parseSsimAll(r.stderr) })
+        scores.push({ idx: i, ssim: parseSsimAll(r.stderr) })
       }
-      const best = scores.reduce<{ idx: number; ssim: number }>(
-        (acc, s) => (s.ssim != null && s.ssim > acc.ssim ? { idx: s.idx, ssim: s.ssim } : acc),
-        { idx: -1, ssim: -1 },
-      )
+      const bound = scores.find((sc) => sc.idx === idx)!
+      // Which source and composition time the pixels came from: a low score on
+      // every neighbour points at a different source before a different frame.
+      const identity = { source: capture.clip!.boundFrameSourceKey, positionUs: capture.positionUs, boundPtsUs }
       // eslint-disable-next-line no-console
-      console.log(`[preview-hw:${id}] SSIM scores: ${JSON.stringify(scores)} → best=${JSON.stringify(best)} (floor ${ssimFloor})`)
+      console.log(`[preview-hw:${id}] SSIM scores: ${JSON.stringify(scores)} → bound frame ${idx} (floor ${ssimFloor})`)
+      if (bound.ssim == null || bound.ssim < ssimFloor) {
+        await testInfo.attach(`${id}-rendered`, { path: rendered, contentType: 'image/png' })
+        await testInfo.attach(`${id}-frame-diagnostics`, {
+          body: Buffer.from(JSON.stringify({ targetUs: SEEK_US, capture: { ...capture, pngBase64: undefined }, probe, scores }, null, 2)),
+          contentType: 'application/json',
+        })
+      }
       // The floor is in the message: a bare "below floor" reads as a decode bug,
       // when the first thing to check is whether the floor was ever measured on
       // more than one machine.
       expect(
-        best.ssim,
-        `SSIM below floor ${ssimFloor}; scores=${JSON.stringify(scores)}`,
+        bound.ssim,
+        `SSIM of bound frame ${idx} below floor ${ssimFloor}; ${JSON.stringify(identity)} scores=${JSON.stringify(scores)}`,
       ).toBeGreaterThanOrEqual(ssimFloor)
       await hardwareGate(page, layerId, OUTER_LANE_PIN ?? lane, id.slice(lane.length + 1), evidence)
 

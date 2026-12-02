@@ -14,6 +14,7 @@ vi.mock("@/bridge/dialog", () => ({ open: (opts: unknown) => bridge.open(opts), 
 vi.mock("@/bridge/notification", () => ({ sendNotification: (opts: unknown) => bridge.notify(opts) }));
 
 import { describePackError, runPack } from "./packJobs";
+import { describeOpenError } from "../startup/openError";
 import { useComputeJobNoticeStore } from "../compute/computeJobNotices";
 
 const t = i18n.t.bind(i18n);
@@ -41,7 +42,10 @@ describe("what a refusal says", () => {
 
   it("says a newer schema as the open does", () => {
     const tooNew = new WorkspaceFailure({ error: "ProjectSchemaTooNew", found: 99, supported: 7 });
-    expect(describePackError(ipcError(tooNew), t, "unpack", "/home/u/in/Example.wcpk")).toContain("v99");
+    const path = "/home/u/in/Example.wcpk";
+    const said = describePackError(ipcError(tooNew), t, "unpack", path);
+    expect(said).toBe(describeOpenError(ipcError(tooNew), path, t));
+    expect(said).toContain("v99");
   });
 
   it("names the step that failed for anything else", () => {

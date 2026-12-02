@@ -244,6 +244,7 @@ fn map_status(
 mod tests {
     use super::*;
     use crate::inference::http::test_server::{serve, Reply};
+    use crate::inference::http::MAX_RETRY_ATTEMPTS;
     use crate::speech::split::wav_bytes;
 
     const VERBOSE: &str = r#"{"language":"english","segments":[{"start":0.0,"end":1.0,"text":" hi","words":[{"word":" hi","start":0.1,"end":0.6}]}]}"#;
@@ -393,7 +394,7 @@ mod tests {
         ));
 
         let busy = || Some((429, "Retry-After: 0\r\n", "slow".to_string()));
-        let server = serve(vec![busy(), busy(), busy()]).await;
+        let server = serve((0..MAX_RETRY_ATTEMPTS).map(|_| busy()).collect()).await;
         let err = engine(&server.url, None)
             .transcribe(req(&path))
             .await
@@ -405,6 +406,7 @@ mod tests {
                 ..
             }
         ));
+        assert_eq!(server.hits() as u32, MAX_RETRY_ATTEMPTS);
     }
 
     #[tokio::test]

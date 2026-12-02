@@ -16,11 +16,6 @@ import liberationUrl from "../../../../assets/fonts/LiberationSans-Regular.woff2
 
 import type { FaceRef } from "../../../shared/fonts/types";
 import { syncFaces } from "./loadFontsIntoFaceSet";
-export { BUNDLED_FONT_FAMILIES } from "../../../shared/fonts";
-
-// Re-exported, not defined here: the main process stamps this family onto every
-// new Text layer and cannot import from renderer/. See src/shared/fonts.ts.
-export { DEFAULT_CAPTION_FONT_FAMILY } from "../../../shared/fonts";
 
 const FONT_URLS: Record<string, string> = {
   "Liberation Sans": liberationUrl,

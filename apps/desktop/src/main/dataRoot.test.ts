@@ -12,16 +12,18 @@ const join = (...parts: string[]) => parts.join('/')
 /** Real app-settings store over an in-memory file (single owner of the field). */
 function settingsStore(seed?: Record<string, unknown>) {
   const files = new Map<string, string>()
+  // Every text the store ever wrote, in order.
+  const writes: string[] = []
   if (seed !== undefined) files.set(SETTINGS_PATH, JSON.stringify(seed))
   const fs: AppSettingsFs = {
     exists: (p) => files.has(p),
     readFile: (p) => { const v = files.get(p); if (v === undefined) throw new Error('ENOENT'); return v },
-    writeFile: (p, t) => { files.set(p, t) },
+    writeFile: (p, t) => { writes.push(t); files.set(p, t) },
     rename: (a, b) => { const v = files.get(a); if (v === undefined) throw new Error('ENOENT'); files.set(b, v); files.delete(a) },
     mkdirp: () => {},
   }
   const store = createAppSettingsStore({ fs, path: SETTINGS_PATH, dir: USER_DATA })
-  return { store, files }
+  return { store, files, writes }
 }
 
 /** In-memory data-root fs; any path under a `bad` prefix throws on create/write. */
@@ -103,7 +105,7 @@ describe('resolveDataRoot', () => {
   })
 
   it('re-prompts when the newly-picked root is also unavailable', () => {
-    const { store } = settingsStore({ data_root: '/mnt/gone' })
+    const { store, writes } = settingsStore({ data_root: '/mnt/gone' })
     const { fs } = rootFs(['/mnt/gone', '/mnt/alsobad'])
     const showUnavailableDialog = vi.fn((): 'reset' | 'quit' => 'reset')
     // First pick is also unavailable → re-prompt; second pick is good.
@@ -121,8 +123,10 @@ describe('resolveDataRoot', () => {
     expect(pickDirectory).toHaveBeenCalledTimes(2)
     expect(resolved.dataRoot).toBe('/mnt/good')
     expect(store.get().data_root).toBe('/mnt/good')
-    // No bad path was ever persisted.
-    expect(store.get().data_root).not.toBe('/mnt/alsobad')
+    // No bad path was ever persisted, not even on the way to the good one.
+    const persisted = writes.map((t) => JSON.parse(t).data_root)
+    expect(persisted).toContain('/mnt/good')
+    expect(persisted).not.toContain('/mnt/alsobad')
   })
 
   it('re-shows the dialog when the picker is cancelled, then succeeds', () => {

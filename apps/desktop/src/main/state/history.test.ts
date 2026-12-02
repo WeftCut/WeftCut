@@ -41,10 +41,15 @@ describe('History', () => {
   it('reports effects outside the bounded provenance horizon as unknown', () => {
     const project = freshProject('Bounded provenance')
     const h = new History(project, U, 'seed')
-    for (let i = 0; i < 4001; i++) h.record(entry(project, `op${i}`))
-    expect(h.effectStates(['op0', 'op1', 'op4000'])).toEqual(['unknown', 'applied', 'applied'])
+    h.record(entry(project, 'op0'))
+    // Record until op0 falls past the horizon, wherever the product puts it;
+    // the cap only stops a horizon that never comes.
+    let n = 1
+    while (h.effectStates(['op0'])[0] !== 'unknown' && n < 20_000) h.record(entry(project, `op${n++}`))
+    const last = `op${n - 1}`
+    expect(h.effectStates(['op0', 'op1', last])).toEqual(['unknown', 'applied', 'applied'])
     h.reset(project, U, 'new-seed')
-    expect(h.effectStates(['op4000'])).toEqual(['unknown'])
+    expect(h.effectStates(['op1', last])).toEqual(['unknown', 'unknown'])
   })
 
   it('records, undoes, and redoes', () => {
@@ -70,12 +75,14 @@ describe('History', () => {
     expect(h.undo()!.metadata.name).toBe('1')
   })
 
-  it('evicts from the front at capacity (cap 200)', () => {
-    const h = new History(freshProject('seed'), U, 'op0')
-    for (let i = 0; i < 250; i++) h.record(entry(freshProject(`e${i}`), `op${i}`))
-    expect(h.len()).toBe(200)
-    expect(h.capacity()).toBe(200)
-    expect(h.current().metadata.name).toBe('e249')
+  it('evicts from the front at capacity', () => {
+    const h = new History(freshProject('seed'), U, 'seed-op')
+    const cap = h.capacity()
+    for (let i = 0; i < cap + 50; i++) h.record(entry(freshProject(`e${i}`), `op${i}`))
+    expect(h.len()).toBe(cap)
+    expect(h.current().metadata.name).toBe(`e${cap + 49}`)
+    // The seed and the first 50 records went: the oldest kept is op50.
+    expect(h.view(cap).ops[0].op_id).toBe('op50')
   })
 
   // ── jumpTo — cursor-only random access (undo/redo generalized) ─────────────
@@ -142,31 +149,34 @@ describe('History', () => {
   describe('evicted', () => {
     it('is 0 until the cap is exceeded, then counts every dropped front entry', () => {
       const h = new History(freshProject('seed'), U, 'op0')
-      for (let i = 0; i < 199; i++) h.record(entry(freshProject(`e${i}`), `op${i}`))
-      expect(h.len()).toBe(200)
-      expect(h.view(200).evicted).toBe(0) // exactly at cap — nothing dropped yet
+      const cap = h.capacity()
+      for (let i = 0; i < cap - 1; i++) h.record(entry(freshProject(`e${i}`), `op${i}`))
+      expect(h.len()).toBe(cap)
+      expect(h.view(cap).evicted).toBe(0) // exactly at cap — nothing dropped yet
       h.record(entry(freshProject('over'), 'op-over'))
-      expect(h.view(200).evicted).toBe(1)
+      expect(h.view(cap).evicted).toBe(1)
       for (let i = 0; i < 9; i++) h.record(entry(freshProject(`x${i}`), `opx${i}`))
-      expect(h.view(200).evicted).toBe(10)
-      expect(h.len()).toBe(200) // len is the LIVE length and never tells you this
+      expect(h.view(cap).evicted).toBe(10)
+      expect(h.len()).toBe(cap) // len is the LIVE length and never tells you this
     })
 
     /// The Initial entry is NOT spared by the eviction, which is the whole reason
     /// the counter exists: after an overflow the top row is an ordinary op.
     it('drops the Initial entry like any other, leaving evicted as the only signal', () => {
       const h = new History(freshProject('seed'), U, 'op0')
-      for (let i = 0; i < 205; i++) h.record(entry(freshProject(`e${i}`), `op${i}`))
-      expect(h.view(200).ops[0].summary).not.toBe('Initial')
-      expect(h.view(200).evicted).toBe(6)
+      const cap = h.capacity()
+      for (let i = 0; i < cap + 5; i++) h.record(entry(freshProject(`e${i}`), `op${i}`))
+      expect(h.view(cap).ops[0].summary).not.toBe('Initial')
+      expect(h.view(cap).evicted).toBe(6) // the seed and five records
     })
 
     it('zeroes on reset (the replace_state path)', () => {
       const h = new History(freshProject('seed'), U, 'op0')
-      for (let i = 0; i < 210; i++) h.record(entry(freshProject(`e${i}`), `op${i}`))
-      expect(h.view(200).evicted).toBeGreaterThan(0)
+      const cap = h.capacity()
+      for (let i = 0; i < cap + 10; i++) h.record(entry(freshProject(`e${i}`), `op${i}`))
+      expect(h.view(cap).evicted).toBeGreaterThan(0)
       h.reset(freshProject('new'), U, 'op-reset')
-      expect(h.view(200).evicted).toBe(0)
+      expect(h.view(cap).evicted).toBe(0)
       expect(h.len()).toBe(1)
     })
   })
@@ -200,7 +210,7 @@ describe('History', () => {
     })
   })
 
-  it('blocks revert while locked and reports the reason', () => {
+  it('holds the lock reason until unlock', () => {
     const h = new History(freshProject('0'), U, 'op0')
     h.record(entry(freshProject('1'), 'op1'))
     h.lock('agent session')
@@ -214,9 +224,14 @@ describe('History', () => {
     h.record(entry(freshProject('1'), 'op1'))
     h.checkpoint('cp', U, 'cpid')
     h.record(entry(freshProject('2'), 'op2'))
+    h.undo()
+    h.record(entry(freshProject('3'), 'op3')) // truncates '2'
+    const len = h.len()
     const restored = h.restoreCheckpoint('cpid', 'op-restore', '<TS>', U)
     expect(restored!.metadata.name).toBe('1')
-    expect(h.current().metadata.name).toBe('1') // restore recorded a new head
+    expect(h.len()).toBe(len + 1) // a new head, not a cursor move
+    expect(h.current().metadata.name).toBe('1')
+    expect(h.undo()!.metadata.name).toBe('3')
   })
 
   it('replaceSettingsEverywhere maps over all snapshots without moving the cursor', () => {
@@ -335,31 +350,25 @@ describe('History', () => {
       // ops[i]'s absolute index is window_start + i.
       expect(windowed.window_start + windowed.ops.length).toBe(windowed.len)
       expect(windowed.ops[0].op_id).toBe('op6')
-      expect(windowed.ops[windowed.cursor - windowed.window_start].op_id).toBe('op9')
-    })
-
-    it('places the cursor OUTSIDE the returned array when the window is narrow', () => {
-      const h = new History(freshProject('0'), U, 'op0')
-      for (let i = 1; i < 10; i++) h.record(entry(freshProject(`${i}`), `op${i}`))
-      const v = h.view(3)
-      // cursor 9 against a 3-element array: absolute, not an offset. Nothing but
+      // cursor 9 against a 4-element array: absolute, not an offset. Nothing but
       // window_start can tell a consumer that.
-      expect(v.cursor).toBe(9)
-      expect(v.cursor).toBeGreaterThanOrEqual(v.ops.length)
-      expect(v.window_start).toBe(7)
+      expect(windowed.cursor).toBe(9)
+      expect(windowed.cursor).toBeGreaterThanOrEqual(windowed.ops.length)
+      expect(windowed.ops[windowed.cursor - windowed.window_start].op_id).toBe('op9')
     })
 
     it('is independent of `evicted` — they answer different questions', () => {
       const h = new History(freshProject('seed'), U, 'op0')
-      for (let i = 0; i < 205; i++) h.record(entry(freshProject(`e${i}`), `op${i}`))
+      const cap = h.capacity()
+      for (let i = 0; i < cap + 5; i++) h.record(entry(freshProject(`e${i}`), `op${i}`))
       // The stack is narrower than the project (evicted) AND the window is
       // narrower than the stack (window_start). Only both being 0 means
       // "ops[0] is the start of the project".
       const v = h.view(50)
       expect(v.evicted).toBe(6)
-      expect(v.window_start).toBe(150)
-      expect(h.view(500).window_start).toBe(0)
-      expect(h.view(500).evicted).toBe(6)
+      expect(v.window_start).toBe(cap - 50)
+      expect(h.view(cap * 2).window_start).toBe(0)
+      expect(h.view(cap * 2).evicted).toBe(6)
     })
   })
 

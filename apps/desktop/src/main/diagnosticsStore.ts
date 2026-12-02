@@ -3,10 +3,8 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { zipSync, strToU8 } from 'fflate'
 import type { DiagnosticIncident } from '../shared/diagnostics'
+import { KEEP_SESSIONS, MAX_LOG_BYTES, MAX_PENDING_BYTES } from '../shared/tuning'
 
-const MAX_LOG_BYTES = 512 * 1024
-const MAX_PENDING_BYTES = 32 * 1024
-const KEEP_SESSIONS = 8
 const SESSION_NAME = /^\d{13}-[a-f0-9-]{36}$/
 
 /** Best-effort redaction, applied BEFORE disk as well as on export. Free-form

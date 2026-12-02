@@ -21,6 +21,7 @@ import { uuidV7Gen } from '../state/ids'
 import { blankProject } from '../state/model'
 import { mediaItemTemplate } from '../state/mutations/media'
 import { root } from '../state/__tests__/fixtures/project'
+import { SLOW_OP_MS } from '../../shared/tuning'
 
 // The Rust-catalog reads are the fourth tool route, and the native module is not
 // loadable under Vitest — their names come from the committed catalog snapshot
@@ -74,7 +75,6 @@ function tsHostStub(compute: Record<string, unknown> = {}) {
     actor, hybridDeps, mediaImporter: createMediaImporter(hybridDeps),
     mcpCall: (name: string, argsJson: string) => actor.mcpCall(name, argsJson),
     motifTool: () => [],
-    beginAgentSessionSlot: () => {},
   } as any
 }
 
@@ -122,10 +122,12 @@ describe('every MCP tool reaches the LogBus', () => {
     // Canary for the derivation above: this tool belongs to no name set, so a
     // union rebuilt from the sets alone silently stops covering it.
     expect(EVERY_TOOL).toContain('preview_motif')
+    // The clock never reaches the slow-op threshold, so a call is one row
+    // however long the runner takes; the slow path has its own cases below.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     for (const name of EVERY_TOOL) {
       const { entries, deps } = collector()
       await decoratedCallTool(deps)(name)
-      // One row, not two: a call this fast never reaches the Started threshold.
       expect(entries.length, name).toBe(1)
       expect(entries[0].category.kind, name).toBe('Mcp')
       expect(entries[0].source, name).toEqual({ kind: 'Agent', client: 'mcp' })
@@ -160,6 +162,8 @@ function spyRegistrations(): Map<unknown, (req: unknown, extra: unknown) => Prom
 
 describe('all six request handlers are decorated', () => {
   it('every schema is registered and every registered handler emits', async () => {
+    // A frozen clock keeps every handler under the slow-op threshold: one row each.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const registered = spyRegistrations()
     const { entries, deps } = collector()
     buildMcpServer(fakeBackend(), { log: deps })
@@ -227,7 +231,7 @@ describe('level follows the tool route', () => {
     // transcribe_clip routes 'rust' — Debug when quick, but a multi-second
     // transcription is what the user is waiting on, so both rows promote.
     const pending = withLog('tools/call', async () => { await gate; return {} }, deps)({ params: { name: 'transcribe_clip', arguments: {} } }, undefined)
-    await vi.advanceTimersByTimeAsync(300)
+    await vi.advanceTimersByTimeAsync(SLOW_OP_MS)
     release()
     await pending
     expect(entries.map((e) => e.level)).toEqual(['info', 'info'])
@@ -282,7 +286,9 @@ describe('slow ops are one op, fast ops are one row', () => {
     const gate = new Promise<void>((r) => { release = r })
     const pending = withLog('tools/call', async () => { await gate; return {} }, deps)({ params: { name: 'add_track', arguments: {} } }, undefined)
 
-    await vi.advanceTimersByTimeAsync(300)
+    await vi.advanceTimersByTimeAsync(SLOW_OP_MS - 1)
+    expect(entries).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1)
     expect(entries).toHaveLength(1)
     expect(entries[0].op_state).toEqual({ state: 'Started' })
 
@@ -291,7 +297,7 @@ describe('slow ops are one op, fast ops are one row', () => {
     expect(entries).toHaveLength(2)
     expect(entries[1].op_id).toBe(entries[0].op_id)
     expect(entries[1].op_state).toEqual({ state: 'Ok' })
-    expect(detailsOf(entries[1]).duration_ms as number).toBeGreaterThanOrEqual(250)
+    expect(detailsOf(entries[1]).duration_ms as number).toBeGreaterThanOrEqual(SLOW_OP_MS)
   })
 
   it('an op that crossed a workspace switch is one standalone row, not an orphaned pair', async () => {
@@ -302,7 +308,7 @@ describe('slow ops are one op, fast ops are one row', () => {
     const gate = new Promise<void>((r) => { release = r })
     const pending = withLog('tools/call', async () => { await gate; return {} }, deps)({ params: { name: 'add_track', arguments: {} } }, undefined)
 
-    await vi.advanceTimersByTimeAsync(300)
+    await vi.advanceTimersByTimeAsync(SLOW_OP_MS)
     workspace = 'C:/ws/after'
     release()
     await pending

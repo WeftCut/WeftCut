@@ -197,17 +197,20 @@ mod tests {
             .await
             .expect("first extract");
         assert!(cached_ok(&p1));
-        let len_before = tokio::fs::metadata(&p1).await.unwrap().len();
 
-        // Second call should hit the disk cache (path returned without
-        // re-running ffmpeg). We can't directly observe "didn't run ffmpeg"
-        // but we can observe the file is unchanged.
+        // A re-extraction would overwrite these bytes with a fresh JPG; a hit
+        // hands them back untouched.
+        let sentinel = b"cached frame sentinel";
+        std::fs::write(&p1, sentinel).unwrap();
         let p2 = extract(&cache, &media, 1_000_000)
             .await
             .expect("cached extract");
         assert_eq!(p1, p2);
-        let len_after = tokio::fs::metadata(&p2).await.unwrap().len();
-        assert_eq!(len_before, len_after);
+        assert_eq!(
+            std::fs::read(&p2).unwrap(),
+            sentinel,
+            "a cache hit runs no ffmpeg"
+        );
     }
 
     #[tokio::test]

@@ -69,7 +69,9 @@ describe("Review lane", () => {
     expect(q(container, "timeline-marker-lane")!.compareDocumentPosition(lane) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Neither header carries the overlay switch: it lives where it outlasts the
     // row it removes (Quick Actions, the View menu, the palette).
-    expect(container.querySelector('[data-testid="timeline-review-overlay-toggle"]')).toBeNull();
+    for (const header of ["timeline-marker-lane-header", "timeline-review-lane-header"]) {
+      expect(q(container, header)!.querySelector("button, input, [role=switch], [role=checkbox]")).toBeNull();
+    }
     expect(q(container, "timeline-review-lane-header")!.textContent).toBe("Tacks");
   });
 

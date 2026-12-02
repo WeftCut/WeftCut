@@ -6,6 +6,7 @@ import { blankProject } from '../model'
 import { mediaItemTemplate } from '../mutations/media'
 import { groupedProject, root, withGroup } from './fixtures/project'
 import { applyAddLayer, colorParams } from '../mutations/add'
+import { ENVELOPE_TEXT_CHARS } from '../../../shared/tuning'
 
 function mkActor() {
   const idGen = uuidV7Gen()
@@ -33,26 +34,28 @@ describe('serveProjectResource', () => {
     expect(body.window_start).toBe(0)
   })
 
-  /// The resource serves `view(100)` against a cap of 200, so `ops` is routinely
+  /// The resource serves a fixed-size window of the stack, so `ops` is routinely
   /// a WINDOW: `cursor` is an absolute stack index that can sit past the end of
   /// the array handed over, and `evicted: 0` does NOT mean "the first op is the
   /// start of the project". `window_start` is the only field that says where the
   /// window begins — docs/mcp.md promises it.
   it('reports window_start when the stack is longer than the served window', () => {
     const actor = mkActor()
-    for (let i = 0; i < 149; i++) {
-      const r = actor.mcpCall('add_track', JSON.stringify({ label: `t${i}` }))
-      expect(r.ok).toBe(true)
+    const served = () => JSON.parse(text(serveProjectResource('project://history', actor)))
+    // Grow the stack until the served window no longer holds all of it; the
+    // bound only stops a window that never cuts from looping forever.
+    let body = served()
+    for (let i = 0; body.ops.length === body.len && i < actor.historyCapacity(); i++) {
+      expect(actor.mcpCall('add_track', JSON.stringify({ label: `t${i}` })).ok).toBe(true)
+      body = served()
     }
-    const body = JSON.parse(text(serveProjectResource('project://history', actor)))
-    expect(body.len).toBe(150)          // seed + 149, still under the 200 cap
+    expect(body.ops.length).toBeLessThan(body.len)
     expect(body.evicted).toBe(0)        // nothing dropped: the STACK holds it all
-    expect(body.ops).toHaveLength(100)  // …but the WINDOW does not
-    expect(body.window_start).toBe(50)
-    expect(body.cursor).toBe(149)
+    expect(body.window_start).toBeGreaterThan(0)
     // The two identities a consumer needs to read any of it correctly.
     expect(body.window_start + body.ops.length).toBe(body.len)
-    expect(body.cursor).toBeGreaterThan(body.ops.length)
+    expect(body.cursor).toBeGreaterThanOrEqual(body.window_start)
+    expect(body.cursor).toBeLessThan(body.len)
   })
   it('serves composition / tracks from the snapshot', () => {
     const actor = mkActor()
@@ -215,7 +218,8 @@ describe('project://compositions and the ?composition= scope', () => {
     const actor = createActor({ initial: p, idGen: gen })
     expect(() => serveProjectResource(`project://tracks?compositon=${groupId}`, actor)).toThrow(/unknown query key/)
     expect(() => serveProjectResource(`project://media?name=clip`, actor)).toThrow(/unknown query key/)
-    expect(() => serveProjectResource(`project://current?composition=${groupId}`, actor)).toThrow(/no .*scope/)
+    expect(() => serveProjectResource(`project://settings?composition=${groupId}`, actor)).toThrow(/no .*scope/)
+    expect(() => serveProjectResource(`project://history?composition=${groupId}`, actor)).toThrow(/no .*scope/)
   })
 
   it('project://links and project://transitions scope the same way', () => {
@@ -339,12 +343,14 @@ describe('project://tracks lists envelopes', () => {
       if (!r.ok) throw new Error(r.error.message)
       return (JSON.parse(r.result.content[0].text) as { layers: Array<{ layer_id: string }> }).layers[0]!.layer_id
     }
-    const long = 'A title long enough that the envelope has to cut it short, because rows are not paragraphs at all'
+    const long = 'A title long enough that the envelope has to cut it short. '.repeat(Math.ceil((2 * ENVELOPE_TEXT_CHARS) / 60))
     const text1 = add({ kind: 'text', content: long }, 0)
     const music = add({ kind: 'audio', media_id: AID, src_in_us: 0, role: 'music' }, 0)
     const row = (id: string) => tracks().flatMap((t) => t.layers).find((l) => l.layer_id === id)!
-    expect([...(row(text1).content as string)]).toHaveLength(80)
-    expect((row(text1).content as string).endsWith('…')).toBe(true)
+    const cut = row(text1).content as string
+    expect([...cut]).toHaveLength(ENVELOPE_TEXT_CHARS)
+    expect(cut.endsWith('…')).toBe(true)
+    expect(long.startsWith(cut.slice(0, -1))).toBe(true)
     expect(row(music)).toMatchObject({ kind: 'Audio', media_id: AID, role: 'music' })
     const group = actor.mcpCall('create_group', JSON.stringify({ layer_ids: [text1] }))
     if (!group.ok) throw new Error(group.error.message)

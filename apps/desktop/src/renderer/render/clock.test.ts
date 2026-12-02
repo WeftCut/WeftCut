@@ -214,6 +214,8 @@ describe("SyntheticClock audio-master derivation", () => {
   });
 
   it("falls back to wall deltas while suspended and re-anchors on resume without jumping", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
     const c = new SyntheticClock();
     c.bindFps(30, 1);
     const ctx = fakeCtx();
@@ -221,24 +223,21 @@ describe("SyntheticClock audio-master derivation", () => {
     bindFake(c, ctx);
     c.play();
     expect(c.getAnchor()).toBe(null); // wall mode
-    c.tick(); // wall tick (dt ~0 in test time — position stays ~0)
-    const before = c.positionUs();
+    now += 100;
+    c.tick();
+    expect(c.rawPositionUs()).toBe(100_000);
+    expect(c.positionUs()).toBe(snapFrameRound(100_000, 30, 1));
     // Context starts running at an arbitrary epoch: the flip must
-    // re-anchor from the CURRENT position, not jump to the epoch. The
-    // anchor stores the RAW (unsnapped) position — a few µs of real wall
-    // time elapse inside this test — so assert continuity on the snapped
-    // playhead and closeness on the raw anchor, not deep equality.
+    // re-anchor from the CURRENT position, not jump to the epoch.
     ctx.state = "running";
     ctx.currentTime = 555.5;
     c.tick();
-    expect(c.positionUs()).toBe(before);
-    const anchor = c.getAnchor()!;
-    expect(anchor.ctxTime).toBe(555.5);
-    expect(Math.abs(anchor.compUs - before)).toBeLessThan(5_000);
-    // And from here it derives (snap re-grids the µs of wall residue).
+    expect(c.getAnchor()).toEqual({ compUs: 100_000, ctxTime: 555.5 });
+    expect(c.rawPositionUs()).toBe(100_000);
     ctx.currentTime = 556.5;
     c.tick();
-    expect(c.positionUs()).toBe(before + 1_000_000);
+    expect(c.rawPositionUs()).toBe(1_100_000);
+    expect(c.positionUs()).toBe(snapFrameRound(1_100_000, 30, 1));
   });
 
   it("pause clears the anchor; replay re-anchors at the held position", () => {

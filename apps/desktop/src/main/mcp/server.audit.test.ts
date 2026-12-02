@@ -101,7 +101,20 @@ describe('check_composition and audit freshness', () => {
     const b = await call('add_layers', { layers: [{ track_id: bRoll, t_start_us: 20_000_000, t_end_us: 21_000_000, content: { kind: 'text', content: 'Late' } }] })
     for (const id of [a.body.layers[0].layer_id, b.body.layers[0].layer_id]) await call('update_layer_params', { layer_id: id, patch: { kind: 'Text', graphic_role: 'title' } })
     const narrow = await call('check_composition', { t_start_us: 15_000_000, t_end_us: 30_000_000 })
-    expect(narrow.body.findings.every((f: { layers: string[] }) => f.layers.includes(b.body.layers[0].layer_id))).toBe(true)
+    const narrowLayers = narrow.body.findings.map((f: { layers: string[] }) => f.layers)
+    expect(narrowLayers.length).toBeGreaterThan(0)
+    expect(narrowLayers.every((ls: string[]) => ls.includes(b.body.layers[0].layer_id))).toBe(true)
+    expect(narrowLayers.some((ls: string[]) => ls.includes(a.body.layers[0].layer_id))).toBe(false)
+
+    // The narrow check counts as the audit of the whole composition: the end
+    // finds it fresh, does not hold, and reports the whole composition's counts.
+    await call('begin_agent_session', { reason: 'titles' })
+    const ended = await call('end_agent_session')
+    expect(ended.body.ended).toMatchObject({ reason: 'titles' })
+    const whole = await call('check_composition')
+    expect(whole.body.counts.warning).toBeGreaterThan(narrow.body.counts.warning)
+    expect(ended.body.audit).toMatchObject({ state: 'fresh', hard: whole.body.counts.hard, warning: whole.body.counts.warning })
+
     const half = await call('check_composition', { t_start_us: 15_000_000 })
     expect(half.isError).toBe(true)
   })

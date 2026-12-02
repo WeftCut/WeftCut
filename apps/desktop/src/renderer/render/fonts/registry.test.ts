@@ -1,19 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import {
-  BUNDLED_FONT_FAMILIES,
-  DEFAULT_CAPTION_FONT_FAMILY,
-  ensureFaces,
-  faceBytes,
-} from "./registry";
-
-describe("font registry", () => {
-  it("advertises Liberation Sans + Noto CJK and a fallback-chain default", () => {
-    expect(BUNDLED_FONT_FAMILIES).toContain("Liberation Sans");
-    expect(BUNDLED_FONT_FAMILIES).toContain("Noto Sans SC");
-    expect(DEFAULT_CAPTION_FONT_FAMILY).toBe("Liberation Sans, Noto Sans SC");
-  });
-});
+import { ensureFaces, faceBytes } from "./registry";
 
 describe("faceBytes", () => {
   const mockBytes = (impl: (sha: string) => Promise<Uint8Array | null>) => {

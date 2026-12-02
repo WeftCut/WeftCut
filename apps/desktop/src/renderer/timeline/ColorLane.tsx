@@ -12,10 +12,7 @@ import { isNumberTrack, useTrackPreview, type PreviewTrack } from "../keyframe/e
 import { resolveAnimatedColor } from "../render/animated";
 import { useDprVersion } from "./hooks/useDprVersion";
 import { useSegmentVisibility } from "./hooks/useSegmentVisibility";
-
-/// Max CSS width of one render tile canvas — the same fixed-size-segment
-/// pattern as TimelineWaveform's RENDER_TILE_PX (see that file for why).
-const RENDER_TILE_PX = 2048;
+import { RENDER_TILE_PX } from "../../shared/tuning";
 
 type KeyframedRgba = Extract<AnimTrack<Rgba>, { mode: "Keyframed" }>;
 

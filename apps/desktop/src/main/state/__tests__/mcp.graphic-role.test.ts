@@ -131,10 +131,18 @@ describe('graphic_role through update_layer_params', () => {
 })
 
 describe('graphic_role in the read view', () => {
-  it('layerParamsView reports it for the three kinds', () => {
+  it('layerParamsView reports it for a Text layer', () => {
     const a = actor()
     const id = record(call(a, 'add_layers', { layers: [{ track_id: bRoll(a), t_start_us: 0, t_end_us: 1_000_000, content: { kind: 'text', content: 'A', graphic_role: 'title' } }] })).layer_id
     expect(layerParamsView(layerOf(a, id).params, a.snapshot().media_pool)).toMatchObject({ kind: 'Text', graphic_role: 'title' })
+  })
+  it('layerParamsView reports it for an ImageOverlay and a Motif layer', () => {
+    const a = actor()
+    const image = record(call(a, 'add_layers', { layers: [{ track_id: bRoll(a), t_start_us: 0, t_end_us: 1_000_000, content: { kind: 'image', media_id: IMAGE, graphic_role: 'callout' } }] })).layer_id
+    const motif = record(call(a, 'add_layers', { layers: [{ t_start_us: 0, t_end_us: 1_000_000, content: { kind: 'motif', motif_id: TAGGED.id } }] })).layer_id
+    const pool = a.snapshot().media_pool
+    expect(layerParamsView(layerOf(a, image).params, pool)).toMatchObject({ kind: 'ImageOverlay', graphic_role: 'callout' })
+    expect(layerParamsView(layerOf(a, motif).params, pool)).toMatchObject({ kind: 'Motif', graphic_role: 'lower_third' })
   })
   it('the project://tracks envelope carries it for those kinds only', () => {
     const a = actor()

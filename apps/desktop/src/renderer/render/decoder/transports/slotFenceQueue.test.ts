@@ -151,13 +151,22 @@ describe("SlotFenceQueue", () => {
   });
 
   it("does not count a forced wait when the probe signalled in time", () => {
-    const q = new SlotFenceQueue();
-    const { backend, probes } = controllableBackend();
-    q.setBackend(backend);
-    q.submit("s1", 0, fakeBitmap(), vi.fn(), vi.fn());
-    probes[0]!.signal();
-    q.drain();
-    expect(q.stats("s1")?.forcedWaits).toBe(0);
+    // Only the unsafe deadline mode can force a release, so it is the mode
+    // where an in-time signal has to be told apart from a forced one.
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      const q = new SlotFenceQueue({ mode: "unsafe-deadline", deadlineMs: 50 });
+      const { backend, probes } = controllableBackend();
+      q.setBackend(backend);
+      const ack = vi.fn();
+      q.submit("s1", 0, fakeBitmap(), ack, vi.fn());
+      now.mockReturnValue(10);
+      probes[0]!.signal();
+      q.drain();
+      expect(ack).toHaveBeenCalledTimes(1);
+      expect(q.stats("s1")?.forcedWaits).toBe(0);
+      q.dropFor("s1");
+    } finally { now.mockRestore(); }
   });
 
   it("releases every signalled slot when one probe throws during cleanup", () => {
@@ -420,16 +429,14 @@ describe("SlotFenceQueue", () => {
     expect(s.waitMs).toBeGreaterThanOrEqual(0);
   });
 
-  // The explicitly unsafe compatibility path has no blocking spin either: its
-  // timer releases immediately. Keep that distinction visible in old bench data.
-  it("reports zero spin time in the explicit unsafe deadline mode", () => {
+  // A release the deadline forced must stay visible in bench data rather than
+  // read as a completed fence.
+  it("counts each unsafe-deadline release as a forced wait", () => {
     const q = new SlotFenceQueue({ mode: "unsafe-deadline", deadlineMs: 0 });
     const { backend } = controllableBackend();
     q.setBackend(backend);
     q.submit("s1", 0, fakeBitmap(), vi.fn(), vi.fn());
     q.drain();
-    const s = q.stats("s1")!;
-    expect(s.forcedWaits).toBe(1);
-    expect(s.forcedWaitMsTotal).toBe(0);
+    expect(q.stats("s1")!.forcedWaits).toBe(1);
   });
 });

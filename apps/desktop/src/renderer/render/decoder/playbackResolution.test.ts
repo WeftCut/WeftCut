@@ -159,10 +159,11 @@ describe("the display fit", () => {
   it("is exactly 1 without a box, or with room for the whole composition", () => {
     // Both are the pre-fit path — the contract every gate whose panel outgrows
     // its composition relies on for byte-identical pixels.
-    expect(cappedFit(hd, null)).toBe(1);
-    expect(cappedFit(hd, { width: 1920, height: 1080 })).toBe(1);
-    expect(cappedFit(hd, { width: 2560, height: 1440 })).toBe(1);
-    expect(cappedFit({ width: 640, height: 360 }, { width: 900, height: 506 })).toBe(1);
+    expect(fitScale(hd, null)).toBe(1);
+    expect(fitScale(hd, { width: 1920, height: 1080 })).toBe(1);
+    // A larger room fits above 1; the raster caps it.
+    expect(previewRenderResolution("full", hd, { width: 2560, height: 1440 })).toBe(1);
+    expect(previewRenderResolution("full", { width: 640, height: 360 }, { width: 900, height: 506 })).toBe(1);
   });
 
   it("treats an empty or degenerate box as unknown", () => {
@@ -191,8 +192,8 @@ describe("the display fit", () => {
   });
 
   it("never exceeds 1, whichever side of the composition the room lands", () => {
-    expect(cappedFit(hd, { width: 1920, height: 1079 })).toBeLessThan(1);
-    expect(cappedFit(hd, { width: 1921, height: 1081 })).toBe(1);
+    expect(fitScale(hd, { width: 1920, height: 1079 })).toBeLessThan(1);
+    expect(previewRenderResolution("full", hd, { width: 1921, height: 1081 })).toBe(1);
   });
 });
 

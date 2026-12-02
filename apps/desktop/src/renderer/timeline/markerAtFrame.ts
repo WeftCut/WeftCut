@@ -6,6 +6,7 @@ import type {
   MarkerAnchorArg,
   MarkerSummary,
 } from "../ipc";
+import { primaryLayerIdOf, type Selection } from "../state/selectionStore";
 
 /// The `M` key's same-frame rule, as one pure function: which marker, if any,
 /// STARTS in the frame the playhead is displaying? A hit means `M` opens rename
@@ -67,6 +68,22 @@ export function markerAnchorFor(
     }
   }
   return null;
+}
+
+/// The `M` key's anchor: the selection's PRIMARY Layer, through
+/// `markerAnchorFor`, or null for a free mark. A multi-clip selection still
+/// yields ONE anchor: M means "mark this instant", and one instant is one mark.
+/// N marks on one frame stack illegibly, and `markerStartingInFrame`'s
+/// one-winner-per-frame rule would send the next M into renaming the first
+/// while the rest stayed unreachable. A selection holding no Layers (a pool
+/// item, a transition, a gap) marks the timeline.
+export function markerAnchorForSelection(
+  composition: CompositionSummary,
+  selection: Selection,
+  tUs: number,
+): MarkerAnchorArg | null {
+  const primary = primaryLayerIdOf(selection);
+  return primary === null ? null : markerAnchorFor(composition, primary, tUs);
 }
 
 /// The timeline-space interval a marker may be dragged within — both bounds

@@ -210,6 +210,11 @@ export interface ActiveClipProbe {
   /// through the WebCodecs pool and surface as `sourceKind: "webcodecs"`. Null
   /// only when `activeClipProbe` itself returns null (no matching clip).
   builtFromKey: string | null;
+  /// The resolver identity an in-flight source swap is decoding toward
+  /// (`SwapState.key`), or null when none is in flight. `builtFromKey` moves
+  /// only when a swap completes, so this is what tells "a swap has begun"
+  /// from "the last re-resolve kept the clip's source".
+  swapTargetKey: string | null;
 }
 
 /// One live VideoClip's per-clip row of the PerfHUD snapshot.
@@ -1017,6 +1022,7 @@ export class CompositionNode {
       hwDiagnostic: s instanceof FfmpegSource ? s.hardwareEvidence().diagnostic : null,
       hwFallbackCount: s instanceof FfmpegSource ? s.hardwareEvidence().fallbackCount : 0,
       builtFromKey: clip.builtFromKey,
+      swapTargetKey: this.swaps.get(clip.layerId)?.key ?? null,
     };
   }
 

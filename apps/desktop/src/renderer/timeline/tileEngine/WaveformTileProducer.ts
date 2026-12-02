@@ -12,6 +12,7 @@ import {
   type TileEngine,
   type TileKey,
 } from "./TileEngine";
+import { MAX_LEVEL_TABLES } from "../../../shared/tuning";
 
 export const WAVEFORM_KIND = "waveform";
 /// One fetched tile = this many (min,max,rms) windows. Bounds IPC payload size.
@@ -125,7 +126,6 @@ const levelsCache = new Map<string, Promise<WaveformLevels>>();
 /// findable nor ever evictable. Rebuilt lazily, so dropping a media's set is
 /// always safe.
 const keysByMedia = new Map<string, Set<string>>();
-const MAX_LEVEL_TABLES = 256;
 
 function dropKey(cacheKey: string): void {
   levelsCache.delete(cacheKey);

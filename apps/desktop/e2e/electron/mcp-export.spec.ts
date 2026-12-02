@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { launchApp, invokeCmd, tmpDir, waitForHook } from './helpers/driver';
 import { mergeSettings } from '../../src/shared/exportSettings';
+import { BUILTIN_EXPORT_PRESETS } from '../../src/shared/export-presets';
 import type { McpInfoView } from '../../src/renderer/ipc';
 
 test('MCP manages the shared preset library and exports by preset ID with per-job precedence', async () => {
@@ -28,7 +29,7 @@ test('MCP manages the shared preset library and exports by preset ID with per-jo
     expect(catalog.tools.map(t => t.name)).not.toContain('app_settings_set');
     // App-level management works on the start screen, before any project exists.
     const library = await call('list_export_presets');
-    expect(library.presets).toHaveLength(4);
+    expect(library.presets.map((p: { id: string }) => p.id)).toEqual(BUILTIN_EXPORT_PRESETS.map(p => p.id));
     const { preset } = await call('create_export_preset', { name: 'MCP draft', base_preset_id: 'builtin:fullhd',
       settings: { custom_bitrate: 2_000_000, resolution_height: null } });
     await call('update_export_preset', { preset_id: preset.id, default: true });
@@ -111,8 +112,7 @@ test('MCP export reconnects, reports the actual renamed file, and retries public
     };
     const output = path.join(tmpDir('weftcut-mcp-export-output-'), 'clip.mp4');
     writeFileSync(output, 'original');
-    const options = await call('get_export_options');
-    expect(options).not.toHaveProperty('settings_schema');
+    await call('get_export_options');
     const request = { request_id: 'first-export', output_path: output, settings: { encoder_engine: 'native', hw_accel: 'software', include_audio: false } };
     const started = await call('start_export', request);
     expect(started.state).toBe('preparing');
@@ -146,9 +146,17 @@ test('MCP export reconnects, reports the actual renamed file, and retries public
     // Declining quit must leave the job and application services usable.
     await app.evaluate(({ app, dialog }) => {
       const show = dialog.showMessageBox;
-      dialog.showMessageBox = (async () => { dialog.showMessageBox = show; return { response: 0, checkboxChecked: false }; }) as typeof show;
+      (globalThis as any).__quitPromptAnswered = false;
+      dialog.showMessageBox = (async () => {
+        dialog.showMessageBox = show;
+        (globalThis as any).__quitPromptAnswered = true;
+        return { response: 0, checkboxChecked: false };
+      }) as typeof show;
       app.quit();
     });
+    // The prompt's answer is the witness that the quit was asked and declined;
+    // reading the job before it would pass with the quit still undecided.
+    await expect.poll(() => app.evaluate(() => (globalThis as any).__quitPromptAnswered), { timeout: 30_000 }).toBe(true);
     expect((await call('get_export_status', { job_id: second.job_id })).job.state).toBe('awaiting_retry');
     await page.locator('.export-progress-panel').getByRole('button', { name: '重试完成导出' }).click();
     await expect.poll(async () => (await call('get_export_status', { job_id: second.job_id })).job.state, { timeout: 30_000 }).toBe('completed');

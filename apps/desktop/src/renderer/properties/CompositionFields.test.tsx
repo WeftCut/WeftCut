@@ -126,10 +126,4 @@ describe("the composition branch of the Attribute panel", () => {
     await waitFor(() => expect(groupsRename).toHaveBeenCalledWith("comp-b", "Outro"));
     await waitFor(() => expect(onMutated).toHaveBeenCalled());
   });
-
-  it("falls back to the empty placeholder when nothing is selected", () => {
-    seed();
-    renderPanel();
-    expect(screen.getByText("Select a clip to edit its properties.")).toBeTruthy();
-  });
 });

@@ -190,105 +190,112 @@ describe('a session whose client is gone is closed by the host', () => {
   // SSE stream, and for a client that never opened one, by requests — and closes
   // the session, which fires `onclose` and with it the work-session release.
   // Without this a lost connection holds its work session until the app restarts.
-  it('a client that never opened a stream and went idle is closed, with a row saying why', async () => {
-    const { rows, deps } = collector()
-    const host = await startMcpHost({} as Backend, { log: deps, sessionReaper: { idleMs: 60, graceMs: 60, sweepMs: 10 } })
+  //
+  // The reaper reads `Date.now` and sweeps on `setInterval`; both run on the
+  // fake clock, the sockets stay real.
+  const WINDOW_MS = 60_000
+  const SWEEP_MS = 10
+  const GONE = 'MCP client gone: session closed'
+
+  async function startReaped(rows: McpLogEntryInput[], deps: McpLogDeps, reaper: { idleMs: number; graceMs: number }) {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    const host = await startMcpHost({} as Backend, { log: deps, sessionReaper: { ...reaper, sweepMs: SWEEP_MS } })
     hosts.push(host)
     const bind = host.getInfo().bind
     const port = Number(bind.slice(bind.lastIndexOf(':') + 1))
     const init = await post(port, INITIALIZE, { authorization: 'Bearer test-token' })
     expect(init.status).toBe(200)
     expect(init.sessionId).toBeTruthy()
+    const sessionId = init.sessionId!
+    const ping = (id: number) => post(port, { jsonrpc: '2.0', id, method: 'ping' }, { authorization: 'Bearer test-token', 'mcp-session-id': sessionId })
+    /** A GET on the session; `drop` destroys its stream as soon as it answers. */
+    const get = (accept: string, drop: boolean) => new Promise<number>((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path: '/mcp', method: 'GET', headers: { authorization: 'Bearer test-token', 'mcp-session-id': sessionId, accept } }, (res) => {
+        const status = res.statusCode ?? 0
+        if (drop) { res.destroy(); resolve(status); return }
+        res.resume(); res.on('end', () => resolve(status))
+      })
+      sockets.push(req)
+      req.on('error', reject)
+      req.end()
+    })
+    /** Moves the clock past `ms` until the reaper's row is there: a socket's
+     *  close may reach the host a turn after the client saw it. */
+    const goneAfter = async (ms: number) => vi.waitFor(() => {
+      vi.advanceTimersByTime(ms + SWEEP_MS)
+      const gone = rows.find((r) => r.message === GONE)
+      expect(gone).toBeDefined()
+      return gone!
+    })
+    return { sessionId, ping, get, goneAfter }
+  }
 
-    const gone = await rowWith(rows, 'MCP client gone: session closed')
-    expect(gone.level).toBe('info')
-    expect(gone.details).toMatchObject({ session_id: init.sessionId, reason: 'idle' })
-    // `onclose` ran: the ordinary disconnect row followed, and the session id is
-    // refused from here on.
-    await rowWith(rows, 'MCP client disconnected')
-    const stale = await post(port, { jsonrpc: '2.0', id: 2, method: 'ping' }, { authorization: 'Bearer test-token', 'mcp-session-id': init.sessionId! })
-    expect(stale.status).toBe(400)
+  afterEach(async () => {
+    for (const req of sockets.splice(0)) req.destroy()
+    for (const host of hosts.splice(0)) await host.close()
+    vi.useRealTimers()
   })
 
-  // Real timers. A ping comes every fifth of the idle window, so only a stall
-  // of four fifths of it makes a live client look silent; the pings outlast
-  // the window, so staying alive is what they prove.
-  const KEPT_ALIVE = { windowMs: 2000, paceMs: 400, pings: 8 }
+  it('a client that never opened a stream and went idle is closed, with a row saying why', async () => {
+    const { rows, deps } = collector()
+    const s = await startReaped(rows, deps, { idleMs: WINDOW_MS, graceMs: WINDOW_MS })
+    vi.advanceTimersByTime(WINDOW_MS - SWEEP_MS)
+    expect(rows.some((r) => r.message === GONE)).toBe(false)
+
+    const gone = await s.goneAfter(WINDOW_MS)
+    expect(gone.level).toBe('info')
+    expect(gone.details).toMatchObject({ session_id: s.sessionId, reason: 'idle' })
+    // `onclose` ran: the ordinary disconnect row followed, and the session id is
+    // refused from here on.
+    await vi.waitFor(() => expect(rows.some((r) => r.message === 'MCP client disconnected')).toBe(true))
+    expect((await s.ping(2)).status).toBe(400)
+  })
 
   it('a client that keeps making requests is never judged gone', async () => {
     const { rows, deps } = collector()
-    const host = await startMcpHost({} as Backend, { log: deps, sessionReaper: { idleMs: KEPT_ALIVE.windowMs, graceMs: KEPT_ALIVE.windowMs, sweepMs: 10 } })
-    hosts.push(host)
-    const bind = host.getInfo().bind
-    const port = Number(bind.slice(bind.lastIndexOf(':') + 1))
-    const init = await post(port, INITIALIZE, { authorization: 'Bearer test-token' })
-    for (let i = 0; i < KEPT_ALIVE.pings; i++) {
-      await new Promise((r) => setTimeout(r, KEPT_ALIVE.paceMs))
-      await post(port, { jsonrpc: '2.0', id: 10 + i, method: 'ping' }, { authorization: 'Bearer test-token', 'mcp-session-id': init.sessionId! })
+    const s = await startReaped(rows, deps, { idleMs: WINDOW_MS, graceMs: WINDOW_MS })
+    // A ping every half window, for four windows.
+    for (let i = 0; i < 8; i++) {
+      vi.advanceTimersByTime(WINDOW_MS / 2)
+      expect((await s.ping(10 + i)).status).toBe(200)
     }
-    expect(rows.some((r) => r.message === 'MCP client gone: session closed')).toBe(false)
-  }, 4 * KEPT_ALIVE.windowMs)
+    expect(rows.some((r) => r.message === GONE)).toBe(false)
+    // The reaper was sweeping all along: silence is judged.
+    expect((await s.goneAfter(WINDOW_MS)).details).toMatchObject({ session_id: s.sessionId, reason: 'idle' })
+  })
 
   it('a GET the transport refuses does not make the session look alive', async () => {
     // A GET without the SSE `Accept` is answered 406 and never becomes a
     // stream. Counting it as one would pin the session "streaming" forever and
     // nothing could judge the client gone — the failure this reaper exists for.
     const { rows, deps } = collector()
-    const host = await startMcpHost({} as Backend, { log: deps, sessionReaper: { idleMs: 60, graceMs: 60, sweepMs: 10 } })
-    hosts.push(host)
-    const bind = host.getInfo().bind
-    const port = Number(bind.slice(bind.lastIndexOf(':') + 1))
-    const init = await post(port, INITIALIZE, { authorization: 'Bearer test-token' })
-    await new Promise<void>((resolve) => {
-      const req = http.request({ host: '127.0.0.1', port, path: '/mcp', method: 'GET', headers: { authorization: 'Bearer test-token', 'mcp-session-id': init.sessionId!, accept: 'application/json' } }, (res) => {
-        expect(res.statusCode).not.toBe(200)
-        res.resume(); res.on('end', () => resolve())
-      })
-      sockets.push(req)
-      req.on('error', () => resolve())
-      req.end()
-    })
-    const gone = await rowWith(rows, 'MCP client gone: session closed')
-    expect(gone.details).toMatchObject({ session_id: init.sessionId, reason: 'idle' })
+    const s = await startReaped(rows, deps, { idleMs: WINDOW_MS, graceMs: WINDOW_MS })
+    expect(await s.get('application/json', false)).toBe(406)
+    const gone = await s.goneAfter(WINDOW_MS)
+    expect(gone.details).toMatchObject({ session_id: s.sessionId, reason: 'idle' })
   })
 
   it('a client whose stream dropped and then went silent is closed, the row naming the stream', async () => {
     // The headline case: an SDK client that exits takes its SSE stream with it
     // and sends nothing more.
     const { rows, deps } = collector()
-    const host = await startMcpHost({} as Backend, { log: deps, sessionReaper: { idleMs: 60_000, graceMs: 60, sweepMs: 10 } })
-    hosts.push(host)
-    const bind = host.getInfo().bind
-    const port = Number(bind.slice(bind.lastIndexOf(':') + 1))
-    const init = await post(port, INITIALIZE, { authorization: 'Bearer test-token' })
-    await new Promise<void>((resolve) => {
-      const req = http.request({ host: '127.0.0.1', port, path: '/mcp', method: 'GET', headers: { authorization: 'Bearer test-token', 'mcp-session-id': init.sessionId!, accept: 'text/event-stream' } }, (res) => { res.destroy(); resolve() })
-      sockets.push(req)
-      req.on('error', () => resolve())
-      req.end()
-    })
-    const gone = await rowWith(rows, 'MCP client gone: session closed')
-    expect(gone.details).toMatchObject({ session_id: init.sessionId, reason: 'stream_closed' })
+    const s = await startReaped(rows, deps, { idleMs: 60 * WINDOW_MS, graceMs: WINDOW_MS })
+    expect(await s.get('text/event-stream', true)).toBe(200)
+    const gone = await s.goneAfter(WINDOW_MS)
+    expect(gone.details).toMatchObject({ session_id: s.sessionId, reason: 'stream_closed' })
   })
 
   it('a client whose stream dropped but who keeps making requests is not judged gone either', async () => {
     const { rows, deps } = collector()
-    const host = await startMcpHost({} as Backend, { log: deps, sessionReaper: { idleMs: KEPT_ALIVE.windowMs, graceMs: KEPT_ALIVE.windowMs, sweepMs: 10 } })
-    hosts.push(host)
-    const bind = host.getInfo().bind
-    const port = Number(bind.slice(bind.lastIndexOf(':') + 1))
-    const init = await post(port, INITIALIZE, { authorization: 'Bearer test-token' })
+    const s = await startReaped(rows, deps, { idleMs: WINDOW_MS, graceMs: WINDOW_MS })
     // Open the standalone stream, then drop its socket: the session's stream is now `closed`.
-    await new Promise<void>((resolve) => {
-      const req = http.request({ host: '127.0.0.1', port, path: '/mcp', method: 'GET', headers: { authorization: 'Bearer test-token', 'mcp-session-id': init.sessionId!, accept: 'text/event-stream' } }, (res) => { res.destroy(); resolve() })
-      sockets.push(req)
-      req.on('error', () => resolve())
-      req.end()
-    })
-    for (let i = 0; i < KEPT_ALIVE.pings; i++) {
-      await new Promise((r) => setTimeout(r, KEPT_ALIVE.paceMs))
-      await post(port, { jsonrpc: '2.0', id: 20 + i, method: 'ping' }, { authorization: 'Bearer test-token', 'mcp-session-id': init.sessionId! })
+    expect(await s.get('text/event-stream', true)).toBe(200)
+    for (let i = 0; i < 8; i++) {
+      vi.advanceTimersByTime(WINDOW_MS / 2)
+      expect((await s.ping(20 + i)).status).toBe(200)
     }
-    expect(rows.some((r) => r.message === 'MCP client gone: session closed')).toBe(false)
-  }, 4 * KEPT_ALIVE.windowMs)
+    expect(rows.some((r) => r.message === GONE)).toBe(false)
+    // Silence after the dropped stream is judged, and named for the stream.
+    expect((await s.goneAfter(WINDOW_MS)).details).toMatchObject({ session_id: s.sessionId, reason: 'stream_closed' })
+  })
 })

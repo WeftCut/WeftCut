@@ -128,11 +128,18 @@ describe("TextSprite", () => {
 
   it("applies scale and rotation without rebuilding text style", () => {
     const s = new TextSprite({ layerId: "L", fontIndex: () => NO_FONTS });
+    s.update(base);
+    const style = s.text.style;
     s.update({ ...base, scale_x: 1.5, scale_y: 0.75, rotation_deg: 30 });
 
     expect(s.text.scale.x).toBe(1.5);
     expect(s.text.scale.y).toBe(0.75);
     expect(s.text.angle).toBeCloseTo(30);
+    expect(s.text.style).toBe(style);
+
+    // A style input does rebuild it, so the identity above can fail.
+    s.update({ ...base, scale_x: 1.5, scale_y: 0.75, rotation_deg: 30, content: "y" });
+    expect(s.text.style).not.toBe(style);
   });
 
   it("wraps only when a box width says so, and never splits a Latin word", () => {
@@ -403,19 +410,20 @@ describe("TextSprite shrink-to-fit", () => {
   it("re-measures nothing while the box and the text hold still", () => {
     const s = new TextSprite({ layerId: "L", fontIndex: () => NO_FONTS });
     const v = { ...plain, content: TEN, box_w: 50, box_h: 300 };
-    s.update(v);
-    const searched = ctxMeasureCalls;
-    expect(searched).toBeGreaterThan(0);
+    // The counter is file-wide, so each step is measured as a delta.
+    const measured = (step: () => void): number => {
+      const before = ctxMeasureCalls;
+      step();
+      return ctxMeasureCalls - before;
+    };
+    expect(measured(() => s.update(v))).toBeGreaterThan(0);
 
     // Repeated frames on an unchanged box: the `appliedSig` gate covers the
     // search, so this is zero measurement work, not merely fast measurement.
-    s.update({ ...v });
-    s.update({ ...v });
-    expect(ctxMeasureCalls).toBe(searched);
+    expect(measured(() => { s.update({ ...v }); s.update({ ...v }); })).toBe(0);
 
     // A box change is what pays again.
-    s.update({ ...v, box_w: 51 });
-    expect(ctxMeasureCalls).toBeGreaterThan(searched);
+    expect(measured(() => s.update({ ...v, box_w: 51 }))).toBeGreaterThan(0);
   });
 
   it("leaves the view it was handed untouched: the authored size stays state's", () => {
@@ -480,19 +488,18 @@ describe("blockAnchorInBox", () => {
   });
 
   it("returns the raw anchor rather than NaN when the block measures empty", () => {
-    const empties: [number, number][] = [
-      [0, 0],
-      [0, 40],
-      [40, 0],
-      [Number.NaN, 40],
-    ];
-    for (const [blockW, blockH] of empties) {
-      const r = blockAnchorInBox({
-        blockW, blockH, boxW: 200, boxH: 300, align: "right", valign: "Bottom",
-        anchorX: 0.25, anchorY: 0.75,
-      });
-      expect(Number.isFinite(r.anchorX)).toBe(true);
-      expect(Number.isFinite(r.anchorY)).toBe(true);
+    const at = (blockW: number, blockH: number) => blockAnchorInBox({
+      blockW, blockH, boxW: 200, boxH: 300, align: "right", valign: "Bottom",
+      anchorX: 0.25, anchorY: 0.75,
+    });
+    // Per axis: only the axis whose block is empty or unmeasured falls back.
+    expect(at(0, 0)).toEqual({ anchorX: 0.25, anchorY: 0.75 });
+    expect(at(0, 40).anchorX).toBe(0.25);
+    expect(at(Number.NaN, 40).anchorX).toBe(0.25);
+    expect(at(40, 0).anchorY).toBe(0.75);
+    for (const [blockW, blockH] of [[0, 40], [Number.NaN, 40], [40, 0]] as const) {
+      const r = at(blockW, blockH);
+      expect(Number.isFinite(r.anchorX) && Number.isFinite(r.anchorY)).toBe(true);
     }
   });
 

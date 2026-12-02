@@ -57,15 +57,6 @@ describe('trim', () => {
     const l = root(p).tracks[0].layers.find((x) => x.id === a)!
     expect(l.t_start_us).toBe(1_500_000); expect(l.t_end_us).toBe(3_000_000)
   })
-  // Over-trim clamps to one composition frame, not one microsecond — both edges
-  // stay canonical.
-  it('clamps an IN over-trim to one composition frame, not one microsecond', () => {
-    const { p, a } = setup()
-    applyTrimLayer(p, a, 'In', 9_000_000, false) // way past t_end
-    const l = root(p).tracks[0].layers.find((x) => x.id === a)!
-    expect(l.t_start_us).toBe(2_966_667) // frame 89 at 30/1 — frame 90 is t_end
-    expect(l.t_end_us - l.t_start_us).toBe(33_333)
-  })
   it('trims the OUT edge, and clamps an inverting OUT trim to one frame', () => {
     const { p, a } = setup()
     applyTrimLayer(p, a, 'Out', 4_000_000, false)
@@ -86,16 +77,6 @@ describe('trim', () => {
     applyTrimLayer(p, a, edge, atUs, false)
     const l = root(p).tracks[0].layers.find((x) => x.id === a)!
     expect(l.t_end_us - l.t_start_us).toBe(33_333)
-  })
-  it('clamps an AV OUT trim at normalized media duration', () => {
-    const p = blankProject(seededGen(), 't')
-    p.media_pool.m = media('m', 2_000_000)
-    root(p).tracks[0].layers = [video('v', 'm', 0, 1_000_000, 0, 1_000_000)]
-    applyTrimLayer(p, 'v', 'Out', 3_000_000, false)
-    const l = root(p).tracks[0].layers[0]
-    expect(l.t_end_us).toBe(2_000_000)
-    expect(l.params.kind).toBe('VideoClip')
-    if (l.params.kind === 'VideoClip') expect(l.params.src_out_us).toBe(2_000_000)
   })
   it('a head trim carries the start and the window edge together, so an anchored marker holds its frame until the trim passes it', () => {
     const gen = seededGen()
@@ -207,6 +188,17 @@ describe.each(RATES)('trim bounds on the %s/%s grid', (num, den) => {
     expect(() => validate(p)).not.toThrow() // SrcRangeExceedsMedia still clean
   })
 
+  it('OUT-trims to exactly an on-grid media duration, giving back nothing', () => {
+    const p = projectAtRate(num, den)
+    p.media_pool.m = media('m', at(60))
+    root(p).tracks[0].layers = [video('v', 'm', 0, at(30), 0, at(30))]
+    applyTrimLayer(p, 'v', 'Out', 60_000_000, false)
+    const l = root(p).tracks[0].layers[0]
+    expect(l.t_end_us).toBe(at(60))
+    expect(l.params.kind).toBe('VideoClip')
+    if (l.params.kind === 'VideoClip') expect(l.params.src_out_us).toBe(at(60))
+  })
+
   it.each([
     ['In', 11],
     ['Out', 10],
@@ -289,6 +281,7 @@ describe.each(RATES)('trim bounds on the %s/%s grid', (num, den) => {
       // moved by the SAME canonical delta, still not on the frame grid
       expect(l.params.src_in_us).toBe(777 + at(39) - at(10))
       expect(l.params.src_in_us).toBeLessThan(l.params.src_out_us)
+      expect(l.params.src_out_us).toBe(777 + at(40) - at(10)) // Out was not trimmed
     }
   })
 })

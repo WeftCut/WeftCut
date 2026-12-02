@@ -105,13 +105,17 @@ it('fits curved XY motion with a small editable cubic path and a measured qualit
     const result = convertPosition(source, { ...options, tolerancePx: 0.5 });
     expect(result.withinTolerance).toBe(true);
     expect(result.maxErrorPx).toBeLessThanOrEqual(0.5);
-    expect(result.nodeCount).toBeLessThan(20);
     if (result.position.mode !== 'Path') throw new Error('expected path');
     expect(result.position.path.nodes.some(n => n.segment === 'Cubic')).toBe(true);
-    for (let frame = 0.125; frame < 60; frame += 0.25) {
-        const a = evaluatePosition(source, Math.round(frame * 1e6 / 30));
-        const b = evaluatePosition(result.position, Math.round(frame * 1e6 / 30));
-        expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeLessThan(0.6);
+    // Small: sparser than baking the same motion on every frame.
+    const perFrame = convertPosition(result.position, { ...options, tolerancePx: 0.5, xyMode: 'bake' });
+    expect(result.nodeCount).toBeLessThan(perFrame.sampleCount);
+    // The quality target holds on the quarter-frame grid the conversion checks.
+    for (let quarter = 0; quarter <= 60 * 4; quarter++) {
+        const at = Math.round(quarter * 1e6 / 120);
+        const a = evaluatePosition(source, at);
+        const b = evaluatePosition(result.position, at);
+        expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeLessThanOrEqual(0.5);
     }
     const bake = convertPosition(result.position, { ...options, tolerancePx: 0.5, everyFrames: 30 });
     expect(bake.withinTolerance).toBe(true);

@@ -64,7 +64,10 @@ describe("KeyframeValueField", () => {
   });
 
   it("commits an upserted key at the snapped playhead through onCommitParamTrack", async () => {
-    const onCommit = renderField(0);
+    // 10 ms is a third of a frame at 30 fps, so it rounds onto frame 0, where
+    // the track already has its key: the edit updates that key rather than
+    // adding one 10 ms after it.
+    const onCommit = renderField(10_000);
     const el = screen.getByLabelText("Opacity");
     await userEvent.clear(el);
     await userEvent.type(el, "0.8");
@@ -74,6 +77,7 @@ describe("KeyframeValueField", () => {
     expect(layerId).toBe("L1");
     expect(paramKey).toBe("opacity");
     expect(next.mode).toBe("Keyframed");
+    expect(next.value.map((k: { t_us: number }) => k.t_us)).toEqual([0]);
     expect(next.value[0].value).toBe(0.8);
   });
 
@@ -90,7 +94,7 @@ describe("KeyframeValueField", () => {
       <KeyframeValueField
         track={tr}
         desc={OPACITY}
-        currentTimeUs={1_500_000}
+        currentTimeUs={1_510_000}
         fpsNum={30}
         fpsDen={1}
         onCommitParamTrack={onCommit}
@@ -103,10 +107,10 @@ describe("KeyframeValueField", () => {
     expect(onCommit).toHaveBeenCalledTimes(1);
     const [, , next] = onCommit.mock.calls[0]!;
     expect(next.mode).toBe("Keyframed");
-    // local time = 1_500_000 - 1_000_000 = 500_000us, which is exactly frame 15 @30fps,
-    // so a NEW key is upserted at t_us 500_000 (the original key at t_us 0 is kept).
-    expect(next.value.some((k: { t_us: number; value: number }) => k.t_us === 500_000 && k.value === 0.8)).toBe(true);
-    expect(next.value).toHaveLength(2);
+    // Local time 1_510_000 - 1_000_000 = 510_000 µs sits 10 ms past frame 15
+    // at 30 fps, so the NEW key lands on 500_000 (the original key at 0 is kept).
+    expect(next.value.map((k: { t_us: number }) => k.t_us)).toEqual([0, 500_000]);
+    expect(next.value[1].value).toBe(0.8);
   });
 
   it("disables the field off the clip span", () => {
@@ -179,13 +183,14 @@ describe("KeyframeValueField on a colour param", () => {
   });
 
   it("commits a colour key at the frame-snapped playhead through onCommitParamTrack", () => {
-    const onCommit = renderColorField(500_000);
+    // 510 ms is 10 ms past frame 15 at 30 fps; the key lands on the frame.
+    const onCommit = renderColorField(510_000);
     fireEvent.change(screen.getByLabelText("Color"), { target: { value: "#0000ff" } });
     expect(onCommit).toHaveBeenCalledTimes(1);
     const [layerId, paramKey, next] = onCommit.mock.calls[0]!;
     expect([layerId, paramKey]).toEqual(["L1", "color"]);
-    expect(next.value).toHaveLength(3);
-    expect(next.value.find((k: { t_us: number }) => k.t_us === 500_000).value).toEqual({ r: 0, g: 0, b: 255, a: 255 });
+    expect(next.value.map((k: { t_us: number }) => k.t_us)).toEqual([0, 500_000, 1_000_000]);
+    expect(next.value[1].value).toEqual({ r: 0, g: 0, b: 255, a: 255 });
   });
 
   it("disables the swatch off the clip span", () => {

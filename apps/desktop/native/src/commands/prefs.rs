@@ -1,4 +1,4 @@
-//! Prefs/settings/logs/agent commands. Owns: ping, workspace_dir, agent_session_get,
+//! Prefs/settings/logs commands. Owns: ping, workspace_dir,
 //! log_list/clear/emit/dir_path. Config stores (keybindings, recents, app_settings,
 //! view_state, export_settings) are TS-owned; the Rust compute paths live
 //! in `commands/media.rs` and `commands/export.rs`.
@@ -21,14 +21,6 @@ pub async fn workspace_dir(backend: &Backend) -> Result<Option<String>, String> 
         .workspace
         .current()
         .map(|p| p.to_string_lossy().into_owned()))
-}
-
-// ---- Agent session -------------------------------------------------------
-
-pub async fn agent_session_get(
-    backend: &Backend,
-) -> Result<Option<crate::agent_session::AgentSession>, String> {
-    Ok(backend.agent_session.current())
 }
 
 // ---- Logs ---------------------------------------------------------------

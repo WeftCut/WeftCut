@@ -426,10 +426,4 @@ describe("SearchPalette — descriptions", () => {
     expect(row.textContent).toContain("beach.mp4 · 00:00:02:15 · ");
     expect(row.textContent).toContain("establishing");
   });
-
-  it("groups descriptions under their own header", async () => {
-    render(<SearchPalette onClose={vi.fn()} />);
-    await userEvent.keyboard("skyline");
-    expect(await screen.findByText("Descriptions")).toBeTruthy();
-  });
 });

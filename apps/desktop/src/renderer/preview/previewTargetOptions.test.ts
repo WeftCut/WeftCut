@@ -7,7 +7,7 @@ import {
   targetOptionValue,
 } from "./previewTargetOptions";
 import { compositionRefCounts } from "../lib/compositionRefs";
-import { groupDisplayName, groupOrdinals } from "../lib/layerName";
+import { groupOrdinals } from "../lib/layerName";
 import type { ProjectSummary, TrackSummary } from "../ipc";
 import {
   compositionFixture,
@@ -68,7 +68,7 @@ const optionsOf = (summary: ProjectSummary | null) =>
   );
 
 describe("preview target options", () => {
-  it("offers follow focus, then the timeline, then every Group in creation order", () => {
+  it("offers follow focus, then the timeline, then every Group in creation order, an orphan marked isolated", () => {
     const summary = twoGroups();
     expect(optionsOf(summary)).toEqual([
       { compositionId: null, label: "Follow focus", isolated: false },
@@ -76,27 +76,6 @@ describe("preview target options", () => {
       { compositionId: "comp-a", label: "Group 1", isolated: false },
       { compositionId: "comp-b", label: "Group 2", isolated: true },
     ]);
-  });
-
-  // The root is never a noun in the UI — it IS the timeline — so it reads as
-  // the Panel's own title rather than as a composition name.
-  it("names the root after the timeline Panel, never after a composition", () => {
-    const summary = twoGroups();
-    const root = optionsOf(summary)[1]!;
-    expect(root.label).toBe(TIMELINE);
-    expect(root.label).not.toBe(
-      groupDisplayName(
-        summary.root_id,
-        null,
-        groupOrdinals(summary.compositions, summary.root_id),
-        t,
-      ),
-    );
-  });
-
-  it("keeps an orphan selectable and marks it isolated, as the media pool does", () => {
-    const orphan = optionsOf(twoGroups()).find((o) => o.compositionId === "comp-b");
-    expect(orphan).toEqual({ compositionId: "comp-b", label: "Group 2", isolated: true });
   });
 
   it("names a Group exactly as its clip and its pool row do", () => {

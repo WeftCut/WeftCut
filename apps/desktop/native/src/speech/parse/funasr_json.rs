@@ -679,21 +679,18 @@ mod tests {
         assert_eq!(t.language.as_deref(), Some("zh"));
     }
 
-    #[test]
-    fn silent_clip_yields_no_segments() {
-        let json = r#"{"text":"","timestamps":[],"tokens":[]}"#;
-        let t = FunAsrParser.parse(json).expect("parse");
-        assert!(t.segments.is_empty());
-        assert_eq!(t.word_timing, WordTiming::Exact);
-    }
-
     /// Text without timestamps cannot be placed, so it is not a cue. It used to
     /// become a zero-width segment that `apply_transcripts` then refused, taking
-    /// a whole multi-clip run down with it.
+    /// a whole multi-clip run down with it. A silent clip takes the same path.
     #[test]
     fn text_without_timestamps_yields_no_segments() {
         let json = r#"{"text":"喂","timestamps":[],"tokens":[]}"#;
         assert!(FunAsrParser.parse(json).expect("parse").segments.is_empty());
+
+        let silent = r#"{"text":"","timestamps":[],"tokens":[]}"#;
+        let t = FunAsrParser.parse(silent).expect("parse");
+        assert!(t.segments.is_empty());
+        assert_eq!(t.word_timing, WordTiming::Exact);
     }
 
     #[test]

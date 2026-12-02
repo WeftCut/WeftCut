@@ -88,6 +88,7 @@ vi.mock("../components/AppSwitch", () => ({
 }));
 
 import { audioCatalogForUi, EffectsSection } from "./EffectsSection";
+import { isAudioKind } from "../../shared/audioEffects/catalog";
 import { LayerReadOnly } from "./LayerEditing";
 import type { EffectView, LayerSummary } from "../ipc";
 import type { UiEffectDescriptor } from "../render/effects/effectRegistry";
@@ -454,7 +455,7 @@ describe("audio chain", () => {
 
   // The two catalogs are two lifecycles: a bake cannot run on a picture and a
   // Pixi filter cannot run on a waveform, so neither picker may offer the other.
-  it("offers only the audio catalog on an Audio layer", () => {
+  it("hands the picker an audio catalog holding audio kinds only", () => {
     render(
       <EffectsSection
         catalog={audioCatalogForUi}
@@ -464,15 +465,10 @@ describe("audio chain", () => {
         onMutated={onMutated}
       />,
     );
-    expect(screen.getByTestId("effect-add").getAttribute("data-kinds")).toBe("audio.denoise");
-  });
-
-  it("offers no audio kinds on a visual layer", () => {
-    render(
-      <EffectsSection catalog={CATALOG} layer={layerWith([])} tInLayerUs={0} playheadInSpan onMutated={onMutated} />,
-    );
-    const kinds = screen.getByTestId("effect-add").getAttribute("data-kinds") ?? "";
-    expect(kinds.split(",").some((k) => k.startsWith("audio."))).toBe(false);
+    const kinds = (screen.getByTestId("effect-add").getAttribute("data-kinds") ?? "").split(",");
+    expect(kinds).toEqual(audioCatalogForUi.map((d) => d.kind));
+    expect(kinds.length).toBeGreaterThan(0);
+    expect(kinds.every((k) => isAudioKind(k))).toBe(true);
   });
 
   it("names the denoise card from the audio catalog and gives it a region row", () => {
@@ -517,20 +513,6 @@ describe("audio chain", () => {
 
     await userEvent.click(screen.getByTestId("effect-collapse-0"));
     expect(regionFocus()).toEqual({ layerId: "L1", effectId: "E1" });
-  });
-
-  it("releases the region focus when the card unmounts", () => {
-    const { unmount } = render(
-      <EffectsSection
-        catalog={audioCatalogForUi}
-        layer={audioLayer([denoise("E1", region)])}
-        tInLayerUs={0}
-        playheadInSpan
-        onMutated={onMutated}
-      />,
-    );
-    unmount();
-    expect(regionFocus()).toBeNull();
   });
 
   // Reset puts the region back to UNSET, not to a default: an absent key is

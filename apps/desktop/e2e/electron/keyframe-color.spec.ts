@@ -16,14 +16,16 @@
 // away on two channels, far outside the tolerance, on BOTH the expectation check
 // and the leg-to-leg comparison.
 //
-// The expected midpoint is the same number `animatedColorGolden.fixture.json`
-// carries for its `red_to_green` case at the segment midpoint (Chromium
-// `color-mix(in oklab)` is that fixture's external authority), so this gate and
-// the unit goldens cannot drift apart silently.
+// The expected midpoint is read from `animatedColorGolden.fixture.json`'s
+// `red_to_green` case at its segment midpoint (Chromium `color-mix(in oklab)` is
+// that fixture's external authority), so this gate and the unit goldens cannot
+// drift apart.
 //
-// Tolerances: ±40/channel, the figure the transitions and keyframe gates use —
-// preview readback is near-exact, the export leg absorbs H.264 4:2:0 chroma loss
-// plus a worst-case 601↔709 relabel on saturated primaries.
+// Tolerances: the preview leg ±2/channel, near-exact readback, which also tells
+// the OkLab mix from a linear-light mix 20 counts away. The export leg and the
+// leg-to-leg comparison ±40/channel, the figure the transitions and keyframe
+// gates use: H.264 4:2:0 chroma loss plus a worst-case 601↔709 relabel on
+// saturated primaries.
 //
 // Failure artifacts: every sampled frame — preview PNG and decoded export PNG —
 // is written to the test's Playwright output dir (test-results/…).
@@ -34,6 +36,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { PNG } from 'pngjs'
+import { fileURLToPath } from 'node:url'
 import { launchApp, newProject, invokeCmd, driveExport, tmpDir, rootSummary } from './helpers/driver'
 
 /// Type-only, erased by Playwright's transform: the track below is written in
@@ -46,7 +49,8 @@ import type { Animated, Keyframe } from '../../src/shared/keyframe'
 const CANVAS = { width: 640, height: 360, fpsNum: 30, fpsDen: 1 }
 const LAYER_US = 3_000_000
 const TOTAL_FRAMES = 90
-const TOL = 40
+const PREVIEW_TOL = 2
+const EXPORT_TOL = 40
 const frameIndexAt = (us: number) => Math.round((us * CANVAS.fpsNum) / (1_000_000 * CANVAS.fpsDen))
 
 interface Rgba { r: number; g: number; b: number; a: number }
@@ -59,11 +63,39 @@ const RED: Rgba = { r: 255, g: 0, b: 0, a: 255 }
 const GREEN: Rgba = { r: 0, g: 255, b: 0, a: 255 }
 const BLACK: Rgba = { r: 0, g: 0, b: 0, a: 255 }
 
-/// The OkLab midpoint of red → green, as `animatedColorGolden.fixture.json`
-/// pins it for `red_to_green` at t = 0.5 s of a 1 s segment. NOT the sRGB
-/// average (128, 128, 0) — the whole point of the mix.
-const OKLAB_MID: Rgb = { r: 208, g: 168, b: 0 }
+interface GoldenCase {
+  name: string
+  track: { value: Array<{ t_us: number; value: Rgba }> }
+  samples: Array<{ t_us: number; expect: Rgba }>
+}
+
+/// The OkLab midpoint of red → green: `animatedColorGolden.fixture.json`'s
+/// `red_to_green` sample halfway through its one linear segment, the same
+/// fraction of the segment this gate samples. NOT the sRGB average.
+const OKLAB_MID: Rgb = (() => {
+  const fixture = fileURLToPath(new URL('../../src/renderer/render/animatedColorGolden.fixture.json', import.meta.url))
+  const golden = JSON.parse(fs.readFileSync(fixture, 'utf8')) as { cases: GoldenCase[] }
+  const c = golden.cases.find((x) => x.name === 'red_to_green')
+  if (!c) throw new Error('golden fixture has no red_to_green case')
+  const [from, to] = c.track.value
+  if (!from || !to || c.track.value.length !== 2) throw new Error('red_to_green is not one segment')
+  if (JSON.stringify([from.value, to.value]) !== JSON.stringify([RED, GREEN])) {
+    throw new Error('red_to_green no longer keys the colours this gate keys')
+  }
+  const mid = c.samples.find((x) => x.t_us === (from.t_us + to.t_us) / 2)
+  if (!mid) throw new Error('red_to_green carries no midpoint sample')
+  return { r: mid.expect.r, g: mid.expect.g, b: mid.expect.b }
+})()
 const SRGB_AVERAGE: Rgb = { r: 128, g: 128, b: 0 }
+
+/// The midpoint a leg that mixed in linear light would show: each channel
+/// decoded from sRGB, averaged, encoded back.
+const LINEAR_LIGHT_MID: Rgb = (() => {
+  const decode = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+  const encode = (v: number) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)
+  const mix = (a: number, b: number) => Math.round(encode((decode(a / 255) + decode(b / 255)) / 2) * 255)
+  return { r: mix(RED.r, GREEN.r), g: mix(RED.g, GREEN.g), b: mix(RED.b, GREEN.b) }
+})()
 
 /// Keys at 0 s and 2 s, so the midpoint the sample reads is the 1 s frame.
 const T_START_US = 0
@@ -100,13 +132,13 @@ function rgbAt(f: Frame, p: Pt): Rgb {
 }
 
 // ── Pure assertion cores — shared verbatim by the preview and export legs ────
-function probeMismatches(frame: Frame, want: Rgb): string[] {
+function probeMismatches(frame: Frame, want: Rgb, tol: number): string[] {
   const errs: string[] = []
   for (const name of Object.keys(PROBES)) {
     const g = rgbAt(frame, PROBES[name]!)
     for (const ch of ['r', 'g', 'b'] as const) {
-      if (Math.abs(g[ch] - want[ch]) > TOL) {
-        errs.push(`@${name}(${PROBES[name]!.x},${PROBES[name]!.y}): ${ch}=${g[ch]} want ${want[ch]}±${TOL} (got r=${g.r} g=${g.g} b=${g.b})`)
+      if (Math.abs(g[ch] - want[ch]) > tol) {
+        errs.push(`@${name}(${PROBES[name]!.x},${PROBES[name]!.y}): ${ch}=${g[ch]} want ${want[ch]}±${tol} (got r=${g.r} g=${g.g} b=${g.b})`)
       }
     }
   }
@@ -120,8 +152,8 @@ function probeLegMismatches(preview: Frame, exported: Frame): string[] {
     const p = rgbAt(preview, PROBES[name]!)
     const e = rgbAt(exported, PROBES[name]!)
     for (const ch of ['r', 'g', 'b'] as const) {
-      if (Math.abs(p[ch] - e[ch]) > TOL) {
-        errs.push(`@${name}: preview ${ch}=${p[ch]} vs export ${ch}=${e[ch]} (>${TOL} apart)`)
+      if (Math.abs(p[ch] - e[ch]) > EXPORT_TOL) {
+        errs.push(`@${name}: preview ${ch}=${p[ch]} vs export ${ch}=${e[ch]} (>${EXPORT_TOL} apart)`)
       }
     }
   }
@@ -129,19 +161,29 @@ function probeLegMismatches(preview: Frame, exported: Frame): string[] {
 }
 
 /// The mix is what this gate exists for, so it is asserted as its own claim
-/// rather than only as a consequence of the ±40 window: the sRGB average is 80
-/// counts away on r and 40 on g, and a leg that produced it must say so in the
-/// failure text.
-function oklabMixMismatches(label: string, frame: Frame): string[] {
+/// rather than only as a consequence of the tolerance window: the sRGB average
+/// is 80 counts away on r and 40 on g, and a leg that produced it must say so in
+/// the failure text.
+function oklabMixMismatches(label: string, frame: Frame, tol: number): string[] {
   const c = rgbAt(frame, PROBES.centre!)
   const errs: string[] = []
-  if (Math.abs(c.r - SRGB_AVERAGE.r) <= TOL && Math.abs(c.g - SRGB_AVERAGE.g) <= TOL) {
+  if (Math.abs(c.r - SRGB_AVERAGE.r) <= tol && Math.abs(c.g - SRGB_AVERAGE.g) <= tol) {
     errs.push(`${label}: midpoint r=${c.r} g=${c.g} is the sRGB average (${SRGB_AVERAGE.r}, ${SRGB_AVERAGE.g}), not the OkLab mix (${OKLAB_MID.r}, ${OKLAB_MID.g})`)
   }
   return errs
 }
 
-function frameMismatches(label: string, frames: Partial<Record<string, Frame>>): string[] {
+/// Only the preview leg is tight enough to tell the OkLab mix from a
+/// linear-light one; its midpoint must sit nearer the OkLab mix.
+function linearLightMismatches(label: string, frame: Frame): string[] {
+  const c = rgbAt(frame, PROBES.centre!)
+  const off = (want: Rgb) => Math.max(...(['r', 'g', 'b'] as const).map((ch) => Math.abs(c[ch] - want[ch])))
+  return off(OKLAB_MID) < off(LINEAR_LIGHT_MID)
+    ? []
+    : [`${label}: midpoint (${c.r}, ${c.g}, ${c.b}) is no nearer the OkLab mix (${OKLAB_MID.r}, ${OKLAB_MID.g}, ${OKLAB_MID.b}) than the linear-light mix (${LINEAR_LIGHT_MID.r}, ${LINEAR_LIGHT_MID.g}, ${LINEAR_LIGHT_MID.b})`]
+}
+
+function frameMismatches(label: string, frames: Partial<Record<string, Frame>>, tol: number): string[] {
   const errs: string[] = []
   for (const timeName of Object.keys(TIMES)) {
     const frame = frames[timeName]
@@ -149,10 +191,10 @@ function frameMismatches(label: string, frames: Partial<Record<string, Frame>>):
       errs.push(`${label}/${timeName}: frame not sampled`)
       continue
     }
-    for (const e of probeMismatches(frame, WANT[timeName as keyof typeof TIMES]!)) errs.push(`${label}/${timeName}: ${e}`)
+    for (const e of probeMismatches(frame, WANT[timeName as keyof typeof TIMES]!, tol)) errs.push(`${label}/${timeName}: ${e}`)
   }
   const mid = frames['1.0s']
-  if (mid) for (const e of oklabMixMismatches(label, mid)) errs.push(e)
+  if (mid) for (const e of oklabMixMismatches(label, mid, tol)) errs.push(e)
   return errs
 }
 
@@ -212,7 +254,7 @@ async function waitPreviewSettled(
         pngs[timeName] = got.png
       }
       last = { frames, pngs }
-      if (frameMismatches('poll', frames).length === 0) return last
+      if (frameMismatches('poll', frames, PREVIEW_TOL).length === 0) return last
     } catch (e) {
       // Preview bridge not registered yet (both hooks throw until it is) — keep
       // polling. The message is kept so a deadline with no frame names the real
@@ -267,12 +309,6 @@ async function addBackdrop(page: Page): Promise<void> {
 }
 
 test('colour keyframing: preview and export agree on the OkLab mix at the sampled frames', async () => {
-  // Local-only like the other export gates: the export leg needs the real
-  // GPU/WebCodecs encode path, absent on headless CI.
-  test.skip(
-    process.env.WEFTCUT_E2E_NO_EXPORT === '1',
-    'colour keyframe export leg needs a real GPU/WebCodecs encoder not on headless CI; verified locally',
-  )
   const ffmpeg = ffmpegBin()
   test.skip(ffmpeg === null, 'ffmpeg not available (set FFMPEG or run `npm run ffmpeg:fetch`) — cannot decode the export leg')
   // A cost bound, not the failure detector: `driveExport`'s stall probe is what
@@ -329,7 +365,10 @@ test('colour keyframing: preview and export agree on the OkLab mix at the sample
       for (const timeName of Object.keys(TIMES)) {
         fs.writeFileSync(test.info().outputPath(`color-preview-${timeName}.png`), settled.pngs[timeName]!)
       }
-      const errs = frameMismatches('preview', settled.frames)
+      const errs = [
+        ...frameMismatches('preview', settled.frames, PREVIEW_TOL),
+        ...linearLightMismatches('preview', settled.frames['1.0s']!),
+      ]
       expect(errs, errs.join('\n') + `\n(sampled frames in ${test.info().outputDir})`).toEqual([])
       return settled.frames
     })
@@ -352,7 +391,7 @@ test('colour keyframing: preview and export agree on the OkLab mix at the sample
         extractFramePng(ffmpeg!, output, frameIndexAt(TIMES[timeName as keyof typeof TIMES]!), png)
         frames[timeName] = decodePng(fs.readFileSync(png))
       }
-      const errs = frameMismatches('export', frames)
+      const errs = frameMismatches('export', frames, EXPORT_TOL)
       expect(errs, errs.join('\n') + `\n(sampled frames in ${test.info().outputDir})`).toEqual([])
       return frames
     })

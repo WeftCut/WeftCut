@@ -4,14 +4,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { buildThreeMotifFiles } from './build-three-motif.mjs';
+
+// The installed three package, found the way the builder finds it.
+const threeRoot = path.resolve(path.dirname(createRequire(import.meta.url).resolve('three')), '..');
 
 test('portable template carries pinned offline decoders and a self-contained demo model', () => {
   const files = buildThreeMotifFiles();
   const json = name => JSON.parse(Buffer.from(files[name]).toString());
-  assert.equal(json('DEPENDENCIES.json').three, '0.186.1');
+  const installed = JSON.parse(fs.readFileSync(path.join(threeRoot, 'package.json'), 'utf8')).version;
+  assert.equal(json('DEPENDENCIES.json').three, installed);
   assert.equal(json('manifest.json').props_schema.model.default, './assets/demo.gltf');
-  assert.ok(files['vendor/draco/draco_decoder.wasm'].length > 100_000);
+  const draco = path.join(threeRoot, 'examples/jsm/libs/draco/gltf');
+  for (const name of ['draco_decoder.wasm', 'draco_wasm_wrapper.js']) {
+    assert.deepEqual(Buffer.from(files['vendor/draco/' + name]), fs.readFileSync(path.join(draco, name)), name);
+  }
   const build = json('vendor/basis/BUILD.json');
   assert.ok(build.flags.includes('-sDYNAMIC_EXECUTION=0'));
   for (const [name, hash] of Object.entries(build.sha256)) {

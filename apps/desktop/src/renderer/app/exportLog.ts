@@ -2,6 +2,7 @@ import { logEmit } from "../ipc";
 import type { LogEntryInput } from "../ipc";
 import type { ExportState } from "../panels/ExportPanel";
 import type { ExportCanceller, ExportJob } from "../../shared/exportJob";
+import { STARTED_AFTER_MS } from "../../shared/tuning";
 
 /// LogBus mirror for the export lifecycle — the log-row sibling of the
 /// taskbar-progress and native-notification mirrors in `useExportFlow`. All
@@ -15,10 +16,6 @@ import type { ExportCanceller, ExportJob } from "../../shared/exportJob";
 /// is `Started` + `Ok`/`Err` under one `op_id`. A cancel (running → null)
 /// closes the op as `Ok`, not `Err` — same convention as the content-download
 /// op in `src/main/index.ts` — with the canceller as the row's source.
-
-/// House slow-op threshold. Keep equal to `runCommandWithLogging`'s — the
-/// 250 ms line is one project-wide definition of "the user is waiting".
-const STARTED_AFTER_MS = 250;
 
 /// Progress rows land once per 1/PROGRESS_STEPS of the encode, not per frame
 /// or per second: a multi-hour export must not spend the 1000-entry ring on

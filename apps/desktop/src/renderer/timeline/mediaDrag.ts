@@ -1,6 +1,11 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 
+import {
+  DEFAULT_IMAGE_DURATION_US,
+  FALLBACK_MEDIA_DURATION_US,
+  MIN_IMAGE_DURATION_US,
+} from "../../shared/tuning";
 import { snapFrameRound } from "../frames";
 import type { ModifierFlags } from "../modKeyReading";
 import { modKeyHeld } from "../platform";
@@ -26,9 +31,6 @@ export const MEDIA_DRAG_TYPE = "application/x-weftcut-media";
 // This leaves the clip's start, the content immediately before it, and the
 // collision boundary visible while the user is positioning the drop.
 export const MEDIA_DRAG_CURSOR_OFFSET_PX = 32;
-
-const FALLBACK_MEDIA_DURATION_US = 2_000_000;
-const DEFAULT_IMAGE_DURATION_US = 3_000_000;
 
 /// What a pool drag carries. One gesture, two sources: a media item places a
 /// clip spanning the source's own duration, a composition places a Group clip
@@ -220,11 +222,12 @@ export function hideNativeDragPreview(dataTransfer: DataTransfer): void {
 }
 
 export function mediaPlacementDurationUs(media: MediaSummary): number {
-  // Matches add_media_layer's user-visible defaults. Still images get a
-  // useful timeline span; animated images with a probed duration keep it.
+  // The placement spans live in shared/tuning.ts so the ghost reads the values
+  // add_media_layer places; see MIN_IMAGE_DURATION_US for the one case the
+  // renderer cannot decide the same way.
   if (media.kind === "Image") {
     const durationUs = media.duration_us;
-    return durationUs !== null && durationUs >= 500_000
+    return durationUs !== null && durationUs >= MIN_IMAGE_DURATION_US
       ? durationUs
       : DEFAULT_IMAGE_DURATION_US;
   }

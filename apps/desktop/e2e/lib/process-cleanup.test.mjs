@@ -24,6 +24,9 @@ if (process.platform === 'win32') {
     { stdio: 'ignore', timeout: 120_000, windowsHide: true })
 }
 
+// Running, not merely an unreaped zombie under init.
+const alive = pid => { const state = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }); return state.status === 0 && !state.stdout.trim().startsWith('Z') }
+
 test('owned process output cannot block work or graceful shutdown', { timeout: HEALTHY_CLOSE_MS }, async () => {
   const child = spawn(process.execPath, ['-e', `
     const fs = require('node:fs');
@@ -54,10 +57,14 @@ test('blocked graceful close kills descendants that retain the leader stdio', { 
     await assert.rejects(closeProcessTree(owner, () => new Promise(() => {}), 25), error => {
       assert.match(error.message, /graceful close timed out/)
       assert.match(error.message, new RegExp(`main process ${child.pid}: still running`))
-      assert.match(error.message, new RegExp(`left ${descendant} \\(parent ${child.pid}\\)`))
+      // The report names the descendant whenever the process listing it reads
+      // from could be taken; a listing that timed out says so instead.
+      assert.match(error.message, new RegExp(`left ${descendant} \\(parent ${child.pid}\\)|left: unknown, process listing failed`))
       return true
     })
-    await owner.reaped // A leader-only kill leaves this pending: child keeps pipes open.
+    // The kill does not depend on the report: a leader-only kill leaves this
+    // pending, as the descendant keeps the leader's pipes open.
+    await owner.reaped
     assert.ok(child.signalCode !== null || child.exitCode !== null)
   } finally { owner.force() }
 })
@@ -66,7 +73,9 @@ test('graceful quit does not terminate or report a healthy app as a failure', { 
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: process.platform !== 'win32', stdio: 'pipe' })
   const owner = ownProcessTree(child)
   try {
-    await closeProcessTree(owner, async () => { child.kill(); await owner.reaped })
+    await closeProcessTree(owner, async () => { child.kill('SIGTERM'); await owner.reaped })
+    // The app ended on the test's own quit signal, not on a kill from the cleanup.
+    assert.equal(child.signalCode, 'SIGTERM')
   } finally { owner.force() }
 })
 
@@ -84,8 +93,9 @@ test('POSIX cleanup still owns helpers after the detached leader exits', { timeo
     assert.equal(child.exitCode, 0)
     await assert.rejects(closeProcessTree(owner, () => owner.reaped, 25), error => {
       assert.match(error.message, /graceful close timed out/)
-      // The helper holds the pipes of a leader that is already gone.
-      assert.match(error.message, new RegExp(`main process ${child.pid}: exited \\(code 0\\), its stdio still open\\n  left \\d+ `))
+      // The helper holds the pipes of a leader that is already gone. It is
+      // named whenever ps answered; a listing that failed says so instead.
+      assert.match(error.message, new RegExp(`main process ${child.pid}: exited \\(code 0\\), its stdio still open\\n  left (\\d+ |: unknown, process listing failed)`))
       return true
     })
     await owner.reaped
@@ -142,12 +152,10 @@ test('Windows names the app behind the shell Playwright starts it through', { ti
 })
 
 test('POSIX graceful close also stops native children with separate stdio', { timeout: 5000, skip: process.platform === 'win32' }, async () => {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'weftcut-child-heartbeat-'))
-  const heartbeat = path.join(folder, 'heartbeat')
-  const writer = `const fs = require('node:fs'); const write = () => fs.writeFileSync(${JSON.stringify(heartbeat)}, String(Date.now())); write(); process.send('ready'); setInterval(write, 20)`
+  const native = `process.send('ready'); setInterval(() => {}, 1000)`
   const program = `
     const {spawn} = require('node:child_process');
-    const child = spawn(process.execPath, ['-e', ${JSON.stringify(writer)}], {stdio: ['ignore', 'ignore', 'ignore', 'ipc']});
+    const child = spawn(process.execPath, ['-e', ${JSON.stringify(native)}], {stdio: ['ignore', 'ignore', 'ignore', 'ipc']});
     child.once('message', () => process.stdout.write(String(child.pid), () => process.exit(0)));
   `
   const child = spawn(process.execPath, ['-e', program], { detached: true, stdio: 'pipe' })
@@ -156,14 +164,12 @@ test('POSIX graceful close also stops native children with separate stdio', { ti
   try {
     const [data] = await once(child.stdout, 'data')
     descendant = Number(String(data))
+    assert.ok(alive(descendant), 'the native child was gone before the app closed')
     await closeProcessTree(owner, () => owner.reaped)
-    const stopped = fs.readFileSync(heartbeat, 'utf8')
-    await new Promise(resolve => setTimeout(resolve, 100))
-    assert.equal(fs.readFileSync(heartbeat, 'utf8'), stopped, 'native child continued after the app closed')
+    assert.ok(!alive(descendant), 'native child continued after the app closed')
   } finally {
     if (descendant) { try { process.kill(descendant, 'SIGKILL') } catch { /* Reaped. */ } }
     owner.force()
-    fs.rmSync(folder, { recursive: true, force: true })
   }
 })
 
@@ -195,8 +201,6 @@ async function treeWithNamedChild(folder, name, { childExitsOnTerm, leaderExits,
 // wait for the kill.
 const LONG_GRACE_MS = 20_000
 
-// Running, not merely an unreaped zombie under init.
-const alive = pid => { const state = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }); return state.status === 0 && !state.stdout.trim().startsWith('Z') }
 const terms = (folder, name) => { const file = path.join(folder, `${name}.term`); return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '' }
 
 test('POSIX forced close gives an ffmpeg descendant SIGTERM and a bounded grace before the kill', { timeout: TIMED_OUT_CLOSE_MS, skip: process.platform === 'win32' }, async () => {

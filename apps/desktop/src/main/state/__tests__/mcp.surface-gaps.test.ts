@@ -1,6 +1,6 @@
 // apps/desktop/src/main/state/__tests__/mcp.surface-gaps.test.ts
 // The second batch of UI-only operations given an MCP tool: the plural delete,
-// lifting audio to its own lane, the project's editing preferences, the two
+// the project's editing preferences, the two
 // caption tools that carry WORD timing, and the two history moves that are
 // neither undo nor a checkpoint restore.
 //
@@ -10,7 +10,6 @@
 // the preferences actually changes behaviour downstream.
 import { describe, it, expect } from 'vitest'
 import { createActor } from '../actor'
-import { MCP_TOOL_DEFS } from '../mcp-commands'
 import { seededGen } from '../ids'
 import { blankProject, type Project, type Track } from '../model'
 import { mediaItemTemplate } from '../mutations/media'
@@ -97,43 +96,6 @@ describe('delete_layers', () => {
     const before = a.historyStatus().len
     expect(call(a, 'delete_layers', { layer_ids: [] }).ok).toBe(true)
     expect(a.historyStatus().len).toBe(before)
-  })
-})
-
-describe('move_layers { track_id: "spawn" } — the audio lift', () => {
-  /** A paired A/V clip on the A roll: video + linked dialogue audio, one track. */
-  function pairedClip(a: Actor): { video: string; audio: string } {
-    const r = json<{ layers: Array<{ layer_id: string; linked: { audio_layer_id: string } }> }>(call(a, 'add_layers', { layers: [{ t_start_us: 0, t_end_us: 4_000_000, track_id: aRoll(a), content: { kind: 'video', media_id: VIDEO_WITH_SOUND, src_in_us: 0 } }] })).layers[0]!
-    return { video: r.layer_id, audio: r.linked.audio_layer_id }
-  }
-
-  it('moves the layer to a brand-new track and returns that track id', () => {
-    const a = actorWithPool()
-    const { audio } = pairedClip(a)
-    const before = tracks(a).length
-    const newTrack = json<{ track: { track_id: string } }>(call(a, 'move_layers', { layer_ids: [audio], track_id: 'spawn' })).track.track_id
-    expect(tracks(a).length).toBe(before + 1)
-    const lane = tracks(a).find((t) => t.id === newTrack)
-    expect(lane?.layers.map((l) => l.id)).toEqual([audio])
-    // The layer moved; it was not re-created, so downstream ids still resolve.
-    expect(layerCount(a)).toBe(2)
-  })
-
-  it('keeps the A/V link alive — the lift is a lane change, not an unlink', () => {
-    const a = actorWithPool()
-    const { video, audio } = pairedClip(a)
-    json<{ track: { track_id: string } }>(call(a, 'move_layers', { layer_ids: [audio], track_id: 'spawn' }))
-    const links = root(a.snapshot()).links
-    expect(links.length).toBe(1)
-    expect([...links[0].members].sort()).toEqual([video, audio].sort())
-  })
-
-  it('lifts only the seed: the video stays on its track', () => {
-    const a = actorWithPool()
-    const { video, audio } = pairedClip(a)
-    const newTrack = json<{ track: { track_id: string } }>(call(a, 'move_layers', { layer_ids: [audio], track_id: 'spawn' })).track.track_id
-    expect(tracks(a).find((t) => t.id === aRoll(a))?.layers.map((l) => l.id)).toEqual([video])
-    expect(tracks(a).find((t) => t.id === newTrack)?.layers.map((l) => l.id)).toEqual([audio])
   })
 })
 
@@ -283,11 +245,5 @@ describe('jump_to', () => {
     expect(layerCount(a)).toBe(3)
     a.unlockHistory()
     expect(call(a, 'jump_to', { op_id: seed }).ok).toBe(true)
-  })
-})
-
-describe('checkpoints over MCP', () => {
-  it('create and restore only: listing is project://history, deleting is the History panel', () => {
-    for (const gone of ['list_checkpoints', 'delete_checkpoint', 'set_history_lock', 'dry_run']) expect(MCP_TOOL_DEFS.some((d) => d.name === gone), gone).toBe(false)
   })
 })

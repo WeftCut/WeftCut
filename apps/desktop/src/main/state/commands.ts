@@ -7,24 +7,12 @@
 
 import { roleTokens, styleText } from '../taste/apply'
 import type { Tokens } from '../taste/schema'
-import type { LayerParams, Project, Rgba } from './model'
+import type { LayerParams, Project } from './model'
 import { textParamsDefault } from './mutations/add'
 import { videoClipParams, audioParams, imageOverlayParams, mediaExtent } from './mutations/media'
 import { McpArgError, parseGraphicRoleOpt, parseRgba, parseNumOpt, parseStr, parseStrOpt } from './mcp-commands'
 import { staticPosition } from '../../shared/position'
-
-/** 6-color palette cycled by layer index. */
-const DEMO_PALETTE: Rgba[] = [
-  { r: 96, g: 165, b: 250, a: 255 },
-  { r: 244, g: 114, b: 182, a: 255 },
-  { r: 74, g: 222, b: 128, a: 255 },
-  { r: 251, g: 191, b: 36, a: 255 },
-  { r: 167, g: 139, b: 250, a: 255 },
-  { r: 248, g: 113, b: 113, a: 255 },
-]
-export function demoColor(idx: number): Rgba {
-  return DEMO_PALETTE[idx % DEMO_PALETTE.length]
-}
+import { DEFAULT_IMAGE_DURATION_US, FALLBACK_MEDIA_DURATION_US, MIN_IMAGE_DURATION_US } from '../../shared/tuning'
 
 /** Default color layer: BLACK at composition size. */
 export function prodColorParams(a: Record<string, unknown>, comp: { width: number; height: number }): LayerParams {
@@ -68,13 +56,12 @@ export function prodTextParams(a: Record<string, unknown>, comp: { width: number
   return params
 }
 
-/** Image layer span: still→3s, animated→duration_us. */
+/** Image layer span: a still takes the default, an animated image its own duration. */
 function imageLayerSpanUs(metadata: { duration_us: number | null; video?: { nb_frames?: number | null } | null }): number {
-  const STILL = 3_000_000
   const multiFrame = (metadata.video?.nb_frames ?? 0) > 1
   const d = metadata.duration_us
-  if (d != null && d > 0 && (multiFrame || d >= 500_000)) return d
-  return STILL
+  if (d != null && d > 0 && (multiFrame || d >= MIN_IMAGE_DURATION_US)) return d
+  return DEFAULT_IMAGE_DURATION_US
 }
 
 export interface MediaLayerResult {
@@ -95,7 +82,7 @@ export function prodMediaLayer(
   const mediaId = parseStr(a.mediaId, 'mediaId')
   const item = project.media_pool[mediaId]
   if (!item) throw new Error(`media not found in pool: ${mediaId}`)
-  const totalSrc = (item.metadata.duration_us as number | null | undefined) ?? 2_000_000
+  const totalSrc = (item.metadata.duration_us as number | null | undefined) ?? FALLBACK_MEDIA_DURATION_US
   switch (item.kind) {
     case 'Video': {
       const autoPair = item.metadata.audio != null && project.settings.auto_pair_audio_on_import
@@ -266,7 +253,6 @@ export const PRODUCTION_OPS = new Set<string>([
   'retime_layers', 'set_preserve_pitch',
   'add_track', 'update_layer',
   'add_color_layer', 'add_text_layer', 'add_media_layer', 'paste_layer',
-  'add_demo_color_layer', 'add_demo_text_layer',
   // Remaining mechanical + meta channels
   'move_layer', 'move_layers', 'move_layers_to_new_track', 'restack_layer', 'trim_layer', 'delete_layers', 'ripple_delete_layers', 'ripple_delete_gap', 'ripple_delete_part', 'remove_media', 'paste_layers', 'set_layers_enabled', 'split_layer_linked',
   'links_create', 'links_dissolve',

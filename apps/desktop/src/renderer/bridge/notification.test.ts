@@ -1,14 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isPermissionGranted, requestPermission, sendNotification } from './notification'
+import { sendNotification } from './notification'
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('notification bridge', () => {
-  it('grants permission trivially (single-user desktop app)', async () => {
-    expect(await isPermissionGranted()).toBe(true)
-    expect(await requestPermission()).toBe('granted')
-  })
-
   it('forwards a notification via the native capability, not the Rust dispatcher', () => {
     const send = vi.fn().mockResolvedValue(undefined)
     const invoke = vi.fn()
@@ -21,8 +16,19 @@ describe('notification bridge', () => {
   })
 
   it('swallows a rejected send (best-effort)', () => {
-    const send = vi.fn().mockRejectedValue(new Error('no Notification support'))
+    // The send is fire-and-forget, so "swallowed" means a rejection handler is
+    // attached to the promise it returns (`catch` goes through `then`).
+    const rejection = Promise.reject(new Error('no Notification support'))
+    const onRejected: unknown[] = []
+    const then = rejection.then.bind(rejection)
+    rejection.then = ((fulfilled, rejected) => { onRejected.push(rejected); return then(fulfilled, rejected) }) as typeof rejection.then
+    // A plain function, not vi.fn: a mock subscribes to the promises it returns
+    // to record how they settled, which would handle the rejection itself.
+    let sends = 0
+    const send = () => { sends += 1; return rejection }
     vi.stubGlobal('window', { api: { notification: { send }, backend: { invoke: vi.fn() } } })
     expect(() => sendNotification({ title: 'x' })).not.toThrow()
+    expect(sends).toBe(1)
+    expect(onRejected.some(handler => typeof handler === 'function')).toBe(true)
   })
 })

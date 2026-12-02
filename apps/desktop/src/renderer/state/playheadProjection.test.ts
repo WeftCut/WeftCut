@@ -350,9 +350,11 @@ describe("a locked render target", () => {
     expect(playheadTimeUs()).toBe(0);
   });
 
+  // Parked inside the placement, so a zero emit is the engine reporting the
+  // target's first frame, not its floor, and must still move the film there.
   it("still writes the film's moment when the target genuinely reads zero", () => {
     setPreviewRenderTarget(G1);
-    setPlayheadTimeUs(2 * S);
+    setPlayheadTimeUs(3 * S);
 
     setPlayheadFromPreview(0);
 

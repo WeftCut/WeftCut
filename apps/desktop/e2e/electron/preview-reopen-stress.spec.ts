@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { launchApp, newProject, importAndPlaceMedia, invokeCmd, tmpDir } from './helpers/driver'
+import { hardwareGate, hardwareEnvironmentGate } from './helpers/hardwareGate'
 
 // The committed gate for the rule that a WebGPU device dies with its Application
 // (docs/notes/electron-chromium-behavior.md, Chromium 152 WebGPU stall):
@@ -18,8 +19,9 @@ import { launchApp, newProject, importAndPlaceMedia, invokeCmd, tmpDir } from '.
 // Lane per platform, like preview-hw-color / preview-hw-conformance: d3d11va on
 // Windows (the shared-texture path where the freeze was first found),
 // videotoolbox on macOS, nvdec/vaapi on Linux. Each leg pins its lane with
-// WEFTCUT_FORCE_HW_LANE and SKIPS CLEANLY when that lane did not engage on this
-// machine, so one spec covers every host with no per-machine config.
+// WEFTCUT_FORCE_HW_LANE and skips only on affirmative unavailability (the
+// shared hardware gate, helpers/hardwareGate.ts); a lane that fails or falls
+// back fails the leg, so one spec covers every host with no per-machine config.
 //
 // Opt-in through WEFTCUT_DECODE_E2E: it needs a VITE_WEFTCUT_E2E=1 build,
 // the native-decode addon and an engaged HW-decode lane. Hosted Macs can run
@@ -144,16 +146,27 @@ async function expectHardwareBound(
   return p
 }
 
-/// Play for `ms` and require the ring's newest PTS to advance.
-async function expectFramesAdvance(page: Page, layerId: string, ms: number, where: string) {
+/// Play until the ring's newest PTS advances past where it stood, then pause.
+async function expectFramesAdvance(page: Page, layerId: string, where: string) {
   const before = (await probe(page, layerId))?.ringLastPtsUs ?? -1
   await page.evaluate(() => (window as unknown as { __weftcutTest: { transportPlay(): void } }).__weftcutTest.transportPlay())
-  await page.waitForTimeout(ms)
-  await page.evaluate(() => (window as unknown as { __weftcutTest: { transportPause(): void } }).__weftcutTest.transportPause())
-  const after = (await probe(page, layerId))?.ringLastPtsUs ?? -1
-  expect(after, `${where}: frames did not advance during playback (before=${before} after=${after})`).toBeGreaterThan(before)
+  let after = before
+  try {
+    await expect
+      .poll(async () => (after = (await probe(page, layerId))?.ringLastPtsUs ?? -1), {
+        timeout: 30_000,
+        message: `${where}: frames did not advance during playback (before=${before})`,
+      })
+      .toBeGreaterThan(before)
+  } finally {
+    await page.evaluate(() => (window as unknown as { __weftcutTest: { transportPause(): void } }).__weftcutTest.transportPause())
+  }
   return { before, after }
 }
+
+/// The pid of the app's GPU process, or null while it has none.
+const gpuPid = (app: ElectronApplication): Promise<number | null> =>
+  app.evaluate(({ app }) => app.getAppMetrics().find((m) => m.type === 'GPU')?.pid ?? null)
 
 async function closeWithin(app: ElectronApplication, ms: number, where: string) {
   const t0 = Date.now()
@@ -168,44 +181,53 @@ async function closeWithin(app: ElectronApplication, ms: number, where: string) 
 interface Harness {
   app: ElectronApplication
   page: Page
-  layerId: string
   rendererErrors: string[]
-  engaged: boolean
 }
 
-/// Launch, place the fixture on the given lane, and bind the first frame — or
-/// report `engaged: false` when the lane did not come up on this machine, so the
-/// caller can skip cleanly (preview-hw-conformance model) rather than fail.
-async function setupHardwareSession(lane: HwLane, where: string): Promise<Harness> {
-  const { app, page } = await launchApp({ env: { WEFTCUT_FORCE_HW_LANE: lane } })
-  const rendererErrors: string[] = []
-  page.on('console', (m) => {
-    if (m.type() === 'error' || m.type() === 'warning') rendererErrors.push(`[${m.type()}] ${m.text()}`)
+function launchHarness(lane: HwLane): Promise<Harness> {
+  return launchApp({ env: { WEFTCUT_FORCE_HW_LANE: lane } }).then(({ app, page }) => {
+    const rendererErrors: string[] = []
+    page.on('console', (m) => {
+      if (m.type() === 'error' || m.type() === 'warning') rendererErrors.push(`[${m.type()}] ${m.text()}`)
+    })
+    page.on('pageerror', (e) => rendererErrors.push(`[pageerror] ${String(e)}`))
+    return { app, page, rendererErrors }
   })
-  page.on('pageerror', (e) => rendererErrors.push(`[pageerror] ${String(e)}`))
+}
 
+/// Place the fixture on the pinned lane and wait until a lane (hardware or the
+/// software fallback) has bound the seeked frame, then hand the evidence to the
+/// shared hardware gate: it skips only on affirmative unavailability and fails
+/// on a failed probe, a fallback or a lane that is not the pinned one
+/// (preview-hw-conformance model). Returns the placed layer.
+async function setupHardwareSession(h: Harness, lane: HwLane, where: string): Promise<string> {
+  const { app, page } = h
+  await hardwareEnvironmentGate(app, page, lane, 'h264')
   await newProject(page, { parentFolder: tmpDir('weftcut-reopen-stress-'), name: `reopen-${lane}-${Date.now()}`, canvas: CANVAS })
   const after = (await invokeCmd(page, 'app_settings_set', { patch: { decode_engine: 'ffmpeg' } })) as { decode_engine: string }
   expect(after.decode_engine).toBe('ffmpeg')
   const { layerId, kind } = await importAndPlaceMedia(page, { mediaAbsPath: H264 })
   expect(kind).toBe('Video')
 
-  // Clean-skip when the pinned lane did not engage: probe once, and only assert
-  // the reopen invariants when the hardware path is actually live.
   await expect
     .poll(() => resourceGen(page), { timeout: 30_000, message: `${where}: preview bridge never registered` })
     .not.toBeNull()
-  await seek(page, 500_000)
-  let p: Probe | null = null
+  const targetUs = 500_000
   await expect
     .poll(async () => {
-      await seek(page, 500_000).catch(() => {})
-      p = await probe(page, layerId)
-      return p?.sourceKind ?? 'no-probe'
-    }, { timeout: 30_000 })
-    .not.toBe('no-probe')
-  const engaged = p !== null && (p as Probe).sourceKind === 'native-gpu' && (p as Probe).hwLane === lane
-  return { app, page, layerId, rendererErrors, engaged }
+      // A seek issued while the transport is still opening is dropped
+      // silently: re-issue it until a frame is bound. The returned state is
+      // what a timeout reports.
+      await seek(page, targetUs).catch(() => {})
+      const p = await probe(page, layerId)
+      if (!p) return 'no-probe'
+      if (p.sourceKind !== 'native-gpu' && p.sourceKind !== 'sw') return `lane=${p.sourceKind}`
+      if (!p.spriteBound || p.ringLastPtsUs === null || p.ringLastPtsUs < targetUs) return `ring=${p.ringLastPtsUs} bound=${p.spriteBound}`
+      return 'bound'
+    }, { timeout: 90_000, message: `${where}: no lane bound the seeked frame` })
+    .toBe('bound')
+  await hardwareGate(page, layerId, lane, 'h264')
+  return layerId
 }
 
 test.describe('Preview reopen + GPU-crash stress on the hardware lane', () => {
@@ -217,11 +239,11 @@ test.describe('Preview reopen + GPU-crash stress on the hardware lane', () => {
 
     test(`reopen stress: ${REOPEN_ROUNDS}× close/reopen Preview with a live ${lane} ${transport} session @serial`, async () => {
       test.setTimeout(300_000)
-      const h = await setupHardwareSession(lane, 'reopen')
-      const { app, page, layerId } = h
+      const h = await launchHarness(lane)
+      const { app, page } = h
       const rounds: string[] = []
       try {
-        test.skip(!h.engaged, `${lane} did not engage on this machine — lane unavailable`)
+        const layerId = await setupHardwareSession(h, lane, 'reopen')
         let gen = await resourceGen(page)
         for (let i = 1; i <= REOPEN_ROUNDS; i++) {
           const t0 = Date.now()
@@ -244,7 +266,7 @@ test.describe('Preview reopen + GPU-crash stress on the hardware lane', () => {
           const bOpen = await budget(page)
           rounds.push(`round ${i}: ${Date.now() - t0} ms, lane=${p.hwLane} ring=${p.ringSize} sessions=${bOpen.sessions.used}/${bOpen.sessions.max}`)
         }
-        await expectFramesAdvance(page, layerId, 2_000, 'after reopen stress')
+        await expectFramesAdvance(page, layerId, 'after reopen stress')
       } finally {
         for (const r of rounds) console.log('[reopen-stress] ' + r)
         const closeMs = await closeWithin(app, 30_000, 'reopen stress')
@@ -255,15 +277,16 @@ test.describe('Preview reopen + GPU-crash stress on the hardware lane', () => {
 
     test(`GPU-process crash under a live ${lane} session: app survives, Preview reopen recovers the lane @serial`, async () => {
       test.setTimeout(300_000)
-      const h = await setupHardwareSession(lane, 'gpucrash')
-      const { app, page, layerId } = h
+      const h = await launchHarness(lane)
+      const { app, page } = h
       try {
-        test.skip(!h.engaged, `${lane} did not engage on this machine — lane unavailable`)
+        const layerId = await setupHardwareSession(h, lane, 'gpucrash')
         // Lane selection precedes asynchronous session startup and workspace
         // source swaps. Measure playback only once a real frame has arrived,
         // just as the reopen loop does before its playback assertion.
         await expectHardwareBound(page, layerId, lane, 500_000, 45_000, 'before crash')
-        await expectFramesAdvance(page, layerId, 1_000, 'before crash')
+        await expectFramesAdvance(page, layerId, 'before crash')
+        const gpuBefore = await gpuPid(app)
 
         // Crash the GPU process from a hidden window; observe child-process-gone.
         const gone = (await app.evaluate(
@@ -298,7 +321,15 @@ test.describe('Preview reopen + GPU-crash stress on the hardware lane', () => {
         // The app must be alive on both sides.
         expect(await page.evaluate(() => 1 + 1)).toBe(2)
         expect(await app.evaluate(() => typeof process.pid)).toBe('number')
-        await page.waitForTimeout(2_000)
+        // Recover only once Chromium has relaunched the GPU process.
+        if (crashed) {
+          await expect
+            .poll(async () => {
+              const pid = await gpuPid(app)
+              return pid !== null && pid !== gpuBefore
+            }, { timeout: 30_000, message: `no new GPU process after the crash (was ${gpuBefore})` })
+            .toBe(true)
+        }
 
         // User-level recovery: close + reopen Preview, then the hardware lane
         // must come back on the NEW GPU process and frames must flow.
@@ -308,7 +339,7 @@ test.describe('Preview reopen + GPU-crash stress on the hardware lane', () => {
           .toBe(0)
         await openPreviewPanel(page)
         await expectHardwareBound(page, layerId, lane, 900_000, 60_000, 'post-crash reopen')
-        const adv = await expectFramesAdvance(page, layerId, 2_000, 'post-crash playback')
+        const adv = await expectFramesAdvance(page, layerId, 'post-crash playback')
         console.log(`[reopen-stress] post-crash playback advanced ${adv.before} → ${adv.after}`)
         expect(crashed, 'the GPU process was not actually crashed — this run did not test context loss').toBe(true)
       } finally {

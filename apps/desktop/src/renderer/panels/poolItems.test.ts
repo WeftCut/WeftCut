@@ -108,6 +108,8 @@ describe("group pool items", () => {
         durationUs: 2_000_000,
         refCount: 2,
       },
+      // An orphan, placed nowhere: reported as zero rather than omitted,
+      // because that card is what keeps it reachable.
       {
         kind: "group",
         id: "comp-b",
@@ -135,23 +137,6 @@ describe("group pool items", () => {
     expect(groupsOf(summary).map((g) => [g.id, g.refCount])).toEqual([
       ["comp-a", 1],
       ["comp-b", 1],
-    ]);
-  });
-
-  it("reports an orphan as zero rather than omitting it — that card is what keeps it reachable", () => {
-    // The whole project, with the one Group clip deleted.
-    const summary = summaryFixture({
-      root: { tracks: [trackWith("track-1", [])] },
-      groups: [compositionFixture({ id: "comp-a", duration_us: 2_000_000 })],
-    });
-    expect(groupsOf(summary)).toEqual([
-      {
-        kind: "group",
-        id: "comp-a",
-        name: "Group 1",
-        durationUs: 2_000_000,
-        refCount: 0,
-      },
     ]);
   });
 

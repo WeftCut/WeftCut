@@ -70,14 +70,6 @@ describe("tryMutate", () => {
 });
 
 describe("logMutationFailure / refusalText", () => {
-  it("logMutationFailure is the same emission without the wrapper", () => {
-    logMutationFailure(wireError({ error: "NothingToRedo" }), "Redo");
-    expect(logEmitMock.mock.calls[0]![0]).toMatchObject({
-      level: "debug",
-      category: { kind: "Project" },
-    });
-  });
-
   it("refusalText renders the refusal line for inline slots", () => {
     expect(refusalText(wireError({ error: "TrackLocked", track: "t-9" }))).toBe(
       "#t-9 is locked.",

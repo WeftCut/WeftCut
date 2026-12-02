@@ -53,16 +53,22 @@ describe("TileEngine", () => {
     const disposed: number[][] = [];
     const { producer, resolve } = makeProducer({ dispose: (v) => disposed.push(v) });
     engine.register(producer);
-    // budget 1000 bytes; each [.. x 80] = 640 bytes. Two fit? 1280 > 1000 -> evict first.
-    const big = Array.from({ length: 80 }, (_, i) => i);
+    // Budget 1000 bytes and 400 bytes a tile: two fit, the third evicts one.
+    const tile = () => Array.from({ length: 50 }, (_, i) => i);
+    const [v0, v1, v2] = [tile(), tile(), tile()];
     const k0: TileKey = { mediaId: "m", kind: "test", lod: 0, index: 0 };
     const k1: TileKey = { mediaId: "m", kind: "test", lod: 0, index: 1 };
-    engine.request(k0); resolve("0:0", big); await Promise.resolve();
-    engine.get(k0); // touch
-    engine.request(k1); resolve("0:1", big); await Promise.resolve();
-    expect(engine.get(k1)?.state).toBe("ready");
-    expect(engine.get(k0)).toBeUndefined(); // evicted
-    expect(disposed.length).toBe(1);
+    const k2: TileKey = { mediaId: "m", kind: "test", lod: 0, index: 2 };
+    engine.request(k0); resolve("0:0", v0); await Promise.resolve();
+    engine.request(k1); resolve("0:1", v1); await Promise.resolve();
+    // k0 is the older insert; the touch makes k1 the least recently used.
+    engine.get(k0);
+    engine.request(k2); resolve("0:2", v2); await Promise.resolve();
+    expect(engine.get(k1)).toBeUndefined();
+    expect(engine.get(k0)?.state).toBe("ready");
+    expect(engine.get(k2)?.state).toBe("ready");
+    expect(disposed).toHaveLength(1);
+    expect(disposed[0]).toBe(v1);
   });
 
   it("invalidateMedia drops that media's entries for the kind", async () => {

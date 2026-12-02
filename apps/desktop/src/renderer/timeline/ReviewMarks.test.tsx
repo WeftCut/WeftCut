@@ -223,7 +223,10 @@ describe("Review focus on the editor timeline", () => {
     useAgentActivity.setState((s) => ({ snapshot: { ...s.snapshot!, tacks: [tack({ end_t_us: null })] } }));
     const { container } = renderTimeline();
     act(() => selectTack("t1"));
+    // One line per lane, and the ring on the clip it follows, before the switch.
+    expect(washes(container)).toHaveLength(2);
     expect(washes(container).every((w) => w.dataset.point === "true" && w.style.width === "")).toBe(true);
+    expect(outlines(container)).toEqual({ edited: "tack" });
     act(() => useAgentActivity.setState({ reviewOverlay: false }));
     expect(washes(container)).toHaveLength(0);
     expect(q(container, '[data-testid="review-focus-outline"]')).toHaveLength(0);
@@ -354,6 +357,27 @@ describe("Review focus on the editor timeline", () => {
     expect(viewport.scrollLeft + viewport.clientWidth).toBeGreaterThan(left + width);
     expect(usePlayheadStore.getState()).toBe(playhead);
   });
+
+  it("a focused change dims every other clip; a press elsewhere on the lanes ends the focus, one on its clip keeps it", () => {
+    const { container } = renderTimeline();
+    const dimmed = () => q(container, '[data-testid="review-spotlight-dim"]').map((d) => d.closest<HTMLElement>("[data-layer-id]")!.dataset.layerId).sort();
+    expect(dimmed()).toEqual([]);
+    act(() => selectChange("Layer:moved"));
+    expect(dimmed()).toEqual(["added", "edited", "group-clip", "shifted"]);
+    // A tack's focus or a hover dims nothing.
+    act(() => useReviewFocus.setState({ focus: null, hover: { kind: "change", source: "review", id: "Layer:moved" } }));
+    expect(dimmed()).toEqual([]);
+    act(() => useReviewFocus.setState({ hover: null }));
+    act(() => selectChange("Layer:moved"));
+    fireEvent.pointerDown(q(container, '[data-layer-id="moved"]')[0]!);
+    expect(useReviewFocus.getState().focus).toEqual({ kind: "change", source: "review", id: "Layer:moved" });
+    fireEvent.pointerDown(q(container, '[data-layer-id="added"]')[0]!);
+    expect(useReviewFocus.getState().focus).toBeNull();
+    expect(dimmed()).toEqual([]);
+    act(() => selectChange("Layer:moved"));
+    fireEvent.pointerDown(q(container, '[data-testid="track-lane"]')[0]!);
+    expect(useReviewFocus.getState().focus).toBeNull();
+  });
 });
 
 describe("Changed ranges on the ruler", () => {
@@ -463,6 +487,7 @@ describe("Pure change marks", () => {
     expect(useAgentActivity.getState().tab).toBe('changes');
     expect(useReviewFocus.getState().focus).toEqual({ kind: 'change', source: 'review', id: 'Layer:edited' });
     act(() => selectChange('Layer:gone'));
+    expect(cuts()).toHaveLength(2);
     expect(cuts().every(m => m.dataset.recede === 'true')).toBe(true);
     act(() => useAgentActivity.setState({ reviewOverlay: false }));
     expect(cuts()).toHaveLength(0);
@@ -471,26 +496,6 @@ describe("Pure change marks", () => {
     expect(cuts()).toHaveLength(2);
     act(() => { useReview.getState().apply({ ...view, version: { ...view.version, revision: 3 }, unreviewed: [] }); });
     expect(cuts()).toHaveLength(0);
-  });
-  it("a focused change dims every other clip; a press elsewhere on the lanes ends the focus, one on its clip keeps it", () => {
-    const { container } = renderTimeline();
-    const dimmed = () => q(container, '[data-testid="review-spotlight-dim"]').map((d) => d.closest<HTMLElement>("[data-layer-id]")!.dataset.layerId).sort();
-    expect(dimmed()).toEqual([]);
-    act(() => selectChange("Layer:moved"));
-    expect(dimmed()).toEqual(["added", "edited", "group-clip", "shifted"]);
-    // A tack's focus or a hover dims nothing.
-    act(() => useReviewFocus.setState({ focus: null, hover: { kind: "change", source: "review", id: "Layer:moved" } }));
-    expect(dimmed()).toEqual([]);
-    act(() => useReviewFocus.setState({ hover: null }));
-    act(() => selectChange("Layer:moved"));
-    fireEvent.pointerDown(q(container, '[data-layer-id="moved"]')[0]!);
-    expect(useReviewFocus.getState().focus).toEqual({ kind: "change", source: "review", id: "Layer:moved" });
-    fireEvent.pointerDown(q(container, '[data-layer-id="added"]')[0]!);
-    expect(useReviewFocus.getState().focus).toBeNull();
-    expect(dimmed()).toEqual([]);
-    act(() => selectChange("Layer:moved"));
-    fireEvent.pointerDown(q(container, '[data-testid="track-lane"]')[0]!);
-    expect(useReviewFocus.getState().focus).toBeNull();
   });
   it("keeps the original pixel clustering and midpoint at each zoom", () => {
     const at = (tUs: number) => ({ changeId: `c${tUs}`, layerId: 'l', compositionId: ROOT_ID, trackId: 'track-1', tUs, kind: 'trim' as const });

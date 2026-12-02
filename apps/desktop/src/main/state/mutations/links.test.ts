@@ -32,9 +32,13 @@ describe('link read-side helpers', () => {
   it('layerIdSet collects all layer ids', () => {
     const p = withTwo(); expect([...layerIdSet(root(p))].sort()).toEqual(['a', 'b'])
   })
-  it('checkLinkLock: unlinked anchor is a no-op', () => {
-    const p = withTwo(); root(p).links = []
-    expect(() => checkLinkLock(root(p), 'a', ['a', 'b'])).not.toThrow()
+  it('checkLinkLock: unlinked anchor is a no-op, even when a touched layer or its track is locked', () => {
+    const layerLocked = withTwo(); root(layerLocked).links = []
+    root(layerLocked).tracks[0].layers[1].locked = true // 'b' locked
+    expect(() => checkLinkLock(root(layerLocked), 'a', ['a', 'b'])).not.toThrow()
+    const trackLocked = withTwo(); root(trackLocked).links = []
+    root(trackLocked).tracks[0].locked = true
+    expect(() => checkLinkLock(root(trackLocked), 'a', ['a', 'b'])).not.toThrow()
   })
   it('checkLinkLock throws LinkLockedMember when a touched member is layer-locked', () => {
     const p = withTwo(); root(p).tracks[0].layers[1].locked = true // 'b' locked

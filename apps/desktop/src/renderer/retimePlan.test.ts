@@ -110,10 +110,11 @@ describe('retime plans validate the entire final layout', () => {
   const pair = () => [clip('a', 0, 1_500_000), clip('b', 1_000_000, 2_000_000)];
 
   it('preserves valid transition overlap when the incoming clip changes duration', () => {
-    const edits = success(rate(pair(), ['b'], 1, 2, [transition]));
-    expect(edits[0]!.t_end_us).toBe(3_000_000);
-    expect(transition.duration_us).toBe(500_000);
-    expect(transition.extended_us).toBe(200_000);
+    const [a, b] = pair();
+    const edit = success(rate([a!, b!], ['b'], 1, 2, [transition]))[0]!;
+    expect(edit.t_end_us).toBe(3_000_000);
+    const overlap = Math.min(a!.t_end_us, edit.t_end_us) - Math.max(a!.t_start_us, edit.t_start_us);
+    expect(overlap).toBe(transition.duration_us);
   });
 
   it('refuses changed outgoing overlap, including when both participants are selected', () => {
@@ -123,10 +124,19 @@ describe('retime plans validate the entire final layout', () => {
   });
 
   it('checks final transition geometry, not an intermediate sequential layout', () => {
-    const clips = [clip('a', 0, 1_500_000), clip('b', 1_000_000, 3_000_000)];
-    const forward = rate(clips, ['a', 'b'], 1, 1, [transition]);
-    expect(success(forward)).toHaveLength(2);
-    expect(rate(clips, ['b', 'a'], 1, 1, [transition])).toEqual(forward);
+    // At rate 1/2, a grows to 0-3 s and b (0.25 s of content at rate 1/4)
+    // shrinks to 1-1.5 s: the final overlap stays 0.5 s. Retiming a alone first
+    // would leave a 1 s overlap, which the transition refuses.
+    const clips = [
+      clip('a', 0, 1_500_000),
+      clip('b', 1_000_000, 2_000_000, { timing: contentTiming(exactTime(100_000), exactTime(350_000), exactTime(1, 4)) }),
+    ];
+    const forward = rate(clips, ['a', 'b'], 1, 2, [transition]);
+    expect(success(forward).map((e) => [e.layer_id, e.t_start_us, e.t_end_us])).toEqual([
+      ['a', 0, 3_000_000],
+      ['b', 1_000_000, 1_500_000],
+    ]);
+    expect(rate(clips, ['b', 'a'], 1, 2, [transition])).toEqual(forward);
   });
 });
 

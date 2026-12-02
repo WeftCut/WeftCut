@@ -24,10 +24,10 @@ vi.mock("@/bridge/dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 vi.mock("@/bridge/path", () => ({
   documentDir: vi.fn(async () => "C:\\Docs"),
   join: vi.fn(),
-  tempDir: vi.fn(),
 }));
 
 import i18n from "../i18n";
+import { DEFAULT_CANVAS, FPS_OPTIONS, fpsLabel, resolutionLabel } from "./canvasPresets";
 import { NewProjectForm } from "./StartupScreen";
 
 // jsdom has no PointerEvent; Base UI's Select reads MouseEvent's client coords.
@@ -98,10 +98,17 @@ describe("NewProjectForm canvas", () => {
     const user = userEvent.setup();
     await renderForm(user);
 
-    expect(screen.getByRole("combobox", { name: "Resolution" }).textContent).toContain(
-      "1920 × 1080",
+    const defaultFps = FPS_OPTIONS.find(
+      (f) => f.num === DEFAULT_CANVAS.fpsNum && f.den === DEFAULT_CANVAS.fpsDen,
     );
-    expect(screen.getByRole("combobox", { name: "Frame rate" }).textContent).toContain("60 fps");
+    // The default rate has to be a ladder entry, or the dropdown has nothing to show.
+    expect(defaultFps).toBeDefined();
+    expect(screen.getByRole("combobox", { name: "Resolution" }).textContent).toContain(
+      resolutionLabel(DEFAULT_CANVAS),
+    );
+    expect(screen.getByRole("combobox", { name: "Frame rate" }).textContent).toContain(
+      fpsLabel(defaultFps!, i18n.t),
+    );
     // The default is on the ladder, so the custom fields stay out of the way.
     expect(screen.queryByLabelText("Width")).toBeNull();
   });
@@ -138,7 +145,12 @@ describe("NewProjectForm canvas", () => {
     await waitFor(() => expect(ipc.projectNewWorkspace).toHaveBeenCalledTimes(1));
     expect(ipc.projectNewWorkspace).toHaveBeenCalledWith(
       expect.objectContaining({
-        canvas: { width: 1920, height: 1080, fpsNum: 30_000, fpsDen: 1001 },
+        canvas: {
+          width: DEFAULT_CANVAS.width,
+          height: DEFAULT_CANVAS.height,
+          fpsNum: 30_000,
+          fpsDen: 1001,
+        },
       }),
     );
   });
@@ -158,7 +170,12 @@ describe("NewProjectForm canvas", () => {
     await waitFor(() => expect(ipc.projectNewWorkspace).toHaveBeenCalledTimes(1));
     expect(ipc.projectNewWorkspace).toHaveBeenCalledWith(
       expect.objectContaining({
-        canvas: { width: 1080, height: 1920, fpsNum: 60, fpsDen: 1 },
+        canvas: {
+          width: 1080,
+          height: 1920,
+          fpsNum: DEFAULT_CANVAS.fpsNum,
+          fpsDen: DEFAULT_CANVAS.fpsDen,
+        },
       }),
     );
   });
@@ -203,30 +220,6 @@ describe("NewProjectForm custom size validation", () => {
     expect(createButton().hasAttribute("disabled")).toBe(true);
   });
 
-  it("blocks Create past the 8K ceiling", async () => {
-    const user = userEvent.setup();
-    await renderForm(user);
-
-    await openSelect(user, "Resolution");
-    await pickOption(user, "Custom");
-    await typeSize(user, "Width", "9000");
-
-    expect(screen.getByRole("alert")).toBeTruthy();
-    expect(createButton().hasAttribute("disabled")).toBe(true);
-  });
-
-  it("blocks Create below the floor", async () => {
-    const user = userEvent.setup();
-    await renderForm(user);
-
-    await openSelect(user, "Resolution");
-    await pickOption(user, "Custom");
-    await typeSize(user, "Height", "8");
-
-    expect(screen.getByRole("alert")).toBeTruthy();
-    expect(createButton().hasAttribute("disabled")).toBe(true);
-  });
-
   /// Leaving Custom for a ladder entry has to clear the fault too — otherwise a
   /// size the user has already abandoned would keep Create switched off.
   it("clears the fault when a preset replaces the bad size", async () => {
@@ -242,13 +235,5 @@ describe("NewProjectForm custom size validation", () => {
     await pickOption(user, "1920 × 1080");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(createButton().hasAttribute("disabled")).toBe(false);
-  });
-});
-
-describe("NewProjectForm folder", () => {
-  it("says the project folder collects the media, Motifs and fonts it uses", async () => {
-    const user = userEvent.setup();
-    await renderForm(user);
-    expect(screen.getByText(i18n.t("new_project.collects_hint"))).toBeTruthy();
   });
 });

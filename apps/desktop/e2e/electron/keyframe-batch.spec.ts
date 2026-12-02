@@ -413,8 +413,12 @@ test.describe("keyframe batch gestures — the pointer and the keys agree", () =
       expect(t2).toBeLessThan(frameUs(60));
       expect(t1).toBeGreaterThan(t0);
       expect(t1).toBeLessThan(t2);
-      expect((t1 - t0) / (t2 - t0)).toBeGreaterThan(0.45);
-      expect((t1 - t0) / (t2 - t0)).toBeLessThan(0.55);
+      // k1 sat at the span's middle, so it stays there: each key is snapped to
+      // the nearest frame after the multiply, putting t1 within half a frame of
+      // its scaled time and t2 / 2 within a quarter, plus a microsecond of grid
+      // rounding.
+      const frame = 1_000_000 * FPS_DEN / FPS_NUM;
+      expect(Math.abs(t1 - t2 / 2)).toBeLessThanOrEqual(0.75 * frame + 1);
       for (const t of [t0, t1, t2]) expect(onGrid(t)).toBe(true);
       expect(after.history.len).toBe(before.history.len + 1);
     } finally {

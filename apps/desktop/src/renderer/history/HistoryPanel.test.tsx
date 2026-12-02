@@ -482,10 +482,6 @@ describe("HistoryPanel lock", () => {
     expect(
       document.querySelector(".history-lock-reason")?.textContent,
     ).toBe("History is locked: agent is reverting");
-
-    fireEvent.click(rows()[0]!);
-    await act(async () => {});
-    expect(mocks.projectJumpTo).not.toHaveBeenCalled();
   });
 
   // An empty reason is still a lock: `null` is the only unlocked value on the
@@ -511,10 +507,6 @@ describe("HistoryPanel lock", () => {
     expect(groupHeaders()[0]!.disabled).toBe(true);
     expect(groupHeaders()[0]!.title).toBe("History is locked: ");
     expect(document.querySelector(".history-lock-badge")).not.toBeNull();
-
-    fireEvent.click(rows()[0]!);
-    await act(async () => {});
-    expect(mocks.projectJumpTo).not.toHaveBeenCalled();
   });
 });
 

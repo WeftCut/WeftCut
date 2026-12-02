@@ -45,6 +45,7 @@ beforeEach(() => {
   registerGizmoProbe(probe);
 });
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   clearGizmoProbe(probe);
   useTextEditingStore.setState({ layerId: null, closingPointerStamp: null });
@@ -133,9 +134,12 @@ describe("in-preview text editing", () => {
     expect(updateLayerParams).toHaveBeenCalledExactlyOnceWith("title", { kind: "Text", content: "" });
   });
 
-  it("does not create history for unchanged text or write on project unmount", () => {
-    const { input, unmount } = setup();
+  it("does not create history for unchanged text or write on project unmount", async () => {
+    const { input, onDone, unmount } = setup();
     fireEvent.blur(input);
+    // The deferred blur has run its finish: the session closed without a write.
+    await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+    expect(updateLayerParams).not.toHaveBeenCalled();
     unmount();
     const next = setup();
     fireEvent.change(next.input, { target: { value: "Unsaved" } });
@@ -183,7 +187,8 @@ describe("in-preview text editing", () => {
   // same pointerdown reaches the editor's own listener. A blur that closed the
   // editor synchronously would take that listener with it and the press would
   // go unstamped — so the blur's close is deferred past the press.
-  it("lets the press that blurred it stamp itself before the blur closes it", async () => {
+  it("lets the press that blurred it stamp itself before the blur closes it", () => {
+    vi.useFakeTimers();
     const { input, onDone } = setup();
     fireEvent.blur(input);
     expect(onDone).not.toHaveBeenCalled();
@@ -192,7 +197,7 @@ describe("in-preview text editing", () => {
     expect(onDone).toHaveBeenCalledOnce();
     expect(consumesPointerDown(press)).toBe(true);
     // The deferred blur finds the session finished and closes nothing twice.
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    act(() => { vi.runOnlyPendingTimers(); });
     expect(onDone).toHaveBeenCalledOnce();
   });
 

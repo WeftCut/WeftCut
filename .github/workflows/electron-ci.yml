@@ -416,7 +416,7 @@ jobs:
       # The fixture suite's one real encode: the shot fixture is re-measured with
       # the editor's own scene filter and held to the cut times and scores its
       # manifest records. It runs HERE and not only in `checks` because this leg
-      # has a real ffmpeg on PATH (the `checks` job stages LGPL DLLs only, so the
+      # has a real ffmpeg on PATH (the `checks` job puts none there, so the
       # test skips there) and because it runs on all three OSes — which is the
       # only way the recipe's cross-OS determinism is measured rather than
       # argued. The other tests in the file inject their ffmpeg and cost nothing.
@@ -890,13 +890,27 @@ jobs:
         working-directory: .
         run: npm ci
 
-      # Nothing here shells out to ffmpeg, but the unit suite does dlopen it:
+      # The unit suite reads both ffmpeg trees, and each reader SKIPS without
+      # its tree, so a missing one loses tests silently instead of reddening.
+      # The sidecar: src/main/audioFx/graph.ffmpeg.test.ts runs the audio-effect
+      # graphs through resources/ffmpeg/win/ffmpeg.exe, found by path. It stays
+      # off PATH, so the build-script step below still skips its one encode.
+      # Both pairs restore + fetch only, no save: the e2e legs own these keys
+      # (see there for the split restore/save rationale) and one fewer racer on
+      # each is free.
+      - name: Restore ffmpeg cache
+        uses: actions/cache/restore@v6
+        with:
+          path: apps/desktop/resources/ffmpeg
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('apps/desktop/scripts/fetch-ffmpeg.mjs') }}
+
+      - name: Fetch ffmpeg
+        run: npm run ffmpeg:fetch
+
+      # The LGPL set is dlopened, not run:
       # src/main/export-decode-native.integration.test.ts loads the decode addon,
-      # which resolves the libav family through resources/ffmpeg-lgpl/win/bin.
-      # That loader degrades to `mod = null` on any failure and the suite SKIPS,
-      # so without this tree those tests disappear silently instead of reddening.
-      # Restore + fetch only, no save: the e2e legs own this key (see there for
-      # the split restore/save rationale) and one fewer racer on it is free.
+      # which resolves the libav family through resources/ffmpeg-lgpl/win/bin
+      # and degrades to `mod = null` on any failure.
       - name: Restore ffmpeg-lgpl cache
         uses: actions/cache/restore@v6
         with:
@@ -1149,7 +1163,7 @@ jobs:
           # weftcut-eval is the shared-math leaf; the snap cross-language golden
           # lives here now (it moved off the napi crate). Pure Rust, no napi
           # linkage, so it tests standalone. (Its wasm build is gated separately
-          # via the Linux `npm test` TS goldens, which run the same fixtures.)
+          # via the `checks` job's `npm test` TS goldens, which run the same fixtures.)
           cargo test -p weftcut-eval --manifest-path native/Cargo.toml
           cargo test -p weftcut-conversion --manifest-path native/Cargo.toml
           cargo test -p weftcut-reaper --manifest-path native/Cargo.toml

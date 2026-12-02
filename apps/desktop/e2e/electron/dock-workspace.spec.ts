@@ -1,5 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
+import { LAYOUT_MINIMUM_WINDOW } from "../../src/shared/layout-theme";
 import {
   dockPanel,
   dockTab,
@@ -12,6 +13,15 @@ import {
 } from "./helpers/driver";
 
 const CANVAS = { width: 640, height: 360, fpsNum: 30, fpsDen: 1 };
+
+/// The Quick Actions strip's pinned short axis, one button thick, as the
+/// active layout theme resolved it (`--layout-strip-thickness`, layoutTheme.ts).
+const stripThicknessPx = (page: Page): Promise<number> =>
+  page.evaluate(() =>
+    parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--layout-strip-thickness")),
+  );
+/// Sub-pixel slack for a box Dockview positions with fractional coordinates.
+const SUBPIXEL = 0.5;
 
 const EDITING_WORKSPACE_ID = "editing";
 
@@ -126,7 +136,7 @@ test("built-in Editing workspace docks every default Panel at NLE proportions", 
     // The Quick Actions strip is a fixed-width full-height edge bar: it sits
     // beside the body branch, so it spans the Timeline row as well as the
     // editor row.
-    expect(geometry.strip.width).toBeLessThan(80);
+    expect(geometry.strip.width).toBeLessThanOrEqual((await stripThicknessPx(page)) + SUBPIXEL);
     expect(ratio(geometry.strip.height, geometry.workspace.height)).toBeCloseTo(1, 1);
     expect(geometry.strip.x).toBeLessThan(geometry.media.x);
 
@@ -171,7 +181,7 @@ test("built-in Editing workspace docks every default Panel at NLE proportions", 
     const minimumSize = await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]?.getMinimumSize(),
     );
-    expect(minimumSize).toEqual([960, 640]);
+    expect(minimumSize).toEqual([LAYOUT_MINIMUM_WINDOW.width, LAYOUT_MINIMUM_WINDOW.height]);
   } finally {
     await app.close();
   }
@@ -242,9 +252,10 @@ test("the Quick Actions grip drags the strip, which takes its axis from where it
     // keeps one button's HEIGHT, however tall the split it landed in. Polled,
     // not read once: the snap to thickness is a resize of its own, one pass
     // behind the drop — and the next gesture must aim at the settled layout.
+    const thickness = await stripThicknessPx(page);
     await expect
       .poll(async () => (await strip.boundingBox())?.height ?? Infinity)
-      .toBeLessThan(80);
+      .toBeLessThanOrEqual(thickness + SUBPIXEL);
 
     // Beside the Timeline instead of under it. The cell a side-by-side drop
     // yields is far wider than it is tall, and reading THAT as a row is the
@@ -256,15 +267,14 @@ test("the Quick Actions grip drags the strip, which takes its axis from where it
     await expect(grip).toHaveAttribute("data-orientation", "vertical");
     await expect
       .poll(async () => (await strip.boundingBox())?.width ?? Infinity)
-      .toBeLessThan(80);
+      .toBeLessThanOrEqual(thickness + SUBPIXEL);
     const beside = await strip.boundingBox();
     const timeline = await dockPanel(page, "timeline").boundingBox();
     if (!beside || !timeline) throw new Error("dock has no layout boxes");
-    expect(beside.width).toBeLessThan(80);
     expect(beside.x).toBeLessThan(timeline.x);
     // The Timeline keeps its row: a cap aimed at the bar's long axis would have
     // shrink-wrapped the whole row to the bar's thickness instead.
-    expect(timeline.height).toBeGreaterThan(80);
+    expect(timeline.height).toBeGreaterThan(thickness);
   } finally {
     await app.close();
   }
@@ -297,31 +307,64 @@ test("the Quick Actions bar's thickness resists the splitter beside it", async (
 
     const strip = dockPanel(page, "quick-actions");
     const media = dockPanel(page, "media");
-    /** The vertical sash nearest the bar's trailing edge — the one a user
-     *  reaching for "make this wider" would grab. */
-    const sashBesideStrip = () =>
-      page.evaluate(() => {
-        const bar = document
-          .querySelector('.weft-dock-panel[data-panel-kind="quick-actions"]')
+    /** The sash nearest the right edge (a vertical sash) or the bottom edge (a
+     *  horizontal one) of `kind`'s Panel. Beside the strip, the right one is
+     *  what a user reaching for "make this wider" would grab. */
+    const sashAt = (kind: string, edge: "right" | "bottom") =>
+      page.evaluate(({ kind, edge }) => {
+        const panel = document
+          .querySelector(`.weft-dock-panel[data-panel-kind="${kind}"]`)
           ?.getBoundingClientRect();
-        if (!bar) throw new Error("missing Quick Actions strip");
+        if (!panel) throw new Error(`missing ${kind} Panel`);
+        const vertical = edge === "right";
+        const distance = (box: DOMRect) =>
+          vertical ? Math.abs(box.x - panel.right) : Math.abs(box.y - panel.bottom);
         const nearest = [...document.querySelectorAll<HTMLElement>(".dv-sash")]
           .map((element) => ({
             box: element.getBoundingClientRect(),
             disabled: element.classList.contains("dv-disabled"),
           }))
-          .filter((sash) => sash.box.height > sash.box.width)
-          .sort(
-            (a, b) =>
-              Math.abs(a.box.x - bar.right) - Math.abs(b.box.x - bar.right),
-          )[0];
-        if (!nearest) throw new Error("no vertical sash in the grid");
+          .filter((sash) =>
+            vertical ? sash.box.height > sash.box.width : sash.box.width > sash.box.height,
+          )
+          .sort((a, b) => distance(a.box) - distance(b.box))[0];
+        if (!nearest) throw new Error(`no ${vertical ? "vertical" : "horizontal"} sash in the grid`);
+        // The midpoint of the part on screen: a row whose minimums exceed the
+        // window overflows past its right edge, and so do its sashes.
+        const { box } = nearest;
+        const mid = (start: number, end: number, limit: number) =>
+          (Math.max(start, 0) + Math.min(end, limit)) / 2;
         return {
-          x: nearest.box.x + nearest.box.width / 2,
-          y: nearest.box.y + nearest.box.height / 2,
+          x: mid(box.left, box.right, window.innerWidth),
+          y: mid(box.top, box.bottom, window.innerHeight),
           disabled: nearest.disabled,
         };
-      });
+      }, { kind, edge });
+    const sashBesideStrip = () => sashAt("quick-actions", "right");
+    const haul = async (sash: { x: number; y: number }, delta: { dx?: number; dy?: number }) => {
+      await page.mouse.move(sash.x, sash.y);
+      await page.mouse.down();
+      await page.mouse.move(sash.x + (delta.dx ?? 0), sash.y + (delta.dy ?? 0), { steps: 12 });
+      await page.mouse.up();
+    };
+    /** A haul on a sash that may move moves it. Run after a haul on the
+     *  strip's sash, it proves the gesture reaches the grid and that the
+     *  earlier one was processed before the reads. The control needs room at
+     *  `LAYOUT_MINIMUM_WINDOW`: Dockview disables a sash whose both sides sit
+     *  at their minimums (panelRegistry.ts), and a disabled control fails for
+     *  the window's size, not for the strip. */
+    const hauledSashMoves = async (kind: string, edge: "right" | "bottom") => {
+      const panel = dockPanel(page, kind);
+      const size = async () => {
+        const box = (await panel.boundingBox())!;
+        return edge === "right" ? box.width : box.height;
+      };
+      const before = await size();
+      const sash = await sashAt(kind, edge);
+      expect(sash.disabled, "the control sash is enabled").toBe(false);
+      await haul(sash, edge === "right" ? { dx: 60 } : { dy: 60 });
+      await expect.poll(size).toBeGreaterThan(before);
+    };
 
     // Settled baseline: a full-height bar of one button's width, and Dockview
     // reporting the splitter against it as unable to move.
@@ -331,23 +374,21 @@ test("the Quick Actions bar's thickness resists the splitter beside it", async (
     const before = await strip.boundingBox();
     const mediaBefore = await media.boundingBox();
     if (!before || !mediaBefore) throw new Error("dock has no layout boxes");
-    expect(before.width).toBeLessThan(80);
+    expect(before.width).toBeLessThanOrEqual((await stripThicknessPx(page)) + SUBPIXEL);
 
-    // Haul the splitter a third of the window to the right.
-    const sash = await sashBesideStrip();
-    await page.mouse.move(sash.x, sash.y);
-    await page.mouse.down();
-    await page.mouse.move(sash.x + 400, sash.y, { steps: 12 });
-    await page.mouse.up();
+    // Haul the splitter a third of the window to the right. Control: Media's
+    // right edge, in a three-column row whose minimums fit the minimum window.
+    await haul(await sashBesideStrip(), { dx: 400 });
+    await hauledSashMoves("media", "right");
 
     // Nothing moved: not the bar, and not the column it would have stolen from.
+    // (The control haul moved only Media's right edge.)
     const after = await strip.boundingBox();
     const mediaAfter = await media.boundingBox();
     if (!after || !mediaAfter) throw new Error("dock has no layout boxes");
     expect(after.width).toBe(before.width);
     expect(after.x).toBe(before.x);
     expect(mediaAfter.x).toBe(mediaBefore.x);
-    expect(mediaAfter.width).toBe(mediaBefore.width);
 
     // Same haul again, but after pulling a Panel OUT of a shared group — the
     // one drag whose source tab is destroyed by its own drop. The browser then
@@ -356,11 +397,12 @@ test("the Quick Actions bar's thickness resists the splitter beside it", async (
     await dragDockTab(page, dockTab(page, "attribute"), media, "left");
     await expect.poll(async () => (await sashBesideStrip()).disabled).toBe(true);
 
-    const reseated = await sashBesideStrip();
-    await page.mouse.move(reseated.x, reseated.y);
-    await page.mouse.down();
-    await page.mouse.move(reseated.x + 400, reseated.y, { steps: 12 });
-    await page.mouse.up();
+    // Control: the split under Playhead. The drop made the editor row four
+    // columns, whose minimum widths exceed the minimum window, so no sash in
+    // that row is sure to move. The Group under Playhead holds the larger
+    // share of its column, so hauling the split down shrinks the side with room.
+    await haul(await sashBesideStrip(), { dx: 400 });
+    await hauledSashMoves("playhead", "bottom");
 
     const afterTabMove = await strip.boundingBox();
     if (!afterTabMove) throw new Error("strip has no layout box");

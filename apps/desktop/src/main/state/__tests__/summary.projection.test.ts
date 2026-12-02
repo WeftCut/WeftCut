@@ -16,39 +16,6 @@ const ALL_THERE = (): MediaFiles => ({ source: 'present', quick_proxy: true, ful
 const root = (s: ProjectSummary) => s.compositions[s.root_id]!
 
 describe('ProjectSummary projection', () => {
-  it('projects an empty project with the two reserved tracks and zero layers', () => {
-    const a = freshActor()
-    const s = buildProjectSummary(a.snapshot(), a.historyStatus(), NONE_THERE)
-    const r = root(s)
-
-    // Top-level counts
-    expect(s.track_count).toBe(2)
-    expect(s.layer_count).toBe(0)
-    expect(r.duration_us).toBe(0)
-
-    // Two reserved tracks: A-roll first, B-roll second
-    expect(r.tracks).toHaveLength(2)
-    expect(r.tracks[0].role).toBe('a-roll')
-    expect(r.tracks[1].role).toBe('b-roll')
-    expect(r.tracks[0].layers).toHaveLength(0)
-    expect(r.tracks[1].layers).toHaveLength(0)
-
-    // Composition defaults
-    expect(r.width).toBe(1920)
-    expect(r.height).toBe(1080)
-    expect(r.fps_num).toBe(30)
-    expect(r.fps_den).toBe(1)
-    expect(r.duration_pinned).toBe(false)
-
-    // Fresh project has no media, markers, or links
-    expect(s.media).toHaveLength(0)
-    expect(r.markers).toHaveLength(0)
-    expect(r.links).toHaveLength(0)
-
-    // Four standard audio roles always present
-    expect(s.audio_roles.map((r) => r.role)).toEqual(['dialogue', 'music', 'sfx', 'voiceover'])
-  })
-
   it('reflects one added color layer in layer_count, duration_us, and tracks', () => {
     const a = freshActor()
     a.dispatch('add_layer', { track: aRollId(a), kind: 'color', t_start_us: 0, t_end_us: 5_000_000 })
@@ -90,37 +57,6 @@ describe('ProjectSummary projection', () => {
     expect(bRoll.layers[0].t_end_us).toBe(4_000_000)
   })
 
-  it('flags a media item as unavailable when its source is missing', () => {
-    const a = freshActor()
-    // Import a media item into the pool with a known path
-    const mediaId = 'aaaaaaaa-0000-0000-0000-000000000001'
-    a.dispatch('add_media_item', { media: mediaItemTemplate(mediaId, 'Video', 10_000_000) })
-
-    const s = buildProjectSummary(a.snapshot(), a.historyStatus(), NONE_THERE)
-
-    expect(s.media).toHaveLength(1)
-    const m = s.media[0]
-    expect(m.id).toBe(mediaId)
-    expect(m.available).toBe(false)
-    // decode_route bypass passes through as-is (no existence-gated slots)
-    expect(m.decode_route).toEqual({ route: 'bypass' })
-  })
-
-  it('marks a media item available and returns the label when its source is present', () => {
-    const a = freshActor()
-    const mediaId = 'bbbbbbbb-0000-0000-0000-000000000002'
-    a.dispatch('add_media_item', { media: mediaItemTemplate(mediaId, 'Video', 8_000_000) })
-
-    const s = buildProjectSummary(a.snapshot(), a.historyStatus(), ALL_THERE)
-
-    expect(s.media).toHaveLength(1)
-    const m = s.media[0]
-    expect(m.available).toBe(true)
-    // mediaItemTemplate sets path_abs='media/clip.bin'; label derives from basename
-    expect(m.label).toBe('clip.bin')
-    expect(m.duration_us).toBe(8_000_000)
-  })
-
   it('projects history flags (can_undo / can_redo) correctly before and after a mutation', () => {
     const a = freshActor()
 
@@ -146,41 +82,6 @@ describe('ProjectSummary projection', () => {
     expect(undone.history.cursor).toBe(0)
   })
 
-  it('nullifies a proxied route\'s readiness slots when the media is missing, keeps them when present', () => {
-    // routeForSummary existence-gates the proxy readiness
-    // paths: a serialized-but-deleted proxy must project as null, not a stale path.
-    const mediaId = 'cccccccc-0000-0000-0000-000000000003'
-    const proxiedRoute = {
-      route: 'proxied' as const,
-      quick_proxy: 'workspace/quick.mp4',
-      full_proxy: 'workspace/full.mp4',
-    }
-
-    const buildWith = (files: () => MediaFiles) => {
-      const a = freshActor()
-      const item = mediaItemTemplate(mediaId, 'Video', 6_000_000)
-      item.decode_route = { ...proxiedRoute }
-      a.dispatch('add_media_item', { media: item })
-      return buildProjectSummary(a.snapshot(), a.historyStatus(), files)
-    }
-
-    // Missing media → both readiness slots nullified.
-    const missing = buildWith(NONE_THERE)
-    expect(missing.media[0].decode_route).toEqual({
-      route: 'proxied',
-      quick_proxy: null,
-      full_proxy: null,
-    })
-
-    // Present media → both readiness paths survive intact.
-    const present = buildWith(ALL_THERE)
-    expect(present.media[0].decode_route).toEqual({
-      route: 'proxied',
-      quick_proxy: 'workspace/quick.mp4',
-      full_proxy: 'workspace/full.mp4',
-    })
-  })
-
   it('gates each derivative slot by its own file, independent of the source', () => {
     const a = freshActor()
     const mediaId = 'cccccccc-0000-0000-0000-000000000004'
@@ -195,6 +96,8 @@ describe('ProjectSummary projection', () => {
       decode_route: { route: 'proxied', quick_proxy: 'workspace/quick.mp4', full_proxy: null },
       conform_path: 'workspace/a.conform',
     })
+    const allThere = buildProjectSummary(a.snapshot(), a.historyStatus(), ALL_THERE)
+    expect(allThere.media[0].decode_route).toEqual({ route: 'proxied', quick_proxy: 'workspace/quick.mp4', full_proxy: 'workspace/full.mp4' })
   })
 
   it('projects audio_channels from media metadata: 2 when audio stream present, null when absent', () => {

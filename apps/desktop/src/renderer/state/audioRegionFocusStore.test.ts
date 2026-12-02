@@ -10,10 +10,6 @@ import {
 describe("audioRegionFocusStore", () => {
   beforeEach(() => useAudioRegionFocusStore.setState({ mounted: [] }));
 
-  it("starts with no focused card", () => {
-    expect(regionFocus()).toBeNull();
-  });
-
   it("claims and releases the band", () => {
     setRegionFocus({ layerId: "L1", effectId: "E1" });
     expect(regionFocus()).toEqual({ layerId: "L1", effectId: "E1" });

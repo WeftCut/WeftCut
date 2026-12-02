@@ -34,21 +34,26 @@ test('shell:open is wired (no missing-handler error)', async () => {
   // blocks on the session bus and app.close() then hangs the same way.
   test.skip(process.platform === 'linux' && !!process.env.CI, 'xdg-open wedges app quit on headless Linux runners')
   const { app, page } = await launchApp()
-
-  // shell:open of a non-existent path is handled (openPath returns an error
-  // string → handler rejects). The rejection must NOT be the missing-handler
-  // error — that's what proves it's wired natively rather than detouring to Rust.
-  const shellErr = await page.evaluate(async () => {
-    try {
-      await (window as any).api.shell.open('Z:/weftcut/definitely/not/real')
-      return 'resolved'
-    } catch (e) {
-      return String(e)
+  try {
+    // shell:open of a non-existent path is handled (openPath returns an error
+    // string → handler rejects). The rejection must NOT be the missing-handler
+    // error — that's what proves it's wired natively rather than detouring to Rust.
+    const shellErr = await page.evaluate(async () => {
+      try {
+        await (window as any).api.shell.open('Z:/weftcut/definitely/not/real')
+        return 'resolved'
+      } catch (e) {
+        return String(e)
+      }
+    })
+    expect(shellErr).not.toContain('No handler registered')
+    // macOS and Windows report a missing path, and the handler throws it: the
+    // call reached the opener. Not Linux, where openPathRobust counts an
+    // xdg-open still running after its wait as success.
+    if (process.platform !== 'linux') {
+      expect(shellErr, 'the opener\'s error, thrown by the handler').toContain('Error invoking remote method \'shell:open\'')
     }
-  })
-  expect(shellErr).not.toContain('No handler registered')
-
-  await app.close()
+  } finally { await app.close() }
 })
 
 test('notification:send is wired (no missing-handler error)', async () => {
@@ -79,12 +84,13 @@ test('metrics.get() returns a live process-tree snapshot from app.getAppMetrics(
     cpu_percent: number; rss_bytes: number; process_count: number; logical_cores: number
   }
   // A running Electron app always has >=1 process and a real RSS — no 1s warmup,
-  // no null. cpu_percent is whole-machine %.
+  // no null. cpu_percent is whole-machine %, 0–100 (src/main/metrics.ts): a
+  // per-core sum would cross 100 on a busy multi-core start.
   expect(stats.process_count).toBeGreaterThanOrEqual(1)
   expect(stats.rss_bytes).toBeGreaterThan(0)
   expect(stats.logical_cores).toBeGreaterThan(0)
   expect(stats.cpu_percent).toBeGreaterThanOrEqual(0)
-  expect(stats.cpu_percent).toBeLessThanOrEqual(100 * stats.logical_cores)
+  expect(stats.cpu_percent).toBeLessThanOrEqual(100)
 
   await app.close()
 })

@@ -18,8 +18,10 @@ const PAYLOAD = {
 describe("audioRegionArmStore", () => {
   beforeEach(() => useAudioRegionArmStore.setState({ armed: null }));
 
+  // Read from the store's own initializer: the `beforeEach` reset above would
+  // otherwise be the state under test.
   it("starts disarmed", () => {
-    expect(armedRegionSelect()).toBeNull();
+    expect(useAudioRegionArmStore.getInitialState().armed).toBeNull();
   });
 
   // The gesture commits straight from this payload, so every field the drag

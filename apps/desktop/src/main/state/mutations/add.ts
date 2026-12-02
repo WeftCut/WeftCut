@@ -20,8 +20,8 @@ export function colorParams(color: Rgba, width: number, height: number): LayerPa
     height: authoredExtentPx('height', height),
   }
 }
-/** THE default Text params — `prodTextParams` and `add_demo_text_layer` both
- *  delegate here. Three factories each naming their own family is how the
+/** THE default Text params — `prodTextParams` and the actor's `add_layer` arm
+ *  both delegate here. Three factories each naming their own family is how the
  *  bundled-font determinism guarantee stopped holding on the default authoring
  *  path, so there is one (ADR 0049).
  *

@@ -113,16 +113,6 @@ describe('handleCallTool — every route answers a refusal as an isError result'
     expect(Array.isArray(out.structuredContent.options)).toBe(true)
   })
 
-  it('a hybrid arm that throws a CommandError JSON gets the same mapper every table tool gets', async () => {
-    // remove_pauses on a layer that does not exist: the hybrid resolves the
-    // subject first and throws — the thrown text must NOT reach the agent as a
-    // raw JSON struct.
-    const ts = tsHostStub({ compute: { detectPauses: vi.fn(async () => ({ pauses: [], noise_floor_db: null, peaks_source: 'raw' })) } })
-    const out = asErr(await handleCallTool(fakeBackend(), () => ts, 'remove_pauses', { layer_id: NOWHERE }))
-    expect(out.content[0].text).not.toMatch(/^\{/)
-    expect(out.content[0].text).toContain(NOWHERE)
-  })
-
   it('a hybrid whose args miss the TS def\'s parser is refused before any compute runs', async () => {
     const ts = tsHostStub()
     const out = asErr(await handleCallTool(fakeBackend(), () => ts, 'remove_pauses', { layer_id: 'not-a-uuid' }))
@@ -165,12 +155,6 @@ describe('handleCallTool — every route answers a refusal as an isError result'
     expect(out.structuredContent.code).toBe('invalid_params')
   })
 
-  it('a bare-core call (no host) still answers a refusal as a result', async () => {
-    const backend = fakeBackend(async () => '{"ok":false,"error":{"code":"invalid_params","message":"stub"}}')
-    const out = asErr(await handleCallTool(backend, () => null, 'synthesize_speech', { text: 'hi', voice: 'alloy' }))
-    expect(out.content[0].text).toBe('stub')
-  })
-
   it('the preview capture failing is a result too', async () => {
     // A catalogued id, so the refusal comes from the CAPTURE and not from the
     // unknown-id check that now precedes it.
@@ -211,6 +195,9 @@ describe('the routes with no parser of their own are still gated', () => {
     const host = tsHostStub({ compute: { detectPauses: vi.fn(async () => { throw new Error('the layer check comes first') }) } })
     const out = asErr(await handleCallTool(fakeBackend(), () => host, 'remove_pauses', { layer_id: NOWHERE }))
     expect(out.structuredContent.code).toBe('invalid_params')
+    // The hybrid's refusal reaches the agent as the mapper's sentence, never as a raw JSON struct.
+    expect(out.content[0].text).not.toMatch(/^\{/)
+    expect(out.content[0].text).toContain(NOWHERE)
     expect(out.content[0].text).toContain('project://tracks')
   })
 

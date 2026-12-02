@@ -255,7 +255,7 @@ describe("resize", () => {
     expect(heights).toEqual([PARAMS_MIN_HEIGHT_PX, PARAMS_MAX_HEIGHT_PX, 321]);
   });
 
-  it("clampParamsHeight is total over hostile input", () => {
+  it("clampParamsHeight keeps both bounds and clamps a far-below height to the minimum", () => {
     expect(clampParamsHeight(-1e9)).toBe(PARAMS_MIN_HEIGHT_PX);
     expect(clampParamsHeight(PARAMS_MIN_HEIGHT_PX)).toBe(PARAMS_MIN_HEIGHT_PX);
     expect(clampParamsHeight(PARAMS_MAX_HEIGHT_PX)).toBe(PARAMS_MAX_HEIGHT_PX);

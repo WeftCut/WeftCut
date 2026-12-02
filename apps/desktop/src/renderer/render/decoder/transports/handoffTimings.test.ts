@@ -77,8 +77,11 @@ describe("HandoffTimings", () => {
   // forced releases early in a long session would scroll out of sight.
   it("keeps the peak queue depth, forced-wait count and spin total as maxima", () => {
     const t = new HandoffTimings(4);
-    for (let i = 0; i < 9; i++) {
-      t.record(read(), fenced(), health({ waitMs: 5, pendingPeak: 3, forcedWaits: 2, forcedWaitMsTotal: 41 }));
+    // The high sample comes first and then scrolls out of the four-frame window
+    // behind lower ones: only a kept maximum still reports it.
+    t.record(read(), fenced(), health({ waitMs: 5, pendingPeak: 3, forcedWaits: 2, forcedWaitMsTotal: 41 }));
+    for (let i = 0; i < 5; i++) {
+      t.record(read(), fenced(), health({ waitMs: 5, pendingPeak: 1, forcedWaits: 1, forcedWaitMsTotal: 10 }));
     }
     const s = t.summary()!;
     expect(s.n).toBe(4);

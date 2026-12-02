@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PERFORMANCE_DEFAULTS } from './performance-settings';
-import { automaticPerformanceBudgets, DEFAULT_PERFORMANCE_POLICY, patchPerformancePolicy, readPerformancePolicy, resolvePerformancePolicy } from './performance-policy';
+import { PERFORMANCE_BUDGET_FIELDS } from './performance-budgets';
+import { automaticPerformanceBudgets, BASELINE_BUDGETS, DEFAULT_PERFORMANCE_POLICY, patchPerformancePolicy, readPerformancePolicy, resolvePerformancePolicy } from './performance-policy';
 import { PLAYBACK_CALIBRATION, playbackCalibrationRecommendation } from './playback-calibration';
 
 const test = playbackCalibrationRecommendation(PLAYBACK_CALIBRATION.counts.map(count => ({ count, status: count <= 5 ? 'pass' : 'slow', reasons: [] })))!;
@@ -8,16 +9,18 @@ const test = playbackCalibrationRecommendation(PLAYBACK_CALIBRATION.counts.map(c
 describe('performance intent', () => {
   it('preserves the complete shipping baseline rather than reducing it to a standard tier', () => {
     expect(resolvePerformancePolicy(DEFAULT_PERFORMANCE_POLICY, 32768).performance).toEqual(PERFORMANCE_DEFAULTS);
-    expect(automaticPerformanceBudgets(32768)).toEqual({ cache_mib: 1728, gpu_buffer_mib: 416 });
+    expect(automaticPerformanceBudgets(32768)).toEqual(BASELINE_BUDGETS);
     expect(automaticPerformanceBudgets()).toEqual(automaticPerformanceBudgets(NaN));
-    expect(automaticPerformanceBudgets(4096)).toEqual({ cache_mib: 512, gpu_buffer_mib: 416 });
+    expect(automaticPerformanceBudgets(4096)).toEqual({
+      cache_mib: PERFORMANCE_BUDGET_FIELDS.cache_mib.min, gpu_buffer_mib: BASELINE_BUDGETS.gpu_buffer_mib,
+    });
   });
   it('overrides each resource independently and restores each to automatic', () => {
     let p = patchPerformancePolicy(DEFAULT_PERFORMANCE_POLICY, { cache_mib: 2304 });
     expect(p.gpu_buffer_mib).toBeNull();
     p = patchPerformancePolicy(p, { gpu_buffer_mib: 1024 });
     p = patchPerformancePolicy(p, { cache_mib: null });
-    expect(resolvePerformancePolicy(p, 32768).budgets).toEqual({ cache_mib: 1728, gpu_buffer_mib: 1024 });
+    expect(resolvePerformancePolicy(p, 32768).budgets).toEqual({ cache_mib: BASELINE_BUDGETS.cache_mib, gpu_buffer_mib: 1024 });
   });
   it('does not infer throughput from memory or adopt an unselected test', () => {
     const p = { ...DEFAULT_PERFORMANCE_POLICY, gpu_buffer_mib: 8192 };

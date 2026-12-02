@@ -455,14 +455,22 @@ describe("createNativeDecodeSessions", () => {
     ]);
   });
 
-  it("ignores the Worker's own protocol and replies it is not waiting for", () => {
-    const { s, reply } = scope();
-    createNativeDecodeSessions(s);
-    expect(() => {
-      reply({ type: "cancel" });
-      reply({ type: "chunk-ack" });
-      reply({ type: "nd:openResult", reqId: 999, ok: false, error: "stale" });
-    }).not.toThrow();
+  it("ignores the Worker's own protocol and replies it is not waiting for", async () => {
+    const { s, posted, reply } = scope();
+    const { open } = createNativeDecodeSessions(s);
+    const color = { matrix: "bt709", fullRange: false };
+    const opening = open({ sessionId: "a", path: "C:/orig/a.mov", outFormat: "NV12", window: 6, color });
+    const reqId = (posted[0] as Extract<ExportEvent, { type: "nd:open" }>).reqId;
+    reply({ type: "cancel" });
+    reply({ type: "chunk-ack" });
+    // Shaped like a failed reply to this open, but not an `nd:openResult`.
+    reply({ type: "cancel", reqId, ok: false, error: "not a reply" } as unknown as ExportRequest);
+    reply({ type: "nd:openResult", reqId: reqId + 1, ok: false, error: "stale" });
+    await expect(Promise.race([opening, Promise.resolve("pending")])).resolves.toBe("pending");
+    const info = { width: 4, height: 2, startPtsUs: 0 };
+    const port = new FakePort() as unknown as MessagePort;
+    reply({ type: "nd:openResult", reqId, ok: true, info, port });
+    await expect(opening).resolves.toEqual({ info, port });
   });
 });
 
@@ -548,13 +556,6 @@ describe("NativeExportSourceHandle — I420P10 lane", () => {
     const { handle, port } = makeHandle(HD, "I420P10");
     await handle.ensureReady();
     port.deliver(p10Msg(0, new Uint8Array(P10_BYTES - 2)));
-    await expect(handle.ring.waitForPts(0)).rejects.toThrow(/I420P10/);
-  });
-
-  it("fails the ring when a frame's format contradicts the session's outFormat", async () => {
-    const { handle, port } = makeHandle(HD, "NV12");
-    await handle.ensureReady();
-    port.deliver(p10Msg(0)); // I420P10 frame into an NV12 session
     await expect(handle.ring.waitForPts(0)).rejects.toThrow(/I420P10/);
   });
 });

@@ -87,9 +87,8 @@ describe('macOS application menu template', () => {
     // the Edit menu's clipboard accelerators stay intact. Stripping one kills
     // the role outright (docs/notes/electron-chromium-behavior.md).
     const top = buildApplicationMenuTemplate({ projection: fullProjection(), dispatch: noop, appName: 'WeftCut' })
-      .map((i) => i.role)
-    expect(top).toContain('editMenu')
-    expect(top).toContain('windowMenu')
+    expect(top.find((i) => i.role === 'editMenu')).toEqual({ role: 'editMenu' })
+    expect(top.find((i) => i.role === 'windowMenu')).toEqual({ role: 'windowMenu' })
   })
 
   it('orders the bar the way macOS expects', () => {

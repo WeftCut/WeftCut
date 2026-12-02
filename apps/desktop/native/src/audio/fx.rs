@@ -745,16 +745,9 @@ mod tests {
             1,
             &pink_noise(-30.0, 30 * CONFORM_SAMPLE_RATE as usize, 0xC0FFEE),
         );
-        // Slow enough that the cancel lands mid-render: one afftdn pass runs
-        // ~300x realtime, so a stack of them brings 30 s well over a second.
-        let mut graph = String::from("[0:a]");
-        for i in 0..32 {
-            if i > 0 {
-                graph.push(',');
-            }
-            graph.push_str("afftdn=nr=1");
-        }
-        graph.push_str("[out]");
+        // `arealtime` paces the render at playback speed, so 30 s of input
+        // outlasts the cancel on any machine.
+        let graph = "[0:a]arealtime[out]".to_string();
 
         let key = "audio-fx-tests/cancel".to_string();
         let (bake_src, bake_dest) = (src.clone(), dest.clone());
@@ -935,26 +928,36 @@ mod tests {
         let a_pre = under_tone(&baked_a);
         let a_post = after_region(&baked_a);
         let b_pre = under_tone(&baked_b);
+        let b_post = after_region(&baked_b);
         eprintln!(
             "profile-engages residuals (dBFS): region {region_dbfs:.2}, nf {nf}, \
              raw 2-7s {raw_pre:.2}, A 2-7s {a_pre:.2}, A 11.2-11.9s {a_post:.2}, \
-             B 2-7s {b_pre:.2}"
+             B 2-7s {b_pre:.2}, B 11.2-11.9s {b_post:.2}"
         );
 
+        // "Engaged" means the stretch gets at least half the reduction the
+        // stage asks for (`nr` dB); the split is the stage's own setting, not
+        // a level measured on one ffmpeg build.
+        let engaged = nr as f64 / 2.0;
         assert!(
-            raw_pre - a_pre >= 6.0,
-            "the pre-roll must buy at least 6 dB before the region: \
-             raw {raw_pre:.2} -> A {a_pre:.2}"
+            raw_pre - a_pre >= engaged,
+            "the pre-roll must engage the profile before the region: \
+             raw {raw_pre:.2} -> A {a_pre:.2}, want >= {engaged} dB"
         );
         assert!(
-            (a_pre - a_post).abs() <= 1.5,
-            "a trained profile treats both stretches alike: \
-             A 2-7s {a_pre:.2} vs A 11.2-11.9s {a_post:.2}"
+            raw_pre - b_pre < engaged,
+            "sampling in place leaves the pre-region stretch untreated: \
+             raw {raw_pre:.2} -> B {b_pre:.2}, want < {engaged} dB"
         );
         assert!(
-            raw_pre - b_pre < 5.0,
-            "sampling in place leaves the pre-region stretch largely \
-             untreated: raw {raw_pre:.2} -> B {b_pre:.2}"
+            a_pre < b_pre,
+            "the pre-roll treats the pre-region more than sampling in place: \
+             A {a_pre:.2} vs B {b_pre:.2}"
+        );
+        assert!(
+            (a_pre - a_post).abs() < (b_pre - b_post).abs(),
+            "a profile trained up front treats both stretches more alike than \
+             one trained in place: A {a_pre:.2}/{a_post:.2} vs B {b_pre:.2}/{b_post:.2}"
         );
     }
 }

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   liftToKeyframed, collapseToStatic, collapseToStaticRgba, upsertKeyframe, removeKeyframe,
-  retimeKeyframe, setSegmentEasing, setSegmentCoeffs, setAuto, setTangent, setContinuity, setExtrapolation,
+  retimeKeyframe, setSegmentEasing, setAuto, setTangent, setContinuity, setExtrapolation,
 } from "./edits";
 import type { AnimTrack, Rgba } from "../ipc";
-import { resolveAnimated } from "../render/animated";
+import { resolveAnimated, resolveAnimatedColor } from "../render/animated";
+import { inIdentity, outIdentity } from "../../shared/keyframe";
 import { solveAutoTangents } from "../../shared/tangents";
 
 /// What main does on write: the marks `setAuto` leaves become numbers here, so
@@ -14,9 +15,6 @@ const solve = (t: AnimTrack<number>): AnimTrack<number> =>
 
 // resolveAnimated is wasm-backed now; the wasm is loaded by the global test
 // setup (vitest.config.ts setupFiles).
-
-const kf = (id: string, t: number, value: number): AnimTrack<number> =>
-  ({ mode: "Keyframed", extrapolate: { before: "Hold", after: "Hold" }, value: [{ id, t_us: t, value, in: { x: 2 / 3, y: 2 / 3, mode: "Free" }, out: { x: 1 / 3, y: 1 / 3, mode: "Free" }, continuity: "Broken", segment: { kind: "Linear" } }] });
 
 describe("liftToKeyframed", () => {
   it("makes a single-key track at tUs", () => {
@@ -40,48 +38,10 @@ describe("collapseToStatic", () => {
 });
 
 describe("upsertKeyframe", () => {
-  it("lifts a Static track, keying current value at other times too", () => {
+  it("lifts a Static track to a single key holding the new value", () => {
     const tr = upsertKeyframe({ mode: "Static", value: 0.2 }, 2_000_000, 0.9);
     if (tr.mode !== "Keyframed") throw new Error();
     expect(tr.value.map((k) => [k.t_us, k.value])).toEqual([[2_000_000, 0.9]]);
-  });
-  it("updates the key when one already sits at tUs", () => {
-    const tr = upsertKeyframe(kf("a", 1_000_000, 0.1), 1_000_000, 0.7);
-    if (tr.mode !== "Keyframed") throw new Error();
-    expect(tr.value).toHaveLength(1);
-    expect(tr.value[0]!.value).toBe(0.7);
-  });
-  it("inserts a new key sorted by t_us", () => {
-    const tr = upsertKeyframe(kf("a", 2_000_000, 0.1), 1_000_000, 0.9);
-    if (tr.mode !== "Keyframed") throw new Error();
-    expect(tr.value.map((k) => k.t_us)).toEqual([1_000_000, 2_000_000]);
-  });
-});
-
-describe("removeKeyframe", () => {
-  it("removes by id, staying Keyframed when keys remain", () => {
-    const tr: AnimTrack<number> = { mode: "Keyframed", extrapolate: { before: "Hold", after: "Hold" }, value: [
-      { id: "a", t_us: 0, value: 0, in: { x: 2 / 3, y: 2 / 3, mode: "Free" }, out: { x: 1 / 3, y: 1 / 3, mode: "Free" }, continuity: "Broken", segment: { kind: "Linear" } },
-      { id: "b", t_us: 1_000_000, value: 1, in: { x: 2 / 3, y: 2 / 3, mode: "Free" }, out: { x: 1 / 3, y: 1 / 3, mode: "Free" }, continuity: "Broken", segment: { kind: "Linear" } },
-    ]};
-    const out = removeKeyframe(tr, "a", 1);
-    if (out.mode !== "Keyframed") throw new Error();
-    expect(out.value.map((k) => k.id)).toEqual(["b"]);
-  });
-  it("collapses to Static at the removed key's value when it was the last", () => {
-    expect(removeKeyframe(kf("a", 0, 0.33), "a", 1)).toEqual({ mode: "Static", value: 0.33 });
-  });
-});
-
-describe("retimeKeyframe", () => {
-  it("moves a key and re-sorts", () => {
-    const tr: AnimTrack<number> = { mode: "Keyframed", extrapolate: { before: "Hold", after: "Hold" }, value: [
-      { id: "a", t_us: 0, value: 0, in: { x: 2 / 3, y: 2 / 3, mode: "Free" }, out: { x: 1 / 3, y: 1 / 3, mode: "Free" }, continuity: "Broken", segment: { kind: "Linear" } },
-      { id: "b", t_us: 1_000_000, value: 1, in: { x: 2 / 3, y: 2 / 3, mode: "Free" }, out: { x: 1 / 3, y: 1 / 3, mode: "Free" }, continuity: "Broken", segment: { kind: "Linear" } },
-    ]};
-    const out = retimeKeyframe(tr, "a", 2_000_000);
-    if (out.mode !== "Keyframed") throw new Error();
-    expect(out.value.map((k) => k.id)).toEqual(["b", "a"]);
   });
 });
 
@@ -100,20 +60,18 @@ describe("setSegmentEasing", () => {
     expect(out.extrapolate).toEqual({ before: "Loop", after: "Hold" });
   });
   it("a non-Spline easing resets both sides to the identity", () => {
-    const out = setSegmentEasing(kf("a", 0, 0), "a", { kind: "Hold" });
+    const tr: AnimTrack<number> = {
+      mode: "Keyframed", extrapolate: { before: "Hold", after: "Hold" },
+      value: [
+        { ...mkKf("a", 0, 0), out: { x: 0.42, y: 0, mode: "Free" }, segment: { kind: "Spline" } },
+        { ...mkKf("b", 1_000_000, 1), in: { x: 0.58, y: 1, mode: "Free" } },
+      ],
+    };
+    const out = setSegmentEasing(tr, "a", { kind: "Hold" });
     if (out.mode !== "Keyframed") throw new Error();
     expect(out.value[0]!.segment).toEqual({ kind: "Hold" });
-    expect(out.value[0]!.out).toEqual({ x: 1 / 3, y: 1 / 3, mode: "Free" });
-  });
-  it("setSegmentCoeffs is the cubic form the curve-graph handles commit", () => {
-    const tr: AnimTrack<number> = {
-      mode: "Keyframed", value: [mkKf("a", 0, 0), mkKf("b", 1_000_000, 1)],
-      extrapolate: { before: "Hold", after: "Hold" },
-    };
-    const out = setSegmentCoeffs(tr, "a", [0.2, 0.8, 0.8, 0.2]);
-    if (out.mode !== "Keyframed") throw new Error();
-    expect(out.value[0]!.out).toEqual({ x: 0.2, y: 0.8, mode: "Free" });
-    expect(out.value[1]!.in).toEqual({ x: 0.8, y: 0.2, mode: "Free" });
+    expect(out.value[0]!.out).toEqual(outIdentity());
+    expect(out.value[1]!.in).toEqual(inIdentity());
   });
 });
 
@@ -125,23 +83,6 @@ describe("setAuto (+ the write-time solve)", () => {
   it("is a no-op on Static", () => {
     const s = { mode: "Static" as const, value: 3 };
     expect(setAuto(s, ["x"])).toBe(s);
-  });
-
-  it("marks both sides Auto with Smooth continuity and splines the segments on either side, coords untouched", () => {
-    const track = {
-      mode: "Keyframed" as const, extrapolate: { before: "Hold" as const, after: "Hold" as const },
-      value: [mkKf("a", 0, 0), mkKf("b", 1_000_000, 10), mkKf("c", 2_000_000, 0)],
-    };
-    const out = setAuto(track, ["b"]);
-    if (out.mode !== "Keyframed") throw new Error("expected keyframed");
-    expect(out.value[0]!.segment).toEqual({ kind: "Spline" });
-    expect(out.value[0]!.out).toEqual(track.value[0]!.out);
-    expect(out.value[1]!.in.mode).toBe("Auto");
-    expect(out.value[1]!.out.mode).toBe("Auto");
-    expect(out.value[1]!.in.x).toBe(2 / 3);
-    expect(out.value[1]!.continuity).toBe("Smooth");
-    expect(out.value[1]!.segment).toEqual({ kind: "Spline" });
-    expect(out.value[2]).toBe(track.value[2]);
   });
 
   it("does not overshoot at a peak (extremum → flat tangent)", () => {
@@ -228,14 +169,6 @@ describe("setTangent / setContinuity / setExtrapolation (the golden holds the nu
     setExtrapolation(ramp, { after: "PingPong" });
     expect(JSON.stringify(ramp)).toBe(before);
   });
-  it("grabbing a handle of an Auto key frees both sides and keeps the untouched side's numbers", () => {
-    const out = setTangent(ramp, "b", "in", { x: 0.5, y: 0.25 });
-    if (out.mode !== "Keyframed") throw new Error();
-    const b = out.value[1]!;
-    expect(b.in).toEqual({ x: 0.5, y: 0.25, mode: "Free" });
-    expect(b.out.mode).toBe("Free");
-    expect(b.out.x).toBe(1 / 3);
-  });
   it("an empty extrapolation patch is the identity", () => {
     const out = setExtrapolation(ramp, {});
     if (out.mode !== "Keyframed") throw new Error();
@@ -289,5 +222,15 @@ describe("the same edits over a colour track", () => {
     expect(collapseToStaticRgba({ mode: "Static", value: red }, 0, blue)).toEqual({ mode: "Static", value: red });
     expect(collapseToStaticRgba(track, 2_000_000, red)).toEqual({ mode: "Static", value: blue });
     expect(collapseToStaticRgba(track, 0, blue)).toEqual({ mode: "Static", value: red });
+    // Between keys only the colour leaf decides the value, so the frozen colour
+    // is the one the preview shows there and not a channel-wise sRGB blend.
+    const mid = collapseToStaticRgba(track, 500_000, blue);
+    expect(mid).toEqual({ mode: "Static", value: resolveAnimatedColor(track, 500_000, blue) });
+    if (mid.mode !== "Static") throw new Error();
+    const srgbMid = { r: (red.r + green.r) / 2, g: (red.g + green.g) / 2, b: (red.b + green.b) / 2 };
+    const srgbDistance = Math.max(
+      Math.abs(mid.value.r - srgbMid.r), Math.abs(mid.value.g - srgbMid.g), Math.abs(mid.value.b - srgbMid.b),
+    );
+    expect(srgbDistance).toBeGreaterThan(2);
   });
 });

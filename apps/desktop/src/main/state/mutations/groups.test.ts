@@ -223,7 +223,7 @@ describe('applyGroupsCreate', () => {
     expect(() => validate(p)).not.toThrow()
   })
 
-  it('spawns a lane above when the Group span collides on the top former track, and prunes the emptied transient lane', () => {
+  it('spawns a lane above when the Group span collides on the top former track; without a collision the Group keeps the top former lane', () => {
     const gen = seededGen()
     const p = blankProject(gen, 't')
     const x = applyAddLayer(p, gen, root(p).tracks[0].id, color(), 0, S)
@@ -236,7 +236,7 @@ describe('applyGroupsCreate', () => {
     expect(trackOf(root(p), n)).toBe(1)
     expect(() => validate(p)).not.toThrow()
 
-    // A transient lane that only held members is emptied and goes.
+    // A top former lane that only held members is free once they leave, so the Group lands there.
     const q = blankProject(seededGen(), 't')
     const gen2 = seededGen(); gen2(); gen2(); gen2(); gen2()
     const lane = applyAddTrack(q, gen2, null)
@@ -250,6 +250,19 @@ describe('applyGroupsCreate', () => {
     const r3 = applyGroupsCreate(q, gen2, [r2.layerId, other], null)
     expect(root(q).tracks).toHaveLength(3)
     expect(trackOf(root(q), r3.layerId)).toBe(2)
+  })
+
+  it('prunes a transient former lane below the top one once its members leave', () => {
+    const gen = seededGen()
+    const p = blankProject(gen, 't')
+    const t3 = applyAddTrack(p, gen, null)
+    const t4 = applyAddTrack(p, gen, null)
+    const a = applyAddLayer(p, gen, t3, color(), 0, S)
+    const b = applyAddLayer(p, gen, t4, color(), S, 2 * S)
+    const r = applyGroupsCreate(p, gen, [a, b], null)
+    expect(root(p).tracks.map((t) => t.id)).not.toContain(t3)
+    expect(root(p).tracks.find((t) => t.id === t4)!.layers.map((l) => l.id)).toEqual([r.layerId])
+    expect(() => validate(p)).not.toThrow()
   })
 
   it('nests: a Group inside a Group validates, and a member that is itself a Group moves as one layer', () => {
@@ -470,33 +483,34 @@ describe('applyGroupsAddMembers', () => {
 })
 
 describe('applyGroupsUngroup', () => {
-  it('refuses a non-plain Group layer, naming the first non-plain field', () => {
+  it('refuses a non-plain Group layer, naming the first non-plain field and leaving the project untouched', () => {
     const { p, gen, v, w } = pair()
     const r = applyGroupsCreate(p, gen, [v, w], null)
+    const refusal = (q: Project, reason: string): void => {
+      const before = structuredClone(q)
+      expect(expectCmd(() => applyGroupsUngroup(q, gen, r.layerId))).toEqual({ error: 'GroupNotPlain', layer: r.layerId, reason })
+      expect(q).toEqual(before)
+    }
 
     const moved = structuredClone(p)
     ;(layerOf(root(moved), r.layerId).params as CompositionRefParams).transform.position.x = { mode: 'Static', value: 10 }
-    expect(expectCmd(() => applyGroupsUngroup(moved, gen, r.layerId))).toEqual({ error: 'GroupNotPlain', layer: r.layerId, reason: 'transform' })
+    refusal(moved, 'transform')
 
     const unlinked = structuredClone(p)
     ;(layerOf(root(unlinked), r.layerId).params as CompositionRefParams).transform.scale_linked = false
-    expect(expectCmd(() => applyGroupsUngroup(unlinked, gen, r.layerId))).toEqual({ error: 'GroupNotPlain', layer: r.layerId, reason: 'transform' })
+    refusal(unlinked, 'transform')
 
     const faded = structuredClone(p)
     ;(layerOf(root(faded), r.layerId).params as CompositionRefParams).opacity = { mode: 'Static', value: 0.5 }
-    expect(expectCmd(() => applyGroupsUngroup(faded, gen, r.layerId))).toEqual({ error: 'GroupNotPlain', layer: r.layerId, reason: 'opacity' })
+    refusal(faded, 'opacity')
 
     const keyed = structuredClone(p)
     ;(layerOf(root(keyed), r.layerId).params as CompositionRefParams).opacity = { mode: 'Keyframed', extrapolate: { before: 'Hold', after: 'Hold' }, value: [{ id: 'k', t_us: 0, value: 1, in: { x: 2 / 3, y: 2 / 3, mode: 'Free' }, out: { x: 1 / 3, y: 1 / 3, mode: 'Free' }, continuity: 'Broken', segment: { kind: 'Linear' } }] }
-    expect(expectCmd(() => applyGroupsUngroup(keyed, gen, r.layerId))).toEqual({ error: 'GroupNotPlain', layer: r.layerId, reason: 'opacity' })
+    refusal(keyed, 'opacity')
 
     const blurred = structuredClone(p)
     layerOf(root(blurred), r.layerId).effects.push({ id: 'e', kind: 'blur', enabled: true, params: {} })
-    expect(expectCmd(() => applyGroupsUngroup(blurred, gen, r.layerId))).toEqual({ error: 'GroupNotPlain', layer: r.layerId, reason: 'effects' })
-
-    // Each refusal left its project untouched.
-    expect(normalise(root(moved))).not.toEqual(normalise(root(p)))
-    expect(groupIds(moved)).toEqual([r.compositionId])
+    refusal(blurred, 'effects')
   })
 
   it('a trimmed window drops the member outside it and trims the straddling one, source window and keyframes following', () => {

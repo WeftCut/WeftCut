@@ -997,83 +997,39 @@ describe('createTsActorHost — persistence-route integration', () => {
     })
   })
 
-  it('project_new_workspace flushes pending edits to the current workspace before replacing it', async () => {
+  it('newWorkspace → project_summary → add_track → project_save round-trip', async () => {
+    // Fake timers: autosave cannot write, so only project_save can put the track on disk.
     vi.useFakeTimers()
     const { deps, vfs } = makeInMemoryDeps()
     const host = createTsActorHost(deps)
     host.start()
-
     try {
-      const currentDir = await host.handleInvoke('project_new_workspace', {
+      const wsPath = await host.handleInvoke('project_new_workspace', {
         parentFolder: '/projects',
-        name: 'current',
+        name: 'test-proj',
         width: 1920,
         height: 1080,
         fpsNum: 30,
         fpsDen: 1,
       }) as string
-      await host.handleInvoke('add_track', {})
-
-      await host.handleInvoke('project_new_workspace', {
-        parentFolder: '/projects',
-        name: 'replacement',
-        width: 1920,
-        height: 1080,
-        fpsNum: 30,
-        fpsDen: 1,
-      })
-
-      const persisted = JSON.parse(vfs[`${currentDir}/project.wcpr`]!) as {
-        compositions: Record<string, { tracks: Array<{ label: string }> }>; root_id: string
+      expect(wsPath).toBe('/projects/test-proj')
+      const projectFile = '/projects/test-proj/project.wcpr'
+      const savedTrackIds = () => {
+        const saved = JSON.parse(vfs[projectFile]!) as { compositions: Record<string, { tracks: Array<{ id: string }> }>; root_id: string }
+        return saved.compositions[saved.root_id].tracks.map((t) => t.id)
       }
-      expect(persisted.compositions[persisted.root_id].tracks).toHaveLength(3)
-      expect(await host.handleInvoke('project_summary', {})).toMatchObject({ name: 'replacement' })
+      expect(await host.handleInvoke('project_summary', {})).toMatchObject({ name: 'test-proj' })
+
+      const trackId = await host.handleInvoke('add_track', { kind: 'Video', name: 'V1' }) as string
+      expect(root(host.actor.snapshot()).tracks.map((t) => t.id)).toContain(trackId)
+      expect(savedTrackIds()).not.toContain(trackId)
+
+      await host.handleInvoke('project_save', {})
+      expect(savedTrackIds()).toContain(trackId)
     } finally {
       host.stop()
       vi.useRealTimers()
     }
-  })
-
-  it('newWorkspace → project_summary → add_track → project_save round-trip', async () => {
-    const { deps, vfs } = makeInMemoryDeps()
-    const host = createTsActorHost(deps)
-    host.start()
-
-    // 1. Create a new workspace — should write project.wcpr and return the path.
-    const wsPath = await host.handleInvoke('project_new_workspace', {
-      parentFolder: '/projects',
-      name: 'test-proj',
-      width: 1920,
-      height: 1080,
-      fpsNum: 30,
-      fpsDen: 1,
-    }) as string
-    expect(wsPath).toBe('/projects/test-proj')
-
-    // 2. project.wcpr must exist in the vfs at that path.
-    const projectFile = '/projects/test-proj/project.wcpr'
-    expect(deps.fs.exists(projectFile)).toBe(true)
-
-    // 3. project_summary should reflect the new blank project.
-    const summary = await host.handleInvoke('project_summary', {}) as { name: string }
-    expect(summary.name).toBe('test-proj')
-
-    // 4. Mutate via add_track — should succeed.
-    const addResult = await host.handleInvoke('add_track', { kind: 'Video', name: 'V1' })
-    expect(addResult).toBeTruthy()
-
-    // 5. project_save (forceFlush) — should write updated project.wcpr.
-    await host.handleInvoke('project_save', {})
-
-    // 6. The written project.wcpr must be valid JSON containing our project name.
-    const written = vfs[projectFile]!
-    expect(written).toBeDefined()
-    const parsed = JSON.parse(written) as { metadata?: { name?: string }; name?: string }
-    // The serialized form nests name under metadata (serializeProject shape).
-    const projectName = parsed?.metadata?.name ?? (parsed as unknown as { name?: string }).name
-    expect(projectName).toBe('test-proj')
-
-    host.stop()
   })
 
   // The panel's read. Serves the WHOLE stack (limit = the History cap, asked of
@@ -1260,11 +1216,15 @@ describe('createTsActorHost — persistence-route integration', () => {
     await host.handleInvoke('add_track', {})
     await host.handleInvoke('add_track', {})
     const tracksAtHead = root(host.actor.snapshot()).tracks.length
+    const changes = () => sent.filter((s) => s.event === 'project:changed').map((s) => s.payload as { publication: { revision: number } })
+    const before = changes()
 
     await host.handleInvoke('project_jump_to', { index: 0 })
     expect(host.actor.historyStatus().cursor).toBe(0)
     expect(root(host.actor.snapshot()).tracks.length).toBe(tracksAtHead - 2)
-    expect(sent.filter((s) => s.event === 'project:changed').length).toBeGreaterThan(0)
+    const after = changes()
+    expect(after).toHaveLength(before.length + 1)
+    expect(after.at(-1)!.publication.revision).toBeGreaterThan(before.at(-1)!.publication.revision)
 
     // Out of range surfaces as a structured refusal on the IPC rejection.
     await expect(host.handleInvoke('project_jump_to', { index: 99 })).rejects.toThrow(/InvalidArgument/)
@@ -1377,11 +1337,12 @@ describe('createTsActorHost — persistence-route integration', () => {
   })
 
   it('project_save with no workspace is a no-op (workspaceDir returns null)', async () => {
-    const { deps } = makeInMemoryDeps()
+    const { deps, vfs } = makeInMemoryDeps()
     const host = createTsActorHost(deps)
     host.start()
-    // No workspace set — forceFlush should not throw.
+    const files = { ...vfs }
     await expect(host.handleInvoke('project_save', {})).resolves.toBeUndefined()
+    expect(vfs).toEqual(files)
     host.stop()
   })
 
@@ -1400,7 +1361,7 @@ describe('createTsActorHost — persistence-route integration', () => {
     host.stop()
   })
 
-  it('app_settings_set persists, returns the after-state, and emits app_settings:changed', async () => {
+  it('app_settings_set returns the after-state and emits app_settings:changed', async () => {
     const { deps, sent } = makeInMemoryDeps()
     const host = createTsActorHost(deps)
     host.start()
@@ -1420,7 +1381,7 @@ describe('createTsActorHost — persistence-route integration', () => {
     host.stop()
   })
 
-  it('workspace_set_current persists the active profile layout and workspace_get reads it back across a restart', async () => {
+  it('workspace_set_current persists the active profile layout and workspace_get reads it back, from a second host too', async () => {
     const { deps, vfs } = makeInMemoryDeps()
     const host = createTsActorHost(deps)
     host.start()
@@ -1433,7 +1394,7 @@ describe('createTsActorHost — persistence-route integration', () => {
     expect(activeWorkspaceProfile(got).saved).toBeNull()
     host.stop()
 
-    // A fresh host over the same on-disk document restores the same current.
+    // A second host over the same workspace store serves the same current.
     const restart = createTsActorHost(deps)
     restart.start()
     const afterRestart = await restart.handleInvoke('workspace_get', {}) as WorkspaceDocument
@@ -1441,7 +1402,7 @@ describe('createTsActorHost — persistence-route integration', () => {
     restart.stop()
   })
 
-  it('workspace profile CRUD (save-as / switch / save / delete) persists across a restart', async () => {
+  it('workspace profile CRUD (save-as / switch / save / delete) is served to a second host over the same store', async () => {
     const { deps } = makeInMemoryDeps()
     const host = createTsActorHost(deps)
     host.start()
@@ -1463,7 +1424,7 @@ describe('createTsActorHost — persistence-route integration', () => {
     expect(switched.activeId).toBe(EDITING_WORKSPACE_ID)
     host.stop()
 
-    // Restart: the custom profile + its baseline + the active selection survive.
+    // A second host: the custom profile + its baseline + the active selection are served.
     const restart = createTsActorHost(deps)
     restart.start()
     const afterRestart = await restart.handleInvoke('workspace_get', {}) as WorkspaceDocument
@@ -1566,15 +1527,6 @@ describe('createTsActorHost — persistence-route integration', () => {
     host.stop()
   })
 
-  it('keybindings_get returns empty map when no file', async () => {
-    const { deps } = makeInMemoryDeps()
-    const host = createTsActorHost(deps)
-    host.start()
-    const got = await host.handleInvoke('keybindings_get', {}) as Record<string, string[]>
-    expect(got).toEqual({})
-    host.stop()
-  })
-
   it('keybindings empty keys (explicitly unbound) round-trips through the host', async () => {
     const { deps } = makeInMemoryDeps()
     const host = createTsActorHost(deps)
@@ -1583,15 +1535,6 @@ describe('createTsActorHost — persistence-route integration', () => {
     const got = await host.handleInvoke('keybindings_get', {}) as Record<string, string[]>
     expect('undo' in got).toBe(true)
     expect(got['undo']).toEqual([])
-    host.stop()
-  })
-
-  it('recents_list returns empty list on cold start', async () => {
-    const { deps } = makeInMemoryDeps()
-    const host = createTsActorHost(deps)
-    host.start()
-    const got = await host.handleInvoke('recents_list', {}) as unknown[]
-    expect(got).toEqual([])
     host.stop()
   })
 
@@ -1605,12 +1548,13 @@ describe('createTsActorHost — persistence-route integration', () => {
     host.stop()
   })
 
-  it('recents_most_recent returns null when no entries', async () => {
+  it('recents_most_recent returns the newest entry', async () => {
     const { deps } = makeInMemoryDeps()
     const host = createTsActorHost(deps)
     host.start()
-    const got = await host.handleInvoke('recents_most_recent', {})
-    expect(got).toBeNull()
+    deps.recents!.push('/proj/older', 'older')
+    deps.recents!.push('/proj/newer', 'newer')
+    expect(await host.handleInvoke('recents_most_recent', {})).toMatchObject({ name: 'newer' })
     host.stop()
   })
 

@@ -1000,13 +1000,17 @@ mod tests {
         let landed = copy.dest_rel.to_native(ws.path());
         assert_eq!(std::fs::read(&landed).unwrap(), b"hello video");
         assert_eq!(copy.facts.size, 11);
-        assert!(!copy.facts.blake3_hex.is_empty());
+        // The hash taken in the copy pass is the media identity written back
+        // through `media:workspace_paths`.
+        assert_eq!(
+            copy.facts.blake3_hex,
+            blake3::hash(b"hello video").to_hex().to_string()
+        );
     }
 
     /// A test sink that cancels the running import the moment `import:started`
-    /// fires. That event is emitted before the copy loop starts, so the loop's
-    /// first per-buffer cancel check already sees the flag — a deterministic
-    /// mid-copy cancel with no timing dependency.
+    /// fires. That event is emitted before the copy begins, so the copy sees
+    /// the flag at its entry check, with no timing dependency.
     struct CancelOnStarted {
         queue: Mutex<Option<ImportQueue>>,
         media_id: MediaId,
@@ -1023,10 +1027,10 @@ mod tests {
     }
 
     // Guards the cancel arm's terminal row: a `Started` is already out when a
-    // mid-copy cancel lands, so the op must close (as `Ok` — a user cancel is
-    // not an error) or the running-ops badge never clears.
+    // cancel after start lands, so the op must close (as `Ok` — a user cancel
+    // is not an error) or the running-ops badge never clears.
     #[tokio::test]
-    async fn cancel_mid_copy_closes_the_log_op() {
+    async fn cancel_after_start_closes_the_log_op() {
         let ws = TempDir::new().unwrap();
         let ext = TempDir::new().unwrap();
         let src = ext.path().join("video.mp4");
@@ -1082,27 +1086,71 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn copy_to_workspace_respects_cancel() {
+    async fn copy_to_workspace_cancelled_before_start_writes_nothing() {
         let ws = TempDir::new().unwrap();
         let ext = TempDir::new().unwrap();
         let src = ext.path().join("video.mp4");
-        std::fs::write(&src, vec![0u8; 5 * 1024 * 1024]).unwrap();
+        std::fs::write(&src, b"hello video").unwrap();
 
-        // Pre-armed cancel flag: the copy loop must bail before its first read.
         let cancel = Arc::new(AtomicBool::new(true));
         let result = copy_to_workspace(&src, ws.path(), &media_rel("video.mp4"), cancel)
             .await
             .unwrap();
         assert!(result.is_none(), "expected cancelled outcome");
-        // The .tmp shouldn't survive cancellation.
-        let media_dir = ws.path().join(MEDIA_DIR);
-        if media_dir.is_dir() {
-            let stragglers: Vec<_> = std::fs::read_dir(&media_dir)
-                .unwrap()
-                .filter_map(|e| e.ok())
-                .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
-                .collect();
-            assert!(stragglers.is_empty(), "leaked tmp files: {stragglers:?}");
-        }
+        assert_eq!(
+            std::fs::read_dir(ws.path()).unwrap().count(),
+            0,
+            "a copy cancelled before it starts must leave the workspace untouched"
+        );
+    }
+
+    #[tokio::test]
+    async fn copy_to_workspace_cancelled_mid_copy_leaves_no_partial_file() {
+        use std::future::Future;
+        use std::task::Poll;
+
+        let ws = TempDir::new().unwrap();
+        let ext = TempDir::new().unwrap();
+        let src = ext.path().join("video.mp4");
+        let total = 16 * COPY_BUFFER;
+        std::fs::write(&src, vec![0u8; total]).unwrap();
+
+        let rel = media_rel("video.mp4");
+        let dest = rel.to_native(ws.path());
+        let tmp = dest.with_extension("mp4.tmp");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut copy = std::pin::pin!(copy_to_workspace(&src, ws.path(), &rel, cancel.clone()));
+
+        // The copy advances only when this loop polls it, and each chunk's read
+        // is its own blocking hop that returns `Pending` first. tokio's `File`
+        // runs one operation at a time, so when the first bytes reach the `.tmp`
+        // the copy is at most two chunks past them: the flag armed then is seen
+        // by the per-chunk check, long before the last chunk.
+        let mut partial = 0;
+        let result = loop {
+            if let Poll::Ready(r) =
+                std::future::poll_fn(|cx| Poll::Ready(copy.as_mut().poll(cx))).await
+            {
+                break r.unwrap();
+            }
+            if partial == 0 {
+                partial = std::fs::metadata(&tmp).map_or(0, |m| m.len());
+                if partial > 0 {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            }
+            tokio::task::yield_now().await;
+        };
+
+        assert!(
+            partial > 0 && partial < total as u64,
+            "the flag must be armed while the .tmp holds part of the source (saw {partial} of {total} bytes)"
+        );
+        assert!(
+            result.is_none(),
+            "a copy cancelled mid-way must report cancelled"
+        );
+        assert!(!tmp.exists(), "the partial .tmp must be removed on cancel");
+        assert!(!dest.exists(), "a cancelled copy must not land in Media/");
     }
 }

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 
+import { logEmit } from "../ipc";
 import { useNativeMenu } from "./nativeMenu";
 import { usePickSessionStore } from "../colorpick/pickColor";
 import type { MenuProjection } from "../../shared/menu";
@@ -116,8 +117,18 @@ describe("useNativeMenu", () => {
   });
 
   it("ignores an action this surface no longer handles", async () => {
-    render(<Harness handlers={{ save: vi.fn() }} />);
-    await expect(chooseMenuItem("export")).resolves.toBeUndefined();
+    vi.mocked(logEmit).mockClear();
+    const save = vi.fn();
+    render(<Harness handlers={{ save }} />);
+    await chooseMenuItem("export");
+    // Running the missing handler would be caught and logged as a failed
+    // Shortcut, so a silent no-op is one that leaves no row at all.
+    expect(logEmit).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    // The listener was live: a handled action still runs and logs its row.
+    await chooseMenuItem("save");
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(logEmit).toHaveBeenCalledTimes(1);
   });
 
   it("stays dead while a modal color-pick session owns the keyboard", async () => {

@@ -381,7 +381,7 @@ impl ExportSessions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::carrier::PlaneFormat;
+    use crate::carrier::{PlaneFormat, SessionShared};
     use crate::test_wait::wait_for;
     use std::sync::mpsc;
     use std::sync::Mutex;
@@ -409,6 +409,15 @@ mod tests {
         completed_ranges: Vec<(i64, i64)>,
         ended: usize,
         errors: Vec<(String, bool)>,
+        /// Frames, Ends and Marks in the order they arrived.
+        events: Vec<Event>,
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Event {
+        Frame,
+        End,
+        Mark(i64, i64),
     }
 
     fn record(c: &mut Collected, msg: DecodeMsg) {
@@ -426,6 +435,7 @@ mod tests {
                     request_id, None,
                     "an export frame answers a range, not a request"
                 );
+                c.events.push(Event::Frame);
                 c.leases.push(lease);
                 c.pts.push(pts_us as i64);
                 c.durs.push(dur_us as i64);
@@ -433,10 +443,14 @@ mod tests {
                 c.datas.push(data.to_vec());
             }
             DecodeMsg::Mark { a_us, b_us } => {
+                c.events.push(Event::Mark(a_us as i64, b_us as i64));
                 c.range_ends += 1;
                 c.completed_ranges.push((a_us as i64, b_us as i64));
             }
-            DecodeMsg::End { .. } => c.ended += 1,
+            DecodeMsg::End { .. } => {
+                c.events.push(Event::End);
+                c.ended += 1;
+            }
             DecodeMsg::Error { message, terminal } => c.errors.push((message, terminal)),
             DecodeMsg::Slot { .. } => c
                 .errors
@@ -850,9 +864,9 @@ mod tests {
     }
 
     #[test]
-    fn eos_flushes_final_gop_then_signals_end() {
+    fn eos_flushes_final_gop_and_signals_one_end() {
         // A range past the stream end drains the final GOP's trailing frames (no
-        // external next-key) and fires exactly one End, before the range's Mark.
+        // external next-key) and fires exactly one End.
         let s = ExportSessions::new();
         let (info, got) = open(&s, "m", MPEG2, "NV12", DEFAULT_CREDIT_WINDOW).unwrap();
         assert_eq!((info.width, info.height), (320, 240));
@@ -865,6 +879,32 @@ mod tests {
         // All 60 frames delivered, last near the stream end (~1.966s normalized).
         assert_eq!(c.pts.len(), 60, "expected all 60 frames");
         assert!(*c.pts.last().unwrap() > 1_900_000);
+        drop(c);
+        s.close("m").unwrap();
+    }
+
+    #[test]
+    fn eos_end_follows_the_last_frame_and_precedes_the_range_mark() {
+        let s = ExportSessions::new();
+        let (_info, got) = open(&s, "m", MPEG2, "NV12", DEFAULT_CREDIT_WINDOW).unwrap();
+        // b lies beyond the ~1.97 s stream. The End is a marker of its own, so
+        // wait for the Mark behind it too.
+        run_range(&s, "m", 0, 10_000_000, &got);
+        assert!(wait_for(|| got.lock().unwrap().range_ends == 1));
+        let c = got.lock().unwrap();
+        assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+        let frames = c.pts.len();
+        assert!(frames > 0, "no frames delivered");
+        assert!(
+            c.events[..frames].iter().all(|e| *e == Event::Frame),
+            "a marker came before the last frame: {:?}",
+            c.events
+        );
+        assert_eq!(
+            c.events[frames..],
+            [Event::End, Event::Mark(0, 10_000_000)],
+            "the End, then the range's Mark, close the stream"
+        );
         drop(c);
         s.close("m").unwrap();
     }
@@ -953,21 +993,46 @@ mod tests {
 
     #[test]
     fn close_unblocks_a_parked_producer() {
-        // A session parked on a full window must tear down promptly (no
-        // deadlock): window 1, a big range, no lease returned, then close. The
-        // first frame is the last one before the producer parks.
-        let s = ExportSessions::new();
-        let (_info, got) = open(&s, "p", PRORES, "NV12", 1).unwrap();
-        s.decode_range("p", 0, 875_000).unwrap();
+        // Driven without the runtime, whose close returns Ok whether the thread
+        // exited or was detached; here the loop's exit is the assertion. Window
+        // 1, a big range, no lease returned: the first frame is the last one
+        // before the producer parks. Close's steps follow in its order.
+        let (sink, got) = collector();
+        let ctx = SessionCtx::for_test(sink);
+        let window = Arc::new(ByteWindow::new(1, 0));
+        let (tx, rx) = mpsc::channel();
+        let (loop_ctx, loop_window) = (ctx.clone(), Arc::clone(&window));
+        let session = thread::spawn(move || {
+            let stream = SwVideoStream::open_with_format(
+                PRORES,
+                SwOutFormat::Nv12,
+                PlaneColor::BT709_LIMITED,
+            )
+            .expect("open");
+            run_session(stream, rx, loop_ctx, loop_window);
+        });
+        tx.send(DecodeRange {
+            a_us: 0,
+            b_us: 875_000,
+        })
+        .unwrap();
         assert!(
             wait_for(|| frames(&got) == 1),
             "the producer never delivered the frame it parks behind"
         );
-        // Time to reach the park; close has to return either way.
+        // Time to reach the park, so the close below wakes a parked acquire
+        // rather than one not yet entered. Shorter only weakens the check.
         thread::sleep(PARKED);
-        // If close hangs, the test harness will time out; a clean return is the
-        // assertion.
-        s.close("p").unwrap();
+
+        ctx.cancel();
+        SessionShared::on_close(&*window);
+        drop(tx);
+        assert!(
+            wait_for(|| session.is_finished()),
+            "the producer stayed parked on the window after close"
+        );
+        session.join().expect("the session loop exits cleanly");
+        assert_eq!(frames(&got), 1, "a frame was emitted after the close");
     }
 
     #[test]

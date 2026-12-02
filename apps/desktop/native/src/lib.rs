@@ -78,7 +78,6 @@ mod jobs;
 #[cfg(feature = "mcp")]
 mod mcp;
 
-mod agent_session;
 mod logs;
 pub mod state;
 pub mod subtitles;

@@ -21,11 +21,13 @@ vi.mock("../components/KeyframeField", () => ({
     label: string;
     track: { mode: string; value: number };
     showStopwatch?: boolean;
+    playheadInSpan?: boolean;
     onCommitTrack: (k: string, t: { mode: "Static"; value: number }) => void;
   }) => (
     <button
       data-testid={`kf-${props.paramKey}`}
       data-stopwatch={String(props.showStopwatch ?? true)}
+      data-in-span={String(props.playheadInSpan)}
       onClick={() => props.onCommitTrack(props.paramKey, { mode: "Static", value: 42 })}
     >
       {props.label}:{props.track.mode === "Static" ? props.track.value : "kf"}
@@ -136,7 +138,8 @@ describe("audio effect params", () => {
   // which is what a bare showStopwatch={false} row does.
   it("stays editable with the playhead outside the clip", () => {
     renderRows(false);
-    expect(screen.getByTestId("kf-effects[E1].params[strength]")).toBeTruthy();
+    expect(screen.getByTestId("kf-effects[E1].params[strength]").getAttribute("data-in-span")).toBe("true");
+    expect(screen.getByTestId("kf-effects[E1].params[margin]").getAttribute("data-in-span")).toBe("true");
   });
 
   it("commits to the nested effects[id].params[key] track key", async () => {

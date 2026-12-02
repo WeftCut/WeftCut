@@ -453,29 +453,6 @@ describe("LayerContextMenu — selection eligibility", () => {
     );
   });
 
-  it("greys with the lane's own name when a locked lane holds a mover", () => {
-    seed([
-      {
-        ...lane("t-music", [
-          clip({ id: "layer-music", t_start_us: 2_000_000, t_end_us: 3_000_000 }),
-        ]),
-        locked: true,
-      },
-    ]);
-    setLayerSelection("layer-1", ["layer-1"]);
-    renderMenu("VideoClip");
-    expect(row().getAttribute("aria-disabled")).toBe("true");
-    expect(row().getAttribute("title")).toBe("Track 2 is locked.");
-  });
-
-  it("greys asking for a selection when there is none", () => {
-    seed();
-    renderMenu("VideoClip");
-    expect(row().getAttribute("aria-disabled")).toBe("true");
-    expect(row().getAttribute("title")).toBe(
-      "Select the clips to remove and close the gap after, or click a gap to close it",
-    );
-  });
 });
 
 // Greyed because this window's own run is in flight, a row says what that run

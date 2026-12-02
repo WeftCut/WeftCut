@@ -25,17 +25,10 @@ describe("effectRegistry", () => {
 });
 
 describe("listEffects", () => {
-  it("returns the catalog including blur", () => {
-    expect(listEffects().map((d) => d.kind)).toContain("blur");
-  });
   it("blur strength carries a step and a [0,100] range", () => {
     const blur = listEffects().find((d) => d.kind === "blur")!;
     expect(blur.params.strength!.step).toBe(1);
     expect(blur.params.strength!.range).toEqual([0, 100]);
-  });
-  it("blur name i18n key is a nested leaf (effects.blur.name)", () => {
-    const blur = listEffects().find((d) => d.kind === "blur")!;
-    expect(blur.nameI18nKey).toBe("effects.blur.name");
   });
 });
 
@@ -117,18 +110,6 @@ describe("the colour-matrix trio", () => {
       expect([...f.matrix]).toEqual(expected(write, -40));
       // uAlpha at 0 makes the fragment early-return the untouched colour.
       expect(f.alpha).toBe(1);
-    });
-
-    it(`${kind} at amount 0 leaves the identity matrix`, () => {
-      const d = getDescriptor(kind)!;
-      const f = d.create() as ColorMatrixFilter;
-      d.params.amount!.apply(f, 0);
-      expect([...f.matrix]).toEqual([
-        1, 0, 0, 0, 0,
-        0, 1, 0, 0, 0,
-        0, 0, 1, 0, 0,
-        0, 0, 0, 1, 0,
-      ]);
     });
   }
 

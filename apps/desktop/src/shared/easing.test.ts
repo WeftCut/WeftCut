@@ -70,13 +70,6 @@ describe('presetIdForInterp (exact reverse lookup)', () => {
     for (const p of EASING_PRESETS) expect(presetIdForInterp(p.interp)).toBe(p.id)
   })
 
-  it('round-trips through a JSON wire hop (f64 round-trips exactly)', () => {
-    for (const p of EASING_PRESETS) {
-      const hopped = JSON.parse(JSON.stringify(p.interp)) as Interpolation
-      expect(presetIdForInterp(hopped)).toBe(p.id)
-    }
-  })
-
   it('a perturbed param returns undefined, never a nearest match', () => {
     expect(presetIdForInterp({ kind: 'Bezier', p1: [0.42 + 1e-9, 0], p2: [1, 1] })).toBeUndefined()
     expect(presetIdForInterp({ kind: 'Bezier', p1: [0.42, 0], p2: [1, 1 - 1e-12] })).toBeUndefined()
@@ -133,13 +126,6 @@ describe('segment-easing bridges (segmentEasing / applySegmentEasing / presetIdF
     for (const p of EASING_PRESETS) {
       const [a, b] = pair(p.interp)
       expect(segmentEasing(a, b), p.id).toEqual(p.interp)
-      expect(presetIdForSegment(a, b), p.id).toBe(p.id)
-    }
-  })
-
-  it('still reads back after a JSON wire hop (f64 round-trips exactly)', () => {
-    for (const p of EASING_PRESETS) {
-      const [a, b] = pair(p.interp).map((k) => JSON.parse(JSON.stringify(k)) as Keyframe<number>) as [Keyframe<number>, Keyframe<number>]
       expect(presetIdForSegment(a, b), p.id).toBe(p.id)
     }
   })

@@ -19,21 +19,25 @@ function view(props: Record<string, unknown>, srcInUs = 0): any {
 
 describe("motifFrameDescriptor", () => {
   const tpl = getMotif("countdown")!;
-  it("matches the inline cacheKey + contentFrame computation (capped countdown)", () => {
+  it("a capped countdown spans its `seconds` prop, and its key moves with props, size, fps and duration only", () => {
     const v = view({ seconds: 6, accent: "#ff3366" });
-    const tInLayerUs = 2_000_000;
-    const d = motifFrameDescriptor(v, tInLayerUs, 5_000_000, 30, 1, tpl)!;
-    const canonical = canonicalizeProps(v.props, tpl.manifest);
-    const cap = resolveMotifContentDurationUs(tpl.manifest, v.props)!;
-    const { frame, contentDurationFrames } = motifContentFrame(tInLayerUs, 0, cap, 30, 1);
-    const expectedKey = motifFrameCacheKey({
-      motifId: "countdown", version: tpl.manifest.version, canonicalProps: canonical,
-      renderW: tpl.manifest.size[0], renderH: tpl.manifest.size[1], fpsNum: 30, fpsDen: 1,
-      durationFrames: contentDurationFrames,
-    });
-    expect(d.cacheKey).toBe(expectedKey);
-    expect(d.contentFrame).toBe(frame);
-    expect(d.contentDurationFrames).toBe(contentDurationFrames);
+    const d = motifFrameDescriptor(v, 2_000_000, 5_000_000, 30, 1, tpl)!;
+    expect(d.contentDurationFrames).toBe(180);
+    expect(d.contentFrame).toBe(60);
+    // Another frame of the same content, or another layer width, is the same content.
+    expect(motifFrameDescriptor(v, 3_000_000, 5_000_000, 30, 1, tpl)!.cacheKey).toBe(d.cacheKey);
+    expect(motifFrameDescriptor(v, 2_000_000, 8_000_000, 30, 1, tpl)!.cacheKey).toBe(d.cacheKey);
+    const resized = { ...tpl, manifest: { ...tpl.manifest, size: [240, 240] as [number, number] } };
+    for (const other of [
+      motifFrameDescriptor(view({ seconds: 6, accent: "#00ff00" }), 2_000_000, 5_000_000, 30, 1, tpl)!,
+      motifFrameDescriptor(v, 2_000_000, 5_000_000, 30, 1, resized)!,
+      motifFrameDescriptor(v, 2_000_000, 5_000_000, 25, 1, tpl)!,
+    ]) expect(other.cacheKey).not.toBe(d.cacheKey);
+    // Duration alone: an uncapped Motif spans its layer, so only the width differs.
+    const { max_duration_s: _s, max_duration_prop: _p, ...uncappedManifest } = tpl.manifest;
+    const uncapped = { ...tpl, manifest: uncappedManifest };
+    expect(motifFrameDescriptor(v, 0, 4_000_000, 30, 1, uncapped)!.cacheKey)
+      .not.toBe(motifFrameDescriptor(v, 0, 5_000_000, 30, 1, uncapped)!.cacheKey);
   });
   it("applies src_in for a windowed layer", () => {
     const d = motifFrameDescriptor(view({ seconds: 6 }, 1_000_000), 0, 6_000_000, 30, 1, tpl)!;
@@ -163,11 +167,14 @@ describe("motifFrameDescriptor preview overlay", () => {
 });
 
 describe('motifFrameCacheKey media keys', () => {
-  it('leave a key without pictures as it was, and change with the picture', async () => {
-    const { motifFrameCacheKey } = await import('./motifFrames')
+  it('leave a key without pictures as it was, and change with the picture', () => {
     const base = { motifId: 'm', version: 1, canonicalProps: { photo: 'img' }, renderW: 10, renderH: 10, fpsNum: 25, fpsDen: 1, durationFrames: 5 }
-    expect(motifFrameCacheKey(base)).not.toContain('h1')
-    expect(motifFrameCacheKey({ ...base, mediaKeys: { photo: 'h1' } })).not.toBe(motifFrameCacheKey({ ...base, mediaKeys: { photo: 'h2' } }))
+    const plain = motifFrameCacheKey(base)
+    // The props are the last segment of a key without pictures.
+    expect(plain.endsWith(`|${JSON.stringify(base.canonicalProps)}`)).toBe(true)
+    const h1 = motifFrameCacheKey({ ...base, mediaKeys: { photo: 'h1' } })
+    expect(h1.startsWith(`${plain}|`)).toBe(true)
+    expect(h1).not.toBe(motifFrameCacheKey({ ...base, mediaKeys: { photo: 'h2' } }))
   })
 })
 

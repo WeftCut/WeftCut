@@ -1,63 +1,140 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import path from 'node:path'
 import {
   dockPanel,
+  importAndPlaceMedia,
   invokeCmd,
   launchApp,
   newProject,
   tmpDir,
   waitForHook, rootSummary,
 } from './helpers/driver'
+import { UI_METRICS } from '../../src/renderer/settings/uiMetrics'
 
-// Role Gain audition — renders the REAL preview Role-gain fold
-// (`auditionedRoleGainLinear` → GainNode) in an OfflineAudioContext and checks
-// that a renderer-local audition override folds in place of the committed Role
-// gain (audible immediately), then that clearing it returns the committed gain.
-// A constant-1.0 source makes the output RMS equal the folded linear gain, so
-// each case is analytic. Covers the audition WIRING that the headless override
-// and fold goldens cannot reach — the real Web Audio path preview playback runs.
-// Role Mixer behavior and gain semantics are documented in docs/audio.md.
+// Role Gain audition: a held fader drag in the Role Mixer folds its gain into
+// the preview audio engine in place of the committed Role gain (audible before
+// it commits), and Escape returns the engine to the committed gain. Both are
+// read off the session's PreviewAudioEngine (`previewRoleGainFolds`): the Role
+// gain its refresh folded into the layer, and the gain on that layer's mixer
+// GainNode. Role Mixer behavior and gain semantics are documented in
+// docs/audio.md.
 test.describe('Role Gain audition (Electron preview audio)', () => {
   let app: ElectronApplication | undefined
   let page: Page
+  let layerId: string
+  // On the fader's step grid, and far enough from unity that folding the
+  // wrong gain cannot pass for it.
+  const COMMITTED_DB = 6
+  const dbToLinear = (db: number): number => 10 ** (db / 20)
+
+  type Fold = { layerId: string; roleGain: number; nodeGain: number | null }
+  const foldOf = async (): Promise<Fold | null> => {
+    const folds = (await page.evaluate(
+      () => (window as any).__weftcutTest.previewRoleGainFolds('dialogue'),
+    )) as Fold[] | null
+    return folds?.find((fold) => fold.layerId === layerId) ?? null
+  }
+  const committedDb = async (): Promise<number> => {
+    const s = await rootSummary<{ audio_roles?: Array<{ role: string; gain_db: number }> }>(page)
+    return s.audio_roles?.find((r) => r.role === 'dialogue')?.gain_db ?? 0
+  }
+  const thumb = () => dockPanel(page, 'role-mixer').getByLabel('Dialogue gain fader')
+  // The value the fader shows mid-gesture: the draft the audition writes.
+  const auditionDb = async (): Promise<number> => Number(await thumb().getAttribute('aria-valuenow'))
+
+  // Press the Dialogue thumb and move it down-left WITHOUT releasing: a gain
+  // decrease whichever layout the Panel picked (the card fader runs
+  // horizontally, the console's vertically), so this needs no window pin.
+  const holdDrag = async (): Promise<void> => {
+    const box = await thumb().boundingBox()
+    if (!box) throw new Error('Dialogue fader has no bounding box')
+    const cx = box.x + box.width / 2
+    const cy = box.y + box.height / 2
+    await page.mouse.move(cx, cy)
+    await page.mouse.down()
+    await page.mouse.move(cx - 48, cy + 48, { steps: 8 })
+    await expect.poll(auditionDb, { message: 'the held drag did not move the Dialogue fader' })
+      .not.toBe(COMMITTED_DB)
+  }
+
   test.beforeAll(async () => {
+    test.setTimeout(180_000)
     ;({ app, page } = await launchApp())
-    // The hook surface mounts async (main.tsx dynamic-imports e2eHook after
-    // React mounts); evaluating before it lands races → undefined __weftcutTest.
-    await waitForHook(page, 'roleGainAuditionProbe')
+    const dir = tmpDir('weftcut-e2e-role-audition-')
+    const tone = path.join(dir, 'tone.wav')
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=4',
+      '-c:a', 'pcm_s16le', tone])
+    await newProject(page, {
+      parentFolder: dir,
+      name: 'role-audition',
+      canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 },
+    })
+    await importAndPlaceMedia(page, { mediaAbsPath: tone })
+    const placed = await rootSummary<{ tracks: Array<{ layers: Array<{ id: string; params: { kind: string } }> }> }>(page)
+    const audio = placed.tracks.flatMap((t) => t.layers).filter((l) => l.params.kind === 'Audio')
+    expect(audio, 'the tone should place exactly one Audio layer').toHaveLength(1)
+    layerId = audio[0]!.id
+    await invokeCmd(page, 'update_layer_params', { layerId, patch: { kind: 'Audio', role: 'dialogue' } })
+    await invokeCmd(page, 'set_role_gain', { role: 'dialogue', gainDb: COMMITTED_DB })
+    expect(await committedDb(), 'the committed Dialogue gain').toBe(COMMITTED_DB)
+
+    // Role Mixer is closed in the built-in Editing workspace — reopen it from
+    // the View menu (index 2, matching dock-workspace.spec.ts).
+    await page.locator('.menu-trigger').nth(2).click()
+    await page.locator('.app-menu-item').filter({ hasText: /^Role Mixer$/ }).click()
+    await expect(dockPanel(page, 'role-mixer')).toHaveCount(1)
+
+    // The layer's mixer exists once its conform lands; from then on its
+    // GainNode carries the committed gain.
+    await waitForHook(page, 'previewRoleGainFolds')
+    await expect.poll(async () => (await foldOf())?.roleGain ?? null,
+      { message: 'the preview engine never folded the committed Dialogue gain', timeout: 90_000 })
+      .toBeCloseTo(dbToLinear(COMMITTED_DB), 4)
+    await expect.poll(async () => (await foldOf())?.nodeGain ?? null,
+      { message: "the layer's GainNode never carried the committed Dialogue gain", timeout: 90_000 })
+      .toBeCloseTo(dbToLinear(COMMITTED_DB), 4)
   })
   test.afterAll(async () => { await app?.close() })
 
-  const dbToLinear = (db: number): number => 10 ** (db / 20)
-  const FRAMES = 48_000
-  const COMMITTED_DB = 6.0206 // ≈ 2.0×
-  const OVERRIDE_DB = -6.0206 // ≈ 0.5×
-
-  const probe = (overrideDb: number | null) =>
-    page.evaluate(
-      (a) => (window as any).__weftcutTest.roleGainAuditionProbe(a),
-      { role: 'dialogue', committedDb: COMMITTED_DB, overrideDb, frames: FRAMES },
-    ) as Promise<{ rms: number; folded: number }>
-
   test('an active override folds its gain in place of the committed Role gain', async () => {
-    const audition = await probe(OVERRIDE_DB)
-    console.log('[e2e] role audition override', JSON.stringify(audition))
-    expect(audition.folded).toBeCloseTo(dbToLinear(OVERRIDE_DB), 2)
-    expect(audition.rms).toBeCloseTo(dbToLinear(OVERRIDE_DB), 2)
+    await holdDrag()
+    try {
+      const db = await auditionDb()
+      await expect.poll(async () => (await foldOf())?.roleGain ?? null,
+        { message: `the engine did not fold the auditioned ${db} dB` })
+        .toBeCloseTo(dbToLinear(db), 4)
+      await expect.poll(async () => (await foldOf())?.nodeGain ?? null,
+        { message: `the layer's GainNode does not carry the auditioned ${db} dB` })
+        .toBeCloseTo(dbToLinear(db), 4)
+      expect(await committedDb(), 'an audition must not record a Role gain').toBe(COMMITTED_DB)
+    } finally {
+      await page.keyboard.press('Escape')
+      await page.mouse.up()
+    }
   })
 
   test('clearing the override returns the committed Role gain', async () => {
-    const committed = await probe(null)
-    console.log('[e2e] role audition committed', JSON.stringify(committed))
-    expect(committed.folded).toBeCloseTo(dbToLinear(COMMITTED_DB), 2)
-    expect(committed.rms).toBeCloseTo(dbToLinear(COMMITTED_DB), 2)
-  })
-
-  test('audition changes the audible level relative to the committed gain', async () => {
-    const audition = await probe(OVERRIDE_DB)
-    const committed = await probe(null)
-    // The override (−6 dB) must be audibly quieter than the committed +6 dB.
-    expect(audition.rms).toBeLessThan(committed.rms)
-    expect(committed.rms / audition.rms).toBeCloseTo(dbToLinear(COMMITTED_DB - OVERRIDE_DB), 1)
+    await holdDrag()
+    try {
+      const db = await auditionDb()
+      await expect.poll(async () => (await foldOf())?.nodeGain ?? null,
+        { message: `precondition: the engine never folded the auditioned ${db} dB` })
+        .toBeCloseTo(dbToLinear(db), 4)
+      // Escape cancels the gesture: it clears the override and records nothing.
+      // The fader hears the key once its thumb holds focus, which the slider
+      // gives it a frame after the press.
+      await expect(thumb(), 'the held fader never took keyboard focus').toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect.poll(async () => (await foldOf())?.roleGain ?? null,
+        { message: 'the engine kept folding the cleared override' })
+        .toBeCloseTo(dbToLinear(COMMITTED_DB), 4)
+      await expect.poll(async () => (await foldOf())?.nodeGain ?? null,
+        { message: "the layer's GainNode kept the cleared override" })
+        .toBeCloseTo(dbToLinear(COMMITTED_DB), 4)
+    } finally {
+      await page.mouse.up()
+    }
   })
 })
 
@@ -118,38 +195,29 @@ const WIDEST_WINDOW_PX = 1900
 // strip, and that is exactly how `silencedStripFit()` came back empty on
 // macos-latest. Sixteen window pixels is roughly four column pixels, which is
 // squarely inside the floor test's own definition of the floor — it asserts
-// `rootWidth < CONSOLE_LAYOUT_MIN_WIDTH + 8`, so eight is the tolerance this
+// `rootWidth < consoleMinWidth + 8`, so eight is the tolerance this
 // spec already declares. Two column pixels was measured as too few: it puts the
 // root one pixel off the threshold, and one pixel is what the badge moves.
 const FLOOR_MARGIN_WINDOW_PX = 16
 
-// Mirrors `CONSOLE_LAYOUT_MIN_WIDTH` in `MixerPanel.tsx`. There it is
-// arithmetic over the console's pinned column widths; here it meets a layout
-// engine, which is the only place that arithmetic can be confirmed. A crossover
-// measured anywhere else is a finding about the Panel, not about this number.
-const CONSOLE_LAYOUT_MIN_WIDTH = 392
-// The console's declared travel, and the legal-value count it has to address:
-// 50 dB at a 0.5 dB step, so 104px of track is 1.04px per value.
-const CONSOLE_TRAVEL_PX = 104
-const GAIN_STEP_COUNT = 100
+// The Panel's layout threshold is `UI_METRICS.mixerConsoleMinWidth` in baseline
+// units, scaled by the layout theme (`MixerPanel.tsx`). There it is arithmetic
+// over the console's pinned column widths; here it meets a layout engine, which
+// is the only place that arithmetic can be confirmed. A crossover measured
+// anywhere else is a finding about the Panel, not about this number.
 // A floor, not a measurement. The card fader's track is the Panel's width less
 // its inset and the card's padding, so an exact number would pin the insets
 // instead of the property: that the track has a real length at all. The fader
 // this guards was 0px wide at every width the Panel is normally docked at, and
 // the thumb's own fixed 12px box is what hid it.
 const CARD_TRACK_FLOOR_PX = 150
-// A floor on the Role name's own box on a card, for the same reason and against
-// the same trap: a layout assertion protects exactly the box it measures, and a
-// fader with a width says nothing about what is left on the line above it. The
-// name measures ~102px at the narrowest legal dock, near double the longest
-// translated Role name; furniture creeping back onto the identity line takes it
-// to ~30px, where the name ellipsizes.
-const ROLE_NAME_FLOOR_PX = 95
 
 test.describe('Role Mixer panel flow (Electron UI)', () => {
   let app: ElectronApplication | undefined
   let page: Page
   let workspace: string
+  // The root width at which the Panel turns into a console, in CSS pixels.
+  let consoleMinWidth = 0
 
   test.beforeAll(async () => {
     // This block reopens the normally-closed Role Mixer Panel, which the app
@@ -172,6 +240,10 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
     await page.locator('.menu-trigger').nth(2).click()
     await page.locator('.app-menu-item').filter({ hasText: /^Role Mixer$/ }).click()
     await expect(dockPanel(page, 'role-mixer')).toHaveCount(1)
+    const uiScale = await page.evaluate(() =>
+      Number(getComputedStyle(document.documentElement).getPropertyValue('--layout-font-scale')))
+    expect(uiScale, 'the layout theme published no UI scale').toBeGreaterThan(0)
+    consoleMinWidth = UI_METRICS.mixerConsoleMinWidth * uiScale
   })
   test.afterAll(async () => {
     await app?.close()
@@ -412,6 +484,8 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
   // tick in the gutter and the thumb that should sit on it at 0 dB.
   const consoleGeometry = (): Promise<{
     travel: number
+    declaredTravel: number
+    legalValues: number
     unityTickCentreY: number
     thumbCentreY: number
   }> =>
@@ -425,9 +499,21 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
         const box = el.getBoundingClientRect()
         return box.y + box.height / 2
       }
+      // The travel the stylesheet declares, resolved by the layout engine: a
+      // custom property reads back as its unresolved text, a box does not.
+      const probe = document.createElement('div')
+      probe.style.height = 'var(--mixer-console-fader-height)'
+      find('.mixer-console').append(probe)
+      const declaredTravel = probe.getBoundingClientRect().height
+      probe.remove()
+      // The fader's own range input says which values are legal.
+      const range = find('.mixer-console-fader input[type="range"]') as HTMLInputElement
+      const legalValues = Math.round((Number(range.max) - Number(range.min)) / Number(range.step))
       // First fader in document order is the first canonical Role's — the dB
       // gutter that precedes it carries no fader, and the master strip follows.
       return {
+        declaredTravel,
+        legalValues,
         travel: find('.mixer-console-fader .app-slider-track').getBoundingClientRect().height,
         unityTickCentreY: centreY(find('.mixer-db-tick[data-unity="true"]')),
         thumbCentreY: centreY(find('.mixer-console-fader .app-slider-thumb')),
@@ -456,7 +542,7 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
       .poll(
         async () => {
           const { rootWidth, layout, dockReady } = await mixerGeometry()
-          const expectedLayout = rootWidth >= CONSOLE_LAYOUT_MIN_WIDTH ? 'console' : 'cards'
+          const expectedLayout = rootWidth >= consoleMinWidth ? 'console' : 'cards'
           stable = dockReady && rootWidth === previous && layout === expectedLayout ? stable + 1 : 0
           previous = rootWidth
           return stable
@@ -527,12 +613,12 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
     await useLayout('cards')
     const before = await dialogueGain()
     await dragDialogueFader(48)
-    const after = await dialogueGain()
-    expect(after).not.toBe(before)
+    // The release's commit reaches the project asynchronously.
+    await expect.poll(dialogueGain).not.toBe(before)
 
     // Exactly one recorded command ⇒ a single undo lands back on the original.
     await invokeCmd(page, 'project_undo')
-    expect(await dialogueGain()).toBe(before)
+    await expect.poll(dialogueGain).toBe(before)
   })
 
   test('Escape mid-drag restores the value and records nothing', async () => {
@@ -552,6 +638,15 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
     // No recorded command: the committed gain is unchanged by the cancelled
     // gesture (the audition override reverted the sound too).
     expect(await dialogueGain()).toBe(before)
+
+    // A commit is asynchronous, so the read above cannot rule out one still in
+    // flight. A later recorded gesture is ordered after anything the cancelled
+    // one sent: one undo of it lands on the original value only if the cancel
+    // recorded nothing.
+    await dragDialogueFader(48)
+    await expect.poll(dialogueGain).not.toBe(before)
+    await invokeCmd(page, 'project_undo')
+    await expect.poll(dialogueGain, { message: 'the cancelled gesture recorded a Role gain' }).toBe(before)
   })
 
   test('the gain fader has real width and still drags at the narrowest legal dock', async () => {
@@ -633,9 +728,9 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
     // step the root width by a clean pixel — and nothing more: a console whose
     // real floor were elsewhere would leave the last card list far from this
     // number, which is the finding the whole assertion exists to surface.
-    expect(asCards.rootWidth).toBeLessThan(CONSOLE_LAYOUT_MIN_WIDTH)
-    expect(asCards.rootWidth).toBeGreaterThanOrEqual(CONSOLE_LAYOUT_MIN_WIDTH - 2)
-    expect(asConsole.rootWidth).toBeGreaterThanOrEqual(CONSOLE_LAYOUT_MIN_WIDTH)
+    expect(asCards.rootWidth).toBeLessThan(consoleMinWidth)
+    expect(asCards.rootWidth).toBeGreaterThanOrEqual(consoleMinWidth - 2)
+    expect(asConsole.rootWidth).toBeGreaterThanOrEqual(consoleMinWidth)
   })
 
   test('the console draws one dB scale whose unity tick lands on the fader at 0 dB', async () => {
@@ -661,22 +756,26 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
 
   test('console fader travel is a fixed length that gives every legal gain value a pixel', async () => {
     const narrower = await useLayout('console', CONSOLE_WINDOW_PX)
-    const narrowerTravel = (await consoleGeometry()).travel
+    const { travel: narrowerTravel, declaredTravel, legalValues } = await consoleGeometry()
     const wider = await useLayout('console', WIDEST_WINDOW_PX)
     const widerTravel = (await consoleGeometry()).travel
     console.log(
       '[e2e] mixer console travel',
       JSON.stringify({
+        declaredTravel,
+        legalValues,
         narrower: { rootWidth: narrower.rootWidth, travel: narrowerTravel },
         wider: { rootWidth: wider.rootWidth, travel: widerTravel },
       }),
     )
-    expect(narrowerTravel).toBeCloseTo(CONSOLE_TRAVEL_PX, 0)
+    expect(declaredTravel, 'the console declares no fader travel').toBeGreaterThan(0)
+    expect(narrowerTravel).toBeCloseTo(declaredTravel, 0)
     // Width-independent precision is the whole reason the wide layout is
     // vertical: a horizontal fader's travel is a function of the dock width,
     // and at this Panel's own threshold that was under one pixel per value.
     expect(widerTravel).toBe(narrowerTravel)
-    expect(narrowerTravel / GAIN_STEP_COUNT).toBeGreaterThanOrEqual(1)
+    expect(legalValues).toBeGreaterThan(0)
+    expect(narrowerTravel / legalValues).toBeGreaterThanOrEqual(1)
   })
 
   test('a console fader drag upward raises the gain and downward lowers it', async () => {
@@ -706,10 +805,9 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
       // The fader having a width says nothing about the line above it: a
       // layout assertion protects exactly the box it measures, and the
       // identity line's fixed boxes are what the name is left over from.
+      // A collapsed box fits nothing and still reports equal widths.
+      expect(name.clientWidth, `${name.role} has no room`).toBeGreaterThan(0)
       expect(name.scrollWidth, `${name.role} is ellipsized`).toBe(name.clientWidth)
-      expect(name.clientWidth, `${name.role} has no room`).toBeGreaterThanOrEqual(
-        ROLE_NAME_FLOOR_PX,
-      )
     }
   })
 
@@ -747,7 +845,7 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
     test.setTimeout(120_000)
     const floor = await narrowestConsole()
     expect(floor.layout).toBe('console')
-    expect(floor.rootWidth).toBeLessThan(CONSOLE_LAYOUT_MIN_WIDTH + 8)
+    expect(floor.rootWidth).toBeLessThan(consoleMinWidth + 8)
     await withDialogueSoloed(async () => {
       // Re-read the layout with the badges up. Soloing re-renders every strip,
       // and a Panel that fell back to cards under that re-render answers

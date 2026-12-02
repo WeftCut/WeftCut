@@ -1,13 +1,34 @@
 import { test, expect } from '@playwright/test';
 import { launchApp, invokeCmd, tmpDir, newProject, rootSummary } from './helpers/driver';
 import type { AppSettings } from '../../src/shared/app-settings';
+import { LAYOUT_MINIMUM_WINDOW, LAYOUT_THEMES, LAYOUT_THEME_IDS, type LayoutTheme } from '../../src/shared/layout-theme';
+
+/** The native window floor a theme asks for, before the work-area cap: the
+ *  1080p floor scaled by the theme's own multipliers, rounded to whole DIPs. */
+const themeMinimum = (id: LayoutTheme) => [
+  Math.round(LAYOUT_MINIMUM_WINDOW.width * LAYOUT_THEMES[id].widthScale),
+  Math.round(LAYOUT_MINIMUM_WINDOW.height * LAYOUT_THEMES[id].fontScale),
+] as const;
+
+/** A baseline measurement, once two reads in a row agree: a dialog that just
+ *  opened may still be in its entry transition. */
+async function settled(read: () => Promise<number>): Promise<number> {
+  let last = NaN;
+  await expect.poll(async () => {
+    const now = await read();
+    const same = now === last;
+    last = now;
+    return same;
+  }).toBe(true);
+  return last;
+}
 
 test('settings buttons and form controls scale across every category', async () => {
   const { app, page } = await launchApp({ locale: 'zh-CN' });
   try {
     await page.locator('.startup-settings-toggle').click();
     const tabs = await page.locator('.settings-nav-item').evaluateAll(nodes => nodes.map(node => node.id));
-    let checked = 0;
+    const scale = LAYOUT_THEMES['4k-wide'].fontScale;
     for (const tab of tabs) {
       await invokeCmd(page, 'app_settings_set', { patch: { layout_theme: '1080p-standard' } });
       await expect(page.locator('html')).toHaveAttribute('data-layout-theme', '1080p-standard');
@@ -20,16 +41,17 @@ test('settings buttons and form controls scale across every category', async () 
       const baseline = new Map((await read()).map(node => [node.key, node.font]));
       await invokeCmd(page, 'app_settings_set', { patch: { layout_theme: '4k-wide' } });
       await expect(page.locator('html')).toHaveAttribute('data-layout-theme', '4k-wide');
+      let checked = 0;
       for (const node of await read()) {
         const original = baseline.get(node.key);
         if (original === undefined) continue; // Async status rows can arrive between snapshots.
-        expect(node.font, `${tab}: ${node.key}`).toBeCloseTo(original * 1.65, 2);
+        expect(node.font, `${tab}: ${node.key}`).toBeCloseTo(original * scale, 2);
         checked++;
       }
+      expect(checked, `${tab}: controls compared across themes`).toBeGreaterThan(0);
     }
-    expect(checked).toBeGreaterThan(30);
     await page.locator('#settings-tab-general').click();
-    await page.screenshot({ path: '../../.scratch/layout-themes/settings-button-typography.png' });
+    await page.screenshot({ path: test.info().outputPath('settings-button-typography.png') });
   } finally { await app.close(); }
 });
 
@@ -47,11 +69,20 @@ test('timeline typography follows the theme and ruler labels remain separated', 
     const track = page.getByTestId('track-header-name').first();
     const marker = page.getByTestId('timeline-marker-label').first();
     const clip = page.locator(`.timeline-layer[data-layer-id="${layerId}"] > span.sticky`);
-    for (const [layout_theme, scale] of [['1080p-standard', 1], ['4k-wide', 1.65], ['2k-wide', 1.32]] as const) {
+    const fontOf = (el: typeof ruler) => el.evaluate(node => parseFloat(getComputedStyle(node).fontSize));
+    await invokeCmd(page, 'app_settings_set', { patch: { layout_theme: '1080p-standard' } });
+    await expect(page.locator('html')).toHaveAttribute('data-layout-theme', '1080p-standard');
+    const baselines: Array<readonly [typeof ruler, number]> = [];
+    for (const el of [ruler, track, marker, clip]) {
+      await expect(el).toBeVisible();
+      baselines.push([el, await fontOf(el)]);
+    }
+    for (const layout_theme of ['4k-wide', '2k-wide', '1080p-standard'] as const) {
+      const scale = LAYOUT_THEMES[layout_theme].fontScale;
       await invokeCmd(page, 'app_settings_set', { patch: { layout_theme } });
-      for (const [el, baseline] of [[ruler, 10], [track, 11], [marker, 9], [clip, 10]] as const) {
+      for (const [el, baseline] of baselines) {
         await expect(el).toBeVisible();
-        await expect.poll(() => el.evaluate(node => parseFloat(getComputedStyle(node).fontSize))).toBeCloseTo(baseline * scale, 2);
+        await expect.poll(() => fontOf(el)).toBeCloseTo(baseline * scale, 2);
       }
       const labels = await ruler.locator('span').evaluateAll(nodes => nodes.map(node => {
         const r = node.getBoundingClientRect(); return { left: r.left, right: r.right };
@@ -64,19 +95,16 @@ test('timeline typography follows the theme and ruler labels remain separated', 
       });
       expect(fits).toBe(true);
     }
-    await page.screenshot({ path: '../../.scratch/layout-themes/timeline-typography.png' });
+    await page.screenshot({ path: test.info().outputPath('timeline-typography.png') });
   } finally { await app.close(); }
 });
 
 test('native window minimums follow every theme immediately', async () => {
   const { app, page } = await launchApp({ locale: 'zh-CN' });
   try {
-    for (const [layout_theme, width, height] of [
-      ['1080p-standard', 960, 640], ['1080p-wide', 1200, 704],
-      ['2k-standard', 1152, 768], ['2k-wide', 1440, 845],
-      ['4k-standard', 1440, 960], ['4k-wide', 1800, 1056],
-      ['1080p-standard', 960, 640],
-    ] as const) {
+    // Back to the first theme at the end: a smaller theme lowers the floor again.
+    for (const layout_theme of [...LAYOUT_THEME_IDS, LAYOUT_THEME_IDS[0]!]) {
+      const [width, height] = themeMinimum(layout_theme);
       await invokeCmd(page, 'app_settings_set', { patch: { layout_theme } });
       const state = await app.evaluate(({ BrowserWindow, screen }, requested) => {
         const win = BrowserWindow.getAllWindows()[0]!;
@@ -99,7 +127,8 @@ test('panel constraints and chrome scale together when a layout theme changes', 
     const strip = page.locator('.weft-dock-panel[data-panel-kind="quick-actions"]');
     await expect(strip).toBeVisible();
     const baseline = (await strip.boundingBox())!.width;
-    for (const [layout_theme, scale] of [['4k-wide', 1.65], ['2k-wide', 1.32], ['1080p-standard', 1]] as const) {
+    for (const layout_theme of ['4k-wide', '2k-wide', '1080p-standard'] as const) {
+      const scale = LAYOUT_THEMES[layout_theme].fontScale;
       await invokeCmd(page, 'app_settings_set', { patch: { layout_theme } });
       await expect(page.locator('html')).toHaveAttribute('data-layout-theme', layout_theme);
       // Dockview's group gap takes half a gap off this edge panel's content.
@@ -169,22 +198,31 @@ test('layout themes resize typography and portal dialogs, fit a small window and
     await first.page.locator('.startup-settings-toggle').click();
     const dialog = first.page.locator('.settings-panel--nav');
     const chooser = first.page.getByRole('combobox', { name: '布局主题', exact: true });
+    // The first preset is the 1080p baseline every other one is scaled from.
     const presets = [
-      ['1080p-standard', '1080p · 标准', 720, 12],
-      ['1080p-wide', '1080p · 宽松', 900, 13.2],
-      ['2k-standard', '2K（1440p）· 标准', 864, 14.4],
-      ['2k-wide', '2K（1440p）· 宽松', 1080, 15.84],
-      ['4k-standard', '4K · 标准', 1080, 18],
-      ['4k-wide', '4K · 宽松', 1350, 19.8],
+      ['1080p-standard', '1080p · 标准'],
+      ['1080p-wide', '1080p · 宽松'],
+      ['2k-standard', '2K（1440p）· 标准'],
+      ['2k-wide', '2K（1440p）· 宽松'],
+      ['4k-standard', '4K · 标准'],
+      ['4k-wide', '4K · 宽松'],
     ] as const;
-    for (const [id, label, width, fontSize] of presets) {
+    const fontOf = () => chooser.evaluate(node => parseFloat(getComputedStyle(node).fontSize));
+    const widthOf = async () => (await dialog.boundingBox())!.width;
+    let baseline: { font: number; width: number } | undefined;
+    for (const [id, label] of presets) {
       await chooser.click();
       // The preset matching the CI display also carries a "推荐" tag.
       const name = new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(推荐)?$`);
       await first.page.getByRole('option', { name }).click();
       await expect(first.page.locator('html')).toHaveAttribute('data-layout-theme', id);
-      await expect(chooser).toHaveCSS('font-size', `${fontSize}px`);
-      await expect.poll(async () => Math.round((await dialog.boundingBox())!.width)).toBe(width);
+      if (!baseline) {
+        expect(id).toBe('1080p-standard');
+        baseline = { font: await settled(fontOf), width: await settled(widthOf) };
+      }
+      const { fontScale, widthScale } = LAYOUT_THEMES[id];
+      await expect.poll(fontOf).toBeCloseTo(baseline.font * fontScale, 2);
+      await expect.poll(async () => Math.round(await widthOf())).toBe(Math.round(baseline!.width * widthScale));
       expect((await invokeCmd<AppSettings>(first.page, 'app_settings_get')).layout_theme).toBe(id);
     }
     // Exercise renderer containment below the native floor as a separate concern.
@@ -209,12 +247,19 @@ test('layout themes resize typography and portal dialogs, fit a small window and
     expect(overflow.right).toBeLessThanOrEqual(overflow.width);
     expect(overflow.bottom).toBeLessThanOrEqual(overflow.height);
     expect(overflow.overflowX).toBeLessThanOrEqual(1);
-    await first.page.screenshot({ path: '../../.scratch/layout-themes/4k-wide-small-window.png' });
+    await first.page.screenshot({ path: test.info().outputPath('4k-wide-small-window.png') });
     await dialog.getByRole('button', { name: '关闭', exact: true }).click();
     await first.page.getByRole('button', { name: '新建项目', exact: true }).click();
     const prompt = first.page.locator('.new-project-panel');
     await expect(prompt).toBeVisible();
-    await expect.poll(async () => Math.round((await prompt.boundingBox())!.width)).toBe(825);
+    // The open prompt follows a live theme change: its 1080p width, scaled.
+    await invokeCmd(first.page, 'app_settings_set', { patch: { layout_theme: '1080p-standard' } });
+    await expect(first.page.locator('html')).toHaveAttribute('data-layout-theme', '1080p-standard');
+    const promptBaseline = await settled(async () => (await prompt.boundingBox())!.width);
+    await invokeCmd(first.page, 'app_settings_set', { patch: { layout_theme: '4k-wide' } });
+    await expect(first.page.locator('html')).toHaveAttribute('data-layout-theme', '4k-wide');
+    await expect.poll(async () => Math.round((await prompt.boundingBox())!.width))
+      .toBe(Math.round(promptBaseline * LAYOUT_THEMES['4k-wide'].widthScale));
     const form = await prompt.evaluate(el => {
       const r = el.getBoundingClientRect();
       return { top: r.top, bottom: r.bottom, height: innerHeight,
@@ -224,7 +269,7 @@ test('layout themes resize typography and portal dialogs, fit a small window and
     expect(form.bottom).toBeLessThanOrEqual(form.height);
     expect(form.overflowX).toBeLessThanOrEqual(1);
     expect(form.overflowY).toBe('auto');
-    await first.page.screenshot({ path: '../../.scratch/layout-themes/4k-wide-new-project.png' });
+    await first.page.screenshot({ path: test.info().outputPath('4k-wide-new-project.png') });
   } finally {
     await viewport.detach();
     await first.app.close();
@@ -232,11 +277,11 @@ test('layout themes resize typography and portal dialogs, fit a small window and
   const restarted = await launchApp({ locale: 'zh-CN', userDataDir });
   try {
     await expect(restarted.page.locator('html')).toHaveAttribute('data-layout-theme', '4k-wide');
-    const restored = await restarted.app.evaluate(({ BrowserWindow, screen }) => {
+    const restored = await restarted.app.evaluate(({ BrowserWindow, screen }, requested) => {
       const win = BrowserWindow.getAllWindows()[0]!;
       const area = screen.getDisplayMatching(win.getBounds()).workArea;
-      return { minimum: win.getMinimumSize(), expected: [Math.min(1800, area.width), Math.min(1056, area.height)] };
-    });
+      return { minimum: win.getMinimumSize(), expected: [Math.min(requested[0], area.width), Math.min(requested[1], area.height)] };
+    }, themeMinimum('4k-wide'));
     expect(restored.minimum).toEqual(restored.expected);
     await restarted.page.locator('.startup-settings-toggle').click();
     await expect(restarted.page.getByRole('combobox', { name: '布局主题', exact: true })).toContainText('4K · 宽松');

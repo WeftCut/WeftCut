@@ -421,15 +421,6 @@ mod tests {
     /// reference computes with.
     #[test]
     fn the_defines_carry_every_constant_the_shader_reads() {
-        let conversion = Conversion::parse("bt2020-ncl", true, "bt2020").unwrap();
-        let defines = conversion.hlsl_defines();
-        let baked: std::collections::HashMap<&str, f64> = defines
-            .lines()
-            .filter_map(|l| {
-                let mut words = l.strip_prefix("#define ")?.split(' ');
-                Some((words.next()?, words.next()?.parse().ok()?))
-            })
-            .collect();
         let read: std::collections::BTreeSet<&str> = HLSL
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
             .filter(|w| {
@@ -440,21 +431,44 @@ mod tests {
             })
             .filter(|w| !matches!(*w, "SV_POSITION" | "TEXCOORD0" | "SV_TARGET"))
             .collect();
-        for name in &read {
-            assert!(
-                baked.contains_key(name),
-                "{name} is read but not defined:\n{defines}"
+        // Full range scales luma and chroma alike, so only limited range tells
+        // YSCALE from CSCALE.
+        for full_range in [true, false] {
+            let conversion = Conversion::parse("bt2020-ncl", full_range, "bt2020").unwrap();
+            let defines = conversion.hlsl_defines();
+            let baked: std::collections::HashMap<&str, f64> = defines
+                .lines()
+                .filter_map(|l| {
+                    let mut words = l.strip_prefix("#define ")?.split(' ');
+                    Some((words.next()?, words.next()?.parse().ok()?))
+                })
+                .collect();
+            for name in &read {
+                assert!(
+                    baked.contains_key(name),
+                    "{name} is read but not defined:\n{defines}"
+                );
+            }
+            let m = conversion.gamut.unwrap();
+            for (r, row) in m.iter().enumerate() {
+                for (c, v) in row.iter().enumerate() {
+                    assert!(close(baked[format!("G{r}{c}").as_str()], *v, 1e-9));
+                }
+            }
+            assert_eq!(baked["DISPLAY_GAMMA"], DISPLAY_GAMMA);
+            for (name, coef) in ["CRR", "CBG", "CRG", "CBB"]
+                .into_iter()
+                .zip(conversion.coef)
+            {
+                assert!(close(baked[name], coef, 1e-9), "{name}:\n{defines}");
+            }
+            let (y_off, y_scale, c_scale) = conversion.norm;
+            assert_eq!(
+                (baked["YOFF"], baked["YSCALE"], baked["CSCALE"]),
+                (y_off, y_scale, c_scale),
+                "full_range {full_range}:\n{defines}"
             );
         }
-        let m = conversion.gamut.unwrap();
-        for (r, row) in m.iter().enumerate() {
-            for (c, v) in row.iter().enumerate() {
-                assert!(close(baked[format!("G{r}{c}").as_str()], *v, 1e-9));
-            }
-        }
-        assert_eq!(baked["DISPLAY_GAMMA"], DISPLAY_GAMMA);
-        assert!(close(baked["CRR"], conversion.coef[0], 1e-9));
-        assert!(close(baked["CBB"], conversion.coef[3], 1e-9));
     }
 
     #[test]

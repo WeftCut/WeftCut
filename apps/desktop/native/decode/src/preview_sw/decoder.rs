@@ -1685,17 +1685,36 @@ mod tests {
         assert_eq!(full.len(), (W * H * 3) as usize);
     }
 
+    /// Synthetic (ffmpeg `testsrc`, libx264, 4 frames): the one fixture whose
+    /// long edge clears the scaling floor at divisor 2, so a downscale shows.
+    const WIDE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/tiny_h264_640.mp4"
+    );
+
     #[test]
     fn open_defaults_to_full_output_size() {
         // Every non-preview caller (`open`, `open_with_format`, the hw probe)
         // takes this default; export depends on it.
-        let p = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/tiny_prores.mov"
+        assert_ne!(
+            OutScale::from_divisor(2).dims_for(640, 360),
+            (640, 360),
+            "the fixture is too small to show a downscale"
         );
-        let s = SwVideoStream::open(p).expect("open");
-        assert_eq!((s.out_width, s.out_height), (s.width, s.height));
-        assert_eq!((s.out_width, s.out_height), (320, 240));
+        let s = SwVideoStream::open(WIDE).expect("open");
+        assert_eq!((s.width, s.height), (640, 360));
+        assert_eq!(
+            (s.out_width, s.out_height),
+            (s.width, s.height),
+            "open scaled its output"
+        );
+        let s = SwVideoStream::open_with_format(WIDE, SwOutFormat::Nv12, PlaneColor::BT709_LIMITED)
+            .expect("open_with_format");
+        assert_eq!(
+            (s.out_width, s.out_height),
+            (s.width, s.height),
+            "open_with_format scaled its output"
+        );
     }
 
     #[test]
@@ -1735,14 +1754,9 @@ mod tests {
         );
         let mut s = SwVideoStream::open(p).expect("open");
         let (codec, pix_fmt, width, height) = s.probe_identity();
-        assert!(
-            !codec.is_empty() && codec != "unknown",
-            "codec name missing: {codec}"
-        );
-        assert!(
-            !pix_fmt.is_empty() && pix_fmt != "unknown",
-            "pix_fmt name missing: {pix_fmt}"
-        );
+        // The names ffprobe reports for this fixture.
+        assert_eq!(codec, "prores");
+        assert_eq!(pix_fmt, "yuv422p10le");
         assert_eq!(width, 320);
         assert_eq!(height, 240);
         // The probe reads identity without disturbing the packet pump: a
@@ -1847,28 +1861,47 @@ mod tests {
 
     #[test]
     fn decode_thread_count_is_positive_and_capped() {
-        let n = super::decode_thread_count();
-        assert!((1..=16).contains(&n), "thread count {n} out of [1,16]");
+        // The policy is process-wide and other tests open decoders meanwhile:
+        // read both clamped values, restore the default, then assert.
+        let before = super::configured_decode_threads();
+        super::configure_decode_threads(0);
+        let low = super::configured_decode_threads();
+        super::configure_decode_threads(99);
+        let high = super::configured_decode_threads();
+        super::configure_decode_threads(before);
+        assert_eq!(low, 1, "0 threads clamps up to 1");
+        assert_eq!(high, 16, "99 threads clamps down to 16");
     }
 
     #[test]
     fn threaded_decode_still_yields_correct_first_frame() {
-        // Threading must not change decode output: identical assertions to the
-        // single-threaded decode test, plus the effective thread_count is set.
+        // Threading must not change decode output: the same first frame with
+        // several threads as with one. The session policy is per thread, so it
+        // reaches only this test's opens.
         let p = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/tiny_prores.mov"
         );
-        let mut s = SwVideoStream::open(p).expect("open");
+        super::set_session_threads(4);
+        let mut threaded = SwVideoStream::open(p).expect("open");
         assert!(
-            s.thread_count >= 1,
-            "thread_count not set (got {})",
-            s.thread_count
+            threaded.thread_count > 1,
+            "4 threads requested, the decoder runs {}",
+            threaded.thread_count
         );
-        let f = s.next_frame().expect("decode").expect("some frame");
-        assert_eq!(f.width, 320);
-        assert_eq!(f.height, 240);
-        assert_eq!(f.data.len(), (320 * 240) + (320 * 240 / 2));
+        let f = threaded.next_frame().expect("decode").expect("some frame");
+        super::set_session_threads(1);
+        let mut single = SwVideoStream::open(p).expect("open");
+        assert_eq!(single.thread_count, 1);
+        let want = single.next_frame().expect("decode").expect("some frame");
+        assert_eq!(
+            (f.width, f.height, f.pts_us),
+            (want.width, want.height, want.pts_us)
+        );
+        assert!(
+            f.data == want.data,
+            "threaded decode changed the frame bytes"
+        );
     }
 
     #[test]

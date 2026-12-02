@@ -324,24 +324,28 @@ describe("MotifFields commit contract", () => {
   });
 
   it("shows an 8-digit color truncated to 7 chars and debounce-commits the alpha-less pick", async () => {
-    const section = renderMotifPanel();
-    const swatch = within(section).getByLabelText(/^bg.color$/i) as HTMLInputElement;
-    // Display truncation: the stored "#11223344" loses its alpha byte in the
-    // swatch (`<input type="color">` can only hold an RGB triplet).
-    expect(swatch.value).toBe("#112233");
-    // Two rapid picks — a drag through the OS dialog — coalesce into ONE
-    // debounced commit carrying the LAST value, alpha gone (pinned tradeoff:
-    // a panel color edit drops any trailing alpha the default carried).
-    fireEvent.change(swatch, { target: { value: "#ff0000" } });
-    fireEvent.change(swatch, { target: { value: "#00ff00" } });
-    expect(updateLayerParams).not.toHaveBeenCalled();
-    await vi.waitFor(() =>
+    vi.useFakeTimers();
+    try {
+      const section = renderMotifPanel();
+      const swatch = within(section).getByLabelText(/^bg.color$/i) as HTMLInputElement;
+      // Display truncation: the stored "#11223344" loses its alpha byte in the
+      // swatch (`<input type="color">` can only hold an RGB triplet).
+      expect(swatch.value).toBe("#112233");
+      // Two rapid picks — a drag through the OS dialog — coalesce into ONE
+      // debounced commit carrying the LAST value, alpha gone (pinned tradeoff:
+      // a panel color edit drops any trailing alpha the default carried).
+      fireEvent.change(swatch, { target: { value: "#ff0000" } });
+      fireEvent.change(swatch, { target: { value: "#00ff00" } });
+      expect(updateLayerParams).not.toHaveBeenCalled();
+      await act(async () => { vi.runOnlyPendingTimers(); });
+      expect(updateLayerParams).toHaveBeenCalledTimes(1);
       expect(updateLayerParams).toHaveBeenCalledWith("layer-m1", {
         kind: "Motif",
         props: { bg_color: "#00ff00" },
-      }),
-    );
-    expect(updateLayerParams).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("falls back to the spec default in the swatch when the prop value is missing", () => {

@@ -41,12 +41,13 @@ test('export waits for transient working memory before starting production', asy
     await app.evaluate(({ ipcMain }, { addon, workMiB }) => {
       const native = process.getBuiltinModule('module').createRequire(addon)(addon)
       const handler = ipcMain._invokeHandlers.get('resources:plan-export')!
-      const trace = { before: null as any, during: null as any, lease: null as number | null, released: false }
+      const trace = { requests: 0, before: null as any, during: null as any, lease: null as number | null, released: false }
       ;(globalThis as any).__decodeAdmissionTrace = trace
       ipcMain._invokeHandlers.set('resources:plan-export', (event: any, request: any) => {
-        // The metadata preflight admits one small plan first; the competitor
-        // meets the working-set admission, once.
-        if (trace.before || (request.options.length === 1 && request.options[0] === 64)) return handler(event, request)
+        // An export with a media source first admits its metadata preflight and
+        // releases it before sizing the working set (exportResourcePlan.ts), so
+        // the competitor meets the second admission, the working set, once.
+        if (++trace.requests !== 2) return handler(event, request)
         // Leave one MiB less than the smallest plan needs: the export has to
         // wait whatever its plans weigh.
         const free = workMiB - JSON.parse(native.resourcesSnapshot()).reserved_mib
@@ -63,6 +64,10 @@ test('export waits for transient working memory before starting production', asy
     // with the competitor in the way; only then does the competitor leave.
     await expect.poll(() => page.evaluate(() => (window as any).__exportWaits.some((event: { reason: string }) => event.reason === 'busy')),
       { timeout: 60_000, message: 'the export never reported waiting for memory' }).toBe(true)
+    // A window lease made outside an admitted plan is the editor's, so the
+    // holders alone cannot see production that started without admission;
+    // the export's own phase can.
+    const phaseDuring = await page.evaluate(() => (window as any).__weftcutExportState?.kind as string | undefined)
     await app.evaluate((_electron, addon) => {
       const native = process.getBuiltinModule('module').createRequire(addon)(addon)
       const trace = (globalThis as any).__decodeAdmissionTrace
@@ -73,8 +78,11 @@ test('export waits for transient working memory before starting production', asy
     const trace = await app.evaluate(() => (globalThis as any).__decodeAdmissionTrace)
     await testInfo.attach('decoder-admission', { body: JSON.stringify({ result, trace }), contentType: 'application/json' })
     expect(result.done.ok, result.done.error).toBe(true)
-    expect(trace.during.reserved_mib, 'the export reserved memory while it was waiting for it').toBe(trace.before.reserved_mib)
-    expect(trace.during.cpu_threads).toBe(0)
+    // Ownership, not totals: other holders (the editor's decoders, background
+    // work) may move while the export waits; the export itself holds nothing.
+    expect(trace.during.holders.filter((h: { kind: string }) => h.kind === 'export'),
+      'the export held resources while it was waiting for them').toEqual([])
+    expect(phaseDuring, 'the export left preparation while it was waiting for memory').toBe('preparing')
     expect(trace.released).toBe(true)
     expect(await page.evaluate(() => (window as any).__weftcutExportPerf.totalFrames)).toBe(180)
   } finally { await app.close() }
@@ -96,32 +104,37 @@ test('completed encoding waits for the occupied processing slot before mux', asy
       ipcMain._invokeHandlers.set('backend:invokePublished', async (event: any, request: any) => {
         if (request.channel !== 'mux_export') return handler(event, request)
         trace.muxes++
+        // The competitor holds the one processing slot until the test frees it.
         const slot = native.resourcesReserve(1, 64)
-        setTimeout(() => { native.resourcesRelease(slot); trace.released = true }, 1_500)
+        ;(globalThis as any).__muxSlotRelease = () => { native.resourcesRelease(slot); trace.released = true }
         return handler(event, request)
       })
     }, { addon, allocation: settings.resource_allocation })
     await page.evaluate(() => {
       const w = window as any
-      w.__muxWaits = []; w.__muxPanel = []
+      w.__muxWaits = []
       window.api.on('export:mux_wait', (wait: unknown) => w.__muxWaits.push(wait))
-      setInterval(() => {
-        const text = document.querySelector('.export-progress-panel')?.textContent
-        if (text) w.__muxPanel.push(text)
-      }, 50)
     })
-    const result = await driveExport(page, { outputAbsPath: path.join(tmpDir('weftcut-mux-slot-out-'), 'out.mp4'), settings: { audio: { include: false } } }, { hook: 'exportTimeline' })
+    const exporting = driveExport(page, { outputAbsPath: path.join(tmpDir('weftcut-mux-slot-out-'), 'out.mp4'), settings: { audio: { include: false } } }, { hook: 'exportTimeline' })
+    exporting.catch(() => {})
+    try {
+      // The wait is visible while the slot is held: the job reads queued and
+      // says the file comes next. Only then does the competitor leave.
+      await expect.poll(() => page.evaluate(() => (window as any).__muxWaits.some((w: any) => w.waiting === true)),
+        { timeout: 60_000, message: 'the mux never reported waiting for the processing slot' }).toBe(true)
+      await expect(page.locator('.export-progress-panel')).toContainText('the file is written automatically')
+    } finally {
+      await app.evaluate(() => (globalThis as any).__muxSlotRelease?.())
+    }
+    const result = await exporting
     await testInfo.attach('slot-export', { body: JSON.stringify(result), contentType: 'application/json' })
     expect(result.done.ok, result.done.error).toBe(true)
     expect(await app.evaluate(() => (globalThis as any).__muxSlotTrace)).toEqual({ muxes: 1, released: true })
-    // The wait is visible: the job reads queued and says the file comes next.
-    const seen = await page.evaluate(() => ({ waits: (window as any).__muxWaits, panel: (window as any).__muxPanel }))
-    expect(seen.waits.map((w: any) => w.waiting)).toEqual([true, false])
-    expect(seen.panel.some((text: string) => text.includes('the file is written automatically'))).toBe(true)
+    expect(await page.evaluate(() => (window as any).__muxWaits.map((w: any) => w.waiting))).toEqual([true, false])
   } finally { await app.close() }
 })
 
-test('test cleanup bounds a blocked graceful quit and reaps descendants', async () => {
+test('test cleanup bounds a blocked graceful quit', async () => {
   // After the limit the cleanup writes its report (up to 15 s for the Windows
   // process list) and waits up to 3 s for the tree to go.
   const bound = CLOSE_LIMIT_MS + 30_000

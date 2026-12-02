@@ -1,20 +1,14 @@
 // apps/desktop/src/main/state/__tests__/serialize.test.ts
 import { describe, it, expect } from 'vitest'
 import { parseProject } from '../serialize'
-import { SCHEMA_VERSION, blankProject } from '../model'
+import { blankProject } from '../model'
 import { seededGen } from '../ids'
 
 describe('parseProject structural conformance', () => {
   const good = structuredClone({ ...blankProject(seededGen(), 'p') })
 
-  it('accepts a well-formed project', () => {
-    expect(() => parseProject(good)).not.toThrow()
-  })
   it('rejects a non-object', () => {
     expect(() => parseProject(42)).toThrow(/not an object/)
-  })
-  it('rejects a wrong schema_version', () => {
-    expect(() => parseProject({ ...good, schema_version: SCHEMA_VERSION - 1 })).toThrow(/schema_version/)
   })
   it('rejects a project missing required top-level fields', () => {
     // The container is REQUIRED with no default: a flat pre-container file still

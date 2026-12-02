@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { trackHeightPx, type MeasuredTrackRow } from "./geometry";
+import {
+  layerSliceRect,
+  trackHeightPx,
+  type LayerSlice,
+  type MeasuredTrackRow,
+} from "./geometry";
 import {
   marqueeHitClips,
   marqueeHitKeyframes,
@@ -71,6 +76,12 @@ function row(trackId: string): MeasuredTrackRow {
   return { trackId, top: ROW_TOP, bottom: ROW_TOP + trackHeightPx() };
 }
 
+/// A slice's band in viewport y, `[top, bottom)`, on the default-height lane.
+function band(slice: LayerSlice): { top: number; bottom: number } {
+  const r = layerSliceRect(trackHeightPx(), slice);
+  return { top: ROW_TOP + r.top, bottom: ROW_TOP + r.top + r.height };
+}
+
 function box(x0: number, y0: number, x1: number, y1: number): MarqueeBox {
   return { x0, y0, x1, y1 };
 }
@@ -114,7 +125,10 @@ describe("marqueeHitClips", () => {
   });
 
   it("takes neither half from inside the 1px midline gap", () => {
-    expect(hit(box(10, 127, 20, 128), [combinedRow()])).toEqual([]);
+    const gapTop = band("top").bottom;
+    const gapBottom = band("bottom").top;
+    expect(gapBottom).toBeGreaterThan(gapTop);
+    expect(hit(box(10, gapTop, 20, gapBottom), [combinedRow()])).toEqual([]);
   });
 
   it("reaches an unpaired layer across the whole lane interior", () => {
@@ -159,11 +173,13 @@ describe("marqueeHitClips", () => {
     const tracks = [track({ id: "t", layers: [layer({ id: "v" })] })];
     expect(hit(box(100, 110, 120, 120), tracks)).toEqual([]);
     expect(hit(box(-20, 110, 0, 120), tracks)).toEqual([]);
-    expect(hit(box(10, 152, 20, 160), tracks)).toEqual([]);
-    expect(hit(box(10, 90, 20, 104), tracks)).toEqual([]);
+    const { top, bottom } = band("full");
+    expect(hit(box(10, bottom, 20, bottom + 8), tracks)).toEqual([]);
+    expect(hit(box(10, top - 8, 20, top), tracks)).toEqual([]);
     // One pixel of real overlap on the same edges does take it.
     expect(hit(box(99, 110, 120, 120), tracks)).toEqual(["v"]);
-    expect(hit(box(10, 151, 20, 160), tracks)).toEqual(["v"]);
+    expect(hit(box(10, bottom - 1, 20, bottom + 8), tracks)).toEqual(["v"]);
+    expect(hit(box(10, top - 8, 20, top + 1), tracks)).toEqual(["v"]);
   });
 
   it("takes nothing from a zero-width or zero-height box", () => {

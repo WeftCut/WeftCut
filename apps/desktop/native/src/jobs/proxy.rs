@@ -407,10 +407,9 @@ mod tests {
             .expect("ffprobe");
         assert!(out.status.success(), "ffprobe rejected the proxy output");
 
-        // Assert the keyframe density implied by `PROXY_GOP_FRAMES` (ADR
-        // 0008): a 6 s / 30 fps (180-frame) source yields
-        // ~180/PROXY_GOP_FRAMES keyframes. The lower bound is derived from
-        // the GOP so it tracks future tuning.
+        // Assert the keyframe spacing `PROXY_GOP_FRAMES` promises (ADR 0008):
+        // a seek decodes at most `PROXY_GOP_FRAMES - 1` frames from its
+        // keyframe, so no run of non-I frames is that long.
         let kf = Command::new("ffprobe")
             .args([
                 "-v",
@@ -428,17 +427,29 @@ mod tests {
             .expect("ffprobe keyframe count");
         assert!(kf.status.success(), "ffprobe keyframe scan failed");
         let stdout = String::from_utf8_lossy(&kf.stdout);
-        let i_frames = stdout.lines().filter(|l| l.trim() == "I").count();
-        // 180 frames / GOP, with a 1/3 margin for encoder edge choices.
-        let expected_min = (180 / PROXY_GOP_FRAMES as usize) * 2 / 3;
+        let types: Vec<&str> = stdout
+            .lines()
+            .map(|l| l.trim().trim_end_matches(','))
+            .filter(|l| !l.is_empty())
+            .collect();
         assert!(
-            i_frames >= expected_min,
-            "proxy should have >= {expected_min} keyframes for 6s @ 30fps with -g {PROXY_GOP_FRAMES} \
-             (got {i_frames}); the short scrub GOP isn't being applied.\n{stdout}"
+            types.len() > PROXY_GOP_FRAMES as usize && types[0] == "I",
+            "the proxy opens on a keyframe and spans more than one GOP:\n{stdout}"
+        );
+        let longest_run = types
+            .split(|t| *t == "I")
+            .map(<[&str]>::len)
+            .max()
+            .unwrap_or(0);
+        assert!(
+            longest_run < PROXY_GOP_FRAMES as usize,
+            "{longest_run} frames in a row without a keyframe; -g {PROXY_GOP_FRAMES} \
+             allows at most {}; the short scrub GOP isn't being applied.\n{stdout}",
+            PROXY_GOP_FRAMES - 1
         );
         // `-bf 0` must produce a B-frame-free stream — the landmine is
         // spelled out on `PROXY_GOP_FRAMES`.
-        let b_frames = stdout.lines().filter(|l| l.trim() == "B").count();
+        let b_frames = types.iter().filter(|t| **t == "B").count();
         assert_eq!(
             b_frames, 0,
             "proxy should have 0 B-frames with -bf 0 (got {b_frames}). \

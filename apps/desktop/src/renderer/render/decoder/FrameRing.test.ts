@@ -14,6 +14,7 @@ import {
   resetFrameRingBudgetForTest,
 } from "./frameRingBudget";
 import { nv12FrameFromBytes } from "./nv12Frame";
+import { MIN_LOOKAHEAD_FRAMES } from "../../../shared/tuning";
 
 // Rings register themselves against a SHARED byte budget, so a ring left
 // undisposed by an earlier test would shrink every later ring's share and make
@@ -137,9 +138,10 @@ describe("FrameRing.frameAt", () => {
     r.push(makeBitmap(1_016_667), 1_016_667, 16667);
     expect(r.frameAt(0)).toBeNull();
     expect(r.frameAt(500_000)).toBeNull();
-    // Right at the threshold (100ms gap): still returns null
-    // because the check is strict-greater.
-    expect(ptsOf(r.frameAt(900_001))).toBe(1_000_000);
+    // The clamp reaches exactly 100 ms before the first entry and no further:
+    // a gap of 100 ms still clamps, one microsecond more returns null.
+    expect(ptsOf(r.frameAt(900_000))).toBe(1_000_000);
+    expect(r.frameAt(899_999)).toBeNull();
     // Inside the threshold: clamp to first.
     expect(ptsOf(r.frameAt(950_000))).toBe(1_000_000);
   });
@@ -159,17 +161,6 @@ describe("FrameRing.frameAt", () => {
 });
 
 describe("FrameRing.push", () => {
-  it("keeps order with monotonic PTS (no B-frames)", () => {
-    // Fast path: every push has PTS strictly greater than the tail, so the
-    // implementation skips the sort entirely. `frameAt` must still return
-    // the correct frame.
-    const r = new FrameRing();
-    pushFrames(r, 60, 16667);
-    expect(ptsOf(r.frameAt(0))).toBe(0);
-    expect(ptsOf(r.frameAt(16667 * 29))).toBe(16667 * 29);
-    expect(ptsOf(r.frameAt(16667 * 59))).toBe(16667 * 59);
-  });
-
   it("still sorts out-of-order pushes (B-frame / async-bitmap races)", () => {
     // Slow path: push frame 2 before frame 1 (mimics async
     // `createImageBitmap` resolves landing out of order). The
@@ -312,9 +303,6 @@ describe("strandedAheadOf", () => {
 
 // These lock the byte arm that bounds ring memory — and the floors that keep it
 // from degrading into thrash. Why the budget exists: frameRingBudget.ts.
-/// Mirrors the module's private floors. Not exported from `FrameRing` because
-/// they are policy the tests below assert, not configuration a caller sets.
-const MIN_LOOKAHEAD_FRAMES = 10;
 const BYTES_4K = 3840 * 2160 * 4;
 const BYTES_1080P = 1920 * 1080 * 4;
 
@@ -401,8 +389,8 @@ describe("FrameRing byte budget", () => {
   it("counts an entry exactly ON the anchor toward the lookahead floor", () => {
     // The floor's contract is frames at-or-AFTER the anchor, but the binary
     // search classes an anchor-exact entry as at-or-before — uncorrected, the
-    // effective floor is 10 or 11 depending on whether the frame grid lands a
-    // PTS exactly on the anchor. One lookbehind entry keeps the whole-ring-
+    // effective floor is MIN_LOOKAHEAD_FRAMES or one more depending on whether
+    // the frame grid lands a PTS exactly on the anchor. One lookbehind entry keeps the whole-ring-
     // ahead early return out of play, and the tail stays inside the 1 s time
     // window so only the byte arm answers.
     const rings = [new FrameRing(), new FrameRing(), new FrameRing(), new FrameRing()];
@@ -418,7 +406,7 @@ describe("FrameRing byte budget", () => {
     expect(ring.isLookaheadFull()).toBe(true);
   });
 
-  it("stays below the floor at 9 frames ahead even when the first sits on the anchor", () => {
+  it("stays below the floor one frame under it even when the first sits on the anchor", () => {
     const rings = [new FrameRing(), new FrameRing(), new FrameRing(), new FrameRing()];
     const ring = rings[0]!;
     ring.push(make4k(), 466_667, 33_333);
@@ -446,24 +434,26 @@ describe("FrameRing byte budget", () => {
   });
 
   it("keeps a single 1080p clip's window intact — the case that measures well today", () => {
+    // The budget must hold one 1080p clip's whole lookbehind + lookahead window
+    // at 30 fps, or it trades a 4K fix for a 1080p regression. The window comes
+    // from the ring's own defaults through `needsFrameAt`.
     const ring = new FrameRing();
-    // 47 frames is what a smooth 1080p single-clip session held before the
-    // budget existed; it must still fit or this change trades a 4K fix for a
-    // 1080p regression.
-    for (let i = 0; i < 47; i++) {
+    const anchorUs = 2_000_000;
+    ring.setAnchor(anchorUs);
+    let pushed = 0;
+    for (let i = 0; ; i++) {
       const ptsUs = Math.round((i * 1_000_000) / 30);
+      if (ptsUs > anchorUs && !ring.needsFrameAt(ptsUs)) break;
+      if (!ring.needsFrameAt(ptsUs)) continue;
+      // Only the time arm may pause the pump inside the window: the byte arm
+      // firing here would stop a sole 1080p clip short of its window.
+      expect(ring.isLookaheadFull()).toBe(false);
       ring.push(make1080p(), ptsUs, 33_333);
+      pushed += 1;
     }
-    // 47 × 8.3 MB = 390 MB, comfortably inside this sole ring's 1 GiB share, so
-    // the byte arm never fires and eviction is still driven purely by the time
-    // window.
-    // (`isLookaheadFull` is true here on the TIME arm — 47 frames at 30 fps
-    // spans 1.53 s past a 1 s lookahead — which is pre-existing behaviour.)
-    expect(ring.retainedBytes).toBe(47 * BYTES_1080P);
+    expect(ring.size()).toBe(pushed);
+    expect(ring.retainedBytes).toBe(pushed * BYTES_1080P);
     expect(ring.retainedBytes).toBeLessThan(frameRingByteBudget());
-    expect(ring.size()).toBe(47);
-    ring.setAnchor(Math.round((15 * 1_000_000) / 30));
-    expect(ring.size()).toBe(47); // nothing trimmed: not over budget
   });
 
   it("dispose is idempotent, so a double call can't shrink every other ring", () => {

@@ -57,7 +57,9 @@ describe("dragGhostBand", () => {
       layerSliceRect(trackHeightPx(), "full"),
     );
   });
+});
 
+describe("DragGhostChip", () => {
   it("labels every lane band and no strip band, with no height in between", () => {
     // The threshold is derived from `minTrackHeightPx()`, so the split falls
     // exactly on lane-versus-strip: there is no row height at which the two

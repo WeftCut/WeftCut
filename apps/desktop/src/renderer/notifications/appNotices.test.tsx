@@ -52,9 +52,17 @@ describe("app notices", () => {
   });
 
   it("keeps the editor clear when the pull fails", async () => {
-    stubApi(vi.fn().mockRejectedValue(new Error("offline")));
+    const pull = vi.fn(() => Promise.reject(new Error("offline")));
+    const api = stubApi(pull);
     render(<Probe />);
-    expect(await screen.findByText("0")).toBeTruthy();
+    // Let the rejected pull run through the mirror's own handling first.
+    await act(async () => {
+      await pull.mock.results[0]!.value.catch(() => {});
+    });
+    expect(screen.getByTestId("count").textContent).toBe("0");
+    // The mirror outlives the failure: main's next push still reaches it.
+    act(() => api.emit("app:notices", [{ level: "warn", code: "keyring_unavailable" }]));
+    expect(await screen.findByText("1")).toBeTruthy();
   });
 
   it("takes a pushed list, so a recovered state stops being reported", async () => {

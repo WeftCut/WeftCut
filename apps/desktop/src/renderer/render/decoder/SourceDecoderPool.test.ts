@@ -49,7 +49,7 @@ function ffmpegInit(layerId: string): FfmpegSourceInit {
   };
 }
 
-describe("SourceDecoderPool.acquire engine routing", () => {
+describe("SourceDecoderPool hardware evidence across swap slots", () => {
   it('keeps a fallback visible when a clip moves to a synthetic overlap-swap slot', async () => {
     resetFfmpegLaneTrail();
     const pool = new SourceDecoderPool({ makeFfmpegSource: init => new FfmpegSource(init, {
@@ -69,7 +69,10 @@ describe("SourceDecoderPool.acquire engine routing", () => {
       expect(swap.hardwareEvidence().fallbackCount).toBe(1);
     } finally { pool.dispose(); resetFfmpegLaneTrail(); }
   });
-  it("acquire(engine:'ffmpeg') builds an FfmpegSource decoding sourcePath", () => {
+});
+
+describe("SourceDecoderPool.acquire engine routing", () => {
+  it("acquire(engine:'ffmpeg') builds an FfmpegSource", () => {
     const pool = new SourceDecoderPool();
     const h = pool.acquire({
       layerId: "L",
@@ -86,6 +89,23 @@ describe("SourceDecoderPool.acquire engine routing", () => {
     expect(h.constructor.name).toBe("FfmpegSource");
 
     pool.dispose();
+  });
+
+  it("acquire(engine:'ffmpeg') opens its decode transport on sourcePath", async () => {
+    const sw = fakeTransport();
+    const pool = new SourceDecoderPool({
+      makeFfmpegSource: (init: FfmpegSourceInit) => new FfmpegSource(init, {
+        makeGpu: () => fakeTransport(),
+        makeSw: () => sw,
+        pickLane: async () => ({ lane: "software" as const, hwLane: null, device: null }),
+      }),
+    });
+    try {
+      const h = pool.acquire({ ...ffmpegInit("L"), sourcePath: "C:/x.mp4", engine: "ffmpeg", proxyAssetUrl: "" });
+      expect(h).toBeInstanceOf(FfmpegSource);
+      await (h as FfmpegSource).ensureReady();
+      expect(sw.open).toHaveBeenCalledWith(expect.objectContaining({ path: "C:/x.mp4" }));
+    } finally { pool.dispose(); }
   });
 
   it("acquire(engine:'webcodecs') builds the WebCodecs SourceHandle via SourceMedia", () => {

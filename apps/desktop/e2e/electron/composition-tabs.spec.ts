@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { DEFAULT_TIMELINE_PX_PER_SEC } from "../../src/shared/view-state";
+
 import {
   dockPanel,
   dragDockTab,
@@ -304,28 +306,22 @@ async function previewState(page: Page): Promise<string> {
   }
 }
 
-/// Re-issue `gesture` on every poll round rather than firing it once and then
-/// waiting for the picture to catch up. Every seek here reaches the canvas
-/// through the playback store's transport, which `PixiPreview` registers only
-/// after its async `Application` init — and a seek against an unregistered
-/// transport is a SILENT no-op, so the store moves and the canvas does not.
-/// Retrying IS the readiness wait, and it also covers the gap around a
-/// re-registration. Every gesture below is idempotent, so a repeat costs
-/// nothing.
+/// Wait for the editor to show `expected`. The poll waits for the preview's
+/// first draw (`no-preview` until its bridge registers), never for a repeat of
+/// the gesture: the transport is registered at boot (previewAudioSession.ts),
+/// so one gesture is all a user gives and all the picture may need.
+async function previewSettles(page: Page, expected: string): Promise<void> {
+  await expect.poll(() => previewState(page), { timeout: 30_000 }).toBe(expected);
+}
+
+/// `gesture` once, then wait for the editor to show `expected`.
 async function settleOn(
   page: Page,
   gesture: () => Promise<void>,
   expected: string,
 ): Promise<void> {
-  await expect
-    .poll(
-      async () => {
-        await gesture();
-        return previewState(page);
-      },
-      { timeout: 30_000 },
-    )
-    .toBe(expected);
+  await gesture();
+  await previewSettles(page, expected);
 }
 
 // ── The media-pool → timeline drag ──────────────────────────────────────────
@@ -427,12 +423,6 @@ async function rulerWidthPx(page: Page, compositionId: string): Promise<number> 
   if (!box) throw new Error(`timeline ${compositionId} has no ruler box`);
   return box.width;
 }
-
-/// A ruler this wide can only be a zoomed-in Panel: the timeline always draws
-/// at least `MIN_TIMELINE_SECONDS` (10) of lattice, so the ceiling zoom of
-/// 2000 px/s puts 20 000 px of ruler on screen where the default 80 px/s puts
-/// 800 plus padding.
-const ZOOMED_RULER_PX = 15_000;
 
 test.describe("many compositions, one moment", () => {
   test.skip(
@@ -579,10 +569,8 @@ test.describe("many compositions, one moment", () => {
       // The moment did not move, and the preview follows the keyboard: the same
       // 3_966_667 is the Group's own 1_966_667 (3_966_667 − 2_000_000, re-snapped
       // to frame 59), which is inside GREEN [1 s, 2 s). Its frame is its own.
-      // End is idempotent here — inside the Group it asks for local 2 s, which
-      // is the film's 4 s and clamps to the same last frame — so it doubles as
-      // the re-seek `settleOn` needs.
-      await settleOn(page, pressEnd, `${LAST_FRAME_US} green ${GROUP_W}`);
+      // Entering re-targets the preview with no seek of its own.
+      await previewSettles(page, `${LAST_FRAME_US} green ${GROUP_W}`);
       expect((await sample(page)).h).toBe(GROUP_H);
 
       // ── Lock the preview to the film ─────────────────────────────────────
@@ -621,9 +609,8 @@ test.describe("many compositions, one moment", () => {
       expect(scrubbedUs).toBeGreaterThan(GROUP_START_US);
       expect(scrubbedUs).toBeLessThan(GROUP_START_US + CUT_US);
       // Still the film's picture: RED shows through, because BLUE has not
-      // started yet at 2.75 s. The same pixel resolves to the same time, so the
-      // press is safe to repeat while the transport comes up.
-      await settleOn(page, scrubGroupRuler, `${scrubbedUs} red ${CANVAS.width}`);
+      // started yet at 2.75 s.
+      await previewSettles(page, `${scrubbedUs} red ${CANVAS.width}`);
 
       // Home and End on the Group's clock, projected up: its 0 is the film's
       // 2 s, and its 2 s is the film's 4 s, which clamps to the film's own last
@@ -695,11 +682,15 @@ test.describe("many compositions, one moment", () => {
       // ── A zoom of its own per tab ────────────────────────────────────────
       // Ctrl+wheel is the per-Panel gesture: it is a DOM event on one timeline,
       // where the keyboard zoom is an app action. One deep tick parks the Group
-      // on the 2000 px/s ceiling and leaves the film's tab at the default.
+      // on the zoom ceiling and leaves the film's tab where it was.
       // Re-measured: the tab drag moved this Panel, so the box taken before it
       // names a rectangle that is no longer there.
       const zoomBox = await groupRuler.boundingBox();
       if (!zoomBox) throw new Error("the Group's ruler has no layout box");
+      const rootRulerBefore = await rulerWidthPx(page, rootId);
+      // A tab without a zoom in `view.json` reads as the default, as main's
+      // reader takes it.
+      const groupZoomBefore = tabZoom(readViewDoc(workspaceDir), groupId) ?? DEFAULT_TIMELINE_PX_PER_SEC;
       await page.keyboard.down("Control");
       await page.mouse.move(
         zoomBox.x + Math.min(60, zoomBox.width / 2),
@@ -708,15 +699,18 @@ test.describe("many compositions, one moment", () => {
       await page.mouse.wheel(0, -3600);
       await page.keyboard.up("Control");
 
+      // The Group's ruler outgrows its viewport-bound width; the film's keeps
+      // the width it had.
       await expect
         .poll(() => rulerWidthPx(page, groupId), { timeout: 15_000 })
-        .toBeGreaterThan(ZOOMED_RULER_PX);
-      expect(await rulerWidthPx(page, rootId)).toBeLessThan(ZOOMED_RULER_PX);
+        .toBeGreaterThan(zoomBox.width);
+      expect(await rulerWidthPx(page, rootId)).toBe(rootRulerBefore);
 
       // ── What `view.json` was left holding ────────────────────────────────
+      // The Group's own zoom, above the one it held before the gesture.
       await expect
-        .poll(() => tabZoom(readViewDoc(workspaceDir), groupId), { timeout: 15_000 })
-        .toBeGreaterThan(ZOOMED_RULER_PX / 10);
+        .poll(() => tabZoom(readViewDoc(workspaceDir), groupId) ?? DEFAULT_TIMELINE_PX_PER_SEC, { timeout: 15_000 })
+        .toBeGreaterThan(groupZoomBefore);
       await expect
         .poll(() => readViewDoc(workspaceDir)?.preview_render_target_id, {
           timeout: 15_000,
@@ -762,17 +756,18 @@ test.describe("many compositions, one moment", () => {
       // ruler width off.
       await timelineDvTab(page, rootId).click();
       await expect.poll(() => visibleTimelinePanelIds(page)).toEqual([rootId]);
-      expect(await rulerWidthPx(page, rootId)).toBeLessThan(ZOOMED_RULER_PX);
+      const rootRuler = await rulerWidthPx(page, rootId);
 
-      // The Group's came back at the ceiling it was left on. A Panel that had
-      // failed to restore would have mounted at the default — and then written
-      // THAT back, which is what makes the document read below a live reading
-      // rather than a file that merely survived.
+      // The Group's came back zoomed in: in the same tab slot, its ruler
+      // outruns the film's. A Panel that had failed to restore would have
+      // mounted at the default — and then written THAT back, which is what
+      // makes the document read below a live reading rather than a file that
+      // merely survived.
       await timelineDvTab(page, groupId).click();
       await expect.poll(() => visibleTimelinePanelIds(page)).toEqual([groupId]);
       await expect
         .poll(() => rulerWidthPx(page, groupId), { timeout: 15_000 })
-        .toBeGreaterThan(ZOOMED_RULER_PX);
+        .toBeGreaterThan(rootRuler);
 
       // The tab activation above republished the intent, so the document has
       // been rewritten from the live Panels since the restart — these are the

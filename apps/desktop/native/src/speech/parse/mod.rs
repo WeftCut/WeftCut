@@ -67,19 +67,6 @@ impl RawTranscript {
             TranscriptFormat::ElevenLabsJson => RawTranscript::ElevenLabsJson(body),
         }
     }
-
-    /// The style tag of this payload. Production code branches on the enum
-    /// directly (`parse_raw`); tests use this to assert round-trip tagging.
-    #[cfg(test)]
-    pub fn format(&self) -> TranscriptFormat {
-        match self {
-            RawTranscript::Srt(_) => TranscriptFormat::Srt,
-            RawTranscript::WhisperJson(_) => TranscriptFormat::WhisperJson,
-            RawTranscript::FunAsrJson(_) => TranscriptFormat::FunAsrJson,
-            RawTranscript::OpenAiVerboseJson(_) => TranscriptFormat::OpenAiVerboseJson,
-            RawTranscript::ElevenLabsJson(_) => TranscriptFormat::ElevenLabsJson,
-        }
-    }
 }
 
 /// One parser per raw style. Stateless — `parse` takes the raw body as `&str`.
@@ -157,22 +144,6 @@ mod tests {
         // Only the provenance differs.
         assert_eq!(srt.word_timing, WordTiming::InterpolatedFromCue);
         assert_eq!(json.word_timing, WordTiming::Exact);
-    }
-
-    #[test]
-    fn format_tag_matches_variant() {
-        assert_eq!(
-            RawTranscript::Srt(String::new()).format(),
-            TranscriptFormat::Srt
-        );
-        assert_eq!(
-            RawTranscript::WhisperJson(String::new()).format(),
-            TranscriptFormat::WhisperJson,
-        );
-        assert_eq!(
-            RawTranscript::FunAsrJson(String::new()).format(),
-            TranscriptFormat::FunAsrJson,
-        );
     }
 
     /// A FunASR (sherpa-onnx-offline) result routed through `parse_raw` yields

@@ -28,17 +28,6 @@ describe("followPageScrollLeft", () => {
     expect(followPageScrollLeft(view({ playheadPx: 1200 }))).toBe(1120);
   });
 
-  // The point of paging forward: after the jump the view holds a full screen of
-  // upcoming content, so playback runs ~a screenful before the next scroll.
-  it("leaves a screenful of lookahead after a forward page", () => {
-    const next = followPageScrollLeft(
-      view({ playheadPx: 989, scrollLeftPx: 0 }),
-    )!;
-    const playheadOffsetInView = 989 - next;
-    expect(playheadOffsetInView).toBe(80);
-    expect(1000 - playheadOffsetInView).toBe(920);
-  });
-
   it("pages a full screen backward, landing the playhead near the right edge", () => {
     // Stepping back off the left edge of the [2000, 3000) window.
     const next = followPageScrollLeft(

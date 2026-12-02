@@ -3,7 +3,7 @@ import type { Composition, Layer, Link, Project, Uuid } from '../model'
 import { CommandFailure } from '../errors'
 import { locateLayerIn, requireSameComposition } from './helpers'
 
-/** link.rs:index_links — member LayerId → owning LinkId. */
+/** Member LayerId → owning LinkId. */
 export function indexLinks(links: Link[]): Map<Uuid, Uuid> {
   const m = new Map<Uuid, Uuid>()
   for (const g of links) for (const member of g.members) m.set(member, g.id)

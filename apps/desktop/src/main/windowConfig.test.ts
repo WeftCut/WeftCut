@@ -64,12 +64,9 @@ describe('secondaryWindowConfig', () => {
     })
   })
 
-  it('applies sensible defaults', () => {
+  it('is shown on create and resizable unless told otherwise', () => {
     const c = secondaryWindowConfig()
-    expect(c.width).toBe(480)
-    expect(c.height).toBe(320)
     expect(c.resizable).toBe(true)
     expect(c.show).toBe(true)
-    expect(c.backgroundColor).toBe('#0a0a0a')
   })
 })

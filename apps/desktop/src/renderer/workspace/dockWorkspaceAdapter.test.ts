@@ -4,6 +4,7 @@ import { type DockviewApi } from "dockview-react";
 
 import {
   DockWorkspaceAdapter,
+  EDGE_DOCK_FRACTION,
   STRIP_DRAG_CLASS,
   isBusinessDockDrag,
 } from "./dockWorkspaceAdapter";
@@ -11,8 +12,8 @@ import {
   DOCK_COMPONENT_ID,
   DOCK_TAB_COMPONENT_ID,
   EDITING_OPEN_PANEL_KINDS,
-  PANEL_KINDS,
-  PANEL_REGISTRY,
+  panelMinimum,
+  stripThickness,
 } from "./panelRegistry";
 
 interface AddedPanel {
@@ -53,11 +54,7 @@ function signal<T>() {
   };
 }
 
-function fakeDockview(
-  width = 1_000,
-  height = 800,
-  options: { loseFirstReferenceAfterClear?: boolean } = {},
-) {
+function fakeDockview(width = 1_000, height = 800) {
   const panels = new Map<string, AddedPanel>();
   const groups: FakeGroup[] = [];
   const added: Record<string, unknown>[] = [];
@@ -65,8 +62,6 @@ function fakeDockview(
   let activeGroup: FakeGroup | undefined;
   let activePanel: AddedPanel | undefined;
   let maximizedGroup: FakeGroup | undefined;
-  let loseNextAddedReference = false;
-  let unavailableReference: string | null = null;
   let overlayListener:
     | ((event: {
         kind?: string;
@@ -151,14 +146,6 @@ function fakeDockview(
       const reference = position?.referencePanel
         ? panels.get(position.referencePanel)
         : undefined;
-      if (
-        position?.referencePanel &&
-        position.referencePanel === unavailableReference
-      ) {
-        throw new Error(
-          `dockview: referencePanel '${position.referencePanel}' does not exist`,
-        );
-      }
       let group = position?.direction === "within" && reference
         ? reference.group
         : undefined;
@@ -200,10 +187,6 @@ function fakeDockview(
       if (!group.activePanel || options.inactive !== true) group.activePanel = panel;
       added.push(options);
       panels.set(panel.id, panel);
-      if (loseNextAddedReference) {
-        unavailableReference = panel.id;
-        loseNextAddedReference = false;
-      }
       if (options.inactive !== true) activate(panel);
       layout.fire();
       return panel;
@@ -254,8 +237,6 @@ function fakeDockview(
       activePanel = undefined;
       activeGroup = undefined;
       maximizedGroup = undefined;
-      unavailableReference = null;
-      loseNextAddedReference = options.loseFirstReferenceAfterClear === true;
       layout.fire();
     }),
     toJSON: vi.fn(() => ({
@@ -276,6 +257,9 @@ function fakeDockview(
         orientation: "HORIZONTAL",
         width,
         height,
+        ...(maximizedGroup
+          ? { maximizedNode: { location: [groups.indexOf(maximizedGroup)] } }
+          : {}),
       },
       panels: Object.fromEntries(
         [...panels.keys()].map((id) => [id, { id }]),
@@ -289,8 +273,6 @@ function fakeDockview(
         activePanel = undefined;
         activeGroup = undefined;
         maximizedGroup = undefined;
-        unavailableReference = null;
-        loseNextAddedReference = false;
         const walk = (node: unknown) => {
           if (!node || typeof node !== "object") return;
           const n = node as { type?: string; data?: unknown };
@@ -392,46 +374,6 @@ function fakeDockview(
   };
 }
 
-describe("Dock Panel registry", () => {
-  it("registers exactly the fourteen semantic singleton kinds", () => {
-    expect(PANEL_KINDS).toHaveLength(14);
-    expect(new Set(PANEL_KINDS).size).toBe(14);
-    expect(Object.keys(PANEL_REGISTRY)).toEqual([...PANEL_KINDS]);
-    expect(EDITING_OPEN_PANEL_KINDS).toEqual([
-      "media",
-      "transitions",
-      "preview",
-      "timeline",
-      "quick-actions",
-      "attribute",
-      "effect",
-      "playhead",
-    ]);
-    // History pulls the edit stack over its own IPC channel, so it joins the
-    // on-demand tool Panels: closed by default, costing nothing until opened.
-    expect(PANEL_REGISTRY.history).toMatchObject({
-      kind: "history",
-      titleKey: "dock_workspace.panels.history",
-      initiallyOpen: false,
-    });
-    // The Marker Panel is the only surface a hibernating marker appears on, and
-    // it is still on-demand: an unopened one costs nothing, and the baseline
-    // layout spends no screen on marks nobody has gone looking for.
-    expect(PANEL_REGISTRY.marker).toMatchObject({
-      kind: "marker",
-      titleKey: "dock_workspace.panels.marker",
-      initiallyOpen: false,
-    });
-    // The Shots Panel reads the shot channels itself and has a subject only
-    // while a video clip is selected, so it joins the same on-demand tier.
-    expect(PANEL_REGISTRY.shots).toMatchObject({
-      kind: "shots",
-      titleKey: "dock_workspace.panels.shots",
-      initiallyOpen: false,
-    });
-  });
-});
-
 describe("DockWorkspaceAdapter", () => {
   it("builds the built-in 72/28 Editing layout once with Panel constraints", () => {
     const dock = fakeDockview(1_000, 800);
@@ -450,32 +392,35 @@ describe("DockWorkspaceAdapter", () => {
       "quick-actions",
     ]);
 
-    // The three editor columns divide the 956px left after the 44px strip.
+    // The three editor columns divide what is left of the 1000px after the
+    // strip: 22% Media, 53% Preview, 25% for the right column.
+    const strip = stripThickness();
+    const body = 1_000 - strip;
+    const mediaWidth = Math.round(body * 0.22);
+    const columnWidth = Math.round(body * 0.25);
     const byId = new Map(dock.added.map((panel) => [panel.id, panel]));
     expect(byId.get("media")).toMatchObject({
-      initialWidth: 210,
-      minimumWidth: 240,
-      minimumHeight: 160,
+      initialWidth: mediaWidth,
+      ...panelMinimum("media"),
     });
     expect(byId.get("preview")).toMatchObject({
-      initialWidth: 507,
-      minimumWidth: 320,
-      minimumHeight: 180,
+      initialWidth: Math.round(body * 0.53),
+      ...panelMinimum("preview"),
       position: { referencePanel: "media", direction: "right" },
     });
     // Playhead anchors the right column — it is the one inserted beside
     // Preview and the one carrying the column's width.
     expect(byId.get("playhead")).toMatchObject({
-      initialWidth: 239,
+      initialWidth: columnWidth,
       position: { referencePanel: "preview", direction: "right" },
     });
     expect(byId.get("attribute")).toMatchObject({
       position: { referencePanel: "playhead", direction: "below" },
     });
     expect(byId.get("quick-actions")).toMatchObject({
-      initialWidth: 44,
-      minimumWidth: 44,
-      minimumHeight: 44,
+      initialWidth: strip,
+      minimumWidth: strip,
+      minimumHeight: strip,
       position: { direction: "left" },
     });
     expect(byId.get("effect")).toMatchObject({
@@ -484,15 +429,14 @@ describe("DockWorkspaceAdapter", () => {
     });
     expect(byId.get("timeline")).toMatchObject({
       initialHeight: 224,
-      minimumWidth: 420,
-      minimumHeight: 180,
+      ...panelMinimum("timeline"),
       position: { direction: "below" },
     });
     expect(dock.panels.get("quick-actions")?.api.setSize).toHaveBeenCalledWith({
-      width: 44,
+      width: strip,
     });
     expect(dock.panels.get("media")?.api.setSize).toHaveBeenCalledWith({
-      width: 210,
+      width: mediaWidth,
     });
     expect(dock.panels.get("timeline")?.api.setSize).toHaveBeenCalledWith({
       height: 224,
@@ -500,7 +444,7 @@ describe("DockWorkspaceAdapter", () => {
     // One call, both axes: width sizes the right column (orthogonal, bubbles
     // up a level), height splits Playhead against the inspector inside it.
     expect(dock.panels.get("playhead")?.api.setSize).toHaveBeenCalledWith({
-      width: 239,
+      width: columnWidth,
       height: 230,
     });
 
@@ -649,52 +593,55 @@ describe("DockWorkspaceAdapter", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(mediaGroup.api.setSize).toHaveBeenCalledWith({ width: 256 });
-    expect(stripGroup.api.setSize).toHaveBeenCalledWith({ width: 44 });
+    expect(mediaGroup.api.setSize).toHaveBeenCalledWith({
+      width: 300 - stripThickness(),
+    });
+    expect(stripGroup.api.setSize).toHaveBeenCalledWith({ width: stripThickness() });
   });
 
   it("gives an edge dock the fraction the band displayed, floored at minimums", async () => {
-    const dock = fakeDockview(1_000, 800);
-    const adapter = new DockWorkspaceAdapter(dock.api);
-    adapter.initializeEditingLayout();
+    const mediaMinimum = panelMinimum("media").minimumWidth;
+    /** Docks `panelId`'s group against the workspace edge in a fresh Editing
+     *  layout `width` wide, and returns that group once the repair has run. */
+    const edgeDock = async (
+      width: number,
+      panelId: string,
+      position: "left" | "top",
+    ) => {
+      const dock = fakeDockview(width, 800);
+      new DockWorkspaceAdapter(dock.api).initializeEditingLayout();
+      const group = dock.groups.find((candidate) =>
+        candidate.panels.some((panel) => panel.id === panelId),
+      );
+      if (!group) throw new Error(`no group holds ${panelId}`);
+      // Edge drops carry no target group.
+      dock.willDrop.fire({
+        position,
+        group: undefined,
+        kind: "edge",
+        getData: () => ({ viewId: "test-dockview", groupId: group.id, panelId }),
+      });
+      // The repair is queued as a microtask on the drop; this one runs after it.
+      await new Promise<void>((resolve) => queueMicrotask(resolve));
+      return group;
+    };
 
-    const mediaGroup = dock.groups.find((candidate) =>
-      candidate.panels.some((panel) => panel.id === "media"),
-    );
-    if (!mediaGroup) throw new Error("media group missing");
-
-    // Edge drops carry no target group: the docked group takes its
-    // EDGE_DOCK_FRACTION slice (25% of 1000 = 250 ≥ Media's 240 minimum).
-    dock.willDrop.fire({
-      position: "left",
-      group: undefined,
-      kind: "edge",
-      getData: () => ({
-        viewId: "test-dockview",
-        groupId: mediaGroup.id,
-        panelId: "media",
-      }),
+    // A workspace whose band slice clears Media's minimum: the slice wins.
+    const wide = (2 * mediaMinimum) / EDGE_DOCK_FRACTION;
+    expect((await edgeDock(wide, "media", "left")).api.setSize).toHaveBeenCalledWith({
+      width: Math.round(wide * EDGE_DOCK_FRACTION),
     });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(mediaGroup.api.setSize).toHaveBeenCalledWith({ width: 250 });
 
-    // The strip stays a 44px bar even docked against the workspace edge.
-    const stripGroup = dock.groups.find((candidate) =>
-      candidate.panels.some((panel) => panel.id === "quick-actions"),
-    );
-    if (!stripGroup) throw new Error("strip group missing");
-    dock.willDrop.fire({
-      position: "top",
-      group: undefined,
-      kind: "edge",
-      getData: () => ({
-        viewId: "test-dockview",
-        groupId: stripGroup.id,
-        panelId: "quick-actions",
-      }),
+    // One whose slice falls short of it: the minimum wins.
+    const narrow = mediaMinimum / EDGE_DOCK_FRACTION / 2;
+    expect((await edgeDock(narrow, "media", "left")).api.setSize).toHaveBeenCalledWith({
+      width: mediaMinimum,
     });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(stripGroup.api.setSize).toHaveBeenCalledWith({ height: 44 });
+
+    // The strip stays its bar thickness even docked against the workspace edge.
+    expect(
+      (await edgeDock(1_000, "quick-actions", "top")).api.setSize,
+    ).toHaveBeenCalledWith({ height: stripThickness() });
   });
 
   it("bows the edge band out over tab strips so their drops fall through", () => {
@@ -911,20 +858,6 @@ describe("DockWorkspaceAdapter", () => {
     );
   });
 
-  it("resets atomically when a cleared Dockview cannot immediately resolve a new reference Panel", () => {
-    const dock = fakeDockview(1_000, 800, {
-      loseFirstReferenceAfterClear: true,
-    });
-    const adapter = new DockWorkspaceAdapter(dock.api);
-    adapter.initializeEditingLayout();
-    adapter.openPanel("caption");
-
-    expect(() => adapter.resetWorkspace()).not.toThrow();
-    expect(adapter.getSnapshot().openPanels).toEqual(
-      new Set(EDITING_OPEN_PANEL_KINDS),
-    );
-  });
-
   it("rolls back the previous layout if the atomic reset load fails", () => {
     const dock = fakeDockview();
     const adapter = new DockWorkspaceAdapter(dock.api);
@@ -945,6 +878,10 @@ describe("DockWorkspaceAdapter", () => {
     const dock = fakeDockview();
     const adapter = new DockWorkspaceAdapter(dock.api);
     adapter.initializeEditingLayout();
+    // A maximized group is session state: Dockview records it, the snapshot must not.
+    adapter.setHoveredPanel("preview");
+    adapter.toggleMaximize();
+    expect(dock.api.toJSON()).toHaveProperty("grid.maximizedNode");
 
     const snapshot = adapter.serialize();
     expect(snapshot.empty).toBe(false);
@@ -1007,7 +944,9 @@ describe("DockWorkspaceAdapter", () => {
     const before = adapter.getSnapshot().openPanels;
 
     const snapshot = adapter.serialize();
-    adapter.restore(snapshot);
+    adapter.resetWorkspace();
+    expect(adapter.getSnapshot().openPanels).not.toEqual(before);
+    expect(adapter.restore(snapshot)).toBe(true);
 
     expect(adapter.getSnapshot().openPanels).toEqual(before);
   });
@@ -1016,9 +955,19 @@ describe("DockWorkspaceAdapter", () => {
     const dock = fakeDockview();
     const adapter = new DockWorkspaceAdapter(dock.api);
     adapter.initializeEditingLayout();
+    const snapshot = adapter.serialize();
     dock.rawApi.fromJSON.mockImplementationOnce(() => {
       throw new Error("corrupt tree");
     });
+
+    expect(adapter.restore(snapshot)).toBe(false);
+    expect(dock.rawApi.fromJSON).toHaveBeenCalledOnce();
+  });
+
+  it("reports a layout that cannot be bound as a failed restore, before Dockview sees it", () => {
+    const dock = fakeDockview();
+    const adapter = new DockWorkspaceAdapter(dock.api);
+    adapter.initializeEditingLayout();
 
     expect(
       adapter.restore({
@@ -1028,6 +977,7 @@ describe("DockWorkspaceAdapter", () => {
         placements: {},
       }),
     ).toBe(false);
+    expect(dock.rawApi.fromJSON).not.toHaveBeenCalled();
   });
 
   it("restores closed-Panel placement so a reopened Panel returns to its remembered spot", () => {

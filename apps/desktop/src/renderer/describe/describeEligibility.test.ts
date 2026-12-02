@@ -94,8 +94,10 @@ const TRACKS = [
 ];
 
 describe("describeState", () => {
-  it("admits a normal-speed VideoClip", () => {
+  it("admits a VideoClip at normal speed or retimed", () => {
     expect(describeState("l-video", TRACKS, false)).toBe("describe");
+    // A retimed clip is described through its source window, so speed never refuses it.
+    expect(describeState("l-fast", TRACKS, false)).toBe("describe");
   });
 
   it("asks for a selection when nothing is selected, or when the summary has no such layer", () => {
@@ -108,10 +110,6 @@ describe("describeState", () => {
   // the wrong kind here.
   it("names the wrong kind for an Audio layer rather than admitting it", () => {
     expect(describeState("l-audio", TRACKS, false)).toBe("needs_video_kind");
-  });
-
-  it("admits retimed clips using source-window projection", () => {
-    expect(describeState("l-fast", TRACKS, false)).toBe("describe");
   });
 
   // The state the command surface lives or dies by: `runDescribe` refuses a
@@ -153,8 +151,8 @@ describe("describeForSelection", () => {
   // A greyed row still has to be able to say which clip it meant, so the target
   // answers whatever the verdict is.
   it("names the primary layer even when the gesture is not live", () => {
-    setLayerSelection("l-fast", ["l-fast"]);
-    expect(describeForSelection()).toBe("describe");
-    expect(describeTarget()?.id).toBe("l-fast");
+    setLayerSelection("l-audio", ["l-audio"]);
+    expect(describeForSelection()).toBe("needs_video_kind");
+    expect(describeTarget()?.id).toBe("l-audio");
   });
 });

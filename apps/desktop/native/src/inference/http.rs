@@ -268,8 +268,6 @@ pub(crate) mod test_server {
 mod tests {
     use super::test_server::serve;
     use super::*;
-    use crate::speech::backend::SpeechBackend;
-    use crate::speech::error::SpeechError;
 
     #[test]
     fn shared_client_is_a_singleton() {
@@ -279,15 +277,6 @@ mod tests {
             std::ptr::eq(a, b),
             "shared_client must return the same instance"
         );
-    }
-
-    #[test]
-    fn missing_key_returns_structured_error() {
-        // Constructor-only check: the MissingKey message must hint Settings.
-        let err = SpeechError::MissingKey {
-            provider: SpeechBackend::OpenAi,
-        };
-        assert!(format!("{err}").contains("Settings"));
     }
 
     #[test]
@@ -388,7 +377,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_server_that_never_answers_trips_the_per_request_timeout() {
-        let server = serve(vec![None]).await;
+        // A silent reply for every attempt the loop may make, so a retry would
+        // be accepted and counted rather than refused.
+        let server = serve((0..MAX_RETRY_ATTEMPTS).map(|_| None).collect()).await;
         let err = send_with_retry(
             || shared_client().get(&server.url),
             Duration::from_millis(300),

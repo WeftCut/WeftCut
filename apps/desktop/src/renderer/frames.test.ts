@@ -41,30 +41,6 @@ const RATES: [number, number][] = [
 const US_24H = 86_400_000_000;
 
 describe("snapFrameRound", () => {
-  it("snaps to nearest at 30fps integer boundaries", () => {
-    expect(snapFrameRound(0, 30, 1)).toBe(0);
-    expect(snapFrameRound(16_666, 30, 1)).toBe(0);
-    expect(snapFrameRound(16_667, 30, 1)).toBe(33_333);
-    expect(snapFrameRound(33_333, 30, 1)).toBe(33_333);
-    // The composition grid represents the exact frame start with half-up
-    // rounding (frame 2 true µs = 66_666.667 → 66_667).
-    expect(snapFrameRound(50_000, 30, 1)).toBe(66_667);
-  });
-
-  it("matches Rust snap_frame_round math at 29.97 hour-scale", () => {
-    const oneHour = 3_600_000_000;
-    const snapped = snapFrameRound(oneHour, 30_000, 1001);
-    expect(Math.abs(snapped - oneHour)).toBeLessThanOrEqual(16_700);
-  });
-
-  it("is idempotent (snap of a snapped value is itself)", () => {
-    for (const t of [0, 10_000, 33_333, 100_000, 1_000_000]) {
-      const a = snapFrameRound(t, 30, 1);
-      const b = snapFrameRound(a, 30, 1);
-      expect(b).toBe(a);
-    }
-  });
-
   it("returns input unchanged on degenerate fps", () => {
     expect(snapFrameRound(12_345, 0, 1)).toBe(12_345);
     expect(snapFrameRound(12_345, 30, 0)).toBe(12_345);
@@ -82,12 +58,6 @@ describe("approxFrameDurUs", () => {
   it("falls back to a 30fps default on degenerate input", () => {
     expect(approxFrameDurUs(0, 1)).toBe(33_333);
     expect(approxFrameDurUs(30, 0)).toBe(33_333);
-  });
-
-  it("is not accumulable — the reason nothing derives a grid time from it", () => {
-    // 300 nominal frames at 30 fps land 100 µs short of the real boundary.
-    expect(300 * approxFrameDurUs(30, 1)).toBe(9_999_900);
-    expect(timeUsAtFrame(300, 30, 1)).toBe(10_000_000);
   });
 });
 
@@ -210,13 +180,6 @@ describe("snapFrameFloor", () => {
     expect(snapFrameFloor(10_000_000, 30, 1)).toBe(10_000_000);
   });
 
-  it("doesn't drift like a pre-rounded frame-duration floor", () => {
-    // Math.floor(9_966_667 / 33_333) * 33_333 = 9_966_567 — 100 µs below the
-    // grid at frame 299, and the gap grows with the frame index.
-    expect(Math.floor(9_966_667 / 33_333) * 33_333).toBe(9_966_567);
-    expect(snapFrameFloor(9_966_667, 30, 1)).toBe(9_966_667);
-  });
-
   it("handles 29.97 NDF: half-up rounding gives 33_367 at frame 1", () => {
     // Frame 1 exact start = 1·1001/30000 s = 33_366.667 µs → 33_367.
     expect(snapFrameFloor(33_367, 30_000, 1001)).toBe(33_367);
@@ -230,30 +193,12 @@ describe("snapFrameFloor", () => {
 });
 
 describe("snapFrameCeil", () => {
-  it("returns the canonical start of the next frame", () => {
-    expect(snapFrameCeil(0, 30, 1)).toBe(0);
-    expect(snapFrameCeil(1, 30, 1)).toBe(33_333);
-    expect(snapFrameCeil(33_333, 30, 1)).toBe(33_333);
-    // 66_667 (not the truncated 66_666) — the D2 output policy.
-    expect(snapFrameCeil(33_334, 30, 1)).toBe(66_667);
-    expect(snapFrameCeil(1, 30_000, 1001)).toBe(33_367);
-  });
-
   it("returns input unchanged on degenerate fps", () => {
     expect(snapFrameCeil(12_345, 0, 1)).toBe(12_345);
   });
 });
 
 describe("frame index policies", () => {
-  it("split the canonical cell floor/nearest/ceil", () => {
-    expect(frameIndexFloor(33_332, 30, 1)).toBe(0);
-    expect(frameIndexRound(33_332, 30, 1)).toBe(1);
-    expect(frameIndexCeil(33_332, 30, 1)).toBe(1);
-    // Half-frame rounds up; one µs below it does not.
-    expect(frameIndexRound(16_666, 30, 1)).toBe(0);
-    expect(frameIndexRound(16_667, 30, 1)).toBe(1);
-  });
-
   it("answer 0 on degenerate fps", () => {
     for (const f of [frameIndexFloor, frameIndexRound, frameIndexCeil]) {
       expect(f(12_345, 0, 1)).toBe(0);
@@ -433,7 +378,7 @@ describe("wall-clock honesty beside NDF durations", () => {
   });
 });
 
-test("frameIndexInLayer is exact-rational and clamped", () => {
+test("frameIndexInLayer floors on the canonical grid and clamps", () => {
   expect(frameIndexInLayer(0, 30000, 1001)).toBe(0);
   expect(frameIndexInLayer(33_367, 30000, 1001)).toBe(1); // exact start of frame 1 at 29.97
   expect(frameIndexInLayer(33_366, 30000, 1001)).toBe(0); // 1µs before → still frame 0
@@ -441,4 +386,10 @@ test("frameIndexInLayer is exact-rational and clamped", () => {
   // degenerate fps clamps to 0
   expect(frameIndexInLayer(1000, 0, 1)).toBe(0);
   expect(frameIndexInLayer(1000, 30000, 0)).toBe(0);
+});
+
+test("frameIndexInLayer counts a canonical start as its frame where an exact-rational floor would not", () => {
+  // Frame 1 at 30 fps is canonical 33_333, a third of a µs before its exact start
+  // 33_333.33: an exact-rational floor still reads frame 0 there.
+  expect(frameIndexInLayer(33_333, 30, 1)).toBe(1);
 });

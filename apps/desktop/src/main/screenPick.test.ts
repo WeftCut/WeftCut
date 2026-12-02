@@ -132,8 +132,19 @@ describe('desktop pick session', () => {
     expect(overlays()).toHaveLength(0);
     expect(owner.focus).not.toHaveBeenCalled();
   });
-  it('ignores cancellation when there is no session, including an absent id', () => {
+  it('ignores cancellation when there is no session, and one without the live session id', async () => {
     expect(()=>invoke('colorpick:cancel',owner)).not.toThrow();
+    const result = start();
+    let settled = false;
+    void result.then(()=>{ settled = true; });
+    await vi.waitFor(() => expect(overlays()).toHaveLength(2));
+    invoke('colorpick:cancel',owner);
+    invoke('colorpick:cancel',owner,'other');
+    await new Promise(r=>setImmediate(r));
+    expect(settled).toBe(false);
+    expect(overlays()).toHaveLength(2);
+    invoke('colorpick:cancel',owner,'one');
+    expect(await result).toEqual({kind:'cancelled'});
   });
   it('a new session preempts a pending old one without its late result replacing the new one', async () => {
     let release!: (value: any) => void;

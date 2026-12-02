@@ -236,7 +236,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_corrupt_archive_reports_an_error_not_a_panic() {
+    async fn an_unrecognized_compression_is_refused_naming_it() {
         let tmp = tempfile::tempdir().unwrap();
         let bad = tmp.path().join("bad.tar.bz2");
         File::create(&bad)
@@ -244,11 +244,42 @@ mod tests {
             .write_all(b"this is not bzip2 data")
             .unwrap();
         let dest = tmp.path().join("out");
-        let result = extract_tar(
+        let err = extract_tar(
             bad.to_string_lossy().into_owned(),
             dest.to_string_lossy().into_owned(),
         )
-        .await;
-        assert!(result.is_err());
+        .await
+        .unwrap_err();
+        assert!(err.contains("unrecognized archive compression"), "{err}");
+    }
+
+    /// The magic bytes pass, so the decoder itself meets the corrupt body.
+    #[tokio::test]
+    async fn a_corrupt_archive_reports_an_error_not_a_panic() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (name, magic) in [
+            ("bad.tar.bz2", b"BZh9".as_slice()),
+            (
+                "bad.tar.gz",
+                [0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 0xff].as_slice(),
+            ),
+        ] {
+            let bad = tmp.path().join(name);
+            let mut f = File::create(&bad).unwrap();
+            f.write_all(magic).unwrap();
+            f.write_all(&[0xa5; 1024]).unwrap();
+            drop(f);
+            let dest = tmp.path().join("out");
+            let err = extract_tar(
+                bad.to_string_lossy().into_owned(),
+                dest.to_string_lossy().into_owned(),
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                !err.contains("unrecognized"),
+                "{name}: the decoder must run and fail, got {err}"
+            );
+        }
     }
 }

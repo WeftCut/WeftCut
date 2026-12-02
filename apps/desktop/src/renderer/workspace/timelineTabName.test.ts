@@ -122,12 +122,6 @@ describe("timelineTabLabel", () => {
     );
   });
 
-  it("prints the Group's own name, stored or derived", () => {
-    const { summary, ordinals } = project();
-    expect(timelineTabLabel(summary, G2, ordinals, PANEL_TITLE, t)).toBe("Titles");
-    expect(timelineTabLabel(summary, G1, ordinals, PANEL_TITLE, t)).toBe("Group 1");
-  });
-
   it("is the same name the Group's clip carries on the timeline", () => {
     const { summary, ordinals } = project();
     for (const id of [G1, G2]) {

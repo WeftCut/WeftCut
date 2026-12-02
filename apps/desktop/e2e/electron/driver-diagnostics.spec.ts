@@ -42,10 +42,11 @@ test('a pending export timeout reports no observed progress and resource state',
     })
     const error = await driveExport(page, {}, { hook: 'diagnosticPending', timeout: 100 }).catch(error => error)
     expect(error).toBeInstanceOf(Error)
+    // The hard deadline's report, not a stall's: only it carries these.
+    expect(error.message).toContain('export did not complete within 100ms')
     expect(error.message).toContain('no progress observed')
     expect(error.message).toContain('renderer=responsive')
     expect(error.message).toContain('reserved_mib')
-    expect(error.message).not.toContain('STILL TICKING')
   } finally { await app.close() }
 })
 

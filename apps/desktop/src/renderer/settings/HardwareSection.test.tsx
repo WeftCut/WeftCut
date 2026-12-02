@@ -42,7 +42,7 @@ it('shows no decoding session without substituting the rendering adapter or hard
   expect(probe).not.toHaveBeenCalled();
   expect(renderer.probe).not.toHaveBeenCalled();
 });
-it('runs explicit codec detection without writing settings and refreshes results', async () => {
+it('runs explicit codec detection and refreshes results', async () => {
   render(<HardwareSection resources={resources()} stale={false} refresh={refresh} />);
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Hardware diagnostics' }));
@@ -147,9 +147,12 @@ it('keeps hardware refresh and probe failures inside diagnostics', async () => {
   await userEvent.setup().click(screen.getByRole('button', { name: 'Hardware diagnostics' }));
   expect(screen.getByText(/Detection timed out/)).toBeDefined();
 });
-it('does not show an old adapter or capacity when no device is identified', () => {
+it('does not keep showing an old adapter once the inventory no longer identifies the decode device', () => {
+  const decodeDevices = [{ kind: 'hardware', backend: 'vaapi', device: '/dev/dri/renderD128' }] as const;
+  const { rerender } = render(<HardwareSection resources={resources()} decodeDevices={[...decodeDevices]} stale={false} refresh={refresh} />);
+  expect(screen.getByText('Intel Example')).toBeDefined();
   const info = resources(); info.hardware!.devices = []; info.hardware!.render_device_id = null;
-  render(<HardwareSection resources={info} stale={false} refresh={refresh} />);
-  expect(screen.getByText('No decoding sessions')).toBeDefined();
-  expect(screen.queryByText('8.0 GiB')).toBeNull();
+  rerender(<HardwareSection resources={info} decodeDevices={[...decodeDevices]} stale={false} refresh={refresh} />);
+  expect(screen.queryByText('Intel Example')).toBeNull();
+  expect(screen.getByText('Hardware decoding (device unconfirmed)')).toBeDefined();
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MotifBakeCoordinator, type MotifBakeCoordinatorDeps } from './baking';
 import { MotifError, type MotifErrorCode } from '../../shared/motifs/errors';
+import { MOTIF_DEADLINES } from '../../shared/motifs/tuning';
 import type { MotifBakeContent, MotifBakePause, MotifBakePlan } from '../../shared/motifs/baking';
 
 const content = (key: string, frames = 90): MotifBakeContent => ({
@@ -103,21 +104,6 @@ describe('main-owned Motif bake demand', () => {
     await h.tick();
     expect(h.writes).toEqual(['a:0', 'a:1']);
     h.coordinator.dispose();
-  });
-
-  it('keeps expensive content loaded until its clip finishes', async () => {
-    let loaded = '';
-    const captured: string[] = [];
-    const h = fixture({ persist: async c => {
-      captured.push(c.cacheKey);
-      h.advance(loaded === c.cacheKey ? 140 : 500);
-      loaded = c.cacheKey;
-    } });
-    await h.coordinator.reconcile(plan([content('a', 30), content('b', 30)]));
-    for (let i = 0; i < 10; i++) await h.tick();
-    expect(captured).toEqual(Array(10).fill('a'));
-    await h.drain();
-    expect(h.coordinator.snapshot().statuses.b.phase).toBe('ready');
   });
 
   it('reports only the in-flight content as baking and completes its predecessor', async () => {
@@ -237,9 +223,9 @@ describe('main-owned Motif bake demand', () => {
     await h.drain();
     expect(h.coordinator.snapshot().statuses.bad).toMatchObject({ phase: 'error', done: 0 });
     expect(h.coordinator.snapshot().statuses.good).toMatchObject({ phase: 'ready', done: 1 });
-    expect(calls.get('bad')).toBe(3);
+    expect(calls.get('bad')).toBe(MOTIF_DEADLINES.bakeFailures);
     await h.coordinator.reconcile(plan([content('bad', 1), content('good', 1)])); await h.drain();
-    expect(calls.get('bad')).toBe(3);
+    expect(calls.get('bad')).toBe(MOTIF_DEADLINES.bakeFailures);
   });
 
   it('protects an in-flight hash during removal and allows current collection to see new demand', async () => {

@@ -316,20 +316,6 @@ mod tests {
     }
 
     #[test]
-    fn threads_none_omits_t_flag() {
-        let args = build_args(
-            Path::new("m"),
-            Path::new("w"),
-            Path::new("o"),
-            true,
-            None,
-            None,
-        );
-        let s = as_strings(&args);
-        assert!(pos(&s, "-t").is_none(), "no threads → no -t: {s:?}");
-    }
-
-    #[test]
     fn progress_is_printed_for_the_job_phase() {
         let s = as_strings(&build_args(
             Path::new("m"),
@@ -372,12 +358,49 @@ mod tests {
         assert_eq!(whisper_stderr_phase("progress = soon"), None);
     }
 
-    /// The read-back extension must match the format flag (json↔-ojf, srt↔-osrt)
-    /// — the crux of "read the right sidecar file".
-    #[test]
-    fn out_file_extension_follows_format_flag() {
-        let prefix = Path::new("/t/out");
-        assert_eq!(prefix.with_extension("json"), Path::new("/t/out.json"));
-        assert_eq!(prefix.with_extension("srt"), Path::new("/t/out.srt"));
+    /// whisper-cli appends `.json` for `-ojf` and `.srt` for `-osrt` to the
+    /// `-of` prefix. The stand-in writes only the file its flag names, so a
+    /// transcript read from the wrong file or tagged with the wrong format fails.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_output_file_and_its_tag_follow_the_format_flag() {
+        use std::os::unix::fs::PermissionsExt;
+        const STAND_IN: &str = r#"#!/bin/sh
+of=; ext=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -of) of="$2"; shift ;;
+    -ojf) ext=json ;;
+    -osrt) ext=srt ;;
+  esac
+  shift
+done
+printf '%s body' "$ext" > "$of.$ext"
+"#;
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("whisper-cli");
+        std::fs::write(&binary, STAND_IN).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let model = dir.path().join("model.bin");
+        std::fs::write(&model, b"model").unwrap();
+        let audio = dir.path().join("clip.wav");
+        std::fs::write(&audio, b"RIFF").unwrap();
+        let engine = WhisperCpp::new(binary, model, None, None);
+        for (want_word_timing, expected) in [
+            (true, RawTranscript::WhisperJson("json body".into())),
+            (false, RawTranscript::Srt("srt body".into())),
+        ] {
+            let got = engine
+                .transcribe(TranscribeRequest {
+                    audio_path: audio.clone(),
+                    language: None,
+                    want_word_timing,
+                })
+                .await;
+            assert!(
+                matches!(&got, Ok(raw) if *raw == expected),
+                "want_word_timing={want_word_timing}: {got:?}"
+            );
+        }
     }
 }

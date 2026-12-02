@@ -9,6 +9,7 @@ import { seededGen } from '../ids'
 import { EDIT_TRACE_PREFIX, runEditTrace } from '../../../shared/editTrace'
 import { ATOMIC_TEMP_SUFFIX, writeFileAtomic } from '../../atomicWrite'
 import { errno, memAtomicIo, type MemAtomicIo } from './fixtures/memAtomicIo'
+import { RETAIN_SNAPSHOTS, SNAPSHOT_EVERY_COMMITS, SNAPSHOT_EVERY_MS } from '../../../shared/tuning'
 
 /** In-memory fs: files map + dirs set, with copyFile/readdir for Backups. */
 function memFs(): AutosaveFs & { files: Map<string, string>; dirs: Set<string> } {
@@ -75,14 +76,15 @@ describe('autosave debounce', () => {
     const fs = memFs()
     const write = fs.writeFile
     fs.writeFile = (path, text) => { tick += 23; write(path, text) }
-    const { actor, ctl } = setup({ fs, serialize: p => { tick += 17; return serializeProjectToJson(p) } })
+    const debounceMs = 300
+    const { actor, ctl } = setup({ fs, debounceMs, serialize: p => { tick += 17; return serializeProjectToJson(p) } })
     ctl.start()
     try {
       runEditTrace('first', 'test', () => actor.dispatch('add_track', {}))
       runEditTrace('latest', 'test', () => actor.dispatch('add_track', {}))
       log.mockClear()
-      tick += 500
-      await vi.advanceTimersByTimeAsync(500)
+      tick += debounceMs
+      await vi.advanceTimersByTimeAsync(debounceMs)
       const rows = log.mock.calls.map(([line]) => JSON.parse(String(line).slice(EDIT_TRACE_PREFIX.length + 1)))
       expect(rows).toHaveLength(1)
       expect(rows[0]).toMatchObject({ traceId: 'latest', phase: 'main.autosave', timerLateMs: 0,
@@ -91,18 +93,26 @@ describe('autosave debounce', () => {
       // An unrelated edit must not inherit the preceding gesture's ID.
       actor.dispatch('add_track', {})
       log.mockClear()
-      await vi.advanceTimersByTimeAsync(500)
+      await vi.advanceTimersByTimeAsync(debounceMs)
       expect(log).not.toHaveBeenCalled()
     } finally { ctl.stop(); log.mockRestore(); clock.mockRestore() }
   })
 
-  it('coalesces a flurry of commits into ONE write after 500ms quiet', async () => {
-    const { fs, actor, ctl } = setup()
+  it('coalesces a flurry of commits into ONE write after the debounce quiet', async () => {
+    const debounceMs = 300
+    const fs = memFs()
+    const write = fs.writeFile
+    let projectWrites = 0
+    fs.writeFile = (path, text) => { if (path === `/ws/${PROJECT_FILE}`) projectWrites++; write(path, text) }
+    const { actor, ctl } = setup({ fs, debounceMs })
     ctl.start()
-    for (let i = 0; i < 5; i++) actor.dispatch('add_track', {})  // 5 commits in quick succession
-    expect(fs.files.has(`/ws/${PROJECT_FILE}`)).toBe(false)       // nothing written yet (debouncing)
-    await vi.advanceTimersByTimeAsync(500)
-    expect(fs.files.has(`/ws/${PROJECT_FILE}`)).toBe(true)        // exactly one write after quiet
+    for (let i = 0; i < 5; i++) actor.dispatch('add_track', {})
+    await vi.advanceTimersByTimeAsync(debounceMs - 1)
+    expect(projectWrites).toBe(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(projectWrites).toBe(1)
+    await vi.advanceTimersByTimeAsync(debounceMs)
+    expect(projectWrites).toBe(1)
     ctl.stop()
   })
 
@@ -128,32 +138,52 @@ describe('Backups gc + snapshot interval', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
-  it('caps retained snapshots at 20 (oldest dropped)', async () => {
+  it('caps retained snapshots at RETAIN_SNAPSHOTS (oldest dropped)', async () => {
     const fs = memFs()
-    // 25 pre-existing snapshots with sortable names.
-    for (let i = 0; i < 25; i++) fs.files.set(`/ws/${BACKUPS_DIR}/200001${String(i).padStart(2, '0')}T000000000Z.json`, '{}')
+    const backup = (name: string) => `/ws/${BACKUPS_DIR}/${name}.json`
+    // RETAIN_SNAPSHOTS + 5 pre-existing snapshots with sortable names, all older
+    // than the one forceFlush mints.
+    const seeded = Array.from({ length: RETAIN_SNAPSHOTS + 5 }, (_, i) => backup(`200001${String(i).padStart(4, '0')}T000000000Z`))
+    for (const name of seeded) fs.files.set(name, '{}')
     fs.files.set(`/ws/${PROJECT_FILE}`, '{}')
     // step `now` forward so each forceFlush mints a distinct backup name.
     let t = Date.parse('2026-06-23T12:00:00.000Z')
     const { ctl } = setup({ fs, now: () => new Date((t += 1000)) })
-    // 25 pre-seeded + 1 minted by forceFlush = 26 total → gc keeps the newest 20.
     ctl.start(); ctl.forceFlush(); ctl.stop()
     const remaining = [...fs.files.keys()].filter((k) => k.startsWith(`/ws/${BACKUPS_DIR}/`) && k.endsWith('.json'))
-    expect(remaining).toHaveLength(20)
+    // The minted snapshot plus the newest seeded ones, RETAIN_SNAPSHOTS in all.
+    expect(remaining.filter((k) => !seeded.includes(k))).toHaveLength(1)
+    expect(remaining.filter((k) => seeded.includes(k)).sort()).toEqual(seeded.slice(-(RETAIN_SNAPSHOTS - 1)))
   })
 
-  it('debounced writes snapshot only every 50 commits or 5 minutes', async () => {
+  const hasBackup = (fs: ReturnType<typeof memFs>) => [...fs.files.keys()].some((k) => k.startsWith(`/ws/${BACKUPS_DIR}/`))
+
+  it('debounced writes snapshot once SNAPSHOT_EVERY_MS has passed', async () => {
     let t = Date.parse('2026-06-23T12:00:00.000Z')
     const { fs, actor, ctl } = setup({ now: () => new Date(t) })
     ctl.start()
-    // one debounced write at t0 → no snapshot (last_snapshot_at starts now → 0 elapsed and
-    // commits_since=1 < 50, so neither the 50-commit nor the 5-minute trigger fires). Assert no backup yet.
+    // One debounced write at t0 → no snapshot: last_snapshot_at starts now, and
+    // one write is under SNAPSHOT_EVERY_COMMITS.
     actor.dispatch('add_track', {}); await vi.advanceTimersByTimeAsync(500)
-    expect([...fs.files.keys()].some((k) => k.startsWith(`/ws/${BACKUPS_DIR}/`))).toBe(false)
-    // advance wall clock past 5 min, one more debounced write → snapshot fires.
-    t += 5 * 60_000 + 1
+    expect(hasBackup(fs)).toBe(false)
+    t += SNAPSHOT_EVERY_MS - 1
     actor.dispatch('add_track', {}); await vi.advanceTimersByTimeAsync(500)
-    expect([...fs.files.keys()].some((k) => k.startsWith(`/ws/${BACKUPS_DIR}/`))).toBe(true)
+    expect(hasBackup(fs)).toBe(false)
+    t += 1
+    actor.dispatch('add_track', {}); await vi.advanceTimersByTimeAsync(500)
+    expect(hasBackup(fs)).toBe(true)
+    ctl.stop()
+  })
+
+  it('debounced writes snapshot on the SNAPSHOT_EVERY_COMMITS-th write', async () => {
+    const { fs, actor, ctl } = setup()
+    ctl.start()
+    for (let write = 1; write < SNAPSHOT_EVERY_COMMITS; write++) {
+      actor.dispatch('add_track', {}); await vi.advanceTimersByTimeAsync(500)
+    }
+    expect(hasBackup(fs)).toBe(false)
+    actor.dispatch('add_track', {}); await vi.advanceTimersByTimeAsync(500)
+    expect(hasBackup(fs)).toBe(true)
     ctl.stop()
   })
 })

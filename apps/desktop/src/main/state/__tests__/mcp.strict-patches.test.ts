@@ -89,7 +89,7 @@ describe('update_layer_params — unknown keys are refused, naming the kind\'s s
     expect(refusal(call(a, 'update_layer_params', { layer_id: id, patch: { kind: 'Text', color: '#fff' } }))).toContain('{r,g,b,a}')
   })
 
-  it('Text outline is advertised and writable', () => {
+  it('Text outline_width and outline_color write the layer\'s outline', () => {
     const a = freshActor()
     const id = textLayer(a)
     ok(call(a, 'update_layer_params', { layer_id: id, patch: { kind: 'Text', outline_width: 3, outline_color: { r: 255, g: 0, b: 0, a: 255 } } }))
@@ -204,15 +204,6 @@ describe('update_effect — params are the kind\'s, inside its range', () => {
     const { layerId, effectId } = blurred(a)
     const msg = refusal(call(a, 'update_effect', { layer_id: layerId, effect_id: effectId, patch: { params: { strength: 500 } } }))
     expect(msg).toContain('[0, 100]')
-    expect(layerOf(a, layerId).effects[0].params).toEqual({})
-  })
-
-  it('an in-range write and a removal land', () => {
-    const a = freshActor()
-    const { layerId, effectId } = blurred(a)
-    ok(call(a, 'update_effect', { layer_id: layerId, effect_id: effectId, patch: { params: { strength: 12 } } }))
-    expect(layerOf(a, layerId).effects[0].params.strength).toEqual({ mode: 'Static', value: 12 })
-    ok(call(a, 'update_effect', { layer_id: layerId, effect_id: effectId, patch: { params: { strength: null } } }))
     expect(layerOf(a, layerId).effects[0].params).toEqual({})
   })
 

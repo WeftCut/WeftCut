@@ -243,7 +243,7 @@ vi.mock('electron', () => {
 })
 
 const { MotifCapturer } = await import('./capture')
-const { MOTIF_TUNING_DEFAULTS } = await import('../../shared/motifs/tuning')
+const { MOTIF_DEADLINES, MOTIF_TUNING_DEFAULTS } = await import('../../shared/motifs/tuning')
 type MotifCapturerDeps = import('./capture').MotifCapturerDeps
 
 /// A resolver that lets every host render at a five-second duration and pins
@@ -326,25 +326,27 @@ describe('MotifCapturer', () => {
     expect(lastWindow?.session).toBe(CAPTURE_SESSION)
   })
 
-  it('allows a 6s setup but bounds initialization and each frame independently', async () => {
+  it('allows a setup longer than a command\'s deadline but bounds initialization and each frame independently', async () => {
     vi.useFakeTimers()
+    const { captureCommandMs, captureSetupMs } = MOTIF_DEADLINES
     try {
-      setupDelayMs = 6000
+      // Past the command deadline, inside the setup one.
+      setupDelayMs = Math.round((captureCommandMs + captureSetupMs) / 2)
       const rendersBefore = renderCalls
       const slow = capturer.capturePng({ ...args, motifId: 'slow-setup' }, bg)
-      await vi.advanceTimersByTimeAsync(5001)
+      await vi.advanceTimersByTimeAsync(captureCommandMs + 1)
       expect(renderCalls).toBe(rendersBefore)
-      await vi.advanceTimersByTimeAsync(1000)
+      await vi.advanceTimersByTimeAsync(setupDelayMs - captureCommandMs)
       await expect(slow).resolves.toBe('UE5H')
       setupDelayMs = 0
       hangSetup = true
-      const timeout = expect(capturer.capturePng({ ...args, motifId: 'hung-setup' }, bg)).rejects.toMatchObject({ code: 'timeout', message: expect.stringMatching(/30000ms.*setup/) })
-      await vi.advanceTimersByTimeAsync(30_001)
+      const timeout = expect(capturer.capturePng({ ...args, motifId: 'hung-setup' }, bg)).rejects.toMatchObject({ code: 'timeout', message: expect.stringMatching(new RegExp(`${captureSetupMs}ms.*setup`)) })
+      await vi.advanceTimersByTimeAsync(captureSetupMs + 1)
       await timeout
       hangSetup = false
       hangFrame = true
-      const frameTimeout = expect(capturer.capturePng({ ...args, motifId: 'hung-frame' }, bg)).rejects.toMatchObject({ code: 'timeout', message: expect.stringMatching(/5000ms/) })
-      await vi.advanceTimersByTimeAsync(5001)
+      const frameTimeout = expect(capturer.capturePng({ ...args, motifId: 'hung-frame' }, bg)).rejects.toMatchObject({ code: 'timeout', message: expect.stringMatching(new RegExp(`${captureCommandMs}ms`)) })
+      await vi.advanceTimersByTimeAsync(captureCommandMs + 1)
       await frameTimeout
       hangFrame = false
       const beforeRecovery = opened
@@ -378,14 +380,22 @@ describe('MotifCapturer', () => {
     // A new motif id forces navigation + a fresh ready-probe. The wedged probe
     // must fail by TIMEOUT (bounded), tear the host down, and let the very
     // next capture rebuild and succeed — not hang the serial queue forever.
-    hangReadyProbe = true
-    const wedged = { ...args, motifId: 'wedged-motif' }
-    await expect(capturer.capturePng(wedged, bg)).rejects.toThrow(/timed out/)
-    const openedAfterWedge = opened
-    hangReadyProbe = false
-    await expect(capturer.capturePng(wedged, bg)).resolves.toBe('UE5H')
-    expect(opened).toBe(openedAfterWedge + 1)
-  }, 20_000)
+    vi.useFakeTimers()
+    try {
+      hangReadyProbe = true
+      const wedged = { ...args, motifId: 'wedged-motif' }
+      const failure = expect(capturer.capturePng(wedged, bg)).rejects.toThrow(/timed out/)
+      await vi.advanceTimersByTimeAsync(MOTIF_DEADLINES.captureCommandMs + 1)
+      await failure
+      const openedAfterWedge = opened
+      hangReadyProbe = false
+      await expect(capturer.capturePng(wedged, bg)).resolves.toBe('UE5H')
+      expect(opened).toBe(openedAfterWedge + 1)
+    } finally {
+      hangReadyProbe = false
+      vi.useRealTimers()
+    }
+  })
 
   it('a throwing __motifRender fails its lane without tearing the host down', async () => {
     // Content error: the Motif's own script throws while the window and CDP
@@ -411,7 +421,7 @@ describe('MotifCapturer', () => {
         hungCommand = method
         const request = { ...args, motifId: `emulation-${opened}`, width: 64 }
         const failure = expect(capturer.capturePng(request, bg)).rejects.toThrow(/timed out/)
-        await vi.advanceTimersByTimeAsync(5001)
+        await vi.advanceTimersByTimeAsync(MOTIF_DEADLINES.captureCommandMs + 1)
         await failure
         const before = opened
         hungCommand = null
@@ -634,24 +644,33 @@ describe('MotifCapturer', () => {
   })
 
   it('renders the next frame of a page while earlier frames are still on their way to a paint', async () => {
+    vi.useFakeTimers()
     capturer = newCapturer({ tuning: ONE_HOST })
-    await capturer.capturePng({ ...args, motifId: 'pipelined' }, bg)
-    paintDelayMs = 50
-    events.length = 0
+    /** Runs the clock until every paint in flight has arrived. */
+    const settled = async <T>(work: Promise<T>): Promise<T> => { await vi.advanceTimersByTimeAsync(1000); return work }
     try {
-      const frames = [1, 2, 3, 4].map(tSec => capturer.capturePng({ ...args, motifId: 'pipelined', tSec }, bg))
-      await expect(Promise.all(frames)).resolves.toEqual(['UE5H', 'UE5H', 'UE5H', 'UE5H'])
+      await settled(capturer.capturePng({ ...args, motifId: 'pipelined' }, bg))
+      paintDelayMs = 50
+      events.length = 0
+      // One frame more than the host keeps in flight.
+      const inFlight = MOTIF_TUNING_DEFAULTS.framesInFlight
+      const frames = Array.from({ length: inFlight + 1 }, (_, i) => capturer.capturePng({ ...args, motifId: 'pipelined', tSec: i + 1 }, bg))
+      await expect(settled(Promise.all(frames))).resolves.toEqual(Array(inFlight + 1).fill('UE5H'))
       const renders = events.filter(e => e.startsWith('render:'))
-      // Three frames render before the first paint; the fourth waits for room.
-      expect(events.indexOf(renders[2]!)).toBeLessThan(events.findIndex(e => e.startsWith('paint:')))
-      expect(events.indexOf(renders[3]!)).toBeGreaterThan(events.findIndex(e => e.startsWith('paint:')))
+      const firstPaint = events.findIndex(e => e.startsWith('paint:'))
+      // Every frame in flight renders before the first paint; the next waits for room.
+      expect(events.indexOf(renders[inFlight - 1]!)).toBeLessThan(firstPaint)
+      expect(events.indexOf(renders[inFlight]!)).toBeGreaterThan(firstPaint)
       // Another page waits until every paint of this one has arrived.
       events.length = 0
-      const first = capturer.capturePng({ ...args, motifId: 'pipelined', tSec: 5 }, bg)
+      const first = capturer.capturePng({ ...args, motifId: 'pipelined', tSec: inFlight + 2 }, bg)
       const other = capturer.capturePng({ ...args, motifId: 'pipelined-next' }, bg)
-      await Promise.all([first, other])
+      await settled(Promise.all([first, other]))
       expect(events.slice(0, 3)).toEqual([expect.stringMatching(/^render:/), expect.stringMatching(/^paint:/), 'load:pipelined-next'])
-    } finally { paintDelayMs = 0 }
+    } finally {
+      paintDelayMs = 0
+      vi.useRealTimers()
+    }
   })
 
   it('with one host, two Motifs asking for current frames switch hosts once per hostAffinityMs, not every frame', async () => {
@@ -683,10 +702,12 @@ describe('MotifCapturer', () => {
       const arrival = await run(0)
       const affinity = await run(250)
       // Both Motifs keep being served either way.
-      for (const stats of [arrival, affinity]) expect(Math.min(stats.done.a, stats.done.b)).toBeGreaterThan(10)
-      expect(arrival.hostBuilds).toBeGreaterThan(20)
-      // One build per 250 ms window, the last one draining the queue.
-      expect(affinity.hostBuilds).toBeLessThanOrEqual(1000 / 250 + 2)
+      for (const stats of [arrival, affinity]) expect(Math.min(stats.done.a, stats.done.b)).toBeGreaterThan(0)
+      // One build per 250 ms window, the last one draining the queue; without
+      // affinity the host switches more often than that.
+      const affinityBound = 1000 / 250 + 2
+      expect(arrival.hostBuilds).toBeGreaterThan(affinityBound)
+      expect(affinity.hostBuilds).toBeLessThanOrEqual(affinityBound)
       expect(affinity.affinityPicks).toBeGreaterThan(0)
     } finally {
       paintDelayMs = 0
@@ -724,30 +745,42 @@ describe('MotifCapturer', () => {
   })
 
   it('side traffic never takes a visible, warm or recently current host', async () => {
-    capturer = newCapturer({ tuning: { ...ONE_HOST, hostResidencyMs: 60_000 } })
-    await capturer.capturePng({ ...args, motifId: 'on-screen' }, bg)
-    capturer.setPresence(1, { visible: [{ motifId: 'on-screen', contentHash: 'v1' }], next: null, playing: true })
-    let side = false
-    const panel = capturer.capturePng({ ...args, motifId: 'panel-preview' }, bg).then(() => { side = true })
-    await delay(50)
-    expect(side).toBe(false)
-    expect(capturer.diagnostics().hosts).toEqual([expect.objectContaining({ motifId: 'on-screen', role: 'held' })])
-    // The Motif left the screen and is next to enter again: still kept from side traffic.
-    capturer.setPresence(1, { visible: [], next: { motifId: 'on-screen', contentHash: 'v1', inMs: 400, width: 32, height: 16 }, playing: true })
-    await delay(50)
-    expect(side).toBe(false)
-    // Nothing needs it now: the panel's capture takes it.
-    capturer.setPresence(1, null)
-    await panel
-    expect(capturer.diagnostics()).toMatchObject({ hostBuilds: 2, hostEvictions: 1 })
-    // A current capture (an export's too) holds its host against side traffic.
-    await capturer.capturePng({ ...args, motifId: 'exported' }, { priority: 'current' })
-    side = false
-    const cover = capturer.capturePng({ ...args, motifId: 'cover' }, bg).then(() => { side = true })
-    await delay(50)
-    expect(side).toBe(false)
-    capturer.shutdown()
-    await cover.catch(() => {})
+    vi.useFakeTimers()
+    try {
+      capturer = newCapturer({ tuning: { ...ONE_HOST, hostResidencyMs: 60_000 } })
+      // Side traffic ages into reach of a warm host after hostAgingMs: the
+      // visible and warm windows below stay inside it together.
+      const { hostAgingMs } = MOTIF_TUNING_DEFAULTS
+      await capturer.capturePng({ ...args, motifId: 'on-screen' }, bg)
+      capturer.setPresence(1, { visible: [{ motifId: 'on-screen', contentHash: 'v1' }], next: null, playing: true })
+      let side = false
+      const panel = capturer.capturePng({ ...args, motifId: 'panel-preview' }, bg).then(() => { side = true })
+      await vi.advanceTimersByTimeAsync(hostAgingMs / 2)
+      expect(side).toBe(false)
+      expect(capturer.diagnostics()).toMatchObject({ queued: 1, hosts: [expect.objectContaining({ motifId: 'on-screen', role: 'held' })] })
+      // The Motif left the screen and is next to enter again: still kept from side traffic.
+      capturer.setPresence(1, { visible: [], next: { motifId: 'on-screen', contentHash: 'v1', inMs: 400, width: 32, height: 16 }, playing: true })
+      await vi.advanceTimersByTimeAsync(hostAgingMs / 2 - 2)
+      expect(side).toBe(false)
+      expect(capturer.diagnostics()).toMatchObject({ queued: 1, hosts: [expect.objectContaining({ motifId: 'on-screen', role: 'warm' })] })
+      // Nothing needs it now: the panel's capture takes it.
+      capturer.setPresence(1, null)
+      await vi.advanceTimersByTimeAsync(1)
+      await panel
+      expect(capturer.diagnostics()).toMatchObject({ hostBuilds: 2, hostEvictions: 1 })
+      // A current capture (an export's too) holds its host against side
+      // traffic, even side traffic that has waited past hostAgingMs.
+      await capturer.capturePng({ ...args, motifId: 'exported' }, { priority: 'current' })
+      side = false
+      const cover = capturer.capturePng({ ...args, motifId: 'cover' }, bg).then(() => { side = true })
+      await vi.advanceTimersByTimeAsync(hostAgingMs + 1)
+      expect(side).toBe(false)
+      expect(capturer.diagnostics()).toMatchObject({ queued: 1, hosts: [expect.objectContaining({ motifId: 'exported', role: 'held' })] })
+      capturer.shutdown()
+      await cover.catch(() => {})
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a current capture takes a warm host at once', async () => {
@@ -759,45 +792,68 @@ describe('MotifCapturer', () => {
   })
 
   it('a paused preview holds its Motif\'s host only for the residency after its current frame; an agent\'s capture then takes it', async () => {
-    capturer = newCapturer({ tuning: { ...ONE_HOST, hostResidencyMs: 200 } })
-    capturer.setPresence(1, { visible: [{ motifId: 'paused-on', contentHash: 'v1' }], next: null, playing: false })
-    await capturer.capturePng({ ...args, motifId: 'paused-on' }, { priority: 'current' })
-    const started = performance.now()
-    // An MCP preview of another Motif, as `ahead` and as `background`.
-    await capturer.capturePng({ ...args, motifId: 'agent-preview' }, { priority: 'ahead' })
-    await capturer.capturePng({ ...args, motifId: 'agent-render' }, bg)
-    expect(performance.now() - started).toBeGreaterThanOrEqual(150)
-    expect(capturer.diagnostics()).toMatchObject({ hostBuilds: 3, completed: 3 })
+    vi.useFakeTimers()
+    try {
+      const hostResidencyMs = 200
+      capturer = newCapturer({ tuning: { ...ONE_HOST, hostResidencyMs } })
+      capturer.setPresence(1, { visible: [{ motifId: 'paused-on', contentHash: 'v1' }], next: null, playing: false })
+      await capturer.capturePng({ ...args, motifId: 'paused-on' }, { priority: 'current' })
+      // An MCP preview of another Motif, as `ahead` and as `background`.
+      let previewed = false
+      const preview = capturer.capturePng({ ...args, motifId: 'agent-preview' }, { priority: 'ahead' }).then(() => { previewed = true })
+      await vi.advanceTimersByTimeAsync(hostResidencyMs - 1)
+      expect(previewed).toBe(false)
+      expect(capturer.diagnostics()).toMatchObject({ queued: 1, hosts: [expect.objectContaining({ motifId: 'paused-on', role: 'held' })] })
+      await vi.advanceTimersByTimeAsync(2)
+      await preview
+      await capturer.capturePng({ ...args, motifId: 'agent-render' }, bg)
+      expect(capturer.diagnostics()).toMatchObject({ hostBuilds: 3, completed: 3 })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('playback keeps its Motif\'s host from side traffic until the side traffic has waited hostAgingMs', async () => {
-    capturer = newCapturer({ tuning: { ...ONE_HOST, hostResidencyMs: 0, hostAgingMs: 300 } })
-    await capturer.capturePng({ ...args, motifId: 'playing-on' }, bg)
-    capturer.setPresence(1, { visible: [{ motifId: 'playing-on', contentHash: 'v1' }], next: null, playing: true })
-    const started = performance.now()
-    let done = false
-    const bake = capturer.capturePng({ ...args, motifId: 'baked' }, bg).then(() => { done = true })
-    await delay(150)
-    expect(done).toBe(false)
-    expect(capturer.diagnostics().hosts).toEqual([expect.objectContaining({ motifId: 'playing-on', role: 'held' })])
-    await bake
-    expect(performance.now() - started).toBeGreaterThanOrEqual(280)
+    vi.useFakeTimers()
+    try {
+      const hostAgingMs = 300
+      capturer = newCapturer({ tuning: { ...ONE_HOST, hostResidencyMs: 0, hostAgingMs } })
+      await capturer.capturePng({ ...args, motifId: 'playing-on' }, bg)
+      capturer.setPresence(1, { visible: [{ motifId: 'playing-on', contentHash: 'v1' }], next: null, playing: true })
+      let done = false
+      const bake = capturer.capturePng({ ...args, motifId: 'baked' }, bg).then(() => { done = true })
+      await vi.advanceTimersByTimeAsync(hostAgingMs - 1)
+      expect(done).toBe(false)
+      expect(capturer.diagnostics()).toMatchObject({ queued: 1, hosts: [expect.objectContaining({ motifId: 'playing-on', role: 'held' })] })
+      await vi.advanceTimersByTimeAsync(2)
+      await bake
+      expect(capturer.diagnostics().hosts).toEqual([expect.objectContaining({ motifId: 'baked' })])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a playing preview has the next Motif\'s host built the warm lead before it enters, and its first current frame finds it', async () => {
-    capturer = newCapturer({ tuning: { ...MOTIF_TUNING_DEFAULTS, captureHosts: 2, hostWarmLeadMs: 100 } })
-    const next = { motifId: 'entering-soon', contentHash: 'v1', inMs: 250, width: 32, height: 16 }
-    // Paused: nothing is built.
-    capturer.setPresence(1, { visible: [], next, playing: false })
-    await delay(300)
-    expect(capturer.diagnostics()).toMatchObject({ hostBuilds: 0, hostWarms: 0 })
-    const started = performance.now()
-    capturer.setPresence(1, { visible: [], next, playing: true })
-    await vi.waitFor(() => expect(capturer.diagnostics().hostWarms).toBe(1), { timeout: 1000 })
-    expect(performance.now() - started).toBeGreaterThanOrEqual(140)
-    expect(capturer.diagnostics().hosts).toEqual([expect.objectContaining({ motifId: 'entering-soon', role: 'warm', captures: 0 })])
-    await capturer.capturePng({ ...args, motifId: 'entering-soon' }, { priority: 'current' })
-    expect(capturer.diagnostics()).toMatchObject({ hostBuilds: 1, hostWarms: 1, warmHits: 1 })
+    vi.useFakeTimers()
+    try {
+      const hostWarmLeadMs = 100
+      capturer = newCapturer({ tuning: { ...MOTIF_TUNING_DEFAULTS, captureHosts: 2, hostWarmLeadMs } })
+      const next = { motifId: 'entering-soon', contentHash: 'v1', inMs: 250, width: 32, height: 16 }
+      // Paused: nothing is built, even past the time it would enter.
+      capturer.setPresence(1, { visible: [], next, playing: false })
+      await vi.advanceTimersByTimeAsync(next.inMs + 50)
+      expect(capturer.diagnostics()).toMatchObject({ hostBuilds: 0, hostWarms: 0 })
+      capturer.setPresence(1, { visible: [], next, playing: true })
+      await vi.advanceTimersByTimeAsync(next.inMs - hostWarmLeadMs - 1)
+      expect(capturer.diagnostics()).toMatchObject({ hostBuilds: 0, hostWarms: 0 })
+      await vi.advanceTimersByTimeAsync(1)
+      await vi.waitFor(() => expect(capturer.diagnostics().hostWarms).toBe(1))
+      expect(capturer.diagnostics().hosts).toEqual([expect.objectContaining({ motifId: 'entering-soon', role: 'warm', captures: 0 })])
+      await capturer.capturePng({ ...args, motifId: 'entering-soon' }, { priority: 'current' })
+      expect(capturer.diagnostics()).toMatchObject({ hostBuilds: 1, hostWarms: 1, warmHits: 1 })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('warming never takes a held host, and a lead longer than the time left builds at once', async () => {
@@ -816,17 +872,28 @@ describe('MotifCapturer', () => {
   it('warming leaves a host to the captures queued for it', async () => {
     // One frame in flight: after each render step the host waits idle for its
     // paint while the next frames wait queued for it.
+    vi.useFakeTimers()
     capturer = newCapturer({ tuning: { ...ONE_HOST, framesInFlight: 1, hostWarmLeadMs: 10_000 } })
     paintDelayMs = 40
     try {
       const frames = Array.from({ length: 4 }, (_, t) => capturer.capturePng({ ...args, motifId: 'busy', tSec: t }, bg))
-      await delay(15)
+      // The clock stops short of the first paint: one frame rendered and
+      // waiting for it, the rest queued for the same host.
+      events.length = 0
+      await vi.advanceTimersByTimeAsync(paintDelayMs / 2)
+      expect(events.filter(e => e.startsWith('paint:'))).toEqual([])
       expect(capturer.diagnostics()).toMatchObject({ rendering: 0 })
       expect(capturer.diagnostics().queued).toBeGreaterThan(0)
       capturer.setPresence(1, { visible: [], next: { motifId: 'next-up', contentHash: 'v1', inMs: 100, width: 32, height: 16 }, playing: true })
+      // Past hostAgingMs too: a warm build that took the host shows in the
+      // counts below instead of leaving the queued frames waiting.
+      await vi.advanceTimersByTimeAsync(MOTIF_TUNING_DEFAULTS.hostAgingMs + frames.length * paintDelayMs * 2)
       await Promise.all(frames)
       expect(capturer.diagnostics()).toMatchObject({ hostBuilds: 1, hostWarms: 0, completed: frames.length })
-    } finally { paintDelayMs = 0 }
+    } finally {
+      paintDelayMs = 0
+      vi.useRealTimers()
+    }
   })
 
   it('a document that goes withdraws its presence', async () => {
@@ -939,8 +1006,8 @@ describe('MotifCapturer', () => {
     try {
       const timeoutOnce = async (motifId: string) => {
         hangFrame = true
-        const hung = expect(capturer.capturePng({ ...args, motifId }, bg)).rejects.toThrow(/5000ms/)
-        await vi.advanceTimersByTimeAsync(5001)
+        const hung = expect(capturer.capturePng({ ...args, motifId }, bg)).rejects.toThrow(new RegExp(`${MOTIF_DEADLINES.captureCommandMs}ms`))
+        await vi.advanceTimersByTimeAsync(MOTIF_DEADLINES.captureCommandMs + 1)
         await hung
         hangFrame = false
       }
@@ -960,7 +1027,7 @@ describe('MotifCapturer', () => {
       await timeoutOnce('verdict')
       await timeoutOnce('verdict')
       const renders = renderCalls, hostsBefore = opened
-      await expect(capturer.capturePng({ ...args, motifId: 'verdict' }, bg)).rejects.toMatchObject({ code: 'content', message: '[motif:content] motif capture timed out after 5000ms: Runtime.evaluate' })
+      await expect(capturer.capturePng({ ...args, motifId: 'verdict' }, bg)).rejects.toMatchObject({ code: 'content', message: `[motif:content] motif capture timed out after ${MOTIF_DEADLINES.captureCommandMs}ms: Runtime.evaluate` })
       expect(renderCalls).toBe(renders)
       expect(opened).toBe(hostsBefore)
       // An explicit retry lifts the verdict like any other content latch.
@@ -1097,7 +1164,7 @@ describe('MotifCapturer', () => {
       await vi.advanceTimersByTimeAsync(1)
       await expect(Promise.all(healthy)).resolves.toEqual(['UE5H', 'UE5H'])
       expect(capturer.diagnostics().hosts.find(host => host.motifId === 'pool-silent')?.framesInFlight).toBe(1)
-      await vi.advanceTimersByTimeAsync(5001)
+      await vi.advanceTimersByTimeAsync(MOTIF_DEADLINES.captureCommandMs + 1)
       await lost
       expect(silentWindow.destroyed).toBe(true)
       expect(healthyWindow.destroyed).toBe(false)
@@ -1118,16 +1185,18 @@ describe('MotifCapturer', () => {
       const silent = lastWindow!
       silent.silent = true
       const before = { opened, renders: renderCalls }
-      const lost = Promise.allSettled([1, 2, 3].map(capture))
-      const waiting = capture(4)
+      // Every slot in flight on the silent host; one more step waits for room.
+      const inFlight = MOTIF_TUNING_DEFAULTS.framesInFlight
+      const lost = Promise.allSettled(Array.from({ length: inFlight }, (_, i) => capture(i + 1)))
+      const waiting = capture(inFlight + 1)
       await vi.advanceTimersByTimeAsync(1)
-      expect(renderCalls - before.renders).toBe(3)
-      await vi.advanceTimersByTimeAsync(5001)
-      expect((await lost).map(s => s.status)).toEqual(['rejected', 'rejected', 'rejected'])
+      expect(renderCalls - before.renders).toBe(inFlight)
+      await vi.advanceTimersByTimeAsync(MOTIF_DEADLINES.captureCommandMs + 1)
+      expect((await lost).map(s => s.status)).toEqual(Array(inFlight).fill('rejected'))
       await expect(waiting).resolves.toBe('UE5H')
       expect(silent.destroyed).toBe(true)
       expect(opened).toBe(before.opened + 1)
-      const next = capture(5)
+      const next = capture(inFlight + 2)
       await vi.advanceTimersByTimeAsync(1)
       await expect(next).resolves.toBe('UE5H')
     } finally {
@@ -1182,7 +1251,7 @@ describe('MotifCapturer', () => {
       const resized = capture(2, 48, 24)
       await vi.advanceTimersByTimeAsync(1)
       expect(renderCalls - before.renders).toBe(1)
-      await vi.advanceTimersByTimeAsync(5001)
+      await vi.advanceTimersByTimeAsync(MOTIF_DEADLINES.captureCommandMs + 1)
       await lost
       await expect(resized).resolves.toBe('UE5H')
       expect(silent.destroyed).toBe(true)

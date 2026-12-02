@@ -10,6 +10,8 @@ import type { SourceHandleInit } from "./session";
 import { ExportDecoderPool, ExportSourceHandle } from "./ExportDecoderPool";
 import { openMediaInput } from "./mediaInput";
 import { resolveSourceColor } from "./ffprobeColorSpace";
+import { EXPORT_FRAME_WINDOW, exportDecoderMiB } from "../../../shared/export-resources";
+import { REORDER_MARGIN } from "../../../shared/tuning";
 
 vi.mock("./mediaInput", () => ({ openMediaInput: vi.fn() }));
 
@@ -162,7 +164,8 @@ describe("ExportSourceHandle EOS tail", () => {
     }));
     let reserved = 0;
     const admission = vi.spyOn(resources, 'acquireRenderResources').mockImplementation(async memory => {
-      if (reserved + memory > (tenBit ? 720 : 400)) throw new Error('resource-capacity-exceeded');
+      // Room for exactly one 1080p reservation: a second one always fails.
+      if (reserved + memory > exportDecoderMiB(1920, 1080, tenBit, EXPORT_FRAME_WINDOW)) throw new Error('resource-capacity-exceeded');
       reserved += memory;
       return () => { reserved -= memory; };
     });
@@ -198,10 +201,10 @@ describe("ExportSourceHandle EOS tail", () => {
       }
       await Promise.all(producers);
       expect(h.dispatchedTotal).toBe(180);
-      expect(peak).toBeLessThanOrEqual(24);
+      expect(peak).toBeLessThanOrEqual(EXPORT_FRAME_WINDOW);
       expect(admission).toHaveBeenCalledOnce();
-    } finally { h.dispose(); await new Promise(resolve => setTimeout(resolve, 0)); admission.mockRestore(); copy.mockRestore(); }
-    expect(reserved).toBe(0);
+    } finally { h.dispose(); admission.mockRestore(); copy.mockRestore(); }
+    await vi.waitFor(() => expect(reserved).toBe(0), { interval: 1 });
   });
 
   it('wakes both the producer and consumer on a fatal decoder failure', async () => {
@@ -212,7 +215,7 @@ describe("ExportSourceHandle EOS tail", () => {
       const dec = FakeVideoDecoder.instances[0]!;
       const producer = h.decodeRange(0, 2_000_000);
       const production = expect(producer).rejects.toThrow('codec failed');
-      await vi.waitFor(() => expect(dec.decoded).toHaveLength(24), { interval: 1 });
+      await vi.waitFor(() => expect(dec.decoded).toHaveLength(EXPORT_FRAME_WINDOW), { interval: 1 });
       dec.output(decodedFrame(0, 33_333)); // an established decoder: failure is terminal
       const consumption = expect(h.ring.waitForPts(1_000_000)).rejects.toThrow('codec failed');
       dec.errorCb(new Error('codec failed'));
@@ -261,7 +264,9 @@ describe("ExportSourceHandle EOS tail", () => {
     const resources = await import('../resourceClient');
     let reserved = 0;
     const admission = vi.spyOn(resources, 'acquireRenderResources').mockImplementation(async memory => {
-      if (reserved + memory > 700) throw new Error('resource-capacity-exceeded');
+      // Room for exactly one 1080p decoder: a clip is admitted only once the
+      // inactive one has returned its reservation.
+      if (reserved + memory > exportDecoderMiB(1920, 1080, false, EXPORT_FRAME_WINDOW)) throw new Error('resource-capacity-exceeded');
       reserved += memory;
       return () => { reserved -= memory; };
     });
@@ -295,13 +300,17 @@ describe("ExportSourceHandle EOS tail", () => {
     }));
     let reserved = 0;
     const admission = vi.spyOn(resources, 'acquireRenderResources').mockImplementation(async memory => {
-      if (reserved + memory > (tenBit ? 1400 : 700)) throw new Error('resource-capacity-exceeded: Resource capacity is busy or the memory target is too small');
+      if (reserved + memory > exportDecoderMiB(1920, 1080, tenBit, EXPORT_FRAME_WINDOW)) throw new Error('resource-capacity-exceeded: Resource capacity is busy or the memory target is too small');
       reserved += memory;
       return () => { reserved -= memory; };
     });
     // A trimmed 1080p clip starts well inside a GOP. Decoder output arrives
     // during dispatch, before the worker enters its consumption phase.
-    sink = makeSink(Array.from({ length: 101 }, (_, i) => pkt(i / 30, i === 0 ? 'key' : 'delta')));
+    const packets = Array.from({ length: 101 }, (_, i) => pkt(i / 30, i === 0 ? 'key' : 'delta'));
+    sink = makeSink(packets);
+    // Preroll before the trim point is dropped: the ring holds the frames from
+    // the target to EOS plus the lower neighbour.
+    const residentBound = packets.filter(p => p.microsecondTimestamp >= 3_000_000).length + 1;
     const handle = makeHandle({ tenBitLane: tenBit });
     try {
       await handle.ensureReady();
@@ -317,11 +326,10 @@ describe("ExportSourceHandle EOS tail", () => {
       await expect(handle.decodeRange(3_000_000, 3_033_333)).resolves.toBeUndefined();
       await handle.ring.waitForPts(3_000_000);
       expect(handle.ring.frameAt(3_000_000)?.timestamp).toBe(3_000_000);
-      expect(handle.ring.residentFrames).toBeLessThanOrEqual(12);
+      expect(handle.ring.residentFrames).toBeLessThanOrEqual(residentBound);
     } finally { handle.dispose(); admission.mockRestore(); copy.mockRestore(); }
     // Ten-bit teardown keeps credits until the last copy closes its frame.
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect(reserved).toBe(0);
+    await vi.waitFor(() => expect(reserved).toBe(0), { interval: 1 });
   });
 
   it('unblocks a bounded preroll dispatch when its decoder is disposed', async () => {
@@ -332,7 +340,7 @@ describe("ExportSourceHandle EOS tail", () => {
     const handle = makeHandle();
     try {
       const range = handle.decodeRange(3_000_000, 3_033_333);
-      await vi.waitFor(() => expect(FakeVideoDecoder.instances[0]?.decoded).toHaveLength(24), { interval: 1 });
+      await vi.waitFor(() => expect(FakeVideoDecoder.instances[0]?.decoded).toHaveLength(EXPORT_FRAME_WINDOW), { interval: 1 });
       handle.dispose();
       await expect(range).resolves.toBeUndefined();
       expect(release).toHaveBeenCalledOnce();
@@ -369,8 +377,8 @@ describe("ExportSourceHandle EOS tail", () => {
     try {
       const producer = handle.decodeRange(0, 800_000);
       const queued = handle.decodeRange(800_000, 1_000_000);
-      await vi.waitFor(() => expect(FakeVideoDecoder.instances[0]?.decoded).toHaveLength(24), { interval: 1 });
-      expect(FakeVideoDecoder.instances[0]!.decoded).toHaveLength(24);
+      await vi.waitFor(() => expect(FakeVideoDecoder.instances[0]?.decoded).toHaveLength(EXPORT_FRAME_WINDOW), { interval: 1 });
+      expect(FakeVideoDecoder.instances[0]!.decoded).toHaveLength(EXPORT_FRAME_WINDOW);
       handle.dispose(); handle.dispose(); expect(release).toHaveBeenCalledOnce();
       await Promise.all([producer, queued]);
       expect(admission).toHaveBeenCalledOnce();
@@ -511,21 +519,22 @@ describe("ExportSourceHandle EOS tail", () => {
   // output (observed: source frame 12 composited at output 150 on a 5s-GOP
   // source; outputs 145..151 corrupted around the GOP boundary).
   it("treats a forward range under the overshot key frontier as covered/continuing, never a re-seek", async () => {
-    // Two GOPs: key@0 (+49 deltas to 0.98s), key@1.0 (+25 deltas to 1.5s).
+    // Two GOPs: key@0 (+49 deltas to 0.98s), key@1.0 (+ the margin and 9 more
+    // deltas, so packets remain past the margin).
     const packets = [pkt(0, "key")];
     for (let i = 1; i <= 49; i++) packets.push(pkt(i * 0.02, "delta"));
     packets.push(pkt(1.0, "key"));
-    for (let i = 1; i <= 25; i++) packets.push(pkt(1.0 + i * 0.02, "delta"));
+    for (let i = 1; i <= REORDER_MARGIN + 9; i++) packets.push(pkt(1.0 + i * 0.02, "delta"));
     sink = makeSink(packets);
     const h = makeHandle();
 
     // Chunk 1 [0..0.4s): stop-after-key dispatches through key@1.0, then the
-    // reorder margin adds 16 lead-in packets — coverage is still only
-    // "everything ≤ 1.0s" even though dispatch ran ahead to 1.32s.
+    // reorder margin adds REORDER_MARGIN lead-in packets — coverage is still
+    // only "everything ≤ 1.0s" even though dispatch ran ahead past it.
     await dispatchWithConsumer(h, 0, 400_000);
     const dec = FakeVideoDecoder.instances[0]!;
     const fedAfterChunk1 = dec.decoded.length;
-    expect(fedAfterChunk1).toBe(51 + 16); // key@0 + 49 deltas + key@1.0 + 16 margin
+    expect(fedAfterChunk1).toBe(51 + REORDER_MARGIN); // key@0 + 49 deltas + key@1.0 + the margin
 
     // Chunk 2 [0.4s..0.8s): fully covered by chunk 1's dispatch. Nothing to
     // feed — and CRUCIALLY no re-seek back to key@0 (the corruption source).
@@ -601,23 +610,23 @@ describe("ExportSourceHandle reorder margin", () => {
     expect(dec.decoded.length).toBe(11 + 13);
   });
 
-  // The 16-packet cap is enforced even when more than 16 packets remain
-  // after the stop key. Ensures the margin never grows unbounded on long-GOP
+  // The margin cap is enforced even when more packets than it remain after
+  // the stop key. Ensures the margin never grows unbounded on long-GOP
   // sources (e.g. a stream with a 250-packet GOP and the stop key near the start).
-  it("caps the reorder margin at exactly 16 packets when more than 16 remain after the stop key", async () => {
+  it("caps the reorder margin at exactly REORDER_MARGIN packets when more remain after the stop key", async () => {
     // key@0 + 9 deltas = 10 packets, then key@0.333 (stop key for 300_000µs bUs),
-    // then 20 more deltas — 20 remain after the stop key (above the cap of 16).
+    // then REORDER_MARGIN + 4 more deltas — more than the cap remain.
     const packets: FakePacket[] = [pkt(0, "key")];
     for (let i = 1; i <= 9; i++) packets.push(pkt(i * 0.02, "delta")); // 0.02..0.18s
     packets.push(pkt(0.333, "key")); // stop key
-    for (let i = 1; i <= 20; i++) packets.push(pkt(0.333 + i * 0.02, "delta")); // 20 more
+    for (let i = 1; i <= REORDER_MARGIN + 4; i++) packets.push(pkt(0.333 + i * 0.02, "delta"));
     sink = makeSink(packets);
 
     const h = makeHandle();
     await dispatchWithConsumer(h, 0, 300_000);
     const dec = FakeVideoDecoder.instances[0]!;
-    // 11 through the stop key + exactly 16 margin (not 17 or more).
-    expect(dec.decoded.length).toBe(11 + 16);
+    // 11 through the stop key + exactly the margin, not one more.
+    expect(dec.decoded.length).toBe(11 + REORDER_MARGIN);
   });
 });
 
@@ -672,15 +681,13 @@ describe("ExportSourceHandle mid-dispatch rebuild", () => {
     expect(FakeVideoDecoder.instances.length).toBe(1);
 
     FakeVideoDecoder.instances[0]!.errorCb(new Error("Unsupported configuration"));
-    // The re-drive is a detached async chain — settle it.
-    await new Promise((r) => setTimeout(r, 0));
-    await new Promise((r) => setTimeout(r, 0));
+    // The re-drive is a detached async chain: wait for it to re-feed the range.
+    await vi.waitFor(() => expect(FakeVideoDecoder.instances[1]?.decoded).toHaveLength(packets.length), { interval: 1 });
 
     expect(FakeVideoDecoder.instances.length).toBe(2);
     expect(FakeVideoDecoder.instances[0]!.closed).toBe(true);
     const rebuilt = FakeVideoDecoder.instances[1]!;
     expect((rebuilt.decoded[0] as { type: string }).type).toBe("key");
-    expect(rebuilt.decoded.length).toBe(packets.length);
   });
 });
 
@@ -728,39 +735,17 @@ describe("ExportSourceHandle preferSoftware", () => {
     }
   });
 
-  it("captures the hardwareAcceleration config via spy before ensureReady", async () => {
-    const packets = [pkt(0, "key")];
-    sink = makeSink(packets);
-
-    // Capture configure calls by overriding FakeVideoDecoder's configure before
-    // the handle calls ensureReady.
-    const configuredWith: VideoDecoderConfig[] = [];
-    // Patch the class-level configure to capture calls.
-    const OrigProto = FakeVideoDecoder.prototype as { configure: (cfg: VideoDecoderConfig) => void };
-    const origConfigure = OrigProto.configure;
-    OrigProto.configure = function (cfg: VideoDecoderConfig) {
-      configuredWith.push(cfg);
-      origConfigure.call(this, cfg);
-    };
-
+  it("preferSoftware forces the software lane", async () => {
+    sink = makeSink([pkt(0, "key")]);
+    const configure = vi.spyOn(FakeVideoDecoder.prototype, "configure");
+    const handle = makeHandle({ preferSoftware: true });
     try {
-      // preferSoftware: true → hardwareAcceleration must be "prefer-software"
-      FakeVideoDecoder.instances = [];
-      const hSW = makeHandle({ preferSoftware: true });
-      await hSW.ensureReady();
-      expect(configuredWith.length).toBeGreaterThanOrEqual(1);
-      expect(configuredWith[0]!.hardwareAcceleration).toBe("prefer-software");
-
-      configuredWith.length = 0;
-      FakeVideoDecoder.instances = [];
-
-      // default (no preferSoftware) → hardwareAcceleration must be "prefer-hardware"
-      const hDefault = makeHandle();
-      await hDefault.ensureReady();
-      expect(configuredWith.length).toBeGreaterThanOrEqual(1);
-      expect(configuredWith[0]!.hardwareAcceleration).toBe("prefer-hardware");
+      await handle.ensureReady();
+      // The first configure already picks software: no hardware round-trip.
+      expect(configure.mock.calls[0]?.[0]).toMatchObject({ hardwareAcceleration: "prefer-software" });
     } finally {
-      OrigProto.configure = origConfigure;
+      configure.mockRestore();
+      handle.dispose();
     }
   });
 });

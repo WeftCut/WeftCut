@@ -6,6 +6,7 @@ import {
   idFromName,
   assignUniqueId,
   BUILTIN_IDS,
+  BUILTIN_MANIFESTS,
   builtinLineage,
   isBuiltinLineage,
   validateManifest,
@@ -13,6 +14,7 @@ import {
   motifCtxDurationS,
   type Manifest,
 } from "./catalog";
+import { MOTIF_LIMITS } from "./limits";
 
 function base(): Manifest {
   return {
@@ -141,8 +143,8 @@ describe("built-in lineage", () => {
 });
 
 describe("BUILTIN_IDS", () => {
-  it("is the three built-ins", () => {
-    expect([...BUILTIN_IDS].sort()).toEqual(["clipping-headline", "clipping-paper", "clipping-stamp", "clipping-sticker", "countdown", "lower-third", "text-fx"]);
+  it("reserves exactly the ids of the shipped built-in manifests", () => {
+    expect([...BUILTIN_IDS].sort()).toEqual([...BUILTIN_MANIFESTS.keys()].sort());
   });
 });
 
@@ -150,15 +152,16 @@ describe("validateManifest", () => {
   it("accepts a sane manifest", () => {
     expect(() => validateManifest(base())).not.toThrow();
   });
-  it("rejects empty name / zero / huge size", () => {
+  it("rejects empty name / zero / negative / huge size", () => {
     expect(() => validateManifest({ ...base(), name: "  " })).toThrow();
     expect(() => validateManifest({ ...base(), size: [0, 100] })).toThrow();
+    expect(() => validateManifest({ ...base(), size: [-1, 100] })).toThrow();
     expect(() => validateManifest({ ...base(), size: [99999, 100] })).toThrow();
   });
-  it("rejects negative size", () => { expect(() => validateManifest({ ...base(), size: [-1, 100] })).toThrow(); });
   it("takes sizes up to the frame limit in whole pixels", () => {
-    expect(() => validateManifest({ ...base(), size: [8192, 8192] })).not.toThrow();
-    expect(() => validateManifest({ ...base(), size: [8193, 100] })).toThrow(/within \[1,8192\]/);
+    const max = MOTIF_LIMITS.maxDimension;
+    expect(() => validateManifest({ ...base(), size: [max, max] })).not.toThrow();
+    expect(() => validateManifest({ ...base(), size: [max + 1, 100] })).toThrow(`within [1,${max}]`);
     expect(() => validateManifest({ ...base(), size: [100.5, 100] })).toThrow(/whole pixels/);
   });
   it("rejects bad durations", () => {

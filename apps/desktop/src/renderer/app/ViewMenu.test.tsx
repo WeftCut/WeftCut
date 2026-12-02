@@ -268,22 +268,6 @@ describe("ViewMenu marker display", () => {
     prefs.markersVisible = true;
   });
 
-  it("sits immediately below Timeline auto-scroll", async () => {
-    renderMenu();
-    openView();
-    await screen.findByText("Timeline markers");
-    // Read off the label spans, not the rows: a row's textContent also carries
-    // its accelerator, and Timeline auto-scroll has one (`Shift+F`) where this
-    // deliberately does not.
-    const labels = screen
-      .getAllByRole("menuitem")
-      .map((item) => item.querySelector(".app-menu-item-label")?.textContent ?? "");
-    expect(labels.indexOf("Timeline markers")).toBe(
-      labels.indexOf("Timeline auto-scroll") + 1,
-    );
-    expect(labels).toContain("Timeline auto-scroll");
-  });
-
   it("flips the setting through the registry command and reflects it, both ways", async () => {
     const run = vi.fn();
     provide([
@@ -331,14 +315,12 @@ describe("ViewMenu safe areas", () => {
     prefs.safeAreaGuides = false;
   });
 
-  it("sits immediately below Timeline markers, unchecked by default", async () => {
+  // The stored default itself (OFF) is held by app-settings.test.ts.
+  it("shows no check while the preference is off", async () => {
+    prefs.safeAreaGuides = false;
     renderMenu();
     openView();
     const item = await screen.findByText("Safe-area guides");
-    const labels = screen
-      .getAllByRole("menuitem")
-      .map((row) => row.querySelector(".app-menu-item-label")?.textContent ?? "");
-    expect(labels.indexOf("Safe-area guides")).toBe(labels.indexOf("Timeline markers") + 1);
     expect(
       item.closest('[role="menuitem"]')?.querySelector(".app-menu-item-check svg"),
     ).toBeNull();

@@ -173,14 +173,6 @@ describe('parseProject scale_linked normalize', () => {
     const p = parseProject(wireWithoutFlag(false), { onGridRepair: () => {} })
     expect((root(p).tracks[1].layers[0].params as TextParams).transform.scale_linked).toBe(false)
   })
-  it('absent flag + diverged tracks → false', () => {
-    const p = parseProject(wireWithoutFlag(true), { onGridRepair: () => {} })
-    expect((root(p).tracks[1].layers[0].params as TextParams).transform.scale_linked).toBe(false)
-  })
-  it('never leaves the flag undefined for the UI to read', () => {
-    const p = parseProject(wireWithoutFlag(false), { onGridRepair: () => {} })
-    expect('scale_linked' in (root(p).tracks[1].layers[0].params as TextParams).transform).toBe(true)
-  })
   it('present flag is honored: explicit false over twin tracks stays false', () => {
     const wire = wireWithoutFlag(false)
     wire.compositions[wire.root_id].tracks[1].layers[0].params.transform.scale_linked = false

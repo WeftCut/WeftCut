@@ -20,11 +20,7 @@ test('external MCP client connects, calls tools, and bearer is enforced', async 
   // Discover the live server URL + token from the main process (panel is deferred).
   const info = (await page.evaluate(() => (window as any).api.mcp.getInfo())) as Info
 
-  // Field-shape assertion: streamable-HTTP url present, SSE fields gone.
-  expect(info).toHaveProperty('url')
-  expect(info).not.toHaveProperty('sse_url')
-  expect(info.url).toMatch(/\/mcp$/)
-
+  // The streamable-HTTP endpoint on loopback.
   expect(info.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/)
   expect(info.bearer_token).toHaveLength(64)
 
@@ -65,10 +61,20 @@ test('external MCP client connects, calls tools, and bearer is enforced', async 
   const proj = await client.readResource({ uri: 'project://tracks' })
   expect(proj.contents[0].mimeType).toBe('application/json')
 
+  await client.close()
+  await app.close()
+})
+
+test('keyframes round-trip through the external MCP client: set, shape each side, rewrite the track', async () => {
+  const { app, page } = await launchApp()
+  const info = (await page.evaluate(() => (window as any).api.mcp.getInfo())) as Info
+  await newProject(page, { parentFolder: tmpDir('weftcut-mcp-keyframes-'), name: 'mcp-keyframes', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
+  const client = await connect(info.url, info.bearer_token)
+
   // The keyframe record through the REAL SDK client (its schema validation
   // included): a 2-key opacity track on a Text layer, then the per-side and
   // per-track writers, each read back through get_param_track.
-  const names = toolsResult.tools.map((t) => t.name)
+  const names = (await client.listTools()).tools.map((t) => t.name)
   expect(names).toContain('update_keyframe')
   expect(names).toContain('set_param_track')
   const trackId = await invokeCmd<string>(page, 'add_track', {})

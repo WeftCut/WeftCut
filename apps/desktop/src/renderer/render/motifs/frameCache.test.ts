@@ -356,14 +356,11 @@ describe("MotifFrameCache — L0 LRU", () => {
     expect(a.close).toHaveBeenCalledTimes(1);
   });
 
-  test("constructor clamps a non-positive cap to at least 1 byte", () => {
-    const c = new MotifFrameCache(0);
-    const a = fakeBitmap();
-    const b = fakeBitmap();
-    c.setFrame("k", 0, 1, a); // oversized vs the 1-byte budget: kept (keep-one rule)
-    c.setFrame("k", 1, 1, b); // a is now the LRU → evicted
-    expect(a.close).toHaveBeenCalledTimes(1);
-    expect(c.size()).toBe(1);
+  test("constructor clamps a non-positive cap to 1 byte and floors a fractional one", () => {
+    expect(new MotifFrameCache(7).capacityBytes()).toBe(7);
+    expect(new MotifFrameCache(0).capacityBytes()).toBe(1);
+    expect(new MotifFrameCache(-5).capacityBytes()).toBe(1);
+    expect(new MotifFrameCache(7.9).capacityBytes()).toBe(7);
   });
 
   test("hasFrame peeks without changing recency", () => {
@@ -378,8 +375,6 @@ describe("MotifFrameCache — L0 LRU", () => {
     expect(cache.hasFrame("k", 1, 1)).toBe(true);
     expect(cache.hasFrame("k", 2, 1)).toBe(true);
   });
-
-  test("capacityBytes returns the budget", () => { expect(new MotifFrameCache(7).capacityBytes()).toBe(7); });
 });
 
 describe("MotifFrameCache — divisors", () => {

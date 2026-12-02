@@ -4,7 +4,6 @@ import {
   clearTrackPreview,
   getTrackPreview,
   isNumberTrack,
-  previewKey,
   setTrackPreview,
   setTrackPreviews,
   useTrackPreviewStore,
@@ -32,8 +31,11 @@ describe("track preview store", () => {
     expect(getTrackPreview("L2", "opacity")).toBeNull();
   });
 
-  it("the key uses the selection store's separator, so a layer and a param never run together", () => {
-    expect(previewKey("L1", "opacity")).toBe("L1|opacity");
+  it("a layer's clear stops at the separator, so a layer whose id extends it keeps its preview", () => {
+    setTrackPreviews([["L1", "opacity", num], ["L10", "opacity", num]]);
+    clearTrackPreview("L1");
+    expect(getTrackPreview("L1", "opacity")).toBeNull();
+    expect(getTrackPreview("L10", "opacity")).toBe(num);
   });
 
   it("a batch write lands every group in ONE store update", () => {

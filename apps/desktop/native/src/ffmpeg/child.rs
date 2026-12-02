@@ -1355,12 +1355,17 @@ mod unix_tests {
     #[tokio::test]
     async fn a_dropped_owner_leaves_the_child_guarded_until_the_stop_thread_reaps_it() {
         use super::super::guard::held;
-        let grace = Duration::from_millis(300);
-        let child = spawn_ready(&mut sh("trap '' TERM; echo ready; exec sleep 30", grace)).await;
+        let child = spawn_ready(&mut sh(
+            "trap '' TERM; echo ready; exec sleep 30",
+            LONG_GRACE,
+        ))
+        .await;
         let pid = child.handle.as_ref().unwrap().child.id().unwrap();
         drop(child);
-        // The kill is still a grace away, on a thread an app exit would end.
+        // The stop thread's kill is LONG_GRACE away, on a thread an app exit
+        // would end: until `end` lets it reap, only the guard answers for it.
         assert!(held(pid).is_some());
+        end(pid);
         let deadline = Instant::now() + MUST_HAPPEN;
         while held(pid).is_some() && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(10)).await;

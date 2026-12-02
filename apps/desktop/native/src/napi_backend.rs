@@ -14,9 +14,6 @@ use napi::threadsafe_function::ThreadsafeFunction;
 use napi_derive::napi;
 use serde::Serialize;
 
-use chrono::Utc;
-
-use crate::agent_session::AgentSessionSlot;
 use crate::cache::CacheLayout;
 use crate::events::{EventSink, TsfnEventSink};
 use crate::logs::{self, LogBusSlot};
@@ -37,7 +34,6 @@ pub struct Backend {
     #[cfg(feature = "export")]
     pub(crate) encoder_registry: crate::export::EncoderRegistry,
     pub(crate) workspace: WorkspaceSlot,
-    pub(crate) agent_session: AgentSessionSlot,
     pub(crate) log_slot: LogBusSlot,
     /// Clip-compute jobs started with a host-injected `job_id`, so the host can
     /// cancel one by id (`cancel_compute_job`).
@@ -88,7 +84,6 @@ fn build_backend(events: Arc<dyn EventSink>, config_dir: String, cache_dir: Stri
         #[cfg(feature = "export")]
         encoder_registry: crate::export::EncoderRegistry::default(),
         workspace: WorkspaceSlot::new(),
-        agent_session: AgentSessionSlot::new(),
         log_slot,
         compute_jobs: crate::compute_jobs::ComputeJobs::default(),
     }
@@ -252,10 +247,9 @@ impl Backend {
             .map_err(Error::from_reason)
     }
 
-    /// Re-point cache + workspace, end any in-flight agent session, and rotate
-    /// the per-workspace LogBus — the pre-broadcast workspace bundle shared by
-    /// open / save-as / new-workspace (cache.set_workspace → workspace.set →
-    /// agent_session::end_and_emit → log_slot.install). The TS persistence
+    /// Re-point cache + workspace and rotate the per-workspace LogBus — the
+    /// pre-broadcast workspace bundle shared by open / save-as / new-workspace
+    /// (cache.set_workspace → workspace.set → log_slot.install). The TS persistence
     /// orchestrator calls this BEFORE `replace_state` so any `project:changed`
     /// consumer sees the new workspace first.
     ///
@@ -271,7 +265,6 @@ impl Backend {
         #[cfg(feature = "jobs")]
         self.import_queue.cancel_all();
         self.workspace.set(path.clone());
-        let _ = crate::agent_session::end_and_emit(&*self.events, &self.agent_session);
         self.log_slot.install(crate::logs::LogBus::spawn(
             &path,
             self.cache.scoped_events(self.events.clone()),
@@ -675,31 +668,6 @@ impl Backend {
             .map(|rel| rel.as_str().to_owned()))
     }
 
-    /// Open the agent-session slot: installs a new session with the given
-    /// `client` ("mcp" for tool-initiated sessions, "local" for UI-initiated
-    /// ones) and `reason`, then emits `agent_session:changed` so the UI
-    /// switches to agent mode. Called by the TS MCP host after `actor.mcpCall`
-    /// mints the auto-checkpoint, or by the `agent_session_begin` renderer
-    /// channel. Idempotent — a second call while
-    /// a session is already open replaces it (last writer wins, as per slot API).
-    #[napi]
-    pub fn begin_agent_session_slot(&self, reason: String, client: String) {
-        let session = crate::agent_session::AgentSession {
-            client,
-            reason,
-            started_at: Utc::now(),
-        };
-        crate::agent_session::begin_and_emit(self.events.as_ref(), &self.agent_session, session);
-    }
-
-    /// Close the agent-session slot and emit `agent_session:changed` (null
-    /// payload) so the UI exits agent mode. Idempotent — safe to call when no
-    /// session is active. Called by the TS MCP host at agent-session end.
-    #[napi]
-    pub fn end_agent_session_slot(&self) {
-        crate::agent_session::end_and_emit(self.events.as_ref(), &self.agent_session);
-    }
-
     /// Cancel the clip-compute job the host started with this `job_id`
     /// (`transcribe_clip` / `describe_clip`). True when a live job was found:
     /// its `mcp_call_tool` then resolves with error code `cancelled`, and the
@@ -863,9 +831,8 @@ impl Backend {
         // synthesize_speech_compute / …), not this match.
         match cmd {
             "ping" => Ok(serde_json::to_string(crate::commands::prefs::ping()).unwrap()),
-            // ---- prefs / settings / logs / agent ----
+            // ---- prefs / settings / logs ----
             "workspace_dir" => ser(crate::commands::prefs::workspace_dir(self).await),
-            "agent_session_get" => ser(crate::commands::prefs::agent_session_get(self).await),
             "log_list" => ser(crate::commands::prefs::log_list(self).await),
             "log_clear" => ser(crate::commands::prefs::log_clear(self).await),
             "log_emit" => {
@@ -1229,6 +1196,8 @@ pub(crate) fn ser<T: Serialize>(
 
 #[cfg(test)]
 mod tests {
+    use chrono::Utc;
+
     use super::*;
     use crate::events::VecEventSink;
 
@@ -1250,23 +1219,27 @@ mod tests {
     /// key analyze_clip's default computes, so the two share one VSHOT entry);
     /// `passes` selects the per-shot passes; bad ranges / unknown tags reject.
     #[cfg(feature = "jobs")]
-    #[test]
-    fn parse_shot_opts_defaults_and_validation() {
+    #[tokio::test]
+    async fn parse_shot_opts_defaults_and_validation() {
         let d = parse_shot_opts("{}").unwrap();
         assert_eq!(d.sensitivity, crate::jobs::shot::DEFAULT_SENSITIVITY);
         assert_eq!(d.min_shot_us, crate::jobs::shot::DEFAULT_MIN_SHOT_US);
         // What TS receives when it asks for the defaults is exactly what an
         // omitted parameter resolves to here — the one place the two agree.
-        let wire: serde_json::Value = serde_json::from_str(
-            &serde_json::to_string(&ShotDefaultOpts {
-                sensitivity: d.sensitivity,
-                min_shot_us: d.min_shot_us,
-            })
-            .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(wire["sensitivity"], serde_json::json!(0.4));
-        assert_eq!(wire["min_shot_us"], serde_json::json!(500_000));
+        let b = Backend::new_for_test(Arc::new(VecEventSink::new()));
+        let raw = b.shot_default_opts();
+        let wire: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            wire["sensitivity"].as_f64().map(|s| s as f32),
+            Some(d.sensitivity)
+        );
+        assert_eq!(wire["min_shot_us"], d.min_shot_us);
+        // The f32 as declared (`0.4`), not its f64 widening.
+        assert_eq!(
+            wire["sensitivity"].to_string(),
+            d.sensitivity.to_string(),
+            "{raw}"
+        );
         assert!(d.stats && d.events, "default = all passes on");
 
         // Explicit fields override; passes narrows the per-shot sampling.
@@ -1484,7 +1457,7 @@ mod tests {
         assert!(err.contains("missing.conform"), "unexpected error: {err}");
     }
 
-    #[cfg(feature = "jobs")]
+    #[cfg(all(feature = "jobs", feature = "mcp"))]
     #[tokio::test]
     async fn report_audio_meter_stores_snapshot() {
         let b = Backend::new_for_test(std::sync::Arc::new(crate::events::VecEventSink::new()));
@@ -1492,6 +1465,21 @@ mod tests {
         let args = r#"{"report":{"rmsDb":-12.0,"peakDb":-3.0}}"#;
         let out = b.dispatch("report_audio_meter", args).await.unwrap();
         assert_eq!(out, "null", "report_audio_meter returns unit/null");
+        // The snapshot is what an agent then reads as the live meter.
+        let reply: serde_json::Value = serde_json::from_str(
+            &b.mcp_read_resource("composition://meter".into(), None)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let text = reply["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{reply}"));
+        let meter: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(
+            meter,
+            serde_json::json!({ "live": true, "rms_db": -12.0, "peak_db": -3.0 })
+        );
     }
 
     /// Blank project has no audio layers, so the export-audio gate returns an
@@ -1533,8 +1521,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(reply, "null", "IPC start returns unit/null, got {reply}");
+        let active = || b.video_sink.0.lock().unwrap().is_some();
+        assert!(active(), "start installs the sink");
         let cancel = b.dispatch("export_video_sink_cancel", "{}").await.unwrap();
         assert_eq!(cancel, "null", "cancel returns unit/null");
+        assert!(!active(), "cancel clears the active sink");
     }
 
     #[cfg(feature = "mcp")]
@@ -1546,7 +1537,6 @@ mod tests {
         b.init().await.unwrap();
         let cat = b.mcp_catalog().await.unwrap();
         assert!(cat.contains("\"analyze_audio\""));
-        assert!(!cat.contains("\"ping\""), "ping is removed");
         assert!(!cat.contains("\"apply_subtitles\""));
         assert!(
             !cat.contains("\"add_track\""),
@@ -1676,53 +1666,124 @@ mod tests {
         assert_eq!(timing_rows(), 1);
     }
 
-    #[cfg(all(feature = "speech", feature = "mcp"))]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn transcribe_clip_without_key_is_clean_error() {
-        let b = Backend::new_for_test(std::sync::Arc::new(crate::events::VecEventSink::new()));
-        b.init().await.unwrap();
-        // No injected layer → "layer not found" (resolves from args.layer ==
-        // None). A mirror-backed regression would say "read-mirror not set".
-        let reply: serde_json::Value = serde_json::from_str(
-            &b.mcp_call_tool(
-                "transcribe_clip".into(),
-                r#"{"layer_id":"00000000-0000-0000-0000-000000000000"}"#.into(),
-            )
-            .await
-            .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(reply["ok"], false);
-        let msg = reply["error"]["message"].as_str().unwrap_or("");
-        assert!(
-            msg.contains("not found") && !msg.contains("read-mirror"),
-            "transcribe_clip must resolve from the injected layer, not the mirror; got: {msg}"
-        );
+    /// An Audio layer and the audio media it plays, as the TS host injects
+    /// them into a compute tool's arguments. The media's hash is unique, so
+    /// no cached derivative answers for it.
+    #[cfg(all(feature = "mcp", any(feature = "jobs", feature = "speech")))]
+    fn injected_audio() -> (serde_json::Value, crate::state::MediaId) {
+        use crate::state::{
+            new_id, AudioParams, AudioStreamMeta, DecodeRoute, Layer, LayerParams, MediaItem,
+            MediaKind, MediaMetadata,
+        };
+        let id = new_id();
+        let media = MediaItem {
+            id,
+            label: None,
+            path_abs: std::path::PathBuf::from("/nonexistent/source.wav"),
+            path_rel: None,
+            kind: MediaKind::Audio,
+            metadata: MediaMetadata {
+                duration_us: Some(2_000_000),
+                audio: Some(AudioStreamMeta {
+                    sample_rate: 44_100,
+                    channels: 1,
+                    codec: "pcm_s16le".into(),
+                    start_pts_us: None,
+                }),
+                ..Default::default()
+            },
+            decode_route: DecodeRoute::Bypass,
+            waveform_path: None,
+            conform_path: None,
+            thumbnails_dir: None,
+            file_hash_blake3: format!("test-{id}"),
+            file_size: 0,
+            file_mtime: 0,
+            imported_at: Utc::now(),
+        };
+        let layer = Layer {
+            id: new_id(),
+            label: None,
+            t_start_us: 0,
+            t_end_us: 2_000_000,
+            enabled: true,
+            locked: false,
+            metadata: Default::default(),
+            params: LayerParams::Audio(AudioParams {
+                timing: Default::default(),
+                media: id,
+                src_in_us: 0,
+                src_out_us: 2_000_000,
+                gain_db: Default::default(),
+                pan: Default::default(),
+                fade_in_us: 0,
+                fade_out_us: 0,
+                mute: false,
+                role: Default::default(),
+            }),
+            effects: Vec::new(),
+        };
+        let args = serde_json::json!({
+            "layer_id": layer.id.to_string(), "layer": layer, "media": media,
+        });
+        (args, id)
     }
 
-    /// `detect_pauses` resolves from the injected `layer` arg, NOT a mirror.
-    /// With no injected layer it reports "layer not found" (`args.layer ==
-    /// None`); a mirror-backed regression would report "read-mirror not set"
-    /// instead — the negative assert below discriminates exactly that.
+    /// The tool's refusal message, after checking the call was refused.
+    #[cfg(all(feature = "mcp", any(feature = "jobs", feature = "speech")))]
+    async fn refusal(b: &Backend, tool: &str, args: serde_json::Value) -> String {
+        let reply: serde_json::Value = serde_json::from_str(
+            &b.mcp_call_tool(tool.into(), args.to_string())
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(reply["ok"], false, "{reply}");
+        reply["error"]["message"].as_str().unwrap_or("").to_string()
+    }
+
+    #[cfg(all(feature = "speech", feature = "mcp"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn transcribe_clip_without_an_injected_layer_is_not_found() {
+        let b = Backend::new_for_test(std::sync::Arc::new(crate::events::VecEventSink::new()));
+        b.init().await.unwrap();
+        let id = "00000000-0000-0000-0000-000000000000";
+        let msg = refusal(&b, "transcribe_clip", serde_json::json!({ "layer_id": id })).await;
+        assert_eq!(msg, format!("layer {id} not found"));
+    }
+
+    /// With the layer injected the call gets past resolution, to the engine:
+    /// a named backend without its key is refused naming the key.
+    #[cfg(all(feature = "speech", feature = "mcp"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn transcribe_clip_with_an_injected_layer_and_no_key_names_the_key() {
+        let b = Backend::new_for_test(std::sync::Arc::new(crate::events::VecEventSink::new()));
+        b.init().await.unwrap();
+        let (mut args, _) = injected_audio();
+        args["backend"] = serde_json::json!("openai");
+        let msg = refusal(&b, "transcribe_clip", args).await;
+        let missing = crate::speech::SpeechError::MissingKey {
+            provider: crate::speech::SpeechBackend::OpenAi,
+        };
+        assert_eq!(msg, missing.to_string());
+    }
+
+    /// `detect_pauses` resolves the layer the host injects: without one it is
+    /// not found; with one the call reaches the media's waveform, absent here.
     #[cfg(all(feature = "jobs", feature = "mcp"))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn detect_pauses_resolves_injected_layer_not_mirror() {
         let b = Backend::new_for_test(std::sync::Arc::new(crate::events::VecEventSink::new()));
         b.init().await.unwrap();
-        let reply: serde_json::Value = serde_json::from_str(
-            &b.mcp_call_tool(
-                "detect_pauses".into(),
-                r#"{"layer_id":"00000000-0000-0000-0000-000000000000"}"#.into(),
-            )
-            .await
-            .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(reply["ok"], false);
-        let msg = reply["error"]["message"].as_str().unwrap_or("");
+        let id = "00000000-0000-0000-0000-000000000000";
+        let msg = refusal(&b, "detect_pauses", serde_json::json!({ "layer_id": id })).await;
+        assert_eq!(msg, format!("layer {id} not found"));
+
+        let (args, media_id) = injected_audio();
+        let msg = refusal(&b, "detect_pauses", args).await;
         assert!(
-            msg.contains("not found") && !msg.contains("read-mirror"),
-            "detect_pauses must resolve from the injected layer, not the mirror; got: {msg}"
+            msg.starts_with(&format!("waveform not generated yet for media {media_id}")),
+            "{msg}"
         );
     }
 

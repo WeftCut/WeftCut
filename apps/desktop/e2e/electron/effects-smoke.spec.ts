@@ -1,17 +1,13 @@
 import { test, expect } from '@playwright/test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { launchApp, newProject, importAndPlaceMedia, invokeCmd, summary, driveExport, tmpDir } from './helpers/driver'
 
-// Effect gates on the live compositor. Every test here is GPU-dependent, so
-// all of them are local-only (mirrors motif-export.spec.ts): the Pixi
-// BlurFilter is a no-op under the Linux headless software-GL runner
-// (xvfb/llvmpipe), so `blur` reads back byte-identical to `sharp`, and the
-// export legs need WebCodecs H.264 hardware encode. Each `test.skip` below
-// carries only what is extra for that test.
+// Effect gates on the live compositor.
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 /// Twenty solid colour patches on a 5×4 grid (384×270 px each at 1920×1080) —
@@ -83,11 +79,38 @@ async function sampleAt(page: import('@playwright/test').Page, tUs: number, x: n
   }
 }
 
+const FFMPEG = process.env.FFMPEG ?? path.join(__dirname, '../../resources/ffmpeg',
+  process.platform === 'win32' ? 'win/ffmpeg.exe' : process.platform === 'darwin' ? 'mac/ffmpeg' : 'linux/ffmpeg')
+
+/// Export the timeline to `out` (asserting it completes) and decode the frame
+/// at `tS` as packed RGB.
+async function exportedFrameAt(page: import('@playwright/test').Page, out: string, tS: number, w: number, h: number): Promise<Buffer> {
+  const result = await driveExport(page, { outputAbsPath: out }, { hook: 'exportTimeline', timeout: 150_000 })
+  expect(result.done.ok, JSON.stringify(result)).toBe(true)
+  const decoded = spawnSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-ss', String(tS), '-i', out,
+    '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], { maxBuffer: 4 * w * h * 3 })
+  expect(decoded.status, decoded.stderr.toString()).toBe(0)
+  expect(decoded.stdout.length).toBe(w * h * 3)
+  return decoded.stdout
+}
+
+/// Sum of absolute differences between neighbouring pixels, every channel:
+/// how much edge a frame carries.
+function totalVariation(rgb: Buffer, w: number, h: number): number {
+  let tv = 0
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 3
+      for (let c = 0; c < 3; c++) {
+        if (x + 1 < w) tv += Math.abs(rgb[i + 3 + c]! - rgb[i + c]!)
+        if (y + 1 < h) tv += Math.abs(rgb[i + w * 3 + c]! - rgb[i + c]!)
+      }
+    }
+  }
+  return tv
+}
+
 test('effects: add a blur via MCP renders + persists, undo removes it', async () => {
-  test.skip(
-    process.env.WEFTCUT_E2E_NO_EXPORT === '1',
-    'blur pixel-diff + export need a real GPU not on headless CI; verified locally',
-  )
   test.setTimeout(120_000)
   const { app, page } = await launchApp()
 
@@ -154,17 +177,6 @@ test('effects: add a blur via MCP renders + persists, undo removes it', async ()
   }
   console.log('EFFECTS_SMOKE blur(warm, effect on) =', JSON.stringify(blurSample))
 
-  // EXPORT with the blur ON — the blur must survive into the export Worker's
-  // own composite, not just the preview. driveExport throwing is logged, not
-  // fatal: nothing here inspects the encoded file.
-  const exportOut = path.join(parent, 'export-blur.mp4')
-  try {
-    const exp = await driveExport(page, { outputAbsPath: exportOut }, { hook: 'exportTimeline', timeout: 150_000 })
-    console.log('EFFECTS_SMOKE export =', JSON.stringify(exp), '->', exportOut)
-  } catch (e) {
-    console.log('EFFECTS_SMOKE export ERR =', String(e), '->', exportOut)
-  }
-
   // Inspection pause: hold the window open (blur ON, seeked to the text frame)
   // so a human can eyeball whether the preview actually shows blurred text or a
   // black/empty frame. Gated so the normal automated run isn't slowed.
@@ -182,26 +194,26 @@ test('effects: add a blur via MCP renders + persists, undo removes it', async ()
   await expect
     .poll(() => summary(page).then((v) => (effectsOf(v as any, layerId) as unknown[]).length))
     .toBe(0)
-  const afterUndo = await sampleAt(page, 500_000, 320, 180)
-  console.log('EFFECTS_SMOKE afterUndo =', JSON.stringify(afterUndo))
 
   // The blur measurably changes the rendered composite vs the sharp baseline
   // (blur spreads the text's alpha → the non-transparent pixel count changes).
   expect(blurSample.nonTransparent).not.toBe(sharpSample.nonTransparent)
   expect(blurSample.nonTransparent).toBeGreaterThan(0)
 
+  // And the undo reaches the pixels: the composite returns to the sharp one.
+  await expect
+    .poll(async () => (await sampleAt(page, 500_000, 320, 180)).nonTransparent, {
+      timeout: 15_000, message: 'the composite never returned to the sharp baseline after undo',
+    })
+    .toBe(sharpSample.nonTransparent)
+
   await mcp.close()
   await app.close()
 })
 
 test('effects: blur on a Motif layer renders + exports + undo', async () => {
-  // Extra beyond the file-level GPU requirement: the motif capture can exceed
-  // the 5s CDP budget on slow CI runners.
-  test.skip(
-    process.env.WEFTCUT_E2E_NO_EXPORT === '1',
-    'blur pixel-diff + motif export need a real GPU not on headless CI; verified locally',
-  )
-  test.setTimeout(180_000)
+  // Two exports, each with its own 150 s liveness bound.
+  test.setTimeout(420_000)
   const { app, page } = await launchApp()
 
   const parent = tmpDir('weftcut-motif-effects-')
@@ -272,14 +284,7 @@ test('effects: blur on a Motif layer renders + exports + undo', async () => {
 
   // EXPORT with the blur ON (8-bit). The export Worker binds baked motif frames
   // to the same Pixi Sprite, so the filter chain has to reach them there too.
-  // driveExport throwing is logged, not asserted, mirroring the sibling test.
-  const exportOut = path.join(parent, 'export-motif-blur.mp4')
-  try {
-    const exp = await driveExport(page, { outputAbsPath: exportOut }, { hook: 'exportTimeline', timeout: 150_000 })
-    console.log('MOTIF_EFFECTS export =', JSON.stringify(exp), '->', exportOut)
-  } catch (e) {
-    console.log('MOTIF_EFFECTS export ERR =', String(e), '->', exportOut)
-  }
+  const blurredFrame = await exportedFrameAt(page, path.join(parent, 'export-motif-blur.mp4'), 0.5, 640, 360)
 
   // Undo removes the effect from state — polled, see the note on the first
   // undo in this file.
@@ -293,15 +298,16 @@ test('effects: blur on a Motif layer renders + exports + undo', async () => {
   expect(blurSample.nonTransparent).not.toBe(sharpSample.nonTransparent)
   expect(blurSample.nonTransparent).toBeGreaterThan(0)
 
+  // The same frame exported without the blur has the sharper edges: a blur
+  // never adds total variation, and it removes it from the ring's edges.
+  const sharpFrame = await exportedFrameAt(page, path.join(parent, 'export-motif-sharp.mp4'), 0.5, 640, 360)
+  expect(totalVariation(blurredFrame, 640, 360), 'the export carries the blur').toBeLessThan(totalVariation(sharpFrame, 640, 360))
+
   await mcp.close()
   await app.close()
 })
 
 test('effects UI: add/edit/reorder/remove a blur from the inspector panel', async () => {
-  test.skip(
-    process.env.WEFTCUT_E2E_NO_EXPORT === '1',
-    'blur pixel-diff needs a real GPU not on headless CI; verified locally',
-  )
   test.setTimeout(120_000)
   const { app, page } = await launchApp()
 
@@ -436,10 +442,6 @@ test('effects UI: add/edit/reorder/remove a blur from the inspector panel', asyn
 // both frames then travel the identical filter path (sprite → pool intermediate →
 // filter blit) and only the uniform differs, so what it isolates is the kernel.
 test('effects: sharpen rings a chart in the live preview, and amount 0 undoes it', async () => {
-  test.skip(
-    process.env.WEFTCUT_E2E_NO_EXPORT === '1',
-    'frame-diffing the live preview needs a real GPU not on headless CI; verified locally',
-  )
   test.skip(!existsSync(CHART), `chart fixture not found at ${CHART} (run: cd apps/desktop/e2e && npm run fixtures)`)
   test.setTimeout(120_000)
   const { app, page } = await launchApp()
@@ -578,10 +580,6 @@ test('effects: sharpen rings a chart in the live preview, and amount 0 undoes it
 })
 
 test('effects: chromakey keys out a green color layer; viewMatte previews the matte', async () => {
-  test.skip(
-    process.env.WEFTCUT_E2E_NO_EXPORT === '1',
-    'pixel sampling needs a real GPU not on headless CI; verified locally',
-  )
   test.setTimeout(120_000)
   const { app, page } = await launchApp()
   const parent = tmpDir('weftcut-chromakey-smoke-')
@@ -608,12 +606,20 @@ test('effects: chromakey keys out a green color layer; viewMatte previews the ma
   })
 
   // Baseline: bottom-right corner is green (also validates the Rgba scale —
-  // if this reads black, add_color_layer took the color as 0..255).
+  // if this reads black, add_color_layer took the color as 0..255). Polled:
+  // raw invokeCmd answers before the renderer's setProject, so the first
+  // composite can predate the colour layer.
+  const FULL = 640 * 360
+  await expect
+    .poll(async () => {
+      const s = await sampleAt(page, 500_000, 600, 340)
+      return s.g > 200 && s.nonTransparent === FULL
+    }, { timeout: 20_000, message: 'the green layer never filled the composite' })
+    .toBe(true)
   const before = await sampleAt(page, 500_000, 600, 340)
   expect(before.g).toBeGreaterThan(200)
   expect(before.r).toBeLessThan(60)
   expect(before.a).toBe(255)
-  const FULL = 640 * 360
   expect(before.nonTransparent).toBe(FULL)
 
   // Key the background via real MCP.

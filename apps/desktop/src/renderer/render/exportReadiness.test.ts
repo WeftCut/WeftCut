@@ -420,10 +420,17 @@ describe("audio effect-chain gate", () => {
   });
 
   describe("runAudioFxGate", () => {
-    /// Drains enough microtask turns for the gate to get past `tracker.ready`
-    /// and the command and into the wait.
-    const reachTheWait = async (): Promise<void> => {
-      for (let i = 0; i < 8; i++) await Promise.resolve();
+    /// The gate's `onWaiting`, with a witness of the call. The gate calls it
+    /// and then subscribes the wait in the same synchronous run, so once
+    /// `shown` resolves the wait is listening.
+    const witnessWaiting = (signal: AbortSignal = new AbortController().signal) => {
+      let show!: (labels: string[]) => void;
+      const shown = new Promise<string[]>((resolve) => { show = resolve; });
+      const onWaiting = (labels: string[]) => {
+        show(labels);
+        return signal;
+      };
+      return { shown, onWaiting };
     };
     const gateDeps = (
       over: Partial<AudioFxGateDeps> & { listen: ListenLike },
@@ -508,29 +515,30 @@ describe("audio effect-chain gate", () => {
 
     it("shows the preparing panel with layer labels, then waits", async () => {
       const h = makeListen();
-      const onWaiting = vi.fn(() => new AbortController().signal);
+      const w = witnessWaiting();
       const pending = runAudioFxGate(
         gateDeps({
           listen: h.listen,
           ensure: async () => ({ waiting: ["L1"], failed: [] }),
-          onWaiting,
+          onWaiting: w.onWaiting,
         }),
       );
-      await reachTheWait();
-      expect(onWaiting).toHaveBeenCalledWith(["layer(L1)"]);
+      expect(await w.shown).toEqual(["layer(L1)"]);
       h.push("L1", readyFor(SIG));
       expect(await pending).toEqual({ kind: "ok" });
     });
 
     it("turns a failure raised DURING the wait into the same named error", async () => {
       const h = makeListen();
+      const w = witnessWaiting();
       const pending = runAudioFxGate(
         gateDeps({
           listen: h.listen,
           ensure: async () => ({ waiting: ["L1"], failed: [] }),
+          onWaiting: w.onWaiting,
         }),
       );
-      await reachTheWait();
+      await w.shown;
       h.push("L1", failedFor("bake aborted"));
       expect(await pending).toEqual({
         kind: "error",
@@ -541,14 +549,15 @@ describe("audio effect-chain gate", () => {
     it("reports a cancel as cancelled, not as an error", async () => {
       const h = makeListen();
       const ctrl = new AbortController();
+      const w = witnessWaiting(ctrl.signal);
       const pending = runAudioFxGate(
         gateDeps({
           listen: h.listen,
           ensure: async () => ({ waiting: ["L1"], failed: [] }),
-          onWaiting: () => ctrl.signal,
+          onWaiting: w.onWaiting,
         }),
       );
-      await reachTheWait();
+      await w.shown;
       ctrl.abort();
       expect(await pending).toEqual({ kind: "cancelled" });
     });

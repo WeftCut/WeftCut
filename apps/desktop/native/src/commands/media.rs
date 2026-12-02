@@ -588,23 +588,45 @@ mod mirror_tests {
         }
     }
 
-    /// `get_media_thumbnail` resolves from the passed-in item (no mirror).
-    /// `thumbnails_dir` is None → "not_ready" proves it read the arg.
+    /// `get_media_thumbnail` reads the poster from the passed item's own
+    /// `thumbnails_dir`.
     #[cfg(feature = "jobs")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn get_media_thumbnail_uses_passed_item() {
+    async fn get_media_thumbnail_reads_the_passed_items_thumbnail() {
+        use base64::Engine as _;
+        let sink = Arc::new(crate::events::VecEventSink::new());
+        let b =
+            crate::napi_backend::Backend::new_for_test(sink as Arc<dyn crate::events::EventSink>);
+        b.init().await.unwrap();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let jpeg = [0xff, 0xd8, 0x01, 0x02, 0x03, 0xff, 0xd9];
+        std::fs::write(tmp.path().join("004.jpg"), jpeg).unwrap();
+        let mut item = mirror_only_item(uuid::Uuid::now_v7());
+        item.thumbnails_dir = Some(tmp.path().to_path_buf());
+        let args = serde_json::json!({ "item": item }).to_string();
+        let url = b.dispatch("get_media_thumbnail", &args).await.unwrap();
+        let want = format!(
+            "data:image/jpeg;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(jpeg)
+        );
+        assert_eq!(url, serde_json::to_string(&want).unwrap());
+    }
+
+    /// No thumbnail yet reads `not_ready`. The `pending-` hash keeps the read
+    /// from queueing a thumbnails job for a file that does not exist.
+    #[cfg(feature = "jobs")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_missing_thumbnail_reads_not_ready() {
         let sink = Arc::new(crate::events::VecEventSink::new());
         let b =
             crate::napi_backend::Backend::new_for_test(sink as Arc<dyn crate::events::EventSink>);
         b.init().await.unwrap();
         let id = uuid::Uuid::now_v7();
-        let item = mirror_only_item(id); // thumbnails_dir: None
+        let mut item = mirror_only_item(id); // thumbnails_dir: None
+        item.file_hash_blake3 = format!("pending-{id}");
         let args = serde_json::json!({ "item": item }).to_string();
         let err = b.dispatch("get_media_thumbnail", &args).await.unwrap_err();
-        assert_eq!(
-            err, "not_ready",
-            "expected not_ready from passed item, got: {err}"
-        );
+        assert_eq!(err, "not_ready");
     }
 
     /// `ensure_full_proxy` routes the derivative write through the seam
@@ -669,7 +691,11 @@ mod mirror_tests {
         .await
         .expect("get_waveform_tile");
 
-        assert_eq!(tile.peaks_per_second, 100.22727272727273);
+        assert_eq!(
+            tile.peaks_per_second,
+            crate::jobs::waveform::SAMPLE_RATE as f64 / 220.0,
+            "the level's frames_per_peak (220) at the peaks sample rate"
+        );
         assert_eq!(tile.min[0], -100.0_f32 / 32767.0);
         assert_eq!(tile.max[0], 100.0_f32 / 32767.0);
 
@@ -679,71 +705,114 @@ mod mirror_tests {
         assert_eq!(tile.rms[2], 3000.0_f32 / 65535.0);
     }
 
-    /// An explicit `waveform_path` outranks the media item's own. It is how
-    /// the timeline reads a baked chain's peaks, whose signature-keyed name
-    /// the item never carries (ADR 0063) — including for a media whose own
-    /// waveform job has not landed yet.
+    /// A one-level peaks file with the same `mins` (and mirrored maxs) on every
+    /// channel.
     #[cfg(feature = "jobs")]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn an_explicit_waveform_path_overrides_the_items_own() {
+    async fn peaks_file(path: &std::path::Path, channels: u32, mins: Vec<i16>) {
         use crate::jobs::waveform::{write_peaks, LevelData};
-
-        let tmp = tempfile::TempDir::new().unwrap();
-        let peaks_path = tmp.path().join("hash.fx-0123456789abcdef.v4.peaks");
+        let maxs: Vec<i16> = mins.iter().map(|v| -v).collect();
+        let rmss = vec![1000u16; mins.len()];
         write_peaks(
-            &peaks_path,
-            1,
+            path,
+            channels,
             &[(
                 220,
                 LevelData {
-                    channels: 1,
-                    peak_count: 2,
-                    mins: vec![vec![-100, -200]],
-                    maxs: vec![vec![100, 200]],
-                    rmss: vec![vec![1000, 2000]],
+                    channels,
+                    peak_count: mins.len() as u32,
+                    mins: vec![mins; channels as usize],
+                    maxs: vec![maxs; channels as usize],
+                    rmss: vec![rmss; channels as usize],
                 },
             )],
         )
         .await
         .expect("write_peaks");
+    }
 
+    /// The baked chain's peaks (1 channel) and, for the precedence cases, the
+    /// media's own peaks (2 channels, other values).
+    #[cfg(feature = "jobs")]
+    async fn explicit_and_own_peaks(
+        dir: &std::path::Path,
+    ) -> (std::path::PathBuf, std::path::PathBuf) {
+        let explicit = dir.join("hash.fx-0123456789abcdef.v4.peaks");
+        let own = dir.join("hash.v4.peaks");
+        peaks_file(&explicit, 1, vec![-100, -200]).await;
+        peaks_file(&own, 2, vec![-5000, -6000]).await;
+        (explicit, own)
+    }
+
+    #[cfg(feature = "jobs")]
+    async fn test_backend() -> crate::napi_backend::Backend {
         let sink = Arc::new(crate::events::VecEventSink::new());
         let b =
             crate::napi_backend::Backend::new_for_test(sink as Arc<dyn crate::events::EventSink>);
         b.init().await.unwrap();
-        let item = mirror_only_item(uuid::Uuid::now_v7()); // waveform_path: None
+        b
+    }
 
-        let levels = b
-            .dispatch(
-                "get_waveform_levels",
-                &serde_json::json!({ "item": item, "waveformPath": peaks_path }).to_string(),
-            )
-            .await
-            .expect("levels from the explicit path");
-        assert!(
-            levels.contains("\"channels\":1"),
-            "unexpected levels payload: {levels}"
-        );
+    /// An explicit `waveform_path` outranks the media item's own. It is how
+    /// the timeline reads a baked chain's peaks, whose signature-keyed name
+    /// the item never carries (ADR 0063) — both while the media's own
+    /// waveform job has not landed and after it has.
+    #[cfg(feature = "jobs")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_explicit_waveform_path_overrides_the_items_own_levels() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (explicit, own) = explicit_and_own_peaks(tmp.path()).await;
+        let b = test_backend().await;
+        let mut item = mirror_only_item(uuid::Uuid::now_v7());
+        for own_path in [None, Some(own)] {
+            item.waveform_path = own_path;
+            let levels = b
+                .dispatch(
+                    "get_waveform_levels",
+                    &serde_json::json!({ "item": item, "waveformPath": explicit }).to_string(),
+                )
+                .await
+                .expect("levels from the explicit path");
+            assert!(
+                levels.contains("\"channels\":1"),
+                "the explicit file's levels, not the item's own: {levels}"
+            );
+        }
+    }
 
-        let tile = b
-            .dispatch(
-                "get_waveform_tile",
-                &serde_json::json!({
-                    "item": item,
-                    "level": 0,
-                    "channel": 0,
-                    "startPeak": 0,
-                    "count": 2,
-                    "waveformPath": peaks_path,
-                })
-                .to_string(),
-            )
-            .await
-            .expect("tile from the explicit path");
-        assert!(
-            tile.contains("\"min\":[") && !tile.contains("not_ready"),
-            "unexpected tile payload: {tile}"
-        );
+    /// The tile half of the same precedence.
+    #[cfg(feature = "jobs")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_explicit_waveform_path_overrides_the_items_own_tile() {
+        use crate::jobs::waveform::dequantize;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (explicit, own) = explicit_and_own_peaks(tmp.path()).await;
+        let b = test_backend().await;
+        let mut item = mirror_only_item(uuid::Uuid::now_v7());
+        for own_path in [None, Some(own)] {
+            item.waveform_path = own_path;
+            let tile = b
+                .dispatch(
+                    "get_waveform_tile",
+                    &serde_json::json!({
+                        "item": item,
+                        "level": 0,
+                        "channel": 0,
+                        "startPeak": 0,
+                        "count": 2,
+                        "waveformPath": explicit,
+                    })
+                    .to_string(),
+                )
+                .await
+                .expect("tile from the explicit path");
+            let tile: serde_json::Value = serde_json::from_str(&tile).unwrap();
+            let min: Vec<f32> = serde_json::from_value(tile["min"].clone()).unwrap();
+            assert_eq!(
+                min,
+                vec![dequantize(-100), dequantize(-200)],
+                "the explicit file's values, not the item's own"
+            );
+        }
     }
 
     fn filmstrip_test_item(

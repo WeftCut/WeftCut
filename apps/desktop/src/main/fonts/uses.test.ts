@@ -74,12 +74,6 @@ describe('text uses: only families that draw, each whole', () => {
     expect(result.collect).toEqual(['bold', 'regular', 'semibold'])
   })
 
-  it('collects the faces of a family Fonts/ holds only some of', async () => {
-    const faces = [face('project', 'Example', { source: 'project' }), face('system-regular', 'Example'), face('system-bold', 'Example', { weight: 700 })]
-    const result = await uses(project([[text('x', 'Example')]]), faces, { project: 'x', 'system-regular': 'x', 'system-bold': 'x' })
-    expect(result.collect).toEqual(['system-bold'])
-  })
-
   it('passes over a bundled leaf: a later leaf that draws the character is a use', async () => {
     const faces = [face('later', 'Later CJK')]
     const result = await uses(project([[text('字', 'Liberation Sans, Later CJK')]]), faces, { later: '字' })

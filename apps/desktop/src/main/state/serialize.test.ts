@@ -221,6 +221,48 @@ describe('parseProject grid repair', () => {
     expect(() => validate(project)).not.toThrow()
   })
 
+  it('repairs composition.duration_us and marker times', () => {
+    const g = seededGen()
+    const p = blankProject(g, 'legacy')
+    const wire = serializeProject(p) as Wire
+    wroot(wire).duration_us = 2_999_999
+    wroot(wire).markers = [{ id: 'mk', t_us: 2_999_999, end_t_us: 4_000_001, label: 'm', color: RED, metadata: {} }]
+    const reported: GridRepair[][] = []
+    const project = parseProject(wire, { onGridRepair: (r) => reported.push([...r]) })
+    expect(reported[0]).toEqual([
+      { entity: 'Composition', id: p.root_id, field: 'duration_us', from: 2_999_999, to: 3_000_000 },
+      { entity: 'Marker', id: 'mk', field: 't_us', from: 2_999_999, to: 3_000_000 },
+      { entity: 'Marker', id: 'mk', field: 'end_t_us', from: 4_000_001, to: 4_000_000 },
+    ])
+    expect(() => validate(project)).not.toThrow()
+  })
+
+  it('widens a sub-frame span the snap collapsed, so the repair never manufactures InvalidLayerRange', () => {
+    const g = seededGen()
+    const p = blankProject(g, 'legacy')
+    const wire = serializeProject(p) as Wire
+    // A legacy layer shorter than one frame: both edges snap to frame 0.
+    wroot(wire).tracks[0].layers = [{ id: 'sub', label: null, t_start_us: 1_000, t_end_us: 2_000, enabled: true, locked: false, metadata: {}, effects: [], params: colorParams(RED, 16, 9) }]
+    const project = parseProject(wire, silent)
+    expect(root(project).tracks[0].layers[0].t_start_us).toBe(0)
+    expect(root(project).tracks[0].layers[0].t_end_us).toBe(33_333) // frame 1 at 30/1
+    expect(() => validate(project)).not.toThrow()
+  })
+
+  it('leaves a degenerate-fps project alone (InvalidFps is the right report, not a snap)', () => {
+    const g = seededGen()
+    const p = blankProject(g, 'legacy')
+    const wire = serializeProject(p) as Wire
+    wroot(wire).fps = { num: 0, den: 1 }
+    wroot(wire).duration_us = 2_999_999
+    const reported: GridRepair[][] = []
+    parseProject(wire, { onGridRepair: (r) => reported.push([...r]) })
+    expect(reported).toEqual([])
+    expect(wroot(wire).duration_us).toBe(2_999_999)
+  })
+})
+
+describe('parseProject additive-field backfill', () => {
   // Additive fields with no value in a stored project are this codebase's
   // documented route to a blank screen, so the backfill is pinned on the exact
   // shape a pre-anchoring build wrote: no `note`, no `anchor`, and the
@@ -266,46 +308,6 @@ describe('parseProject grid repair', () => {
     expect(root(project).markers[0].note).toBe('a note')
     expect(root(project).markers[0].anchor).toEqual({ layer: refLayerId, src_us: 500_000 })
     expect(() => validate(project)).not.toThrow()
-  })
-
-  it('repairs composition.duration_us and marker times', () => {
-    const g = seededGen()
-    const p = blankProject(g, 'legacy')
-    const wire = serializeProject(p) as Wire
-    wroot(wire).duration_us = 2_999_999
-    wroot(wire).markers = [{ id: 'mk', t_us: 2_999_999, end_t_us: 4_000_001, label: 'm', color: RED, metadata: {} }]
-    const reported: GridRepair[][] = []
-    const project = parseProject(wire, { onGridRepair: (r) => reported.push([...r]) })
-    expect(reported[0]).toEqual([
-      { entity: 'Composition', id: p.root_id, field: 'duration_us', from: 2_999_999, to: 3_000_000 },
-      { entity: 'Marker', id: 'mk', field: 't_us', from: 2_999_999, to: 3_000_000 },
-      { entity: 'Marker', id: 'mk', field: 'end_t_us', from: 4_000_001, to: 4_000_000 },
-    ])
-    expect(() => validate(project)).not.toThrow()
-  })
-
-  it('widens a sub-frame span the snap collapsed, so the repair never manufactures InvalidLayerRange', () => {
-    const g = seededGen()
-    const p = blankProject(g, 'legacy')
-    const wire = serializeProject(p) as Wire
-    // A legacy layer shorter than one frame: both edges snap to frame 0.
-    wroot(wire).tracks[0].layers = [{ id: 'sub', label: null, t_start_us: 1_000, t_end_us: 2_000, enabled: true, locked: false, metadata: {}, effects: [], params: colorParams(RED, 16, 9) }]
-    const project = parseProject(wire, silent)
-    expect(root(project).tracks[0].layers[0].t_start_us).toBe(0)
-    expect(root(project).tracks[0].layers[0].t_end_us).toBe(33_333) // frame 1 at 30/1
-    expect(() => validate(project)).not.toThrow()
-  })
-
-  it('leaves a degenerate-fps project alone (InvalidFps is the right report, not a snap)', () => {
-    const g = seededGen()
-    const p = blankProject(g, 'legacy')
-    const wire = serializeProject(p) as Wire
-    wroot(wire).fps = { num: 0, den: 1 }
-    wroot(wire).duration_us = 2_999_999
-    const reported: GridRepair[][] = []
-    parseProject(wire, { onGridRepair: (r) => reported.push([...r]) })
-    expect(reported).toEqual([])
-    expect(wroot(wire).duration_us).toBe(2_999_999)
   })
 })
 

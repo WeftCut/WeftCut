@@ -97,16 +97,23 @@ mod tests {
         assert_eq!(code_of(&anyhow::anyhow!("plain")), None);
     }
 
+    /// `decodeMotifError` types only the codes its `CODES` set lists; a native
+    /// code missing there would cross the wire untyped.
     #[test]
-    fn every_code_has_its_wire_name() {
-        for (code, wire) in [
-            (MotifCode::Miss, "miss"),
-            (MotifCode::Transient, "transient"),
-            (MotifCode::Oversize, "oversize"),
-            (MotifCode::Device, "device"),
-            (MotifCode::Closed, "closed"),
-        ] {
-            assert_eq!(code.wire(), wire);
+    fn every_native_code_is_one_the_ts_decoder_accepts() {
+        use MotifCode::{Closed, Device, Miss, Oversize, Transient};
+        // A new variant fails to compile here until it joins the list below.
+        let _exhaustive = |code: MotifCode| match code {
+            Miss | Transient | Oversize | Device | Closed => (),
+        };
+        let ts = include_str!("../../src/shared/motifs/errors.ts");
+        let (_, after) = ts
+            .split_once("const CODES")
+            .expect("errors.ts declares CODES");
+        let (codes, _) = after.split_once("])").expect("CODES is one literal array");
+        for code in [Miss, Transient, Oversize, Device, Closed] {
+            let wire = code.wire();
+            assert!(codes.contains(&format!("'{wire}'")), "{code:?} as {wire:?}");
         }
     }
 }

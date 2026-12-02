@@ -47,6 +47,7 @@ import {
   type QuickActionState,
 } from "./quickActions";
 import { AppIcon } from "@/components/AppIcon";
+import { ORIENTATION_DEADBAND } from "../../shared/tuning";
 
 /// Which way the strip runs. Single row or single column, never wrapped —
 /// overflow scrolls instead.
@@ -61,10 +62,6 @@ export interface StripGeometry {
     listener: (event: { readonly width: number; readonly height: number }) => void,
   ): { dispose(): void };
 }
-
-/** Below this |width − height| the axis is left alone. Resizing through square
- *  would otherwise flip the strip back and forth every frame. */
-const ORIENTATION_DEADBAND = 24;
 
 function decideOrientation(
   width: number,

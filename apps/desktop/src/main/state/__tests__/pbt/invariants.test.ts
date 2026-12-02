@@ -34,14 +34,16 @@ describe('structural invariants', () => {
   })
 
   it('rejects a layer in two links', () => {
+    // Both links are well-formed on their own, so sharing l2 is the only fault.
     const bad: WireProject = wp({
       tracks: [{ id: 'tA', layers: [
         { id: 'l1', t_start_us: 0, t_end_us: 1000, params: { kind: 'Color' } },
         { id: 'l2', t_start_us: 1000, t_end_us: 2000, params: { kind: 'Color' } },
+        { id: 'l3', t_start_us: 2000, t_end_us: 3000, params: { kind: 'Color' } },
       ] }],
-      links: [{ id: 'g1', members: ['l1', 'l2'] }, { id: 'g2', members: ['l2'] }],
-      duration_us: 2000 })
-    expect(() => invLinksWellFormed(bad)).toThrow(InvariantError)
+      links: [{ id: 'g1', members: ['l1', 'l2'] }, { id: 'g2', members: ['l2', 'l3'] }],
+      duration_us: 3000 })
+    expect(() => invLinksWellFormed(bad)).toThrow(/layer l2 in two links/)
   })
 })
 
@@ -87,7 +89,7 @@ describe('transition invariant (re-derived, Policy B reconcile guarantee)', () =
     expect(() => invTransitionsWellFormed(withPair({}, layers))).toThrow(InvariantError)
   })
 
-  it('rejects an audio participant', () => {
+  it('rejects mixed audio/visual participants', () => {
     const layers = [{ id: 'tA', layers: [
       { id: 'l1', t_start_us: 0, t_end_us: 1000, params: { kind: 'Audio' } },
       { id: 'l2', t_start_us: 800, t_end_us: 1800, params: { kind: 'Color' } },
@@ -96,18 +98,19 @@ describe('transition invariant (re-derived, Policy B reconcile guarantee)', () =
   })
 
   it('rejects a layer participating twice on the same side', () => {
+    // Each transition matches its own overlap, so the repeated from_layer is the only fault.
     const p: WireProject = wp({
       tracks: [{ id: 'tA', layers: [
         { id: 'l1', t_start_us: 0, t_end_us: 1000, params: { kind: 'Color' } },
         { id: 'l2', t_start_us: 800, t_end_us: 1800, params: { kind: 'Color' } },
-        { id: 'l3', t_start_us: 1600, t_end_us: 2600, params: { kind: 'Color' } },
+        { id: 'l3', t_start_us: 800, t_end_us: 1800, params: { kind: 'Color' } },
       ] }],
       transitions: [
         { id: 'x', from_layer: 'l1', to_layer: 'l2', duration_us: 200, kind: { kind: 'Crossfade' }, extended_us: 0 },
         { id: 'y', from_layer: 'l1', to_layer: 'l3', duration_us: 200, kind: { kind: 'Crossfade' }, extended_us: 0 },
       ],
-      duration_us: 2600 })
-    expect(() => invTransitionsWellFormed(p)).toThrow(InvariantError)
+      duration_us: 1800 })
+    expect(() => invTransitionsWellFormed(p)).toThrow(/layer l1 is from_layer in two transitions/)
   })
 
   it('rejects malformed kind/direction pairings', () => {

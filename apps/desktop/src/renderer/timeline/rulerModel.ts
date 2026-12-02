@@ -9,6 +9,7 @@ import {
 import { formatRulerLabel } from "./geometry";
 import { UI_METRICS } from "../settings/uiMetrics";
 import { tackMark, type TackAuthor, type TackKind, type TackMark } from "../../shared/agent-activity";
+import { FRAME_MODE_THRESHOLD_PX } from "../../shared/tuning";
 
 /// View model for the two rows that measure TIME rather than content — the
 /// ruler's ticks and the marker lane's glyphs — for one (rate, zoom, viewport)
@@ -38,7 +39,6 @@ const NICE_STEPS_SEC = [
 ] as const;
 const NICE_STEPS_FRAMES = [1, 2, 5, 10, 30] as const;
 const SUBDIVISIONS = 5;
-const FRAME_MODE_THRESHOLD_PX = 12;
 const US_PER_SEC = 1_000_000;
 
 /// Scroll distance the viewport may travel before the ruler recomputes its

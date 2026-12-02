@@ -629,12 +629,6 @@ const SCENARIOS: Scenario[] = [autoX, loopOpacity, pingPongRotation, motionPath]
 
 for (const sc of SCENARIOS) {
   test(`keyframe conformance: ${sc.name} — preview and export pass identical assertions at the sampled frames`, async () => {
-    // Local-only like the other export gates: the export leg needs the real
-    // GPU/WebCodecs encode path, absent on headless CI.
-    test.skip(
-      process.env.WEFTCUT_E2E_NO_EXPORT === '1',
-      'keyframe export leg needs a real GPU/WebCodecs encoder not on headless CI; verified locally',
-    )
     const ffmpeg = ffmpegBin()
     test.skip(ffmpeg === null, 'ffmpeg not available (set FFMPEG or run `npm run ffmpeg:fetch`) — cannot decode the export leg')
     // A cost bound, not the failure detector (e2e/README.md, per-test timeout

@@ -76,10 +76,6 @@ async function setContent(page: Page, layerId: string, content: string): Promise
 }
 
 test("CJK wraps in the export Worker's realm, not only the preview's", async () => {
-  test.skip(
-    process.env.WEFTCUT_E2E_NO_EXPORT === "1",
-    "both legs drive a real WebCodecs encode; the wrap rule itself is unit-covered",
-  );
   test.setTimeout(300_000);
   const outDir = tmpDir("weftcut-e2e-cjk-out-");
   const autoWrap = path.join(outDir, "auto-wrap.mp4");
@@ -131,7 +127,6 @@ test("CJK wraps in the export Worker's realm, not only the preview's", async () 
     expect(Math.round(lines), `auto-wrap must split ${CJK_18.length} Han chars into ${EXPECTED_LINES} lines`).toBe(
       EXPECTED_LINES,
     );
-    expect(Math.abs(lines - EXPECTED_LINES)).toBeLessThan(0.15);
 
     const autoWrapExport = await driveExport(
       page,

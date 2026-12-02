@@ -55,11 +55,16 @@ describe('settleQuitSave', () => {
 })
 
 describe('quitSaveDialog', () => {
+  const LABELS: Record<'en' | 'zh', Record<QuitSaveChoice, string>> = {
+    en: { retry: 'Retry', discard: 'Quit Without Saving', cancel: 'Cancel' },
+    zh: { retry: '重试', discard: '不保存并退出', cancel: '取消' },
+  }
   it.each([false, true])('offers the three choices in QUIT_SAVE_CHOICES order (zh: %s), Retry default, Cancel on Escape', (zh) => {
+    const labels = LABELS[zh ? 'zh' : 'en']
     const d = quitSaveDialog(zh, new Error('EACCES: permission denied'))
-    expect(d.buttons).toHaveLength(QUIT_SAVE_CHOICES.length)
-    expect(QUIT_SAVE_CHOICES[d.defaultId]).toBe('retry')
-    expect(QUIT_SAVE_CHOICES[d.cancelId]).toBe('cancel')
+    expect(d.buttons).toEqual(QUIT_SAVE_CHOICES.map(choice => labels[choice]))
+    expect(d.buttons[d.defaultId]).toBe(labels.retry)
+    expect(d.buttons[d.cancelId]).toBe(labels.cancel)
     expect(d.detail).toContain('EACCES: permission denied')
   })
 })

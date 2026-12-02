@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { viewStateDefaults } from '../shared/view-state'
+import { DEFAULT_TIMELINE_PX_PER_SEC, viewStateDefaults } from '../shared/view-state'
 import { createViewStateStore, type ViewStateFs } from './view-state'
 
 const WS = '/ws'
@@ -20,7 +20,7 @@ const store = (seed?: Record<string, string>) =>
   createViewStateStore({ ...memFs(seed), join: (...p) => p.join('/') })
 
 const tab = (composition_id: string, over: Partial<{ anchor_layer_id: string | null; px_per_sec: number; scroll_left_px: number }> = {}) =>
-  ({ composition_id, anchor_layer_id: null, px_per_sec: 80, scroll_left_px: 0, ...over })
+  ({ composition_id, anchor_layer_id: null, px_per_sec: DEFAULT_TIMELINE_PX_PER_SEC, scroll_left_px: 0, ...over })
 
 describe('view-state store', () => {
   it('defaults when no file', () => {
@@ -52,11 +52,20 @@ describe('view-state store', () => {
     expect(got.expanded_tracks).toEqual(['t1'])
   })
 
-  it('atomic write leaves no .tmp behind', () => {
+  it('writes a temp file and promotes it with one rename, leaving no temp behind', () => {
     const { fs, files } = memFs()
+    const writes: string[] = []
+    const renames: Array<[string, string]> = []
+    const write = fs.writeFile, rename = fs.rename
+    fs.writeFile = (p, t) => { writes.push(p); write(p, t) }
+    fs.rename = (a, b) => { renames.push([a, b]); rename(a, b) }
     createViewStateStore({ fs, join: (...p) => p.join('/') }).save(WS, viewStateDefaults())
-    expect(files.has(FILE)).toBe(true)
-    expect(files.has(FILE + '.tmp')).toBe(false)
+    // A direct overwrite of view.json could truncate it if the process dies mid-write.
+    expect(writes).toHaveLength(1)
+    expect(writes[0]).not.toBe(FILE)
+    expect(renames).toEqual([[writes[0], FILE]])
+    expect([...files.keys()]).toEqual([FILE])
+    expect(JSON.parse(files.get(FILE)!)).toEqual(viewStateDefaults())
   })
 
   it('tolerates an empty file → defaults', () => {

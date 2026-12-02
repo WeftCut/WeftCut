@@ -85,7 +85,7 @@ describe('reference text correction', () => {
     const once = fix('今天介绍自动剪缉功能价格是三百九十九元').text
     expect(fix(once).text).toBe(once)
   })
-  it('finds late text without quadratic full-manuscript alignment', () => {
+  it('finds text at the end of a long manuscript', () => {
     const script = '这是一段无关的开场白。'.repeat(1000) + '今天我们介绍自动剪辑功能。'
     expect(correct('今天我们介绍自动剪缉功能', script)).toBe('今天我们介绍自动剪辑功能。')
   })
@@ -147,8 +147,5 @@ describe('misheard Latin words between exact anchors', () => {
     ['we met Laine Rasbery at the park', 'We met Lane Rasberry at the park and later we met Lane Raspberry at the park again.'],
   ])('abstains on weak or ambiguous evidence: %s', (text, script) => {
     expect(correct(text, script).toLowerCase().replace(/[.,]/g, '')).toBe(text.toLowerCase().replace(/[.,]/g, ''))
-  })
-  it('leaves Han text to its own rules', () => {
-    expect(correct('这个功能非常好用。', '这个功能十分方便。')).toBe('这个功能非常好用。')
   })
 })

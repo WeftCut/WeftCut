@@ -114,6 +114,9 @@ async function waitForJobComplete(page: Page, mediaId: string, kind: string, tim
 interface Probe {
   sourceKind: string
   builtFromKey: string | null
+  swapTargetKey: string | null
+  boundFramePtsUs: number | null
+  boundFrameSourceKey: string | null
 }
 
 /// Poll `activeClipProbe(layerId)` until it reports a `builtFromKey` starting
@@ -147,14 +150,6 @@ async function seek(page: Page, us: number): Promise<void> {
     (u) => (window as unknown as { __weftcutTest: { weftcutSeekUs(us: number): void } }).__weftcutTest.weftcutSeekUs(u),
     us,
   )
-}
-
-async function probeNow(page: Page, layerId: string): Promise<Probe> {
-  return (await page.evaluate(
-    (id) => (window as unknown as { __weftcutTest: { activeClipProbe(id?: string): Probe | null } })
-      .__weftcutTest.activeClipProbe(id),
-    layerId,
-  )) as Probe
 }
 
 /// Wait for the UnsupportedClipCard, re-seeking each round to DRIVE our own
@@ -282,11 +277,12 @@ test.describe('decode-engine resolution (Electron)', () => {
   // This test doubles as the NO-AUTO-PROXY check:
   // the backend still builds a background quick-proxy for this NativeSw-
   // routed clip (decode_route.rs — an unrelated backend concept; see the
-  // `mediaDecodeRouteKind` wait below), but
-  // `resolveDecodeEngine` never auto-consumes it (`useProxySource` has no
-  // activation path yet — PixiPreview always passes `false`), so the
-  // resolved `builtFromKey` must be UNCHANGED after the proxy lands
-  // (feedback_native_nle_conventions: no previewPathLive-style auto-swap).
+  // `mediaDecodeRouteKind` wait below), but the preview consumes a proxy only
+  // when the clip's proxy intent asks for one (`resolvePreviewSource`'s
+  // `useProxySource`: Prefer Proxies or a per-clip override, both off here).
+  // So once the landed proxy is visible to the resolver and a composite has
+  // re-resolved the clip, no source swap may be in flight and `builtFromKey`
+  // must be UNCHANGED (no previewPathLive-style auto-swap).
   test('auto + ProRes: resolves ffmpeg on the original (software lane), no toggle — and does not auto-swap onto the landed proxy', async () => {
     test.setTimeout(180_000)
     const { app, page } = await launchApp()
@@ -336,14 +332,33 @@ test.describe('decode-engine resolution (Electron)', () => {
       expect(['sw', 'native-gpu']).toContain(probe1.sourceKind)
       expect(probe1.builtFromKey!.startsWith('ffmpeg:original:')).toBe(true)
 
-      // Wait for the background quick-proxy job to actually land, then force
-      // one more composite pass (a different seek target) so `ensureClip`
-      // re-evaluates `resolveSource` against the now-proxied store state.
+      // The job event says the proxy exists on disk; the resolver reads the
+      // renderer's media store, so wait until the proxy is visible THERE.
       await waitForJobComplete(page, mediaId, 'quick_proxy')
+      await expect.poll(
+        () => page.evaluate(id => (window as any).__weftcutTest.mediaById(id)?.decode_route?.quick_proxy ?? null, mediaId),
+        { message: 'the landed quick proxy never reached the renderer media store', timeout: 30_000 },
+      ).not.toBeNull()
+      // One more composite pass at a different target makes `ensureClip`
+      // re-run `resolveSource` against the proxied store. The witness is the
+      // frame for t=0 being bound: that composite ran the re-resolve, and any
+      // swap it began is registered synchronously (`beginSwap`).
       await seek(page, 0)
-      const probe2 = await probeNow(page, layerId)
-      expect(probe2.sourceKind).toBe(probe1.sourceKind)
-      expect(probe2.builtFromKey).toBe(probe1.builtFromKey)
+      const handle = await page.waitForFunction(
+        ({ id, seekUs }) => {
+          const p = (window as any).__weftcutTest.activeClipProbe(id)
+          return p && p.boundFramePtsUs !== null && p.boundFramePtsUs < seekUs / 2 ? p : null
+        },
+        { id: layerId, seekUs: SEEK_US },
+        { timeout: 30_000, polling: 100 },
+      ).catch((error: unknown) => {
+        throw new Error(`no frame for t=0 was bound after seeking back to 0: ${String(error)}`)
+      })
+      const probe2 = (await handle.jsonValue()) as Probe
+      expect(probe2.swapTargetKey, 'a source swap began after the proxy landed').toBeNull()
+      expect(probe2.builtFromKey, 'the clip was rebuilt off the original').toBe(probe1.builtFromKey)
+      expect(probe2.boundFrameSourceKey, 'the bound frame came from another source').toBe(probe1.builtFromKey)
+      expect(probe2.sourceKind, 'the decode lane changed').toBe(probe1.sourceKind)
     } finally {
       await invokeCmd(page, 'app_settings_set', { patch: { decode_engine: 'auto' } }).catch(() => {})
       await app.close()

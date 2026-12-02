@@ -37,11 +37,13 @@ it('waits for the crop command publication without reading and applying another 
   }));
   let done = false;
   const resetting = resetCrop().then(() => { done = true; });
-  await Promise.resolve();
+  // A whole task turn: a reset that did not await the command would be done by now.
+  await new Promise(resolve => setTimeout(resolve));
   expect(done).toBe(false);
   expect(useCropEditingStore.getState().layerId).toBeNull();
   expect(updateLayerParams).toHaveBeenCalledExactlyOnceWith('clip', { kind: 'VideoClip', crop: null });
+  // Nothing but the command's own publication may change the view.
+  expect(useProjectStore.getState().layerById.get('clip')!.params).toMatchObject({ crop: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } });
   publish(); await resetting;
   expect(projectSummary).not.toHaveBeenCalled();
-  expect(useProjectStore.getState().layerById.get('clip')!.params).toMatchObject({ crop: null });
 });

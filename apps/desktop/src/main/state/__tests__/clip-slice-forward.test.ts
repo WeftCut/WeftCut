@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 import {
   resolveClipSliceArgs,
   resolvePauseComputeArgs,
   resolveTwoSliceArgs,
   CLIP_SLICE_TOOLS,
-  TWO_SLICE_TOOLS,
 } from '../clip-slice-forward'
 
 const media = { id: 'm1', file_hash_blake3: 'h' } as never
@@ -29,17 +29,23 @@ describe('resolveClipSliceArgs', () => {
     expect(out.layer).toBe(text)
     expect(out.media).toBeNull()
   })
-  it('lists exactly the clip-slice compute tools', () => {
-    expect([...CLIP_SLICE_TOOLS].sort()).toEqual(
-      ['analyze_clip', 'describe_clip', 'detect_pauses', 'extract_clip_audio', 'transcribe_clip'],
-    )
+  it('covers every Rust tool that names a layer, and names only Rust tools', () => {
+    // Rust holds no project: a Rust tool addressed by layer id can only read
+    // the slice main injects for it.
+    const rust = JSON.parse(readFileSync('fixtures/mcp/rust-catalog-snapshot.json', 'utf8')) as {
+      tools: Array<{ name: string; inputSchema?: { properties?: object }; input_schema?: { properties?: object } }>
+    }
+    const byLayer = rust.tools
+      .filter((t) => { const props = (t.inputSchema ?? t.input_schema)?.properties ?? {}; return 'layer_id' in props || 'layer_ids' in props })
+      .map((t) => t.name)
+    expect(byLayer.length).toBeGreaterThan(0)
+    for (const name of byLayer) expect(CLIP_SLICE_TOOLS.has(name), name).toBe(true)
+    const names = new Set(rust.tools.map((t) => t.name))
+    for (const name of CLIP_SLICE_TOOLS) expect(names.has(name), name).toBe(true)
   })
 })
 
 describe('resolveTwoSliceArgs', () => {
-  it('lists exactly the two-slice compute tools', () => {
-    expect([...TWO_SLICE_TOOLS].sort()).toEqual(['compare_frames'])
-  })
   it('injects the slice into both nested a/b, preserving their t_us', () => {
     const out = resolveTwoSliceArgs(
       { a: { layer_id: 'L1', t_us: 1_000_000 }, b: { layer_id: 'L3', t_us: 2_000_000 } },
@@ -47,14 +53,6 @@ describe('resolveTwoSliceArgs', () => {
     )
     expect(out.a).toMatchObject({ layer: vclip, media, t_us: 1_000_000 })
     expect(out.b).toMatchObject({ layer: vclip2, media: media2, t_us: 2_000_000 })
-  })
-  it('same-clip pair resolves both sides to the same layer/media', () => {
-    const out = resolveTwoSliceArgs(
-      { a: { layer_id: 'L1', t_us: 0 }, b: { layer_id: 'L1', t_us: 500_000 } },
-      snap,
-    )
-    expect(out.a).toMatchObject({ layer: vclip, media })
-    expect(out.b).toMatchObject({ layer: vclip, media })
   })
   it('null layer + null media when a side layer id is absent or non-video', () => {
     const out = resolveTwoSliceArgs(

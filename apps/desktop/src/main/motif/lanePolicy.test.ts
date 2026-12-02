@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { LanePolicy } from './lanePolicy'
 import { MotifError } from '../../shared/motifs/errors'
+import { LANE_CAP } from '../../shared/motifs/tuning'
 
 const timeout = () => new MotifError('timeout', 'motif capture timed out after 5000ms: Runtime.evaluate')
 
@@ -57,11 +58,23 @@ describe('LanePolicy', () => {
     expect(lanes.failure('b', 'v1')).toBeDefined()
   })
 
-  it('remembers at most 128 failed lanes, oldest out first', () => {
+  it('remembers at most LANE_CAP failed lanes, oldest out first', () => {
     const lanes = new LanePolicy()
-    for (let i = 0; i <= 128; i++) lanes.threw('m', `v${i}`, new Error(String(i)))
+    for (let i = 0; i <= LANE_CAP; i++) lanes.threw('m', `v${i}`, new Error(String(i)))
     expect(lanes.failure('m', 'v0')).toBeUndefined()
     expect(lanes.failure('m', 'v1')).toBeDefined()
-    expect(lanes.failure('m', 'v128')).toBeDefined()
+    expect(lanes.failure('m', `v${LANE_CAP}`)).toBeDefined()
+  })
+
+  it('holds at most LANE_CAP lanes on probation, oldest out first', () => {
+    const lanes = new LanePolicy()
+    for (let i = 0; i <= LANE_CAP; i++) lanes.ambiguous('m', `v${i}`, timeout())
+    // An evicted lane's next ambiguous failure is a first strike again.
+    const again = timeout()
+    expect(lanes.ambiguous('m', 'v0', again)).toBe(again)
+    expect(lanes.failure('m', 'v0')).toBeUndefined()
+    // The newest lane is still on probation: its second strike latches it.
+    expect(lanes.ambiguous('m', `v${LANE_CAP}`, timeout())).toMatchObject({ code: 'content' })
+    expect(lanes.failure('m', `v${LANE_CAP}`)).toMatchObject({ code: 'content' })
   })
 })

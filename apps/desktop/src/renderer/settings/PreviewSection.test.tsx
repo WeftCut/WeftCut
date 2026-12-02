@@ -5,7 +5,7 @@
 // app-settings store and decode-component store are stubbed at the module
 // boundary so each test drives exactly one state combination.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const stores = vi.hoisted(() => ({
@@ -49,26 +49,6 @@ beforeEach(async () => {
 });
 
 describe("PreviewSection", () => {
-  it("shows every engine card with its one-line trade-off", () => {
-    render(<PreviewSection onError={onError} />);
-
-    expect(
-      screen.getByRole("radiogroup", { name: "Decode engine" }),
-    ).toBeTruthy();
-    expect(screen.getByRole("radio", { name: /Automatic/ })).toBeTruthy();
-    expect(screen.getByRole("radio", { name: /Standard/ })).toBeTruthy();
-    expect(screen.getByRole("radio", { name: /Lite/ })).toBeTruthy();
-    expect(screen.getByText("Picks the best engine for each clip")).toBeTruthy();
-    expect(
-      screen.getByText("Decodes every format, accurate colors"),
-    ).toBeTruthy();
-    expect(
-      screen.getByText(
-        "Lighter on resources; supports fewer formats; colors may be slightly off",
-      ),
-    ).toBeTruthy();
-  });
-
   it("shows the resolution as a three-stop slider with end captions", () => {
     render(<PreviewSection onError={onError} />);
 
@@ -86,7 +66,13 @@ describe("PreviewSection", () => {
   it("applies a new engine on card click", async () => {
     render(<PreviewSection onError={onError} />);
 
-    await userEvent.click(screen.getByRole("radio", { name: /Lite/ }));
+    const engines = screen.getByRole("radiogroup", { name: "Decode engine" });
+    expect(within(engines).getAllByRole("radio").map((r) => r.textContent)).toEqual([
+      expect.stringContaining("Automatic"),
+      expect.stringContaining("Standard"),
+      expect.stringContaining("Lite"),
+    ]);
+    await userEvent.click(within(engines).getByRole("radio", { name: /Lite/ }));
     expect(stores.setAppSettings).toHaveBeenCalledWith({
       decode_engine: "webcodecs",
     });
