@@ -2123,7 +2123,7 @@ void app.whenReady().then(async () => {
         const duration = layer.t_end_us - layer.t_start_us;
         project = { ...project, root_id: comp.id, audio_roles: {}, compositions: { ...project.compositions,
           [comp.id]: { ...comp, duration_us: duration, tracks: comp.tracks.map(t => ({ ...t, enabled: true,
-            layers: t.layers.filter(l => l.id === requestedLayer).map(l => ({ ...l, enabled: true, locked: false, t_start_us: 0, t_end_us: duration })) })) } } };
+            layers: t.layers.filter(l => l.id === requestedLayer).map(l => ({ ...l, enabled: true, t_start_us: 0, t_end_us: duration })) })) } } };
       }
       const ready = await audioFxBaker.ensureExportAudioFx(null);
       if (ready.failed.length) throw new Error(ready.failed.map(f => f.error).join('; '));

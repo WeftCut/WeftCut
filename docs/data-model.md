@@ -300,7 +300,8 @@ import lands.
   `shared/layerLocks.ts`), and refuses a locked track gaining layers. A lock-only
   patch is the one allowed write; an unlock bundled with content edits is
   refused. The check is on results, so every write path (UI, MCP, link fan-out)
-  is covered.
+  is covered. A lock never affects sound: preview, audition and export play a
+  locked layer, and every layer on a locked track, exactly as unlocked.
 - `enabled` / `locked` change through `update_track_flags`, which is
   **unrecorded** — undo never flips a track control.
 - `muted` / `solo` round-trip but gate nothing; audio mute/solo is per mixing

@@ -434,7 +434,7 @@ export function createActor(opts: ActorOptions): ActorHandle {
           level: 'info',
           category: { kind: 'Project' },
           source: logSource(),
-          message: `Transition placement moved layer ${b.layer} to ${b.spawned ? `a new track ${b.to_track}` : `track ${b.to_track}`}: its lane was occupied after the shift`,
+          message: `Transition placement moved clip ${b.layer} to ${b.spawned ? `a new track ${b.to_track}` : `track ${b.to_track}`}: its lane was occupied after the shift`,
           details: { kind: 'TransitionPlacementBounce', layer: b.layer, from_track: b.from_track, to_track: b.to_track, spawned: b.spawned },
         })
       } catch (err) { console.warn('[actor] emitLog failed (transition bounce)', err) }
