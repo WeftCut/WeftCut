@@ -66,10 +66,41 @@ fn target_channels(spec: &AudioEncodeSpec, composition_channels: u8) -> u8 {
     spec.channels.unwrap_or(composition_channels).clamp(1, 2)
 }
 
+/// The export limiter's sample-peak ceiling, linear: 20·log10(0.891) = −1.00
+/// dBFS. The 1 dB under full scale is headroom for the lossy encoder's
+/// overshoot; docs/audio.md § Export mixer states what holds.
+const LIMITER_CEILING: f32 = 0.891;
+
+/// The output options between the mixer's 48 kHz stereo f32 stream and the
+/// encoder: fold and resample to the file's layout and rate, then limit, so
+/// the ceiling holds on the samples the encoder receives. This order is
+/// load-bearing: an output `-ac`/`-ar` converts past `-af`, and a fold to mono
+/// after the limiter sums two limited channels 3 dB over the ceiling.
+///
+/// `aformat` makes ffmpeg insert the same resampler (and downmix law) an
+/// output `-ac`/`-ar` would. The trailing `-ar` restates the chain's rate and
+/// converts nothing; without it ffmpeg would resample past the limiter to a
+/// rate the encoder accepts (libopus has no 44.1 kHz) instead of failing.
+/// `level=0` disables alimiter's auto-normalize, which defaults on.
+fn limiter_args(sample_rate: u32, channels: u8) -> Vec<std::ffi::OsString> {
+    let layout = if channels == 1 { "mono" } else { "stereo" };
+    vec![
+        "-af".into(),
+        format!(
+            "aformat=sample_rates={sample_rate}:channel_layouts={layout},\
+             alimiter=limit={LIMITER_CEILING}:level=0"
+        )
+        .into(),
+        "-ar".into(),
+        sample_rate.to_string().into(),
+    ]
+}
+
 /// Audio-only export. Produces an audio-only file at `output` (AAC `.m4a` or
 /// Opus `.mka`) containing the project's mixed audio. The mix itself happens
 /// in Rust (`audio::mix`, sample-accurate over conform PCM); ffmpeg's role is
-/// reduced to the encode tail — `alimiter` ceiling + AAC/Opus encode. The
+/// reduced to the encode tail — layout and rate conversion, `alimiter` ceiling
+/// (`limiter_args`), AAC/Opus encode. The
 /// PixiJS export Worker streams the temp video file; `mux_to_file` combines
 /// them. ADR 0019. `resource_plan` is the export's admitted resource plan,
 /// which the mix borrows from.
@@ -162,11 +193,7 @@ async fn mix_and_encode(
     let mut cmd = crate::ffmpeg::command(Bound::watchdog());
     cmd.args(["-y", "-hide_banner", "-nostats"])
         .args(["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", "-"])
-        // −1 dB sample-peak ceiling answers overlap summing past full scale;
-        // `level=0` disables alimiter's auto-normalize (defaults ON — the
-        // known trap). True-peak oversampling is future work (docs/audio.md).
-        .args(["-af", "alimiter=limit=0.891:level=0"])
-        .args(["-ar", &target_sr.to_string(), "-ac", &target_ch.to_string()]);
+        .args(limiter_args(target_sr, target_ch));
     for arg in audio_encode_args(&audio.codec, audio.bitrate) {
         cmd.arg(arg);
     }
@@ -467,6 +494,132 @@ mod tests {
         assert_eq!(super::target_channels(&spec(None), 0), 1);
     }
 
+    /// `limiter_args` as strings, split into the `-af` chain's filters (in
+    /// order, each as its name and `key=value` options) and every other option.
+    /// ffmpeg applies an output `-ar`/`-ac` at the encoder's input wherever it
+    /// sits on the command line, so "every other option" is all of them.
+    #[allow(clippy::type_complexity)]
+    fn limiter_stages(sample_rate: u32, channels: u8) -> (Vec<(String, Vec<String>)>, Vec<String>) {
+        let mut args: Vec<String> = super::limiter_args(sample_rate, channels)
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let af = args
+            .iter()
+            .position(|a| a == "-af")
+            .expect("a filter chain");
+        let chain = args.remove(af + 1);
+        args.remove(af);
+        let filters = chain
+            .split(',')
+            .map(|f| {
+                let (name, opts) = f.split_once('=').unwrap_or((f, ""));
+                (
+                    name.to_owned(),
+                    opts.split(':').map(str::to_owned).collect(),
+                )
+            })
+            .collect();
+        (filters, args)
+    }
+
+    #[test]
+    fn the_limiter_is_the_last_stage_before_the_encoder() {
+        for (rate, channels, layout) in [
+            (48_000u32, 1u8, "mono"),
+            (44_100, 1, "mono"),
+            (44_100, 2, "stereo"),
+            (48_000, 2, "stereo"),
+        ] {
+            let (filters, options) = limiter_stages(rate, channels);
+            let case = format!("{rate} Hz, {layout}: {filters:?} {options:?}");
+            let (last, ahead) = filters.split_last().expect("a filter");
+            assert_eq!(last.0, "alimiter", "the limiter ends the chain; {case}");
+            let converts_ahead = |opt: String| ahead.iter().any(|(_, opts)| opts.contains(&opt));
+            assert!(
+                converts_ahead(format!("sample_rates={rate}")),
+                "the rate conversion runs ahead of the limiter; {case}"
+            );
+            assert!(
+                converts_ahead(format!("channel_layouts={layout}")),
+                "the channel fold runs ahead of the limiter; {case}"
+            );
+            assert!(
+                !options.iter().any(|o| o == "-ac"),
+                "no channel conversion past the limiter; {case}"
+            );
+            for pair in options.windows(2).filter(|p| p[0] == "-ar") {
+                assert_eq!(
+                    pair[1],
+                    rate.to_string(),
+                    "an output rate past the limiter only restates the chain's; {case}"
+                );
+            }
+        }
+    }
+
+    /// The product's chain run by ffmpeg on an in-phase stereo tone 6 dB over
+    /// full scale, written as raw PCM: the samples read back are the limiter's
+    /// own, in the layout and rate the encoder receives. A fold to mono after
+    /// the limiter would raise that peak 3 dB over the ceiling.
+    #[test]
+    fn the_limiter_holds_its_ceiling_in_the_encoded_layout_and_rate() {
+        let tmp = TempDir::new().unwrap();
+        let input = tmp.path().join("hot.f32");
+        let in_rate = 48_000usize; // the mixer's rate, one second of it
+        let amplitude = 2.0f32;
+        let mut bytes = Vec::with_capacity(in_rate * 2 * 4);
+        for i in 0..in_rate {
+            let phase = std::f32::consts::TAU * 997.0 * i as f32 / in_rate as f32;
+            let s = (amplitude * phase.sin()).to_le_bytes();
+            bytes.extend_from_slice(&s);
+            bytes.extend_from_slice(&s);
+        }
+        std::fs::write(&input, &bytes).unwrap();
+
+        for (rate, channels) in [(48_000u32, 1u8), (44_100, 1), (44_100, 2)] {
+            let out = std::process::Command::new(crate::ffmpeg::ffmpeg_path())
+                .args(["-hide_banner", "-loglevel", "error"])
+                .args(["-f", "f32le", "-ar", "48000", "-ac", "2", "-i"])
+                .arg(&input)
+                .args(super::limiter_args(rate, channels))
+                .args(["-c:a", "pcm_f32le", "-f", "f32le", "-"])
+                .output()
+                .expect("run the limiter chain");
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let samples: Vec<f32> = out
+                .stdout
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect();
+            let case = format!("{rate} Hz, {channels} ch");
+            // One second in, so one second of frames out at the target rate.
+            // The nearest wrong outputs are off by 2x (the other layout) or by
+            // 48/44.1 (the other rate); 1% sits well inside both.
+            let seconds = samples.len() as f64 / f64::from(channels) / f64::from(rate);
+            assert!(
+                (seconds - 1.0).abs() < 0.01,
+                "{case}: the chain emits the target layout and rate, read {seconds} s"
+            );
+            let peak = samples.iter().fold(0f32, |m, s| m.max(s.abs()));
+            assert!(
+                peak <= super::LIMITER_CEILING,
+                "{case}: sample peak {peak} passes the ceiling {}",
+                super::LIMITER_CEILING
+            );
+            assert!(
+                peak > super::LIMITER_CEILING / 2.0,
+                "{case}: the limiter held the tone near its ceiling rather than silencing it, peak {peak}"
+            );
+        }
+    }
+
     use tempfile::TempDir;
 
     /// End-to-end over the Rust mixer + ffmpeg encode tail: two overlapping
@@ -636,8 +789,7 @@ mod tests {
         // which scales the output by 1/limit; the others (one layer only:
         // 0.3·pan, unpanned: 0.5) sit further away. Half that gap tells the
         // right mix from all of them.
-        let limit = 0.891_f32; // `alimiter=limit=` in `mix_and_encode`
-        let tolerance = (expect / limit - expect) / 2.0;
+        let tolerance = (expect / super::LIMITER_CEILING - expect) / 2.0;
         assert!(
             (peak - expect).abs() < tolerance,
             "decoded mid-file peak {peak}, expected {expect} ± {tolerance}"
