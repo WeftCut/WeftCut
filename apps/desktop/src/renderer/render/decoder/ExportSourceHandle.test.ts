@@ -567,6 +567,25 @@ describe("ExportSourceHandle EOS tail", () => {
     await expect(settledWithin(wait)).resolves.toBe("settled");
     expect(h.ring.frameAt(300_000)).not.toBeNull();
   });
+
+  it("answers a first range past the last frame with that frame", async () => {
+    // A clip whose source-in lies past the last video frame. The key seek
+    // lands on the final GOP and the drain decodes it; retention keeps the
+    // lower neighbour of the range start, which is the last frame.
+    const packets = [pkt(0, "key")];
+    for (let i = 1; i <= 10; i++) packets.push(pkt(i * 0.02, "delta")); // ..0.2s
+    sink = makeSink(packets);
+    const h = makeHandle();
+
+    await h.decodeRange(500_000, 600_000);
+    const dec = FakeVideoDecoder.instances[0]!;
+    expect(dec.flushCalls, "the range ran to the end of the stream").toBe(1);
+    for (const chunk of dec.decoded) dec.output(decodedFrame((chunk as EncodedVideoChunk).timestamp, 20_000));
+    const wait = h.ring.waitForPts(550_000);
+    dec.resolveFlush();
+    await expect(settledWithin(wait)).resolves.toBe("settled");
+    expect(h.ring.selectFrame(550_000)?.ptsUs).toBe(200_000);
+  });
 });
 
 // Reorder margin: a SW decoder holds the trailing frames of a fed window in

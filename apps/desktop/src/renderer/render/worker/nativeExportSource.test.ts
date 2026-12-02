@@ -378,6 +378,32 @@ describe("NativeExportSourceHandle", () => {
     await expect(handle.ring.waitForPts(1_000_000)).resolves.toBeUndefined();
   });
 
+  it("a range past the last frame resolves to the last frame the session sends ahead of its end", async () => {
+    // A clip whose source-in lies past the last video frame: the session
+    // answers its range with that frame, then End and the range's Mark.
+    const { handle, port } = makeHandle();
+    await handle.decodeRange(10_500_000, 11_000_000);
+    port.deliver(frameMsg(9_966_667));
+    port.deliver({ kind: "end" });
+    port.deliver({ kind: "mark", aUs: 10_500_000, bUs: 11_000_000 });
+    await expect(handle.ring.waitForPts(10_500_000)).resolves.toBeUndefined();
+    expect(handle.ring.selectFrame(10_500_000)?.ptsUs).toBe(9_966_667);
+  });
+
+  it("an end with no frame fails the wait instead of leaving the export waiting", async () => {
+    const { handle, port } = makeHandle();
+    await handle.decodeRange(10_500_000, 11_000_000);
+    port.deliver({ kind: "end" });
+    port.deliver({ kind: "mark", aUs: 10_500_000, bUs: 11_000_000 });
+    let failure: string | null = null;
+    handle.ring.waitForPts(10_500_000).catch((e: unknown) => {
+      failure = e instanceof Error ? e.message : String(e);
+    });
+    // The handler runs a microtask after the store settles the wait.
+    await Promise.resolve();
+    expect(failure).toMatch(/no decodable video frame/);
+  });
+
   it("a recoverable error fails the export but leaves the session open and driven", async () => {
     const { handle, port } = makeHandle();
     await handle.decodeRange(0, 100_000);

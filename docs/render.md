@@ -397,6 +397,16 @@ table:
   generation. Transport:
   [`export-ipc-transport.md`](export-ipc-transport.md); decision: ADR 0033.
 
+**Past the last video frame.** A picture clip is as long as its file's longest
+stream, so a range can lie past the last video frame. The frame for a time is
+the one with the greatest PTS at or before it (`ExportFrameStore.selectFrame`),
+there the last frame. A native session answers a range the stream ends
+before reaching with that frame, then `end`, unless an earlier range already
+delivered it; on an index-less container (MPEG-PS/TS) it steps a seek that
+lands at EOF back to find it. The WebCodecs handle's key seek decodes the final
+GOP, and retention keeps the frame. A source that drains without a single
+frame rejects the wait with an error instead of leaving the export waiting.
+
 Pipelines are keyed by `exportHandleKey` = `mediaId` + phase
 (`src_in_us − t_start_us`), and each chunk dispatches one merged range per
 key. Same phase (stacked copies, trims of one pass) shares one decoder; ring

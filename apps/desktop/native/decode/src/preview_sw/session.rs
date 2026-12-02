@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 use napi::bindgen_prelude::Buffer;
 
 use super::decoder::{
-    DecodeAccel, OutScale, OutputCadence, PlaneColor, SwFrame, SwOutFormat, SwVideoStream,
+    DecodeAccel, OutScale, OutputCadence, OwedFrame, PlaneColor, SwFrame, SwOutFormat,
+    SwVideoStream,
 };
 use crate::carrier::{ByteWindow, DecodeMsg, SessionCtx, SessionRuntime, SessionShared, Sink};
 
@@ -78,7 +79,7 @@ const SEEK_RETRY_MARGIN_US: i64 = 1_000_000;
 /// renderer. A lease covers native -> napi -> IPC -> renderer acceptance; the
 /// frame cache has its own budget. The session cursor holds at most two more
 /// decoded frames of its own: the one it resumes on, and the newest it
-/// skipped (`PumpCursor::behind`).
+/// passed (`PumpCursor::owed`).
 pub(crate) const WINDOW_FRAMES: u32 = 8;
 /// Bytes a session may have in flight. A single larger frame still travels
 /// alone ([`ByteWindow::new`]), so a high resolution cannot deadlock.
@@ -182,14 +183,10 @@ struct PumpCursor {
     /// tick past the end of a clip re-seeks and re-decodes the tail to rediscover
     /// the same EOF.
     ended: bool,
-    /// The newest frame the current target's walk skipped as already past (it
-    /// ends at or before the target), until the walk sends one. Past the last
-    /// frame of the stream it is the frame for the target, so the end sends it
-    /// first ([`finish_at_end`]). Here, not a local, because a walk resumes
-    /// across work slices and a full window.
-    behind: Option<SwFrame>,
-    /// The current target's walk sent a frame: the end owes it nothing.
-    sent: bool,
+    /// What the current target's walk owes it if the stream ends first; the
+    /// end sends it ([`finish_at_end`]). Here, not a local, because a walk
+    /// resumes across work slices and a full window.
+    owed: OwedFrame,
 }
 
 impl PumpCursor {
@@ -201,8 +198,7 @@ impl PumpCursor {
         self.pending = None;
         self.last_target_us = None;
         self.ended = false;
-        self.behind = None;
-        self.sent = false;
+        self.owed = OwedFrame::default();
     }
 }
 
@@ -249,12 +245,10 @@ fn ship(
     Ok(())
 }
 
-/// The stream is drained: send the frame the target's walk still owes, then
-/// the end. A target past the last frame owes that frame, the one with the
-/// greatest PTS at or before it (the export's rule, `ExportFrameStore`); it
-/// was decoded and packed on the walk, so this costs no decode. A full window
-/// keeps it on the cursor and holds the end back, so the end never overtakes
-/// it; the returned lease resumes here.
+/// The stream is drained: send the frame the target's walk still owes
+/// ([`OwedFrame`]), then the end. A full window keeps it on the cursor and
+/// holds the end back, so the end never overtakes it; the returned lease
+/// resumes here.
 fn finish_at_end(
     session: &str,
     cursor: &mut PumpCursor,
@@ -262,18 +256,15 @@ fn finish_at_end(
     shared: &PreviewShared,
     ctx: &SessionCtx,
 ) {
-    if cursor.sent {
-        cursor.behind = None;
-    }
-    if let Some(frame) = cursor.behind.take() {
+    if let Some(frame) = cursor.owed.take() {
         if ctx.cancelled() || !shared.current(request_id) {
             return;
         }
         if let Err(frame) = ship(frame, request_id, shared, ctx) {
-            cursor.behind = Some(frame);
+            cursor.owed.keep(frame);
             return;
         }
-        cursor.sent = true;
+        cursor.owed.sent();
     }
     end(session, ctx);
 }
@@ -287,7 +278,7 @@ fn finish_at_end(
 /// earlier with a growing margin until it lands at/before (or we reach the file
 /// start, always a valid at-or-before landing). Indexed containers (MOV/MP4) land
 /// correctly on the first try — zero retries. Mirrors `export_sw`'s
-/// `robust_seek_and_probe`.
+/// `robust_seek_and_probe`, which also retries a landing at EOF.
 ///
 /// `Ok(None)` = the seek landed at EOF. Returns early with `Ok(None)` on
 /// cancel too; the caller checks the flag itself before emitting anything.
@@ -372,7 +363,7 @@ fn serve_request(
     // behind a full window. Re-seeking to rediscover EOF is the tail cost this
     // avoids on every tick that sits past the end of a clip.
     if forward && cursor.ended {
-        if cursor.behind.is_some() {
+        if cursor.owed.is_owed() {
             finish_at_end(session, cursor, request_id, shared, ctx);
         }
         return;
@@ -380,8 +371,7 @@ fn serve_request(
     // A new target starts a new walk: a frame skipped for the last one, or
     // sent for it, says nothing about this one.
     if cursor.last_target_us != Some(target_us) {
-        cursor.behind = None;
-        cursor.sent = false;
+        cursor.owed = OwedFrame::default();
     }
 
     if !forward {
@@ -463,15 +453,8 @@ fn serve_request(
                 }
             }
         };
-        // A frame whose interval ends at/before the target is in the past — a GOP
-        // prefix decoded only as a reference, or (on a forward continuation) a
-        // frame the consumer already holds. `.max(1)` guards a 0/unknown duration
-        // so the covering frame (pts ≈ target) is never skipped. The newest one
-        // is kept until the walk sends a frame: past the end it is the answer.
-        if frame.pts_us.saturating_add(frame.dur_us.max(1)) <= target_us {
-            if !cursor.sent {
-                cursor.behind = Some(frame);
-            }
+        if frame.ends_by(target_us) {
+            cursor.owed.passed(frame);
             continue;
         }
         // Past the horizon: enough is ready. Stash it, so the next forward
@@ -490,8 +473,7 @@ fn serve_request(
             cursor.pending = Some(frame);
             return;
         }
-        cursor.sent = true;
-        cursor.behind = None;
+        cursor.owed.sent();
         emitted += 1;
         if emitted >= MAX_BURST_FRAMES {
             return;
