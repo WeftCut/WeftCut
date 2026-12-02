@@ -121,10 +121,8 @@ test.describe('Role Gain audition (Electron preview audio)', () => {
       await expect.poll(async () => (await foldOf())?.nodeGain ?? null,
         { message: `precondition: the engine never folded the auditioned ${db} dB` })
         .toBeCloseTo(dbToLinear(db), 4)
-      // Escape cancels the gesture: it clears the override and records nothing.
-      // The fader hears the key once its thumb holds focus, which the slider
-      // gives it a frame after the press.
-      await expect(thumb(), 'the held fader never took keyboard focus').toBeFocused()
+      // Escape cancels the gesture wherever focus is: it clears the override and
+      // records nothing.
       await page.keyboard.press('Escape')
       await expect.poll(async () => (await foldOf())?.roleGain ?? null,
         { message: 'the engine kept folding the cleared override' })
@@ -633,6 +631,9 @@ test.describe('Role Mixer panel flow (Electron UI)', () => {
     await page.mouse.down()
     await page.mouse.move(cx + 48, cy, { steps: 8 })
     await page.keyboard.press('Escape')
+    // The hand keeps moving with the button down: a cancelled gesture stays
+    // cancelled until the release.
+    await page.mouse.move(cx + 56, cy)
     await page.mouse.up()
 
     // No recorded command: the committed gain is unchanged by the cancelled
