@@ -505,7 +505,7 @@ function useEnvelope({
     setLabel(next);
     if (next === (layer.label ?? "")) return;
     // Empty labels are absent to layerDisplayName, as in timeline rename.
-    if (await tryMutate(() => updateLayer(layer.id, { label: next }), "Rename layer")) {
+    if (await tryMutate(() => updateLayer(layer.id, { label: next }), "Rename clip")) {
       await onMutated();
     } else {
       setLabel(layer.label ?? "");
@@ -514,7 +514,7 @@ function useEnvelope({
 
   const commitFlag = async (patch: { enabled: boolean } | { locked: boolean }): Promise<void> => {
     // Inspector flags belong to the displayed clip, even in a linked selection.
-    if (await tryMutate(() => updateLayer(layer.id, patch), "Update layer flag")) {
+    if (await tryMutate(() => updateLayer(layer.id, patch), "Update clip flag")) {
       await onMutated();
     }
   };
@@ -531,7 +531,7 @@ function useEnvelope({
     if (us === layer.t_start_us || !track || timingDisabled) return;
     setStartTc(nextTc);
     // The link override escapes, as it does for every timeline gesture.
-    if (await tryMutate(() => moveLayer(layer.id, track.id, us, !linkFanoutActive()), "Move layer")) {
+    if (await tryMutate(() => moveLayer(layer.id, track.id, us, !linkFanoutActive()), "Move clip")) {
       await onMutated();
     } else {
       setStartTc(fmtTime(layer.t_start_us));
@@ -554,7 +554,7 @@ function useEnvelope({
     if (
       await tryMutate(
         () => trimLayer(layer.id, "out", newEnd, !linkFanoutActive()),
-        "Trim layer",
+        "Trim clip",
       )
     ) {
       await onMutated();
@@ -638,7 +638,7 @@ type Commit = (patch: LayerParamsPatch) => Promise<void>;
 /// becomes a status-bar line (errors/tryMutate.ts).
 function commitLayerParams(layerId: string, onMutated: () => Promise<void>): Commit {
   return async (patch) => {
-    if (await tryMutate(() => updateLayerParams(layerId, patch), "Edit layer property")) {
+    if (await tryMutate(() => updateLayerParams(layerId, patch), "Edit clip property")) {
       await onMutated();
     }
   };

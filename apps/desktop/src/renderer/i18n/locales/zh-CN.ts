@@ -2841,7 +2841,7 @@ const zhCN: Resources = {
     fonts_missing: "缺失的字体",
     style_outside: "不在文件夹中的风格",
     untracked: "副本不会携带",
-    untracked_hint: "没有图层使用这些 Motif 文件夹。",
+    untracked_hint: "没有片段使用这些 Motif 文件夹。",
     trash: "移到回收站",
     trash_folder: "将 Motifs/{{name}}/ 移到回收站",
   },

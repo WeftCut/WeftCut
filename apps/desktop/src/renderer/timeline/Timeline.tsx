@@ -641,7 +641,7 @@ export const Timeline = memo(function Timeline({
       }
       await onMutatedRef.current();
     } catch (err) {
-      logMutationFailure(err, "Link / Unlink layers");
+      logMutationFailure(err, "Link / Unlink clips");
     }
   }, []);
 
@@ -1258,7 +1258,7 @@ export const Timeline = memo(function Timeline({
         await updateLayer(layerId, { label });
         await onMutated();
       } catch (e) {
-        logMutationFailure(e, "Rename layer");
+        logMutationFailure(e, "Rename clip");
       }
     },
     [onMutated],
@@ -1386,7 +1386,7 @@ export const Timeline = memo(function Timeline({
         await setLayersEnabled(layerIds, enabled);
         await onMutated();
       } catch (e) {
-        logMutationFailure(e, "Toggle layer");
+        logMutationFailure(e, "Toggle clip");
       }
     },
     [onMutated],
