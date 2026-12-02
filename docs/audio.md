@@ -380,10 +380,22 @@ ffmpeg -f f32le -ar 48000 -ac 2 -i - -af alimiter=limit=0.891:level=0 \
        -ar {target_sr} -ac {target_ch} {codec args} <temp audio file>
 ```
 
-The limiter is always on: a −1 dB sample-peak ceiling (not true-peak) for
-overlapping layers summing past full scale; `level=0` because alimiter's
-auto-normalize defaults on. Muxing and the no-audio short-circuit are in
-[export.md](export.md).
+The limiter is always on, for overlapping layers summing past full scale;
+`level=0` because alimiter's auto-normalize defaults on. Its promise has two
+parts:
+
+- **Before the encoder**, the mix's sample peak does not exceed −1 dBFS
+  (`limit=0.891`). This is a sample-peak bound, not true-peak.
+- **The encoded file** does not reach full scale (0 dBFS sample peak). Every
+  export codec is lossy (AAC or Opus), and the encoder's ripple can lift
+  peaks back over −1 dBFS; the 1 dB of headroom is there to absorb it.
+
+Both parts hold for a stereo export. The fold to mono and the sample-rate
+conversion run after the limiter (`-ac` and `-ar` apply past `-af`), so a mono
+export sums the two limited channels and can pass full scale. Moving them
+ahead of the limiter is open work, and so is true-peak limiting.
+
+Muxing and the no-audio short-circuit are in [export.md](export.md).
 
 ## Readiness and errors
 
@@ -425,5 +437,6 @@ audio exports, and the export gate waits. See [mcp.md](mcp.md).
   through bundled ffmpeg; `e2e/electron/audio-denoise.spec.ts` compares exported
   noise-span RMS with and without the effect.
 - `e2e/electron/audio.spec.ts` asserts exports analytically (fade and gain RMS
-  envelopes, summing and limiter ceiling, pan L/R energy ratio); the Goertzel
-  suite in [conformance.md](conformance.md) is level-insensitive.
+  envelopes, summing, the encoded file staying below full scale under the
+  limiter, pan L/R energy ratio); the Goertzel suite in
+  [conformance.md](conformance.md) is level-insensitive.
