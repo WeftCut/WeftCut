@@ -51,11 +51,47 @@ test.describe('Role Gain audition (Electron preview audio)', () => {
     if (!box) throw new Error('Dialogue fader has no bounding box')
     const cx = box.x + box.width / 2
     const cy = box.y + box.height / 2
+    // What the press point holds, and the pointer events the page then sees:
+    // printed only if the drag does not move the fader, to tell a press that
+    // missed the thumb from one the slider ignored.
+    const hit = await page.evaluate(([x, y]) => {
+      const w = window as any
+      w.__holdDragPointer = []
+      const record = (e: PointerEvent): void => {
+        const t = e.target as Element | null
+        w.__holdDragPointer.push({
+          type: e.type, buttons: e.buttons, x: e.clientX, y: e.clientY,
+          target: t?.className?.toString?.() ?? String(t),
+          inThumb: !!t?.closest?.('.app-slider-thumb'),
+          inControl: !!t?.closest?.('.app-slider-control'),
+        })
+      }
+      window.addEventListener('pointerdown', record, true)
+      window.addEventListener('pointermove', record, true)
+      const el = document.elementFromPoint(x!, y!)
+      return {
+        target: el?.className?.toString(),
+        inThumb: !!el?.closest('.app-slider-thumb'),
+        layout: document.querySelector('.mixer-panel')?.className,
+      }
+    }, [cx, cy])
     await page.mouse.move(cx, cy)
     await page.mouse.down()
     await page.mouse.move(cx - 48, cy + 48, { steps: 8 })
-    await expect.poll(auditionDb, { message: 'the held drag did not move the Dialogue fader' })
-      .not.toBe(COMMITTED_DB)
+    try {
+      await expect.poll(auditionDb, { message: 'the held drag did not move the Dialogue fader' })
+        .not.toBe(COMMITTED_DB)
+    } catch (err) {
+      const boxNow = await thumb().boundingBox()
+      const seen = await page.evaluate(() => ({
+        events: (window as any).__holdDragPointer.slice(0, 12),
+        active: document.activeElement?.className?.toString() || document.activeElement?.tagName,
+        hasFocus: document.hasFocus(),
+        layout: document.querySelector('.mixer-panel')?.className,
+      }))
+      console.log('[e2e] held drag did not move the fader:', JSON.stringify({ boxAtPress: box, boxNow, underPressPoint: hit, seen }))
+      throw err
+    }
   }
 
   test.beforeAll(async () => {
