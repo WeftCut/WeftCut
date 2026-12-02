@@ -619,8 +619,8 @@ describe("FrameRing.fate", () => {
   });
 
   it("does not count or mark-served the readiness probes", () => {
-    // `frameAt` is polled per tick by the Compositor's source-swap path and
-    // `containsPts` by the decoder's seek decision. Counting either would
+    // Both are polled per tick: by the Compositor's source-swap readiness
+    // (`swapHoldsFrameFor`) and by the decoder's seek decision. Counting either would
     // inflate hits with selections nothing painted, and marking entries served
     // would erase the evidence of a frame that was decoded and never shown.
     const ring = new FrameRing();
