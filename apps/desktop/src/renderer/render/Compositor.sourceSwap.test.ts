@@ -250,6 +250,71 @@ describe("Compositor no-flash source swap", () => {
     }
   });
 
+  it("completes when parked past the end of the source, once the incoming source answers with the last frame", () => {
+    // Begun with the playhead parked more than the lookbehind past the last
+    // frame: neither source ever walked there. Each lane answers the target
+    // with the stream's last frame, then reports the end.
+    const { compositor, acquired, push, at, copyLands } = rig();
+    try {
+      // A 1 s source (frames 0..29) under the 2 s clip.
+      const last = pts(29);
+      const parked = 1_700_000;
+      compositor.setProject(summary([video("clip", 0, 2_000_000)]));
+      at(parked);
+      const outgoing = acquired[0]!;
+      push(outgoing, last);
+      outgoing.ring.markStreamEnd(last);
+      expect(at(parked)?.boundFramePtsUs).toBe(last);
+
+      const incoming = copyLands(parked);
+      push(incoming, last);
+      incoming.ring.markStreamEnd(last);
+      incoming.firstFrame?.();
+      const done = at(parked);
+      expect(done?.swapTargetKey, "the swap never completed past the end of the source").toBeNull();
+      expect(done?.boundFrameSourceKey).toBe(keyOf(COPIED));
+      expect(done?.boundFramePtsUs).toBe(last);
+
+      const handles = acquired.length;
+      vi.advanceTimersByTime(60_000);
+      expect(at(parked)?.swapTargetKey).toBeNull();
+      expect(acquired).toHaveLength(handles);
+    } finally {
+      compositor.dispose();
+    }
+  });
+
+  it("does not complete on a frame both rings kept from before a forward seek", () => {
+    // Both sources decoded the same region before the seek, and each ring
+    // keeps its newest frame past the window. That frame is not the frame for
+    // the new playhead, so it must neither be shown for it nor let the swap
+    // complete.
+    const { compositor, push, at, place, copyLands } = rig();
+    try {
+      const outgoing = place(pts(15), 0, 15);
+      const incoming = copyLands(pts(15));
+      const target = 1_500_000;
+      // The seek composites at once; the anchor follows the scrub coalescer.
+      compositor.setScrubbing(true);
+      compositor.compositeFrame(target);
+      compositor.setScrubbing(false);
+      for (let i = 0; i <= 15; i++) push(incoming, pts(i)); // its answer to the old playhead
+      const held = at(target);
+      expect(held?.swapTargetKey, "the swap completed on a frame from before the seek").toBe(keyOf(COPIED));
+      expect(held?.boundFramePtsUs).toBe(pts(15));
+      expect(held?.boundFrameSourceKey).toBe(keyOf(OUTSIDE));
+
+      // The incoming source reaches the new playhead: the swap completes there.
+      push(incoming, pts(45));
+      push(outgoing, pts(45));
+      const done = at(target);
+      expect(done?.swapTargetKey).toBeNull();
+      expect(covers(done, target)).toBe(true);
+    } finally {
+      compositor.dispose();
+    }
+  });
+
   it("completes at an unmoved playhead once the incoming source holds its frame", () => {
     const { compositor, push, at, place, copyLands } = rig();
     try {

@@ -269,6 +269,80 @@ describe("SourceHandle after an unclassified decoder error", () => {
   });
 });
 
+// The frame for a time past the stream's last frame is that last frame,
+// however the playhead got there (docs/preview.md § Decode). The fixture's last
+// frame is 59, ending at 2 s.
+describe("SourceHandle past the last frame", () => {
+  const LAST_US = packets[59]!.microsecondTimestamp;
+
+  it("shows the last frame after a cold seek past the end", async () => {
+    const h = makeHandle();
+    try {
+      await h.requestFrameAt(200_000);
+      await settle();
+      await h.requestFrameAt(3_500_000);
+      await settle();
+      expect(h.ring.selectFrame(3_500_000)?.ptsUs).toBe(LAST_US);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("keeps showing the last frame after playing more than the lookbehind past it", async () => {
+    const h = makeHandle();
+    try {
+      for (const t of [1_600_000, 1_900_000, 2_200_000, 2_600_000]) {
+        await h.requestFrameAt(t);
+        await settle();
+      }
+      expect(h.ring.selectFrame(2_600_000)?.ptsUs).toBe(LAST_US);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("decodes again for a seek back into the picture after a cold seek past the end", async () => {
+    const h = makeHandle();
+    try {
+      await h.requestFrameAt(200_000);
+      await settle();
+      await h.requestFrameAt(3_500_000);
+      await settle();
+      await h.requestFrameAt(500_000);
+      await settle();
+      expect(h.ring.selectFrame(500_000)?.ptsUs).toBe(packets[15]!.microsecondTimestamp);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("does not show a frame decoded on the way to the target", async () => {
+    // A seek inside the picture decodes its GOP from the key at 0. Reading
+    // stalls after frame 11 (0.37 s, behind the window of 0.9 s): the frames
+    // decoded so far must not reach the screen while the target is on its way.
+    const stalled = { ...sink, getNextPacket: (p: FakePacket) => (p === packets[11] ? new Promise<null>(() => {}) : sink.getNextPacket(p)) };
+    vi.mocked(openMediaInput).mockImplementationOnce(async () =>
+      ({
+        videoTrack: {
+          getDecoderConfig: async () =>
+            ({ codec: "avc1.640028", codedWidth: 1920, codedHeight: 1080 }) as VideoDecoderConfig,
+        },
+        packetSink: stalled,
+        dispose: () => {},
+      }) as unknown as Awaited<ReturnType<typeof openMediaInput>>,
+    );
+    const h = makeHandle();
+    try {
+      await h.requestFrameAt(900_000);
+      await settle();
+      expect(h.ring.lastPtsUs()).toBe(packets[11]!.microsecondTimestamp);
+      expect(h.ring.selectFrame(900_000)).toBeNull();
+    } finally {
+      h.dispose();
+    }
+  });
+});
+
 // A hardware decoder converts a stream that declares no matrix as BT.709,
 // whatever the config says, so only a software decoder can show the colour the
 // rule supplies for an untagged SD source.

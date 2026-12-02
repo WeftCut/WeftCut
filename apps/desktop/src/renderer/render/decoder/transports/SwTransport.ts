@@ -46,6 +46,15 @@ export class SwTransport implements DecodeTransport {
 
   private errorCb: ((reason: string) => void) | null = null;
 
+  private streamEndCb: ((lastPtsUs: number) => void) | null = null;
+
+  /// PTS of the newest frame accepted for the current request id. The
+  /// session sends `end` right after the last frame of the stream, and a new
+  /// request id's frames only after it, so at an `end` this is the stream's
+  /// last frame, or null when the current id has had none (its `end` closes
+  /// an earlier id's walk, or a seek that decoded nothing).
+  private newestPtsUs: number | null = null;
+
   /// Last target requested, for cheap same-target dedup. Unlike `GpuTransport`'s
   /// coalescing pump, a request is a fire-and-forget post with no round-trip
   /// to coalesce behind.
@@ -117,8 +126,11 @@ export class SwTransport implements DecodeTransport {
       case "bytes":
         this.onBytes(msg);
         return;
-      // Not reported: the native cursor already absorbs requests past the end.
+      // The end names the stream's last frame. It is not an eof that stops
+      // requests: the native cursor already absorbs requests past the end.
       case "end":
+        if (this.newestPtsUs !== null && !this._disposed && !this.failed) this.streamEndCb?.(this.newestPtsUs);
+        return;
       case "mark":
         return;
       // A non-terminal error (a failed seek or decode) is logged in main and
@@ -159,6 +171,7 @@ export class SwTransport implements DecodeTransport {
     // ptsUs is already source-normalized microseconds (Rust's shared
     // `media_time::ticks_to_source_us`, matching DecodeClock's truncation
     // contract) — no further offset needed before handing it to the caller.
+    if (this.newestPtsUs === null || msg.ptsUs > this.newestPtsUs) this.newestPtsUs = msg.ptsUs;
     this.frameCb?.(frame, msg.ptsUs, msg.durUs);
   }
 
@@ -172,9 +185,13 @@ export class SwTransport implements DecodeTransport {
     this.errorCb = cb;
   }
 
-  /// No-op: the session's `end` is not reported (see `onMessage`).
+  /// No-op: the session's `end` is not an eof (see `onMessage`).
   onEof(_cb: () => void): void {
     // intentionally empty
+  }
+
+  onStreamEnd(cb: (lastPtsUs: number) => void): void {
+    this.streamEndCb = cb;
   }
 
   /// Nudge the native session's decode target toward `tUs`. Does NOT touch a
@@ -184,7 +201,7 @@ export class SwTransport implements DecodeTransport {
     if (this._disposed || this.failed || !this.port) return;
     if (tUs === this.lastSentTargetUs) return;
     if (this.lastSentTargetUs !== null && (tUs < this.lastSentTargetUs || tUs - this.lastSentTargetUs > 1_000_000)) {
-      this.requestId = (this.requestId + 1) >>> 0;
+      this.newRequestId();
     }
     this.lastSentTargetUs = tUs;
     this.port.postMessage({ type: "request", targetUs: tUs, requestId: this.requestId });
@@ -197,7 +214,12 @@ export class SwTransport implements DecodeTransport {
   /// caller provides one.
   resetRequestDedup(): void {
     this.lastSentTargetUs = null;
+    this.newRequestId();
+  }
+
+  private newRequestId(): void {
     this.requestId = (this.requestId + 1) >>> 0;
+    this.newestPtsUs = null;
   }
 
   /// Tear down: end the session in main, then drop the port. Safe even if

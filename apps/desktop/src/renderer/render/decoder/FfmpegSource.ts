@@ -350,6 +350,9 @@ export class FfmpegSource implements PreviewDecodeSession {
     });
     transport.onError((reason) => this.transportFailed(attempt, reason));
     transport.onEof(() => { if (this.current(attempt)) attempt.eof = true; });
+    // Past the end, the last frame is the frame for every later time, though
+    // it lies behind the ring's window (docs/preview.md § Decode).
+    transport.onStreamEnd?.((lastPtsUs) => { if (this.current(attempt)) this.ring.markStreamEnd(lastPtsUs); });
     this.move({ kind: "opening", attempt });
     this.lane = lane;
     // A fresh streamId per open so late frames from a swapped-out transport
@@ -538,13 +541,13 @@ export class FfmpegSource implements PreviewDecodeSession {
         attempt.transport.resetRequestDedup?.();
       }
     } else if (attempt?.eof && prevTargetUs !== null && tUs < prevTargetUs) {
-      // Backward seek with NOTHING cached: `strandedAheadOf` is false on an
-      // empty ring by construction, and post-eof lookbehind eviction (the
-      // `setAnchor` below keeps running while `eof` gates requests) drains the
-      // ring to exactly that state. Without this arm the latch has no escape —
+      // Backward seek the ring cannot strand: `strandedAheadOf` is false on an
+      // empty ring by construction (a session that reached its end without
+      // delivering anything) and on a ring whose held frame the clamp still
+      // reaches. Without this arm the latch has no escape —
       // the transport is never re-armed and the clip stays black for the rest
       // of the session. A backward move is the same re-arm the stranded flush
-      // performs; there is just nothing left to flush.
+      // performs, without the flush.
       attempt.eof = false;
       attempt.transport.resetRequestDedup?.();
     }

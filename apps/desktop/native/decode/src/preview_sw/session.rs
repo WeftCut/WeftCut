@@ -76,8 +76,9 @@ const SEEK_RETRY_MARGIN_US: i64 = 1_000_000;
 
 /// Frames a session may have in flight: emitted, not yet released by the
 /// renderer. A lease covers native -> napi -> IPC -> renderer acceptance; the
-/// frame cache has its own budget. The session cursor holds at most one more
-/// decoded frame of its own.
+/// frame cache has its own budget. The session cursor holds at most two more
+/// decoded frames of its own: the one it resumes on, and the newest it
+/// skipped (`PumpCursor::behind`).
 pub(crate) const WINDOW_FRAMES: u32 = 8;
 /// Bytes a session may have in flight. A single larger frame still travels
 /// alone ([`ByteWindow::new`]), so a high resolution cannot deadlock.
@@ -181,6 +182,14 @@ struct PumpCursor {
     /// tick past the end of a clip re-seeks and re-decodes the tail to rediscover
     /// the same EOF.
     ended: bool,
+    /// The newest frame the current target's walk skipped as already past (it
+    /// ends at or before the target), until the walk sends one. Past the last
+    /// frame of the stream it is the frame for the target, so the end sends it
+    /// first ([`finish_at_end`]). Here, not a local, because a walk resumes
+    /// across work slices and a full window.
+    behind: Option<SwFrame>,
+    /// The current target's walk sent a frame: the end owes it nothing.
+    sent: bool,
 }
 
 impl PumpCursor {
@@ -192,6 +201,8 @@ impl PumpCursor {
         self.pending = None;
         self.last_target_us = None;
         self.ended = false;
+        self.behind = None;
+        self.sent = false;
     }
 }
 
@@ -209,6 +220,62 @@ fn recoverable(session: &str, ctx: &SessionCtx, message: String) {
 fn end(session: &str, ctx: &SessionCtx) {
     tracing::debug!(%session, "preview-sw eof");
     ctx.emit(DecodeMsg::End { request_id: None });
+}
+
+/// Ship `frame` in answer to `request_id`, or hand it back when the window is
+/// full.
+fn ship(
+    frame: SwFrame,
+    request_id: u32,
+    shared: &PreviewShared,
+    ctx: &SessionCtx,
+) -> Result<(), SwFrame> {
+    // LANDMINE: `try_acquire`, never the parking `acquire`. A parked
+    // preview session cannot see a newer request, and the lease that wakes
+    // it would ship this superseded frame first.
+    let Some(lease) = shared.window.try_acquire(frame.data.len()) else {
+        return Err(frame);
+    };
+    ctx.emit(DecodeMsg::Bytes {
+        lease,
+        pts_us: frame.pts_us as f64,
+        dur_us: frame.dur_us as f64,
+        width: frame.width,
+        height: frame.height,
+        format: frame.format.into(),
+        data: Buffer::from(frame.data),
+        request_id: Some(request_id),
+    });
+    Ok(())
+}
+
+/// The stream is drained: send the frame the target's walk still owes, then
+/// the end. A target past the last frame owes that frame, the one with the
+/// greatest PTS at or before it (the export's rule, `ExportFrameStore`); it
+/// was decoded and packed on the walk, so this costs no decode. A full window
+/// keeps it on the cursor and holds the end back, so the end never overtakes
+/// it; the returned lease resumes here.
+fn finish_at_end(
+    session: &str,
+    cursor: &mut PumpCursor,
+    request_id: u32,
+    shared: &PreviewShared,
+    ctx: &SessionCtx,
+) {
+    if cursor.sent {
+        cursor.behind = None;
+    }
+    if let Some(frame) = cursor.behind.take() {
+        if ctx.cancelled() || !shared.current(request_id) {
+            return;
+        }
+        if let Err(frame) = ship(frame, request_id, shared, ctx) {
+            cursor.behind = Some(frame);
+            return;
+        }
+        cursor.sent = true;
+    }
+    end(session, ctx);
 }
 
 /// Robustly seek to a keyframe at/before `target_us` and return the first frame
@@ -269,8 +336,9 @@ fn robust_seek_and_probe(
 ///
 /// Stops on the horizon (stashing the frame that crossed it), on
 /// [`MAX_BURST_FRAMES`], on [`WORK_SLICE`] (to resume), on a full window
-/// (stashing the frame; the lease that comes back wakes it), on EOF (an `End`)
-/// or on a seek/decode failure (a non-terminal `Error`). Once the session is
+/// (stashing the frame; the lease that comes back wakes it), on EOF (the last
+/// frame if the target lies past it, then an `End`: [`finish_at_end`]) or on a
+/// seek/decode failure (a non-terminal `Error`). Once the session is
 /// cancelled or the request superseded, returns without emitting anything
 /// further.
 fn serve_request(
@@ -300,10 +368,20 @@ fn serve_request(
     });
 
     // Forward past a drained stream: there is nothing left to decode and the
-    // consumer was already told. Re-seeking to rediscover EOF is the tail cost
-    // this avoids on every tick that sits past the end of a clip.
+    // consumer was already told, or is still owed the last frame and the end
+    // behind a full window. Re-seeking to rediscover EOF is the tail cost this
+    // avoids on every tick that sits past the end of a clip.
     if forward && cursor.ended {
+        if cursor.behind.is_some() {
+            finish_at_end(session, cursor, request_id, shared, ctx);
+        }
         return;
+    }
+    // A new target starts a new walk: a frame skipped for the last one, or
+    // sent for it, says nothing about this one.
+    if cursor.last_target_us != Some(target_us) {
+        cursor.behind = None;
+        cursor.sent = false;
     }
 
     if !forward {
@@ -318,6 +396,9 @@ fn serve_request(
                 if ctx.cancelled() {
                     return;
                 }
+                // No frame was decoded, so none is owed: an index-less
+                // container (MPEG-PS/TS) whose seek overshoots its last frame
+                // answers such a target with the End alone.
                 cursor.pending = None;
                 cursor.ended = true;
                 // The frontier must track the requested target on an EOF
@@ -371,7 +452,7 @@ fn serve_request(
                         // the tail frame's pts — stale, every later tick past
                         // the continue-window would re-seek forever.
                         cursor.frontier_us = cursor.frontier_us.max(target_us);
-                        end(session, ctx);
+                        finish_at_end(session, cursor, request_id, shared, ctx);
                         return;
                     }
                     Err(message) => {
@@ -385,8 +466,12 @@ fn serve_request(
         // A frame whose interval ends at/before the target is in the past — a GOP
         // prefix decoded only as a reference, or (on a forward continuation) a
         // frame the consumer already holds. `.max(1)` guards a 0/unknown duration
-        // so the covering frame (pts ≈ target) is never skipped.
+        // so the covering frame (pts ≈ target) is never skipped. The newest one
+        // is kept until the walk sends a frame: past the end it is the answer.
         if frame.pts_us.saturating_add(frame.dur_us.max(1)) <= target_us {
+            if !cursor.sent {
+                cursor.behind = Some(frame);
+            }
             continue;
         }
         // Past the horizon: enough is ready. Stash it, so the next forward
@@ -401,23 +486,12 @@ fn serve_request(
             cursor.pending = Some(frame);
             return;
         }
-        // LANDMINE: `try_acquire`, never the parking `acquire`. A parked
-        // preview session cannot see a newer request, and the lease that wakes
-        // it would ship this superseded frame first.
-        let Some(lease) = shared.window.try_acquire(frame.data.len()) else {
+        if let Err(frame) = ship(frame, request_id, shared, ctx) {
             cursor.pending = Some(frame);
             return;
-        };
-        ctx.emit(DecodeMsg::Bytes {
-            lease,
-            pts_us: frame.pts_us as f64,
-            dur_us: frame.dur_us as f64,
-            width: frame.width,
-            height: frame.height,
-            format: frame.format.into(),
-            data: Buffer::from(frame.data),
-            request_id: Some(request_id),
-        });
+        }
+        cursor.sent = true;
+        cursor.behind = None;
         emitted += 1;
         if emitted >= MAX_BURST_FRAMES {
             return;
@@ -1217,6 +1291,22 @@ mod tests {
         );
     }
 
+    /// The ProRes fixture's last frame: the frame for every time past it.
+    const PRORES_LAST_US: i64 = 875_000;
+
+    /// The log as frame PTS and ends, in the order the session sent them.
+    fn order(log: &Log) -> Vec<Option<i64>> {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter_map(|m| match m {
+                Seen::Frame(f) => Some(Some(f.pts)),
+                Seen::End => Some(None),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn far_past_eof_ticks_do_not_reseek() {
         // A target FURTHER than FORWARD_CONTINUE_US past the material (a
@@ -1225,10 +1315,10 @@ mod tests {
         // the target, which keeps every later tick inside the continue window.
         let s = Arc::new(PreviewSessions::new());
         let log = open_keeping_up(&s, "feof1", PRORES);
-        // The fixture is 1 s; 5 s is > FORWARD_CONTINUE_US past its tail, and
-        // the tail frame itself is past-discarded — the request yields only an
-        // End. The +33 ms ticks after it stay within the continue window of the
-        // advanced frontier, so the drained cursor must absorb them.
+        // The fixture is 1 s; 5 s is > FORWARD_CONTINUE_US past its tail. The
+        // frame for 5 s is the last one, then the End. The +33 ms ticks after
+        // it stay within the continue window of the advanced frontier, so the
+        // drained cursor must absorb them.
         s.fill_from("feof1", 5_000_000, 1).unwrap();
         assert!(
             wait_for(|| ends(&log) == 1),
@@ -1241,19 +1331,67 @@ mod tests {
         // The channel is served in order, so a frame of this backward request
         // means every tick before it has been taken.
         s.fill_from("feof1", 0, 2).unwrap();
-        wait_for(|| !pts(&log).is_empty());
+        wait_for(|| pts(&log).contains(&0));
         s.close("feof1").unwrap();
-        let pts = pts(&log);
         assert_eq!(
-            pts.first().copied(),
-            Some(0),
-            "a far-past-EOF target must deliver no frames: {pts:?}"
+            order(&log).get(..3),
+            Some(&[Some(PRORES_LAST_US), None, Some(0)][..]),
+            "a far-past-EOF target must deliver the last frame once, then the end: {:?}",
+            order(&log)
         );
         assert_eq!(
             ends(&log),
             1,
             "each far-past-eof tick re-seeked and re-discovered eof instead of going quiet"
         );
+    }
+
+    #[test]
+    fn a_forward_request_past_the_end_delivers_the_last_frame() {
+        // Playback or a short click past the end, on the same request id: the
+        // cursor walks on from the previous horizon, every frame left ends at
+        // or before the target, and the last of them is the frame for it.
+        let s = Arc::new(PreviewSessions::new());
+        let log = open_keeping_up(&s, "fwe1", PRORES);
+        s.fill_from("fwe1", 0, 1).unwrap();
+        assert!(
+            wait_for(|| pts(&log).len() == prores_horizon(0).len()),
+            "request 1's horizon"
+        );
+        s.fill_from("fwe1", 1_100_000, 1).unwrap();
+        assert!(wait_for(|| ends(&log) == 1), "no end arrived");
+        s.close("fwe1").unwrap();
+        let got = order(&log);
+        assert_eq!(
+            got[prores_horizon(0).len()..],
+            [Some(PRORES_LAST_US), None],
+            "expected the last frame, then the end: {got:?}"
+        );
+    }
+
+    #[test]
+    fn a_full_window_at_the_end_holds_the_end_behind_the_last_frame() {
+        // The last frame is owed when the window is full. The end must not
+        // overtake it, and the drained cursor must still send it once a lease
+        // comes back.
+        let s = Arc::new(PreviewSessions::new());
+        let log = open_with_a_full_window(&s, "fwin1");
+        s.fill_from("fwin1", 5_000_000, 3).unwrap();
+        thread::sleep(QUIET);
+        assert_eq!(ends(&log), 0, "the end went out ahead of the last frame");
+        let first_lease = frames(&log)[0].lease;
+        assert!(s.release("fwin1", first_lease).unwrap());
+        assert!(
+            wait_for(|| ends(&log) == 1),
+            "no end after the lease came back"
+        );
+        s.close("fwin1").unwrap();
+        let after: Vec<_> = frames(&log)[WINDOW_FRAMES as usize..]
+            .iter()
+            .map(|f| (f.request_id, f.pts))
+            .collect();
+        assert_eq!(after, vec![(Some(3), PRORES_LAST_US)]);
+        assert_eq!(log.lock().unwrap().last(), Some(&Seen::End));
     }
 
     /// Open `id` on the 1 s ProRes fixture with leases left to the test, and

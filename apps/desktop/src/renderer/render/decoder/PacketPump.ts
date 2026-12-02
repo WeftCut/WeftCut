@@ -32,6 +32,9 @@ export interface ResetDecisionInput {
   lastDecodedPtsUs: number;
   /// PTS in µs of the ring's earliest cached frame, or null if empty.
   ringFirstPtsUs: number | null;
+  /// The decoder has drained at the end of the stream: the end-of-stream
+  /// flush resolved, so every frame this run will output has been output.
+  drainedAtEnd: boolean;
 }
 
 /// Pure forward-GOP reset decision (docs/preview.md#decode), in µs.
@@ -47,6 +50,11 @@ export interface ResetDecisionInput {
 ///   - far-forward seek: the target is more than one lookahead window
 ///     past the decoded frontier. The pump COULD catch up (delta packets
 ///     self-refresh forward), but slogging burns seconds; jump instead.
+///   - drained: the decoder has output everything up to the end of the
+///     stream, the ring holds nothing, and the target lies behind the
+///     frontier. Nothing is on its way and the pump only moves forward.
+///     An empty ring before the drain means outputs in flight, which a reset
+///     would discard, so the backward arm alone skips it.
 ///
 /// Everything else returns false — crucially BOTH continuous forward play
 /// AND paused lookahead-fill (where the frontier advances *ahead* of a
@@ -58,6 +66,7 @@ export function resetReason(s: ResetDecisionInput): ResetReason | null {
   if (s.ringFirstPtsUs !== null && s.targetUs < s.ringFirstPtsUs)
     return "backward-beyond-ring";
   if (s.targetUs - s.lastDecodedPtsUs > FORWARD_SEEK_RESET_US) return "far-forward";
+  if (s.drainedAtEnd && s.ringFirstPtsUs === null && s.targetUs < s.lastDecodedPtsUs) return "drained";
   return null;
 }
 
@@ -71,7 +80,9 @@ export function resetReason(s: ResetDecisionInput): ResetReason | null {
 ///     trimmed by `setAnchor`, so the reset must NOT flush; and re-seeking to a
 ///     key the frontier has already advanced past is not just useless but
 ///     harmful (see `seekedKeyTimestamp`).
-export type ResetReason = "backward-beyond-ring" | "far-forward";
+///   - `drained` — there is nothing to flush, and the flushed decoder needs a
+///     key anyway.
+export type ResetReason = "backward-beyond-ring" | "far-forward" | "drained";
 
 export function decideReset(s: ResetDecisionInput): boolean {
   return resetReason(s) !== null;
@@ -195,6 +206,12 @@ export class PacketPump {
   /// Cleared on any reset / cursor invalidation. Prevents re-flushing the
   /// DPB every pass once the pump has settled at EOS.
   private flushedThisRun = false;
+  /// That flush resolved, so the decoder has output every frame of the run
+  /// (`ResetDecisionInput.drainedAtEnd`). Cleared with `flushedThisRun`.
+  private drainedThisRun = false;
+  /// Bumped wherever `flushedThisRun` clears, so a flush that resolves after
+  /// its run ended cannot mark the next run drained.
+  private runSeq = 0;
   /// Bumped by `invalidateCursor` (decoder rebuild) and `dispose` — the two
   /// things that interleave across the pump's awaits (the WebCodecs error
   /// callback fires as a queued event-loop task and runs
@@ -230,7 +247,7 @@ export class PacketPump {
     this.generation += 1; // bail any await that's in flight against the old decoder
     this.cursor = null;
     this.lastDecodedPtsUs = Number.NEGATIVE_INFINITY;
-    this.flushedThisRun = false;
+    this.newRun();
     // The fresh decoder has never been seeked; let it re-seek even for a
     // target the OLD decoder already resolved, and even to the same key.
     this.seekResolvedForTargetUs = null;
@@ -266,6 +283,7 @@ export class PacketPump {
                 targetUs: target,
                 lastDecodedPtsUs: this.lastDecodedPtsUs,
                 ringFirstPtsUs: this.deps.ring.firstPtsUs(),
+                drainedAtEnd: this.drainedThisRun,
               })
             : null;
         const needsSeek = this.cursor === null || reason !== null;
@@ -319,7 +337,7 @@ export class PacketPump {
               this.deps.decoder.decode(prepared.chunk);
               this.cursor = key;
               this.lastDecodedPtsUs = prepared.sourcePtsUs;
-              this.flushedThisRun = false;
+              this.newRun();
               this.seekResolvedForTargetUs = target;
               this.seekedKeyTimestamp = key.timestamp;
             }
@@ -353,6 +371,7 @@ export class PacketPump {
               targetUs: this.targetUs,
               lastDecodedPtsUs: this.lastDecodedPtsUs,
               ringFirstPtsUs: this.deps.ring.firstPtsUs(),
+              drainedAtEnd: this.drainedThisRun,
             })
           ) {
             break;
@@ -397,9 +416,23 @@ export class PacketPump {
     if (this.flushedThisRun) return;
     if (this.deps.decoder.state !== "configured") return;
     this.flushedThisRun = true;
-    void this.deps.decoder.flush().then(undefined, (err: unknown) => {
-      this.deps.log?.(`end-of-stream flush failed: ${String(err)}`);
-    });
+    const run = this.runSeq;
+    void this.deps.decoder.flush().then(
+      () => {
+        if (run === this.runSeq) this.drainedThisRun = true;
+      },
+      (err: unknown) => {
+        this.deps.log?.(`end-of-stream flush failed: ${String(err)}`);
+      },
+    );
+  }
+
+  /// A seek or a decoder rebuild starts a new decode run: not flushed, not
+  /// drained.
+  private newRun(): void {
+    this.runSeq += 1;
+    this.flushedThisRun = false;
+    this.drainedThisRun = false;
   }
 
   private toContainerPtsUs(sourceUs: number): number {

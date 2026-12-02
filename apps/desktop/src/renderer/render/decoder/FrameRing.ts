@@ -40,7 +40,8 @@ const DEFAULT_LOOKBEHIND_US = 500_000;
 /// paint a frame from the wrong region of the timeline (e.g. after
 /// lookbehind has evicted the target frame on a backward seek), so
 /// `frameAt` returns null and the painter holds its previous frame
-/// until the decoder catches up.
+/// until the decoder catches up. The same reach bounds how far past the
+/// anchor an earlier frame may stand in for a time (`lookup`).
 const CLAMP_TO_FIRST_GAP_US = 100_000;
 
 interface RingEntry {
@@ -50,6 +51,13 @@ interface RingEntry {
   /// Whether `selectFrame` ever returned this entry. Read on removal to
   /// separate "held long enough to be painted" from "decoded and thrown away".
   served: boolean;
+  /// Arrived already behind the window, so it was counted in `staleDropped`
+  /// rather than `pushed`, and leaves the ring uncounted.
+  arrivedBehind: boolean;
+  /// The stream's last frame, as its producer reported (`markStreamEnd`):
+  /// the frame for every later time, so it serves from behind the window and
+  /// past the anchor.
+  final: boolean;
 }
 
 export interface FrameRingInit {
@@ -70,14 +78,16 @@ export interface FrameRingInit {
 /// Conservation identity, useful as a self-check when reading a report:
 ///   `pushed === size() + evicted + flushed`
 /// and separately `offered === pushed + staleDropped`. If the first does not
-/// hold, a frame left the ring by a path that is not accounted for here.
+/// hold, a frame left the ring by a path that is not accounted for here. The
+/// one frame a ring may hold that arrived behind its window is counted in
+/// `staleDropped`, so `size()` there excludes it.
 export interface FrameRingFate {
   /// Frames accepted into the ring. Same value as `pushCount`.
   pushed: number;
-  /// Frames REJECTED by `push` because they arrived already behind
-  /// `anchor - lookbehind`. Decode produced them and the ring never held them,
-  /// so a decoder can report full-rate delivery while this climbs and the ring
-  /// stays empty. That is the exact signature of a re-seek churn loop: on a
+  /// Frames that arrived already behind `anchor - lookbehind`. The ring holds
+  /// at most the newest of them (see `push`), so a decoder can report
+  /// full-rate delivery while this climbs and the ring holds at most one
+  /// frame. That is the exact signature of a re-seek churn loop: on a
   /// long-GOP source, serving the playhead re-decodes the whole GOP prefix, and
   /// every prefix frame older than the window lands here.
   staleDropped: number;
@@ -105,9 +115,12 @@ export interface FrameRingFate {
   serveRepeat: number;
   /// `selectFrame` found nothing because the ring was empty.
   serveMissEmpty: number;
-  /// `selectFrame` found nothing because every entry sat further ahead than
-  /// `CLAMP_TO_FIRST_GAP_US` — the `strandedAheadOf` shape, a backward seek the
-  /// window cannot serve.
+  /// `selectFrame` found nothing for the time it was asked about though the
+  /// ring holds frames: every entry sat further ahead than
+  /// `CLAMP_TO_FIRST_GAP_US` (the `strandedAheadOf` shape, a backward seek the
+  /// window cannot serve), or the time lies well past the anchor and no
+  /// entry covers it, or the only candidate is a frame left behind the window
+  /// (see `lookup`).
   serveMissGap: number;
 }
 
@@ -173,9 +186,17 @@ export class FrameRing {
     if (!first) return;
     this._retainedBytes -= FrameRing.bytesOf(first.frame);
     cacheBudget.update(this, 'frame_ring_mib', this._retainedBytes);
-    this._fate.evicted += 1;
-    if (!first.served) this._fate.evictedUnserved += 1;
+    if (!first.arrivedBehind) {
+      this._fate.evicted += 1;
+      if (!first.served) this._fate.evictedUnserved += 1;
+    }
     first.frame.close();
+  }
+
+  /// Whether a frame ending at `endUs` lies behind the window: older than
+  /// `anchor - lookbehind`.
+  private behindWindow(endUs: number): boolean {
+    return endUs <= this.anchorUs - this.lookbehindUs;
   }
 
   /// Count of entries at or after the anchor. `entries` also holds lookbehind,
@@ -199,14 +220,16 @@ export class FrameRing {
     return this._pushCount;
   }
 
-  /// Set the current play / scrub position. Evicts anything older
-  /// than `anchorUs - lookbehindUs`.
+  /// Set the current play / scrub position. Evicts anything older than
+  /// `anchorUs - lookbehindUs`, except the newest frame: age alone never
+  /// drops it, since past the end of the stream it is the frame for every
+  /// later time. A newer push replaces it; `lookup` decides whether it serves
+  /// from behind the window.
   setAnchor(tUs: number): void {
     this.anchorUs = tUs;
-    const minKeepUs = tUs - this.lookbehindUs;
-    while (this.entries.length > 0) {
+    while (this.entries.length > 1) {
       const first = this.entries[0]!;
-      if (first.ptsUs + first.durationUs <= minKeepUs) {
+      if (this.behindWindow(first.ptsUs + first.durationUs)) {
         this.evictAt(0);
       } else {
         break;
@@ -254,26 +277,41 @@ export class FrameRing {
   /// closed, since `ImageBitmap` itself carries no PTS metadata).
   push(frame: TransportFrame, ptsUs: number, durationUs: number): void {
     if (this.disposed) { frame.close(); return; }
-    // If this frame is already behind the lookbehind window, drop it. COUNTED:
-    // this is decode output the ring refuses, and it is invisible in
-    // `pushCount` (deliberately — that is a throughput measure of frames the
-    // ring accepted) and in the producers' own `decodedFrameCount`, which both
-    // engines increment before calling here.
-    if (ptsUs + durationUs < this.anchorUs - this.lookbehindUs) {
+    const tail = this.entries[this.entries.length - 1];
+    // A frame already behind the lookbehind window is COUNTED stale: decode
+    // output the window does not want, invisible in `pushCount` (deliberately
+    // — that is a throughput measure of frames the ring accepted) and in the
+    // producers' own `decodedFrameCount`, which both engines increment before
+    // calling here. The ring still holds it when nothing held is newer: if
+    // the stream ends there, it is the frame for the anchor.
+    const behind = this.behindWindow(ptsUs + durationUs);
+    if (behind) {
       this._fate.staleDropped += 1;
-      frame.close();
-      return;
+      if (tail && ptsUs < tail.ptsUs) {
+        frame.close();
+        return;
+      }
     }
     // In-place transport recovery may decode a range already buffered. Own
     // exactly one snapshot per PTS; duplicates must not consume the byte
     // budget and stop forward refill. The common append stays O(1).
-    const tail = this.entries[this.entries.length - 1];
     if (tail && ptsUs <= tail.ptsUs) {
       const index = this.findLatestAtOrBefore(ptsUs);
       if (index >= 0 && this.entries[index]!.ptsUs === ptsUs) this.evictAt(index);
     }
-    this._pushCount += 1;
-    this._fate.pushed += 1;
+    // A frame held behind the window gives way to any newer one; kept, it
+    // would be "the newest at or before" a target the newer frame clamps to.
+    // During playback `setAnchor` has evicted the rest, so this is one
+    // comparison.
+    while (this.entries.length > 0) {
+      const first = this.entries[0]!;
+      if (first.ptsUs >= ptsUs || !this.behindWindow(first.ptsUs + first.durationUs)) break;
+      this.evictAt(0);
+    }
+    if (!behind) {
+      this._pushCount += 1;
+      this._fate.pushed += 1;
+    }
     this._retainedBytes += FrameRing.bytesOf(frame);
     cacheBudget.update(this, 'frame_ring_mib', this._retainedBytes);
     // Fast path: append in order. The proxy disables B-frames
@@ -286,7 +324,9 @@ export class FrameRing {
     // sources, async-bitmap races on closely-spaced frames) hit the
     // safety-net sort.
     const prevLast = this.entries[this.entries.length - 1];
-    this.entries.push({ ptsUs, durationUs, frame, served: false });
+    this.entries.push({
+      ptsUs, durationUs, frame, served: false, arrivedBehind: behind, final: false,
+    });
     if (prevLast && prevLast.ptsUs > ptsUs) {
       this.entries.sort((a, b) => a.ptsUs - b.ptsUs);
     }
@@ -300,7 +340,8 @@ export class FrameRing {
   /// wrong region — e.g. after a backward seek where lookbehind has
   /// evicted the target's GOP, the ring's first entry is far ahead
   /// of the target and clamping to it would visibly flash the wrong
-  /// content while the decoder rebuilds).
+  /// content while the decoder rebuilds), OR when the frame it would
+  /// return belongs to another position (`lookup`).
   ///
   /// Clamping policy: clamp to first entry ONLY if the gap between
   /// `tUs` and `entries[0].ptsUs` is within `CLAMP_TO_FIRST_GAP_US`
@@ -308,7 +349,8 @@ export class FrameRing {
   /// worth; the threshold covers them with headroom). Clamp to last
   /// entry implicitly via the binary-search returning the latest
   /// entry with `ptsUs <= tUs` (correct UX during play-time decode
-  /// latency — paint latest decoded while waiting for next).
+  /// latency — paint latest decoded while waiting for next), at the
+  /// anchor only.
   ///
   /// Implementation: locate the latest entry whose PTS is `<= tUs`, WITHOUT
   /// relying on `VideoFrame.duration` — WebCodecs may report it null even when
@@ -354,22 +396,41 @@ export class FrameRing {
 
   /// The single selection implementation, plus WHY it resolved that way so
   /// `selectFrame` can attribute a miss without re-deriving the conditions.
+  ///
+  /// Two refusals keep a frame from another position off the screen, so the
+  /// painter holds its previous picture until the producer answers. Neither
+  /// applies to the stream's `final` frame, the frame for every later time:
+  /// - a time further past the anchor than the clamp reaches (a seek is
+  ///   composited before the ring is anchored to it) takes no earlier entry
+  ///   whose interval ends before it. At the anchor, the newest frame before
+  ///   the time is the picture while decode catches up;
+  /// - a frame behind the window does not serve. It is the newest frame a
+  ///   seek left behind, from the old position, a GOP-prefix frame on its way
+  ///   to the target, or a frame still in flight from before a jump.
   private lookup(tUs: number): {
     entry: RingEntry | null;
     how: "hit" | "clamp" | "empty" | "gap";
   } {
     if (this.entries.length === 0) return { entry: null, how: "empty" };
     const firstPts = this.entries[0]!.ptsUs;
+    let idx = 0;
+    let how: "hit" | "clamp" = "clamp";
     if (tUs < firstPts) {
       // Clamp to first only when the gap is small (CTS / edit-list
       // offset); otherwise the painter should hold its previous
       // frame rather than flash a wrong-region frame.
       if (firstPts - tUs > CLAMP_TO_FIRST_GAP_US) return { entry: null, how: "gap" };
-      return { entry: this.entries[0]!, how: "clamp" };
+    } else {
+      idx = this.findLatestAtOrBefore(tUs);
+      how = "hit";
     }
-    const idx = this.findLatestAtOrBefore(tUs);
-    if (idx === -1) return { entry: null, how: "empty" };
-    return { entry: this.entries[idx]!, how: "hit" };
+    const entry = this.entries[idx]!;
+    if (entry.final) return { entry, how };
+    if (how === "hit" && tUs - this.anchorUs > CLAMP_TO_FIRST_GAP_US && tUs >= this.intervalEnd(idx)) {
+      return { entry: null, how: "gap" };
+    }
+    if (this.behindWindow(entry.ptsUs + entry.durationUs)) return { entry: null, how: "gap" };
+    return { entry, how };
   }
 
   /// True when the ring holds frames but NONE of them can ever serve `tUs`,
@@ -385,13 +446,22 @@ export class FrameRing {
     return first !== undefined && first.ptsUs - tUs > CLAMP_TO_FIRST_GAP_US;
   }
 
+  /// The producer reports that its stream ends on the frame with this PTS:
+  /// no later frame exists, so that entry is the frame for every later time,
+  /// behind the window or not. A no-op when the ring does not hold it.
+  markStreamEnd(ptsUs: number): void {
+    const idx = this.findLatestAtOrBefore(ptsUs);
+    if (idx >= 0 && this.entries[idx]!.ptsUs === ptsUs) this.entries[idx]!.final = true;
+  }
+
   /// Drop everything. Use on seek beyond the lookahead window.
   flush(): void {
     this._fate.flushes += 1;
     for (const e of this.entries) {
+      e.frame.close();
+      if (e.arrivedBehind) continue;
       this._fate.flushed += 1;
       if (!e.served) this._fate.flushedUnserved += 1;
-      e.frame.close();
     }
     this.entries = [];
     this._retainedBytes = 0;
@@ -433,13 +503,19 @@ export class FrameRing {
     if (idx === -1) return false;
     const e = this.entries[idx]!;
     if (e.ptsUs > tUs) return false;
+    return tUs < this.intervalEnd(idx);
+  }
+
+  /// End of the presentation interval of the entry at `idx`, as `containsPts`
+  /// defines it.
+  private intervalEnd(idx: number): number {
+    const e = this.entries[idx]!;
     const next = this.entries[idx + 1];
-    const end = next
+    return next
       ? next.ptsUs
       : e.durationUs > 0
         ? e.ptsUs + e.durationUs
         : e.ptsUs + 1;
-    return tUs < end;
   }
 
   /// Index of the latest entry with `ptsUs <= tUs`, or 0 if `tUs`

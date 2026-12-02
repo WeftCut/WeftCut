@@ -146,12 +146,32 @@ describe("FrameRing.frameAt", () => {
     expect(ptsOf(r.frameAt(950_000))).toBe(1_000_000);
   });
 
-  it("clamps after the last entry to the last frame", () => {
+  it("answers a time past the last entry with the last frame while the ring is anchored there", () => {
+    // Decode latency during playback: the newest decoded frame is the best
+    // picture until the next one lands.
     const ring = new FrameRing();
     pushFrames(ring, 10, 16667);
-    // last entry is frame 9 at 150003. tUs past last interval ends
-    // should return it.
-    expect(ptsOf(ring.frameAt(10_000_000))).toBe(9 * 16667);
+    // last entry is frame 9 at 150003; 300 ms is past its interval.
+    ring.setAnchor(300_000);
+    expect(ptsOf(ring.frameAt(300_000))).toBe(9 * 16667);
+  });
+
+  it("does not answer a time past its anchor with a frame that does not cover it", () => {
+    // A seek is composited before the ring is anchored to it (the scrub
+    // coalescer anchors later). The ring's newest frame then belongs to the
+    // pre-seek position: binding it would show a picture from neither the old
+    // nor the new position.
+    const ring = new FrameRing();
+    pushFrames(ring, 16, 33_333, 30); // 0 … 500 ms
+    ring.setAnchor(0);
+    expect(ring.selectFrame(12_000_000)).toBeNull();
+    expect(ring.selectFrame(900_000)).toBeNull();
+    expect(ring.fate.serveMissGap).toBe(2);
+    // A frame that covers the time still answers.
+    expect(ptsOf(ring.frameAt(250_000))).toBe(7 * 33_333);
+    // Anchored there, the newest frame is the picture until the next lands.
+    ring.setAnchor(900_000);
+    expect(ptsOf(ring.frameAt(900_000))).toBe(15 * 33_333);
   });
 
   it("returns null on an empty ring", () => {
@@ -192,10 +212,157 @@ describe("FrameRing.push", () => {
     );
     for (const f of frames) r.push(f, f.timestamp, 16667);
     expect(r.frameAt(16667)).toBe(frames[1]);
-    // Evict everything behind a far-forward anchor; the no-op close must not throw.
+    // Evict what a far-forward anchor leaves behind; the no-op close must not throw.
     r.setAnchor(10_000_000);
-    expect(r.size()).toBe(0);
+    expect(r.fate.evicted).toBe(2);
     expect(r.frameAt(16667)).toBeNull();
+  });
+});
+
+// The frame for a time t is the stream's frame with the greatest PTS at or
+// before t; past the stream's last frame that is the last frame, however the
+// playhead got there (docs/preview.md § Decode). Fixture: 30 fps, 300 frames,
+// the last (299) at 9_966_667 and ending at 10 s.
+describe("FrameRing past its newest frame", () => {
+  const FRAME = 33_333;
+  const at = (k: number): number => Math.round((k * 1_000_000) / 30);
+  const LAST = 299;
+
+  it("keeps its newest frame when the anchor walks more than the lookbehind past it, and only that frame", () => {
+    const ring = new FrameRing();
+    for (const k of [297, 298, LAST]) ring.push(makeBitmap(at(k)), at(k), FRAME);
+    ring.setAnchor(10_730_000);
+    expect(ring.size()).toBe(1);
+    expect(ring.lastPtsUs()).toBe(at(LAST));
+    expect(ring.fate.evicted).toBe(2);
+  });
+
+  it("serves a frame left behind the window once its producer reports the stream ends on it", () => {
+    const ring = new FrameRing();
+    for (const k of [297, 298, LAST]) ring.push(makeBitmap(at(k)), at(k), FRAME);
+    ring.setAnchor(10_730_000);
+    expect(ring.selectFrame(10_730_000)).toBeNull();
+    ring.markStreamEnd(at(LAST));
+    expect(ring.selectFrame(10_730_000)?.ptsUs).toBe(at(LAST));
+    ring.setAnchor(12_000_000);
+    expect(ring.selectFrame(12_000_000)?.ptsUs).toBe(at(LAST));
+  });
+
+  it("does not serve a frame a seek left behind the window: it belongs to the old position", () => {
+    // Cold seek from 2 s to 12 s. Frame 75 (2.5 s) is the ring's newest; it
+    // is neither the frame for 12 s nor the stream's last.
+    const ring = new FrameRing();
+    for (let k = 60; k <= 75; k++) ring.push(makeBitmap(at(k)), at(k), FRAME);
+    ring.setAnchor(12_000_000);
+    expect(ring.size()).toBe(1);
+    expect(ring.selectFrame(12_000_000)).toBeNull();
+    expect(ring.frameAt(12_000_000)).toBeNull();
+    expect(ring.fate.serveMissGap).toBe(1);
+  });
+
+  it("holds the session's answer that arrives behind the window, and serves it once the stream's end is reported", () => {
+    // A session asked for a target past the end answers with the last frame,
+    // then reports the end.
+    const ring = new FrameRing();
+    for (let k = 60; k <= 75; k++) ring.push(makeBitmap(at(k)), at(k), FRAME);
+    ring.setAnchor(12_000_000);
+    ring.push(makeBitmap(at(LAST)), at(LAST), FRAME);
+    expect(ring.size()).toBe(1);
+    expect(ring.selectFrame(12_000_000)).toBeNull();
+    ring.markStreamEnd(at(LAST));
+    expect(ring.selectFrame(12_000_000)?.ptsUs).toBe(at(LAST));
+  });
+
+  it("serves the last frame on a ring that held nothing before it (a clip first composited past the end)", () => {
+    const ring = new FrameRing();
+    ring.setAnchor(12_000_000);
+    ring.push(makeBitmap(at(LAST)), at(LAST), FRAME);
+    ring.markStreamEnd(at(LAST));
+    expect(ring.selectFrame(12_000_000)?.ptsUs).toBe(at(LAST));
+  });
+
+  it("serves the stream's last frame for a time past the anchor (a seek composited before the ring is anchored)", () => {
+    // Paused in the picture's last half second: the ring holds the last frame
+    // and the end was reported. The seek into the tail composites at once.
+    const ring = new FrameRing();
+    for (let k = 294; k <= LAST; k++) ring.push(makeBitmap(at(k)), at(k), FRAME);
+    ring.setAnchor(at(294));
+    ring.markStreamEnd(at(LAST));
+    expect(ring.selectFrame(10_700_000)?.ptsUs).toBe(at(LAST));
+  });
+
+  it("redelivered at the same PTS, the last frame replaces the one held", () => {
+    // A backward step inside the tail asks the session again; it re-sends the
+    // frame the ring already holds behind the window, then the end.
+    const ring = new FrameRing();
+    for (const k of [298, LAST]) ring.push(makeBitmap(at(k)), at(k), FRAME);
+    ring.setAnchor(10_600_000);
+    const again = makeBitmap(at(LAST));
+    ring.push(again, at(LAST), FRAME);
+    ring.markStreamEnd(at(LAST));
+    expect(ring.size()).toBe(1);
+    expect(ring.frameAt(10_600_000)).toBe(again);
+  });
+
+  it("does not serve a frame still in flight from before a jump, though it is the newest", () => {
+    // A forward jump of under a second keeps the session's request id, so
+    // frames it sent for the old position still land after the anchor moved.
+    const ring = new FrameRing();
+    for (let k = 60; k <= 66; k++) ring.push(makeBitmap(at(k)), at(k), FRAME); // 2.0 … 2.2 s
+    ring.setAnchor(2_900_000);
+    ring.push(makeBitmap(at(67)), at(67), FRAME); // 2.23 s, behind 2.4 s
+    expect(ring.lastPtsUs()).toBe(at(67));
+    expect(ring.selectFrame(2_900_000)).toBeNull();
+  });
+
+  it("does not serve a frame decoded only as a reference on the way to the target", () => {
+    // WebCodecs outputs the GOP prefix. Each prefix frame behind the window
+    // is the ring's newest when it lands; serving it would roll the picture
+    // through the prefix before the target arrives.
+    const ring = new FrameRing();
+    ring.setAnchor(9_000_000);
+    for (let k = 240; k <= 253; k++) {
+      ring.push(makeBitmap(at(k)), at(k), FRAME); // 8.0 … 8.43 s, behind 8.5 s
+      expect(ring.selectFrame(9_000_000)).toBeNull();
+    }
+    ring.push(makeBitmap(at(255)), at(255), FRAME); // 8.5 s: inside the window
+    expect(ring.selectFrame(9_000_000)?.ptsUs).toBe(at(255));
+    expect(ring.size()).toBe(1);
+  });
+
+  it("a newer answer displaces a frame held behind the window, so a later answer is never shadowed", () => {
+    // The first answered frame can start 1 µs after the target. The stale
+    // frame held behind the window would otherwise be "the newest at or
+    // before" the target.
+    const ring = new FrameRing();
+    for (let k = 60; k <= 75; k++) ring.push(makeBitmap(at(k)), at(k), FRAME);
+    ring.setAnchor(5_000_000);
+    ring.push(makeBitmap(5_000_001), 5_000_001, FRAME);
+    expect(ring.size()).toBe(1);
+    expect(ring.selectFrame(5_000_000)?.ptsUs).toBe(5_000_001);
+  });
+
+  it("refuses an output older than the frame it holds, as before", () => {
+    const ring = new FrameRing();
+    ring.setAnchor(12_000_000);
+    ring.push(makeBitmap(at(LAST)), at(LAST), FRAME);
+    ring.push(makeBitmap(at(298)), at(298), FRAME);
+    expect(ring.size()).toBe(1);
+    expect(ring.lastPtsUs()).toBe(at(LAST));
+  });
+
+  it("evicts as before during playback: behind frames go once a newer frame is held", () => {
+    const ring = new FrameRing();
+    for (let k = 0; k < 60; k++) ring.push(makeBitmap(at(k)), at(k), FRAME);
+    ring.setAnchor(1_500_000);
+    expect(ring.firstPtsUs()).toBe(at(30)); // the first frame ending after 1.0 s
+  });
+
+  it("is a ring like any other once the anchor returns: a backward seek past the held frame is stranded", () => {
+    const ring = new FrameRing();
+    for (const k of [297, 298, LAST]) ring.push(makeBitmap(at(k)), at(k), FRAME);
+    ring.setAnchor(10_730_000);
+    expect(ring.strandedAheadOf(9_766_667)).toBe(true);
   });
 });
 
@@ -242,8 +409,10 @@ describe("pushCount", () => {
   it("counts accepted pushes and ignores dropped-behind ones", () => {
     const ring = new FrameRing();
     ring.setAnchor(10_000_000);
-    // Ends before anchor - lookbehind (10s - 0.5s) → the drop path.
+    // Both end before anchor - lookbehind (10s - 0.5s): neither is decode
+    // throughput, though the ring holds the newer one.
     ring.push(makeBitmap(0), 0, 33_333);
+    ring.push(makeBitmap(1_000_000), 1_000_000, 33_333);
     expect(ring.pushCount).toBe(0);
     ring.push(makeBitmap(10_000_000), 10_000_000, 33_333);
     ring.push(makeBitmap(10_033_333), 10_033_333, 33_333);
@@ -254,9 +423,10 @@ describe("pushCount", () => {
     const ring = new FrameRing();
     ring.push(makeBitmap(0), 0, 33_333);
     ring.push(makeBitmap(33_333), 33_333, 33_333);
-    ring.setAnchor(5_000_000); // evicts both
-    expect(ring.size()).toBe(0);
-    expect(ring.pushCount).toBe(2);
+    ring.push(makeBitmap(66_667), 66_667, 33_333);
+    ring.setAnchor(5_000_000); // evicts all but the newest
+    expect(ring.fate.evicted).toBe(2);
+    expect(ring.pushCount).toBe(3);
   });
 });
 
@@ -475,10 +645,11 @@ describe("FrameRing byte budget", () => {
     const ring = new FrameRing();
     push4k(ring, 5);
     expect(ring.retainedBytes).toBe(5 * BYTES_4K);
-    // Anchor past everything: all five fall outside the lookbehind window.
+    // Anchor past everything: all five fall outside the lookbehind window,
+    // and only the newest stays.
     ring.setAnchor(10_000_000);
-    expect(ring.size()).toBe(0);
-    expect(ring.retainedBytes).toBe(0);
+    expect(ring.size()).toBe(1);
+    expect(ring.retainedBytes).toBe(BYTES_4K);
     push4k(ring, 3);
     ring.flush();
     expect(ring.retainedBytes).toBe(0);
@@ -512,13 +683,22 @@ describe("FrameRing.fate", () => {
     // prefix frame older than `anchor - lookbehind` lands here. The producer
     // counts all of them as delivered, the ring holds none, and before this
     // counter existed the discard left no trace anywhere.
+    // The ring holds the newest such frame (it may be the stream's last), but
+    // it still counts as stale on arrival: the churn signature must not
+    // depend on which prefix frame happened to land last.
     const ring = new FrameRing();
     ring.setAnchor(10_000_000);
     ring.push(makeBitmap(0), 0, 33_333);
     ring.push(makeBitmap(1_000_000), 1_000_000, 33_333);
-    expect(ring.fate.staleDropped).toBe(2);
+    ring.push(makeBitmap(500_000), 500_000, 33_333); // older than the one held
+    expect(ring.fate.staleDropped).toBe(3);
     expect(ring.fate.pushed).toBe(0);
-    expect(ring.size()).toBe(0);
+    expect(ring.size()).toBe(1);
+    // Displaced by a frame inside the window, the held one is not counted again.
+    ring.push(makeBitmap(10_000_000), 10_000_000, 33_333);
+    expect(ring.size()).toBe(1);
+    expect(ring.fate.evicted).toBe(0);
+    expect(ring.fate.pushed).toBe(ring.size() + ring.fate.evicted + ring.fate.flushed);
   });
 
   it("separates evicted frames that were painted from those that never were", () => {
@@ -526,8 +706,10 @@ describe("FrameRing.fate", () => {
     pushFrames(ring, 4, 33_333, 30);
     // Paint the second frame only.
     expect(ring.selectFrame(33_333)).not.toBeNull();
-    // Anchor past everything → all four leave by the time window.
+    // Anchor past everything: the three older frames leave by the time
+    // window, the newest once a newer frame is held.
     ring.setAnchor(10_000_000);
+    ring.push(makeBitmap(10_000_000), 10_000_000, 33_333);
     expect(ring.fate.evicted).toBe(4);
     expect(ring.fate.evictedUnserved).toBe(3);
   });
@@ -556,6 +738,7 @@ describe("FrameRing.fate", () => {
     ring.setAnchor(900_000); // lookbehind 0.5 s → evicts everything ending ≤ 400ms
     ring.push(makeBitmap(700_000), 700_000, 33_333);
     ring.flush();
+    ring.setAnchor(0); // the seek the flush was for
     pushFrames(ring, 5, 33_333, 30);
     const f = ring.fate;
     // Both removal paths must have fired, or the identity is vacuous on one arm.
@@ -629,6 +812,7 @@ describe("FrameRing.fate", () => {
     expect(ring.containsPts(33_333)).toBe(true);
     expect(ring.fate.serveHit).toBe(0);
     ring.setAnchor(10_000_000);
+    ring.push(makeBitmap(10_000_000), 10_000_000, 33_333);
     expect(ring.fate.evictedUnserved).toBe(3);
   });
 });

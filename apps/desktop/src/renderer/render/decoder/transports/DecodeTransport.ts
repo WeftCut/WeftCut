@@ -38,6 +38,11 @@ export interface DecodeTransport {
   /// recoverable.
   onError(cb: (reason: string) => void): void;
   onEof(cb: () => void): void;
+  /// The stream ends on the frame with this PTS: no later frame exists, so it
+  /// is the frame for every later time. Unlike `onEof`, it stops nothing.
+  /// Only a transport that can name that frame implements it (SW: the
+  /// session's `end` follows its last frame in band).
+  onStreamEnd?(cb: (lastPtsUs: number) => void): void;
   /// Begins teardown. GPU transports resolve only after main has closed the
   /// native session and released its admission lease; callers that intend to
   /// open a replacement session must await it. Other call sites may ignore the

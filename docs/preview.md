@@ -57,15 +57,38 @@ because trimming it re-seeks long-GOP sources (`FrameRing.ts`). WebCodecs
 frames are stored as `ImageBitmap` snapshots
 ([ADR 0004](adr/0004-imagebitmap-snapshot-frame-ring.md)).
 
+The frame for a source time t is the frame with the greatest PTS at or before
+t, as the export defines it (`ExportFrameStore`). A picture clip runs past its
+last video frame when the file's audio is longer, and there the frame is the
+last one, however the playhead got there:
+
+- **The ring keeps its newest frame.** Age never drops it; a newer frame
+  replaces it. A ring therefore holds at most one frame behind its window,
+  which costs one frame of memory per ring.
+- **It shows that frame only once the producer reports it as the last.** A
+  frame behind the window is otherwise the newest frame a seek left behind,
+  a GOP-prefix frame WebCodecs outputs on its way to a target, or a frame
+  still in flight from before a jump. The software lane reports the newest
+  frame of the current request when its session sends `end`, which follows
+  the stream's last frame in band. The WebCodecs source reports the run's
+  newest output once its end-of-stream flush resolves. The hardware lane
+  reports nothing yet.
+- **A seek does not show the pre-seek ring.** A seek is composited before the
+  ring is re-anchored (see [Scrub](#scrub)). A time more than 100 ms past the
+  anchor takes only a frame that covers it, or the stream's last frame, so
+  the clip keeps its previous picture until the session answers.
+
 Sources are never loaded whole. mediabunny reads through `MediaRangeSource`,
 a `CustomSource` over `weftcut-media://` HTTP Range requests (see
 [`render.md`](render.md#byte-handling)).
 
 - **GOP crossings do not reset the decoder.** During continuous play the pump
   sends the next IDR into the same `VideoDecoder`, and the ring continues. A
-  reset happens only on a backward seek outside the ring, or a forward jump
-  far past the pump frontier. An unconditional reset at every GOP boundary
-  measured a ~400 ms stall per boundary (`PacketPump.ts`).
+  reset happens only on a backward seek outside the ring, a forward jump far
+  past the pump frontier, or a target behind the frontier once the decoder
+  has drained at the end of the stream with nothing in its ring. An
+  unconditional reset at every GOP boundary measured a ~400 ms stall per
+  boundary (`PacketPump.ts`).
 - **Idle and failure.** A handle with no use for 5 s is disposed and rebuilt
   on the next request. `decoderFallback.ts` handles hardware failures: a
   zero-output first-frame error reconfigures the decoder with
@@ -262,8 +285,9 @@ Export uses the same Automatic/Standard/Lite vocabulary through
   session with a terminal `error`, which reaches `SwTransport.onError` and the
   failure table like a GPU error. A failed seek or decode is a non-terminal
   `error`: native logs it and the next request seeks again; the renderer does
-  not act on it. The `end` of the material is not reported, because the
-  native cursor already absorbs requests past it.
+  not act on it. The `end` of the material stops no requests, because the
+  native cursor already absorbs requests past it. It names the stream's last
+  frame to the ring ([Decode](#decode)).
 - **Software requests continue; they do not re-seek.** The native session
   keeps a cursor between requests. A target moving forward continues the same
   pass. Only a backward move, or a jump more than 1 s past the frontier,
@@ -271,6 +295,10 @@ Export uses the same Automatic/Standard/Lite vocabulary through
   every request cost 137× decode amplification on a 240-frame GOP. The
   renderer requests a refill only when forward coverage drops below 150 ms
   (`REFILL_LOOKAHEAD_US`), and not while `FrameRing.isLookaheadFull()`.
+- **A target past the last frame gets the last frame.** The walk to the end
+  already decoded it, so it goes out once, before `end`, at no extra decode.
+  Later ticks past the end stay quiet. An index-less container (MPEG-PS/TS)
+  whose seek lands past its last frame decodes nothing, and gets only `end`.
 - **Software delivery uses leases.** A session has at most 8 frames and
   32 MiB in flight (`WINDOW_FRAMES`, `WINDOW_BYTES` in
   `preview_sw/session.rs`); one oversized frame may travel alone. Each frame

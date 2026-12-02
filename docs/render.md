@@ -164,7 +164,8 @@ of one source share a refcounted `SourceMedia` (mediabunny `Input` +
   handle once to `prefer-software`; `"Codec reclaimed due to inactivity"`
   nulls the decoder, logs once, and rebuilds lazily.
 - `FrameRing` keeps 1 s lookahead / 0.5 s lookbehind (with a 10-frame
-  lookahead floor and a byte budget, `frameRingBudget.ts`).
+  lookahead floor and a byte budget, `frameRingBudget.ts`), and never drops
+  its newest frame for age alone ([preview.md § Decode](preview.md#decode)).
 - The ring stores `ImageBitmap` snapshots, not `VideoFrame`s: `SourceHandle`
   runs `createImageBitmap(frame)` and closes the frame, returning the hardware
   decoder's pool slot. Holding `VideoFrame`s would pin the pool (~13 slots)
