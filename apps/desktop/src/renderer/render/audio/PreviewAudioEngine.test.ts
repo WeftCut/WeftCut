@@ -564,6 +564,31 @@ describe("session-owned preview audio transport", () => {
     engine.dispose();
   });
 
+  it("ignores muted retimed Audio layers and toggles preparation on mute changes", async () => {
+    const { engine: unused, graph, summary, layer } = setup();
+    unused.dispose();
+    if (layer.params.kind !== "Audio") throw new Error("audio fixture");
+    layer.params.time_map = { kind: "Affine", rate: { num: 2, den: 1 } };
+    layer.params.mute = true;
+    const prepare = vi.fn(async () => []);
+    const engine = new PreviewAudioEngine(graph, () => "source.vconf", prepare);
+    try {
+      engine.setProject(summary, ROOT_ID);
+      await settle();
+      expect(prepare).not.toHaveBeenCalled();
+
+      const unmuted = structuredClone(summary);
+      const p = unmuted.compositions[ROOT_ID]!.tracks[0]!.layers[0]!.params;
+      if (p.kind !== "Audio") throw new Error("audio fixture");
+      p.mute = false;
+      engine.setProject(unmuted, ROOT_ID);
+      await settle();
+      expect(prepare).toHaveBeenCalledOnce();
+    } finally {
+      engine.dispose();
+    }
+  });
+
   it("reports a genuine DOMException with its name/message and retries on Play", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     reads.failRead = true;

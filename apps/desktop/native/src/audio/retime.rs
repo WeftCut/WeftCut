@@ -28,15 +28,22 @@ pub struct Stem {
 }
 
 pub fn needed(project: &Project) -> bool {
+    let any_solo = super::mix::any_role_solo(project.audio_roles.values());
+    let is_retimed = |t: &TimingFields| t.rate() != 1.0 || t.source_phase.is_some();
     project.compositions.values().any(|c| {
-        c.tracks.iter().any(|t| {
-            t.layers.iter().any(|l| match &l.params {
-                LayerParams::Audio(p) => p.timing.rate() != 1.0 || p.timing.source_phase.is_some(),
-                LayerParams::CompositionRef(p) => {
-                    p.timing.rate() != 1.0 || p.timing.source_phase.is_some()
-                }
-                _ => false,
-            })
+        c.tracks.iter().filter(|t| t.enabled).any(|t| {
+            t.layers
+                .iter()
+                .filter(|l| l.enabled)
+                .any(|l| match &l.params {
+                    LayerParams::Audio(p) => {
+                        !p.mute
+                            && super::mix::role_audible(&project.role_mix(p.role), any_solo)
+                            && is_retimed(&p.timing)
+                    }
+                    LayerParams::CompositionRef(p) => is_retimed(&p.timing),
+                    _ => false,
+                })
         })
     })
 }
@@ -123,7 +130,9 @@ async fn stretch_window(
     };
     let graph = format!("[0:a]atrim=start={start:.17}:end={end:.17},asetpts=PTS-STARTPTS,{}{delay},apad=whole_len={frames},atrim=end_sample={frames}[out]", rate_filter(timing.rate(), timing.preserve_pitch != Some(false))?);
     let dest = dir.join(format!("retime-{}.vconf", digest(&(2, source, &graph))?));
-    if !crate::cache::cached_ok(&dest) {
+    if crate::cache::cached_ok(&dest) {
+        crate::cache::touch_if_stale(&dest);
+    } else {
         let header = crate::jobs::conform::read_header(source)?;
         if start * 48_000.0 >= header.frame_count as f64 || end_us <= 0.0 {
             // Legal Group overhangs, and an Audio window wholly in its silence,
@@ -139,6 +148,7 @@ async fn stretch_window(
         } else {
             super::fx::render_cancellable(source, &graph, &dest, Some(frames), cancel).await?;
         }
+        crate::cache::notify_resource_cache_write();
     }
     Ok(dest)
 }
@@ -287,7 +297,9 @@ fn composition<'a>(
                 continue;
             };
             let path = dir.join(format!("retime-{signature}-{id}-{}.vconf", role.as_str()));
-            if !crate::cache::cached_ok(&path) {
+            if crate::cache::cached_ok(&path) {
+                crate::cache::touch_if_stale(&path);
+            } else {
                 let plan = MixPlan {
                     window_start_frame: 0,
                     window_end_frame: us_to_frame(comp.duration_us),
@@ -296,6 +308,7 @@ fn composition<'a>(
                 let dest = path.clone();
                 let cancel = cancel.clone();
                 tokio::task::spawn_blocking(move || write_mix(plan, &dest, &cancel)).await??;
+                crate::cache::notify_resource_cache_write();
             }
             stems.push(Stem {
                 role,
@@ -714,5 +727,50 @@ mod tests {
         assert_eq!(unlocked.len(), 1, "the fixture's clip is heard");
         let locked = heard(prepare(&locked, root_id, &HashMap::new()).await.unwrap());
         assert_eq!(locked, unlocked, "locking must not change a retimed stem");
+    }
+
+    #[test]
+    fn needed_ignores_muted_and_disabled_retimed_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("tone.vconf");
+        write_tone(&source);
+        let (mut project, root_id) = tone_group_project(&source, true);
+        let group_id = project
+            .compositions
+            .keys()
+            .copied()
+            .find(|&id| id != root_id)
+            .unwrap();
+        // Replace Group rate with 1.0 so only the leaf Audio layer is retimed.
+        let root_layer = &mut project.compositions.get_mut(&root_id).unwrap().tracks[0].layers[0];
+        if let LayerParams::CompositionRef(r) = &mut root_layer.params {
+            r.timing.time_map = None;
+        }
+        assert!(
+            needed(&project),
+            "enabled unmuted retimed audio needs retime"
+        );
+
+        if let LayerParams::Audio(a) =
+            &mut project.compositions.get_mut(&group_id).unwrap().tracks[0].layers[0].params
+        {
+            a.mute = true;
+        }
+        assert!(
+            !needed(&project),
+            "muted retimed audio does not need retime"
+        );
+
+        if let LayerParams::Audio(a) =
+            &mut project.compositions.get_mut(&group_id).unwrap().tracks[0].layers[0].params
+        {
+            a.mute = false;
+        }
+        project.compositions.get_mut(&group_id).unwrap().tracks[0].layers[0].enabled = false;
+        assert!(!needed(&project), "disabled layer does not need retime");
+
+        project.compositions.get_mut(&group_id).unwrap().tracks[0].layers[0].enabled = true;
+        project.compositions.get_mut(&group_id).unwrap().tracks[0].enabled = false;
+        assert!(!needed(&project), "disabled track does not need retime");
     }
 }

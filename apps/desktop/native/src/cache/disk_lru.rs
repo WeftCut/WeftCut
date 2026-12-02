@@ -1,6 +1,6 @@
 //! Disk-cache LRU sweep + filename-keyed hygiene for the cheap-to-regenerate
 //! derivative dirs: `filmstrip/`, `thumbnails/`, `waveforms/`, plus the
-//! `.fx-*` effect-chain siblings inside `audio/`.
+//! `.fx-*` and `retime-*` siblings inside `audio/`.
 //! Design: `docs/timeline-content-preview.md`.
 //!
 //! The filesystem is the database: a cache read refreshes mtime
@@ -212,9 +212,22 @@ fn is_fx_conform(name: &str) -> bool {
         .is_some_and(|(hash, sig)| !hash.is_empty() && !sig.is_empty())
 }
 
-/// `audio/`: only the `.fx-*` siblings are LRU units, and only their `.tmp`
-/// leftovers are hygiene. Everything else in the dir — the canonical conform
-/// and its own in-progress temp — is left exactly as found.
+/// `retime-{digest}.vconf` — a stretched clip or mixed role stem baked for
+/// retimed playback and export (`audio/retime.rs`). Regenerated from existing
+/// conforms, while every timeline edit mints a fresh stem signature.
+fn is_retime_vconf(name: &str) -> bool {
+    name.strip_prefix("retime-")
+        .and_then(|rest| rest.strip_suffix(".vconf"))
+        .is_some_and(|key| !key.is_empty())
+}
+
+fn is_evictable_audio(name: &str) -> bool {
+    is_fx_conform(name) || is_retime_vconf(name)
+}
+
+/// `audio/`: `.fx-*` conform siblings and `retime-*.vconf` stems are LRU units,
+/// and only their `.tmp` leftovers are hygiene. Everything else in the dir —
+/// the canonical conform and its own in-progress temp — is left exactly as found.
 fn collect_audio_fx(dir: &Path, now: SystemTime, report: &mut SweepReport, units: &mut Vec<Unit>) {
     for entry in read_dir_entries(dir) {
         let Ok(meta) = entry.metadata() else { continue };
@@ -225,12 +238,12 @@ fn collect_audio_fx(dir: &Path, now: SystemTime, report: &mut SweepReport, units
         let path = entry.path();
         match name.strip_suffix(".tmp") {
             Some(promoted) => {
-                if is_fx_conform(promoted) {
+                if is_evictable_audio(promoted) {
                     delete_if_aged_tmp(&path, &meta, now, report);
                 }
             }
             None => {
-                if is_fx_conform(&name) {
+                if is_evictable_audio(&name) {
                     units.push(file_unit(path, &meta));
                 }
             }
@@ -680,6 +693,50 @@ mod tests {
         assert!(!aged.exists(), "interrupted-bake leftover");
         assert!(fresh.exists(), "a mid-write bake is protected by the floor");
         assert!(raw.exists(), "the conform job's temp is not swept here");
+    }
+
+    #[test]
+    fn retime_vconf_matcher_accepts_only_retime_stems() {
+        assert!(is_retime_vconf("retime-abcdef.vconf"));
+        assert!(is_retime_vconf("retime-sig-comp-dialogue.vconf"));
+        assert!(!is_retime_vconf("retime-.vconf"), "empty key");
+        assert!(!is_retime_vconf("aaa.conform"), "canonical conform");
+        assert!(!is_retime_vconf("retime-abcdef.conform"));
+        assert!(!is_retime_vconf("other.vconf"));
+    }
+
+    #[test]
+    fn retime_vconfs_are_lru_units_and_aged_tmps_are_hygiene() {
+        let (_tmp, l) = layout();
+        let now = SystemTime::now();
+        let old_stem = l
+            .audio_conform_dir()
+            .join("retime-oldsig-comp-dialogue.vconf");
+        let new_stem = l
+            .audio_conform_dir()
+            .join("retime-newsig-comp-dialogue.vconf");
+        let aged_tmp = temp_path(&l.audio_conform_dir().join("retime-aborted.vconf"));
+        let raw_conform = l.audio_conform("aaa");
+        for p in [&old_stem, &new_stem, &raw_conform] {
+            fs::write(p, vec![0u8; 400]).unwrap();
+        }
+        fs::write(&aged_tmp, b"aborted").unwrap();
+        set_mtime(&old_stem, hours_ago(now, 5));
+        set_mtime(&new_stem, now);
+        set_mtime(&raw_conform, hours_ago(now, 10));
+        set_mtime(&aged_tmp, older_than_the_tmp_floor(now));
+
+        // Budget 500 B: aged tmp goes unconditionally, oldest retime stem (400 B)
+        // evicts to fit <= 450 B low water, newest stem and raw conform remain.
+        let report = sweep(&l, 500, now);
+        assert!(!aged_tmp.exists(), "aged retime temp swept by hygiene");
+        assert!(
+            !old_stem.exists(),
+            "oldest retime stem evicted under budget"
+        );
+        assert!(new_stem.exists(), "newest retime stem stays");
+        assert!(raw_conform.exists(), "canonical conform never evicted");
+        assert_eq!(report.units_deleted, 2);
     }
 
     #[test]
