@@ -84,17 +84,7 @@ export class ExportFrameStore implements FrameStore {
     // streams can reorder. Sort defensively — cost is negligible for
     // chunk-sized stores (~60 entries).
     this.entries.sort((a, b) => a.ptsUs - b.ptsUs);
-    if (this.waiters.length > 0) {
-      const stillWaiting: typeof this.waiters = [];
-      for (const w of this.waiters) {
-        if (this.isReadyFor(w.tUs)) {
-          w.resolve();
-        } else {
-          stillWaiting.push(w);
-        }
-      }
-      this.waiters = stillWaiting;
-    }
+    this.settleWaiters();
     this.freeBehindWaiters();
   }
 
@@ -131,10 +121,12 @@ export class ExportFrameStore implements FrameStore {
 
   /// Await until the greatest presentation PTS at/before `tUs` is final: an
   /// exact PTS is held, a strictly later PTS proves ordering, or EOS completed.
-  /// Producer→consumer sync point for the export Worker.
+  /// Rejects if EOS completed with no frame held. Producer→consumer sync point
+  /// for the export Worker.
   waitForPts(tUs: number): Promise<void> {
     if (this.failure) return Promise.reject(new Error(this.failure));
     if (this.isReadyFor(tUs)) return Promise.resolve();
+    if (this.drainedEmpty()) return Promise.reject(noFrameError(tUs));
     const p = new Promise<void>((resolve, reject) => {
       this.waiters.push({ tUs, resolve, reject });
     });
@@ -154,16 +146,7 @@ export class ExportFrameStore implements FrameStore {
   /// proof frame was included in the decode range.
   completeRange(aUs: number, bUs: number): void {
     this.completedRange = { aUs, bUs };
-    if (this.waiters.length === 0) return;
-    const stillWaiting: typeof this.waiters = [];
-    for (const w of this.waiters) {
-      if (this.isReadyFor(w.tUs)) {
-        w.resolve();
-      } else {
-        stillWaiting.push(w);
-      }
-    }
-    this.waiters = stillWaiting;
+    this.settleWaiters();
   }
 
   /// The end-of-stream `decoder.flush()` was issued. Kept as an explicit phase
@@ -182,16 +165,33 @@ export class ExportFrameStore implements FrameStore {
   /// corruption across the export tail).
   finishEosDrain(): void {
     this.ended = true;
+    this.settleWaiters();
+  }
+
+  /// Resolve the waiters whose frame is now final, and reject them all once
+  /// the drained source left nothing to select (`drainedEmpty`).
+  private settleWaiters(): void {
     if (this.waiters.length === 0) return;
     const stillWaiting: typeof this.waiters = [];
     for (const w of this.waiters) {
       if (this.isReadyFor(w.tUs)) {
         w.resolve();
+      } else if (this.drainedEmpty()) {
+        w.reject(noFrameError(w.tUs));
       } else {
         stillWaiting.push(w);
       }
     }
     this.waiters = stillWaiting;
+  }
+
+  /// The source drained without one frame in this decode generation, so no
+  /// wait can ever resolve. A session answers a range past the last frame with
+  /// that frame, so this means the stream has no decodable video frame at or
+  /// before the target. Derived, not latched: a re-seek (`flush` /
+  /// `clearEosDrain`) re-arms waiting.
+  private drainedEmpty(): boolean {
+    return this.ended && this.entries.length === 0;
   }
 
   /// A re-seek (backward clip-reuse jump / decoder rebuild) makes new frames
@@ -341,6 +341,10 @@ export class ExportFrameStore implements FrameStore {
     this.fail('Export decode session disposed');
     this.flush();
   }
+}
+
+function noFrameError(tUs: number): Error {
+  return new Error(`The source video ended without a frame at or before ${Math.round(tUs)} µs: it has no decodable video frame there.`);
 }
 
 export class ExportSourceHandle implements ExportDecodeSession {

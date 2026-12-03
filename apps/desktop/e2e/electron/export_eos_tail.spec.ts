@@ -1,9 +1,17 @@
 import { test, expect } from '@playwright/test'
 import { existsSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { analyze } from '../lib/analyze.mjs'
-import { launchApp, newProject, driveExport, tmpDir, exportSsimFloor } from './helpers/driver'
+import {
+  launchApp,
+  newProject,
+  driveExport,
+  tmpDir,
+  exportSsimFloor,
+  DECODE_COMPONENT_PRESENT,
+} from './helpers/driver'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const MEDIA_DIR = process.env.WEFTCUT_TEST_MEDIA || path.resolve(__dirname, '../fixtures/media')
@@ -50,6 +58,85 @@ test('EOS-tail export completes and keeps the drained tail frame-aligned (Electr
     const lowSsim = report.samples.filter((s: any) => s.ssim < SSIM_FLOOR)
     expect(lowSsim, JSON.stringify(lowSsim)).toHaveLength(0)
     expect(report.pass).toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
+/// How many video frames `file` has, counted from its packets.
+function videoFrameCount(file: string): number {
+  const r = spawnSync(process.env.FFPROBE || 'ffprobe', [
+    '-v', 'error', '-select_streams', 'v:0', '-count_packets',
+    '-show_entries', 'stream=nb_read_packets', '-of', 'csv=p=0', file,
+  ], { encoding: 'utf8', timeout: 60_000 })
+  if (r.status !== 0) throw new Error(`ffprobe failed on ${file}: ${r.error?.message ?? r.stderr}`)
+  return Number(r.stdout.trim())
+}
+
+// The picture clip is as long as the audio (11 s), so its last second lies past
+// the last video frame. An export of that second alone opens its native session
+// on a range that starts past the last frame. The frame for every time there is
+// the last one; a session that sent none left the export waiting forever.
+test('a tail-only export on the native lane holds the last video frame (Electron)', async () => {
+  test.skip(!existsSync(SOURCE), `source media not found at ${SOURCE} (set WEFTCUT_TEST_MEDIA)`)
+  test.skip(
+    process.env.WEFTCUT_DECODE_E2E !== '1',
+    'the native export lane is local-only (needs the native-decode component + a VITE_WEFTCUT_E2E=1 build); set WEFTCUT_DECODE_E2E=1 to run',
+  )
+  test.skip(!DECODE_COMPONENT_PRESENT, 'native-decode component not built; the ffmpeg pin cannot open a session')
+  // Cost bound only (estimated, no green run measured yet): one launch, a
+  // 21-frame export, and two 21-candidate analyzer scans. driveExport's stall
+  // probe is the failure detector for the hang this gate exists for.
+  test.setTimeout(300_000)
+  const PROJECT_PARENT = tmpDir('weftcut-e2e-eostail-only-proj-')
+  const outDir = tmpDir('weftcut-e2e-eostail-only-out-')
+  const OUTPUT = path.join(outDir, 'tail-only.mp4')
+
+  // The reference: the source's last 21 frames, losslessly. Its index 20 is
+  // the source's last frame.
+  const last = videoFrameCount(SOURCE) - 1
+  const reference = path.join(outDir, 'reference.mp4')
+  const trimmed = spawnSync(process.env.FFMPEG || 'ffmpeg', [
+    '-v', 'error', '-i', SOURCE,
+    '-vf', `trim=start_frame=${last - 20}:end_frame=${last + 1},setpts=PTS-STARTPTS`,
+    '-an', '-c:v', 'libx264', '-crf', '0', reference,
+  ], { encoding: 'utf8' })
+  expect(trimmed.status, trimmed.stderr).toBe(0)
+
+  const { app, page } = await launchApp()
+  try {
+    await newProject(page, {
+      parentFolder: PROJECT_PARENT,
+      name: 'e2e-eostail-only-' + Date.now(),
+      canvas: { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1 },
+    })
+    const r = await driveExport(page, {
+      mediaAbsPath: SOURCE,
+      outputAbsPath: OUTPUT,
+      // The fixture is H.264, which `auto` decodes with WebCodecs: pin the
+      // native session, the lane that sent no frame for such a range.
+      settings: { decodeEngine: 'ffmpeg' },
+      range: { startUs: 10_300_000, endUs: 11_000_000 },
+    })
+    if (!r.done.ok) throw new Error('exportClip failed: ' + r.done.error)
+
+    const perf = (await page.evaluate(() => (window as any).__weftcutExportPerf ?? null)) as
+      | { totalFrames: number; nativeHandles: number }
+      | null
+    expect(perf, '__weftcutExportPerf must be set after export (E2E build)').not.toBeNull()
+    expect(perf!.nativeHandles, 'the native session decoded the clip').toBeGreaterThanOrEqual(1)
+    expect(perf!.totalFrames, 'the range plans frames past index 10').toBeGreaterThan(10)
+
+    // The analyzer searches the reference around each sample's own index, up to
+    // the reference's last frame: output 0 against all 21 reference frames,
+    // output 10 against reference 0..20.
+    for (const [sample, window] of [[0, 20], [10, 10]] as const) {
+      const report = analyze({ output: OUTPUT, source: reference, samples: [sample], window })
+      expect(
+        report.samples[0].best_match_index,
+        `output ${sample} best-matches the source's last frame (reference 20)`,
+      ).toBe(20)
+    }
   } finally {
     await app.close()
   }

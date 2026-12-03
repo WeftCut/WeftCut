@@ -20,15 +20,15 @@ describe("decideReset", () => {
   it.each([
     {
       name: "continuous forward play (frontier ahead of playhead)",
-      input: { targetUs: 500_000, lastDecodedPtsUs: 900_000, ringFirstPtsUs: 0 },
+      input: { targetUs: 500_000, lastDecodedPtsUs: 900_000, ringFirstPtsUs: 0, drainedAtEnd: false },
     },
     {
       name: "forward GOP-crossing (the new GOP flows in-stream)",
-      input: { targetUs: 1_100_000, lastDecodedPtsUs: 1_400_000, ringFirstPtsUs: 600_000 },
+      input: { targetUs: 1_100_000, lastDecodedPtsUs: 1_400_000, ringFirstPtsUs: 600_000, drainedAtEnd: false },
     },
     {
       name: "paused lookahead-fill (frontier filled far past a held playhead)",
-      input: { targetUs: 500_000, lastDecodedPtsUs: 1_400_000, ringFirstPtsUs: 0 },
+      input: { targetUs: 500_000, lastDecodedPtsUs: 1_400_000, ringFirstPtsUs: 0, drainedAtEnd: false },
     },
   ])("$name: no reset", ({ input }) => {
     expect(decideReset(input)).toBe(false);
@@ -37,21 +37,34 @@ describe("decideReset", () => {
   it("far-forward seek: reset (target > one lookahead window past frontier)", () => {
     // jump to 5s while the frontier is at 1s → 4s gap > 1s window.
     expect(
-      decideReset({ targetUs: 5_000_000, lastDecodedPtsUs: 1_000_000, ringFirstPtsUs: 500_000 }),
+      decideReset({ targetUs: 5_000_000, lastDecodedPtsUs: 1_000_000, ringFirstPtsUs: 500_000, drainedAtEnd: false }),
     ).toBe(true);
   });
 
   it("backward beyond ring: reset (target older than oldest cached frame)", () => {
     // seek back to 100ms; lookbehind only still holds from 600ms.
     expect(
-      decideReset({ targetUs: 100_000, lastDecodedPtsUs: 1_500_000, ringFirstPtsUs: 600_000 }),
+      decideReset({ targetUs: 100_000, lastDecodedPtsUs: 1_500_000, ringFirstPtsUs: 600_000, drainedAtEnd: false }),
     ).toBe(true);
   });
 
-  it("backward check is skipped when the ring is empty", () => {
-    // ringFirstPtsUs null → only the far-forward arm can fire.
+  it("backward check is skipped when the ring is empty and the decoder has not drained", () => {
+    // ringFirstPtsUs null right after a seek: the outputs are still on their
+    // way, so only the far-forward arm can fire.
     expect(
-      decideReset({ targetUs: 100_000, lastDecodedPtsUs: 200_000, ringFirstPtsUs: null }),
+      decideReset({ targetUs: 100_000, lastDecodedPtsUs: 200_000, ringFirstPtsUs: null, drainedAtEnd: false }),
+    ).toBe(false);
+  });
+
+  it("drained at the end of the stream with an empty ring: a target behind the frontier resets", () => {
+    // Nothing is on its way and the pump only moves forward, so without a
+    // reset this target is never decoded.
+    expect(
+      decideReset({ targetUs: 100_000, lastDecodedPtsUs: 200_000, ringFirstPtsUs: null, drainedAtEnd: true }),
+    ).toBe(true);
+    // Past the frontier there is nothing to decode.
+    expect(
+      decideReset({ targetUs: 300_000, lastDecodedPtsUs: 200_000, ringFirstPtsUs: null, drainedAtEnd: true }),
     ).toBe(false);
   });
 });
@@ -206,6 +219,29 @@ class GatedSink implements PumpPacketSink {
   release(pkt: PumpPacket | null): void {
     const r = this.pending.shift();
     if (r) r(pkt);
+  }
+}
+
+/// A finite source at 30 fps with a key every `gopFrames`, ending with frame
+/// `lastFrame`.
+class EndingSink implements PumpPacketSink {
+  getKeyCalls: number[] = [];
+
+  constructor(private readonly gopFrames: number, private readonly lastFrame: number) {}
+
+  async getKeyPacket(tsSeconds: number): Promise<PumpPacket | null> {
+    this.getKeyCalls.push(tsSeconds);
+    const frame = Math.min(Math.floor(tsSeconds * 30), this.lastFrame);
+    return makePacket((frame - (frame % this.gopFrames)) / 30);
+  }
+
+  async getFirstPacket(): Promise<PumpPacket | null> {
+    return makePacket(0);
+  }
+
+  async getNextPacket(pkt: PumpPacket): Promise<PumpPacket | null> {
+    const next = Math.round(pkt.timestamp * 30) + 1;
+    return next > this.lastFrame ? null : makePacket(next / 30);
   }
 }
 
@@ -572,6 +608,50 @@ describe("PacketPump", () => {
 
     expect(dec.resets).toBe(0);
     expect(ring.flushes).toBe(0);
+  });
+
+  /// Pump a 10 s source (frames 0…299, a key every 15) from 9.6 s to its end,
+  /// with a ring that keeps nothing. Returns once the decoder has been fed the
+  /// last packet and asked to flush.
+  async function drainToEnd(flush: () => Promise<void>) {
+    const sink = new EndingSink(15, 299);
+    const ring = new FakeRing();
+    const dec = makeFakeDecoder();
+    dec.flush = flush;
+    const pump = new PacketPump({ decoder: dec, packetSink: sink, ring });
+    pump.requestFrameAt(9_600_000);
+    for (let i = 0; i < 40 && dec.decoded.at(-1)?.timestamp !== 299 / 30; i++) {
+      dec.drain(MAX_QUEUE);
+      await tick();
+    }
+    expect(dec.decoded.at(-1)?.timestamp).toBe(299 / 30);
+    return { sink, dec, pump };
+  }
+
+  it("decodes again for a target behind its frontier once it has drained at the end with nothing in the ring", async () => {
+    // The ring can hold nothing for the target (its frames went, or it never
+    // took any), and the decoder has output everything: only a reset reaches
+    // the target. Without one, every later request reads the end again and
+    // the source shows nothing new for the rest of its life.
+    const { sink, dec, pump } = await drainToEnd(() => Promise.resolve());
+    await tick();
+    const before = dec.decoded.length;
+    pump.requestFrameAt(5_000_000);
+    await tick();
+    expect(sink.getKeyCalls.at(-1)).toBe(5);
+    expect(dec.resets).toBe(1);
+    expect(dec.decoded[before]?.timestamp).toBe(5);
+  });
+
+  it("does not reset an empty ring while the end-of-stream flush is still pending", async () => {
+    // Until the flush resolves, the decoder's outputs are on their way to
+    // the ring; a reset then would discard them and start over.
+    const { sink, dec, pump } = await drainToEnd(() => new Promise<void>(() => {}));
+    const lookups = sink.getKeyCalls.length;
+    pump.requestFrameAt(9_700_000);
+    await tick();
+    expect(sink.getKeyCalls).toHaveLength(lookups);
+    expect(dec.resets).toBe(0);
   });
 
   it("dispose during an await drops further decodes", async () => {

@@ -17,7 +17,9 @@ use std::sync::Arc;
 use napi::bindgen_prelude::Buffer;
 
 use crate::carrier::{ByteWindow, DecodeMsg, SessionCtx, SessionRuntime, Sink};
-use crate::preview_sw::decoder::{PlaneColor, SwColorTags, SwFrame, SwOutFormat, SwVideoStream};
+use crate::preview_sw::decoder::{
+    OwedFrame, PlaneColor, SwColorTags, SwFrame, SwOutFormat, SwVideoStream,
+};
 
 /// Default window (frames in flight): bounds a 4K 10-bit export's main-process
 /// frame memory to ~100–200 MB while keeping the decoder far enough ahead of
@@ -33,9 +35,10 @@ pub const DEFAULT_CREDIT_WINDOW: u32 = 6;
 
 /// Largest number of backward re-seek attempts when a container's seek overshoots
 /// the target. Index-less MPEG-PS/TS estimate the seek byte-offset and can land
-/// AFTER the requested time; each retry steps the target back by a growing
-/// margin. The final fallback (seek target 0) decodes from the start — always a
-/// valid at-or-before landing. Mirrors `preview_sw::session::serve_request`.
+/// AFTER the requested time, or at EOF when the target lies past the last
+/// frame; each retry steps the target back by a growing margin (1 s doubling,
+/// so the last lands 32 s before it). The final fallback (seek target 0)
+/// decodes from the start — always a valid at-or-before landing.
 const MAX_SEEK_RETRIES: u32 = 6;
 /// Initial backward step when re-seeking after an overshoot; doubles each retry.
 const SEEK_RETRY_MARGIN_US: i64 = 1_000_000;
@@ -123,7 +126,12 @@ impl RangeState {
 /// Robust seek: land on a keyframe AT/BEFORE `target_us` and return the first
 /// decoded frame there — the initial candidate for the forward scan. `Ok(None)`
 /// means the seek landed at EOF. See [`MAX_SEEK_RETRIES`] for why an overshoot
-/// is retried. Mirrors `preview_sw`'s inline retry.
+/// is retried.
+///
+/// Unlike the preview's twin, a landing at EOF is retried too: a range past
+/// the last frame is answered with that frame ([`serve_range`]), which the
+/// walk can only find from a landing before it. The preview answers such a
+/// target with its `End` alone instead of paying the extra seeks.
 fn robust_seek_and_probe(
     stream: &mut SwVideoStream,
     target_us: i64,
@@ -144,6 +152,17 @@ fn robust_seek_and_probe(
                     continue;
                 }
                 return Ok(Some(f)); // landed at/before target (or can't retry further)
+            }
+            // Past the margins a target can still lie further past the end:
+            // decode from the start rather than answer with no frame.
+            None if seek_target > 0 => {
+                seek_target = if attempt < MAX_SEEK_RETRIES {
+                    (target_us - margin).max(0)
+                } else {
+                    0
+                };
+                margin = margin.saturating_mul(2);
+                attempt += 1;
             }
             None => return Ok(None),
         }
@@ -170,6 +189,9 @@ fn recoverable(message: String) -> DecodeMsg {
 /// interval `[pts, pts+dur)` intersects it (b inclusive — matches the
 /// WebCodecs `ExportFrameStore` half-open containment + `pts <= bUs` feed
 /// cutoff), exactly once, in presentation order, one window lease per frame.
+/// A range the stream ends before reaching gets the stream's last frame
+/// instead, unless an earlier range already delivered it ([`OwedFrame`]): the
+/// consumer's frame for any time past the end.
 ///
 /// Coverage is a plain forward scan because `next_frame` already yields
 /// presentation order (monotonic `pts_us`) — no stop-key packet bookkeeping, no
@@ -217,6 +239,8 @@ fn serve_range(
     }
     state.last_range_a = Some(a);
 
+    // A local, not cursor state: a range is served to its end in this call.
+    let mut owed = OwedFrame::default();
     loop {
         if ctx.cancelled() {
             return;
@@ -227,8 +251,14 @@ fn serve_range(
                 Ok(Some(f)) => f,
                 Ok(None) => {
                     // Internal EOS: the final GOP's trailing frames have already
-                    // been drained + delivered above. Signal end-of-stream, then
-                    // close the range.
+                    // been drained + delivered above, or, when the range starts
+                    // past them, the last one is owed. Signal end-of-stream,
+                    // then close the range.
+                    if let Some(last) = owed.take() {
+                        if !deliver(last, state, window, ctx) {
+                            return;
+                        }
+                    }
                     state.ended = true;
                     ctx.emit(DecodeMsg::End { request_id: None });
                     ctx.emit(mark(a, b));
@@ -252,36 +282,44 @@ fn serve_range(
         }
 
         // Entirely before the range start: decoded only as a reference for later
-        // frames, not part of `[a, b]`. `.max(1)` guards a 0/unknown duration so a
-        // frame at pts ≈ a is never mis-skipped.
-        if frame.pts_us + frame.dur_us.max(1) <= a {
+        // frames, not part of `[a, b]`.
+        if frame.ends_by(a) {
+            owed.passed(frame);
             continue;
         }
 
-        // In range. Take a lease BEFORE emitting so in-flight frames never
-        // exceed the window. A closed window, or a lease granted after cancel,
-        // means teardown: abandon silently.
-        let Some(lease) = window.acquire(frame.data.len()) else {
-            return;
-        };
-        if ctx.cancelled() {
-            window.release(lease);
+        if !deliver(frame, state, window, ctx) {
             return;
         }
-        if frame.pts_us > state.covered_through_us {
-            state.covered_through_us = frame.pts_us;
-        }
-        ctx.emit(DecodeMsg::Bytes {
-            lease,
-            pts_us: frame.pts_us as f64,
-            dur_us: frame.dur_us as f64,
-            width: frame.width,
-            height: frame.height,
-            format: frame.format.into(),
-            data: Buffer::from(frame.data),
-            request_id: None,
-        });
+        owed.sent();
     }
+}
+
+/// Send `frame` under a window lease, taken BEFORE emitting so in-flight frames
+/// never exceed the window. `false`: a closed window, or a lease granted after
+/// cancel, means teardown, and the range is abandoned silently.
+fn deliver(frame: SwFrame, state: &mut RangeState, window: &ByteWindow, ctx: &SessionCtx) -> bool {
+    let Some(lease) = window.acquire(frame.data.len()) else {
+        return false;
+    };
+    if ctx.cancelled() {
+        window.release(lease);
+        return false;
+    }
+    if frame.pts_us > state.covered_through_us {
+        state.covered_through_us = frame.pts_us;
+    }
+    ctx.emit(DecodeMsg::Bytes {
+        lease,
+        pts_us: frame.pts_us as f64,
+        dur_us: frame.dur_us as f64,
+        width: frame.width,
+        height: frame.height,
+        format: frame.format.into(),
+        data: Buffer::from(frame.data),
+        request_id: None,
+    });
+    true
 }
 
 /// The session's loop: serve ranges in FIFO order until close disconnects the
@@ -357,7 +395,8 @@ impl ExportSessions {
     }
 
     /// Ask a session to decode `[a_us, b_us]`. Fire-and-forget: frames and a
-    /// `Mark` (or `End` then `Mark`) follow on the session's sink.
+    /// `Mark` (or `End` then `Mark`) follow on the session's sink. A range past
+    /// the last frame gets that frame, unless an earlier range delivered it.
     pub fn decode_range(&self, session_id: &str, a_us: i64, b_us: i64) -> Result<(), String> {
         self.runtime.send(session_id, DecodeRange { a_us, b_us })
     }
@@ -907,6 +946,110 @@ mod tests {
         );
         drop(c);
         s.close("m").unwrap();
+    }
+
+    /// The ProRes fixture's last frame: the frame for every time past it.
+    const PRORES_LAST_US: i64 = 875_000;
+
+    #[test]
+    fn a_range_past_the_last_frame_delivers_that_frame_then_the_end() {
+        // A clip whose source-in lies past the last video frame (audio longer
+        // than video). The frame for the whole range is the last one; a range
+        // with no frame leaves the export waiting for one.
+        let s = ExportSessions::new();
+        let (_info, got) = open(&s, "pe", PRORES, "NV12", DEFAULT_CREDIT_WINDOW).unwrap();
+        run_range(&s, "pe", 1_500_000, 2_000_000, &got);
+        assert!(wait_for(|| got.lock().unwrap().range_ends == 1));
+        let c = got.lock().unwrap();
+        assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+        assert_eq!(c.pts, vec![PRORES_LAST_US], "events: {:?}", c.events);
+        assert_eq!(
+            c.events,
+            [Event::Frame, Event::End, Event::Mark(1_500_000, 2_000_000)]
+        );
+        drop(c);
+        s.close("pe").unwrap();
+    }
+
+    #[test]
+    fn a_range_past_the_end_of_an_index_less_file_delivers_its_last_frame() {
+        // MPEG-PS has no index: a seek far past its end lands at EOF with no
+        // frame decoded, so the landing alone cannot find the last frame.
+        let s = ExportSessions::new();
+        let (_info, got) = open(&s, "all", MPEG2, "NV12", DEFAULT_CREDIT_WINDOW).unwrap();
+        run_range(&s, "all", 0, 10_000_000, &got);
+        assert!(wait_for(|| got.lock().unwrap().range_ends == 1));
+        let last = *got.lock().unwrap().pts.last().expect("the file has frames");
+        s.close("all").unwrap();
+
+        // Within the seek's backward steps, and further past the end than all
+        // of them.
+        for a in [5_000_000, 40_000_000] {
+            let id = format!("pe{a}");
+            let (_info, got) = open(&s, &id, MPEG2, "NV12", DEFAULT_CREDIT_WINDOW).unwrap();
+            run_range(&s, &id, a, a + 500_000, &got);
+            assert!(wait_for(|| got.lock().unwrap().range_ends == 1));
+            let c = got.lock().unwrap();
+            assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+            assert_eq!(c.pts, vec![last], "range at {a}: events: {:?}", c.events);
+            assert_eq!(c.events[1..], [Event::End, Event::Mark(a, a + 500_000)]);
+            drop(c);
+            s.close(&id).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_forward_range_that_starts_past_the_last_frame_delivers_it() {
+        // A retimed clip (or a source faster than the output) steps more than
+        // a frame between ranges: the next range starts after the frame the
+        // previous one stopped on, and past the last frame. Its frame is still
+        // the last one, not the newest the previous range delivered.
+        let s = ExportSessions::new();
+        let (_info, got) = open(&s, "fw", PRORES, "NV12", DEFAULT_CREDIT_WINDOW).unwrap();
+        run_range(&s, "fw", 0, 700_000, &got);
+        let before = got.lock().unwrap().events.len();
+        run_range(&s, "fw", 1_100_000, 1_500_000, &got);
+        assert!(wait_for(|| got.lock().unwrap().range_ends == 2));
+        let c = got.lock().unwrap();
+        assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+        assert_eq!(
+            c.pts.last(),
+            Some(&PRORES_LAST_US),
+            "events: {:?}",
+            c.events
+        );
+        assert_eq!(
+            c.events[before..],
+            [Event::Frame, Event::End, Event::Mark(1_100_000, 1_500_000)]
+        );
+        drop(c);
+        s.close("fw").unwrap();
+    }
+
+    #[test]
+    fn a_range_into_the_tail_sends_the_last_frame_once_and_a_later_tail_range_only_its_mark() {
+        // The range starts inside the picture: its own walk delivers the last
+        // frame, and nothing follows the End. The next chunk's range lies wholly
+        // in the tail; the consumer still holds the last frame (the store keeps
+        // the lower neighbour), so the drained session owes it nothing again.
+        let s = ExportSessions::new();
+        let (_info, got) = open(&s, "it", PRORES, "NV12", DEFAULT_CREDIT_WINDOW).unwrap();
+        run_range(&s, "it", 500_000, 1_500_000, &got);
+        assert!(wait_for(|| got.lock().unwrap().range_ends == 1));
+        run_range(&s, "it", 1_600_000, 2_000_000, &got);
+        let c = got.lock().unwrap();
+        assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+        assert_eq!(c.pts, vec![500_000, 625_000, 750_000, PRORES_LAST_US]);
+        assert_eq!(
+            c.events[c.pts.len()..],
+            [
+                Event::End,
+                Event::Mark(500_000, 1_500_000),
+                Event::Mark(1_600_000, 2_000_000)
+            ]
+        );
+        drop(c);
+        s.close("it").unwrap();
     }
 
     #[test]

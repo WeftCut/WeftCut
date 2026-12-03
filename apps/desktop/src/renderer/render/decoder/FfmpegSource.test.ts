@@ -33,6 +33,7 @@ function fakeTransport(opts?: { openRejects?: string; disposeRejects?: string; e
   let frameCb: ((b: ImageBitmap, p: number, d: number) => void) | null = null;
   let errorCb: ((r: string) => void) | null = null;
   let eofCb: (() => void) | null = null;
+  let streamEndCb: ((lastPtsUs: number) => void) | null = null;
   return {
     t: {
       open: opts?.openRejects
@@ -45,6 +46,7 @@ function fakeTransport(opts?: { openRejects?: string; disposeRejects?: string; e
       onFrame: (cb) => { frameCb = cb; },
       onError: (cb) => { errorCb = cb; },
       onEof: (cb) => { eofCb = cb; },
+      onStreamEnd: (cb) => { streamEndCb = cb; },
       dispose: opts?.disposeRejects
         ? vi.fn(async () => { throw new Error(opts.disposeRejects); })
         : vi.fn(),
@@ -52,6 +54,7 @@ function fakeTransport(opts?: { openRejects?: string; disposeRejects?: string; e
     emitFrame: (p: number) => frameCb?.({ width: 16, height: 16, close() {} } as unknown as ImageBitmap, p, 33),
     fail: (r: string) => errorCb?.(r),
     finishEof: () => eofCb?.(),
+    finishStream: (lastPtsUs: number) => streamEndCb?.(lastPtsUs),
   };
 }
 
@@ -214,16 +217,60 @@ describe("FfmpegSource — internal HW→SW fallback", () => {
     );
     await src.ensureReady();
 
-    gpu.emitFrame(0);                            // a low-pts frame, still inside the ring
-    expect(src.ring.size()).toBe(1);
+    gpu.emitFrame(0);                            // low-pts frames, still inside the ring
+    gpu.emitFrame(33_333);
+    expect(src.ring.size()).toBe(2);
 
     gpu.finishEof();                             // transport signals end-of-stream
     // Default lookbehind is 500_000us; a target far past that should evict
-    // the frame at pts 0 via setAnchor, even though eof gates the IPC nudge.
+    // the older frame via setAnchor, even though eof gates the IPC nudge.
+    // The newest stays: past the end it is the frame for later times.
     await src.requestFrameAt(2_000_000);
 
     expect(gpu.t.requestFrameAt).toHaveBeenCalledTimes(0); // still gated post-eof
-    expect(src.ring.size()).toBe(0);                       // but the anchor still advanced and evicted
+    expect(src.ring.fate.evicted).toBe(1);                 // but the anchor still advanced and evicted
+    expect(src.ring.firstPtsUs()).toBe(33_333);
+  });
+
+  it("serves the last frame once the session reports the stream ends on it, and keeps requesting", async () => {
+    // The session answers a target past the stream's last frame with that
+    // frame, then its end. The ring must serve that frame from behind its
+    // window; the end must not gate requests as an eof does.
+    const sw = fakeTransport();
+    const src = new FfmpegSource(
+      { layerId: "L", mediaId: "m", sourcePath: "C:/x.mp4", sourceColor: HD, codec: "h264", pixFmt: "yuv420p", componentAvailable: true },
+      { makeSw: () => sw.t, pickLane: async () => ({ lane: "software" as const, hwLane: null, device: null }) },
+    );
+    await src.ensureReady();
+    await src.requestFrameAt(12_000_000);
+    expect(sw.t.requestFrameAt).toHaveBeenLastCalledWith(12_000_000);
+    sw.emitFrame(9_966_667); // the last frame, ending at 10 s
+    sw.finishStream(9_966_667);
+    expect(src.ring.selectFrame(12_000_000)?.ptsUs).toBe(9_966_667);
+    await src.requestFrameAt(12_033_333);
+    expect(sw.t.requestFrameAt).toHaveBeenLastCalledWith(12_033_333);
+  });
+
+  it("on the hardware lane, an end both stops requests and names the last frame: a seek deep into the tail shows it", async () => {
+    // Paused in the picture's last half second: the session decodes to the
+    // end, then a seek lands more than a lookbehind past the last frame.
+    const gpu = fakeTransport();
+    const src = new FfmpegSource(
+      { layerId: "L", mediaId: "m", sourcePath: "C:/x.mp4", sourceColor: HD, codec: "h264", pixFmt: "yuv420p", componentAvailable: true },
+      { makeGpu: () => gpu.t, pickLane: async () => ({ lane: "hardware" as const, hwLane: "d3d11va", device: null }) },
+    );
+    await src.ensureReady();
+    await src.requestFrameAt(9_800_000);
+    for (const p of [9_800_000, 9_833_333, 9_866_667, 9_900_000, 9_933_333, 9_966_667]) gpu.emitFrame(p);
+    gpu.finishEof();
+    gpu.finishStream(9_966_667);
+    const asked = vi.mocked(gpu.t.requestFrameAt).mock.calls.length;
+    // Composited before the anchor moves, and after.
+    expect(src.ring.selectFrame(10_700_000)?.ptsUs).toBe(9_966_667);
+    await src.requestFrameAt(10_700_000);
+    expect(src.ring.selectFrame(10_700_000)?.ptsUs).toBe(9_966_667);
+    expect(vi.mocked(gpu.t.requestFrameAt).mock.calls.length, "past the end, nothing more is asked").toBe(asked);
+    src.dispose();
   });
 
   it("threads media width/height into pickInitialLane for classKey correctness (mod C)", async () => {
@@ -973,22 +1020,23 @@ describe("FfmpegSource — backward seek", () => {
     expect(gpu.t.requestFrameAt).toHaveBeenLastCalledWith(0);
   });
 
-  it("re-arms a post-eof source whose ring has fully DRAINED (empty-ring latch escape)", async () => {
-    // `strandedAheadOf` is false on an empty ring by construction, and post-eof
-    // lookbehind eviction reaches exactly that state (setAnchor keeps running
-    // while eof gates requests). With the stranded flush as the latch's ONLY
-    // escape, a backward seek then never re-armed the transport — the clip
-    // stayed black for the rest of the session, and `lastUseMs` (stamped before
-    // the gate) kept the idle sweeper from ever reclaiming it either.
+  it("re-arms a post-eof source whose ring holds nothing (empty-ring latch escape)", async () => {
+    // `strandedAheadOf` is false on an empty ring by construction, and a
+    // session that reached its end without delivering anything (the hardware
+    // lane, asked for a time past the last frame) leaves exactly that state.
+    // With the stranded flush as the latch's ONLY escape, a backward seek then
+    // never re-armed the transport — the clip stayed black for the rest of the
+    // session, and `lastUseMs` (stamped before the gate) kept the idle sweeper
+    // from ever reclaiming it either.
     const gpu = fakeTransport();
     const src = makeSrc(gpu);
     await src.ensureReady();
-    gpu.emitFrame(0);
+    await src.requestFrameAt(12_000_000);
     gpu.finishEof();
-
-    await src.requestFrameAt(2_000_000); // far past lookbehind: evicts pts 0, ring empties
     expect(src.ring.size()).toBe(0);
-    expect(gpu.t.requestFrameAt).not.toHaveBeenCalled();
+
+    await src.requestFrameAt(12_033_333); // forward past eof: gated
+    expect(gpu.t.requestFrameAt).toHaveBeenLastCalledWith(12_000_000);
 
     await src.requestFrameAt(1_000); // backward, nothing cached: must still re-arm
     expect(gpu.t.requestFrameAt).toHaveBeenLastCalledWith(1_000);
@@ -1012,8 +1060,8 @@ describe("FfmpegSource — backward seek", () => {
 
     gpu.emitFrame(100_000);
     gpu.finishEof();
-    await src.requestFrameAt(2_000_000); // drain the ring past lookbehind
-    await src.requestFrameAt(1_000); // empty-ring backward arm
+    await src.requestFrameAt(2_000_000); // move past lookbehind; the clamp still reaches 100 ms
+    await src.requestFrameAt(1_000); // backward, not stranded: the eof arm
     expect(reset).toHaveBeenCalledTimes(2);
   });
 });
@@ -1297,11 +1345,12 @@ describe("FfmpegSource — one transport switch at a time", () => {
     });
     await src.ensureReady();
     gpu.emitFrame(0);
+    gpu.emitFrame(33_333);
     gpu.fail("device lost");
     await tick();
 
     await src.requestFrameAt(2_000_000); // returns while the GPU close is pending
-    expect(src.ring.size()).toBe(0);     // lookbehind eviction still ran
+    expect(src.ring.fate.evicted).toBe(1); // lookbehind eviction still ran
 
     closed.open();
     await vi.waitFor(() => expect(sw.t.requestFrameAt).toHaveBeenCalledWith(2_000_000));

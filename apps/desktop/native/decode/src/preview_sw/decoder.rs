@@ -495,6 +495,60 @@ pub struct SwFrame {
     pub dur_us: i64,
 }
 
+impl SwFrame {
+    /// The frame's interval ends at or before `t_us`, so a walk toward `t_us`
+    /// has passed it: a GOP prefix decoded only as a reference, or a frame the
+    /// consumer already holds. `.max(1)` guards a 0/unknown duration, so the
+    /// frame covering `t_us` (pts ≈ t) is never taken for a passed one.
+    pub fn ends_by(&self, t_us: i64) -> bool {
+        self.pts_us.saturating_add(self.dur_us.max(1)) <= t_us
+    }
+}
+
+/// What a session's walk toward a target owes it if the stream ends first:
+/// the newest frame it passed ([`SwFrame::ends_by`]), until the walk sends any
+/// frame. Past the last frame of the stream that frame is the one for the
+/// target, because the frame for a time is the one with the greatest PTS at or
+/// before it (the export's identity, `ExportFrameStore.selectFrame`). It was
+/// decoded on the walk anyway, so sending it costs no decode. The preview and
+/// export sessions both send it ahead of their `End`.
+#[derive(Default)]
+pub struct OwedFrame {
+    passed: Option<SwFrame>,
+    sent: bool,
+}
+
+impl OwedFrame {
+    /// The walk passed `frame`; it is owed unless the walk already sent one.
+    pub fn passed(&mut self, frame: SwFrame) {
+        if !self.sent {
+            self.passed = Some(frame);
+        }
+    }
+
+    /// The walk sent a frame, so the end owes it nothing.
+    pub fn sent(&mut self) {
+        self.sent = true;
+        self.passed = None;
+    }
+
+    /// The frame the end owes, if any. A sender that cannot send it yet hands
+    /// it back with [`OwedFrame::keep`].
+    pub fn take(&mut self) -> Option<SwFrame> {
+        self.passed.take()
+    }
+
+    /// Keep a taken frame owed: the window was full, and the end must not go
+    /// out ahead of it.
+    pub fn keep(&mut self, frame: SwFrame) {
+        self.passed = Some(frame);
+    }
+
+    pub fn is_owed(&self) -> bool {
+        self.passed.is_some()
+    }
+}
+
 /// An open decode session (software or a copy-back hardware lane) that yields
 /// successive CPU frames. Mirrors `preview_gpu`'s `VideoStream` packet-pump
 /// contract: each `self.ictx.packets().next()` reads the *next* packet because

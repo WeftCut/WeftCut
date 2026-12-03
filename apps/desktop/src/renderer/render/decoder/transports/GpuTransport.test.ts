@@ -214,6 +214,56 @@ describe("GpuTransport", () => {
     await t.dispose();
   });
 
+  it("names the slot just before an end as the stream's last frame", async () => {
+    installFakeSlotFenceDevice();
+    const { t, port } = await opened();
+    const lastFrames: number[] = [];
+    t.onFrame(() => {});
+    t.onStreamEnd((lastPtsUs) => lastFrames.push(lastPtsUs));
+    t.requestFrameAt(12_000_000);
+    // A session answering a target past the end sends the last frame, then the end.
+    port.deliver(slot(0, 1, 9_933_333));
+    port.deliver(slot(1, 1, 9_966_667));
+    expect(lastFrames, "nothing before the end").toEqual([]);
+    port.deliver({ kind: "end", requestId: port.lastRequestId() });
+    expect(lastFrames).toEqual([9_966_667]);
+    await t.dispose();
+  });
+
+  it("names the last frame at an end too old to stop requests", async () => {
+    installFakeSlotFenceDevice();
+    const { t, port } = await opened();
+    const eof = vi.fn();
+    const lastFrames: number[] = [];
+    t.onFrame(() => {});
+    t.onEof(eof);
+    t.onStreamEnd((lastPtsUs) => lastFrames.push(lastPtsUs));
+    // The tail's end is in flight when the playhead moves on.
+    t.requestFrameAt(9_600_000);
+    const tail = port.lastRequestId();
+    t.requestFrameAt(12_000_000);
+    port.deliver(slot(0, 1, 9_966_667));
+    port.deliver({ kind: "end", requestId: tail });
+    expect(eof, "the end names an older request").not.toHaveBeenCalled();
+    expect(lastFrames, "which frame ends the stream does not depend on the request").toEqual([9_966_667]);
+    await t.dispose();
+  });
+
+  it("names no frame at an end before any slot, nor after dispose", async () => {
+    installFakeSlotFenceDevice();
+    const { t, port } = await opened();
+    const lastFrames: number[] = [];
+    t.onFrame(() => {});
+    t.onStreamEnd((lastPtsUs) => lastFrames.push(lastPtsUs));
+    t.requestFrameAt(12_000_000);
+    port.deliver({ kind: "end", requestId: port.lastRequestId() });
+    expect(lastFrames).toEqual([]);
+    port.deliver(slot(0, 1, 9_966_667));
+    await t.dispose();
+    port.deliver({ kind: "end", requestId: port.lastRequestId() });
+    expect(lastFrames).toEqual([]);
+  });
+
   it("reports and closes the session when a completed slot's release cannot cross the port", async () => {
     const device = installFakeSlotFenceDevice();
     const { t, api, port } = await opened("release-failed");

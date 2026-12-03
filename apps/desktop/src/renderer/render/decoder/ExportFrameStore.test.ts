@@ -24,6 +24,26 @@ function fakeTenBitFrame(ptsUs: number, durationUs: number, byteLength: number):
   } as unknown as TenBitFrame;
 }
 
+/// How a wait has settled so far, read without awaiting it: a wait that never
+/// settles is a failed assertion, not a test timeout.
+function settleState(wait: Promise<void>): { state: "pending" | "resolved" | "rejected"; reason?: string } {
+  const outcome: { state: "pending" | "resolved" | "rejected"; reason?: string } = { state: "pending" };
+  wait.then(
+    () => { outcome.state = "resolved"; },
+    (e: unknown) => {
+      outcome.state = "rejected";
+      outcome.reason = e instanceof Error ? e.message : String(e);
+    },
+  );
+  return outcome;
+}
+
+/// Let queued promise reactions run: the store settles waits synchronously,
+/// so their handlers are a microtask or two behind.
+async function flushTasks(): Promise<void> {
+  for (let i = 0; i < 3; i++) await Promise.resolve();
+}
+
 describe("ExportFrameStore.waitForPts", () => {
   it("returns the selected frame together with its presentation identity", () => {
     const store = new ExportFrameStore();
@@ -344,6 +364,45 @@ describe("ExportFrameStore EOS finalization", () => {
     store.push(fakeFrame(533_333, 33_333));
     await waited;
     expect(resolved).toBe(true);
+  });
+
+  it("fails a wait issued after the source drained with no frame, instead of parking it", async () => {
+    // The order the export meets it in: the range's End and Mark arrive, then
+    // the consumer asks for its first frame.
+    const store = new ExportFrameStore();
+    store.completeRange(10_500_000, 11_000_000);
+    store.finishEosDrain();
+    const outcome = settleState(store.waitForPts(10_500_000));
+    await flushTasks();
+    expect(outcome.state).toBe("rejected");
+    expect(outcome.reason).toMatch(/no decodable video frame/);
+  });
+
+  it("fails a parked wait when the source drains with no frame", async () => {
+    const store = new ExportFrameStore();
+    const outcome = settleState(store.waitForPts(10_500_000));
+    await flushTasks();
+    expect(outcome.state, "nothing has ended yet").toBe("pending");
+    store.finishEosDrain();
+    await flushTasks();
+    expect(outcome.state).toBe("rejected");
+    expect(outcome.reason).toMatch(/no decodable video frame/);
+  });
+
+  it("waits again after a re-seek: a drained empty source is not a lasting failure", async () => {
+    const store = new ExportFrameStore();
+    store.finishEosDrain();
+    const failed = settleState(store.waitForPts(500_000));
+    await flushTasks();
+    expect(failed.state).toBe("rejected");
+    // A backward clip-reuse jump re-seeks: frames can arrive again.
+    store.clearEosDrain();
+    const outcome = settleState(store.waitForPts(500_000));
+    await flushTasks();
+    expect(outcome.state).toBe("pending");
+    store.push(fakeFrame(533_333, 33_333));
+    await flushTasks();
+    expect(outcome.state).toBe("resolved");
   });
 
   it("clearEosDrain invalidates range completion from the previous decode generation", async () => {

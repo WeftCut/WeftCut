@@ -163,6 +163,10 @@ pub struct VideoStream {
     stream_index: usize,
     /// Reused frame buffer; `receive_frame` overwrites it each call.
     frame: VideoFrame,
+    /// The frame [`VideoStream::hold`] kept, and its description. Holding it
+    /// keeps its surface out of the decoder's reuse.
+    held: VideoFrame,
+    held_frame: Option<StreamFrame>,
     /// Set once `send_eof` has been issued, so we only drain afterwards.
     eof_sent: bool,
     pub width: u32,
@@ -198,7 +202,8 @@ impl Drop for VideoStream {
 
 /// A decoded GPU surface borrowed from a live `VideoStream`. Holds the raw source
 /// texture + slice index for `CopySubresourceRegion`; valid only until the next
-/// `next_frame()` overwrites the stream's frame buffer.
+/// `next_frame()` overwrites the stream's frame buffer, unless the stream holds
+/// it ([`VideoStream::hold`]).
 pub struct StreamFrame {
     pub src_texture: *mut c_void,
     pub src_index: u32,
@@ -298,6 +303,8 @@ impl VideoStream {
             hw_ctx,
             stream_index,
             frame: VideoFrame::empty(),
+            held: VideoFrame::empty(),
+            held_frame: None,
             eof_sent: false,
             width,
             height,
@@ -373,9 +380,44 @@ impl VideoStream {
         }
     }
 
+    /// Keep `frame`, the frame the last `next_frame` returned, valid past the
+    /// next one, in place of any frame held before. A buffer swap, so no copy
+    /// and no GPU work: the session holds the newest frame a walk passed in
+    /// case the stream ends before the walk sends one (`SessionState::pass`).
+    ///
+    /// It pins one decoder surface. ffmpeg sizes the d3d11va pool at the
+    /// codec's reference frames plus four work surfaces
+    /// (`ff_dxva2_common_frame_params`, `ff_decode_get_hw_frames_ctx`); this
+    /// stream holds at most two outside the decoder, the current frame and
+    /// this one.
+    pub fn hold(&mut self, frame: StreamFrame) {
+        std::mem::swap(&mut self.frame, &mut self.held);
+        // The frame held before goes back to the decoder now, not at the next
+        // `receive_frame`.
+        unsafe {
+            ffs::av_frame_unref(self.frame.as_mut_ptr());
+        }
+        self.held_frame = Some(frame);
+    }
+
+    /// The held frame, if any. Its surface stays valid until
+    /// [`VideoStream::release_held`], the next `hold`, or a seek.
+    pub fn take_held(&mut self) -> Option<StreamFrame> {
+        self.held_frame.take()
+    }
+
+    /// Give the held frame's surface back to the decoder.
+    pub fn release_held(&mut self) {
+        self.held_frame = None;
+        unsafe {
+            ffs::av_frame_unref(self.held.as_mut_ptr());
+        }
+    }
+
     /// Seek to the keyframe at or before target_us, flush the decoder, and
     /// arm forward decode. AVSEEK_FLAG_BACKWARD lands on a key packet <= target.
     pub fn seek(&mut self, target_us: i64) -> Result<(), String> {
+        self.release_held();
         let ts = source_us_to_ticks_floor(target_us, self.time_base, self.start_pts_us);
         unsafe {
             let ret = ffs::av_seek_frame(

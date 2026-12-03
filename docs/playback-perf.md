@@ -98,10 +98,11 @@ once `positionUs` is observed advancing, and counters reset after warm-up.
   opportunity.
 - **Decode and delivery** per clip from `Compositor.getPerfSnapshot()`.
 - **Frame fate** (`FrameRingFate`, diffed over the window): `pushed`, `stale`
-  (refused on arrival), `evict✗`, `flush✗`, `hit`, `clamp`, `repeat`,
-  `miss empty`/`miss gap`. `FfmpegSource` counts accepted frames, WebCodecs
-  counts frames offered, so a refused frame reads as low fps on one and
-  full-rate-into-an-empty-ring on the other; `stale` reads the same on both.
+  (behind the window on arrival; the ring keeps at most the newest),
+  `evict✗`, `flush✗`, `hit`, `clamp`, `repeat`, `miss empty`/`miss gap`.
+  `FfmpegSource` counts accepted frames, WebCodecs counts frames offered, so
+  a stale frame reads as low fps on one and full-rate into a ring of at most
+  one frame on the other; `stale` reads the same on both.
   `repeat` is judder the dropped-frame indicator cannot see; its healthy
   baseline is `presented fps ÷ comp fps` (~50 % at 30 fps on 60 Hz).
 - **Conversion backlog** (WebCodecs): outputs awaiting `createImageBitmap`, each
