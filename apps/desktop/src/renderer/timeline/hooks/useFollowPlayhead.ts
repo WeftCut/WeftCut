@@ -2,13 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 import type { AnchorFrame } from "../../render/timeProjection";
 import { usePlaybackStore } from "../../state/playbackStore";
+import { registerHoldTimelineView } from "../../state/navigation";
 import { subscribeLocalPlayhead } from "../../state/playheadProjection";
 import { playheadSeekCount } from "../../state/playheadStore";
 import {
   setTimelineScrollLeftPx,
   timelineScrollLeftPx,
 } from "../../state/timelineScrollStore";
-import { followPageScrollLeft } from "../followPlayhead";
+import { followPageScrollLeft, heldScrollLeft } from "../followPlayhead";
 
 /// Keeps the playhead inside the timeline's visible span by paging the view
 /// when it reaches an edge — during playback and after a jump (a shortcut seek,
@@ -31,6 +32,12 @@ import { followPageScrollLeft } from "../followPlayhead";
 /// playhead, and the two alternated each frame — a flicker. No timer resumes
 /// it: a view pulled away from what the user is reading is the same fight,
 /// only later.
+///
+/// HOLDS the view across an edit that moves the playhead with the content
+/// (`seekLocalUsKeepingScreenX`): the view scrolls by the playhead's shift
+/// before the seek lands, whether or not the follow is on, and that move is
+/// this hook's own, so it never counts as the user's and never makes the
+/// follow yield.
 ///
 /// PROJECTED: it pages against this Panel's own reading of the moment, so a
 /// scrub in one timeline pages the others by their own geometry. A moment this
@@ -133,6 +140,29 @@ export function useFollowPlayhead(opts: {
       setTimelineScrollLeftPx(compositionId, root.scrollLeft);
       follow.scrollLeftPx = timelineScrollLeftPx(compositionId);
     },
+    [compositionId, rootRef],
+  );
+
+  useEffect(
+    () =>
+      registerHoldTimelineView(compositionId, (fromUs, shiftUs) => {
+        const root = rootRef.current;
+        if (!root) return;
+        const geom = geomRef.current;
+        const pxPerUs = geom.pxPerSec / 1_000_000;
+        const target = heldScrollLeft({
+          scrollLeftPx: timelineScrollLeftPx(compositionId),
+          viewportPx: geom.viewportWidthPx,
+          playheadPx: fromUs * pxPerUs,
+          shiftPx: shiftUs * pxPerUs,
+        });
+        if (target === null) return;
+        root.scrollLeft = target;
+        // Published and recorded as in `apply`: the seek that follows must find
+        // the view already moved, and by this hook.
+        setTimelineScrollLeftPx(compositionId, root.scrollLeft);
+        followRef.current.scrollLeftPx = timelineScrollLeftPx(compositionId);
+      }),
     [compositionId, rootRef],
   );
 

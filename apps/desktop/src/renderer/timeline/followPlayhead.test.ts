@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { followPageScrollLeft, type FollowViewport } from "./followPlayhead";
+import {
+  followPageScrollLeft,
+  heldScrollLeft,
+  type FollowViewport,
+} from "./followPlayhead";
 
 /// A 1000 px viewport over a 10 000 px canvas — lead works out to 80 px
 /// (8 % of the viewport), edge pad to 12 px.
@@ -109,5 +113,29 @@ describe("followPageScrollLeft", () => {
       view({ playheadPx: 400, scrollLeftPx: 400, viewportPx: 20, backwardPx: 5 }),
     );
     expect(next).toBe(390);
+  });
+});
+
+/// A 1000 px viewport; the edit moved the playhead 300 px toward earlier time.
+describe("heldScrollLeft", () => {
+  it("moves the view by the playhead's shift", () => {
+    expect(
+      heldScrollLeft({ scrollLeftPx: 5000, viewportPx: 1000, playheadPx: 5400, shiftPx: -300 }),
+    ).toBe(4700);
+  });
+
+  it("stops at the timeline's start when the view is nearer to it than the shift", () => {
+    expect(
+      heldScrollLeft({ scrollLeftPx: 120, viewportPx: 1000, playheadPx: 600, shiftPx: -300 }),
+    ).toBe(0);
+    expect(
+      heldScrollLeft({ scrollLeftPx: 0, viewportPx: 1000, playheadPx: 600, shiftPx: -300 }),
+    ).toBeNull();
+  });
+
+  it("leaves a view lying wholly before the playhead where it is", () => {
+    expect(
+      heldScrollLeft({ scrollLeftPx: 5000, viewportPx: 1000, playheadPx: 6001, shiftPx: -300 }),
+    ).toBeNull();
   });
 });
