@@ -344,6 +344,46 @@ describe("SwTransport", () => {
     t.dispose();
   });
 
+  // The session sends its `end` right after the stream's last frame, and a
+  // new request id's frames only after that `end`.
+  describe("the end of the stream", () => {
+    it("names the newest frame of the current request as the stream's last, and is no eof", async () => {
+      const { port } = installApi();
+      const t = new SwTransport();
+      const ended = vi.fn();
+      const eof = vi.fn();
+      t.onFrame(() => {});
+      t.onStreamEnd(ended);
+      t.onEof(eof);
+      await t.open({ streamId: "s1", path: "C:/x.mov", sourceColor: HD });
+      t.requestFrameAt(12_000_000);
+      port.deliver(frame(1, { ptsUs: 9_933_333 }));
+      port.deliver(frame(2, { ptsUs: 9_966_667 }));
+      port.deliver({ kind: "end" });
+      expect(ended.mock.calls).toEqual([[9_966_667]]);
+      expect(eof).not.toHaveBeenCalled();
+      t.dispose();
+    });
+
+    it("names nothing for an end that closes an earlier request's walk", async () => {
+      const { port } = installApi();
+      const t = new SwTransport();
+      const ended = vi.fn();
+      t.onFrame(() => {});
+      t.onStreamEnd(ended);
+      await t.open({ streamId: "s1", path: "C:/x.mov", sourceColor: HD });
+      t.requestFrameAt(0);
+      port.deliver(frame(1, { ptsUs: 0, requestId: 1 }));
+      t.requestFrameAt(5_000_000); // a jump: request id 2
+      port.deliver({ kind: "end" }); // request 1's walk reached the end
+      expect(ended).not.toHaveBeenCalled();
+      port.deliver(frame(2, { ptsUs: 9_966_667, requestId: 2 }));
+      port.deliver({ kind: "end" });
+      expect(ended.mock.calls).toEqual([[9_966_667]]);
+      t.dispose();
+    });
+  });
+
   describe("open options", () => {
     const opened = async (t: SwTransport, streamId = "s1", path = "/tmp/x.mov") => {
       const { api } = installApi();

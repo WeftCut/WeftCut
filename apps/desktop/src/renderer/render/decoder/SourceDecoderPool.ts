@@ -189,6 +189,11 @@ export class SourceHandle {
   /// or a seek last reset it: how far its run got. Not the handle's highest
   /// ever, which a backward seek leaves out of reach.
   private runMaxPtsUs = Number.NEGATIVE_INFINITY;
+  /// `runMaxPtsUs` once the run's end-of-stream flush resolved: the PTS of the
+  /// stream's last frame. The ring learns it is the frame for every later time
+  /// (`FrameRing.markStreamEnd`) when the flush resolves, or when that frame's
+  /// bitmap lands if it is still converting then. Cleared with `runMaxPtsUs`.
+  private streamEndPtsUs: number | null = null;
   /// `runMaxPtsUs` of the decoder that failed, at the last error rebuild;
   /// cleared by the first output past it. Non-null means the rebuilt decoder
   /// has not yet got further than the one that failed.
@@ -344,6 +349,7 @@ export class SourceHandle {
             }
             this.outputFrameCount += 1;
             this.ring.push(bitmap, ptsUs, durationUs);
+            if (ptsUs === this.streamEndPtsUs) this.ring.markStreamEnd(ptsUs);
             if (!this.firedFirstFrame) {
               this.firedFirstFrame = true;
               // eslint-disable-next-line no-console
@@ -428,7 +434,7 @@ export class SourceHandle {
       },
     });
     this.outputsSinceBuild = 0;
-    this.runMaxPtsUs = Number.NEGATIVE_INFINITY;
+    this.newRun();
     this.decoder = dec;
     this.decoder.configure(this.buildConfig());
     if (!this.pump) this.pump = new PacketPump(this.makePumpDeps());
@@ -448,13 +454,24 @@ export class SourceHandle {
           // `conversionEpoch`. Bumped here (the pump's seek path) as well as
           // in `flush()`, so both reset callers agree.
           handle.conversionEpoch += 1;
-          handle.runMaxPtsUs = Number.NEGATIVE_INFINITY;
+          handle.newRun();
           handle.decoder?.reset();
         },
         configure: () => {
           if (handle.decoder) handle.decoder.configure(handle.buildConfig());
         },
-        flush: () => handle.decoder?.flush() ?? Promise.resolve(),
+        // The pump flushes only at the end of the stream, so once this
+        // resolves the run's newest output is the stream's last frame.
+        flush: async () => {
+          const dec = handle.decoder;
+          const epoch = handle.conversionEpoch;
+          if (!dec) return;
+          await dec.flush();
+          if (handle.decoder !== dec || handle.conversionEpoch !== epoch) return;
+          if (handle.runMaxPtsUs === Number.NEGATIVE_INFINITY) return;
+          handle.streamEndPtsUs = handle.runMaxPtsUs;
+          handle.ring.markStreamEnd(handle.runMaxPtsUs);
+        },
         get decodeQueueSize() {
           return handle.decoder?.decodeQueueSize ?? 0;
         },
@@ -604,11 +621,17 @@ export class SourceHandle {
     return this.ring.isLookaheadFull();
   }
 
+  /// A decoder build, a reset or a flush starts a new decode run.
+  private newRun(): void {
+    this.runMaxPtsUs = Number.NEGATIVE_INFINITY;
+    this.streamEndPtsUs = null;
+  }
+
   /// Drop the decode pipeline + cached frames. Safe to re-init via
   /// `ensureReady()`.
   flush(): void {
     this.conversionEpoch += 1;
-    this.runMaxPtsUs = Number.NEGATIVE_INFINITY;
+    this.newRun();
     try {
       this.decoder?.reset();
     } catch {
@@ -640,7 +663,7 @@ export class SourceHandle {
     this.onFirstFrameCb = null;
     this.outputFrameCount = 0;
     this.outputsSinceBuild = 0;
-    this.runMaxPtsUs = Number.NEGATIVE_INFINITY;
+    this.newRun();
     this.failurePtsUs = null;
     this.downgraded = false;
     this._disposed = true;

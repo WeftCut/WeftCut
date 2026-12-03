@@ -164,7 +164,8 @@ of one source share a refcounted `SourceMedia` (mediabunny `Input` +
   handle once to `prefer-software`; `"Codec reclaimed due to inactivity"`
   nulls the decoder, logs once, and rebuilds lazily.
 - `FrameRing` keeps 1 s lookahead / 0.5 s lookbehind (with a 10-frame
-  lookahead floor and a byte budget, `frameRingBudget.ts`).
+  lookahead floor and a byte budget, `frameRingBudget.ts`), and never drops
+  its newest frame for age alone ([preview.md § Decode](preview.md#decode)).
 - The ring stores `ImageBitmap` snapshots, not `VideoFrame`s: `SourceHandle`
   runs `createImageBitmap(frame)` and closes the frame, returning the hardware
   decoder's pool slot. Holding `VideoFrame`s would pin the pool (~13 slots)
@@ -395,6 +396,16 @@ table:
   without an out-of-range proof frame; a backward range starts a new
   generation. Transport:
   [`export-ipc-transport.md`](export-ipc-transport.md); decision: ADR 0033.
+
+**Past the last video frame.** A picture clip is as long as its file's longest
+stream, so a range can lie past the last video frame. The frame for a time is
+the one with the greatest PTS at or before it (`ExportFrameStore.selectFrame`),
+there the last frame. A native session answers a range the stream ends
+before reaching with that frame, then `end`, unless an earlier range already
+delivered it; on an index-less container (MPEG-PS/TS) it steps a seek that
+lands at EOF back to find it. The WebCodecs handle's key seek decodes the final
+GOP, and retention keeps the frame. A source that drains without a single
+frame rejects the wait with an error instead of leaving the export waiting.
 
 Pipelines are keyed by `exportHandleKey` = `mediaId` + phase
 (`src_in_us − t_start_us`), and each chunk dispatches one merged range per

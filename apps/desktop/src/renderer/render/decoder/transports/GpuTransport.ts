@@ -63,6 +63,12 @@ export class GpuTransport implements DecodeTransport {
   private frameCb: ((bitmap: ImageBitmap, ptsUs: number, durUs: number) => void) | null = null;
   private errorCb: ((reason: string) => void) | null = null;
   private eofCb: (() => void) | null = null;
+  private streamEndCb: ((lastPtsUs: number) => void) | null = null;
+
+  /// PTS of the slot handed on most recently. The session sends `end` only
+  /// right after the stream's last frame (`send_end`, preview_gpu/session.rs),
+  /// so at any `end` this is that frame, whichever request the end names.
+  private lastSlotPtsUs: number | null = null;
 
   private lastRequestedTargetUs: number | null = null;
   /// The id of the last request sent. An `end` counts only when it names
@@ -110,7 +116,11 @@ export class GpuTransport implements DecodeTransport {
         this.onSlot(msg);
         return;
       case "end":
-        if (!this._disposed && msg.requestId === this.requestId) this.eofCb?.();
+        if (this._disposed) return;
+        if (msg.requestId === this.requestId) this.eofCb?.();
+        // Which frame ends the stream does not depend on the request, so an
+        // end too old to stop requests still names it.
+        if (this.lastSlotPtsUs !== null) this.streamEndCb?.(this.lastSlotPtsUs);
         return;
       // Terminal or not, an error is a transport failure: `FfmpegSource`
       // falls back to software (ADR 0162). A terminal one also means the
@@ -160,6 +170,7 @@ export class GpuTransport implements DecodeTransport {
     // A frame arriving is the wake-up the already-queued slots were waiting
     // for; doing it here costs no scheduling.
     queue.drain();
+    this.lastSlotPtsUs = msg.ptsUs;
     this.frameCb?.(msg.bitmap, msg.ptsUs, msg.durUs);
   }
 
@@ -205,6 +216,10 @@ export class GpuTransport implements DecodeTransport {
 
   onEof(cb: () => void): void {
     this.eofCb = cb;
+  }
+
+  onStreamEnd(cb: (lastPtsUs: number) => void): void {
+    this.streamEndCb = cb;
   }
 
   /// Move the native session's decode anchor to `tUs`. Does not touch a ring
