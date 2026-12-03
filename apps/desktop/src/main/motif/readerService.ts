@@ -15,7 +15,6 @@ export interface MotifReaderChild {
   on(event: 'exit', listener: (code: number) => void): unknown
   on(event: 'error', listener: () => void): unknown
   postMessage(message: unknown, transfer?: MotifReaderPort[]): void
-  kill(): boolean
 }
 
 /** The renderer document's `WebContents`, as far as main uses it. */
@@ -88,6 +87,11 @@ export class MotifReaderService {
     this.post({ type: 'workspace', ...this.deps.workspace() })
   }
 
+  /** The app is quitting (`will-quit`). The utility is asked to exit, not
+   * killed: a SIGTERMed utility reaches `child-process-gone` as `killed`, and
+   * the next start would report a normal quit as a failed process. Main does
+   * not wait for it. One that never acts on `stop` is ended by Chromium's own
+   * shutdown, which tells no `child-process-gone` listener. */
   stop(): void {
     this.stopped = true
     if (this.restart) clearTimeout(this.restart)
@@ -99,7 +103,8 @@ export class MotifReaderService {
     const child = this.child
     this.child = null
     this.spawned = false
-    try { child?.kill() } catch { /* already gone */ }
+    // Even before 'spawn': Electron queues a message for a child still launching.
+    try { child?.postMessage({ type: 'stop' } satisfies MotifReaderControl) } catch { /* already gone */ }
   }
 
   private post(message: MotifReaderControl, transfer?: MotifReaderPort[]): void {

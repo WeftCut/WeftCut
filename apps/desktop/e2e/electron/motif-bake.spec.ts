@@ -216,13 +216,11 @@ test(`Motif pre-bake survives a cold app restart and captures only missing frame
 })
 }
 
-// DIAGNOSTIC ONLY, drop before merge: a probe for the false "process failed"
-// notice, not a product gate. A normal quit SIGTERMs the Motif reader at
-// will-quit, and whether its death is recorded races the process's exit. The
-// hold below takes the race out: the quit waits until no WeftCut utility is
-// listed, which is when Electron has already emitted that child's
-// `child-process-gone`.
-test('DIAGNOSTIC: a quit held until the Motif reader is gone leaves no failure for the next start @serial', async () => {
+// The quit stops the Motif reader utility. Ended by a signal, its death would
+// reach `child-process-gone` as `killed` and the next start would report a
+// failed process (MotifReaderService.stop). Unheld, that record races the
+// app's own exit, so the quit below waits until main has seen the reader go.
+test('a quit after reading stored Motif frames leaves no failure for the next start @serial', async () => {
   test.skip(process.platform === 'win32', 'Windows reads Motif frames through the texture lane, not the reader utility')
   test.setTimeout(120_000)
   const READER = 'WeftCut Motif reader'
@@ -249,27 +247,28 @@ test('DIAGNOSTIC: a quit held until the Motif reader is gone leaves no failure f
         times: Array.from({ length: 30 }, (_, i) => ({ tInLayerUs: Math.round(i * 1_000_000 / 30) })),
       })
     })
-    const readerRunning = (reader: string) => running.app.evaluate(({ app }, reader) =>
-      app.getAppMetrics().some(m => m.name === reader || m.serviceName === reader), reader)
-    expect(await readerRunning(READER), 'the session read stored frames through the reader utility').toBe(true)
+    expect(await running.app.evaluate(({ app }, reader) => app.getAppMetrics().some(m => m.name === reader), READER),
+      'the session read stored frames through the reader utility').toBe(true)
     // Registered after boot, so it runs after the app's own will-quit
-    // teardown, which has already stopped the reader. The second quit goes
-    // ahead; the deadline only keeps a reader that never ends from hanging it.
-    await running.app.evaluate(({ app }, reader) => {
+    // teardown has stopped the reader. Electron drops a child from the
+    // metrics in the same step that would emit its `child-process-gone`, so
+    // once the reader is unlisted any record of its end is already written.
+    // The bound is liveness only: a reader that never ends must not hang the
+    // quit, and Chromium's shutdown ends it without that event.
+    await running.app.evaluate(({ app }, { reader, boundMs }) => {
       let held = false
       app.on('will-quit', event => {
         if (held) return
         held = true
         event.preventDefault()
-        const deadline = Date.now() + 10_000
-        const waitForReader = () => {
-          const gone = !app.getAppMetrics().some(m => m.name === reader || m.serviceName === reader)
-          if (gone || Date.now() > deadline) app.quit()
-          else setTimeout(waitForReader, 50)
+        const deadline = Date.now() + boundMs
+        const untilReaderGone = () => {
+          if (Date.now() > deadline || !app.getAppMetrics().some(m => m.name === reader)) app.quit()
+          else setImmediate(untilReaderGone)
         }
-        waitForReader()
+        untilReaderGone()
       })
-    }, READER)
+    }, { reader: READER, boundMs: 10_000 })
     await running.app.close()
     running = await launchApp({ userDataDir, env: { WEFTCUT_MOTIF_CAPTURE: 'bitmap' } })
     await expectCleanPreviousSession(running.page, userDataDir)
