@@ -22,7 +22,8 @@ export function retimedAudioInputs(
     if (!comp) return;
     const layers: unknown[] = [];
     const audioIds = new Set(comp.tracks.flatMap(track => track.layers.filter(layer => layer.kind === 'Audio').map(layer => layer.id)));
-    const transitions = comp.transitions.filter(tr => audioIds.has(tr.from_layer) && audioIds.has(tr.to_layer));
+    const heardIds = new Set<string>();
+    const transitions: unknown[] = [];
     compositions.push([id, comp.duration_us, layers, transitions]);
     for (const track of comp.tracks) {
       if (!track.enabled) continue;
@@ -30,12 +31,15 @@ export function retimedAudioInputs(
         if (!layer.enabled) continue;
         const p = layer.params;
         if (p.kind !== 'Audio' && p.kind !== 'CompositionRef') continue;
-        retimed ||= layerRateNumber(p) !== 1 || p.source_phase !== undefined;
         if (p.kind === 'Audio') {
+          if (p.mute) continue;
+          heardIds.add(layer.id);
+          retimed ||= layerRateNumber(p) !== 1 || p.source_phase !== undefined;
           const { media_label: _label, ...audio } = p;
           layers.push([layer.id, layer.t_start_us, layer.t_end_us,
             audio, layer.effects, resolveSource(layer.id, p.media_id), mediaById.get(p.media_id)?.content_hash]);
         } else {
+          retimed ||= layerRateNumber(p) !== 1 || p.source_phase !== undefined;
           layers.push([layer.id, layer.t_start_us, layer.t_end_us,
             p.composition_id, p.src_in_us, p.src_out_us, p.time_map, p.source_phase,
             p.preserve_pitch]);
@@ -43,6 +47,11 @@ export function retimedAudioInputs(
         }
       }
     }
+    // Native crossfades_for_layer fades a heard layer against any Audio
+    // partner, muted or disabled included, so the partner's state must not
+    // drop the transition from this dependency.
+    transitions.push(...comp.transitions.filter(tr => audioIds.has(tr.from_layer) && audioIds.has(tr.to_layer)
+      && (heardIds.has(tr.from_layer) || heardIds.has(tr.to_layer))));
   };
   visit(targetId, 0);
   // Role mute/solo affects native stem inclusion; role gain is subsequently
