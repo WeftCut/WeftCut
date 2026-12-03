@@ -470,3 +470,33 @@
   color: var(--muted-foreground);
   user-select: none;
 }
+
+/* AppTooltip: what a control is, then its key as a key cap. The trigger is a
+   box that hugs the control, so a disabled control still has one to hover. */
+.app-tooltip-trigger {
+  display: inline-flex;
+}
+.app-tooltip {
+  display: flex;
+  align-items: baseline;
+  gap: calc(8 * var(--ui-px));
+  max-width: calc(280 * var(--ui-px));
+  padding: calc(6 * var(--ui-px)) calc(9 * var(--ui-px));
+  background: var(--card);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-control);
+  color: var(--foreground);
+  font-size: var(--font-size-body);
+  line-height: 1.4;
+  box-shadow: var(--shadow-menu);
+}
+.app-tooltip-key {
+  flex: none;
+  padding: 0 calc(5 * var(--ui-px));
+  border: 1px solid var(--border-soft);
+  border-radius: calc(4 * var(--ui-px));
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
+}

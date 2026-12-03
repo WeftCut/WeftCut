@@ -1398,6 +1398,24 @@ minimized (*Show WeftCut* brings the editor forward). It speaks the app's
 language. Routes, key and wire: [mcp.md § Companion page](mcp.md#companion-page);
 why a page: [ADR 0168](adr/0168-the-preview-beside-an-agents-chat-is-a-page-or-a-panel-view.md).
 
+## Quick Actions tooltips
+
+A Quick Actions button is an icon and nothing else, so its tooltip is where its
+name and key are written. Hovering a button for a quarter of a second opens it
+beside the strip (to the right of a vertical strip, below a horizontal one, and
+on the opposite side when that one has no room, as against the window's right
+edge): the command's label, or for a toggle its current state and what a click
+does, then the effective key binding as a key cap. A disabled button's tooltip
+says what the command is waiting for. Moving along the strip while one is open
+shows the next at once. The buttons carry no native `title` (it would open a
+second tooltip a second later); assistive tech reads the label as `aria-label`
+and the key as `aria-description`.
+
+The tooltip is the shared `AppTooltip` (`renderer/components/AppTooltip.tsx`):
+a label, an optional key cap and the side to open on, with `AppTooltipGroup`
+around a set of controls read by sweeping. Other icon-only controls move to it
+one at a time; until one does, it keeps its native `title`.
+
 ## Strip overflow
 
 The dock tab strip and the Quick Actions strip never wrap. When they overflow,

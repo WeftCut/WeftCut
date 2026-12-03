@@ -47,6 +47,7 @@ import {
   type QuickActionState,
 } from "./quickActions";
 import { AppIcon } from "@/components/AppIcon";
+import { AppTooltip, AppTooltipGroup } from "@/components/AppTooltip";
 import { ORIENTATION_DEADBAND } from "../../shared/tuning";
 
 /// Which way the strip runs. Single row or single column, never wrapped —
@@ -189,6 +190,9 @@ interface QuickActionButtonProps {
   mode: QuickActionSection["mode"];
   tabbable: boolean;
   onFocus: () => void;
+  /// Where the tooltip opens: away from the strip's long axis, so it never
+  /// covers the neighbouring buttons.
+  tipSide: "right" | "bottom";
 }
 
 function QuickActionButton({
@@ -198,6 +202,7 @@ function QuickActionButton({
   mode,
   tabbable,
   onFocus,
+  tipSide,
 }: QuickActionButtonProps) {
   const { t } = useTranslation();
   const binding = useEffectiveBindings(command.actionId);
@@ -219,26 +224,30 @@ function QuickActionButton({
   // Same override shape as the hint: a state-bearing glyph where the item
   // declares one, its static icon otherwise.
   const Icon = resolveIcon(item, state);
+  // An icon is the whole button, so the tooltip is the only place its name and
+  // key are written.
   return (
-    <button
-      type="button"
-      data-quick-action={item.id}
-      className="weft-quick-action"
-      data-active={active ? "true" : "false"}
-      disabled={disabled}
-      tabIndex={tabbable ? 0 : -1}
-      onFocus={onFocus}
-      {...(mode === "radio"
-        ? { role: "radio", "aria-checked": active }
-        : mode === "independent"
-          ? { "aria-pressed": active }
-          : {})}
-      aria-label={label}
-      title={accelerator ? `${label} (${accelerator})` : label}
-      onClick={() => void command.run()}
-    >
-      <AppIcon icon={Icon} size="heading" aria-hidden="true" />
-    </button>
+    <AppTooltip label={label} keyCap={accelerator || undefined} side={tipSide} data-testid="quick-action-tip">
+      <button
+        type="button"
+        data-quick-action={item.id}
+        className="weft-quick-action"
+        data-active={active ? "true" : "false"}
+        disabled={disabled}
+        tabIndex={tabbable ? 0 : -1}
+        onFocus={onFocus}
+        {...(mode === "radio"
+          ? { role: "radio", "aria-checked": active }
+          : mode === "independent"
+            ? { "aria-pressed": active }
+            : {})}
+        aria-label={label}
+        aria-description={accelerator || undefined}
+        onClick={() => void command.run()}
+      >
+        <AppIcon icon={Icon} size="heading" aria-hidden="true" />
+      </button>
+    </AppTooltip>
   );
 }
 
@@ -369,6 +378,7 @@ export function QuickActionsPanel({
 
   let index = -1;
   return (
+    <AppTooltipGroup>
     <div
       ref={scrollRef}
       className="weft-quick-actions"
@@ -401,11 +411,13 @@ export function QuickActionsPanel({
                 mode={section.mode}
                 tabbable={own === focusIndex}
                 onFocus={() => setFocusIndex(own)}
+                tipSide={orientation === "vertical" ? "right" : "bottom"}
               />
             );
           })}
         </div>
       ))}
     </div>
+    </AppTooltipGroup>
   );
 }
