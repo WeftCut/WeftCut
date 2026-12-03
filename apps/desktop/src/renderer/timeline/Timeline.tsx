@@ -135,6 +135,7 @@ import {
 import { useTimelineView } from "./hooks/useTimelineView";
 import { useFollowPlayhead } from "./hooks/useFollowPlayhead";
 import { useWheelScroll } from "./hooks/useWheelScroll";
+import { useScrollTimelineRange } from "./hooks/useScrollTimelineRange";
 import { useHeightDrag } from "./hooks/useHeightDrag";
 import { usePointerGesture } from "../hooks/usePointerGesture";
 import { useModKeyReading, type ModifierFlags } from "../modKeyReading";
@@ -921,6 +922,7 @@ export const Timeline = memo(function Timeline({
     revealedTrackId,
     onMutated,
   });
+  useScrollTimelineRange(shellRef, rootRef, trackReorder.containerRef);
 
   const { heightDrag, beginHeightDrag } = useHeightDrag({
     trackHeightsRef,
@@ -1871,7 +1873,7 @@ export const Timeline = memo(function Timeline({
         <div
           ref={shellRef}
           data-testid="timeline-layout"
-          className={`relative grid min-h-0 min-w-0 w-full flex-1 grid-rows-[auto_auto_auto_auto_minmax(0,1fr)] overflow-hidden ${insideGroup ? "" : "bg-card"}`}
+          className={`timeline-shell relative grid min-h-0 min-w-0 w-full flex-1 grid-rows-[auto_auto_auto_auto_minmax(0,1fr)] overflow-hidden ${insideGroup ? "" : "bg-card"}`}
           // One step off the panel surface for every depth below the root, capped so
           // a deep nest cannot walk the background into the foreground. Resolve tints
           // a compound clip's timeline the same way, and it is the one signal that
@@ -1887,7 +1889,7 @@ export const Timeline = memo(function Timeline({
             fpsNum={fpsNum}
             fpsDen={fpsDen}
           />
-          <TimelineFixedRow compositionId={compositionId} widthPx={widthPx}
+          <TimelineFixedRow widthPx={widthPx}
             header={<div data-testid="timeline-ruler-corner" className="border-b border-border-soft bg-card"
               style={{ height: RULER_HEIGHT_PX }} />}>
             <TimelineRuler
@@ -1896,23 +1898,23 @@ export const Timeline = memo(function Timeline({
               fpsNum={fpsNum} fpsDen={fpsDen} onScrub={beginRulerScrub}
             />
           </TimelineFixedRow>
-          <TimelineFixedRow compositionId={compositionId} widthPx={widthPx} inert={editingLocked} header={<MarkerLaneHeader />}>
+          <TimelineFixedRow widthPx={widthPx} inert={editingLocked} header={<MarkerLaneHeader />}>
             <MarkerLane compositionId={compositionId} pxPerSec={pxPerSec} widthPx={widthPx}
               viewportWidthPx={viewportWidthPx} fpsNum={fpsNum} fpsDen={fpsDen} />
           </TimelineFixedRow>
           {/* Under the marker lane (or the ruler, with markers hidden): agent
               review material sits below the user's marks, above the tracks. */}
-          <TimelineFixedRow compositionId={compositionId} widthPx={widthPx} header={<ReviewLaneHeader />}>
+          <TimelineFixedRow widthPx={widthPx} header={<ReviewLaneHeader />}>
             <ReviewLane compositionId={compositionId} pxPerSec={pxPerSec} widthPx={widthPx}
               viewportWidthPx={viewportWidthPx} fpsNum={fpsNum} fpsDen={fpsDen} />
           </TimelineFixedRow>
-          <TimelineFixedRow compositionId={compositionId} widthPx={widthPx} inert={editingLocked} header={<DropStripHeader />}>
+          <TimelineFixedRow widthPx={widthPx} inert={editingLocked} header={<DropStripHeader />}>
             <DropStrip elRef={dropStripElRef} compositionId={compositionId} pxPerSec={pxPerSec}
               fpsNum={fpsNum} fpsDen={fpsDen} mediaDropSnap={mediaDropSnap}
               pendingPlacements={pendingPlacements} pendingLayerById={pendingLayerById} onMediaDrop={onMediaDrop} />
           </TimelineFixedRow>
           <div ref={rootRef} data-testid="timeline-track-viewport"
-            className={`scrollbar-hidden relative isolate min-h-0 overflow-auto ${isLayerDragging || trackReorder.drag ? "cursor-grabbing select-none" : ""} ${heightDrag ? "cursor-ns-resize select-none" : ""} ${bladeMode ? "timeline-root-blade" : ""}`}
+            className={`timeline-track-viewport scrollbar-hidden relative isolate min-h-0 overflow-auto ${isLayerDragging || trackReorder.drag ? "cursor-grabbing select-none" : ""} ${heightDrag ? "cursor-ns-resize select-none" : ""} ${bladeMode ? "timeline-root-blade" : ""}`}
             style={armedRegion !== null ? { cursor: "not-allowed" } : undefined}
             // Capture phase, because the clip blocks stop every press they take: the
             // one press that must NOT spend the arm is a press on the armed clip, and
@@ -2086,7 +2088,7 @@ export const Timeline = memo(function Timeline({
             </div>
           </div>
           {/* Paint order: the transient marks over the playhead they may sit on. */}
-          <TimeMarkOverlay compositionId={compositionId} visible={visible}>
+          <TimeMarkOverlay>
             <TimelinePlayhead compositionId={compositionId} anchorFrame={anchorFrame}
               pxPerSec={pxPerSec} fpsNum={fpsNum} fpsDen={fpsDen} visible={visible} />
             <TimelineSnapGuide compositionId={compositionId} pxPerSec={pxPerSec} />
