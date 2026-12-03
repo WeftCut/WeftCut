@@ -1202,21 +1202,14 @@ pub async fn resources_memory() -> napi::Result<ResourceMemorySample> {
         if system.process(root).is_none() {
             return Err(napi::Error::from_reason("Process memory unavailable"));
         }
-        let mut owned = std::collections::HashSet::from([root]);
-        loop {
-            let before = owned.len();
-            for (pid, process) in system.processes() {
-                if process
-                    .parent()
-                    .is_some_and(|parent| owned.contains(&parent))
-                {
-                    owned.insert(*pid);
-                }
-            }
-            if before == owned.len() {
-                break;
-            }
-        }
+        let owned = memory::process_tree(
+            root,
+            system
+                .processes()
+                .iter()
+                .map(|(pid, process)| (*pid, process.parent())),
+            |pid| memory::process_started(&system, pid),
+        );
         let process_mib = owned
             .iter()
             .filter_map(|pid| system.process(*pid))
@@ -1465,10 +1458,67 @@ mod tests {
         // Allow sampling/allocator drift, but never one full RSS per thread.
         assert!(
             sample.process_mib < rss_mib * 2.0,
-            "{} vs {rss_mib}",
-            sample.process_mib
+            "{} vs {rss_mib} over {:?}",
+            sample.process_mib,
+            sample.pids
         );
         assert!(sample.available_mib.is_some_and(|mib| mib > 0.0));
+    }
+    #[tokio::test]
+    async fn memory_sampling_counts_children_and_grandchildren() {
+        // Every adoption check guards against foreign processes by refusing
+        // links; one that refuses real ones reads as a small app that never
+        // comes under pressure.
+        use std::io::{BufRead, Read, Write};
+        use std::process::{Child, Command, Stdio};
+        const ROLE: &str = "WEFTCUT_MEMORY_TREE_TEST_ROLE";
+        let spawn = |role: &str, stdout: Stdio| -> Child {
+            Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "resources::tests::memory_sampling_counts_children_and_grandchildren",
+                    "--nocapture",
+                ])
+                .env(ROLE, role)
+                .stdin(Stdio::piped())
+                .stdout(stdout)
+                .spawn()
+                .unwrap()
+        };
+        // Each descendant lives until its parent closes its stdin.
+        let hold = || std::io::stdin().read_to_end(&mut Vec::new()).map(drop);
+        match std::env::var(ROLE).as_deref() {
+            Ok("grandchild") => {
+                let _ = hold();
+                return;
+            }
+            Ok("child") => {
+                let mut grandchild = spawn("grandchild", Stdio::null());
+                println!("grandchild={}", grandchild.id());
+                std::io::stdout().flush().unwrap();
+                let _ = hold();
+                drop(grandchild.stdin.take());
+                assert!(grandchild.wait().unwrap().success());
+                return;
+            }
+            _ => {}
+        }
+        let mut child = spawn("child", Stdio::piped());
+        let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let grandchild: u32 = lines
+            .by_ref()
+            .find_map(|line| line.unwrap().strip_prefix("grandchild=")?.parse().ok())
+            .unwrap();
+        let sample = resources_memory().await.unwrap();
+        assert!(
+            sample.pids.contains(&child.id()) && sample.pids.contains(&grandchild),
+            "{} and {grandchild} in {:?}",
+            child.id(),
+            sample.pids
+        );
+        drop(child.stdin.take());
+        lines.for_each(drop);
+        assert!(child.wait().unwrap().success());
     }
     #[test]
     fn admitted_export_can_finish_under_rss_pressure_without_reserving_a_cpu_slot() {
