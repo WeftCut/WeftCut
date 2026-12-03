@@ -182,15 +182,16 @@ test(`Motif pre-bake survives a cold app restart and captures only missing frame
     // Raw pointer at the clip's box rather than `locator.hover()`: that scrolls
     // the target into view first, and a clip at t = 0 sits at the scroll
     // origin, where the scroll can slide it under the sticky header column and
-    // the hover never lands. Ctrl+wheel zooms anywhere on the timeline.
+    // the hover never lands. Alt+wheel zooms anywhere on the timeline.
     const clip = await running.page.locator(`[data-layer-id="${layerId}"]`).boundingBox()
     if (!clip) throw new Error('the Motif clip has no layout box')
     await running.page.mouse.move(clip.x + clip.width / 2, clip.y + clip.height / 2)
-    // One Ctrl+wheel event zooms by a capped step (`lib/ctrlWheelZoom.ts`), so
-    // widening the clip enough takes a few notches.
-    await running.page.keyboard.down('Control')
-    for (let notch = 0; notch < 6; notch++) await running.page.mouse.wheel(0, -100)
-    await running.page.keyboard.up('Control')
+    // Alt, not Ctrl: Alt+wheel keeps the wheel's own rate, so one event widens
+    // the clip about 3.3x, while a Ctrl event is held to the tunable step cap
+    // (`lib/ctrlWheelZoom.ts`).
+    await running.page.keyboard.down('Alt')
+    await running.page.mouse.wheel(0, -1200)
+    await running.page.keyboard.up('Alt')
     const dot = running.page.locator(`[data-layer-id="${layerId}"] .motif-bake-dot`)
     for (const us of [900_000, 100_000, 700_000, 0]) {
       await running.page.evaluate(({ key, us }) => {

@@ -806,8 +806,9 @@ The wheel or a trackpad pinch over the preview zooms about the pointer;
 two-finger scroll zooms like the wheel. A pinch and **Ctrl+wheel** follow the
 rule the timeline uses ([Timeline zoom](#timeline-zoom)): the pinch tracks the
 fingers 1:1, and one event scales by at most 1.25× either way, so a Ctrl notch
-is a 25 % step. The bare wheel keeps its own rate, about 16 % a notch. Middle-drag pans under any tool. `Z`
-(also View › *Fit preview to window*) returns to Fit, recentred.
+is a 25 % step. The bare wheel keeps its own rate, about 16 % a notch.
+Middle-drag pans under any tool. `Z` (also View › *Fit preview to window*)
+returns to Fit, recentred.
 
 The toolbar zoom readout is a menu: `Fit`, 25, 50, 75, 100, 150, 200, 300, 400 %.
 A percentage is composition pixels per device pixel; `Fit` is a mode that
