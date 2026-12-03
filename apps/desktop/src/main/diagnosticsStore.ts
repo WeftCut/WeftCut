@@ -21,6 +21,25 @@ export function redactDiagnosticText(value: string): string {
     .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[email]')
 }
 
+/** A gone child process as the log keeps it. `serviceName` and `name` say
+ * which one went: a bare `Utility` names no process. */
+export function childGoneMessage(details: {
+  type: string; reason: string; exitCode: number; serviceName?: string | undefined; name?: string | undefined
+}): string {
+  const { type, reason, exitCode, serviceName, name } = details
+  return JSON.stringify({ type, reason, exitCode, serviceName, name })
+}
+
+/** A gone renderer as the log keeps it. `renderer` is `editor` for the main
+ * window, else the WebContents type (the Motif capture host is `offscreen`);
+ * `scheme` tells offscreen pages apart (`motif` is the capture host). Never
+ * the URL itself: it can carry a private path. */
+export function rendererGoneMessage(details: { reason: string; exitCode: number }, renderer: string, url: string): string {
+  let scheme = ''
+  try { scheme = new URL(url).protocol.replace(/:$/, '') } catch { /* No committed URL yet. */ }
+  return JSON.stringify({ reason: details.reason, exitCode: details.exitCode, renderer, scheme })
+}
+
 interface SessionState {
   id: string
   pid: number
@@ -111,16 +130,22 @@ export class DiagnosticsStore {
   }
 
   record(kind: string, message: string): void {
+    this.append(kind, message, false)
+  }
+
+  private append(kind: string, message: string, failure: boolean): void {
     if (!this.writable) return
     const line = JSON.stringify({ at: new Date().toISOString(), kind: kind.slice(0, 64),
-      message: redactDiagnosticText(message).slice(0, 4096) }) + '\n'
+      message: redactDiagnosticText(message).slice(0, 4096), ...(failure ? { failure: true } : {}) }) + '\n'
     // Drop excess chatter until the next flush instead of blocking on a log storm.
     if (Buffer.byteLength(this.pending) + Buffer.byteLength(line) <= MAX_PENDING_BYTES) this.pending += line
   }
 
+  /** Marks the session failed. Its log line carries `failure: true`, so the
+   * line that raised the next start's notice can be found among the chatter. */
   failure(kind: string, message: string): void {
     this.flush()
-    this.record(kind, message)
+    this.append(kind, message, true)
     this.state.failed = true
     this.saveState()
     this.flush()

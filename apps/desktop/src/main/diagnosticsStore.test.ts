@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { unzipSync, strFromU8 } from 'fflate'
 import { afterEach, expect, it } from 'vitest'
-import { DiagnosticsStore, redactDiagnosticText } from './diagnosticsStore'
+import { childGoneMessage, DiagnosticsStore, redactDiagnosticText, rendererGoneMessage } from './diagnosticsStore'
 import { KEEP_SESSIONS, MAX_LOG_BYTES, MAX_PENDING_BYTES } from '../shared/tuning'
 
 const roots: string[] = []
@@ -40,6 +40,24 @@ it('does not flag a clean quit or another live instance, but preserves a process
   expect(b.previous).toBeNull()
   b.failure('render-process-gone', 'reason=oom'); b.close(true)
   expect(start(dir).previous?.reason).toBe('process-failure')
+})
+
+it('a failure line names the process that went, and is told apart from ordinary log lines', () => {
+  const s = start(root())
+  s.record('main:log', 'chatter')
+  s.failure('child-process-gone', childGoneMessage({
+    type: 'Utility', reason: 'killed', exitCode: 15, serviceName: 'Synthetic service', name: 'Synthetic name',
+  }))
+  s.failure('render-process-gone', rendererGoneMessage({ reason: 'crashed', exitCode: 11 }, 'offscreen', 'motif://host/private/page.html'))
+  const lines = strFromU8(unzipSync(s.bundle({}))['current/events.jsonl']!).trim().split('\n').map(l => JSON.parse(l))
+  const failures = lines.filter(l => l.failure === true)
+  expect(failures.map(l => l.kind)).toEqual(['child-process-gone', 'render-process-gone'])
+  expect(lines.find(l => l.kind === 'main:log')).not.toHaveProperty('failure')
+  expect(JSON.parse(failures[0].message)).toEqual({
+    type: 'Utility', reason: 'killed', exitCode: 15, serviceName: 'Synthetic service', name: 'Synthetic name',
+  })
+  // The scheme tells the Motif capture host from other offscreen pages; the URL's path stays out.
+  expect(JSON.parse(failures[1].message)).toEqual({ reason: 'crashed', exitCode: 11, renderer: 'offscreen', scheme: 'motif' })
 })
 
 it('tolerates corrupt markers without preventing the next session', () => {

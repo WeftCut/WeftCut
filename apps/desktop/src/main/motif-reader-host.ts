@@ -23,5 +23,6 @@ const host = createMotifReaderHost({
     return hold ? hold(reader) : reader
   },
   report: message => process.parentPort.postMessage(message),
+  exit: code => process.exit(code),
 })
 process.parentPort.on('message', event => host.control(event.data, event.ports))

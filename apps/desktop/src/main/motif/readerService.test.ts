@@ -10,6 +10,7 @@ const hash = 'b'.repeat(32)
 
 class Child extends EventEmitter {
   postMessage = vi.fn()
+  // Never called: present so a regression to killing the utility is caught.
   kill = vi.fn(() => true)
 }
 class Port { constructor(readonly name: string) {} close = vi.fn() }
@@ -347,13 +348,16 @@ describe('MotifReaderService', () => {
     expect(owner.send).not.toHaveBeenCalled()
   })
 
-  it('stops on quit without restarting', async () => {
+  it('stops on quit by asking the utility to exit, never by a signal, and does not restart it', async () => {
     const f = fixture()
     const owner = new Contents()
     f.service.connect(owner)
     f.children[0].emit('spawn')
     f.service.stop()
-    expect(f.children[0].kill).toHaveBeenCalled()
+    // A signalled utility reaches `child-process-gone` as `killed`: the next
+    // start would report this quit as a failed process.
+    expect(f.children[0].kill).not.toHaveBeenCalled()
+    expect(f.controls(f.children[0]).at(-1)).toEqual({ type: 'stop' })
     expect(f.channels[0].port2.close).toHaveBeenCalled()
     f.children[0].emit('exit', 0)
     await vi.advanceTimersByTimeAsync(10_000)
@@ -361,5 +365,13 @@ describe('MotifReaderService', () => {
     expect(owner.send).not.toHaveBeenCalled()
     f.service.connect(owner)
     expect(f.fork).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks a utility that has not spawned yet to stop as well', () => {
+    const f = fixture()
+    f.service.connect(new Contents())
+    f.service.stop()
+    expect(f.children[0].kill).not.toHaveBeenCalled()
+    expect(f.controls(f.children[0])).toEqual([{ type: 'stop' }])
   })
 })

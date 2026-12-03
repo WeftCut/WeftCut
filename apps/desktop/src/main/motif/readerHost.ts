@@ -23,6 +23,8 @@ interface Dependencies {
   openReader(): MotifReaderHostReader
   /** To main: miss reports and port acknowledgements. */
   report(message: MotifReaderReport): void
+  /** Ends the process (`process.exit`). */
+  exit(code: number): void
 }
 
 /** The Motif reader utility process (ADR 0154), without Electron. Main owns
@@ -112,6 +114,11 @@ export function createMotifReaderHost(deps: Dependencies) {
         attach(m.id, transferred[0])
       } else if (m.type === 'retire' && Number.isSafeInteger(m.id)) {
         retire(m.id)
+      } else if (m.type === 'stop') {
+        // Exit code 0, never a signal: main's diagnostics record a child that
+        // ends by a signal as a failed process. No reader close first: a read
+        // may still be in flight on it, and the exit frees everything.
+        deps.exit(0)
       }
     },
   }

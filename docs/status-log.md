@@ -153,7 +153,8 @@ Independent of the bus. `main/entry.ts` starts it before the editor loads.
 (`main/diagnosticsStore.ts`); each has a marker, hardware/version snapshot and up
 to two 512 KiB JSONL segments. Pending writes cap at 32 KiB, flush every 2 s;
 fatal errors flush immediately. It records console messages, renderer errors,
-child-process failures, project log messages (minus tool args, free-form
+child-process failures (with the process's `serviceName`/`name`, or for a
+renderer whether it was the editor and its URL scheme), project log messages (minus tool args, free-form
 details and i18n args; import timing by explicit field selection) and resource
 status every 10 s. Credentials, paths, URLs and emails are redacted before disk.
 
@@ -165,7 +166,9 @@ cancelled. A Windows shutdown, restart or sign-out raises no `quit`: the editor
 window's `session-end` saves and marks the session closed before the process is
 terminated (`main/sessionEnd.ts`), and only a save that failed there marks it
 for a report. An unfinished session or recorded process failure prompts after the
-next splash ("did not exit normally"). Storage failures never block startup.
+next splash ("did not exit normally"); a failure's log line carries `failure: true`.
+A child the app ends itself at quit must end with exit code 0: Electron reports
+one ended by a signal as `killed`, a failure (`MotifReaderService.stop`). Storage failures never block startup.
 
 ## Frontend
 

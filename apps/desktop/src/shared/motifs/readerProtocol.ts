@@ -31,11 +31,12 @@ export type MotifReadReply =
 /** Main → utility. `workspace` replaces the raster root and its generation;
  * both are null during a workspace transition. `port` carries one document's
  * `port1`, which the utility acknowledges with `port-ready`; `retire` closes
- * it again. */
+ * it again. `stop` ends the utility with exit code 0 (the app is quitting). */
 export type MotifReaderControl =
   | { type: 'workspace'; generation: number | null; root: string | null }
   | { type: 'port'; id: number }
   | { type: 'retire'; id: number }
+  | { type: 'stop' }
 
 /** Utility → main: a stored frame could not be read. Main drops it from
  * coverage only when `generation` is still current. */

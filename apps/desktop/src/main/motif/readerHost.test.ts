@@ -21,15 +21,31 @@ function fixture({ attached = true } = {}) {
   const close = vi.fn()
   const openReader = vi.fn(() => ({ read, close }))
   const report = vi.fn()
-  const host = createMotifReaderHost({ openReader, report })
+  const exit = vi.fn()
+  const host = createMotifReaderHost({ openReader, report, exit })
   if (attached) {
     host.control({ type: 'port', id: 0 }, [new Port()])
     report.mockClear()
   }
-  return { host, read, close, openReader, report }
+  return { host, read, close, openReader, report, exit }
 }
 
 describe('Motif reader utility', () => {
+  it('ends with exit code 0 when main asks it to stop, mid-read included', async () => {
+    const { host, read, exit } = fixture()
+    let finish!: () => void
+    read.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ width: 8, height: 4, rgba: new Uint8Array(4), timing })
+    }))
+    host.control({ type: 'workspace', generation: 1, root })
+    const reading = host.read({ id: 1, hash, frame: 0, div: 1 })
+    expect(exit).not.toHaveBeenCalled()
+    host.control({ type: 'stop' })
+    expect(exit.mock.calls).toEqual([[0]])
+    finish()
+    await reading
+  })
+
   it('validates the address and divisor before building any path', async () => {
     const { host, read } = fixture()
     host.control({ type: 'workspace', generation: 3, root })

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
 import { supportsMotifSharedTextures } from './helpers/motif-gpu'
 import { createMotif } from './helpers/motif'
+import { expectCleanPreviousSession } from './helpers/previousSession'
 import type { MotifBakeSnapshot } from '../../src/shared/motifs/baking'
 import { hashCacheKey } from '../../src/shared/motifs/cacheKey'
 
@@ -141,6 +142,7 @@ test(`Motif pre-bake survives a cold app restart and captures only missing frame
     await running.app.close()
     if (missingFrame !== null) await fs.unlink(path.join(baked.hashDir, `${missingFrame}.wfrm`))
     running = await launchApp({ userDataDir, env: { WEFTCUT_MOTIF_CAPTURE: 'bitmap' } })
+    await expectCleanPreviousSession(running.page, userDataDir)
     await waitForHook(running.page, 'motifReopenProject')
     // Install before opening the project: the new renderer has no cached or
     // in-flight frame reads yet. Clearing L0 after prewarming is insufficient,
@@ -213,6 +215,65 @@ test(`Motif pre-bake survives a cold app restart and captures only missing frame
   } finally { await running.app.close() }
 })
 }
+
+// The quit stops the Motif reader utility. Ended by a signal, its death would
+// reach `child-process-gone` as `killed` and the next start would report a
+// failed process (MotifReaderService.stop). Unheld, that record races the
+// app's own exit, so the quit below waits until main has seen the reader go.
+test('a quit after reading stored Motif frames leaves no failure for the next start @serial', async () => {
+  test.skip(process.platform === 'win32', 'Windows reads Motif frames through the texture lane, not the reader utility')
+  test.setTimeout(120_000)
+  const READER = 'WeftCut Motif reader'
+  const userDataDir = tmpDir('weftcut-bake-quit-hold-user-')
+  let running = await launchApp({ userDataDir, env: { WEFTCUT_MOTIF_CAPTURE: 'bitmap' } })
+  try {
+    await newProject(running.page, {
+      parentFolder: tmpDir('weftcut-bake-quit-hold-project-'), name: 'quit-hold',
+      canvas: { width: 480, height: 480, fpsNum: 30, fpsDen: 1 },
+    })
+    await invokeCmd(running.page, 'app_settings_set', { patch: { prebake_motifs: true } })
+    await waitForHook(running.page, 'addMotifLayer')
+    const layerId = await running.page.evaluate(() => (window as any).__weftcutTest.addMotifLayer({
+      motifId: 'countdown', durationUs: 1_000_000, props: { seconds: 1 },
+    })) as string
+    const key = await running.page.evaluate(layerId => (window as any).__weftcutTest.cacheKeyForLayer(layerId), layerId) as string
+    await expect.poll(async () => (await invokeCmd<MotifBakeSnapshot>(running.page, 'motif_bake_snapshot')).statuses[key]?.phase,
+      { timeout: 30_000 }).toBe('ready')
+    // Stored frames are read through the reader utility, which starts it.
+    await waitForHook(running.page, 'renderMotifSpriteFrames')
+    await running.page.evaluate(async () => {
+      await (window as any).__weftcutTest.renderMotifSpriteFrames({
+        motifId: 'countdown', fpsNum: 30, fpsDen: 1, durationUs: 1_000_000, props: { seconds: 1 },
+        times: Array.from({ length: 30 }, (_, i) => ({ tInLayerUs: Math.round(i * 1_000_000 / 30) })),
+      })
+    })
+    expect(await running.app.evaluate(({ app }, reader) => app.getAppMetrics().some(m => m.name === reader), READER),
+      'the session read stored frames through the reader utility').toBe(true)
+    // Registered after boot, so it runs after the app's own will-quit
+    // teardown has stopped the reader. Electron drops a child from the
+    // metrics in the same step that would emit its `child-process-gone`, so
+    // once the reader is unlisted any record of its end is already written.
+    // The bound is liveness only: a reader that never ends must not hang the
+    // quit, and Chromium's shutdown ends it without that event.
+    await running.app.evaluate(({ app }, { reader, boundMs }) => {
+      let held = false
+      app.on('will-quit', event => {
+        if (held) return
+        held = true
+        event.preventDefault()
+        const deadline = Date.now() + boundMs
+        const untilReaderGone = () => {
+          if (Date.now() > deadline || !app.getAppMetrics().some(m => m.name === reader)) app.quit()
+          else setImmediate(untilReaderGone)
+        }
+        untilReaderGone()
+      })
+    }, { reader: READER, boundMs: 10_000 })
+    await running.app.close()
+    running = await launchApp({ userDataDir, env: { WEFTCUT_MOTIF_CAPTURE: 'bitmap' } })
+    await expectCleanPreviousSession(running.page, userDataDir)
+  } finally { await running.app.close() }
+})
 
 for (const mode of ['native', 'bitmap', 'readback-failure', 'warm-cache'] as const) {
   test(`Motif bake persists readable transparent frames (${mode}) @serial`, async () => {
