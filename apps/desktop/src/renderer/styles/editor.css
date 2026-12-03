@@ -15,8 +15,8 @@
    inside it. They take it from a scroll timeline, not from script: the lanes
    scroll on the compositor, and a transform written from a scroll event lands
    a frame behind them, which shows as ticks trembling against the clips.
-   `--timeline-max-scroll-x` is the scroller's scroll range, set by
-   `Timeline.tsx`; with no range the timeline is inactive and nothing moves. */
+   `--timeline-max-scroll-x` is the scroller's scroll range, kept by
+   `useScrollTimelineRange`; with no range the timeline is inactive and nothing moves. */
 .timeline-shell {
   timeline-scope: --timeline-scroll-x;
 }

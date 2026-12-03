@@ -6,18 +6,21 @@ import { launchApp, newProject, tmpDir } from './helpers/driver'
 /**
  * The ruler and the playhead are outside the track viewport and follow its
  * horizontal scroll through a CSS scroll timeline, which maps the viewport's
- * scroll range onto a distance `Timeline.tsx` measures
- * (`--timeline-max-scroll-x`). If that distance ever differs from the real
- * range, the fixed rows drift against the lanes, by more the further the view
- * is scrolled. Only a laid-out page can show it: jsdom neither lays out nor
- * runs scroll timelines.
+ * scroll range onto `--timeline-max-scroll-x` (`useScrollTimelineRange`). If
+ * that distance ever differs from the range Chromium scrolls, the fixed rows
+ * drift against the lanes, by more the further the view is scrolled. Only a
+ * laid-out page can show it: jsdom neither lays out nor runs scroll timelines.
+ *
+ * Chromium snaps the range to device pixels, so the sweep also runs at a forced
+ * fractional scale, where whole CSS pixels and device pixels part.
  */
 
 /// One clip from 0, so its left edge is where time 0 sits on the lane and its
 /// width gives the scale.
 const CLIP_S = 600
-/// Sub-pixel layout only: the rows and the lanes round to device pixels apart.
-const TOLERANCE_PX = 0.6
+/// Float noise only. A range off by a device pixel puts the rows up to that
+/// far off the lanes at the far end, which this catches at any scale.
+const TOLERANCE_PX = 0.1
 
 interface Reading {
   scrollLeft: number
@@ -47,13 +50,17 @@ async function readAt(page: Page, scrollLeft: number): Promise<Reading> {
   }, { scrollLeft, clipS: CLIP_S })
 }
 
-test('the ruler and the playhead stay on the lanes\' time axis at every scroll offset, after a zoom too', async () => {
+for (const { label, appArgs, dpr } of [
+  { label: 'at the display\'s scale', appArgs: [], dpr: null },
+  { label: 'at a forced 1.25x scale', appArgs: ['--force-device-scale-factor=1.25'], dpr: 1.25 },
+]) test(`the ruler and the playhead stay on the lanes' time axis at every scroll offset, after a zoom too, ${label}`, async () => {
   test.setTimeout(120_000)
-  const { app, page } = await launchApp()
+  const { app, page } = await launchApp({ appArgs })
   let client: Client | null = null
   try {
     await newProject(page, { parentFolder: tmpDir('weftcut-fixed-rows-'), name: 'fixed-rows', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
     await expect(page.locator('.splash-screen')).toHaveCount(0, { timeout: 15_000 })
+    if (dpr !== null) expect(await page.evaluate(() => devicePixelRatio), 'the forced scale took effect').toBe(dpr)
 
     const info = await page.evaluate(() => (window as any).api.mcp.getInfo()) as { url: string; bearer_token: string }
     client = new Client({ name: 'Fixed rows spec', version: '1.0' })

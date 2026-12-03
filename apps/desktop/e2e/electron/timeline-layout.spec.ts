@@ -163,8 +163,7 @@ test('track resize handles cannot cover the ruler after vertical scrolling', asy
     await page.mouse.up()
     await expect.poll(async () => (await lane.boundingBox())!.height).toBe(laneBefore.height)
 
-    // All time surfaces share x while headers stay fixed. The store fan-out
-    // settles on the next animation frame without a track-tree render.
+    // All time surfaces share x while headers stay fixed.
     const headerX = (await page.getByTestId('track-header').first().boundingBox())!.x
     await viewport.evaluate(el => { el.scrollLeft = 160; el.scrollTop = 90 })
     await expect.poll(async () => {

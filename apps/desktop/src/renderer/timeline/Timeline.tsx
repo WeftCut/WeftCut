@@ -135,6 +135,7 @@ import {
 import { useTimelineView } from "./hooks/useTimelineView";
 import { useFollowPlayhead } from "./hooks/useFollowPlayhead";
 import { useWheelScroll } from "./hooks/useWheelScroll";
+import { useScrollTimelineRange } from "./hooks/useScrollTimelineRange";
 import { useHeightDrag } from "./hooks/useHeightDrag";
 import { usePointerGesture } from "../hooks/usePointerGesture";
 import { useModKeyReading, type ModifierFlags } from "../modKeyReading";
@@ -475,24 +476,6 @@ export const Timeline = memo(function Timeline({
     pxPerSec,
     viewportWidthPx,
   });
-
-  // The scroll range the fixed rows' scroll timeline maps onto (editor.css,
-  // `.timeline-follow-scroll-x`). Measured, since it must equal the scroller's
-  // own range to the pixel or the rows drift against the lanes with distance;
-  // before paint, so a zoom's new width and its new range land together.
-  useLayoutEffect(() => {
-    const root = rootRef.current;
-    const shell = shellRef.current;
-    if (!root || !shell) return;
-    // From the boxes, not `scrollWidth - clientWidth`: those are rounded to
-    // whole pixels and the range is not, and a range half a pixel long puts
-    // the rows half a pixel off at the far end.
-    const content = trackReorder.containerRef.current?.getBoundingClientRect().width ?? 0;
-    shell.style.setProperty(
-      "--timeline-max-scroll-x",
-      `${Math.max(0, content - root.getBoundingClientRect().width)}px`,
-    );
-  }, [widthPx, viewportWidthPx, headerColPx]);
 
   // Page the view to keep the playhead visible (app-level pref, default on).
   // Also gated on `visible`, like the playhead line itself: a timeline behind
@@ -939,6 +922,7 @@ export const Timeline = memo(function Timeline({
     revealedTrackId,
     onMutated,
   });
+  useScrollTimelineRange(shellRef, rootRef, trackReorder.containerRef);
 
   const { heightDrag, beginHeightDrag } = useHeightDrag({
     trackHeightsRef,
