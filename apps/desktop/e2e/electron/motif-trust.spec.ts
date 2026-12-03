@@ -16,6 +16,7 @@ import path from 'node:path'
 import { zipSync } from 'fflate'
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
+import { expectCleanPreviousSession } from './helpers/previousSession'
 import {
   addLayer, connectMcp, createMotif, fillPage, projectRow, reopen, rgb, saveMotifToLibrary, settledSamples, type Sample,
 } from './helpers/motif'
@@ -246,6 +247,7 @@ test('a received project runs no Motif code until the user trusts it, and asks o
   running = await launchApp({ userDataDir: second })
   try {
     const { app, page } = running
+    await expectCleanPreviousSession(page, second)
     await recordBackend(app)
     expect(await reopenRead(app, page, received)).toMatchObject({ trusted: true, prompt: false })
     await expectNoDialog(page)
@@ -291,6 +293,7 @@ test('a trusted project runs Motifs edited while WeftCut was closed, until the u
   let client: Client | null = null
   try {
     const { app, page } = running
+    await expectCleanPreviousSession(page, profile)
     await recordBackend(app)
     expect(await reopenRead(app, page, projectPath)).toMatchObject({ trusted: true, prompt: false })
     await expectNoDialog(page)
@@ -373,6 +376,7 @@ test('edits made while the project is open here never ask for trust', async () =
   // Nor after a restart: the edits were recorded as trusted.
   running = await launchApp({ userDataDir: profile })
   try {
+    await expectCleanPreviousSession(running.page, profile)
     await reopen(running.page, projectPath)
     expect(await projectRow(running.page, id)).toMatchObject({ status: 'ok', revision: written })
     await settledSamples(running.page, 500_000, IN_DISC, shows(BLUE), 'the edited Motif renders after a restart')

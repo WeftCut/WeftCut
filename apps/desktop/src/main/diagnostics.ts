@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { format } from 'node:util'
-import { DiagnosticsStore, redactDiagnosticText } from './diagnosticsStore'
+import { childGoneMessage, DiagnosticsStore, redactDiagnosticText, rendererGoneMessage } from './diagnosticsStore'
 import type { DiagnosticSummary } from '../shared/diagnostics'
 import { importDiagnosticDetails } from './importDiagnosticExport'
 
@@ -62,14 +62,13 @@ export function startDiagnostics(): void {
   })
   app.on('web-contents-created', (_event, contents) => {
     contents.on('render-process-gone', (_e, details) => {
-      if (details.reason !== 'clean-exit') store?.failure('render-process-gone', JSON.stringify(details))
+      if (details.reason !== 'clean-exit') store?.failure('render-process-gone',
+        rendererGoneMessage(details, contents.id === ownerId ? 'editor' : contents.getType(), contents.getURL()))
     })
     contents.on('preload-error', (_e, _file, error) => store?.failure('preload-error', error.stack ?? error.message))
   })
   app.on('child-process-gone', (_event, details) => {
-    if (details.reason !== 'clean-exit') store?.failure('child-process-gone', JSON.stringify({
-      type: details.type, reason: details.reason, exitCode: details.exitCode,
-    }))
+    if (details.reason !== 'clean-exit') store?.failure('child-process-gone', childGoneMessage(details))
   })
   // before-quit/will-quit can be cancelled while autosave is still in progress.
   // Only an actual successful quit clears the unfinished-session marker. An OS
