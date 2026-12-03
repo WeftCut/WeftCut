@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { viewStateDefaults, type ViewState } from "../../../shared/view-state";
 import { resetViewState } from "../../state/viewState";
+import { CTRL_WHEEL_MAX_STEP_RATIO } from "../../lib/ctrlWheelZoom";
 import { DEFAULT_PX_PER_SEC, headerColumnPx } from "../geometry";
 import { useTimelineView } from "./useTimelineView";
 
@@ -178,6 +179,60 @@ describe("useTimelineView wheel zoom", () => {
 
     expect(result.current.pxPerSec).toBeGreaterThan(DEFAULT_PX_PER_SEC);
     expect(preventDefault).toHaveBeenCalledOnce();
+  });
+
+  // A Ctrl notch takes the rule the preview shares; Alt keeps the wheel's own.
+  it("steps a Ctrl notch by the shared cap and an Alt notch by the wheel's rate", () => {
+    const ctrl = root();
+    const underCtrl = renderHook(() => useTimelineView({ rootRef: ctrl.ref, ...LONG }));
+    act(() => ctrl.el.wheel?.(notch({ ctrlKey: true }).event));
+    expect(underCtrl.result.current.pxPerSec).toBe(DEFAULT_PX_PER_SEC * CTRL_WHEEL_MAX_STEP_RATIO);
+
+    const alt = root();
+    const underAlt = renderHook(() => useTimelineView({ rootRef: alt.ref, ...LONG }));
+    act(() => alt.el.wheel?.(notch({ altKey: true }).event));
+    expect(underAlt.result.current.pxPerSec).toBe(DEFAULT_PX_PER_SEC * Math.exp(0.1));
+  });
+
+  // A trackpad sends several frames between two renders. Each starts from the
+  // scale the one before asked for, and the view re-anchors once, from the
+  // offset and the cursor of the first.
+  it("compounds two events that land between renders", () => {
+    const { ref, el } = root();
+    const { result } = renderHook(() => useTimelineView({ rootRef: ref, ...LONG }));
+    el.scrollLeft = 2000;
+
+    act(() => {
+      el.wheel?.(notch({ ctrlKey: true }).event);
+      el.wheel?.(notch({ ctrlKey: true, clientX: headerColumnPx() + 900 }).event);
+    });
+
+    const ratio = CTRL_WHEEL_MAX_STEP_RATIO * CTRL_WHEEL_MAX_STEP_RATIO;
+    expect(result.current.pxPerSec).toBe(DEFAULT_PX_PER_SEC * ratio);
+    // The content under the first cursor (500 px into the lane) stays there.
+    expect(el.scrollLeft).toBeCloseTo((2000 + 500) * ratio - 500);
+  });
+
+  // In and back out before a render: the scale on screen is the scale asked
+  // for, nothing renders, and nothing is left to re-anchor a later gesture
+  // from this one's offset.
+  it("leaves no re-anchor record after a burst that nets to the rendered scale", () => {
+    const { ref, el } = root();
+    const { result } = renderHook(() => useTimelineView({ rootRef: ref, ...LONG }));
+    el.scrollLeft = 2000;
+
+    act(() => {
+      el.wheel?.(notch({ ctrlKey: true }).event);
+      el.wheel?.(notch({ ctrlKey: true, deltaY: 100 }).event);
+    });
+    expect(result.current.pxPerSec).toBe(DEFAULT_PX_PER_SEC);
+    expect(el.scrollLeft).toBe(2000);
+
+    // The user scrolls, then zooms about another point: the view re-anchors
+    // from where it stands now.
+    el.scrollLeft = 6000;
+    act(() => el.wheel?.(notch({ ctrlKey: true, clientX: headerColumnPx() + 100 }).event));
+    expect(el.scrollLeft).toBeCloseTo((6000 + 100) * CTRL_WHEEL_MAX_STEP_RATIO - 100);
   });
 
   // The bare wheel and Shift belong to the scroll gesture

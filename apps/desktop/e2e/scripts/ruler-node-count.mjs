@@ -171,11 +171,13 @@ try {
       ?.querySelector('[data-testid="timeline-track-viewport"]');
     if (!root) throw new Error('no timeline scroll root');
     const rect = root.getBoundingClientRect();
-    // Zoom is exponential in wheel px (factor = exp(-deltaY * 0.001)), so one
-    // big tick saturates at MAX_PX_PER_SEC whatever the starting zoom.
+    // Alt+wheel zooms at the wheel's own rate (factor = exp(-deltaY * 0.001)),
+    // so one big tick saturates at MAX_PX_PER_SEC whatever the starting zoom.
+    // Not Ctrl: a Ctrl-chorded event is held to one capped step
+    // (`renderer/lib/ctrlWheelZoom.ts`) and would never reach frame mode.
     root.dispatchEvent(
       new WheelEvent('wheel', {
-        ctrlKey: true,
+        altKey: true,
         deltaY: -8000,
         deltaMode: 0,
         // Cursor-anchored zoom reads clientX to keep the time under the cursor

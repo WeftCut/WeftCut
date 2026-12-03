@@ -509,7 +509,9 @@ shows a composition other than the focused one.
 
 - The wheel zooms around the pointer, clamped to 5–800 %, and snaps to the
   stops (25, 50, 75, 100, 150, 200, 300, 400 %). A trackpad pinch (Chromium
-  sends it as a ctrl-wheel) uses the same handler with its own gain. Listeners
+  sends it as a ctrl-wheel) and Ctrl+wheel use the same handler with the rule
+  the timeline shares, `renderer/lib/ctrlWheelZoom.ts`: 1:1 with the fingers,
+  at most 1.25× per event. Listeners
   sit on the preview surface, not the Pixi host, because the overlays are
   siblings of the host.
 - The middle button pans. Autoscroll is suppressed on the mouse event; that is
