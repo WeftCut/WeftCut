@@ -104,6 +104,66 @@ test('playhead stays continuous from the ruler through fixed rows to the tracks'
   }
 })
 
+test('the height handle continues under the header column and never starts a rename', async () => {
+  const { app, page } = await launchApp()
+  try {
+    await newProject(page, {
+      parentFolder: tmpDir('weftcut-header-height-'), name: 'header-height',
+      canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 },
+    })
+    await expect(page.locator('.splash-screen')).toHaveCount(0)
+    const lane = page.getByTestId('track-lane').first()
+    const header = page.getByTestId('track-header').first()
+    const name = page.getByTestId('track-header-name').first()
+    const rename = page.getByRole('textbox', { name: /^Rename / })
+    // Once in the default A/B Roll display, once with every track shown.
+    for (const mode of ['A/B Roll', 'all tracks']) {
+      if (mode === 'all tracks') await page.locator('button[data-quick-action="toggleDisplayMode"]').click()
+      await expect(lane).toBeVisible()
+      const laneBox = (await lane.boundingBox())!
+      const headerBox = (await header.boundingBox())!
+      // One line across the row: the header part sits at the lane part's y.
+      const inLane = (await page.getByTestId('track-height-handle').first().boundingBox())!
+      const inHeader = (await page.getByTestId('track-header-height-handle').first().boundingBox())!
+      expect(inHeader.y, mode).toBeCloseTo(inLane.y, 1)
+      expect(inHeader.height, mode).toBeCloseTo(inLane.height, 1)
+      expect(inHeader.x, mode).toBeCloseTo(headerBox.x, 1)
+      // The column is the header plus its 1px divider; the handle spans both.
+      expect(Math.abs(inHeader.width - headerBox.width), mode).toBeLessThanOrEqual(1)
+      expect(inHeader.x + inHeader.width, mode).toBeCloseTo(inLane.x, 1)
+
+      // Under the track's name, on the row's bottom line: the handle owns it.
+      const nameBox = (await name.boundingBox())!
+      const x = nameBox.x + nameBox.width / 2
+      const y = inHeader.y + inHeader.height / 2
+      const hit = await page.evaluate(([x, y]) => {
+        const el = document.elementFromPoint(x!, y!)
+        return { id: el?.getAttribute('data-testid'), cursor: el && getComputedStyle(el).cursor }
+      }, [x, y])
+      expect(hit, mode).toEqual({ id: 'track-header-height-handle', cursor: 'ns-resize' })
+
+      // Dragging it resizes the row, the header with the lane.
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x, y + 18)
+      await expect.poll(async () => (await lane.boundingBox())!.height, { message: mode }).toBeCloseTo(laneBox.height + 18, 0)
+      await page.mouse.up()
+      await expect.poll(async () => (await header.boundingBox())!.height, { message: mode }).toBeCloseTo(headerBox.height + 18, 0)
+
+      // A double-click on the handle is not a double-click on the name…
+      await page.mouse.dblclick(x, y + 18)
+      await expect(rename, mode).toHaveCount(0)
+      // …which still starts the rename, so the check above can fail.
+      await name.dblclick()
+      await expect(rename, mode).toHaveCount(1)
+      await page.keyboard.press('Escape')
+      await expect(rename, mode).toHaveCount(0)
+    }
+  } finally {
+    await app.close()
+  }
+})
+
 test('track resize handles cannot cover the ruler after vertical scrolling', async () => {
   const { app, page } = await launchApp()
   try {

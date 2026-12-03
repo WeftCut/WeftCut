@@ -2025,6 +2025,23 @@ export const Timeline = memo(function Timeline({
                     fpsDen={fpsDen}
                     mediaDropSnap={mediaDropSnap}
                   />
+                  {/* The lane's height handle, continued under the header column and
+                      centred on the same line (the middle of the lane's 1px
+                      border). A zero-height row of its own, above the header
+                      cells: inside a header cell, the next row's header would
+                      paint over the half that crosses the line. Being no part
+                      of a header, it shares none of the header's gestures: a
+                      press or a double-click on it never reaches the track's
+                      name or its reorder drag. */}
+                  <div className="relative z-[11] col-span-2 h-0">
+                    <div className="sticky left-0 h-0" style={{ width: headerColPx }}>
+                      <div data-testid="track-header-height-handle"
+                        className={`absolute inset-x-0 -top-[0.5px] h-1.5 -translate-y-1/2 cursor-ns-resize transition-colors duration-75 hover:bg-blue-400/35 ${heightDrag?.trackId === track.id ? "bg-blue-400/35" : "bg-transparent"}`}
+                        title={t("timeline.resize_track_hint", { defaultValue: "Drag to resize this track" })}
+                        onPointerDown={beginHeightDrag(track.id)}
+                        onDoubleClick={(e) => e.stopPropagation()} />
+                    </div>
+                  </div>
                   {expandedTracks.has(track.id) && (
                     <>
                       <div className="sticky left-0 z-10 border-r border-border bg-card">

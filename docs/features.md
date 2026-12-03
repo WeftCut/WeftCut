@@ -732,7 +732,12 @@ strip — each a `TimelineFixedRow`) above one **track viewport**
 rows follow horizontal scroll through `timelineScrollStore` with transforms,
 without re-rendering tracks. Track decorations, cursors and height handles are
 clipped inside the viewport so nothing can hit-test over the ruler (a shared
-scroller once let a height handle steal ruler presses). One pointer-inert
+scroller once let a height handle steal ruler presses). A row's height handle
+is one 6px band on its bottom line, in both display modes: the lane's part
+(`track-height-handle`) and its continuation under the header column
+(`track-header-height-handle`, a zero-height row of its own above the header
+cells, so it shares none of the header's gestures — a double-click on it never
+starts the rename a double-click on the track's name does). One pointer-inert
 playhead overlay (`TimelinePlayhead.tsx`) spans all rows. Drag destinations
 resolve in `timeline/timelineDestination.ts`: the add-track strip owns only its
 visible rect; track bands count only inside the viewport and outside the header
