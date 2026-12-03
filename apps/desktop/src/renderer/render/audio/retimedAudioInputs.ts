@@ -21,7 +21,8 @@ export function retimedAudioInputs(
     const comp = summary.compositions[id];
     if (!comp) return;
     const layers: unknown[] = [];
-    const audioIds = new Set<string>();
+    const audioIds = new Set(comp.tracks.flatMap(track => track.layers.filter(layer => layer.kind === 'Audio').map(layer => layer.id)));
+    const heardIds = new Set<string>();
     const transitions: unknown[] = [];
     compositions.push([id, comp.duration_us, layers, transitions]);
     for (const track of comp.tracks) {
@@ -32,7 +33,7 @@ export function retimedAudioInputs(
         if (p.kind !== 'Audio' && p.kind !== 'CompositionRef') continue;
         if (p.kind === 'Audio') {
           if (p.mute) continue;
-          audioIds.add(layer.id);
+          heardIds.add(layer.id);
           retimed ||= layerRateNumber(p) !== 1 || p.source_phase !== undefined;
           const { media_label: _label, ...audio } = p;
           layers.push([layer.id, layer.t_start_us, layer.t_end_us,
@@ -46,7 +47,11 @@ export function retimedAudioInputs(
         }
       }
     }
-    transitions.push(...comp.transitions.filter(tr => audioIds.has(tr.from_layer) && audioIds.has(tr.to_layer)));
+    // Native crossfades_for_layer fades a heard layer against any Audio
+    // partner, muted or disabled included, so the partner's state must not
+    // drop the transition from this dependency.
+    transitions.push(...comp.transitions.filter(tr => audioIds.has(tr.from_layer) && audioIds.has(tr.to_layer)
+      && (heardIds.has(tr.from_layer) || heardIds.has(tr.to_layer))));
   };
   visit(targetId, 0);
   // Role mute/solo affects native stem inclusion; role gain is subsequently

@@ -589,6 +589,40 @@ describe("session-owned preview audio transport", () => {
     }
   });
 
+  it("re-prepares when a heard retimed layer's crossfade into a muted or disabled partner changes", async () => {
+    for (const silence of ["muted", "disabled"] as const) {
+      const { engine: unused, graph, summary, layer } = setup();
+      unused.dispose();
+      if (layer.params.kind !== "Audio") throw new Error("audio fixture");
+      layer.params.time_map = { kind: "Affine", rate: { num: 2, den: 1 } };
+      const partner: LayerSummary = structuredClone(layer);
+      partner.id = "partner";
+      if (partner.params.kind !== "Audio") throw new Error("audio fixture");
+      delete partner.params.time_map;
+      if (silence === "muted") partner.params.mute = true; else partner.enabled = false;
+      const root = summary.compositions[ROOT_ID]!;
+      root.tracks[0]!.layers = [layer, partner];
+      // update_transition without extended_us keeps the outgoing layer and
+      // moves the incoming one, so only the partner and the duration change.
+      const crossfade = (durationUs: number) => {
+        partner.t_start_us = layer.t_end_us - durationUs;
+        root.transitions = [{ id: "xf", from_layer: layer.id, to_layer: partner.id,
+          duration_us: durationUs, kind: { kind: "Crossfade" }, extended_us: 0 }];
+        return structuredClone(summary);
+      };
+      const prepare = vi.fn(async () => []);
+      const engine = new PreviewAudioEngine(graph, () => "source.vconf", prepare);
+      try {
+        engine.setProject(crossfade(500_000), ROOT_ID); await settle();
+        expect(prepare).toHaveBeenCalledOnce();
+        engine.setProject(crossfade(300_000), ROOT_ID); await settle();
+        expect(prepare, `a ${silence} partner's crossfade still shapes the heard layer's stem`).toHaveBeenCalledTimes(2);
+      } finally {
+        engine.dispose();
+      }
+    }
+  });
+
   it("reports a genuine DOMException with its name/message and retries on Play", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     reads.failRead = true;
