@@ -132,15 +132,21 @@ test('the height handle continues under the header column and never starts a ren
       expect(Math.abs(inHeader.width - headerBox.width), mode).toBeLessThanOrEqual(1)
       expect(inHeader.x + inHeader.width, mode).toBeCloseTo(inLane.x, 1)
 
-      // Under the track's name, on the row's bottom line: the handle owns it.
+      // Under the track's name, on the row's bottom line: the handle owns it,
+      // and it is no part of the header, so the name's double-click cannot fire.
       const nameBox = (await name.boundingBox())!
       const x = nameBox.x + nameBox.width / 2
       const y = inHeader.y + inHeader.height / 2
-      const hit = await page.evaluate(([x, y]) => {
+      const handleAt = (atY: number) => page.evaluate(([x, y]) => {
         const el = document.elementFromPoint(x!, y!)
-        return { id: el?.getAttribute('data-testid'), cursor: el && getComputedStyle(el).cursor }
-      }, [x, y])
-      expect(hit, mode).toEqual({ id: 'track-header-height-handle', cursor: 'ns-resize' })
+        return {
+          id: el?.getAttribute('data-testid'),
+          cursor: el && getComputedStyle(el).cursor,
+          inHeader: !!el?.closest('[data-testid="track-header"]'),
+        }
+      }, [x, atY])
+      const owner = { id: 'track-header-height-handle', cursor: 'ns-resize', inHeader: false }
+      expect(await handleAt(y), mode).toEqual(owner)
 
       // Dragging it resizes the row, the header with the lane.
       await page.mouse.move(x, y)
@@ -150,7 +156,9 @@ test('the height handle continues under the header column and never starts a ren
       await page.mouse.up()
       await expect.poll(async () => (await header.boundingBox())!.height, { message: mode }).toBeCloseTo(headerBox.height + 18, 0)
 
-      // A double-click on the handle is not a double-click on the name…
+      // A double-click on the handle, where it now is, is not a double-click
+      // on the name…
+      expect(await handleAt(y + 18), mode).toEqual(owner)
       await page.mouse.dblclick(x, y + 18)
       await expect(rename, mode).toHaveCount(0)
       // …which still starts the rename, so the check above can fail.

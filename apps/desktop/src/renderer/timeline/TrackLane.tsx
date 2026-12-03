@@ -41,6 +41,7 @@ import {
   type MediaDropSnapSetup,
 } from "./mediaDrag";
 import { ReviewCuts, ReviewFocusWash, ReviewGhosts, ReviewWasFrames } from "./ReviewMarks";
+import { TrackHeightHandle } from "./TrackHeightHandle";
 
 export function TrackLane({
   track,
@@ -698,16 +699,7 @@ export function TrackLane({
           top edge — after the blocks and the wash, so one at a clip's edge is
           never under the clip. They take the click alone. */}
       <ReviewCuts trackId={track.id} pxPerSec={pxPerSec} />
-      {/* Absolute positioning ends inside the 1px lane border. Anchor at its
-          center, then translate by half the handle's theme-scaled height. */}
-      <div
-        data-testid="track-height-handle"
-        className={`absolute inset-x-0 -bottom-[0.5px] z-[3] h-1.5 translate-y-1/2 cursor-ns-resize transition-colors duration-75 hover:bg-blue-400/35 ${isResizing ? "bg-blue-400/35" : "bg-transparent"}`}
-        title={t("timeline.resize_track_hint", {
-          defaultValue: "Drag to resize this track",
-        })}
-        onPointerDown={onHeightDragStart}
-      />
+      <TrackHeightHandle part="lane" isResizing={isResizing} onPointerDown={onHeightDragStart} />
     </div>
   );
 }

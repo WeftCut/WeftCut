@@ -737,7 +737,8 @@ is one 6px band on its bottom line, in both display modes: the lane's part
 (`track-height-handle`) and its continuation under the header column
 (`track-header-height-handle`, a zero-height row of its own above the header
 cells, so it shares none of the header's gestures — a double-click on it never
-starts the rename a double-click on the track's name does). One pointer-inert
+starts the rename a double-click on the track's name does). Both parts come
+from `timeline/TrackHeightHandle.tsx`. One pointer-inert
 playhead overlay (`TimelinePlayhead.tsx`) spans all rows. Drag destinations
 resolve in `timeline/timelineDestination.ts`: the add-track strip owns only its
 visible rect; track bands count only inside the viewport and outside the header
