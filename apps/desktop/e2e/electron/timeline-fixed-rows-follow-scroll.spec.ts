@@ -40,9 +40,11 @@ async function readAt(page: Page, scrollLeft: number): Promise<Reading> {
     const clip = viewport.querySelector<HTMLElement>('[data-layer-id]')!.getBoundingClientRect()
     const pxPerSec = clip.width / clipS
     // A tick's `left` is its time in content px, so the same time on the lane
-    // is that far from the clip's left edge.
+    // is that far from the clip's left edge. Read as a typed value: `style.left`
+    // serialises to six significant digits, a whole pixel past 100 000 px.
     const tick = document.querySelector<HTMLElement>('[data-testid="timeline-ruler"] [style*="left"]')!
-    const rulerOffPx = tick.getBoundingClientRect().left - (clip.left + parseFloat(tick.style.left))
+    const tickLeftPx = (tick.attributeStyleMap.get('left') as CSSUnitValue).value
+    const rulerOffPx = tick.getBoundingClientRect().left - (clip.left + tickLeftPx)
     const playhead = document.querySelector<HTMLElement>('[data-testid="timeline-playhead"]')!
     const playheadS = (window as unknown as { __playheadS: number }).__playheadS
     const playheadOffPx = playhead.getBoundingClientRect().left - (clip.left + playheadS * pxPerSec)
