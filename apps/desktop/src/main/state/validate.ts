@@ -461,9 +461,14 @@ function validateLayerParams(p: Project, layer: Layer): void {
 }
 
 function validateTrack(p: Project, c: Composition, track: Track, authorized: Map<string, number>, seenLayers: Set<Uuid>, layersHere: Set<Uuid>): void {
-  const sorted = [...track.layers].sort((x, y) => x.t_start_us - y.t_start_us)
-  let prevVisual: Layer | null = null
-  let prevAudio: Layer | null = null
+  // Ties on start go shortest first, so the earlier of two clips that start
+  // together is the one that ends first, whatever order the array holds them in.
+  const sorted = [...track.layers].sort((x, y) => x.t_start_us - y.t_start_us || x.t_end_us - y.t_end_us)
+  // Every layer of each class still open at the current start. Each of them
+  // overlaps the layer being checked, so each needs a transition with it; a
+  // layer takes part in at most two transitions, so past the check a list
+  // holds at most three layers and the walk costs no more than the sort.
+  const open: Record<ReturnType<typeof layerOverlapClass>, Layer[]> = { visual: [], audio: [] }
   for (const layer of sorted) {
     if (seenLayers.has(layer.id)) fail({ rule: 'DuplicateLayerId', layer: layer.id })
     seenLayers.add(layer.id)
@@ -481,19 +486,20 @@ function validateTrack(p: Project, c: Composition, track: Track, authorized: Map
       fail(offGridBoundary(layer.id, 't_end_us', layer.t_end_us, grid))
     validateLayerParams(p, layer)
     const cls = layerOverlapClass(layer.params)
-    const prev = cls === 'visual' ? prevVisual : prevAudio
     // Half-open `[t_start, t_end)`: abutting layers (start === prev end) do not
     // overlap. No tolerance is wanted here — a tolerance would be the bug, not the fix.
-    if (prev && layer.t_start_us < prev.t_end_us) {
+    const live = open[cls].filter((prev) => layer.t_start_us < prev.t_end_us)
+    for (const prev of live) {
+      // Measured to the EARLIER clip's end, not the geometric overlap: a clip
+      // that starts later and ends earlier reads longer than itself here, so no
+      // transition (at most the shorter clip's length) authorises it.
       const overlap = prev.t_end_us - layer.t_start_us
       const allowed = authorized.get(pairKey(prev.id, layer.id)) ?? 0
       if (allowed !== overlap)
         fail({ rule: 'LayerOverlap', track: track.id, a: prev.id, a_start: prev.t_start_us, a_end: prev.t_end_us, b: layer.id, b_start: layer.t_start_us, b_end: layer.t_end_us })
     }
-    // Track the longest-reaching prior layer of this class (handles a long
-    // clip starting earlier than a short one).
-    if (cls === 'visual') prevVisual = prevVisual && prevVisual.t_end_us >= layer.t_end_us ? prevVisual : layer
-    else prevAudio = prevAudio && prevAudio.t_end_us >= layer.t_end_us ? prevAudio : layer
+    live.push(layer)
+    open[cls] = live
   }
 }
 

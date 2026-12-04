@@ -100,7 +100,7 @@ function crossfade(
 }
 
 // The intended duration every eligibility check below runs against — the
-// kernels take it as a required arg (`d ≤ min(len_A, len_B)`, ADR 0048).
+// kernels take it as a required arg (`overlapPlacementMaxUs`, ADR 0048).
 const DUR_1S = 1_000_000;
 
 // ── findCutNear — cut-detection geometry ─────────────────────────────────────
@@ -110,39 +110,39 @@ describe("findCutNear", () => {
   const b = visualLayer("b", 2_000_000, 4_000_000);
 
   it("finds the cut when the click lands within tolerance of the seam", () => {
-    expect(findCutNear([a, b], 2_010_000, 50_000, DUR_1S)).toEqual({
+    expect(findCutNear([a, b], 2_010_000, 50_000, DUR_1S, [])).toEqual({
       fromLayerId: "a",
       toLayerId: "b",
       cutUs: 2_000_000,
     });
     // Approaching from the left of the seam works too.
-    expect(findCutNear([a, b], 1_960_000, 50_000, DUR_1S)?.fromLayerId).toBe(
+    expect(findCutNear([a, b], 1_960_000, 50_000, DUR_1S, [])?.fromLayerId).toBe(
       "a",
     );
   });
 
   it("returns null outside the tolerance band", () => {
-    expect(findCutNear([a, b], 2_100_000, 50_000, DUR_1S)).toBeNull();
+    expect(findCutNear([a, b], 2_100_000, 50_000, DUR_1S, [])).toBeNull();
   });
 
   it("tolerance boundary is inclusive", () => {
-    expect(findCutNear([a, b], 2_050_000, 50_000, DUR_1S)).not.toBeNull();
+    expect(findCutNear([a, b], 2_050_000, 50_000, DUR_1S, [])).not.toBeNull();
   });
 
   it("requires EXACT adjacency — gaps and overlaps are not cuts", () => {
     const gapped = visualLayer("g", 2_033_333, 4_000_000);
-    expect(findCutNear([a, gapped], 2_000_000, 50_000, DUR_1S)).toBeNull();
+    expect(findCutNear([a, gapped], 2_000_000, 50_000, DUR_1S, [])).toBeNull();
     // A pair already overlapped (authorized transition) no longer shares a
     // boundary, so it stops matching — the add menu disappears naturally.
     const overlapped = visualLayer("o", 1_500_000, 4_000_000);
-    expect(findCutNear([a, overlapped], 2_000_000, 50_000, DUR_1S)).toBeNull();
+    expect(findCutNear([a, overlapped], 2_000_000, 50_000, DUR_1S, [])).toBeNull();
   });
 
   it("rejects audio participants on either side", () => {
     const audioTail = audioLayer("aud", 2_000_000, 4_000_000);
-    expect(findCutNear([a, audioTail], 2_000_000, 50_000, DUR_1S)).toBeNull();
+    expect(findCutNear([a, audioTail], 2_000_000, 50_000, DUR_1S, [])).toBeNull();
     const audioHead = audioLayer("aud", 0, 2_000_000);
-    expect(findCutNear([audioHead, b], 2_000_000, 50_000, DUR_1S)).toBeNull();
+    expect(findCutNear([audioHead, b], 2_000_000, 50_000, DUR_1S, [])).toBeNull();
   });
 
   it("a cut whose participant is shorter than the intended duration is not offered", () => {
@@ -150,17 +150,17 @@ describe("findCutNear", () => {
     // would refuse with TransitionDurationOutOfRange.
     const shortOutgoing = visualLayer("a", 1_500_000, 2_000_000); // 0.5 s
     expect(
-      findCutNear([shortOutgoing, b], 2_000_000, 50_000, DUR_1S),
+      findCutNear([shortOutgoing, b], 2_000_000, 50_000, DUR_1S, []),
     ).toBeNull();
     const shortIncoming = visualLayer("b", 2_000_000, 2_500_000); // 0.5 s
     expect(
-      findCutNear([a, shortIncoming], 2_000_000, 50_000, DUR_1S),
+      findCutNear([a, shortIncoming], 2_000_000, 50_000, DUR_1S, []),
     ).toBeNull();
   });
 
   it("a participant exactly as long as the duration is still offered (d ≤ min, inclusive)", () => {
     const exact = visualLayer("x", 2_000_000, 3_000_000); // exactly 1 s
-    expect(findCutNear([a, exact], 2_000_000, 50_000, DUR_1S)).toEqual({
+    expect(findCutNear([a, exact], 2_000_000, 50_000, DUR_1S, [])).toEqual({
       fromLayerId: "a",
       toLayerId: "x",
       cutUs: 2_000_000,
@@ -170,7 +170,7 @@ describe("findCutNear", () => {
   it("picks the nearest cut when several are inside tolerance", () => {
     const c = visualLayer("c", 4_000_000, 6_000_000);
     // Cuts at 2s and 4s; click at 3.9s with a huge tolerance → 4s wins.
-    expect(findCutNear([a, b, c], 3_900_000, 3_000_000, DUR_1S)).toEqual({
+    expect(findCutNear([a, b, c], 3_900_000, 3_000_000, DUR_1S, [])).toEqual({
       fromLayerId: "b",
       toLayerId: "c",
       cutUs: 4_000_000,
@@ -182,7 +182,7 @@ describe("findCutNear", () => {
     // 2.5s with tolerance covering both: only the real cut matches.
     const bShifted = visualLayer("b", 2_500_000, 4_000_000);
     const c = visualLayer("c", 4_000_000, 6_000_000);
-    expect(findCutNear([a, bShifted, c], 2_400_000, 2_000_000, DUR_1S)).toEqual(
+    expect(findCutNear([a, bShifted, c], 2_400_000, 2_000_000, DUR_1S, [])).toEqual(
       {
         fromLayerId: "b",
         toLayerId: "c",
@@ -203,7 +203,7 @@ describe("findNearestCut", () => {
     // Playhead parked 26 s past the only cut — a tolerance search would
     // refuse; the command semantics say apply anyway.
     const tracks = [track([a, b], "t1")];
-    expect(findNearestCut(tracks, 30_000_000, DUR_1S)).toEqual({
+    expect(findNearestCut(tracks, 30_000_000, DUR_1S, [])).toEqual({
       fromLayerId: "a",
       toLayerId: "b",
       cutUs: 2_000_000,
@@ -215,7 +215,7 @@ describe("findNearestCut", () => {
     const e = visualLayer("e", 5_000_000, 7_000_000);
     // Cuts: t1 at 2s, t2 at 5s; playhead at 4.2s → 5s is nearer.
     const tracks = [track([a, b], "t1"), track([d, e], "t2")];
-    expect(findNearestCut(tracks, 4_200_000, DUR_1S)?.cutUs).toBe(5_000_000);
+    expect(findNearestCut(tracks, 4_200_000, DUR_1S, [])?.cutUs).toBe(5_000_000);
   });
 
   it("equidistant cuts on two tracks tie-break to the lower track index", () => {
@@ -223,7 +223,7 @@ describe("findNearestCut", () => {
     const e = visualLayer("e", 3_000_000, 5_000_000);
     // Cuts at 2s (t1) and 3s (t2); playhead at 2.5s is equidistant.
     const tracks = [track([a, b], "t1"), track([d, e], "t2")];
-    expect(findNearestCut(tracks, 2_500_000, DUR_1S)).toMatchObject({
+    expect(findNearestCut(tracks, 2_500_000, DUR_1S, [])).toMatchObject({
       fromLayerId: "a",
       toLayerId: "b",
     });
@@ -232,7 +232,7 @@ describe("findNearestCut", () => {
   it("equidistant cuts on ONE track tie-break to the earlier cut", () => {
     // Cuts at 2s and 4s; playhead dead-center at 3s.
     const tracks = [track([a, b, c], "t1")];
-    expect(findNearestCut(tracks, 3_000_000, DUR_1S)?.cutUs).toBe(2_000_000);
+    expect(findNearestCut(tracks, 3_000_000, DUR_1S, [])?.cutUs).toBe(2_000_000);
   });
 
   it("a too-short pair is skipped even when it is the nearest cut", () => {
@@ -241,13 +241,13 @@ describe("findNearestCut", () => {
     const d = visualLayer("d", 2_900_000, 3_100_000);
     const e = visualLayer("e", 3_100_000, 5_000_000);
     const tracks = [track([a, b], "t1"), track([d, e], "t2")];
-    expect(findNearestCut(tracks, 3_100_000, DUR_1S)?.cutUs).toBe(2_000_000);
+    expect(findNearestCut(tracks, 3_100_000, DUR_1S, [])?.cutUs).toBe(2_000_000);
   });
 
   it("returns null when the only cut's participants are too short for the duration", () => {
     const shortA = visualLayer("sa", 0, 500_000);
     const shortB = visualLayer("sb", 500_000, 1_000_000);
-    expect(findNearestCut([track([shortA, shortB], "t1")], 0, DUR_1S)).toBeNull();
+    expect(findNearestCut([track([shortA, shortB], "t1")], 0, DUR_1S, [])).toBeNull();
   });
 
   it("a locked track's cuts are never offered — the add would refuse TrackLocked", () => {
@@ -256,14 +256,14 @@ describe("findNearestCut", () => {
     // t2's cut at 3s is nearer to the playhead but its track is locked; the
     // unlocked t1 cut at 2s wins. Locked-only timeline → nothing is offered.
     const lockedT2 = { ...track([d, e], "t2"), locked: true };
-    expect(findNearestCut([track([a, b], "t1"), lockedT2], 3_200_000, DUR_1S)?.cutUs).toBe(2_000_000);
-    expect(findNearestCut([{ ...track([a, b], "t1"), locked: true }], 2_000_000, DUR_1S)).toBeNull();
+    expect(findNearestCut([track([a, b], "t1"), lockedT2], 3_200_000, DUR_1S, [])?.cutUs).toBe(2_000_000);
+    expect(findNearestCut([{ ...track([a, b], "t1"), locked: true }], 2_000_000, DUR_1S, [])).toBeNull();
   });
 
   it("participants exactly as long as the duration stay eligible (d ≤ min, inclusive)", () => {
     const x = visualLayer("x", 0, 1_000_000);
     const y = visualLayer("y", 1_000_000, 2_000_000);
-    expect(findNearestCut([track([x, y], "t1")], 0, DUR_1S)?.cutUs).toBe(
+    expect(findNearestCut([track([x, y], "t1")], 0, DUR_1S, [])?.cutUs).toBe(
       1_000_000,
     );
   });
@@ -274,40 +274,70 @@ describe("findNearestCut", () => {
     // Playhead at 3.1s sits ON t2's cut, but the user selected `a`.
     const tracks = [track([a, b], "t1"), track([d, e], "t2")];
     expect(
-      findNearestCut(tracks, 3_100_000, DUR_1S, new Set(["a"]))?.fromLayerId,
+      findNearestCut(tracks, 3_100_000, DUR_1S, [], new Set(["a"]))?.fromLayerId,
     ).toBe("a");
     // Either participant counts — selecting the incoming layer works too.
     expect(
-      findNearestCut(tracks, 3_100_000, DUR_1S, new Set(["b"]))?.fromLayerId,
+      findNearestCut(tracks, 3_100_000, DUR_1S, [], new Set(["b"]))?.fromLayerId,
     ).toBe("a");
   });
 
   it("a selection touching no cut falls back to the global nearest", () => {
     const lone = visualLayer("lone", 10_000_000, 12_000_000);
     const tracks = [track([a, b], "t1"), track([lone], "t2")];
-    expect(findNearestCut(tracks, 0, DUR_1S, new Set(["lone"]))?.cutUs).toBe(
+    expect(findNearestCut(tracks, 0, DUR_1S, [], new Set(["lone"]))?.cutUs).toBe(
       2_000_000,
     );
   });
 
   it("an empty selection set behaves like no selection", () => {
     const tracks = [track([a, b], "t1")];
-    expect(findNearestCut(tracks, 0, DUR_1S, new Set())?.cutUs).toBe(2_000_000);
+    expect(findNearestCut(tracks, 0, DUR_1S, [], new Set())?.cutUs).toBe(2_000_000);
   });
 
   it("returns null when no eligible cut exists anywhere", () => {
-    expect(findNearestCut([], 0, DUR_1S)).toBeNull();
+    expect(findNearestCut([], 0, DUR_1S, [])).toBeNull();
     // Gap on one track, audio adjacency on the other: neither is a cut.
     const gapped = visualLayer("g", 2_100_000, 4_000_000);
     const audioTracks = [
       track([a, gapped], "t1"),
       track([audioLayer("x", 0, 1_000_000), audioLayer("y", 1_000_000, 2_000_000)], "t2"),
     ];
-    expect(findNearestCut(audioTracks, 1_000_000, DUR_1S)).toBeNull();
+    expect(findNearestCut(audioTracks, 1_000_000, DUR_1S, [])).toBeNull();
   });
 });
 
 // ── defaultTransitionDurationUs — 1 s snapped DOWN to whole frames ───────────
+
+// The gate reads add_transition's own bound (shared/transitionRoom.ts): the
+// incoming clip moves left into the outgoing one, which has only what its own
+// incoming transition leaves. Lane: p | a (1.5 s, after a 0.5 s or 1 s window
+// from p) | b, cut at 2.5 s.
+describe("both cut finders leave room for the outgoing clip's incoming transition", () => {
+  const b = visualLayer("b", 2_500_000, 4_500_000);
+  function lane(windowUs: number) {
+    const p = visualLayer("p", 0, 1_000_000 + windowUs);
+    const a = visualLayer("a", 1_000_000, 2_500_000);
+    return { layers: [p, a, b], transitions: [crossfade("pa", "p", "a", windowUs)] };
+  }
+  const finders = {
+    findCutNear: (l: ReturnType<typeof lane>) => findCutNear(l.layers, 2_500_000, 50_000, DUR_1S, l.transitions),
+    findNearestCut: (l: ReturnType<typeof lane>) => findNearestCut([track(l.layers)], 2_500_000, DUR_1S, l.transitions),
+  };
+
+  for (const [name, find] of Object.entries(finders)) {
+    it(`${name}: a cut whose outgoing clip has less than the duration left beside its incoming transition is not offered`, () => {
+      expect(find(lane(1_000_000))).toBeNull(); // 0.5 s left
+    });
+    it(`${name}: exactly the duration left is offered`, () => {
+      expect(find(lane(500_000))).toEqual({ fromLayerId: "a", toLayerId: "b", cutUs: 2_500_000 }); // 1 s left
+    });
+    it(`${name}: a transition elsewhere on the lane takes nothing from the pair`, () => {
+      const l = lane(1_000_000);
+      expect(find({ ...l, transitions: [crossfade("bx", "b", "x", 1_500_000)] })).toEqual({ fromLayerId: "a", toLayerId: "b", cutUs: 2_500_000 });
+    });
+  }
+});
 
 describe("defaultTransitionDurationUs", () => {
   it("30 fps → exactly 1 s (30 whole frames)", () => {
@@ -385,6 +415,24 @@ describe("transitionChipsForTrack", () => {
     expect(chips[0]!.fromLayer.id).toBe("a"); // edge drags read A's spans/tail
     expect(chips[0]!.toLayer.id).toBe("b");
     expect(chips[0]!.transition.id).toBe("tr-1");
+  });
+
+  it("carries each edge's drag limit: the clip's far edge, or the transition it already plays there", () => {
+    // x | a | b | y with a transition at every cut.
+    const x = visualLayer("x", 0, 1_300_000);
+    const mid = visualLayer("a", 1_000_000, 2_500_000);
+    const y = visualLayer("y", 3_600_000, 5_000_000);
+    const chips = transitionChipsForTrack(track([x, mid, b, y]), [
+      crossfade("xa", "x", "a", 300_000),
+      tr,
+      crossfade("by", "b", "y", 400_000),
+    ]);
+    const limits = Object.fromEntries(chips.map((c) => [c.transition.id, [c.leftLimitUs, c.rightLimitUs]]));
+    expect(limits).toEqual({
+      xa: [0, 2_000_000], // x plays nothing before; a→b starts at b's head
+      "tr-1": [1_300_000, 3_600_000], // where x→a ends; where b→y starts
+      by: [2_500_000, 5_000_000], // where a→b ends; y plays nothing after
+    });
   });
 
   it("drops transitions whose participants are not both on the track", () => {

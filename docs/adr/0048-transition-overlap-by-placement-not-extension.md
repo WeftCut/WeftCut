@@ -55,8 +55,10 @@ whenever the overlap was not born from extension.
   not grabbable inside the window; reconcile-on-commit stays the backstop.
 - **Refusals before any id is minted:** participants sharing a link
   (`TransitionParticipantsShareLink`), a moved member crossing t = 0
-  (`NegativeLayerStart`), duration over `min(len_A, len_B)`
-  (`TransitionDurationOutOfRange`). `TransitionInsufficientHandle` applies to
+  (`NegativeLayerStart`), duration over `min(len_A, len_B)`, where a clip that
+  already plays a transition on its other edge counts only the length that
+  window leaves (`TransitionDurationOutOfRange`,
+  `shared/transitionRoom.ts`). `TransitionInsufficientHandle` applies to
   extend paths only.
 
 ## Consequences

@@ -1391,3 +1391,64 @@ describe('transitions inside a Group', () => {
     expect(root(p)).toEqual(rootBefore)
   })
 })
+
+// A clip with a transition on one edge has only its length less that window to
+// give a second one on its other edge: past it, the clip beyond the old window
+// would cross the new partner with nothing between them. Refused before any id.
+describe('a new window stops at the window a participant already plays (pre-id-mint)', () => {
+  /** Color lane from `spans`, with a counting id generator. */
+  function lane(spans: Array<[number, number]>) {
+    const inner = seededGen()
+    let n = 0
+    const gen: IdGen = () => { n += 1; return inner() }
+    const p = blankProject(gen, 't')
+    const ids = spans.map(([s, e]) => applyAddLayer(p, gen, root(p).tracks[0].id, color(), s, e))
+    return { p, gen, spent: () => n, ids }
+  }
+  const spans = (p: Project) => root(p).tracks[0].layers.map((l) => [l.t_start_us, l.t_end_us])
+  const outOfRange = (duration: number) => ({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: null, duration } })
+
+  it("overlap placement: the incoming clip may move into the outgoing clip only as far as the outgoing clip's own incoming window", () => {
+    const { p, gen, spent, ids: [a, m, c] } = lane([[0, 2_000_000], [2_000_000, 3_500_000], [3_500_000, 5_500_000]])
+    addT(p, gen, a, m, 1_000_000) // m → [1M, 2.5M]; a's window over m is [1M, 2M]
+    layerOf(p, c).t_start_us = 2_500_000; layerOf(p, c).t_end_us = 4_500_000 // c dragged up to m
+    const before = structuredClone(p), ids = spent()
+    // 1 s would land c at 1.5M, inside a.
+    expect(expectCmdErr(() => applyAddTransition(p, gen, m, c, 1_000_000, CROSSFADE))).toEqual(outOfRange(1_000_000))
+    expect(p).toEqual(before)
+    expect(spent()).toBe(ids)
+    // What m has left past a's window fits: c lands flush on a's end.
+    addT(p, gen, m, c, 500_000)
+    expect(spans(p)).toEqual([[0, 2_000_000], [1_000_000, 2_500_000], [2_000_000, 4_000_000]])
+  })
+
+  it("extend placement: the borrowed tail may grow over the incoming clip only up to the incoming clip's own outgoing window", () => {
+    const { p, gen, spent, ids: [a, m, c] } = lane([[0, 2_000_000], [2_000_000, 3_500_000], [3_500_000, 5_500_000]])
+    addT(p, gen, m, c, 1_000_000) // c → [2.5M, 4.5M]; m's window over c is [2.5M, 3.5M]
+    const before = structuredClone(p), ids = spent()
+    // 1 s would run a's tail to 3M, into c.
+    expect(expectCmdErr(() => applyAddTransition(p, gen, a, m, 1_000_000, CROSSFADE, 'extend'))).toEqual(outOfRange(1_000_000))
+    expect(p).toEqual(before)
+    expect(spent()).toBe(ids)
+    addT(p, gen, a, m, 500_000, 'extend')
+    expect(spans(p)).toEqual([[0, 2_500_000], [2_000_000, 3_500_000], [2_500_000, 4_500_000]])
+  })
+
+  it('extend placement: a tail longer than the whole incoming clip is refused before any id too', () => {
+    const { p, gen, spent, ids: [a, m] } = lane([[0, 2_000_000], [2_000_000, 2_500_000]])
+    const ids = spent()
+    expect(expectCmdErr(() => applyAddTransition(p, gen, a, m, 1_000_000, CROSSFADE, 'extend'))).toEqual(outOfRange(1_000_000))
+    expect(spent()).toBe(ids)
+  })
+
+  it("linked audio: the sound's tail stops at the incoming sound clip's own outgoing crossfade, even when the picture has room", () => {
+    const { p, gen, spent, v1, v2, a1, a2, cut } = linkedCut() // cut = 2M, clips 2M long
+    const a3 = applyAddLayer(p, gen, trackOf(p, a2), audioParams('m', 0, 2_000_000), 2 * cut, 2 * cut + 2_000_000)
+    applyAddTransition(p, gen, a2, a3, 1_500_000, CROSSFADE) // a3 → [2.5M, 4.5M]; a2 has 0.5M left
+    const before = structuredClone(p), ids = spent()
+    expect(expectCmdErr(() => applyAddTransition(p, gen, v1, v2, 1_000_000, CROSSFADE, 'extend'))).toEqual(outOfRange(1_000_000))
+    expect(p).toEqual(before)
+    expect(spent()).toBe(ids)
+    expect(audioTransitionOf(p, a1)).toBeUndefined()
+  })
+})

@@ -1,7 +1,8 @@
 import { cropProblem } from '../../shared/crop'
-import { SCHEMA_VERSION, defaultSettings, type Animated, type Link, type Project } from './model'
+import { SCHEMA_VERSION, defaultSettings, type Animated, type Layer, type Link, type Project } from './model'
 import { AUDIO_GRID, frameGrid, gridIndex, layerOverlapClass, snapDownOnGrid, snapOnGrid, snapUpOnGrid, timeUsAtGridIndex, type Grid } from './snap'
 import { scaleTracksTwins } from './mutations/scaleLink'
+import { shrinkLayerTEnd } from './mutations/transitions'
 import { positionProblem } from '../../shared/position'
 import { isUuid } from './ids'
 import { parseProjectPath } from '../../shared/projectPath'
@@ -22,7 +23,9 @@ export function serializeProject(p: Project): unknown {
 }
 
 /** One timeline field the load pass had to move: onto the composition frame
- *  grid, or up to 0; or a layer it parked and switched off (`enabled`). */
+ *  grid, or up to 0; or a layer it parked and switched off (`enabled`); or a
+ *  layer it moved off a same-class clip it overlapped with no transition, with
+ *  any transition that left without an overlap (`removed`). */
 export interface GridRepair {
   entity: 'Layer' | 'Composition' | 'Marker' | 'Transition'
   /** Entity id (for `'Composition'` the composition's own id); null only when
@@ -191,6 +194,59 @@ function repairGrid(o: Record<string, unknown>): GridRepair[] {
       s.end = span.end
     }
   }
+  /** Separates every pair of same-class clips on a track that overlap with no
+   *  transition between them, and returns the ids it moved. Saved projects can
+   *  hold such pairs: before validate checked every pair, transitions on both
+   *  sides of a short or fully borrowed clip could run its neighbours into each
+   *  other. The earlier clip's out-edge comes back to where the later one starts,
+   *  its source window following as a returned borrow's does; that drops what
+   *  overlapped, borrow or content. A clip that starts together with the other
+   *  has no edge to pull, so it is parked past the track and switched off, as
+   *  `placeCollapsed` parks. A transition either move leaves without an overlap
+   *  is removed below. */
+  const separateUnpaired = (track: SnappedLayer[], paired: Set<string>, grid: Grid): Set<string> => {
+    const moved = new Set<string>()
+    const cls = (s: SnappedLayer) => layerOverlapClass({ kind: String((s.layer.params as { kind?: unknown } | undefined)?.kind ?? '') })
+    const sorted = [...track].sort((x, y) => x.start - y.start || x.end - y.end)
+    let parkAt = snapUpOnGrid(Math.max(0, ...track.map((o) => o.end)), grid)
+    const parked = new Set<SnappedLayer>()
+    const open: SnappedLayer[] = []
+    for (const s of sorted) {
+      for (const prev of open) {
+        if (parked.has(prev) || cls(prev) !== cls(s) || prev.end <= s.start) continue
+        if (paired.has(`${prev.id}|${s.id}`) || paired.has(`${s.id}|${prev.id}`)) continue
+        if (prev.start >= s.start) {
+          const span = { start: parkAt, end: snapOnGrid(parkAt + (prev.end - prev.start), grid) }
+          for (const field of ['t_start_us', 't_end_us'] as const) {
+            const to = field === 't_start_us' ? span.start : span.end
+            repairs.push({ entity: 'Layer', id: prev.id, field, from: prev.layer[field] as number, to })
+            prev.layer[field] = to
+          }
+          if (prev.layer.enabled !== false) {
+            repairs.push({ entity: 'Layer', id: prev.id, field: 'enabled', from: true, to: false })
+            prev.layer.enabled = false
+          }
+          prev.start = span.start
+          prev.end = span.end
+          parkAt = span.end
+          parked.add(prev)
+          if (prev.id !== null) moved.add(prev.id)
+          continue
+        }
+        const from = prev.end
+        const params = prev.layer.params as Record<string, unknown> | undefined
+        const srcOut = params?.src_out_us
+        try { shrinkLayerTEnd(prev.layer as unknown as Layer, from - s.start) } catch { continue } // a malformed window is validate's to report
+        prev.end = s.start
+        repairs.push({ entity: 'Layer', id: prev.id, field: 't_end_us', from, to: s.start })
+        if (typeof srcOut === 'number' && params?.src_out_us !== srcOut)
+          repairs.push({ entity: 'Layer', id: prev.id, field: 'src_out_us', from: srcOut, to: params!.src_out_us as number })
+        if (prev.id !== null) moved.add(prev.id)
+      }
+      open.splice(0, open.length, ...open.filter((o) => !parked.has(o) && o.end > s.start), s)
+    }
+    return moved
+  }
   /** Push a marker end that the snap collapsed onto its own start out to the next
    *  frame, so the repair never makes a zero-span region. */
   const widenToOneQuantum = (entity: GridRepair['entity'], id: string | null, holder: Record<string, unknown>, field: string, startUs: number, grid: Grid): number => {
@@ -216,6 +272,10 @@ function repairGrid(o: Record<string, unknown>): GridRepair[] {
     // Layer endpoints first: transition durations are re-derived from the repaired
     // geometry below, so they must read the final values.
     const geometry = new Map<string, { start: number; end: number }>()
+    const transitions = Array.isArray(comp.transitions) ? comp.transitions as Array<Record<string, unknown>> : []
+    const paired = new Set<string>()
+    for (const tr of transitions) if (tr !== null && typeof tr === 'object') paired.add(`${tr.from_layer}|${tr.to_layer}`)
+    const separated = new Set<string>()
     for (const track of (comp.tracks as Array<{ layers?: unknown }> | undefined) ?? []) {
       const layers = (track?.layers as Array<Record<string, unknown>> | undefined) ?? []
       // Where an entirely-negative layer gets parked. Read from the RAW ends before any
@@ -244,8 +304,9 @@ function repairGrid(o: Record<string, unknown>): GridRepair[] {
         // follows the new length.
         const from = s.placed === 'snapped' ? s.raw : { start: s.start, end: s.start + (s.raw.end - s.raw.start) }
         if (params?.kind === 'Audio') trimAudioSource(s.id, params, from, s)
-        if (s.id !== null) geometry.set(s.id, { start: s.start, end: s.end })
       }
+      for (const id of separateUnpaired(snapped, paired, compGrid)) separated.add(id)
+      for (const s of snapped) if (s.id !== null) geometry.set(s.id, { start: s.start, end: s.end })
     }
 
     // A transition's duration is the geometric overlap of its participants, not a
@@ -253,18 +314,31 @@ function repairGrid(o: Record<string, unknown>): GridRepair[] {
     // moving an endpoint by 1 µs changes what the duration must be. Re-derive it or
     // the repaired project fails to open on the mismatch rule instead.
     // A non-overlapping pair is left alone: that transition is structurally dead,
-    // not off-grid, and validate/reconcile own it.
-    for (const tr of (comp.transitions as Array<Record<string, unknown>> | undefined) ?? []) {
+    // not off-grid, and validate/reconcile own it. The exception is one this pass
+    // emptied by separating a participant: that transition went with its overlap.
+    const dead = new Set<Record<string, unknown>>()
+    for (const tr of transitions) {
       if (tr === null || typeof tr !== 'object') continue
       const from = geometry.get(tr.from_layer as string)
       const to = geometry.get(tr.to_layer as string)
       if (!from || !to || typeof tr.duration_us !== 'number') continue
       const overlap = Math.min(from.end, to.end) - Math.max(from.start, to.start)
-      if (overlap > 0 && overlap !== tr.duration_us) {
-        repairs.push({ entity: 'Transition', id: typeof tr.id === 'string' ? tr.id : null, field: 'duration_us', from: tr.duration_us, to: overlap })
+      const trId = typeof tr.id === 'string' ? tr.id : null
+      const wasSeparated = separated.has(tr.from_layer as string) || separated.has(tr.to_layer as string)
+      if (overlap <= 0 && wasSeparated) {
+        repairs.push({ entity: 'Transition', id: trId, field: 'removed', from: false, to: true })
+        dead.add(tr)
+      } else if (overlap > 0 && overlap !== tr.duration_us) {
+        repairs.push({ entity: 'Transition', id: trId, field: 'duration_us', from: tr.duration_us, to: overlap })
         tr.duration_us = overlap
+        // A window the separation shortened cannot hold more borrow than itself.
+        if (wasSeparated && typeof tr.extended_us === 'number' && tr.extended_us > overlap) {
+          repairs.push({ entity: 'Transition', id: trId, field: 'extended_us', from: tr.extended_us, to: overlap })
+          tr.extended_us = overlap
+        }
       }
     }
+    if (dead.size > 0) comp.transitions = transitions.filter((tr) => !dead.has(tr))
 
     // The composition duration is a FRAME count (validateComposition).
     const snappedDuration = snapField('Composition', compId, comp, 'duration_us', compGrid)

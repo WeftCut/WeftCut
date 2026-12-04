@@ -1087,7 +1087,7 @@ export const Timeline = memo(function Timeline({
   // triggered by LayerBlock's onContextMenu (right-click). Also hit-tests
   // the click against the cuts on the layer's track: within
   // CUT_CLICK_TOLERANCE_PX of a seam between same-track adjacent visual
-  // layers both long enough for the default duration (the kernel's
+  // layers with room for the default duration (the kernel's
   // eligibility), the menu grows the "Add transition" section. A locked track
   // offers no cuts — the add would refuse TrackLocked, and prevention beats a
   // status-bar refusal (#18).
@@ -1130,6 +1130,7 @@ export const Timeline = memo(function Timeline({
           xUs,
           toleranceUs,
           defaultTransitionDurationUs(fpsNum, fpsDen),
+          transitions,
         );
       }
       setContextMenu({
@@ -1140,7 +1141,7 @@ export const Timeline = memo(function Timeline({
         cut,
       });
     },
-    [tracks, pxPerSec, fpsNum, fpsDen, selectedLayerIds, selectFromClick],
+    [tracks, transitions, pxPerSec, fpsNum, fpsDen, selectedLayerIds, selectFromClick],
   );
 
   // Create a transition at a cut (context-menu action). Default duration is

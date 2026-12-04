@@ -13,6 +13,7 @@ import type {
 } from "../ipc";
 import { frameIndexFloor, frameIndexRound, timeUsAtFrame } from "../frames";
 import { VISUAL_LAYER_KINDS } from "../render/transitions/activeTransitions";
+import { overlapPlacementMaxUs, roomForWindowUs } from "../../shared/transitionRoom";
 
 const US_PER_SEC = 1_000_000;
 
@@ -47,17 +48,20 @@ export interface TransitionCut {
 /// Find the cut nearest to `tUs` within `toleranceUs`, or null. Only exact
 /// adjacency counts (a pair already overlapped by a transition no longer
 /// shares a boundary, so it naturally stops matching). `durationUs` is the
-/// duration the caller intends to apply: eligibility is
-/// `durationUs ≤ min(len_A, len_B)` — overlap placement moves the incoming
-/// layer left by the duration, so both participants must exist for the whole
-/// window; no tail-handle check, since no source material is touched
-/// (ADR 0048). A too-short pair is simply not offered — prevention first, the
-/// mutation-layer refusal is the backstop. Audio layers never participate.
+/// duration the caller intends to apply: eligibility is `add_transition`'s
+/// own overlap-placement bound (`overlapPlacementMaxUs`, shared with it) — the
+/// incoming layer moves left by the duration, so it must exist for the whole
+/// window and the outgoing layer must have that much left beside the
+/// transition it already plays on its in-edge (`transitions`, the
+/// composition's); no tail-handle check, since no source material is touched
+/// (ADR 0048). A pair without room is simply not offered — prevention first,
+/// the mutation-layer refusal is the backstop. Audio layers never participate.
 export function findCutNear(
   layers: readonly LayerSummary[],
   tUs: number,
   toleranceUs: number,
   durationUs: number,
+  transitions: readonly TransitionSummary[],
 ): TransitionCut | null {
   let best: { cut: TransitionCut; dist: number } | null = null;
   for (const from of layers) {
@@ -69,7 +73,7 @@ export function findCutNear(
       if (to.id === from.id) continue;
       if (!VISUAL_LAYER_KINDS.has(to.kind)) continue;
       if (to.t_start_us !== from.t_end_us) continue;
-      if (durationUs > participantSpanUs(from, to)) continue;
+      if (durationUs > overlapPlacementMaxUs(transitions, from, to)) continue;
       best = {
         cut: { fromLayerId: from.id, toLayerId: to.id, cutUs: from.t_end_us },
         dist,
@@ -78,15 +82,6 @@ export function findCutNear(
     }
   }
   return best?.cut ?? null;
-}
-
-/// min(len_A, len_B) in µs — the ceiling every intended duration is checked
-/// against by both cut finders.
-function participantSpanUs(from: LayerSummary, to: LayerSummary): number {
-  return Math.min(
-    from.t_end_us - from.t_start_us,
-    to.t_end_us - to.t_start_us,
-  );
 }
 
 /// Find the cut nearest to `tUs` across ALL tracks, with no distance limit —
@@ -101,14 +96,15 @@ function participantSpanUs(from: LayerSummary, to: LayerSummary): number {
 /// to the global search rather than refusing.
 ///
 /// Ties are deterministic: nearer wins, then the lower track index, then the
-/// earlier cut. Same eligibility as `findCutNear` (adjacent visual pairs long
-/// enough for `durationUs` — the duration the surface will apply — audio
+/// earlier cut. Same eligibility as `findCutNear` (adjacent visual pairs with
+/// room for `durationUs` — the duration the surface will apply — audio
 /// never participates), plus: locked tracks are skipped — the add would
 /// refuse TrackLocked, and prevention beats a status-bar refusal (#18).
 export function findNearestCut(
   tracks: readonly TrackSummary[],
   tUs: number,
   durationUs: number,
+  transitions: readonly TransitionSummary[],
   selectedLayerIds?: ReadonlySet<string>,
 ): TransitionCut | null {
   const pick = (restrictToSelection: boolean): TransitionCut | null => {
@@ -129,7 +125,7 @@ export function findNearestCut(
             l.t_start_us === from.t_end_us,
         );
         if (!to) continue;
-        if (durationUs > participantSpanUs(from, to)) continue;
+        if (durationUs > overlapPlacementMaxUs(transitions, from, to)) continue;
         if (
           restrictToSelection &&
           !selectedLayerIds!.has(from.id) &&
@@ -211,6 +207,13 @@ export interface TrackTransitionChip {
   /// `startUs + duration_us` — equals `fromLayer.t_end_us` by validate's
   /// overlap === duration rule.
   endUs: number;
+  /// How far each edge may be dragged before the window runs out of clip:
+  /// the outgoing clip's start, or the end of the transition it already plays
+  /// there (left edge); the incoming clip's end, or the start of the
+  /// transition it already plays there (right edge). `roomForWindowUs`, the
+  /// rule `add_transition` reads.
+  leftLimitUs: number;
+  rightLimitUs: number;
 }
 
 /// Chips whose BOTH participants live on `track`. Reconcile guarantees the
@@ -233,6 +236,8 @@ export function transitionChipsForTrack(
       toLayer,
       startUs: toLayer.t_start_us,
       endUs: toLayer.t_start_us + tr.duration_us,
+      leftLimitUs: fromLayer.t_end_us - roomForWindowUs(transitions, fromLayer, "in"),
+      rightLimitUs: toLayer.t_start_us + roomForWindowUs(transitions, toLayer, "out"),
     });
   }
   return out;
@@ -263,7 +268,9 @@ export function transitionTailHandleUs(
 /// Left edge = B's timeline start; A.end is pinned. Snap the DESTINATION to
 /// the frame grid (never the delta), then clamp so
 /// d′ = A.end − L ∈ [max(1 frame, e frames), min(len_A, len_B)] — current
-/// layer spans, since this edge MOVES B without resizing anyone. The e floor
+/// layer spans, since this edge MOVES B without resizing anyone. `aStartUs`
+/// is the chip's `leftLimitUs`: A's start, or where the transition A already
+/// plays on its in-edge ends, past which B would cross A's predecessor. The e floor
 /// is the mutation's e′ ≤ d′ gate seen from this edge: the drag pins A.end by
 /// sending the CURRENT `extendedUs` explicitly, so a d′ below the live borrow
 /// would commit e′ > d′ — the ghost may never offer a target the commit
@@ -300,7 +307,9 @@ export function transitionLeftEdgeClampUs(args: {
 /// Right edge = A's actual end; B.start is pinned. Snapped destination,
 /// clamped to R ∈ [B.start + 1 frame, min(A.end + tailHandle, B.end)] — pass
 /// `Infinity` tail for free-duration outgoing kinds (no tail cap; B.end still
-/// binds). The B.end term is validate's d′ ≤ len_B seen from this edge
+/// binds). `bEndUs` is the chip's `rightLimitUs`: B's end, or where the
+/// transition B already plays on its out-edge starts, past which A would cross
+/// B's successor. The B.end term is validate's d′ ≤ len_B seen from this edge
 /// (R − B.start ≤ B.end − B.start): without it the ghost would knowingly
 /// offer a target the commit refuses. The tail bound floors onto the
 /// canonical grid because the tail is raw media µs, not a boundary; B.end is

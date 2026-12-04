@@ -526,8 +526,9 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
     } catch (err) { console.warn('[ts-actor-host] emitLog failed (relink)', err) }
   }
   // Load-time grid repair: `parseProject` pulls legacy off-grid geometry onto its
-  // lattice (and lifts a negative start) so an older project OPENS instead of
-  // failing the backstop that `replaceState` shares with every mutation. The repair
+  // lattice, lifts a negative start and separates clips that overlap with no
+  // transition, so an older project OPENS instead of failing the backstop that
+  // `replaceState` shares with every mutation. The repair
   // rewrites the user's timeline, so `warn`, not `info` — the failure mode worth
   // designing against is a migration nobody was told about. Best-effort, like relink.
   const onGridRepair = (repairs: readonly GridRepair[]): void => {
@@ -536,7 +537,7 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
         level: 'warn',
         category: { kind: 'Project' },
         source: { kind: 'System' },
-        message: `Repaired ${repairs.length} off-grid timeline field(s) on load`,
+        message: `Repaired ${repairs.length} timeline field(s) on load`,
         details: { kind: 'GridRepair', repairs: repairs.map((r) => ({ ...r })), summary: describeGridRepairs(repairs) },
       })
     } catch (err) { console.warn('[ts-actor-host] emitLog failed (grid repair)', err) }

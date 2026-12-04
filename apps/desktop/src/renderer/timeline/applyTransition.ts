@@ -43,6 +43,7 @@ export function transitionTargetCut(): TransitionCut | null {
     comp.tracks,
     focusedPlayheadUs(),
     defaultTransitionDurationUs(comp.fps_num, comp.fps_den),
+    comp.transitions,
     layerIdsOf(currentSelection()),
   );
 }
@@ -58,6 +59,7 @@ export function hasTransitionCut(): boolean {
       comp.tracks,
       0,
       defaultTransitionDurationUs(comp.fps_num, comp.fps_den),
+      comp.transitions,
     ) !== null
   );
 }
@@ -76,6 +78,7 @@ export const useHasTransitionCut = (): boolean => {
         comp.tracks,
         0,
         defaultTransitionDurationUs(comp.fps_num, comp.fps_den),
+        comp.transitions,
       ) !== null
     );
   });

@@ -136,7 +136,7 @@ describe("TransitionsPanel", () => {
   });
 
   it("a cut whose participant is too short for the default 1 s duration reads as no target", () => {
-    // The kernel's eligibility (`d ≤ min(len_A, len_B)`, ADR 0048) gates the
+    // The kernel's eligibility (`overlapPlacementMaxUs`, ADR 0048) gates the
     // cards exactly like cut-absence: a 0.5s clip can't host the 1 s default,
     // so the apply is prevented rather than refused after the click (#18).
     seed([
