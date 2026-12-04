@@ -189,9 +189,12 @@ fn recoverable(message: String) -> DecodeMsg {
 /// interval `[pts, pts+dur)` intersects it (b inclusive — matches the
 /// WebCodecs `ExportFrameStore` half-open containment + `pts <= bUs` feed
 /// cutoff), exactly once, in presentation order, one window lease per frame.
-/// A range the stream ends before reaching gets the stream's last frame
-/// instead, unless an earlier range already delivered it ([`OwedFrame`]): the
-/// consumer's frame for any time past the end.
+/// When no such frame starts at or before `a`, the frame before `a` goes
+/// first ([`OwedFrame`]): the consumer's frame for a time is the last one at
+/// or before it, and the walk passed it inside the gap between two frames'
+/// intervals, or past the stream's last frame. Before the first frame there is
+/// none, and the opening frame goes instead (the consumer's fallback). A frame
+/// an earlier range delivered is not sent again: the consumer still holds it.
 ///
 /// Coverage is a plain forward scan because `next_frame` already yields
 /// presentation order (monotonic `pts_us`) — no stop-key packet bookkeeping, no
@@ -217,12 +220,22 @@ fn serve_range(
         return;
     }
 
+    // A local, not cursor state: a range is served to its end in this call.
+    let mut owed = OwedFrame::default();
+
     // Backward jump (or first range): re-seek to the GOP key at/before `a` and
     // arm the scan on the landing frame. A forward range keeps `pending`.
     if !forward {
         match robust_seek_and_probe(stream, a) {
             Ok(landing) => {
-                state.pending = landing;
+                // A landing after `a` is the stream's first frame (or the
+                // earliest the seek's retries reached): no frame starts at or
+                // before `a`, so the consumer's frame for it is this opening
+                // one, owed even when it starts past `b`.
+                match landing {
+                    Some(first) if first.pts_us > a => owed.keep(first),
+                    landing => state.pending = landing,
+                }
                 state.ended = false;
                 // The high-water mark no longer means "everything below was
                 // delivered" once the cursor jumps back: keeping it would let a
@@ -239,8 +252,6 @@ fn serve_range(
     }
     state.last_range_a = Some(a);
 
-    // A local, not cursor state: a range is served to its end in this call.
-    let mut owed = OwedFrame::default();
     loop {
         if ctx.cancelled() {
             return;
@@ -254,10 +265,8 @@ fn serve_range(
                     // been drained + delivered above, or, when the range starts
                     // past them, the last one is owed. Signal end-of-stream,
                     // then close the range.
-                    if let Some(last) = owed.take() {
-                        if !deliver(last, state, window, ctx) {
-                            return;
-                        }
+                    if !deliver_owed(&mut owed, state, window, ctx) {
+                        return;
                     }
                     state.ended = true;
                     ctx.emit(DecodeMsg::End { request_id: None });
@@ -271,6 +280,21 @@ fn serve_range(
             },
         };
 
+        // Entirely before the range start: decoded only as a reference for later
+        // frames, and owed until a frame shows whether it is the one for `a`.
+        if frame.ends_by(a) {
+            owed.passed(frame);
+            continue;
+        }
+
+        // The first frame after `a`: no later frame starts at or before `a`, so
+        // the owed one is the frame for `a`. A range inside the gap between two
+        // frames' intervals has no other: without it the export waits forever
+        // on a fresh consumer, or shows a frame that is not the one for `a`.
+        if frame.pts_us > a && !deliver_owed(&mut owed, state, window, ctx) {
+            return;
+        }
+
         // Past the range end. Presentation order is monotonic, so no later frame
         // can re-enter `[a, b]`: stash this frame for the next forward range and
         // finish. (`>` not `>=`: a frame starting exactly at `b` still intersects
@@ -281,17 +305,24 @@ fn serve_range(
             return;
         }
 
-        // Entirely before the range start: decoded only as a reference for later
-        // frames, not part of `[a, b]`.
-        if frame.ends_by(a) {
-            owed.passed(frame);
-            continue;
-        }
-
         if !deliver(frame, state, window, ctx) {
             return;
         }
         owed.sent();
+    }
+}
+
+/// Send the frame `owed` holds, if any: the walk reached a frame after the
+/// range start, or the stream's end. `false` as for [`deliver`].
+fn deliver_owed(
+    owed: &mut OwedFrame,
+    state: &mut RangeState,
+    window: &ByteWindow,
+    ctx: &SessionCtx,
+) -> bool {
+    match owed.take() {
+        Some(frame) => deliver(frame, state, window, ctx),
+        None => true,
     }
 }
 
@@ -395,8 +426,10 @@ impl ExportSessions {
     }
 
     /// Ask a session to decode `[a_us, b_us]`. Fire-and-forget: frames and a
-    /// `Mark` (or `End` then `Mark`) follow on the session's sink. A range past
-    /// the last frame gets that frame, unless an earlier range delivered it.
+    /// `Mark` (or `End` then `Mark`) follow on the session's sink. A range
+    /// whose start no frame's interval covers (a gap between frames, past the
+    /// last one, before the first) also gets the frame for its start: the one
+    /// before it, or the opening one, unless an earlier range delivered it.
     pub fn decode_range(&self, session_id: &str, a_us: i64, b_us: i64) -> Result<(), String> {
         self.runtime.send(session_id, DecodeRange { a_us, b_us })
     }
@@ -843,9 +876,12 @@ mod tests {
         assert_eq!(all.len(), 60);
 
         let (a, b) = (700_000, 1_100_000);
+        // The frames intersecting [a, b], and the one for `a` (the last at or
+        // before it) when its interval ends before `a`.
+        let for_a = all.iter().rev().find(|&&(p, _)| p <= a).map(|&(p, _)| p);
         let expected: Vec<i64> = all
             .iter()
-            .filter(|&&(p, d)| p + d.max(1) > a && p <= b)
+            .filter(|&&(p, d)| (p + d.max(1) > a || Some(p) == for_a) && p <= b)
             .map(|&(p, _)| p)
             .collect();
         assert!(expected.len() >= 10, "mid-stream window unexpectedly small");
@@ -1050,6 +1086,131 @@ mod tests {
         );
         drop(c);
         s.close("it").unwrap();
+    }
+
+    /// Every frame of `path` as `(pts, dur)`, from one range over the whole file.
+    fn linear_frames(path: &str) -> Vec<(i64, i64)> {
+        let s = ExportSessions::new();
+        let (_info, got) = open(&s, "linear", path, "NV12", DEFAULT_CREDIT_WINDOW).unwrap();
+        run_range(&s, "linear", 0, 100_000_000, &got);
+        assert!(wait_for(|| got.lock().unwrap().range_ends == 1));
+        let c = got.lock().unwrap();
+        assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+        let all = c.pts.iter().copied().zip(c.durs.iter().copied()).collect();
+        drop(c);
+        s.close("linear").unwrap();
+        all
+    }
+
+    /// The times that lie between two frames' intervals: `(i, g)` where frame
+    /// `i`'s interval ends at `g` and frame `i + 1` starts after it. The frame
+    /// for `g` is frame `i`, the last one at or before it.
+    fn gaps(frames: &[(i64, i64)]) -> Vec<(usize, i64)> {
+        let gaps: Vec<(usize, i64)> = frames
+            .windows(2)
+            .enumerate()
+            .filter_map(|(i, w)| {
+                let end = w[0].0 + w[0].1.max(1);
+                (end < w[1].0).then_some((i, end))
+            })
+            .collect();
+        assert!(
+            !gaps.is_empty(),
+            "the fixture has no time between two frames' intervals; this test needs one"
+        );
+        gaps
+    }
+
+    #[test]
+    fn a_range_between_two_frames_delivers_the_frame_before_it() {
+        // The MPEG-PS fixture's 90 kHz frame step is not a whole number of µs,
+        // so some frames end 1 µs before the next one starts. A range inside
+        // such a gap (variable frame rate and zero durations make it wider) has
+        // no frame of its own: its frame is the one before it.
+        let frames = linear_frames(MPEG2);
+        let (i, g) = gaps(&frames)[0];
+        let s = ExportSessions::new();
+        let (_info, got) = open(&s, "gap", MPEG2, "NV12", DEFAULT_CREDIT_WINDOW).unwrap();
+        run_range(&s, "gap", g, g, &got);
+        let c = got.lock().unwrap();
+        assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+        assert_eq!(c.pts, vec![frames[i].0], "events: {:?}", c.events);
+        assert_eq!(c.events, [Event::Frame, Event::Mark(g, g)]);
+        drop(c);
+        s.close("gap").unwrap();
+    }
+
+    #[test]
+    fn a_range_starting_between_two_frames_delivers_the_frame_before_it_first() {
+        // The frame for the range's start is the one before the gap; the next
+        // frame alone would show a time before it starts.
+        let frames = linear_frames(MPEG2);
+        let (i, g) = gaps(&frames)[0];
+        let b = frames[i + 3].0;
+        let s = ExportSessions::new();
+        let (_info, got) = open(&s, "gw", MPEG2, "NV12", DEFAULT_CREDIT_WINDOW).unwrap();
+        run_range(&s, "gw", g, b, &got);
+        let c = got.lock().unwrap();
+        assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+        let expected: Vec<i64> = frames[i..=i + 3].iter().map(|&(p, _)| p).collect();
+        assert_eq!(c.pts, expected);
+        drop(c);
+        s.close("gw").unwrap();
+    }
+
+    #[test]
+    fn a_forward_range_between_two_frames_delivers_the_frame_before_it_once() {
+        // The first range stops frames short of the gap, so the second walks
+        // past them; its frame is the newest one it passed, not the one the
+        // consumer still holds from the first range. A third range in the same
+        // gap is answered by what the consumer already holds.
+        let frames = linear_frames(MPEG2);
+        let &(i, g) = gaps(&frames)
+            .iter()
+            .find(|&&(i, _)| i >= 3)
+            .expect("a gap three frames in");
+        let s = ExportSessions::new();
+        let (_info, got) = open(&s, "gf", MPEG2, "NV12", DEFAULT_CREDIT_WINDOW).unwrap();
+        run_range(&s, "gf", 0, frames[i - 3].0, &got);
+        let before = got.lock().unwrap().events.len();
+        run_range(&s, "gf", g, g, &got);
+        run_range(&s, "gf", g, g, &got);
+        let c = got.lock().unwrap();
+        assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+        assert_eq!(c.pts.last(), Some(&frames[i].0), "events: {:?}", c.events);
+        assert!(c.pts.windows(2).all(|w| w[0] < w[1]), "resent: {:?}", c.pts);
+        assert_eq!(
+            c.events[before..],
+            [Event::Frame, Event::Mark(g, g), Event::Mark(g, g)]
+        );
+        drop(c);
+        s.close("gf").unwrap();
+    }
+
+    #[test]
+    fn a_range_before_the_first_frame_delivers_the_opening_frame_once() {
+        // A stream whose first decodable frame lies after its origin (leading
+        // frames the decoder drops) has times before every frame. The
+        // consumer's frame for them is the opening one; a range there that
+        // gets no frame leaves the export waiting. The forward range after it
+        // finds the frame already held.
+        let s = ExportSessions::new();
+        let (_info, got) = open(&s, "bf", PRORES, "NV12", DEFAULT_CREDIT_WINDOW).unwrap();
+        run_range(&s, "bf", -200_000, -100_000, &got);
+        run_range(&s, "bf", -100_000, 100_000, &got);
+        let c = got.lock().unwrap();
+        assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+        assert_eq!(c.pts, vec![0], "events: {:?}", c.events);
+        assert_eq!(
+            c.events,
+            [
+                Event::Frame,
+                Event::Mark(-200_000, -100_000),
+                Event::Mark(-100_000, 100_000)
+            ]
+        );
+        drop(c);
+        s.close("bf").unwrap();
     }
 
     #[test]

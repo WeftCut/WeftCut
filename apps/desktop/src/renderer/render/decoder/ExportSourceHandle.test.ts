@@ -586,6 +586,24 @@ describe("ExportSourceHandle EOS tail", () => {
     await expect(settledWithin(wait)).resolves.toBe("settled");
     expect(h.ring.selectFrame(550_000)?.ptsUs).toBe(200_000);
   });
+
+  it("answers a first range between two frames' intervals with the frame before it", async () => {
+    // Frames 20 ms apart, each lasting 10 ms: a range inside a gap has no
+    // frame of its own. Retention keeps the lower neighbour of the range
+    // start, and the next frame proves no later one starts at or before it.
+    const packets = [pkt(0, "key")];
+    for (let i = 1; i <= 10; i++) packets.push(pkt(i * 0.02, "delta")); // ..0.2s
+    sink = makeSink(packets);
+    const h = makeHandle();
+    const before = packets[6]!.microsecondTimestamp;
+    const gapUs = before + 15_000;
+
+    await h.decodeRange(gapUs, gapUs);
+    const dec = FakeVideoDecoder.instances[0]!;
+    for (const chunk of dec.decoded) dec.output(decodedFrame((chunk as EncodedVideoChunk).timestamp, 10_000));
+    await expect(settledWithin(h.ring.waitForPts(gapUs))).resolves.toBe("settled");
+    expect(h.ring.selectFrame(gapUs)?.ptsUs).toBe(before);
+  });
 });
 
 // Reorder margin: a SW decoder holds the trailing frames of a fed window in
