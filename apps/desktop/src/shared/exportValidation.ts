@@ -2,7 +2,7 @@ import {
   AUDIO_BITRATES, AUDIO_CHANNELS, AUDIO_SAMPLE_RATES,
   bitrateConstraintIssue, computeBitrate, exportOutputExtension,
   isAudioCodecContainerValid, isBitDepthValid, isCodecContainerValid,
-  isIntermediateCodec, mergeSettings, resolveOutputDims,
+  isIntermediateCodec, mergeSettings, resolveOutputDims, sampleRateForCodec,
   type ExportSettings,
 } from "./exportSettings";
 
@@ -167,6 +167,9 @@ export function resolveExportRequest(
   } as ExportSettings;
   settings.includeAudio = (patch.includeAudio ?? audioPatch.include ?? base.includeAudio) as boolean;
   settings.audio.include = settings.includeAudio;
+  // The overrides can name a codec and a rate apart; the answer carries the
+  // rate the file will have.
+  settings.audio.sampleRate = sampleRateForCodec(settings.audio.codec, settings.audio.sampleRate);
   // Validate the final values too: mergeSettings deliberately repairs only
   // known legacy fields, never arbitrary malformed persisted JSON.
   const { audio: resolvedAudio, ...resolvedTop } = settings;

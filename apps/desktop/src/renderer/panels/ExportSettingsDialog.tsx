@@ -68,7 +68,8 @@ import {
   KEYFRAME_INTERVALS,
   type AudioCodecId,
   AUDIO_BITRATES,
-  AUDIO_SAMPLE_RATES,
+  audioSampleRatesForCodec,
+  sampleRateForCodec,
   AUDIO_CHANNELS,
   audioCodecsForContainer,
   isAudioCodecContainerValid,
@@ -1269,7 +1270,14 @@ export function ExportSettingsDialog({ comp, durationUs, hasTenBitSource, onCanc
                         value={settings.audio.codec}
                         onValueChange={(v) =>
                           patch({
-                            audio: { ...settings.audio, codec: v as AudioCodecId },
+                            audio: {
+                              ...settings.audio,
+                              codec: v as AudioCodecId,
+                              sampleRate: sampleRateForCodec(
+                                v as AudioCodecId,
+                                settings.audio.sampleRate,
+                              ),
+                            },
                           })
                         }
                         options={audioCodecsForContainer(settings.container).map(
@@ -1342,7 +1350,7 @@ export function ExportSettingsDialog({ comp, durationUs, hasTenBitSource, onCanc
                         }
                         options={[
                           { value: "", label: t("export_dialog.follow_comp") },
-                          ...AUDIO_SAMPLE_RATES.map((r) => ({
+                          ...audioSampleRatesForCodec(settings.audio.codec).map((r) => ({
                             value: String(r),
                             label: `${(r / 1000).toFixed(1)} kHz`,
                           })),

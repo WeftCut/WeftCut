@@ -399,6 +399,11 @@ exception (`target_sample_rate`): libopus encodes only 48, 24, 16, 12 and
 at 22.05 kHz) is written at 48 kHz. That conversion is the `aformat` stage
 above, ahead of the limiter.
 
+The export settings show the same thing: with Opus the dialog offers no
+44.1 kHz, and a picked, saved, preset or requested 44.1 kHz is held as 48 kHz
+(`sampleRateForCodec` in `shared/exportSettings.ts`). "Follow timeline" keeps
+no number; the rule above decides it at export.
+
 The limiter is always on, for overlapping layers summing past full scale;
 `level=0` because alimiter's auto-normalize defaults on. What holds:
 

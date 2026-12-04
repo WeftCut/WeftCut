@@ -14,6 +14,8 @@ import {
   isIntermediateCodec,
   isAudioCodecContainerValid,
   audioCodecsForContainer,
+  audioSampleRatesForCodec,
+  sampleRateForCodec,
   bitrateConstraintIssue,
   bufferSizeApplies,
   isBitrateRateMode,
@@ -301,6 +303,29 @@ describe("mergeSettings audio back-fill", () => {
       audio: { codec: "opus" } as unknown as ExportSettings["audio"],
     });
     expect(merged.audio.codec).toBe("opus");
+  });
+  it("offers with a codec only the sample rates its encoder takes", () => {
+    expect(audioSampleRatesForCodec("aac")).toEqual([48_000, 44_100]);
+    expect(audioSampleRatesForCodec("opus")).toEqual([48_000]);
+  });
+  it("holds a picked rate Opus lacks as the 48 kHz the export writes", () => {
+    expect(sampleRateForCodec("opus", 44_100)).toBe(48_000);
+    expect(sampleRateForCodec("opus", 48_000)).toBe(48_000);
+    expect(sampleRateForCodec("aac", 44_100)).toBe(44_100);
+    // Following the composition is resolved at export, not here.
+    expect(sampleRateForCodec("opus", null)).toBeNull();
+    // A value no codec offers is left for validation to refuse.
+    expect(sampleRateForCodec("opus", 96_000)).toBe(96_000);
+  });
+  it("snaps a saved Opus rate to 48 kHz, judged against the codec the container keeps", () => {
+    const saved = (container: "mkv" | "mp4") =>
+      mergeSettings({
+        container,
+        audio: { codec: "opus", sampleRate: 44_100 } as unknown as ExportSettings["audio"],
+      }).audio;
+    expect(saved("mkv")).toMatchObject({ codec: "opus", sampleRate: 48_000 });
+    // MP4 cannot hold Opus: the codec snaps to AAC, which takes 44.1 kHz.
+    expect(saved("mp4")).toMatchObject({ codec: "aac", sampleRate: 44_100 });
   });
 });
 

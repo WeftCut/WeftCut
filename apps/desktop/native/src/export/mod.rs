@@ -66,7 +66,8 @@ fn target_channels(spec: &AudioEncodeSpec, composition_channels: u8) -> u8 {
     spec.channels.unwrap_or(composition_channels).clamp(1, 2)
 }
 
-/// The rates libopus encodes; it refuses any other at encoder open.
+/// The rates libopus encodes; it refuses any other at encoder open. Twin of
+/// `OPUS_SAMPLE_RATES` in src/shared/exportSettings.ts.
 const OPUS_SAMPLE_RATES: [u32; 5] = [48_000, 24_000, 16_000, 12_000, 8_000];
 
 /// Resolve the output sample rate: the export's, else the composition's, as
