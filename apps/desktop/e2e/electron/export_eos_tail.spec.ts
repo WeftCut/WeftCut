@@ -100,11 +100,11 @@ function nativeFrameTimes(file: string): Array<{ ptsUs: number; durUs: number }>
 }
 
 // A variable-frame-rate source: each frame lasts one 30 fps step, but frames
-// start three steps apart, so two of every three composition frames fall
-// between two frames' intervals. A one-frame export there asks the native
-// session for the range [T, T] (a chunk's range ends at its last frame's
-// time), which no frame starts in. The frame for T is the one before it; a
-// session that sent none left the export waiting for a frame forever.
+// start two steps apart, so on a 60 fps composition some frames fall between
+// two frames' intervals. A one-frame export there asks the native session for
+// the range [T, T] (a chunk's range ends at its last frame's time), which no
+// frame starts in. The frame for T is the one before it; a session that sent
+// none left the export waiting for a frame forever.
 test('a one-frame export between two frames shows the frame before them on the native lane (Electron)', async () => {
   test.skip(
     process.env.WEFTCUT_DECODE_E2E !== '1',
@@ -125,21 +125,24 @@ test('a one-frame export between two frames shows the frame before them on the n
 
   const made = spawnSync(process.env.FFMPEG || 'ffmpeg', [
     '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=30:duration=1',
-    '-vf', 'setpts=3*N/(30*TB)', '-fps_mode', 'passthrough',
+    '-vf', 'setpts=2*N/(30*TB)', '-fps_mode', 'passthrough',
     '-c:v', 'mpeg2video', '-q:v', '2', '-g', '15', '-bf', '0', '-f', 'mpeg', SOURCE_GAP,
   ], { encoding: 'utf8' })
   expect(made.status, made.stderr).toBe(0)
 
-  // The first composition frame (30 fps, half-up µs grid, as the export snaps
+  // The first composition frame (60 fps, half-up µs grid, as the export snaps
   // its range) inside a gap with a millisecond to spare on both sides, so no
-  // µs of rounding can put it in a frame's interval. `k`: the frame before it.
+  // µs of rounding can put it in a frame's interval. `k`: the frame before it,
+  // taken a few frames in so that it is neither the source's opening frame
+  // (what a consumer falls back to) nor next to it.
+  const FPS = 60
   const frames = nativeFrameTimes(SOURCE_GAP)
-  const gridUs = (i: number) => Math.round((i * 1_000_000) / 30)
+  const gridUs = (i: number) => Math.round((i * 1_000_000) / FPS)
   const MARGIN_US = 1_000
   const inGap = (t: number) => frames.findIndex((f, i) => i + 1 < frames.length
     && f.ptsUs + Math.max(f.durUs, 1) + MARGIN_US <= t && t + MARGIN_US <= frames[i + 1]!.ptsUs)
-  const j = Array.from({ length: 30 }, (_, i) => i).findIndex((i) => inGap(gridUs(i)) >= 0)
-  expect(j, `no composition frame between two frames' intervals: ${JSON.stringify(frames.slice(0, 4))}`).toBeGreaterThanOrEqual(0)
+  const j = Array.from({ length: FPS }, (_, i) => i).findIndex((i) => inGap(gridUs(i)) >= 5)
+  expect(j, `no composition frame between two frames' intervals: ${JSON.stringify(frames.slice(0, 8))}`).toBeGreaterThanOrEqual(0)
   const startUs = gridUs(j)
   const k = inGap(startUs)
 
@@ -149,7 +152,7 @@ test('a one-frame export between two frames shows the frame before them on the n
     await newProject(page, {
       parentFolder: PROJECT_PARENT,
       name: 'e2e-gap-' + Date.now(),
-      canvas: { width: 320, height: 240, fpsNum: 30, fpsDen: 1 },
+      canvas: { width: 320, height: 240, fpsNum: FPS, fpsDen: 1 },
     })
     const r = await driveExport(page, {
       mediaAbsPath: SOURCE_GAP,
@@ -168,8 +171,9 @@ test('a one-frame export between two frames shows the frame before them on the n
     expect(perf!.nativeHandles, 'the native session decoded the clip').toBeGreaterThanOrEqual(1)
     expect(perf!.totalFrames, 'one output frame, between two frames').toBe(1)
 
-    // Searched over source frames 0..k+1: k+1 is the frame after the gap.
-    const report = analyze({ output: OUTPUT, source: SOURCE_GAP, samples: [0], window: k + 1 })
+    // Searched over every source frame, so a wrong frame is named whichever it
+    // is: the one after the gap (k + 1), the opening one, or a later one.
+    const report = analyze({ output: OUTPUT, source: SOURCE_GAP, samples: [0], window: frames.length - 1 })
     expect(
       report.samples[0].best_match_index,
       `output 0 (source time ${startUs} µs) best-matches source frame ${k}, the last one at or before it`,
