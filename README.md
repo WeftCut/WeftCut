@@ -5,9 +5,8 @@
 <h1 align="center">WeftCut</h1>
 
 <p align="center">
-  <strong>The open-source desktop video editor your AI agent drives while you watch.</strong><br/>
-  Connect Claude, Codex, Cursor or any MCP client, and every edit lands on your timeline during playback.<br/>
-  Code renders as video, so your agent can write animated overlays with controls you tweak in the inspector.
+  <strong>The video editor your AI agent can drive like you do. Free and open-source.</strong><br/>
+  Connect Claude, Codex, Cursor or any MCP client, and every edit lands on your timeline during playback. Code renders as video, so your agent can write editable motion graphics.
 </p>
 
 > [!NOTE]
@@ -27,7 +26,7 @@
 
 ![Edits from an MCP client landing on the WeftCut timeline during playback](docs/assets/agent-live.gif)
 
-<p align="center"><em>Playback never stops. Over MCP, the title is restyled, the B roll trimmed, a music bed removed,<br/>
+<p align="center"><em>Every edit is auditable. Over MCP, the title is restyled, the B roll trimmed, a music bed removed,<br/>
 a closing title added and two Tacks pinned. Yellow is changed, green is new, red is gone.</em></p>
 
 Most editors bolt AI on as a generate button or a sidebar. WeftCut hands your agent the editor itself: a local MCP server exposes every editing tool, from trimming and keyframes to captions, mixing and export. No AI model is bundled — use the agent you already have, and edit anything by hand.
@@ -36,44 +35,42 @@ Most editors bolt AI on as a generate button or a sidebar. WeftCut hands your ag
 
 1. **Install.** On macOS: `brew install --cask weftcut`. On Windows, Linux or macOS without Homebrew, grab the installer from the [latest release](https://github.com/WeftCut/WeftCut/releases/latest).
 2. **Connect.** Open **Settings → Agent**, click **Copy setup prompt** and paste it into your agent's chat. It sets up the connection itself.
-3. **Ask.** Request an edit, watch it land on the timeline, then keep it or roll it back.
+3. **Ask and enjoy.** Request an edit, watch it land on the timeline, then keep it or roll it back.
 
-Runs on Windows 10 or 11 (x64), macOS 13 or newer on Apple silicon, and x86_64 Linux with glibc 2.28 or newer.
+Release builds run on Windows 10 or 11 (x64), macOS 13 or newer on Apple silicon, and x86_64 Linux with glibc 2.28 or newer. If your system isn't listed, build from source.
 
-## Try asking
+## Ask your agent to
 
 - *"Cut the dead air out of this interview, but leave a breath after each sentence."*
-- *"Transcribe the A roll and put the captions on the timeline."*
-- *"Split the B roll at every shot change and tell me what's in each shot."*
 - *"Make a lower third for the guest's name in our brand blue."*
 - *"Bring the music down 6 dB and crossfade between the scenes."*
 - *"Export a 1080p H.264 for YouTube."*
 
 ## Agent editing
 
-Your agent works directly on the open project: no file round-trips, no separate background copy. Every edit lands in your undo history, and an agent work session starts with a checkpoint you can restore in one click. While a session runs, undo is locked for everyone except that agent, so a stray `Ctrl+Z` can't interrupt its work; the lock shows the reason the agent gave, and you can unlock it at any time.
+Your agent works directly on the open project: no file round-trips, no separate background copy. Every edit lands in your undo history, and an agent work session starts with a checkpoint you can restore in one click.
 
-### Review changes
+### Timeline diff
 
 ![The Changes tab listing clips the agent added, removed and modified, with Approve all and Revert all](docs/assets/agent-changes.webp)
 
-**Agent view** puts the preview alongside the agent's work. **Changes** lists every added, removed or modified clip with before-and-after details. Play the changed spots, then click **Approve all** to keep the result or **Revert all** to undo it in one step.
+**Agent view** focuses on what changed and how the result looks. **Changes** lists every added, removed or modified clip with before-and-after details. **Timeline** marks every affected time range as a **diff**. Choose and play the changed spots to review each change, then **Approve all** or **Revert all** in one click.
 
 ### Tacks
 
 ![A Tack thread: the agent asks whether to hold the sunrise longer, the user answers, and the agent replies](docs/assets/agent-tacks.webp)
 
-**Tacks** pin a note, question or issue to a stretch of time. The agent leaves them where it wants your call; you play the passage and reply. Spot something yourself? Press **N** and drag across the timeline to leave your own. Tacks follow the content they cover and flag themselves as outdated when it changes.
+**Tacks** pin a note, question or issue to a stretch of time. The agent leaves them where it wants your call; you check and reply with what it should do. Spot something yourself? Press **N** and drag across the timeline to leave your own Tack. Tacks follow the content they cover and flag themselves as outdated when it changes.
 
 > **Try:** *"Find the pauses in this interview and leave Tacks on the ones worth cutting. Let me review them before you edit."*
 
-## Code as video
+## Code as motion
 
 ![A lower-third Motif on the timeline, with its Title, Subtitle, Accent and Align controls in the inspector](docs/assets/motif.webp)
 
-A **Motif** is an animated overlay written as a small web page: a lower third, a countdown, a title card, or anything HTML, CSS, SVG or WebGL can draw. Coding agents are already good at writing web pages, so yours can write a custom overlay for your edit instead of picking from a catalog. The authoring spec ships inside the app as an agent skill, so you don't have to paste documentation into the chat. The controls a Motif declares appear in the inspector for you to tweak.
+A **Motif** is an animated overlay written in code: a lower third, a countdown, or even a 3D model, anything HTML, CSS, SVG or WebGL can draw. Coding agents can already write code; with WeftCut, they can now write motion graphics instead of picking from a catalog, and you can still adjust the details yourself.
 
-WeftCut drives each Motif frame by frame from the timeline clock, so the same frame always produces the same pixels, whether you scrub, preview or export.
+WeftCut drives each Motif frame by frame, so the same time always produces the same pixels, whether you scrub, preview or export.
 
 Built in: Lower Third, Countdown, Text FX, and the Clipping set (Headline, Stamp, Paper, Sticker). Write your own with the [authoring guide](docs/motif-authoring.md).
 
@@ -83,7 +80,9 @@ Built in: Lower Third, Countdown, Text FX, and the Clipping set (Headline, Stamp
 
 <p align="center"><em>The default A/B Roll view, with the Playhead panel listing every clip playing at the current frame.</em></p>
 
-WeftCut opens in **A/B Roll view**, organized the way stories are cut: an **A roll** for your main footage, a **B roll** for cutaways (each with its linked audio), and a captions row. Titles, Motifs and music stay out of the way while they keep playing: the **Playhead panel** lists everything under the playhead, and you can reorder clips inside it to change what sits on top. Switch to **View → All Tracks** for the full multi-track timeline shown in the other screenshots on this page.
+WeftCut opens in **A/B Roll view**, organized the way stories are cut: an **A roll** for your main footage, a **B roll** for cutaways (each with its linked audio), and a captions row. Titles, Motifs and music stay out of the way while they keep playing: the **Playhead panel** lists everything around the playhead, and you can reorder clips inside it to change what sits on top.
+
+> Switch to **View → All Tracks** for the full multi-track timeline if you prefer a traditional layout.
 
 ## Full editor
 
@@ -110,20 +109,20 @@ WeftCut opens in **A/B Roll view**, organized the way stories are cut: an **A ro
 
 ## Tech stack
 
-| Layer | Stack |
-|---|---|
-| **Shell** | Electron 44 · TypeScript 7 · electron-vite · Vite 8 · Node 24 |
-| **UI** | React 19 · Zustand · Immer · Tailwind CSS v4 · Base UI · shadcn/ui · Dockview · lucide · i18next (`en-US` / `zh-CN`) · fuzzysort |
-| **Preview** | PixiJS v8 · WebGPU / WebGL · WebCodecs `VideoDecoder` pool · mediabunny · own YUV→RGB shaders · Web Audio clock |
-| **Export** | Worker + `OffscreenCanvas` · GPU YUV pack pass · PBO readback · rawvideo over IPC · native ffmpeg sink · WebCodecs encoder (pin) · stream-copy mux |
-| **Native core** | Rust · napi-rs 3 · Tokio · imbl · serde · schemars · blake3 · reqwest · ffmpeg-sidecar |
-| **Native decode** | `@weftcut/native-decode` · ffmpeg-next · software + GPU lanes · `sharedTexture` (Windows) |
-| **Shared math** | `weftcut-eval` crate · native + wasm32 · snap · keyframe eval · envelope · role gate |
-| **ffmpeg** | GPL CLI sidecar (jobs, encode, mux) · LGPL shared libs (in-process decode) |
-| **Agent surface** | MCP · streamable HTTP on localhost · stdio through the `weftcut` binary (Go, standard library only) · `@modelcontextprotocol/sdk` · bearer token · TS + Rust tool catalog |
-| **Motifs** | Offscreen BrowserWindow · Chrome DevTools Protocol · `motif:` scheme · CSP `default-src 'none'` |
+| Layer               | Stack                                                        |
+| ------------------- | ------------------------------------------------------------ |
+| **Shell**           | Electron 44 · TypeScript 7 · electron-vite · Vite 8 · Node 24 |
+| **UI**              | React 19 · Zustand · Immer · Tailwind CSS v4 · Base UI · shadcn/ui · Dockview · lucide · i18next (`en-US` / `zh-CN`) · fuzzysort |
+| **Preview**         | PixiJS v8 · WebGPU / WebGL · WebCodecs `VideoDecoder` pool · mediabunny · own YUV→RGB shaders · Web Audio clock |
+| **Export**          | Worker + `OffscreenCanvas` · GPU YUV pack pass · PBO readback · rawvideo over IPC · native ffmpeg sink · WebCodecs encoder (pin) · stream-copy mux |
+| **Native core**     | Rust · napi-rs 3 · Tokio · imbl · serde · schemars · blake3 · reqwest · ffmpeg-sidecar |
+| **Native decode**   | `@weftcut/native-decode` · ffmpeg-next · software + GPU lanes · `sharedTexture` (Windows) |
+| **Shared math**     | `weftcut-eval` crate · native + wasm32 · snap · keyframe eval · envelope · role gate |
+| **ffmpeg**          | GPL CLI sidecar (jobs, encode, mux) · LGPL shared libs (in-process decode) |
+| **Agent surface**   | MCP · streamable HTTP on localhost · stdio through the `weftcut` binary (Go, standard library only) · `@modelcontextprotocol/sdk` · bearer token · TS + Rust tool catalog |
+| **Motifs**          | Offscreen BrowserWindow · Chrome DevTools Protocol · `motif:` scheme · CSP `default-src 'none'` |
 | **Speech & vision** | Cloud providers over reqwest · whisper.cpp · FunASR · on-demand model download |
-| **Tests & CI** | Vitest · cargo test · go test · Playwright · `node --test` · Stryker · GitHub Actions (Windows / macOS / Linux) |
+| **Tests & CI**      | Vitest · cargo test · go test · Playwright · `node --test` · Stryker · GitHub Actions (Windows / macOS / Linux) |
 
 Design decisions: [ADRs](docs/adr/).
 
@@ -168,9 +167,9 @@ Join the [WeftCut Discord community](https://discord.gg/SjsFCpzDe) to share feed
 
 WeftCut is built and maintained by [UncleChair](https://github.com/UncleChair).
 
-> It exists to speed up my own video work. I wanted an editor an agent could actually drive, and a timeline I could keep watching while it did — so the MCP surface is the part I use daily, not a demo bolted onto the side. Motifs came from the other half of that: the overlays I wanted were easier to *write* than to find, and an agent that can write a web page can write one for the shot in front of it.
+> It exists to speed up my own video work. I wanted an editor an agent could actually drive, and a reliable human review process — so the MCP surface is the part I use daily, not a demo bolted onto the side. Motifs came from the other half of that: the overlays I wanted were easier to *write* than to find, and an agent that can write a web page can write one for the shot in front of it.
 >
-> The project sits under the [WeftCut](https://github.com/WeftCut) organization so the name, domain and releases have a stable home, but it is a one-person project — issues and pull requests all reach me.
+> The project sits under the [WeftCut](https://github.com/WeftCut) organization so the name, domain and releases have a stable home; issues and pull requests all reach me.
 
 ## Star History
 
