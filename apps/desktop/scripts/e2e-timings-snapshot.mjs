@@ -158,6 +158,9 @@ export function extrasFromJobs(jobs) {
 export function assertMeasurableRun(runId, run) {
   if (run.event !== 'push') throw new Error(`run ${runId} is a ${run.event} run — pick a green push run on main`)
   if (run.conclusion !== 'success') throw new Error(`run ${runId} concluded "${run.conclusion}" — pick a green run`)
+  if (!run.jobs.some((j) => j.name.startsWith('e2e (') && j.conclusion === 'success')) {
+    throw new Error(`run ${runId} reused a pull-request run's result and ran no e2e leg — pick a push run that ran them`)
+  }
 }
 
 const gh = (args, opts = {}) => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], ...opts })

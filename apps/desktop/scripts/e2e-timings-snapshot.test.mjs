@@ -95,10 +95,14 @@ test('an extra is the wall clock of its step on the one leg that ran it', () => 
   assert.throws(() => extrasFromJobs(jobs), /ran on two legs/)
 })
 
-test('only a green push run is a measurement', () => {
-  assert.doesNotThrow(() => assertMeasurableRun('1', { event: 'push', conclusion: 'success' }))
+test('only a green push run whose e2e legs ran is a measurement', () => {
+  const ran = [{ name: 'e2e (ubuntu-latest, e2e-1)', conclusion: 'success' }]
+  assert.doesNotThrow(() => assertMeasurableRun('1', { event: 'push', conclusion: 'success', jobs: ran }))
   for (const event of ['workflow_dispatch', 'schedule', 'pull_request']) {
-    assert.throws(() => assertMeasurableRun('1', { event, conclusion: 'success' }), /push run/)
+    assert.throws(() => assertMeasurableRun('1', { event, conclusion: 'success', jobs: ran }), /push run/)
   }
-  assert.throws(() => assertMeasurableRun('1', { event: 'push', conclusion: 'failure' }), /green run/)
+  assert.throws(() => assertMeasurableRun('1', { event: 'push', conclusion: 'failure', jobs: ran }), /green run/)
+  // A push that reused its pull request's result is green with every test job skipped.
+  const reused = [{ name: 'e2e', conclusion: 'skipped' }, { name: 'main-cache (ubuntu-latest)', conclusion: 'success' }]
+  assert.throws(() => assertMeasurableRun('1', { event: 'push', conclusion: 'success', jobs: reused }), /reused/)
 })
