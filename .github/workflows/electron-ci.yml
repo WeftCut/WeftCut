@@ -1358,10 +1358,12 @@ jobs:
   # Recorded only when every test gate passed: the `if` carries no status
   # function, so a red or skipped gate skips the upload. The name is what
   # scripts/ci-reuse.mjs looks up; it trusts a marker only from this workflow's
-  # run on the merged head, never on the name alone.
+  # run on the merged head, never on the name alone. continue-on-error: a lost
+  # marker costs one full run on main, and must not redden a green pull request.
   tested-tree:
     needs: [checks, rust-test, e2e, compare]
     if: github.event_name == 'pull_request'
+    continue-on-error: true
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
