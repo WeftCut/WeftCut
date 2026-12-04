@@ -106,6 +106,7 @@ import { TimelineFixedRow } from "./TimelineFixedRow";
 import { TimelinePlayhead } from "./TimelinePlayhead";
 import { TimelineRuler } from "./TimelineRuler";
 import { TrackHeader } from "./TrackHeader";
+import { TrackHeightHandle } from "./TrackHeightHandle";
 import { useTrackReorder } from "./hooks/useTrackReorder";
 import { canReorderTrack } from "./trackReorder";
 import { trackDisplayName } from "../lib/trackName";
@@ -1956,7 +1957,7 @@ export const Timeline = memo(function Timeline({
                 <div key={track.id} data-testid="timeline-track-row" data-track-id={track.id}
                   data-reordering={trackReorder.drag?.id === track.id || undefined}
                   ref={(el) => trackReorder.setRow(track.id, index, el)}
-                  className="relative grid shrink-0" style={{ gridTemplateColumns: `${headerColPx}px ${widthPx}px` }}>
+                  className="group/track-row relative grid shrink-0" style={{ gridTemplateColumns: `${headerColPx}px ${widthPx}px` }}>
                   {trackReorder.drag?.id === track.id && (
                     <div className="pointer-events-none absolute inset-0 z-20 border border-primary bg-primary/10">
                       <span className="sticky left-1 rounded bg-primary px-2 text-[length:var(--font-size-micro)] text-primary-foreground" role="status">
@@ -2027,6 +2028,18 @@ export const Timeline = memo(function Timeline({
                     fpsDen={fpsDen}
                     mediaDropSnap={mediaDropSnap}
                   />
+                  {/* The height handle's part under the header column, in a
+                      zero-height row of its own above the header cells: inside
+                      a header cell, the next row's header would paint over the
+                      half that crosses the line. Outside the header, it shares
+                      none of the header's gestures (rename on a double-click on
+                      the name, reorder drag). */}
+                  <div className="relative z-[11] col-span-2 h-0">
+                    <div className="sticky left-0 h-0" style={{ width: headerColPx }}>
+                      <TrackHeightHandle part="header" isResizing={heightDrag?.trackId === track.id}
+                        onPointerDown={beginHeightDrag(track.id)} />
+                    </div>
+                  </div>
                   {expandedTracks.has(track.id) && (
                     <>
                       <div className="sticky left-0 z-10 border-r border-border bg-card">
