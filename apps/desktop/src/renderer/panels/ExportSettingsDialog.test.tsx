@@ -457,6 +457,59 @@ async function openPresetMenu(user: ReturnType<typeof userEvent.setup>) {
   await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('true'));
 }
 
+describe("export dialog audio sample rate", () => {
+  const sampleRateOptions = () => screen.getAllByRole("option").map((o) => o.textContent);
+
+  it("offers 44.1 kHz with AAC and not with Opus", async () => {
+    ipc.exportSettingsGet.mockResolvedValue({ container: "mkv" } as Partial<ExportSettings>);
+    const user = userEvent.setup();
+    await renderDialog(user);
+    await user.click(screen.getByRole("tab", { name: "Audio" }));
+
+    await openSelect(user, "Sample rate");
+    expect(sampleRateOptions()).toEqual(["Follow timeline", "48.0 kHz", "44.1 kHz"]);
+    await user.keyboard("{Escape}");
+
+    await openSelect(user, "Audio codec");
+    await pickOption(user, "OPUS");
+    await openSelect(user, "Sample rate");
+    expect(sampleRateOptions()).toEqual(["Follow timeline", "48.0 kHz"]);
+  });
+
+  it("shows and exports 48 kHz when Opus is picked over a chosen 44.1 kHz", async () => {
+    ipc.exportSettingsGet.mockResolvedValue({
+      container: "mkv",
+      audio: { sampleRate: 44_100 },
+    } as Partial<ExportSettings>);
+    const user = userEvent.setup();
+    await renderDialog(user);
+    await user.click(screen.getByRole("tab", { name: "Audio" }));
+    const rate = screen.getByRole("combobox", { name: "Sample rate" });
+    expect(rate.textContent).toBe("44.1 kHz");
+
+    await openSelect(user, "Audio codec");
+    await pickOption(user, "OPUS");
+    expect(rate.textContent).toBe("48.0 kHz");
+
+    await user.click(exportButton());
+    expect(confirmedSettings().audio).toMatchObject({ codec: "opus", sampleRate: 48_000 });
+  });
+
+  it("keeps following the timeline when Opus is picked", async () => {
+    ipc.exportSettingsGet.mockResolvedValue({ container: "mkv" } as Partial<ExportSettings>);
+    const user = userEvent.setup();
+    await renderDialog(user);
+    await user.click(screen.getByRole("tab", { name: "Audio" }));
+
+    await openSelect(user, "Audio codec");
+    await pickOption(user, "OPUS");
+    expect(screen.getByRole("combobox", { name: "Sample rate" }).textContent).toBe("Follow timeline");
+
+    await user.click(exportButton());
+    expect(confirmedSettings().audio).toMatchObject({ codec: "opus", sampleRate: null });
+  });
+});
+
 describe('export presets workflow', () => {
   beforeEach(() => {
     ipc.appSettingsSet.mockImplementation(async ({ export_preset_change, ...patch }) => {

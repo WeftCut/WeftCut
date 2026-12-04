@@ -36,6 +36,12 @@ describe('portable export presets', () => {
     expect(exportPresetValues(current)).not.toHaveProperty('encoderEngine');
     expect(applyExportPreset(p, comp, current)).toMatchObject({ encoderEngine: 'native', decodeEngine: 'ffmpeg', hwAccel: 'software' });
   });
+  it('applies a preset that pairs Opus with 44.1 kHz at the 48 kHz the export writes', () => {
+    const p = custom();
+    p.values.container = 'mkv';
+    p.values.audio = { ...p.values.audio, codec: 'opus', sampleRate: 44_100 };
+    expect(applyExportPreset(p, comp).audio).toMatchObject({ codec: 'opus', sampleRate: 48_000 });
+  });
   it('copies nested values and keeps existing project snapshots independent of library edits', () => {
     const p = custom();
     const snapshot = applyExportPreset(p, comp);

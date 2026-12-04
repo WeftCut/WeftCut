@@ -1,4 +1,4 @@
-import { DEFAULT_EXPORT_SETTINGS, mergeSettings, resolveOutputDims, type CompDims, type ExportSettings } from './exportSettings';
+import { DEFAULT_EXPORT_SETTINGS, mergeSettings, resolveOutputDims, sampleRateForCodec, type CompDims, type ExportSettings } from './exportSettings';
 import { resolveExportRequest, ExportValidationError } from './exportValidation';
 
 /** Portable output intent. Machine engine choices and destinations are never recipes. */
@@ -58,6 +58,7 @@ export function defaultExportPreset(prefs: ExportPresetPreferences): ExportPrese
 /** Copy into the project, respecting its existing downscale-only contract. No orientation conversion. */
 export function applyExportPreset(preset: ExportPreset, comp: CompDims, current = mergeSettings(null)): ExportSettings {
   const settings = { ...current, ...structuredClone(preset.values) };
+  settings.audio = { ...settings.audio, sampleRate: sampleRateForCodec(settings.audio.codec, settings.audio.sampleRate) };
   if (settings.resolutionHeight != null && settings.resolutionHeight > comp.height) settings.resolutionHeight = null;
   const compFps = comp.fps_num / comp.fps_den;
   if (settings.fps != null && settings.fps > compFps) settings.fps = null;

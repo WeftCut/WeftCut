@@ -390,6 +390,11 @@ export function mergeSettings(
   ) {
     merged.audio = { ...merged.audio, codec: "aac" };
   }
+  // After the codec snap above, so the rate is judged against the FINAL codec.
+  merged.audio = {
+    ...merged.audio,
+    sampleRate: sampleRateForCodec(merged.audio.codec, merged.audio.sampleRate),
+  };
   // Snap an invalid bit depth (e.g. 10 saved with H.264 from a future
   // downgrade, or a non-implied depth saved with an intermediate codec).
   if (!isBitDepthValid(merged.codec, merged.bitDepth)) {
@@ -523,6 +528,34 @@ export function isAudioCodecContainerValid(
 /// Audio codecs that can be written into the given container.
 export function audioCodecsForContainer(container: Container): AudioCodecId[] {
   return AUDIO_CODECS.filter((c) => isAudioCodecContainerValid(c, container));
+}
+
+/// The rates libopus encodes. Twin of `OPUS_SAMPLE_RATES` in
+/// native/src/export/mod.rs.
+const OPUS_SAMPLE_RATES: readonly number[] = [48_000, 24_000, 16_000, 12_000, 8_000];
+
+/// The sample rates that can be picked with an audio codec: every rate the
+/// codec's encoder takes.
+export function audioSampleRatesForCodec(codec: AudioCodecId): number[] {
+  return codec === "opus"
+    ? AUDIO_SAMPLE_RATES.filter((r) => OPUS_SAMPLE_RATES.includes(r))
+    : [...AUDIO_SAMPLE_RATES];
+}
+
+/// The picked rate as the export writes it. An Opus export at a rate libopus
+/// lacks is written at 48 kHz (`target_sample_rate` in
+/// native/src/export/mod.rs), so the settings hold 48 kHz and not a rate the
+/// file will not have. null (follow the composition) and a value outside
+/// `AUDIO_SAMPLE_RATES` pass through: the first is resolved at export, the
+/// second is for validation to refuse.
+export function sampleRateForCodec(
+  codec: AudioCodecId,
+  sampleRate: number | null,
+): number | null {
+  if (sampleRate == null) return null;
+  const pickable = (AUDIO_SAMPLE_RATES as readonly number[]).includes(sampleRate);
+  const rates = audioSampleRatesForCodec(codec);
+  return pickable && !rates.includes(sampleRate) ? rates[0]! : sampleRate;
 }
 
 /**

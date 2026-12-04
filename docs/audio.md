@@ -391,7 +391,18 @@ same resampler an output `-ac`/`-ar` would) run first, so the limiter is the las
 stage before the encoder and works on the signal in the layout and rate the
 file will have. The trailing `-ar` restates that rate and converts nothing; it
 keeps ffmpeg from adding a resampler past the limiter when the encoder cannot
-take the rate (libopus has no 44.1 kHz), so such an export fails instead.
+take the rate (AAC has no 50 kHz), so such an export fails instead.
+
+`target_sr` is the export's sample rate, else the composition's, with one
+exception (`target_sample_rate`): libopus encodes only 48, 24, 16, 12 and
+8 kHz, so an Opus export asked for any other rate (44.1 kHz, or a composition
+at 22.05 kHz) is written at 48 kHz. That conversion is the `aformat` stage
+above, ahead of the limiter.
+
+The export settings show the same thing: with Opus the dialog offers no
+44.1 kHz, and a picked, saved, preset or requested 44.1 kHz is held as 48 kHz
+(`sampleRateForCodec` in `shared/exportSettings.ts`). "Follow timeline" keeps
+no number; the rule above decides it at export.
 
 The limiter is always on, for overlapping layers summing past full scale;
 `level=0` because alimiter's auto-normalize defaults on. What holds:

@@ -66,6 +66,25 @@ fn target_channels(spec: &AudioEncodeSpec, composition_channels: u8) -> u8 {
     spec.channels.unwrap_or(composition_channels).clamp(1, 2)
 }
 
+/// The rates libopus encodes; it refuses any other at encoder open. Twin of
+/// `OPUS_SAMPLE_RATES` in src/shared/exportSettings.ts.
+const OPUS_SAMPLE_RATES: [u32; 5] = [48_000, 24_000, 16_000, 12_000, 8_000];
+
+/// Resolve the output sample rate: the export's, else the composition's, as
+/// `target_channels` does. An Opus export at a rate libopus lacks (44.1 kHz,
+/// or a composition at 22.05 kHz) is written at the mixer's 48 kHz. The
+/// conversion has to be chosen here, so it runs in `limiter_args` ahead of the
+/// limiter, never in a resampler ffmpeg would add past it. Every other codec
+/// gets the rate it asked for.
+fn target_sample_rate(spec: &AudioEncodeSpec, composition_rate: u32) -> u32 {
+    let requested = spec.sample_rate.unwrap_or(composition_rate);
+    if spec.codec == "opus" && !OPUS_SAMPLE_RATES.contains(&requested) {
+        48_000
+    } else {
+        requested
+    }
+}
+
 /// The export limiter's sample-peak ceiling, linear: 20·log10(0.891) = −1.00
 /// dBFS. The 1 dB under full scale is headroom for the lossy encoder's
 /// overshoot; docs/audio.md § Export mixer states what holds.
@@ -80,7 +99,7 @@ const LIMITER_CEILING: f32 = 0.891;
 /// `aformat` makes ffmpeg insert the same resampler (and downmix law) an
 /// output `-ac`/`-ar` would. The trailing `-ar` restates the chain's rate and
 /// converts nothing; without it ffmpeg would resample past the limiter to a
-/// rate the encoder accepts (libopus has no 44.1 kHz) instead of failing.
+/// rate the encoder accepts (AAC has no 50 kHz) instead of failing.
 /// `level=0` disables alimiter's auto-normalize, which defaults on.
 fn limiter_args(sample_rate: u32, channels: u8) -> Vec<std::ffi::OsString> {
     let layout = if channels == 1 { "mono" } else { "stereo" };
@@ -171,7 +190,7 @@ async fn mix_and_encode(
         return Ok(false);
     }
 
-    let target_sr = audio.sample_rate.unwrap_or(project.root().sample_rate);
+    let target_sr = target_sample_rate(audio, project.root().sample_rate);
     let target_ch = target_channels(audio, project.root().channels);
 
     // Create the output's parent dir if missing. Audio-only export sends this
@@ -494,6 +513,33 @@ mod tests {
         assert_eq!(super::target_channels(&spec(None), 0), 1);
     }
 
+    #[test]
+    fn target_sample_rate_holds_opus_to_rates_libopus_encodes() {
+        let spec = |codec: &str, sample_rate| super::AudioEncodeSpec {
+            codec: codec.into(),
+            bitrate: 128_000,
+            sample_rate,
+            channels: None,
+        };
+        let rate = super::target_sample_rate;
+
+        // A rate libopus encodes is kept, picked or followed.
+        for r in super::OPUS_SAMPLE_RATES {
+            assert_eq!(rate(&spec("opus", Some(r)), 44_100), r);
+            assert_eq!(rate(&spec("opus", None), r), r);
+        }
+        // Any other is written at the mixer's 48 kHz, picked or followed.
+        for r in [44_100, 32_000, 22_050, 11_025, 96_000] {
+            assert_eq!(rate(&spec("opus", Some(r)), 24_000), 48_000, "picked {r}");
+            assert_eq!(rate(&spec("opus", None), r), 48_000, "followed {r}");
+        }
+        // AAC gets what it asked for, the composition's included.
+        for r in [48_000, 44_100, 32_000, 22_050, 50_000] {
+            assert_eq!(rate(&spec("aac", Some(r)), 24_000), r);
+            assert_eq!(rate(&spec("aac", None), r), r);
+        }
+    }
+
     /// `limiter_args` as strings, split into the `-af` chain's filters (in
     /// order, each as its name and `key=value` options) and every other option.
     /// ffmpeg applies an output `-ar`/`-ac` at the encoder's input wherever it
@@ -525,14 +571,24 @@ mod tests {
 
     #[test]
     fn the_limiter_is_the_last_stage_before_the_encoder() {
-        for (rate, channels, layout) in [
-            (48_000u32, 1u8, "mono"),
-            (44_100, 1, "mono"),
-            (44_100, 2, "stereo"),
-            (48_000, 2, "stereo"),
+        // An Opus export at a rate libopus lacks converts in the same chain.
+        for (codec, requested, channels, layout) in [
+            ("aac", 48_000u32, 1u8, "mono"),
+            ("aac", 44_100, 1, "mono"),
+            ("aac", 44_100, 2, "stereo"),
+            ("aac", 48_000, 2, "stereo"),
+            ("opus", 44_100, 2, "stereo"),
+            ("opus", 22_050, 1, "mono"),
         ] {
+            let spec = super::AudioEncodeSpec {
+                codec: codec.into(),
+                bitrate: 128_000,
+                sample_rate: Some(requested),
+                channels: Some(channels),
+            };
+            let rate = super::target_sample_rate(&spec, requested);
             let (filters, options) = limiter_stages(rate, channels);
-            let case = format!("{rate} Hz, {layout}: {filters:?} {options:?}");
+            let case = format!("{codec} {rate} Hz, {layout}: {filters:?} {options:?}");
             let (last, ahead) = filters.split_last().expect("a filter");
             assert_eq!(last.0, "alimiter", "the limiter ends the chain; {case}");
             let converts_ahead = |opt: String| ahead.iter().any(|(_, opts)| opts.contains(&opt));
@@ -622,13 +678,9 @@ mod tests {
 
     use tempfile::TempDir;
 
-    /// End-to-end over the Rust mixer + ffmpeg encode tail: two overlapping
-    /// flat mono conform layers (0.3 + 0.2) mix to (0.5·cos(π/4)) per
-    /// channel, encode to AAC, decode back, and the mid-file peak must land
-    /// nearer the analytic value than any wrong mix it could be mistaken for.
-    /// Needs the ffmpeg the crate resolves.
-    #[tokio::test]
-    async fn mix_and_encode_two_layer_roundtrip() {
+    /// A one-second project of two overlapping flat mono conform layers (0.3
+    /// and 0.2), their conforms written under `dir`.
+    fn two_layer_project(dir: &std::path::Path) -> crate::state::Project {
         use crate::audio::conform_reader::write_vconf;
         use crate::state::{
             animated::Animated,
@@ -642,10 +694,9 @@ mod tests {
         use chrono::Utc;
         use uuid::Uuid;
 
-        let tmp = TempDir::new().unwrap();
         let n = 48_000usize; // 1 s
-        let c1 = tmp.path().join("a.conform");
-        let c2 = tmp.path().join("b.conform");
+        let c1 = dir.join("a.conform");
+        let c2 = dir.join("b.conform");
         write_vconf(&c1, 1, &vec![0.3f32; n]);
         write_vconf(&c2, 1, &vec![0.2f32; n]);
 
@@ -721,6 +772,18 @@ mod tests {
                 )
             ],
         });
+        p
+    }
+
+    /// End-to-end over the Rust mixer + ffmpeg encode tail: two overlapping
+    /// flat mono conform layers (0.3 + 0.2) mix to (0.5·cos(π/4)) per
+    /// channel, encode to AAC, decode back, and the mid-file peak must land
+    /// nearer the analytic value than any wrong mix it could be mistaken for.
+    /// Needs the ffmpeg the crate resolves.
+    #[tokio::test]
+    async fn mix_and_encode_two_layer_roundtrip() {
+        let tmp = TempDir::new().unwrap();
+        let p = two_layer_project(tmp.path());
 
         // Output into a not-yet-created nested dir: `mix_and_encode` must create
         // the output dir.
@@ -794,6 +857,70 @@ mod tests {
             (peak - expect).abs() < tolerance,
             "decoded mid-file peak {peak}, expected {expect} ± {tolerance}"
         );
+    }
+
+    /// The input rate libopus recorded in the file's OpusHead (RFC 7845 §5.1:
+    /// u32 LE at byte 12): the rate the encoder was fed. ffprobe reports 48000
+    /// for every Opus stream whatever rate was encoded, so it cannot tell a
+    /// 24 kHz encode from a 48 kHz one.
+    fn opus_head_input_rate(file: &std::path::Path) -> u32 {
+        let bytes = std::fs::read(file).unwrap();
+        let at = bytes
+            .windows(8)
+            .position(|w| w == b"OpusHead")
+            .expect("an OpusHead in the file");
+        u32::from_le_bytes(bytes[at + 12..at + 16].try_into().unwrap())
+    }
+
+    /// libopus encodes only 48, 24, 16, 12 and 8 kHz and refuses any other
+    /// rate at encoder open. An Opus export asked for another rate, picked in
+    /// the dialog (44.1 kHz) or followed from the composition, is written at
+    /// the mixer's 48 kHz instead of failing; a rate libopus takes is kept.
+    /// Runs the product's whole encode tail through the ffmpeg the crate
+    /// resolves.
+    #[tokio::test]
+    async fn an_opus_export_is_written_at_a_rate_libopus_encodes() {
+        let tmp = TempDir::new().unwrap();
+        let mut p = two_layer_project(tmp.path());
+        // (picked in the dialog, the composition's rate, the rate encoded)
+        for (picked, composition, encoded) in [
+            (Some(44_100u32), 48_000u32, 48_000u32),
+            (None, 44_100, 48_000),
+            (None, 22_050, 48_000),
+            (None, 32_000, 48_000),
+            (Some(48_000), 44_100, 48_000),
+            (None, 24_000, 24_000),
+            (None, 16_000, 16_000),
+            (None, 12_000, 12_000),
+            (None, 8_000, 8_000),
+        ] {
+            p.root_mut().sample_rate = composition;
+            let case = format!("picked {picked:?}, composition {composition} Hz");
+            let out = tmp.path().join(format!("{picked:?}-{composition}.mka"));
+            let spec = super::AudioEncodeSpec {
+                codec: "opus".into(),
+                bitrate: 128_000,
+                sample_rate: picked,
+                channels: Some(2),
+            };
+            let plan = crate::resources::test_export_plan(crate::resources::EXPORT_AUDIO_MIX_MIB);
+            let produced = super::mix_and_encode(
+                &p,
+                &out,
+                &spec,
+                None,
+                None,
+                plan,
+                &super::cancellation::ExportCancellation::default(),
+            )
+            .await;
+            crate::resources::release_test_export_plan(plan);
+            match produced {
+                Ok(true) => {}
+                other => panic!("{case}: the export fails: {other:?}"),
+            }
+            assert_eq!(opus_head_input_rate(&out), encoded, "{case}");
+        }
     }
 
     /// Regression for the no-audio export path: `mux_to_file` must NOT

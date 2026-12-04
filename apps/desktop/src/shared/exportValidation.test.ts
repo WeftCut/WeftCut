@@ -49,6 +49,16 @@ describe("resolveExportRequest", () => {
     expect(result.settings.preset).toBe("slow");
   });
 
+  it("answers an Opus request at 44.1 kHz with the 48 kHz the file will have", () => {
+    const mkv = { container: "mkv" };
+    expect(resolve({ ...mkv, audio: { codec: "opus", sampleRate: 44_100 } }).settings.audio.sampleRate).toBe(48_000);
+    // The codec and the rate may arrive apart: one saved, one in the request.
+    expect(resolve({ ...mkv, audio: { codec: "opus" } }, { audio: { sampleRate: 44_100 } }).settings.audio.sampleRate).toBe(48_000);
+    expect(resolve({ audio: { sampleRate: 44_100 } }, { ...mkv, audio: { codec: "opus" } }).settings.audio.sampleRate).toBe(48_000);
+    expect(resolve({ ...mkv, audio: { codec: "aac", sampleRate: 44_100 } }).settings.audio.sampleRate).toBe(44_100);
+    expect(resolve({ ...mkv, audio: { codec: "opus", sampleRate: null } }).settings.audio.sampleRate).toBeNull();
+  });
+
   it("backfills legacy audio inclusion and repairs legacy incompatible fields", () => {
     const result = resolve({}, { audio: { include: false }, codec: "h264", bitDepth: 10, maxBitrate: -1 });
     expect(result.settings.includeAudio).toBe(false);
