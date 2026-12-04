@@ -169,23 +169,6 @@ tagged by its `error` field, which the renderer parses
 (`src/renderer/errors/parseCommandError.ts`) and localizes. Log lines may carry
 `i18n_key` / `i18n_args` ([status-log.md](status-log.md#i18n)).
 
-## Tech stack
-
-| Layer | Stack |
-|---|---|
-| **Shell** | Electron 44 · TypeScript 7 · electron-vite · Vite 8 · Node 24 |
-| **UI** | React 19 · Zustand · Immer · Tailwind CSS v4 · Base UI · shadcn/ui · Dockview · lucide · i18next (`en-US` / `zh-CN`) · fuzzysort |
-| **Preview** | PixiJS v8 · WebGPU / WebGL · WebCodecs `VideoDecoder` pool · mediabunny · own YUV→RGB shaders · Web Audio clock |
-| **Export** | Worker + `OffscreenCanvas` · GPU YUV pack pass · PBO readback · rawvideo over IPC · native ffmpeg sink · WebCodecs encoder (pin) · stream-copy mux |
-| **Native core** | Rust · napi-rs 3 · Tokio · imbl · serde · schemars · blake3 · reqwest · ffmpeg-sidecar |
-| **Native decode** | `@weftcut/native-decode` · ffmpeg-next · software + GPU lanes · `sharedTexture` (Windows) |
-| **Shared math** | `weftcut-eval` crate · native + wasm32 · snap · keyframe eval · envelope · role gate |
-| **ffmpeg** | GPL CLI sidecar (jobs, encode, mux) · LGPL shared libs (in-process decode) |
-| **Agent surface** | MCP · streamable HTTP on localhost · stdio through the `weftcut` binary (Go, standard library only) · `@modelcontextprotocol/sdk` · bearer token · TS + Rust tool catalog |
-| **Motifs** | Offscreen BrowserWindow · Chrome DevTools Protocol · `motif:` scheme · CSP `default-src 'none'` |
-| **Speech & vision** | Cloud providers over reqwest · whisper.cpp · FunASR · on-demand model download |
-| **Tests & CI** | Vitest · cargo test · go test · Playwright · `node --test` · Stryker · GitHub Actions (Windows / macOS / Linux) |
-
 ## See also
 
 - [Features](features.md): the concrete behavior of each capability.
