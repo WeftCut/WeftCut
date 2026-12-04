@@ -2,7 +2,7 @@ import { sourceIn, sourceOut } from '../layerTiming';
 import { approximateTime } from '../timeMapping';
 // The noise-profile sample region on a denoise card: the two bounds as source
 // seconds, the arm button for the drag that paints them, and the one line that
-// says why nothing is baking.
+// says why nothing is baking, with a Retry when the reason is a failure.
 //
 // Boundary: owns no gesture and no bake. Arming publishes to
 // `timeline/audioRegionArmStore` (the drag itself is the timeline's), the band's
@@ -17,6 +17,7 @@ import type { AudioEffectRegion } from "../../shared/audioEffects/catalog";
 import { AppNumberField } from "../components/AppNumberField";
 import { tryMutate } from "../errors/tryMutate";
 import {
+  audioFxReverify,
   updateLayerParamTracks,
   type AnimTrack,
   type EffectView,
@@ -164,7 +165,10 @@ export function AudioRegionRow({
   /// keeps the effect out of the chain entirely, so it outranks any status the
   /// baker last published (which then describes a PREVIOUS region). Ready says
   /// nothing — the waveform and the sound are the confirmation.
-  const stateLine = (): { text: string; failed: boolean } | null => {
+  ///
+  /// A failure reads as what could not be done and what to do about it. ffmpeg's
+  /// own words are the line's tooltip (`detail`), not its text.
+  const stateLine = (): { text: string; failed: boolean; detail?: string } | null => {
     if (inUs === null || outUs === null) {
       return { text: t("effects.audio.region_needed"), failed: false };
     }
@@ -176,10 +180,13 @@ export function AudioRegionRow({
     }
     if (status === "failed") {
       return {
-        text: t("effects.audio.status.failed", {
-          error: error?.message ?? "",
-        }),
+        text: t(
+          error?.cause === "conform"
+            ? "effects.audio.status.failed_conform"
+            : "effects.audio.status.failed_bake",
+        ),
         failed: true,
+        ...(error?.message ? { detail: error.message } : {}),
       };
     }
     if (status === "pending") {
@@ -248,9 +255,26 @@ export function AudioRegionRow({
         <p
           className={line.failed ? "settings-error" : "prop-effect-order-hint"}
           data-testid="audio-region-state"
+          {...(line.detail ? { title: line.detail } : {})}
         >
           {line.text}
         </p>
+      )}
+      {line?.failed && (
+        <div className="prop-effect-add">
+          <button
+            type="button"
+            className="effect-add-trigger"
+            data-testid="audio-region-retry"
+            onClick={() => {
+              // The answer is the baker's next status push; a refused ask
+              // leaves the failure on screen, which is the truth.
+              void audioFxReverify(layer.id).catch(() => {});
+            }}
+          >
+            {t("effects.audio.status.retry")}
+          </button>
+        </div>
       )}
     </>
   );

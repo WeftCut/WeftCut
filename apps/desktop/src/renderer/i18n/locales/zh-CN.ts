@@ -1827,8 +1827,10 @@ const zhCN: Resources = {
     preparing_cancel: "取消",
     failed_prepare:
       "无法为 {{labels}} 准备导出媒体 —— 文件可能损坏或不受支持。请重新导入后再试。",
-    failed_audio_fx: "“{{layer}}”上的音频效果“{{effect}}”：{{message}}",
-    failed_audio_fx_chain: "“{{layer}}”上的音频效果：{{message}}",
+    failed_audio_fx:
+      "无法应用“{{layer}}”上的音频效果“{{effect}}”。请在该片段的效果上重试或调整参数，然后重新导出。",
+    failed_audio_fx_chain:
+      "无法应用“{{layer}}”上的音频效果。请在该片段的效果上重试或调整参数，然后重新导出。",
     no_video_material: "无可导出的视频：所选范围内没有可见片段。",
     no_audio_material: "无可导出的音频：所选范围内没有音频。",
     renderer_cannot_draw:
@@ -2394,7 +2396,10 @@ const zhCN: Resources = {
       region_offscreen: "区间在当前可见范围之外",
       status: {
         pending: "处理中",
-        failed: "失败：{{error}}",
+        failed_conform:
+          "无法读取这个片段的音频 —— 文件可能缺失、损坏或不受支持。请检查文件后重试。",
+        failed_bake: "无法应用这个效果。请重试，或调整它的参数。",
+        retry: "重试",
       },
     },
     audio_denoise: {

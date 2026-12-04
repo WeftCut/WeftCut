@@ -317,10 +317,14 @@ error ⇒ failed; else pending (ready wins over a stale error).
   new bake or failure; with no ready artifact the raw conform plays.
 - `ready.peaks_path` stays null until the waveform sibling lands.
 - A failed signature is not retried on unrelated changes; a chain edit or
-  `audio_fx_reverify { layer_id }` asks again. A tile fetch that reads
-  `not_ready` for an `fx:` key falls back to the raw waveform and reverifies
-  (cooldown per key).
-- Export refuses rather than falling back, naming effect, layer and message.
+  `audio_fx_reverify { layer_id }` asks again. The effect card's Retry is that
+  command. A tile fetch that reads `not_ready` for an `fx:` key falls back to
+  the raw waveform and reverifies (cooldown per key).
+- `error.cause` says which step failed (`conform`: the clip's audio could not
+  be read from its source; `bake`: the chain's own run) and picks the sentence
+  a person reads, on the card and in the export error. `error.message` is
+  ffmpeg's own text and is shown only as the card line's tooltip.
+- Export refuses rather than falling back, naming the layer and the effect.
 
 ### Region gesture
 

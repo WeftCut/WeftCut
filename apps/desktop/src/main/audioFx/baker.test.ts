@@ -465,12 +465,13 @@ describe('a conform that fails', () => {
     for (const [layerId, effectId] of [['L1', 'e1'], ['L2', 'e2']]) {
       const state = h.stateOf(layerId)
       expect(state?.pending).toBeNull()
-      expect(state?.error).toMatchObject({ effect_id: effectId, kind: 'audio.denoise' })
+      expect(state?.error).toMatchObject({ cause: 'conform', effect_id: effectId, kind: 'audio.denoise' })
       expect(state?.error?.message).toContain(failure)
     }
     const result = await h.baker.ensureExportAudioFx()
     expect(result.waiting).toEqual([])
     expect(result.failed.map((f) => f.layer_id).sort()).toEqual(['L1', 'L2'])
+    expect(result.failed.map((f) => f.cause)).toEqual(['conform', 'conform'])
   })
 
   it('does not ask again for the same source, whatever the effect edits', async () => {
@@ -556,6 +557,43 @@ describe('a conform that fails', () => {
     expect(h.rust.of('ensure_conform')).toHaveLength(3)
   })
 
+  // The effect card's Retry is `reverify` on one clip; the conform it asks for
+  // belongs to the source, so its end is every clip's answer.
+  it('a retry on one clip that fails again leaves no clip waiting', async () => {
+    const h = waitingOnConform()
+    h.change(h.project())
+    await h.timers.advance()
+    await h.conformJobEnded('m1', failure)
+
+    await h.baker.reverify('L1')
+    expect(h.rust.of('ensure_conform')).toHaveLength(2)
+    expect(h.stateOf('L1')?.error).toBeNull()
+    await h.conformJobEnded('m1', failure)
+    for (const layerId of ['L1', 'L2']) {
+      expect(h.stateOf(layerId)?.pending).toBeNull()
+      expect(h.stateOf(layerId)?.error).toMatchObject({ cause: 'conform' })
+    }
+    const result = await h.baker.ensureExportAudioFx()
+    expect(result.waiting).toEqual([])
+    expect(result.failed.map((f) => f.layer_id).sort()).toEqual(['L1', 'L2'])
+  })
+
+  it('a retry on one clip that succeeds clears the failure on every clip of that source', async () => {
+    const h = waitingOnConform()
+    h.change(h.project())
+    await h.timers.advance()
+    await h.conformJobEnded('m1', failure)
+
+    await h.baker.reverify('L1')
+    h.disk.addConform(CONFORM)
+    h.edit((p) => { p.media_pool.m1.conform_path = CONFORM })
+    await h.conformJobEnded('m1', null)
+    await h.timers.advance()
+    for (const layerId of ['L1', 'L2']) expect(h.stateOf(layerId)?.error).toBeNull()
+    const result = await h.baker.ensureExportAudioFx()
+    expect(result.failed).toEqual([])
+  })
+
   it('ignores a conform job it did not ask for', async () => {
     const h = waitingOnConform()
     await h.conformJobEnded('m1', failure)
@@ -593,7 +631,7 @@ describe('failure', () => {
     const brokenSig = sigOf(layerOf(broken, 'L1'), h.media)
     await h.rust.fail(brokenSig, 'ffmpeg: no such filter')
     const failed = h.stateOf('L1')
-    expect(failed?.error).toEqual({ message: 'ffmpeg: no such filter', effect_id: 'e1', kind: 'audio.denoise' })
+    expect(failed?.error).toEqual({ cause: 'bake', message: 'ffmpeg: no such filter', effect_id: 'e1', kind: 'audio.denoise' })
     // Stale-while-revalidate: the mixer keeps playing the last good bake.
     expect(failed?.ready).toEqual(goodReady)
     expect(failed?.pending).toBeNull()
@@ -773,7 +811,7 @@ describe('ensureExportAudioFx', () => {
     const gate = await h.baker.ensureExportAudioFx(null)
     expect(gate).toEqual({
       waiting: [],
-      failed: [{ layer_id: 'L1', effect_id: 'e1', kind: 'audio.denoise', error: 'ffmpeg exited 1' }],
+      failed: [{ layer_id: 'L1', effect_id: 'e1', kind: 'audio.denoise', cause: 'bake', error: 'ffmpeg exited 1' }],
     })
     // Never a raw fallback: a failed layer maps to nothing at all.
     expect(h.baker.layerAudioSources(h.project())).toEqual({})

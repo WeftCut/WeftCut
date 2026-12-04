@@ -449,7 +449,7 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
       // the last good artifact keeps playing (spec Decision 9).
       patch(layerId, {
         pending: null,
-        error: { message: error ?? 'audio fx bake failed', effect_id: d.effectId, kind: d.kind },
+        error: { cause: 'bake', message: error ?? 'audio fx bake failed', effect_id: d.effectId, kind: d.kind },
       })
     }
   }
@@ -575,7 +575,7 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
       if (failed !== null) {
         patch(layerId, {
           pending: null,
-          error: { message: `audio conform failed: ${failed}`, effect_id: d.effectId, kind: d.kind },
+          error: { cause: 'conform', message: `audio conform failed: ${failed}`, effect_id: d.effectId, kind: d.kind },
         })
         return
       }
@@ -714,7 +714,7 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
         if (entry.state.ready?.sig === d.sig) continue
         const error = entry.state.error
         if (error !== null && (entry.failedSig === d.sig || conformFailureOf(d) !== null)) {
-          failed.push({ layer_id: layer.id, effect_id: error.effect_id, kind: error.kind, error: error.message })
+          failed.push({ layer_id: layer.id, effect_id: error.effect_id, kind: error.kind, cause: error.cause, error: error.message })
           continue
         }
         waiting.push(layer.id)

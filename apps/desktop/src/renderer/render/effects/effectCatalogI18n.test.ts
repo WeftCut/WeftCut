@@ -117,7 +117,9 @@ describe("audio effect catalog localisation", () => {
     "effects.audio.region_too_short",
     "effects.audio.region_offscreen",
     "effects.audio.status.pending",
-    "effects.audio.status.failed",
+    "effects.audio.status.failed_conform",
+    "effects.audio.status.failed_bake",
+    "effects.audio.status.retry",
   ];
 
   it("has entries to check", () => {

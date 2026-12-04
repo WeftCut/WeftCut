@@ -296,7 +296,7 @@ describe("audio effect-chain gate", () => {
   const failedFor = (message: string, kind: string | null = "audio.denoise"): LayerFxState =>
     fxState({
       desired_sig: SIG,
-      error: { message, effect_id: "e1", kind },
+      error: { cause: "bake", message, effect_id: "e1", kind },
     });
   const signal = () => new AbortController().signal;
 
@@ -386,6 +386,7 @@ describe("audio effect-chain gate", () => {
         layerId: "L1",
         effectId: "e1",
         kind: "audio.denoise",
+        cause: "bake",
         message: "afftdn refused the graph",
       });
       t.dispose();
@@ -399,7 +400,7 @@ describe("audio effect-chain gate", () => {
       await t.ready;
       h.push("L1", {
         ...readyFor(SIG),
-        error: { message: "the previous attempt", effect_id: "e1", kind: null },
+        error: { cause: "bake", message: "the previous attempt", effect_id: "e1", kind: null },
       });
       await expect(
         waitForAudioFx(["L1"], deps(t, signal())),
@@ -439,10 +440,10 @@ describe("audio effect-chain gate", () => {
       ensure: async () => ({ waiting: [], failed: [] }),
       layerName: (id) => `layer(${id})`,
       effectName: (kind) => (kind === null ? null : `name(${kind})`),
-      failureDetail: ({ effect, layer, message }) =>
+      failureDetail: ({ effect, layer, cause }) =>
         effect === null
-          ? `audio effects on "${layer}": ${message}`
-          : `audio effect "${effect}" on "${layer}": ${message}`,
+          ? `audio effects on "${layer}": ${cause}`
+          : `audio effect "${effect}" on "${layer}": ${cause}`,
       onWaiting: () => new AbortController().signal,
       ...over,
     });
@@ -479,6 +480,7 @@ describe("audio effect-chain gate", () => {
                 layer_id: "L1",
                 effect_id: "e1",
                 kind: "audio.denoise",
+                cause: "bake",
                 error: "ffmpeg exited 1",
               },
             ],
@@ -488,7 +490,7 @@ describe("audio effect-chain gate", () => {
       expect(out).toEqual({
         kind: "error",
         detail:
-          'audio effect "name(audio.denoise)" on "layer(L1)": ffmpeg exited 1',
+          'audio effect "name(audio.denoise)" on "layer(L1)": bake',
       });
     });
 
@@ -502,14 +504,14 @@ describe("audio effect-chain gate", () => {
           ensure: async () => ({
             waiting: [],
             failed: [
-              { layer_id: "L1", effect_id: null, kind: null, error: "no conform" },
+              { layer_id: "L1", effect_id: null, kind: null, cause: "conform", error: "no conform" },
             ],
           }),
         }),
       );
       expect(out).toEqual({
         kind: "error",
-        detail: 'audio effects on "layer(L1)": no conform',
+        detail: 'audio effects on "layer(L1)": conform',
       });
     });
 
@@ -542,7 +544,7 @@ describe("audio effect-chain gate", () => {
       h.push("L1", failedFor("bake aborted"));
       expect(await pending).toEqual({
         kind: "error",
-        detail: 'audio effect "name(audio.denoise)" on "layer(L1)": bake aborted',
+        detail: 'audio effect "name(audio.denoise)" on "layer(L1)": bake',
       });
     });
 
