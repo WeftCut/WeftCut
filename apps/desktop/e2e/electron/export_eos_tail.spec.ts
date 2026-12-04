@@ -144,6 +144,7 @@ test('a one-frame export between two frames shows the frame before them on the n
   const k = inGap(startUs)
 
   const { app, page } = await launchApp()
+  let failed = false
   try {
     await newProject(page, {
       parentFolder: PROJECT_PARENT,
@@ -173,8 +174,15 @@ test('a one-frame export between two frames shows the frame before them on the n
       report.samples[0].best_match_index,
       `output 0 (source time ${startUs} µs) best-matches source frame ${k}, the last one at or before it`,
     ).toBe(k)
+  } catch (error) {
+    failed = true
+    throw error
   } finally {
-    await app.close()
+    // An export parked on a frame that never comes also keeps the app from
+    // closing. The stall is the failure to report, not the close it causes.
+    await app.close().catch((closeError) => {
+      if (!failed) throw closeError
+    })
   }
 })
 
