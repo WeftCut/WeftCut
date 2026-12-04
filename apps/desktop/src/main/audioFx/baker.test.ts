@@ -154,6 +154,7 @@ function fakeBackend(rmsDbfs: number | null = -34) {
   const calls: Array<{ channel: string; args: Record<string, unknown> }> = []
   const bakes = new Map<string, Deferred<{ path: string; frame_count: number }>>()
   let autoPeaks = true
+  let conformRefusal: string | null = null
   const backend: AudioFxBackend = {
     async measureConformRms(a) {
       calls.push({ channel: 'measure_conform_rms', args: { ...a } })
@@ -177,6 +178,7 @@ function fakeBackend(rmsDbfs: number | null = -34) {
     },
     async ensureConform(item) {
       calls.push({ channel: 'ensure_conform', args: { media_id: item.id } })
+      if (conformRefusal !== null) throw new Error(conformRefusal)
     },
   }
   return {
@@ -194,6 +196,8 @@ function fakeBackend(rmsDbfs: number | null = -34) {
       await flush()
     },
     stallPeaks() { autoPeaks = false },
+    /** Make the `ensure_conform` call itself reject, as a failed invoke does. */
+    refuseConform(message: string) { conformRefusal = message },
   }
 }
 
@@ -239,6 +243,12 @@ function harness(initial: Project, rmsDbfs: number | null = -34) {
       mutate(next)
       this.change(next, hint)
       return next
+    },
+    /** A native conform job ended: `media:job_complete` (error null) or
+     *  `media:job_error`, as main forwards them. */
+    async conformJobEnded(mediaId: string, error: string | null): Promise<void> {
+      baker.conformJobEnded(mediaId, error)
+      await flush()
     },
     stateOf(layerId: string): LayerFxState | null {
       for (let i = events.length - 1; i >= 0; i--) if (events[i].layer_id === layerId) return events[i].state
@@ -389,13 +399,181 @@ describe('conform dependency', () => {
     expect(h.rust.of('bake_audio_fx')).toHaveLength(1)
   })
 
-  it('re-kicks the conform when a landed one is a zero-byte stub', async () => {
+  it('asks for the conform when the one on disk is a zero-byte stub, and bakes nothing from it', async () => {
     const h = oneLayerSetup()
     h.disk.files.set(CONFORM, { size: 0, mtimeMs: 0, conform: true })
     h.change(h.project())
     await h.timers.advance()
     expect(h.rust.of('ensure_conform')).toHaveLength(1)
     expect(h.rust.of('bake_audio_fx')).toHaveLength(0)
+  })
+
+  it('asks again when the conform it asked for lands unusable', async () => {
+    const h = harness(projectWith([audioLayer('L1', 'm1', [denoise('e1')])], [mediaItem('m1', HASH, null)]))
+    h.change(h.project())
+    await h.timers.advance()
+    expect(h.rust.of('ensure_conform')).toHaveLength(1)
+
+    // The job answered, but the file its write-back names is not a conform
+    // by the time the layer settles.
+    h.disk.files.set(CONFORM, { size: 0, mtimeMs: 0, conform: true })
+    h.edit((p) => { p.media_pool.m1.conform_path = CONFORM })
+    await h.conformJobEnded('m1', null)
+    await h.timers.advance()
+    expect(h.rust.of('ensure_conform')).toHaveLength(2)
+    expect(h.rust.of('bake_audio_fx')).toHaveLength(0)
+
+    h.disk.addConform(CONFORM)
+    h.edit((p) => { p.media_pool.m1.conform_path = CONFORM })
+    await h.conformJobEnded('m1', null)
+    await h.timers.advance()
+    expect(h.rust.of('bake_audio_fx')).toHaveLength(1)
+  })
+
+  it('asks again after the workspace that cancelled its conform reopens', async () => {
+    // Native cancels a conform only by ending the workspace session, and says
+    // nothing about it: the suspend that precedes every session end is what
+    // must forget the ask.
+    const h = harness(projectWith([audioLayer('L1', 'm1', [denoise('e1')])], [mediaItem('m1', HASH, null)]))
+    h.change(h.project())
+    await h.timers.advance()
+    h.baker.suspend()
+    h.baker.reset()
+    await h.timers.advance()
+    expect(h.rust.of('ensure_conform')).toHaveLength(2)
+  })
+})
+
+describe('a conform that fails', () => {
+  const failure = 'ffmpeg exited with exit status: 1 for conform: Invalid data found when processing input'
+
+  function waitingOnConform() {
+    const media = mediaItem('m1', HASH, null)
+    const h = harness(projectWith(
+      [audioLayer('L1', 'm1', [denoise('e1')]), audioLayer('L2', 'm1', [denoise('e2')])],
+      [media],
+    ))
+    return { ...h, media }
+  }
+
+  it('fails every layer waiting on it through the bake error the export gate reports', async () => {
+    const h = waitingOnConform()
+    h.change(h.project())
+    await h.timers.advance()
+    expect(h.rust.of('ensure_conform')).toHaveLength(1)
+    await h.conformJobEnded('m1', failure)
+    for (const [layerId, effectId] of [['L1', 'e1'], ['L2', 'e2']]) {
+      const state = h.stateOf(layerId)
+      expect(state?.pending).toBeNull()
+      expect(state?.error).toMatchObject({ effect_id: effectId, kind: 'audio.denoise' })
+      expect(state?.error?.message).toContain(failure)
+    }
+    const result = await h.baker.ensureExportAudioFx()
+    expect(result.waiting).toEqual([])
+    expect(result.failed.map((f) => f.layer_id).sort()).toEqual(['L1', 'L2'])
+  })
+
+  it('does not ask again for the same source, whatever the effect edits', async () => {
+    const h = waitingOnConform()
+    h.change(h.project())
+    await h.timers.advance()
+    await h.conformJobEnded('m1', failure)
+    // A second answer to the same ask (singleflight followers each report).
+    await h.conformJobEnded('m1', failure)
+    for (const value of [20, 30]) {
+      h.edit((p) => { setStrength(p, 'L1', value) })
+      await h.timers.advance()
+    }
+    await h.baker.ensureExportAudioFx()
+    expect(h.rust.of('ensure_conform')).toHaveLength(1)
+    expect(h.stateOf('L1')?.error?.message).toContain(failure)
+  })
+
+  it('bakes once a usable conform lands after all', async () => {
+    const h = waitingOnConform()
+    h.change(h.project())
+    await h.timers.advance()
+    await h.conformJobEnded('m1', failure)
+    h.disk.addConform(CONFORM)
+    h.edit((p) => { p.media_pool.m1.conform_path = CONFORM })
+    await h.timers.advance()
+    expect(h.rust.of('bake_audio_fx')).toHaveLength(1)
+    expect(h.stateOf('L1')?.error).toBeNull()
+  })
+
+  it('asks again when the media points at other bytes or another file', async () => {
+    const h = waitingOnConform()
+    h.change(h.project())
+    await h.timers.advance()
+    await h.conformJobEnded('m1', failure)
+    h.edit((p) => { p.media_pool.m1.path_abs = '/m/relinked.wav' })
+    await h.timers.advance()
+    expect(h.rust.of('ensure_conform')).toHaveLength(2)
+    expect(h.stateOf('L1')?.error).toBeNull()
+
+    await h.conformJobEnded('m1', failure)
+    h.edit((p) => { p.media_pool.m1.file_hash_blake3 = 'bbbb2222' })
+    await h.timers.advance()
+    expect(h.rust.of('ensure_conform')).toHaveLength(3)
+    expect(h.stateOf('L1')?.error).toBeNull()
+  })
+
+  it('keeps the last bake playing, and leaves a layer that needs no conform alone', async () => {
+    const media = mediaItem('m1', HASH, CONFORM)
+    const h = harness(projectWith(
+      [audioLayer('L1', 'm1', [denoise('e1')]), audioLayer('L2', 'm1', [denoise('e2')])],
+      [media],
+    ))
+    h.disk.addConform(CONFORM)
+    h.change(h.project())
+    await h.timers.advance()
+    const sig = sigOf(layerOf(h.project(), 'L1'), media)
+    await h.rust.finish(sig, h.disk)
+
+    // The conform is evicted; only L1's new signature needs it again.
+    h.disk.remove(CONFORM)
+    h.edit((p) => { setStrength(p, 'L1', 30) })
+    await h.timers.advance()
+    expect(h.rust.of('ensure_conform')).toHaveLength(1)
+    await h.conformJobEnded('m1', failure)
+
+    expect(h.stateOf('L1')?.error?.message).toContain(failure)
+    expect(h.stateOf('L1')?.ready?.sig).toBe(sig)
+    expect(h.stateOf('L2')?.error).toBeNull()
+    expect(h.stateOf('L2')?.ready?.sig).toBe(sig)
+  })
+
+  it('asks again on reverify and after a reopen', async () => {
+    const h = waitingOnConform()
+    h.change(h.project())
+    await h.timers.advance()
+    await h.conformJobEnded('m1', failure)
+    await h.baker.reverify('L1')
+    expect(h.rust.of('ensure_conform')).toHaveLength(2)
+    await h.conformJobEnded('m1', failure)
+    h.baker.reset()
+    await h.timers.advance()
+    expect(h.rust.of('ensure_conform')).toHaveLength(3)
+  })
+
+  it('ignores a conform job it did not ask for', async () => {
+    const h = waitingOnConform()
+    await h.conformJobEnded('m1', failure)
+    h.change(h.project())
+    await h.timers.advance()
+    expect(h.rust.of('ensure_conform')).toHaveLength(1)
+    expect(h.stateOf('L1')?.error).toBeNull()
+  })
+
+  it('fails the layer when the ask itself is refused, and does not repeat it', async () => {
+    const h = waitingOnConform()
+    h.rust.refuseConform('ensure_conform: invalid MediaItem')
+    h.change(h.project())
+    await h.timers.advance()
+    expect(h.stateOf('L1')?.error?.message).toContain('ensure_conform: invalid MediaItem')
+    h.change(h.project())
+    await h.timers.advance()
+    expect(h.rust.of('ensure_conform')).toHaveLength(1)
   })
 })
 

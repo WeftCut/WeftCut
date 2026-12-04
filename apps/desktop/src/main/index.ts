@@ -780,6 +780,11 @@ void app.whenReady().then(async () => {
       // write-back to say so: a stale conform is deleted before it is made
       // again, an output made from changed bytes is discarded (jobs/mod.rs).
       if (event === 'media:job_error' && typeof payload?.media_id === 'string') tsHost?.poolFiles.recheck(payload.media_id)
+      // How a conform job ended answers the audio-fx baker's ask for it:
+      // `ensure_conform` itself resolves once the job is queued.
+      if ((event === 'media:job_complete' || event === 'media:job_error') && payload?.kind === 'conform' && typeof payload.media_id === 'string') {
+        audioFxBaker?.conformJobEnded(payload.media_id, event === 'media:job_error' ? String(payload.error) : null)
+      }
       if (event === 'log:entry') recordProjectDiagnostic(payload)
       // A clip-compute job's phase: the registry owns it and publishes its own
       // `compute_jobs:changed` to the renderer, so the raw event goes no further.
