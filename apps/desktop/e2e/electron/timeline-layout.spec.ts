@@ -148,6 +148,18 @@ test('the height handle continues under the header column and never starts a ren
       const owner = { id: 'track-header-height-handle', cursor: 'ns-resize', inHeader: false }
       expect(await handleAt(y), mode).toEqual(owner)
 
+      // One line, one highlight: hovering either part lights the other too.
+      const parts = [page.getByTestId('track-height-handle').first(), page.getByTestId('track-header-height-handle').first()]
+      const fills = () => Promise.all(parts.map((p) => p.evaluate((el) => getComputedStyle(el).backgroundColor)))
+      const [idle] = await fills()
+      for (const [px, part] of [[inLane.x + 40, 'lane'], [x, 'header']] as const) {
+        await page.mouse.move(px, y)
+        await expect.poll(async () => {
+          const [inLanePart, inHeaderPart] = await fills()
+          return inLanePart !== idle && inLanePart === inHeaderPart
+        }, { message: `${mode}: hover on the ${part} part` }).toBe(true)
+      }
+
       // Dragging it resizes the row, the header with the lane.
       await page.mouse.move(x, y)
       await page.mouse.down()

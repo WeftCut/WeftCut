@@ -13,8 +13,9 @@ const PLACEMENT = {
 } as const;
 
 /// One part of a track's height handle: a band on the row's bottom line that
-/// starts the height drag. The lane and the header column each draw a part, so
-/// the two read as one line with one hover highlight.
+/// starts the height drag. The lane and the header column each draw a part.
+/// Hovering either lights both, as a drag does: the highlight keys on the
+/// track row (`group/track-row` in Timeline.tsx) holding a hovered part.
 export function TrackHeightHandle({
   part,
   isResizing,
@@ -29,7 +30,8 @@ export function TrackHeightHandle({
   return (
     <div
       data-testid={testId}
-      className={`absolute inset-x-0 h-1.5 cursor-ns-resize transition-colors duration-75 hover:bg-blue-400/35 ${className} ${isResizing ? "bg-blue-400/35" : "bg-transparent"}`}
+      data-height-handle
+      className={`absolute inset-x-0 h-1.5 cursor-ns-resize transition-colors duration-75 group-has-[[data-height-handle]:hover]/track-row:bg-blue-400/35 ${className} ${isResizing ? "bg-blue-400/35" : "bg-transparent"}`}
       title={t("timeline.resize_track_hint", {
         defaultValue: "Drag to resize this track",
       })}

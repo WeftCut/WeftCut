@@ -1955,7 +1955,7 @@ export const Timeline = memo(function Timeline({
                 <div key={track.id} data-testid="timeline-track-row" data-track-id={track.id}
                   data-reordering={trackReorder.drag?.id === track.id || undefined}
                   ref={(el) => trackReorder.setRow(track.id, index, el)}
-                  className="relative grid shrink-0" style={{ gridTemplateColumns: `${headerColPx}px ${widthPx}px` }}>
+                  className="group/track-row relative grid shrink-0" style={{ gridTemplateColumns: `${headerColPx}px ${widthPx}px` }}>
                   {trackReorder.drag?.id === track.id && (
                     <div className="pointer-events-none absolute inset-0 z-20 border border-primary bg-primary/10">
                       <span className="sticky left-1 rounded bg-primary px-2 text-[length:var(--font-size-micro)] text-primary-foreground" role="status">
