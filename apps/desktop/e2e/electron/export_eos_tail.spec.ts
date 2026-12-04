@@ -74,44 +74,50 @@ function videoFrameCount(file: string): number {
 }
 
 /// `file`'s video frames as the native session times them: container ticks
-/// truncated to µs, origin and frame alike, then the origin subtracted
-/// (`ticks_to_source_us` in native/decode/src/media_time.rs).
+/// truncated to µs, the stream's start and each frame alike, then the start
+/// subtracted (`ticks_to_source_us` in native/decode/src/media_time.rs).
 function nativeFrameTimes(file: string): Array<{ ptsUs: number; durUs: number }> {
   const r = spawnSync(process.env.FFPROBE || 'ffprobe', [
     '-v', 'error', '-select_streams', 'v:0',
-    '-show_entries', 'stream=time_base:frame=pts,duration', '-of', 'json', file,
+    '-show_entries', 'stream=time_base,start_pts:frame=pts,duration', '-of', 'json', file,
   ], { encoding: 'utf8', timeout: 60_000 })
   if (r.status !== 0) throw new Error(`ffprobe failed on ${file}: ${r.error?.message ?? r.stderr}`)
   const probe = JSON.parse(r.stdout) as {
-    streams: Array<{ time_base: string }>
+    streams: Array<{ time_base: string; start_pts?: number }>
     frames: Array<{ pts: number; duration?: number }>
   }
-  const [num, den] = probe.streams[0]!.time_base.split('/').map(Number) as [number, number]
+  const stream = probe.streams[0]!
+  if (stream.start_pts == null) throw new Error(`ffprobe reports no video start for ${file}`)
+  const [num, den] = stream.time_base.split('/').map(Number) as [number, number]
   const us = (ticks: number) => Math.trunc((ticks * num * 1_000_000) / den)
-  const origin = us(probe.frames[0]!.pts)
+  const origin = us(stream.start_pts)
   return probe.frames.map((f) => {
-    // A missing duration would read as a gap after every frame, and a time
-    // inside frame 0 as one: the test would pass without a gap to test.
+    // A missing duration would read as a gap after every frame: the test
+    // would take a time inside a frame's real interval for a gap.
     if (f.duration == null) throw new Error(`ffprobe reports no duration for the frame at ${f.pts} in ${file}`)
     return { ptsUs: us(f.pts) - origin, durUs: us(f.duration) }
   })
 }
 
-// An MPEG-PS frame step of 3000 ticks at 90 kHz is not a whole number of µs,
-// so some frames' intervals end 1 µs before the next frame starts. A one-frame
-// export at such a time opens the native session on a range inside that gap.
-// The frame for it is the one before the gap; a session that sent none left
-// the export waiting forever, and one that sent only the next frame showed it.
+// A variable-frame-rate source: each frame lasts one 30 fps step, but frames
+// start three steps apart, so two of every three composition frames fall
+// between two frames' intervals. A one-frame export there asks the native
+// session for the range [T, T] (a chunk's range ends at its last frame's
+// time), which no frame starts in. The frame for T is the one before it; a
+// session that sent none left the export waiting for a frame forever.
 test('a one-frame export between two frames shows the frame before them on the native lane (Electron)', async () => {
   test.skip(
     process.env.WEFTCUT_DECODE_E2E !== '1',
     'the native export lane is local-only (needs the native-decode component + a VITE_WEFTCUT_E2E=1 build); set WEFTCUT_DECODE_E2E=1 to run',
   )
   test.skip(!DECODE_COMPONENT_PRESENT, 'native-decode component not built; the ffmpeg pin cannot open a session')
-  // Cost bound only (estimated, no green run measured yet): one launch, a
-  // one-frame export and one short analyzer scan. driveExport's stall probe
-  // is the failure detector for the hang this gate exists for.
-  test.setTimeout(300_000)
+  // The wedge this gate exists for parks the export before its first frame;
+  // driveExport's stall probe reports it after the `starting` budget (90 s,
+  // STALL_MS in helpers/driver.ts), within driveExport's own deadline
+  // DRIVE_MS. Around that: launchApp's first-window wait (60 s), and 60 s for
+  // generating the source, the one-sample analysis and the close.
+  const DRIVE_MS = 170_000
+  test.setTimeout(60_000 + DRIVE_MS + 60_000)
   const PROJECT_PARENT = tmpDir('weftcut-e2e-gap-proj-')
   const outDir = tmpDir('weftcut-e2e-gap-out-')
   const SOURCE_GAP = path.join(outDir, 'source.mpg')
@@ -119,13 +125,23 @@ test('a one-frame export between two frames shows the frame before them on the n
 
   const made = spawnSync(process.env.FFMPEG || 'ffmpeg', [
     '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=30:duration=1',
+    '-vf', 'setpts=3*N/(30*TB)', '-fps_mode', 'passthrough',
     '-c:v', 'mpeg2video', '-q:v', '2', '-g', '15', '-bf', '0', '-f', 'mpeg', SOURCE_GAP,
   ], { encoding: 'utf8' })
   expect(made.status, made.stderr).toBe(0)
+
+  // The first composition frame (30 fps, half-up µs grid, as the export snaps
+  // its range) inside a gap with a millisecond to spare on both sides, so no
+  // µs of rounding can put it in a frame's interval. `k`: the frame before it.
   const frames = nativeFrameTimes(SOURCE_GAP)
-  const k = frames.findIndex((f, i) => i + 1 < frames.length && f.ptsUs + Math.max(f.durUs, 1) < frames[i + 1]!.ptsUs)
-  expect(k, `no time between two frames' intervals: ${JSON.stringify(frames.slice(0, 6))}`).toBeGreaterThanOrEqual(0)
-  const gapUs = frames[k]!.ptsUs + Math.max(frames[k]!.durUs, 1)
+  const gridUs = (i: number) => Math.round((i * 1_000_000) / 30)
+  const MARGIN_US = 1_000
+  const inGap = (t: number) => frames.findIndex((f, i) => i + 1 < frames.length
+    && f.ptsUs + Math.max(f.durUs, 1) + MARGIN_US <= t && t + MARGIN_US <= frames[i + 1]!.ptsUs)
+  const j = Array.from({ length: 30 }, (_, i) => i).findIndex((i) => inGap(gridUs(i)) >= 0)
+  expect(j, `no composition frame between two frames' intervals: ${JSON.stringify(frames.slice(0, 4))}`).toBeGreaterThanOrEqual(0)
+  const startUs = gridUs(j)
+  const k = inGap(startUs)
 
   const { app, page } = await launchApp()
   try {
@@ -137,9 +153,11 @@ test('a one-frame export between two frames shows the frame before them on the n
     const r = await driveExport(page, {
       mediaAbsPath: SOURCE_GAP,
       outputAbsPath: OUTPUT,
+      // MPEG-2 already routes to the native session under `auto`; the pin
+      // keeps it there whatever the routing table decides.
       settings: { decodeEngine: 'ffmpeg' },
-      range: { startUs: gapUs, endUs: gapUs + 1 },
-    })
+      range: { startUs, endUs: gridUs(j + 1) },
+    }, { timeout: DRIVE_MS })
     if (!r.done.ok) throw new Error('exportClip failed: ' + r.done.error)
 
     const perf = (await page.evaluate(() => (window as any).__weftcutExportPerf ?? null)) as
@@ -147,13 +165,13 @@ test('a one-frame export between two frames shows the frame before them on the n
       | null
     expect(perf, '__weftcutExportPerf must be set after export (E2E build)').not.toBeNull()
     expect(perf!.nativeHandles, 'the native session decoded the clip').toBeGreaterThanOrEqual(1)
-    expect(perf!.totalFrames, 'one output frame, at the gap').toBe(1)
+    expect(perf!.totalFrames, 'one output frame, between two frames').toBe(1)
 
     // Searched over source frames 0..k+1: k+1 is the frame after the gap.
     const report = analyze({ output: OUTPUT, source: SOURCE_GAP, samples: [0], window: k + 1 })
     expect(
       report.samples[0].best_match_index,
-      `output 0 (source time ${gapUs} µs) best-matches source frame ${k}, the last one at or before it`,
+      `output 0 (source time ${startUs} µs) best-matches source frame ${k}, the last one at or before it`,
     ).toBe(k)
   } finally {
     await app.close()
