@@ -24,7 +24,7 @@
 
 ![Edits from an MCP client landing on the WeftCut timeline during playback](docs/assets/agent-live.gif)
 
-<p align="center"><em>Playback never stops. Over MCP, the title is restyled, the B-roll trimmed, a music bed dropped,<br/>
+<p align="center"><em>Playback never stops. Over MCP, the title is restyled, the B-roll trimmed, a music bed removed,<br/>
 a closing title added and two Tacks pinned. Yellow is changed, green is new, red is gone.</em></p>
 
 ## Get started in three steps
@@ -61,7 +61,7 @@ No export-and-reimport, no hidden copy. The agent edits the timeline in front of
 
 A **Motif** is an animated overlay written as a small web page: a lower third, a countdown, a title card, anything HTML, CSS, SVG or WebGL can draw. Coding agents are good at writing web pages, so yours can make a new one for the shot in front of it instead of picking from a catalog. Its controls show up in the inspector for you to tweak, and it renders frame for frame the same in preview and export.
 
-Built in: Lower Third, Countdown, Text FX, and four newspaper-clipping styles.
+Built in: Lower Third, Countdown, Text FX, and the Clipping set (Headline, Stamp, Paper, Sticker).
 
 ## A complete editor, with or without an agent
 
