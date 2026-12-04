@@ -111,11 +111,12 @@ test('a one-frame export between two frames shows the frame before them on the n
     'the native export lane is local-only (needs the native-decode component + a VITE_WEFTCUT_E2E=1 build); set WEFTCUT_DECODE_E2E=1 to run',
   )
   test.skip(!DECODE_COMPONENT_PRESENT, 'native-decode component not built; the ffmpeg pin cannot open a session')
-  // The wedge this gate exists for parks the export before its first frame;
-  // driveExport's stall probe reports it after the `starting` budget (90 s,
-  // STALL_MS in helpers/driver.ts), within driveExport's own deadline
-  // DRIVE_MS. Around that: launchApp's first-window wait (60 s), and 60 s for
-  // generating the source, the one-sample analysis and the close.
+  // The wedge this gate exists for parks the export on its first frame;
+  // driveExport's stall probe reports it ("STALLED in progress … frozen at
+  // f0") after a phase budget of at most 90 s (STALL_MS in helpers/driver.ts),
+  // within driveExport's own deadline DRIVE_MS. Around that: launchApp's
+  // first-window wait (60 s), and 60 s for generating the source, the
+  // one-sample analysis and the close.
   const DRIVE_MS = 170_000
   test.setTimeout(60_000 + DRIVE_MS + 60_000)
   const PROJECT_PARENT = tmpDir('weftcut-e2e-gap-proj-')
