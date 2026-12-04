@@ -643,7 +643,8 @@ void app.whenReady().then(async () => {
   let cacheDiskMiB: number | undefined
   try { cacheDiskMiB = diskMiB(fs.statfsSync(app.getPath('userData'))) } catch { /* unknown: automatic floor */ }
   const appSettings = createAppSettingsStore({
-    fs: atomicFs,
+    // The store saves with one writeFile call and no temp+rename, so that call must be the atomic write.
+    fs: { ...atomicFs, writeFile: (p: string, t: string) => writeFileAtomic(nodeAtomicWriteIo, p, t) },
     path: path.join(app.getPath('userData'), 'app_settings.json'),
     dir: app.getPath('userData'),
     totalMemoryMiB: Math.floor(os.totalmem() / MIB),
