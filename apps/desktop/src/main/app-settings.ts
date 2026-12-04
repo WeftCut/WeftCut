@@ -31,6 +31,7 @@ export interface AppSettingsFs {
   exists(path: string): boolean
   readFile(path: string): string
   writeFile(path: string, text: string): void
+  /** Unused by the settings store; decode-capability.ts shares this interface. */
   rename(from: string, to: string): void
   mkdirp(dir: string): void
 }
@@ -216,11 +217,11 @@ export function createAppSettingsStore(deps: PerformanceEnvironment & { cores?: 
     })
   }
 
+  // No temp+rename here: `deps.fs.writeFile` must replace the file whole, so a
+  // failure or crash leaves the old text or the new (writeFileAtomic in production).
   function write(settings: AppSettings): void {
     deps.fs.mkdirp(deps.dir)
-    const tmp = deps.path + '.tmp'
-    deps.fs.writeFile(tmp, JSON.stringify(settings, null, 2))
-    deps.fs.rename(tmp, deps.path) // atomic promote
+    deps.fs.writeFile(deps.path, JSON.stringify(settings, null, 2))
   }
 
   return {

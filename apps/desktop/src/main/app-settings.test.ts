@@ -2,6 +2,8 @@ import { exportPresetValues } from '../shared/export-presets';
 import { mergeSettings } from '../shared/exportSettings';
 import { describe, it, expect, vi } from 'vitest'
 import { createAppSettingsStore, type AppSettingsFs } from './app-settings'
+import { ATOMIC_TEMP_SUFFIX, renameWithRetry, writeFileAtomic } from './atomicWrite'
+import { errno, memAtomicIo } from './state/__tests__/fixtures/memAtomicIo'
 import {
   APP_SETTINGS_DEFAULTS, DELTA_WINDOW_MAX_US, DELTA_WINDOW_MIN_US, PREVIEW_SNAP_STRENGTH_MAX_PX,
   PREVIEW_SNAP_STRENGTH_MIN_PX, TAIL_SNAP_STRENGTH_MAX_PX, TAIL_SNAP_STRENGTH_MIN_PX,
@@ -37,16 +39,18 @@ describe('layout theme persistence', () => {
   });
 });
 
+// Bound the way index.ts binds the settings store's fs, over an in-memory io that can fail a step.
 function memFs(seed: Record<string, string> = {}) {
-  const files = new Map(Object.entries(seed))
+  const io = memAtomicIo(new Map(Object.entries(seed)))
+  const files = io.files
   const fs: AppSettingsFs = {
     exists: (p) => files.has(p),
     readFile: (p) => { const v = files.get(p); if (v === undefined) throw new Error('ENOENT'); return v },
-    writeFile: (p, t) => { files.set(p, t) },
-    rename: (a, b) => { const v = files.get(a); if (v === undefined) throw new Error('ENOENT'); files.set(b, v); files.delete(a) },
+    writeFile: (p, t) => writeFileAtomic(io, p, t),
+    rename: (a, b) => renameWithRetry(io, a, b),
     mkdirp: () => {},
   }
-  return { fs, files }
+  return { fs, files, io }
 }
 const store = (seed?: Record<string, string>) => createAppSettingsStore({ ...memFs(seed), path: PATH, dir: DIR })
 
@@ -330,7 +334,7 @@ describe('app-settings store', () => {
   })
 
   it('validates a policy atomically and publishes nothing when persistence fails', () => {
-    const { fs, files } = memFs()
+    const { fs, files, io } = memFs()
     const onCommitted = vi.fn()
     const s = createAppSettingsStore({ fs, path: PATH, dir: DIR, onCommitted })
     s.apply({ performance_policy: { gpu_buffer_mib: 512 } })
@@ -340,8 +344,8 @@ describe('app-settings store', () => {
       expect(files.get(PATH)).toBe(before)
     }
     expect(() => s.apply({ performance_action: 'restore_defaults', performance_policy: {} })).toThrow()
-    fs.rename = () => { throw new Error('disk full') }
-    expect(() => s.apply({ performance_policy: { cache_mib: 2048 } })).toThrow('disk full')
+    io.fail('write', errno('ENOSPC'))
+    expect(() => s.apply({ performance_policy: { cache_mib: 2048 } })).toThrow('ENOSPC')
     expect(onCommitted).toHaveBeenCalledTimes(1)
     expect(files.get(PATH)).toBe(before)
   })
@@ -407,7 +411,7 @@ describe('app-settings store', () => {
   })
 
   it('publishes only committed settings and leaves disk/runtime unchanged on invalid patches or failed writes', () => {
-    const { fs, files } = memFs()
+    const { fs, files, io } = memFs()
     const onCommitted = vi.fn()
     const s = createAppSettingsStore({ fs, path: PATH, dir: DIR, onCommitted })
     s.apply({ performance: { preview_gpu_sessions: 2 } })
@@ -415,10 +419,35 @@ describe('app-settings store', () => {
     expect(onCommitted).toHaveBeenCalledTimes(1)
     expect(() => s.apply({ language: 'en-US', performance: { motif_cache_mib: NaN } })).toThrow()
     expect(files.get(PATH)).toBe(saved)
-    fs.rename = () => { throw new Error('disk full') }
-    expect(() => s.apply({ performance: { preview_gpu_sessions: 8 } })).toThrow('disk full')
+    // Another process holds the file past every rename retry.
+    io.fail('rename', errno('EPERM'))
+    expect(() => s.apply({ performance: { preview_gpu_sessions: 8 } })).toThrow('EPERM')
     expect(onCommitted).toHaveBeenCalledTimes(1)
     expect(s.get().performance?.preview_gpu_sessions).toBe(2)
+    expect(files.get(PATH)).toBe(saved)
+    expect([...files.keys()]).toEqual([PATH])
+  })
+
+  it('saves by handing the whole settings file to the fs atomic replace, never its own temp and rename', () => {
+    const { fs } = memFs()
+    const writes: string[] = []
+    const renames: string[] = []
+    const write = fs.writeFile
+    fs.writeFile = (p, t) => { writes.push(p); write(p, t) }
+    fs.rename = (a, b) => { renames.push(`${a} -> ${b}`) }
+    const s = createAppSettingsStore({ fs, path: PATH, dir: DIR })
+    s.apply({ language: 'zh-CN' })
+    s.apply({ dismiss_notice: 'keyring_unavailable' })
+    s.pruneDismissedNotices([])
+    expect(writes).toEqual([PATH, PATH, PATH])
+    expect(renames).toEqual([])
+  })
+
+  it('replaces a temp file a crashed save left behind', () => {
+    const { fs, files } = memFs({ [PATH + ATOMIC_TEMP_SUFFIX]: '{ "language": "zh' })
+    createAppSettingsStore({ fs, path: PATH, dir: DIR }).apply({ language: 'en-US' })
+    expect([...files.keys()]).toEqual([PATH])
+    expect(createAppSettingsStore({ fs, path: PATH, dir: DIR }).get().language).toBe('en-US')
   })
 
   it('recovers malformed performance fields and non-object settings files', () => {
