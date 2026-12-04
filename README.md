@@ -39,7 +39,7 @@ Most editors bolt AI on as a generate button or a sidebar. WeftCut hands your ag
 
 Release builds run on Windows 10 or 11 (x64), macOS 13 or newer on Apple silicon, and x86_64 Linux with glibc 2.28 or newer. If your system isn't listed, build from source.
 
-## Ask your agent to
+## Ask your agent
 
 - *"Cut the dead air out of this interview, but leave a breath after each sentence."*
 - *"Make a lower third for the guest's name in our brand blue."*
@@ -70,7 +70,7 @@ Your agent works directly on the open project: no file round-trips, no separate 
 
 A **Motif** is an animated overlay written in code: a lower third, a countdown, or even a 3D model, anything HTML, CSS, SVG or WebGL can draw. Coding agents can already write code; with WeftCut, they can now write motion graphics instead of picking from a catalog, and you can still adjust the details yourself.
 
-WeftCut drives each Motif frame by frame, so the same time always produces the same pixels, whether you scrub, preview or export.
+WeftCut drives each Motif frame by frame, so the same frame always produces the same pixels, whether you scrub, preview or export.
 
 Built in: Lower Third, Countdown, Text FX, and the Clipping set (Headline, Stamp, Paper, Sticker). Write your own with the [authoring guide](docs/motif-authoring.md).
 
