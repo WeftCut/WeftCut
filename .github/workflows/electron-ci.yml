@@ -3,8 +3,8 @@ name: electron-ci
 on:
   push:
     branches: [main]
-  # Drafts run nothing: the three entry jobs (release-plan, checks, rust-test)
-  # skip them and the rest follow through `needs`. ready_for_review starts the
+  # Drafts run nothing: release-plan, checks and rust-test skip them and the
+  # rest follow through `needs`. ready_for_review starts the
   # suite. converted_to_draft is here to cancel a run in flight: its own run takes
   # the same concurrency group, cancels the old one and skips everything.
   pull_request:
@@ -78,9 +78,19 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # The reuse lookup: pull-request runs' tested-tree markers and the pull
+      # request a push merged.
+      actions: read
+      pull-requests: read
     outputs:
       publish: ${{ steps.plan.outputs.publish }}
       version: ${{ steps.plan.outputs.version }}
+      # 'true' when a pull-request run already passed this push's exact tree:
+      # the test jobs skip and `main-cache` runs instead (ADR 0190). Every
+      # consumer tests it against 'true', so an unset value is a full run.
+      reuse: ${{ steps.reuse.outputs.reuse }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -100,8 +110,20 @@ jobs:
           BEFORE_SHA: ${{ github.event.before }}
         run: node apps/desktop/scripts/release.mjs plan
 
+      # A release push never reuses: its packages are built and published from
+      # this run's own legs. continue-on-error: a crashed lookup leaves `reuse`
+      # unset, which is a full run.
+      - name: Reuse the pull-request run that tested this tree
+        id: reuse
+        if: steps.plan.outputs.publish == 'false'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node apps/desktop/scripts/ci-reuse.mjs
+
   e2e:
     needs: release-plan
+    if: needs.release-plan.outputs.reuse != 'true'
     # A wedged offscreen capture / Electron has hung before (the swiftshader
     # case); cap the job instead of letting it run to the 6h default. Two
     # budgets: the `all` slice — a scoped dispatch can put the whole suite
@@ -857,7 +879,8 @@ jobs:
   # `typecheck` and `mcp:catalog:check` appear here as well as inline in every
   # e2e leg; the duplication is concurrent, so it costs nothing.
   checks:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: release-plan
+    if: ${{ !github.event.pull_request.draft && needs.release-plan.outputs.reuse != 'true' }}
     # A cold rust-artifacts miss can spend 15 min building the addons and
     # analyzer before typecheck and the full unit suite even start. Leave
     # those gates their own budget, plus dependency setup and cache cleanup.
@@ -974,7 +997,8 @@ jobs:
   # 537 MB compilation cache from every e2e leg. Concurrent with the e2e matrix,
   # for the reason spelled out on `checks`.
   rust-test:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: release-plan
+    if: ${{ !github.event.pull_request.draft && needs.release-plan.outputs.reuse != 'true' }}
     # ~3.5 min warm. The cap covers the two cold paths that dwarf that: macOS
     # compiling ffmpeg-lgpl from source (~10 min) and a cold rust-cache
     # compiling the whole workspace.
@@ -1294,8 +1318,10 @@ jobs:
   # package-macos and release are not waited for: the summary covers the test
   # jobs.
   summary:
-    needs: [checks, rust-test, e2e, compare]
-    if: ${{ !cancelled() && !github.event.pull_request.draft }}
+    needs: [release-plan, checks, rust-test, e2e, compare]
+    # A reused run has no tests to summarise; release-plan's step summary links
+    # the run that tested its tree.
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.release-plan.outputs.reuse != 'true' }}
     timeout-minutes: 10
     runs-on: ubuntu-latest
     permissions:
@@ -1325,3 +1351,108 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci-summary.mjs --artifacts ../../e2e-timings
+
+  # What lets a push to main skip its tests (ADR 0190): a pull-request run tests
+  # refs/pull/N/merge, the pull request merged into main as it stood, so when
+  # main has not moved by the merge, the squashed commit holds this exact tree.
+  # Recorded only when every test gate passed: the `if` carries no status
+  # function, so a red or skipped gate skips the upload. The name is what
+  # scripts/ci-reuse.mjs looks up; it trusts a marker only from this workflow's
+  # run on the merged head, never on the name alone. continue-on-error: a lost
+  # marker costs one full run on main, and must not redden a green pull request.
+  tested-tree:
+    needs: [checks, rust-test, e2e, compare]
+    if: github.event_name == 'pull_request'
+    continue-on-error: true
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read the tested tree
+        id: tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.tree.sha)
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          printf 'tree %s\ncommit %s\n' "$tree" "$GITHUB_SHA" > "$RUNNER_TEMP/tested-tree.txt"
+
+      # overwrite: re-running a failed gate re-runs this job in the same run,
+      # where an earlier attempt may already hold the name.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ci-tested-tree-${{ steps.tree.outputs.tree }}
+          path: ${{ runner.temp }}/tested-tree.txt
+          retention-days: 14
+          overwrite: true
+
+  # A reused push runs no tests, but main's cache scope is the one every pull
+  # request reads (a pull request's caches are its own), and the rust-artifacts
+  # key changes with every Rust edit. Without this job, every pull-request leg
+  # after a reused Rust merge would rebuild the addons cold until a run on main
+  # saved the key again. On a hit it builds nothing.
+  #
+  # LANDMINE — the LGPL fetch must precede rust-artifacts: the decode addon's
+  # build reads FFMPEG_DIR from resources/ffmpeg-lgpl/<os>.
+  main-cache:
+    needs: release-plan
+    if: needs.release-plan.outputs.reuse == 'true'
+    # A cold miss builds the whole set, as in `checks`.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        working-directory: .
+        run: npm ci
+
+      # The rust-test job's install; its mirror fallback is explained on the
+      # e2e job's.
+      - name: Linux deps (libclang)
+        if: runner.os == 'Linux'
+        run: |
+          missing=""
+          for pkg in libclang-dev; do dpkg -s "$pkg" >/dev/null 2>&1 || missing="$missing $pkg"; done
+          [ -z "$missing" ] && { echo "already installed: libclang-dev"; exit 0; }
+          try_install() { timeout "$1" sudo apt-get update && timeout "$1" sudo apt-get install -y --no-install-recommends $missing; }
+          if try_install 240; then exit 0; fi
+          echo "apt attempt 1 timed out or failed; dropping the Azure mirror"
+          if [ -f /etc/apt/apt-mirrors.txt ]; then sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt; fi
+          sudo sed -i 's|azure\.archive\.ubuntu\.com|archive.ubuntu.com|g' /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list 2>/dev/null || true
+          if try_install 600; then exit 0; fi
+          echo "apt attempt 2 timed out or failed; final attempt without a budget"
+          try_install 0
+
+      - name: Restore ffmpeg-lgpl cache
+        id: cache-ffmpeg-lgpl
+        uses: actions/cache/restore@v6
+        with:
+          path: apps/desktop/resources/ffmpeg-lgpl
+          key: ffmpeg-lgpl-${{ runner.os }}-${{ hashFiles('apps/desktop/scripts/fetch-ffmpeg-lgpl.mjs') }}
+
+      - name: Fetch LGPL ffmpeg (native-decode)
+        run: npm run ffmpeg:fetch-lgpl
+
+      - name: Save ffmpeg-lgpl cache
+        if: steps.cache-ffmpeg-lgpl.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: apps/desktop/resources/ffmpeg-lgpl
+          key: ${{ steps.cache-ffmpeg-lgpl.outputs.cache-primary-key }}
+
+      - uses: ./.github/actions/rust-artifacts

@@ -279,13 +279,14 @@ few. The recipe is therefore a command, and the split is derived from its
 output rather than described next to it:
 
 ```bash
-npm run e2e:timings -- <run-id>     # a GREEN push run of all three OSes
+npm run e2e:timings -- <run-id>     # a GREEN push run of all three OSes that ran its legs
 node e2e/slices.mjs --table         # the resulting pack, per-leg minutes per OS
 ```
 
 The first rewrites `e2e/timings.json` from the run's `e2e-timings-<os>-<part>`
 artifacts and the wall clock of the carrier steps; it refuses a red run (a leg
-stopped at `maxFailures` measures nothing) and a run missing an OS. The second
+stopped at `maxFailures` measures nothing), a run missing an OS, and a push that
+reused its pull request's result and ran no leg (ADR 0190). The second
 is what the balance test checks. By the 2026-10-26 snapshot (run 40287526652):
 
 | OS | legs | each | parallel tests | `serial` | `Package (unsigned)` |
