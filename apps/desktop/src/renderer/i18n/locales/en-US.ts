@@ -1953,6 +1953,10 @@ const enUS = {
       "“{{layer}}” has only {{available}} of source handle — not enough for this transition.",
     transition_restore_collision:
       "Removing the transition needs to move “{{layer}}” back, but that space is now occupied.",
+    transition_duration_out_of_range:
+      "The transition can't be {{duration}} long: the clips at this cut don't have that much room.",
+    transition_duration_mismatch:
+      "This would break the transition “{{transition}}”: one of its clips would move without the other. Remove that transition first.",
     transition_participants_share_link:
       "“{{from}}” and “{{to}}” are in the same link — moving one drags the other, so the overlap can't open. Unlink them first.",
     transition_layers_not_adjacent:
