@@ -282,6 +282,11 @@ it('refuses, before a job exists, while a layer uses a Motif that cannot render,
   await expect(untrusted).rejects.toMatchObject({ code: 'motif_unavailable', data: { error: 'MotifUnavailable', motif_ids: ['gone'] } });
   await expect(untrusted).rejects.toThrow(/Motif 'gone' is untrusted \(not trusted on this machine\).*the user trusts the project \(File > Trust this project\)/);
   expect(native).not.toHaveBeenCalled();
+  // A UI export is a job, and the refusal is that job's failure: its record
+  // keeps the refused Motifs, which is what the export panel names them from.
+  held = unavailable;
+  const failed = await jobs.start({ settings: { includeAudio: false } }, false);
+  expect(failed).toMatchObject({ state: 'failed', error: { code: 'motif_unavailable', motifs: [{ motif_id: 'gone', status: 'missing' }] } });
   // A Motif no layer uses does not stop an export.
   held = unavailable.slice(1);
   await expect(jobs.start({ settings: { include_audio: false } })).resolves.toMatchObject({ state: expect.any(String) });

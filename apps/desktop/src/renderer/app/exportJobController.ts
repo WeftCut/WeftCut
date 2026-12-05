@@ -4,6 +4,7 @@ import { listen } from '@/bridge/events';
 import { projectSummary } from '../ipc';
 import { useAppSettingsStore } from '../settings/appSettingsStore';
 import { exportTerminal, type ExportJob, type ExportRun } from '../../shared/exportJob';
+import type { UnavailableMotif } from '../../shared/motifs/projectMotifs';
 import { createExportRunner } from './exportRunner';
 import { RendererCannotDrawError, type OmittableFeature } from '../render/rendererCapability';
 import { composeStillsSheet } from './stillsSheet';
@@ -11,9 +12,14 @@ import type { ExportState } from '../panels/ExportPanel';
 
 /** The failure text for a job main failed before any run. A job's `message` is
  *  written for agents (it names layers and tools), so a refusal the UI has its
- *  own words for is shown in those, keyed on `code`. */
+ *  own words for is shown in those, keyed on `code`. A Motif refusal names each
+ *  Motif with the status word Insert > Motifs… shows for it. */
 export function jobFailureDetail(error: ExportJob['error'], t: TFunction): string {
-  if (error?.code === 'motif_unavailable') return t('export.failed_motif_unavailable');
+  if (error?.code === 'motif_unavailable') {
+    const motifs = (error.motifs ?? []) as UnavailableMotif[];
+    const names = motifs.map(m => t('export.failed_motif_item', { motif: m.motif_id, status: t(`motif_picker.status.${m.status}`) }));
+    return t('export.failed_motif_unavailable', { count: motifs.length, motifs: names.join(t('export.list_separator')) });
+  }
   return error?.message ?? 'Export failed';
 }
 
