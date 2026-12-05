@@ -4,9 +4,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { resolveMotifMediaProps, servedMotifMedia, setMotifMediaSource } from './mediaProps'
+import { SHIPPED_FFMPEG as FFMPEG, shippedFfmpegTitle } from '../testing/shippedFfmpeg'
 
 const manifest = { props_schema: { photo: { type: 'media' as const, default: '' as const }, label: { type: 'string' as const, default: 'x' } } }
-const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0
 
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'motif-media-'))
@@ -35,13 +35,20 @@ describe('media props at capture', () => {
     for (const photo of ['', 'gone', 'aud']) expect((await resolveMotifMediaProps('m', manifest, { photo, label: '' })).photo).toBe('')
   })
 
-  it.skipIf(!hasFfmpeg)('take a video frame once, at full size, keyed by hash and time', async () => {
+  it.skipIf(FFMPEG === null)(shippedFfmpegTitle('take a video frame once, at full size, keyed by hash and time'), async () => {
+    const ffmpeg = FFMPEG as string
     const { dir, pool } = setup()
     const vid = path.join(dir, 'clip.mp4')
     const [width, height] = [320, 180]
-    spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `testsrc=size=${width}x${height}:rate=10:duration=1`, '-pix_fmt', 'yuv420p', vid])
+    const made = spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', `testsrc=size=${width}x${height}:rate=10:duration=1`, '-pix_fmt', 'yuv420p', vid])
+    expect(made.status, String(made.stderr)).toBe(0)
     pool.vid = { kind: 'Video', path_abs: vid, file_hash_blake3: 'hv' }
+    // The frame grab runs "ffmpeg" from PATH, where main puts the shipped
+    // binary's directory at startup (src/main/index.ts).
+    const outerPath = process.env.PATH
+    process.env.PATH = `${path.dirname(ffmpeg)}${path.delimiter}${outerPath ?? ''}`
     const out = await resolveMotifMediaProps('m', manifest, { photo: 'vid@500000', label: '' })
+      .finally(() => { process.env.PATH = outerPath })
     expect(out.photo).toBe(`motif://m/.media/${encodeURIComponent('hv@500000')}`)
     const served = servedMotifMedia('.media/hv@500000')!
     const png = fs.readFileSync(served.file)

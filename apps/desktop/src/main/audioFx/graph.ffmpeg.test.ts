@@ -10,10 +10,10 @@
 // src/shared/audioEffects/graph.test.ts.
 import { describe, it, expect } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { platform, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { SHIPPED_FFMPEG as FFMPEG, shippedFfmpegTitle } from '../testing/shippedFfmpeg'
 import { AUDIO_FX_OUT_LABEL, buildFilterComplex, chainMeasurements, measurementKey, type BakeCtx } from '../../shared/audioEffects/graph'
 import { CONFORM_SAMPLE_RATE } from '../../shared/audioEffects/conform'
 import { staticParams, type AudioEffectEntry, type ChainEntry } from '../../shared/audioEffects/catalog'
@@ -38,17 +38,6 @@ function ctxFor(chain: ChainEntry[], rmsDbfs: number | null): BakeCtx {
   return { measurements }
 }
 
-const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
-const FFMPEG_DIR: Record<string, string> = { win32: 'win', darwin: 'mac', linux: 'linux' }
-
-function shippedFfmpeg(): string | null {
-  const dir = FFMPEG_DIR[platform()]
-  if (!dir) return null
-  const bin = join(APP_ROOT, 'resources', 'ffmpeg', dir, platform() === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')
-  return existsSync(bin) ? bin : null
-}
-
-const FFMPEG = shippedFfmpeg()
 const FIXTURE_FRAMES = CONFORM_SAMPLE_RATE / 10 // 0.1 s mono
 
 /** 440 Hz tone under deterministic broadband noise — enough spectral content
@@ -91,13 +80,7 @@ function runGraph(ffmpeg: string, graph: string | null, label: string): void {
   }
 }
 
-/// Carries the skip REASON, so a run with no bundled binary says why instead of
-/// silently reporting three fewer tests.
-const TITLE = FFMPEG
-  ? 'denoise graph through the shipped ffmpeg'
-  : `denoise graph through the shipped ffmpeg — SKIPPED: none at resources/ffmpeg/${FFMPEG_DIR[platform()] ?? platform()}/ (fetch it with scripts/fetch-ffmpeg.mjs)`
-
-describe.skipIf(FFMPEG === null)(TITLE, () => {
+describe.skipIf(FFMPEG === null)(shippedFfmpegTitle('denoise graph through the shipped ffmpeg'), () => {
   it('one stage, region on the sample lattice', () => {
     // 0.02–0.06 s: both bounds are whole samples at 48 kHz.
     const chain = [entry({ profile_in_us: 20_000, profile_out_us: 60_000, strength: 12, margin: 8 })]
