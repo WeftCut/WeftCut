@@ -273,6 +273,53 @@ describe("ExportFrameStore frame identity", () => {
     },
   );
 
+  it("a range between two frames settles on the frame before it, sent ahead of the range's Mark", async () => {
+    // A native session answers a range inside the gap between two frames'
+    // intervals with the frame before the gap (its PTS is below the range).
+    // That frame alone does not settle the wait: a frame at or before the
+    // target may still follow, until the range's Mark proves none does.
+    const store = new ExportFrameStore();
+    store.push(fakeFrame(33_333, 33_333));
+    const outcome = settleState(store.waitForPts(66_666));
+    await flushTasks();
+    expect(outcome.state).toBe("pending");
+    store.completeRange(66_666, 66_666);
+    await flushTasks();
+    expect(outcome.state).toBe("resolved");
+    expect(store.selectFrame(66_666)?.ptsUs).toBe(33_333);
+  });
+
+  it("keeps order and frees each frame once when a range's first frame starts before it", async () => {
+    // Two adjacent ranges as the native session answers them: the first opens
+    // with the frame before its start, the second gets only its own frame
+    // (the consumer still holds the first range's last). The consumer loop
+    // is the export Worker's: wait, select, evict below the next target.
+    const store = new ExportFrameStore();
+    const closed: number[] = [];
+    const frame = (pts: number) =>
+      ({ timestamp: pts, duration: 33_333, close: () => closed.push(pts) }) as unknown as VideoFrame;
+    const selected: number[] = [];
+    const consume = async (targets: number[], cutoffAfter: number) => {
+      for (const [i, t] of targets.entries()) {
+        await store.waitForPts(t);
+        selected.push(store.selectFrame(t)!.ptsUs);
+        store.evictBefore(targets[i + 1] ?? cutoffAfter);
+      }
+    };
+
+    for (const pts of [33_333, 66_667, 100_000]) store.push(frame(pts));
+    store.completeRange(66_666, 100_000);
+    await consume([66_666, 66_667, 100_000], 100_001);
+
+    store.push(frame(133_333));
+    store.completeRange(100_001, 133_333);
+    await consume([100_001, 133_333], 133_334);
+
+    expect(selected).toEqual([33_333, 66_667, 100_000, 100_000, 133_333]);
+    expect(closed).toEqual([33_333, 66_667, 100_000]);
+    expect(store.size()).toBe(1);
+  });
+
   it("keeps the 30 fps tail quantization distinct from a whole-frame offset", async () => {
     const store = new ExportFrameStore();
     store.push(fakeFrame(9_966_666, 33_333)); // logical frame 299

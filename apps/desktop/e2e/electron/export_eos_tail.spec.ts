@@ -73,6 +73,124 @@ function videoFrameCount(file: string): number {
   return Number(r.stdout.trim())
 }
 
+/// `file`'s video frames as the native session times them: container ticks
+/// truncated to µs, the stream's start and each frame alike, then the start
+/// subtracted (`ticks_to_source_us` in native/decode/src/media_time.rs).
+function nativeFrameTimes(file: string): Array<{ ptsUs: number; durUs: number }> {
+  const r = spawnSync(process.env.FFPROBE || 'ffprobe', [
+    '-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'stream=time_base,start_pts:frame=pts,duration', '-of', 'json', file,
+  ], { encoding: 'utf8', timeout: 60_000 })
+  if (r.status !== 0) throw new Error(`ffprobe failed on ${file}: ${r.error?.message ?? r.stderr}`)
+  const probe = JSON.parse(r.stdout) as {
+    streams: Array<{ time_base: string; start_pts?: number }>
+    frames: Array<{ pts: number; duration?: number }>
+  }
+  const stream = probe.streams[0]!
+  if (stream.start_pts == null) throw new Error(`ffprobe reports no video start for ${file}`)
+  const [num, den] = stream.time_base.split('/').map(Number) as [number, number]
+  const us = (ticks: number) => Math.trunc((ticks * num * 1_000_000) / den)
+  const origin = us(stream.start_pts)
+  return probe.frames.map((f) => {
+    // A missing duration would read as a gap after every frame: the test
+    // would take a time inside a frame's real interval for a gap.
+    if (f.duration == null) throw new Error(`ffprobe reports no duration for the frame at ${f.pts} in ${file}`)
+    return { ptsUs: us(f.pts) - origin, durUs: us(f.duration) }
+  })
+}
+
+// A variable-frame-rate source: each frame lasts one 30 fps step, but frames
+// start two steps apart, so on a 60 fps composition some frames fall between
+// two frames' intervals. A one-frame export there asks the native session for
+// the range [T, T] (a chunk's range ends at its last frame's time), which no
+// frame starts in. The frame for T is the one before it; a session that sent
+// none left the export waiting for a frame forever.
+test('a one-frame export between two frames shows the frame before them on the native lane (Electron)', async () => {
+  test.skip(
+    process.env.WEFTCUT_DECODE_E2E !== '1',
+    'the native export lane is local-only (needs the native-decode component + a VITE_WEFTCUT_E2E=1 build); set WEFTCUT_DECODE_E2E=1 to run',
+  )
+  test.skip(!DECODE_COMPONENT_PRESENT, 'native-decode component not built; the ffmpeg pin cannot open a session')
+  // The wedge this gate exists for parks the export on its first frame;
+  // driveExport's stall probe reports it ("STALLED in progress … frozen at
+  // f0") after a phase budget of at most 90 s (STALL_MS in helpers/driver.ts),
+  // within driveExport's own deadline DRIVE_MS. Around that: launchApp's
+  // first-window wait (60 s), and 60 s for generating the source, the
+  // one-sample analysis and the close.
+  const DRIVE_MS = 170_000
+  test.setTimeout(60_000 + DRIVE_MS + 60_000)
+  const PROJECT_PARENT = tmpDir('weftcut-e2e-gap-proj-')
+  const outDir = tmpDir('weftcut-e2e-gap-out-')
+  const SOURCE_GAP = path.join(outDir, 'source.mpg')
+  const OUTPUT = path.join(outDir, 'gap.mp4')
+
+  const made = spawnSync(process.env.FFMPEG || 'ffmpeg', [
+    '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=30:duration=1',
+    '-vf', 'setpts=2*N/(30*TB)', '-fps_mode', 'passthrough',
+    '-c:v', 'mpeg2video', '-q:v', '2', '-g', '15', '-bf', '0', '-f', 'mpeg', SOURCE_GAP,
+  ], { encoding: 'utf8' })
+  expect(made.status, made.stderr).toBe(0)
+
+  // The first composition frame (60 fps, half-up µs grid, as the export snaps
+  // its range) inside a gap with a millisecond to spare on both sides, so no
+  // µs of rounding can put it in a frame's interval. `k`: the frame before it,
+  // taken a few frames in so that it is neither the source's opening frame
+  // (what a consumer falls back to) nor next to it.
+  const FPS = 60
+  const frames = nativeFrameTimes(SOURCE_GAP)
+  const gridUs = (i: number) => Math.round((i * 1_000_000) / FPS)
+  const MARGIN_US = 1_000
+  const inGap = (t: number) => frames.findIndex((f, i) => i + 1 < frames.length
+    && f.ptsUs + Math.max(f.durUs, 1) + MARGIN_US <= t && t + MARGIN_US <= frames[i + 1]!.ptsUs)
+  const j = Array.from({ length: FPS }, (_, i) => i).findIndex((i) => inGap(gridUs(i)) >= 5)
+  expect(j, `no composition frame between two frames' intervals: ${JSON.stringify(frames.slice(0, 8))}`).toBeGreaterThanOrEqual(0)
+  const startUs = gridUs(j)
+  const k = inGap(startUs)
+
+  const { app, page } = await launchApp()
+  let failed = false
+  try {
+    await newProject(page, {
+      parentFolder: PROJECT_PARENT,
+      name: 'e2e-gap-' + Date.now(),
+      canvas: { width: 320, height: 240, fpsNum: FPS, fpsDen: 1 },
+    })
+    const r = await driveExport(page, {
+      mediaAbsPath: SOURCE_GAP,
+      outputAbsPath: OUTPUT,
+      // MPEG-2 already routes to the native session under `auto`; the pin
+      // keeps it there whatever the routing table decides.
+      settings: { decodeEngine: 'ffmpeg' },
+      range: { startUs, endUs: gridUs(j + 1) },
+    }, { timeout: DRIVE_MS })
+    if (!r.done.ok) throw new Error('exportClip failed: ' + r.done.error)
+
+    const perf = (await page.evaluate(() => (window as any).__weftcutExportPerf ?? null)) as
+      | { totalFrames: number; nativeHandles: number }
+      | null
+    expect(perf, '__weftcutExportPerf must be set after export (E2E build)').not.toBeNull()
+    expect(perf!.nativeHandles, 'the native session decoded the clip').toBeGreaterThanOrEqual(1)
+    expect(perf!.totalFrames, 'one output frame, between two frames').toBe(1)
+
+    // Searched over every source frame, so a wrong frame is named whichever it
+    // is: the one after the gap (k + 1), the opening one, or a later one.
+    const report = analyze({ output: OUTPUT, source: SOURCE_GAP, samples: [0], window: frames.length - 1 })
+    expect(
+      report.samples[0].best_match_index,
+      `output 0 (source time ${startUs} µs) best-matches source frame ${k}, the last one at or before it`,
+    ).toBe(k)
+  } catch (error) {
+    failed = true
+    throw error
+  } finally {
+    // An export parked on a frame that never comes also keeps the app from
+    // closing. The stall is the failure to report, not the close it causes.
+    await app.close().catch((closeError) => {
+      if (!failed) throw closeError
+    })
+  }
+})
+
 // The picture clip is as long as the audio (11 s), so its last second lies past
 // the last video frame. An export of that second alone opens its native session
 // on a range that starts past the last frame. The frame for every time there is
