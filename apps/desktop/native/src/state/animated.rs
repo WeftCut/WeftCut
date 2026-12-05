@@ -165,10 +165,6 @@ impl<'de, T: Clone + Deserialize<'de>> Deserialize<'de> for Animated<T> {
 }
 
 impl<T: Clone> Animated<T> {
-    pub fn r#static(v: T) -> Self {
-        Self::Static(v)
-    }
-
     /// True iff the value actually changes over time — `Keyframed` with
     /// at least two keyframes. `Static`, empty `Keyframed`, and
     /// single-keyframe `Keyframed` all read as not animated. Audio

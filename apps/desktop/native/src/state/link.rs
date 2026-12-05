@@ -21,9 +21,3 @@ pub struct Link {
     /// not user-visible — link membership is a set.
     pub members: imbl::OrdSet<LayerId>,
 }
-
-impl Link {
-    pub fn new(id: LinkId, members: imbl::OrdSet<LayerId>) -> Self {
-        Self { id, members }
-    }
-}

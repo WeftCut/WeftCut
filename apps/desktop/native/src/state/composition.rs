@@ -83,13 +83,6 @@ pub struct Composition {
 }
 
 impl Composition {
-    /// Mirror of TS `newComposition` (model.ts): default settings, empty
-    /// timeline, and the reserved A/B roll skeleton. Mints A roll, then B roll
-    /// — the id order `Project::new_blank` and the fixtures assert.
-    pub fn new_with_skeleton(id: CompositionId, label: Option<String>) -> Self {
-        Self::from_skeleton(id, label, Self::skeleton_tracks())
-    }
-
     /// The two reserved, kind-agnostic tracks (A roll, B roll) every fresh
     /// composition seeds; layers of any kind coexist on them. V+A pairs from
     /// import land on the same track and render as one combined row. See
@@ -116,8 +109,8 @@ impl Composition {
     }
 
     /// Default settings (1080p30, 48 kHz stereo, BT.709, black) around an
-    /// already-minted track list. Split from `new_with_skeleton` so a caller
-    /// can mint the skeleton before the ids that name it (`Project::new_blank`).
+    /// already-minted track list, so a caller can mint the skeleton before
+    /// the ids that name it (`Project::new_blank`).
     pub(crate) fn from_skeleton(
         id: CompositionId,
         label: Option<String>,

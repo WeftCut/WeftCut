@@ -38,20 +38,6 @@ pub struct Layer {
     pub effects: Vec<Effect>,
 }
 
-impl Layer {
-    pub fn duration_us(&self) -> TimeUs {
-        self.t_end_us - self.t_start_us
-    }
-
-    pub fn occupies(&self, t_us: TimeUs) -> bool {
-        self.t_start_us <= t_us && t_us < self.t_end_us
-    }
-
-    pub fn overlaps(&self, other: &Layer) -> bool {
-        self.t_start_us < other.t_end_us && other.t_start_us < self.t_end_us
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum LayerParams {

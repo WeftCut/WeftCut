@@ -9,6 +9,7 @@ import {
   type ParsedBinding,
 } from "./match";
 import { logEmit } from "../ipc";
+import { SLOW_OP_MS } from "../../shared/tuning";
 import { describeRefusal } from "../errors/tryMutate";
 import { usePickSessionStore } from "../colorpick/pickColor";
 import { activeRegion } from "../focus/focusRegionStore";
@@ -235,9 +236,9 @@ export function runWithLogging(actionId: ActionId, fn: Handler) {
 ///
 /// Three flavors of entry per dispatch:
 ///   * Synchronous handler → one `Info` entry on completion.
-///   * Async handler resolving in < 250 ms → one `Info` entry on
+///   * Async handler resolving inside `SLOW_OP_MS` → one `Info` entry on
 ///     completion. No "Started" — saves a row for the common case.
-///   * Async handler still running at 250 ms → emit a `Started` entry
+///   * Async handler still running at `SLOW_OP_MS` → emit a `Started` entry
 ///     (shared `op_id`), then a final `Ok` / `Err` entry when it
 ///     resolves.
 ///
@@ -280,7 +281,7 @@ export function runCommandWithLogging(
       i18n_key: "log.shortcut_started",
       i18n_args: { actionId: id, label_key: labelKey },
     });
-  }, 250);
+  }, SLOW_OP_MS);
   (result as Promise<void>).then(
     () => {
       resolved = true;

@@ -2,7 +2,7 @@ import { logEmit } from "../ipc";
 import type { LogEntryInput } from "../ipc";
 import type { ExportState } from "../panels/ExportPanel";
 import type { ExportCanceller, ExportJob } from "../../shared/exportJob";
-import { STARTED_AFTER_MS } from "../../shared/tuning";
+import { SLOW_OP_MS } from "../../shared/tuning";
 
 /// LogBus mirror for the export lifecycle — the log-row sibling of the
 /// taskbar-progress and native-notification mirrors in `useExportFlow`. All
@@ -12,7 +12,7 @@ import { STARTED_AFTER_MS } from "../../shared/tuning";
 /// The `ExportPanel` stays the live progress UI; these rows are the record.
 ///
 /// Row shape is the house three-state (`runCommandWithLogging`): a run that
-/// settles inside `STARTED_AFTER_MS` is one row with no `op_id`; a slower one
+/// settles inside `SLOW_OP_MS` is one row with no `op_id`; a slower one
 /// is `Started` + `Ok`/`Err` under one `op_id`. A cancel (running → null)
 /// closes the op as `Ok`, not `Err` — same convention as the content-download
 /// op in `src/main/index.ts` — with the canceller as the row's source.
@@ -141,7 +141,7 @@ export function createExportLogMirror(): {
           id: crypto.randomUUID(),
           jobId: state?.job?.job_id ?? null,
           startedOut: false,
-          timer: window.setTimeout(emitStarted, STARTED_AFTER_MS),
+          timer: window.setTimeout(emitStarted, SLOW_OP_MS),
           lastStep: -1,
         };
       }
