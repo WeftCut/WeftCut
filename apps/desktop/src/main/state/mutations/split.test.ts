@@ -91,8 +91,8 @@ describe('applySplitLayer', () => {
     }
   })
 
-  it('whichever half keeps the id, the head keeps only the fade-in and the tail only the fade-out', () => {
-    for (const keep of ['left', 'right'] as const) {
+  it('whichever half keeps the id, and whether or not the other side stays, the head keeps only the fade-in and the tail only the fade-out', () => {
+    for (const [keep, cut] of [['left', 'through'], ['right', 'through'], ['left', 'edge'], ['right', 'edge']] as const) {
       for (const params of [audioParams('m', 0, 4_000_000), imageOverlayParams('m'), videoClipParams('m', 0, 4_000_000)]) {
         const gen = seededGen()
         const p = blankProject(gen, 't')
@@ -100,7 +100,7 @@ describe('applySplitLayer', () => {
         Object.assign(params, { fade_in_us: 500_000, fade_out_us: 1_000_000, fade_phase: { in: { num: 1, den: 3 }, out: { num: 2, den: 3 } } })
         root(p).tracks[0].layers = [{ id: 'f', label: null, t_start_us: 0, t_end_us: 4_000_000, enabled: true, locked: false, metadata: {}, params, effects: [] }]
         p.media_pool.m = mediaItemTemplate('m', 'Video', 60_000_000)
-        const [halves] = applySplitLinked(p, gen, 'f', 2_000_000, false, keep, 'partition', 'through')
+        const [halves] = applySplitLinked(p, gen, 'f', 2_000_000, false, keep, 'partition', cut)
         const byId = new Map(root(p).tracks[0].layers.map((l) => [l.id, l.params]))
         expect(byId.get(halves.left)).toMatchObject({ fade_in_us: 500_000, fade_out_us: 0, fade_phase: { in: { num: 1, den: 3 }, out: { num: 0, den: 1 } } })
         expect(byId.get(halves.right)).toMatchObject({ fade_in_us: 0, fade_out_us: 1_000_000, fade_phase: { in: { num: 0, den: 1 }, out: { num: 2, den: 3 } } })

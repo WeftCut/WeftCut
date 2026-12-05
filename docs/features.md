@@ -529,10 +529,16 @@ menu and palette. Resolution: `apps/desktop/src/renderer/commands/splitAtPlayhea
 - **Selection first.** If the selection holds clips straddling the playhead,
   only those are cut; otherwise every straddling clip.
 - **One target per link** — the linked split already cuts spanning siblings.
-- **Each half keeps what sits on its part**: the left half keeps the fade-in
-  and incoming transition, the right half the fade-out and outgoing
-  transition, and an anchored marker goes to the half showing it. Code:
-  `splitSingleLayer` in `main/state/mutations/split.ts`.
+- **A cut never fades.** A fade belongs to the end of the clip it ramps at:
+  the left half keeps only the fade-in, the right half only the fade-out, and
+  the cut plays straight. The same holds where the edit removes one side of
+  the cut ([Delete start or end](#delete-start-or-end),
+  [Remove pauses](#pauses), a shot discard): every edge a cut makes plays
+  straight, and only the pieces holding the clip's own head and tail fade.
+- **Each half keeps what sits on its part**: the left half keeps the incoming
+  transition, the right half the outgoing one, and an anchored marker goes to
+  the half showing it. Code: `splitSingleLayer` in
+  `main/state/mutations/split.ts`.
 - **The sweep respects the A/B Roll filter; the selection does not** (A/B Roll
   hides role-less tracks; a selected layer was reached on purpose).
 - **Locks are filtered out, not refused.** The one surviving refusal is a link
@@ -646,6 +652,9 @@ undo. Both are rebindable in Settings → Keyboard and sit in the Edit menu unde
   the clip end it sits on, as it does in a split: an outgoing transition stays
   after *Delete start* and goes with a deleted end. A cut inside a transition's
   overlap is refused, as Split refuses it.
+- **The new head or tail plays straight**: the fade at the deleted end goes
+  with it, and the fade at the other end stays
+  ([a cut never fades](#split-at-the-playhead)).
 - **The playhead** goes to the cut after *Delete start*, where what followed now
   begins; after *Delete end* it is already there.
 - **The playhead keeps its place on screen.** *Delete start* moves the playhead
@@ -977,7 +986,9 @@ first segment (which keeps the clip's id); a discard that removes it selects the
 first surviving segment (not its link partners). After a mark the review stays.
 A discard also removes every other member of the clip's link overlapping a
 rejected span (so paired audio goes with the picture); content wholly inside a
-kept segment stays. The agent's `drop_short_us` has the same reach.
+kept segment stays. The agent's `drop_short_us` has the same reach. No segment
+fades at a cut, discarded neighbour or not
+([a cut never fades](#split-at-the-playhead)).
 
 **Descriptions.** *Describe selected clip content* (VideoClip menu, Edit menu,
 palette) runs `describe_clip` (purpose `clip`) over the whole clip. It does not
@@ -1150,7 +1161,9 @@ the clip's head or tail keeps its pad only on the inner side. One commit, one
 undo restoring the whole clip. A linked picture is cut with the sound; when a
 frame-grid member shares the link, cuts are snapped to the composition's frame
 grid first so both members cut at one instant (an unlinked audio clip keeps
-sample precision). Touching cuts close as one hole. Refusals come before any
+sample precision). Touching cuts close as one hole. Every join plays straight;
+only the pieces holding the clip's own head and tail keep its fades
+([a cut never fades](#split-at-the-playhead)). Refusals come before any
 write: the ripple planner's four, each naming the blocking layer, and a clip that
 is one pause end to end (a delete). They show in the section's error slot.
 

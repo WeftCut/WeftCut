@@ -1397,10 +1397,11 @@ export function createActor(opts: ActorOptions): ActorHandle {
             const discarded = new Set(discardIdx.map((i) => carrier[i]))
             const removed = !target ? [false]
               : segmentEnds.slice(1).map((end, k) => discarded.has(k) || (dropShortUs !== null && end - segmentEnds[k] < dropShortUs))
-            // A cut beside a removed segment is the kept side's clip edge
-            // (`SplitCut`), and it is made first: a cut through carries its
-            // right half on to every later cut, so cutting through ahead of an
-            // edge would take the fade-in from the piece past that edge. The
+            // A cut beside a removed segment is an `edge` cut (`SplitCut`), and
+            // it is made first: a cut through hands an anchored marker to its
+            // right half, which reaches on past every later cut, so cutting
+            // through ahead of an edge would carry a marker whose moment lies
+            // past that edge off the clip's id onto the piece before it. The
             // cuts through between two edges are made in the piece they fall in.
             const ids: Uuid[] = []
             let through: number[] = []
