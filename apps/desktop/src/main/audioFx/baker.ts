@@ -242,6 +242,18 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
     emit(AUDIO_FX_STATUS_EVENT, event)
   }
 
+  /// Publish a failure, logging it when the layer did not already show it. The
+  /// effect card words a failure by its cause and keeps ffmpeg's text only as a
+  /// tooltip, so main's console (the diagnostics store records it) is where a
+  /// report learns why. A standing conform failure is re-published on every
+  /// settle, which is not a new failure.
+  function fail(layerId: string, error: AudioFxError): void {
+    const entry = entries.get(layerId)
+    if (!entry) return
+    if (!sameError(entry.state.error, error)) console.warn('[audio-fx] effect failed', { layer_id: layerId, ...error })
+    patch(layerId, { pending: null, error })
+  }
+
   // ── desired derivation ────────────────────────────────────────────────────
 
   function desiredFor(project: Project, layer: Layer): Desired | null {
@@ -447,10 +459,7 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
       entry.failedSig = run.sig
       // The previous `ready` SURVIVES: preview is stale-while-revalidate, so
       // the last good artifact keeps playing (spec Decision 9).
-      patch(layerId, {
-        pending: null,
-        error: { cause: 'bake', message: error ?? 'audio fx bake failed', effect_id: d.effectId, kind: d.kind },
-      })
+      fail(layerId, { cause: 'bake', message: error ?? 'audio fx bake failed', effect_id: d.effectId, kind: d.kind })
     }
   }
 
@@ -573,10 +582,7 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
       supersede(layerId, d.sig)
       const failed = conformFailureOf(d)
       if (failed !== null) {
-        patch(layerId, {
-          pending: null,
-          error: { cause: 'conform', message: `audio conform failed: ${failed}`, effect_id: d.effectId, kind: d.kind },
-        })
+        fail(layerId, { cause: 'conform', message: `audio conform failed: ${failed}`, effect_id: d.effectId, kind: d.kind })
         return
       }
       // Any error still shown is a conform failure of a source the media no
