@@ -279,7 +279,7 @@ const DESTINATION_REASON: Record<Exclude<DestinationState, "eligible">, string> 
 ///      with the one composition-scoped rename that has no command form, and
 ///      the analysis tier (`ANALYSIS_MENU_COMMAND_IDS`) on any clip with audio,
 ///      and the video tier (`VIDEO_MENU_COMMAND_IDS`) on a `VideoClip`.
-///   3. The transition section, appended only when the right-click landed
+///   3. The *Add transition ›* row, appended only when the right-click landed
 ///      within the click-tolerance band of a cut between same-track adjacent
 ///      visual layers (`transitionCut` non-null).
 ///
@@ -289,9 +289,11 @@ const DESTINATION_REASON: Record<Exclude<DestinationState, "eligible">, string> 
 /// reaches `MenuItem` via `CommandContextItem`) and the tiers under it used
 /// to sit on two different left edges inside the one popup.
 ///
-/// Flat but for one row: *Move to… ›*, whose destinations are a list only the
-/// project can enumerate. Every other row is a single act, and a submenu around
-/// one act is a click spent on nothing.
+/// Flat but for two rows, each a list of alternatives: *Move to… ›*, whose
+/// destinations only the project can enumerate, and *Add transition ›*, one
+/// row per kind and direction. That list would otherwise trail every menu
+/// opened near a cut, whatever the right-click was for. Every other row is a
+/// single act, and a submenu around one act is a click spent on nothing.
 export function LayerContextMenu({
   x,
   y,
@@ -678,32 +680,32 @@ export function LayerContextMenu({
             {transitionCut && (
               <>
                 <MenuSeparator />
-                <MenuItem
-                  label={t("timeline.add_transition_crossfade", {
-                    defaultValue: "Add crossfade",
-                  })}
-                  onSelect={() => onAddTransition(transitionCut, "Crossfade")}
-                />
-                {TRANSITION_DIRECTIONS.map((d) => (
+                <SubMenu label={t("timeline.add_transition_submenu")}>
                   <MenuItem
-                    key={`wipe-${d}`}
-                    label={t("timeline.add_transition_wipe", {
-                      direction: directionLabel(d),
-                      defaultValue: "Add wipe · {{direction}}",
-                    })}
-                    onSelect={() => onAddTransition(transitionCut, "Wipe", d)}
+                    label={t("transitions.kind_crossfade")}
+                    onSelect={() => onAddTransition(transitionCut, "Crossfade")}
                   />
-                ))}
-                {TRANSITION_DIRECTIONS.map((d) => (
-                  <MenuItem
-                    key={`slide-${d}`}
-                    label={t("timeline.add_transition_slide", {
-                      direction: directionLabel(d),
-                      defaultValue: "Add slide · {{direction}}",
-                    })}
-                    onSelect={() => onAddTransition(transitionCut, "Slide", d)}
-                  />
-                ))}
+                  <MenuSeparator />
+                  {TRANSITION_DIRECTIONS.map((d) => (
+                    <MenuItem
+                      key={`wipe-${d}`}
+                      label={t("timeline.add_transition_entry_wipe", {
+                        direction: directionLabel(d),
+                      })}
+                      onSelect={() => onAddTransition(transitionCut, "Wipe", d)}
+                    />
+                  ))}
+                  <MenuSeparator />
+                  {TRANSITION_DIRECTIONS.map((d) => (
+                    <MenuItem
+                      key={`slide-${d}`}
+                      label={t("timeline.add_transition_entry_slide", {
+                        direction: directionLabel(d),
+                      })}
+                      onSelect={() => onAddTransition(transitionCut, "Slide", d)}
+                    />
+                  ))}
+                </SubMenu>
               </>
             )}
           </MenuPrimitive.Popup>

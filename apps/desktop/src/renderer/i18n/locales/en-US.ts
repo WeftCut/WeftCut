@@ -1395,8 +1395,14 @@ const enUS = {
     bake_dot_ready: "Baked",
     bake_dot_error: "Pre-bake failed",
     audio_slipped: "Audio slipped {{offset}} from its video",
-    // Transition create entries — shown when the right-click lands within
-    // the tolerance band of a cut between adjacent visual layers.
+    // The cut menu's transition row (shown when the right-click lands within
+    // the tolerance band of a cut between adjacent visual layers) and the
+    // rows of its submenu; Crossfade there is `transitions.kind_crossfade`.
+    add_transition_submenu: "Add transition",
+    add_transition_entry_wipe: "Wipe · {{direction}}",
+    add_transition_entry_slide: "Slide · {{direction}}",
+    // The whole action in one phrase, for a surface with no parent row to
+    // say "add" (the Transitions panel's cards).
     add_transition_crossfade: "Add crossfade",
     add_transition_wipe: "Add wipe · {{direction}}",
     add_transition_slide: "Add slide · {{direction}}",

@@ -1210,7 +1210,12 @@ const zhCN: Resources = {
     bake_dot_ready: "已烘焙",
     bake_dot_error: "预烘焙失败",
     audio_slipped: "音频相对视频偏移 {{offset}}",
-    // 转场创建入口——右键落在相邻可视片段剪切点的容差范围内时显示。
+    // 剪切点菜单里的转场行（右键落在相邻可视片段剪切点的容差范围内时显示）
+    // 及其子菜单的各行；其中的交叉溶解用 `transitions.kind_crossfade`。
+    add_transition_submenu: "添加转场",
+    add_transition_entry_wipe: "划像 · {{direction}}",
+    add_transition_entry_slide: "滑动 · {{direction}}",
+    // 用一个短语说完整个动作，给没有上级行来说“添加”的地方用（转场面板的卡片）。
     add_transition_crossfade: "添加交叉溶解",
     add_transition_wipe: "添加划像 · {{direction}}",
     add_transition_slide: "添加滑动 · {{direction}}",
