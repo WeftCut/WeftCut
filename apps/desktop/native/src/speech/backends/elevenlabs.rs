@@ -4,7 +4,7 @@
 //! Networking is [`inference::http`](crate::inference::http)'s (pooled client,
 //! retry on 408 / 429 / 5xx); every request carries its own timeout.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -296,9 +296,13 @@ impl Synthesizer for ElevenLabsTts {
         self.facts
     }
 
+    /// Each voice once, in the order the pages first list it. The walk ends
+    /// on a token it has already followed, however long the cycle.
     async fn voices(&self) -> Result<Vec<Voice>, SpeechError> {
         let api = &self.api;
-        let mut voices = Vec::new();
+        let mut voices: Vec<Voice> = Vec::new();
+        let mut listed = HashSet::new();
+        let mut followed = HashSet::new();
         let mut token: Option<String> = None;
         for _ in 0..MAX_VOICE_PAGES {
             let mut url = api.url(&["v2", "voices"])?;
@@ -324,10 +328,11 @@ impl Synthesizer for ElevenLabsTts {
                 page.voices
                     .into_iter()
                     .filter(WireVoice::speakable)
-                    .map(Voice::from),
+                    .map(Voice::from)
+                    .filter(|voice| listed.insert(voice.id.clone())),
             );
             match page.next_page_token.filter(|t| !t.is_empty()) {
-                Some(next) if page.has_more && token.as_ref() != Some(&next) => token = Some(next),
+                Some(next) if page.has_more && followed.insert(next.clone()) => token = Some(next),
                 _ => break,
             }
         }
@@ -635,13 +640,67 @@ mod tests {
         assert_eq!(ids, ["voice-b2", "voice-c3"]);
     }
 
-    #[tokio::test]
-    async fn a_page_that_repeats_its_token_ends_the_walk() {
-        let page = r#"{"voices":[{"voice_id":"voice-a1","name":"A"}],"has_more":true,"next_page_token":"t"}"#;
-        let server = serve(vec![ok(page), ok(page), ok(page)]).await;
+    /// The `next_page_token` of each request sent, in order.
+    fn followed_tokens(server: &TestServer) -> Vec<Option<String>> {
+        server
+            .requests()
+            .iter()
+            .map(|raw| {
+                let target = request_line(raw).split(' ').nth(1).unwrap_or_default();
+                target
+                    .split_once("next_page_token=")
+                    .map(|(_, token)| token.split('&').next().unwrap_or_default().to_string())
+            })
+            .collect()
+    }
+
+    fn voice_page(ids: &[&str], next: &str) -> Reply {
+        let voices: Vec<String> = ids
+            .iter()
+            .map(|id| format!(r#"{{"voice_id":"{id}","name":"{id}"}}"#))
+            .collect();
+        ok(&format!(
+            r#"{{"voices":[{}],"has_more":true,"next_page_token":"{next}"}}"#,
+            voices.join(",")
+        ))
+    }
+
+    /// The server has a reply for every page the walk may take, so only the
+    /// walk itself decides where it stops.
+    async fn walk(pages: impl Iterator<Item = Reply>) -> (TestServer, Vec<String>) {
+        let server = serve(pages.take(MAX_VOICE_PAGES).collect()).await;
         let voices = speaker(&server).voices().await.unwrap();
-        assert_eq!(server.hits(), 2);
-        assert_eq!(voices.len(), 2);
+        (server, voices.into_iter().map(|v| v.id).collect())
+    }
+
+    #[tokio::test]
+    async fn a_page_that_repeats_its_token_ends_the_walk_without_listing_a_voice_twice() {
+        let (server, ids) = walk(std::iter::repeat_with(|| {
+            voice_page(&["voice-b2", "voice-a1"], "t")
+        }))
+        .await;
+        assert_eq!(
+            ids,
+            ["voice-b2", "voice-a1"],
+            "each voice once, first-seen order"
+        );
+        assert_eq!(followed_tokens(&server), [None, Some("t".into())]);
+    }
+
+    #[tokio::test]
+    async fn a_token_cycle_longer_than_one_page_ends_the_walk() {
+        // First page → A → B → A again, with the B page relisting a voice.
+        let first = voice_page(&["voice-a1"], "A");
+        let a = || voice_page(&["voice-b2"], "B");
+        let b = || voice_page(&["voice-a1", "voice-c3"], "A");
+        let cycle = std::iter::repeat_with(move || [a(), b()]).flatten();
+        let (server, ids) = walk(std::iter::once(first).chain(cycle)).await;
+        assert_eq!(ids, ["voice-a1", "voice-b2", "voice-c3"]);
+        assert_eq!(
+            followed_tokens(&server),
+            [None, Some("A".into()), Some("B".into())],
+            "no token is followed twice"
+        );
     }
 
     async fn wav() -> (tempfile::TempDir, std::path::PathBuf) {
