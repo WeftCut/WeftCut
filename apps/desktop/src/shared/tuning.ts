@@ -30,16 +30,13 @@ export const HARDWARE_INVENTORY_MAX_AGE_MS = 10_000
 
 // ─── Activity log ───────────────────────────────────────────────────────────
 
-/** Slow-op threshold of the MCP request log. Same number, and the same
- *  three-state shape, as the shortcut precedent `runWithLogging`
- *  (`renderer/shortcuts/useShortcuts.ts`), whose doc comment carries the
- *  rationale — one threshold in the codebase. */
+/** The activity log's one line for "the user is waiting" (ms): an operation
+ *  that settles inside it is one row, one still running at it gets a `Started`
+ *  row and later its outcome under the same `op_id`. Commands
+ *  (`runCommandWithLogging` in `renderer/shortcuts/useShortcuts.ts`, which
+ *  carries the rationale), MCP requests (`main/mcp/withLog.ts`) and export
+ *  runs (`renderer/app/exportLog.ts`) all log by it. */
 export const SLOW_OP_MS = 250
-
-/** Slow-run threshold of the export log rows. Keep equal to
- *  `runCommandWithLogging`'s — the 250 ms line is one project-wide definition
- *  of "the user is waiting". */
-export const STARTED_AFTER_MS = 250
 
 /** The most bytes an agent activity's `details` carries across IPC; a larger
  *  payload becomes a truncated preview. */
