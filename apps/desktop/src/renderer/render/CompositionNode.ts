@@ -1534,8 +1534,8 @@ export class CompositionNode {
       const verdict = judgeFrameSelection({
         selectedPtsUs: selected?.ptsUs ?? null,
         selectedDurationUs: selected?.durationUs ?? 0,
+        selectedIsLast: selected?.final === true,
         srcTUs,
-        mediaDurationUs: media?.duration_us ?? null,
       });
       if (verdict === "late") this.host.noteLateLayer();
     }

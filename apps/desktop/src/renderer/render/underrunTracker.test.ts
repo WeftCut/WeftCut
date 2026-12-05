@@ -17,7 +17,7 @@ describe("judgeFrameSelection", () => {
         selectedPtsUs: null,
         selectedDurationUs: 0,
         srcTUs: 1_000_000,
-        mediaDurationUs: null,
+        selectedIsLast: false,
       }),
     ).toBe("late");
   });
@@ -28,7 +28,7 @@ describe("judgeFrameSelection", () => {
         selectedPtsUs: 1_000_000,
         selectedDurationUs: FRAME_US,
         srcTUs: 1_000_000 + FRAME_US - 1,
-        mediaDurationUs: null,
+        selectedIsLast: false,
       }),
     ).toBe("fresh");
   });
@@ -39,7 +39,7 @@ describe("judgeFrameSelection", () => {
         selectedPtsUs: 1_000_000,
         selectedDurationUs: FRAME_US,
         srcTUs: 1_000_000 + 3 * FRAME_US,
-        mediaDurationUs: null,
+        selectedIsLast: false,
       }),
     ).toBe("late");
   });
@@ -51,7 +51,7 @@ describe("judgeFrameSelection", () => {
         selectedPtsUs: 1_000_000,
         selectedDurationUs: FRAME_US,
         srcTUs: 1_000_000 + FRAME_US + 1,
-        mediaDurationUs: null,
+        selectedIsLast: false,
       }),
     ).toBe("fresh");
   });
@@ -62,7 +62,7 @@ describe("judgeFrameSelection", () => {
         selectedPtsUs: 40_000,
         selectedDurationUs: FRAME_US,
         srcTUs: 10_000,
-        mediaDurationUs: null,
+        selectedIsLast: false,
       }),
     ).toBe("fresh");
   });
@@ -73,7 +73,7 @@ describe("judgeFrameSelection", () => {
         selectedPtsUs: 1_000_000,
         selectedDurationUs: 0,
         srcTUs: 1_000_000 + FALLBACK_FRESH_GAP_US,
-        mediaDurationUs: null,
+        selectedIsLast: false,
       }),
     ).toBe("fresh");
     expect(
@@ -81,29 +81,17 @@ describe("judgeFrameSelection", () => {
         selectedPtsUs: 1_000_000,
         selectedDurationUs: 0,
         srcTUs: 1_000_000 + FALLBACK_FRESH_GAP_US + 1,
-        mediaDurationUs: null,
+        selectedIsLast: false,
       }),
     ).toBe("late");
   });
 
-  it("exempts source times at/past media EOS — a held tail frame is not a drop", () => {
-    expect(
-      judgeFrameSelection({
-        selectedPtsUs: 9_966_667,
-        selectedDurationUs: FRAME_US,
-        srcTUs: 10_500_000, // clip trimmed past a 10 s media
-        mediaDurationUs: 10_000_000,
-      }),
-    ).toBe("fresh");
-    // Even a starved ring is exempt past EOS.
-    expect(
-      judgeFrameSelection({
-        selectedPtsUs: null,
-        selectedDurationUs: 0,
-        srcTUs: 10_500_000,
-        mediaDurationUs: 10_000_000,
-      }),
-    ).toBe("fresh");
+  it("holding the stream's last frame past its window is not a drop", () => {
+    // 10 s of video under a clip as long as its 14 s audio.
+    const lastFrame = { selectedPtsUs: 9_966_667, selectedDurationUs: FRAME_US, srcTUs: 13_000_000 };
+    expect(judgeFrameSelection({ ...lastFrame, selectedIsLast: true })).toBe("fresh");
+    // The same frame not yet reported as the last: a newer one may exist.
+    expect(judgeFrameSelection({ ...lastFrame, selectedIsLast: false })).toBe("late");
   });
 });
 

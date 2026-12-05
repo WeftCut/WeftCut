@@ -86,6 +86,7 @@ describe("FrameRing.frameAt", () => {
       frame: second,
       ptsUs: 33_333,
       durationUs: 33_334,
+      final: false,
     });
   });
 

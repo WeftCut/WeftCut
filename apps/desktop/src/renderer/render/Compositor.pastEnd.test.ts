@@ -7,7 +7,7 @@
 import { Container, Texture, type Application } from "pixi.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { LayerSummary, ProjectSummary, TrackSummary } from "../ipc";
+import type { LayerSummary, MediaSummary, ProjectSummary, TrackSummary } from "../ipc";
 import { Compositor } from "./Compositor";
 import type { ActiveClipProbe } from "./CompositionNode";
 import type { DecodeSession, DecoderPool } from "./decoder/session";
@@ -62,7 +62,7 @@ describe("Compositor past a source's last frame", () => {
   });
   afterEach(() => upload.mockRestore());
 
-  function rig() {
+  function rig(media?: MediaSummary) {
     const sessions: Array<DecodeSession & { ring: FrameRing }> = [];
     const pool: DecoderPool = {
       acquire(init) {
@@ -85,7 +85,7 @@ describe("Compositor past a source's last frame", () => {
       width: 1920, height: 1080, mode: "preview", pool,
       resolveSource: () => ({ engine: "ffmpeg", source: "original", status: "ok", target: "/home/u/clip.mp4", key: "ffmpeg:original:/home/u/clip.mp4" }),
       originalAssetUrl: () => null,
-      sourceColor: () => resolveSourceColor({ width: 1920, height: 1080 }), mediaById: () => undefined,
+      sourceColor: () => resolveSourceColor({ width: 1920, height: 1080 }), mediaById: () => media,
     });
     vi.spyOn(compositor, "scheduleRepaint").mockImplementation(() => {});
     compositor.setProject(summary([video("clip", CLIP_US)]));
@@ -152,6 +152,45 @@ describe("Compositor past a source's last frame", () => {
       expect(at(target)?.boundFramePtsUs).toBe(pts(LAST));
     } finally {
       compositor.dispose();
+    }
+  });
+
+  /// The file as import probes it: its length is the audio's, 14 s.
+  const fourteenSecondFile = { id: "media-clip", kind: "Video", duration_us: CLIP_US } as MediaSummary;
+
+  /// Plays comp frames `from` … `to` (inclusive) the way the playback loop
+  /// drives the compositor, and returns the session's dropped-frame count.
+  function playThrough(r: ReturnType<typeof rig>, from: number, to: number): number {
+    r.compositor.setMasterPlayState(true);
+    for (let f = from; f <= to; f++) {
+      const tUs = pts(f);
+      r.compositor.setAnchorTime(tUs);
+      r.compositor.compositeFrame(tUs);
+    }
+    return r.compositor.getPerfSnapshot().underrun.droppedFrames;
+  }
+
+  it("playing on past the last frame while the audio runs drops no frames", () => {
+    const r = rig(fourteenSecondFile);
+    try {
+      r.at(pts(290)); // paused inside the picture
+      for (let i = 280; i <= LAST; i++) r.push(i);
+      r.endOfStream(LAST);
+      // From inside the picture to the end of the clip.
+      expect(playThrough(r, 290, 419)).toBe(0);
+    } finally {
+      r.compositor.dispose();
+    }
+  });
+
+  it("a held frame the session has not reported as the stream's last still counts as dropped", () => {
+    const r = rig(fourteenSecondFile);
+    try {
+      r.at(pts(290)); // paused inside the picture
+      for (let i = 280; i <= LAST; i++) r.push(i);
+      expect(playThrough(r, 290, 419)).toBeGreaterThan(0);
+    } finally {
+      r.compositor.dispose();
     }
   });
 
