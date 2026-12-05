@@ -25,12 +25,6 @@ import { FALLBACK_FRESH_GAP_US, INDICATOR_QUIET_MS } from "../../shared/tuning";
 /// lag.
 const DURATION_JITTER_US = 1_000;
 
-/// Source times within this of the media's end are exempt from lateness:
-/// a clip trimmed to (or past) the last media frame legitimately holds
-/// that frame forever — EOS, not underrun. Sized around one low-fps
-/// media frame so the exemption never hides more than the tail frame.
-const EOS_GUARD_US = 50_000;
-
 export type FrameVerdict = "fresh" | "late";
 
 export interface FrameSelectionJudgeInput {
@@ -40,23 +34,21 @@ export interface FrameSelectionJudgeInput {
   /// Duration of the bound frame; `<= 0` means the source didn't report
   /// one and the fallback gap applies.
   selectedDurationUs: number;
+  /// The bound frame is the stream's last, as its producer reported
+  /// (`FrameSelection.final`).
+  selectedIsLast: boolean;
   /// Requested source time (`src_in_us` + layer-local offset).
   srcTUs: number;
-  /// Media duration for the EOS exemption; null disables it.
-  mediaDurationUs: number | null;
 }
 
 /// Classify one painted VideoClip frame. "late" means a newer frame
 /// should exist at `srcTUs` but the decoder hasn't produced it.
 export function judgeFrameSelection(input: FrameSelectionJudgeInput): FrameVerdict {
-  const { selectedPtsUs, selectedDurationUs, srcTUs, mediaDurationUs } = input;
-  // EOS exemption first: past the end of real media there is no newer
-  // frame to be late FOR. Checked before the starved branch so a clip
-  // trimmed past EOS whose ring drained doesn't flag either.
-  if (mediaDurationUs !== null && srcTUs + EOS_GUARD_US >= mediaDurationUs) {
-    return "fresh";
-  }
+  const { selectedPtsUs, selectedDurationUs, selectedIsLast, srcTUs } = input;
   if (selectedPtsUs === null) return "late";
+  // Past the stream's last frame there is no newer frame to be late FOR,
+  // however long the clip runs on: the file's audio may outlast its video.
+  if (selectedIsLast) return "fresh";
   const gapUs = srcTUs - selectedPtsUs;
   // Negative gap = the ring clamped forward to its first entry (CTS /
   // edit-list offset) — the decoder is ahead, not behind.

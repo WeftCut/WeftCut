@@ -116,6 +116,9 @@ export interface FrameSelection {
   frame: DecodedFrame;
   ptsUs: number;
   durationUs: number;
+  /// The stream's last frame, as its producer reported: the frame for every
+  /// later time. Only preview's `FrameRing` tracks it.
+  final?: boolean;
 }
 
 /// The surface the Compositor composites through (the minimal decode contract).

@@ -371,7 +371,7 @@ export class FrameRing {
   /// selections nothing ever painted, and would mark entries served that never
   /// reached a sprite. "Served" here means exactly "handed to the compositor's
   /// paint path".
-  selectFrame(tUs: number): { frame: TransportFrame; ptsUs: number; durationUs: number } | null {
+  selectFrame(tUs: number): { frame: TransportFrame; ptsUs: number; durationUs: number; final: boolean } | null {
     const { entry, how } = this.lookup(tUs);
     if (!entry) {
       if (how === "empty") this._fate.serveMissEmpty += 1;
@@ -387,6 +387,7 @@ export class FrameRing {
       frame: entry.frame,
       ptsUs: entry.ptsUs,
       durationUs: entry.durationUs,
+      final: entry.final,
     };
   }
 
