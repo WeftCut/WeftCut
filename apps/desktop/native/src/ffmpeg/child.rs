@@ -1523,14 +1523,6 @@ mod unix_tests {
         for frame in 1 2 3; do printf 'frame=%s\\nprogress=continue\\n' $frame >> \"$progress\"; sleep 0.05; done\n\
         exec sleep 30";
 
-    /// No progress at all, but a core's worth of work, for well past the
-    /// limit: an encoder filling its lookahead. `kill -0` is a builtin, so
-    /// the loop never forks.
-    const BUSY_WITHOUT_PROGRESS: &str = "\
-        sleep 1.5 & timer=$!\n\
-        while kill -0 $timer 2>/dev/null; do :; done\n\
-        printf 'frame=1\\nprogress=end\\n' >> \"$progress\"";
-
     /// Advancing for well past the limit, then a clean end.
     const KEEPS_ADVANCING: &str = "\
         frame=0; while [ $frame -lt 20 ]; do frame=$((frame + 1)); printf 'frame=%s\\nout_time_us=%s\\nprogress=continue\\n' $frame $((frame * 33333)) >> \"$progress\"; sleep 0.05; done\n\
@@ -1581,17 +1573,56 @@ mod unix_tests {
         assert!(!progress.exists(), "{}", progress.display());
     }
 
+    /// An encoder filling its lookahead: no progress at all, but a core's
+    /// worth of work. The verdict is read from the watch, not timed: the
+    /// clock starts only once the child is spinning (held stdin holds it, see
+    /// `Feed::Idle`), and with stdin closed and no progress written, only the
+    /// CPU check can move `alive_at`. Its other answer is `stalled`.
     #[tokio::test]
     async fn the_watchdog_leaves_a_child_that_is_busy_without_progress() {
         let dir = tempfile::tempdir().unwrap();
-        let started = Instant::now();
-        let status = fake_ffmpeg(dir.path(), BUSY_WITHOUT_PROGRESS)
-            .output()
-            .await
-            .unwrap()
-            .status;
+        let stop = dir.path().join("stop");
+        // `[` is a builtin, so the loop never forks.
+        let mut command = fake_ffmpeg(
+            dir.path(),
+            &format!(
+                "echo spinning\n\
+                 while [ ! -e '{}' ]; do :; done\n\
+                 printf 'frame=1\\nprogress=end\\n' >> \"$progress\"",
+                stop.display()
+            ),
+        );
+        command.media_on_stdin().stdout(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        let stdin = child.take_stdin().unwrap();
+        let mut stdout = tokio::io::BufReader::new(child.take_stdout().unwrap());
+        let mut line = String::new();
+        stdout.read_line(&mut line).await.unwrap();
+        assert_eq!(line.trim(), "spinning");
+
+        let watch = child.handle().watch.clone().unwrap();
+        drop(stdin);
+        let closed_at = watch.lock().alive_at;
+        let until = Instant::now() + MUST_HAPPEN;
+        loop {
+            let (stalled, alive_at) = {
+                let state = watch.lock();
+                (state.stalled, state.alive_at)
+            };
+            assert!(!stalled, "the busy child was stopped as stalled");
+            if alive_at != closed_at {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "the watchdog never judged the child"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        std::fs::write(&stop, b"").unwrap();
+        let status = child.wait().await.unwrap();
         assert!(status.success(), "{status}");
-        assert!(started.elapsed() > 3 * LIMIT, "{:?}", started.elapsed());
     }
 
     #[tokio::test]
