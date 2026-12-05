@@ -2037,6 +2037,7 @@ const zhCN: Resources = {
   // 素材优化原因，显示在媒体池 badge 的 tooltip 中。
   import_proxy: {
     checking_one: "正在检测该素材…",
+    codec_unknown: "未知",
     reason_undecodable: "{{codec}} · 本机无法直接解码",
     reason_transcode: "{{codec}} · 需转码",
     reason_10bit: "{{codec}} 10-bit/HDR · 需优化",
