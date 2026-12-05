@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { createWorkspaceStore, type WorkspaceFs, type WorkspaceTimer } from './workspace'
+import { errno, memAtomicFs } from './state/__tests__/fixtures/memAtomicIo'
 import {
   WORKSPACE_DOC_VERSION,
   EDITING_WORKSPACE_ID,
@@ -25,11 +26,6 @@ function harness() {
       if (p === path) landed++
       vfs[p] = t
     },
-    rename: (a, b) => {
-      if (b === path) landed++
-      vfs[b] = vfs[a]!
-      delete vfs[a]
-    },
     mkdirp: (d) => { dirs.add(d) },
   }
   const live = new Map<number, () => void>()
@@ -50,7 +46,7 @@ function harness() {
       for (const cb of due) cb()
     },
     hasPending: () => live.size > 0,
-    /** Documents that reached `path`, by a direct write or an atomic promote. */
+    /** Documents written to `path`. */
     writesLanded: () => landed,
     onDisk: () => JSON.parse(vfs[path]!) as WorkspaceDocument,
   }
@@ -124,14 +120,13 @@ describe('createWorkspaceStore current-layout autosave', () => {
     expect(activeWorkspaceProfile(onDisk()).current).toEqual({ n: 3 })
   })
 
-  it('the debounce timer writes an atomic versioned document without an explicit flush', () => {
+  it('the debounce timer writes a versioned document without an explicit flush', () => {
     const { store, vfs, path, fireTimer, onDisk } = harness()
     store.setCurrent({ via: 'timer' })
     expect(vfs[path]).toBeUndefined()
     fireTimer()
     expect(onDisk().version).toBe(WORKSPACE_DOC_VERSION)
     expect(activeWorkspaceProfile(onDisk()).current).toEqual({ via: 'timer' })
-    expect(vfs[path + '.tmp']).toBeUndefined()
   })
 
   it('flush is a no-op when nothing is pending', () => {
@@ -251,5 +246,35 @@ describe('createWorkspaceStore profile CRUD', () => {
     expect(cutting.current).toEqual({ live: 'cut' })
     expect(cutting.saved).toEqual({ live: 'cut' })
     expect(activeWorkspaceProfile(doc).current).toEqual({ live: 'editing' })
+  })
+})
+
+describe('createWorkspaceStore file replacement', () => {
+  const PATH = '/cfg/workspaces.json'
+  // Debounced writes reach disk only through an explicit flush here.
+  const idle: WorkspaceTimer = { set: () => 0, clear: () => {} }
+  const over = (fs: WorkspaceFs) => createWorkspaceStore({ fs, path: PATH, dir: '/cfg', timer: idle, newId: () => 'ws-1' })
+
+  it('saves by handing the whole file to the fs atomic replace, never a temp of its own', () => {
+    const { fs, writes } = memAtomicFs()
+    const store = over(fs)
+    store.setCurrent({ n: 1 })
+    store.flush()
+    store.createProfile('Cutting', null)
+    expect(new Set(writes)).toEqual(new Set([PATH]))
+  })
+
+  it('a save another process blocks leaves the previous file and no temp behind, and is not thrown', () => {
+    const { fs, files, io } = memAtomicFs()
+    const store = over(fs)
+    store.setCurrent({ n: 1 })
+    store.flush()
+    const saved = files.get(PATH)
+    io.fail('rename', errno('EPERM'))
+    store.setCurrent({ n: 2 })
+    store.flush()
+    expect(store.createProfile('Cutting', null).activeId).toBe('ws-1')
+    expect(files.get(PATH)).toBe(saved)
+    expect([...files.keys()]).toEqual([PATH])
   })
 })

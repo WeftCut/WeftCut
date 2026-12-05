@@ -1,21 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import { DEFAULT_TIMELINE_PX_PER_SEC, viewStateDefaults } from '../shared/view-state'
-import { createViewStateStore, type ViewStateFs } from './view-state'
+import { createViewStateStore } from './view-state'
+import { errno, memAtomicFs as memFs } from './state/__tests__/fixtures/memAtomicIo'
 
 const WS = '/ws'
 const FILE = '/ws/view.json'
 
-function memFs(seed: Record<string, string> = {}) {
-  const files = new Map(Object.entries(seed))
-  const fs: ViewStateFs = {
-    exists: (p) => files.has(p),
-    readFile: (p) => { const v = files.get(p); if (v === undefined) throw new Error('ENOENT'); return v },
-    writeFile: (p, t) => { files.set(p, t) },
-    rename: (a, b) => { const v = files.get(a); if (v === undefined) throw new Error('ENOENT'); files.set(b, v); files.delete(a) },
-    mkdirp: () => {},
-  }
-  return { fs, files }
-}
 const store = (seed?: Record<string, string>) =>
   createViewStateStore({ ...memFs(seed), join: (...p) => p.join('/') })
 
@@ -52,20 +42,23 @@ describe('view-state store', () => {
     expect(got.expanded_tracks).toEqual(['t1'])
   })
 
-  it('writes a temp file and promotes it with one rename, leaving no temp behind', () => {
-    const { fs, files } = memFs()
-    const writes: string[] = []
-    const renames: Array<[string, string]> = []
-    const write = fs.writeFile, rename = fs.rename
-    fs.writeFile = (p, t) => { writes.push(p); write(p, t) }
-    fs.rename = (a, b) => { renames.push([a, b]); rename(a, b) }
+  it('saves by handing the whole file to the fs atomic replace, never a temp of its own', () => {
+    const { fs, files, writes } = memFs()
     createViewStateStore({ fs, join: (...p) => p.join('/') }).save(WS, viewStateDefaults())
-    // A direct overwrite of view.json could truncate it if the process dies mid-write.
-    expect(writes).toHaveLength(1)
-    expect(writes[0]).not.toBe(FILE)
-    expect(renames).toEqual([[writes[0], FILE]])
+    expect(new Set(writes)).toEqual(new Set([FILE]))
     expect([...files.keys()]).toEqual([FILE])
     expect(JSON.parse(files.get(FILE)!)).toEqual(viewStateDefaults())
+  })
+
+  it('a save another process blocks leaves the previous file and no temp behind', () => {
+    const { fs, files, io } = memFs()
+    const s = createViewStateStore({ fs, join: (...p) => p.join('/') })
+    s.save(WS, viewStateDefaults())
+    const saved = files.get(FILE)
+    io.fail('rename', errno('EPERM'))
+    expect(() => s.save(WS, { ...viewStateDefaults(), expanded_tracks: ['t1'] })).toThrow('EPERM')
+    expect(files.get(FILE)).toBe(saved)
+    expect([...files.keys()]).toEqual([FILE])
   })
 
   it('tolerates an empty file → defaults', () => {

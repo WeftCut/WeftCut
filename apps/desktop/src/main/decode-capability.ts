@@ -61,9 +61,7 @@ export function createDecodeCapabilityStore(deps: { fs: AppSettingsFs; path: str
   }
   function write(c: CacheFile): void {
     deps.fs.mkdirp(deps.dir)
-    const tmp = deps.path + '.tmp'
-    deps.fs.writeFile(tmp, JSON.stringify(c, null, 2))
-    deps.fs.rename(tmp, deps.path)
+    deps.fs.writeFile(deps.path, JSON.stringify(c, null, 2))
   }
   return {
     get(lane, classKey, envKey, device) {

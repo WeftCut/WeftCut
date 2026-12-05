@@ -31,8 +31,6 @@ export interface AppSettingsFs {
   exists(path: string): boolean
   readFile(path: string): string
   writeFile(path: string, text: string): void
-  /** Unused by the settings store; decode-capability.ts shares this interface. */
-  rename(from: string, to: string): void
   mkdirp(dir: string): void
 }
 

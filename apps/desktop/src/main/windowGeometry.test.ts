@@ -10,6 +10,7 @@ import {
   type WindowGeometry,
   type WindowGeometryFs,
 } from './windowGeometry'
+import { errno, memAtomicFs, type MemAtomicIo } from './state/__tests__/fixtures/memAtomicIo'
 
 // Shaped like mainWindowGeometryDefaults' result — kept local so a change to the real
 // window's size doesn't silently rewrite what these cases assert.
@@ -211,32 +212,10 @@ describe('sanitizeGeometry — maximize and fullscreen', () => {
 
 const FILE = '/userData/window_geometry.json'
 
-function fakeFs(): WindowGeometryFs & {
-  files: Map<string, string>
-  dirs: Set<string>
-  renames: [string, string][]
-} {
-  const files = new Map<string, string>()
-  const dirs = new Set<string>()
-  const renames: [string, string][] = []
-  return {
-    files,
-    dirs,
-    renames,
-    exists: (p) => files.has(p),
-    readFile: (p) => {
-      const v = files.get(p)
-      if (v === undefined) throw new Error(`ENOENT ${p}`)
-      return v
-    },
-    writeFile: (p, t) => void files.set(p, t),
-    rename: (a, b) => {
-      files.set(b, files.get(a)!)
-      files.delete(a)
-      renames.push([a, b])
-    },
-    mkdirp: (d) => void dirs.add(d),
-  }
+/** The store's fs as index.ts binds it, plus what the tests read back. */
+function fakeFs(): WindowGeometryFs & { files: Map<string, string>; io: MemAtomicIo; writes: string[] } {
+  const { fs, files, io, writes } = memAtomicFs()
+  return Object.assign(fs, { files, io, writes })
 }
 
 function fakeTimer(): GeometryTimer & { run(): void; scheduled(): boolean } {
@@ -281,14 +260,12 @@ describe('createWindowGeometryStore', () => {
     expect(fs.files.has(FILE)).toBe(false)
   })
 
-  it('promotes the file atomically (temp + rename)', () => {
+  it('saves by handing the whole file to the fs atomic replace, never a temp of its own', () => {
     const { store, fs, timer } = makeStore()
     store.remember('main', GEOM)
     timer.run()
-    // A direct overwrite could truncate the live file if the process dies
-    // mid-write; every config store here writes temp-then-rename instead.
-    expect(fs.renames).toEqual([[FILE + '.tmp', FILE]])
-    expect(fs.files.has(FILE + '.tmp')).toBe(false)
+    expect(fs.writes).toEqual([FILE])
+    expect([...fs.files.keys()]).toEqual([FILE])
     expect(JSON.parse(fs.files.get(FILE)!)).toEqual({
       version: 1,
       windows: { main: { x: 200, y: 150, width: 1600, height: 1000, maximized: true, full_screen: false } },
@@ -300,9 +277,9 @@ describe('createWindowGeometryStore', () => {
     for (let i = 0; i < 20; i++) {
       store.remember('main', { ...GEOM, bounds: { ...GEOM.bounds, x: 200 + i } })
     }
-    expect(fs.renames).toHaveLength(0)
+    expect(fs.writes).toEqual([])
     timer.run()
-    expect(fs.renames).toHaveLength(1)
+    expect(fs.writes).toEqual([FILE])
     expect(store.get('main')!.bounds.x).toBe(219)
   })
 
@@ -310,7 +287,7 @@ describe('createWindowGeometryStore', () => {
     const { store, fs, timer } = makeStore()
     store.remember('main', GEOM)
     store.flush()
-    expect(fs.renames).toHaveLength(1)
+    expect(fs.writes).toEqual([FILE])
     expect(timer.scheduled()).toBe(false)
   })
 
@@ -318,7 +295,7 @@ describe('createWindowGeometryStore', () => {
     const { store, fs } = makeStore()
     store.flush()
     store.flush()
-    expect(fs.renames).toHaveLength(0)
+    expect(fs.writes).toEqual([])
   })
 
   it('round-trips through disk, including the snake_case fullscreen field', () => {
@@ -405,6 +382,20 @@ describe('createWindowGeometryStore — bad-config recovery', () => {
     // flush() runs inside before-quit; a throw there would stall shutdown.
     expect(() => store.flush()).not.toThrow()
     warn.mockRestore()
+  })
+
+  it('a save another process blocks leaves the previous file and no temp behind, and is not thrown', () => {
+    const { store, fs } = makeStore()
+    store.remember('main', GEOM)
+    store.flush()
+    const saved = fs.files.get(FILE)
+    fs.io.fail('rename', errno('EPERM'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    store.remember('main', { ...GEOM, maximized: false })
+    expect(() => store.flush()).not.toThrow()
+    warn.mockRestore()
+    expect(fs.files.get(FILE)).toBe(saved)
+    expect([...fs.files.keys()]).toEqual([FILE])
   })
 
   it('swallows a read failure', () => {

@@ -3,6 +3,7 @@ import { builtinKeyTag, createModelSettingsStore, freshModelSettings, migrateMod
 import { modelProfileToVlmSnapshot } from "./vlm-config";
 import { VLM_CONFIG_DEFAULTS } from "../shared/vlm-config";
 import { ELEVENLABS_VOICEOVER_MODELS, MODEL_DEFINITIONS } from "../shared/inference-models";
+import { errno, memAtomicFs } from "./state/__tests__/fixtures/memAtomicIo";
 
 const managed = (id: string) => ({ binary: `C:/managed/${id}/run.exe`, model: `C:/managed/${id}/model` });
 const NO_KEYS: StoredKeys = { hasKey: () => false, copyKey: () => {} };
@@ -11,7 +12,7 @@ describe("model settings migration", () => {
   it("persists an explicit None across restart even when verified profiles remain", () => {
     const files = new Map<string, string>();
     const factory = () => createModelSettingsStore({ dir: "/config", path: "/config/models.json", migrate: freshModelSettings, keys: NO_KEYS,
-      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, mkdirp: () => {} } });
+      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, mkdirp: () => {} } });
     const store = factory(), state = store.get();
     state.profiles[0]!.verified = true;
     state.active.speech = "whisper-base"; store.set(state);
@@ -67,7 +68,7 @@ describe("model settings migration", () => {
         vlm: { ...VLM_CONFIG_DEFAULTS, preferred_engine: "qwen3_vl", local: { qwen3_vl: { binary: "C:/my/llama.exe", model: "C:/my/q.gguf", mmproj: "" } } },
         managedLocal: managed, exists: () => true, keys: NO_KEYS }),
       keys: NO_KEYS,
-      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, mkdirp: () => {} } });
+      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, mkdirp: () => {} } });
     expect(store().get().active.vlm).toBe("custom-legacy-qwen3_vl");
     const reloaded = store().get();
     expect(reloaded.active.vlm).toBe("custom-legacy-qwen3_vl");
@@ -80,7 +81,7 @@ describe("model settings migration", () => {
   it("round-trips an endpoint's request timeout and drops one out of range", () => {
     const files = new Map<string, string>();
     const factory = () => createModelSettingsStore({ dir: "/config", path: "/config/models.json", migrate: freshModelSettings, keys: NO_KEYS,
-      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, mkdirp: () => {} } });
+      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, mkdirp: () => {} } });
     const store = factory(); const state = store.get();
     const ep = (id: string, timeout_s: number) => ({ id, name: id, family: "vlm" as const, backend: "byo_endpoint" as const, locality: "online" as const,
       custom: true, artifacts: [], endpoint: { url: "http://local/v1/chat/completions", model: "a", timeout_s } });
@@ -94,7 +95,7 @@ describe("model settings migration", () => {
   it("round-trips a vision endpoint's batching and drops values out of range", () => {
     const files = new Map<string, string>();
     const factory = () => createModelSettingsStore({ dir: "/config", path: "/config/models.json", migrate: freshModelSettings, keys: NO_KEYS,
-      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, mkdirp: () => {} } });
+      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, mkdirp: () => {} } });
     const store = factory(); const state = store.get();
     const ep = (id: string, frames_per_request: number, concurrency: number) => ({ id, name: id, family: "vlm" as const, backend: "byo_endpoint" as const,
       locality: "online" as const, custom: true, artifacts: [], endpoint: { url: "http://local/v1/chat/completions", model: "a", frames_per_request, concurrency } });
@@ -132,7 +133,7 @@ describe("model settings migration", () => {
     expect(builtinKeyTag("speech", "whisper_cpp")).toBeUndefined();
     const files = new Map<string, string>();
     const factory = () => createModelSettingsStore({ dir: "/config", path: "/config/models.json", migrate: freshModelSettings, keys: NO_KEYS,
-      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, mkdirp: () => {} } });
+      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, mkdirp: () => {} } });
     factory().set(freshModelSettings());
     const restored = factory().get();
     expect(restored.profiles.find(p => p.id === "speech-online")?.keyTag).toBe("speech_endpoint");
@@ -156,7 +157,7 @@ describe("model settings migration", () => {
     expect(defaultModel).toBe(ELEVENLABS_VOICEOVER_MODELS[0]!.id);
     const files = new Map<string, string>();
     const factory = () => createModelSettingsStore({ dir: "/config", path: "/config/models.json", migrate: freshModelSettings, keys: NO_KEYS,
-      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, mkdirp: () => {} } });
+      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, mkdirp: () => {} } });
     const state = factory().get();
     expect(state.profiles.find(p => p.id === "elevenlabs-tts")?.ttsModel).toBe(defaultModel);
     state.profiles.find(p => p.id === "elevenlabs-tts")!.ttsModel = "eleven_multilingual_v2";
@@ -182,7 +183,7 @@ describe("model settings migration", () => {
       profiles: [{ id: "whisper-base" }, { id: "custom-stt", name: "Intranet", family: "speech", backend: "byo_endpoint", custom: true,
         endpoint: { url: "http://10.0.0.5:8080/inference", model: "", timeout_s: 1200 } }] })]]);
     const store = createModelSettingsStore({ dir: "/config", path: "/config/models.json", migrate: freshModelSettings, keys: NO_KEYS,
-      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, mkdirp: () => {} } });
+      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, mkdirp: () => {} } });
     const state = store.get();
     expect(state.profiles.find(p => p.id === "speech-online")).toMatchObject({ family: "speech", backend: "byo_endpoint", locality: "online" });
     const custom = state.profiles.find(p => p.id === "custom-stt")!;
@@ -192,7 +193,7 @@ describe("model settings migration", () => {
   it("reloads custom models while refusing forged catalog and credential references", () => {
     const files = new Map<string, string>();
     const factory = () => createModelSettingsStore({ dir: "/config", path: "/config/models.json", migrate: freshModelSettings, keys: NO_KEYS,
-      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, mkdirp: () => {} } });
+      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, mkdirp: () => {} } });
     const store = factory(); const state = store.get();
     state.profiles.push({ id: "custom-legacy-qwen3_vl", name: "Own model", family: "vlm", backend: "byo_endpoint", locality: "online", custom: true,
       artifacts: ["evil-runtime"], keyTag: "openai", endpoint: { url: "http://local/v1/chat/completions", model: "a" } });
@@ -209,7 +210,7 @@ describe("model settings migration", () => {
       profiles: [{ id: "custom-eleven", name: "A", family: "speech", backend: "elevenlabs", custom: true },
         { id: "custom-voice", name: "B", family: "voiceover", backend: "openai", custom: true }] })]]);
     const restored = createModelSettingsStore({ dir: "/config", path: "/config/models.json", migrate: freshModelSettings, keys: ALL_KEYS,
-      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, mkdirp: () => {} } }).get();
+      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, mkdirp: () => {} } }).get();
     expect(restored.profiles.some(p => p.custom)).toBe(false);
     expect(restored.active).toEqual({ speech: null, vlm: null, voiceover: null });
   });
@@ -222,10 +223,36 @@ describe("model settings migration", () => {
       const files = new Map<string, string>([["/config/models.json", JSON.stringify({ version: 1, active: { speech: null, vlm: null, voiceover: id },
         profiles: [{ id, name: "ElevenLabs", family: "voiceover", backend: "elevenlabs", ttsModel: "eleven_v4", verified: true }] })]]);
       const restored = createModelSettingsStore({ dir: "/config", path: "/config/models.json", migrate: freshModelSettings, keys: ALL_KEYS,
-        fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, mkdirp: () => {} } }).get();
+        fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, mkdirp: () => {} } }).get();
       expect(restored.active.voiceover, id).toBeNull();
       expect(restored.profiles.map(p => p.id)).not.toContain(id);
     }
+  });
+});
+
+describe("model settings file", () => {
+  const PATH = "/config/models.json";
+  const storeOver = (fs: ReturnType<typeof memAtomicFs>["fs"]) =>
+    createModelSettingsStore({ dir: "/config", path: PATH, migrate: freshModelSettings, keys: NO_KEYS, fs });
+
+  it("saves by handing the whole file to the fs atomic replace, never a temp of its own", () => {
+    const { fs, writes } = memAtomicFs();
+    const store = storeOver(fs);
+    store.set(store.get());
+    expect(new Set(writes)).toEqual(new Set([PATH]));
+  });
+
+  it("a save another process blocks leaves the previous file, the cached settings and no temp behind", () => {
+    const { fs, files, io } = memAtomicFs();
+    const store = storeOver(fs);
+    const state = store.get();
+    store.set(state);
+    const saved = files.get(PATH);
+    io.fail("rename", errno("EPERM"));
+    expect(() => store.set({ ...state, active: { ...state.active, speech: "whisper-base" } })).toThrow("EPERM");
+    expect(files.get(PATH)).toBe(saved);
+    expect([...files.keys()]).toEqual([PATH]);
+    expect(store.get().active.speech).toBe(state.active.speech);
   });
 });
 
@@ -244,7 +271,7 @@ describe("voiceover selection migration", () => {
   }
   function storeOver(files: Map<string, string>, keys: StoredKeys) {
     return createModelSettingsStore({ dir: "/config", path: "/config/models.json", migrate: freshModelSettings, keys,
-      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, mkdirp: () => {} } });
+      fs: { exists: p => files.has(p), readFile: p => files.get(p)!, writeFile: (p, s) => { files.set(p, s); }, mkdirp: () => {} } });
   }
   const savedVoiceover = (files: Map<string, string>) => (JSON.parse(files.get("/config/models.json")!) as { active: Record<string, unknown> }).active.voiceover;
 

@@ -5,6 +5,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { createRecentsStore } from './recents'
 import type { RecentsFs } from './recents'
 import { MAX_RECENTS } from '../shared/tuning'
+import { errno, memAtomicFs } from './state/__tests__/fixtures/memAtomicIo'
 
 /** Build an in-memory fs for testing. */
 function makeFs(): RecentsFs & { _vfs: Record<string, string> } {
@@ -17,7 +18,6 @@ function makeFs(): RecentsFs & { _vfs: Record<string, string> } {
       return vfs[p]!
     },
     writeFile: (p: string, t: string) => { vfs[p] = t },
-    rename: (a: string, b: string) => { vfs[b] = vfs[a]!; delete vfs[a] },
     mkdirp: (_d: string) => {},
   }
 }
@@ -26,6 +26,30 @@ function makeFs(): RecentsFs & { _vfs: Record<string, string> } {
 function fresh(fs: RecentsFs) {
   return createRecentsStore({ fs, path: '/cfg/recents.json', dir: '/cfg' })
 }
+
+describe('recents store — the file is replaced whole', () => {
+  const PATH = '/cfg/recents.json'
+
+  it('saves by handing the whole file to the fs atomic replace, never a temp of its own', () => {
+    const { fs, writes } = memAtomicFs()
+    const store = fresh(fs)
+    store.push('/proj/a', 'a')
+    store.setReopenOnLaunch(true)
+    store.remove('/proj/a')
+    expect(new Set(writes)).toEqual(new Set([PATH]))
+  })
+
+  it('a save another process blocks leaves the previous file and no temp behind', () => {
+    const { fs, files, io } = memAtomicFs()
+    const store = fresh(fs)
+    store.push('/proj/a', 'a')
+    const saved = files.get(PATH)
+    io.fail('rename', errno('EPERM'))
+    expect(() => store.remove('/proj/a')).toThrow('EPERM')
+    expect(files.get(PATH)).toBe(saved)
+    expect([...files.keys()]).toEqual([PATH])
+  })
+})
 
 // ── Port of recents.rs tests ─────────────────────────────────────────────────
 

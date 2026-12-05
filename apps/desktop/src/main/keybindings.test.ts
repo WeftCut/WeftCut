@@ -1,20 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { createKeybindingsStore, type KeybindingsFs } from './keybindings'
+import { createKeybindingsStore } from './keybindings'
+import { errno, memAtomicFs as memFs } from './state/__tests__/fixtures/memAtomicIo'
 
 const PATH = '/cfg/keybindings.json'
 const DIR = '/cfg'
-
-function memFs(seed: Record<string, string> = {}) {
-  const files = new Map(Object.entries(seed))
-  const fs: KeybindingsFs = {
-    exists: (p) => files.has(p),
-    readFile: (p) => { const v = files.get(p); if (v === undefined) throw new Error('ENOENT'); return v },
-    writeFile: (p, t) => { files.set(p, t) },
-    rename: (a, b) => { const v = files.get(a); if (v === undefined) throw new Error('ENOENT'); files.set(b, v); files.delete(a) },
-    mkdirp: () => {},
-  }
-  return { fs, files }
-}
 
 const store = (seed?: Record<string, string>) => {
   const { fs } = memFs(seed)
@@ -95,20 +84,32 @@ describe('keybindings store', () => {
     expect(Object.keys(s.get()).length).toBe(1)
   })
 
-  it('write is atomic: set and resetAll write a temp file and rename it onto the store', () => {
-    const { fs, files } = memFs()
-    const log: string[] = []
-    const recorded: KeybindingsFs = {
-      ...fs,
-      writeFile: (p, t) => { log.push(`write ${p}`); fs.writeFile(p, t) },
-      rename: (a, b) => { log.push(`rename ${a} -> ${b}`); fs.rename(a, b) },
-    }
-    const s = createKeybindingsStore({ fs: recorded, path: PATH, dir: DIR })
+  it('saves and exports by handing the whole file to the fs atomic replace, never a temp of its own', () => {
+    const DEST = '/tmp/export.json'
+    const { fs, writes } = memFs()
+    const s = createKeybindingsStore({ fs, path: PATH, dir: DIR })
     s.set('undo', ['F3'])
+    s.exportTo(DEST)
     s.resetAll()
-    const promote = [`write ${PATH}.tmp`, `rename ${PATH}.tmp -> ${PATH}`]
-    expect(log).toEqual([...promote, ...promote])
-    expect(files.has(PATH + '.tmp')).toBe(false)
+    s.importFrom(DEST)
+    expect(new Set(writes)).toEqual(new Set([PATH, DEST]))
+  })
+
+  it('a save or export another process blocks leaves the previous file and no temp behind', () => {
+    const DEST = '/tmp/export.json'
+    const { fs, files, io } = memFs()
+    const s = createKeybindingsStore({ fs, path: PATH, dir: DIR })
+    s.set('undo', ['F3'])
+    s.exportTo(DEST)
+    const saved = files.get(PATH)
+    const exported = files.get(DEST)
+    io.fail('rename', errno('EPERM'))
+    expect(() => s.resetAll()).toThrow('EPERM')
+    expect(() => s.set('undo', ['F4'])).toThrow('EPERM')
+    expect(() => s.exportTo(DEST)).toThrow('EPERM')
+    expect(files.get(PATH)).toBe(saved)
+    expect(files.get(DEST)).toBe(exported)
+    expect([...files.keys()].sort()).toEqual([PATH, DEST].sort())
   })
 
   it('exportTo writes valid JSON at the dest path', () => {

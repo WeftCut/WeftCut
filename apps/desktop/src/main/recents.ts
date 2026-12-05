@@ -21,8 +21,8 @@ import { MAX_RECENTS } from '../shared/tuning'
 export interface RecentsFs {
   exists(path: string): boolean
   readFile(path: string): string
+  /** Replaces the file whole (writeFileAtomic in production). */
   writeFile(path: string, text: string): void
-  rename(from: string, to: string): void
   mkdirp(dir: string): void
 }
 
@@ -83,9 +83,7 @@ export function createRecentsStore(deps: { fs: RecentsFs; path: string; dir: str
 
   function write(file: RecentsFile): void {
     deps.fs.mkdirp(deps.dir)
-    const tmp = deps.path + '.tmp'
-    deps.fs.writeFile(tmp, JSON.stringify(file, null, 2))
-    deps.fs.rename(tmp, deps.path) // atomic promote
+    deps.fs.writeFile(deps.path, JSON.stringify(file, null, 2))
   }
 
   return {
