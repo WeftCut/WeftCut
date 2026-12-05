@@ -9,7 +9,7 @@ import { AppIcon } from "@/components/AppIcon";
 
 // While typing, auto-commit the value once the user pauses, so the change
 // applies to the canvas without needing to blur. Enter / blur / step-end still
-// commit immediately (Base UI's onValueCommitted) as a safeguard. 300ms — a bit
+// commit immediately as a safeguard. 300ms — a bit
 // longer than the 250ms slider debounce, since typing pauses run longer than
 // scrub micro-pauses (avoids committing mid-number).
 const NUMBER_COMMIT_DEBOUNCE_MS = 300;
@@ -106,6 +106,8 @@ export function AppNumberField({
   // value and skip the commit. Re-capturing on focus also resets the baseline
   // across layer switches / external changes (each edit starts fresh).
   const slot = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /// The value the pending debounce in `slot` will commit.
+  const pending = useRef<number | null>(null);
   const lastCommitted = useRef<number | null>(value);
   // Don't fire a debounced commit against a now-unmounted field.
   useEffect(() => () => { if (slot.current) clearTimeout(slot.current); }, []);
@@ -119,6 +121,17 @@ export function AppNumberField({
       lastCommitted.current = next;
       onCommit?.(next);
     }
+  };
+
+  /// LANDMINE: Base UI's NumberField.Input lists Enter among its navigation
+  /// keys and returns before committing, so `onValueCommitted` never sees it.
+  /// Enter commits here instead, by sending the pending debounce's value now.
+  /// Nothing pending means nothing was typed since the last commit, and
+  /// committing the displayed text then would round a stored value to the
+  /// field's format (see `format` below).
+  const commitOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter" || e.defaultPrevented || e.nativeEvent.isComposing) return;
+    if (slot.current && pending.current !== null) flushCommit(pending.current);
   };
 
   /// `Escape` = discard this edit (ADR 0041). Unlike `AppInput`, this widget
@@ -177,11 +190,13 @@ export function AppNumberField({
         // Schedule a debounced commit only when the call site records commits.
         if (onCommit) {
           if (slot.current) clearTimeout(slot.current);
+          pending.current = next;
           slot.current = setTimeout(() => flushCommit(next), NUMBER_COMMIT_DEBOUNCE_MS);
         }
       }}
       onValueCommitted={(next) => {
-        // Enter / blur / step-end: commit now (and cancel any pending debounce).
+        // Blur / step-end: commit now (and cancel any pending debounce). Enter
+        // never arrives here: `commitOnEnter`.
         if (next !== null) flushCommit(next);
       }}
       className={cn("app-number-field", className)}
@@ -205,7 +220,10 @@ export function AppNumberField({
             setOutOfRange(false);
             onBlur?.();
           }}
-          onKeyDown={cancelEdit}
+          onKeyDown={(e) => {
+            commitOnEnter(e);
+            cancelEdit(e);
+          }}
           className={cn("app-input", "app-number-input", align === "center" && "app-input--center")}
         />
         {/* Mouse-only affordance: hidden until hover (keyboard users change
