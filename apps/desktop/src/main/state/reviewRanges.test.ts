@@ -7,6 +7,7 @@ import { seededGen } from './ids'
 import { applyAddGroupLayer, applyAddLayer, applyAddTrack, colorParams, textParamsDefault } from './mutations/add'
 import { audioParams, imageOverlayParams, mediaItemTemplate, videoClipParams } from './mutations/media'
 import { applySplitLayer } from './mutations/split'
+import { applyRippleDeletePart } from './mutations/ripple'
 import { applyLinksCreate } from './mutations/links'
 import type { Change, ChangedRange } from '../../shared/review'
 
@@ -239,6 +240,18 @@ describe('diffRanges', () => {
     const IMAGE = '00000000-0000-0000-0000-0000000000cc'
     const params = { ...imageOverlayParams(IMAGE), fade_in_us: S / 2, fade_out_us: S } as Layer['params']
     expect(splitOwnClip(params, p => { p.media_pool[IMAGE] = mediaItemTemplate(IMAGE, 'Image', null) })).toEqual([])
+  })
+
+  it('reads Delete start or end of a faded clip as the removal alone: the edge the cut leaves plays straight, as that moment did before', () => {
+    for (const [part, expected] of [['start', [['removed', 0, 0, 0, 3]]], ['end', [['removed', 3, 3, 3, 6]]]] as const) {
+      const ids = seededGen()
+      const p = blankProject(ids, 'part')
+      p.media_pool[VIDEO] = mediaItemTemplate(VIDEO, 'Video', 60 * S)
+      const params = { ...videoClipParams(VIDEO, 0, 6 * S), fade_in_us: S, fade_out_us: S } as Layer['params']
+      const clip = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, params, 0, 6 * S)
+      const after = produce(p, d => { applyRippleDeletePart(d, ids, [clip], 3 * S, part, false) })
+      expect(brief(ranges(p, after))).toEqual(expected)
+    }
   })
 
   it('narrows a fade added to a clip to the fade itself', () => {

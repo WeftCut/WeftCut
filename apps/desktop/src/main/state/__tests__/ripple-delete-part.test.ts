@@ -186,13 +186,13 @@ describe('ripple_delete_part keeps the surviving part the same clip', () => {
     }
   })
 
-  it('the kept part keeps both its fades: Delete start leaves the fade-in at its new head, Delete end the fade-out at its new tail', () => {
-    for (const part of ['start', 'end'] as const) {
+  it('the edge the cut leaves plays straight: Delete start drops the fade-in, Delete end the fade-out, and the clip’s other end keeps its fade', () => {
+    for (const [part, fades] of [['start', { fade_in_us: 0, fade_out_us: 2 * S }], ['end', { fade_in_us: S, fade_out_us: 0 }]] as const) {
       const { a, tA } = setup()
       const v = audio(a, tA, 0, 10 * S)
       val(a.dispatch('update_layer_params', { layer: v, patch: { kind: 'Audio', fade_in_us: S, fade_out_us: 2 * S } }))
       val(deletePart(a, [v], 5 * S, part))
-      expect(layersOf(a.snapshot()).find((l) => l.id === v)!.params).toMatchObject({ fade_in_us: S, fade_out_us: 2 * S })
+      expect(layersOf(a.snapshot()).find((l) => l.id === v)!.params).toMatchObject(fades)
     }
   })
 

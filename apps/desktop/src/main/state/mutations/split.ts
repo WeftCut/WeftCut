@@ -21,9 +21,11 @@ function splitTrackHalf<T>(a: Animated<T>, splitOffset: number, right: boolean):
   if (a.mode === 'Keyframed' && (a.value as Keyframe<T>[]).length === 0 && boundary !== null) collapseToStatic(a, boundary)
 }
 
-/** A fade belongs to the clip end it ramps at, so the half that does not hold
- *  that end plays without it: the cut plays straight through. A fade longer
- *  than the half that keeps it still ramps from that half's own edge. */
+/** A fade belongs to the end of the clip it ramps at, so the half that does
+ *  not hold that end plays without it: an edge a cut makes plays straight,
+ *  whether the other side stays or the same edit removes it
+ *  (docs/features.md#split-at-the-playhead). A fade longer than the half that
+ *  keeps it still ramps from that half's own edge. */
 function dropFade(params: LayerParams, end: 'in' | 'out'): void {
   if (!('fade_in_us' in params)) return
   if (end === 'in') params.fade_in_us = 0
@@ -45,13 +47,12 @@ export type SplitKeep = 'left' | 'right'
 /** The two halves one layer was cut into. */
 export interface SplitHalves { left: Uuid; right: Uuid }
 
-/** Whether both sides of a cut stay. `through`: they do, and playback runs
- *  through the cut, so each half drops the fade at the cut and an anchored
- *  marker goes to the half that shows it. `edge`: the same edit removes one
- *  side, so the cut is not a cut any more but the kept side's clip edge, as
- *  after a trim: both halves keep their fades and every anchored marker stays
- *  on the id, asleep where the kept side no longer shows it
- *  (docs/features.md#delete-start-or-end). */
+/** Whether both sides of a cut stay, which decides where an anchored marker
+ *  goes. `through`: they do, and a marker goes to the half that shows its
+ *  source instant. `edge`: the same edit removes one side, so every anchored
+ *  marker stays on the id, asleep where the kept side no longer shows it
+ *  (docs/features.md#delete-start-or-end). Fades do not depend on it: every
+ *  cut drops the fade at the cut from both halves (`dropFade`). */
 export type SplitCut = 'through' | 'edge'
 
 /** Single-layer split (link-unaware). The `keep` half reuses the original id,
@@ -95,17 +96,17 @@ function splitSingleLayer(p: Project, idGen: IdGen, id: Uuid, atTUsRaw: number, 
   // What is attached to part of the clip goes to the half holding that part,
   // whichever half kept the id. A transition sits on its incoming clip's start
   // and its outgoing clip's end; a cut inside the overlap still leaves both
-  // halves over the partner, and validate refuses it (ADR 0035). Through a cut
-  // (`SplitCut`), a fade sits on the end it ramps at, and an anchored marker on
+  // halves over the partner, and validate refuses it (ADR 0035). A fade sits on
+  // the end it ramps at. Through a cut (`SplitCut`), an anchored marker sits on
   // its source instant: it moves only when the other half shows that instant,
   // so one already asleep stays with the id.
   for (const tr of c.transitions) {
     if (tr.to_layer === id) tr.to_layer = left.id
     if (tr.from_layer === id) tr.from_layer = right.id
   }
+  dropFade(left.params, 'out')
+  dropFade(right.params, 'in')
   if (cut === 'through') {
-    dropFade(left.params, 'out')
-    dropFade(right.params, 'in')
     const [kept, other] = keep === 'left' ? [left, right] : [right, left]
     for (const m of c.markers) {
       if (m.anchor?.layer === id && sourceInstantHibernating(m.anchor, kept) && !sourceInstantHibernating(m.anchor, other))

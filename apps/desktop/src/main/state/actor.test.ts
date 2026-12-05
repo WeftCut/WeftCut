@@ -250,7 +250,7 @@ describe('dispatch: split + links', () => {
     expect([anchorOf(actor, early), anchorOf(actor, late)]).toEqual([s1, s2])
   })
 
-  it('split_layer_multi with a discarded middle: the pieces beside it keep their fades there, and a mark inside it is kept, asleep on the clip', () => {
+  it('split_layer_multi with a discarded middle: only the clip’s own head fades in and its own tail fades out, and a mark inside the hole is kept, asleep on the clip', () => {
     // Segments [0,1) [1,2) [2,4) [4,6) s; the third is discarded. The cut
     // between the first two stays a cut, the two beside the hole become edges.
     const { actor, layer, marks: [inKept, inHole] } = fadedClipWithMarks([1_500_000, 3_000_000])
@@ -258,9 +258,27 @@ describe('dispatch: split + links', () => {
     expect(r.ok).toBe(true)
     const [s0, s1, s3] = (r as { ok: true; value: unknown }).value as string[]
     expect(s0).toBe(layer)
-    expect([fadesOf(actor, s0), fadesOf(actor, s1), fadesOf(actor, s3)]).toEqual([[500_000, 0], [0, 500_000], [500_000, 500_000]])
+    expect([fadesOf(actor, s0), fadesOf(actor, s1), fadesOf(actor, s3)]).toEqual([[500_000, 0], [0, 0], [0, 500_000]])
     expect(root(actor.snapshot()).markers.map((m) => m.id).sort()).toEqual([inKept, inHole].sort())
     expect([anchorOf(actor, inKept), anchorOf(actor, inHole)]).toEqual([s1, layer])
+  })
+
+  it('split_layer_multi with every cut beside a rippled-out segment, as Remove pauses sends it: no join fades', () => {
+    // Segments [0,1) [1,2) [2,3) [3,4) [4,6) s; the second and fourth go.
+    const { actor, layer } = fadedClipWithMarks([])
+    const r = actor.dispatch('split_layer_multi', { layer, at_t_us_list: [1_000_000, 2_000_000, 3_000_000, 4_000_000], discard_segments: [1, 3], ripple: true })
+    expect(r.ok).toBe(true)
+    const kept = (r as { ok: true; value: unknown }).value as string[]
+    expect(kept.map((id) => fadesOf(actor, id))).toEqual([[500_000, 0], [0, 0], [0, 500_000]])
+  })
+
+  it('split_layer_multi that discards the clip’s head and tail leaves no fade on what survives', () => {
+    // Segments [0,1) [1,3) [3,6) s; the first and last go.
+    const { actor, layer } = fadedClipWithMarks([])
+    const r = actor.dispatch('split_layer_multi', { layer, at_t_us_list: [1_000_000, 3_000_000], discard_segments: [0, 2], ripple: true })
+    expect(r.ok).toBe(true)
+    const kept = (r as { ok: true; value: unknown }).value as string[]
+    expect(kept.map((id) => fadesOf(actor, id))).toEqual([[0, 0]])
   })
 
   it('split_layer_multi deletes a segment that is both short and discarded exactly once', () => {
