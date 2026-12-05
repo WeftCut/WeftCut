@@ -32,12 +32,11 @@ import {
 } from "../shared/vlm-config";
 
 /** Minimal fs surface — injected so tests run in-memory; node:fs in production.
- *  Mirrors SpeechConfigFs (atomic tmp-then-rename write). */
+ *  Mirrors SpeechConfigFs: `writeFile` replaces the file whole (writeFileAtomic). */
 export interface VlmConfigFs {
   exists(path: string): boolean;
   readFile(path: string): string;
   writeFile(path: string, text: string): void;
-  rename(from: string, to: string): void;
   mkdirp(dir: string): void;
 }
 
@@ -157,9 +156,7 @@ export function createVlmConfigStore(deps: {
 
   function write(cfg: VlmConfig): void {
     deps.fs.mkdirp(deps.dir);
-    const tmp = deps.path + ".tmp";
-    deps.fs.writeFile(tmp, JSON.stringify(cfg, null, 2));
-    deps.fs.rename(tmp, deps.path); // atomic promote
+    deps.fs.writeFile(deps.path, JSON.stringify(cfg, null, 2));
   }
 
   return {

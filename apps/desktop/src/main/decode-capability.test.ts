@@ -1,19 +1,25 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createDecodeCapabilityStore, classKeyOf, parseClassKey, resolveHwLane, coalesceHwLaneResolution, HW_LANE_PRIORITY, type HwLaneResolution } from './decode-capability'
-import type { AppSettingsFs } from './app-settings'
+import { errno, memAtomicFs } from './state/__tests__/fixtures/memAtomicIo'
 
-function memFs(): AppSettingsFs {
-  const files = new Map<string, string>()
-  return {
-    exists: (p) => files.has(p),
-    readFile: (p) => { const v = files.get(p); if (v === undefined) throw new Error('ENOENT'); return v },
-    writeFile: (p, t) => void files.set(p, t),
-    rename: (from, to) => { files.set(to, files.get(from)!); files.delete(from) },
-    mkdirp: () => {},
-  }
-}
+const memFs = () => memAtomicFs().fs
 
 describe('decode capability cache', () => {
+  it('saves by handing the whole file to the fs atomic replace, never a temp of its own', () => {
+    const { fs, writes } = memAtomicFs()
+    createDecodeCapabilityStore({ fs, path: '/x/c.json', dir: '/x' }).put('sw', 'k', 'v1', true)
+    expect(new Set(writes)).toEqual(new Set(['/x/c.json']))
+  })
+  it('a save another process blocks leaves the previous file and no temp behind', () => {
+    const { fs, files, io } = memAtomicFs()
+    const s = createDecodeCapabilityStore({ fs, path: '/x/c.json', dir: '/x' })
+    s.put('sw', 'k', 'v1', true)
+    const saved = files.get('/x/c.json')
+    io.fail('rename', errno('EPERM'))
+    expect(() => s.put('sw', 'k', 'v1', false)).toThrow('EPERM')
+    expect(files.get('/x/c.json')).toBe(saved)
+    expect([...files.keys()]).toEqual(['/x/c.json'])
+  })
   it('shares an in-flight format-class probe across import path swaps', async () => {
     const verdict = { ok: true, lane: 'videotoolbox' as const, device: null, reason: null }
     let finish!: (value: typeof verdict) => void

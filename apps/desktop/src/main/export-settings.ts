@@ -20,8 +20,8 @@
 export interface ExportSettingsFs {
   exists(path: string): boolean
   readFile(path: string): string
+  /** Replaces the file whole (writeFileAtomic in production). */
   writeFile(path: string, text: string): void
-  rename(from: string, to: string): void
   mkdirp(dir: string): void
 }
 
@@ -45,10 +45,7 @@ export function createExportSettingsStore(deps: { fs: ExportSettingsFs; join: (.
     },
     save(ws, value) {
       deps.fs.mkdirp(ws)
-      const path = fileOf(ws)
-      const tmp = path + '.tmp'
-      deps.fs.writeFile(tmp, JSON.stringify(value, null, 2))
-      deps.fs.rename(tmp, path) // atomic promote
+      deps.fs.writeFile(fileOf(ws), JSON.stringify(value, null, 2))
     },
   }
 }

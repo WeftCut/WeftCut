@@ -2,7 +2,7 @@ import { exportPresetValues } from '../shared/export-presets';
 import { mergeSettings } from '../shared/exportSettings';
 import { describe, it, expect, vi } from 'vitest'
 import { createAppSettingsStore, type AppSettingsFs } from './app-settings'
-import { ATOMIC_TEMP_SUFFIX, renameWithRetry, writeFileAtomic } from './atomicWrite'
+import { ATOMIC_TEMP_SUFFIX, writeFileAtomic } from './atomicWrite'
 import { errno, memAtomicIo } from './state/__tests__/fixtures/memAtomicIo'
 import {
   APP_SETTINGS_DEFAULTS, DELTA_WINDOW_MAX_US, DELTA_WINDOW_MIN_US, PREVIEW_SNAP_STRENGTH_MAX_PX,
@@ -47,7 +47,6 @@ function memFs(seed: Record<string, string> = {}) {
     exists: (p) => files.has(p),
     readFile: (p) => { const v = files.get(p); if (v === undefined) throw new Error('ENOENT'); return v },
     writeFile: (p, t) => writeFileAtomic(io, p, t),
-    rename: (a, b) => renameWithRetry(io, a, b),
     mkdirp: () => {},
   }
   return { fs, files, io }
@@ -428,19 +427,16 @@ describe('app-settings store', () => {
     expect([...files.keys()]).toEqual([PATH])
   })
 
-  it('saves by handing the whole settings file to the fs atomic replace, never its own temp and rename', () => {
+  it('saves by handing the whole settings file to the fs atomic replace, never its own temp', () => {
     const { fs } = memFs()
     const writes: string[] = []
-    const renames: string[] = []
     const write = fs.writeFile
     fs.writeFile = (p, t) => { writes.push(p); write(p, t) }
-    fs.rename = (a, b) => { renames.push(`${a} -> ${b}`) }
     const s = createAppSettingsStore({ fs, path: PATH, dir: DIR })
     s.apply({ language: 'zh-CN' })
     s.apply({ dismiss_notice: 'keyring_unavailable' })
     s.pruneDismissedNotices([])
     expect(writes).toEqual([PATH, PATH, PATH])
-    expect(renames).toEqual([])
   })
 
   it('replaces a temp file a crashed save left behind', () => {

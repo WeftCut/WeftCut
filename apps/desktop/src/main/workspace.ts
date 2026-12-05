@@ -6,8 +6,8 @@
 // The document holds a set of named Workspace PROFILES (see src/shared/workspace.ts)
 // plus the active selection. Every profile's `current` / `saved` layout slots are
 // opaque values (the renderer owns the schema; see renderer/workspace/workspaceLayout.ts).
-// This store only frames them in an atomic, versioned envelope written temp+rename
-// so a crash mid-write can never truncate the live file. `normalizeWorkspaceDocument`
+// This store only frames them in a versioned envelope that `fs.writeFile` replaces
+// whole (writeFileAtomic), so a crash mid-write can never truncate the live file. `normalizeWorkspaceDocument`
 // runs on every read AND before every write, so the built-in Editing profile stays
 // present + first + immutable regardless of how the document got there.
 //
@@ -41,7 +41,6 @@ export interface WorkspaceFs {
   exists(path: string): boolean;
   readFile(path: string): string;
   writeFile(path: string, text: string): void;
-  rename(from: string, to: string): void;
   mkdirp(dir: string): void;
 }
 
@@ -130,10 +129,8 @@ export function createWorkspaceStore(deps: {
 
   function writeDisk(doc: WorkspaceDocument): void {
     deps.fs.mkdirp(deps.dir);
-    const tmp = deps.path + ".tmp";
     const payload = normalizeWorkspaceDocument(doc);
-    deps.fs.writeFile(tmp, JSON.stringify(payload, null, 2));
-    deps.fs.rename(tmp, deps.path); // atomic promote
+    deps.fs.writeFile(deps.path, JSON.stringify(payload, null, 2));
   }
 
   function clearTimer(): void {

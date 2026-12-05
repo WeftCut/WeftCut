@@ -125,8 +125,7 @@ export function createModelSettingsStore(deps: { fs: SpeechConfigFs; path: strin
   let cached: ModelSettings | undefined;
   const write = (next: ModelSettings) => {
     deps.fs.mkdirp(deps.dir);
-    deps.fs.writeFile(deps.path + ".tmp", JSON.stringify(next, null, 2));
-    deps.fs.rename(deps.path + ".tmp", deps.path);
+    deps.fs.writeFile(deps.path, JSON.stringify(next, null, 2));
     cached = structuredClone(next);
   };
   return {

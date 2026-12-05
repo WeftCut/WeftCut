@@ -19,7 +19,6 @@ function settingsStore(seed?: Record<string, unknown>) {
     exists: (p) => files.has(p),
     readFile: (p) => { const v = files.get(p); if (v === undefined) throw new Error('ENOENT'); return v },
     writeFile: (p, t) => { writes.push(t); files.set(p, t) },
-    rename: (a, b) => { const v = files.get(a); if (v === undefined) throw new Error('ENOENT'); files.set(b, v); files.delete(a) },
     mkdirp: () => {},
   }
   const store = createAppSettingsStore({ fs, path: SETTINGS_PATH, dir: USER_DATA })

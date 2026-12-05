@@ -1,7 +1,7 @@
 // In-memory `AtomicWriteIo` over a path → contents map, with one-shot or
 // standing faults per step, so a test can fail an atomic write at the step it
 // names and then read what the map holds.
-import type { AtomicWriteIo } from '../../../atomicWrite'
+import { writeFileAtomic, type AtomicWriteIo } from '../../../atomicWrite'
 
 type Step = 'open' | 'write' | 'fsync' | 'close' | 'rename' | 'syncDir'
 
@@ -61,4 +61,20 @@ export function memAtomicIo(files = new Map<string, string>()): MemAtomicIo {
     rm: (p) => { log.push('rm'); files.delete(p) },
     pause: () => { log.push('pause') },
   }
+}
+
+/** The config stores' fs as index.ts binds it (`atomicFs`): `writeFile` is the
+ *  atomic replace over a `memAtomicIo`, and there is no rename to call.
+ *  `writes` records every path handed to `writeFile`, in order. */
+export function memAtomicFs(seed: Record<string, string> = {}) {
+  const io = memAtomicIo(new Map(Object.entries(seed)))
+  const files = io.files
+  const writes: string[] = []
+  const fs = {
+    exists: (p: string) => files.has(p),
+    readFile: (p: string) => { const v = files.get(p); if (v === undefined) throw errno('ENOENT'); return v },
+    writeFile: (p: string, t: string) => { writes.push(p); writeFileAtomic(io, p, t) },
+    mkdirp: (_dir: string) => {},
+  }
+  return { fs, files, io, writes }
 }

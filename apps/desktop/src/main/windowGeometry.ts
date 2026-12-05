@@ -26,8 +26,8 @@
 export interface WindowGeometryFs {
   exists(path: string): boolean
   readFile(path: string): string
+  /** Replaces the file whole (writeFileAtomic in production). */
   writeFile(path: string, text: string): void
-  rename(from: string, to: string): void
   mkdirp(dir: string): void
 }
 
@@ -383,9 +383,7 @@ export function createWindowGeometryStore(deps: {
 
   function writeDisk(doc: GeometryFile): void {
     deps.fs.mkdirp(deps.dir)
-    const tmp = deps.path + '.tmp'
-    deps.fs.writeFile(tmp, JSON.stringify(doc, null, 2))
-    deps.fs.rename(tmp, deps.path) // atomic promote
+    deps.fs.writeFile(deps.path, JSON.stringify(doc, null, 2))
   }
 
   function clearTimer(): void {

@@ -24,8 +24,8 @@ import type { KeybindingsMap } from '../shared/keybindings'
 export interface KeybindingsFs {
   exists(path: string): boolean
   readFile(path: string): string
+  /** Replaces the file whole (writeFileAtomic in production). */
   writeFile(path: string, text: string): void
-  rename(from: string, to: string): void
   mkdirp(dir: string): void
 }
 
@@ -59,9 +59,7 @@ export function createKeybindingsStore(deps: { fs: KeybindingsFs; path: string; 
 
   function write(file: KeybindingsFile): void {
     deps.fs.mkdirp(deps.dir)
-    const tmp = deps.path + '.tmp'
-    deps.fs.writeFile(tmp, JSON.stringify(file, null, 2))
-    deps.fs.rename(tmp, deps.path) // atomic promote
+    deps.fs.writeFile(deps.path, JSON.stringify(file, null, 2))
   }
 
   return {
@@ -79,7 +77,7 @@ export function createKeybindingsStore(deps: { fs: KeybindingsFs; path: string; 
     },
 
     /** Wipe every override. Effective bindings revert to the frontend defaults.
-     *  Atomic — the file is replaced in one rename so there's no half-reset. */
+     *  The file is replaced whole, so there's no half-reset. */
     resetAll(): void {
       write({ overrides: {} })
     },
@@ -88,10 +86,7 @@ export function createKeybindingsStore(deps: { fs: KeybindingsFs; path: string; 
      *  customized anything), emits an empty {"overrides":{}} so the user gets
      *  a valid template. */
     exportTo(dest: string): void {
-      const file = read()
-      const tmp = dest + '.tmp'
-      deps.fs.writeFile(tmp, JSON.stringify(file, null, 2))
-      deps.fs.rename(tmp, dest) // atomic promote
+      deps.fs.writeFile(dest, JSON.stringify(read(), null, 2))
     },
 
     /** Replace the current overrides with the contents of src. Validates the

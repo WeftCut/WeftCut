@@ -10,7 +10,7 @@ function setup() {
   const fs: AppSettingsFs = {
     exists: p => files.has(p), readFile: p => files.get(p)!,
     writeFile: (p, text) => { files.set(p, text); },
-    rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, mkdirp: () => {},
+    mkdirp: () => {},
   };
   const deps = { fs, path: '/cfg/app_settings.json', dir: '/cfg' };
   const store = createAppSettingsStore(deps);

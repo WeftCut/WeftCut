@@ -1,37 +1,33 @@
 import { describe, it, expect } from "vitest";
-import { createSpeechConfigStore, toSpeechBackendSnapshot, toVoiceoverArgs, type SpeechConfigFs } from "./speech-config";
+import { createSpeechConfigStore, toSpeechBackendSnapshot, toVoiceoverArgs } from "./speech-config";
 import { freshModelSettings } from "./model-settings";
 import { ELEVENLABS_VOICEOVER_MODELS } from "../shared/inference-models";
+import { errno, memAtomicFs as memFs } from "./state/__tests__/fixtures/memAtomicIo";
 
 const PATH = "/cfg/speech_config.json";
 const DIR = "/cfg";
 
-function memFs(seed: Record<string, string> = {}) {
-  const files = new Map(Object.entries(seed));
-  const fs: SpeechConfigFs = {
-    exists: (p) => files.has(p),
-    readFile: (p) => {
-      const v = files.get(p);
-      if (v === undefined) throw new Error("ENOENT");
-      return v;
-    },
-    writeFile: (p, t) => {
-      files.set(p, t);
-    },
-    rename: (a, b) => {
-      const v = files.get(a);
-      if (v === undefined) throw new Error("ENOENT");
-      files.set(b, v);
-      files.delete(a);
-    },
-    mkdirp: () => {},
-  };
-  return { fs, files };
-}
 const store = (seed?: Record<string, string>) =>
   createSpeechConfigStore({ ...memFs(seed), path: PATH, dir: DIR });
 
 describe("speech-config store", () => {
+  it("saves by handing the whole file to the fs atomic replace, never a temp of its own", () => {
+    const { fs, writes } = memFs();
+    createSpeechConfigStore({ fs, path: PATH, dir: DIR }).apply({ preferred_engine: "whisper_cpp" });
+    expect(new Set(writes)).toEqual(new Set([PATH]));
+  });
+
+  it("a save another process blocks leaves the previous file and no temp behind", () => {
+    const { fs, files, io } = memFs();
+    const s = createSpeechConfigStore({ fs, path: PATH, dir: DIR });
+    s.apply({ preferred_engine: "whisper_cpp" });
+    const saved = files.get(PATH);
+    io.fail("rename", errno("EPERM"));
+    expect(() => s.apply({ preferred_engine: "auto" })).toThrow("EPERM");
+    expect(files.get(PATH)).toBe(saved);
+    expect([...files.keys()]).toEqual([PATH]);
+  });
+
   it("defaults to auto with no local engines when no file", () => {
     expect(store().get()).toEqual({ preferred_engine: "auto", local: {} });
   });
@@ -62,7 +58,7 @@ describe("speech-config store", () => {
     expect(createSpeechConfigStore({ fs, path: PATH, dir: DIR }).get().preferred_engine).toBe(
       "whisper_cpp",
     );
-    expect(files.has(PATH + ".tmp")).toBe(false); // tmp promoted, not left behind
+    expect(files.has(PATH + ".tmp")).toBe(false);
   });
 
   it("sets, reads back, and clears a local engine config", () => {

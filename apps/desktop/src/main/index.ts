@@ -605,15 +605,15 @@ void app.whenReady().then(async () => {
     }
   }
 
-  // Atomic-JSON fs adapter (temp+rename) shared by every TS-owned config store.
-  // Constructed here (ahead of its later consumers) because the app-settings
-  // store and the data-root resolver both need it BEFORE the Backend cache dir
-  // and UserMotifStore are built below.
+  // Fs adapter shared by every TS-owned config store. The stores save with one
+  // writeFile call and no temp+rename of their own, so that call must be the
+  // atomic write. Constructed here (ahead of its later consumers) because the
+  // app-settings store and the data-root resolver both need it BEFORE the
+  // Backend cache dir and UserMotifStore are built below.
   const atomicFs = {
     exists: (p: string) => fs.existsSync(p),
     readFile: (p: string) => fs.readFileSync(p, 'utf8'),
-    writeFile: (p: string, t: string) => fs.writeFileSync(p, t, 'utf8'),
-    rename: (a: string, b: string) => fs.renameSync(a, b),
+    writeFile: (p: string, t: string) => writeFileAtomic(nodeAtomicWriteIo, p, t),
     mkdirp: (d: string) => { fs.mkdirSync(d, { recursive: true }) },
   }
   // App-level prefs store — persists <userData>/app_settings.json. This is the
@@ -643,8 +643,7 @@ void app.whenReady().then(async () => {
   let cacheDiskMiB: number | undefined
   try { cacheDiskMiB = diskMiB(fs.statfsSync(app.getPath('userData'))) } catch { /* unknown: automatic floor */ }
   const appSettings = createAppSettingsStore({
-    // The store saves with one writeFile call and no temp+rename, so that call must be the atomic write.
-    fs: { ...atomicFs, writeFile: (p: string, t: string) => writeFileAtomic(nodeAtomicWriteIo, p, t) },
+    fs: atomicFs,
     path: path.join(app.getPath('userData'), 'app_settings.json'),
     dir: app.getPath('userData'),
     totalMemoryMiB: Math.floor(os.totalmem() / MIB),
