@@ -232,7 +232,7 @@ describe("HistoryPanel rendering", () => {
       ]),
     );
     expect(
-      screen.getByText("Removed media beach.mp4 and 2 referencing clip(s)"),
+      screen.getByText("Removed media beach.mp4 and 2 referencing clips"),
     ).toBeTruthy();
   });
 

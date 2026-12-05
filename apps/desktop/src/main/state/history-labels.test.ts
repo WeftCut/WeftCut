@@ -1,5 +1,6 @@
 // apps/desktop/src/main/state/history-labels.test.ts
 import { describe, it, expect } from 'vitest'
+import i18next from 'i18next'
 import en from '../../renderer/i18n/locales/en-US'
 import zh from '../../renderer/i18n/locales/zh-CN'
 import { ENTITY_LABEL_KEYS, HISTORY_SUMMARY, HISTORY_SUMMARY_KEYS, addedLayersSummary, groupAddMembersSummary, groupCreateSummary, layersEnabledSummary, moveToCompositionSummary, pastedLayersSummary,
@@ -13,14 +14,24 @@ import { videoClipParams } from './mutations/media'
 import { TEXT_NAME_MAX, textSnippet } from '../../shared/textSnippet'
 import { root, withRoot } from './__tests__/fixtures/project'
 
-/** Dotted leaf keys of a locale subtree, e.g. `history.layer.add`. */
+/** i18next's plural suffixes: `key_one` / `key_other` are forms of `key`, which
+ *  is what a row asks for, with its `count`. */
+const PLURAL_SUFFIX = /_(?:zero|one|two|few|many|other)$/
+/** Dotted keys a locale subtree answers, e.g. `history.layer.add`; plural
+ *  forms count once, under the key they answer. */
 function leafKeys(obj: Record<string, unknown>, prefix: string): string[] {
-  return Object.entries(obj).flatMap(([k, v]) =>
-    typeof v === 'string' ? [`${prefix}${k}`] : leafKeys(v as Record<string, unknown>, `${prefix}${k}.`))
+  return [...new Set(Object.entries(obj).flatMap(([k, v]) =>
+    typeof v === 'string' ? [`${prefix}${k.replace(PLURAL_SUFFIX, '')}`] : leafKeys(v as Record<string, unknown>, `${prefix}${k}.`)))]
 }
 const sorted = (xs: readonly string[]): string[] => [...xs].sort()
 const LOCALES = { 'en-US': en, 'zh-CN': zh }
 const at = (loc: unknown, dotted: string): unknown => dotted.split('.').reduce<any>((acc, k) => acc?.[k], loc)
+/** Every string `key` can render as: itself, or its plural forms. */
+const forms = (loc: unknown, key: string): string[] => {
+  const bare = at(loc, key)
+  if (typeof bare === 'string') return [bare]
+  return ['one', 'other'].map((f) => at(loc, `${key}_${f}`)).filter((s): s is string => typeof s === 'string')
+}
 const placeholders = (s: string): string[] => [...s.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]).sort()
 /** Every templated summary, with throwaway values — what matters is the key +
  *  which args each supplies. Both `enabled` directions and both destination
@@ -61,9 +72,29 @@ describe('history label keys', () => {
     expect(sorted([...staticKeys, ...TEMPLATED.map((s) => s.key)])).toEqual(sorted(HISTORY_SUMMARY_KEYS))
     for (const [name, loc] of Object.entries(LOCALES)) {
       for (const s of TEMPLATED) {
-        expect(placeholders(at(loc, s.key) as string), `${name} ${s.key}`).toEqual(sorted(Object.keys(s.label_args ?? {})))
+        const texts = forms(loc, s.key)
+        // i18next picks a plural form only when the row passes a `count`, and
+        // a missing form renders the raw key at that count.
+        if (typeof at(loc, s.key) === 'string') expect(texts.length, `${name} ${s.key}`).toBe(1)
+        else {
+          expect(texts.length, `${name} ${s.key} needs _one and _other`).toBe(2)
+          expect(Object.keys(s.label_args ?? {}), `${name} ${s.key}`).toContain('count')
+        }
+        for (const text of texts) {
+          expect(placeholders(text), `${name} ${s.key}`).toEqual(sorted(Object.keys(s.label_args ?? {})))
+        }
       }
     }
+  })
+  // Rendered the way the History panel renders a row, `t(label_key, label_args)`.
+  it('names one clip in the singular in en-US, and still resolves in zh-CN', async () => {
+    const i18n = i18next.createInstance()
+    await i18n.init({ resources: { 'en-US': { translation: en }, 'zh-CN': { translation: zh } }, lng: 'en-US', interpolation: { escapeValue: false } })
+    const counted = TEMPLATED.filter((s) => s.label_args && 'count' in s.label_args)
+    expect(counted.length).toBeGreaterThan(0)
+    const one = (lng: string) => counted.map((s) => i18n.getFixedT(lng)(s.key, { ...s.label_args, count: 1 }))
+    expect(one('en-US').filter((text) => !/\b1 /.test(text) || /\bclips\b|\(s\)/.test(text))).toEqual([])
+    expect(one('zh-CN').filter((text) => !/\b1 /.test(text) || text.startsWith('history.'))).toEqual([])
   })
   // `satisfies` keeps the table's literal types, so the compiler already proves no
   // static entry carries `label_args`; what it can't see is a placeholder someone

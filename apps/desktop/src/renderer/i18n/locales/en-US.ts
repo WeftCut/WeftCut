@@ -3441,20 +3441,26 @@ const enUS = {
     initial: "Initial",
     layer: {
       add: "Added clip",
-      add_multi: "Added {{count}} clips",
+      add_multi_one: "Added {{count}} clip",
+      add_multi_other: "Added {{count}} clips",
       paste: "Pasted clip",
       duplicate: "Duplicated clip",
-      paste_multi: "Duplicated {{count}} clips",
-      enabled_multi: "Enabled {{count}} clips",
-      disabled_multi: "Disabled {{count}} clips",
+      paste_multi_one: "Duplicated {{count}} clip",
+      paste_multi_other: "Duplicated {{count}} clips",
+      enabled_multi_one: "Enabled {{count}} clip",
+      enabled_multi_other: "Enabled {{count}} clips",
+      disabled_multi_one: "Disabled {{count}} clip",
+      disabled_multi_other: "Disabled {{count}} clips",
       move: "Moved clip",
       shift: "Shifted clips",
       move_to_new_track: "Moved to a new track",
       // The named form wins whenever the destination carries a stored label;
       // the unnamed one covers a derived `Group N` and the root, neither of
       // which main can name.
-      move_to_composition: "Moved {{count}} clips to {{composition}}",
-      move_to_composition_unnamed: "Moved {{count}} clips elsewhere",
+      move_to_composition_one: "Moved {{count}} clip to {{composition}}",
+      move_to_composition_other: "Moved {{count}} clips to {{composition}}",
+      move_to_composition_unnamed_one: "Moved {{count}} clip elsewhere",
+      move_to_composition_unnamed_other: "Moved {{count}} clips elsewhere",
       restack: "Restacked clip",
       trim: "Trimmed clip",
       split: "Split clip",
@@ -3512,8 +3518,10 @@ const enUS = {
       remove_members: "Removed link members",
     },
     group: {
-      create: "Grouped {{count}} clips",
-      add_members: "Added {{count}} clips to Group",
+      create_one: "Grouped {{count}} clip",
+      create_other: "Grouped {{count}} clips",
+      add_members_one: "Added {{count}} clip to Group",
+      add_members_other: "Added {{count}} clips to Group",
       ungroup: "Ungrouped",
       rename: "Renamed Group",
     },
@@ -3521,8 +3529,8 @@ const enUS = {
     caption: { restyle: "Restyled captions", correct: "Corrected caption text", merge: "Merged captions" },
     style: { restyle: "Restyled to the project style" },
     media: {
-      remove_cascade:
-        "Removed media {{media}} and {{count}} referencing clip(s)",
+      remove_cascade_one: "Removed media {{media}} and {{count}} referencing clip",
+      remove_cascade_other: "Removed media {{media}} and {{count}} referencing clips",
     },
     audio: { set_role_gain: "Set {{role}} role gain" },
     motif: {
