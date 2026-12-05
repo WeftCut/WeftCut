@@ -35,12 +35,46 @@ describe("AppNumberField", () => {
     // a raw el.blur()): exercises Base UI's inputBlur commit path.
     await userEvent.click(document.body);
     expect(onCommit).toHaveBeenCalledWith(12);
-    // (Enter-to-commit also goes through onValueCommitted, but jsdom doesn't
-    // drive Base UI's keyboard commit path.)
   });
 
-  // Real timers wherever a blur commits: fake ones do not drive Base UI's
-  // inputBlur commit. The debounce's length is tuning; these tests wait for its commit.
+  it("commits the typed value on Enter at once, and neither the debounce nor the blur after it commits again", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const onCommit = vi.fn();
+      const onBlur = vi.fn();
+      render(<AppNumberField value={0} onValueChange={() => {}} onCommit={onCommit} onBlur={onBlur} ariaLabel="x" />);
+      const input = screen.getByLabelText("x") as HTMLInputElement;
+      input.focus();
+      fireEvent.change(input, { target: { value: "12" } });
+      expect(onCommit).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(onCommit).toHaveBeenCalledWith(12);
+
+      act(() => { vi.runOnlyPendingTimers(); });
+      act(() => { input.blur(); });
+      // The blur reached the input's handlers, Base UI's commit among them.
+      expect(onBlur).toHaveBeenCalled();
+      expect(onCommit).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("commits nothing on Enter when nothing was typed", () => {
+    const onCommit = vi.fn();
+    // A stored value finer than the displayed text: committing the text would
+    // round it.
+    render(<AppNumberField value={10.373737373737374} onValueChange={() => {}} onCommit={onCommit} ariaLabel="x" />);
+    const input = screen.getByLabelText("x");
+    input.focus();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  // Real timers wherever userEvent drives the blur: its click does not run on
+  // a fake clock (a direct `blur()` does, as the Enter test above shows). The
+  // debounce's length is tuning; these tests wait for its commit.
   const committed = (onCommit: ReturnType<typeof vi.fn>, value: number) =>
     vi.waitFor(() => expect(onCommit).toHaveBeenCalledWith(value), { timeout: 10_000 });
 

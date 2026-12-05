@@ -10,7 +10,7 @@
 // convention in this folder, and the real `../i18n` — so a missing translation
 // surfaces as a raw `property_panel.*` key in a query instead of passing.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "../i18n";
 import type { LayerSummary, TrackSummary } from "../ipc";
@@ -303,21 +303,31 @@ describe("Text box extents", () => {
     expect(within(fixed.section).getByLabelText("Box height")).toHaveProperty("disabled", false);
   });
 
-  it("shows the committed extents and commits an edit on Enter", async () => {
-    const user = userEvent.setup();
+  it("shows the committed extents and commits a typed edit on Enter, once", () => {
     installProbe({ natural: { w: 600, h: 200 } });
     const { section } = renderTextPanel({ box_w: 600, box_h: 200 });
     const width = within(section).getByLabelText("Box width") as HTMLInputElement;
     expect(width.value).toBe("600");
 
-    await user.click(width);
-    await user.keyboard("{ArrowUp}");
-    await waitFor(() => expect(width.value).toBe("601"));
-    await user.keyboard("{Enter}");
+    // On a fake clock the typing debounce never fires, so only Enter can commit.
+    // fireEvent, not userEvent: RTL's async wrapper waits on a faked setTimeout(0).
+    vi.useFakeTimers();
+    try {
+      width.focus();
+      fireEvent.change(width, { target: { value: "650" } });
+      expect(width.value).toBe("650");
+      expect(updateLayerParams).not.toHaveBeenCalled();
 
-    await vi.waitFor(() =>
-      expect(updateLayerParams).toHaveBeenCalledWith("layer-t1", { kind: "Text", box_w: 601 }),
-    );
+      fireEvent.keyDown(width, { key: "Enter" });
+      expect(updateLayerParams).toHaveBeenCalledWith("layer-t1", { kind: "Text", box_w: 650 });
+
+      // One edit is one undo entry: the debounce Enter superseded does not
+      // commit it a second time.
+      act(() => { vi.runOnlyPendingTimers(); });
+      expect(updateLayerParams).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not resync a focused extent from a round trip landing mid-edit", async () => {
