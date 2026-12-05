@@ -2044,8 +2044,9 @@ const enUS = {
     failed_prepare:
       "Couldn't prepare {{labels}} for export — the file may be corrupt or unsupported. Re-import it and try again.",
     failed_audio_fx:
-      'audio effect "{{effect}}" on "{{layer}}": {{message}}',
-    failed_audio_fx_chain: 'audio effects on "{{layer}}": {{message}}',
+      "Couldn't apply the audio effect “{{effect}}” on “{{layer}}”. Retry on the clip's effect or change its settings, then export again.",
+    failed_audio_fx_chain:
+      "Couldn't apply the audio effects on “{{layer}}”. Retry on the clip's effect or change its settings, then export again.",
     no_video_material:
       "No video to export: the selected range has no visible clips.",
     no_audio_material:
@@ -2657,7 +2658,11 @@ const enUS = {
       region_offscreen: "The sample region falls outside the part of the media this clip plays.",
       status: {
         pending: "Processing…",
-        failed: "Failed: {{error}}",
+        failed_conform:
+          "Couldn't read this clip's audio — the file may be missing, corrupt or unsupported. Check the file, then retry.",
+        failed_bake:
+          "Couldn't apply this effect. Retry, or change its settings.",
+        retry: "Retry",
       },
     },
     audio_denoise: {

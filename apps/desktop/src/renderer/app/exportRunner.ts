@@ -200,10 +200,14 @@ export function createExportRunner(deps: {
           const descriptor = getAudioEffect(kind);
           return descriptor ? t(descriptor.nameI18nKey) : kind;
         },
-        failureDetail: ({ effect, layer, message }) =>
-          effect === null
-            ? t("export.failed_audio_fx_chain", { layer, message })
-            : t("export.failed_audio_fx", { effect, layer, message }),
+        // An unreadable source normally fails the conform gate ahead of this
+        // one; said here it is the same fact, so it gets the same sentence.
+        failureDetail: ({ effect, layer, cause }) =>
+          cause === "conform"
+            ? t("export.failed_prepare", { labels: layer })
+            : effect === null
+              ? t("export.failed_audio_fx_chain", { layer })
+              : t("export.failed_audio_fx", { effect, layer }),
         onWaiting: (labels) => {
           const ctrl = exportController;
           setExportState({

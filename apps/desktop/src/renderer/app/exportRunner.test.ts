@@ -173,10 +173,24 @@ const DENOISE_FAILED = {
       layer_id: "layer-vo",
       effect_id: "effect-1",
       kind: "audio.denoise",
+      cause: "bake",
       error: "ffmpeg exited 1",
     },
   ],
 };
+/// The same clip failing one step earlier: its audio could not be read.
+const CONFORM_FAILED = {
+  waiting: [],
+  failed: [{ ...DENOISE_FAILED.failed[0]!, cause: "conform" }],
+};
+/// The export's error line for a failed audio effect: it names what a person
+/// can find (the clip, the effect), and never carries ffmpeg's own words.
+const fxFailure = (...names: string[]) => ({
+  kind: "error",
+  detail: expect.toSatisfy(
+    (d: string) => names.every((n) => d.includes(n)) && !d.includes("ffmpeg exited 1"),
+  ),
+});
 
 function summary(tracks: TrackSummary[]) {
   return summaryFixture({
@@ -466,14 +480,35 @@ describe("exportRunner", () => {
     });
 
     await waitFor(() => {
-      expect(result.current.exportState).toEqual({
-        kind: "error",
-        detail: 'audio effect "Denoise" on "vo.wav": ffmpeg exited 1',
-      });
+      expect(result.current.exportState).toEqual(fxFailure("Denoise", "vo.wav"));
     });
     // Failures never fall back to the raw conform (spec Decision 9): the mix
     // must not run at all.
     expect(bridge.log).not.toContain("invoke export_project_audio_only");
+  });
+
+  it("says a clip's audio could not be read in its own words, apart from a failed effect", async () => {
+    bridge.answers.set("project_summary", () =>
+      summary([track("track-a", "Audio", [AUDIO_LAYER])]),
+    );
+    const detailFor = async (answer: unknown): Promise<string> => {
+      bridge.answers.set("ensure_export_audio_fx", () => answer);
+      const { result, unmount } = mount();
+      await act(async () => {
+        await result.current.runExportWithSettings(
+          { ...DEFAULT_EXPORT_SETTINGS, includeVideo: false, includeAudio: true },
+          "/out/mix.m4a",
+        );
+      });
+      await waitFor(() => expect(result.current.exportState?.kind).toBe("error"));
+      const state = result.current.exportState as { detail: string };
+      unmount();
+      return state.detail;
+    };
+    const conform = await detailFor(CONFORM_FAILED);
+    expect(conform).toContain("vo.wav");
+    expect(conform).not.toContain("ffmpeg exited 1");
+    expect(conform).not.toBe(await detailFor(DENOISE_FAILED));
   });
 
   // A bake completing between the command and the registration would never be
@@ -530,10 +565,7 @@ describe("exportRunner", () => {
     });
 
     await waitFor(() => {
-      expect(result.current.exportState).toEqual({
-        kind: "error",
-        detail: 'audio effect "Denoise" on "vo.wav": ffmpeg exited 1',
-      });
+      expect(result.current.exportState).toEqual(fxFailure("Denoise", "vo.wav"));
     });
     expect(bridge.log).toContain("invoke ensure_export_audio_conform");
     expect(bridge.log).not.toContain("invoke export_video_sink_start");

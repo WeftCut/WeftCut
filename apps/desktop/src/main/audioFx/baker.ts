@@ -102,8 +102,14 @@ export interface AudioFxBaker {
    *  into the same `not_ready` a missing waveform answers). */
   resolveWaveformKey(key: string): string | null
   /** Eviction recovery: re-probe this layer's artifacts, drop whatever is gone,
-   *  and settle again. The one path that retries a failed signature. */
+   *  and settle again. The one path that retries a failed signature or a
+   *  failed conform of unchanged source. */
   reverify(layerId: string): Promise<void>
+  /** A native conform job ended (`media:job_complete`, error null, or
+   *  `media:job_error` of kind `conform`): the answer to the baker's ask for
+   *  that media. `ensure_conform` resolves once the job is queued, so this is
+   *  the only word of how it ended. */
+  conformJobEnded(mediaId: string, error: string | null): void
   /** Project open / switch: abort in-flight bakes, clear timers, rebuild from
    *  the current snapshot. */
   reset(): void
@@ -120,6 +126,9 @@ export interface AudioFxBaker {
 interface Desired {
   mediaId: string
   mediaHash: string
+  /** The source file, so a conform failure stands only for the file it was
+   *  made from: a relink to another path is worth asking again. */
+  mediaPath: string
   conformPath: string | null
   sig: string
   chain: EffectiveChain
@@ -141,6 +150,12 @@ interface Entry {
    *  otherwise re-run a failing ffmpeg on every keystroke). `reverify` is the
    *  deliberate retry. */
   failedSig: string | null
+}
+
+/// The source a conform was asked for: what a failure of that conform is about.
+interface ConformSource {
+  hash: string
+  path: string
 }
 
 interface BakeRun {
@@ -200,9 +215,17 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
   let disposed = false
   /** Live bakes by signature — the index that makes N layers one bake. */
   const bakes = new Map<string, BakeRun>()
-  /** Media whose conform we have already asked for, so two layers on one media
-   *  kick one job. Cleared the moment that conform is observed on disk. */
-  const conformAsked = new Set<string>()
+  /** Media whose conform we have asked for and native has not yet answered,
+   *  so two layers on one media kick one job. The job's end clears it
+   *  (`conformJobEnded`), and so does a usable conform seen on disk: a cached
+   *  conform answers `ensure_conform` with no job and no event at all. */
+  const conformAsked = new Map<string, ConformSource>()
+  /** Conforms native failed to make, with the error, per media. One stands
+   *  while the media names the same source, whatever the effect edits: those
+   *  mint new signatures but re-running the same ffmpeg on the same bytes
+   *  would fail the same way. A usable conform, `reverify`, or a reopen lifts
+   *  it. */
+  const conformFailures = new Map<string, ConformSource & { message: string }>()
   /** Peaks builds in flight, by destination — a settle that re-runs while one
    *  is running must not launch a second. */
   const peaksInFlight = new Map<string, number>()
@@ -233,6 +256,7 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
     return {
       mediaId: media.id,
       mediaHash: media.file_hash_blake3,
+      mediaPath: media.path_abs,
       conformPath: media.conform_path,
       sig: signature.sig,
       chain,
@@ -425,7 +449,7 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
       // the last good artifact keeps playing (spec Decision 9).
       patch(layerId, {
         pending: null,
-        error: { message: error ?? 'audio fx bake failed', effect_id: d.effectId, kind: d.kind },
+        error: { cause: 'bake', message: error ?? 'audio fx bake failed', effect_id: d.effectId, kind: d.kind },
       })
     }
   }
@@ -469,15 +493,39 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
     if (!active) return
     const startedIn = generation
     if (conformAsked.has(mediaId)) return
-    conformAsked.add(mediaId)
     const item: MediaItem | undefined = actor.snapshot().media_pool[mediaId]
     if (!item) return
+    conformAsked.set(mediaId, { hash: item.file_hash_blake3, path: item.path_abs })
     try {
       await backend.ensureConform(item)
     } catch (e) {
       if (!active || startedIn !== generation) return
-      conformAsked.delete(mediaId)
       console.warn(`[audio-fx] ensure_conform for ${mediaId} failed`, e)
+      // A refused ask is an answer too: asking again would be refused again.
+      conformEnded(mediaId, messageOf(e))
+    }
+  }
+
+  /// The failure standing for this desired's conform, or null. Only a failure
+  /// of the same bytes at the same path stands.
+  function conformFailureOf(d: Desired): string | null {
+    const failure = conformFailures.get(d.mediaId)
+    if (failure === undefined || failure.hash !== d.mediaHash || failure.path !== d.mediaPath) return null
+    return failure.message
+  }
+
+  /// Native's answer to our ask for `mediaId`'s conform. Settling every layer on
+  /// that media now publishes a failure, bakes from a conform that landed, or
+  /// asks once more when what landed is not usable.
+  function conformEnded(mediaId: string, error: string | null): void {
+    const asked = conformAsked.get(mediaId)
+    // Not our ask, or an answer already taken: singleflight followers of one
+    // job each report its end.
+    if (asked === undefined) return
+    conformAsked.delete(mediaId)
+    if (error !== null) conformFailures.set(mediaId, { ...asked, message: error })
+    for (const [layerId, entry] of entries) {
+      if (entry.desired?.mediaId === mediaId) void flushSettle(layerId)
     }
   }
 
@@ -521,13 +569,24 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
 
     if (d.conformPath === null || !conformCachedOk(fs, d.conformPath)) {
       // Nothing to bake FROM. Kicking the conform is the whole action: its
-      // derivatives broadcast re-enters this pipeline through the subscription.
+      // derivatives broadcast and its job's end re-enter this pipeline.
       supersede(layerId, d.sig)
-      patch(layerId, { pending: null })
+      const failed = conformFailureOf(d)
+      if (failed !== null) {
+        patch(layerId, {
+          pending: null,
+          error: { cause: 'conform', message: `audio conform failed: ${failed}`, effect_id: d.effectId, kind: d.kind },
+        })
+        return
+      }
+      // Any error still shown is a conform failure of a source the media no
+      // longer names: a bake failure under this signature returned above.
+      patch(layerId, { pending: null, error: null })
       await ensureConformOnce(d.mediaId)
       return
     }
     conformAsked.delete(d.mediaId)
+    conformFailures.delete(d.mediaId)
 
     if (conformCachedOk(fs, d.destPath)) {
       // Discovering the artifact is a read too, and mtime IS the disk-LRU
@@ -602,6 +661,7 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
     clearTimers()
     cancelAllBakes()
     conformAsked.clear()
+    conformFailures.clear()
     peaksInFlight.clear()
     for (const layerId of entries.keys()) {
       emit(AUDIO_FX_STATUS_EVENT, { layer_id: layerId, state: blankState() } satisfies AudioFxStatusEvent)
@@ -653,8 +713,8 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
         if (!entry || !d) continue
         if (entry.state.ready?.sig === d.sig) continue
         const error = entry.state.error
-        if (entry.failedSig === d.sig && error !== null) {
-          failed.push({ layer_id: layer.id, effect_id: error.effect_id, kind: error.kind, error: error.message })
+        if (error !== null && (entry.failedSig === d.sig || conformFailureOf(d) !== null)) {
+          failed.push({ layer_id: layer.id, effect_id: error.effect_id, kind: error.kind, cause: error.cause, error: error.message })
           continue
         }
         waiting.push(layer.id)
@@ -690,7 +750,13 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
       const project = actor.snapshot()
       const layer = findLayer(project, layerId)
       if (layer !== null) apply(project, layer)
+      if (entry.desired !== null) conformFailures.delete(entry.desired.mediaId)
       await flushSettle(layerId)
+    },
+
+    conformJobEnded(mediaId, error) {
+      if (!active) return
+      conformEnded(mediaId, error)
     },
 
     reset() {

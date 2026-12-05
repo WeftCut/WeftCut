@@ -81,7 +81,7 @@ describe("deriveStatus", () => {
   it("an unsatisfied desire with an error reads failed", () => {
     const s = state({
       desired_sig: SIG_B,
-      error: { message: "ffmpeg exited 1", effect_id: "E1", kind: "audio.denoise" },
+      error: { cause: "bake", message: "ffmpeg exited 1", effect_id: "E1", kind: "audio.denoise" },
     });
     expect(deriveStatus(s)).toBe("failed");
   });
@@ -100,7 +100,7 @@ describe("deriveStatus", () => {
     const s = state({
       desired_sig: SIG_A,
       ready: ready(SIG_A),
-      error: { message: "an earlier bake failed", effect_id: null, kind: null },
+      error: { cause: "bake", message: "an earlier bake failed", effect_id: null, kind: null },
     });
     expect(deriveStatus(s)).toBe("ready");
   });
@@ -118,7 +118,7 @@ describe("readyAudioPath", () => {
     const s = state({
       desired_sig: SIG_B,
       ready: ready(SIG_A),
-      error: { message: "boom", effect_id: null, kind: null },
+      error: { cause: "bake", message: "boom", effect_id: null, kind: null },
     });
     expect(readyAudioPath(s)).toBe(ready(SIG_A).audio_path);
   });

@@ -13,6 +13,7 @@
 import {
   AUDIO_FX_STATUS_EVENT,
   MEDIA_JOB_EVENTS,
+  type AudioFxFailureCause,
   type AudioFxStatusEvent,
   type EnsureExportAudioFxResult,
   type LayerFxState,
@@ -298,6 +299,7 @@ export class ExportAudioFxFailed extends Error {
     public readonly layerId: string,
     public readonly effectId: string | null,
     public readonly kind: string | null,
+    public readonly cause: AudioFxFailureCause,
     message: string,
   ) {
     super(message);
@@ -411,6 +413,7 @@ export function waitForAudioFx(
               id,
               error.effect_id,
               error.kind,
+              error.cause,
               error.message,
             ),
           );
@@ -449,11 +452,12 @@ export interface AudioFxGateDeps {
   /// One failure, already named — the translated sentence the status bar shows.
   /// `effect` is null when the failure belongs to the CHAIN rather than to one
   /// effect (a missing conform, an ffmpeg refusal of the composed graph): the
-  /// error says so instead of blaming an arbitrary card.
+  /// error says so instead of blaming an arbitrary card. The sentence is chosen
+  /// by `cause`; ffmpeg's own words stay on the effect card's tooltip.
   failureDetail: (parts: {
     effect: string | null;
     layer: string;
-    message: string;
+    cause: AudioFxFailureCause;
   }) => string;
   /// Show the "preparing" panel for these layers and hand back the signal its
   /// Cancel button aborts.
@@ -470,12 +474,12 @@ export async function runAudioFxGate(
   const detailFor = (f: {
     layer_id: string;
     kind: string | null;
-    error: string;
+    cause: AudioFxFailureCause;
   }): string =>
     deps.failureDetail({
       effect: deps.effectName(f.kind),
       layer: deps.layerName(f.layer_id),
-      message: f.error,
+      cause: f.cause,
     });
   const tracker = createAudioFxTracker(deps.listen);
   try {
@@ -500,7 +504,7 @@ export async function runAudioFxGate(
         detail: detailFor({
           layer_id: e.layerId,
           kind: e.kind,
-          error: e.message,
+          cause: e.cause,
         }),
       };
     }

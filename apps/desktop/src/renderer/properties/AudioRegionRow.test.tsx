@@ -3,20 +3,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-const { updateLayerParamTracks, logEmit } = vi.hoisted(() => ({
+const { updateLayerParamTracks, logEmit, audioFxReverify } = vi.hoisted(() => ({
+  audioFxReverify: vi.fn(async () => {}),
   updateLayerParamTracks: vi.fn(
     async (_layerId: string, _entries: [string, unknown][]) => {},
   ),
   logEmit: vi.fn(async () => {}),
 }));
-vi.mock("../ipc", () => ({ updateLayerParamTracks, logEmit }));
+vi.mock("../ipc", () => ({ updateLayerParamTracks, logEmit, audioFxReverify }));
 // `initReactI18next` is part of the mock because the real i18n singleton
 // (reached through errors/tryMutate's refusal copy) calls `.use()` on it at
-// import time. The `error` arm keeps the failed line's interpolation visible.
+// import time.
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (k: string, o?: { defaultValue?: string; error?: string }) =>
-      o?.error !== undefined ? `${k}:${o.error}` : (o?.defaultValue ?? k),
+    t: (k: string, o?: { defaultValue?: string }) => o?.defaultValue ?? k,
   }),
   initReactI18next: { type: "3rdParty", init: () => {} },
 }));
@@ -145,17 +145,50 @@ describe("AudioRegionRow state line", () => {
     expect(stateLine()).toBe("effects.audio.status.pending");
   });
 
-  it("names the failure, because a silent fallback is not what the user heard", () => {
+  const failed = (cause: "conform" | "bake") =>
     hydrate({
       L1: {
         desired_sig: SIG,
         ready: null,
         pending: null,
-        error: { message: "ffmpeg exited 1", effect_id: "E1", kind: "audio.denoise" },
+        error: { cause, message: "ffmpeg exited 1", effect_id: "E1", kind: "audio.denoise" },
       },
     });
+
+  // A silent fallback is not what the user heard, so a failure is said; it is
+  // said as what could not be done, with ffmpeg's words kept off the line.
+  it("says which step failed, and keeps the technical detail as the line's tooltip", () => {
+    failed("conform");
     renderRow(denoise({ inUs: 2_200_000, outUs: 3_000_000 }));
-    expect(stateLine()).toBe("effects.audio.status.failed:ffmpeg exited 1");
+    expect(stateLine()).toBe("effects.audio.status.failed_conform");
+    expect(screen.getByTestId("audio-region-state").getAttribute("title")).toBe("ffmpeg exited 1");
+    cleanup();
+    failed("bake");
+    renderRow(denoise({ inUs: 2_200_000, outUs: 3_000_000 }));
+    expect(stateLine()).toBe("effects.audio.status.failed_bake");
+  });
+
+  it("offers Retry on a failure, which asks the baker for another attempt at this clip", () => {
+    failed("conform");
+    renderRow(denoise({ inUs: 2_200_000, outUs: 3_000_000 }));
+    fireEvent.click(screen.getByTestId("audio-region-retry"));
+    expect(audioFxReverify).toHaveBeenCalledTimes(1);
+    expect(audioFxReverify).toHaveBeenCalledWith("L1");
+  });
+
+  it("offers no Retry while a bake runs, when it is ready, or for a region problem", () => {
+    hydrate({ L1: { desired_sig: SIG, ready: null, pending: SIG, error: null } });
+    renderRow(denoise({ inUs: 2_200_000, outUs: 3_000_000 }));
+    expect(screen.queryByTestId("audio-region-retry")).toBeNull();
+    cleanup();
+    readyFx();
+    renderRow(denoise({ inUs: 2_200_000, outUs: 3_000_000 }));
+    expect(screen.queryByTestId("audio-region-retry")).toBeNull();
+    cleanup();
+    // The region outranks a published failure: Retry would bake nothing.
+    failed("bake");
+    renderRow(denoise());
+    expect(screen.queryByTestId("audio-region-retry")).toBeNull();
   });
 
   // An incomplete region keeps the effect out of the chain entirely, so any

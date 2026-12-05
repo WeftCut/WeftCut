@@ -113,6 +113,7 @@ export {
   parseFxWaveformKey,
 } from "../../shared/audioEffects/status";
 export type {
+  AudioFxFailureCause,
   AudioFxSnapshot,
   AudioFxStatusEvent,
   EnsureExportAudioFxResult,
@@ -2805,8 +2806,9 @@ export async function ensureExportAudioFx(range: {
   });
 }
 
-/// Tell the baker that an artifact it published as ready is gone (a waveform
-/// read came back `not_ready`), so it re-checks the disk and re-bakes. The
+/// Ask the baker for another attempt at a layer's chain: a waveform read found
+/// a ready artifact gone (`not_ready`), or the effect card's Retry was pressed
+/// on a failure. It re-checks the disk, drops the failure and bakes again. The
 /// answer arrives as an `AUDIO_FX_STATUS_EVENT` push, not as a return value.
 export async function audioFxReverify(layerId: string): Promise<void> {
   await invoke<null>("audio_fx_reverify", { layerId });

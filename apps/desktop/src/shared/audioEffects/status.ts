@@ -19,11 +19,19 @@ export interface AudioFxReady {
   peaks_path: string | null;
 }
 
-/// Why a bake failed. `effect_id` / `kind` are null when the failure belongs to
+/// Which step failed, for the sentence a person reads: `conform`, the clip's
+/// audio could not be read from its source, so there was nothing to bake from;
+/// `bake`, the effect chain's own run failed.
+export type AudioFxFailureCause = "conform" | "bake";
+
+/// Why a bake failed. `cause` picks the sentence shown; `message` is the
+/// technical detail (ffmpeg's own words), for a tooltip, never the sentence.
+/// `effect_id` / `kind` are null when the failure belongs to
 /// the chain as a whole (a missing conform, an ffmpeg refusal of the composed
 /// graph) rather than to one effect — the export error says so instead of
 /// blaming an arbitrary card.
 export interface AudioFxError {
+  cause: AudioFxFailureCause;
   message: string;
   effect_id: string | null;
   kind: string | null;
@@ -65,6 +73,7 @@ export interface EnsureExportAudioFxResult {
     layer_id: string;
     effect_id: string | null;
     kind: string | null;
+    cause: AudioFxFailureCause;
     error: string;
   }>;
 }
