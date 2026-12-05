@@ -503,6 +503,13 @@ describe("chip two-edge drag (spec D6)", () => {
 });
 
 describe("cut context menu", () => {
+  /// The menu's one transition row. Its nine alternatives live in the submenu
+  /// a click on it opens.
+  const addTransitionRow = () => screen.findByRole("menuitem", { name: "Add transition" });
+  async function openAddTransition() {
+    fireEvent.click(await addTransitionRow());
+  }
+
   it("right-click near the seam offers Add transition; crossfade dispatches with the frame-snapped 1s default", async () => {
     const onMutated = vi.fn().mockResolvedValue(undefined);
     const { getByText } = renderTimeline({ onMutated });
@@ -511,9 +518,16 @@ describe("cut context menu", () => {
     // Seam at 2s = 160px at 80 px/s (canvas rect is 0 in jsdom).
     fireEvent.contextMenu(blockA, { clientX: 160, clientY: 30 });
 
-    const crossfadeItem = await screen.findByText("Add crossfade");
-    expect(screen.getByText("Add wipe · Left")).toBeTruthy();
-    expect(screen.getByText("Add slide · Down")).toBeTruthy();
+    // One row in the clip's menu; the alternatives only once it is opened.
+    await addTransitionRow();
+    expect(screen.queryByRole("menuitem", { name: "Crossfade" })).toBeNull();
+    await openAddTransition();
+    const crossfadeItem = await screen.findByRole("menuitem", { name: "Crossfade" });
+    for (const kind of ["Wipe", "Slide"]) {
+      for (const direction of ["Left", "Right", "Up", "Down"]) {
+        expect(screen.getByRole("menuitem", { name: `${kind} · ${direction}` })).toBeTruthy();
+      }
+    }
 
     fireEvent.click(crossfadeItem);
     await waitFor(() => {
@@ -532,7 +546,8 @@ describe("cut context menu", () => {
     const blockA = getByText("Clip A").closest(".timeline-layer") as HTMLElement;
     fireEvent.contextMenu(blockA, { clientX: 160, clientY: 30 });
 
-    fireEvent.click(await screen.findByText("Add wipe · Up"));
+    await openAddTransition();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Wipe · Up" }));
     await waitFor(() => {
       expect(ipcMocks.addTransition).toHaveBeenCalledWith(
         expect.objectContaining({ kind: "Wipe", direction: "up" }),
@@ -548,7 +563,7 @@ describe("cut context menu", () => {
     fireEvent.contextMenu(blockA, { clientX: 80, clientY: 30 });
 
     await screen.findByText("Rename"); // menu is open
-    expect(screen.queryByText("Add crossfade")).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Add transition" })).toBeNull();
   });
 
   it("a seam whose participant is too short for the default duration offers no Add transition entries", async () => {
@@ -567,7 +582,7 @@ describe("cut context menu", () => {
     fireEvent.contextMenu(blockB, { clientX: 40, clientY: 30 });
 
     await screen.findByText("Rename"); // menu is open
-    expect(screen.queryByText("Add crossfade")).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Add transition" })).toBeNull();
     expect(ipcMocks.addTransition).not.toHaveBeenCalled();
   });
 
@@ -584,7 +599,8 @@ describe("cut context menu", () => {
     const blockA = getByText("Clip A").closest(".timeline-layer") as HTMLElement;
     fireEvent.contextMenu(blockA, { clientX: 160, clientY: 30 });
 
-    fireEvent.click(await screen.findByText("Add crossfade"));
+    await openAddTransition();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Crossfade" }));
     await waitFor(() => {
       expect(ipcMocks.logEmit).toHaveBeenCalledWith(
         expect.objectContaining({

@@ -103,8 +103,8 @@ export function TransitionsPanel({
   const { t } = useTranslation();
   const hasCut = useHasTransitionCut();
 
-  // Full "Add wipe · Left" phrasing — the cut context menu's own entry keys,
-  // reused so the two surfaces name one action identically.
+  // Full "Add wipe · Left" phrasing: a card has no parent row to say "add",
+  // unlike the cut context menu's *Add transition ›* rows.
   const cardLabel = (card: TransitionCard): string => {
     if (card.kind === "Crossfade") return t("timeline.add_transition_crossfade");
     const direction = t(`transitions.direction_${card.direction}`);
