@@ -334,7 +334,33 @@ describe("both cut finders leave room for the outgoing clip's incoming transitio
     });
     it(`${name}: a transition elsewhere on the lane takes nothing from the pair`, () => {
       const l = lane(1_000_000);
-      expect(find({ ...l, transitions: [crossfade("bx", "b", "x", 1_500_000)] })).toEqual({ fromLayerId: "a", toLayerId: "b", cutUs: 2_500_000 });
+      expect(find({ ...l, transitions: [crossfade("qp", "q", "p", 1_500_000)] })).toEqual({ fromLayerId: "a", toLayerId: "b", cutUs: 2_500_000 });
+    });
+  }
+});
+
+// The incoming clip carries its own outgoing transition along, so the window
+// may take from it only what that transition leaves, or the clip after it
+// would land inside the outgoing clip. Lane: a | b (2 s, its window into c
+// 1.5 s or 1 s) | c, cut at 2 s.
+describe("both cut finders leave room for the incoming clip's outgoing transition", () => {
+  const a = visualLayer("a", 0, 2_000_000);
+  const b = visualLayer("b", 2_000_000, 4_000_000);
+  function lane(windowUs: number) {
+    const c = visualLayer("c", 4_000_000 - windowUs, 6_000_000 - windowUs);
+    return { layers: [a, b, c], transitions: [crossfade("bc", "b", "c", windowUs)] };
+  }
+  const finders = {
+    findCutNear: (l: ReturnType<typeof lane>) => findCutNear(l.layers, 2_000_000, 50_000, DUR_1S, l.transitions),
+    findNearestCut: (l: ReturnType<typeof lane>) => findNearestCut([track(l.layers)], 2_000_000, DUR_1S, l.transitions),
+  };
+
+  for (const [name, find] of Object.entries(finders)) {
+    it(`${name}: a cut whose incoming clip has less than the duration left beside its outgoing transition is not offered`, () => {
+      expect(find(lane(1_500_000))).toBeNull(); // 0.5 s left
+    });
+    it(`${name}: exactly the duration left is offered`, () => {
+      expect(find(lane(1_000_000))).toEqual({ fromLayerId: "a", toLayerId: "b", cutUs: 2_000_000 }); // 1 s left
     });
   }
 });

@@ -20,14 +20,19 @@ whenever the overlap was not born from extension.
 
 ## Decision
 
-- **Placement is the default.** `add_transition` moves the incoming layer (and
-  its link siblings, each on its own lattice) left by the frame-rounded
-  duration, measured backward from the cut. A shifted sibling that collides on
-  its lane bounces to a free lane, spawning one if needed, unless the same
-  commit authorizes its overlap with an audio transition (ADR 0177). The
-  vacated span stays a gap; nothing ripples implicitly. Extension exists only
-  behind an explicit `placement: 'extend'` and the chip's right edge — never a
-  default or a fallback.
+- **Placement is the default.** `add_transition` moves the incoming layer
+  left by the frame-rounded duration, measured backward from the cut,
+  together with every layer its links and outgoing transitions join to it,
+  followed until nothing new joins. A transition the incoming clip already
+  plays out of moves with it, re-measured where it lands, instead of
+  collapsing. A moved layer that plays no transition and collides on its lane
+  bounces to a free lane, spawning one if needed, unless the same commit
+  authorizes its overlap with an audio transition (ADR 0177); one that plays a
+  transition cannot change lanes, so its collision refuses. Layers not joined
+  to the incoming clip stay, and the vacated span stays a gap; nothing
+  ripples implicitly. Extension exists only behind an explicit
+  `placement: 'extend'` and the chip's right edge — never a default or a
+  fallback.
 - **`extended_us` records the borrow.** The transition stores how many µs of
   the outgoing tail it borrowed (0 for placement and pre-positioned adds, the
   full duration for an extend add), so the outgoing clip's cut end is always
@@ -53,16 +58,24 @@ whenever the overlap was not born from extension.
 - **The chip owns the window's edges.** Its left edge moves the incoming clip;
   its right edge is the outgoing clip's actual end. Bare participant edges are
   not grabbable inside the window; reconcile-on-commit stays the backstop.
-- **Refusals before any id is minted:** participants sharing a link
-  (`TransitionParticipantsShareLink`), a moved member crossing t = 0
-  (`NegativeLayerStart`), duration over `min(len_A, len_B)`, where a clip that
-  already plays a transition on its other edge counts only the length that
-  window leaves (`TransitionDurationOutOfRange`,
-  `shared/transitionRoom.ts`). `TransitionInsufficientHandle` applies to
-  extend paths only.
+- **Refusals before any id is minted:** layers that move with the incoming
+  clip reaching the outgoing one through a link
+  (`TransitionParticipantsShareLink`), a lock on any layer that would move, a
+  moved member crossing t = 0 (`NegativeLayerStart`), a transition into a
+  moved layer from one that stays (`TransitionDurationMismatch`), a moved
+  layer that plays a transition landing on another layer (`LayerOverlap`),
+  duration over
+  `min(len_A, len_B)`, where a clip that already plays a transition on its
+  other edge counts only the length that window leaves
+  (`TransitionDurationOutOfRange`, `shared/transitionRoom.ts`).
+  `TransitionInsufficientHandle` applies to extend paths only.
 
 ## Consequences
 
+- A chain of transitions survives being built in any order: adding A→B
+  after B→C carries C with B. A crossfade into one of the moving layers from
+  a layer that stays (such as sound already crossfading at the cut) would
+  break, so the add refuses instead.
 - Removal can refuse where it used to silently trim content.
 - Removal can delete a clip, the one made only of what the transition
   borrowed; one undo restores both.

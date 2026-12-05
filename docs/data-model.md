@@ -625,8 +625,8 @@ MCP tool error with a reason and, where useful, options).
 | An anchored marker's layer is in the same composition and has a source window (VideoClip / Audio / CompositionRef) | reject (`MarkerAnchorNotInComposition`, `MarkerAnchorLayerHasNoSourceWindow`); `src_us` is not range-checked |
 | Media and track references resolve | reject (`MissingMedia`, …) |
 | Link ids unique per composition; members in the same composition; a layer in ≤ 1 link; ≥ 2 members | reject (`DuplicateLinkId`, `LinkMemberMissing`, `LayerInMultipleLinks`, `LinkBelowMinSize`); a delete or member removal dissolves a link below two first |
-| Transition participants do not share a link | refused at `add_transition` (`TransitionParticipantsShareLink`): placement moves the incoming layer's link siblings, so the overlap would never open |
-| An audio transition never moves picture | refused at `add_transition` / `update_transition` (`AudioTransitionMovesPicture`) when the incoming layer's move carries a visual link sibling; `remove_transition` moves the incoming audio to a free lane instead (ADR 0177) |
+| Transition participants do not share a link | refused at `add_transition` (`TransitionParticipantsShareLink`): placement moves what the incoming layer's links and transitions join to it, so a link reaching the outgoing layer would never let the overlap open |
+| An audio transition never moves picture | refused at `add_transition` / `update_transition` (`AudioTransitionMovesPicture`) when the incoming layer's move carries a visual layer; `remove_transition` moves the incoming audio to a free lane instead (ADR 0177) |
 | `crop` valid; `graphic_role` valid; `frame_interpolation` is `FrameSampling` | `InvalidArgument` |
 | Keyframe `t_us` outside `[0, duration]` | allowed |
 

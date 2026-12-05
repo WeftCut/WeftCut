@@ -3,11 +3,13 @@ import { addTime, multiplyTime, exactTime, approximateTime } from '../../../rend
 import type { Composition, Layer, Project, Transition, Uuid } from '../model'
 import type { IdGen } from '../ids'
 import { CommandFailure } from '../errors'
-import { frameIndexRound, timeUsAtFrame, travelBy, travelOnGrid, type Travel } from '../snap'
+import { frameIndexRound, layerOverlapClass, timeUsAtFrame, travelBy, travelOnGrid, type Travel } from '../snap'
+import { layerEditLock } from '../../../shared/layerLocks'
 import { applyDurationAutofit, checkLayerEditable, hasSourceWindow, locateLayerIn, pickFreeOverlayTrack, requireLayer, sourceDurationUs } from './helpers'
 import { applyAddTrack } from './add'
 import { overlapPlacementMaxUs, roomForWindowUs } from '../../../shared/transitionRoom'
 import { applyDeleteLayer } from './delete'
+import { applySweep } from './ripple'
 import { checkLinkLock, linkedAudioPartner, linkSiblingsExcluding, indexLinks } from './links'
 
 // ── Geometry vocabulary (ADR 0048 — extended_us provenance and inverse-op routing) ──
@@ -109,7 +111,7 @@ function wholeFrameDurationUs(c: Composition, cutUs: number, requestedUs: number
  *  add/update/remove all retime, borrow, or re-authorize rendering on the
  *  participants' shared lane, and a kind-only patch is no exception — locked
  *  means untouchable, not merely un-retimable. Linked siblings on OTHER lanes
- *  keep their own gate (checkLinkLock via incomingMoveSet). */
+ *  keep their own gate (incomingRun). */
 function checkTransitionTrackLock(c: Composition, trackIdx: number): void {
   if (c.tracks[trackIdx].locked)
     throw new CommandFailure({ error: 'TrackLocked', track: c.tracks[trackIdx].id })
@@ -136,7 +138,7 @@ function checkAudioKind(from: Layer, kind: Transition['kind']): void {
 }
 
 /** An audio transition never moves picture (ADR 0177): refuses when the
- *  incoming layer's move set carries a visual link sibling. */
+ *  incoming layer's move carries a visual layer. */
 function refuseMovingPicture(c: Composition, moveSet: readonly Uuid[]): void {
   for (const id of moveSet) {
     const layer = locateLayerIn(c, id)?.layer
@@ -159,7 +161,8 @@ function shiftedSpans(c: Composition, memberIds: readonly Uuid[], travel: Travel
   )
 }
 
-/** Move a moving set (the incoming layer + its link siblings) by ONE travel,
+/** Move update's and remove's run (the incoming layer + its link siblings, no
+ *  transition between them to re-measure) by ONE travel,
  *  stated from the incoming layer's start, every member moving by the same whole
  *  frames, and re-insert each at its track's sorted position — the
  *  applyMoveLayer discipline verbatim.
@@ -186,14 +189,97 @@ function shiftLayerSet(c: Composition, memberIds: readonly Uuid[], travel: Trave
   }
 }
 
-/** The moving set for the incoming layer's shift: B + its link siblings, with
- *  the link-lock check up front (before ANY mutation, so a plain-object caller
- *  sees a clean refusal too — inside commit the discarded draft makes ordering
- *  moot, but the mutation tests run on plain objects). */
-function incomingMoveSet(c: Composition, toLayer: Uuid): Uuid[] {
-  const siblings = linkSiblingsExcluding(c, toLayer)
-  if (siblings.length > 0) checkLinkLock(c, toLayer, [toLayer, ...siblings])
-  return [toLayer, ...siblings]
+/** A run member and what joined it: `by` is the member it was reached from
+ *  (null for the incoming layer), `link` the link they share, or null when
+ *  `by` plays a transition into it. */
+interface RunMember { id: Uuid; by: Uuid | null; link: Uuid | null }
+
+/** The run: what a move of the incoming layer `toLayer` carries, the incoming
+ *  layer first. For update and remove (`outgoing` null) it is the incoming
+ *  layer's link; a transition the move breaks is reconcile's drop there (see
+ *  applyUpdateTransition). For an add (`outgoing` given), every member's link
+ *  siblings join and so does the layer each member plays a transition into,
+ *  until nothing new joins (ADR 0048). Downstream only: a transition into a
+ *  member never joins its outgoing layer. Derived per edit from `links` and
+ *  `transitions`; nothing stores it.
+ *
+ *  Refuses before any write, so a plain-object caller sees a clean refusal
+ *  too: a run reaching the add's own outgoing layer could never open the
+ *  overlap (TransitionParticipantsShareLink); then a lock on any member, a
+ *  member joined by a link answering as that link's (checkLinkLock) and one
+ *  joined by a transition as its own. */
+function incomingRun(c: Composition, toLayer: Uuid, outgoing: Uuid | null): Uuid[] {
+  const linkOf = indexLinks(c.links)
+  const joined = new Map<Uuid, RunMember>([[toLayer, { id: toLayer, by: null, link: null }]])
+  const queue = [toLayer]
+  const join = (id: Uuid, by: Uuid, link: Uuid | null) => {
+    if (joined.has(id)) return
+    joined.set(id, { id, by, link })
+    queue.push(id)
+  }
+  for (let i = 0; i < queue.length; i++) {
+    const id = queue[i]
+    for (const sibling of linkSiblingsExcluding(c, id)) join(sibling, id, linkOf.get(id)!)
+    if (outgoing !== null) for (const t of c.transitions) if (t.from_layer === id) join(t.to_layer, id, null)
+  }
+  const reached = outgoing !== null ? joined.get(outgoing) : undefined
+  if (reached) {
+    // Named by the link that pulled it in: a transition's incoming layer
+    // starts no earlier than its outgoing one, and the outgoing layer starts
+    // before the incoming one, so transitions alone never lead back to it.
+    let m = reached
+    while (m.link === null && m.by !== null) m = joined.get(m.by)!
+    throw new CommandFailure({ error: 'TransitionParticipantsShareLink', from: m.id, to: m.by ?? toLayer })
+  }
+  for (const m of joined.values()) {
+    if (m.by === null) { if (linkOf.has(m.id)) checkLinkLock(c, m.id, [m.id]) }
+    else if (m.link !== null) checkLinkLock(c, m.by, [m.id])
+    else {
+      const loc = locateLayerIn(c, m.id)!
+      const lock = layerEditLock(loc.layer, loc.track)
+      if (lock === 'track') throw new CommandFailure({ error: 'TrackLocked', track: loc.track.id })
+      if (lock === 'layer') throw new CommandFailure({ error: 'LayerLocked', layer: m.id })
+    }
+  }
+  return queue
+}
+
+/** A transition into a run member from a layer outside the run: the member
+ *  moves and its partner stays, so the overlap changes and the transition no
+ *  longer matches it, whether the member still overlaps its partner or lands
+ *  clear of it. Refused as the transition reconcile would drop
+ *  (TransitionDurationMismatch, naming it), before any write. */
+function refuseBrokenIncoming(c: Composition, run: ReadonlySet<Uuid>, landings: ReadonlyMap<Uuid, { tStartUs: number; tEndUs: number }>): void {
+  for (const t of c.transitions) {
+    if (!run.has(t.to_layer) || run.has(t.from_layer)) continue
+    const from = locateLayerIn(c, t.from_layer)?.layer
+    const landed = landings.get(t.to_layer)
+    if (!from || !landed) continue
+    const overlap = Math.max(Math.min(from.t_end_us, landed.tEndUs) - Math.max(from.t_start_us, landed.tStartUs), 0)
+    throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationMismatch', transition: t.id, duration: t.duration_us, overlap } })
+  }
+}
+
+/** A run member that plays a transition keeps its lane, since a transition's
+ *  layers share one, so where it lands must be clear of every layer outside
+ *  the run in its overlap class. `authorized` names the one outside layer a
+ *  member may land over, because the new transition covers that overlap: the
+ *  incoming layer over the outgoing one, a crossing audio partner over its
+ *  outgoing partner. Refuses as commit's validate would (LayerOverlap), before
+ *  any write. */
+function refuseRunCollisions(c: Composition, staying: readonly Uuid[], run: ReadonlySet<Uuid>, landings: ReadonlyMap<Uuid, { tStartUs: number; tEndUs: number }>, authorized: ReadonlyMap<Uuid, Uuid>): void {
+  for (const id of staying) {
+    const loc = locateLayerIn(c, id)
+    const landed = landings.get(id)
+    if (!loc || !landed) continue
+    const cls = layerOverlapClass(loc.layer.params)
+    for (const other of loc.track.layers) {
+      if (run.has(other.id) || other.id === authorized.get(id) || layerOverlapClass(other.params) !== cls) continue
+      if (other.t_start_us < landed.tEndUs && landed.tStartUs < other.t_end_us)
+        throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'LayerOverlap', track: loc.track.id,
+          a: other.id, a_start: other.t_start_us, a_end: other.t_end_us, b: id, b_start: landed.tStartUs, b_end: landed.tEndUs } })
+    }
+  }
 }
 
 /** One sibling relocation performed by an overlap-placement add: `layer` left
@@ -203,17 +289,16 @@ function incomingMoveSet(c: Composition, toLayer: Uuid): Uuid[] {
  *  reference would be revoked) and into LogBus rows. */
 export interface TransitionBounce { layer: Uuid; from_track: Uuid; to_track: Uuid; spawned: boolean }
 
-/** Bounce pass for an overlap add's moved LINK SIBLINGS (no free lane, so
- *  make one: docs/features.md#track-placement). Runs AFTER the shift: a sibling
- *  whose lane now holds a NON-moving layer of its own overlap class (audio vs
- *  visual — the lane law) over its span moves to the first free overlay lane,
- *  spawning one when none exists. Members of the moving set never collide with
- *  each other (same delta, same relative order), so only non-movers are
- *  scanned. One sibling at a time against CURRENT state, so an earlier bounce's
- *  landing blocks a later one from claiming the same lane. `staying` never
- *  bounces: the incoming layer (an unauthorized overlap from ITS move is a
- *  whole-commit validate refusal) and a crossing audio partner, whose overlap
- *  its own audio transition authorizes. No pruneEmptiedTrack: the blocking layer
+/** Bounce pass for an overlap add's moved run members that play no
+ *  transition (no free lane, so make one: docs/features.md#track-placement).
+ *  Runs AFTER the shift: a member whose lane now holds a NON-moving layer of
+ *  its own overlap class (audio vs visual — the lane law) over its span moves
+ *  to the first free overlay lane, spawning one when none exists. Members of
+ *  the run never collide with each other (same delta, same relative order), so
+ *  only non-movers are scanned. One member at a time against CURRENT state, so
+ *  an earlier bounce's landing blocks a later one from claiming the same lane.
+ *  `staying` never bounces: the members that play a transition, whose landings
+ *  refuseRunCollisions has cleared. No pruneEmptiedTrack: the blocking layer
  *  that caused the bounce stays on the vacated lane, so a bounce can never
  *  empty it. */
 function bounceCollidingSiblings(p: Project, c: Composition, idGen: IdGen, memberIds: readonly Uuid[], staying: readonly Uuid[], out: TransitionBounce[]): void {
@@ -343,11 +428,14 @@ function settleAudioTransition(c: Composition, audio: Transition): void {
 /** add_transition. Both layers must live on the SAME track. Cases:
  *
  *  - exact-adjacent cut, `placement: 'overlap'` (the default): the incoming
- *    layer (and its link siblings) moves LEFT by the frame-rounded duration —
- *    both participants play exactly their trimmed ranges; `extended_us = 0`.
- *    Colliding shifted siblings bounce lanes (bounceCollidingSiblings); the
- *    vacated span stays a gap (no implicit ripple — closing a span is the
- *    explicit ripple delete's job, docs/features.md#ripple-delete).
+ *    layer moves LEFT by the frame-rounded duration with its run, everything
+ *    its links and outgoing transitions join to it (incomingRun) — both
+ *    participants play exactly their trimmed ranges; `extended_us = 0`. A
+ *    member that plays a transition keeps its lane and refuses a landing on
+ *    another layer (refuseRunCollisions); the others bounce lanes
+ *    (bounceCollidingSiblings). Layers outside the run stay, and the vacated
+ *    span stays a gap (no implicit ripple — closing a span is the explicit
+ *    ripple delete's job, docs/features.md#ripple-delete).
  *  - exact-adjacent cut, `placement: 'extend'`: the explicit tail borrow —
  *    pre-checked
  *    against the outgoing tail handle, positions untouched;
@@ -357,7 +445,7 @@ function settleAudioTransition(c: Composition, audio: Transition): void {
  *  - anything else: TransitionLayersNotAdjacent.
  *
  *  Two Audio layers take the same cases with Crossfade only, and an overlap
- *  placement whose move set carries picture is refused
+ *  placement whose run carries picture is refused
  *  (AudioTransitionMovesPicture). At an adjacent visual cut, `audio: 'linked'`
  *  also adds an audio transition between the participants' crossing audio
  *  partners (crossingAudioPartners), same duration and borrow, in the same
@@ -368,9 +456,10 @@ function settleAudioTransition(c: Composition, audio: Transition): void {
  *  TransitionLayersNotAdjacent / TransitionDurationOutOfRange, a window that
  *  would run past a participant or into the window it already plays on its
  *  other edge (shared/transitionRoom.ts) / the overlap branch's
- *  TransitionParticipantsShareLink,
- *  AudioTransitionMovesPicture, NegativeLayerStart and link-lock refusals burn
- *  no id); the transition ids are minted after them all but BEFORE commit's
+ *  TransitionParticipantsShareLink, lock refusals on any run member,
+ *  AudioTransitionMovesPicture, NegativeLayerStart, TransitionDurationMismatch
+ *  for a transition into the run from outside it, and LayerOverlap burn no
+ *  id); the transition ids are minted after them all but BEFORE commit's
  *  validate — a downstream ValidationFailed burns them (the keystone landmine).
  *  A bounce-spawned track id is minted before the transition id by design. */
 export function applyAddTransition(
@@ -434,38 +523,43 @@ export function applyAddTransition(
       const frames = requestedFrames(c, durationUs, 'duration_us')
       const newStartUs = timeUsAtFrame(frameIndexRound(fromEnd, num, den) - frames, num, den)
       durUs = fromEnd - newStartUs
-      // d ≤ overlapPlacementMaxUs: both participants must exist for the whole window
-      // (layer spans in µs; NO tail-handle check — no source material is touched).
-      // B moves into A, so A's share is what its own incoming window leaves:
-      // past that B would cross A's predecessor. This bound also keeps
-      // B.start′ ≥ A.start ≥ 0, so B itself can never cross t = 0 below.
-      // `transition: null` — refused before any id exists.
+      // d ≤ overlapPlacementMaxUs: each participant gives what the window on
+      // its other edge leaves (layer spans in µs; NO tail-handle check — no
+      // source material is touched). Past A's share B would cross A's
+      // predecessor; past B's, the layer B's outgoing window fades into would
+      // land inside A. This bound also keeps B.start′ ≥ A.start ≥ 0, so B
+      // itself can never cross t = 0 below. `transition: null` — refused
+      // before any id exists.
       const maxDur = overlapPlacementMaxUs(c.transitions, fromLayerObj, toLayerObj)
       if (durUs > maxDur)
         throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: null, duration: durUs } })
-      // Participants sharing a link: moving B would drag A along and the
-      // overlap never opens. Structured refusal, never a silent extend fallback.
-      const linkIdx = indexLinks(c.links)
-      const fromLink = linkIdx.get(fromLayer)
-      if (fromLink !== undefined && fromLink === linkIdx.get(toLayer))
-        throw new CommandFailure({ error: 'TransitionParticipantsShareLink', from: fromLayer, to: toLayer })
-      const moveSet = incomingMoveSet(c, toLayer) // link-lock refusal inside
-      if (audioPair) refuseMovingPicture(c, moveSet)
+      // A run reaching A would drag it along and the overlap never opens:
+      // refused inside, never a silent extend fallback; lock refusals too.
+      const run = incomingRun(c, toLayer, fromLayer)
+      if (audioPair) refuseMovingPicture(c, run)
       const travel = travelBy(toStart, -durUs)
-      // Zero-cross pre-check over the whole moving set, read off the landings
-      // shiftLayerSet will write: B cannot cross (see maxDur), but an
-      // earlier-starting link sibling can. Pre-mint and pre-mutation, like every
-      // refusal here.
-      const landings = shiftedSpans(c, moveSet, travel)
+      // Zero-cross pre-check over the whole run, read off the landings the
+      // move will write: B cannot cross (see maxDur), but an earlier-starting
+      // link sibling can. Pre-mint and pre-mutation, like every refusal here.
+      const landings = shiftedSpans(c, run, travel)
       for (const [id, { tStartUs }] of landings)
         if (tStartUs < 0)
           throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'NegativeLayerStart', layer: id, t_start: tStartUs } })
-      if (partners && !partnersCanCross(c, partners, new Set(moveSet), landings.get(partners.to.id), durUs)) partners = null
-      shiftLayerSet(c, moveSet, travel)
-      bounceCollidingSiblings(p, c, idGen, moveSet, partners ? [toLayer, partners.to.id] : [toLayer], bounces)
+      const members = new Set(run)
+      refuseBrokenIncoming(c, members, landings)
+      if (partners && !partnersCanCross(c, partners, members, landings.get(partners.to.id), durUs)) partners = null
+      const authorized = new Map([[toLayer, fromLayer]])
+      if (partners) authorized.set(partners.to.id, partners.from.id)
+      const staying = run.filter((id) => authorized.has(id) || c.transitions.some((t) => t.from_layer === id || t.to_layer === id))
+      refuseRunCollisions(c, staying, members, landings, authorized)
+      // The sweep, not shiftLayerSet: the run carries whole transitions, and at
+      // fractional rates the same frames of overlap measure a µs differently
+      // where they land; the sweep re-measures them or reconcile drops them.
+      applySweep(c, run.map((id) => ({ layer: id, track: locateLayerIn(c, id)!.track.id, t_start_us: landings.get(id)!.tStartUs, t_end_us: landings.get(id)!.tEndUs })))
+      bounceCollidingSiblings(p, c, idGen, run, staying, bounces)
       extendedUs = 0
     }
-    applyDurationAutofit(c) // both adjacent branches retime an edge (A.end grows / B's set moves)
+    applyDurationAutofit(c) // both adjacent branches retime an edge (A.end grows / B's run moves)
   } else {
     durUs = wholeFrameDurationUs(c, toStart, durationUs)
     if (curOverlap === durUs) { extendedUs = 0 /* pre-positioned; pure placement — overlap under BOTH placements; nothing moves, no autofit */ }
@@ -573,8 +667,8 @@ export function applyUpdateTransition(p: Project, transitionId: Uuid, patch: { d
     const endDelta = newEndUs - fromLayerObj.t_end_us
     const startDelta = newStartUs - toLayerObj.t_start_us
     if (endDelta !== 0 || startDelta !== 0) {
-      // Link-lock refusal before any write (see incomingMoveSet).
-      const moveSet = startDelta !== 0 ? incomingMoveSet(c, tr.to_layer) : []
+      // Link-lock refusal before any write (see incomingRun).
+      const moveSet = startDelta !== 0 ? incomingRun(c, tr.to_layer, null) : []
       if (audioPair) refuseMovingPicture(c, moveSet)
       if (endDelta > 0) {
         // e′ > e is the ONLY handle-consuming direction, so only it pre-checks.
@@ -690,7 +784,7 @@ export function applyRemoveTransition(p: Project, transitionId: Uuid, idGen: IdG
   // Stated from the incoming layer's start, the instant the restore names.
   const travel = travelBy(toLoc?.layer.t_start_us ?? 0, moveUs)
   if (toLoc && moveUs > 0) {
-    moveSet = incomingMoveSet(c, tr.to_layer)
+    moveSet = incomingRun(c, tr.to_layer, null)
     const shrunkFromEnd = fromLoc ? fromLoc.layer.t_end_us - tr.extended_us : null
     precheckRestoreCollision(c, moveSet, travel, tr.from_layer, shrunkFromEnd, linkedAudio)
   }

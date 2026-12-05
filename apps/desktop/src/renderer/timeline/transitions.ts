@@ -50,12 +50,12 @@ export interface TransitionCut {
 /// shares a boundary, so it naturally stops matching). `durationUs` is the
 /// duration the caller intends to apply: eligibility is `add_transition`'s
 /// own overlap-placement bound (`overlapPlacementMaxUs`, shared with it) — the
-/// incoming layer moves left by the duration, so it must exist for the whole
-/// window and the outgoing layer must have that much left beside the
-/// transition it already plays on its in-edge (`transitions`, the
-/// composition's); no tail-handle check, since no source material is touched
-/// (ADR 0048). A pair without room is simply not offered — prevention first,
-/// the mutation-layer refusal is the backstop. Audio layers never participate.
+/// incoming layer moves left by the duration, so each participant must have
+/// that much left beside the transition it already plays on its other edge
+/// (`transitions`, the composition's); no tail-handle check, since no source
+/// material is touched (ADR 0048). A pair without room is simply not offered —
+/// prevention first, the mutation-layer refusal is the backstop. Audio layers
+/// never participate.
 export function findCutNear(
   layers: readonly LayerSummary[],
   tUs: number,

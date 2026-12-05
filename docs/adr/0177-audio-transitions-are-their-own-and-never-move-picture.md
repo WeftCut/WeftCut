@@ -40,7 +40,8 @@ to crossfade.
   participant has an audio partner (resolved as pause detection resolves it:
   the linked Audio sharing the clip's media, else the link's only Audio) and
   the two partners abut at the cut on one track. The incoming partner then
-  stays on its lane. Otherwise the partners bounce as today. `add_transition`
+  stays on its lane. Otherwise the incoming partner moves as any other layer
+  the incoming clip carries (ADR 0048). `add_transition`
   takes `audio: 'linked' | 'none'`, default `'linked'`.
 - **An audio transition never moves picture.** An audio-only add or update
   whose placement would move a visual layer is refused
