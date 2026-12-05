@@ -837,6 +837,7 @@ const zhCN: Resources = {
     apply_no_cuts: "把阈值调低，或恢复一个已取消的切点——这个片段只有一个镜头",
     apply_no_discards: "先取消勾选想丢弃的镜头",
     apply_running: "已经有一个应用在执行",
+    apply_measuring: "镜头还在测量中",
     // 描述列的空状态。一个镜头没有描述是常态——这句话说清它处在哪种状态，
     // 而空白格会被读成一次永远没结束的加载。
     not_described: "未描述",
