@@ -522,15 +522,25 @@ describe('reconcile-on-commit: anchored markers follow their clip', () => {
     expect(asleep(actor.snapshot(), ids[0])).toBe(true)
   })
 
-  it('a split leaves the mark’s source in the RIGHT half, so the anchor — which rides the left half’s id — hibernates', () => {
+  it('a split whose right half shows the mark’s source hands the anchor to that half: the mark stays awake on its frame, and undo hands it back', () => {
     const { actor, clip, ids } = anchoredFixture()
     expect(actor.dispatch('split_layer', { layer: clip, at_t_us: 1_500_000, escape_link: false }).ok).toBe(true)
-    expect(root(actor.snapshot()).tracks[0].layers[0].id).toBe(clip) // left half keeps the id
-    expect(asleep(actor.snapshot(), ids[0])).toBe(true)
-    expect(markerAt(actor.snapshot(), ids[0])).toMatchObject({ t_us: 2_000_000, anchor: { layer: clip, src_us: 3_000_000 } })
-    expect(actor.dispatch('undo', {}).ok).toBe(true)
+    const [left, right] = root(actor.snapshot()).tracks[0].layers
+    expect(left.id).toBe(clip) // the left half keeps the id
     expect(asleep(actor.snapshot(), ids[0])).toBe(false)
-    expect(markerAt(actor.snapshot(), ids[0]).t_us).toBe(2_000_000)
+    expect(markerAt(actor.snapshot(), ids[0])).toMatchObject({ t_us: 2_000_000, anchor: { layer: right.id, src_us: 3_000_000 } })
+    expect(actor.dispatch('undo', {}).ok).toBe(true)
+    expect(markerAt(actor.snapshot(), ids[0])).toMatchObject({ t_us: 2_000_000, anchor: { layer: clip } })
+    expect(asleep(actor.snapshot(), ids[0])).toBe(false)
+  })
+
+  it('after a split, moving the half that shows the mark carries the mark with it', () => {
+    const { actor, aRoll, clip, ids } = anchoredFixture()
+    expect(actor.dispatch('split_layer', { layer: clip, at_t_us: 1_500_000, escape_link: false }).ok).toBe(true)
+    const right = root(actor.snapshot()).tracks[0].layers[1]
+    // The right half [1.5 s, 3 s) shows source [2.5 s, 4 s); the mark's 3 s is 0.5 s into it.
+    expect(actor.dispatch('move_layer', { layer: right.id, to_track: aRoll, t_start_us: 5_000_000 }).ok).toBe(true)
+    expect(markerAt(actor.snapshot(), ids[0]).t_us).toBe(5_500_000)
   })
 
   it('deleting a clip takes its anchored markers in the SAME commit, names them in the status log, and ONE undo restores both', () => {
