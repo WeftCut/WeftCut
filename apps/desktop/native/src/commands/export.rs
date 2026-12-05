@@ -93,9 +93,8 @@ pub async fn mux_export(
     .map_err(|e| format!("{e:#}"))
 }
 
-/// Export-readiness audio gate: media ids of audible in-window audio layers
-/// whose conform cache is absent/invalid, each with a conform job kicked.
-/// Selection mirrors the mix plan exactly (mute/solo/lock/window).
+/// Export-readiness audio gate: the media `conform_waiting_media` reports
+/// (the mix plan's own selection), each with a conform job kicked.
 pub async fn ensure_export_audio_conform(
     backend: &Backend,
     project: crate::state::Project,

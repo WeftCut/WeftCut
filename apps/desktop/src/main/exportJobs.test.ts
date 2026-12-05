@@ -390,6 +390,35 @@ it('cleans encoded streams owned by a crashed renderer before releasing admissio
   expect(s.jobs.isActive()).toBe(false);
 });
 
+it('removes the staging file publication leaves behind, and a failed job\'s staging file', async () => {
+  const s = await setup(); s.ready();
+  const fallback = s.native.getMockImplementation()!;
+  // Native publication hard-links the staging file to the output and leaves the
+  // staging name for finish to remove (`native/src/export/publication.rs`).
+  s.native.mockImplementation(async (channel: string, args: Record<string, unknown>) => {
+    if (channel !== 'export_publish_output') return fallback(channel, args);
+    await fs.link(String(args.staging), String(args.output)); return args.output;
+  });
+  const lastRun = () => s.send.mock.calls.filter(([event]) => event === 'export:run').at(-1)![1] as ExportRun;
+
+  const done = await s.jobs.start({});
+  const staging = lastRun().staging_path;
+  await fs.writeFile(staging, 'encoded');
+  const output = await s.jobs.publish(done.job_id, 'renderer');
+  expect(await fs.readFile(staging, 'utf8')).toBe('encoded');
+  await s.jobs.update(done.job_id, 'renderer', { state: 'completed' });
+  expect(s.jobs.status(done.job_id)?.state).toBe('completed');
+  await expect(fs.stat(staging)).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(await fs.readFile(output, 'utf8')).toBe('encoded');
+
+  const failed = await s.jobs.start({});
+  expect(lastRun().job_id).toBe(failed.job_id);
+  await fs.writeFile(lastRun().staging_path, 'partial');
+  await s.jobs.update(failed.job_id, 'renderer', { state: 'failed', error: { code: 'export_failed', message: 'encoder failed' } });
+  expect(s.jobs.status(failed.job_id)?.state).toBe('failed');
+  await expect(fs.stat(lastRun().staging_path)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
 it('uses the personal default for MCP options while keeping saved project settings first', async () => {
   const project = blankProject(() => crypto.randomUUID(), 'Preset project');
   Object.assign(rootComposition(project), { width: 1920, height: 1080, duration_us: 1_000_000 });
