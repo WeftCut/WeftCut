@@ -729,6 +729,60 @@ mod tests {
         assert_eq!(locked, unlocked, "locking must not change a retimed stem");
     }
 
+    /// Root, then `levels` nested Groups, the deepest empty: the walk reaches
+    /// it without rendering anything. Returns the project and its root id.
+    fn silent_chain(levels: usize, source: &Path) -> (Project, Uuid) {
+        let (mut project, root_id) = tone_group_project(source, true);
+        let template = project.compositions.get(&root_id).unwrap().clone();
+        let ids: Vec<Uuid> = (0..=levels).map(|_| Uuid::new_v4()).collect();
+        project.compositions = ids
+            .iter()
+            .enumerate()
+            .map(|(depth, &id)| {
+                let mut c = template.clone();
+                c.id = id;
+                match ids.get(depth + 1) {
+                    Some(&next) => {
+                        if let LayerParams::CompositionRef(r) = &mut c.tracks[0].layers[0].params {
+                            r.composition = next;
+                        }
+                    }
+                    None => c.tracks[0].layers.clear(),
+                }
+                (id, c)
+            })
+            .collect();
+        project.root_id = ids[0];
+        (project, ids[0])
+    }
+
+    /// The renderer's walk shares the mix plan's depth limit and its error:
+    /// a Group exactly at `MAX_COMPOSITION_DEPTH` is walked, one level deeper
+    /// is refused rather than rendered.
+    #[tokio::test]
+    async fn the_renderer_refuses_nesting_past_the_depth_limit() {
+        use crate::audio::mix::{PlanError, MAX_COMPOSITION_DEPTH};
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("tone.vconf");
+
+        let (at_limit, root) = silent_chain(MAX_COMPOSITION_DEPTH, &source);
+        prepare(&at_limit, root, &HashMap::new())
+            .await
+            .expect("a Group at the limit is walked");
+
+        let (past, root) = silent_chain(MAX_COMPOSITION_DEPTH + 1, &source);
+        let Err(refused) = prepare(&past, root, &HashMap::new()).await else {
+            panic!("one level past the limit was walked");
+        };
+        assert!(
+            matches!(
+                refused.downcast_ref::<PlanError>(),
+                Some(PlanError::NestingTooDeep)
+            ),
+            "{refused:#}"
+        );
+    }
+
     #[test]
     fn needed_ignores_muted_and_disabled_retimed_audio() {
         let dir = tempfile::tempdir().unwrap();

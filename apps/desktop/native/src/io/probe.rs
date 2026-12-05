@@ -675,10 +675,12 @@ mod tests {
         assert_eq!(meta.duration_us, Some(5_000_000));
     }
 
+    /// Streams without a `start_time` have no extent, so the duration falls
+    /// back to the longest of the format and stream durations. Streams with
+    /// an extent take the other branch: the duration runs from the earliest
+    /// stream start to the latest stream end.
     #[test]
-    fn longer_format_duration_wins_over_shorter_stream() {
-        // The reverse case — some containers carry trailing audio padding
-        // past the video stream. Take the longest, regardless of source.
+    fn without_a_stream_extent_a_longer_format_duration_wins() {
         let json = r#"{
             "format": { "duration": "8.500000" },
             "streams": [
