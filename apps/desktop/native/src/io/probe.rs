@@ -126,6 +126,23 @@ pub async fn probe_metadata_scoped(
     if !ffprobe_is_installed() {
         return Ok(MediaMetadata::default());
     }
+    Ok(raw_probe_scoped(path, cache).await?.into_metadata())
+}
+
+/// Where the first video stream ends, in the content time `duration_us` is
+/// measured in. `None` when ffprobe is missing or reports no duration for the
+/// stream (MKV/WebM carry it only at the format level).
+pub async fn probe_video_end_us_scoped(
+    path: &Path,
+    cache: &crate::cache::CacheLayout,
+) -> Result<Option<i64>> {
+    if !ffprobe_is_installed() {
+        return Ok(None);
+    }
+    Ok(raw_probe_scoped(path, cache).await?.video_end_us())
+}
+
+async fn raw_probe_scoped(path: &Path, cache: &crate::cache::CacheLayout) -> Result<RawProbe> {
     let mut command = FfmpegCommand::ffprobe(Bound::Timeout(PROBE_TIMEOUT));
     command
         .args([
@@ -148,7 +165,7 @@ pub async fn probe_metadata_scoped(
         "ffprobe failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    Ok(serde_json::from_slice::<RawProbe>(&output.stdout)?.into_metadata())
+    Ok(serde_json::from_slice::<RawProbe>(&output.stdout)?)
 }
 
 /// Seconds of source scanned to estimate the keyframe interval. A few
@@ -388,6 +405,30 @@ fn min_opt(a: Option<i64>, b: i64) -> Option<i64> {
 }
 
 impl RawProbe {
+    /// See `probe_video_end_us_scoped`. The video stream is the one
+    /// `into_metadata` describes: the first that is not cover art.
+    fn video_end_us(self) -> Option<i64> {
+        let (start, duration) = self.streams.iter().find_map(|stream| match stream {
+            RawStream::Video {
+                start_time,
+                duration,
+                disposition,
+                ..
+            } if disposition.attached_pic == 0 => Some((
+                start_time.as_deref().and_then(duration_seconds_to_us),
+                duration.as_deref().and_then(duration_seconds_to_us),
+            )),
+            _ => None,
+        })?;
+        let duration = duration?;
+        let content_start = self.into_metadata().start_pts_us;
+        let offset = match (start, content_start) {
+            (Some(start), Some(content_start)) => start - content_start,
+            _ => 0,
+        };
+        Some((offset + duration).max(0))
+    }
+
     fn into_metadata(self) -> MediaMetadata {
         let container_format = self.format.format_name;
         let format_start_us = self
@@ -720,6 +761,47 @@ mod tests {
         serde_json::from_str::<RawProbe>(json)
             .expect("probe JSON")
             .into_metadata()
+    }
+
+    #[test]
+    fn video_end_is_the_video_streams_not_the_longest_streams() {
+        // 10 s of picture, 14 s of sound, the picture starting 0.5 s in.
+        let json = r#"{
+            "format": { "start_time": "0.000000", "duration": "14.000000" },
+            "streams": [
+                { "codec_type": "video", "start_time": "0.500000", "duration": "10.000000" },
+                { "codec_type": "audio", "start_time": "0.000000", "duration": "14.000000" }
+            ]
+        }"#;
+        let probe = || serde_json::from_str::<RawProbe>(json).unwrap();
+        assert_eq!(probe().into_metadata().duration_us, Some(14_000_000));
+        assert_eq!(probe().video_end_us(), Some(10_500_000));
+    }
+
+    #[test]
+    fn video_end_is_in_content_time_and_skips_cover_art() {
+        // Every stream starts 1 s into the container; content time starts there.
+        let json = r#"{
+            "format": { "start_time": "1.000000", "duration": "15.000000" },
+            "streams": [
+                { "codec_type": "video", "start_time": "1.000000", "duration": "0.040000",
+                  "disposition": { "attached_pic": 1 } },
+                { "codec_type": "video", "start_time": "1.000000", "duration": "10.000000" },
+                { "codec_type": "audio", "start_time": "1.000000", "duration": "14.000000" }
+            ]
+        }"#;
+        let probe: RawProbe = serde_json::from_str(json).unwrap();
+        assert_eq!(probe.video_end_us(), Some(10_000_000));
+    }
+
+    #[test]
+    fn video_end_is_unknown_without_a_stream_duration() {
+        let json = r#"{
+            "format": { "format_name": "matroska,webm", "duration": "14.000000" },
+            "streams": [{ "codec_type": "video" }, { "codec_type": "audio" }]
+        }"#;
+        let probe: RawProbe = serde_json::from_str(json).unwrap();
+        assert_eq!(probe.video_end_us(), None);
     }
 
     /// Pins nearest-µs, not truncation: truncating drops this half-µs (→299674)
