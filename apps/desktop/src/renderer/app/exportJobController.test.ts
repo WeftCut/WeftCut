@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { TFunction } from 'i18next';
 import { createExportJobController } from './exportJobController';
+import i18n from '../i18n';
 
 const mock = vi.hoisted(() => ({
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
@@ -166,4 +167,23 @@ it('never reports a cancelled job\'s outcome against the next job', async () => 
   finishB();
   await vi.waitFor(() => expect(updatesFor('b')).toEqual(['completed']));
   await c.dispose();
+});
+
+// A UI export main refuses because a Motif cannot render fails before any run;
+// its `message` is the agent's wording, so the panel shows the locale's.
+it('shows a Motif refusal in the UI language, not the agent-facing message', async () => {
+  for (const lng of ['en-US', 'zh-CN']) {
+    const t = i18n.getFixedT(lng);
+    const onState = vi.fn();
+    mock.invoke.mockImplementation(async channel => channel === 'export_job_session' ? { root_id: 'root', generation: 0 } : undefined);
+    mock.summary.mockResolvedValue({ root_id: 'root' });
+    const c = createExportJobController({
+      proxyStateRef: { current: new Map() }, decodeProbeMemo: { current: new Map() }, t, onState, onBegin: vi.fn(),
+    });
+    await c.mount();
+    emit('export:status', { ...(job('m') as object), state: 'failed', error: { code: 'motif_unavailable', message: "Motif 'gone' is missing (no folder); a layer in the export uses it, so nothing was exported" } });
+    expect(i18n.exists('export.failed_motif_unavailable', { lng }), lng).toBe(true);
+    expect(onState.mock.calls.at(-1)![0], lng).toMatchObject({ kind: 'error', detail: t('export.failed_motif_unavailable') });
+    await c.dispose();
+  }
 });

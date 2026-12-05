@@ -1837,6 +1837,8 @@ const zhCN: Resources = {
       "无法应用“{{layer}}”上的音频效果“{{effect}}”。请在该片段的效果上重试或调整参数，然后重新导出。",
     failed_audio_fx_chain:
       "无法应用“{{layer}}”上的音频效果。请在该片段的效果上重试或调整参数，然后重新导出。",
+    failed_motif_unavailable:
+      "未导出任何内容：导出范围内有 Motif 无法渲染。打开“插入 > Motifs…”查看原因并修复，或删除使用它的片段。",
     no_video_material: "无可导出的视频：所选范围内没有可见片段。",
     no_audio_material: "无可导出的音频：所选范围内没有音频。",
     renderer_cannot_draw:

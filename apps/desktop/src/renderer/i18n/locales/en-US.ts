@@ -2054,6 +2054,8 @@ const enUS = {
       "Couldn't apply the audio effect “{{effect}}” on “{{layer}}”. Retry on the clip's effect or change its settings, then export again.",
     failed_audio_fx_chain:
       "Couldn't apply the audio effects on “{{layer}}”. Retry on the clip's effect or change its settings, then export again.",
+    failed_motif_unavailable:
+      "Nothing was exported: a Motif in the export can't render. Open Insert > Motifs… to see why and fix it, or remove the clips that use it.",
     no_video_material:
       "No video to export: the selected range has no visible clips.",
     no_audio_material:

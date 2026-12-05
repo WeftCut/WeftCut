@@ -18,7 +18,7 @@ import {
 import {
   type ExportSettings
 } from "../render/exportSettings";
-import { createExportJobController } from "./exportJobController";
+import { createExportJobController, jobFailureDetail } from "./exportJobController";
 import { createExportLogMirror } from "./exportLog";
 
 /// UI adapter for the shared application job: panel/dialog state, taskbar
@@ -156,7 +156,7 @@ export function useExportFlow(deps: {
   const runExportWithSettings = useCallback(async (settings: ExportSettings, path: string, range?: { startUs: number; endUs: number }, overwrite = false) => {
     try {
       const job = await invoke<import('../../shared/exportJob').ExportJob>('export_job_start', { settings, output_path: path, ...(range ? { range } : {}), on_conflict: overwrite ? 'overwrite' : 'fail' });
-      if (job.state === 'failed') setExportState({ kind: 'error', detail: job.error?.message ?? 'Export failed' });
+      if (job.state === 'failed') setExportState({ kind: 'error', detail: jobFailureDetail(job.error, translationRef.current) });
       else if (!['completed', 'cancelled', 'awaiting_retry'].includes(job.state)) await controllerRef.current?.waitUntilSettled(job.job_id);
     } catch (e) { setExportState({ kind: 'error', detail: e instanceof Error ? e.message : String(e) }); }
   }, []);

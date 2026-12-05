@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import { invoke } from '@/bridge/ipc';
 import { listen } from '@/bridge/events';
 import { projectSummary } from '../ipc';
@@ -7,6 +8,14 @@ import { createExportRunner } from './exportRunner';
 import { RendererCannotDrawError, type OmittableFeature } from '../render/rendererCapability';
 import { composeStillsSheet } from './stillsSheet';
 import type { ExportState } from '../panels/ExportPanel';
+
+/** The failure text for a job main failed before any run. A job's `message` is
+ *  written for agents (it names layers and tools), so a refusal the UI has its
+ *  own words for is shown in those, keyed on `code`. */
+export function jobFailureDetail(error: ExportJob['error'], t: TFunction): string {
+  if (error?.code === 'motif_unavailable') return t('export.failed_motif_unavailable');
+  return error?.message ?? 'Export failed';
+}
 
 /** Renderer adapter: readiness is announced only after all control listeners
  * exist. A terminal acknowledgement is sent only after runner cleanup settles.
@@ -164,7 +173,7 @@ export function createExportJobController(deps: Omit<Parameters<typeof createExp
             display();
           }
           else if (!active || exportTerminal(active.state)) {
-            if (payload.state === 'failed') deps.onState({ kind: 'error', job: payload, detail: payload.error?.message ?? 'Export failed' });
+            if (payload.state === 'failed') deps.onState({ kind: 'error', job: payload, detail: jobFailureDetail(payload.error, deps.t) });
             else if (payload.state === 'cancelled') deps.onState(null);
             else if (!exportTerminal(payload.state)) deps.onState({ kind: 'starting', job: payload, background: useAppSettingsStore.getState().settings.resource_policy?.preview_during_export === true, onCancel: () => { void invoke('export_job_cancel', { job_id: payload.job_id }).catch(reportError); } });
           }
