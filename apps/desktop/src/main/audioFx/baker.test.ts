@@ -3,7 +3,7 @@
 // per settled edit, one bake shared by N layers configured alike, correct
 // audio or an explicit refusal (never a silent raw fallback), and the last
 // good artifact surviving a failure.
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect, vi, type MockInstance } from 'vitest'
 import { createAudioFxBaker, exportWindowFromArgs, type AudioFxBackend, type AudioFxBaker } from './baker'
 import { createFxCacheLayout, VCONF_HEADER_LEN, type AudioFxFs } from './fxPaths'
 import { chainSignature } from './signature'
@@ -649,6 +649,60 @@ describe('failure', () => {
     await h.rust.finish(fixedSig, h.disk)
     expect(h.stateOf('L1')?.error).toBeNull()
     expect(h.stateOf('L1')?.ready?.sig).toBe(fixedSig)
+  })
+})
+
+// ── failure log ──────────────────────────────────────────────────────────────
+
+// Main's console is what the diagnostics store records (see `fail` in
+// ./baker.ts). A re-settle of a standing failure is no new failure.
+describe('the failure log', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
+  /** The failure entries written to main's console that carry `message`. */
+  function failureEntries(warn: MockInstance<typeof console.warn>, message: string): unknown[] {
+    return warn.mock.calls
+      .map((args) => args[1] as { message?: unknown } | undefined)
+      .filter((detail) => typeof detail?.message === 'string' && detail.message.includes(message))
+  }
+
+  it('writes a failed bake once, naming the layer, effect, cause and ffmpeg text', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const h = oneLayerSetup()
+    h.change(h.project())
+    await h.timers.advance()
+    await h.rust.fail(h.sig, 'ffmpeg: no such filter')
+    // What follows a failure and must not log it again: a project change and
+    // the export gate's flush.
+    h.change(h.project())
+    await h.timers.advance()
+    await h.baker.ensureExportAudioFx()
+    expect(failureEntries(warn, 'ffmpeg: no such filter')).toEqual([
+      { layer_id: 'L1', effect_id: 'e1', kind: 'audio.denoise', cause: 'bake', message: 'ffmpeg: no such filter' },
+    ])
+  })
+
+  it('writes a failed conform once per layer waiting on it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const failure = 'Invalid data found when processing input'
+    const h = harness(projectWith(
+      [audioLayer('L1', 'm1', [denoise('e1')]), audioLayer('L2', 'm1', [denoise('e2')])],
+      [mediaItem('m1', HASH, null)],
+    ))
+    h.change(h.project())
+    await h.timers.advance()
+    await h.conformJobEnded('m1', failure)
+    h.change(h.project())
+    await h.timers.advance()
+    await h.baker.ensureExportAudioFx()
+    const entries = failureEntries(warn, failure)
+    expect(entries).toHaveLength(2)
+    for (const [layerId, effectId] of [['L1', 'e1'], ['L2', 'e2']]) {
+      expect(entries).toContainEqual(expect.objectContaining({
+        layer_id: layerId, effect_id: effectId, kind: 'audio.denoise', cause: 'conform',
+        message: expect.stringContaining(failure),
+      }))
+    }
   })
 })
 
