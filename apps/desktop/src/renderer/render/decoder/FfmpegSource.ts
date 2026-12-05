@@ -541,13 +541,13 @@ export class FfmpegSource implements PreviewDecodeSession {
         attempt.transport.resetRequestDedup?.();
       }
     } else if (attempt?.eof && prevTargetUs !== null && tUs < prevTargetUs) {
-      // Backward seek the ring cannot strand: `strandedAheadOf` is false on an
-      // empty ring by construction (a session that reached its end without
-      // delivering anything) and on a ring whose held frame the clamp still
-      // reaches. Without this arm the latch has no escape —
-      // the transport is never re-armed and the clip stays black for the rest
-      // of the session. A backward move is the same re-arm the stranded flush
-      // performs, without the flush.
+      // Backward seek the ring cannot strand: the end follows a delivered
+      // frame, the stream's last, and `strandedAheadOf` is false while the
+      // clamp still reaches the ring's first frame from the target. Without
+      // this arm the latch has no escape — the transport is never re-armed and
+      // the clip keeps the frames it holds for the rest of the session. A
+      // backward move is the same re-arm the stranded flush performs, without
+      // the flush.
       attempt.eof = false;
       attempt.transport.resetRequestDedup?.();
     }
