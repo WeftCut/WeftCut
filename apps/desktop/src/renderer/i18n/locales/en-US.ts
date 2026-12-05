@@ -923,6 +923,7 @@ const enUS = {
       "Lower the threshold, or restore a cleared cut — this clip is one shot",
     apply_no_discards: "Uncheck the shots you want discarded first",
     apply_running: "An apply is already running",
+    apply_measuring: "Shots are still being measured",
     // The description column's empty state. A shot without a description is the
     // ordinary case — the phrase says which state it is in, where a blank cell
     // would read as a load that never finished.

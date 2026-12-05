@@ -1095,7 +1095,8 @@ function ShotApplyButton({
   applying: ShotApplyVerb | null;
 }) {
   const { t } = useTranslation();
-  const blocker = shotApplyBlocker(verb, rows, applying);
+  const measuring = useShotMeasuring();
+  const blocker = shotApplyBlocker(verb, rows, applying, measuring);
   const label = t(labelKey);
   return (
     <Button

@@ -588,12 +588,18 @@ export async function measureShotRows(
 /// ("discarding every segment is a delete, not an apply"), and a second copy of
 /// that rule here would be free to drift from the wire's. The press goes out and
 /// the channel's own sentence lands in the inline slot.
+///
+/// A measurement in flight greys every verb, `measure_busy`'s rule mirrored:
+/// an apply reshapes the very rows the pass is measuring, and the two share
+/// the one inline error slot.
 export function shotApplyBlocker(
   verb: ShotApplyVerb,
   rows: readonly ShotRow[],
   applying: ShotApplyVerb | null,
+  measuring: string | null,
 ): string | null {
   if (applying !== null) return "shots_panel.apply_running";
+  if (measuring !== null) return "shots_panel.apply_measuring";
   if (verb === "discard") {
     return rows.some((row) => !row.keep)
       ? null
@@ -698,8 +704,8 @@ export async function applyShotVerb(
   rows: readonly ShotRow[],
   clipName: string,
 ): Promise<void> {
-  const { subject, applying } = get();
-  if (subject === null || applying !== null) return;
+  const { subject, applying, measuring } = get();
+  if (subject === null || applying !== null || measuring !== null) return;
   const cuts = acceptedCutsSrcUs(rows);
   // Row `i` IS segment `i`: a row is the span between two consecutive accepted
   // boundaries, which is exactly what the split's `cuts + 1` segments are.

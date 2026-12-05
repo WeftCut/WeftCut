@@ -443,6 +443,18 @@ describe("what the store holds afterwards", () => {
     expect(useShotsStore.getState().applying).toBeNull();
   });
 
+  it("refuses an apply while a measurement runs", async () => {
+    // The pass is measuring the very rows an apply would reshape.
+    useShotsStore.setState({ measuring: MEDIA_ID });
+
+    await applyShotVerb("split", rowsWith(), "clip.mp4");
+    await settle();
+
+    expect(mocks.applyShotCuts).not.toHaveBeenCalled();
+    expect(mocks.logEmit).not.toHaveBeenCalled();
+    expect(useShotsStore.getState().applying).toBeNull();
+  });
+
   it("sends nothing at all with no subject bound", async () => {
     setShotSubject(null);
 
@@ -457,13 +469,13 @@ describe("what the store holds afterwards", () => {
 describe("which verbs a reviewed list can run", () => {
   it("offers all three over a list with a boundary and something unchecked", () => {
     const rows = rowsWith(NONE, new Set([2_000_000]));
-    expect(shotApplyBlocker("split", rows, null)).toBeNull();
-    expect(shotApplyBlocker("mark", rows, null)).toBeNull();
-    expect(shotApplyBlocker("discard", rows, null)).toBeNull();
+    expect(shotApplyBlocker("split", rows, null, null)).toBeNull();
+    expect(shotApplyBlocker("mark", rows, null, null)).toBeNull();
+    expect(shotApplyBlocker("discard", rows, null, null)).toBeNull();
   });
 
   it("greys the discard until something is unchecked", () => {
-    expect(shotApplyBlocker("discard", rowsWith(), null)).toBe(
+    expect(shotApplyBlocker("discard", rowsWith(), null, null)).toBe(
       "shots_panel.apply_no_discards",
     );
   });
@@ -474,10 +486,10 @@ describe("which verbs a reviewed list can run", () => {
     // the channel would answer with the unchanged layer id.
     const rows = rowsWith(new Set([2_000_000, 4_000_000]));
     expect(rows).toHaveLength(1);
-    expect(shotApplyBlocker("split", rows, null)).toBe(
+    expect(shotApplyBlocker("split", rows, null, null)).toBe(
       "shots_panel.apply_no_cuts",
     );
-    expect(shotApplyBlocker("mark", rows, null)).toBe("shots_panel.apply_no_cuts");
+    expect(shotApplyBlocker("mark", rows, null, null)).toBe("shots_panel.apply_no_cuts");
   });
 
   it("does NOT pre-empt an all-unchecked discard", () => {
@@ -487,14 +499,23 @@ describe("which verbs a reviewed list can run", () => {
     const every = new Set([0, 2_000_000, 4_000_000]);
     const rows = rowsWith(NONE, every);
     expect(rows.every((r) => !r.keep)).toBe(true);
-    expect(shotApplyBlocker("discard", rows, null)).toBeNull();
+    expect(shotApplyBlocker("discard", rows, null, null)).toBeNull();
   });
 
   it("greys everything while an apply runs", () => {
     const rows = rowsWith(NONE, new Set([2_000_000]));
     for (const verb of ["split", "mark", "discard"] as const) {
-      expect(shotApplyBlocker(verb, rows, "split")).toBe(
+      expect(shotApplyBlocker(verb, rows, "split", null)).toBe(
         "shots_panel.apply_running",
+      );
+    }
+  });
+
+  it("greys everything while a measurement runs", () => {
+    const rows = rowsWith(NONE, new Set([2_000_000]));
+    for (const verb of ["split", "mark", "discard"] as const) {
+      expect(shotApplyBlocker(verb, rows, null, MEDIA_ID)).toBe(
+        "shots_panel.apply_measuring",
       );
     }
   });

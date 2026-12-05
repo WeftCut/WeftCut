@@ -639,11 +639,22 @@ describe("ShotsPanel — Measure shots", () => {
     fireEvent.click(measureButton());
     await waitFor(() => expect(measureButton().disabled).toBe(true));
     expect(measureButton().getAttribute("title")).toBe("Measuring…");
+    // An apply would reshape the very rows the pass is measuring, and the two
+    // share the one inline error slot.
+    const split = screen.getByTestId("shots-apply-split") as HTMLButtonElement;
+    const mark = screen.getByTestId("shots-apply-mark") as HTMLButtonElement;
+    expect(split.disabled).toBe(true);
+    expect(mark.disabled).toBe(true);
+    expect(split.getAttribute("title")).toBe("Shots are still being measured");
+    fireEvent.click(split);
+    fireEvent.click(mark);
+    expect(shots.applyShotCuts).not.toHaveBeenCalled();
 
     land(MEASURED_TAIL);
     await waitFor(() =>
       expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("B 0.31"),
     );
+    expect(split.disabled).toBe(false);
   });
 
   it("greys itself while an apply is running, naming that instead", async () => {
