@@ -128,7 +128,7 @@ export type CommandError =
   | { error: 'TransitionUnsupportedLayerKind'; layer: Uuid; kind: string }
   | { error: 'TransitionInsufficientHandle'; layer: Uuid; available_us: TimeUs }
   // remove_transition's restore move is blocked: `layer` (the incoming layer or
-  // one of its link siblings) cannot land on its destination because a
+  // one that moves with it, ADR 0048) cannot land on its destination because a
   // non-moving layer occupies it — the user may have filled the vacated gap,
   // and the system never makes room.
   | { error: 'TransitionRestoreCollision'; layer: Uuid }

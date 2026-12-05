@@ -1952,7 +1952,7 @@ const enUS = {
     transition_insufficient_handle:
       "“{{layer}}” has only {{available}} of source handle — not enough for this transition.",
     transition_restore_collision:
-      "Removing the transition needs to move “{{layer}}” back to the cut, but that space is now occupied.",
+      "Removing the transition needs to move “{{layer}}” back, but that space is now occupied.",
     transition_participants_share_link:
       "“{{from}}” and “{{to}}” are in the same link — moving one drags the other, so the overlap can't open. Unlink them first.",
     transition_layers_not_adjacent:

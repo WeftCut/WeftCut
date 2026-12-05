@@ -1746,7 +1746,7 @@ const zhCN: Resources = {
     transition_insufficient_handle:
       "“{{layer}}”的素材余量只有 {{available}}，不足以放置该转场。",
     transition_restore_collision:
-      "移除转场需要把“{{layer}}”移回剪切点，但该位置已被占用。",
+      "移除转场需要把“{{layer}}”移回原位，但该位置已被占用。",
     transition_participants_share_link:
       "“{{from}}”与“{{to}}”已链接——移动其中一个会带动另一个，重叠无法打开。请先取消链接。",
     transition_layers_not_adjacent: "“{{from}}”与“{{to}}”必须相邻才能添加转场。",

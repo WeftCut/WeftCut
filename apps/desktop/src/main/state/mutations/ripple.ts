@@ -193,7 +193,8 @@ export function applyRippleDeleteGap(p: Project, trackId: Uuid, s: number, e: nu
 /**
  * The sweep: write every landing, keep a travelling transition's frame count,
  * and autofit once. Shared by the deletion, the gap closing, `shift_layers`'
- * sweep, the insert move and an overlap-placement transition add's run — what
+ * sweep, the insert move and the run a transition add, update or removal
+ * moves — what
  * differs between them is how the landings were found, and that is the
  * caller's business. Each landed layer stays on its own track.
  */
@@ -218,7 +219,7 @@ export function applySweep(c: Composition, plannedMoves: readonly RippleMove[]):
   // the OLD geometry, before the sweep moves anything.
   //
   // No delta check: the planner refuses a pair whose participants moved by
-  // different amounts, and a transition add's run moves by one travel, so
+  // different amounts, and a transition edit's run moves by one travel, so
   // both-moved already means uniformly moved. Every layer edge sits on frames
   // (ADR 0038), an audio pair's too, hence the composition frame grid.
   const movedSet = new Set(plannedMoves.map((m) => m.layer))
