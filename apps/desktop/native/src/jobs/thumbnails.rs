@@ -1,5 +1,6 @@
 //! Thumbnail extraction: one ffmpeg invocation per media item pulls
-//! `THUMB_COUNT` evenly-spaced frames, scaled to `THUMB_WIDTH` (aspect kept).
+//! `THUMB_COUNT` frames evenly spaced over its video stream, scaled to
+//! `THUMB_WIDTH` (aspect kept).
 //!
 //! Cache layout: `<cache>/thumbnails/<file_hash>/000.jpg ..`; a set counts as
 //! cached only when every JPG is present and non-empty.
@@ -8,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use crate::ffmpeg::{ffmpeg_is_installed, Bound};
+use crate::io::probe::probe_video_end_us_scoped;
 use anyhow::{anyhow, Context, Result};
 
 #[cfg(test)]
@@ -28,21 +30,26 @@ pub async fn run(cache: &CacheLayout, media: &MediaItem) -> Result<PathBuf> {
     if !ffmpeg_is_installed() {
         anyhow::bail!("ffmpeg not installed; cannot generate thumbnails");
     }
-    let duration_us = media
-        .metadata
-        .duration_us
-        .ok_or_else(|| anyhow!("media has no duration; cannot space thumbnails"))?;
-    if duration_us < MIN_DURATION_US {
-        anyhow::bail!(
-            "media duration {duration_us}us is below thumbnail minimum {MIN_DURATION_US}us"
-        );
-    }
-
     let hash = &media.file_hash_blake3;
     let dest_dir = cache.thumbnails(hash);
 
     if all_thumbnails_present(cache, hash) {
         return Ok(dest_dir);
+    }
+
+    // The samples span the video stream, not the file: past the video's last
+    // frame (audio that runs on) there is no image to take.
+    let duration_us = match probe_video_end_us_scoped(&media.path_abs, cache).await? {
+        Some(video_end_us) => video_end_us,
+        None => media
+            .metadata
+            .duration_us
+            .ok_or_else(|| anyhow!("media has no duration; cannot space thumbnails"))?,
+    };
+    if duration_us < MIN_DURATION_US {
+        anyhow::bail!(
+            "media duration {duration_us}us is below thumbnail minimum {MIN_DURATION_US}us"
+        );
     }
 
     // Fresh + temp dir alongside, atomic-ish: write into `<dest>.tmp/` then
@@ -455,27 +462,41 @@ mod tests {
             .unwrap_or(false)
     }
 
-    /// Generate a tiny 1-second mp4 via lavfi `testsrc` so the smoke test
-    /// has real bytes to operate on without committing a video fixture.
-    async fn make_test_video(dest: &std::path::Path) -> Result<()> {
-        let status = Command::new("ffmpeg")
+    /// Generate a small mp4 via lavfi `testsrc` so the smoke tests have real
+    /// bytes to operate on without committing a video fixture. With
+    /// `audio_secs`, a sine track of that length rides along, which may
+    /// outlast the picture.
+    async fn make_test_video(
+        dest: &std::path::Path,
+        video_secs: f64,
+        audio_secs: Option<f64>,
+    ) -> Result<()> {
+        let mut command = Command::new("ffmpeg");
+        command.args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+        ]);
+        command.arg(format!(
+            "testsrc=duration={video_secs}:size=320x180:rate=25"
+        ));
+        if let Some(audio_secs) = audio_secs {
+            command.args(["-f", "lavfi", "-i"]);
+            command.arg(format!("sine=frequency=440:duration={audio_secs}"));
+            command.args(["-c:a", "aac"]);
+        }
+        let status = command
             .args([
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc=duration=1:size=320x180:rate=10",
                 "-pix_fmt",
                 "yuv420p",
                 "-c:v",
                 "libx264",
                 "-preset",
                 "ultrafast",
-                "-t",
-                "1",
             ])
             .arg(dest)
             .status()
@@ -484,6 +505,50 @@ mod tests {
             anyhow::bail!("test fixture ffmpeg failed: {status}");
         }
         Ok(())
+    }
+
+    /// A media item for `path` carrying the metadata import would give it.
+    fn probed_media(path: PathBuf, hash: &str) -> MediaItem {
+        MediaItem {
+            id: new_id(),
+            label: None,
+            metadata: crate::io::probe::probe_metadata(&path),
+            path_abs: path,
+            path_rel: None,
+            kind: MediaKind::Video,
+            decode_route: DecodeRoute::Bypass,
+            waveform_path: None,
+            conform_path: None,
+            thumbnails_dir: None,
+            file_hash_blake3: hash.into(),
+            file_size: 0,
+            file_mtime: 0,
+            imported_at: Utc::now(),
+        }
+    }
+
+    async fn assert_full_set_for_shorter_video(video_secs: f64, audio_secs: f64) {
+        let tmp = TempDir::new().unwrap();
+        let cache = CacheLayout::new(tmp.path().join("cache"));
+        cache.ensure_dirs().unwrap();
+        let path = tmp.path().join("source.mp4");
+        make_test_video(&path, video_secs, Some(audio_secs))
+            .await
+            .expect("test fixture");
+        let media = probed_media(path, "avmismatch");
+        let duration_us = media.metadata.duration_us.expect("probed duration");
+        assert!(
+            duration_us as f64 > video_secs * 1_000_000.0,
+            "the fixture's audio must outlast its video: {duration_us}us"
+        );
+
+        let dir = run(&cache, &media)
+            .await
+            .expect("thumbnails for a video shorter than its audio");
+        for i in 0..THUMB_COUNT {
+            let p = dir.join(format!("{:03}.jpg", i));
+            assert!(cached_ok(&p), "missing thumbnail {p:?}");
+        }
     }
 
     #[tokio::test]
@@ -497,7 +562,9 @@ mod tests {
         cache.ensure_dirs().unwrap();
 
         let video = tmp.path().join("source.mp4");
-        make_test_video(&video).await.expect("test fixture");
+        make_test_video(&video, 1.0, None)
+            .await
+            .expect("test fixture");
 
         let media = MediaItem {
             id: new_id(),
@@ -526,6 +593,27 @@ mod tests {
             let p = dir.join(format!("{:03}.jpg", i));
             assert!(cached_ok(&p), "missing thumbnail {p:?}");
         }
+    }
+
+    /// Every sample lies within the picture: none past the video's last frame,
+    /// where there is no image, however long the audio runs on.
+    #[tokio::test]
+    async fn a_short_video_with_longer_audio_gets_a_full_set() {
+        if !ffmpeg_available() {
+            eprintln!("ffmpeg not on PATH — skipping thumbnails smoke");
+            return;
+        }
+        assert_full_set_for_shorter_video(1.0, 1.6).await;
+    }
+
+    /// The same for a recording long enough to take one seek per thumbnail.
+    #[tokio::test]
+    async fn a_long_video_with_longer_audio_gets_a_full_set() {
+        if !ffmpeg_available() {
+            eprintln!("ffmpeg not on PATH — skipping thumbnails smoke");
+            return;
+        }
+        assert_full_set_for_shorter_video(30.0, 36.0).await;
     }
 
     #[tokio::test]
@@ -580,7 +668,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_below_minimum_duration() {
         // `run` refuses a missing ffmpeg before it reads the duration.
-        if !ffmpeg_is_installed() {
+        if !ffmpeg_is_installed() || !ffmpeg_available() {
             eprintln!("ffmpeg not installed — skipping the minimum-duration check");
             return;
         }
@@ -588,27 +676,13 @@ mod tests {
         let cache = CacheLayout::new(tmp.path().join("cache"));
         cache.ensure_dirs().unwrap();
 
-        let media = MediaItem {
-            id: new_id(),
-            label: None,
-            path_abs: tmp.path().join("tiny.mp4"),
-            path_rel: None,
-            kind: MediaKind::Video,
-            metadata: MediaMetadata {
-                duration_us: Some(50_000), // 50ms — below MIN_DURATION_US
-                video: None,
-                audio: None,
-                ..Default::default()
-            },
-            decode_route: DecodeRoute::Bypass,
-            waveform_path: None,
-            conform_path: None,
-            thumbnails_dir: None,
-            file_hash_blake3: "tiny".into(),
-            file_size: 0,
-            file_mtime: 0,
-            imported_at: Utc::now(),
-        };
+        // One 40 ms frame, below MIN_DURATION_US, under a second of audio: the
+        // picture's length is what counts.
+        let path = tmp.path().join("tiny.mp4");
+        make_test_video(&path, 0.04, Some(1.0))
+            .await
+            .expect("test fixture");
+        let media = probed_media(path, "tiny");
 
         let err = run(&cache, &media).await.expect_err("too-short clip");
         assert!(
