@@ -314,7 +314,12 @@ export class ExportJobs {
           j.timer.unref?.();
         }
       }
-    } catch (e) { await this.finish(j, 'failed', e instanceof Error ? e.message : String(e), e instanceof ExportJobError ? e.code : e instanceof ExportValidationError ? 'invalid_params' : 'output_unavailable'); }
+    } catch (e) {
+      // A refusal keeps its data on the job, as a renderer's fault does: the
+      // UI names what was refused from it, not from the agent-facing message.
+      const fault = e instanceof ExportJobError && e.data !== null && typeof e.data === 'object' ? e.data as ExportJob['error'] : undefined;
+      await this.finish(j, 'failed', e instanceof Error ? e.message : String(e), e instanceof ExportJobError ? e.code : e instanceof ExportValidationError ? 'invalid_params' : 'output_unavailable', fault);
+    }
     return this.status(j.view.job_id)!;
   }
   /** The resolved settings and the destination file of a start request:

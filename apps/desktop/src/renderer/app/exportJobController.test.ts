@@ -181,9 +181,23 @@ it('shows a Motif refusal in the UI language, not the agent-facing message', asy
       proxyStateRef: { current: new Map() }, decodeProbeMemo: { current: new Map() }, t, onState, onBegin: vi.fn(),
     });
     await c.mount();
-    emit('export:status', { ...(job('m') as object), state: 'failed', error: { code: 'motif_unavailable', message: "Motif 'gone' is missing (no folder); a layer in the export uses it, so nothing was exported" } });
-    expect(i18n.exists('export.failed_motif_unavailable', { lng }), lng).toBe(true);
-    expect(onState.mock.calls.at(-1)![0], lng).toMatchObject({ kind: 'error', detail: t('export.failed_motif_unavailable') });
+    const motifs = [
+      { motif_id: 'gone', status: 'missing', diagnostic: 'Motifs/gone/ is missing' },
+      { motif_id: 'held', status: 'untrusted', diagnostic: 'not trusted on this machine' },
+    ];
+    emit('export:status', { ...(job('m') as object), state: 'failed', error: { code: 'motif_unavailable', motifs, message: "Motif 'gone' is missing (no folder); a layer in the export uses it, so nothing was exported" } });
+    const detail = (onState.mock.calls.at(-1)![0] as { kind: string; detail: string });
+    expect(detail.kind, lng).toBe('error');
+    // The locale's sentence, naming each Motif with the status word of Insert > Motifs….
+    expect(i18n.exists('export.failed_motif_unavailable', { lng, count: 2 }), lng).toBe(true);
+    expect(detail.detail, lng).not.toContain('layer');
+    for (const m of motifs) {
+      expect(detail.detail, lng).toContain(m.motif_id);
+      expect(detail.detail, lng).toContain(t(`motif_picker.status.${m.status}`));
+    }
+    expect(detail.detail, lng).toBe(t('export.failed_motif_unavailable', {
+      count: 2, motifs: motifs.map(m => t('export.failed_motif_item', { motif: m.motif_id, status: t(`motif_picker.status.${m.status}`) })).join(t('export.list_separator')),
+    }));
     await c.dispose();
   }
 });
