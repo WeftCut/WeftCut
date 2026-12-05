@@ -173,6 +173,29 @@ describe('ripple_delete_part keeps the surviving part the same clip', () => {
     expect(marker?.t_us).toBe(2 * S) // its source moment, now 5 s earlier
   })
 
+  it('a marker in the deleted part stays on the kept part, asleep, and no marker is removed', () => {
+    for (const [part, src] of [['start', 3 * S], ['end', 7 * S]] as const) {
+      const { a, tA } = setup()
+      const v = video(a, tA, 0, 10 * S)
+      const mk = idOf(a.dispatch('add_marker', { t_us: src, label: 'cut away', anchor: { layer: v, src_us: src } }))
+      val(deletePart(a, [v], 5 * S, part))
+      const c = root(a.snapshot())
+      expect(c.markers.map((m) => m.id)).toEqual([mk])
+      expect(c.markers[0]!.anchor?.layer).toBe(v)
+      expect(markerHibernating(c, c.markers[0]!)).toBe(true)
+    }
+  })
+
+  it('the kept part keeps both its fades: Delete start leaves the fade-in at its new head, Delete end the fade-out at its new tail', () => {
+    for (const part of ['start', 'end'] as const) {
+      const { a, tA } = setup()
+      const v = audio(a, tA, 0, 10 * S)
+      val(a.dispatch('update_layer_params', { layer: v, patch: { kind: 'Audio', fade_in_us: S, fade_out_us: 2 * S } }))
+      val(deletePart(a, [v], 5 * S, part))
+      expect(layersOf(a.snapshot()).find((l) => l.id === v)!.params).toMatchObject({ fade_in_us: S, fade_out_us: 2 * S })
+    }
+  })
+
   // A transition sits on the outgoing clip's end and the incoming clip's start;
   // whichever half keeps the id, the transition goes to the half holding that end.
   const crossfadeOut = () => {

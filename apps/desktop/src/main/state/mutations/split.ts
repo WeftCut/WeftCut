@@ -1,8 +1,9 @@
 import { contentAt, sourceIn, sourceOut, writeSourceWindow } from '../../../renderer/layerTiming'
 import { exactTime } from '../../../renderer/timeMapping'
 // apps/desktop/src/main/state/mutations/split.ts
-import type { Animated, Keyframe, Project, Uuid } from '../model'
+import type { Animated, Keyframe, LayerParams, Project, Uuid } from '../model'
 import type { IdGen } from '../ids'
+import { sourceInstantHibernating } from '../summary'
 import { frameGrid, snapOnGrid } from '../snap'
 import { CommandFailure } from '../errors'
 import { cloneLayer, hasSourceWindow, locateLayerIn, requireLayer } from './helpers'
@@ -20,21 +21,42 @@ function splitTrackHalf<T>(a: Animated<T>, splitOffset: number, right: boolean):
   if (a.mode === 'Keyframed' && (a.value as Keyframe<T>[]).length === 0 && boundary !== null) collapseToStatic(a, boundary)
 }
 
+/** A fade belongs to the clip end it ramps at, so the half that does not hold
+ *  that end plays without it: the cut plays straight through. A fade longer
+ *  than the half that keeps it still ramps from that half's own edge. */
+function dropFade(params: LayerParams, end: 'in' | 'out'): void {
+  if (!('fade_in_us' in params)) return
+  if (end === 'in') params.fade_in_us = 0
+  else params.fade_out_us = 0
+  const phase = params.fade_phase
+  if (phase === undefined) return
+  phase[end] = { num: 0, den: 1 }
+  if (phase.in.num === 0 && phase.out.num === 0) delete params.fade_phase
+}
+
 /** Which half of a cut keeps the layer's id; the other half draws a fresh one.
- *  The id carries identity: the selection, history and the markers anchored to
- *  the layer stay with the half that keeps it, so an edit that cuts and then
- *  deletes one half keeps the id on the half that survives
- *  (`applyRippleDeletePart`). A plain split keeps it on the left. What is
- *  attached to one end of the clip goes with the half holding that end instead
- *  (`splitSingleLayer`). */
+ *  The id carries identity: the selection and history stay with the half that
+ *  keeps it, so an edit that cuts and then deletes one half keeps the id on the
+ *  half that survives (`applyRippleDeletePart`). A plain split keeps it on the
+ *  left. What is attached to one end of the clip, or to one moment of it, goes
+ *  with the half holding that end or moment instead (`splitSingleLayer`). */
 export type SplitKeep = 'left' | 'right'
 
 /** The two halves one layer was cut into. */
 export interface SplitHalves { left: Uuid; right: Uuid }
 
+/** Whether both sides of a cut stay. `through`: they do, and playback runs
+ *  through the cut, so each half drops the fade at the cut and an anchored
+ *  marker goes to the half that shows it. `edge`: the same edit removes one
+ *  side, so the cut is not a cut any more but the kept side's clip edge, as
+ *  after a trim: both halves keep their fades and every anchored marker stays
+ *  on the id, asleep where the kept side no longer shows it
+ *  (docs/features.md#delete-start-or-end). */
+export type SplitCut = 'through' | 'edge'
+
 /** Single-layer split (link-unaware). The `keep` half reuses the original id,
  *  the other gets a fresh one; the right half is inserted at li+1. */
-function splitSingleLayer(p: Project, idGen: IdGen, id: Uuid, atTUsRaw: number, keep: SplitKeep): SplitHalves {
+function splitSingleLayer(p: Project, idGen: IdGen, id: Uuid, atTUsRaw: number, keep: SplitKeep, cut: SplitCut): SplitHalves {
   const { comp: c, track, layer: original, layerIndex: li } = requireLayer(p, id)
   // The cut resolves on the frame grid, so a linked A/V split cuts both members
   // at the same instant.
@@ -70,21 +92,33 @@ function splitSingleLayer(p: Project, idGen: IdGen, id: Uuid, atTUsRaw: number, 
   if (keep === 'right') { left.id = right.id; right.id = id }
   track.layers[li] = left
   track.layers.splice(li + 1, 0, right)
-  // A transition is attached to its incoming clip's start and its outgoing
-  // clip's end, so each record goes to the half holding that end, whichever
-  // half kept the id. A cut inside the overlap still leaves both halves over
-  // the partner, and validate refuses it (ADR 0035).
+  // What is attached to part of the clip goes to the half holding that part,
+  // whichever half kept the id. A transition sits on its incoming clip's start
+  // and its outgoing clip's end; a cut inside the overlap still leaves both
+  // halves over the partner, and validate refuses it (ADR 0035). Through a cut
+  // (`SplitCut`), a fade sits on the end it ramps at, and an anchored marker on
+  // its source instant: it moves only when the other half shows that instant,
+  // so one already asleep stays with the id.
   for (const tr of c.transitions) {
     if (tr.to_layer === id) tr.to_layer = left.id
     if (tr.from_layer === id) tr.from_layer = right.id
+  }
+  if (cut === 'through') {
+    dropFade(left.params, 'out')
+    dropFade(right.params, 'in')
+    const [kept, other] = keep === 'left' ? [left, right] : [right, left]
+    for (const m of c.markers) {
+      if (m.anchor?.layer === id && sourceInstantHibernating(m.anchor, kept) && !sourceInstantHibernating(m.anchor, other))
+        m.anchor.layer = other.id
+    }
   }
   return { left: left.id, right: right.id }
 }
 
 /** Split with link spanning fan-out, partitioning the link at the cut. The
  *  target's halves; `applySplitLinked` has every member's. */
-export function applySplitLayer(p: Project, idGen: IdGen, id: Uuid, atTUsRaw: number, escapeLink: boolean): SplitHalves {
-  return applySplitLinked(p, idGen, id, atTUsRaw, escapeLink, 'left', 'partition')[0]
+export function applySplitLayer(p: Project, idGen: IdGen, id: Uuid, atTUsRaw: number, escapeLink: boolean, cut: SplitCut = 'through'): SplitHalves {
+  return applySplitLinked(p, idGen, id, atTUsRaw, escapeLink, 'left', 'partition', cut)[0]
 }
 
 /** What a split does to the link of the layers it cuts. `partition` (Split)
@@ -96,8 +130,9 @@ export function applySplitLayer(p: Project, idGen: IdGen, id: Uuid, atTUsRaw: nu
 export type SplitLinkMode = 'partition' | 'whole'
 
 /** Split with link spanning fan-out. Returns the halves of every layer the cut
- *  went through, the target's first; `linkMode` says what becomes of the link. */
-export function applySplitLinked(p: Project, idGen: IdGen, id: Uuid, atTUsRaw: number, escapeLink: boolean, keep: SplitKeep, linkMode: SplitLinkMode): SplitHalves[] {
+ *  went through, the target's first; `linkMode` says what becomes of the link,
+ *  `cut` whether both sides of it stay, for every member alike. */
+export function applySplitLinked(p: Project, idGen: IdGen, id: Uuid, atTUsRaw: number, escapeLink: boolean, keep: SplitKeep, linkMode: SplitLinkMode, cut: SplitCut): SplitHalves[] {
   // Pre-flight on the target.
   const target = requireLayer(p, id)
   const c = target.comp
@@ -119,10 +154,10 @@ export function applySplitLinked(p: Project, idGen: IdGen, id: Uuid, atTUsRaw: n
   const link = c.links.find((g) => g.members.includes(id))
 
   // Split target FIRST (id-allocation order: the target's fresh half id comes first).
-  const halvesOf = new Map<Uuid, SplitHalves>([[id, splitSingleLayer(p, idGen, id, atTUs, keep)]])
+  const halvesOf = new Map<Uuid, SplitHalves>([[id, splitSingleLayer(p, idGen, id, atTUs, keep, cut)]])
 
   // Allocate all layer halves before allocating the new link.
-  for (const sid of spanning) halvesOf.set(sid, splitSingleLayer(p, idGen, sid, atTUs, keep))
+  for (const sid of spanning) halvesOf.set(sid, splitSingleLayer(p, idGen, sid, atTUs, keep, cut))
   // Link override keeps the original membership and leaves the fresh half free;
   // unsplit siblings must not bridge the cut back to that half.
   if (link && !escapeLink && linkMode === 'whole') {

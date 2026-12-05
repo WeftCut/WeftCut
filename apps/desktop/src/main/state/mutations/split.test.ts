@@ -4,7 +4,7 @@ import { seededGen } from '../ids'
 import { blankProject, type Layer, type LayerParams, type Marker, type Project, type Transition } from '../model'
 import { validate } from '../validate'
 import { applySplitLayer, applySplitLinked } from './split'
-import { videoClipParams } from './media'
+import { audioParams, imageOverlayParams, mediaItemTemplate, videoClipParams } from './media'
 import { markerHibernating } from '../summary'
 import { applyLinksCreate } from './links'
 import { isCommandFailure } from '../errors'
@@ -54,18 +54,68 @@ describe('applySplitLayer', () => {
     expect(rr.params.src_in_us).toBe(900_000)  // src_in(500k) + offset(400k)
     expect(rr.params.src_out_us).toBe(1_500_000)
   })
-  it('a mark whose source lands in the RIGHT half falls asleep: the anchor rides the left half, which no longer shows it', () => {
+  it('whichever half keeps the id, an anchored mark goes to the half that shows its source and stays awake', () => {
+    for (const keep of ['left', 'right'] as const) {
+      const gen = seededGen()
+      const p = blankProject(gen, 't')
+      root(p).tracks[0].layers = [{ id: 'v', label: null, t_start_us: 0, t_end_us: 1_000_000, enabled: true, locked: false,
+        metadata: {}, params: videoClipParams('m', 500_000, 1_500_000), effects: [] }]
+      const mark = (id: string, t: number, src: number): Marker => ({ id, t_us: t, end_t_us: null, label: id, note: '',
+        color: { r: 0, g: 0, b: 0, a: 255 }, anchor: { layer: 'v', src_us: src } })
+      // Source window [500 k, 1.5 M); the cut at 400 k divides it at 900 k.
+      const head = mark('head', 200_000, 700_000), atCut = mark('at-cut', 400_000, 900_000), tail = mark('tail', 700_000, 1_200_000)
+      root(p).markers.push(head, atCut, tail)
+      p.media_pool.m = mediaItemTemplate('m', 'Video', 60_000_000)
+      const [halves] = applySplitLinked(p, gen, 'v', 400_000, false, keep, 'partition', 'through')
+      expect(halves[keep]).toBe('v')
+      expect(head.anchor?.layer).toBe(halves.left)
+      expect(atCut.anchor?.layer).toBe(halves.right) // the right half's first frame shows it
+      expect(tail.anchor?.layer).toBe(halves.right)
+      for (const m of [head, atCut, tail]) expect(markerHibernating(root(p), m)).toBe(false)
+      expect(() => validate(p)).not.toThrow()
+    }
+  })
+
+  it('a mark asleep before the split stays on the half that keeps the id, as neither half shows it', () => {
+    for (const keep of ['left', 'right'] as const) {
+      const gen = seededGen()
+      const p = blankProject(gen, 't')
+      root(p).tracks[0].layers = [{ id: 'v', label: null, t_start_us: 0, t_end_us: 1_000_000, enabled: true, locked: false,
+        metadata: {}, params: videoClipParams('m', 500_000, 1_500_000), effects: [] }]
+      // Source 1.8 s lies past the window, trimmed off the tail.
+      const mk: Marker = { id: 'mk', t_us: 900_000, end_t_us: null, label: 'trimmed', note: '',
+        color: { r: 0, g: 0, b: 0, a: 255 }, anchor: { layer: 'v', src_us: 1_800_000 } }
+      root(p).markers.push(mk)
+      applySplitLinked(p, gen, 'v', 400_000, false, keep, 'partition', 'through')
+      expect(mk.anchor?.layer).toBe('v')
+    }
+  })
+
+  it('whichever half keeps the id, the head keeps only the fade-in and the tail only the fade-out', () => {
+    for (const keep of ['left', 'right'] as const) {
+      for (const params of [audioParams('m', 0, 4_000_000), imageOverlayParams('m'), videoClipParams('m', 0, 4_000_000)]) {
+        const gen = seededGen()
+        const p = blankProject(gen, 't')
+        // A fractional part on both fades, as a retime leaves one.
+        Object.assign(params, { fade_in_us: 500_000, fade_out_us: 1_000_000, fade_phase: { in: { num: 1, den: 3 }, out: { num: 2, den: 3 } } })
+        root(p).tracks[0].layers = [{ id: 'f', label: null, t_start_us: 0, t_end_us: 4_000_000, enabled: true, locked: false, metadata: {}, params, effects: [] }]
+        p.media_pool.m = mediaItemTemplate('m', 'Video', 60_000_000)
+        const [halves] = applySplitLinked(p, gen, 'f', 2_000_000, false, keep, 'partition', 'through')
+        const byId = new Map(root(p).tracks[0].layers.map((l) => [l.id, l.params]))
+        expect(byId.get(halves.left)).toMatchObject({ fade_in_us: 500_000, fade_out_us: 0, fade_phase: { in: { num: 1, den: 3 }, out: { num: 0, den: 1 } } })
+        expect(byId.get(halves.right)).toMatchObject({ fade_in_us: 0, fade_out_us: 1_000_000, fade_phase: { in: { num: 0, den: 1 }, out: { num: 2, den: 3 } } })
+        expect(() => validate(p)).not.toThrow()
+      }
+    }
+  })
+
+  it('a half whose kept fade has no fractional part keeps no fade phase', () => {
     const gen = seededGen()
     const p = blankProject(gen, 't')
-    root(p).tracks[0].layers = [{ id: 'v', label: null, t_start_us: 0, t_end_us: 1_000_000, enabled: true, locked: false,
-      metadata: {}, params: videoClipParams('m', 500_000, 1_500_000), effects: [] }]
-    const mk: Marker = { id: 'mk', t_us: 700_000, end_t_us: null, label: 'cut', note: '',
-      color: { r: 0, g: 0, b: 0, a: 255 }, anchor: { layer: 'v', src_us: 1_200_000 } }
-    root(p).markers.push(mk)
-    expect(markerHibernating(root(p), mk)).toBe(false)
-    applySplitLayer(p, gen, 'v', 400_000, false)
-    expect(root(p).tracks[0].layers[0].id).toBe('v')     // the left half keeps the id the anchor names
-    expect(markerHibernating(root(p), mk)).toBe(true)    // …and its window is now [500 k, 900 k)
+    root(p).tracks[0].layers = [{ id: 'f', label: null, t_start_us: 0, t_end_us: 4_000_000, enabled: true, locked: false, metadata: {},
+      params: { ...audioParams('m', 0, 4_000_000), fade_in_us: 500_000, fade_out_us: 1_000_000, fade_phase: { in: { num: 1, den: 3 }, out: { num: 0, den: 1 } } }, effects: [] }]
+    const { right } = applySplitLayer(p, gen, 'f', 2_000_000, false)
+    expect('fade_phase' in root(p).tracks[0].layers.find((l) => l.id === right)!.params).toBe(false)
   })
 
   it('whichever half keeps the id, the head takes a transition on the clip’s start and the tail one on its end', () => {
@@ -78,7 +128,7 @@ describe('applySplitLayer', () => {
         ({ id, from_layer: from, to_layer: to, duration_us: 1_000_000, kind: { kind: 'Crossfade' }, extended_us: 0 })
       root(p).transitions = [crossfade('in', 'x', 'b'), crossfade('out', 'b', 'y')]
       validate(p)
-      const [halves] = applySplitLinked(p, gen, 'b', 4_000_000, false, keep, 'partition')
+      const [halves] = applySplitLinked(p, gen, 'b', 4_000_000, false, keep, 'partition', 'through')
       expect(halves[keep]).toBe('b')
       const byId = new Map(root(p).transitions.map((t) => [t.id, t]))
       expect(byId.get('in')).toMatchObject({ from_layer: 'x', to_layer: halves.left })
@@ -108,7 +158,7 @@ describe('applySplitLayer', () => {
     root(p).tracks[0].layers = [color('a', 0, 1_000_000)]
     root(p).tracks[1].layers = [color('b', 0, 1_000_000)]
     const gid = applyLinksCreate(p, gen, ['a', 'b'], false)
-    const halves = applySplitLinked(p, gen, 'a', 400_000, false, 'right', 'partition')
+    const halves = applySplitLinked(p, gen, 'a', 400_000, false, 'right', 'partition', 'through')
     expect(halves.map((h) => h.right)).toEqual(['a', 'b'])
     for (const [track, id] of [[0, 'a'], [1, 'b']] as const) {
       const [left, right] = root(p).tracks[track].layers
@@ -124,7 +174,7 @@ describe('applySplitLayer', () => {
     root(p).tracks[0].layers = [color('a', 0, 1_000_000)]
     root(p).tracks[1].layers = [color('b', 0, 1_000_000)]
     const gid = applyLinksCreate(p, gen, ['a', 'b'], false)
-    const halves = applySplitLinked(p, gen, 'a', 400_000, false, 'right', 'whole')
+    const halves = applySplitLinked(p, gen, 'a', 400_000, false, 'right', 'whole', 'through')
     expect(root(p).links).toEqual([{ id: gid, members: halves.flatMap((h) => [h.left, h.right]).sort() }])
   })
   it('escape_link splits only the target, preserving the original link and leaving the right half unlinked', () => {

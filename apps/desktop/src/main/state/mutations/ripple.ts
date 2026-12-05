@@ -115,7 +115,7 @@ export function applyRippleDeletePart(p: Project, idGen: IdGen, ids: readonly Uu
   const pieces: Uuid[] = []
   for (const id of targets) {
     if (cut.has(id)) continue
-    for (const halves of applySplitLinked(p, idGen, id, at, escapeLink, keep, 'whole')) {
+    for (const halves of applySplitLinked(p, idGen, id, at, escapeLink, keep, 'whole', 'edge')) {
       cut.add(keep === 'left' ? halves.left : halves.right)
       pieces.push(keep === 'left' ? halves.right : halves.left)
     }

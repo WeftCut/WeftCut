@@ -1370,41 +1370,66 @@ export function createActor(opts: ActorOptions): ActorHandle {
             discardIdx = parsed.value
           }
           return { ok: true, value: commit(ripple ? HISTORY_SUMMARY.layerSplitAndRipple : HISTORY_SUMMARY.layerSplitByShots, layerRefs, { kind: 'Coarse' }, (d) => {
-            let currentId = layer
-            const ids: Uuid[] = []
-            // Which segment actually carries each NOMINAL index — the numbering
-            // the caller counted off the cut list. A skipped cut merges two
-            // nominal segments into one real one, and without this map every
-            // index past the skip would name a neighbour of what was unchecked.
-            const carrier: Uuid[] = []
-            for (let i = 0; i < ats.length; i++) {
-              const at = ats[i]
-              // Re-snap on the frame grid and skip a cut that no longer falls
-              // strictly inside the CURRENT SEGMENT — defensive against a redundant
-              // cut so applySplitLayer never rejects mid-batch. The segment is
-              // located first for its composition's rate.
-              const loc = locateLayer(d, currentId)
-              const seg = loc ? loc.layer : null
-              if (!seg) continue
-              const atSnapped = snapOnGrid(parseNum(at, 'at_t_us'), frameGrid(loc!.comp.fps))
-              if (atSnapped <= seg.t_start_us || atSnapped >= seg.t_end_us) continue
-              const { left, right } = applySplitLayer(d, idGen, currentId, atSnapped, false)
-              while (carrier.length <= i) carrier.push(left)
-              ids.push(left)
-              currentId = right
+            // The cuts that fall, planned before any is made. Each is re-snapped
+            // on the frame grid and skipped when it no longer falls strictly
+            // inside the segment it would cut — defensive against a redundant
+            // cut so applySplitLayer never rejects mid-batch.
+            const cuts: number[] = []
+            // Which real segment carries each NOMINAL index — the numbering the
+            // caller counted off the cut list. A skipped cut merges two nominal
+            // segments into one real one, and without this map every index
+            // past the skip would name a neighbour of what was unchecked.
+            const carrier: number[] = []
+            const target = locateLayer(d, layer)
+            if (target) {
+              let segStart = target.layer.t_start_us
+              const grid = frameGrid(target.comp.fps)
+              for (let i = 0; i < ats.length; i++) {
+                const atSnapped = snapOnGrid(parseNum(ats[i], 'at_t_us'), grid)
+                if (atSnapped <= segStart || atSnapped >= target.layer.t_end_us) continue
+                while (carrier.length <= i) carrier.push(cuts.length)
+                cuts.push(atSnapped)
+                segStart = atSnapped
+              }
             }
-            while (carrier.length <= ats.length) carrier.push(currentId)
-            ids.push(currentId)
+            while (carrier.length <= ats.length) carrier.push(cuts.length)
+            const segmentEnds = target ? [target.layer.t_start_us, ...cuts, target.layer.t_end_us] : []
             const discarded = new Set(discardIdx.map((i) => carrier[i]))
-            if (dropShortUs === null && discarded.size === 0) return ids
+            const removed = !target ? [false]
+              : segmentEnds.slice(1).map((end, k) => discarded.has(k) || (dropShortUs !== null && end - segmentEnds[k] < dropShortUs))
+            // A cut beside a removed segment is the kept side's clip edge
+            // (`SplitCut`), and it is made first: a cut through carries its
+            // right half on to every later cut, so cutting through ahead of an
+            // edge would take the fade-in from the piece past that edge. The
+            // cuts through between two edges are made in the piece they fall in.
+            const ids: Uuid[] = []
+            let through: number[] = []
+            const cutThrough = (first: Uuid) => {
+              let piece = first
+              for (const at of through) {
+                const { left, right } = applySplitLayer(d, idGen, piece, at, false, 'through')
+                ids.push(left)
+                piece = right
+              }
+              ids.push(piece)
+              through = []
+            }
+            let rest = layer
+            cuts.forEach((at, k) => {
+              if (!removed[k] && !removed[k + 1]) { through.push(at); return }
+              const { left, right } = applySplitLayer(d, idGen, rest, at, false, 'edge')
+              cutThrough(left)
+              rest = right
+            })
+            cutThrough(rest)
+            if (!removed.includes(true)) return ids
             const kept: Uuid[] = []
             const targets = new Set(ids)
             const doomed = new Set<Uuid>()
-            for (const id of ids) {
+            for (const [k, id] of ids.entries()) {
               const loc = locateLayer(d, id)
               const seg = loc?.layer ?? null
-              const short = seg !== null && dropShortUs !== null && seg.t_end_us - seg.t_start_us < dropShortUs
-              if (!seg || !(short || discarded.has(id))) { kept.push(id); continue }
+              if (!seg || !removed[k]) { kept.push(id); continue }
               // Read the link BEFORE this segment's own delete: a link
               // auto-dissolves below two members, so a two-member pair would
               // have no siblings left to read afterwards.

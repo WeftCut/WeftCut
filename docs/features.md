@@ -529,6 +529,10 @@ menu and palette. Resolution: `apps/desktop/src/renderer/commands/splitAtPlayhea
 - **Selection first.** If the selection holds clips straddling the playhead,
   only those are cut; otherwise every straddling clip.
 - **One target per link** — the linked split already cuts spanning siblings.
+- **Each half keeps what sits on its part**: the left half keeps the fade-in
+  and incoming transition, the right half the fade-out and outgoing
+  transition, and an anchored marker goes to the half showing it. Code:
+  `splitSingleLayer` in `main/state/mutations/split.ts`.
 - **The sweep respects the A/B Roll filter; the selection does not** (A/B Roll
   hides role-less tracks; a selected layer was reached on purpose).
 - **Locks are filtered out, not refused.** The one surviving refusal is a link

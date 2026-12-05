@@ -223,6 +223,46 @@ describe('dispatch: split + links', () => {
     expect(JSON.stringify(actor.snapshot())).toBe(before)
   })
 
+  /** `splittableClip` with a 0.5 s fade at each end and a mark anchored at each
+   *  of `srcs` (source = timeline time on this clip). */
+  function fadedClipWithMarks(srcs: number[]) {
+    const base = splittableClip()
+    expect(base.actor.dispatch('update_layer_params', { layer: base.layer, patch: { kind: 'VideoClip', fade_in_us: 500_000, fade_out_us: 500_000 } }).ok).toBe(true)
+    const marks = srcs.map((src) => {
+      const r = base.actor.dispatch('add_marker', { t_us: src, label: `at ${src}`, anchor: { layer: base.layer, src_us: src } })
+      expect(r.ok).toBe(true)
+      return (r as { ok: true; value: unknown }).value as string
+    })
+    return { ...base, marks }
+  }
+  const fadesOf = (actor: ActorHandle, id: string) => {
+    const p = root(actor.snapshot()).tracks.flatMap((t) => t.layers).find((l) => l.id === id)!.params as { fade_in_us: number; fade_out_us: number }
+    return [p.fade_in_us, p.fade_out_us]
+  }
+  const anchorOf = (actor: ActorHandle, mark: string) => root(actor.snapshot()).markers.find((m) => m.id === mark)?.anchor?.layer
+
+  it('split_layer_multi with no discard cuts through: inner cuts drop the fades, and each mark follows the segment that shows it', () => {
+    const { actor, layer, marks: [early, late] } = fadedClipWithMarks([3_000_000, 5_000_000])
+    const r = actor.dispatch('split_layer_multi', { layer, at_t_us_list: [2_000_000, 4_000_000] })
+    expect(r.ok).toBe(true)
+    const [s0, s1, s2] = (r as { ok: true; value: unknown }).value as string[]
+    expect([fadesOf(actor, s0), fadesOf(actor, s1), fadesOf(actor, s2)]).toEqual([[500_000, 0], [0, 0], [0, 500_000]])
+    expect([anchorOf(actor, early), anchorOf(actor, late)]).toEqual([s1, s2])
+  })
+
+  it('split_layer_multi with a discarded middle: the pieces beside it keep their fades there, and a mark inside it is kept, asleep on the clip', () => {
+    // Segments [0,1) [1,2) [2,4) [4,6) s; the third is discarded. The cut
+    // between the first two stays a cut, the two beside the hole become edges.
+    const { actor, layer, marks: [inKept, inHole] } = fadedClipWithMarks([1_500_000, 3_000_000])
+    const r = actor.dispatch('split_layer_multi', { layer, at_t_us_list: [1_000_000, 2_000_000, 4_000_000], discard_segments: [2] })
+    expect(r.ok).toBe(true)
+    const [s0, s1, s3] = (r as { ok: true; value: unknown }).value as string[]
+    expect(s0).toBe(layer)
+    expect([fadesOf(actor, s0), fadesOf(actor, s1), fadesOf(actor, s3)]).toEqual([[500_000, 0], [0, 500_000], [500_000, 500_000]])
+    expect(root(actor.snapshot()).markers.map((m) => m.id).sort()).toEqual([inKept, inHole].sort())
+    expect([anchorOf(actor, inKept), anchorOf(actor, inHole)]).toEqual([s1, layer])
+  })
+
   it('split_layer_multi deletes a segment that is both short and discarded exactly once', () => {
     const { actor, track, layer } = splittableClip()
     // The 0.3 s sliver between the two cuts is segment 1: under the length floor
