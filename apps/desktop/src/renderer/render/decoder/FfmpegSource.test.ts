@@ -1020,26 +1020,26 @@ describe("FfmpegSource — backward seek", () => {
     expect(gpu.t.requestFrameAt).toHaveBeenLastCalledWith(0);
   });
 
-  it("re-arms a post-eof source whose ring holds nothing (empty-ring latch escape)", async () => {
-    // `strandedAheadOf` is false on an empty ring by construction, and a
-    // session that reached its end without delivering anything (the hardware
-    // lane, asked for a time past the last frame) leaves exactly that state.
-    // With the stranded flush as the latch's ONLY escape, a backward seek then
-    // never re-armed the transport — the clip stayed black for the rest of the
-    // session, and `lastUseMs` (stamped before the gate) kept the idle sweeper
-    // from ever reclaiming it either.
+  it("re-arms a post-eof source on a backward move its held last frame still serves", async () => {
+    // Asked for a time past the last frame, the hardware session sends that
+    // frame, then its end. A step back within the clamp's reach of that frame
+    // does not strand the ring, so the stranded flush does not re-arm the
+    // transport; without another escape from the latch, the session is never
+    // asked again and the clip keeps that one frame for the rest of the session.
     const gpu = fakeTransport();
     const src = makeSrc(gpu);
     await src.ensureReady();
     await src.requestFrameAt(12_000_000);
+    gpu.emitFrame(9_966_667);
     gpu.finishEof();
-    expect(src.ring.size()).toBe(0);
+    gpu.finishStream(9_966_667);
 
     await src.requestFrameAt(12_033_333); // forward past eof: gated
     expect(gpu.t.requestFrameAt).toHaveBeenLastCalledWith(12_000_000);
 
-    await src.requestFrameAt(1_000); // backward, nothing cached: must still re-arm
-    expect(gpu.t.requestFrameAt).toHaveBeenLastCalledWith(1_000);
+    await src.requestFrameAt(9_900_000); // backward, not stranded: must still re-arm
+    expect(src.ring.firstPtsUs(), "nothing was flushed").toBe(9_966_667);
+    expect(gpu.t.requestFrameAt).toHaveBeenLastCalledWith(9_900_000);
   });
 
   it("resets the transport's same-target dedup whenever the eof latch re-arms", async () => {
