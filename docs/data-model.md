@@ -63,9 +63,13 @@ origin clamps the shared delta, so a link stops as a set.
 grid-bound field, re-derives transition durations from the repaired geometry,
 lifts a layer straddling zero (its visible span kept) and parks a layer lying
 entirely before zero after everything else on its track (lifting it would
-manufacture an overlap). The pass is idempotent. Its report reaches the status
-log after the workspace commit, because that commit rotates the per-workspace
-LogBus.
+manufacture an overlap). Two same-class clips on a track that overlap with no
+transition between them are separated: the earlier clip's out-edge comes back
+to the later clip's start, its source window with it; a clip that starts
+together with the other is parked after the track and disabled. A transition
+that loses its whole overlap this way is removed. The pass is idempotent. Its
+report reaches the status log after the workspace commit, because that commit
+rotates the per-workspace LogBus.
 
 Changing `composition.fps` re-snaps every layer and marker in the same
 transaction (see the fps lock under Validation).

@@ -122,10 +122,8 @@ export function TransitionChip({
       const startClientX = e.clientX;
       // Geometry snapshot for the whole gesture. chip.endUs IS A.end
       // (overlap === duration); the clamp inputs are summary spans only.
-      const aStartUs = chip.fromLayer.t_start_us;
       const aEndUs = chip.endUs;
       const bStartUs = chip.startUs;
-      const bEndUs = chip.toLayer.t_end_us;
       const tailUs = transitionTailHandleUs(
         fromParams.kind,
         isMediaBearing ? approximateTime(sourceOut(chip.fromLayer)) : 0,
@@ -140,10 +138,10 @@ export function TransitionChip({
           edge === "left"
             ? transitionLeftEdgeClampUs({
                 targetUs,
-                aStartUs,
+                aStartUs: chip.leftLimitUs,
                 aEndUs,
                 bStartUs,
-                bEndUs,
+                bEndUs: chip.toLayer.t_end_us,
                 extendedUs: chip.transition.extended_us,
                 fpsNum,
                 fpsDen,
@@ -151,7 +149,7 @@ export function TransitionChip({
             : transitionRightEdgeClampUs({
                 targetUs,
                 bStartUs,
-                bEndUs,
+                bEndUs: chip.rightLimitUs,
                 aEndUs,
                 tailHandleUs: tailUs,
                 fpsNum,

@@ -29,9 +29,10 @@ export type ValidationError =
   | { rule: 'TransitionLayerMissing'; transition: Uuid; layer: Uuid }
   | { rule: 'TransitionCrossTrack'; transition: Uuid; from: Uuid; to: Uuid }
   | { rule: 'TransitionUnsupportedLayerKind'; transition: Uuid; layer: Uuid }
-  // `transition` is null when an overlap-placement add refuses `d > min(len_A,
-  // len_B)` BEFORE the transition id is minted (the id contract: a refused add
-  // burns no id, so there is no id to name yet). validate.ts always names one.
+  // `transition` is null when an add refuses a window longer than its clips
+  // leave room for (shared/transitionRoom.ts) BEFORE the transition id is
+  // minted (the id contract: a refused add burns no id, so there is no id to
+  // name yet). validate.ts always names one.
   | { rule: 'TransitionDurationOutOfRange'; transition: Uuid | null; duration: TimeUs }
   | { rule: 'TransitionDurationMismatch'; transition: Uuid; duration: TimeUs; overlap: TimeUs }
   // The borrowed-tail counter out of its lane: `0 ≤ extended_us ≤ duration_us`.

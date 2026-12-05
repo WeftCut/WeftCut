@@ -6,6 +6,7 @@ import { CommandFailure } from '../errors'
 import { frameIndexRound, timeUsAtFrame, travelBy, travelOnGrid, type Travel } from '../snap'
 import { applyDurationAutofit, checkLayerEditable, hasSourceWindow, locateLayerIn, pickFreeOverlayTrack, requireLayer, sourceDurationUs } from './helpers'
 import { applyAddTrack } from './add'
+import { overlapPlacementMaxUs, roomForWindowUs } from '../../../shared/transitionRoom'
 import { applyDeleteLayer } from './delete'
 import { checkLinkLock, linkedAudioPartner, linkSiblingsExcluding, indexLinks } from './links'
 
@@ -364,8 +365,10 @@ function settleAudioTransition(c: Composition, audio: Transition): void {
  *
  *  Every refusal is pre-id-mint (LayerNotFound / TrackLocked /
  *  TransitionUnsupportedLayerKind / TransitionInsufficientHandle /
- *  TransitionLayersNotAdjacent / the overlap branch's
- *  TransitionDurationOutOfRange, TransitionParticipantsShareLink,
+ *  TransitionLayersNotAdjacent / TransitionDurationOutOfRange, a window that
+ *  would run past a participant or into the window it already plays on its
+ *  other edge (shared/transitionRoom.ts) / the overlap branch's
+ *  TransitionParticipantsShareLink,
  *  AudioTransitionMovesPicture, NegativeLayerStart and link-lock refusals burn
  *  no id); the transition ids are minted after them all but BEFORE commit's
  *  validate — a downstream ValidationFailed burns them (the keystone landmine).
@@ -403,13 +406,17 @@ export function applyAddTransition(
       const available = tailHandleUs(p, fromLayerObj)
       if (available < durUs)
         throw new CommandFailure({ error: 'TransitionInsufficientHandle', layer: fromLayer, available_us: available })
+      // The borrowed tail grows over B, so it must stop where B's own outgoing
+      // window starts (and at B's end when it has none).
+      if (durUs > roomForWindowUs(c.transitions, toLayerObj, 'out'))
+        throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: null, duration: durUs } })
       if (partners) {
         // The partner ends on the same canonical cut, so the same µs lands its
         // end on the same frame.
         const audioAvailable = tailHandleUs(p, partners.from)
         if (audioAvailable < durUs)
           throw new CommandFailure({ error: 'TransitionInsufficientHandle', layer: partners.from.id, available_us: audioAvailable })
-        if (durUs > partners.to.t_end_us - partners.to.t_start_us)
+        if (durUs > roomForWindowUs(c.transitions, partners.to, 'out'))
           throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: null, duration: durUs } })
         checkLinkLock(c, fromLayer, [partners.from.id])
         extendLayerTEnd(partners.from, durUs)
@@ -427,11 +434,13 @@ export function applyAddTransition(
       const frames = requestedFrames(c, durationUs, 'duration_us')
       const newStartUs = timeUsAtFrame(frameIndexRound(fromEnd, num, den) - frames, num, den)
       durUs = fromEnd - newStartUs
-      // d ≤ min(len_A, len_B): both participants must exist for the whole window
+      // d ≤ overlapPlacementMaxUs: both participants must exist for the whole window
       // (layer spans in µs; NO tail-handle check — no source material is touched).
-      // This bound also keeps B.start′ ≥ A.start ≥ 0, so B itself can never cross
-      // t = 0 below. `transition: null` — refused before any id exists.
-      const maxDur = Math.min(fromEnd - fromLayerObj.t_start_us, toLayerObj.t_end_us - toStart)
+      // B moves into A, so A's share is what its own incoming window leaves:
+      // past that B would cross A's predecessor. This bound also keeps
+      // B.start′ ≥ A.start ≥ 0, so B itself can never cross t = 0 below.
+      // `transition: null` — refused before any id exists.
+      const maxDur = overlapPlacementMaxUs(c.transitions, fromLayerObj, toLayerObj)
       if (durUs > maxDur)
         throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: null, duration: durUs } })
       // Participants sharing a link: moving B would drag A along and the

@@ -364,6 +364,49 @@ describe("chip two-edge drag (spec D6)", () => {
     expect(chipEl(container).style.width).toBe("40px");
   });
 
+  it("an edge drag stops at the transition a participant already plays on its other edge", async () => {
+    // x | A | B | y with a transition at every cut. Dragging the A→B window
+    // past x's end would run B into x, and past y's start A into y: clips
+    // with no transition between them, which the commit refuses.
+    const x = colorLayer("layer-x", "Clip X", 0, 1_000_000);
+    const a = colorLayer("layer-a", "Clip A", 500_000, 2_500_000);
+    const y = colorLayer("layer-y", "Clip Y", 3_500_000, 5_000_000);
+    const fade = (id: string, from: string, to: string): TransitionSummary => ({
+      id, from_layer: from, to_layer: to, duration_us: 500_000, kind: { kind: "Crossfade" }, extended_us: 0,
+    });
+    const { container } = renderTimeline({
+      tracks: [makeTrack([x, a, layerB, y])],
+      transitions: [fade("tr-x", "layer-x", "layer-a"), transition, fade("tr-y", "layer-b", "layer-y")],
+    });
+    const chip = container.querySelector('[data-transition-id="tr-1"]') as HTMLElement;
+    const edge = (side: "left" | "right") =>
+      chip.querySelector(`[data-testid="transition-chip-edge-${side}"]`) as HTMLElement;
+
+    fireEvent.pointerDown(edge("left"), { button: 0, clientX: 160 });
+    fireEvent.pointerMove(window, { clientX: -240, clientY: 30 });
+    expect(chip.style.left).toBe("80px"); // x.end, 1.0M
+    fireEvent.pointerUp(window, { clientX: -240, clientY: 30 });
+    await waitFor(() => {
+      expect(ipcMocks.updateTransition).toHaveBeenCalledWith({
+        transitionId: "tr-1",
+        durationUs: 1_500_000, // A.end 2.5M − x.end 1.0M
+        extendedUs: 500_000,
+      });
+    });
+
+    ipcMocks.updateTransition.mockClear();
+    fireEvent.pointerDown(edge("right"), { button: 0, clientX: 200 });
+    fireEvent.pointerMove(window, { clientX: 1000, clientY: 30 });
+    fireEvent.pointerUp(window, { clientX: 1000, clientY: 30 });
+    await waitFor(() => {
+      expect(ipcMocks.updateTransition).toHaveBeenCalledWith({
+        transitionId: "tr-1",
+        durationUs: 1_500_000, // y.start 3.5M − B.start 2.0M
+        extendedUs: 1_500_000, // y.start − S(2.0M)
+      });
+    });
+  });
+
   it("a stationary pointer never commits — pointerup without movement and a sub-frame wiggle are both no-ops", () => {
     const { container } = renderTimeline({
       tracks: [makeTrack([extendedA, layerB])],
@@ -510,7 +553,7 @@ describe("cut context menu", () => {
 
   it("a seam whose participant is too short for the default duration offers no Add transition entries", async () => {
     // Outgoing clip is 0.5s < the 1s default at 30 fps — the kernel's
-    // eligibility (`d ≤ min(len_A, len_B)`) drops the cut, so the menu never
+    // eligibility (`overlapPlacementMaxUs`) drops the cut, so the menu never
     // dangles an add the mutation would refuse. Prevention first (#18).
     const shortA = colorLayer("layer-a", "Clip A", 0, 500_000);
     const longB = colorLayer("layer-b", "Clip B", 500_000, 4_000_000);
