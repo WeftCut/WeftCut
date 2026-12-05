@@ -4,8 +4,8 @@ import { diffRanges, placeRanges, rangesToReview } from './reviewRanges'
 import { diffProjects } from './reviewDiff'
 import { blankProject, rootComposition, type AudioParams, type Layer, type Project } from './model'
 import { seededGen } from './ids'
-import { applyAddGroupLayer, applyAddLayer, applyAddTrack, colorParams } from './mutations/add'
-import { audioParams, mediaItemTemplate, videoClipParams } from './mutations/media'
+import { applyAddGroupLayer, applyAddLayer, applyAddTrack, colorParams, textParamsDefault } from './mutations/add'
+import { audioParams, imageOverlayParams, mediaItemTemplate, videoClipParams } from './mutations/media'
 import { applySplitLayer } from './mutations/split'
 import { applyLinksCreate } from './mutations/links'
 import type { Change, ChangedRange } from '../../shared/review'
@@ -187,6 +187,58 @@ describe('diffRanges', () => {
     const s = setup()
     const ids = seededGen(1000)
     expect(ranges(s.p, produce(s.p, d => { applySplitLayer(d, ids, s.b, 3 * S, false) }))).toEqual([])
+  })
+
+  /** `setup` plus one clip on a track of its own over [0, 6) s, split at 3 s. */
+  const splitOwnClip = (params: Layer['params'], prepare?: (p: Project) => void) => {
+    const s = setup()
+    prepare?.(s.p)
+    const id = applyAddLayer(s.p, s.ids, applyAddTrack(s.p, s.ids, 'Own'), params, 0, 6 * S)
+    return ranges(s.p, produce(s.p, d => { applySplitLayer(d, seededGen(1000), id, 3 * S, false) }))
+  }
+
+  it('finds no change in a razor split of a colour clip: it has no source, and both halves play what the clip did', () => {
+    expect(splitOwnClip(colorParams({ r: 1, g: 2, b: 3, a: 255 }, 64, 64))).toEqual([])
+  })
+
+  it('finds no change in a razor split of a text clip with no entrance or exit', () => {
+    expect(splitOwnClip(textParamsDefault('Title', { width: 1920, height: 1080 }))).toEqual([])
+  })
+
+  it('reads a razor split of a text with an entrance as a change: the right half enters again at the cut', () => {
+    const s = setup()
+    const titles = applyAddTrack(s.p, s.ids, 'Titles')
+    const title = applyAddLayer(s.p, s.ids, titles, { ...textParamsDefault('Title', { width: 1920, height: 1080 }), intro: 'FadeIn' }, 2 * S, 6 * S)
+    const after = produce(s.p, d => { applySplitLayer(d, seededGen(1000), title, 4 * S, false) })
+    expect(ranges(s.p, after).some(r => r.t_start_us <= 4 * S && r.t_end_us > 4 * S)).toBe(true)
+  })
+
+  it('reads a colour clip whose animation starts later as a change: its values are still compared', () => {
+    const s = setup()
+    const key = (n: number, t_us: number, v: number) => ({
+      id: `00000000-0000-0000-0000-0000000000f${n}`, t_us, value: { r: v, g: v, b: v, a: 255 },
+      in: { x: 2 / 3, y: 2 / 3, mode: 'Free' }, out: { x: 1 / 3, y: 1 / 3, mode: 'Free' }, continuity: 'Broken', segment: { kind: 'Linear' },
+    })
+    const params = { ...colorParams({ r: 0, g: 0, b: 0, a: 255 }, 64, 64),
+      color: { mode: 'Keyframed', extrapolate: { before: 'Hold', after: 'Hold' }, value: [key(1, 0, 0), key(2, 2 * S, 255)] } } as unknown as Layer['params']
+    const id = applyAddLayer(s.p, s.ids, applyAddTrack(s.p, s.ids, 'Own'), params, 0, 6 * S)
+    const after = produce(s.p, d => {
+      for (const k of (layer(d, id).params as unknown as { color: { value: { t_us: number }[] } }).color.value) k.t_us += S
+    })
+    // The ramp ran over [0, 2) s and now runs over [1, 3) s.
+    expect(brief(ranges(s.p, after))).toEqual([['modified', 0, 3, 0, 3]])
+  })
+
+  it('finds no change in a razor split of a sound with fades: each half keeps the fade at its own end', () => {
+    const s = setup()
+    Object.assign(layer(s.p, s.bed).params, { fade_in_us: S / 2, fade_out_us: S })
+    expect(ranges(s.p, produce(s.p, d => { applySplitLayer(d, seededGen(1000), s.bed, 3 * S, false) }))).toEqual([])
+  })
+
+  it('finds no change in a razor split of an image with fades: each half keeps the fade at its own end', () => {
+    const IMAGE = '00000000-0000-0000-0000-0000000000cc'
+    const params = { ...imageOverlayParams(IMAGE), fade_in_us: S / 2, fade_out_us: S } as Layer['params']
+    expect(splitOwnClip(params, p => { p.media_pool[IMAGE] = mediaItemTemplate(IMAGE, 'Image', null) })).toEqual([])
   })
 
   it('narrows a fade added to a clip to the fade itself', () => {

@@ -231,11 +231,24 @@ function sameValues(a: Layer, aOffset: number, b: Layer, bOffset: number, durati
 /** One side of the comparison: a project and its compositions' timelines. */
 interface Side { p: Project }
 
+/** Whether what `l` plays at an instant depends on where in it the instant
+ *  falls, beyond the values `sameValues` compares from the stretch's start. A
+ *  colour, or a text with no entrance or exit, has no source: its content time
+ *  is only the offset from its own start, so comparing it would read the right
+ *  half of a razor split as new. A text preset plays against the layer's own
+ *  ends (`shared/textAnimation.ts`), so that offset is what it plays. */
+function playsByPosition(l: Layer): boolean {
+  const p = l.params
+  if (p.kind === 'Color') return false
+  if (p.kind === 'Text') return p.intro !== null || p.outro !== null
+  return true
+}
+
 /** Whether `x` at `ta` and `y` at `tb` start on the same content of the same
  *  kind, under the same role gain — the cheap half of playing the same. */
 function sameStart(x: Item, ta: number, y: Item, tb: number): boolean {
   return x.role_gain_db === y.role_gain_db && x.layer.params.kind === y.layer.params.kind
-    && sameInstant(instantAt(x.layer, ta), instantAt(y.layer, tb))
+    && ((!playsByPosition(x.layer) && !playsByPosition(y.layer)) || sameInstant(instantAt(x.layer, ta), instantAt(y.layer, tb)))
 }
 
 /** Whether `x` at `ta` on side A plays what `y` plays at `tb` on side B, for
