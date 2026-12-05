@@ -17,7 +17,7 @@ import {
 } from "./PoolContextMenu";
 import { MediaThumbnail } from "./MediaThumbnail";
 import { PREPARING_MEDIA, type MediaReadiness } from "./mediaReadiness";
-import { isOptimizing, type OptimizeInfo } from "./importOptimize";
+import { isOptimizing, optimizeReasonText, type OptimizeInfo } from "./importOptimize";
 import { RenameGroupDialog } from "./RenameGroupDialog";
 import {
   filterPoolItems,
@@ -596,15 +596,13 @@ export function MediaPool({
               // background job still working on it?". The dot renders only on
               // the ready branch, so it can never stack on a blocking badge.
               const optimize = optimizeById?.get(m.id);
-              const optimizeReasonText = optimize
+              const optimizeLine = optimize
                 ? optimize.status === "checking"
                   ? t("import_proxy.checking_one")
-                  : t(`import_proxy.${optimize.reason.key}`, {
-                      codec: optimize.reason.codec,
-                    })
+                  : optimizeReasonText(optimize.reason, t)
                 : null;
               const withReason = (hint: string) =>
-                optimizeReasonText ? `${hint}\n${optimizeReasonText}` : hint;
+                optimizeLine ? `${hint}\n${optimizeLine}` : hint;
               const showOptimizingDot =
                 interactive && optimize != null && isOptimizing(optimize.status);
               // Selectable whatever the readiness: an import in flight and a

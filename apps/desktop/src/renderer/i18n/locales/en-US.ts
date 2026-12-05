@@ -2268,6 +2268,8 @@ const enUS = {
   // Codec-named optimization reasons, shown in Media Pool badge tooltips.
   import_proxy: {
     checking_one: "Checking this clip…",
+    // The {{codec}} of a file whose probe found none.
+    codec_unknown: "Unknown",
     reason_undecodable: "{{codec}} · can't be decoded on this machine",
     reason_transcode: "{{codec}} · needs transcoding",
     reason_10bit: "{{codec}} 10-bit/HDR · needs optimizing",

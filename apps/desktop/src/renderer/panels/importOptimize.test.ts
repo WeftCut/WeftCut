@@ -4,9 +4,11 @@ import {
   codecDisplayName,
   is10bit,
   optimizeReason,
+  optimizeReasonText,
   isOptimizing,
   type OptimizeDeps,
 } from "./importOptimize";
+import i18n from "../i18n";
 
 const vid = (over: Record<string, unknown>) => ({
   id: "m", label: "clip", kind: "Video", path: "/o.mov",
@@ -86,9 +88,18 @@ describe("codecDisplayName", () => {
     expect(codecDisplayName("prores")).toBe("ProRes");
     expect(codecDisplayName("mpeg2video")).toBe("MPEG-2");
   });
-  it("uppercases unknown, handles null", () => {
+  it("uppercases unknown codecs", () => {
     expect(codecDisplayName("cfhd")).toBe("CFHD");
-    expect(codecDisplayName(null)).toBe("未知");
+  });
+  // The tooltip as MediaPool builds it, so a codec word fixed outside the
+  // locale shows up here.
+  it("names a missing codec in the English tooltip in English", () => {
+    const reason = optimizeReason(vid({ codec: null }) as any, deps());
+    const tooltip = optimizeReasonText(reason, i18n.getFixedT("en-US"));
+    expect(tooltip).not.toMatch(/[㐀-鿿]/);
+    expect(tooltip).toBe(i18n.getFixedT("en-US")("import_proxy.reason_transcode", {
+      codec: i18n.getFixedT("en-US")("import_proxy.codec_unknown"),
+    }));
   });
 });
 

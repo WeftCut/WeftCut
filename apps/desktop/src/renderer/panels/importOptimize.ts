@@ -5,6 +5,7 @@
 //
 // See docs/data-model.md#mediaitem.
 
+import type { TFunction } from "i18next";
 import type { MediaSummary } from "../ipc";
 import { resolveDecode } from "../render/decodeRoute";
 import type { ProbeState, ProxyJobState } from "../render/exportReadiness";
@@ -77,8 +78,10 @@ const CODEC_NAMES: Record<string, string> = {
   dnxhd: "DNxHD",
 };
 
-export function codecDisplayName(codec: string | null): string {
-  if (!codec) return "未知";
+/// null when the probe found no codec: the word for that is the locale's
+/// (`optimizeReasonText`).
+export function codecDisplayName(codec: string | null): string | null {
+  if (!codec) return null;
   const key = codec.toLowerCase();
   return CODEC_NAMES[key] ?? codec.toUpperCase();
 }
@@ -89,7 +92,16 @@ export function is10bit(pixFmt: string | null): boolean {
 
 export interface OptimizeReason {
   key: "reason_bridged" | "reason_undecodable" | "reason_transcode" | "reason_10bit";
-  codec: string;
+  codec: string | null;
+}
+
+/// The badge tooltip line for a reason. Translated at render, not when the
+/// reason is computed: `useImportReadiness` memoises reasons on media changes
+/// only, so a word fixed there would keep the old language after a switch.
+export function optimizeReasonText(reason: OptimizeReason, t: TFunction): string {
+  return t(`import_proxy.${reason.key}`, {
+    codec: reason.codec ?? t("import_proxy.codec_unknown"),
+  });
 }
 
 /// Why this clip appears, given its classification. A bridged clip is already
