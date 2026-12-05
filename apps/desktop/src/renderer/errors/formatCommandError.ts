@@ -393,8 +393,19 @@ const VALIDATION_COPY: { [R in ValidationRule]: Spec<ValidationOf<R>> } = {
   TransitionLayerMissing: { tier: "generic" },
   TransitionCrossTrack: { tier: "generic" },
   TransitionUnsupportedLayerKind: { tier: "generic" },
-  TransitionDurationOutOfRange: { tier: "generic" },
-  TransitionDurationMismatch: { tier: "generic" },
+  // Reachable from the editor since a transition edit carries the incoming
+  // clip's run (ADR 0048): a duration typed in the inspector that leaves no
+  // room, and an edit that would move one clip of another transition.
+  TransitionDurationOutOfRange: {
+    tier: "curated",
+    key: "errors.transition_duration_out_of_range",
+    args: (e, ctx) => ({ duration: ctx.seconds(e.duration) }),
+  },
+  TransitionDurationMismatch: {
+    tier: "curated",
+    key: "errors.transition_duration_mismatch",
+    args: (e, ctx) => ({ transition: ctx.transition(e.transition) }),
+  },
   TransitionExtendedOutOfRange: { tier: "generic" },
   LayerInMultipleTransitions: { tier: "generic" },
   DuplicateLayerId: { tier: "generic" },

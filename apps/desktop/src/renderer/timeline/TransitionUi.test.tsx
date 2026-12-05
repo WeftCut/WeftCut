@@ -407,6 +407,33 @@ describe("chip two-edge drag (spec D6)", () => {
     });
   });
 
+  it("the left edge stops where the incoming clip's own outgoing transition leaves no more room", async () => {
+    // A | B | C with B→C 1 s: growing A→B moves B left and carries C with it,
+    // so B may give the window only the 1 s B→C leaves; past that C would
+    // land inside A.
+    const c = colorLayer("layer-c", "Clip C", 3_000_000, 5_000_000);
+    const bc: TransitionSummary = {
+      id: "tr-bc", from_layer: "layer-b", to_layer: "layer-c", duration_us: 1_000_000, kind: { kind: "Crossfade" }, extended_us: 0,
+    };
+    const { container } = renderTimeline({
+      tracks: [makeTrack([extendedA, layerB, c])],
+      transitions: [transition, bc],
+    });
+    const chip = container.querySelector('[data-transition-id="tr-1"]') as HTMLElement;
+    const edge = chip.querySelector('[data-testid="transition-chip-edge-left"]') as HTMLElement;
+    fireEvent.pointerDown(edge, { button: 0, clientX: 160 });
+    fireEvent.pointerMove(window, { clientX: -240, clientY: 30 });
+    expect(chip.style.left).toBe("120px"); // A.end 2.5M − 1M
+    fireEvent.pointerUp(window, { clientX: -240, clientY: 30 });
+    await waitFor(() => {
+      expect(ipcMocks.updateTransition).toHaveBeenCalledWith({
+        transitionId: "tr-1",
+        durationUs: 1_000_000,
+        extendedUs: 500_000,
+      });
+    });
+  });
+
   it("a stationary pointer never commits — pointerup without movement and a sub-frame wiggle are both no-ops", () => {
     const { container } = renderTimeline({
       tracks: [makeTrack([extendedA, layerB])],

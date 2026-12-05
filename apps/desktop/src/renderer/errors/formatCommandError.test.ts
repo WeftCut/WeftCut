@@ -113,6 +113,38 @@ describe("formatCommandError — curated tier", () => {
     expect(out.message).not.toContain('minimum speed');
   });
 
+  it("a transition that would not fit says so in the editor's words, in each language", () => {
+    seedStore();
+    const out = formatCommandError({
+      error: "ValidationFailed",
+      detail: { rule: "TransitionDurationOutOfRange", transition: null, duration: 1_500_000 },
+    });
+    expect(out.level).toBe("error");
+    expect(out.i18n_key).toBe("errors.transition_duration_out_of_range");
+    expect(out.message).toBe("The transition can't be 1.50s long: the clips at this cut don't have that much room.");
+    for (const lng of ["en-US", "zh-CN"]) expect(i18n.exists(out.i18n_key!, { lng }), lng).toBe(true);
+  });
+
+  it("an edit that would break another transition names that transition by its clips", () => {
+    seedStore();
+    const summary = structuredClone(useProjectStore.getState().summary!);
+    summary.compositions[summary.root_id]!.transitions.push({
+      id: 'tr', from_layer: 'l-a', to_layer: 'l-b', duration_us: 500_000,
+      extended_us: 0, kind: { kind: 'Crossfade' },
+    });
+    useProjectStore.getState().apply(summary);
+    const out = formatCommandError({
+      error: "ValidationFailed",
+      detail: { rule: "TransitionDurationMismatch", transition: "tr", duration: 500_000, overlap: 1_500_000 },
+    });
+    expect(out.i18n_key).toBe("errors.transition_duration_mismatch");
+    expect(out.message).toBe(
+      "This would break the transition “Interview A → Ember.mp4”: one of its clips would move without the other. Remove that transition first.",
+    );
+    expect(out.i18n_args).toMatchObject({ transition: "Interview A → Ember.mp4" });
+    for (const lng of ["en-US", "zh-CN"]) expect(i18n.exists(out.i18n_key!, { lng }), lng).toBe(true);
+  });
+
   it("LayerOverlap names both clips and the track", () => {
     seedStore();
     const out = formatCommandError({
