@@ -72,7 +72,7 @@ const jobs = workflow.jobs
 
 test('the marker is uploaded only by a pull-request run whose every gate passed, under the name the lookup reads', () => {
   const job = jobs['tested-tree']
-  assert.deepEqual([...job.needs].sort(), ['checks', 'compare', 'e2e', 'rust-test'])
+  assert.deepEqual([...job.needs].sort(), ['checks', 'compare', 'e2e', 'rust-test', 'unit-linux'])
   assert.equal(job.if, "github.event_name == 'pull_request'", 'no status function: a red or skipped gate skips the upload')
   const upload = job.steps.find((s) => String(s.uses).startsWith('actions/upload-artifact@'))
   assert.ok(upload.with.name.startsWith(MARKER_PREFIX), upload.with.name)
@@ -83,7 +83,7 @@ test('a reused push skips every test job and fails open to a full run', () => {
   const step = jobs['release-plan'].steps.find((s) => s.id === 'reuse')
   assert.equal(step['continue-on-error'], true, 'a crashed lookup must not stop the run')
   assert.match(step.if, /steps\.plan\.outputs\.publish == 'false'/, 'a release push always runs the full suite')
-  for (const name of ['e2e', 'checks', 'rust-test']) {
+  for (const name of ['e2e', 'checks', 'rust-test', 'unit-linux']) {
     assert.ok([jobs[name].needs].flat().includes('release-plan'), `${name} needs release-plan`)
     assert.ok(jobs[name].if.includes("needs.release-plan.outputs.reuse != 'true'"), `${name}: ${jobs[name].if}`)
   }
