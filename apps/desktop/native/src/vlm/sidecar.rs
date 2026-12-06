@@ -589,6 +589,7 @@ mod tests {
             eprintln!("live_qwen_describe skipped — set WEFTCUT_VLM_CLI/MODEL/MMPROJ/VIDEO");
             return;
         };
+        crate::inference_endpoints_live_tests::generous_limits();
 
         let tmp = tempfile::tempdir().unwrap();
         // Sample the first 8 seconds at 1 fps (window-relative anchors).

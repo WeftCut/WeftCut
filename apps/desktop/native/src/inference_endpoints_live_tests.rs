@@ -413,7 +413,7 @@ async fn describe_four_scenes(
     for s in segments {
         println!(
             "  [{} .. {}] {} {}",
-            s["t_start_us"], s["t_end_us"], s["text"], s["tags"]
+            s["src_start_us"], s["src_end_us"], s["text"], s["tags"]
         );
     }
     for (i, word) in ["apple", "bicycle", "castle", "dolphin"].iter().enumerate() {
@@ -423,7 +423,8 @@ async fn describe_four_scenes(
             // By midpoint: the view closes a segment's one-frame gap to the
             // next, so its end may reach just past its scene.
             .filter(|s| {
-                let mid = (s["t_start_us"].as_i64().unwrap() + s["t_end_us"].as_i64().unwrap()) / 2;
+                let mid =
+                    (s["src_start_us"].as_i64().unwrap() + s["src_end_us"].as_i64().unwrap()) / 2;
                 (a..b).contains(&mid)
             })
             .collect();
