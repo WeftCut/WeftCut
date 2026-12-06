@@ -238,10 +238,16 @@ const COMMAND_COPY: { [C in CommandCode]: Spec<CommandOf<C>> } = {
     key: "errors.transition_restore_collision",
     args: (e, ctx) => ({ layer: ctx.layer(e.layer) }),
   },
+  // A resize or a removal reads the `_edit` context: its overlap is already
+  // open, so the add's "can't open" would misname what was refused.
   TransitionParticipantsShareLink: {
     tier: "curated",
     key: "errors.transition_participants_share_link",
-    args: (e, ctx) => ({ from: ctx.layer(e.from), to: ctx.layer(e.to) }),
+    args: (e, ctx) => ({
+      from: ctx.layer(e.from),
+      to: ctx.layer(e.to),
+      ...(e.edit && { context: "edit" }),
+    }),
   },
   AudioTransitionMovesPicture: { tier: "generic" },
   CheckpointNotFound: { tier: "generic" },

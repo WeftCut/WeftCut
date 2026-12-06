@@ -1131,12 +1131,15 @@ function commandErrorArm(e: CommandError, tool?: string): McpToolErrorJson {
     } }
   }
   if (e.error === 'TransitionParticipantsShareLink') {
-    return { code: 'invalid_params', message: `layers ${e.from} and ${e.to} share a link: a transition edit that moves the incoming layer carries what its links and outgoing transitions join to it, and this link would drag the outgoing layer along, so the overlap could not change. Options: unlink them (update_link) and retry; or, on add_transition, pass placement 'extend' to borrow outgoing tail media instead (positions untouched).`, data: {
+    const cause = `layers ${e.from} and ${e.to} share a link: a transition edit that moves the incoming layer carries what its links and outgoing transitions join to it, and this link would drag the outgoing layer along, so the overlap could not change.`
+    const unlink = { action: 'unlink_then_retry', layer_ids: [e.from, e.to] }
+    // A resize or a removal has no placement to choose: only the unlink helps.
+    if (e.edit) return { code: 'invalid_params', message: `${cause} Unlink them (update_link) and retry.`, data: {
+      error: 'TransitionParticipantsShareLink', from: e.from, to: e.to, options: [unlink],
+    } }
+    return { code: 'invalid_params', message: `${cause} Options: unlink them (update_link) and retry; or, on add_transition, pass placement 'extend' to borrow outgoing tail media instead (positions untouched).`, data: {
       error: 'TransitionParticipantsShareLink', from: e.from, to: e.to,
-      options: [
-        { action: 'unlink_then_retry', layer_ids: [e.from, e.to] },
-        { action: 'retry_with_placement', placement: 'extend' },
-      ],
+      options: [unlink, { action: 'retry_with_placement', placement: 'extend' }],
     } }
   }
   if (e.error === 'AudioTransitionMovesPicture') {

@@ -132,13 +132,14 @@ export type CommandError =
   // non-moving layer occupies it — the user may have filled the vacated gap,
   // and the system never makes room.
   | { error: 'TransitionRestoreCollision'; layer: Uuid }
-  // Overlap-placement add refused: `from` and `to` share a link that would
-  // drag the outgoing layer along with the incoming one's move, so the overlap
-  // never opens. They are the participants themselves, or the linked pair
-  // through which the layers moving with the incoming one reach the outgoing
-  // one (ADR 0048). Never falls back to extend silently — the caller unlink-s
-  // or asks for placement 'extend' explicitly.
-  | { error: 'TransitionParticipantsShareLink'; from: Uuid; to: Uuid }
+  // A transition edit that moves the incoming layer refused: `from` and `to`
+  // share a link that would drag the outgoing layer along with the incoming
+  // one's move, so the overlap could not change. They are the participants
+  // themselves, or the linked pair through which the layers moving with the
+  // incoming one reach the outgoing one (ADR 0048). `edit` names a resize or a
+  // removal; absent, it was an overlap add, which never falls back to extend
+  // silently — the caller unlinks or asks for placement 'extend' explicitly.
+  | { error: 'TransitionParticipantsShareLink'; from: Uuid; to: Uuid; edit?: 'update' | 'remove' }
   // An audio transition edit would move picture: `layer` is the visual link
   // sibling of the incoming Audio layer that the placement would carry along
   // (ADR 0177). Edit the visual transition instead, or unlink first.

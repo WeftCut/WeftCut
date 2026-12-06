@@ -211,6 +211,24 @@ describe("formatCommandError — curated tier", () => {
     expect(out.message).toMatch(/01[:.]15/);
   });
 
+  it("a shared link that blocks a resize or a removal says so, and the add keeps its own words", () => {
+    seedStore();
+    const add = formatCommandError({ error: "TransitionParticipantsShareLink", from: "l-a", to: "l-b" });
+    expect(add.message).toBe(
+      "“Interview A” and “Ember.mp4” are in the same link — moving one drags the other, so the overlap can't open. Unlink them first.",
+    );
+    for (const edit of ["update", "remove"] as const) {
+      const out = formatCommandError({ error: "TransitionParticipantsShareLink", from: "l-a", to: "l-b", edit });
+      expect(out.i18n_key).toBe(add.i18n_key);
+      expect(out.message).toBe(
+        "“Interview A” and “Ember.mp4” are in the same link — moving one drags the other, so the transition can't be resized or removed. Unlink them first.",
+      );
+      expect(i18n.t(out.i18n_key!, { ...out.i18n_args, lng: "zh-CN" })).not.toBe(
+        i18n.t(add.i18n_key!, { ...add.i18n_args, lng: "zh-CN" }),
+      );
+    }
+  });
+
   it("TransitionInsufficientHandle renders available_us as seconds", () => {
     seedStore();
     const out = formatCommandError({

@@ -1881,6 +1881,19 @@ describe('update_transition moves the incoming clip with what its transitions an
     expect(audioTransitionOf(after, a[0])!.duration_us).toBe(M)
   })
 
+  it('a resize or removal whose run reaches the outgoing clip through a link is refused, naming the edit', () => {
+    const { p, gen, ids: [a, b, c] } = lane(threeClips)
+    addT(p, gen, b, c, M)
+    const ab = addT(p, gen, a, b, M)
+    root(p).links.push({ id: 'g', members: [a, c].sort() }) // linked after both transitions exist
+    const before = structuredClone(p)
+    expect(expectCmdErr(() => applyUpdateTransition(p, ab, { duration_us: 500_000 })))
+      .toEqual({ error: 'TransitionParticipantsShareLink', from: a, to: c, edit: 'update' })
+    expect(expectCmdErr(() => applyRemoveTransition(p, ab, gen)))
+      .toEqual({ error: 'TransitionParticipantsShareLink', from: a, to: c, edit: 'remove' })
+    expect(p).toEqual(before)
+  })
+
   it('a crossfade into the run from a layer that stays refuses, naming that crossfade', () => {
     const { p, ab, fade } = musicIntoRun(500_000)
     const before = structuredClone(p)

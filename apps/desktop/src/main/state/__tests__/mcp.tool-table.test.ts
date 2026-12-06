@@ -317,7 +317,34 @@ describe('transition tools through mcpCall (table-exec, end to end)', () => {
     expect(r.error.code).toBe('invalid_params')
     expect(r.error.message).toContain('share a link')
     expect(r.error.data).toMatchObject({ error: 'TransitionParticipantsShareLink', from: a1, to: a2 })
+    expect((r.error.data as { options: unknown[] }).options).toEqual([
+      { action: 'unlink_then_retry', layer_ids: [a1, a2] },
+      { action: 'retry_with_placement', placement: 'extend' },
+    ])
     expect(root(actor.snapshot()).transitions).toEqual([])
+  })
+
+  it('TransitionParticipantsShareLink from a resize or a removal offers only the unlink: extend is an add placement', () => {
+    const { actor, track, a1, a2 } = withCut()
+    const a3 = (actor.dispatch('add_layer', { track, kind: 'color', t_start_us: 4_000_000, t_end_us: 6_000_000 }) as { ok: true; value: string }).value
+    const add = (from: string, to: string) => {
+      const r = actor.mcpCall('add_transition', JSON.stringify({ from_layer_id: from, to_layer_id: to, duration_us: 1_000_000 }))
+      if (!r.ok) throw new Error(r.error.message)
+      return (JSON.parse(r.result.content[0].text) as { transition_id: string }).transition_id
+    }
+    add(a2, a3)
+    const tid = add(a1, a2)
+    // Linked after both transitions exist: a2's run (a3, through a2 → a3)
+    // now reaches the outgoing a1.
+    expect(actor.dispatch('links_create', { layers: [a1, a3], label: null, reassign: false }).ok).toBe(true)
+    for (const [tool, args] of [['update_transition', { transition_id: tid, duration_us: 500_000 }], ['delete_transition', { transition_id: tid }]] as const) {
+      const r = actor.mcpCall(tool, JSON.stringify(args))
+      expect(r.ok, tool).toBe(false)
+      if (r.ok) return
+      expect(r.error.message, tool).toContain('share a link')
+      expect(r.error.message, tool).not.toContain('extend')
+      expect(r.error.data, tool).toMatchObject({ error: 'TransitionParticipantsShareLink', options: [{ action: 'unlink_then_retry', layer_ids: [a1, a3] }] })
+    }
   })
 
   it('a mixed visual + Audio pair → TransitionUnsupportedLayerKind prose + data', () => {
