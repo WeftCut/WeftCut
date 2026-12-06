@@ -6,6 +6,7 @@ import { keyTimeUs } from '../../shared/keyframe'
 import { keyTimeExact } from '../../renderer/layerTiming'
 import { approximateTime, exactTime, subtractTime } from '../../renderer/timeMapping'
 import { resolveAnimated, resolveAnimatedColor } from '../../renderer/render/animated'
+import { textAnimationSpans } from '../../shared/textAnimation'
 
 function keyAt(k: Keyframe<unknown>, offset: number): number {
   return approximateTime(subtractTime(keyTimeExact(k), exactTime(offset)))
@@ -78,9 +79,23 @@ function fades(l: Layer, offset: number, duration: number): unknown {
   return { inRamp, outRamp }
 }
 
+/** A text's entrance and exit play against the layer's ends as a fade does
+ *  (`shared/textAnimation.ts`): a dependency only where the interval reaches
+ *  the stretch one plays over, placed from that end. */
+function presets(l: Layer, offset: number, duration: number): unknown {
+  const p = l.params
+  if (p.kind !== 'Text') return null
+  const span = l.t_end_us - l.t_start_us
+  const played = textAnimationSpans(p.intro, p.outro, span, [...p.content].length)
+  const entrance = played.intro > 0 && offset < played.intro ? { kind: p.intro, start: -offset, duration: played.intro } : null
+  const exit = played.outro > 0 && (duration === 0 ? offset > span - played.outro : offset + duration > span - played.outro)
+    ? { kind: p.outro, end: span - offset, duration: played.outro } : null
+  return { entrance, exit }
+}
+
 export function playbackValues(l: Layer, offset: number, duration: number): unknown {
   const params = { ...l.params } as Record<string, unknown>
-  for (const key of ['src_in_us', 'src_out_us', 'content_window', 'source_phase', 'fade_in_us', 'fade_out_us', 'fade_phase']) delete params[key]
+  for (const key of ['src_in_us', 'src_out_us', 'content_window', 'source_phase', 'fade_in_us', 'fade_out_us', 'fade_phase', 'intro', 'outro']) delete params[key]
   return { enabled: l.enabled, metadata: l.metadata, params: values(params, offset, duration),
-    effects: values(l.effects, offset, duration), fades: fades(l, offset, duration) }
+    effects: values(l.effects, offset, duration), fades: fades(l, offset, duration), presets: presets(l, offset, duration) }
 }

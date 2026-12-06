@@ -10,6 +10,7 @@ import { applySplitLayer } from './mutations/split'
 import { applyRippleDeletePart } from './mutations/ripple'
 import { applyLinksCreate } from './mutations/links'
 import type { Change, ChangedRange } from '../../shared/review'
+import { TEXT_ANIM_US } from '../../shared/textAnimation'
 
 const VIDEO = '00000000-0000-0000-0000-0000000000aa'
 const MUSIC = '00000000-0000-0000-0000-0000000000bb'
@@ -206,12 +207,29 @@ describe('diffRanges', () => {
     expect(splitOwnClip(textParamsDefault('Title', { width: 1920, height: 1080 }))).toEqual([])
   })
 
-  it('reads a razor split of a text with an entrance as a change: the right half enters again at the cut', () => {
-    const s = setup()
-    const titles = applyAddTrack(s.p, s.ids, 'Titles')
-    const title = applyAddLayer(s.p, s.ids, titles, { ...textParamsDefault('Title', { width: 1920, height: 1080 }), intro: 'FadeIn' }, 2 * S, 6 * S)
-    const after = produce(s.p, d => { applySplitLayer(d, seededGen(1000), title, 4 * S, false) })
-    expect(ranges(s.p, after).some(r => r.t_start_us <= 4 * S && r.t_end_us > 4 * S)).toBe(true)
+  /** A text over [0, 6) s with an entrance and an exit. */
+  const presetText = () => ({ ...textParamsDefault('Title', { width: 1920, height: 1080 }), intro: 'SlideUp', outro: 'FadeOut' }) as Layer['params']
+
+  it('finds no change in a razor split of a text with an entrance and an exit: each half keeps the one at its own end', () => {
+    expect(splitOwnClip(presetText())).toEqual([])
+  })
+
+  it('reads Delete start or end of a text with an entrance and an exit as the removal alone: the edge the cut leaves plays straight, as that moment did before', () => {
+    for (const [part, expected] of [['start', [['removed', 0, 0, 0, 3]]], ['end', [['removed', 3, 3, 3, 6]]]] as const) {
+      const ids = seededGen()
+      const p = blankProject(ids, 'part')
+      const clip = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, presetText(), 0, 6 * S)
+      const after = produce(p, d => { applyRippleDeletePart(d, ids, [clip], 3 * S, part, false) })
+      expect(brief(ranges(p, after))).toEqual(expected)
+    }
+  })
+
+  it('reads an entrance taken off a text as a change where it played', () => {
+    const ids = seededGen()
+    const p = blankProject(ids, 'entrance')
+    const clip = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, presetText(), 0, 6 * S)
+    const after = produce(p, d => { (layer(d, clip).params as { intro: string | null }).intro = null })
+    expect(brief(ranges(p, after))).toEqual([['modified', 0, TEXT_ANIM_US / S, 0, TEXT_ANIM_US / S]])
   })
 
   it('reads a colour clip whose animation starts later as a change: its values are still compared', () => {
