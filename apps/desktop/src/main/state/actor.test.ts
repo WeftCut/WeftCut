@@ -281,6 +281,27 @@ describe('dispatch: split + links', () => {
     expect(kept.map((id) => fadesOf(actor, id))).toEqual([[0, 0]])
   })
 
+  it('split_layer_multi of a text, through or beside a discarded segment: only the piece holding its head enters and only the piece holding its tail exits', () => {
+    // The four shapes above, on a 6 s text: no discard; a discarded middle;
+    // every cut beside a rippled-out segment (Remove pauses); head and tail discarded.
+    const shapes: [number[], number[], boolean, [string | null, string | null][]][] = [
+      [[2_000_000, 4_000_000], [], false, [['FadeIn', null], [null, null], [null, 'FadeOut']]],
+      [[1_000_000, 2_000_000, 4_000_000], [2], false, [['FadeIn', null], [null, null], [null, 'FadeOut']]],
+      [[1_000_000, 2_000_000, 3_000_000, 4_000_000], [1, 3], true, [['FadeIn', null], [null, null], [null, 'FadeOut']]],
+      [[1_000_000, 3_000_000], [0, 2], true, [[null, null]]],
+    ]
+    for (const [cuts, discard, ripple, presets] of shapes) {
+      const { actor, track } = splittableClip()
+      const text = (actor.dispatch('add_layer', { track, kind: 'text', t_start_us: 6_000_000, t_end_us: 12_000_000 }) as { ok: true; value: unknown }).value as string
+      expect(actor.dispatch('update_layer_params', { layer: text, patch: { kind: 'Text', intro: 'FadeIn', outro: 'FadeOut' } }).ok).toBe(true)
+      const r = actor.dispatch('split_layer_multi', { layer: text, at_t_us_list: cuts.map((t) => 6_000_000 + t), discard_segments: discard, ripple })
+      expect(r.ok).toBe(true)
+      const kept = (r as { ok: true; value: unknown }).value as string[]
+      const params = kept.map((id) => layersOf(actor, track).find((l) => l.id === id)!.params as { intro: string | null; outro: string | null })
+      expect(params.map((q) => [q.intro, q.outro])).toEqual(presets)
+    }
+  })
+
   it('split_layer_multi deletes a segment that is both short and discarded exactly once', () => {
     const { actor, track, layer } = splittableClip()
     // The 0.3 s sliver between the two cuts is segment 1: under the length floor

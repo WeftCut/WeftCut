@@ -196,6 +196,16 @@ describe('ripple_delete_part keeps the surviving part the same clip', () => {
     }
   })
 
+  it('the edge the cut leaves plays straight for a text too: Delete start drops its entrance, Delete end its exit, and the other end keeps its preset', () => {
+    for (const [part, presets] of [['start', { intro: null, outro: 'FadeOut' }], ['end', { intro: 'SlideUp', outro: null }]] as const) {
+      const { a, tA } = setup()
+      const t = idOf(a.dispatch('add_layer', { track: tA, kind: 'text', t_start_us: 0, t_end_us: 10 * S }))
+      val(a.dispatch('update_layer_params', { layer: t, patch: { kind: 'Text', intro: 'SlideUp', outro: 'FadeOut' } }))
+      val(deletePart(a, [t], 5 * S, part))
+      expect(layersOf(a.snapshot()).find((l) => l.id === t)!.params).toMatchObject(presets)
+    }
+  })
+
   // A transition sits on the outgoing clip's end and the incoming clip's start;
   // whichever half keeps the id, the transition goes to the half holding that end.
   const crossfadeOut = () => {

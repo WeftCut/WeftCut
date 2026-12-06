@@ -5,6 +5,7 @@ import { blankProject, type Layer, type LayerParams, type Marker, type Project, 
 import { validate } from '../validate'
 import { applySplitLayer, applySplitLinked } from './split'
 import { audioParams, imageOverlayParams, mediaItemTemplate, videoClipParams } from './media'
+import { textParamsDefault } from './add'
 import { markerHibernating } from '../summary'
 import { applyLinksCreate } from './links'
 import { isCommandFailure } from '../errors'
@@ -106,6 +107,20 @@ describe('applySplitLayer', () => {
         expect(byId.get(halves.right)).toMatchObject({ fade_in_us: 0, fade_out_us: 1_000_000, fade_phase: { in: { num: 0, den: 1 }, out: { num: 2, den: 3 } } })
         expect(() => validate(p)).not.toThrow()
       }
+    }
+  })
+
+  it('whichever half keeps the id, and whether or not the other side stays, the head keeps only the text’s entrance and the tail only its exit', () => {
+    for (const [keep, cut] of [['left', 'through'], ['right', 'through'], ['left', 'edge'], ['right', 'edge']] as const) {
+      const gen = seededGen()
+      const p = blankProject(gen, 't')
+      const params: LayerParams = { ...textParamsDefault('Title', { width: 1920, height: 1080 }), intro: 'Typewriter', outro: 'SlideDown' }
+      root(p).tracks[0].layers = [{ id: 'f', label: null, t_start_us: 0, t_end_us: 4_000_000, enabled: true, locked: false, metadata: {}, params, effects: [] }]
+      const [halves] = applySplitLinked(p, gen, 'f', 2_000_000, false, keep, 'partition', cut)
+      const byId = new Map(root(p).tracks[0].layers.map((l) => [l.id, l.params]))
+      expect(byId.get(halves.left)).toMatchObject({ intro: 'Typewriter', outro: null })
+      expect(byId.get(halves.right)).toMatchObject({ intro: null, outro: 'SlideDown' })
+      expect(() => validate(p)).not.toThrow()
     }
   })
 
