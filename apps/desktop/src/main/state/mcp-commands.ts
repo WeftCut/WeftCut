@@ -1095,6 +1095,14 @@ function commandErrorArm(e: CommandError, tool?: string): McpToolErrorJson {
   // this arm the fallthrough sends the bare word `WrongLayerKind` — no layer, no
   // kind, nothing to act on, and the client drops `data` (see LayerOverlap).
   if (e.error === 'WrongLayerKind') return { code: 'invalid_params', message: `layer ${e.layer} is the wrong kind for this operation, which acts on ${e.expected}. The fix is a different layer, not different arguments — project://tracks reports each layer's kind` }
+  // The carried sound crossfade (ADR 0177): the caller asked for the picture
+  // window, so the message leads with that and names the crossfade as why.
+  if (e.error === 'ValidationFailed' && e.detail.rule === 'TransitionDurationOutOfRange' && e.detail.requested !== undefined) {
+    const d = e.detail
+    return { code: 'invalid_params', message: `add_transition cannot open a window of duration_us ${d.requested}: the audio transition ${d.transition} already crossfades the linked sound at this cut, an overlap placement grows it by the window, and at ${d.duration} µs it would not fit its Audio layers beside the transitions they play on their other edges. Nothing was changed. Send a shorter duration_us, or shorten or delete that audio transition (update_transition / delete_transition) and retry.`, data: {
+      error: 'ValidationFailed', rule: d.rule, transition: d.transition, duration: d.duration, requested: d.requested,
+    } }
+  }
   if (e.error === 'ValidationFailed' && e.detail.rule === 'NegativeLayerStart') {
     const d = e.detail
     return { code: 'invalid_params', message: `layer ${d.layer} would start at ${d.t_start} µs; timeline time starts at 0`, data: {

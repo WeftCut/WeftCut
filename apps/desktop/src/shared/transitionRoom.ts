@@ -1,13 +1,16 @@
 // How long a new transition window may be, read by the transition edits
-// (main/state/mutations/transitions.ts, which count it in frames) and the
-// timeline's cut gate (renderer/timeline/transitions.ts, in µs), so the
-// timeline offers no cut the add refuses. At a fractional rate the µs reading
-// can withhold a cut at exactly the bound by a microsecond, never offer one
-// past it. Structural types: a model `Layer`/`Transition` and a summary
-// `LayerSummary`/`TransitionSummary` both fit.
+// (main/state/mutations/transitions.ts) and the timeline's cut gate
+// (renderer/timeline/transitions.ts), so the timeline offers no cut and no
+// duration the add refuses. Structural types: a model `Layer`/`Transition` and
+// a summary `LayerSummary`/`TransitionSummary` both fit.
 
 interface Span { id: string; t_start_us: number; t_end_us: number }
 interface TransitionWindow { from_layer: string; to_layer: string; duration_us: number }
+
+/** A µs instant's composition frame index: the caller's `frameIndexRound` at
+ *  the composition's rate. Passed in because this module sits below the eval
+ *  leaf both sides read it from. */
+export type FrameOf = (tUs: number) => number
 
 /** How much of `layer` a new transition window at one of its edges may take:
  *  its length less the window of the transition it already plays on the other
@@ -18,12 +21,32 @@ export function roomForWindowUs(transitions: readonly TransitionWindow[], layer:
   return layer.t_end_us - layer.t_start_us - (held?.duration_us ?? 0)
 }
 
-/** The longest window an overlap-placement add may open at the cut `from` |
- *  `to`: each clip gives what the window on its other edge leaves. The
- *  incoming clip moves left into the outgoing one and carries the clip its own
- *  outgoing window fades into (ADR 0048), so past its share that clip would
- *  land inside the outgoing one; past the outgoing clip's share the incoming
- *  clip would cross the outgoing clip's predecessor. */
-export function overlapPlacementMaxUs(transitions: readonly TransitionWindow[], from: Span, to: Span): number {
-  return Math.min(roomForWindowUs(transitions, from, 'in'), roomForWindowUs(transitions, to, 'out'))
+/** The most whole frames a window at the cut `from` | `to` may take when it
+ *  ends on frame `endFrame`: what each clip has left beside the window it
+ *  already plays on its other edge (roomForWindowUs), counted from that
+ *  window's frame. The incoming clip moves left into the outgoing one and
+ *  carries the clip its own outgoing window fades into (ADR 0048), so past its
+ *  share that clip would land inside the outgoing one; past the outgoing
+ *  clip's share the incoming clip would cross the outgoing clip's predecessor.
+ *  Counted in frames because the window is measured back from the cut and the
+ *  incoming clip's room forward from where it stands: at a fractional rate the
+ *  same frames span a different µs length on either side, so a µs bound
+ *  refuses the whole room by a microsecond. An `endFrame` that leaves `from`
+ *  no length bounds nothing here: validate refuses that (InvalidLayerRange). */
+export function windowRoomFrames(transitions: readonly TransitionWindow[], from: Span, to: Span, endFrame: number, frameOf: FrameOf): number {
+  const toRoom = frameOf(to.t_start_us + roomForWindowUs(transitions, to, 'out')) - frameOf(to.t_start_us)
+  const fromRoom = endFrame > frameOf(from.t_start_us)
+    ? endFrame - frameOf(from.t_end_us - roomForWindowUs(transitions, from, 'in'))
+    : Infinity
+  return Math.min(fromRoom, toRoom)
+}
+
+/** The most whole frames an overlap add's picture window may take when the
+ *  sound already crossfading at its cut is carried (ADR 0177): the incoming
+ *  sound moves left with the picture and the outgoing sound stays, so the
+ *  crossfade grows by the window and must still fit its two sound clips
+ *  (windowRoomFrames, read for the crossfade). */
+export function carriedCrossfadeRoomFrames(transitions: readonly TransitionWindow[], crossfade: { from: Span; to: Span }, frameOf: FrameOf): number {
+  const endFrame = frameOf(crossfade.from.t_end_us)
+  return windowRoomFrames(transitions, crossfade.from, crossfade.to, endFrame, frameOf) - (endFrame - frameOf(crossfade.to.t_start_us))
 }

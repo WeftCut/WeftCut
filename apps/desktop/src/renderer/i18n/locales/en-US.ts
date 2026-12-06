@@ -1953,6 +1953,8 @@ const enUS = {
       "Removing the transition needs to move “{{layer}}” back, but that space is now occupied.",
     transition_duration_out_of_range:
       "The transition can't be {{duration}} long: the clips at this cut don't have that much room.",
+    transition_duration_out_of_range_carried:
+      "The transition can't be {{duration}} long: the sound crossfade at this cut grows by as much, and its sound clips don't have that much room.",
     transition_duration_mismatch:
       "This would break the transition “{{transition}}”: one of its clips would move without the other. Remove that transition first.",
     transition_participants_share_link:

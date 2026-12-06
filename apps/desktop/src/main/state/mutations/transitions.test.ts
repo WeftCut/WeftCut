@@ -7,6 +7,8 @@ import { extendLayerTEnd, shrinkLayerTEnd, applyAddTransition, applyRemoveTransi
 import { frameIndexRound, timeUsAtFrame } from '../snap'
 import { isCommandFailure } from '../errors'
 import { group, groupedProject, root } from '../__tests__/fixtures/project'
+import { buildProjectSummary } from '../summary'
+import { findNearestCut, type CutGateComposition } from '../../../renderer/timeline/transitions'
 
 const RED = { r: 255, g: 0, b: 0, a: 255 }
 const CROSSFADE = { kind: 'Crossfade' as const }
@@ -1746,15 +1748,17 @@ describe('overlap placement moves the incoming clip with what its transitions an
     const fade = applyAddTransition(p, gen, a1, a2, 1_500_000, CROSSFADE, 'extend').id // a1's tail runs to 3.5 s
     // 1 s would need a 2.5 s crossfade over a 2 s clip.
     expect(refusedCleanly(p, spent, () => applyAddTransition(p, gen, v1, v2, M, CROSSFADE))).toEqual({
-      error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: fade, duration: 2_500_000 },
+      error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: fade, duration: 2_500_000, requested: M },
     })
+    // `requested` echoes the duration as asked, before it rounds to frames.
+    expect(refusedCleanly(p, spent, () => applyAddTransition(p, gen, v1, v2, M + 1, CROSSFADE))).toMatchObject({ detail: { requested: M + 1 } })
     // At 30000/1001 one frame past the whole clip refuses too.
     const fps = { num: 30_000, den: 1001 }
     const fr = (i: number) => timeUsAtFrame(i, fps.num, fps.den)
     const f = linkedCut(fps, 61)
     const fadeF = applyAddTransition(f.p, f.gen, f.a1, f.a2, fr(112) - fr(61), CROSSFADE, 'extend').id
     expect(refusedCleanly(f.p, f.spent, () => applyAddTransition(f.p, f.gen, f.v1, f.v2, fr(61) - fr(50), CROSSFADE))).toEqual({
-      error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: fadeF, duration: fr(112) - fr(50) },
+      error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: fadeF, duration: fr(112) - fr(50), requested: fr(61) - fr(50) },
     })
   })
 
@@ -1764,13 +1768,48 @@ describe('overlap placement moves the incoming clip with what its transitions an
     const fade = applyAddTransition(p, gen, a[1], a[2], 500_000, CROSSFADE, 'extend').id // a[1] → [2 s, 4.5 s]
     // a[1] has 1.5 s beside its incoming crossfade; 1.5 s more would need 2 s.
     expect(refusedCleanly(p, spent, () => applyAddTransition(p, gen, v[1], v[2], 1_500_000, CROSSFADE))).toEqual({
-      error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: fade, duration: 2 * M },
+      error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: fade, duration: 2 * M, requested: 1_500_000 },
     })
     const { actor, logged } = loggingActor(p, gen)
     addVia(actor, v[1], v[2], M)
     expect(reconcileDrops(logged)).toEqual([])
     expect(span(actor.snapshot(), a[2])).toEqual([3 * M, 5 * M]) // flush on a[0]'s end
     expect(root(actor.snapshot()).transitions.find((t) => t.id === fade)).toMatchObject({ duration_us: 1_500_000, extended_us: 500_000 })
+  })
+
+  describe('the timeline offers a cut for a duration exactly when the add accepts it', () => {
+    /** Whether the timeline's cut gate, reading the summary the renderer gets,
+     *  offers `v1` | `v2` for `durUs`, and whether the add of that duration commits. */
+    const gateAndAdd = (p: Project, gen: IdGen, v1: string, v2: string, durUs: number) => {
+      const { actor } = loggingActor(structuredClone(p), gen)
+      const comp = buildProjectSummary(p, actor.historyStatus(), () => ({ source: 'present', quick_proxy: true, full_proxy: true, conform: true })).compositions[p.root_id]
+      // What IPC hands the renderer, read through its own (narrower) types.
+      const cut = findNearestCut(comp as unknown as CutGateComposition, 0, durUs)
+      return { offered: cut?.fromLayerId === v1 && cut.toLayerId === v2, accepted: actor.dispatch('add_transition', { from: v1, to: v2, duration_us: durUs }).ok }
+    }
+    /** The gate and the add agree one frame either side of `boundFrames`, the
+     *  longest window the add takes, which it does take and no further. */
+    const expectAgreementAround = (p: Project, gen: IdGen, v1: string, v2: string, fps: { num: number; den: number }, boundFrames: number) => {
+      const rows = [boundFrames - 1, boundFrames, boundFrames + 1].map((frames) => ({ frames, ...gateAndAdd(p, gen, v1, v2, timeUsAtFrame(frames, fps.num, fps.den)) }))
+      expect(rows.map((r) => r.accepted)).toEqual([true, true, false])
+      expect(rows.map((r) => r.offered)).toEqual(rows.map((r) => r.accepted))
+    }
+
+    it('with the sound crossfade at the cut the add would carry, the gate reads its room', () => {
+      const { p, gen, v1, v2, a1, a2 } = linkedCut()
+      applyAddTransition(p, gen, a1, a2, 1_500_000, CROSSFADE, 'extend') // a1 → [0, 3.5 s]
+      // a2 is 60 frames long and the crossfade already takes 45 of them.
+      expectAgreementAround(p, gen, v1, v2, { num: 30, den: 1 }, 15)
+    })
+
+    it('at 30000/1001 the gate counts both rooms in frames, as the add does', () => {
+      const fps = { num: 30_000, den: 1001 }
+      const plain = linkedCut(fps, 61) // v2 is [61, 122], a microsecond shorter than v1
+      expectAgreementAround(plain.p, plain.gen, plain.v1, plain.v2, fps, 61)
+      const f = linkedCut(fps, 61)
+      applyAddTransition(f.p, f.gen, f.a1, f.a2, timeUsAtFrame(112, fps.num, fps.den) - timeUsAtFrame(61, fps.num, fps.den), CROSSFADE, 'extend') // a1 ends on 112
+      expectAgreementAround(f.p, f.gen, f.v1, f.v2, fps, 10)
+    })
   })
 
   it("a crossfade into a run member from outside the run refuses: unlinked music fading into the next clip's sound", () => {

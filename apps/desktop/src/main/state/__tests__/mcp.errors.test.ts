@@ -121,3 +121,14 @@ describe('mapCommandError — ripple delete names the span and the way out', () 
     })
   })
 })
+
+describe('mapCommandError — a transition the carried sound crossfade cannot grow by', () => {
+  it('names the duration asked for and the crossfade that has no room, keeping the generic data shape', () => {
+    const out = mapCommandError(validationFailed({ rule: 'TransitionDurationOutOfRange', transition: 'T1', duration: 2_500_000, requested: 1_000_000 }))
+    expect(out.code).toBe('invalid_params')
+    expect(out.message).toContain('duration_us 1000000')
+    expect(out.message).toContain('audio transition T1')
+    expect(out.message).toContain('2500000')
+    expect(out.data).toEqual({ error: 'ValidationFailed', rule: 'TransitionDurationOutOfRange', transition: 'T1', duration: 2_500_000, requested: 1_000_000 })
+  })
+})
