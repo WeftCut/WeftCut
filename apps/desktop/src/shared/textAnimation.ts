@@ -33,24 +33,37 @@ export interface TextAnimationFrame {
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x)
 const easeOut = (x: number) => 1 - (1 - x) ** 3
 
+const isOutro = (outro: string | null | undefined) => outro === 'FadeOut' || outro === 'SlideUp' || outro === 'SlideDown'
+
+/** How long the entrance plays from the layer's start and the exit into its
+ *  end, µs; 0 for none. Outside these the presets leave the layer as it is. */
+export function textAnimationSpans(intro: string | null | undefined, outro: string | null | undefined, durUs: number, chars: number): { intro: number; outro: number } {
+  if (!(durUs > 0)) return { intro: 0, outro: 0 }
+  const span = Math.min(TEXT_ANIM_US, durUs / 3)
+  return {
+    intro: !intro ? 0 : intro === 'Typewriter' ? Math.min(chars * TYPE_US_PER_CHAR, durUs / 2) : span,
+    outro: isOutro(outro) ? span : 0,
+  }
+}
+
 export function textAnimationAt(intro: string | null | undefined, outro: string | null | undefined, tUs: number, durUs: number, fontSizePx: number, chars: number): TextAnimationFrame {
   const frame: TextAnimationFrame = { opacity: 1, dy: 0, visibleChars: null }
   if (!(durUs > 0)) return frame
-  const span = Math.min(TEXT_ANIM_US, durUs / 3)
+  const spans = textAnimationSpans(intro, outro, durUs, chars)
   const travel = SLIDE_EM * fontSizePx
   if (intro) {
     if (intro === 'Typewriter') {
-      const reveal = Math.min(chars * TYPE_US_PER_CHAR, durUs / 2)
+      const reveal = spans.intro
       if (reveal > 0 && tUs < reveal) frame.visibleChars = Math.ceil(chars * clamp01(tUs / reveal))
     } else {
-      const p = easeOut(clamp01(tUs / span))
+      const p = easeOut(clamp01(tUs / spans.intro))
       frame.opacity *= p
       if (intro === 'SlideUp') frame.dy += (1 - p) * travel
       else if (intro === 'SlideDown') frame.dy -= (1 - p) * travel
     }
   }
-  if (outro === 'FadeOut' || outro === 'SlideUp' || outro === 'SlideDown') {
-    const q = easeOut(clamp01((durUs - tUs) / span))
+  if (isOutro(outro)) {
+    const q = easeOut(clamp01((durUs - tUs) / spans.outro))
     frame.opacity *= q
     if (outro === 'SlideUp') frame.dy -= (1 - q) * travel
     else if (outro === 'SlideDown') frame.dy += (1 - q) * travel

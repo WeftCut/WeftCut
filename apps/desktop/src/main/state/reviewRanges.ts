@@ -9,6 +9,7 @@
 import type { Change, ChangeClass, ChangedRange, EntityKey } from '../../shared/review'
 import { entityKey } from '../../shared/review'
 import { keyTimeUs } from '../../shared/keyframe'
+import { textAnimationSpans } from '../../shared/textAnimation'
 import { motifEntry } from '../../shared/motifs/projectMotifs'
 import { localAtContent } from '../../renderer/layerTiming'
 import { addTime, approximateTime, exactTime, ZERO_TIME } from '../../renderer/timeMapping'
@@ -80,6 +81,13 @@ function layerBoundaries(l: Layer, out: number[]): void {
   if ('fade_in_us' in p) {
     if (p.fade_in_us > 0) out.push(l.t_start_us + p.fade_in_us)
     if (p.fade_out_us > 0) out.push(l.t_end_us - p.fade_out_us)
+  }
+  if (p.kind === 'Text') {
+    const played = textAnimationSpans(p.intro, p.outro, l.t_end_us - l.t_start_us, [...p.content].length)
+    // A third of a short layer is not a whole microsecond: rounding outward
+    // keeps all of each preset in its own slice.
+    if (played.intro > 0) out.push(l.t_start_us + Math.ceil(played.intro))
+    if (played.outro > 0) out.push(l.t_end_us - Math.ceil(played.outro))
   }
   const times: number[] = []
   keyTimes(p, times)
@@ -233,15 +241,12 @@ interface Side { p: Project }
 
 /** Whether what `l` plays at an instant depends on where in it the instant
  *  falls, beyond the values `sameValues` compares from the stretch's start. A
- *  colour, or a text with no entrance or exit, has no source: its content time
- *  is only the offset from its own start, so comparing it would read the right
- *  half of a razor split as new. A text preset plays against the layer's own
- *  ends (`shared/textAnimation.ts`), so that offset is what it plays. */
+ *  colour or a text has no source: its content time is only the offset from
+ *  its own start, so comparing it would read the right half of a razor split
+ *  as new. A text's entrance and exit play against the layer's own ends, and
+ *  `sameValues` compares them from there, as it does a fade. */
 function playsByPosition(l: Layer): boolean {
-  const p = l.params
-  if (p.kind === 'Color') return false
-  if (p.kind === 'Text') return p.intro !== null || p.outro !== null
-  return true
+  return l.params.kind !== 'Color' && l.params.kind !== 'Text'
 }
 
 /** Whether `x` at `ta` and `y` at `tb` start on the same content of the same
@@ -376,8 +381,20 @@ function candidates(A: Side, tla: Timeline, B: Side, tlb: Timeline): Match[] {
       return true
     }
     if (quick(lastDelta) || (lastDelta !== 0 && quick(0))) continue
+    // Every baseline slice that plays the same over part of `cs` at `delta`.
+    const along = (delta: number) => {
+      for (let i = firstEndingAfter(tla, cs.start - delta); i < tla.slices.length && tla.slices[i]!.start < cs.end - delta; i++) {
+        const bs = tla.slices[i]!
+        if (bs.key !== cs.key) continue
+        const c0 = Math.max(bs.start + delta, cs.start), c1 = Math.min(bs.end + delta, cs.end)
+        if (c1 <= c0 || !samePiece(A, bs, c0 - delta, B, cs, c0, c1 - c0, 0)) continue
+        out.push({ b0: c0 - delta, b1: c1 - delta, c0, c1, delta, sameEntity: bs.items.every((it, k) => it.layer.id === cs.items[k]!.layer.id) })
+        lastDelta = delta
+      }
+    }
     const bucket = byKey.get(cs.key)
     if (!bucket) continue
+    const endsTried = new Set<number>()
     const [from, to] = contentSpan(cs)
     // The first baseline span that could still reach `from`.
     let lo = 0, hi = bucket.spans.length
@@ -387,9 +404,14 @@ function candidates(A: Side, tla: Timeline, B: Side, tlb: Timeline): Match[] {
       const [s0, s1] = bucket.spans[i]!
       if (s1 <= from && !(s0 === s1 && s0 === from)) continue
       const bs = bucket.slices[i]!
+      const x = bs.items[0]!.layer, y = cs.items[0]!.layer
+      // A colour or a text has no source to line up: its content time counts
+      // from its own start, but an exit plays into its end. Lining up the ends
+      // finds the tail a Delete start left where the head was.
+      const ends = y.t_end_us - x.t_end_us
+      if (!playsByPosition(x) && !playsByPosition(y) && !endsTried.has(ends)) { endsTried.add(ends); along(ends) }
       // The displacement that lines up the first item's content: where the
       // baseline shows what the current slice opens on.
-      const x = bs.items[0]!.layer, y = cs.items[0]!.layer
       const delta = cs.start - placeOf(x, instantAt(y, cs.start))
       const c0 = Math.max(bs.start + delta, cs.start), c1 = Math.min(bs.end + delta, cs.end)
       if (c1 <= c0) continue
