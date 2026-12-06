@@ -12,14 +12,9 @@ export interface PerformanceResourceInfo {
   total_memory_mib: number;
   cpu?: { name: string; logical_processors: number };
   gpu?: PerformanceGpuHardware | null;
-  graphics?: PerformanceGraphicsHardware | null;
   hardware?: HardwareDiagnostics;
   gpu_buffer_transport?: 'shared-texture' | 'copy-back';
   gpu_buffers: { used_bytes: number; limit_bytes: number; preview_bytes: number; motif_bytes: number };
-}
-export interface PerformanceGraphicsHardware {
-  name: string | null;
-  memory_kind: 'unified' | 'unknown';
 }
 export interface PerformanceGpuHardware {
   name: string;

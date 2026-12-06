@@ -223,7 +223,6 @@ H.264/HEVC/VP9 fixtures through the production Standard-engine probes and the
 FFmpeg encoder registry probes, in a utility process under common admission,
 with a 90 s deadline that kills the process group. Results measure
 availability, not throughput, and do not poison production capability caches.
-Electron's active graphics adapter is shown independently of native capacity;
-Apple Silicon shows shared graphics memory, never an invented dedicated VRAM.
+Electron's active graphics adapter is shown independently of native capacity.
 These views never change the saved policy or decoder selection. The
 **Shared texture transfer buffers** counter is hidden on copy-back platforms.
