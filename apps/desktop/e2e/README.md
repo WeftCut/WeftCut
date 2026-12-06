@@ -343,6 +343,19 @@ enables the CPU-load half of `motif-capture-load.spec.ts`, which burns every
 core, reports capture times idle vs loaded, and pushes a calibrated frame over
 the capture deadline to show the lane recovers ([motifs.md § Capture host](../../../docs/motifs.md#capture-host)). The deterministic
 half of that spec (a Motif that hangs on demand) runs in the default tier.
+electron-ci sets the switch on the nightly Linux run and on a dispatch with
+`load_e2e=true`:
+
+```bash
+gh workflow run electron-ci.yml --repo WeftCut/WeftCut --ref <branch> \
+  -f os=ubuntu-latest -f package=false -f load_e2e=true \
+  -f 'e2e_args=motif-capture-load.spec.ts --retries=0'
+```
+
+A green run has three outcomes, and only one of them exercises the recovery:
+the `[capture-load]` log reads `spin loaded: ok=false` and then
+`spin after load: ok=true`. A host that absorbs the load logs that the recovery
+branch was not exercised, and one that cannot calibrate the frame skips.
 
 ## Layout
 

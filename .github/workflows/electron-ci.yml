@@ -40,10 +40,14 @@ on:
         description: 'Include @matrix tests while preserving OS slices and determinism comparison'
         type: boolean
         default: false
-      # The one switch `e2e_args` cannot reach: the decode gates are selected by
-      # an environment variable, not by an argument (see the e2e step's env).
+      # The switches `e2e_args` cannot reach: these tests are selected by an
+      # environment variable, not by an argument (see the e2e step's env).
       decode_e2e:
         description: 'Run the native-decode gates (also enabled on Linux nightly)'
+        type: boolean
+        default: false
+      load_e2e:
+        description: 'Run the CPU-load measurement in motif-capture-load.spec.ts'
         type: boolean
         default: false
 
@@ -526,6 +530,11 @@ jobs:
           # on every OS; pair it with e2e_args to select the three spec files.
           # The preflight preserves this value, including the empty/off case.
           WEFTCUT_DECODE_E2E: ${{ ((github.event_name == 'schedule' && matrix.os == 'ubuntu-latest') || (github.event_name == 'workflow_dispatch' && inputs.decode_e2e)) && '1' || '' }}
+          # Whether the load crosses the capture deadline depends on the host
+          # (e2e/README.md § Tiers): the Linux runner does, so it runs nightly
+          # there; a dispatch pairs it with e2e_args=motif-capture-load.spec.ts.
+          # Each CI leg runs one test at a time, so the burners slow no other test.
+          WEFTCUT_E2E_LOAD: ${{ ((github.event_name == 'schedule' && matrix.os == 'ubuntu-latest') || (github.event_name == 'workflow_dispatch' && inputs.load_e2e)) && '1' || '' }}
           # One string, split into words by run-e2e.mjs (splitArgString): a
           # shell expansion here would split a quoted grep at its spaces.
           WEFTCUT_E2E_ARGS: ${{ inputs.e2e_args }}
