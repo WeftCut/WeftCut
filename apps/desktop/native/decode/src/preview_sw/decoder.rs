@@ -20,7 +20,7 @@ use std::ffi::CString;
 use std::ptr;
 
 use crate::color::Matrix;
-use crate::media_time::{source_us_to_ticks_floor, ticks_to_source_us, ticks_to_us};
+use crate::media_time::{frame_ends_by, source_us_to_ticks_floor, ticks_to_source_us, ticks_to_us};
 
 // FF_THREAD_FRAME (1) / FF_THREAD_SLICE (2) from libavcodec/avcodec.h. Literals,
 // not ffs:: symbols: ffmpeg-sys-next does not re-export these #define flags
@@ -496,12 +496,9 @@ pub struct SwFrame {
 }
 
 impl SwFrame {
-    /// The frame's interval ends at or before `t_us`, so a walk toward `t_us`
-    /// has passed it: a GOP prefix decoded only as a reference, or a frame the
-    /// consumer already holds. `.max(1)` guards a 0/unknown duration, so the
-    /// frame covering `t_us` (pts ≈ t) is never taken for a passed one.
+    /// See [`frame_ends_by`].
     pub fn ends_by(&self, t_us: i64) -> bool {
-        self.pts_us.saturating_add(self.dur_us.max(1)) <= t_us
+        frame_ends_by(self.pts_us, self.dur_us, t_us)
     }
 }
 

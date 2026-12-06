@@ -35,6 +35,7 @@ use super::convert::ConvertPass;
 use super::decoder::{StreamFrame, VideoStream};
 use crate::carrier::{DecodeMsg, SessionCtx, SessionRuntime, SessionShared, Sink};
 use crate::color::Conversion;
+use crate::media_time::frame_ends_by;
 use crate::recover::LockExt;
 
 /// Cap on retained timing samples per metric. A 30s throughput window at native's
@@ -463,13 +464,9 @@ fn needs_seek(
 /// downstream will ever show it (the renderer's `FrameRing` binds the newest frame
 /// at or before the anchor, and this is not it). ffplay's `framedrop`.
 ///
-/// `.max(1)` on the duration guards a 0/unknown value so the frame COVERING the
-/// anchor is never mistaken for a past one.
+/// The frame COVERING the anchor is never late ([`frame_ends_by`]).
 fn is_late_frame(pts_us: i64, dur_us: i64, anchor: i64) -> bool {
-    pts_us
-        .saturating_add(dur_us.max(1))
-        .saturating_add(LATE_FRAME_DROP_US)
-        <= anchor
+    frame_ends_by(pts_us, dur_us, anchor.saturating_sub(LATE_FRAME_DROP_US))
 }
 
 /// Fold an observed keyframe pts into the interval average. EWMA 3:1 toward
@@ -977,10 +974,10 @@ impl SessionState {
                 self.last_key_pts = decoded.pts_us;
             }
 
-            // Post-seek: drop frames before the anchor (the seek landed on a
-            // keyframe at/<= the target) until the first one at/after it.
+            // Post-seek: drop the frames that end by the anchor (the seek
+            // landed on a keyframe at/<= the target) until the one covering it.
             if self.post_seek {
-                if decoded.pts_us < self.anchor {
+                if frame_ends_by(decoded.pts_us, decoded.dur_us, self.anchor) {
                     self.frontier_pts = decoded.pts_us;
                     self.pass(decoded);
                     continue; // slot stays free
@@ -2064,6 +2061,46 @@ mod tests {
             [Some(last), None],
             "the last frame, then the end"
         );
+    }
+
+    #[test]
+    fn a_seek_to_a_time_inside_a_frame_sends_the_frame_that_covers_it() {
+        let s = Arc::new(PreviewGpuSessions::new());
+        let Some((_info, log)) = open_live(&s, "g", 2, true) else {
+            return;
+        };
+        // From the start the session decodes forward without a seek, so its
+        // frames say where each one starts.
+        s.request_frame_at("g", 0, 1).unwrap();
+        assert!(
+            wait_for(|| slots(&log).len() >= 4),
+            "the walk from the start sent too little: {:?}",
+            log.lock().unwrap()
+        );
+        let walked: Vec<i64> = slots(&log).iter().map(|f| f.2).collect();
+        let (covering, next) = (walked[2], walked[3]);
+        // Past the end first, so the target below lies behind the anchor and
+        // is reached by a seek.
+        s.request_frame_at("g", 60_000_000, 2).unwrap();
+        assert!(
+            wait_for(|| ends(&log).contains(&Some(2))),
+            "no end past the end: {:?}",
+            log.lock().unwrap()
+        );
+        let before = slots(&log).len();
+        let inside = covering + (next - covering) / 2;
+        s.request_frame_at("g", inside, 3).unwrap();
+        assert!(
+            wait_for(|| slots(&log).len() > before),
+            "no frame after the seek: {:?}",
+            log.lock().unwrap()
+        );
+        assert_eq!(
+            slots(&log)[before].2,
+            covering,
+            "the first frame after a seek to {inside} µs is the one covering it"
+        );
+        s.close("g").unwrap();
     }
 
     #[test]

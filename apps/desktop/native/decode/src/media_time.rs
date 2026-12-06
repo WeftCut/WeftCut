@@ -31,6 +31,16 @@ pub(crate) fn source_us_to_ticks_floor(
     div_floor(numerator, denominator) as i64
 }
 
+/// The frame at `pts_us` lasting `dur_us` ends at or before `t_us`, so a walk
+/// toward `t_us` has passed it: a GOP prefix decoded only as a reference, or a
+/// frame the consumer already holds. The frame covering `t_us` has not ended,
+/// even when `t_us` falls inside it rather than on its start. `.max(1)` guards
+/// a 0/unknown duration, so the frame at pts ≈ t is never taken for a passed
+/// one. Every lane's walk uses this one rule.
+pub(crate) fn frame_ends_by(pts_us: i64, dur_us: i64, t_us: i64) -> bool {
+    pts_us.saturating_add(dur_us.max(1)) <= t_us
+}
+
 fn div_floor(numerator: i128, denominator: i128) -> i128 {
     debug_assert!(denominator > 0);
     let quotient = numerator / denominator;
