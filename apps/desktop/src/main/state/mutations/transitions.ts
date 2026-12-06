@@ -223,11 +223,12 @@ function runMembers(c: Composition, toLayer: Uuid): Map<Uuid, RunMember> {
  *
  *  Refuses before any write, so a plain-object caller sees a clean refusal
  *  too: a run reaching the edit's own outgoing layer could never keep the
- *  overlap (TransitionParticipantsShareLink); then a lock on any member past
- *  the incoming layer, whose lock the edit's own gate has refused
- *  (checkTransitionLocks): a member joined by a link answering as that link's
- *  (checkLinkLock) and one joined by a transition as its own. */
-function incomingRun(c: Composition, toLayer: Uuid, outgoing: Uuid): Uuid[] {
+ *  overlap (TransitionParticipantsShareLink, naming `edit` for a resize or a
+ *  removal, since only an add can take the extend placement instead); then a
+ *  lock on any member past the incoming layer, whose own lock the edit's gate
+ *  has refused (checkTransitionLocks): a member joined by a link answering as
+ *  that link's (checkLinkLock) and one joined by a transition as its own. */
+function incomingRun(c: Composition, toLayer: Uuid, outgoing: Uuid, edit?: 'update' | 'remove'): Uuid[] {
   const joined = runMembers(c, toLayer)
   const reached = joined.get(outgoing)
   if (reached) {
@@ -236,7 +237,7 @@ function incomingRun(c: Composition, toLayer: Uuid, outgoing: Uuid): Uuid[] {
     // before the incoming one, so transitions alone never lead back to it.
     let m = reached
     while (m.link === null && m.by !== null) m = joined.get(m.by)!
-    throw new CommandFailure({ error: 'TransitionParticipantsShareLink', from: m.id, to: m.by ?? toLayer })
+    throw new CommandFailure({ error: 'TransitionParticipantsShareLink', from: m.id, to: m.by ?? toLayer, ...(edit && { edit }) })
   }
   for (const m of joined.values()) {
     if (m.by === null) continue
@@ -713,7 +714,7 @@ export function applyUpdateTransition(p: Project, transitionId: Uuid, patch: { d
       if (startDelta < 0 && dTargetFrames > windowRoomFrames(c, fromLayerObj, toLayerObj, sFrame + eTargetFrames))
         throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: transitionId, duration: requestedDur ?? newEndUs - newStartUs } })
       // Lock and broken-transition refusals before any write.
-      const run = startDelta !== 0 ? incomingRun(c, tr.to_layer, tr.from_layer) : []
+      const run = startDelta !== 0 ? incomingRun(c, tr.to_layer, tr.from_layer, 'update') : []
       if (audioPair) refuseMovingPicture(c, run)
       const landings = shiftedSpans(c, run, { fromUs: toLayerObj.t_start_us, toUs: newStartUs })
       refuseBrokenIncoming(c, new Set(run), landings, new Set(linkedAudio ? [tr.id, linkedAudio.id] : [tr.id]))
@@ -841,7 +842,7 @@ export function applyRemoveTransition(p: Project, transitionId: Uuid, idGen: IdG
   let landings = new Map<Uuid, { tStartUs: number; tEndUs: number }>()
   if (toLoc && moveUs > 0) {
     // Lock, collision and broken-transition refusals before any write.
-    const run = incomingRun(c, tr.to_layer, tr.from_layer)
+    const run = incomingRun(c, tr.to_layer, tr.from_layer, 'remove')
     // Stated from the incoming layer's start, the instant the restore names.
     landings = shiftedSpans(c, run, travelBy(toLoc.layer.t_start_us, moveUs))
     const shrunkFromEnd = fromLoc ? fromLoc.layer.t_end_us - tr.extended_us : null

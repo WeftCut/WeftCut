@@ -1957,6 +1957,8 @@ const enUS = {
       "This would break the transition “{{transition}}”: one of its clips would move without the other. Remove that transition first.",
     transition_participants_share_link:
       "“{{from}}” and “{{to}}” are in the same link — moving one drags the other, so the overlap can't open. Unlink them first.",
+    transition_participants_share_link_edit:
+      "“{{from}}” and “{{to}}” are in the same link — moving one drags the other, so the transition can't be resized or removed. Unlink them first.",
     transition_layers_not_adjacent:
       "“{{from}}” and “{{to}}” must touch to add a transition.",
     // Ripple delete's four, and the gap's own refusal below. Every one opens

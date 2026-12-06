@@ -1751,6 +1751,8 @@ const zhCN: Resources = {
       "这会破坏转场“{{transition}}”：它的一个片段会移动而另一个不动。请先移除该转场。",
     transition_participants_share_link:
       "“{{from}}”与“{{to}}”已链接——移动其中一个会带动另一个，重叠无法打开。请先取消链接。",
+    transition_participants_share_link_edit:
+      "“{{from}}”与“{{to}}”已链接——移动其中一个会带动另一个，转场无法调整时长或移除。请先取消链接。",
     transition_layers_not_adjacent: "“{{from}}”与“{{to}}”必须相邻才能添加转场。",
     // 波纹删除的四条，加上下面间隙自己的拒绝。全部以同样的开头：这些句子要在两个
     // 地方读到——事后的状态栏，以及事前变灰那一行的悬停提示——统一的开头才让提示
