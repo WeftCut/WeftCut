@@ -70,21 +70,21 @@ whenever the overlap was not born from extension.
   clip reaching the outgoing one through a link
   (`TransitionParticipantsShareLink`), a lock on any layer that would move, a
   moved member crossing t = 0 (`NegativeLayerStart`), a transition into a
-  moved layer from one that stays (`TransitionDurationMismatch`), a moved
-  layer that plays a transition landing on another layer (`LayerOverlap`),
-  duration over
+  moved layer from one that stays, other than the sound crossfade at the cut
+  (`TransitionDurationMismatch`), a moved layer that plays a transition
+  landing on another layer (`LayerOverlap`), duration over
   `min(len_A, len_B)`, where a clip that already plays a transition on its
-  other edge counts only the length that window leaves
-  (`TransitionDurationOutOfRange`, `shared/transitionRoom.ts`).
-  `TransitionInsufficientHandle` applies to extend paths only.
+  other edge counts only the length that window leaves, and a carried sound
+  crossfade grown past that room (`TransitionDurationOutOfRange`,
+  `shared/transitionRoom.ts`). `TransitionInsufficientHandle` applies to
+  extend paths only.
 
 ## Consequences
 
 - A chain of transitions survives being built in any order and edited
-  later: adding, resizing or removing A→B after B→C carries C with B. A
-  crossfade into one of the moving layers from a layer that stays (such as
-  sound already crossfading at the cut) would break, so the edit refuses
-  instead.
+  later: adding, resizing or removing A→B after B→C carries C with B, and
+  the clips' sound already crossfading at the cut changes with the window
+  (ADR 0177); any other crossfade from a layer that stays refuses.
 - Removal can refuse where it used to silently trim content.
 - Removal can delete a clip, the one made only of what the transition
   borrowed; one undo restores both.

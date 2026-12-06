@@ -235,7 +235,8 @@ function incomingRun(c: Composition, toLayer: Uuid, outgoing: Uuid): Uuid[] {
  *  clear of it. Refused as the transition reconcile would drop
  *  (TransitionDurationMismatch, naming it), before any write. `settled` names
  *  the transitions the edit itself sets on the landing: an update's or a
- *  removal's own, and the linked audio transition that follows it. */
+ *  removal's own, and the linked audio transition that follows a visual edit,
+ *  an add's included. */
 function refuseBrokenIncoming(c: Composition, run: ReadonlySet<Uuid>, landings: ReadonlyMap<Uuid, { tStartUs: number; tEndUs: number }>, settled: ReadonlySet<Uuid> = new Set()): void {
   for (const t of c.transitions) {
     if (!run.has(t.to_layer) || run.has(t.from_layer) || settled.has(t.id)) continue
@@ -250,10 +251,11 @@ function refuseBrokenIncoming(c: Composition, run: ReadonlySet<Uuid>, landings: 
 /** A run member that plays a transition keeps its lane, since a transition's
  *  layers share one, so where it lands must be clear of every layer outside
  *  the run in its overlap class. `authorized` names the one outside layer a
- *  member may land over, because the new transition covers that overlap: the
- *  incoming layer over the outgoing one, a crossing audio partner over its
- *  outgoing partner. Refuses as commit's validate would (LayerOverlap), before
- *  any write. */
+ *  member may land over, because a transition of the edit covers that overlap:
+ *  the incoming layer over the outgoing one, a crossing audio partner over its
+ *  outgoing partner, the incoming layer of a carried linked audio transition
+ *  over its outgoing one. Refuses as commit's validate would (LayerOverlap),
+ *  before any write. */
 function refuseRunCollisions(c: Composition, staying: readonly Uuid[], run: ReadonlySet<Uuid>, landings: ReadonlyMap<Uuid, { tStartUs: number; tEndUs: number }>, authorized: ReadonlyMap<Uuid, Uuid>): void {
   for (const id of staying) {
     const loc = locateLayerIn(c, id)
@@ -348,9 +350,10 @@ function partnersCanCross(c: Composition, partners: { from: Layer; to: Layer }, 
     && o.t_start_us < landed.tEndUs && landed.tStartUs < o.t_end_us)
 }
 
-/** The audio transition between a visual transition's audio partners, if any.
- *  Derived from links at edit time; nothing stores the pairing (ADR 0177). */
-function linkedAudioTransition(c: Composition, visual: Transition): Transition | null {
+/** The audio transition between the audio partners of a visual transition, or
+ *  of the two layers an add is about to join, if any. Derived from links at
+ *  edit time; nothing stores the pairing (ADR 0177). */
+function linkedAudioTransition(c: Composition, visual: Pick<Transition, 'from_layer' | 'to_layer'>): Transition | null {
   const from = locateLayerIn(c, visual.from_layer)?.layer
   const to = locateLayerIn(c, visual.to_layer)?.layer
   if (!from || !to) return null
@@ -358,6 +361,26 @@ function linkedAudioTransition(c: Composition, visual: Transition): Transition |
   const b = linkedAudioPartner(c, to)
   if (!a || !b) return null
   return c.transitions.find((t) => t.from_layer === a.id && t.to_layer === b.id) ?? null
+}
+
+/** An overlap add carries the linked audio transition already at its cut: the
+ *  outgoing audio stays and the incoming audio lands at `landed`, so the
+ *  crossfade grows by the picture window. Refuses before any id is minted
+ *  (TransitionDurationOutOfRange, naming it with the duration it would need)
+ *  when that runs past the room either audio layer has beside the window it
+ *  plays on its other edge (roomForWindowUs). The incoming room is counted in
+ *  frames: at a fractional rate the layer's µs length where it stands can be a
+ *  microsecond off its length where it lands. */
+function refuseCarriedAudioPastRoom(c: Composition, audio: Transition, landed: { tStartUs: number } | undefined): void {
+  const from = locateLayerIn(c, audio.from_layer)?.layer
+  const to = locateLayerIn(c, audio.to_layer)?.layer
+  if (!from || !to || !landed) return
+  const { num, den } = c.fps
+  const neededUs = from.t_end_us - landed.tStartUs
+  const neededFrames = frameIndexRound(from.t_end_us, num, den) - frameIndexRound(landed.tStartUs, num, den)
+  const toRoomFrames = frameIndexRound(to.t_start_us + roomForWindowUs(c.transitions, to, 'out'), num, den) - frameIndexRound(to.t_start_us, num, den)
+  if (neededUs > roomForWindowUs(c.transitions, from, 'in') || neededFrames > toRoomFrames)
+    throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: audio.id, duration: neededUs } })
 }
 
 /** Moves a linked audio transition's outgoing end by `endFrames` whole frames,
@@ -436,17 +459,21 @@ function settleAudioTransition(c: Composition, audio: Transition): void {
  *  (AudioTransitionMovesPicture). At an adjacent visual cut, `audio: 'linked'`
  *  also adds an audio transition between the participants' crossing audio
  *  partners (crossingAudioPartners), same duration and borrow, in the same
- *  commit; the incoming partner then stays on its lane (ADR 0177).
+ *  commit; the incoming partner then stays on its lane (ADR 0177). When those
+ *  partners already play an audio transition, an overlap placement carries it
+ *  under either `audio` value: its incoming layer moves with the run and keeps
+ *  its lane, and its duration settles on the overlap it lands with.
  *
  *  Every refusal is pre-id-mint (LayerNotFound / TrackLocked /
  *  TransitionUnsupportedLayerKind / TransitionInsufficientHandle /
  *  TransitionLayersNotAdjacent / TransitionDurationOutOfRange, a window that
  *  would run past a participant or into the window it already plays on its
- *  other edge (shared/transitionRoom.ts) / the overlap branch's
+ *  other edge (shared/transitionRoom.ts), or a carried audio transition that
+ *  would grow past that room on either of its layers / the overlap branch's
  *  TransitionParticipantsShareLink, lock refusals on any run member,
  *  AudioTransitionMovesPicture, NegativeLayerStart, TransitionDurationMismatch
- *  for a transition into the run from outside it, and LayerOverlap burn no
- *  id); the transition ids are minted after them all but BEFORE commit's
+ *  for any other transition into the run from outside it, and LayerOverlap
+ *  burn no id); the transition ids are minted after them all but BEFORE commit's
  *  validate — a downstream ValidationFailed burns them (the keystone landmine).
  *  A bounce-spawned track id is minted before the transition id by design. */
 export function applyAddTransition(
@@ -532,14 +559,20 @@ export function applyAddTransition(
       for (const [id, { tStartUs }] of landings)
         if (tStartUs < 0)
           throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'NegativeLayerStart', layer: id, t_start: tStartUs } })
+      // The sound already crossfading at this cut is carried whatever `audio`
+      // says: its incoming layer moves with the incoming picture either way.
+      const carried = audioPair ? null : linkedAudioTransition(c, { from_layer: fromLayer, to_layer: toLayer })
       const members = new Set(run)
-      refuseBrokenIncoming(c, members, landings)
+      refuseBrokenIncoming(c, members, landings, new Set(carried ? [carried.id] : []))
+      if (carried) refuseCarriedAudioPastRoom(c, carried, landings.get(carried.to_layer))
       if (partners && !partnersCanCross(c, partners, members, landings.get(partners.to.id), durUs)) partners = null
       const authorized = new Map([[toLayer, fromLayer]])
       if (partners) authorized.set(partners.to.id, partners.from.id)
+      if (carried) authorized.set(carried.to_layer, carried.from_layer)
       const staying = run.filter((id) => authorized.has(id) || c.transitions.some((t) => t.from_layer === id || t.to_layer === id))
       refuseRunCollisions(c, staying, members, landings, authorized)
       sweepRun(c, landings)
+      if (carried) settleAudioTransition(c, carried)
       bounceCollidingSiblings(p, c, idGen, run, staying, bounces)
       extendedUs = 0
     }
