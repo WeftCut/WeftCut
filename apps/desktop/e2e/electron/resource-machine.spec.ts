@@ -79,10 +79,7 @@ test('resource intent survives an application restart and defaults use the actua
 if (process.platform !== 'win32') test('off Windows, calibration is unavailable and the Performance pane says so', async ({}, testInfo) => {
   const { app, page } = await launchApp({ locale: 'zh-CN' })
   try {
-    const host = await app.evaluate(async ({ app }) => {
-      const info = await app.getGPUInfo('complete') as { gpuDevice?: Array<{ active?: boolean; vendorId?: number }> }
-      return { platform: process.platform, arch: process.arch, graphicsVendor: info.gpuDevice?.find(device => device.active)?.vendorId }
-    })
+    const host = await app.evaluate(() => ({ platform: process.platform, arch: process.arch }))
     const calibration = await page.evaluate(() => window.api.performanceCalibration.status())
     expect(calibration).toMatchObject({ available: false, unavailableReason: 'platform', running: false })
     await page.locator('.startup-settings-toggle').click()
@@ -97,14 +94,6 @@ if (process.platform !== 'win32') test('off Windows, calibration is unavailable 
     } else {
       await expect(pane.getByRole('button', { name: '进行基准测试', exact: true })).toBeDisabled()
       await expect(pane.getByText('测试目前仅支持 Windows。', { exact: true })).toBeVisible()
-    }
-    const resources = await page.evaluate(() => window.api.performanceResources.info())
-    if (host.platform === 'darwin' && host.arch === 'arm64' && host.graphicsVendor === 0x106b) {
-      expect(resources.graphics?.memory_kind).toBe('unified')
-      expect(resources.graphics?.name).toBeTruthy()
-      await expect(pane.getByText(resources.graphics!.name!, { exact: true })).toBeVisible()
-      await expect(pane.getByText('图形内存', { exact: true })).toBeVisible()
-      await expect(pane.getByText('使用共享内存', { exact: true })).toBeVisible()
     }
     await page.screenshot({ path: testInfo.outputPath('platform-resource-settings.png'), animations: 'disabled' })
     await testInfo.attach('host-calibration', { contentType: 'application/json', body: JSON.stringify({ host, calibration }, null, 2) })

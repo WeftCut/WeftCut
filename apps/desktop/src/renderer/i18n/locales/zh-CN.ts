@@ -99,8 +99,6 @@ const zhCN: Resources = {
   performance: {
       "shared_gpu_memory": "使用共享内存",
       "unknown": "未识别",
-      "hardware_graphics_memory": "图形内存",
-      "hardware_gpu": "默认显卡",
       "hardware_ram": "内存",
       "hardware_heading": "此计算机",
       "buffer_frames_hint": "增加帧数会占用更多 GPU 缓冲",
