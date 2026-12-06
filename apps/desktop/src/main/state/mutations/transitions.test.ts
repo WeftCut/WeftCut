@@ -1375,6 +1375,51 @@ describe('locked home lane refuses every transition op (TrackLocked)', () => {
   })
 })
 
+// Commit refuses any change to a transition of a locked clip, so each op
+// refuses a locked participant itself, before it writes or mints an id, on
+// every path, whether or not that participant would move or has a link.
+describe('a locked participant refuses every transition op up front (LayerLocked)', () => {
+  for (const side of ['outgoing', 'incoming'] as const) {
+    const lockedOf = (a: string, b: string) => (side === 'outgoing' ? a : b)
+
+    it(`add, ${side} clip locked: overlap and extend placement, and a pair already overlapped`, () => {
+      const { p, gen, spent, ids: [a, b] } = lane([[0, 2 * M], [2 * M, 4 * M]])
+      const locked = lockedOf(a, b)
+      layerOf(p, locked).locked = true
+      for (const placement of ['overlap', 'extend'] as const)
+        expect(refusedCleanly(p, spent, () => addT(p, gen, a, b, M, placement))).toEqual({ error: 'LayerLocked', layer: locked })
+      layerOf(p, b).t_start_us = M
+      expect(refusedCleanly(p, spent, () => addT(p, gen, a, b, M))).toEqual({ error: 'LayerLocked', layer: locked })
+    })
+
+    it(`update, ${side} clip locked: moving the incoming clip, keeping it in place, and a kind-only patch`, () => {
+      const { p, gen, ids: [a, b] } = lane([[0, 2 * M], [2 * M, 4 * M]])
+      const tid = addT(p, gen, a, b, M) // b → [1M, 3M]
+      const locked = lockedOf(a, b)
+      layerOf(p, locked).locked = true
+      const before = structuredClone(p)
+      for (const patch of [
+        { duration_us: 1_500_000 },
+        { duration_us: 1_500_000, extended_us: 500_000 }, // a's end grows to 2.5M, b stays at 1M
+        { kind: { kind: 'Wipe' as const, direction: 'left' as const } },
+      ]) expect(expectCmdErr(() => applyUpdateTransition(p, tid, patch))).toEqual({ error: 'LayerLocked', layer: locked })
+      expect(p).toEqual(before)
+    })
+
+    it(`remove, ${side} clip locked: one that moves the incoming clip back and one that moves nothing`, () => {
+      const { p, gen, ids: [a, b, c, d] } = lane([[0, 2 * M], [2 * M, 4 * M], [4 * M, 6 * M], [6 * M, 8 * M]])
+      const placed = addT(p, gen, a, b, M) // removing it moves b back right
+      const borrowed = addT(p, gen, c, d, M, 'extend') // removing it moves nothing
+      layerOf(p, lockedOf(a, b)).locked = true
+      layerOf(p, lockedOf(c, d)).locked = true
+      const before = structuredClone(p)
+      expect(expectCmdErr(() => applyRemoveTransition(p, placed, gen))).toEqual({ error: 'LayerLocked', layer: lockedOf(a, b) })
+      expect(expectCmdErr(() => applyRemoveTransition(p, borrowed, gen))).toEqual({ error: 'LayerLocked', layer: lockedOf(c, d) })
+      expect(p).toEqual(before)
+    })
+  }
+})
+
 describe('transitions inside a Group', () => {
   it('add / remove find the participants in their Group; the root is untouched', () => {
     const { p, idGen, groupId, innerId, innerTrackId } = groupedProject() // inner = [0, 1 s)
