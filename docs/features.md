@@ -573,6 +573,12 @@ menu and palette. Resolution: `apps/desktop/src/renderer/commands/splitAtPlayhea
   ([Delete start or end](#delete-start-or-end), [Remove pauses](#pauses), a
   shot discard): every edge a cut makes plays straight, and only the pieces
   holding the clip's own head and tail fade, enter or exit.
+- **A cut never changes an animation.** Keyframes are content, not an end:
+  each half keeps the clip's whole keyframe track, the right half's on its own
+  clock, so both play what the clip did at every cut, whether or not the edit
+  removes one side. Keys beyond a half's ends are kept and still shape the
+  segments that cross into it, though only the keys within a clip are shown
+  ([Keyframe curves](#keyframe-curves)).
 - **Each half keeps what sits on its part**: the left half keeps the incoming
   transition, the right half the outgoing one, and an anchored marker goes to
   the half showing it. Code: `splitSingleLayer` in

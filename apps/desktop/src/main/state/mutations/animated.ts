@@ -1,14 +1,13 @@
 import { compareTime } from '../../../renderer/timeMapping'
 import { keyTimeExact } from '../../../renderer/layerTiming'
 import { CommandFailure } from '../errors'
-import { keyTimeUs } from '../../../shared/keyframe'
 import type { Animated, Keyframe, LayerParams, Rgba } from '../model'
 import type { Transform } from '../model'
 import { visitPositionTracks } from '../../../shared/position'
 
 /** Every Animated<f64> track stored on the params (opacity + the 7 transform
- *  tracks for visual kinds; gain_db + pan for Audio). Operates on params ONLY
- *  (effects are not traversed by the split/trim path). */
+ *  tracks for visual kinds; gain_db + pan for Audio). Operates on params ONLY:
+ *  split and trim walk a layer's effects themselves. */
 export function forEachAnimatedF64(p: LayerParams, fn: (a: Animated<number>) => void): void {
   switch (p.kind) {
     case 'Color': break
@@ -40,30 +39,6 @@ export function forEachAnimatedRgba(p: LayerParams, fn: (a: Animated<Rgba>) => v
 export function shiftKeyframes<T>(a: Animated<T>, deltaUs: number): void {
   if (a.mode === 'Keyframed') for (const k of a.value as Keyframe<T>[]) k.t_us += deltaUs
 }
-export function retainKeyframes<T>(a: Animated<T>, pred: (tUs: number) => boolean): void {
-  if (a.mode === 'Keyframed') a.value = (a.value as Keyframe<T>[]).filter((k) => pred(keyTimeUs(k)))
-}
-export function firstKeyframeValue<T>(a: Animated<T>): T | null {
-  if (a.mode === 'Static') return a.value
-  const kfs = a.value as Keyframe<T>[]
-  return kfs.length ? kfs[0].value : null
-}
-export function lastKeyframeValue<T>(a: Animated<T>): T | null {
-  if (a.mode === 'Static') return a.value
-  const kfs = a.value as Keyframe<T>[]
-  return kfs.length ? kfs[kfs.length - 1].value : null
-}
-/** Rewrite `a` in place into Static(value) — used to collapse an emptied
- *  Keyframed half after a split. The Keyframed-only
- *  `extrapolate` is removed rather than left dangling: the wire shape of a
- *  Static track has exactly two keys, and the Rust twin would otherwise carry
- *  an unknown field through every round trip. */
-export function collapseToStatic<T>(a: Animated<T>, value: T): void {
-  const m = a as { mode: 'Static'; value: T; extrapolate?: unknown }
-  m.mode = 'Static'; m.value = value
-  delete m.extrapolate
-}
-
 /** Canonicalize a Keyframed track: snap each t_us, stable-sort by t_us, dedupe same-snapped-time KEEPING
  *  THE LAST (JS Array.sort is stable on Node 22; the write path appends the
  *  edited key last → last-write-wins on a collision). Tangents, continuity,

@@ -1,25 +1,14 @@
 import { contentAt, sourceIn, sourceOut, writeSourceWindow } from '../../../renderer/layerTiming'
 import { exactTime } from '../../../renderer/timeMapping'
 // apps/desktop/src/main/state/mutations/split.ts
-import type { Animated, Keyframe, LayerParams, Project, Uuid } from '../model'
+import type { LayerParams, Project, Uuid } from '../model'
 import type { IdGen } from '../ids'
 import { sourceInstantHibernating } from '../summary'
 import { frameGrid, snapOnGrid } from '../snap'
 import { CommandFailure } from '../errors'
 import { cloneLayer, hasSourceWindow, locateLayerIn, requireLayer } from './helpers'
 import { linkSiblingsExcluding, checkLinkLock } from './links'
-import { forEachAnimatedF64, forEachAnimatedRgba, retainKeyframes, shiftKeyframes, firstKeyframeValue, lastKeyframeValue, collapseToStatic } from './animated'
-
-/** Partition one Animated<T> track for a split at the
- *  clip-local `splitOffset`. LEFT keeps t<=offset; RIGHT keeps t>offset, rebased
- *  by -offset. An emptied Keyframed half collapses to Static at the boundary value
- *  (LEFT→first, RIGHT→last). */
-function splitTrackHalf<T>(a: Animated<T>, splitOffset: number, right: boolean): void {
-  const boundary = right ? lastKeyframeValue(a) : firstKeyframeValue(a)
-  if (right) { retainKeyframes(a, (t) => t > splitOffset); shiftKeyframes(a, -splitOffset) }
-  else { retainKeyframes(a, (t) => t <= splitOffset) }
-  if (a.mode === 'Keyframed' && (a.value as Keyframe<T>[]).length === 0 && boundary !== null) collapseToStatic(a, boundary)
-}
+import { forEachAnimatedF64, forEachAnimatedRgba, shiftKeyframes } from './animated'
 
 /** A fade, and a text's entrance or exit preset, belongs to the end of the
  *  clip it plays at, so the half that does not hold that end plays without
@@ -82,9 +71,11 @@ function splitSingleLayer(p: Project, idGen: IdGen, id: Uuid, atTUsRaw: number, 
   // `resolveMotifMaxDurUs` owns it), so a Motif's src_in_us is not rebased.
   if (hasSourceWindow(right.params) || right.params.kind === 'Motif' || right.params.kind === 'ImageOverlay')
     writeSourceWindow(right.params, contentAt(original.params, exactTime(splitOffset)), sourceOut(original));
-  const rightProgress='transform' in right.params && right.params.transform.position.mode==='Path'?right.params.transform.position.progress:null
-  forEachAnimatedF64(right.params, (a) => { if(a===rightProgress || 'time_map' in original.params) shiftKeyframes(a,-splitOffset); else splitTrackHalf(a, splitOffset, true) })
-  forEachAnimatedRgba(right.params, (a) => 'time_map' in original.params ? shiftKeyframes(a, -splitOffset) : splitTrackHalf(a, splitOffset, true))
+  // Keyframes are content: each half keeps the whole track, the right on its
+  // own clock, so a cut changes no curve. Keys past a half's ends still shape
+  // the segments that cross them (docs/features.md#split-at-the-playhead).
+  forEachAnimatedF64(right.params, (a) => shiftKeyframes(a, -splitOffset))
+  forEachAnimatedRgba(right.params, (a) => shiftKeyframes(a, -splitOffset))
   for (const effect of right.effects) for (const track of Object.values(effect.params)) shiftKeyframes(track, -splitOffset)
 
   // LEFT half — [original.t_start, atTUs].
@@ -92,9 +83,6 @@ function splitSingleLayer(p: Project, idGen: IdGen, id: Uuid, atTUsRaw: number, 
   left.t_end_us = atTUs
   if (hasSourceWindow(left.params) || left.params.kind === 'Motif' || left.params.kind === 'ImageOverlay')
     writeSourceWindow(left.params, sourceIn(original.params), contentAt(original.params, exactTime(splitOffset)));
-  const leftProgress='transform' in left.params && left.params.transform.position.mode==='Path'?left.params.transform.position.progress:null
-  forEachAnimatedF64(left.params, (a) => { if(a!==leftProgress && !('time_map' in original.params)) splitTrackHalf(a, splitOffset, false) })
-  forEachAnimatedRgba(left.params, (a) => { if (!('time_map' in original.params)) splitTrackHalf(a, splitOffset, false) })
 
   if (keep === 'right') { left.id = right.id; right.id = id }
   track.layers[li] = left

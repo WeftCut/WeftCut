@@ -7,6 +7,7 @@ import { applyAddLayer, applyAddMarker, colorParams } from './mutations/add'
 import { mediaItemTemplate, videoClipParams } from './mutations/media'
 import { createActor, type ActorHandle, type ActorLogEntry, type DispatchResult } from './actor'
 import { group, groupedProject, root, withGroup } from './__tests__/fixtures/project'
+import { resolveAnimated } from '../../renderer/render/animated'
 
 function fresh() {
   const idGen = seededGen()
@@ -279,6 +280,23 @@ describe('dispatch: split + links', () => {
     expect(r.ok).toBe(true)
     const kept = (r as { ok: true; value: unknown }).value as string[]
     expect(kept.map((id) => fadesOf(actor, id))).toEqual([[0, 0]])
+  })
+
+  it('split_layer_multi: a middle piece with no key of its own plays the ramp it sits on, whichever order the cuts run in', () => {
+    // Cuts at 2 s and 4 s on a 0 → 1 opacity ramp over 6 s. Cutting through
+    // makes the 2 s cut first; a discarded tail makes the 4 s cut (an edge)
+    // first; Remove pauses ripples that tail out.
+    const ramp = { mode: 'Keyframed', extrapolate: { before: 'Hold', after: 'Hold' }, value: [0, 6_000_000].map((t_us, i) => (
+      { id: `00000000-0000-0000-0000-0000000000f${i}`, t_us, value: i, in: { x: 2 / 3, y: 2 / 3, mode: 'Free' }, out: { x: 1 / 3, y: 1 / 3, mode: 'Free' }, continuity: 'Broken', segment: { kind: 'Linear' } })) }
+    for (const [discard, ripple] of [[[], false], [[2], false], [[2], true]] as const) {
+      const { actor, track, layer } = splittableClip()
+      expect(actor.dispatch('update_layer_param_track', { layer, param_key: 'opacity', track: structuredClone(ramp) }).ok).toBe(true)
+      expect(actor.dispatch('split_layer_multi', { layer, at_t_us_list: [2_000_000, 4_000_000], discard_segments: discard, ripple }).ok).toBe(true)
+      const middle = layersOf(actor, track).find((l) => l.t_start_us === 2_000_000)!
+      const opacity = (middle.params as { opacity: Parameters<typeof resolveAnimated>[0] }).opacity
+      for (const t of [0, 500_000, 1_000_000, 2_000_000])
+        expect(resolveAnimated(structuredClone(opacity), t, -1), `discard ${discard} ripple ${ripple} at ${t}`).toBeCloseTo((2_000_000 + t) / 6_000_000, 12)
+    }
   })
 
   it('split_layer_multi of a text, through or beside a discarded segment: only the piece holding its head enters and only the piece holding its tail exits', () => {

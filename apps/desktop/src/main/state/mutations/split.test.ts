@@ -1,7 +1,7 @@
 // apps/desktop/src/main/state/mutations/split.test.ts
 import { describe, it, expect } from 'vitest'
 import { seededGen } from '../ids'
-import { blankProject, type Layer, type LayerParams, type Marker, type Project, type Transition } from '../model'
+import { blankProject, type Animated, type Keyframe, type Layer, type LayerParams, type Marker, type Project, type Rgba, type Tangent, type Transition } from '../model'
 import { validate } from '../validate'
 import { applySplitLayer, applySplitLinked } from './split'
 import { audioParams, imageOverlayParams, mediaItemTemplate, videoClipParams } from './media'
@@ -10,6 +10,8 @@ import { markerHibernating } from '../summary'
 import { applyLinksCreate } from './links'
 import { isCommandFailure } from '../errors'
 import { group, groupedProject, root } from '../__tests__/fixtures/project'
+import { applyRippleDeletePart } from './ripple'
+import { resolveAnimated, resolveAnimatedColor } from '../../../renderer/render/animated'
 
 function color(id: string, t0: number, t1: number): Layer {
   const params: LayerParams = { kind: 'Color', color: { mode: 'Static', value: { r: 0, g: 0, b: 0, a: 255 } }, width: 1, height: 1 }
@@ -228,7 +230,7 @@ describe('applySplitLayer', () => {
     if (side === 'right') expect(root(p).links[0].id).toBe(gid)
     else expect(root(p).links[0].id).not.toBe(gid)
   })
-  it('splitTrackHalf retains left keyframes and collapses an emptied right half to Static at the boundary value', () => {
+  it('a cut after the last key keeps every key on both halves, the right on its own clock', () => {
     const p = blankProject(seededGen(), 't')
     const c: Layer = {
       id: 'c', label: null, t_start_us: 0, t_end_us: 1_000_000, enabled: true, locked: false, metadata: {},
@@ -241,11 +243,10 @@ describe('applySplitLayer', () => {
     applySplitLayer(p, seededGen(), 'c', 400_000, false) // offset = 400_000
     const left = root(p).tracks[0].layers[0].params
     const right = root(p).tracks[0].layers[1].params
-    // LEFT keeps keyframes with t <= 400_000 → both retained, still Keyframed.
-    expect(left.kind === 'Color' && left.color.mode).toBe('Keyframed')
-    expect(left.kind === 'Color' && (left.color.mode === 'Keyframed' ? left.color.value.length : -1)).toBe(2)
-    // RIGHT keeps t > 400_000 → none → collapses to Static at the LAST keyframe value (r:20).
-    expect(right.kind === 'Color' && JSON.stringify(right.color)).toBe(JSON.stringify({ mode: 'Static', value: { r: 20, g: 0, b: 0, a: 255 } }))
+    const times = (params: LayerParams) => params.kind === 'Color' && params.color.mode === 'Keyframed' ? params.color.value.map((k) => k.t_us) : null
+    expect(times(left)).toEqual([0, 100_000])
+    // Both keys lie before the right half's start, holding its last value there.
+    expect(times(right)).toEqual([-400_000, -300_000])
   })
 })
 
@@ -265,5 +266,96 @@ describe('applySplitLayer inside a Group, and of the Group layer itself', () => 
     expect([right.src_in_us, right.src_out_us]).toEqual([400_000, 1_000_000])
     expect(root(p).tracks[2].layers.map((l) => [l.t_start_us, l.t_end_us])).toEqual([[0, 400_000], [400_000, 1_000_000]])
     expect(r.left).toBe(refLayerId)
+  })
+})
+
+describe('a cut keeps what keyframed values play (docs/features.md#split-at-the-playhead)', () => {
+  const S = 1_000_000
+  const side = (x: number, y: number): Tangent => ({ x, y, mode: 'Free' })
+  function key<T>(id: string, t: number, value: T, segment: Keyframe<T>['segment'] = { kind: 'Linear' }, out = side(1 / 3, 1 / 3), in_ = side(2 / 3, 2 / 3)): Keyframe<T> {
+    return { id, t_us: t, value, in: in_, out, continuity: 'Broken', segment }
+  }
+  const track = <T>(...keys: Keyframe<T>[]): Animated<T> => ({ mode: 'Keyframed', value: keys, extrapolate: { before: 'Hold', after: 'Hold' } })
+  // A fresh copy per read: the evaluator caches a track by its array.
+  const at = (a: Animated<number>, t: number) => resolveAnimated(structuredClone(a), t, 0)
+  const colourAt = (a: Animated<Rgba>, t: number) => resolveAnimatedColor(structuredClone(a), t, { r: 0, g: 0, b: 0, a: 0 })
+
+  function clip(opacity: Animated<number>, t1 = 4 * S, effects: Layer['effects'] = []): Project {
+    const p = blankProject(seededGen(), 't')
+    const params = videoClipParams('m', 0, t1) as Extract<LayerParams, { kind: 'VideoClip' }>
+    params.opacity = opacity
+    root(p).tracks[0].layers = [{ id: 'v', label: null, t_start_us: 0, t_end_us: t1, enabled: true, locked: false, metadata: {}, params, effects }]
+    return p
+  }
+  const opacityOf = (l: Layer) => (l.params as Extract<LayerParams, { kind: 'VideoClip' }>).opacity
+  /** Every half plays, from its own start, exactly what the whole played from there. */
+  function expectPlaysAsBefore(whole: Animated<number>, halves: Layer[], read: (l: Layer) => Animated<number>) {
+    for (const h of halves) {
+      const span = h.t_end_us - h.t_start_us
+      for (let i = 0; i <= 16; i++) {
+        const t = Math.round((span * i) / 16)
+        expect(at(read(h), t), `${h.id} at ${t}`).toBe(at(whole, h.t_start_us + t))
+      }
+    }
+  }
+  function splitPlaysAsBefore(opacity: Animated<number>, cut: number) {
+    const p = clip(structuredClone(opacity))
+    applySplitLayer(p, seededGen(100), 'v', cut, false)
+    expectPlaysAsBefore(opacity, root(p).tracks[0].layers, opacityOf)
+  }
+
+  it('a linear ramp across the cut plays on both halves as it did', () => {
+    splitPlaysAsBefore(track(key('k0', 0, 0), key('k1', 4 * S, 1)), 2 * S)
+  })
+
+  it.each([
+    ['ease in-out', side(0.42, 0), side(0.58, 1)],
+    ['an overshooting back', side(0.68, -0.6), side(0.32, 1.6)],
+  ])('a spline (%s) across the cut keeps its shape on both halves', (_, out, in_) => {
+    splitPlaysAsBefore(track(key('k0', 0, 0.2), key('k1', S, 0.9, { kind: 'Spline' }, out), key('k2', 4 * S, 0.1, { kind: 'Linear' }, side(1 / 3, 1 / 3), in_)), 1_700_000)
+  })
+
+  it.each([
+    ['Elastic', { kind: 'Elastic', dir: 'Out', amplitude: 1.5, period: 0.3 }],
+    ['Bounce', { kind: 'Bounce', dir: 'InOut' }],
+  ] as const)('a segment eased %s across the cut plays on both halves as it did', (_, segment) => {
+    splitPlaysAsBefore(track(key('k0', 0, 0, segment), key('k1', 4 * S, 1)), 1_300_000)
+  })
+
+  it('a loop the halves play keeps its period on both halves', () => {
+    splitPlaysAsBefore({ ...track(key('k0', S, 0), key('k1', 3 * S, 1, { kind: 'Spline' }), key('k2', 3_500_000, 0.5)), extrapolate: { before: 'Loop', after: 'PingPong' } } as Animated<number>, 2 * S)
+  })
+
+  it('a hold across the cut holds on both halves', () => {
+    splitPlaysAsBefore(track(key('k0', 0, 0.3, { kind: 'Hold' }), key('k1', 4 * S, 1)), 2 * S)
+  })
+
+  it('a key exactly at the cut still starts the segment leaving it on the right half', () => {
+    splitPlaysAsBefore(track(key('k0', 0, 0), key('k1', 2 * S, 1), key('k2', 4 * S, 0)), 2 * S)
+  })
+
+  it('a colour ramp across the cut plays on both halves as it did', () => {
+    const p = blankProject(seededGen(), 't')
+    const colour = track<Rgba>(key('k0', 0, { r: 250, g: 10, b: 40, a: 255 }), key('k1', 4 * S, { r: 0, g: 200, b: 255, a: 128 }))
+    root(p).tracks[0].layers = [{ ...color('c', 0, 4 * S), params: { kind: 'Color', width: 1, height: 1, color: structuredClone(colour) } }]
+    applySplitLayer(p, seededGen(100), 'c', 1_300_000, false)
+    for (const h of root(p).tracks[0].layers)
+      for (let t = 0; t <= h.t_end_us - h.t_start_us; t += 100_000)
+        expect(colourAt((h.params as Extract<LayerParams, { kind: 'Color' }>).color, t), `${h.id} at ${t}`).toEqual(colourAt(colour, h.t_start_us + t))
+  })
+
+  it("an effect's keyframed parameter plays on both halves as it did", () => {
+    const radius = track(key('k0', 0, 0), key('k1', 4 * S, 10))
+    const p = clip({ mode: 'Static', value: 1 }, 4 * S, [{ id: 'e', kind: 'blur', enabled: true, params: { radius: structuredClone(radius) } }])
+    applySplitLayer(p, seededGen(100), 'v', 2 * S, false)
+    expectPlaysAsBefore(radius, root(p).tracks[0].layers, (l) => l.effects[0].params.radius)
+  })
+
+  it('Delete start keeps what the surviving end plays', () => {
+    const opacity = track(key('k0', 0, 0), key('k1', 4 * S, 1))
+    const p = clip(structuredClone(opacity))
+    applyRippleDeletePart(p, seededGen(100), ['v'], 1_500_000, 'start', false)
+    const [kept] = root(p).tracks[0].layers
+    for (let t = 0; t <= 2_500_000; t += 250_000) expect(at(opacityOf(kept), t)).toBe(at(opacity, 1_500_000 + t))
   })
 })
