@@ -1,8 +1,10 @@
-// How long a new transition window may be, read the same way by
-// `add_transition` (main/state/mutations/transitions.ts) and the timeline's
-// cut gate (renderer/timeline/transitions.ts), so the timeline offers no cut
-// this bound refuses. Structural types: a model `Layer`/`Transition` and a
-// summary `LayerSummary`/`TransitionSummary` both fit.
+// How long a new transition window may be, read by the transition edits
+// (main/state/mutations/transitions.ts, which count it in frames) and the
+// timeline's cut gate (renderer/timeline/transitions.ts, in µs), so the
+// timeline offers no cut the add refuses. At a fractional rate the µs reading
+// can withhold a cut at exactly the bound by a microsecond, never offer one
+// past it. Structural types: a model `Layer`/`Transition` and a summary
+// `LayerSummary`/`TransitionSummary` both fit.
 
 interface Span { id: string; t_start_us: number; t_end_us: number }
 interface TransitionWindow { from_layer: string; to_layer: string; duration_us: number }
