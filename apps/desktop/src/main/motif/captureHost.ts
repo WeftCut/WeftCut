@@ -223,7 +223,12 @@ export class CaptureHost implements PooledHost {
         const rows = frameMarkerRows(width)
         this.win.setContentSize(width, height + rows)
         await this.send('Emulation.setDeviceMetricsOverride', { width, height: height + rows, deviceScaleFactor: 1, mobile: false })
-        const fit = await this.send('Runtime.evaluate', { expression: `window.__motifShellFit(${width}, ${height}, ${rows})`, returnByValue: true })
+        const fit = await this.send(
+          'Runtime.evaluate',
+          { expression: `window.__motifShellFit(${width}, ${height}, ${rows})`, returnByValue: true },
+          MOTIF_DEADLINES.captureCommandMs,
+          this.stepped ? 'fit Motif shell' : 'fit Motif shell (first frame)',
+        )
         if (fit?.exceptionDetails) throw new Error('capture host shell fit failed: ' + JSON.stringify(fit.exceptionDetails))
         this.lastSize = { width, height }
       }
@@ -242,6 +247,8 @@ export class CaptureHost implements PooledHost {
    * inside the lease. Throws `HostRenderError`. */
   async render<T>(step: RenderStep, output: (frame: MotifOsrFrame) => Promise<T>): Promise<Rendered<T>> {
     const { props, meta } = step
+    const firstFrame = !this.stepped
+    const frameDeadlineMs = firstFrame ? MOTIF_DEADLINES.captureLoadMs : MOTIF_DEADLINES.captureCommandMs
     let ev: any
     let phase = '__motifSetup'
     let lease: ReturnType<OffscreenFrames['expect']> | null = null
@@ -249,15 +256,20 @@ export class CaptureHost implements PooledHost {
       const setup = await this.env.timed('setupMs', () => this.send('Runtime.evaluate', {
         expression: `window.__motifSetup(${JSON.stringify(props)}, ${JSON.stringify(meta)})`,
         awaitPromise: true, returnByValue: true,
-      }, MOTIF_DEADLINES.captureSetupMs, 'setup (model loading / decoder initialization)'))
+      }, MOTIF_DEADLINES.captureSetupMs, firstFrame ? 'setup (first frame, model loading / decoder initialization)' : 'setup (model loading / decoder initialization)'))
       // A throwing setup is answered like a throwing render; the runtime has
       // already retired its workers.
       if (setup?.exceptionDetails) ev = setup
       else {
         phase = '__motifRender'
-        lease = this.frames.expect(step.width, step.height)
+        lease = this.frames.expect(step.width, step.height, { timeoutMs: frameDeadlineMs, firstFrame })
         const expr = `window.__motifRender(${JSON.stringify(step.tSec)}, ${JSON.stringify(props)}, ${JSON.stringify({ ...meta, frameId: lease.id })})`
-        ev = await this.env.timed('renderMs', () => this.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }))
+        ev = await this.env.timed('renderMs', () => this.send(
+          'Runtime.evaluate',
+          { expression: expr, awaitPromise: true, returnByValue: true },
+          frameDeadlineMs,
+          firstFrame ? 'render (first frame)' : 'render',
+        ))
         if (!this.stepped && !ev?.exceptionDetails && this.firstStepAt !== null) {
           this.stepped = true
           this.env.firstStep?.(performance.now() - this.firstStepAt)
@@ -371,7 +383,12 @@ export class CaptureHost implements PooledHost {
       // Timed like every send: a wedged page does not unwedge between polls,
       // so the throw also skips the remaining attempts (they exist for a
       // LOADING page, which fails fast).
-      const r = await this.send('Runtime.evaluate', { expression: probe, returnByValue: true })
+      const r = await this.send(
+        'Runtime.evaluate',
+        { expression: probe, returnByValue: true },
+        MOTIF_DEADLINES.captureCommandMs,
+        this.stepped ? 'ready probe' : 'ready probe (first frame)',
+      )
       const state: unknown = r?.result?.value
       if (state === 'ready') { this.readyFor = true; return }
       if (typeof state === 'string' && state.startsWith('unserved')) {

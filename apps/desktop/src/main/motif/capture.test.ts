@@ -35,6 +35,8 @@ const events: string[] = []
 const throwingLanes = new Set<string>()
 /// Upcoming __motifRender calls to slow down (occupies the queue).
 let slowRenders = 0
+/// Optional explicit delay for __motifRender, ms (used to test cold vs warm frame deadlines).
+let renderDelayMs = 0
 /// Delay before a frame's paint arrives, ms.
 let paintDelayMs = 0
 /// Frame ids whose paint never comes: the compositor skipped them.
@@ -208,6 +210,9 @@ vi.mock('electron', () => {
               const frameId = lastRenderMeta().frameId as number
               events.push(`render:${frameId}`)
               this.webContents.paintFrame(frameId, JSON.parse(expr.slice('window.__motifRender('.length).split(',')[0]!))
+              if (renderDelayMs > 0) {
+                return delay(renderDelayMs).then(() => ({ result: { value: true } }))
+              }
               if (slowRenders > 0) {
                 slowRenders--
                 return delay(250).then(() => ({ result: { value: true } }))
@@ -345,8 +350,11 @@ describe('MotifCapturer', () => {
       await timeout
       hangSetup = false
       hangFrame = true
-      const frameTimeout = expect(capturer.capturePng({ ...args, motifId: 'hung-frame' }, bg)).rejects.toMatchObject({ code: 'timeout', message: expect.stringMatching(new RegExp(`${captureCommandMs}ms`)) })
-      await vi.advanceTimersByTimeAsync(captureCommandMs + 1)
+      const frameTimeout = expect(capturer.capturePng({ ...args, motifId: 'hung-frame' }, bg)).rejects.toMatchObject({
+        code: 'timeout',
+        message: expect.stringMatching(new RegExp(`${MOTIF_DEADLINES.captureLoadMs}ms: render \\(first frame\\)`)),
+      })
+      await vi.advanceTimersByTimeAsync(MOTIF_DEADLINES.captureLoadMs + 1)
       await frameTimeout
       hangFrame = false
       const beforeRecovery = opened
@@ -384,7 +392,7 @@ describe('MotifCapturer', () => {
     try {
       hangReadyProbe = true
       const wedged = { ...args, motifId: 'wedged-motif' }
-      const failure = expect(capturer.capturePng(wedged, bg)).rejects.toThrow(/timed out/)
+      const failure = expect(capturer.capturePng(wedged, bg)).rejects.toThrow(/timed out after \d+ms: ready probe \(first frame\)/)
       await vi.advanceTimersByTimeAsync(MOTIF_DEADLINES.captureCommandMs + 1)
       await failure
       const openedAfterWedge = opened
@@ -1004,22 +1012,26 @@ describe('MotifCapturer', () => {
   it('a render timeout is probation: one retry on the rebuilt host, a second timeout latches the lane', async () => {
     vi.useFakeTimers()
     try {
-      const timeoutOnce = async (motifId: string) => {
+      const timeoutOnce = async (motifId: string, firstFrame = true) => {
+        const deadline = firstFrame ? MOTIF_DEADLINES.captureLoadMs : MOTIF_DEADLINES.captureCommandMs
+        const label = firstFrame ? 'render \\(first frame\\)' : 'render$'
         hangFrame = true
-        const hung = expect(capturer.capturePng({ ...args, motifId }, bg)).rejects.toThrow(new RegExp(`${MOTIF_DEADLINES.captureCommandMs}ms`))
-        await vi.advanceTimersByTimeAsync(MOTIF_DEADLINES.captureCommandMs + 1)
+        const hung = expect(capturer.capturePng({ ...args, motifId }, bg)).rejects.toThrow(
+          new RegExp(`${deadline}ms: ${label}`),
+        )
+        await vi.advanceTimersByTimeAsync(deadline + 1)
         await hung
         hangFrame = false
       }
       // One timeout: the host is rebuilt and the same lane renders again.
-      await timeoutOnce('probation')
+      await timeoutOnce('probation', true)
       const rebuilt = opened
       const retry = capturer.capturePng({ ...args, motifId: 'probation' }, bg)
       await vi.advanceTimersByTimeAsync(1)
       await expect(retry).resolves.toBe('UE5H')
       expect(opened).toBe(rebuilt + 1)
-      // Success cleared the probation: the next timeout is a first strike again.
-      await timeoutOnce('probation')
+      // Success cleared the probation: the next timeout is a first strike again (on a warm host).
+      await timeoutOnce('probation', false)
       const again = capturer.capturePng({ ...args, motifId: 'probation' }, bg)
       await vi.advanceTimersByTimeAsync(1)
       await expect(again).resolves.toBe('UE5H')
@@ -1027,7 +1039,10 @@ describe('MotifCapturer', () => {
       await timeoutOnce('verdict')
       await timeoutOnce('verdict')
       const renders = renderCalls, hostsBefore = opened
-      await expect(capturer.capturePng({ ...args, motifId: 'verdict' }, bg)).rejects.toMatchObject({ code: 'content', message: `[motif:content] motif capture timed out after ${MOTIF_DEADLINES.captureCommandMs}ms: Runtime.evaluate` })
+      await expect(capturer.capturePng({ ...args, motifId: 'verdict' }, bg)).rejects.toMatchObject({
+        code: 'content',
+        message: `[motif:content] motif capture timed out after ${MOTIF_DEADLINES.captureLoadMs}ms: render (first frame)`,
+      })
       expect(renderCalls).toBe(renders)
       expect(opened).toBe(hostsBefore)
       // An explicit retry lifts the verdict like any other content latch.
@@ -1285,5 +1300,44 @@ describe('MotifCapturer', () => {
     capturer.shutdown()
     await expect(capturer.capturePng(args, bg)).rejects.toThrow(/shut down/)
     expect(opened).toBe(openedBefore)
+  })
+
+  it('gives a cold first frame the load deadline while keeping steady frames at captureCommandMs', async () => {
+    vi.useFakeTimers()
+    const { captureCommandMs, captureLoadMs } = MOTIF_DEADLINES
+    const slowMs = Math.round((captureCommandMs + captureLoadMs) / 2)
+    try {
+      // Cold first frame: slow render (> 5 s, < 10 s) succeeds without failing or rebuilding.
+      const before = opened
+      renderDelayMs = slowMs
+      const coldRender = capturer.capturePng({ ...args, motifId: 'cold-slow-render', tSec: 0 }, bg)
+      await vi.advanceTimersByTimeAsync(captureCommandMs + 1)
+      await vi.advanceTimersByTimeAsync(slowMs - captureCommandMs)
+      await expect(coldRender).resolves.toBe('UE5H')
+      expect(opened).toBe(before + 1)
+
+      // Subsequent frame on the now-warm host: still bounded by captureCommandMs (5 s) and labeled `render`.
+      renderDelayMs = 0
+      hangFrame = true
+      const warmHung = expect(capturer.capturePng({ ...args, motifId: 'cold-slow-render', tSec: 1 }, bg)).rejects.toMatchObject({
+        code: 'timeout',
+        message: `[motif:timeout] motif capture timed out after ${captureCommandMs}ms: render`,
+      })
+      await vi.advanceTimersByTimeAsync(captureCommandMs + 1)
+      await warmHung
+      hangFrame = false
+
+      // Cold first frame with a slow OSR paint (> 5 s, < 10 s) also succeeds cleanly.
+      paintDelayMs = slowMs
+      const coldPaint = capturer.capturePng({ ...args, motifId: 'cold-slow-paint', tSec: 0 }, bg)
+      await vi.advanceTimersByTimeAsync(captureCommandMs + 1)
+      await vi.advanceTimersByTimeAsync(slowMs - captureCommandMs)
+      await expect(coldPaint).resolves.toBe('UE5H')
+    } finally {
+      renderDelayMs = 0
+      paintDelayMs = 0
+      hangFrame = false
+      vi.useRealTimers()
+    }
   })
 })
