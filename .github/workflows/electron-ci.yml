@@ -1193,6 +1193,10 @@ jobs:
           cargo test -p weftcut-eval --manifest-path native/Cargo.toml
           cargo test -p weftcut-conversion --manifest-path native/Cargo.toml
           cargo test -p weftcut-reaper --manifest-path native/Cargo.toml
+          # weftcut-d3d compiles to an empty crate off Windows.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cargo test -p weftcut-d3d --manifest-path native/Cargo.toml
+          fi
           # The production feature union is the crate `default` (jobs/export/mcp/
           # speech — see native/Cargo.toml; motifs migrated to TS and is NOT a Cargo
           # feature). Features are additive, so `--features test-noop` = defaults +
