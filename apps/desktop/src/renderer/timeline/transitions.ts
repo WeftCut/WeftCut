@@ -50,12 +50,12 @@ export interface TransitionCut {
 /// shares a boundary, so it naturally stops matching). `durationUs` is the
 /// duration the caller intends to apply: eligibility is `add_transition`'s
 /// own overlap-placement bound (`overlapPlacementMaxUs`, shared with it) — the
-/// incoming layer moves left by the duration, so it must exist for the whole
-/// window and the outgoing layer must have that much left beside the
-/// transition it already plays on its in-edge (`transitions`, the
-/// composition's); no tail-handle check, since no source material is touched
-/// (ADR 0048). A pair without room is simply not offered — prevention first,
-/// the mutation-layer refusal is the backstop. Audio layers never participate.
+/// incoming layer moves left by the duration, so each participant must have
+/// that much left beside the transition it already plays on its other edge
+/// (`transitions`, the composition's); no tail-handle check, since no source
+/// material is touched (ADR 0048). A pair without room is simply not offered —
+/// prevention first, the mutation-layer refusal is the backstop. Audio layers
+/// never participate.
 export function findCutNear(
   layers: readonly LayerSummary[],
   tUs: number,
@@ -210,8 +210,9 @@ export interface TrackTransitionChip {
   /// How far each edge may be dragged before the window runs out of clip:
   /// the outgoing clip's start, or the end of the transition it already plays
   /// there (left edge); the incoming clip's end, or the start of the
-  /// transition it already plays there (right edge). `roomForWindowUs`, the
-  /// rule `add_transition` reads.
+  /// transition it already plays there (right edge, and the left edge's bound
+  /// on how much of the incoming clip the window may take). `roomForWindowUs`,
+  /// the rule `add_transition` and `update_transition` read.
   leftLimitUs: number;
   rightLimitUs: number;
 }
@@ -270,7 +271,10 @@ export function transitionTailHandleUs(
 /// d′ = A.end − L ∈ [max(1 frame, e frames), min(len_A, len_B)] — current
 /// layer spans, since this edge MOVES B without resizing anyone. `aStartUs`
 /// is the chip's `leftLimitUs`: A's start, or where the transition A already
-/// plays on its in-edge ends, past which B would cross A's predecessor. The e floor
+/// plays on its in-edge ends, past which B would cross A's predecessor.
+/// `bEndUs` is the chip's `rightLimitUs`: B's end, or where the transition B
+/// already plays on its out-edge starts, since B carries that transition's
+/// incoming clip along and past it that clip would land inside A. The e floor
 /// is the mutation's e′ ≤ d′ gate seen from this edge: the drag pins A.end by
 /// sending the CURRENT `extendedUs` explicitly, so a d′ below the live borrow
 /// would commit e′ > d′ — the ghost may never offer a target the commit

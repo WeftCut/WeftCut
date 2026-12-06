@@ -142,7 +142,9 @@ _Avoid_: reveal side, wipe from, source edge
 **Overlap placement**:
 The default arrangement of `add_transition`: the incoming layer moves left by
 the duration so both participants play exactly their trimmed ranges; the
-user's cut is untouched. See ADR 0048.
+user's cut is untouched. It moves together with every layer its links and
+outgoing transitions join to it; nothing else moves. Resizing or removing the
+transition later moves the incoming layer with the same layers. See ADR 0048.
 _Avoid_: start-at-cut, auto-extend, silent extend fallback
 
 **extended_us / borrowed handle**:

@@ -17,9 +17,11 @@ export function roomForWindowUs(transitions: readonly TransitionWindow[], layer:
 }
 
 /** The longest window an overlap-placement add may open at the cut `from` |
- *  `to`: the incoming clip moves left into the outgoing one, so the outgoing
- *  clip gives what its own incoming window leaves, and the incoming clip must
- *  exist for the whole window. */
+ *  `to`: each clip gives what the window on its other edge leaves. The
+ *  incoming clip moves left into the outgoing one and carries the clip its own
+ *  outgoing window fades into (ADR 0048), so past its share that clip would
+ *  land inside the outgoing one; past the outgoing clip's share the incoming
+ *  clip would cross the outgoing clip's predecessor. */
 export function overlapPlacementMaxUs(transitions: readonly TransitionWindow[], from: Span, to: Span): number {
-  return Math.min(roomForWindowUs(transitions, from, 'in'), to.t_end_us - to.t_start_us)
+  return Math.min(roomForWindowUs(transitions, from, 'in'), roomForWindowUs(transitions, to, 'out'))
 }

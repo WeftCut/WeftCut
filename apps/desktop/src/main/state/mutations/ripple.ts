@@ -193,9 +193,10 @@ export function applyRippleDeleteGap(p: Project, trackId: Uuid, s: number, e: nu
 /**
  * The sweep: write every landing, keep a travelling transition's frame count,
  * and autofit once. Shared by the deletion, the gap closing, `shift_layers`'
- * sweep and the insert move — what differs between them is how the landings
- * were found, and that is the planner's business. Each landed layer stays on
- * its own track.
+ * sweep, the insert move and the run a transition add, update or removal
+ * moves — what
+ * differs between them is how the landings were found, and that is the
+ * caller's business. Each landed layer stays on its own track.
  */
 export function applySweep(c: Composition, plannedMoves: readonly RippleMove[]): Uuid[] {
   // Moves are keyed by LAYER id and re-located one at a time, never by the track
@@ -207,7 +208,7 @@ export function applySweep(c: Composition, plannedMoves: readonly RippleMove[]):
   // necessarily its numbers: a duration is the distance between two lattice
   // points, and at a fractional rate that distance depends on where the pair
   // sits (one frame at 30 fps is 33 333 µs or 33 334 µs by position). The
-  // planner authorized this pair on the overlap it LANDS with, so the stored
+  // caller authorized this pair on the overlap it LANDS with, so the stored
   // duration has to follow the landing or reconcile drops the transition for a
   // rounding artefact. `extended_us` is the same kind of number — the borrowed
   // tail is a whole count of frames past the hard cut — so it is re-measured
@@ -218,9 +219,9 @@ export function applySweep(c: Composition, plannedMoves: readonly RippleMove[]):
   // the OLD geometry, before the sweep moves anything.
   //
   // No delta check: the planner refuses a pair whose participants moved by
-  // different amounts, so both-moved already means uniformly moved. Every
-  // layer edge sits on frames (ADR 0038), an audio pair's too, hence the
-  // composition frame grid.
+  // different amounts, and a transition edit's run moves by one travel, so
+  // both-moved already means uniformly moved. Every layer edge sits on frames
+  // (ADR 0038), an audio pair's too, hence the composition frame grid.
   const movedSet = new Set(plannedMoves.map((m) => m.layer))
   const grid = frameGrid(c.fps)
   const borrowedFrames = new Map<Uuid, number>()

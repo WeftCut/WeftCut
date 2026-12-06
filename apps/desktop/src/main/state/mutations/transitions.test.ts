@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { seededGen, type IdGen } from '../ids'
 import { blankProject, type Layer, type LayerParams, type Project, type Transition } from '../model'
-import { createActor, type ActorLogEntry } from '../actor'
+import { createActor, type ActorHandle, type ActorLogEntry } from '../actor'
 import { applyAddLayer, applyAddTrack, colorParams, defaultTransform, textParamsDefault } from './add'
 import { extendLayerTEnd, shrinkLayerTEnd, applyAddTransition, applyRemoveTransition, applyUpdateTransition } from './transitions'
 import { frameIndexRound, timeUsAtFrame } from '../snap'
@@ -1209,42 +1209,43 @@ describe('applyRemoveTransition restore-collision pre-check', () => {
   })
 })
 
-// ── Commit-level behavior of the B-move: validate backstop + reconcile ────────
-// The mutation deliberately does NOT clamp or bounce a colliding/negative
-// B-move (only remove pre-checks, with its own structured error); everything
-// else is commit's validate refusing atomically, and a chained transition B→C
-// broken by B's move is reconcile's designed drop.
-describe('update_transition through the actor: backstop + chained reconcile', () => {
-  function actorWith(layout: Array<[number, number]>) {
-    const idGen = seededGen()
-    const initial = blankProject(idGen, 'tr')
-    const logged: ActorLogEntry[] = []
-    const actor = createActor({ initial, idGen, clock: () => '<TS>', emitLog: (e) => logged.push(e) })
-    const track = root(initial).tracks[0].id
-    const ids = layout.map(([s, e]) => {
-      const r = actor.dispatch('add_layer', { track, kind: 'color', t_start_us: s, t_end_us: e })
-      if (!r.ok) throw new Error('seed add_layer failed')
-      return r.value as string
-    })
-    return { actor, logged, track, ids }
-  }
+/** An actor over color layers on @A at `layout`, logging into `logged`. */
+function actorWith(layout: Array<[number, number]>, fps?: { num: number; den: number }) {
+  const idGen = seededGen()
+  const initial = blankProject(idGen, 'tr')
+  if (fps) root(initial).fps = fps
+  const logged: ActorLogEntry[] = []
+  const actor = createActor({ initial, idGen, clock: () => '<TS>', emitLog: (e) => logged.push(e) })
+  const track = root(initial).tracks[0].id
+  const ids = layout.map(([s, e]) => {
+    const r = actor.dispatch('add_layer', { track, kind: 'color', t_start_us: s, t_end_us: e })
+    if (!r.ok) throw new Error('seed add_layer failed')
+    return r.value as string
+  })
+  return { actor, logged, track, ids }
+}
 
-  it("a chained transition B→C broken by B's move is DROPPED by reconcile in the same commit, with a status row", () => {
+// ── Commit-level behavior of the B-move: validate backstop + chained carry ────
+// The mutation deliberately does NOT clamp or bounce a colliding/negative
+// B-move (only remove pre-checks, with its own structured error); commit's
+// validate refuses it atomically, and a chained transition B→C rides B's move.
+describe('update_transition through the actor: backstop + chained carry', () => {
+  it("a chained transition B→C rides B's move: C moves with B and B→C survives the commit", () => {
     const { actor, logged, ids: [a, b, c] } = actorWith([[0, 2_000_000], [2_000_000, 4_000_000], [4_000_000, 6_000_000]])
     // Extend placement keeps all three layers in place, so the chain can be
-    // authored at both cuts before the update breaks one of them.
+    // authored at both cuts before the update moves B.
     const t1 = (actor.dispatch('add_transition', { from: a, to: b, duration_us: 1_000_000, placement: 'extend' }) as { ok: true; value: string }).value // a → 3M
     const t2 = (actor.dispatch('add_transition', { from: b, to: c, duration_us: 1_000_000, placement: 'extend' }) as { ok: true; value: string }).value // b → 5M
-    // Growing t1 moves B left by 1M: B [2M,5M] → [1M,4M]. Its overlap with C
-    // collapses to zero, so t2's invariant breaks and reconcile drops it —
-    // while t1's own geometry holds (overlap [1M,3M] = 2M = d′).
+    const before = actor.snapshot()
+    // Growing t1 moves B left by 1M, B [2M,5M] → [1M,4M], and C with it,
+    // [4M,6M] → [3M,5M], so t2 keeps its 1M overlap.
     expect(actor.dispatch('update_transition', { transition: t1, duration_us: 2_000_000 }).ok).toBe(true)
-    expect(root(actor.snapshot()).transitions.map((t) => t.id)).toEqual([t1])
-    expect(logged).toHaveLength(1)
-    expect(logged[0].details).toMatchObject({ kind: 'TransitionReconcileDrop', transition: t2 })
-    // One undo restores the duration edit AND the dropped chained transition.
-    expect(actor.dispatch('undo', {}).ok).toBe(true)
     expect(root(actor.snapshot()).transitions.map((t) => t.id).sort()).toEqual([t1, t2].sort())
+    expect(spans(actor.snapshot())).toEqual([[0, 3_000_000], [1_000_000, 4_000_000], [3_000_000, 5_000_000]])
+    expect(logged).toEqual([])
+    // One undo restores the duration edit and C's place.
+    expect(actor.dispatch('undo', {}).ok).toBe(true)
+    expect(actor.snapshot()).toEqual(before)
   })
 
   it("B's move onto an unrelated layer is refused ATOMICALLY by validate (LayerOverlap) — no clamp, no bounce", () => {
@@ -1392,22 +1393,23 @@ describe('transitions inside a Group', () => {
   })
 })
 
+/** Color lane from `spans`, with a counting id generator. */
+function lane(spans: Array<[number, number]>, fps?: { num: number; den: number }) {
+  const inner = seededGen()
+  let n = 0
+  const gen: IdGen = () => { n += 1; return inner() }
+  const p = blankProject(gen, 't')
+  if (fps) root(p).fps = fps
+  const ids = spans.map(([s, e]) => applyAddLayer(p, gen, root(p).tracks[0].id, color(), s, e))
+  return { p, gen, spent: () => n, ids }
+}
+const spans = (p: Project) => root(p).tracks[0].layers.map((l) => [l.t_start_us, l.t_end_us])
+const outOfRange = (duration: number) => ({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: null, duration } })
+
 // A clip with a transition on one edge has only its length less that window to
 // give a second one on its other edge: past it, the clip beyond the old window
 // would cross the new partner with nothing between them. Refused before any id.
 describe('a new window stops at the window a participant already plays (pre-id-mint)', () => {
-  /** Color lane from `spans`, with a counting id generator. */
-  function lane(spans: Array<[number, number]>) {
-    const inner = seededGen()
-    let n = 0
-    const gen: IdGen = () => { n += 1; return inner() }
-    const p = blankProject(gen, 't')
-    const ids = spans.map(([s, e]) => applyAddLayer(p, gen, root(p).tracks[0].id, color(), s, e))
-    return { p, gen, spent: () => n, ids }
-  }
-  const spans = (p: Project) => root(p).tracks[0].layers.map((l) => [l.t_start_us, l.t_end_us])
-  const outOfRange = (duration: number) => ({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: null, duration } })
-
   it("overlap placement: the incoming clip may move into the outgoing clip only as far as the outgoing clip's own incoming window", () => {
     const { p, gen, spent, ids: [a, m, c] } = lane([[0, 2_000_000], [2_000_000, 3_500_000], [3_500_000, 5_500_000]])
     addT(p, gen, a, m, 1_000_000) // m → [1M, 2.5M]; a's window over m is [1M, 2M]
@@ -1450,5 +1452,391 @@ describe('a new window stops at the window a participant already plays (pre-id-m
     expect(p).toEqual(before)
     expect(spent()).toBe(ids)
     expect(audioTransitionOf(p, a1)).toBeUndefined()
+  })
+})
+
+const M = 1_000_000
+const threeClips: Array<[number, number]> = [[0, 2 * M], [2 * M, 4 * M], [4 * M, 6 * M]]
+/** A transition command through the actor; a refusal fails the test with its error. */
+function dispatchOk(actor: ActorHandle, channel: string, args: Record<string, unknown>): unknown {
+  const r = actor.dispatch(channel, args)
+  if (!r.ok) throw new Error(`${channel} refused: ${JSON.stringify(r.error)}`)
+  return r.value
+}
+const addVia = (actor: ActorHandle, from: string, to: string, durationUs: number) =>
+  dispatchOk(actor, 'add_transition', { from, to, duration_us: durationUs }) as string
+const reconcileDrops = (logged: ActorLogEntry[]) => logged.filter((e) => e.details?.kind === 'TransitionReconcileDrop')
+const transitionIds = (p: Project) => root(p).transitions.map((t) => t.id).sort()
+const span = (p: Project, id: string) => [layerOf(p, id).t_start_us, layerOf(p, id).t_end_us]
+/** VideoClips v[0] | v[1] | v[2] on @A, 2 s each, each linked to an Audio
+ *  partner a[i] on @B with the same span; one 10 s media item. */
+function linkedChain() {
+  const inner = seededGen()
+  let n = 0
+  const gen: IdGen = () => { n += 1; return inner() }
+  const p = blankProject(gen, 't')
+  addMedia(p, 'm', 'Video', 10_000_000)
+  const [va, au] = [root(p).tracks[0].id, root(p).tracks[1].id]
+  const v = threeClips.map(([s, e]) => applyAddLayer(p, gen, va, videoParams('m', s, e), s, e))
+  const a = threeClips.map(([s, e]) => applyAddLayer(p, gen, au, audioParams('m', s, e), s, e))
+  root(p).links.push(...v.map((id, i) => ({ id: `l${i}`, members: [id, a[i]].sort() })))
+  return { p, gen, spent: () => n, v, a }
+}
+function loggingActor(p: Project, gen: IdGen) {
+  const logged: ActorLogEntry[] = []
+  return { actor: createActor({ initial: p, idGen: gen, clock: () => '<TS>', emitLog: (e) => logged.push(e) }), logged }
+}
+/** `fn`'s refusal, with the project unchanged and no id spent. */
+function refusedCleanly(p: Project, spent: () => number, fn: () => void): Record<string, unknown> {
+  const before = structuredClone(p), ids = spent()
+  const err = expectCmdErr(fn)
+  expect(p).toEqual(before)
+  expect(spent()).toBe(ids)
+  return err
+}
+/** Color A | B | C (2 s each) after B→C 1 s and A→B `abUs`, with C's sound
+ *  linked to it and unlinked music crossfading into that sound over 0.5 s:
+ *  the crossfade enters the incoming clip's run from a layer that stays. */
+function musicIntoRun(abUs: number) {
+  const { p, gen, spent, ids: [a, b, c] } = lane(threeClips)
+  addMedia(p, 'm', 'Audio', 10_000_000)
+  const sound = applyAddLayer(p, gen, root(p).tracks[1].id, audioParams('m', 0, 2 * M), 4 * M, 6 * M)
+  root(p).links.push({ id: 'g', members: [c, sound].sort() })
+  addT(p, gen, b, c, M)
+  const ab = addT(p, gen, a, b, abUs)
+  const soundStart = layerOf(p, sound).t_start_us
+  const music = applyAddLayer(p, gen, root(p).tracks[1].id, audioParams('m', 0, 2 * M), soundStart - 2 * M, soundStart)
+  const fade = applyAddTransition(p, gen, music, sound, 500_000, CROSSFADE, 'extend').id
+  return { p, gen, spent, a, b, c, sound, music, ab, fade }
+}
+
+// Overlap placement moves the incoming clip together with every clip its
+// transitions and links join to it (ADR 0048): a transition it already plays
+// out of travels with it instead of collapsing, and the vacated span stays a gap.
+describe('overlap placement moves the incoming clip with what its transitions and links join to it', () => {
+  it('adding A→B after B→C carries C with B: both transitions stay, and one undo reverts the add', () => {
+    const { actor, logged, ids: [a, b, c] } = actorWith(threeClips)
+    const bc = addVia(actor, b, c, M)
+    const before = actor.snapshot()
+    const ab = addVia(actor, a, b, M)
+    expect(transitionIds(actor.snapshot())).toEqual([ab, bc].sort())
+    expect(reconcileDrops(logged)).toEqual([])
+    expect(spans(actor.snapshot())).toEqual([[0, 2 * M], [M, 3 * M], [2 * M, 4 * M]])
+    expect(actor.dispatch('undo', {}).ok).toBe(true)
+    expect(actor.snapshot()).toEqual(before)
+  })
+
+  it('the new window takes from the incoming clip only what its own outgoing window leaves', () => {
+    const { actor, logged, ids: [a, b, c] } = actorWith(threeClips)
+    addVia(actor, b, c, 1_500_000)
+    addVia(actor, a, b, 500_000)
+    expect(root(actor.snapshot()).transitions).toHaveLength(2)
+    expect(reconcileDrops(logged)).toEqual([])
+    expect(spans(actor.snapshot())).toEqual([[0, 2 * M], [1_500_000, 3_500_000], [2 * M, 4 * M]])
+  })
+
+  it('a window past what the incoming clip has left is refused before any id', () => {
+    const { p, gen, spent, ids: [a, b, c] } = lane(threeClips)
+    addT(p, gen, b, c, 1_500_000)
+    // 1 s would land c at 1.5 s, inside a.
+    expect(refusedCleanly(p, spent, () => applyAddTransition(p, gen, a, b, M, CROSSFADE))).toEqual(outOfRange(M))
+  })
+
+  it('a chain moves whole: adding A→B carries C and D and keeps both transitions', () => {
+    const { actor, logged, ids: [a, b, c, d] } = actorWith([...threeClips, [6 * M, 8 * M]])
+    addVia(actor, c, d, M)
+    addVia(actor, b, c, M)
+    addVia(actor, a, b, M)
+    expect(root(actor.snapshot()).transitions).toHaveLength(3)
+    expect(reconcileDrops(logged)).toEqual([])
+    expect(spans(actor.snapshot())).toEqual([[0, 2 * M], [M, 3 * M], [2 * M, 4 * M], [3 * M, 5 * M]])
+  })
+
+  it('at 30000/1001 a carried transition takes the overlap it lands with', () => {
+    const fps = { num: 30_000, den: 1001 }
+    const fr = (i: number) => timeUsAtFrame(i, fps.num, fps.den)
+    // One frame is 33 366 or 33 367 µs by position, so moving the pair by 11
+    // frames changes the µs length of the same 20-frame overlap.
+    expect(fr(109) - fr(89)).not.toBe(fr(120) - fr(100))
+    const { actor, logged, ids: [a, b, c] } = actorWith([[0, fr(60)], [fr(60), fr(120)], [fr(120), fr(180)]], fps)
+    const bc = addVia(actor, b, c, fr(20))
+    addVia(actor, a, b, fr(11))
+    expect(reconcileDrops(logged)).toEqual([])
+    expect(spans(actor.snapshot())).toEqual([[0, fr(60)], [fr(49), fr(109)], [fr(89), fr(149)]])
+    expect(root(actor.snapshot()).transitions.find((t) => t.id === bc)).toMatchObject({ duration_us: fr(109) - fr(89), extended_us: 0 })
+  })
+
+  it('linked picture and sound: adding A→B keeps the picture transition and the audio crossfade the run carries', () => {
+    const { p, gen, v, a } = linkedChain()
+    applyAddTransition(p, gen, v[1], v[2], M, CROSSFADE) // with its audio crossfade a[1] → a[2]
+    const carried = transitionIds(p)
+    const { actor, logged } = loggingActor(p, gen)
+    addVia(actor, v[0], v[1], M)
+    const after = actor.snapshot()
+    expect(transitionIds(after)).toEqual(expect.arrayContaining(carried))
+    expect(root(after).transitions).toHaveLength(4) // plus A→B and its audio crossfade
+    expect(reconcileDrops(logged)).toEqual([])
+    expect([v[1], a[1], v[2], a[2]].map((id) => span(after, id))).toEqual([[M, 3 * M], [M, 3 * M], [2 * M, 4 * M], [2 * M, 4 * M]])
+  })
+
+  it("a sound crossfade that borrowed past the picture's leaves the sound clip the picture's room", () => {
+    const { p, gen, v, a } = linkedChain()
+    applyAddTransition(p, gen, v[1], v[2], 500_000, CROSSFADE) // v[2], a[2] → [3.5 s, 5.5 s]
+    // The sound crossfade grows to 2 s by borrowing a[1]'s tail, so a[1] grows with it.
+    applyUpdateTransition(p, audioTransitionOf(p, a[1])!.id, { duration_us: 2 * M, extended_us: 1_500_000 })
+    const { actor, logged } = loggingActor(p, gen)
+    addVia(actor, v[0], v[1], 1_500_000)
+    expect(root(actor.snapshot()).transitions).toHaveLength(4)
+    expect(reconcileDrops(logged)).toEqual([])
+    expect(span(actor.snapshot(), a[2])).toEqual([2 * M, 4 * M]) // flush on a[0]'s end
+  })
+
+  it('a run that reaches the outgoing clip through a link is refused, naming the linked pair', () => {
+    const { p, gen, spent, ids: [a, b, c] } = lane(threeClips)
+    addT(p, gen, b, c, M)
+    root(p).links.push({ id: 'g', members: [a, c].sort() })
+    expect(refusedCleanly(p, spent, () => applyAddTransition(p, gen, a, b, M, CROSSFADE)))
+      .toEqual({ error: 'TransitionParticipantsShareLink', from: a, to: c })
+  })
+
+  it('a run that reaches the outgoing clip through a transition into it is refused, naming the link that pulled that in', () => {
+    const { p, gen, spent, ids: [q, a, b, c] } = lane([[0, 2 * M], [2 * M, 4 * M], [4 * M, 6 * M], [6 * M, 8 * M]])
+    addT(p, gen, q, a, M, 'extend') // q's tail runs over a to 3 s
+    addT(p, gen, b, c, M)
+    root(p).links.push({ id: 'g', members: [q, c].sort() })
+    expect(refusedCleanly(p, spent, () => applyAddTransition(p, gen, a, b, M, CROSSFADE)))
+      .toEqual({ error: 'TransitionParticipantsShareLink', from: q, to: c })
+  })
+
+  it('a locked run member refuses the add, whatever joined it to the incoming clip', () => {
+    const { p, gen, spent, ids: [a, b, c] } = lane(threeClips)
+    addT(p, gen, b, c, M) // c → [3 s, 5 s]
+    addMedia(p, 'm', 'Audio', 10_000_000)
+    const sound = applyAddLayer(p, gen, root(p).tracks[1].id, audioParams('m', 0, 2 * M), 3 * M, 5 * M)
+    root(p).links.push({ id: 'g', members: [c, sound].sort() })
+    const add = () => applyAddTransition(p, gen, a, b, M, CROSSFADE)
+    root(p).tracks[1].locked = true
+    expect(refusedCleanly(p, spent, add)).toEqual({ error: 'TrackLocked', track: root(p).tracks[1].id })
+    root(p).tracks[1].locked = false
+    layerOf(p, sound).locked = true
+    expect(refusedCleanly(p, spent, add)).toEqual({ error: 'LinkLockedMember', link: 'g', locked_layer: sound, touched: c })
+    layerOf(p, sound).locked = false
+    layerOf(p, c).locked = true
+    expect(refusedCleanly(p, spent, add)).toEqual({ error: 'LayerLocked', layer: c })
+  })
+
+  it('a run member holding a transition cannot change lanes, so landing on another clip refuses', () => {
+    const { p, gen, spent, v, a } = linkedChain()
+    applyAddTransition(p, gen, v[1], v[2], M, CROSSFADE) // with a[1] → a[2]
+    // Without the linked crossfade a[1] lands over a[0], and it holds a crossfade, so it cannot bounce.
+    expect(refusedCleanly(p, spent, () => applyAddTransition(p, gen, v[0], v[1], M, CROSSFADE, 'overlap', 'none'))).toEqual({
+      error: 'ValidationFailed',
+      detail: { rule: 'LayerOverlap', track: root(p).tracks[1].id, a: a[0], a_start: 0, a_end: 2 * M, b: a[1], b_start: M, b_end: 3 * M },
+    })
+  })
+
+  it('a crossfade into a run member from outside the run refuses: the sound already crossfading at the cut', () => {
+    const { p, gen, spent, v1, v2, a1, a2 } = linkedCut()
+    const fade = applyAddTransition(p, gen, a1, a2, 500_000, CROSSFADE, 'extend').id // a1's tail runs over a2 to 2.5 s
+    expect(refusedCleanly(p, spent, () => applyAddTransition(p, gen, v1, v2, M, CROSSFADE))).toEqual({
+      error: 'ValidationFailed', detail: { rule: 'TransitionDurationMismatch', transition: fade, duration: 500_000, overlap: 1_500_000 },
+    })
+  })
+
+  it("a crossfade into a run member from outside the run refuses: unlinked music fading into the next clip's sound", () => {
+    const { p, gen, spent, ids: [a, b, c] } = lane(threeClips)
+    addMedia(p, 'm', 'Audio', 10_000_000)
+    const sound = applyAddLayer(p, gen, root(p).tracks[1].id, audioParams('m', 0, 2 * M), 4 * M, 6 * M)
+    root(p).links.push({ id: 'g', members: [c, sound].sort() })
+    addT(p, gen, b, c, M) // c and its sound → [3 s, 5 s]
+    const music = applyAddLayer(p, gen, root(p).tracks[1].id, audioParams('m', 0, 2 * M), M, 3 * M)
+    const fade = applyAddTransition(p, gen, music, sound, 500_000, CROSSFADE, 'extend').id // music's tail runs to 3.5 s
+    expect(refusedCleanly(p, spent, () => applyAddTransition(p, gen, a, b, M, CROSSFADE))).toEqual({
+      error: 'ValidationFailed', detail: { rule: 'TransitionDurationMismatch', transition: fade, duration: 500_000, overlap: 1_500_000 },
+    })
+  })
+
+  it('a crossfade into a run member from outside the run refuses even when the member would land clear of its partner', () => {
+    const { p, gen, spent, ids: [a, b, c] } = lane(threeClips)
+    addMedia(p, 'm', 'Audio', 10_000_000)
+    const sound = applyAddLayer(p, gen, root(p).tracks[1].id, audioParams('m', 0, 500_000), 4 * M, 4_500_000)
+    root(p).links.push({ id: 'g', members: [c, sound].sort() })
+    addT(p, gen, b, c, M) // c → [3 s, 5 s], its sound → [3 s, 3.5 s]
+    const music = applyAddLayer(p, gen, root(p).tracks[1].id, audioParams('m', 0, 500_000), 2_500_000, 3 * M)
+    const fade = applyAddTransition(p, gen, music, sound, 200_000, CROSSFADE, 'extend').id // music → [2.5 s, 2.7 s]
+    // 1 s lands the sound at [2 s, 2.5 s], wholly before the music.
+    expect(refusedCleanly(p, spent, () => applyAddTransition(p, gen, a, b, M, CROSSFADE))).toEqual({
+      error: 'ValidationFailed', detail: { rule: 'TransitionDurationMismatch', transition: fade, duration: 200_000, overlap: 0 },
+    })
+  })
+})
+
+// An update that moves the window's left edge moves the incoming clip with its
+// run, as the add does (ADR 0048).
+describe('update_transition moves the incoming clip with what its transitions and links join to it', () => {
+  it('shrinking A→B moves B and C back right together, and B→C stays', () => {
+    const { actor, logged, ids: [a, b, c] } = actorWith(threeClips)
+    addVia(actor, b, c, M)
+    const ab = addVia(actor, a, b, M)
+    dispatchOk(actor, 'update_transition', { transition: ab, duration_us: 500_000 })
+    expect(root(actor.snapshot()).transitions).toHaveLength(2)
+    expect(reconcileDrops(logged)).toEqual([])
+    expect(spans(actor.snapshot())).toEqual([[0, 2 * M], [1_500_000, 3_500_000], [2_500_000, 4_500_000]])
+  })
+
+  it("growing past what B's own outgoing window leaves is refused before anything moves", () => {
+    const { p, gen, ids: [a, b, c] } = lane(threeClips)
+    addT(p, gen, b, c, M)
+    const ab = addT(p, gen, a, b, 500_000)
+    const before = structuredClone(p)
+    // B has 1 s left beside B→C; 1.5 s would land C inside A.
+    expect(expectCmdErr(() => applyUpdateTransition(p, ab, { duration_us: 1_500_000 })))
+      .toEqual({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: ab, duration: 1_500_000 } })
+    expect(p).toEqual(before)
+  })
+
+  it('at 30000/1001 a carried transition takes the overlap it lands with', () => {
+    const fps = { num: 30_000, den: 1001 }
+    const fr = (i: number) => timeUsAtFrame(i, fps.num, fps.den)
+    // Growing A→B from 10 to 20 frames moves the pair 10 frames, which changes
+    // the µs length of the same 20-frame B→C overlap.
+    expect(fr(100) - fr(80)).not.toBe(fr(110) - fr(90))
+    const { actor, logged, ids: [a, b, c] } = actorWith([[0, fr(60)], [fr(60), fr(120)], [fr(120), fr(180)]], fps)
+    const bc = addVia(actor, b, c, fr(20))
+    const ab = addVia(actor, a, b, fr(10))
+    dispatchOk(actor, 'update_transition', { transition: ab, duration_us: fr(20) })
+    expect(reconcileDrops(logged)).toEqual([])
+    expect(spans(actor.snapshot())).toEqual([[0, fr(60)], [fr(40), fr(100)], [fr(80), fr(140)]])
+    expect(root(actor.snapshot()).transitions.find((t) => t.id === bc)).toMatchObject({ duration_us: fr(100) - fr(80), extended_us: 0 })
+  })
+
+  it("growing past what A's own incoming window leaves is refused before anything moves", () => {
+    const { p, gen, ids: [x, a, b] } = lane(threeClips)
+    const ab = addT(p, gen, a, b, 500_000)
+    addT(p, gen, x, a, M) // a → [1 s, 3 s]: 1 s of a is free of x→A
+    const before = structuredClone(p)
+    // 1.5 s would land b inside x.
+    expect(expectCmdErr(() => applyUpdateTransition(p, ab, { duration_us: 1_500_000 })))
+      .toEqual({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: ab, duration: 1_500_000 } })
+    expect(p).toEqual(before)
+  })
+
+  it('at 30000/1001 the room is counted in frames: the whole room is granted, one frame more refused', () => {
+    const fps = { num: 30_000, den: 1001 }
+    const fr = (i: number) => timeUsAtFrame(i, fps.num, fps.den)
+    const { p, gen, ids: [a, b, c] } = lane([[0, fr(60)], [fr(60), fr(120)], [fr(120), fr(180)]], fps)
+    addT(p, gen, b, c, fr(20))
+    const ab = addT(p, gen, a, b, fr(11)) // b → [49, 109], c → [89, 149]: 40 frames of b are free
+    // Measured where b stands now, those 40 frames are a microsecond shorter
+    // than the 40 frames the chip offers from A's end.
+    expect(fr(89) - fr(49)).not.toBe(fr(60) - fr(20))
+    const before = structuredClone(p)
+    expect(expectCmdErr(() => applyUpdateTransition(p, ab, { duration_us: fr(60) - fr(19) })))
+      .toEqual({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: ab, duration: fr(60) - fr(19) } })
+    expect(p).toEqual(before)
+    applyUpdateTransition(p, ab, { duration_us: fr(60) - fr(20) })
+    expect(spans(p)).toEqual([[0, fr(60)], [fr(20), fr(80)], [fr(60), fr(120)]])
+  })
+
+  it('linked picture and sound: the picture transition and every crossfade come along', () => {
+    const { p, gen, v, a } = linkedChain()
+    applyAddTransition(p, gen, v[1], v[2], 500_000, CROSSFADE)
+    const ab = applyAddTransition(p, gen, v[0], v[1], 500_000, CROSSFADE).id
+    const { actor, logged } = loggingActor(p, gen)
+    dispatchOk(actor, 'update_transition', { transition: ab, duration_us: M })
+    const after = actor.snapshot()
+    expect(root(after).transitions).toHaveLength(4)
+    expect(reconcileDrops(logged)).toEqual([])
+    expect([v[1], a[1], v[2], a[2]].map((id) => span(after, id))).toEqual([[M, 3 * M], [M, 3 * M], [2_500_000, 4_500_000], [2_500_000, 4_500_000]])
+    expect(audioTransitionOf(after, a[0])!.duration_us).toBe(M)
+  })
+
+  it('a crossfade into the run from a layer that stays refuses, naming that crossfade', () => {
+    const { p, ab, fade } = musicIntoRun(500_000)
+    const before = structuredClone(p)
+    expect(expectCmdErr(() => applyUpdateTransition(p, ab, { duration_us: M }))).toEqual({
+      error: 'ValidationFailed', detail: { rule: 'TransitionDurationMismatch', transition: fade, duration: 500_000, overlap: M },
+    })
+    expect(p).toEqual(before)
+  })
+})
+
+// Removing a placement transition moves the incoming clip back right with its
+// run, so the cut comes back and nothing the run carries is lost (ADR 0048).
+describe('remove_transition moves the incoming clip back with what its transitions and links join to it', () => {
+  it('removing A→B moves B and C back together: the cut A|B returns and B→C stays', () => {
+    const { actor, logged, ids: [a, b, c] } = actorWith(threeClips)
+    const bc = addVia(actor, b, c, M)
+    const ab = addVia(actor, a, b, M)
+    const before = actor.snapshot()
+    dispatchOk(actor, 'remove_transition', { transition: ab })
+    expect(transitionIds(actor.snapshot())).toEqual([bc])
+    expect(reconcileDrops(logged)).toEqual([])
+    expect(spans(actor.snapshot())).toEqual([[0, 2 * M], [2 * M, 4 * M], [3 * M, 5 * M]])
+    expect(actor.dispatch('undo', {}).ok).toBe(true)
+    expect(actor.snapshot()).toEqual(before)
+  })
+
+  it('at 30000/1001 a carried transition takes the overlap it lands with', () => {
+    const fps = { num: 30_000, den: 1001 }
+    const fr = (i: number) => timeUsAtFrame(i, fps.num, fps.den)
+    // The restore moves the pair 11 frames, which changes the µs length of
+    // the same 20-frame B→C overlap.
+    expect(fr(120) - fr(100)).not.toBe(fr(109) - fr(89))
+    const { actor, logged, ids: [a, b, c] } = actorWith([[0, fr(60)], [fr(60), fr(120)], [fr(120), fr(180)]], fps)
+    const bc = addVia(actor, b, c, fr(20))
+    const ab = addVia(actor, a, b, fr(11))
+    dispatchOk(actor, 'remove_transition', { transition: ab })
+    expect(reconcileDrops(logged)).toEqual([])
+    expect(spans(actor.snapshot())).toEqual([[0, fr(60)], [fr(60), fr(120)], [fr(100), fr(160)]])
+    expect(root(actor.snapshot()).transitions.find((t) => t.id === bc)).toMatchObject({ duration_us: fr(120) - fr(100), extended_us: 0 })
+  })
+
+  it('a run member whose way back is occupied refuses, naming that member', () => {
+    const { p, gen, ids: [a, b, c] } = lane(threeClips)
+    addT(p, gen, b, c, M)
+    const ab = addT(p, gen, a, b, M) // b → [1 s, 3 s], c → [2 s, 4 s]
+    applyAddLayer(p, gen, root(p).tracks[0].id, color(), 4_500_000, 6 * M) // c's way back to [3 s, 5 s] is taken
+    const before = structuredClone(p)
+    expect(expectCmdErr(() => applyRemoveTransition(p, ab, gen))).toEqual({ error: 'TransitionRestoreCollision', layer: c })
+    expect(p).toEqual(before)
+  })
+
+  it('a locked clip the removal would carry refuses, naming it', () => {
+    const { p, gen, ids: [a, b, c] } = lane(threeClips)
+    addT(p, gen, b, c, M)
+    const ab = addT(p, gen, a, b, M)
+    layerOf(p, c).locked = true
+    const before = structuredClone(p)
+    expect(expectCmdErr(() => applyRemoveTransition(p, ab, gen))).toEqual({ error: 'LayerLocked', layer: c })
+    expect(p).toEqual(before)
+  })
+
+  it('a crossfade into the run from a layer that stays refuses, naming that crossfade', () => {
+    const { p, gen, ab, fade } = musicIntoRun(500_000)
+    const before = structuredClone(p)
+    expect(expectCmdErr(() => applyRemoveTransition(p, ab, gen))).toEqual({
+      error: 'ValidationFailed', detail: { rule: 'TransitionDurationMismatch', transition: fade, duration: 500_000, overlap: 0 },
+    })
+    expect(p).toEqual(before)
+  })
+
+  it('an audio removal moves the incoming sound to a free lane with the sound its crossfade leads into', () => {
+    const { p, gen, v, a } = linkedChain()
+    applyAddTransition(p, gen, v[1], v[2], M, CROSSFADE)
+    applyAddTransition(p, gen, v[0], v[1], M, CROSSFADE)
+    const sound = audioTransitionOf(p, a[0])!
+    const onward = audioTransitionOf(p, a[1])!
+    const { actor, logged } = loggingActor(p, gen)
+    dispatchOk(actor, 'remove_transition', { transition: sound.id })
+    const after = actor.snapshot()
+    // Picture stays where it is; the sounds change lane, not time.
+    expect(transitionIds(after)).toEqual(transitionIds(p).filter((id) => id !== sound.id))
+    expect(transitionIds(after)).toContain(onward.id)
+    expect(reconcileDrops(logged)).toEqual([])
+    expect([a[1], a[2]].map((id) => span(after, id))).toEqual([a[1], a[2]].map((id) => span(p, id)))
+    const laneOf = (id: string) => root(after).tracks.find((t) => t.layers.some((l) => l.id === id))!.id
+    expect(laneOf(a[1])).toBe(laneOf(a[2]))
+    expect(laneOf(a[1])).not.toBe(laneOf(a[0]))
   })
 })

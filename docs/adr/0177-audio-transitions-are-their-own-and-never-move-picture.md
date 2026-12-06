@@ -40,18 +40,19 @@ to crossfade.
   participant has an audio partner (resolved as pause detection resolves it:
   the linked Audio sharing the clip's media, else the link's only Audio) and
   the two partners abut at the cut on one track. The incoming partner then
-  stays on its lane. Otherwise the partners bounce as today. `add_transition`
+  stays on its lane. Otherwise the incoming partner moves as any other layer
+  the incoming clip carries (ADR 0048). `add_transition`
   takes `audio: 'linked' | 'none'`, default `'linked'`.
 - **An audio transition never moves picture.** An audio-only add or update
   whose placement would move a visual layer is refused
   (`AudioTransitionMovesPicture`). Removing an audio transition moves the
   incoming layer back (ADR 0048) only when no visual layer moves with it;
   otherwise the borrowed tail is returned and the incoming audio moves to a
-  free lane, its start unchanged.
+  free lane, its start unchanged, with the audio its crossfades lead into.
 - **Edits through a visual transition carry its audio partners.** A duration
   change or removal moves the audio transition's outgoing end by the same
-  number of frames as the visual one's, and its incoming layer moves as a link
-  sibling. A returned borrow gives back at most what the audio transition still
+  number of frames as the visual one's, and its incoming layer moves with the
+  visual incoming clip (ADR 0048). A returned borrow gives back at most what the audio transition still
   borrows: after the audio was shortened on its own, the rest would cut sound
   before the audio cut. A removal returns all the audio borrows, so both cuts
   come back however the audio was edited on its own. A deliberate tail trim

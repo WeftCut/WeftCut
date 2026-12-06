@@ -141,7 +141,10 @@ export function TransitionChip({
                 aStartUs: chip.leftLimitUs,
                 aEndUs,
                 bStartUs,
-                bEndUs: chip.toLayer.t_end_us,
+                // Not B's end: growing the window moves B left and carries
+                // the clip its own outgoing window fades into, so B gives
+                // only what that window leaves.
+                bEndUs: chip.rightLimitUs,
                 extendedUs: chip.transition.extended_us,
                 fpsNum,
                 fpsDen,

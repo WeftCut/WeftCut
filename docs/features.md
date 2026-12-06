@@ -172,6 +172,26 @@ selection without moving the playhead; an unselected one is selected first.
 Not implemented: anchor-to-click range selection and "select forward on track"
 tools.
 
+Adding a transition at a cut moves the incoming clip left by its duration
+(ADR 0048), together with every clip its links and its own outgoing
+transitions join to it, so a transition it already plays into the next clip
+moves with it and stays. Other clips do not move, and the space the clip left
+stays a gap. The duration is limited to what each clip has left beside the
+transition on its other edge; the timeline offers no cut past that. The add
+refuses when a moving clip is locked, when the moving clips reach the
+outgoing clip through a link, when a clip that stays crossfades into a moving
+one (that crossfade would break), or when a moving clip that plays a
+transition would land on another clip.
+
+Resizing a transition from its chip's left edge, the inspector or
+`update_transition`, and removing it, move the incoming clip with the same
+clips: removing A→B after B→C puts B back at the cut and C moves with it,
+B→C intact. Nothing bounces to another lane. Growing the window is limited
+as adding it is, and the chip's left edge stops where the incoming clip's own
+outgoing transition begins. A resize or removal refuses when a moving clip is
+locked, linked to the outgoing clip, crossfaded into from a clip that stays,
+or would land on another clip.
+
 Audio crossfades are separate transition records between Audio layers on one
 track. They use equal-power gains multiplied with the layer's own fades and gain.
 When linked audio meets at a visual cut, adding the visual transition also adds

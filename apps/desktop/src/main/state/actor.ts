@@ -318,10 +318,9 @@ export function createActor(opts: ActorOptions): ActorHandle {
    *  — trim/move/split/delete/link ops never repair a transition's geometry —
    *  inside the same produce(), so the drop lands in the SAME snapshot as the
    *  edit (one undo restores both). add/update/remove_transition need no exemption either:
-   *  their OWN transition holds by construction after apply, and when
-   *  update/remove move the incoming layer through a FOLLOWING transition's
-   *  geometry (B is also from_layer of some B→C), reconcile dropping that
-   *  chained transition — with its status row — is the designed outcome.
+   *  their OWN transition holds by construction after apply, and the incoming
+   *  layer's move carries a FOLLOWING transition B→C whole (ADR 0048), so
+   *  reconcile finds nothing of theirs to drop.
    *
    *  `reconcileMarkers` rides the same slot for the same three reasons, one
    *  step later: ordinary edits stay marker-blind, an anchored marker's follow
