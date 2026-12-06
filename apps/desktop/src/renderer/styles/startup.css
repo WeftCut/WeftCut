@@ -884,6 +884,7 @@ html.platform-mac :is(.startup-titlebar, .agent-titlebar, .perf-titlebar) {
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-modal);
+  font-size: var(--font-size-body);
   display: flex;
   flex-direction: column;
   gap: calc(14 * var(--ui-px));

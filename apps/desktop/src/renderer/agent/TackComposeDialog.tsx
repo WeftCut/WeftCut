@@ -66,27 +66,29 @@ export function TackComposeDialog() {
 
   return (
     <AppDialog title={t("tacks.compose.title")} onClose={saving ? undefined : closeTackCompose} panelClassName="new-project-panel">
-      <p className="text-muted-foreground" data-testid="tack-compose-place">
-        {t(place.endTUs === null ? "tacks.compose.at_point" : "tacks.compose.at_range", { time: at })}
-      </p>
-      <textarea
-        className="app-input"
-        data-testid="tack-compose-text"
-        value={text}
-        rows={5}
-        maxLength={TACK_BODY_LIMIT}
-        placeholder={t("tacks.compose.placeholder")}
-        aria-label={t("tacks.compose.title")}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canConfirm) {
-            e.preventDefault();
-            void submit();
-          }
-        }}
-        autoFocus
-      />
-      <p className="text-muted-foreground">{t("tacks.compose.hint")}</p>
+      <label className="new-project-row">
+        <span className="tabular-nums" data-testid="tack-compose-place">
+          {t(place.endTUs === null ? "tacks.compose.at_point" : "tacks.compose.at_range", { time: at })}
+        </span>
+        <textarea
+          className="app-input resize-y"
+          data-testid="tack-compose-text"
+          value={text}
+          rows={5}
+          maxLength={TACK_BODY_LIMIT}
+          placeholder={t("tacks.compose.placeholder")}
+          aria-label={t("tacks.compose.title")}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canConfirm) {
+              e.preventDefault();
+              void submit();
+            }
+          }}
+          autoFocus
+        />
+      </label>
+      <p className="new-project-hint">{t("tacks.compose.hint")}</p>
       <footer className="new-project-actions">
         <Button size="lg" disabled={saving} onClick={closeTackCompose}>
           {t("tacks.compose.cancel")}
