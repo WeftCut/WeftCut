@@ -52,6 +52,35 @@ export function splitSliceFlag(args) {
   }
 }
 
+/** The words of `WEFTCUT_E2E_ARGS`, the argument string electron-ci's dispatch
+ * input arrives as. Whitespace separates words; single or double quotes keep
+ * their content in one word and may join the text around them, as
+ * `--grep="edge drop"` does. Backslashes are plain text, so a grep such as
+ * `export\d+` arrives intact; a quote character goes inside the other kind of
+ * quote. Throws on an unterminated quote. */
+function splitArgString(text) {
+  const words = []
+  let word = null
+  let quote = null
+  for (const char of text) {
+    if (quote) {
+      if (char === quote) quote = null
+      else word += char
+    } else if (char === '"' || char === "'") {
+      quote = char
+      word ??= ''
+    } else if (/\s/.test(char)) {
+      if (word !== null) words.push(word)
+      word = null
+    } else {
+      word = (word ?? '') + char
+    }
+  }
+  if (quote) throw new Error(`WEFTCUT_E2E_ARGS has an unterminated ${quote} quote: ${text}`)
+  if (word !== null) words.push(word)
+  return words
+}
+
 /** Fold the planned runs' exit statuses into one process status: 0 only when
  * every run passed, otherwise the EARLIEST non-zero — the first project to fail
  * is the most diagnostic, and a later project's red is often downstream of it.
@@ -75,6 +104,20 @@ export function planE2ERuns(args) {
     ['--project=serial', '--pass-with-no-tests', ...args],
     ['--project=parallel', '--pass-with-no-tests', ...args],
   ]
+}
+
+/** How many tests the run that wrote `reportFile` selected (passed, failed,
+ * flaky or skipped), or null when that report is missing, unreadable or older
+ * than `since`: reports from earlier runs stay on disk (see reportFileForRun). */
+function selectedTestCount(reportFile, since) {
+  let stats
+  try {
+    stats = JSON.parse(readFileSync(reportFile, 'utf8')).stats
+  } catch {
+    return null
+  }
+  if (!stats || !(Date.parse(stats.startTime) >= since)) return null
+  return stats.expected + stats.unexpected + stats.flaky + stats.skipped
 }
 
 /** The Playwright project a planned run targets, in either `--project=x` or
@@ -269,7 +312,16 @@ export function prepareE2EEnv(
 }
 
 export function runE2E(argv = process.argv.slice(2)) {
-  const { gates, args: afterGates } = splitGateFlags(argv)
+  let dispatched
+  try {
+    dispatched = splitArgString(process.env.WEFTCUT_E2E_ARGS ?? '')
+  } catch (error) {
+    console.error(`[e2e preflight] ${error.message}`)
+    return 1
+  }
+  if (dispatched.length)
+    console.log(`[e2e preflight] WEFTCUT_E2E_ARGS → ${JSON.stringify(dispatched)}`)
+  const { gates, args: afterGates } = splitGateFlags([...argv, ...dispatched])
   const { full, args: afterFull } = splitFullFlag(afterGates)
   const { slice, args } = splitSliceFlag(afterFull)
   let plan
@@ -306,8 +358,11 @@ export function runE2E(argv = process.argv.slice(2)) {
   // known-red spec. A project that fails now costs the rest of the suite's
   // time; being able to see the rest is the point.
   const statuses = []
+  let selected = 0
+  const unreported = []
   for (const { args: runArgs, env: runEnv } of plan) {
     const reportFile = reportFileForRun(runArgs)
+    const startedAt = Date.now()
     console.log(`[e2e preflight] JSON timing report → ${path.relative(ROOT, reportFile)}`)
     const result = spawnSync(
       process.execPath,
@@ -322,11 +377,26 @@ export function runE2E(argv = process.argv.slice(2)) {
     // rather than folding it into a status the caller reads as "tests ran".
     if (result.error) throw result.error
     statuses.push(result.status ?? 1)
+    const count = selectedTestCount(reportFile, startedAt)
+    if (count === null) unreported.push(path.relative(ROOT, reportFile))
+    else selected += count
   }
   // The extra gates measure a working app, so a red suite still short-circuits
   // them — only the projects above are run-to-completion.
   const suiteStatus = foldRunStatuses(statuses)
   if (suiteStatus !== 0) return suiteStatus
+  // planE2ERuns passes --pass-with-no-tests to each project because a filter
+  // usually matches one project only; this is Playwright's "No tests found"
+  // check, made once over all the runs. A caller's own --pass-with-no-tests
+  // turns it off.
+  if (selected === 0 && !args.includes('--pass-with-no-tests')) {
+    console.error(
+      unreported.length
+        ? `[e2e] No test can be shown to have run: Playwright wrote no timing report at ${unreported.join(', ')}`
+        : '[e2e] No tests found: the arguments select no test in any project. Check the spec names and the -g pattern.',
+    )
+    return 1
+  }
   for (const flag of gates) {
     const gate = EXTRA_GATES[flag]
     const result = spawnSync(process.execPath, [path.join(ROOT, gate.script)], {
