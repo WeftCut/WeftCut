@@ -264,7 +264,9 @@ scenario whose allocation class your change touches.
 
 `TextParams.intro` (`FadeIn | SlideUp | SlideDown | Typewriter`) and `outro`
 (`FadeOut | SlideUp | SlideDown`) are semantic presets, not keyframes: they
-stay attached to the layer's start and end, so trims and moves keep them.
+stay attached to the layer's start and end, so trims and moves keep them,
+and a cut leaves each only on the piece holding that end
+([a cut never fades](features.md#split-at-the-playhead)).
 `shared/textAnimation.ts` (`textAnimationAt`) defines them and `resolveView.ts`
 applies them, so preview and export play the same frames:
 

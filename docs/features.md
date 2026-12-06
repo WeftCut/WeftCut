@@ -556,10 +556,12 @@ menu and palette. Resolution: `apps/desktop/src/renderer/commands/splitAtPlayhea
 - **One target per link** — the linked split already cuts spanning siblings.
 - **A cut never fades.** A fade belongs to the end of the clip it ramps at:
   the left half keeps only the fade-in, the right half only the fade-out, and
-  the cut plays straight. The same holds where the edit removes one side of
-  the cut ([Delete start or end](#delete-start-or-end),
-  [Remove pauses](#pauses), a shot discard): every edge a cut makes plays
-  straight, and only the pieces holding the clip's own head and tail fade.
+  the cut plays straight. A text's entrance and exit go the same way: the left
+  half keeps only the entrance, the right half only the exit. The same holds
+  where the edit removes one side of the cut
+  ([Delete start or end](#delete-start-or-end), [Remove pauses](#pauses), a
+  shot discard): every edge a cut makes plays straight, and only the pieces
+  holding the clip's own head and tail fade, enter or exit.
 - **Each half keeps what sits on its part**: the left half keeps the incoming
   transition, the right half the outgoing one, and an anchored marker goes to
   the half showing it. Code: `splitSingleLayer` in
@@ -677,8 +679,8 @@ undo. Both are rebindable in Settings → Keyboard and sit in the Edit menu unde
   the clip end it sits on, as it does in a split: an outgoing transition stays
   after *Delete start* and goes with a deleted end. A cut inside a transition's
   overlap is refused, as Split refuses it.
-- **The new head or tail plays straight**: the fade at the deleted end goes
-  with it, and the fade at the other end stays
+- **The new head or tail plays straight**: the fade, or a text's entrance or
+  exit, at the deleted end goes with it, and the one at the other end stays
   ([a cut never fades](#split-at-the-playhead)).
 - **The playhead** goes to the cut after *Delete start*, where what followed now
   begins; after *Delete end* it is already there.
