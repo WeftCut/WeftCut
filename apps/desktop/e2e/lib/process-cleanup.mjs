@@ -30,20 +30,22 @@ export const WINDOWS_LISTING_MS = 15_000
 export const WINDOWS_LISTING_ATTEMPTS = 2
 
 /** Every process as `rows` of { pid, ppid, command }, the command line in
- * full (a Chromium child is told apart only by its `--type=` switch). When no
- * listing could be read, `failure` says why, each attempt with its time: an
- * empty list would read as "nothing left" in a report. */
+ * full (a Chromium child is told apart only by its `--type=` switch). On
+ * Windows a row also has the image `path` (null where it cannot be read) and
+ * `created`, its start in milliseconds. When no listing could be read,
+ * `failure` says why, each attempt with its time: an empty list would read as
+ * "nothing left" in a report. */
 function processCommands() {
   if (process.platform === 'win32') {
     const attempts = []
     for (let attempt = 0; attempt < WINDOWS_LISTING_ATTEMPTS; attempt++) {
       const started = Date.now()
       const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-        'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress'],
+        "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,ExecutablePath,@{n='Created';e={if ($_.CreationDate) { [math]::Floor($_.CreationDate.ToFileTimeUtc() / 10000) }}} | ConvertTo-Json -Compress"],
       { encoding: 'utf8', timeout: WINDOWS_LISTING_MS, maxBuffer: 64 * 1024 * 1024, windowsHide: true })
       const seconds = ((Date.now() - started) / 1000).toFixed(1)
       try {
-        const rows = [JSON.parse(result.stdout)].flat().map(row => ({ pid: row.ProcessId, ppid: row.ParentProcessId, command: row.CommandLine || row.Name || '' }))
+        const rows = [JSON.parse(result.stdout)].flat().map(row => ({ pid: row.ProcessId, ppid: row.ParentProcessId, command: row.CommandLine || row.Name || '', path: row.ExecutablePath ?? null, created: row.Created ?? null }))
         return { rows, failure: null }
       } catch {
         const why = result.error?.code === 'ETIMEDOUT' ? 'timed out'
@@ -232,4 +234,39 @@ export async function closeProcessTree(owner, gracefulClose, timeoutMs = CLOSE_L
     } finally { clearTimeout(reapTimer) }
     throw error
   } finally { clearTimeout(timer) }
+}
+
+/** Stops the apps E2E runs of this checkout left running, on Windows, where
+ * nothing else does. A run-e2e or Playwright worker killed on its own (not as
+ * a tree) leaves the app it started running without a parent: the cleanup
+ * `ownProcessTree` sets up ran in the process that died.
+ *
+ * A stranded app is a main process with `electron`, one of the paths this
+ * checkout's Electron resolves to, as its image, Playwright's Electron
+ * `loader` on its command line, and its parent gone. Its children still have a
+ * parent (the main), so each main is killed as a tree. The loader is what
+ * tells a test's app from the same Electron started by hand. Never matched: an
+ * installed WeftCut, `weftcut mcp`, another checkout's app, a live run's app.
+ *
+ * Returns the PIDs it stopped, or the reason no process list could be read. */
+export function stopStrandedTestApps({ electron, loader, list = processCommands, kill = killTree }) {
+  const { rows, failure } = list()
+  if (failure) return { stopped: [], failure }
+  // Windows paths ignore case.
+  const lower = text => text.toLowerCase()
+  const images = new Set(electron.map(lower))
+  const marker = lower(loader)
+  const byPid = new Map(rows.map(row => [row.pid, row]))
+  const stopped = rows.filter(row => {
+    if (!row.path || !images.has(lower(row.path)) || !lower(row.command).includes(marker)) return false
+    const parent = byPid.get(row.ppid)
+    // A process started after this one holds a reused PID, not its parent.
+    return !parent || (parent.created !== null && row.created !== null && parent.created > row.created)
+  }).map(row => row.pid)
+  for (const pid of stopped) kill(pid)
+  return { stopped, failure: null }
+}
+
+function killTree(pid) {
+  spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 5000, windowsHide: true })
 }

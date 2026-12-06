@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { ownProcessTree, closeProcessTree, CLOSE_LIMIT_MS, FFMPEG_GRACE_MS, WINDOWS_LISTING_MS, WINDOWS_LISTING_ATTEMPTS } from './process-cleanup.mjs'
+import { ownProcessTree, closeProcessTree, stopStrandedTestApps, CLOSE_LIMIT_MS, FFMPEG_GRACE_MS, WINDOWS_LISTING_MS, WINDOWS_LISTING_ATTEMPTS } from './process-cleanup.mjs'
 
 // A close that times out lists every process for its report. On Windows that
 // is a CIM query through PowerShell, which process-cleanup.mjs gives up to
@@ -243,4 +243,46 @@ test('POSIX cleanup after the app exits lets its ffmpeg end on SIGTERM before th
     tree?.owner.force()
     fs.rmSync(folder, { recursive: true, force: true })
   }
+})
+
+// A run-e2e or Playwright worker killed on its own leaves the app it started
+// running, its main process without a parent. The next run of the same
+// checkout stops it; nothing else may match. The process list is injected.
+const CHECKOUT = 'C:\\Users\\u\\wc'
+const ELECTRON = `${CHECKOUT}\\node_modules\\electron\\dist\\electron.exe`
+const LOADER = `${CHECKOUT}\\node_modules\\playwright-core\\lib\\server\\electron\\loader.js`
+const testApp = (pid, ppid, created, exe = ELECTRON, loader = LOADER) =>
+  ({ pid, ppid, created, path: exe, command: `"${exe}" "-r" "${loader}" "--inspect=0" "--remote-debugging-port=0" "--user-data-dir=C:\\t\\weftcut-e2e-1"` })
+
+test('a stranded test app of this checkout is stopped as a tree, and nothing else', () => {
+  const rows = [
+    { pid: 10, ppid: 1, created: 100, path: 'C:\\node\\node.exe', command: 'node.exe worker' },
+    { pid: 11, ppid: 10, created: 110, path: 'C:\\Windows\\System32\\cmd.exe', command: `cmd.exe /d /s /c "${ELECTRON}"` },
+    testApp(12, 11, 120), // a live run's app: its shell still runs
+    testApp(20, 99, 200), // its parent is gone
+    { pid: 21, ppid: 20, created: 210, path: ELECTRON, command: `"${ELECTRON}" --type=gpu-process` },
+    testApp(30, 31, 300), // its parent's PID now belongs to a later process
+    { pid: 31, ppid: 1, created: 400, path: 'C:\\Windows\\System32\\svchost.exe', command: 'svchost.exe' },
+    // The same Electron started by hand, as a review app is: not a test's.
+    { pid: 40, ppid: 98, created: 50, path: ELECTRON, command: `"${ELECTRON}" "${CHECKOUT}\\apps\\desktop" "--user-data-dir=C:\\u\\data"` },
+    { pid: 50, ppid: 98, created: 50, path: 'C:\\Users\\u\\AppData\\Local\\Programs\\WeftCut\\WeftCut.exe', command: 'WeftCut.exe' },
+    { pid: 51, ppid: 98, created: 50, path: 'C:\\Users\\u\\AppData\\Local\\Programs\\WeftCut\\weftcut.exe', command: 'weftcut.exe mcp' },
+    // Another checkout's stranded test app is that checkout's to stop.
+    testApp(60, 98, 60, 'C:\\Users\\u\\wc-2\\node_modules\\electron\\dist\\electron.exe', 'C:\\Users\\u\\wc-2\\node_modules\\playwright-core\\lib\\server\\electron\\loader.js'),
+    testApp(70, 98, 70, ELECTRON.toLowerCase()), // Windows paths ignore case
+    { ...testApp(80, 98, 80), path: null }, // a process whose image could not be read
+  ]
+  const killed = []
+  const { stopped, failure } = stopStrandedTestApps({ electron: [ELECTRON], loader: LOADER, list: () => ({ rows, failure: null }), kill: pid => killed.push(pid) })
+  assert.equal(failure, null)
+  assert.deepEqual(stopped, [20, 30, 70])
+  assert.deepEqual(killed, [20, 30, 70], 'each stranded main is killed, its children with it')
+})
+
+test('an unreadable process list stops nothing and says why', () => {
+  const killed = []
+  const { stopped, failure } = stopStrandedTestApps({ electron: [ELECTRON], loader: LOADER, list: () => ({ rows: [], failure: 'process listing failed (timed out after 15.0 s)' }), kill: pid => killed.push(pid) })
+  assert.deepEqual(stopped, [])
+  assert.deepEqual(killed, [])
+  assert.match(failure, /process listing failed/)
 })
