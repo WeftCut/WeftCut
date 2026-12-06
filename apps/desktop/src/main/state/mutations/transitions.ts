@@ -7,7 +7,7 @@ import { frameIndexRound, layerOverlapClass, timeUsAtFrame, travelBy, travelOnGr
 import { layerEditLock } from '../../../shared/layerLocks'
 import { applyDurationAutofit, checkLayerEditable, hasSourceWindow, locateLayerIn, pickFreeOverlayTrack, requireLayer, sourceDurationUs } from './helpers'
 import { applyAddTrack } from './add'
-import { overlapPlacementMaxUs, roomForWindowUs } from '../../../shared/transitionRoom'
+import { roomForWindowUs } from '../../../shared/transitionRoom'
 import { applyDeleteLayer } from './delete'
 import { applySweep } from './ripple'
 import { checkLinkLock, linkedAudioPartner, linkSiblingsExcluding, indexLinks } from './links'
@@ -103,6 +103,24 @@ function wholeFrameDurationUs(c: Composition, cutUs: number, requestedUs: number
   const { num, den } = c.fps
   const frames = requestedFrames(c, requestedUs, 'duration_us')
   return timeUsAtFrame(frameIndexRound(cutUs, num, den) + frames, num, den) - cutUs
+}
+
+/** The most whole frames a window at the cut `from` | `to` may take when it
+ *  ends on frame `endFrame`: what each clip has left beside the window it
+ *  already plays on its other edge (roomForWindowUs), counted from that
+ *  window's frame. Counted in frames because the window is measured back from
+ *  the cut and the incoming clip's room forward from where it stands: at a
+ *  fractional rate the same frames span a different µs length on either side,
+ *  so a µs bound refuses the whole room by a microsecond. An `endFrame` that
+ *  leaves `from` no length bounds nothing here: validate refuses that
+ *  (InvalidLayerRange). */
+function windowRoomFrames(c: Composition, from: Layer, to: Layer, endFrame: number): number {
+  const { num, den } = c.fps
+  const toRoom = frameIndexRound(to.t_start_us + roomForWindowUs(c.transitions, to, 'out'), num, den) - frameIndexRound(to.t_start_us, num, den)
+  const fromRoom = endFrame > frameIndexRound(from.t_start_us, num, den)
+    ? endFrame - frameIndexRound(from.t_end_us - roomForWindowUs(c.transitions, from, 'in'), num, den)
+    : Infinity
+  return Math.min(fromRoom, toRoom)
 }
 
 /** TrackLocked for a transition op's home lane, by index. Transitions are the
@@ -368,19 +386,15 @@ function linkedAudioTransition(c: Composition, visual: Pick<Transition, 'from_la
  *  crossfade grows by the picture window. Refuses before any id is minted
  *  (TransitionDurationOutOfRange, naming it with the duration it would need)
  *  when that runs past the room either audio layer has beside the window it
- *  plays on its other edge (roomForWindowUs). The incoming room is counted in
- *  frames: at a fractional rate the layer's µs length where it stands can be a
- *  microsecond off its length where it lands. */
+ *  plays on its other edge (windowRoomFrames). */
 function refuseCarriedAudioPastRoom(c: Composition, audio: Transition, landed: { tStartUs: number } | undefined): void {
   const from = locateLayerIn(c, audio.from_layer)?.layer
   const to = locateLayerIn(c, audio.to_layer)?.layer
   if (!from || !to || !landed) return
   const { num, den } = c.fps
-  const neededUs = from.t_end_us - landed.tStartUs
-  const neededFrames = frameIndexRound(from.t_end_us, num, den) - frameIndexRound(landed.tStartUs, num, den)
-  const toRoomFrames = frameIndexRound(to.t_start_us + roomForWindowUs(c.transitions, to, 'out'), num, den) - frameIndexRound(to.t_start_us, num, den)
-  if (neededUs > roomForWindowUs(c.transitions, from, 'in') || neededFrames > toRoomFrames)
-    throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: audio.id, duration: neededUs } })
+  const endFrame = frameIndexRound(from.t_end_us, num, den)
+  if (endFrame - frameIndexRound(landed.tStartUs, num, den) > windowRoomFrames(c, from, to, endFrame))
+    throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: audio.id, duration: from.t_end_us - landed.tStartUs } })
 }
 
 /** Moves a linked audio transition's outgoing end by `endFrames` whole frames,
@@ -535,17 +549,16 @@ export function applyAddTransition(
       // would put B.start′ off the grid or break validate's overlap === duration.
       const { num, den } = c.fps
       const frames = requestedFrames(c, durationUs, 'duration_us')
-      const newStartUs = timeUsAtFrame(frameIndexRound(fromEnd, num, den) - frames, num, den)
+      const cutFrame = frameIndexRound(fromEnd, num, den)
+      const newStartUs = timeUsAtFrame(cutFrame - frames, num, den)
       durUs = fromEnd - newStartUs
-      // d ≤ overlapPlacementMaxUs: each participant gives what the window on
-      // its other edge leaves (layer spans in µs; NO tail-handle check — no
-      // source material is touched). Past A's share B would cross A's
-      // predecessor; past B's, the layer B's outgoing window fades into would
-      // land inside A. This bound also keeps B.start′ ≥ A.start ≥ 0, so B
-      // itself can never cross t = 0 below. `transition: null` — refused
-      // before any id exists.
-      const maxDur = overlapPlacementMaxUs(c.transitions, fromLayerObj, toLayerObj)
-      if (durUs > maxDur)
+      // Each participant gives what the window on its other edge leaves
+      // (windowRoomFrames; NO tail-handle check — no source material is
+      // touched). Past A's share B would cross A's predecessor; past B's, the
+      // layer B's outgoing window fades into would land inside A. This bound
+      // also keeps B.start′ ≥ A.start ≥ 0, so B itself can never cross t = 0
+      // below. `transition: null` — refused before any id exists.
+      if (frames > windowRoomFrames(c, fromLayerObj, toLayerObj, cutFrame))
         throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: null, duration: durUs } })
       // A run reaching A would drag it along and the overlap never opens:
       // refused inside, never a silent extend fallback; lock refusals too.
@@ -689,17 +702,9 @@ export function applyUpdateTransition(p: Project, transitionId: Uuid, patch: { d
     const startDelta = newStartUs - toLayerObj.t_start_us
     if (endDelta !== 0 || startDelta !== 0) {
       // A run moving left keeps the room rule add_transition's overlap
-      // placement keeps, counted in frames: a carried clip lands at the same
-      // frame distance from B, so µs room read at B's present position could
-      // be a microsecond off where it lands. When B stays, nothing is carried
-      // and an A end grown past B's room is validate's LayerOverlap, as is a
-      // target that leaves A no length at all its InvalidLayerRange.
-      const aEndFrame = sFrame + eTargetFrames
-      const bRoomFrames = frameIndexRound(toLayerObj.t_start_us + roomForWindowUs(c.transitions, toLayerObj, 'out'), num, den) - frameIndexRound(toLayerObj.t_start_us, num, den)
-      const aRoomFrames = aEndFrame > frameIndexRound(fromLayerObj.t_start_us, num, den)
-        ? aEndFrame - frameIndexRound(fromLayerObj.t_end_us - roomForWindowUs(c.transitions, fromLayerObj, 'in'), num, den)
-        : Infinity
-      if (startDelta < 0 && dTargetFrames > Math.min(aRoomFrames, bRoomFrames))
+      // placement keeps (windowRoomFrames). When B stays, nothing is carried
+      // and an A end grown past B's room is validate's LayerOverlap.
+      if (startDelta < 0 && dTargetFrames > windowRoomFrames(c, fromLayerObj, toLayerObj, sFrame + eTargetFrames))
         throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: transitionId, duration: requestedDur ?? newEndUs - newStartUs } })
       // Lock and broken-transition refusals before any write.
       const run = startDelta !== 0 ? incomingRun(c, tr.to_layer, tr.from_layer) : []

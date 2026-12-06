@@ -1424,6 +1424,21 @@ describe('a new window stops at the window a participant already plays (pre-id-m
     expect(spans(p)).toEqual([[0, 2_000_000], [1_000_000, 2_500_000], [2_000_000, 4_000_000]])
   })
 
+  it('at 30000/1001 overlap placement grants the whole incoming clip, counted in frames, and refuses one frame more', () => {
+    const fps = { num: 30_000, den: 1001 }
+    const fr = (i: number) => timeUsAtFrame(i, fps.num, fps.den)
+    const { actor, ids: [a, b] } = actorWith([[0, fr(61)], [fr(61), fr(71)]], fps)
+    // Ten frames measured back from the cut, where the window opens, are a
+    // microsecond longer than b's ten frames measured where b stands.
+    expect(fr(61) - fr(51)).toBeGreaterThan(fr(71) - fr(61))
+    const before = actor.snapshot()
+    expect(actor.dispatch('add_transition', { from: a, to: b, duration_us: fr(61) - fr(50) }))
+      .toMatchObject({ ok: false, error: outOfRange(fr(61) - fr(50)) })
+    expect(actor.snapshot()).toEqual(before)
+    addVia(actor, a, b, fr(61) - fr(51))
+    expect(spans(actor.snapshot())).toEqual([[0, fr(61)], [fr(51), fr(61)]])
+  })
+
   it("extend placement: the borrowed tail may grow over the incoming clip only up to the incoming clip's own outgoing window", () => {
     const { p, gen, spent, ids: [a, m, c] } = lane([[0, 2_000_000], [2_000_000, 3_500_000], [3_500_000, 5_500_000]])
     addT(p, gen, m, c, 1_000_000) // c → [2.5M, 4.5M]; m's window over c is [2.5M, 3.5M]
