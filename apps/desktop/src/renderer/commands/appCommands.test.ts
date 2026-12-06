@@ -25,6 +25,7 @@ import en from "../i18n/locales/en-US";
 import { summaryFixture } from "../testing/summaryFixture";
 import { useProjectTrust } from "../motifs/projectTrust";
 import { defaultTransitionDurationUs } from "../timeline/transitions";
+import { timeUsAtFrame } from "../frames";
 
 const noop = () => {};
 
@@ -500,8 +501,10 @@ describe("buildAppCommands", () => {
     });
 
     it("is disabled when a participant is shorter than the default duration (kernel eligibility, ADR 0048)", () => {
+      // A whole frame short: the gate counts in frames, as the add does.
+      const short = timeUsAtFrame(29, 30, 1);
       seed([
-        track("t1", [layer("a", 0, d - 1), layer("b", d - 1, 3 * d)]),
+        track("t1", [layer("a", 0, short), layer("b", short, 3 * d)]),
       ]);
       expect(predicate()).toBe(false);
     });

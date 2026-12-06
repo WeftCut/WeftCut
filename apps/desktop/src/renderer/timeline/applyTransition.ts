@@ -40,10 +40,9 @@ export function transitionTargetCut(): TransitionCut | null {
   if (!comp) return null;
   // Projected: the cut is looked for among the editing target's own layers.
   return findNearestCut(
-    comp.tracks,
+    comp,
     focusedPlayheadUs(),
     defaultTransitionDurationUs(comp.fps_num, comp.fps_den),
-    comp.transitions,
     layerIdsOf(currentSelection()),
   );
 }
@@ -56,10 +55,9 @@ export function hasTransitionCut(): boolean {
   if (!comp) return false;
   return (
     findNearestCut(
-      comp.tracks,
+      comp,
       0,
       defaultTransitionDurationUs(comp.fps_num, comp.fps_den),
-      comp.transitions,
     ) !== null
   );
 }
@@ -75,10 +73,9 @@ export const useHasTransitionCut = (): boolean => {
     return (
       comp !== null &&
       findNearestCut(
-        comp.tracks,
+        comp,
         0,
         defaultTransitionDurationUs(comp.fps_num, comp.fps_den),
-        comp.transitions,
       ) !== null
     );
   });

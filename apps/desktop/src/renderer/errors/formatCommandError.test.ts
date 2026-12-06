@@ -125,6 +125,25 @@ describe("formatCommandError — curated tier", () => {
     for (const lng of ["en-US", "zh-CN"]) expect(i18n.exists(out.i18n_key!, { lng }), lng).toBe(true);
   });
 
+  it("a transition the sound crossfade at its cut has no room to grow by speaks of the duration asked for", () => {
+    seedStore();
+    const out = formatCommandError({
+      error: "ValidationFailed",
+      detail: { rule: "TransitionDurationOutOfRange", transition: "tr", duration: 2_500_000, requested: 1_000_000 },
+    });
+    expect(out.i18n_key).toBe("errors.transition_duration_out_of_range");
+    expect(out.message).toBe(
+      "The transition can't be 1.00s long: the sound crossfade at this cut grows by as much, and its sound clips don't have that much room.",
+    );
+    const plain = formatCommandError({
+      error: "ValidationFailed",
+      detail: { rule: "TransitionDurationOutOfRange", transition: null, duration: 1_000_000 },
+    });
+    expect(i18n.t(out.i18n_key!, { ...out.i18n_args, lng: "zh-CN" })).not.toBe(
+      i18n.t(plain.i18n_key!, { ...plain.i18n_args, lng: "zh-CN" }),
+    );
+  });
+
   it("an edit that would break another transition names that transition by its clips", () => {
     seedStore();
     const summary = structuredClone(useProjectStore.getState().summary!);

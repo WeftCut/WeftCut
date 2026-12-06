@@ -32,8 +32,12 @@ export type ValidationError =
   // `transition` is null when an add refuses a window longer than its clips
   // leave room for (shared/transitionRoom.ts) BEFORE the transition id is
   // minted (the id contract: a refused add burns no id, so there is no id to
-  // name yet). validate.ts always names one.
-  | { rule: 'TransitionDurationOutOfRange'; transition: Uuid | null; duration: TimeUs }
+  // name yet). validate.ts always names one. `requested` is set only when an
+  // overlap add refuses because the sound crossfade at its cut, which it
+  // carries, would not fit grown by the window: `transition` and `duration`
+  // then name that crossfade and the length it would need, and `requested` is
+  // the picture window the add was asked for.
+  | { rule: 'TransitionDurationOutOfRange'; transition: Uuid | null; duration: TimeUs; requested?: TimeUs }
   | { rule: 'TransitionDurationMismatch'; transition: Uuid; duration: TimeUs; overlap: TimeUs }
   // The borrowed-tail counter out of its lane: `0 ≤ extended_us ≤ duration_us`.
   // Structural (validate-only) — no layer edit can corrupt the counter, so

@@ -1126,11 +1126,11 @@ export const Timeline = memo(function Timeline({
         const xUs = ((e.clientX - rect.left) / pxPerSec) * 1_000_000;
         const toleranceUs = (CUT_CLICK_TOLERANCE_PX / pxPerSec) * 1_000_000;
         cut = findCutNear(
+          { tracks, transitions, links, fps_num: fpsNum, fps_den: fpsDen },
           track.layers,
           xUs,
           toleranceUs,
           defaultTransitionDurationUs(fpsNum, fpsDen),
-          transitions,
         );
       }
       setContextMenu({
@@ -1141,7 +1141,7 @@ export const Timeline = memo(function Timeline({
         cut,
       });
     },
-    [tracks, transitions, pxPerSec, fpsNum, fpsDen, selectedLayerIds, selectFromClick],
+    [tracks, transitions, links, pxPerSec, fpsNum, fpsDen, selectedLayerIds, selectFromClick],
   );
 
   // Create a transition at a cut (context-menu action). Default duration is

@@ -595,7 +595,7 @@ describe("cut context menu", () => {
 
   it("a seam whose participant is too short for the default duration offers no Add transition entries", async () => {
     // Outgoing clip is 0.5s < the 1s default at 30 fps — the kernel's
-    // eligibility (`overlapPlacementMaxUs`) drops the cut, so the menu never
+    // eligibility (`overlapAddFits`) drops the cut, so the menu never
     // dangles an add the mutation would refuse. Prevention first (#18).
     const shortA = colorLayer("layer-a", "Clip A", 0, 500_000);
     const longB = colorLayer("layer-b", "Clip B", 500_000, 4_000_000);

@@ -5,6 +5,7 @@
 // See ADR 0035 (render node) and ADR 0048 (overlap placement).
 
 import type {
+  CompositionSummary,
   LayerSummary,
   TrackSummary,
   TransitionDirection,
@@ -13,7 +14,12 @@ import type {
 } from "../ipc";
 import { frameIndexFloor, frameIndexRound, timeUsAtFrame } from "../frames";
 import { VISUAL_LAYER_KINDS } from "../render/transitions/activeTransitions";
-import { overlapPlacementMaxUs, roomForWindowUs } from "../../shared/transitionRoom";
+import {
+  carriedCrossfadeRoomFrames,
+  roomForWindowUs,
+  windowRoomFrames,
+} from "../../shared/transitionRoom";
+import { soundPartner } from "../../shared/soundPartner";
 
 const US_PER_SEC = 1_000_000;
 
@@ -45,23 +51,67 @@ export interface TransitionCut {
   cutUs: number;
 }
 
-/// Find the cut nearest to `tUs` within `toleranceUs`, or null. Only exact
-/// adjacency counts (a pair already overlapped by a transition no longer
-/// shares a boundary, so it naturally stops matching). `durationUs` is the
-/// duration the caller intends to apply: eligibility is `add_transition`'s
-/// own overlap-placement bound (`overlapPlacementMaxUs`, read in µs) — the
-/// incoming layer moves left by the duration, so each participant must have
-/// that much left beside the transition it already plays on its other edge
-/// (`transitions`, the composition's); no tail-handle check, since no source
-/// material is touched (ADR 0048). A pair without room is simply not offered —
-/// prevention first, the mutation-layer refusal is the backstop. Audio layers
-/// never participate.
+/// What the cut gate reads of the open composition: its transitions, links and
+/// every track (an audio partner may sit on any of them), and its rate.
+export type CutGateComposition = Pick<
+  CompositionSummary,
+  "tracks" | "transitions" | "links" | "fps_num" | "fps_den"
+>;
+
+/// The Audio layer a VideoClip plays its sound through (`soundPartner` among
+/// its link's Audio members), as the add resolves it (`linkedAudioPartner`).
+function linkedSound(
+  comp: CutGateComposition,
+  layer: LayerSummary,
+): LayerSummary | null {
+  if (layer.params.kind !== "VideoClip") return null;
+  const link = comp.links.find((g) => g.layer_ids.includes(layer.id));
+  if (!link) return null;
+  const audio = comp.tracks.flatMap((t) =>
+    t.layers.flatMap((l) =>
+      l.id !== layer.id && link.layer_ids.includes(l.id) && l.params.kind === "Audio"
+        ? [{ layer: l, media: l.params.media_id }]
+        : [],
+    ),
+  );
+  return soundPartner(layer.params.media_id, audio, (a) => a.media)?.layer ?? null;
+}
+
+/// Whether an overlap add of `durationUs` at the cut `from` | `to` fits: the
+/// window rounds to whole frames as the add rounds it, and takes no more than
+/// either clip's room (`windowRoomFrames`) nor, when the clips' linked sound
+/// already crossfades at the cut, the room that crossfade has to grow by it
+/// (`carriedCrossfadeRoomFrames`) — the two bounds `add_transition` refuses
+/// past. No tail-handle check: no source material is touched (ADR 0048).
+function overlapAddFits(
+  comp: CutGateComposition,
+  from: LayerSummary,
+  to: LayerSummary,
+  durationUs: number,
+): boolean {
+  const frameOf = (tUs: number) => frameIndexRound(tUs, comp.fps_num, comp.fps_den);
+  const frames = frameOf(durationUs);
+  if (frames > windowRoomFrames(comp.transitions, from, to, frameOf(from.t_end_us), frameOf))
+    return false;
+  const a = linkedSound(comp, from);
+  const b = linkedSound(comp, to);
+  const carried = a && b && comp.transitions.some((t) => t.from_layer === a.id && t.to_layer === b.id);
+  return !carried || frames <= carriedCrossfadeRoomFrames(comp.transitions, { from: a, to: b }, frameOf);
+}
+
+/// Find the cut among `layers` (one track's) nearest to `tUs` within
+/// `toleranceUs`, or null. Only exact adjacency counts (a pair already
+/// overlapped by a transition no longer shares a boundary, so it naturally
+/// stops matching). `durationUs` is the duration the caller intends to apply,
+/// and a pair the add would refuse it for is simply not offered
+/// (`overlapAddFits`) — prevention first, the mutation-layer refusal is the
+/// backstop. Audio layers never participate.
 export function findCutNear(
+  comp: CutGateComposition,
   layers: readonly LayerSummary[],
   tUs: number,
   toleranceUs: number,
   durationUs: number,
-  transitions: readonly TransitionSummary[],
 ): TransitionCut | null {
   let best: { cut: TransitionCut; dist: number } | null = null;
   for (const from of layers) {
@@ -73,7 +123,7 @@ export function findCutNear(
       if (to.id === from.id) continue;
       if (!VISUAL_LAYER_KINDS.has(to.kind)) continue;
       if (to.t_start_us !== from.t_end_us) continue;
-      if (durationUs > overlapPlacementMaxUs(transitions, from, to)) continue;
+      if (!overlapAddFits(comp, from, to, durationUs)) continue;
       best = {
         cut: { fromLayerId: from.id, toLayerId: to.id, cutUs: from.t_end_us },
         dist,
@@ -96,17 +146,17 @@ export function findCutNear(
 /// to the global search rather than refusing.
 ///
 /// Ties are deterministic: nearer wins, then the lower track index, then the
-/// earlier cut. Same eligibility as `findCutNear` (adjacent visual pairs with
-/// room for `durationUs` — the duration the surface will apply — audio
+/// earlier cut. Same eligibility as `findCutNear` (adjacent visual pairs the
+/// add of `durationUs` — the duration the surface will apply — fits; audio
 /// never participates), plus: locked tracks are skipped — the add would
 /// refuse TrackLocked, and prevention beats a status-bar refusal (#18).
 export function findNearestCut(
-  tracks: readonly TrackSummary[],
+  comp: CutGateComposition,
   tUs: number,
   durationUs: number,
-  transitions: readonly TransitionSummary[],
   selectedLayerIds?: ReadonlySet<string>,
 ): TransitionCut | null {
+  const { tracks } = comp;
   const pick = (restrictToSelection: boolean): TransitionCut | null => {
     let best: {
       cut: TransitionCut;
@@ -125,7 +175,7 @@ export function findNearestCut(
             l.t_start_us === from.t_end_us,
         );
         if (!to) continue;
-        if (durationUs > overlapPlacementMaxUs(transitions, from, to)) continue;
+        if (!overlapAddFits(comp, from, to, durationUs)) continue;
         if (
           restrictToSelection &&
           !selectedLayerIds!.has(from.id) &&

@@ -199,7 +199,8 @@ When linked audio meets at a visual cut, adding the visual transition also adds
 the audio crossfade unless `audio: "none"` is selected. When their sound already
 crossfades at the cut, moving the incoming clip keeps that crossfade and
 lengthens it by the visual transition's duration, with `audio: "none"` too; the
-add refuses when the longer crossfade would not fit either sound clip. Audio
+add refuses when the longer crossfade would not fit either sound clip, and the
+timeline offers no cut for a duration the add would refuse this way. Audio
 transitions do not move picture and are not drawn as visual transition chips
 (ADR 0177).
 
