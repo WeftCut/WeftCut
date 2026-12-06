@@ -68,11 +68,11 @@ whenever the overlap was not born from extension.
   stays, as placement does.
 - **Refusals before any id is minted:** layers that move with the incoming
   clip reaching the outgoing one through a link
-  (`TransitionParticipantsShareLink`), a lock on any layer that would move, a
-  moved member crossing t = 0 (`NegativeLayerStart`), a transition into a
-  moved layer from one that stays, other than the sound crossfade at the cut
-  (`TransitionDurationMismatch`), a moved layer that plays a transition
-  landing on another layer (`LayerOverlap`), duration over
+  (`TransitionParticipantsShareLink`), a lock on either clip or on any layer
+  that would move, a moved member crossing t = 0 (`NegativeLayerStart`), a
+  transition into a moved layer from one that stays, other than the sound
+  crossfade at the cut (`TransitionDurationMismatch`), a moved layer that plays
+  a transition landing on another layer (`LayerOverlap`), duration over
   `min(len_A, len_B)`, where a clip that already plays a transition on its
   other edge counts only the length that window leaves, and a carried sound
   crossfade grown past that room (`TransitionDurationOutOfRange`,

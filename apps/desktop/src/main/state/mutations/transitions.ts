@@ -123,16 +123,20 @@ function windowRoomFrames(c: Composition, from: Layer, to: Layer, endFrame: numb
   return Math.min(fromRoom, toRoom)
 }
 
-/** TrackLocked for a transition op's home lane, by index. Transitions are the
- *  one mutation family whose subject (the transition record) is not a layer,
- *  so the move/trim/split lock convention lands here as a whole-command gate:
- *  add/update/remove all retime, borrow, or re-authorize rendering on the
- *  participants' shared lane, and a kind-only patch is no exception — locked
- *  means untouchable, not merely un-retimable. Linked siblings on OTHER lanes
- *  keep their own gate (incomingRun). */
-function checkTransitionTrackLock(c: Composition, trackIdx: number): void {
+/** TrackLocked for a transition op's home lane, by index, then LayerLocked for
+ *  a locked participant. Transitions are the one mutation family whose subject
+ *  (the transition record) is not a layer, so the move/trim/split lock
+ *  convention lands here as a whole-command gate: add/update/remove all
+ *  retime, borrow, or re-authorize rendering on the participants' shared lane,
+ *  and a kind-only patch is no exception — locked means untouchable, not
+ *  merely un-retimable. Commit refuses any change to a locked layer's
+ *  transitions (assertLockedLayersUnchanged); this gate refuses the same before
+ *  any write or id. Run members on OTHER lanes keep their own gate
+ *  (incomingRun). */
+function checkTransitionLocks(c: Composition, trackIdx: number, participants: readonly Layer[]): void {
   if (c.tracks[trackIdx].locked)
     throw new CommandFailure({ error: 'TrackLocked', track: c.tracks[trackIdx].id })
+  for (const l of participants) if (l.locked) throw new CommandFailure({ error: 'LayerLocked', layer: l.id })
 }
 
 /** The pair's class gate (ADR 0177): two visual layers take any kind, two
@@ -219,11 +223,11 @@ function runMembers(c: Composition, toLayer: Uuid): Map<Uuid, RunMember> {
  *
  *  Refuses before any write, so a plain-object caller sees a clean refusal
  *  too: a run reaching the edit's own outgoing layer could never keep the
- *  overlap (TransitionParticipantsShareLink); then a lock on any member, a
- *  member joined by a link answering as that link's (checkLinkLock) and one
- *  joined by a transition as its own. */
+ *  overlap (TransitionParticipantsShareLink); then a lock on any member past
+ *  the incoming layer, whose lock the edit's own gate has refused
+ *  (checkTransitionLocks): a member joined by a link answering as that link's
+ *  (checkLinkLock) and one joined by a transition as its own. */
 function incomingRun(c: Composition, toLayer: Uuid, outgoing: Uuid): Uuid[] {
-  const linkOf = indexLinks(c.links)
   const joined = runMembers(c, toLayer)
   const reached = joined.get(outgoing)
   if (reached) {
@@ -235,8 +239,8 @@ function incomingRun(c: Composition, toLayer: Uuid, outgoing: Uuid): Uuid[] {
     throw new CommandFailure({ error: 'TransitionParticipantsShareLink', from: m.id, to: m.by ?? toLayer })
   }
   for (const m of joined.values()) {
-    if (m.by === null) { if (linkOf.has(m.id)) checkLinkLock(c, m.id, [m.id]) }
-    else if (m.link !== null) checkLinkLock(c, m.by, [m.id])
+    if (m.by === null) continue
+    if (m.link !== null) checkLinkLock(c, m.by, [m.id])
     else {
       const loc = locateLayerIn(c, m.id)!
       const lock = layerEditLock(loc.layer, loc.track)
@@ -478,12 +482,13 @@ function settleAudioTransition(c: Composition, audio: Transition): void {
  *  under either `audio` value: its incoming layer moves with the run and keeps
  *  its lane, and its duration settles on the overlap it lands with.
  *
- *  Every refusal is pre-id-mint (LayerNotFound / TrackLocked /
- *  TransitionUnsupportedLayerKind / TransitionInsufficientHandle /
- *  TransitionLayersNotAdjacent / TransitionDurationOutOfRange, a window that
- *  would run past a participant or into the window it already plays on its
- *  other edge (shared/transitionRoom.ts), or a carried audio transition that
- *  would grow past that room on either of its layers / the overlap branch's
+ *  Every refusal is pre-id-mint (LayerNotFound / TrackLocked / LayerLocked
+ *  for a participant / TransitionUnsupportedLayerKind /
+ *  TransitionInsufficientHandle / TransitionLayersNotAdjacent /
+ *  TransitionDurationOutOfRange, a window that would run past a participant
+ *  or into the window it already plays on its other edge
+ *  (shared/transitionRoom.ts), or a carried audio transition that would grow
+ *  past that room on either of its layers / the overlap branch's
  *  TransitionParticipantsShareLink, lock refusals on any run member,
  *  AudioTransitionMovesPicture, NegativeLayerStart, TransitionDurationMismatch
  *  for any other transition into the run from outside it, and LayerOverlap
@@ -499,14 +504,13 @@ export function applyAddTransition(
   const trackIdx = from.trackIndex
   const toIdx = from.track.layers.findIndex((l) => l.id === toLayer)
   if (toIdx < 0) throw new CommandFailure({ error: 'LayerNotFound', layer: toLayer })
-  // Same-track invariant ⇒ ONE lock check covers both participants: every
+  const fromLayerObj = from.layer
+  const toLayerObj = from.track.layers[toIdx]
+  // Same-track invariant ⇒ ONE lane check covers both participants: every
   // branch below retimes or borrows content on this lane (even the
   // pre-overlapped one authorizes new rendering over it), and a locked lane is
   // untouchable by any mutation (the move/trim/split convention).
-  checkTransitionTrackLock(c, trackIdx)
-
-  const fromLayerObj = from.layer
-  const toLayerObj = from.track.layers[toIdx]
+  checkTransitionLocks(c, trackIdx, [fromLayerObj, toLayerObj])
   const audioPair = checkPairClass(fromLayerObj, toLayerObj, kind)
 
   const fromEnd = fromLayerObj.t_end_us
@@ -610,7 +614,8 @@ export function applyAddTransition(
 /** update_transition — patch { duration_us?, kind?, extended_us? } on one
  *  transition (direction rides inside kind). Patch semantics so the actor
  *  exposes it as ONE recorded command (one undo step). Mints no ids. A locked
- *  home lane refuses the whole patch (TrackLocked, kind-only included).
+ *  home lane or participant refuses the whole patch (TrackLocked /
+ *  LayerLocked, kind-only included).
  *
  *  The targets (d′, e′) fully determine both window edges, anchored on A's
  *  sacred end S: A.end′ = S + e′ frames and B.start′ = A.end′ − d′ frames, all
@@ -647,10 +652,11 @@ export function applyAddTransition(
 export function applyUpdateTransition(p: Project, transitionId: Uuid, patch: { duration_us?: number; kind?: Transition['kind']; extended_us?: number }): void {
   const { comp: c, transition: tr } = requireTransition(p, transitionId)
   // Whole-command lock gate, kind-only patches included (see
-  // checkTransitionTrackLock). Either participant locates the shared lane; a
+  // checkTransitionLocks). Either participant locates the shared lane; a
   // healthy state always has both (reconcile drops orphans on every commit).
-  const gateLoc = locateLayerIn(c, tr.from_layer) ?? locateLayerIn(c, tr.to_layer)
-  if (gateLoc) checkTransitionTrackLock(c, gateLoc.trackIndex)
+  const located = [locateLayerIn(c, tr.from_layer), locateLayerIn(c, tr.to_layer)].filter((loc) => loc !== null)
+  const gateLoc = located[0]
+  if (gateLoc) checkTransitionLocks(c, gateLoc.trackIndex, located.map((loc) => loc.layer))
   const audioPair = gateLoc?.layer.params.kind === 'Audio'
   if (gateLoc && audioPair && patch.kind !== undefined) checkAudioKind(gateLoc.layer, patch.kind)
   const linkedAudio = audioPair ? null : linkedAudioTransition(c, tr)
@@ -776,12 +782,13 @@ function precheckRestoreCollision(c: Composition, landings: ReadonlyMap<Uuid, { 
  *  made of nothing but borrowed material (S = A.start) is deleted instead
  *  (planBorrowReturn); then e = d, so nothing moves.
  *
- *  A locked home lane refuses first (TrackLocked), then a locked run member,
- *  then the restore move is pre-checked for destination collisions
- *  (TransitionRestoreCollision) and for a transition into the run from a layer
- *  that stays (refuseBrokenIncoming) — all BEFORE anything mutates; an
- *  unlocatable from_layer/to_layer skips that half (tolerance for a
- *  participant a prior edit removed).
+ *  A locked home lane or participant refuses first (TrackLocked /
+ *  LayerLocked), then a locked run member, then the restore move is
+ *  pre-checked for destination collisions (TransitionRestoreCollision) and
+ *  for a transition into the run from a layer that stays
+ *  (refuseBrokenIncoming) — all BEFORE anything mutates; an unlocatable
+ *  from_layer/to_layer skips that half (tolerance for a participant a prior
+ *  edit removed).
  *
  *  An audio transition whose restore move would carry picture moves no one
  *  in time (ADR 0177): the borrow is returned as above, and the incoming Audio
@@ -796,8 +803,8 @@ export function applyRemoveTransition(p: Project, transitionId: Uuid, idGen: IdG
   const fromLoc = locateLayerIn(c, tr.from_layer)
   const toLoc = locateLayerIn(c, tr.to_layer)
   // Whole-command lock gate on whichever participant halves still exist —
-  // lock outranks the collision pre-check below (see checkTransitionTrackLock).
-  for (const loc of [fromLoc, toLoc]) if (loc) checkTransitionTrackLock(c, loc.trackIndex)
+  // lock outranks the collision pre-check below (see checkTransitionLocks).
+  for (const loc of [fromLoc, toLoc]) if (loc) checkTransitionLocks(c, loc.trackIndex, [loc.layer])
   const audioPair = (fromLoc ?? toLoc)?.layer.params.kind === 'Audio'
   const returnBorrow = fromLoc ? planBorrowReturn(p, fromLoc.layer, tr.extended_us) : null
 
