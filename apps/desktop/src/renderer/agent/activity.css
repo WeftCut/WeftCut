@@ -36,8 +36,14 @@
 .agent-latest { position: absolute; z-index: 1; bottom: calc(10 * var(--ui-px)); left: 50%; transform: translateX(-50%); gap: calc(4 * var(--ui-px)) !important; border: 1px solid var(--border); border-radius: 999px !important; background: var(--popover); box-shadow: var(--shadow-popover); font-size: var(--font-size-caption); white-space: nowrap; }
 .agent-activity-panel .agent-latest:hover { background: var(--accent); }
 .agent-activity-list { flex: 1; min-height: calc(60 * var(--ui-px)); overflow: auto; padding: 0 calc(10 * var(--ui-px)) calc(10 * var(--ui-px)); overflow-anchor: none; }
-.agent-work-group { border-top: 1px solid var(--border); margin-top: calc(6 * var(--ui-px)); }
-.agent-work-heading { width: 100%; padding-block: calc(10 * var(--ui-px)) !important; align-items: flex-start !important; }
+/* A group's top hairline only separates it from earlier items in the list;
+   the first group carries none, and a list directly under the tab bar adds the
+   same 6px top breathing room a preceding toolbar otherwise supplies. */
+.agent-panel-head + .agent-activity-body > .agent-activity-list,
+.agent-activity-list:first-child { padding-top: calc(6 * var(--ui-px)); }
+.agent-work-group { border-top: 1px solid var(--border); margin-top: calc(6 * var(--ui-px)); padding-top: calc(6 * var(--ui-px)); }
+.agent-activity-list > .agent-work-group:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+.agent-work-heading { width: 100%; padding-block: calc(6 * var(--ui-px)) !important; align-items: flex-start !important; }
 .agent-work-heading > span { flex: 1; min-width: 0; }
 .agent-work-heading strong { display: block; overflow-wrap: anywhere; font-weight: 500; }
 .agent-work-heading small { display: block; margin-top: calc(3 * var(--ui-px)); }
@@ -117,7 +123,7 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-tacks { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .agent-tack-group-heading { display: flex; align-items: flex-start; gap: calc(4 * var(--ui-px)); }
 .agent-tack-group-heading > .agent-work-heading { flex: 1; min-width: 0; }
-.agent-tack-group-action { margin-top: calc(6 * var(--ui-px)); gap: calc(4 * var(--ui-px)); font-size: var(--font-size-caption); border: 1px solid var(--border); flex: none; }
+.agent-tack-group-action { margin-top: calc(2 * var(--ui-px)); gap: calc(4 * var(--ui-px)); font-size: var(--font-size-caption); border: 1px solid var(--border); flex: none; }
 /* A group's resolved and dismissed tacks: a subheading inside the group, not
    a second group heading. It starts at the rows' label column (27px, as the
    row details do) and is only as wide as its words; its rows hang beneath
@@ -180,7 +186,7 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-changes .agent-activity-toolbar button { white-space: nowrap; }
 /* An approve or revert all that named a list since changed: said in the toolbar. */
 .agent-changes-stale { flex: 1; min-width: 0; text-align: right; color: var(--muted-foreground); font-size: var(--font-size-micro); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-change-group-heading { display: flex; align-items: baseline; justify-content: space-between; gap: calc(8 * var(--ui-px)); margin: 0; padding: calc(10 * var(--ui-px)) calc(7 * var(--ui-px)) calc(4 * var(--ui-px)); font-size: var(--font-size-body); font-weight: 500; }
+.agent-change-group-heading { display: flex; align-items: baseline; justify-content: space-between; gap: calc(8 * var(--ui-px)); margin: 0; padding: calc(4 * var(--ui-px)) calc(7 * var(--ui-px)); font-size: var(--font-size-body); font-weight: 500; }
 .agent-change-group-heading > span { min-width: 0; overflow-wrap: anywhere; }
 .agent-change-group-heading > small { flex: none; }
 .agent-change { padding: calc(2 * var(--ui-px)) 0 calc(4 * var(--ui-px)); border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); border-radius: var(--radius-control); }
