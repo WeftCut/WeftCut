@@ -386,11 +386,11 @@ const SUB_TOP = 200;
 const COLLAPSED_H = 24;
 const EXPANDED_H = 72;
 
-// Every expanded-row y literal below reads against the axis `computeValueRange`
-// derives per curve — the key values, padded 10% each side — mapped onto the
-// row's 72 px. For a two-key 0/1 curve that is [-0.1, 1.1], so the value-1 dot
-// draws 6 px below the row's top and the value-0 dot 66 px below it: canvas 206
-// and 266.
+// Every expanded-row y literal below reads against the row's one value axis,
+// `rowValueAxis`, mapped onto the row's 72 px. Opacity declares 0–1, which
+// padded 10% each side is [-0.1, 1.1], so its value-1 dot draws 6 px below the
+// row's top and its value-0 dot 66 px below it: canvas 206 and 266. Rotation
+// declares no range, so its axis is what the row's curves show, padded alike.
 
 function kf(
   id: string,
@@ -434,6 +434,13 @@ function keyedLayer(
     ...partial,
   });
 }
+
+/// `keyedLayer` animating rotation, the property with no declared range.
+function rotationLayer(id: string, keys: Keyframe<number>[]): LayerSummary {
+  return keyedLayer(id, keys, { params: keyedParams("rotation_deg", keys) });
+}
+
+const rotationRow = (trackId: string) => subRow(trackId, true, { paramKey: "rotation_deg" });
 
 function subRow(
   trackId: string,
@@ -479,6 +486,34 @@ describe("marqueeHitKeyframes", () => {
     ).toEqual(["hi/hi-a", "hi/hi-b", "lo/lo-a", "lo/lo-b"]);
   });
 
+  it("takes no key from past a layer's own span, where the neighbouring half draws its keys", () => {
+    // Two halves of one split clip, each carrying the whole track: the left
+    // [1, 3) s has a key at its local 4 s (canvas 500 px), the right [3, 5) s
+    // one at its local −2 s (canvas 100 px) and one on its end.
+    const t = track({
+      id: "t",
+      layers: [
+        keyedLayer("left", [kf("l0", 0, 0), kf("l1", 4_000_000, 1)]),
+        keyedLayer("right", [kf("r0", -2_000_000, 0), kf("r1", 2_000_000, 1)], { t_start_us: 3_000_000, t_end_us: 5_000_000 }),
+      ],
+    });
+    expect(hitNames(hitKeys(box(50, 205, 550, 215), [subRow("t", false)], [t]))).toEqual(["left/l0", "right/r1"]);
+  });
+
+  it("reads an expanded row on its one shared axis: opacity 0.8 sits above 0.2 in another clip", () => {
+    // Opacity's declared 0–1, padded a tenth each side, over 72 px: 0.8 draws
+    // 18 px below the row's top (canvas 218) and 0.2 at 54 (canvas 254).
+    const t = track({
+      id: "t",
+      layers: [
+        keyedLayer("low", [kf("lo", 0, 0.2)]),
+        keyedLayer("high", [kf("hi", 0, 0.8)], { t_start_us: 3_000_000, t_end_us: 5_000_000 }),
+      ],
+    });
+    expect(hitNames(hitKeys(box(50, 215, 450, 221), [subRow("t", true)], [t]))).toEqual(["high/hi"]);
+    expect(hitNames(hitKeys(box(50, 251, 450, 257), [subRow("t", true)], [t]))).toEqual(["low/lo"]);
+  });
+
   it("takes a collapsed row's whole x range from 2px of vertical overlap", () => {
     // The 1D rule, stated as a test so nobody turns a collapsed row into 2D:
     // compressed onto 24 px the dots draw at canvas 202 and 222, both OUTSIDE
@@ -508,36 +543,32 @@ describe("marqueeHitKeyframes", () => {
     expect(hitKeys(box(50, 220, 250, 250), rows, [t])).toEqual([]);
   });
 
-  it("reads each layer on an expanded row against its own value axis", () => {
-    // "a" spans 0..1 and "b" spans 1..2, so one 72 px band overlays two axes:
-    // the value-1 key sits at the TOP of a's and at the BOTTOM of b's.
+  it("reads every layer on an expanded row against the union of what the row shows", () => {
+    // "a" spans 0..1 and "b" spans 1..2: one axis over 0..2, padded to
+    // [-0.2, 2.2], so value 2 draws at canvas 206, 1 at 236 and 0 at 266, and
+    // both value-1 keys share a height.
     const t = track({
       id: "t",
       layers: [
-        keyedLayer("a", [kf("a-0", 0, 0), kf("a-1", 1_000_000, 1)]),
-        keyedLayer("b", [kf("b-1", 0, 1), kf("b-2", 1_000_000, 2)]),
+        rotationLayer("a", [kf("a-0", 0, 0), kf("a-1", 1_000_000, 1)]),
+        rotationLayer("b", [kf("b-1", 0, 1), kf("b-2", 1_000_000, 2)]),
       ],
     });
-    const rows = [subRow("t", true)];
-    expect(hitNames(hitKeys(box(50, 200, 250, 236), rows, [t]))).toEqual([
-      "a/a-1",
-      "b/b-2",
-    ]);
-    expect(hitNames(hitKeys(box(50, 236, 250, 272), rows, [t]))).toEqual([
-      "a/a-0",
-      "b/b-1",
-    ]);
+    const rows = [rotationRow("t")];
+    expect(hitNames(hitKeys(box(50, 200, 250, 230), rows, [t]))).toEqual(["b/b-2"]);
+    expect(hitNames(hitKeys(box(50, 230, 250, 242), rows, [t]))).toEqual(["a/a-1", "b/b-1"]);
+    expect(hitNames(hitKeys(box(50, 242, 250, 272), rows, [t]))).toEqual(["a/a-0"]);
   });
 
-  it("keeps an eased overshoot inside the row, leaving an extreme dot reachable", () => {
-    // Elastic Out swings past the end value and `computeValueRange` samples it,
+  it("keeps an eased overshoot inside a row with no declared range, leaving an extreme dot reachable", () => {
+    // Elastic Out swings past the end value and the row's axis samples it,
     // which pushes the value-1 dot from canvas 206 down to ~222. So the row's
     // top 15 px take NOTHING — with the overshoot ignored that dot would be in
     // there — while the band below them takes it.
     const t = track({
       id: "t",
       layers: [
-        keyedLayer("v", [
+        rotationLayer("v", [
           kf("start", 0, 0, {
             kind: "Elastic",
             dir: "Out",
@@ -548,7 +579,7 @@ describe("marqueeHitKeyframes", () => {
         ]),
       ],
     });
-    const rows = [subRow("t", true)];
+    const rows = [rotationRow("t")];
     expect(hitKeys(box(50, 200, 250, 215), rows, [t])).toEqual([]);
     expect(hitNames(hitKeys(box(50, 215, 250, 240), rows, [t]))).toEqual([
       "v/end",
@@ -560,23 +591,18 @@ describe("marqueeHitKeyframes", () => {
   });
 
   it("puts a single-key and an all-equal curve's dots at the row's middle", () => {
-    // `computeValueRange` widens a degenerate curve to a band CENTRED on the
-    // value, so the dot lands at height/2 — canvas 236 — rather than through
-    // `valueToY`'s zero-span guard.
-    const t = track({
+    // A row with no declared range widens a degenerate curve to a band CENTRED
+    // on the value, so the dot lands at height/2 — canvas 236 — rather than
+    // through `valueToY`'s zero-span guard.
+    const one = track({ id: "t", layers: [rotationLayer("one", [kf("only", 0, 0.5)])] });
+    const flat = track({
       id: "t",
-      layers: [
-        keyedLayer("one", [kf("only", 0, 0.5)]),
-        keyedLayer("flat", [kf("flat-a", 0, 3), kf("flat-b", 1_000_000, 3)]),
-      ],
+      layers: [rotationLayer("flat", [kf("flat-a", 0, 3), kf("flat-b", 1_000_000, 3)])],
     });
-    const rows = [subRow("t", true)];
-    expect(hitNames(hitKeys(box(50, 230, 250, 240), rows, [t]))).toEqual([
-      "one/only",
-      "flat/flat-a",
-      "flat/flat-b",
-    ]);
-    expect(hitKeys(box(50, 200, 250, 212), rows, [t])).toEqual([]);
+    const rows = [rotationRow("t")];
+    expect(hitNames(hitKeys(box(50, 230, 250, 240), rows, [one]))).toEqual(["one/only"]);
+    expect(hitNames(hitKeys(box(50, 230, 250, 240), rows, [flat]))).toEqual(["flat/flat-a", "flat/flat-b"]);
+    expect(hitKeys(box(50, 200, 250, 212), rows, [one])).toEqual([]);
   });
 
   it("crosses properties and tracks in one tall box", () => {
@@ -607,13 +633,13 @@ describe("marqueeHitKeyframes", () => {
   });
 
   it("treats the box as half-open on both axes of an expanded row", () => {
-    // A 0..10 curve draws its dots at exactly canvas 206 and 266, and 1 s at
-    // exactly x 100, so an edge can be named without floating-point slack.
+    // A 0..10 rotation draws its dots at exactly canvas 206 and 266, and 1 s
+    // at exactly x 100, so an edge can be named without floating-point slack.
     const t = track({
       id: "t",
-      layers: [keyedLayer("v", [kf("top", 0, 10), kf("bottom", 1_000_000, 0)])],
+      layers: [rotationLayer("v", [kf("top", 0, 10), kf("bottom", 1_000_000, 0)])],
     });
-    const rows = [subRow("t", true)];
+    const rows = [rotationRow("t")];
     expect(hitNames(hitKeys(box(100, 206, 150, 240), rows, [t]))).toEqual([
       "v/top",
     ]);

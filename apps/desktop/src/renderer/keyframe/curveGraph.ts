@@ -8,9 +8,11 @@
 // (Elastic/Bounce) and the five extrapolation modes, which have no JS math at
 // all. Scalar-only: a colour has no value axis to draw. DOM-free — all
 // geometry is explicit args so it unit-tests headless.
-import type { Keyframe, TangentMode } from "../ipc";
+import type { Keyframe, LayerSummary, TangentMode } from "../ipc";
+import { readLayerParamTrack } from "./channels";
+import { isHiddenTwinAxis, type NumberParamDescriptor } from "./descriptors";
 import { resolveAnimated, type AnimTrack } from "../render/animated";
-import { HOLD_EXTRAPOLATION, inIdentity, outIdentity } from "../../shared/keyframe";
+import { HOLD_EXTRAPOLATION, inIdentity, keyTimeUs, outIdentity } from "../../shared/keyframe";
 import { EXTRAPOLATION_SAMPLES_MAX, EXTRAPOLATION_SAMPLES_MIN } from "../../shared/tuning";
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -95,7 +97,21 @@ export function computeValueRange(
   samplesPerSeg = 32,
   also: readonly number[] = [],
 ): { vmin: number; vmax: number } {
-  if (keys.length === 0) return { vmin: 0, vmax: 1 };
+  const extent = valueExtent(keys, samplesPerSeg, also);
+  return extent ? padRange(extent, padFrac) : { vmin: 0, vmax: 1 };
+}
+
+export interface ValueExtent {
+  lo: number;
+  hi: number;
+}
+
+/// The unpadded min/max `computeValueRange` pads; null when nothing is drawn.
+function valueExtent(
+  keys: Pick<Keyframe<number>, "t_us" | "value" | "segment" | "out" | "in">[],
+  samplesPerSeg: number,
+  also: readonly number[],
+): ValueExtent | null {
   let lo = Infinity;
   let hi = -Infinity;
   const note = (v: number) => {
@@ -119,13 +135,52 @@ export function computeValueRange(
     }
   }
   for (const v of also) note(v);
-  if (!isFinite(lo) || !isFinite(hi)) return { vmin: 0, vmax: 1 };
+  return isFinite(lo) && isFinite(hi) ? { lo, hi } : null;
+}
+
+function padRange({ lo, hi }: ValueExtent, padFrac: number): { vmin: number; vmax: number } {
   if (hi === lo) {
     const half = Math.max(1, Math.abs(hi) * 0.1);
     return { vmin: lo - half, vmax: hi + half };
   }
   const pad = (hi - lo) * padFrac;
   return { vmin: lo - pad, vmax: hi + pad };
+}
+
+/// The one value axis every clip on a keyframe row draws on, so the curves of
+/// neighbouring clips (the two halves of a cut above all) meet where their
+/// values do. A property that declares its range (opacity, gain, an effect
+/// parameter) keeps that range while every curve stays within it, and grows
+/// only as far as an overshoot, a tail or a stored value leaves it, so nothing
+/// draws over the neighbouring rows; any other fits the union of what each
+/// clip shows of its curve. Both are padded as one curve's range is.
+export function valueAxis(
+  declared: readonly [number, number] | null,
+  curves: readonly Pick<VisibleCurve, "extent">[],
+): { vmin: number; vmax: number } {
+  let union: ValueExtent | null = declared ? { lo: declared[0], hi: declared[1] } : null;
+  for (const { extent } of curves) {
+    if (!extent) continue;
+    union = union ? { lo: Math.min(union.lo, extent.lo), hi: Math.max(union.hi, extent.hi) } : extent;
+  }
+  return union ? padRange(union, 0.1) : { vmin: 0, vmax: 1 };
+}
+
+/// `valueAxis` for one property's row on a track: what `KeyframeLane` draws
+/// every clip on and the marquee reads every dot against. Built from the
+/// committed tracks, so a gesture's preview draws on the axis it started on.
+export function rowValueAxis(
+  layers: readonly LayerSummary[],
+  desc: NumberParamDescriptor,
+): { vmin: number; vmax: number } {
+  const declared = desc.min !== undefined && desc.max !== undefined ? [desc.min, desc.max] as const : null;
+  const curves: VisibleCurve[] = [];
+  for (const layer of layers) {
+    if (isHiddenTwinAxis(desc.paramKey, layer.params)) continue;
+    const track = readLayerParamTrack(layer, desc);
+    if (track?.mode === "Keyframed") curves.push(visibleCurve(track, layer.t_end_us - layer.t_start_us));
+  }
+  return valueAxis(declared, curves);
 }
 
 export interface Seg {
@@ -148,24 +203,95 @@ export function segmentPolyline(
   g: CurveGeom,
   samples = SEGMENT_SAMPLES,
 ): Pt[] {
-  const xa = timeToXPx(seg.aTUs, g);
-  const xb = timeToXPx(seg.bTUs, g);
-  const ya = valueToY(seg.aVal, g);
-  const yb = valueToY(seg.bVal, g);
-  if (left.segment.kind === "Hold") return [{ x: xa, y: ya }, { x: xb, y: ya }, { x: xb, y: yb }];
-  if (left.segment.kind === "Linear") return [{ x: xa, y: ya }, { x: xb, y: yb }];
+  return samplesToPolyline(segmentSamples(seg, left, right, seg.aTUs, seg.bTUs, samples), g);
+}
+
+/// One sample of a drawn curve: layer-local time and the engine's value there.
+export interface TimeValue { tUs: number; v: number; }
+
+/// A segment's values over `[fromUs, toUs]`, a stretch of it (the part a
+/// layer's span shows), from the segment's own two keys. Hold draws flat, and
+/// its step only where the stretch reaches the right key; Linear two points;
+/// the curved kinds `samples` + 1.
+function segmentSamples(
+  seg: Seg,
+  left: SegmentLeft,
+  right: SegmentRight,
+  fromUs: number,
+  toUs: number,
+  samples = SEGMENT_SAMPLES,
+): TimeValue[] {
+  if (left.segment.kind === "Hold") {
+    const flat = [{ tUs: fromUs, v: seg.aVal }, { tUs: toUs, v: seg.aVal }];
+    return toUs === seg.bTUs ? [...flat, { tUs: toUs, v: seg.bVal }] : flat;
+  }
+  const n = left.segment.kind === "Linear" ? 1 : samples;
   const track = segmentTrack(seg.aTUs, seg.aVal, seg.bTUs, seg.bVal, left, right);
-  const out: Pt[] = [];
-  for (let s = 0; s <= samples; s++) {
-    const u = s / samples;
-    const v = sampleTrack(track, seg.aTUs, seg.aVal, seg.bTUs, u);
-    out.push({ x: xa + (xb - xa) * u, y: valueToY(v, g) });
+  const out: TimeValue[] = [];
+  for (let s = 0; s <= n; s++) {
+    const tUs = fromUs + ((toUs - fromUs) * s) / n;
+    out.push({ tUs, v: resolveAnimated(track, tUs, seg.aVal) });
   }
   return out;
 }
 
-/// One extrapolated sample: layer-local time and the engine's value there.
-export interface TimeValue { tUs: number; v: number; }
+/// Whether a key belongs to its layer's own span `[0, durationUs]`, ends
+/// included. A key outside it (a trim or a split leaves keys there) still
+/// shapes the segments crossing into the span, but the UI never draws,
+/// selects, steps to or edits it (docs/features.md#keyframe-curves).
+export function keyInSpan(key: Pick<Keyframe<unknown>, "t_us" | "time_fraction">, durationUs: number): boolean {
+  const t = keyTimeUs(key);
+  return t >= 0 && t <= durationUs;
+}
+
+/// What a layer's row draws of a number track: the keys in its span, every
+/// segment's stretch inside the span (`whole` when both keys are in it), the
+/// extrapolated tails, and the unpadded extent of all of that, which the row's
+/// `valueAxis` takes in. One home for the curve graph and the marquee, which
+/// must agree on what a clip shows.
+export interface VisibleCurve {
+  keys: Keyframe<number>[];
+  segments: { left: Keyframe<number>; right: Keyframe<number>; samples: TimeValue[]; whole: boolean }[];
+  tails: { before: TimeValue[]; after: TimeValue[] };
+  extent: ValueExtent | null;
+}
+
+export function visibleCurve(track: Extract<AnimTrack<number>, { mode: "Keyframed" }>, durationUs: number): VisibleCurve {
+  const all = track.value;
+  const keys = all.filter((k) => keyInSpan(k, durationUs));
+  const segments: VisibleCurve["segments"] = [];
+  const crossing: number[] = [];
+  for (let i = 0; i + 1 < all.length; i++) {
+    const left = all[i]!, right = all[i + 1]!;
+    const a = keyTimeUs(left), b = keyTimeUs(right);
+    if (b <= 0 || a >= durationUs) continue;
+    const whole = a >= 0 && b <= durationUs;
+    const seg = { aTUs: left.t_us, aVal: left.value, bTUs: right.t_us, bVal: right.value };
+    const samples = segmentSamples(seg, left, right, Math.max(seg.aTUs, 0), Math.min(seg.bTUs, durationUs));
+    segments.push({ left, right, samples, whole });
+    if (!whole) for (const s of samples) crossing.push(s.v);
+  }
+  const tails = extrapolatedTails(track, durationUs);
+  const also = [...tails.before, ...tails.after].map((s) => s.v).concat(crossing);
+  return { keys, segments, tails, extent: valueExtent(keys, 32, also) };
+}
+
+/// The track's extrapolated stretches inside the span: before its first key
+/// and after its last, where that side is not Hold.
+function extrapolatedTails(track: Extract<AnimTrack<number>, { mode: "Keyframed" }>, durationUs: number): VisibleCurve["tails"] {
+  const keys = track.value;
+  const first = keys[0], last = keys[keys.length - 1];
+  if (!first || !last || keys.length < 2) return { before: [], after: [] };
+  const ex = track.extrapolate;
+  const period = last.t_us - first.t_us;
+  const segments = keys.length - 1;
+  const tail = (from: number, to: number, fallback: number) =>
+    sampleExtrapolation(track, from, to, fallback, extrapolationSampleCount(to - from, period, segments));
+  return {
+    before: ex.before !== "Hold" && first.t_us > 0 ? tail(0, Math.min(first.t_us, durationUs), first.value) : [],
+    after: ex.after !== "Hold" && last.t_us < durationUs ? tail(Math.max(last.t_us, 0), durationUs, last.value) : [],
+  };
+}
 
 /// How many samples a tail of `spanUs` gets: the per-segment density carried
 /// over, i.e. `SEGMENT_SAMPLES` per average segment length of the key range

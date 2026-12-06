@@ -4,7 +4,7 @@ import { resolveAnimated } from "../render/animated";
 import { applySegmentEasing } from "../../shared/easing";
 import { HOLD_EXTRAPOLATION, inIdentity, outIdentity } from "../../shared/keyframe";
 import {
-  computeValueRange, valueToY, yToValue, timeToXPx, xPxToTimeUs,
+  computeValueRange, valueAxis, valueToY, visibleCurve, yToValue, timeToXPx, xPxToTimeUs,
   type CurveGeom,
 } from "./curveGraph";
 
@@ -239,5 +239,40 @@ describe("handleDragToCoeff", () => {
     const next = handleDragToCoeff("p1", 50, 10, flatSeg, { ...g, vmin: 4, vmax: 6 }, cur);
     expect(next[0]).toBeCloseTo(0.5, 6); // x moved
     expect(next[1]).toBe(cur[1]);        // y unchanged (0)
+  });
+});
+
+describe("valueAxis — one per row", () => {
+  const ramp = (from: number, to: number, after: "Hold" | "Continue" = "Hold") => ({
+    mode: "Keyframed" as const,
+    extrapolate: { before: "Hold" as const, after },
+    value: [
+      { id: "a", t_us: 0, value: from, in: inIdentity(), out: outIdentity(), continuity: "Broken" as const, segment: { kind: "Linear" as const } },
+      { id: "b", t_us: 1_000_000, value: to, in: inIdentity(), out: outIdentity(), continuity: "Broken" as const, segment: { kind: "Linear" as const } },
+    ],
+  });
+
+  it("keeps a declared range while every curve stays within it", () => {
+    expect(valueAxis([0, 1], [visibleCurve(ramp(0.2, 0.8), 1_000_000)])).toEqual(computeValueRange([], 0.1, 32, [0, 1]));
+  });
+
+  it("grows a declared range only as far as a curve leaves it", () => {
+    expect(valueAxis([0, 1], [visibleCurve(ramp(0.5, 3), 1_000_000)])).toEqual(computeValueRange([], 0.1, 32, [0, 3]));
+  });
+
+  it("fits the union of every curve's shown extent when nothing is declared", () => {
+    const axis = valueAxis(null, [visibleCurve(ramp(0, 10), 1_000_000), visibleCurve(ramp(100, 110), 1_000_000)]);
+    expect(axis).toEqual(computeValueRange([], 0.1, 32, [0, 110]));
+  });
+
+  it("holds a Continue tail the row draws instead of letting it run off the lane", () => {
+    // 0 → 1 over 1 s, Continue for 2 more seconds → the tail reaches 3.
+    const axis = valueAxis(null, [visibleCurve(ramp(0, 1, "Continue"), 3_000_000)]);
+    expect(axis.vmax).toBeGreaterThanOrEqual(3);
+    expect(axis.vmin).toBeLessThanOrEqual(0);
+  });
+
+  it("falls back to 0–1 for a row with nothing to show", () => {
+    expect(valueAxis(null, [])).toEqual({ vmin: 0, vmax: 1 });
   });
 });

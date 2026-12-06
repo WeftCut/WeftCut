@@ -7,17 +7,18 @@ import { readLayerParamTrack } from "../keyframe/channels";
 
 import type { LinkSummary, TrackSummary } from "../ipc";
 import {
-  computeValueRange,
+  keyInSpan,
+  rowValueAxis,
   timeToXPx,
   valueToY,
   type CurveGeom,
 } from "../keyframe/curveGraph";
 import { isHiddenTwinAxis } from "../keyframe/descriptors";
-import { isNumberTrack } from "../keyframe/easingPreviewStore";
 import type { SelectedKeyframe } from "../keyframe/selectionStore";
 import {
   computeLayerSlices,
   layerSliceRect,
+  trackKeyframeProperties,
   type MeasuredTrackRow,
 } from "./geometry";
 
@@ -148,17 +149,8 @@ export interface MeasuredSubLaneRow {
 /// overlap with its band. A 2D test in a collapsed row would make keys
 /// unselectable that the user can plainly see and click.
 ///
-/// `geom` is per CURVE, not per row: each layer on a row draws its own value
-/// axis from its own `computeValueRange`, so two dots at one screen y mean
-/// different values. That is pre-existing rendering, and testing the drawn
-/// position is what keeps the box honest about it.
-///
-/// LANDMINE: the axis comes from the COMMITTED `track.value`, while
-/// `KeyframeCurveGraph` builds its geom from `renderKeys` — which carries the
-/// live handle-drag and easing-popover previews. Do not reach for the preview
-/// store to close that gap. It would couple selection to an unrelated in-flight
-/// gesture, and the gap cannot open in practice: a marquee drag and a handle
-/// drag are both pointer gestures, so they cannot overlap.
+/// The value axis is the row's, `rowValueAxis`, the one `KeyframeLane` draws
+/// every clip on, so two dots at one screen y mean one value.
 export function marqueeHitKeyframes(args: {
   box: MarqueeBox;
   rows: readonly MeasuredSubLaneRow[];
@@ -179,6 +171,9 @@ export function marqueeHitKeyframes(args: {
     // The row's own band: the whole y test in a collapsed row, and in an
     // expanded one a cheap skip ahead of the stricter centre test below.
     if (!overlapsHalfOpen(row.top, row.bottom, box.y0, box.y1)) continue;
+    // Only an expanded row tests y, so only it needs the value axis.
+    const desc = row.expanded ? trackKeyframeProperties(track).find((d) => d.paramKey === row.paramKey) : undefined;
+    const axis = desc?.valueKind === "number" ? rowValueAxis(track.layers, desc) : { vmin: 0, vmax: 1 };
     for (const layer of track.layers) {
       if (layer.locked) continue;
       // What the row itself skips, mirroring `KeyframeLane`: a linked layer's
@@ -187,13 +182,17 @@ export function marqueeHitKeyframes(args: {
       if (isHiddenTwinAxis(row.paramKey, layer.params)) continue;
       const trk = readLayerParamTrack(layer, row.paramKey);
       if (trk === null || trk.mode !== "Keyframed") continue;
+      const durationUs = layer.t_end_us - layer.t_start_us;
       const geom: CurveGeom = {
         pxPerSec: args.pxPerSec,
         layerTStartUs: layer.t_start_us,
         height: row.bottom - row.top,
-        ...(isNumberTrack(trk) ? computeValueRange(trk.value) : { vmin: 0, vmax: 1 }),
+        ...axis,
       };
       for (const kf of trk.value) {
+        // A key past the layer's own span is not drawn, so a box cannot take
+        // it, though it may sit under a neighbouring layer's.
+        if (!keyInSpan(kf, durationUs)) continue;
         // `timeToXPx` folds in the layer's start and answers absolute ruler px,
         // which IS canvas-relative — x = 0 is the canvas's left edge, at t = 0.
         if (!containsHalfOpen(timeToXPx(kf.t_us, geom), box.x0, box.x1)) continue;
