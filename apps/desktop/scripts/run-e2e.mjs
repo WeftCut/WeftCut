@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { stopStrandedTestApps } from '../e2e/lib/process-cleanup.mjs'
 import { osLabelFor, sliceEnv, slicesFor } from '../e2e/slices.mjs'
 
 const require = createRequire(import.meta.url)
@@ -351,6 +352,46 @@ export function runE2E(argv = process.argv.slice(2)) {
     for (const error of errors) console.error(`[e2e preflight] ${error}`)
     return 1
   }
+  sweepStrandedApps('before the run')
+  try {
+    return runPlanned({ plan, args, gates, env })
+  } finally {
+    sweepStrandedApps('after the run')
+  }
+}
+
+/** Windows only: stop the apps earlier runs of this checkout left running
+ * (`stopStrandedTestApps`). Called before the first project and after the
+ * last, so a killed worker's app goes when its own run ends, and a killed
+ * run's app when the next run starts. A sweep that cannot look says so and
+ * never fails the run. */
+function sweepStrandedApps(when) {
+  if (process.platform !== 'win32') return
+  const skip = (why) => console.log(`[e2e] ${when}: not looking for apps earlier runs left running: ${why}`)
+  let electron, loader
+  try {
+    const exe = require('electron')
+    electron = [exe, realpathSync.native(exe)]
+    // Where Playwright's Electron launch takes its `-r` loader from:
+    // playwright-core, reached the way @playwright/test reaches it, since it
+    // is not a dependency of ours.
+    const playwright = createRequire(require.resolve('@playwright/test/package.json'))
+    const core = createRequire(playwright.resolve('playwright/package.json'))
+    loader = path.join(path.dirname(core.resolve('playwright-core/package.json')), 'lib', 'server', 'electron', 'loader.js')
+  } catch (error) {
+    skip(error.message)
+    return
+  }
+  // LANDMINE: the loader's path inside playwright-core is Playwright's own.
+  // If it moved, no app would match and the sweep would stop nothing quietly.
+  if (!existsSync(loader)) return skip(`Playwright's Electron loader is not at ${loader}`)
+  const { stopped, failure } = stopStrandedTestApps({ electron, loader })
+  if (failure) skip(failure)
+  else if (stopped.length)
+    console.log(`[e2e] ${when}: stopped the apps earlier runs left running (main process ${stopped.join(', ')})`)
+}
+
+function runPlanned({ plan, args, gates, env }) {
   const cli = require.resolve('@playwright/test/cli')
   // Run EVERY planned project, even after one of them fails. Returning on the
   // first non-zero status meant a red `serial` project SILENTLY SKIPPED the
