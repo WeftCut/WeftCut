@@ -24,6 +24,7 @@ import {
 } from "../keyframe/curve";
 import { isNumberTrack, useTrackPreview } from "../keyframe/easingPreviewStore";
 import { useKeyframeDrag } from "../keyframe/useKeyframeDrag";
+import { keyInSpan, rowValueAxis } from "../keyframe/curveGraph";
 import { ColorLane } from "./ColorLane";
 import {
   keyframeKey,
@@ -154,7 +155,8 @@ export function KeyframeLane({
   registerSubLaneEl: RegisterSubLaneEl;
   onCommitParamTrack: (layerId: string, paramKey: string, t: ParamTrack) => void;
 }) {
-  const props = trackKeyframeProperties(track);
+  // Stable per track, so each row's value axis is sampled once per change.
+  const props = useMemo(() => trackKeyframeProperties(track), [track]);
   const selectKey = useSelectKeyframe();
   const [interpMenu, setInterpMenu] = useState<{
     x: number;
@@ -259,6 +261,12 @@ function KeyframeSubLaneRow({
   const paramKey = desc.paramKey;
   useUiScale();
   const height = sublaneHeightPx(expanded);
+  // Every clip on the row draws on one value axis, so neighbouring curves
+  // meet where their values do (docs/features.md#keyframe-curves).
+  const axis = useMemo(
+    () => (desc.valueKind === "number" ? rowValueAxis(track.layers, desc) : null),
+    [track.layers, desc],
+  );
   const rowRef = useCallback(
     (el: HTMLDivElement | null) =>
       registerSubLaneEl(track.id, paramKey, expanded, el),
@@ -303,6 +311,7 @@ function KeyframeSubLaneRow({
             clipDurationUs={layer.t_end_us - layer.t_start_us}
             pxPerSec={pxPerSec}
             height={height}
+            valueAxis={axis!}
             editable={expanded && focusedLayerId === layer.id && !layer.locked && !track.locked}
             onCommitParamTrack={onCommitParamTrack}
             onOpenInterpMenu={onOpenInterpMenu}
@@ -314,7 +323,7 @@ function KeyframeSubLaneRow({
 }
 
 function LayerCurveLane({
-  layerId, paramKey, track, layerTStartUs, clipDurationUs, pxPerSec, height,
+  layerId, paramKey, track, layerTStartUs, clipDurationUs, pxPerSec, height, valueAxis,
   editable, onCommitParamTrack, onOpenInterpMenu,
 }: {
   layerId: string;
@@ -324,6 +333,7 @@ function LayerCurveLane({
   clipDurationUs: number;
   pxPerSec: number;
   height: number;
+  valueAxis: { vmin: number; vmax: number };
   editable: boolean;
   onCommitParamTrack: (layerId: string, paramKey: string, t: ParamTrack) => void;
   onOpenInterpMenu: OpenInterpMenu;
@@ -338,6 +348,7 @@ function LayerCurveLane({
       clipDurationUs={clipDurationUs}
       pxPerSec={pxPerSec}
       height={height}
+      valueAxis={valueAxis}
       editable={editable}
       isSelected={isSelected}
       onFocusSeek={(kfId) => {
@@ -411,7 +422,7 @@ function ColorKeyLane({
         pxPerSec={pxPerSec}
         height={height}
       />
-      {keys.map((k) => {
+      {keys.filter((k) => keyInSpan(k, clipDurationUs)).map((k) => {
         const glyph = interpGlyphClass(k.segment.kind);
         return (
           <span
@@ -452,6 +463,7 @@ function ColorKeyLane({
         const mode = renderTrack.extrapolate[side];
         if (mode === "Hold") return null;
         const k = side === "before" ? first : last;
+        if (!keyInSpan(k, clipDurationUs)) return null;
         const gap = uiPixels(KF.extrapGlyphGap);
         const dx = side === "before" ? -gap : gap;
         return (

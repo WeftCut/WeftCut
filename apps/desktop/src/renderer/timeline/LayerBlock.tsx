@@ -2,6 +2,7 @@ import type { ModifierFlags } from "@/modKeyReading";
 import { sourceIn, sourceOut, layerRateNumber } from '../layerTiming';
 import { approximateTime } from '../timeMapping';
 import { readLayerParamTrack } from "../keyframe/channels";
+import { keyInSpan } from "../keyframe/curveGraph";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -784,7 +785,7 @@ export function LayerBlock({
     const track = kfPreview ?? readLayerParamTrack(layer, focusedParam);
     if (!track || track.mode !== "Keyframed") return none;
     // collapsed mode hides out-of-range keys (kept in data)
-    const inRange = (k: { t_us: number }) => k.t_us >= 0 && k.t_us <= clipDurationUs;
+    const inRange = (k: { t_us: number }) => keyInSpan(k, clipDurationUs);
     const xOf = (k: { t_us: number }) => keyframeXWithinClip(k.t_us, clipDurationUs, layerWidthPx);
     const diamonds = track.value.flatMap((k) =>
       inRange(k) ? [{ id: k.id, x: xOf(k), glyph: interpGlyphClass(k.segment.kind) }] : [],

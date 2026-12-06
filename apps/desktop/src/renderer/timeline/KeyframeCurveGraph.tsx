@@ -23,9 +23,8 @@ import { useNumberTrackPreview } from "../keyframe/easingPreviewStore";
 import { setTangent } from "../keyframe/edits";
 import { useKeyframeDrag } from "../keyframe/useKeyframeDrag";
 import {
-  computeValueRange, extrapolationSampleCount, handleDragToCoeff, sampleExtrapolation,
-  samplesToPolyline, segmentHandles, segmentPolyline, timeToXPx, valueToY,
-  type CurveGeom, type Seg, type TimeValue,
+  handleDragToCoeff, keyInSpan, samplesToPolyline, segmentHandles, timeToXPx, valueToY, visibleCurve,
+  type CurveGeom, type Seg,
 } from "../keyframe/curveGraph";
 import { ContinuityMenu } from "./ContinuityMenu";
 import { useSelectKeyframe } from "./keyframeBatch";
@@ -38,8 +37,6 @@ type KeyframedTrack = Extract<AnimTrack<number>, { mode: "Keyframed" }>;
 
 export type TangentSide = "in" | "out";
 
-const NO_TAILS: { before: TimeValue[]; after: TimeValue[] } = { before: [], after: [] };
-
 export function KeyframeCurveGraph({
   track,
   layerId,
@@ -48,6 +45,7 @@ export function KeyframeCurveGraph({
   clipDurationUs,
   pxPerSec,
   height,
+  valueAxis,
   editable,
   isSelected,
   onFocusSeek,
@@ -63,6 +61,8 @@ export function KeyframeCurveGraph({
   clipDurationUs: number;
   pxPerSec: number;
   height: number;
+  /// The row's value axis, shared by every clip on it (`rowValueAxis`).
+  valueAxis: { vmin: number; vmax: number };
   editable: boolean;
   /// Is this curve's key `kfId` selected? A predicate rather than an id
   /// because the selection is a set; asking per key keeps the render path O(1).
@@ -112,39 +112,22 @@ export function KeyframeCurveGraph({
   const [continuityMenu, setContinuityMenu] = useState<{ x: number; y: number; kfId: string } | null>(null);
 
   // What is drawn: the local drag preview wins, then the gesture preview, then
-  // the committed track. Keys, extrapolation and the value range all come
-  // from the same track, so handles, dots and tails move together.
+  // the committed track. Keys and extrapolation come from the same track, so
+  // handles, dots and tails move together; the value axis is the row's.
   const renderTrack: KeyframedTrack =
     drag?.track ?? (menuPreview !== null && menuPreview.mode === "Keyframed" ? menuPreview : track);
   const renderKeys = renderTrack.value;
 
-  // The track outside its keys, where a non-Hold side extrapolates: sampled
-  // through the engine from the layer's start to the first key and from the
-  // last key to the layer's end. A single key never extrapolates.
-  const tails = useMemo(() => {
-    const first = renderKeys[0];
-    const last = renderKeys[renderKeys.length - 1];
-    if (!first || !last || renderKeys.length < 2) return NO_TAILS;
-    const ex = renderTrack.extrapolate;
-    if (ex.before === "Hold" && ex.after === "Hold") return NO_TAILS;
-    const period = last.t_us - first.t_us;
-    const segments = renderKeys.length - 1;
-    const before = ex.before !== "Hold" && first.t_us > 0
-      ? sampleExtrapolation(renderTrack, 0, first.t_us, first.value,
-          extrapolationSampleCount(first.t_us, period, segments))
-      : [];
-    const after = ex.after !== "Hold" && last.t_us < clipDurationUs
-      ? sampleExtrapolation(renderTrack, last.t_us, clipDurationUs, last.value,
-          extrapolationSampleCount(clipDurationUs - last.t_us, period, segments))
-      : [];
-    return { before, after };
-  }, [renderTrack, renderKeys, clipDurationUs]);
+  // What the layer's own span shows: its keys, the stretch of every segment
+  // inside it (one crossing the span's edge is still valued by the key past
+  // it) and the extrapolated tails.
+  const view = useMemo(() => visibleCurve(renderTrack, clipDurationUs), [renderTrack, clipDurationUs]);
+  const tails = view.tails;
 
-  const geom: CurveGeom = useMemo(() => {
-    const tailValues = tails.before.concat(tails.after).map((s) => s.v);
-    const { vmin, vmax } = computeValueRange(renderKeys, 0.1, 32, tailValues);
-    return { pxPerSec, layerTStartUs, height, vmin, vmax };
-  }, [renderKeys, tails, pxPerSec, layerTStartUs, height]);
+  const geom: CurveGeom = useMemo(
+    () => ({ pxPerSec, layerTStartUs, height, vmin: valueAxis.vmin, vmax: valueAxis.vmax }),
+    [valueAxis.vmin, valueAxis.vmax, pxPerSec, layerTStartUs, height],
+  );
 
   // Keep the latest geom reachable from drag closures created at pointerdown
   // (the timeline can zoom/rescale mid-drag → captured geom would go stale).
@@ -154,21 +137,17 @@ export function KeyframeCurveGraph({
   }, [geom]);
 
   // Segments: each is owned by its LEFT key (class + leaving tangent), and reads
-  // the RIGHT key's arriving tangent.
-  const segments = useMemo(() => {
-    const out: { owner: string; seg: Seg; left: Keyframe<number>; right: Keyframe<number> }[] = [];
-    for (let i = 0; i < renderKeys.length - 1; i++) {
-      const a = renderKeys[i]!;
-      const b = renderKeys[i + 1]!;
-      out.push({
-        owner: a.id,
-        seg: { aTUs: a.t_us, aVal: a.value, bTUs: b.t_us, bVal: b.value },
-        left: a,
-        right: b,
-      });
-    }
-    return out;
-  }, [renderKeys]);
+  // the RIGHT key's arriving tangent. Only a key inside the span is the user's
+  // to edit, so a side or an easing belonging to a key past it offers nothing.
+  const segments = useMemo(() => view.segments.map(({ left, right, samples }) => ({
+    owner: left.id,
+    seg: { aTUs: left.t_us, aVal: left.value, bTUs: right.t_us, bVal: right.value } as Seg,
+    left,
+    right,
+    samples,
+    leftShown: keyInSpan(left, clipDurationUs),
+    rightShown: keyInSpan(right, clipDurationUs),
+  })), [view, clipDurationUs]);
 
   function svgPoint(e: PointerEvent | React.PointerEvent): { x: number; y: number } {
     const r = svgRef.current!.getBoundingClientRect();
@@ -257,8 +236,8 @@ export function KeyframeCurveGraph({
             />
           );
         })}
-        {segments.map(({ owner, seg, left, right }) => {
-          const pts = segmentPolyline(seg, left, right, geom).map((p) => `${p.x},${p.y}`).join(" ");
+        {segments.map(({ owner, seg, left, right, samples, leftShown, rightShown }) => {
+          const pts = samplesToPolyline(samples, geom).map((p) => `${p.x},${p.y}`).join(" ");
           const handles = editable ? segmentHandles(seg, left, right, geom) : null;
           // Procedural (Elastic/Bounce) segments are the read-only parameter-
           // curve class: no handles (segmentHandles is already null), and the
@@ -266,7 +245,7 @@ export function KeyframeCurveGraph({
           const procedural = isProceduralSegment(left.segment);
           return (
             <g key={owner}>
-              <polyline
+              {leftShown && <polyline
                 points={pts}
                 fill="none"
                 stroke="transparent"
@@ -278,7 +257,7 @@ export function KeyframeCurveGraph({
                   e.stopPropagation();
                   onOpenMenu(e.clientX, e.clientY, owner);
                 }}
-              />
+              />}
               <polyline
                 points={pts}
                 fill="none"
@@ -287,6 +266,7 @@ export function KeyframeCurveGraph({
                 opacity={editable ? 1 : 0.5}
               />
               {handles && (["out", "in"] as const).map((side) => {
+                if (!(side === "out" ? leftShown : rightShown)) return null;
                 const at = side === "out" ? handles.out : handles.in;
                 const key = side === "out" ? left : right;
                 const anchor = side === "out"
@@ -326,19 +306,19 @@ export function KeyframeCurveGraph({
       {/* Parameter-curve badge on procedural segments — only in the expanded
           editor (the collapsed lanes keep just the tint) so 24px rows stay
           quiet. No convert-to-bezier affordance anywhere, by design. */}
-      {editable && segments.map(({ owner, seg, left }) =>
+      {editable && segments.map(({ owner, samples, left }) =>
         !isProceduralSegment(left.segment) ? null : (
           <span
             key={`badge-${owner}`}
             className="kf-procedural-badge"
             data-testid="kf-procedural-badge"
-            style={{ left: (timeToXPx(seg.aTUs, geom) + timeToXPx(seg.bTUs, geom)) / 2 }}
+            style={{ left: (timeToXPx(samples[0]!.tUs, geom) + timeToXPx(samples[samples.length - 1]!.tUs, geom)) / 2 }}
           >
             {t("keyframe.procedural_badge")}
           </span>
         ),
       )}
-      {renderKeys.map((k) => {
+      {view.keys.map((k) => {
         const glyph = interpGlyphClass(k.segment.kind);
         return (
           <span
@@ -369,6 +349,8 @@ export function KeyframeCurveGraph({
         const mode = renderTrack.extrapolate[side];
         if (mode === "Hold") return null;
         const k = side === "before" ? first : last;
+        // An end key past the span is not drawn, so it has no mark beside it.
+        if (!keyInSpan(k, clipDurationUs)) return null;
         const gap = uiPixels(KF.extrapGlyphGap);
         const dx = side === "before" ? -gap : gap;
         return (

@@ -61,11 +61,12 @@ export function KeyframeNavigator({
   // 0 is a safe dummy when there's no target layer — every query below guards
   // on `keyed` (null whenever `layer` is null), so it's never actually read.
   const tLocalUs = layer ? snapFrameRound(currentTimeUs - layer.t_start_us, fpsNum, fpsDen) : 0;
-  const inSpan = layer != null && tLocalUs >= 0 && tLocalUs <= layer.t_end_us - layer.t_start_us;
+  const durationUs = layer ? layer.t_end_us - layer.t_start_us : 0;
+  const inSpan = layer != null && tLocalUs >= 0 && tLocalUs <= durationUs;
 
-  const at = keyed ? keyAt(keyed, tLocalUs) : null;
-  const prev = keyed ? prevKeyAt(keyed, tLocalUs) : null;
-  const next = keyed ? nextKeyAt(keyed, tLocalUs) : null;
+  const at = keyed ? keyAt(keyed, tLocalUs, durationUs) : null;
+  const prev = keyed ? prevKeyAt(keyed, tLocalUs, durationUs) : null;
+  const next = keyed ? nextKeyAt(keyed, tLocalUs, durationUs) : null;
 
   const seekTo = (kf: Keyframe<TrackValue>) => {
     if (!layer) return;

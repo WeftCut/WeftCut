@@ -248,6 +248,25 @@ describe('diffRanges', () => {
     expect(brief(ranges(s.p, after))).toEqual([['modified', 0, 3, 0, 3]])
   })
 
+  it('finds no change in a razor split of a clip with a keyframed effect parameter', () => {
+    const s = setup()
+    const id = applyAddLayer(s.p, s.ids, applyAddTrack(s.p, s.ids, 'Own'), colorParams({ r: 1, g: 2, b: 3, a: 255 }, 64, 64), 0, 6 * S)
+    const radius = { mode: 'Keyframed', extrapolate: { before: 'Hold', after: 'Hold' }, value: [0, 6 * S].map((t_us, n) => ({
+      id: `00000000-0000-0000-0000-0000000000e${n}`, t_us, value: 10 * n, in: { x: 2 / 3, y: 2 / 3, mode: 'Free' }, out: { x: 1 / 3, y: 1 / 3, mode: 'Free' }, continuity: 'Broken', segment: { kind: 'Linear' } })) }
+    layer(s.p, id).effects = [{ id: 'blur', kind: 'blur', enabled: true, params: { radius } }] as unknown as Layer['effects']
+    expect(ranges(s.p, produce(s.p, d => { applySplitLayer(d, seededGen(1000), id, 3 * S, false) }))).toEqual([])
+  })
+
+  it('finds no change in a razor split through a keyframed ramp: each half plays its part of the ramp', () => {
+    const key = (n: number, t_us: number, v: number) => ({
+      id: `00000000-0000-0000-0000-0000000000f${n}`, t_us, value: { r: v, g: v, b: v, a: 255 },
+      in: { x: 2 / 3, y: 2 / 3, mode: 'Free' }, out: { x: 1 / 3, y: 1 / 3, mode: 'Free' }, continuity: 'Broken', segment: { kind: 'Linear' },
+    })
+    const params = { ...colorParams({ r: 0, g: 0, b: 0, a: 255 }, 64, 64),
+      color: { mode: 'Keyframed', extrapolate: { before: 'Hold', after: 'Hold' }, value: [key(1, 0, 0), key(2, 6 * S, 240)] } } as unknown as Layer['params']
+    expect(splitOwnClip(params)).toEqual([])
+  })
+
   it('finds no change in a razor split of a sound with fades: each half keeps the fade at its own end', () => {
     const s = setup()
     Object.assign(layer(s.p, s.bed).params, { fade_in_us: S / 2, fade_out_us: S })

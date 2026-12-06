@@ -31,6 +31,7 @@ import type { Grid } from "../keyframe/batchRetime";
 import { scaleFanOutFor } from "../keyframe/descriptors";
 import { setAuto, setExtrapolation, setSegmentEasing, type TrackValue } from "../keyframe/edits";
 import { fanOutEntries } from "../keyframe/fanOut";
+import { keyInSpan } from "../keyframe/curveGraph";
 import {
   clearKeyframeSelection,
   getSelectedKeyframes,
@@ -167,9 +168,15 @@ export function selectionGroups(args: {
     if (layer === undefined) continue;
     const track = readLayerParamTrack(layer, group.paramKey);
     if (track === null || track.mode !== "Keyframed") continue;
+    // A selected key that ended up past the layer's span (dragged or pasted
+    // there) is hidden, so no edit reaches it.
+    const durationUs = layer.t_end_us - layer.t_start_us;
+    const hidden = new Set(track.value.filter((k) => !keyInSpan(k, durationUs)).map((k) => k.id));
+    const kfIds = group.kfIds.filter((id) => !hidden.has(id));
+    if (kfIds.length === 0) continue;
     const fallback =
       layerParams(layer, true).find((d) => d.paramKey === group.paramKey)?.fallback ?? 0;
-    groups.push({ ...group, layer, track, fallback });
+    groups.push({ ...group, kfIds, layer, track, fallback });
   }
   return groups;
 }

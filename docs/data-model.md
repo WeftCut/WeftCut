@@ -457,10 +457,12 @@ extrapolate}` (`shared/keyframe.ts`, Rust `native/src/state/animated.rs`).
 
 **Keyframe `t_us` is relative to the layer's start**, so moving a layer keeps its
 animation. An optional `time_fraction` holds an exact sub-µs remainder. An
-IN-edge trim shifts every key by the delta; split partitions keys at the cut
-(right half rebased, an emptied half collapses to `Static` at the boundary
-value); keys outside `[0, duration]` are **kept** (trims stay reversible),
-`value_at` clamps them and the UI hides them.
+IN-edge trim shifts every key by the delta; split gives each half the whole
+track, the right half's shifted by the cut, so a cut changes no curve (every
+track kind, effects included). Each cut thus stores another copy of the
+track's keys. Keys outside `[0, duration]` are **kept** (trims stay
+reversible) and still shape the segments crossing into the layer; `value_at`
+clamps them and the UI hides them.
 
 **Tangents.** `out` shapes the segment leaving a key, `in` the segment
 arriving; each is `{x, y, mode}` in the segment's unit square (CSS

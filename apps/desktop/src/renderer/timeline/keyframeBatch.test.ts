@@ -141,6 +141,19 @@ describe("batchParamTrackEntries — grouping", () => {
   });
 });
 
+describe("batchParamTrackEntries — only keys within the layer's span", () => {
+  it("leaves a selected key past the layer's end out of the edit, and a group with no other key out entirely", () => {
+    const t = track("t", [
+      layer("a", { opacity: keyed([kf("in", 500_000, 0), kf("past", 2_000_000, 1)]) }),
+      layer("b", { opacity: keyed([kf("before", -500_000, 0), kf("on", 0, 1)]) }),
+    ]);
+    const { edit, seen } = spyEdit();
+    const entries = batchParamTrackEntries({ selected: [sel("a", "opacity", "in"), sel("a", "opacity", "past"), sel("b", "opacity", "before")], tracks: [t], edit });
+    expect(addressed(entries)).toEqual([["a", "opacity"]]);
+    expect(seen.map((c) => c.kfIds)).toEqual([["in"]]);
+  });
+});
+
 describe("batchParamTrackEntries — per-param fallbacks", () => {
   // Three params with three DIFFERENT descriptor fallbacks, so one shared value
   // cannot pass for all of them: x = 0, scale_x = 1, anchor_x = 0.5.

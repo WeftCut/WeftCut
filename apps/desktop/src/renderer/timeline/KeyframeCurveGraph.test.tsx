@@ -54,6 +54,7 @@ function renderGraph(over: Partial<React.ComponentProps<typeof KeyframeCurveGrap
       clipDurationUs={1_000_000}
       pxPerSec={100}
       height={72}
+      valueAxis={{ vmin: -0.1, vmax: 1.1 }}
       editable={true}
       isSelected={() => false}
       onFocusSeek={vi.fn()}
@@ -376,21 +377,47 @@ describe("KeyframeCurveGraph — extrapolation", () => {
     expect(marks(container)).toEqual([]);
   });
 
-  it("widens the value range to hold a Continue tail instead of drawing it off the lane", () => {
-    // 0 → 1 over 1 s, Continue for 2 more seconds → the tail reaches 3.
-    const cont: Keyframed = { ...linear, extrapolate: { before: "Hold", after: "Continue" } };
-    const { container } = renderGraph({ track: cont, clipDurationUs: 3_000_000, height: 72 });
-    const tail = container.querySelector('[data-testid="kf-curve-extrap"]')!;
-    const ys = tail.getAttribute("points")!.split(" ").map((p) => Number(p.split(",")[1]));
-    expect(Math.min(...ys)).toBeGreaterThanOrEqual(0);
-    expect(Math.max(...ys)).toBeLessThanOrEqual(72);
-  });
-
   it("follows a previewed extrapolation live", () => {
     const { container } = renderGraph({ track: linear, clipDurationUs: 3_000_000 });
     expect(marks(container)).toEqual([]);
     act(() => setTrackPreview("L1", "opacity", { ...linear, extrapolate: { before: "Hold", after: "Offset" } }));
     expect(tails(container)).toEqual(["after"]);
     expect(marks(container)[0]!.textContent).toBe("⤴");
+  });
+});
+
+describe("KeyframeCurveGraph — only the layer's own span", () => {
+  // Keys at −1 s and 3 s lie outside the layer's [0, 2 s] span (x 0–200 px),
+  // as a trim or a split leaves them, and still shape the segments crossing in.
+  const key = (id: string, t_us: number, value: number, segment: Keyframe<number>["segment"] = { kind: "Linear" }): Keyframe<number> => ({
+    id, t_us, value, in: { x: 2 / 3, y: 2 / 3, mode: "Free" }, out: { x: 1 / 3, y: 1 / 3, mode: "Free" }, continuity: "Broken", segment,
+  });
+  const spanning: Keyframed = {
+    mode: "Keyframed", extrapolate: { before: "Loop", after: "Loop" },
+    value: [key("before", -1_000_000, 0), key("a", 500_000, 1, { kind: "Spline" }), key("b", 1_500_000, 0), key("past", 3_000_000, 1)],
+  };
+  const points = (el: Element) => el.getAttribute("points")!.split(" ").map((p) => p.split(",").map(Number) as [number, number]);
+  const dotY = (c: HTMLElement, id: string) => Number((c.querySelector(`.kf-sublane-diamond[data-kf-id="${id}"]`) as HTMLElement).style.top.replace("px", ""));
+
+  it("draws, marks and offers handles only for the keys inside the span", () => {
+    const { container } = renderGraph({ track: spanning, clipDurationUs: 2_000_000 });
+    const ids = (sel: string) => [...container.querySelectorAll(sel)].map((e) => e.getAttribute("data-kf-id"));
+    expect(ids(".kf-sublane-diamond")).toEqual(["a", "b"]);
+    expect(new Set(ids('[data-testid="kf-handle"]'))).toEqual(new Set(["a", "b"]));
+    expect(container.querySelectorAll('[data-testid="kf-extrap"]')).toHaveLength(0);
+    // Only the segments a visible key owns open the easing menu.
+    expect(container.querySelectorAll('[data-testid="kf-segment-hit"]')).toHaveLength(2);
+  });
+
+  it("draws the curve across the whole span and nowhere past it, valued by every key", () => {
+    const { container } = renderGraph({ track: spanning, clipDurationUs: 2_000_000 });
+    const xs = [...container.querySelectorAll("svg polyline")].flatMap((p) => points(p).map(([x]) => x));
+    expect(Math.min(...xs)).toBe(0);
+    expect(Math.max(...xs)).toBe(200);
+    // At the span's start the curve sits where the whole track plays: 2/3 of
+    // the way from the hidden key's 0 to a's 1, read off the drawn dots' axis.
+    const yOf = (v: number) => dotY(container, "b") + (dotY(container, "a") - dotY(container, "b")) * v;
+    const atStart = [...container.querySelectorAll("svg polyline")].flatMap(points).find(([x]) => x === 0)!;
+    expect(atStart[1]).toBeCloseTo(yOf(2 / 3), 6);
   });
 });

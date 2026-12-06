@@ -1,8 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { Animated, Keyframe, LayerParams } from '../model'
 import {
-  forEachAnimatedF64, forEachAnimatedRgba, shiftKeyframes, retainKeyframes,
-  firstKeyframeValue, lastKeyframeValue, collapseToStatic, normalizeKeyframes,
+  forEachAnimatedF64, forEachAnimatedRgba, shiftKeyframes, normalizeKeyframes,
 } from './animated'
 
 function kf<T>(id: string, t: number, v: T): Keyframe<T> {
@@ -16,27 +15,6 @@ describe('animated traversal', () => {
     expect((a as any).value.map((k: any) => k.t_us)).toEqual([50, 150])
     const s: Animated<number> = { mode: 'Static', value: 5 }
     shiftKeyframes(s, 99); expect(s).toEqual({ mode: 'Static', value: 5 })
-  })
-
-  it('retainKeyframes filters by t_us', () => {
-    const a: Animated<number> = { mode: 'Keyframed', extrapolate: { before: 'Hold', after: 'Hold' }, value: [kf('a', 0, 1), kf('b', 100, 2), kf('c', 200, 3)] }
-    retainKeyframes(a, (t) => t > 50)
-    expect((a as any).value.map((k: any) => k.t_us)).toEqual([100, 200])
-  })
-
-  it('first/last keyframe value: Static→value, Keyframed→ends, empty→null', () => {
-    expect(firstKeyframeValue({ mode: 'Static', value: 7 })).toBe(7)
-    expect(lastKeyframeValue({ mode: 'Static', value: 7 })).toBe(7)
-    const a: Animated<number> = { mode: 'Keyframed', extrapolate: { before: 'Hold', after: 'Hold' }, value: [kf('a', 0, 1), kf('b', 100, 2)] }
-    expect(firstKeyframeValue(a)).toBe(1); expect(lastKeyframeValue(a)).toBe(2)
-    const e: Animated<number> = { mode: 'Keyframed', extrapolate: { before: 'Hold', after: 'Hold' }, value: [] }
-    expect(firstKeyframeValue(e)).toBeNull(); expect(lastKeyframeValue(e)).toBeNull()
-  })
-
-  it('collapseToStatic rewrites mode + value in place', () => {
-    const a: Animated<number> = { mode: 'Keyframed', extrapolate: { before: 'Hold', after: 'Hold' }, value: [] }
-    collapseToStatic(a, 42)
-    expect(a).toEqual({ mode: 'Static', value: 42 })
   })
 
   it('forEachAnimatedF64 visits opacity + 7 transform tracks on Text, none on Color', () => {
