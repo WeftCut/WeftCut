@@ -105,6 +105,11 @@ gh workflow run electron-ci.yml --repo WeftCut/WeftCut --ref <branch> \
   -f 'e2e_args=export-native-wedges.spec.ts --grep=backward --retries=0'
 ```
 
+The workflow hands `e2e_args` to `scripts/run-e2e.mjs` as one string
+(`WEFTCUT_E2E_ARGS`), which splits it at whitespace outside quotes, so a value
+with spaces goes in quotes: `-f 'e2e_args=-g "edge drop" --retries=0'`.
+Backslashes stay as typed.
+
 The broader replay uses
 `e2e_args=decode-engine.spec.ts export-native-wedges.spec.ts export-prores-fidelity.spec.ts --retries=0`.
 These gates add output-assembly coverage to the Rust session and Vitest routing
@@ -128,6 +133,11 @@ npm run e2e -- -g "role"                         # by title grep
 npm run e2e -- --project=serial                  # only the @serial gates
 npm run e2e -- --slice=e2e-3                     # one CI leg's share (slices.mjs; `node e2e/slices.mjs --table` lists them)
 ```
+
+Without `--project`, each project runs with `--pass-with-no-tests`, since a
+filter usually matches tests in one project only. The run still fails when its
+arguments select no test in any project; pass `--pass-with-no-tests` yourself
+to allow that.
 
 For a full three-platform CI sweep, use the dedicated `full` input so the
 workflow retains its parallel slices and cross-OS determinism comparison:

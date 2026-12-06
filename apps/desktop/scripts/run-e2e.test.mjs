@@ -225,11 +225,13 @@ const PLAYWRIGHT_CLI = createRequire(import.meta.url).resolve('@playwright/test/
 const RENDERER_DIR = path.join(fileURLToPath(new URL('..', import.meta.url)), 'out', 'renderer')
 
 /** runE2E(argv) with every child process it would start recorded instead of
- * started; the Playwright runs answer with `statuses` in turn. runE2E reaches
+ * started; the Playwright runs answer with `statuses` in turn, and the i-th run
+ * leaves a fresh timing report selecting `selected[i]` tests (that report itself
+ * when the entry is a string, none when it is absent). `env` is laid over process.env for the call. runE2E reaches
  * spawnSync and fs through named imports of the builtin modules, which
  * syncBuiltinESMExports points at the stand-ins. The preflight's e2e build
  * check reads out/renderer, which is answered as one chunk carrying the hook. */
-function runE2EIntercepted(argv, statuses) {
+function runE2EIntercepted(argv, statuses, { selected = [], env = {} } = {}) {
   const real = {
     spawnSync: childProcess.spawnSync,
     existsSync: fs.existsSync,
@@ -237,22 +239,37 @@ function runE2EIntercepted(argv, statuses) {
     readFileSync: fs.readFileSync,
     log: console.log,
     error: console.error,
-    display: process.env.DISPLAY,
+    env: { ...process.env },
   }
   const chunk = path.join(RENDERER_DIR, 'index.js')
   const pending = [...statuses]
+  const counts = [...selected]
+  const reports = new Map()
   const playwright = []
-  childProcess.spawnSync = (command, args = []) => {
+  childProcess.spawnSync = (command, args = [], options = {}) => {
     if (args[0] !== PLAYWRIGHT_CLI) return { status: 0 }
     playwright.push(args.slice(args.indexOf('playwright.config.ts') + 1))
+    const count = counts.shift()
+    if (count !== undefined)
+      reports.set(
+        options.env.PLAYWRIGHT_JSON_OUTPUT_FILE,
+        typeof count === 'string' ? count : reportSelecting(count),
+      )
     return { status: pending.shift() }
   }
-  fs.existsSync = (file) => file === RENDERER_DIR || real.existsSync(file)
+  fs.existsSync = (file) => file === RENDERER_DIR || reports.has(file) || real.existsSync(file)
   fs.readdirSync = (dir, options) =>
     dir === RENDERER_DIR ? [{ name: 'index.js', isDirectory: () => false }] : real.readdirSync(dir, options)
-  fs.readFileSync = (file, options) => (file === chunk ? 'window.__weftcutTest={}' : real.readFileSync(file, options))
+  fs.readFileSync = (file, options) => {
+    if (file === chunk) return 'window.__weftcutTest={}'
+    if (reports.has(file)) return reports.get(file)
+    // A report this run did not write is absent, whatever a real run left on disk.
+    if (String(file).endsWith('.json') && path.basename(path.dirname(file)) === 'e2e-report')
+      throw Object.assign(new Error(`ENOENT: ${file}`), { code: 'ENOENT' })
+    return real.readFileSync(file, options)
+  }
   console.log = console.error = () => {}
-  process.env.DISPLAY = ':0'
+  Object.assign(process.env, { DISPLAY: ':0', ...env })
   syncBuiltinESMExports()
   try {
     return { status: runE2E(argv), playwright }
@@ -260,10 +277,17 @@ function runE2EIntercepted(argv, statuses) {
     Object.assign(childProcess, { spawnSync: real.spawnSync })
     Object.assign(fs, { existsSync: real.existsSync, readdirSync: real.readdirSync, readFileSync: real.readFileSync })
     Object.assign(console, { log: real.log, error: real.error })
-    if (real.display === undefined) delete process.env.DISPLAY
-    else process.env.DISPLAY = real.display
+    for (const key of Object.keys(process.env)) if (!(key in real.env)) delete process.env[key]
+    Object.assign(process.env, real.env)
     syncBuiltinESMExports()
   }
+}
+
+/** A Playwright JSON report, written now, whose run selected `count` tests. */
+function reportSelecting(count, startTime = new Date()) {
+  return JSON.stringify({
+    stats: { startTime: startTime.toISOString(), expected: count, skipped: 0, unexpected: 0, flaky: 0 },
+  })
 }
 
 test('runE2E hands Playwright no gate flag or --slice, and runs the parallel project after a red serial one', () => {
@@ -276,6 +300,61 @@ test('runE2E hands Playwright no gate flag or --slice, and runs the parallel pro
     ['--project=parallel', '--pass-with-no-tests', 'dock-workspace.spec.ts'],
   ])
   assert.equal(status, 1, 'the red serial project is the run status')
+})
+
+// electron-ci's dispatch input arrives as one string in WEFTCUT_E2E_ARGS. Split
+// on whitespace by the shell, `-g "edge drop"` became `-g '"edge' 'drop"'`: a
+// title grep for `"edge` and a file filter for `drop"`, which together select
+// nothing and, under --pass-with-no-tests, still pass.
+test('a dispatched argument string reaches Playwright with its quoted words kept whole', () => {
+  const { status, playwright } = runE2EIntercepted([], [0, 0], {
+    selected: [0, 2],
+    env: { WEFTCUT_E2E_ARGS: `-g "edge drop" --grep-invert='a "b"' export\\d+.spec.ts --full` },
+  })
+  const forwarded = ['-g', 'edge drop', '--grep-invert=a "b"', 'export\\d+.spec.ts']
+  assert.deepEqual(playwright, [
+    ['--project=serial', '--pass-with-no-tests', ...forwarded],
+    ['--project=parallel', '--pass-with-no-tests', ...forwarded],
+  ])
+  assert.equal(status, 0)
+})
+
+test('an unterminated quote in the argument string fails before any run', () => {
+  const { status, playwright } = runE2EIntercepted([], [0, 0], {
+    selected: [1, 1],
+    env: { WEFTCUT_E2E_ARGS: '-g "edge drop' },
+  })
+  assert.deepEqual(playwright, [], 'a half-quoted filter must not run as some other filter')
+  assert.notEqual(status, 0)
+})
+
+// The plan adds --pass-with-no-tests because a filter usually matches tests in
+// one project only. That turns off Playwright's "No tests found" in each run, so
+// runE2E has to make the same check across the runs together.
+test('a run whose projects together select no test fails', () => {
+  assert.notEqual(runE2EIntercepted(['-g', 'no such title'], [0, 0], { selected: [0, 0] }).status, 0)
+})
+
+test('one project selecting nothing is fine while the other selects tests', () => {
+  assert.equal(runE2EIntercepted(['-g', 'edge drop'], [0, 0], { selected: [0, 3] }).status, 0)
+})
+
+test('a missing timing report is no evidence that a test ran', () => {
+  // Stale reports from earlier runs stay on disk by design (see reportFileForRun);
+  // only the ones this invocation wrote can count.
+  assert.notEqual(runE2EIntercepted(['-g', 'edge drop'], [0, 0], { selected: [] }).status, 0)
+})
+
+test('a report older than this invocation is no evidence that a test ran', () => {
+  const earlier = reportSelecting(5, new Date(Date.now() - 60_000))
+  assert.notEqual(runE2EIntercepted(['-g', 'edge drop'], [0, 0], { selected: [0, earlier] }).status, 0)
+})
+
+test('--pass-with-no-tests from the caller keeps an empty selection green', () => {
+  const { status } = runE2EIntercepted(['--pass-with-no-tests', '-g', 'nothing'], [0, 0], {
+    selected: [0, 0],
+  })
+  assert.equal(status, 0)
 })
 
 // ── prepareE2EEnv ──────────────────────────────────────────────────────────

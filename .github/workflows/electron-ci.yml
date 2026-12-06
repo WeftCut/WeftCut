@@ -25,7 +25,7 @@ on:
         options: [all, windows-latest, ubuntu-latest, macos-latest]
         default: all
       e2e_args:
-        description: 'Extra args forwarded to npm run e2e'
+        description: 'Extra args for npm run e2e; quote a value with spaces: -g "edge drop"'
         type: string
         default: ''
       package:
@@ -526,7 +526,9 @@ jobs:
           # on every OS; pair it with e2e_args to select the three spec files.
           # The preflight preserves this value, including the empty/off case.
           WEFTCUT_DECODE_E2E: ${{ ((github.event_name == 'schedule' && matrix.os == 'ubuntu-latest') || (github.event_name == 'workflow_dispatch' && inputs.decode_e2e)) && '1' || '' }}
-          E2E_ARGS: ${{ inputs.e2e_args }}
+          # One string, split into words by run-e2e.mjs (splitArgString): a
+          # shell expansion here would split a quoted grep at its spaces.
+          WEFTCUT_E2E_ARGS: ${{ inputs.e2e_args }}
           PART: ${{ matrix.part }}
           # Not `OS`: that name is already Windows's own (`Windows_NT`), and this
           # is the matrix label the pack is keyed on.
@@ -548,9 +550,9 @@ jobs:
           }
           # `all` is the scoped-dispatch path: unsplit, and run-e2e.mjs's own
           # serial-then-parallel plan rather than this step's, with e2e_args
-          # forwarded verbatim (unquoted — it is a word list, not one argument).
+          # arriving through WEFTCUT_E2E_ARGS.
           if [ "$PART" = "all" ]; then
-            e2e $E2E_ARGS
+            e2e
           else
             # Through a variable rather than `eval "$(...)"` directly: `set -e`
             # fails a failed ASSIGNMENT but not a failed substitution inside
