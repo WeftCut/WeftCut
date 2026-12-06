@@ -169,7 +169,7 @@ test('only the release job on main receives Apple credentials, after the test ga
   const holders = Object.entries(workflow.jobs).filter(([, body]) => JSON.stringify(body).includes('secrets.'))
   assert.deepEqual(holders.map(([name]) => name), ['package-macos'])
   assert.equal(job.environment, 'macos-release')
-  for (const gate of ['e2e', 'checks', 'rust-test']) assert.ok(job.needs.includes(gate), gate)
+  for (const gate of ['e2e', 'checks', 'rust-test', 'unit-linux']) assert.ok(job.needs.includes(gate), gate)
   assert.ok(workflow.jobs.release.needs.includes('package-macos'))
 
   const enabled = (expression, github, publish, inputs) => Function('github', 'needs', 'inputs',

@@ -137,8 +137,8 @@ jobs:
     # Coverage cuts belong in the @matrix tier (apps/desktop/e2e/README.md),
     # not here.
     timeout-minutes: ${{ matrix.part == 'all' && 90 || 60 }}
-    # CONCURRENCY BUDGET — the build/test phase has 18 jobs: 1 `checks` + 3
-    # `rust-test` + this matrix's 13 + 1 `compare`. The short release-plan runs
+    # CONCURRENCY BUDGET — the build/test phase has 19 jobs: 1 `checks` + 1
+    # `unit-linux` + 3 `rust-test` + this matrix's 13 + 1 `compare`. The short release-plan runs
     # before this matrix; the release job waits for all gates. GitHub Free
     # allows 20 concurrent, of which
     # 5 may be macOS, counted per billing entity across ALL repositories. macOS
@@ -684,7 +684,7 @@ jobs:
   # progress at that bound leaves its DMG as `macos-notary-pending`; re-running
   # the failed jobs finds it and resumes the wait instead of rebuilding.
   package-macos:
-    needs: [release-plan, e2e, checks, rust-test]
+    needs: [release-plan, e2e, checks, unit-linux, rust-test]
     if: github.repository == 'WeftCut/WeftCut' && github.ref == 'refs/heads/main' && (needs.release-plan.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.sign_macos))
     runs-on: macos-latest
     timeout-minutes: 90
@@ -830,7 +830,7 @@ jobs:
             apps/desktop/release/latest-mac.yml
 
   release:
-    needs: [release-plan, e2e, checks, rust-test, compare, package-macos]
+    needs: [release-plan, e2e, checks, unit-linux, rust-test, compare, package-macos]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WeftCut/WeftCut' && needs.release-plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -876,8 +876,8 @@ jobs:
   # failure class that WOULD waste the whole matrix is covered instead by the
   # typecheck tripwire each leg still runs inline.
   #
-  # Windows rather than Linux: off the critical path either way, and the unit
-  # suite carries Windows path-handling coverage a Linux-only run would drop.
+  # Windows: the unit suite carries Windows path-handling coverage, and
+  # `unit-linux` runs it again for the cases Windows skips.
   # `typecheck` and `mcp:catalog:check` appear here as well as inline in every
   # e2e leg; the duplication is concurrent, so it costs nothing.
   checks:
@@ -991,6 +991,89 @@ jobs:
       - name: MCP catalog snapshot up to date
         shell: bash
         run: npm run mcp:catalog:check
+
+  # The unit suite again, on Linux, for the cases `checks` skips on Windows:
+  # POSIX permission bits, symlinks, signals, a script started by its path, a
+  # case-sensitive temp folder. The whole suite rather than those files: the
+  # setup costs the same, and a file list would miss the next such case.
+  # Provisioned as `checks` is, so the addon- and ffmpeg-gated files run here
+  # too instead of skipping. The OS-independent gates stay on `checks` alone.
+  # macOS adds no case of its own here, and its runners are the scarce slots
+  # (see the e2e job's budget note).
+  unit-linux:
+    needs: release-plan
+    if: ${{ !github.event.pull_request.draft && needs.release-plan.outputs.reuse != 'true' }}
+    # A cold rust-artifacts miss builds the addons first, as in `checks`.
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/desktop/cli/go.mod
+          cache: false
+
+      - name: Install dependencies
+        working-directory: .
+        run: npm ci
+
+      # Only a rust-artifacts miss needs it, for the decode addon's bindgen; the
+      # mirror fallback is explained on the rust-test job's copy.
+      - name: Linux deps (libclang)
+        run: |
+          missing=""
+          for pkg in libclang-dev; do dpkg -s "$pkg" >/dev/null 2>&1 || missing="$missing $pkg"; done
+          [ -z "$missing" ] && { echo "already installed: libclang-dev"; exit 0; }
+          try_install() { timeout "$1" sudo apt-get update && timeout "$1" sudo apt-get install -y --no-install-recommends $missing; }
+          if try_install 240; then exit 0; fi
+          echo "apt attempt 1 timed out or failed; dropping the Azure mirror"
+          if [ -f /etc/apt/apt-mirrors.txt ]; then sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt; fi
+          sudo sed -i 's|azure\.archive\.ubuntu\.com|archive.ubuntu.com|g' /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list 2>/dev/null || true
+          if try_install 600; then exit 0; fi
+          echo "apt attempt 2 timed out or failed; final attempt without a budget"
+          try_install 0
+
+      # Restore + fetch only, as in `checks`, which explains both trees.
+      - name: Restore ffmpeg cache
+        uses: actions/cache/restore@v6
+        with:
+          path: apps/desktop/resources/ffmpeg
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('apps/desktop/scripts/fetch-ffmpeg.mjs') }}
+
+      - name: Fetch ffmpeg
+        run: npm run ffmpeg:fetch
+
+      - name: Restore ffmpeg-lgpl cache
+        uses: actions/cache/restore@v6
+        with:
+          path: apps/desktop/resources/ffmpeg-lgpl
+          key: ffmpeg-lgpl-${{ runner.os }}-${{ hashFiles('apps/desktop/scripts/fetch-ffmpeg-lgpl.mjs') }}
+
+      - name: Fetch LGPL ffmpeg (native-decode)
+        run: npm run ffmpeg:fetch-lgpl
+
+      # LANDMINE — must stay AFTER the LGPL fetch above: the decode addon's build
+      # reads FFMPEG_DIR from resources/ffmpeg-lgpl/<os>.
+      - uses: ./.github/actions/rust-artifacts
+
+      - name: Build weftcut binary
+        run: npm run build:cli
+
+      - name: Unit tests (vitest)
+        run: npm test
 
   # `cargo test` plus the rustfmt/clippy gate for all three OSes, and the only
   # remaining consumer of
@@ -1324,7 +1407,7 @@ jobs:
   # package-macos and release are not waited for: the summary covers the test
   # jobs.
   summary:
-    needs: [release-plan, checks, rust-test, e2e, compare]
+    needs: [release-plan, checks, unit-linux, rust-test, e2e, compare]
     # A reused run has no tests to summarise; release-plan's step summary links
     # the run that tested its tree.
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.release-plan.outputs.reuse != 'true' }}
@@ -1367,7 +1450,7 @@ jobs:
   # run on the merged head, never on the name alone. continue-on-error: a lost
   # marker costs one full run on main, and must not redden a green pull request.
   tested-tree:
-    needs: [checks, rust-test, e2e, compare]
+    needs: [checks, unit-linux, rust-test, e2e, compare]
     if: github.event_name == 'pull_request'
     continue-on-error: true
     timeout-minutes: 5

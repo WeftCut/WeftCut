@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { parse } from 'yaml'
 
 import { checkPlan } from './check-plan.mjs'
 
@@ -43,6 +44,15 @@ test('CI lints the tree npm run lint lints, with the same config', () => {
     workflow.includes('oxlint -c apps/desktop/.oxlintrc.json --format=github apps/desktop/src'),
     'electron-ci.yml does not lint apps/desktop/src with apps/desktop/.oxlintrc.json',
   )
+})
+
+// The unit suite holds cases each platform skips (a POSIX permission bit, a
+// Windows drive letter); one runner alone leaves the other's unrun.
+test('CI runs the unit suite on Windows and on Linux', () => {
+  const runners = Object.values(parse(workflow).jobs)
+    .filter((job) => job.steps?.some((s) => s.run === 'npm test'))
+    .map((job) => job['runs-on'])
+  assert.deepEqual(runners.sort(), ['ubuntu-latest', 'windows-latest'])
 })
 
 test('gofmt fails on what it lists, since it exits 0 either way', () => {
