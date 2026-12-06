@@ -1077,7 +1077,10 @@ that moves the incoming layer carries the same layers as placement, so a
 following transition survives; `moved` lists them. Two Audio layers
 on one track support Crossfade; visual transitions default to `audio: "linked"`
 to create a matching audio crossfade at the same cut, or accept `"none"` to
-leave linked audio unpaired. An audio transition edit never moves picture
+leave linked audio unpaired; a crossfade the linked audio already plays at the
+cut is kept under either value and grows with an overlap placement (refused
+as `TransitionDurationOutOfRange` naming it when it would not fit). An audio
+transition edit never moves picture
 (`AudioTransitionMovesPicture`).
 
 Audio roles (a mix fold, not a bus; ADR 0023): `set_role_gain` (recorded),

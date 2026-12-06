@@ -42,7 +42,12 @@ to crossfade.
   the two partners abut at the cut on one track. The incoming partner then
   stays on its lane. Otherwise the incoming partner moves as any other layer
   the incoming clip carries (ADR 0048). `add_transition`
-  takes `audio: 'linked' | 'none'`, default `'linked'`.
+  takes `audio: 'linked' | 'none'`, default `'linked'`. When the partners
+  already crossfade at the cut, overlap placement carries that crossfade
+  under either value: the incoming partner stays on its lane and the
+  crossfade grows by the window. The add refuses up front
+  (`TransitionDurationOutOfRange`, naming it) when the grown crossfade would
+  not fit either partner beside the window it plays on its other edge.
 - **An audio transition never moves picture.** An audio-only add or update
   whose placement would move a visual layer is refused
   (`AudioTransitionMovesPicture`). Removing an audio transition moves the

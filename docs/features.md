@@ -180,8 +180,9 @@ stays a gap. The duration is limited to what each clip has left beside the
 transition on its other edge; the timeline offers no cut past that. The add
 refuses when a moving clip is locked, when the moving clips reach the
 outgoing clip through a link, when a clip that stays crossfades into a moving
-one (that crossfade would break), or when a moving clip that plays a
-transition would land on another clip.
+one (that crossfade would break; the clips' own sound crossfade at the cut is
+carried instead, see below), or when a moving clip that plays a transition
+would land on another clip.
 
 Resizing a transition from its chip's left edge, the inspector or
 `update_transition`, and removing it, move the incoming clip with the same
@@ -195,8 +196,12 @@ or would land on another clip.
 Audio crossfades are separate transition records between Audio layers on one
 track. They use equal-power gains multiplied with the layer's own fades and gain.
 When linked audio meets at a visual cut, adding the visual transition also adds
-the audio crossfade unless `audio: "none"` is selected. Audio transitions do not
-move picture and are not drawn as visual transition chips (ADR 0177).
+the audio crossfade unless `audio: "none"` is selected. When their sound already
+crossfades at the cut, moving the incoming clip keeps that crossfade and
+lengthens it by the visual transition's duration, with `audio: "none"` too; the
+add refuses when the longer crossfade would not fit either sound clip. Audio
+transitions do not move picture and are not drawn as visual transition chips
+(ADR 0177).
 
 ## Editing never moves the playhead
 

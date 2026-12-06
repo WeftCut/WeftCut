@@ -1635,12 +1635,82 @@ describe('overlap placement moves the incoming clip with what its transitions an
     })
   })
 
-  it('a crossfade into a run member from outside the run refuses: the sound already crossfading at the cut', () => {
-    const { p, gen, spent, v1, v2, a1, a2 } = linkedCut()
+  it('the sound already crossfading at the cut is carried: it stays on its lanes and grows by the picture window', () => {
+    const { p, gen, v1, v2, a1, a2 } = linkedCut()
     const fade = applyAddTransition(p, gen, a1, a2, 500_000, CROSSFADE, 'extend').id // a1's tail runs over a2 to 2.5 s
+    const lanes = [v1, v2, a1, a2].map((id) => trackOf(p, id))
+    const { actor, logged } = loggingActor(p, gen)
+    const before = actor.snapshot()
+    const id = addVia(actor, v1, v2, M)
+    const after = actor.snapshot()
+    expect(transitionIds(after)).toEqual([fade, id].sort())
+    expect(root(after).transitions.find((t) => t.id === fade)).toMatchObject({ from_layer: a1, to_layer: a2, duration_us: 500_000 + M, extended_us: 500_000 })
+    expect([v1, v2, a1, a2].map((l) => span(after, l))).toEqual([[0, 2 * M], [M, 3 * M], [0, 2_500_000], [M, 3 * M]])
+    expect([v1, v2, a1, a2].map((l) => trackOf(after, l))).toEqual(lanes)
+    expect(logged.filter((e) => e.details?.kind === 'TransitionPlacementBounce')).toEqual([])
+    expect(reconcileDrops(logged)).toEqual([])
+    expect(actor.dispatch('undo', {}).ok).toBe(true)
+    expect(actor.snapshot()).toEqual(before)
+  })
+
+  it("audio: 'none' carries the sound crossfade too: the incoming sound moves with its picture either way", () => {
+    const { p, gen, v1, v2, a1, a2 } = linkedCut()
+    const fade = applyAddTransition(p, gen, a1, a2, 500_000, CROSSFADE, 'extend').id
+    const { actor, logged } = loggingActor(p, gen)
+    const id = dispatchOk(actor, 'add_transition', { from: v1, to: v2, duration_us: M, audio: 'none' }) as string
+    const after = actor.snapshot()
+    expect(transitionIds(after)).toEqual([fade, id].sort())
+    expect(root(after).transitions.find((t) => t.id === fade)).toMatchObject({ duration_us: 500_000 + M, extended_us: 500_000 })
+    expect(trackOf(after, a2)).toBe(trackOf(p, a2))
+    expect(reconcileDrops(logged)).toEqual([])
+  })
+
+  it('at 30000/1001 the carried sound crossfade may take the whole incoming sound clip, counted in frames', () => {
+    const fps = { num: 30_000, den: 1001 }
+    const fr = (i: number) => timeUsAtFrame(i, fps.num, fps.den)
+    const { p, gen, v1, v2, a1, a2 } = linkedCut(fps, 61) // a2 is [61, 122]
+    const fade = applyAddTransition(p, gen, a1, a2, fr(112) - fr(61), CROSSFADE, 'extend').id // a1 ends on 112
+    // 10 frames move a2 to [51, 112], the crossfade then covers all 61 of its
+    // frames, and that clip is a microsecond longer there than where it stands.
+    expect(fr(112) - fr(51)).not.toBe(fr(122) - fr(61))
+    const { actor, logged } = loggingActor(p, gen)
+    addVia(actor, v1, v2, fr(61) - fr(51))
+    const after = actor.snapshot()
+    expect(reconcileDrops(logged)).toEqual([])
+    expect(span(after, a2)).toEqual([fr(51), fr(112)])
+    expect(root(after).transitions.find((t) => t.id === fade)).toMatchObject({ duration_us: fr(112) - fr(51), extended_us: fr(112) - fr(61) })
+  })
+
+  it('a sound crossfade the picture window would grow past its sound clip refuses up front, naming it', () => {
+    const { p, gen, spent, v1, v2, a1, a2 } = linkedCut() // a2 is 2 s long
+    const fade = applyAddTransition(p, gen, a1, a2, 1_500_000, CROSSFADE, 'extend').id // a1's tail runs to 3.5 s
+    // 1 s would need a 2.5 s crossfade over a 2 s clip.
     expect(refusedCleanly(p, spent, () => applyAddTransition(p, gen, v1, v2, M, CROSSFADE))).toEqual({
-      error: 'ValidationFailed', detail: { rule: 'TransitionDurationMismatch', transition: fade, duration: 500_000, overlap: 1_500_000 },
+      error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: fade, duration: 2_500_000 },
     })
+    // At 30000/1001 one frame past the whole clip refuses too.
+    const fps = { num: 30_000, den: 1001 }
+    const fr = (i: number) => timeUsAtFrame(i, fps.num, fps.den)
+    const f = linkedCut(fps, 61)
+    const fadeF = applyAddTransition(f.p, f.gen, f.a1, f.a2, fr(112) - fr(61), CROSSFADE, 'extend').id
+    expect(refusedCleanly(f.p, f.spent, () => applyAddTransition(f.p, f.gen, f.v1, f.v2, fr(61) - fr(50), CROSSFADE))).toEqual({
+      error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: fadeF, duration: fr(112) - fr(50) },
+    })
+  })
+
+  it('a carried sound crossfade stops at the crossfade its outgoing sound clip already plays in', () => {
+    const { p, gen, spent, v, a } = linkedChain()
+    applyAddTransition(p, gen, a[0], a[1], M, CROSSFADE, 'extend') // a[0] → [0, 3 s]
+    const fade = applyAddTransition(p, gen, a[1], a[2], 500_000, CROSSFADE, 'extend').id // a[1] → [2 s, 4.5 s]
+    // a[1] has 1.5 s beside its incoming crossfade; 1.5 s more would need 2 s.
+    expect(refusedCleanly(p, spent, () => applyAddTransition(p, gen, v[1], v[2], 1_500_000, CROSSFADE))).toEqual({
+      error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: fade, duration: 2 * M },
+    })
+    const { actor, logged } = loggingActor(p, gen)
+    addVia(actor, v[1], v[2], M)
+    expect(reconcileDrops(logged)).toEqual([])
+    expect(span(actor.snapshot(), a[2])).toEqual([3 * M, 5 * M]) // flush on a[0]'s end
+    expect(root(actor.snapshot()).transitions.find((t) => t.id === fade)).toMatchObject({ duration_us: 1_500_000, extended_us: 500_000 })
   })
 
   it("a crossfade into a run member from outside the run refuses: unlinked music fading into the next clip's sound", () => {
