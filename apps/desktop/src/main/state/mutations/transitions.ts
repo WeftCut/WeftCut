@@ -529,7 +529,10 @@ export function applyAddTransition(
           throw new CommandFailure({ error: 'TransitionInsufficientHandle', layer: partners.from.id, available_us: audioAvailable })
         if (durUs > roomForWindowUs(c.transitions, partners.to, 'out'))
           throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: null, duration: durUs } })
+        // The new crossfade plays into the incoming partner too, and commit
+        // refuses any change to a locked layer's transitions.
         checkLinkLock(c, fromLayer, [partners.from.id])
+        checkLinkLock(c, toLayer, [partners.to.id])
         extendLayerTEnd(partners.from, durUs)
       }
       extendLayerTEnd(fromLayerObj, durUs)

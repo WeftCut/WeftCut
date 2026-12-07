@@ -416,6 +416,13 @@ describe('linked audio transitions follow their visual transition', () => {
     expect(p).toEqual(before)
     expect(spent()).toBe(ids)
   })
+  it('a locked incoming audio partner refuses a linked extend before any id, as the overlap placement does', () => {
+    const { p, gen, spent, v1, v2, a2 } = linkedCut()
+    layerOf(p, a2).locked = true
+    const lockedPartner = { error: 'LinkLockedMember', link: 'l2', locked_layer: a2, touched: v2 }
+    for (const placement of ['extend', 'overlap'] as const)
+      expect(refusedCleanly(p, spent, () => applyAddTransition(p, gen, v1, v2, 1_000_000, CROSSFADE, placement))).toEqual(lockedPartner)
+  })
   it("audio: 'none' leaves the partners unpaired, and the incoming audio bounces as before", () => {
     const { p, gen, v1, v2, a2 } = linkedCut()
     const { bounces } = applyAddTransition(p, gen, v1, v2, 1_000_000, CROSSFADE, 'overlap', 'none')
