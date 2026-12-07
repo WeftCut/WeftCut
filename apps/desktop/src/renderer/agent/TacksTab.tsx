@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowDown, Check, CheckCheck, ChevronDown, ChevronRight, LocateFixed, Mail, MailCheck, Plus, RotateCcw, X } from 'lucide-react'
 import { TACK_BODY_LIMIT, tackMark, type TackReply, type TackView } from '../../shared/agent-activity'
@@ -49,7 +49,7 @@ function Message({ author, body, client, seen, grouped }: Pick<TackReply, 'autho
 
 /** The user's next message on a tack. A draft per row, kept while the row is
  *  mounted; Ctrl/Cmd+Enter sends. A refused send keeps the draft. */
-function ReplyBox({ id, onSent }: { id: string; onSent: () => void }) {
+function ReplyBox({ id, onSent, leadingAction }: { id: string; onSent: () => void; leadingAction?: ReactNode }) {
   const { t } = useTranslation()
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
@@ -67,7 +67,10 @@ function ReplyBox({ id, onSent }: { id: string; onSent: () => void }) {
     <textarea className="app-input" data-testid="tack-reply-text" rows={2} value={text} maxLength={TACK_BODY_LIMIT}
       placeholder={t('tacks.reply_placeholder')} aria-label={t('tacks.reply')} onChange={e => setText(e.target.value)}
       onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send() } }} />
-    <button type="button" disabled={!canSend} onClick={() => void send()}>{t('tacks.reply_send')}</button>
+    <div className="agent-tack-reply-actions">
+      {leadingAction}
+      <button type="button" className="agent-tack-reply-send" disabled={!canSend} onClick={() => void send()}>{t('tacks.reply_send')}</button>
+    </div>
   </div>
 }
 
@@ -77,7 +80,7 @@ const THREAD_BOTTOM_SLOP_PX = 16
  *  message, stays pinned as new messages arrive while at the bottom (and always
  *  jumps to the bottom when the user sends), and floats a Back-to-latest pill
  *  while scrolled up. */
-function TackConversation({ tack }: { tack: TackView }) {
+function TackConversation({ tack, leadingAction }: { tack: TackView; leadingAction?: ReactNode }) {
   const { t } = useTranslation()
   const threadRef = useRef<HTMLOListElement>(null)
   const followingRef = useRef(true)
@@ -143,7 +146,7 @@ function TackConversation({ tack }: { tack: TackView }) {
       {!atBottom && <button type="button" className="agent-latest agent-tack-latest" data-testid="tack-thread-latest" onClick={jumpToLatest}>
         <AppIcon icon={ArrowDown} size="caption" aria-hidden />{t('agent_panel.latest')}</button>}
     </div>
-    <ReplyBox id={tack.id} onSent={jumpToLatest} />
+    <ReplyBox id={tack.id} onSent={jumpToLatest} leadingAction={leadingAction} />
   </>
 }
 
@@ -240,14 +243,14 @@ export function TacksTab({ editor }: { editor: boolean }) {
           onClick={() => void setTackStatus([x.id], 'open')}><AppIcon icon={RotateCcw} size="body" /></button>}
       </div>
       {open && <div className="agent-activity-details agent-tack-details">
-        <TackConversation tack={x} />
-        {(x.kind !== null || x.client !== null || why) && <dl>
-          {x.kind !== null && <><dt>{t('tacks.kind')}</dt><dd>{t(`tacks.kind_${x.kind}`)}</dd></>}
-          {x.client !== null && <><dt>{t('agent_panel.client')}</dt><dd>{x.client}</dd></>}
-          {why && <><dt>{t('tacks.place')}</dt><dd>{why}</dd></>}</dl>}
-        <div className="agent-tack-details-foot">
-          <button type="button" disabled={reason !== null} title={why ?? t('tacks.convert_hint')} onClick={() => void convertTackToMarker(x)}>{t('tacks.convert')}</button>
-        </div>
+        <TackConversation
+          tack={x}
+          leadingAction={
+            <button type="button" className="agent-tack-convert" disabled={reason !== null} title={why ?? t('tacks.convert_hint')}
+              onClick={() => void convertTackToMarker(x)}>{t('tacks.convert')}</button>
+          }
+        />
+        {why && <p className="agent-tack-unplaced-note">{why}</p>}
       </div>}
     </article>
   }
