@@ -21,6 +21,7 @@ use std::ptr;
 
 use crate::color::Matrix;
 use crate::media_time::{frame_ends_by, source_us_to_ticks_floor, ticks_to_source_us, ticks_to_us};
+use crate::seek_retry::SeekRetry;
 
 // FF_THREAD_FRAME (1) / FF_THREAD_SLICE (2) from libavcodec/avcodec.h. Literals,
 // not ffs:: symbols: ffmpeg-sys-next does not re-export these #define flags
@@ -893,10 +894,11 @@ impl SwVideoStream {
         }
     }
 
-    /// Seek to the keyframe at or before target_us, flush the decoder, and arm
-    /// forward decode. AVSEEK_FLAG_BACKWARD lands on a key packet <= target.
-    /// ProRes is intra-frame, so a single decode after seek yields the target.
-    pub fn seek(&mut self, target_us: i64) -> Result<(), String> {
+    /// Seek toward the keyframe at or before target_us, flush the decoder, and
+    /// arm forward decode. Only indexed containers land at or before the
+    /// target every time; a walk that needs that goes through
+    /// [`SwVideoStream::seek_at_or_before`].
+    fn seek(&mut self, target_us: i64) -> Result<(), String> {
         let ts = source_us_to_ticks_floor(target_us, self.time_base, self.start_pts_us);
         unsafe {
             let ret = ffs::av_seek_frame(
@@ -914,10 +916,35 @@ impl SwVideoStream {
         }
         self.eof_sent = false;
         // A new seek anchor must always yield its first decoded candidate.
-        // Besides deterministic scrub, robust_seek_and_probe depends on seeing
-        // that candidate to detect an approximate-seek overshoot.
+        // Besides deterministic scrub, `seek_at_or_before` judges the landing
+        // by that candidate.
         self.output_cadence.reset();
         Ok(())
+    }
+
+    /// Seek so the walk to `target_us` starts at or before it ([`SeekRetry`])
+    /// and return the first frame decoded there, the walk's first candidate.
+    /// `None` when not even the stream's start yields a frame, or when
+    /// `cancelled` turns true between two attempts (the caller tells them
+    /// apart by its own flag).
+    pub fn seek_at_or_before(
+        &mut self,
+        target_us: i64,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<SwFrame>, String> {
+        let mut retry = SeekRetry::new(target_us);
+        loop {
+            if cancelled() {
+                return Ok(None);
+            }
+            let at = retry.seek_us();
+            self.seek(at)
+                .map_err(|e| format!("seek to {at}us failed: {e}"))?;
+            let landing = self.next_frame()?;
+            if !retry.retry(landing.as_ref().map(|f| f.pts_us)) {
+                return Ok(landing);
+            }
+        }
     }
 
     /// Decode one frame and return its RAW pixel format — the hardware surface
@@ -1229,6 +1256,36 @@ fn extract_i420p10_planes(frame: &VideoFrame) -> Vec<u8> {
 /// Synthetic frames, deliberately: swscale's cost is per-pixel and
 /// content-independent, so a real decode would only add noise and a fixture
 /// dependency. What matters is (src pix_fmt × src size × dst size × flags).
+/// Fixtures without an index, where a seek can land after its target or at
+/// EOF, 25 fps with GOP 12 and two B-frames: H.264 in MPEG-TS and MPEG-2 in
+/// MPEG-PS, made from `ffmpeg -f lavfi -i testsrc2=size=192x144:rate=25:duration=2`
+/// with `-c:v libx264 -pix_fmt yuv420p -g 12 -bf 2 -x264-params scenecut=0
+/// -f mpegts` and `-c:v mpeg2video -q:v 4 -g 12 -bf 2 -f mpeg`. Both start at
+/// a whole microsecond, where a seek to the start lands inside the first GOP.
+#[cfg(test)]
+pub(crate) const TS_25: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/tiny_h264_25.ts"
+);
+#[cfg(test)]
+pub(crate) const PS_25: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/tiny_mpeg2_25.mpg"
+);
+
+/// Every frame of `path` as `(pts, dur)`, read from the open with no seek: the
+/// stream as its first packet starts it.
+#[cfg(test)]
+pub(crate) fn read_through(path: &str) -> Vec<(i64, i64)> {
+    let mut s = SwVideoStream::open(path).expect("open");
+    let mut frames = Vec::new();
+    while let Some(f) = s.next_frame().expect("decode") {
+        frames.push((f.pts_us, f.dur_us));
+    }
+    assert!(!frames.is_empty(), "{path} has no frame");
+    frames
+}
+
 #[cfg(test)]
 mod scale_bench {
     use super::{extract_nv12_planes, Flags, OutScale, Pixel, SwsContext, VideoFrame};
@@ -2283,5 +2340,55 @@ mod tests {
             luma_varies,
             "decoded luma is uniform — black/garbage frames"
         );
+    }
+
+    const MPEG2: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny_mpeg2.mpg");
+
+    #[test]
+    fn a_seek_to_the_start_lands_on_the_first_frame() {
+        for path in [super::TS_25, super::PS_25, MPEG2] {
+            let first = super::read_through(path)[0];
+            let mut s = SwVideoStream::open(path).unwrap();
+            let landing = s.seek_at_or_before(0, || false).unwrap().expect("a frame");
+            assert_eq!((landing.pts_us, landing.dur_us), first, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_target_before_the_start_lands_on_the_first_frame() {
+        // The seek goes before the start of every container, indexed or not.
+        let prores = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/tiny_prores.mov"
+        );
+        let h264 = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny_h264.mp4");
+        for path in [super::TS_25, prores, h264] {
+            let first = super::read_through(path)[0];
+            let mut s = SwVideoStream::open(path).unwrap();
+            let landing = s
+                .seek_at_or_before(-40_000, || false)
+                .unwrap()
+                .expect("a frame");
+            assert_eq!(landing.pts_us, first.0, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_seek_into_an_index_less_stream_lands_at_or_before_every_target() {
+        // Inside every frame, at the end of the last one, and past it.
+        for path in [super::TS_25, super::PS_25, MPEG2] {
+            let frames = super::read_through(path);
+            let &(last, last_dur) = frames.last().unwrap();
+            let mut targets: Vec<i64> = frames.iter().map(|&(p, d)| p + d / 2).collect();
+            targets.extend([last + last_dur, last + 500_000, last + 5_000_000]);
+            let mut s = SwVideoStream::open(path).unwrap();
+            for t in targets {
+                let landing = s.seek_at_or_before(t, || false).unwrap().map(|f| f.pts_us);
+                assert!(
+                    landing.is_some_and(|p| p <= t),
+                    "{path}: the seek to {t} landed at {landing:?}"
+                );
+            }
+        }
     }
 }

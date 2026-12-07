@@ -66,15 +66,6 @@ const WORK_SLICE: Duration = Duration::from_millis(8);
 /// How long a yielded request waits for a newer command before it resumes.
 const RESUME_POLL: Duration = Duration::from_millis(1);
 
-/// Largest number of backward re-seek attempts when a container's seek overshoots
-/// the target. Index-less MPEG-PS/TS estimate the seek byte-offset and can land
-/// AFTER the requested time; each retry steps the target back by a growing margin.
-/// The final fallback (seek target 0) decodes from the start — always correct.
-const MAX_SEEK_RETRIES: u32 = 6;
-/// Initial backward step when re-seeking after an overshoot; doubles each retry.
-/// ~1 s clears a typical (≤1 s) GOP overshoot in a single retry.
-const SEEK_RETRY_MARGIN_US: i64 = 1_000_000;
-
 /// Frames a session may have in flight: emitted, not yet released by the
 /// renderer. A lease covers native -> napi -> IPC -> renderer acceptance; the
 /// frame cache has its own budget. The session cursor holds at most two more
@@ -269,51 +260,6 @@ fn finish_at_end(
     end(session, ctx);
 }
 
-/// Robustly seek to a keyframe at/before `target_us` and return the first frame
-/// decoded there — the initial candidate for the forward scan.
-///
-/// ffmpeg's BACKWARD seek is only approximate on index-less containers
-/// (MPEG-PS/TS): it estimates a byte offset and can overshoot, landing AFTER the
-/// target. Probe the first decoded frame; if it is past the target, re-seek
-/// earlier with a growing margin until it lands at/before (or we reach the file
-/// start, always a valid at-or-before landing). Indexed containers (MOV/MP4) land
-/// correctly on the first try — zero retries. Mirrors `export_sw`'s
-/// `robust_seek_and_probe`, which also retries a landing at EOF.
-///
-/// `Ok(None)` = the seek landed at EOF. Returns early with `Ok(None)` on
-/// cancel too; the caller checks the flag itself before emitting anything.
-fn robust_seek_and_probe(
-    stream: &mut SwVideoStream,
-    target_us: i64,
-    ctx: &SessionCtx,
-) -> Result<Option<SwFrame>, String> {
-    let mut seek_target = target_us;
-    let mut margin = SEEK_RETRY_MARGIN_US;
-    let mut attempt = 0u32;
-    loop {
-        // Teardown preempts: each attempt is itself a seek + a decode probe.
-        if ctx.cancelled() {
-            return Ok(None);
-        }
-        stream
-            .seek(seek_target)
-            .map_err(|e| format!("seek to {seek_target}us failed: {e}"))?;
-        match stream.next_frame()? {
-            Some(f) => {
-                if f.pts_us > target_us && seek_target > 0 && attempt < MAX_SEEK_RETRIES {
-                    // Overshoot — step the seek target back and retry.
-                    seek_target = (target_us - margin).max(0);
-                    margin = margin.saturating_mul(2);
-                    attempt += 1;
-                    continue;
-                }
-                return Ok(Some(f)); // landed at/before target (or can't retry further)
-            }
-            None => return Ok(None),
-        }
-    }
-}
-
 /// Service one request: make sure everything from `target_us` to
 /// `target_us + LOOKAHEAD_HORIZON_US` has been sent, decoding only what is not
 /// already delivered.
@@ -375,7 +321,7 @@ fn serve_request(
     }
 
     if !forward {
-        match robust_seek_and_probe(stream, target_us, ctx) {
+        match stream.seek_at_or_before(target_us, || ctx.cancelled()) {
             Ok(Some(f)) => {
                 cursor.frontier_us = f.pts_us;
                 cursor.pending = Some(f);
@@ -386,9 +332,8 @@ fn serve_request(
                 if ctx.cancelled() {
                     return;
                 }
-                // No frame was decoded, so none is owed: an index-less
-                // container (MPEG-PS/TS) whose seek overshoots its last frame
-                // answers such a target with the End alone.
+                // Not even the stream's start decodes a frame: none is owed,
+                // and the End answers alone.
                 cursor.pending = None;
                 cursor.ended = true;
                 // The frontier must track the requested target on an EOF
@@ -1506,5 +1451,47 @@ mod tests {
         );
         // A new id re-seeks: request 8 starts again at its own target.
         assert_eq!(frames(&log)[split].pts, 250_000);
+    }
+
+    #[test]
+    fn an_index_less_file_shows_its_start_its_tail_and_its_last_frame_past_the_end() {
+        // A seek into MPEG-TS can land after its target, or at EOF near the
+        // end; a seek to the start can land inside the first GOP.
+        use crate::preview_sw::decoder::{read_through, TS_25};
+        let frames = read_through(TS_25);
+        let all: Vec<i64> = frames.iter().map(|f| f.0).collect();
+        let &(last, last_dur) = frames.last().unwrap();
+        let s = Arc::new(PreviewSessions::new());
+
+        let log = open_keeping_up(&s, "start", TS_25);
+        s.fill_from("start", 0, 1).unwrap();
+        assert!(wait_for(|| !pts(&log).is_empty()), "no frame for the start");
+        s.close("start").unwrap();
+        assert_eq!(pts(&log)[0], all[0], "the first frame for the start");
+
+        let tail = &all[all.len() - 3..];
+        let cases = [
+            (
+                tail[0] + 1,
+                tail.iter()
+                    .map(|&p| Some(p))
+                    .chain([None])
+                    .collect::<Vec<_>>(),
+            ),
+            (last + last_dur / 2, vec![Some(last), None]),
+            (last + 500_000, vec![Some(last), None]),
+        ];
+        for (i, (t, want)) in cases.into_iter().enumerate() {
+            let id = format!("tail{i}");
+            let log = open_keeping_up(&s, &id, TS_25);
+            s.fill_from(&id, t, 1).unwrap();
+            assert!(
+                wait_for(|| ends(&log) == 1),
+                "no end for {t}: {:?}",
+                log.lock().unwrap()
+            );
+            s.close(&id).unwrap();
+            assert_eq!(order(&log), want, "target {t}");
+        }
     }
 }

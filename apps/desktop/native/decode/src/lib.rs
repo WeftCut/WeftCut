@@ -13,5 +13,6 @@ mod media_time;
 mod preview_gpu;
 mod preview_sw;
 mod recover;
+mod seek_retry;
 #[cfg(test)]
 mod test_wait;
