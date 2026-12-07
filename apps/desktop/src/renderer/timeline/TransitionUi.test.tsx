@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "../i18n"; // initialize i18next so t(key) resolves in chrome
-import type { LayerSummary, TrackSummary, TransitionSummary } from "../ipc";
+import type { LayerSummary, LinkSummary, TrackSummary, TransitionSummary } from "../ipc";
 import { useAppSettingsStore } from "../settings/appSettingsStore";
 import { Timeline } from "./Timeline";
 import {
@@ -115,13 +115,14 @@ const transition: TransitionSummary = {
 function renderTimeline(overrides: {
   tracks?: TrackSummary[];
   transitions?: TransitionSummary[];
+  links?: LinkSummary[];
   onMutated?: () => Promise<void>;
 }) {
   return render(
     <Timeline
       compositionId={null}
       tracks={overrides.tracks ?? [makeTrack([layerA, layerB])]}
-      links={[]}
+      links={overrides.links ?? []}
       {...(overrides.transitions ? { transitions: overrides.transitions } : {})}
       durationUs={5_000_000}
       keybindings={{}}
@@ -431,6 +432,62 @@ describe("chip two-edge drag (spec D6)", () => {
         durationUs: 1_000_000,
         extendedUs: 500_000,
       });
+    });
+  });
+
+  it("both edges stop where the sound crossfade the transition carries runs out of room", async () => {
+    // v1 | v2 with their sound a1 | a2 crossfading over 1 s, half of a2: the
+    // picture window [1.5M, 2.0M] at 80 px/s is chip left 120px. Growing the
+    // window grows the crossfade by as much, so each edge may move out 1 s,
+    // short of the picture's own room (v1's start, v2's end).
+    const video = (id: string, tStartUs: number, tEndUs: number): LayerSummary => ({
+      ...colorLayer(id, id, tStartUs, tEndUs),
+      kind: "VideoClip",
+      params: {
+        kind: "VideoClip", media_id: "media-1", media_label: "clip.mov", src_in_us: 0, src_out_us: tEndUs - tStartUs,
+        x: { mode: "Static", value: 0 }, y: { mode: "Static", value: 0 },
+        scale_x: { mode: "Static", value: 1 }, scale_y: { mode: "Static", value: 1 }, scale_linked: true,
+        rotation_deg: { mode: "Static", value: 0 }, anchor_x: { mode: "Static", value: 0.5 }, anchor_y: { mode: "Static", value: 0.5 },
+        opacity: { mode: "Static", value: 1 }, speed: 1, flip_h: false, flip_v: false, fade_in_us: 0, fade_out_us: 0,
+      },
+    } as LayerSummary);
+    const sound = (id: string, tStartUs: number, tEndUs: number): LayerSummary => ({
+      ...colorLayer(id, id, tStartUs, tEndUs),
+      kind: "Audio",
+      params: {
+        kind: "Audio", media_id: "media-1", media_label: "clip.mov", src_in_us: 0, src_out_us: tEndUs - tStartUs,
+        gain_db: { mode: "Static", value: 0 }, pan: { mode: "Static", value: 0 },
+        fade_in_us: 0, fade_out_us: 0, mute: false, role: "dialogue",
+      },
+    } as LayerSummary);
+    const fade = (id: string, from: string, to: string, durationUs: number, extendedUs: number): TransitionSummary => ({
+      id, from_layer: from, to_layer: to, duration_us: durationUs, kind: { kind: "Crossfade" }, extended_us: extendedUs,
+    });
+    const soundTrack: TrackSummary = { ...makeTrack([sound("a1", 0, 2_500_000), sound("a2", 1_500_000, 3_500_000)]), id: "track-2", kind: "Audio" };
+    const { container } = renderTimeline({
+      tracks: [makeTrack([video("v1", 0, 2_000_000), video("v2", 1_500_000, 3_500_000)]), soundTrack],
+      transitions: [fade("tr-1", "v1", "v2", 500_000, 0), fade("tr-sound", "a1", "a2", 1_000_000, 500_000)],
+      links: [{ id: "l1", layer_ids: ["v1", "a1"] }, { id: "l2", layer_ids: ["v2", "a2"] }],
+    });
+    const chip = container.querySelector('[data-transition-id="tr-1"]') as HTMLElement;
+    const edge = (side: "left" | "right") =>
+      chip.querySelector(`[data-testid="transition-chip-edge-${side}"]`) as HTMLElement;
+
+    fireEvent.pointerDown(edge("left"), { button: 0, clientX: 120 });
+    fireEvent.pointerMove(window, { clientX: -400, clientY: 30 });
+    expect(chip.style.left).toBe("40px"); // 0.5M: a2 would start there, the crossfade all of a2
+    fireEvent.pointerUp(window, { clientX: -400, clientY: 30 });
+    await waitFor(() => {
+      expect(ipcMocks.updateTransition).toHaveBeenCalledWith({ transitionId: "tr-1", durationUs: 1_500_000, extendedUs: 0 });
+    });
+
+    ipcMocks.updateTransition.mockClear();
+    fireEvent.pointerDown(edge("right"), { button: 0, clientX: 160 });
+    fireEvent.pointerMove(window, { clientX: 1000, clientY: 30 });
+    fireEvent.pointerUp(window, { clientX: 1000, clientY: 30 });
+    await waitFor(() => {
+      // R = 3.0M: a1's tail would end on a2's end.
+      expect(ipcMocks.updateTransition).toHaveBeenCalledWith({ transitionId: "tr-1", durationUs: 1_500_000, extendedUs: 1_000_000 });
     });
   });
 

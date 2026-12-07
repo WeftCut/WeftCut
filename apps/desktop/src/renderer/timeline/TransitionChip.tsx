@@ -146,6 +146,7 @@ export function TransitionChip({
                 // only what that window leaves.
                 bEndUs: chip.rightLimitUs,
                 extendedUs: chip.transition.extended_us,
+                soundRoomFrames: chip.soundRoomFrames.left,
                 fpsNum,
                 fpsDen,
               })
@@ -155,6 +156,7 @@ export function TransitionChip({
                 bEndUs: chip.rightLimitUs,
                 aEndUs,
                 tailHandleUs: tailUs,
+                soundRoomFrames: chip.soundRoomFrames.right,
                 fpsNum,
                 fpsDen,
               });

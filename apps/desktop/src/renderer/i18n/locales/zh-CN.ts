@@ -1745,7 +1745,7 @@ const zhCN: Resources = {
     transition_duration_out_of_range:
       "转场不能长达 {{duration}}：这个切点两侧的片段没有这么多余量。",
     transition_duration_out_of_range_carried:
-      "转场不能长达 {{duration}}：这个切点的声音交叉溶解会随之加长同样的时长，而它两侧的声音片段没有这么多余量。",
+      "转场不能长达 {{duration}}：这个切点的声音交叉溶解会随之加长，而它两侧的声音片段没有这么多余量。",
     transition_duration_mismatch:
       "这会破坏转场“{{transition}}”：它的一个片段会移动而另一个不动。请先移除该转场。",
     transition_participants_share_link:

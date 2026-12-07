@@ -402,9 +402,10 @@ const VALIDATION_COPY: { [R in ValidationRule]: Spec<ValidationOf<R>> } = {
   // Reachable from the editor since a transition edit carries the incoming
   // clip's run (ADR 0048): a duration typed in the inspector that leaves no
   // room, and an edit that would move one clip of another transition. With
-  // `requested`, the add was refused for the sound crossfade it carries, whose
-  // own `duration` the user never asked for: the `_carried` context speaks of
-  // the asked-for window and names the crossfade as the cause.
+  // `requested`, the add or resize was refused for the sound crossfade it
+  // carries, whose own `duration` the user never asked for: the `_carried`
+  // context speaks of the asked-for window and names the crossfade as the
+  // cause.
   TransitionDurationOutOfRange: {
     tier: "curated",
     key: "errors.transition_duration_out_of_range",

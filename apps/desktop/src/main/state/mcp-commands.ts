@@ -1099,7 +1099,10 @@ function commandErrorArm(e: CommandError, tool?: string): McpToolErrorJson {
   // window, so the message leads with that and names the crossfade as why.
   if (e.error === 'ValidationFailed' && e.detail.rule === 'TransitionDurationOutOfRange' && e.detail.requested !== undefined) {
     const d = e.detail
-    return { code: 'invalid_params', message: `add_transition cannot open a window of duration_us ${d.requested}: the audio transition ${d.transition} already crossfades the linked sound at this cut, an overlap placement grows it by the window, and at ${d.duration} µs it would not fit its Audio layers beside the transitions they play on their other edges. Nothing was changed. Send a shorter duration_us, or shorten or delete that audio transition (update_transition / delete_transition) and retry.`, data: {
+    const edit = tool === 'update_transition'
+      ? `update_transition cannot resize the window to duration_us ${d.requested}: the audio transition ${d.transition} crossfades the linked sound at this cut and follows the window's edges`
+      : `add_transition cannot open a window of duration_us ${d.requested}: the audio transition ${d.transition} already crossfades the linked sound at this cut, an overlap placement grows it by the window`
+    return { code: 'invalid_params', message: `${edit}, and at ${d.duration} µs it would not fit its Audio layers beside the transitions they play on their other edges. Nothing was changed. Send a shorter duration_us, or shorten or delete that audio transition (update_transition / delete_transition) and retry.`, data: {
       error: 'ValidationFailed', rule: d.rule, transition: d.transition, duration: d.duration, requested: d.requested,
     } }
   }

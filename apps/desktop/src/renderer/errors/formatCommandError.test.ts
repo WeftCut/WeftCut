@@ -133,7 +133,7 @@ describe("formatCommandError — curated tier", () => {
     });
     expect(out.i18n_key).toBe("errors.transition_duration_out_of_range");
     expect(out.message).toBe(
-      "The transition can't be 1.00s long: the sound crossfade at this cut grows by as much, and its sound clips don't have that much room.",
+      "The transition can't be 1.00s long: the sound crossfade at this cut grows with it, and its sound clips don't have that much room.",
     );
     const plain = formatCommandError({
       error: "ValidationFailed",

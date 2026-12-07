@@ -1,7 +1,7 @@
 // How long a new transition window may be, read by the transition edits
-// (main/state/mutations/transitions.ts) and the timeline's cut gate
-// (renderer/timeline/transitions.ts), so the timeline offers no cut and no
-// duration the add refuses. Structural types: a model `Layer`/`Transition` and
+// (main/state/mutations/transitions.ts) and the timeline's cut gate and
+// transition chips (renderer/timeline/transitions.ts), so the timeline offers
+// no cut and no duration the edits refuse. Structural types: a model `Layer`/`Transition` and
 // a summary `LayerSummary`/`TransitionSummary` both fit.
 
 interface Span { id: string; t_start_us: number; t_end_us: number }
@@ -41,12 +41,22 @@ export function windowRoomFrames(transitions: readonly TransitionWindow[], from:
   return Math.min(fromRoom, toRoom)
 }
 
-/** The most whole frames an overlap add's picture window may take when the
- *  sound already crossfading at its cut is carried (ADR 0177): the incoming
- *  sound moves left with the picture and the outgoing sound stays, so the
- *  crossfade grows by the window and must still fit its two sound clips
- *  (windowRoomFrames, read for the crossfade). */
-export function carriedCrossfadeRoomFrames(transitions: readonly TransitionWindow[], crossfade: { from: Span; to: Span }, frameOf: FrameOf): number {
-  const endFrame = frameOf(crossfade.from.t_end_us)
+/** The most whole frames the incoming sound of a crossfade a picture edit
+ *  carries (ADR 0177) may move left with the incoming picture clip, while the
+ *  outgoing sound's end moves `endFrames` with the outgoing picture clip's (a
+ *  resize that borrows or returns tail; an add moves it none): the crossfade
+ *  grows by both and must still fit its two sound clips (windowRoomFrames,
+ *  read for the crossfade). Negative when the end's move alone overruns the
+ *  incoming sound's room (carriedCrossfadeTailRoomFrames). */
+export function carriedCrossfadeRoomFrames(transitions: readonly TransitionWindow[], crossfade: { from: Span; to: Span }, frameOf: FrameOf, endFrames = 0): number {
+  const endFrame = frameOf(crossfade.from.t_end_us) + endFrames
   return windowRoomFrames(transitions, crossfade.from, crossfade.to, endFrame, frameOf) - (endFrame - frameOf(crossfade.to.t_start_us))
+}
+
+/** The most whole frames the outgoing sound's end may move right while the
+ *  incoming sound stays: as far as the incoming sound's room
+ *  (roomForWindowUs), the `endFrames` past which carriedCrossfadeRoomFrames
+ *  turns negative. */
+export function carriedCrossfadeTailRoomFrames(transitions: readonly TransitionWindow[], crossfade: { from: Span; to: Span }, frameOf: FrameOf): number {
+  return frameOf(crossfade.to.t_start_us + roomForWindowUs(transitions, crossfade.to, 'out')) - frameOf(crossfade.from.t_end_us)
 }

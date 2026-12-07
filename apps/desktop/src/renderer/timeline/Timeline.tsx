@@ -211,6 +211,7 @@ import {
   CUT_CLICK_TOLERANCE_PX,
   defaultTransitionDurationUs,
   findCutNear,
+  type CutGateComposition,
   type TrackTransitionChip,
   type TransitionCut,
   type TransitionKindName,
@@ -497,6 +498,10 @@ export const Timeline = memo(function Timeline({
   });
 
   const linkByLayerId = useMemo(() => indexLinks(links), [links]);
+  const transitionComp = useMemo<CutGateComposition>(
+    () => ({ tracks, transitions, links, fps_num: fpsNum, fps_den: fpsDen }),
+    [tracks, transitions, links, fpsNum, fpsDen],
+  );
 
   // The derived A/V sync offset (R2-D7). Published to a store rather than threaded as
   // a prop so only the badged clip re-renders; `setAudioSyncOffsets` no-ops when the
@@ -2003,7 +2008,7 @@ export const Timeline = memo(function Timeline({
                         ? selectedGap
                         : null
                     }
-                    transitions={transitions}
+                    comp={transitionComp}
                     selectedTransitionId={selectedTransitionId}
                     linkByLayerId={linkByLayerId}
                     linkTabByLayerId={linkTabByLayerId}

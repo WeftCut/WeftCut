@@ -200,7 +200,9 @@ the audio crossfade unless `audio: "none"` is selected. When their sound already
 crossfades at the cut, moving the incoming clip keeps that crossfade and
 lengthens it by the visual transition's duration, with `audio: "none"` too; the
 add refuses when the longer crossfade would not fit either sound clip, and the
-timeline offers no cut for a duration the add would refuse this way. Audio
+timeline offers no cut for a duration the add would refuse this way. Resizing
+the visual transition moves the crossfade's edges with its own, under the same
+refusal, and the transition's edge drags stop where it would apply. Audio
 transitions do not move picture and are not drawn as visual transition chips
 (ADR 0177).
 
