@@ -121,9 +121,11 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-panel-tab-count { min-width: calc(16 * var(--ui-px)); padding: 0 calc(4 * var(--ui-px)); border-radius: 999px; background: color-mix(in srgb, var(--tack) 22%, transparent); color: var(--foreground); font-size: var(--font-size-micro); text-align: center; }
 /* The Tacks tab fills the rest of the panel, as the activity list does. */
 .agent-tacks { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.agent-tack-group-heading { display: flex; align-items: flex-start; gap: calc(4 * var(--ui-px)); }
+.agent-tack-group-heading { display: flex; align-items: center; gap: calc(6 * var(--ui-px)); padding-right: calc(6 * var(--ui-px)); border-radius: var(--radius-control); }
+.agent-tack-group-heading:hover { background: var(--hover-neutral); }
 .agent-tack-group-heading > .agent-work-heading { flex: 1; min-width: 0; }
-.agent-tack-group-action { margin-top: calc(2 * var(--ui-px)); gap: calc(4 * var(--ui-px)); font-size: var(--font-size-caption); border: 1px solid var(--border); flex: none; }
+.agent-activity-panel .agent-tack-group-heading > .agent-work-heading:hover:not(:disabled) { background: none; }
+.agent-tack-group-action { gap: calc(4 * var(--ui-px)); font-size: var(--font-size-caption); border: 1px solid var(--border); flex: none; }
 /* A group's resolved and dismissed tacks: lightly indented under the group
    without a box or background fill, keeping hierarchy clear and width intact. */
 .agent-tack-closed { margin: calc(4 * var(--ui-px)) 0 calc(2 * var(--ui-px)); padding-left: calc(10 * var(--ui-px)); }
