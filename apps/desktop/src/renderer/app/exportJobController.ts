@@ -20,7 +20,7 @@ export function jobFailureDetail(error: ExportJob['error'], t: TFunction): strin
     const names = motifs.map(m => t('export.failed_motif_item', { motif: m.motif_id, status: t(`motif_picker.status.${m.status}`) }));
     return t('export.failed_motif_unavailable', { count: motifs.length, motifs: names.join(t('export.list_separator')) });
   }
-  return error?.message ?? 'Export failed';
+  return error?.message ?? t('export.notify_failed_title');
 }
 
 /** Renderer adapter: readiness is announced only after all control listeners

@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { TFunction } from 'i18next';
-import { createExportJobController } from './exportJobController';
+import { createExportJobController, jobFailureDetail } from './exportJobController';
+import type { ExportJob } from '../../shared/exportJob';
 import i18n from '../i18n';
 
 const mock = vi.hoisted(() => ({
@@ -200,4 +201,15 @@ it('shows a Motif refusal in the UI language, not the agent-facing message', asy
     }));
     await c.dispose();
   }
+});
+
+// A job that failed without a message still names its failure in the UI
+// language: the panel's own title for a failed export.
+it('words a failure that carries no message in the UI language', () => {
+  for (const lng of ['en-US', 'zh-CN']) {
+    const t = i18n.getFixedT(lng);
+    expect(jobFailureDetail(undefined, t), lng).toBe(t('export.notify_failed_title'));
+    expect(jobFailureDetail({ code: 'encoder_failed' } as ExportJob['error'], t), lng).toBe(t('export.notify_failed_title'));
+  }
+  expect(i18n.getFixedT('zh-CN')('export.notify_failed_title')).not.toBe(i18n.getFixedT('en-US')('export.notify_failed_title'));
 });

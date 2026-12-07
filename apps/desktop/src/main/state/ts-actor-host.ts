@@ -352,6 +352,24 @@ function restorableDrafts(missing: readonly MissingMotif[]): string {
     " copying a draft's folder into the project's Motifs folder while the project is open restores that Motif"
 }
 
+/** `n` and the noun in the number `n` takes. */
+const counted = (n: number, one: string, other: string): string => `${n} ${n === 1 ? one : other}`
+
+/** The status-log lines a project open writes when it relinked, repaired or
+ *  upgraded what it read. These rows carry no `i18n_key`, so the English here
+ *  is what the status bar and the log show. */
+export const openReportMessage = {
+  relinked: (n: number) => `Relinked ${counted(n, 'media file', 'media files')} by content`,
+  missing: (n: number) => `${counted(n, 'media file', 'media files')} missing from the workspace`,
+  gridRepaired: (n: number) => `Repaired ${counted(n, 'timeline field', 'timeline fields')} on load`,
+  schemaUpgraded: (report: SchemaUpgradeReport) =>
+    `Project upgraded from schema v${report.from} to v${report.to}; the original is kept as ${report.backupFile}` +
+    (report.bakedPositions?.length ? `; ${counted(report.bakedPositions.length, 'clip', 'clips')} converted to frame-sampled position keys. Existing frame appearance is preserved; interpolation between samples and future retiming may differ.` : '') +
+    (report.missingMotifs?.length ? `; ${counted(report.missingMotifs.length, 'Motif', 'Motifs')} could not be copied into the project's Motifs folder: ${report.missingMotifs.map(m => m.id).join(', ')}` : '') +
+    restorableDrafts(report.missingMotifs ?? []) +
+    (report.missingMedia?.length ? `; ${counted(report.missingMedia.length, 'media file', 'media files')} could not be copied into the project folder: ${report.missingMedia.map(m => m.path).join(', ')}` : ''),
+}
+
 /** The renderer's project trust channels (router `MOTIF_CHANNELS`, ADR 0182).
  *  They change this machine's record, never the project. */
 const PROJECT_TRUST_CHANNELS = ['project_trust_summary', 'trust_project', 'untrust_project', 'dismiss_project_trust']
@@ -510,7 +528,7 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
           level: 'info',
           category: { kind: 'Project' },
           source: { kind: 'System' },
-          message: `Relinked ${report.healed.length} media file(s) by content`,
+          message: openReportMessage.relinked(report.healed.length),
           details: { kind: 'Relink', healed: report.healed },
         })
       }
@@ -519,7 +537,7 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
           level: 'warn',
           category: { kind: 'Project' },
           source: { kind: 'System' },
-          message: `${report.missing.length} media file(s) missing from the workspace`,
+          message: openReportMessage.missing(report.missing.length),
           details: { kind: 'Relink', missing: report.missing },
         })
       }
@@ -537,7 +555,7 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
         level: 'warn',
         category: { kind: 'Project' },
         source: { kind: 'System' },
-        message: `Repaired ${repairs.length} timeline field(s) on load`,
+        message: openReportMessage.gridRepaired(repairs.length),
         details: { kind: 'GridRepair', repairs: repairs.map((r) => ({ ...r })), summary: describeGridRepairs(repairs) },
       })
     } catch (err) { console.warn('[ts-actor-host] emitLog failed (grid repair)', err) }
@@ -552,11 +570,7 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
         level: 'warn',
         category: { kind: 'Project' },
         source: { kind: 'System' },
-        message: `Project upgraded from schema v${report.from} to v${report.to}; the original is kept as ${report.backupFile}` +
-          (report.bakedPositions?.length ? `; ${report.bakedPositions.length} clip(s) converted to frame-sampled position keys. Existing frame appearance is preserved; interpolation between samples and future retiming may differ.` : '') +
-          (report.missingMotifs?.length ? `; ${report.missingMotifs.length} Motif(s) could not be copied into the project's Motifs folder: ${report.missingMotifs.map(m => m.id).join(', ')}` : '') +
-          restorableDrafts(report.missingMotifs ?? []) +
-          (report.missingMedia?.length ? `; ${report.missingMedia.length} media file(s) could not be copied into the project folder: ${report.missingMedia.map(m => m.path).join(', ')}` : ''),
+        message: openReportMessage.schemaUpgraded(report),
         details: { kind: 'SchemaUpgrade', from: report.from, to: report.to, backup: report.backupFile,
           ...(report.bakedPositions?.length ? { bakedPositions: report.bakedPositions } : {}),
           ...(report.missingMotifs?.length ? { missingMotifs: report.missingMotifs } : {}),

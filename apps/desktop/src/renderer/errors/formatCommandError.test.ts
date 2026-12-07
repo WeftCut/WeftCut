@@ -378,14 +378,20 @@ describe("formatCommandError — curated tier", () => {
     seedStore();
     const current = { num: 30, den: 1 };
     const requested = { num: 60, den: 1 };
-    const live = formatCommandError({
+    const live = (layer_count: number) => formatCommandError({
       error: "FpsLockedByContent",
       current,
       requested,
-      layer_count: 3,
+      layer_count,
       locked_by: "current",
     });
-    expect(live.message).toContain("still holds 3 clip(s)");
+    expect(live(1).message).toContain("still holds 1 clip.");
+    expect(live(3).message).toContain("still holds 3 clips.");
+    // The translated row reads its args the same way.
+    for (const n of [1, 3]) {
+      const row = live(n);
+      expect(i18n.getFixedT("en-US")(row.i18n_key!, row.i18n_args ?? {})).toBe(row.message);
+    }
     const history = formatCommandError({
       error: "FpsLockedByContent",
       current,

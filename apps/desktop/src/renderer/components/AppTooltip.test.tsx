@@ -45,6 +45,31 @@ describe("AppTooltip", () => {
     expect(tip.querySelector("kbd")?.textContent).toBe("C");
   });
 
+  it("keeps a label's line breaks only for a tooltip that asks for them", () => {
+    // controls.css gives `.app-tooltip-multiline` `white-space: pre-line`;
+    // jsdom applies no stylesheet, so the class is what this can see.
+    render(
+      <AppTooltipGroup>
+        <AppTooltip label={"Optimizing\nWaiting for the decoder"} multiline data-testid="multi">
+          <button type="button" aria-label="Card">a</button>
+        </AppTooltip>
+      </AppTooltipGroup>,
+    );
+    hover(screen.getByRole("button"));
+    expect(screen.getByTestId("multi").classList.contains("app-tooltip-multiline")).toBe(true);
+    cleanup();
+
+    render(
+      <AppTooltipGroup>
+        <AppTooltip label="Blade tool" data-testid="single">
+          <button type="button" aria-label="Blade tool">b</button>
+        </AppTooltip>
+      </AppTooltipGroup>,
+    );
+    hover(screen.getByRole("button"));
+    expect(screen.getByTestId("single").classList.contains("app-tooltip-multiline")).toBe(false);
+  });
+
   it("draws no key cap for a control without a binding", () => {
     render(
       <AppTooltipGroup>

@@ -844,7 +844,7 @@ export function ExportSettingsDialog({ comp, durationUs, hasTenBitSource, onCanc
                 {decodeCounts && (
                   <p className={decodeCounts.proxy > 0 ? "settings-warn" : "settings-blurb"}>
                     {t("export_dialog.decode_summary", {
-                      originals: decodeCounts.originals,
+                      count: decodeCounts.originals,
                       proxy: decodeCounts.proxy,
                     })}
                   </p>

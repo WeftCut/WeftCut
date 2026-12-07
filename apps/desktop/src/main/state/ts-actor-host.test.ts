@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { mkdtempSync, existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, readdirSync, rmSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import nodePath from 'node:path'
-import { mapChangeEvent, createTsActorHost } from './ts-actor-host'
+import { mapChangeEvent, createTsActorHost, openReportMessage } from './ts-actor-host'
 import { PROJECT_FILE } from '../../shared/projectFile'
 import { UserMotifStore } from '../motif/store'
 import { composeMotifHtml } from '../../shared/motifs/catalog'
@@ -43,6 +43,30 @@ describe('mapChangeEvent', () => {
   it('maps an Agent ChangeEvent client through', () => {
     const out = mapChangeEvent({ op_id: 'op-2', actor: { kind: 'Agent', client: 'mcp' }, timestamp: 't', summary: 's', affected: [], new_snapshot: {} as never, diff_hint: { kind: 'Coarse' } })
     expect(out.actor_kind).toBe('agent'); expect(out.client).toBe('mcp')
+  })
+})
+
+describe('openReportMessage', () => {
+  const upgrade = { from: 7, to: 8, backupFile: 'project.v7.wcpr' }
+  const baked = (n: number) => Array.from({ length: n }, (_, i) => ({ compositionId: 'c', layerId: `L${i}`, samples: 2, previousMode: 'XY' as const }))
+  const motifs = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `m${i}` }))
+  const files = (n: number) => Array.from({ length: n }, (_, i) => ({ path: `/home/u/f${i}.mp4`, diagnostic: 'ENOENT' }))
+
+  it('names one of a thing in the singular and more in the plural', () => {
+    expect(openReportMessage.relinked(1)).toBe('Relinked 1 media file by content')
+    expect(openReportMessage.relinked(2)).toBe('Relinked 2 media files by content')
+    expect(openReportMessage.missing(1)).toBe('1 media file missing from the workspace')
+    expect(openReportMessage.missing(2)).toBe('2 media files missing from the workspace')
+    expect(openReportMessage.gridRepaired(1)).toBe('Repaired 1 timeline field on load')
+    expect(openReportMessage.gridRepaired(2)).toBe('Repaired 2 timeline fields on load')
+    const one = openReportMessage.schemaUpgraded({ ...upgrade, bakedPositions: baked(1), missingMotifs: motifs(1), missingMedia: files(1) })
+    expect(one).toContain('; 1 clip converted to frame-sampled position keys.')
+    expect(one).toContain('; 1 Motif could not be copied')
+    expect(one).toContain('; 1 media file could not be copied')
+    const two = openReportMessage.schemaUpgraded({ ...upgrade, bakedPositions: baked(2), missingMotifs: motifs(2), missingMedia: files(2) })
+    expect(two).toContain('; 2 clips converted to frame-sampled position keys.')
+    expect(two).toContain('; 2 Motifs could not be copied')
+    expect(two).toContain('; 2 media files could not be copied')
   })
 })
 

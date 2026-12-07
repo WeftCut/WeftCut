@@ -1204,7 +1204,6 @@ const enUS = {
     optimizing: "Optimizing in background",
     optimizing_hint:
       "Editable now · optimized media is building in the background; export waits for it automatically.",
-    card_ready_hint: "Drag onto a track to add · right-click for media actions",
     drop_to_import: "Drop files to import",
     proxy_mode_auto: "Auto",
     proxy_mode_auto_hint: "Follow the project's Prefer-proxies setting.",
@@ -1244,8 +1243,6 @@ const enUS = {
     // A composition whose last inner layer was deleted. It has no window to
     // place, so the card is not draggable — the hint is what says why.
     groups_empty_hint: "This Group is empty. Open it and add a clip first.",
-    groups_card_hint:
-      "Drag onto a track to place another instance · double-click to open · right-click for Group actions",
     // A composition no Group clip references. Not "unused": everything in the
     // pool is unused until it is placed, and this state means the opposite —
     // it WAS placed, the last clip is gone, and the composition is now the only
@@ -1893,8 +1890,10 @@ const enUS = {
     n_clips_other: "{{count}} clips",
     n_markers_one: "{{count}} marker",
     n_markers_other: "{{count}} markers",
-    group_badge: "Contains {{count}} unreviewed change(s)",
-    group_badge_activity: "Contains {{count}} change(s)",
+    group_badge_one: "Contains {{count}} unreviewed change",
+    group_badge_other: "Contains {{count}} unreviewed changes",
+    group_badge_activity_one: "Contains {{count}} change",
+    group_badge_activity_other: "Contains {{count}} changes",
     ghost_label: "Removed clip, baseline position {{start}} – {{end}}",
     // An activity's highlight compares against the project before that call,
     // not against the review baseline.
@@ -1977,8 +1976,10 @@ const enUS = {
     // How the lines above name a clip (`placedLayer` in
     // `errors/formatCommandError.ts`).
     placed_layer: "“{{layer}}” on {{track}} at {{at}}",
-    fps_locked_by_content:
-      "Frame rate stays {{current}} fps — the timeline still holds {{layers}} clip(s).",
+    fps_locked_by_content_one:
+      "Frame rate stays {{current}} fps — the timeline still holds {{count}} clip.",
+    fps_locked_by_content_other:
+      "Frame rate stays {{current}} fps — the timeline still holds {{count}} clips.",
     fps_locked_by_content_history:
       "Frame rate stays {{current}} fps — undo history still holds clips (reopen the project to clear it).",
   },
@@ -2164,8 +2165,10 @@ const enUS = {
     // Engine option labels + unavailable reason reuse settings.decode_engine_*
     // so preview and export read identically.
     decode_engine: "Decode engine",
-    decode_summary:
-      "Decode: {{originals}} source(s) from originals, {{proxy}} from lossy proxy",
+    decode_summary_one:
+      "Decode: {{count}} source from originals, {{proxy}} from lossy proxy",
+    decode_summary_other:
+      "Decode: {{count}} sources from originals, {{proxy}} from lossy proxy",
     checking_codec: "Checking codec support…",
     codec_unsupported:
       "{{codec}} can't be encoded on this machine — pick another codec.",

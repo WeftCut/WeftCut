@@ -105,7 +105,7 @@ describe("Review overlay clip decorations", () => {
     expect(badge).toHaveLength(1);
     expect(badge[0]!.closest<HTMLElement>("[data-layer-id]")!.dataset.layerId).toBe("group-clip");
     expect(badge[0]!.textContent).toBe("1");
-    expect(badge[0]!.getAttribute("aria-label")).toBe("Contains 1 unreviewed change(s)");
+    expect(badge[0]!.getAttribute("aria-label")).toBe("Contains 1 unreviewed change");
   });
 
   it("counting a selected activity's changes, the Group badge does not call them unreviewed", () => {
@@ -115,7 +115,7 @@ describe("Review overlay clip decorations", () => {
       highlight: buildReviewHighlight([view.unreviewed[5]!], view.decorations),
     } }));
     const [badge] = q(container, '[data-testid="review-group-badge"]');
-    expect(badge!.getAttribute("aria-label")).toBe("Contains 1 change(s)");
+    expect(badge!.getAttribute("aria-label")).toBe("Contains 1 change");
   });
 
   it("never takes pointer events and never changes clip or lane geometry", () => {

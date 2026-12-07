@@ -381,7 +381,7 @@ const COMMAND_COPY: { [C in CommandCode]: Spec<CommandOf<C>> } = {
     key: "errors.fps_locked_by_content",
     args: (e, ctx) => ({
       current: ctx.fps(e.current),
-      layers: e.layer_count,
+      count: e.layer_count,
       // i18next context suffix: `_history` picks the undo-history phrasing,
       // where `layer_count` is 0 by construction and must not be shown.
       context: e.locked_by === "history" ? "history" : undefined,
