@@ -17,13 +17,13 @@ import { formatTimecode } from "../frames";
 import { TransitionChip } from "./TransitionChip";
 import {
   transitionChipsForTrack,
+  type CutGateComposition,
   type TrackTransitionChip,
   type TransitionResizeArgs,
 } from "./transitions";
 import type {
   LayerSummary,
   TrackSummary,
-  TransitionSummary,
 } from "../ipc";
 import type { GapSelection } from "../state/selectionStore";
 import { useMarqueeAnchor } from "./hooks/useMarqueeAnchor";
@@ -52,7 +52,7 @@ export function TrackLane({
   selectedLayerId,
   selectedLayerIds,
   selectedGap,
-  transitions,
+  comp,
   selectedTransitionId,
   linkByLayerId,
   linkTabByLayerId,
@@ -95,9 +95,10 @@ export function TrackLane({
   /// narrows it per lane so a gap selection re-renders the lane it is on and
   /// leaves the others' props untouched.
   selectedGap: GapSelection | null;
-  /// Full project transition list; the lane filters to chips whose both
-  /// participants live on this track.
-  transitions: TransitionSummary[];
+  /// The open composition's transitions, links, tracks and rate; the lane
+  /// draws chips for the transitions whose both participants live on this
+  /// track, limited by the sound their clips carry.
+  comp: CutGateComposition;
   selectedTransitionId: string | null;
   linkByLayerId: Map<string, string>;
   /// Each link's anchor member → its tab (`indexLinkTabs`); a layer absent
@@ -254,11 +255,11 @@ export function TrackLane({
       const landing = landings?.get(layer.id);
       return landing ? { ...layer, t_start_us: landing.tStartUs, t_end_us: landing.tEndUs } : layer;
     });
-    return transitionChipsForTrack({ ...track, layers }, transitions).filter((chip) =>
+    return transitionChipsForTrack({ ...track, layers }, comp).filter((chip) =>
       Math.min(chip.fromLayer.t_end_us, chip.toLayer.t_end_us) -
         Math.max(chip.fromLayer.t_start_us, chip.toLayer.t_start_us) === chip.transition.duration_us,
     );
-  }, [track, transitions, renderedLayers, dragState]);
+  }, [track, comp, renderedLayers, dragState]);
 
   // One in-flight clone ghost per duplicate subject landing on THIS lane: the
   // dragged seed follows the pointer's lane, every other member stays on its

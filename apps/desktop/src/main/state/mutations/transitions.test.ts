@@ -8,7 +8,10 @@ import { frameIndexRound, timeUsAtFrame } from '../snap'
 import { isCommandFailure } from '../errors'
 import { group, groupedProject, root } from '../__tests__/fixtures/project'
 import { buildProjectSummary } from '../summary'
-import { findNearestCut, type CutGateComposition } from '../../../renderer/timeline/transitions'
+import {
+  findNearestCut, transitionChipsForTrack, transitionLeftEdgeClampUs, transitionLeftEdgeDragArgs, transitionRightEdgeClampUs,
+  transitionRightEdgeDragArgs, type CutGateComposition,
+} from '../../../renderer/timeline/transitions'
 
 const RED = { r: 255, g: 0, b: 0, a: 255 }
 const CROSSFADE = { kind: 'Crossfade' as const }
@@ -415,6 +418,13 @@ describe('linked audio transitions follow their visual transition', () => {
       .toEqual({ error: 'TransitionInsufficientHandle', layer: a1, available_us: 0 })
     expect(p).toEqual(before)
     expect(spent()).toBe(ids)
+  })
+  it('a locked incoming audio partner refuses a linked extend before any id, as the overlap placement does', () => {
+    const { p, gen, spent, v1, v2, a2 } = linkedCut()
+    layerOf(p, a2).locked = true
+    const lockedPartner = { error: 'LinkLockedMember', link: 'l2', locked_layer: a2, touched: v2 }
+    for (const placement of ['extend', 'overlap'] as const)
+      expect(refusedCleanly(p, spent, () => applyAddTransition(p, gen, v1, v2, 1_000_000, CROSSFADE, placement))).toEqual(lockedPartner)
   })
   it("audio: 'none' leaves the partners unpaired, and the incoming audio bounces as before", () => {
     const { p, gen, v1, v2, a2 } = linkedCut()
@@ -1940,6 +1950,62 @@ describe('update_transition moves the incoming clip with what its transitions an
       error: 'ValidationFailed', detail: { rule: 'TransitionDurationMismatch', transition: fade, duration: 500_000, overlap: M },
     })
     expect(p).toEqual(before)
+  })
+
+  // The sound crossfade at the cut follows the picture window (ADR 0177): a
+  // resize grows it by the frames the incoming clip moves left (left edge) or
+  // the outgoing clip's tail grows (right edge), and refuses up front, as an
+  // add does, when the grown crossfade would not fit its sound clips.
+  /** v1 | v2 with their sound crossfading over 0.5 s (a1's tail runs to
+   *  2.5 s), then a 0.5 s picture transition that carries it: v2 and a2 move
+   *  to 1.5 s and the crossfade grows to 1 s, half of a2. */
+  function carriedResize() {
+    const cut = linkedCut()
+    const fade = applyAddTransition(cut.p, cut.gen, cut.a1, cut.a2, 500_000, CROSSFADE, 'extend').id
+    const tid = applyAddTransition(cut.p, cut.gen, cut.v1, cut.v2, 500_000, CROSSFADE).id
+    return { ...cut, fade, tid }
+  }
+  const soundOutOfRange = (fade: string, duration: number, requested: number) =>
+    ({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: fade, duration, requested } })
+
+  it('a resize that would grow the carried sound crossfade past its sound clip refuses before anything moves, naming it', () => {
+    const { p, fade, tid } = carriedResize()
+    const before = structuredClone(p)
+    // Left edge to 1.7 s: a2 moves to 0.3 s, a 2.2 s crossfade over a 2 s clip.
+    expect(expectCmdErr(() => applyUpdateTransition(p, tid, { duration_us: 1_700_000, extended_us: 0 })))
+      .toEqual(soundOutOfRange(fade, 2_200_000, 1_700_000))
+    // Right edge 1.2 s out: a1's tail runs to 3.7 s, 0.2 s past a2's end.
+    expect(expectCmdErr(() => applyUpdateTransition(p, tid, { duration_us: 1_700_000, extended_us: 1_200_000 })))
+      .toEqual(soundOutOfRange(fade, 2_200_000, 1_700_000))
+    // A duration-only resize grows by the left edge's rule.
+    expect(expectCmdErr(() => applyUpdateTransition(p, tid, { duration_us: 1_700_000 })))
+      .toEqual(soundOutOfRange(fade, 2_200_000, 1_700_000))
+    expect(p).toEqual(before)
+  })
+
+  it('each transition bar edge stops where the update stops taking it', () => {
+    const { p, gen, tid } = carriedResize()
+    const { actor } = loggingActor(structuredClone(p), gen)
+    // What IPC hands the renderer, read through its own (narrower) types.
+    const comp = buildProjectSummary(p, actor.historyStatus(), () => ({ source: 'present', quick_proxy: true, full_proxy: true, conform: true }))
+      .compositions[p.root_id] as unknown as CutGateComposition
+    const chip = comp.tracks.flatMap((t) => transitionChipsForTrack(t, comp)).find((c) => c.transition.id === tid)!
+    const fps = { fpsNum: 30, fpsDen: 1 }
+    const frame = timeUsAtFrame(1, 30, 1)
+    const accepts = (args: { durationUs: number; extendedUs: number }) => loggingActor(structuredClone(p), gen).actor
+      .dispatch('update_transition', { transition: tid, duration_us: args.durationUs, extended_us: args.extendedUs }).ok
+    // Dragged all the way out. The clips' media leave more tail than any room here.
+    const left = transitionLeftEdgeClampUs({
+      targetUs: -100 * M, aStartUs: chip.leftLimitUs, aEndUs: chip.endUs, bStartUs: chip.startUs, bEndUs: chip.rightLimitUs,
+      extendedUs: chip.transition.extended_us, soundRoomFrames: chip.soundRoomFrames.left, ...fps,
+    })
+    const right = transitionRightEdgeClampUs({
+      targetUs: 100 * M, bStartUs: chip.startUs, bEndUs: chip.rightLimitUs, aEndUs: chip.endUs,
+      tailHandleUs: Infinity, soundRoomFrames: chip.soundRoomFrames.right, ...fps,
+    })
+    expect([left, right]).toEqual([500_000, 3 * M]) // inside the picture's own room: [0, 3.5 s]
+    expect([left, left - frame].map((l) => accepts(transitionLeftEdgeDragArgs(chip.transition, chip.endUs, l)))).toEqual([true, false])
+    expect([right, right + frame].map((r) => accepts(transitionRightEdgeDragArgs(chip.transition, chip.endUs, chip.startUs, r)))).toEqual([true, false])
   })
 })
 

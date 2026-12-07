@@ -58,6 +58,7 @@ describe("transition edge clamp golden (renderer leg)", () => {
               bStartUs: g.bStartUs,
               bEndUs: g.bEndUs,
               extendedUs: g.extendedUs,
+              soundRoomFrames: Infinity,
               fpsNum: c.fps.num,
               fpsDen: c.fps.den,
             })
@@ -71,6 +72,7 @@ describe("transition edge clamp golden (renderer leg)", () => {
                 g.aSrcOutUs ?? 0,
                 c.setup.mediaDurationUs,
               ),
+              soundRoomFrames: Infinity,
               fpsNum: c.fps.num,
               fpsDen: c.fps.den,
             });

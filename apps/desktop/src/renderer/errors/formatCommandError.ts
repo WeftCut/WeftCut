@@ -381,7 +381,7 @@ const COMMAND_COPY: { [C in CommandCode]: Spec<CommandOf<C>> } = {
     key: "errors.fps_locked_by_content",
     args: (e, ctx) => ({
       current: ctx.fps(e.current),
-      layers: e.layer_count,
+      count: e.layer_count,
       // i18next context suffix: `_history` picks the undo-history phrasing,
       // where `layer_count` is 0 by construction and must not be shown.
       context: e.locked_by === "history" ? "history" : undefined,
@@ -402,9 +402,10 @@ const VALIDATION_COPY: { [R in ValidationRule]: Spec<ValidationOf<R>> } = {
   // Reachable from the editor since a transition edit carries the incoming
   // clip's run (ADR 0048): a duration typed in the inspector that leaves no
   // room, and an edit that would move one clip of another transition. With
-  // `requested`, the add was refused for the sound crossfade it carries, whose
-  // own `duration` the user never asked for: the `_carried` context speaks of
-  // the asked-for window and names the crossfade as the cause.
+  // `requested`, the add or resize was refused for the sound crossfade it
+  // carries, whose own `duration` the user never asked for: the `_carried`
+  // context speaks of the asked-for window and names the crossfade as the
+  // cause.
   TransitionDurationOutOfRange: {
     tier: "curated",
     key: "errors.transition_duration_out_of_range",

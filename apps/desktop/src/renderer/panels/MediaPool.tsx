@@ -40,6 +40,7 @@ import {
   useMediaDragStore,
 } from "../timeline/mediaDrag";
 import { AppDialog } from "../components/AppDialog";
+import { AppTooltip } from "../components/AppTooltip";
 import { AppInput } from "../components/AppInput";
 import { Button } from "../components/ui/button";
 import {
@@ -609,10 +610,35 @@ export function MediaPool({
               // missing source are the two cases where reading the inspector's
               // description matters most.
               const selected = selectedMediaId === m.id;
+              // The card's one hint, which its badges repeat by sitting on
+              // it: they carry no tooltip of their own. A ready card has none:
+              // drag to place and right-click for actions are what any editor's
+              // media bin does, so only a state the card's face can't explain
+              // opens one.
+              const hint = interactive
+                ? showOptimizingDot
+                  ? withReason(t("media_pool.optimizing_hint"))
+                  : null
+                : reason === "missing"
+                  ? t(m.changed ? "media_pool.changed_hint" : "media_pool.missing_hint", { path: m.path })
+                  : reason === "proxy_pending"
+                    ? withReason(
+                        t("media_pool.proxy_pending_hint", {
+                          defaultValue: "Preview is being prepared…",
+                        }),
+                      )
+                    : reason === "unsupported"
+                      ? withReason(
+                          t("media_pool.unsupported_hint", {
+                            defaultValue:
+                              "Switch decode engines in Settings or use an available proxy.",
+                          }),
+                        )
+                      : t("media_pool.importing");
               return (
-                <li
-                  key={m.id}
+                <AppTooltip key={m.id} label={hint} multiline render={<li
                   data-media-id={m.id}
+                  aria-description={hint ?? undefined}
                   className={[
                     "media-item",
                     // One disabled treatment, whatever withdrew the card — see
@@ -680,29 +706,7 @@ export function MediaPool({
                     hideNativeDragPreview(e.dataTransfer);
                   }}
                   onDragEnd={endMediaDrag}
-                  title={
-                    interactive
-                      ? showOptimizingDot
-                        ? withReason(t("media_pool.optimizing_hint"))
-                        : t("media_pool.card_ready_hint")
-                      : reason === "missing"
-                        ? t(m.changed ? "media_pool.changed_hint" : "media_pool.missing_hint", { path: m.path })
-                        : reason === "proxy_pending"
-                          ? withReason(
-                              t("media_pool.proxy_pending_hint", {
-                                defaultValue: "Preview is being prepared…",
-                              }),
-                            )
-                          : reason === "unsupported"
-                            ? withReason(
-                                t("media_pool.unsupported_hint", {
-                                  defaultValue:
-                                    "Switch decode engines in Settings or use an available proxy.",
-                                }),
-                              )
-                            : t("media_pool.importing")
-                  }
-                >
+                />}>
                   <div className="media-item-thumb">
                     <MediaThumbnail mediaId={m.id} mediaKind={m.kind} />
                     <span
@@ -725,53 +729,41 @@ export function MediaPool({
                       </span>
                     </div>
                     {(copying === "Pending" || copying === "Copying") && (
-                      <button
-                        type="button"
-                        className="media-import-cancel"
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          await onCancelImport(m.id);
-                        }}
-                        title={t("media_pool.importing_cancel_hint")}
+                      <AppTooltip
+                        label={t("media_pool.importing_cancel_hint")}
+                        render={
+                          <button
+                            type="button"
+                            className="media-import-cancel"
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              await onCancelImport(m.id);
+                            }}
+                          />
+                        }
                       >
                         {t(copying === "Pending" ? "media_pool.copy_pending" : "media_pool.importing")}
-                      </button>
+                      </AppTooltip>
                     )}
-                    {copying === "Failed" && (
-                      <span className="media-copy-failed" title={copyStatus?.kind === 'Failed' ? copyStatus.detail : undefined}>{t('media_pool.copy_failed')}</span>
+                    {copyStatus?.kind === "Failed" && (
+                      <AppTooltip label={copyStatus.detail} render={<span className="media-copy-failed" />}>
+                        {t('media_pool.copy_failed')}
+                      </AppTooltip>
                     )}
                     {reason === "missing" && (
-                      <span
-                        className="media-missing-badge"
-                        title={t(m.changed ? "media_pool.changed_hint" : "media_pool.missing_hint", { path: m.path })}
-                      >
+                      <span className="media-missing-badge">
                         {t(m.changed ? "media_pool.changed" : "media_pool.missing")}
                       </span>
                     )}
                     {reason === "proxy_pending" && (
-                      <span
-                        className="media-proxy-pending-badge"
-                        title={withReason(
-                          t("media_pool.proxy_pending_hint", {
-                            defaultValue: "Preview is being prepared…",
-                          }),
-                        )}
-                      >
+                      <span className="media-proxy-pending-badge">
                         {t("media_pool.proxy_pending", {
                           defaultValue: "Preparing…",
                         })}
                       </span>
                     )}
                     {reason === "unsupported" && (
-                      <span
-                        className="media-proxy-failed-badge"
-                        title={withReason(
-                          t("media_pool.unsupported_hint", {
-                            defaultValue:
-                              "Switch decode engines in Settings or use an available proxy.",
-                          }),
-                        )}
-                      >
+                      <span className="media-proxy-failed-badge">
                         {t("media_pool.unsupported", {
                           defaultValue: "Engine unsupported",
                         })}
@@ -783,13 +775,12 @@ export function MediaPool({
                         className="media-optimizing-dot"
                         role="status"
                         aria-label={t("media_pool.optimizing")}
-                        title={withReason(t("media_pool.optimizing_hint"))}
                       />
                     )}
                   </div>
-                  <span className="media-item-name" title={m.label}>
+                  <AppTooltip label={m.label} render={<span className="media-item-name" />}>
                     {m.label}
-                  </span>
+                  </AppTooltip>
                   {layout === "list" && (
                     // Compact rows have no room for the hover-revealed metadata
                     // gradient (hidden in CSS); surface the duration inline
@@ -800,7 +791,7 @@ export function MediaPool({
                         : t("media_pool.no_duration")}
                     </span>
                   )}
-                </li>
+                </AppTooltip>
               );
             })}
           </ul>
@@ -849,9 +840,13 @@ function GroupPoolCard({
     onMenu({ x, y });
   };
 
+  // As on a media card, only the state that refuses the drag explains itself.
+  const hint = placeable ? null : t("media_pool.groups_empty_hint");
+
   return (
-    <li
+    <AppTooltip label={hint} render={<li
       data-composition-id={item.id}
+      aria-description={hint ?? undefined}
       data-ref-count={item.refCount}
       className={[
         "media-item",
@@ -866,11 +861,6 @@ function GroupPoolCard({
       aria-haspopup="menu"
       aria-keyshortcuts="Shift+F10"
       aria-selected={selected}
-      title={
-        placeable
-          ? t("media_pool.groups_card_hint")
-          : t("media_pool.groups_empty_hint")
-      }
       onClick={() => setCompositionSelection(item.id)}
       onDoubleClick={() => openComposition(item.id, null)}
       onContextMenu={(e) => {
@@ -905,7 +895,7 @@ function GroupPoolCard({
         hideNativeDragPreview(e.dataTransfer);
       }}
       onDragEnd={endDrag}
-    >
+    />}>
       <div className="media-item-thumb">
         <GroupIcon className="media-group-glyph" aria-hidden />
         <span className="media-kind kind-group">
@@ -916,7 +906,7 @@ function GroupPoolCard({
           <span className="media-duration-badge">{refs}</span>
         </div>
       </div>
-      <span className="media-item-name" title={item.name}>
+      <AppTooltip label={item.name} render={<span className="media-item-name" />}>
         {isolated && (
           <>
             <span
@@ -928,7 +918,7 @@ function GroupPoolCard({
           </>
         )}
         {item.name}
-      </span>
+      </AppTooltip>
       {layout === "list" && (
         // The hover-revealed metadata gradient is hidden on a compact row, so
         // the same two facts run inline, like a file manager's details column.
@@ -936,7 +926,7 @@ function GroupPoolCard({
           {duration} · {refs}
         </span>
       )}
-    </li>
+    </AppTooltip>
   );
 }
 

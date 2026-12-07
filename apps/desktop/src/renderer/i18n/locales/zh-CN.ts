@@ -1065,7 +1065,6 @@ const zhCN: Resources = {
     proxy_pending_hint: "正在确认可用的预览来源…",
     optimizing: "后台优化中",
     optimizing_hint: "现在即可编辑 · 优化媒体正在后台生成，导出会自动等待。",
-    card_ready_hint: "拖到轨道添加 · 右键打开素材操作",
     drop_to_import: "松开以导入文件",
     proxy_mode_auto: "自动",
     proxy_mode_auto_hint: "跟随工程的“优先使用代理”设置。",
@@ -1098,7 +1097,6 @@ const zhCN: Resources = {
     removing: "正在移除…",
     remove_failed: "无法移除素材：{{detail}}",
     groups_empty_hint: "该组为空。请先进入并添加片段。",
-    groups_card_hint: "拖到轨道上可再放置一个实例 · 双击进入 · 右键查看组操作",
     groups_isolated: "已孤立",
     groups_refs_one: "{{count}} 处引用",
     groups_refs_other: "{{count}} 处引用",
@@ -1695,8 +1693,10 @@ const zhCN: Resources = {
     n_clips_other: "{{count}} 个片段",
     n_markers_one: "{{count}} 个标记",
     n_markers_other: "{{count}} 个标记",
-    group_badge: "包含 {{count}} 项待审阅的变更",
-    group_badge_activity: "包含 {{count}} 处变更",
+    group_badge_one: "包含 {{count}} 项待审阅的变更",
+    group_badge_other: "包含 {{count}} 项待审阅的变更",
+    group_badge_activity_one: "包含 {{count}} 处变更",
+    group_badge_activity_other: "包含 {{count}} 处变更",
     ghost_label: "已删除的片段，基线位置 {{start}} – {{end}}",
     // 单次调用的高亮对比的是该调用之前的项目，而不是审阅基线。
     ghost_label_activity: "已删除的片段，调用前位置 {{start}} – {{end}}",
@@ -1745,7 +1745,7 @@ const zhCN: Resources = {
     transition_duration_out_of_range:
       "转场不能长达 {{duration}}：这个切点两侧的片段没有这么多余量。",
     transition_duration_out_of_range_carried:
-      "转场不能长达 {{duration}}：这个切点的声音交叉溶解会随之加长同样的时长，而它两侧的声音片段没有这么多余量。",
+      "转场不能长达 {{duration}}：这个切点的声音交叉溶解会随之加长，而它两侧的声音片段没有这么多余量。",
     transition_duration_mismatch:
       "这会破坏转场“{{transition}}”：它的一个片段会移动而另一个不动。请先移除该转场。",
     transition_participants_share_link:
@@ -1765,8 +1765,10 @@ const zhCN: Resources = {
     gap_not_found: "无法闭合间隙：{{track}} 上选中的间隙已不存在。",
     // 上面几句怎样称呼一个片段（errors/formatCommandError.ts 的 `placedLayer`）。
     placed_layer: "{{track}} 上 {{at}} 处的“{{layer}}”",
-    fps_locked_by_content:
-      "帧率保持 {{current}} fps——时间线上仍有 {{layers}} 个片段。",
+    fps_locked_by_content_one:
+      "帧率保持 {{current}} fps——时间线上仍有 {{count}} 个片段。",
+    fps_locked_by_content_other:
+      "帧率保持 {{current}} fps——时间线上仍有 {{count}} 个片段。",
     fps_locked_by_content_history:
       "帧率保持 {{current}} fps——撤销历史中仍有片段（重新打开项目可清除）。",
   },
@@ -1938,7 +1940,8 @@ const zhCN: Resources = {
     path_webcodecs: "编码器：WebCodecs(有硬件则用硬件)",
     // 引擎选项与不可用原因复用 settings.decode_engine_*，确保预览/导出措辞一致。
     decode_engine: "解码引擎",
-    decode_summary: "解码：{{originals}} 个素材从原片导出，{{proxy}} 个从有损代理导出",
+    decode_summary_one: "解码：{{count}} 个素材从原片导出，{{proxy}} 个从有损代理导出",
+    decode_summary_other: "解码：{{count}} 个素材从原片导出，{{proxy}} 个从有损代理导出",
     checking_codec: "正在检测编码支持…",
     codec_unsupported: "本机无法编码 {{codec}}——请换一种编码。",
     prores_profile: "ProRes 档位",

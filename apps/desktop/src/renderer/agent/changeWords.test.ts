@@ -143,14 +143,18 @@ describe('a change pointed at', () => {
   })
 
   it('says every "before" in its frame', () => {
-    expect(framedWords(words(tEn), 'group_badge', { count: 2 })).toBe('Contains 2 unreviewed change(s)')
-    expect(framedWords(words(tEn, 'activity'), 'group_badge', { count: 2 })).toBe('Contains 2 change(s)')
+    expect(framedWords(words(tEn), 'group_badge', { count: 1 })).toBe('Contains 1 unreviewed change')
+    expect(framedWords(words(tEn), 'group_badge', { count: 2 })).toBe('Contains 2 unreviewed changes')
+    expect(framedWords(words(tEn, 'activity'), 'group_badge', { count: 1 })).toBe('Contains 1 change')
+    expect(framedWords(words(tEn, 'activity'), 'group_badge', { count: 2 })).toBe('Contains 2 changes')
     expect(framedWords(words(tZh, 'activity'), 'before_label')).toBe('调用前位置')
   })
 })
 
 describe('change wording locale coverage', () => {
-  const at = (loc: unknown, dotted: string): unknown => dotted.split('.').reduce<any>((acc, k) => acc?.[k], loc)
+  const lookup = (loc: unknown, dotted: string): unknown => dotted.split('.').reduce<any>((acc, k) => acc?.[k], loc)
+  // A counted word is there when its plural forms are; i18next picks one by `count`.
+  const at = (loc: unknown, dotted: string): unknown => lookup(loc, dotted) ?? lookup(loc, `${dotted}_other`)
   const extra = ['changes.from_session', 'changes.clip_title', 'changes.track_title', 'changes.position_span', 'changes.position_point',
     ...FRAMED_KEYS.flatMap(k => [`changes.${k}`, `changes.${k}_activity`])]
   it.each([['en-US', en], ['zh-CN', zh]] as const)('every fact type and every framed word has its words in %s', (_name, loc) => {

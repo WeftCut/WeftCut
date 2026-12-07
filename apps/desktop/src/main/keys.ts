@@ -1,6 +1,7 @@
 import { app, safeStorage } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
+import { nodeAtomicWriteIo, writeFileAtomic } from './atomicWrite'
 
 /// Told the outcome of every keyring check, so main can raise or retract the
 /// `keyring_unavailable` notice.
@@ -41,9 +42,7 @@ function readStored(): Stored {
 }
 
 function writeStored(s: Stored): void {
-  const target = KEYS_FILE()
-  fs.writeFileSync(target + '.tmp', JSON.stringify(s), 'utf8')
-  fs.renameSync(target + '.tmp', target)
+  writeFileAtomic(nodeAtomicWriteIo, KEYS_FILE(), JSON.stringify(s))
 }
 
 /// Decrypt every stored key. A blob that fails to decrypt (OS backend rotated,

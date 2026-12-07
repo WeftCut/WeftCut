@@ -527,11 +527,11 @@ mod tests {
         }
     }
 
-    async fn assert_full_set_for_shorter_video(video_secs: f64, audio_secs: f64) {
+    async fn assert_full_set_for_shorter_video(video_secs: f64, audio_secs: f64, file_name: &str) {
         let tmp = TempDir::new().unwrap();
         let cache = CacheLayout::new(tmp.path().join("cache"));
         cache.ensure_dirs().unwrap();
-        let path = tmp.path().join("source.mp4");
+        let path = tmp.path().join(file_name);
         make_test_video(&path, video_secs, Some(audio_secs))
             .await
             .expect("test fixture");
@@ -603,7 +603,7 @@ mod tests {
             eprintln!("ffmpeg not on PATH — skipping thumbnails smoke");
             return;
         }
-        assert_full_set_for_shorter_video(1.0, 1.6).await;
+        assert_full_set_for_shorter_video(1.0, 1.6, "source.mp4").await;
     }
 
     /// The same for a recording long enough to take one seek per thumbnail.
@@ -613,7 +613,18 @@ mod tests {
             eprintln!("ffmpeg not on PATH — skipping thumbnails smoke");
             return;
         }
-        assert_full_set_for_shorter_video(30.0, 36.0).await;
+        assert_full_set_for_shorter_video(30.0, 36.0, "source.mp4").await;
+    }
+
+    /// The same for Matroska, which gives a stream's length only as a tag.
+    #[tokio::test]
+    async fn a_matroska_video_with_longer_audio_gets_a_full_set() {
+        if !ffmpeg_available() {
+            eprintln!("ffmpeg not on PATH — skipping thumbnails smoke");
+            return;
+        }
+        assert_full_set_for_shorter_video(1.0, 1.6, "source.mkv").await;
+        assert_full_set_for_shorter_video(30.0, 36.0, "source.mkv").await;
     }
 
     #[tokio::test]

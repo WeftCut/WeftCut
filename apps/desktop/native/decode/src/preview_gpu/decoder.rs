@@ -9,7 +9,7 @@ use ffmpeg_next::util::frame::video::Video as VideoFrame;
 use std::os::raw::c_void;
 use std::ptr;
 
-use crate::media_time::{source_us_to_ticks_floor, ticks_to_source_us, ticks_to_us};
+use crate::media_time::{source_us_to_ticks_floor, ticks_to_source_us, ticks_to_us, FrameClock};
 use crate::seek_retry::SeekRetry;
 
 /// Mirror of `libavutil/hwcontext_d3d11va.h`'s `AVD3D11VADeviceContext` (stable
@@ -173,6 +173,8 @@ pub struct VideoStream {
     landing: Option<StreamFrame>,
     /// Set once `send_eof` has been issued, so we only drain afterwards.
     eof_sent: bool,
+    /// Stamps each decoded frame; reset at every seek.
+    clock: FrameClock,
     pub width: u32,
     pub height: u32,
     pub device: *mut c_void,
@@ -311,6 +313,7 @@ impl VideoStream {
             held_frame: None,
             landing: None,
             eof_sent: false,
+            clock: FrameClock::default(),
             width,
             height,
             device,
@@ -340,13 +343,11 @@ impl VideoStream {
                         self.frame.format()
                     ));
                 }
+                let Some(pts) = self.clock.stamp(&self.frame) else {
+                    continue;
+                };
                 let (src_texture, src_index, pts_us, dur_us) = unsafe {
                     let p = self.frame.as_ptr();
-                    let pts = if (*p).pts != ffs::AV_NOPTS_VALUE {
-                        (*p).pts
-                    } else {
-                        (*p).best_effort_timestamp
-                    };
                     let dur = (*p).duration;
                     let dur_us = ticks_to_us(dur, self.time_base);
                     (
@@ -468,6 +469,7 @@ impl VideoStream {
             ffs::avcodec_flush_buffers(self.decoder.as_mut_ptr());
         }
         self.eof_sent = false;
+        self.clock.reset();
         Ok(())
     }
 }

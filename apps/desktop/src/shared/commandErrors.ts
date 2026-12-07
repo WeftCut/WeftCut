@@ -33,10 +33,10 @@ export type ValidationError =
   // leave room for (shared/transitionRoom.ts) BEFORE the transition id is
   // minted (the id contract: a refused add burns no id, so there is no id to
   // name yet). validate.ts always names one. `requested` is set only when an
-  // overlap add refuses because the sound crossfade at its cut, which it
-  // carries, would not fit grown by the window: `transition` and `duration`
-  // then name that crossfade and the length it would need, and `requested` is
-  // the picture window the add was asked for.
+  // overlap add or a resize refuses because the sound crossfade at its cut,
+  // which it carries, would not fit grown by the window: `transition` and
+  // `duration` then name that crossfade and the length it would need, and
+  // `requested` is the picture window the edit was asked for.
   | { rule: 'TransitionDurationOutOfRange'; transition: Uuid | null; duration: TimeUs; requested?: TimeUs }
   | { rule: 'TransitionDurationMismatch'; transition: Uuid; duration: TimeUs; overlap: TimeUs }
   // The borrowed-tail counter out of its lane: `0 ≤ extended_us ≤ duration_us`.

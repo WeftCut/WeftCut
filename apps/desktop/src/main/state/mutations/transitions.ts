@@ -375,20 +375,37 @@ function linkedAudioTransition(c: Composition, visual: Pick<Transition, 'from_la
   return c.transitions.find((t) => t.from_layer === a.id && t.to_layer === b.id) ?? null
 }
 
-/** An overlap add carries the linked audio transition already at its cut: the
- *  outgoing audio stays and the incoming audio lands at `landed`, `frames`
- *  earlier, so the crossfade grows by the picture window. Refuses before any id
- *  is minted (TransitionDurationOutOfRange, naming it with the duration it
- *  would need, and `requestedUs`, the window the add was asked for) when that
+/** A picture edit carries the linked audio transition at its cut: the
+ *  incoming audio moves with the incoming picture clip to `landed` (it stays
+ *  where it is without one) and the outgoing audio's end moves `endFrames`
+ *  with the outgoing picture clip's (audioCarryFrames; an add moves it none),
+ *  so the crossfade grows by both. Refuses before any write or id
+ *  (TransitionDurationOutOfRange, naming it with the duration it would need,
+ *  and `requestedUs`, the picture window the edit was asked for) when that
  *  runs past the room either audio layer has beside the window it plays on its
  *  other edge (carriedCrossfadeRoomFrames, the bound the timeline's cut gate
- *  reads too). */
-function refuseCarriedAudioPastRoom(c: Composition, audio: Transition, frames: number, requestedUs: number, landed: { tStartUs: number } | undefined): void {
+ *  and transition chips read too). */
+function refuseCarriedAudioPastRoom(c: Composition, audio: Transition, requestedUs: number, landed: { tStartUs: number } | undefined, endFrames = 0): void {
   const from = locateLayerIn(c, audio.from_layer)?.layer
   const to = locateLayerIn(c, audio.to_layer)?.layer
-  if (!from || !to || !landed) return
-  if (frames > carriedCrossfadeRoomFrames(c.transitions, { from, to }, frameOf(c)))
-    throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: audio.id, duration: from.t_end_us - landed.tStartUs, requested: requestedUs } })
+  if (!from || !to) return
+  const f = frameOf(c)
+  const startUs = landed?.tStartUs ?? to.t_start_us
+  if (f(to.t_start_us) - f(startUs) > carriedCrossfadeRoomFrames(c.transitions, { from, to }, f, endFrames)) {
+    const endUs = timeUsAtFrame(f(from.t_end_us) + endFrames, c.fps.num, c.fps.den)
+    throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: audio.id, duration: endUs - startUs, requested: requestedUs } })
+  }
+}
+
+/** The whole frames a visual edit moves its linked audio transition's
+ *  outgoing end by (planAudioCarry says how `borrowFrames` and `trimFrames`
+ *  combine). */
+function audioCarryFrames(c: Composition, audio: Transition, borrowFrames: number, trimFrames: number): number {
+  const from = locateLayerIn(c, audio.from_layer)?.layer
+  if (!from) return 0
+  const { num, den } = c.fps
+  const heldFrames = frameIndexRound(from.t_end_us, num, den) - frameIndexRound(from.t_end_us - audio.extended_us, num, den)
+  return Math.max(borrowFrames, -heldFrames) + trimFrames
 }
 
 /** Moves a linked audio transition's outgoing end by `endFrames` whole frames,
@@ -411,8 +428,7 @@ function planAudioCarry(p: Project, c: Composition, visualFrom: Uuid, audio: Tra
   if (!from) return null
   const { num, den } = c.fps
   const endFrame = frameIndexRound(from.t_end_us, num, den)
-  const heldFrames = endFrame - frameIndexRound(from.t_end_us - audio.extended_us, num, den)
-  const frames = Math.max(borrowFrames, -heldFrames) + trimFrames
+  const frames = audioCarryFrames(c, audio, borrowFrames, trimFrames)
   if (frames === 0) return null
   const deltaUs = timeUsAtFrame(endFrame + frames, num, den) - from.t_end_us
   checkLinkLock(c, visualFrom, [from.id])
@@ -529,7 +545,10 @@ export function applyAddTransition(
           throw new CommandFailure({ error: 'TransitionInsufficientHandle', layer: partners.from.id, available_us: audioAvailable })
         if (durUs > roomForWindowUs(c.transitions, partners.to, 'out'))
           throw new CommandFailure({ error: 'ValidationFailed', detail: { rule: 'TransitionDurationOutOfRange', transition: null, duration: durUs } })
+        // The new crossfade plays into the incoming partner too, and commit
+        // refuses any change to a locked layer's transitions.
         checkLinkLock(c, fromLayer, [partners.from.id])
+        checkLinkLock(c, toLayer, [partners.to.id])
         extendLayerTEnd(partners.from, durUs)
       }
       extendLayerTEnd(fromLayerObj, durUs)
@@ -571,7 +590,7 @@ export function applyAddTransition(
       const carried = audioPair ? null : linkedAudioTransition(c, { from_layer: fromLayer, to_layer: toLayer })
       const members = new Set(run)
       refuseBrokenIncoming(c, members, landings, new Set(carried ? [carried.id] : []))
-      if (carried) refuseCarriedAudioPastRoom(c, carried, frames, durationUs, landings.get(carried.to_layer))
+      if (carried) refuseCarriedAudioPastRoom(c, carried, durationUs, landings.get(carried.to_layer))
       if (partners && !partnersCanCross(c, partners, members, landings.get(partners.to.id), durUs)) partners = null
       const authorized = new Map([[toLayer, fromLayer]])
       if (partners) authorized.set(partners.to.id, partners.from.id)
@@ -627,7 +646,9 @@ export function applyAddTransition(
  *  the transition on its other edge leaves (roomForWindowUs), refused up front
  *  as TransitionDurationOutOfRange. A transition into the run from a layer
  *  that stays, other than this one and its linked audio transition, refuses
- *  up front too (refuseBrokenIncoming). Collisions from the run's move and a negative B
+ *  up front too (refuseBrokenIncoming), and so does a resize that would grow
+ *  that linked audio transition past its audio layers' room, as an add does
+ *  (refuseCarriedAudioPastRoom). Collisions from the run's move and a negative B
  *  start are deliberately NOT checked here: commit's validate is the backstop
  *  (LayerOverlap / NegativeLayerStart → whole-commit refusal; update mints no
  *  id) — no clamping, no bouncing.
@@ -707,13 +728,17 @@ export function applyUpdateTransition(p: Project, transitionId: Uuid, patch: { d
       if (audioPair) refuseMovingPicture(c, run)
       const landings = shiftedSpans(c, run, { fromUs: toLayerObj.t_start_us, toUs: newStartUs })
       refuseBrokenIncoming(c, new Set(run), landings, new Set(linkedAudio ? [tr.id, linkedAudio.id] : [tr.id]))
+      const audioBorrowFrames = Math.max(eTargetFrames, 0) - eFrames
+      const audioTrimFrames = Math.min(eTargetFrames, 0)
+      if (linkedAudio)
+        refuseCarriedAudioPastRoom(c, linkedAudio, requestedDur ?? newEndUs - newStartUs, landings.get(linkedAudio.to_layer), audioCarryFrames(c, linkedAudio, audioBorrowFrames, audioTrimFrames))
       if (endDelta > 0) {
         // e′ > e is the ONLY handle-consuming direction, so only it pre-checks.
         const available = tailHandleUs(p, fromLayerObj)
         if (available < endDelta)
           throw new CommandFailure({ error: 'TransitionInsufficientHandle', layer: tr.from_layer, available_us: available })
       }
-      const carryAudio = linkedAudio && planAudioCarry(p, c, tr.from_layer, linkedAudio, Math.max(eTargetFrames, 0) - eFrames, Math.min(eTargetFrames, 0))
+      const carryAudio = linkedAudio && planAudioCarry(p, c, tr.from_layer, linkedAudio, audioBorrowFrames, audioTrimFrames)
       // Never planBorrowReturn here: this transition stays and needs its
       // outgoing clip, so a target that leaves the clip nothing is refused by
       // validate instead of deleting the clip under it.

@@ -3,6 +3,7 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import { nodeAtomicWriteIo, writeFileAtomic } from './atomicWrite';
 import { loadNativeDecodeWith } from './native-decode';
 import { installPreviewGpuIpc } from './previewGpuIpc';
 import { installDecodeSessionIpc } from './frameCarrier/ipcCarrierPort';
@@ -41,8 +42,7 @@ void app.whenReady().then(async () => {
     if (channel === 'calibration_publish') {
       const output = process.env.WEFTCUT_CALIBRATION_OUTPUT;
       if (output) {
-        fs.writeFileSync(output + '.tmp', JSON.stringify(args));
-        fs.renameSync(output + '.tmp', output);
+        writeFileAtomic(nodeAtomicWriteIo, output, JSON.stringify(args));
         const state = (args as { state?: string })?.state;
         if (state === 'complete' || state === 'error') setTimeout(() => app.quit(), 100);
       }

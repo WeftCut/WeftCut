@@ -16,6 +16,7 @@ import { frameIndexFloor, frameIndexRound, timeUsAtFrame } from "../frames";
 import { VISUAL_LAYER_KINDS } from "../render/transitions/activeTransitions";
 import {
   carriedCrossfadeRoomFrames,
+  carriedCrossfadeTailRoomFrames,
   roomForWindowUs,
   windowRoomFrames,
 } from "../../shared/transitionRoom";
@@ -51,8 +52,9 @@ export interface TransitionCut {
   cutUs: number;
 }
 
-/// What the cut gate reads of the open composition: its transitions, links and
-/// every track (an audio partner may sit on any of them), and its rate.
+/// What the cut gate and the transition chips read of the open composition:
+/// its transitions, links and every track (an audio partner may sit on any of
+/// them), and its rate.
 export type CutGateComposition = Pick<
   CompositionSummary,
   "tracks" | "transitions" | "links" | "fps_num" | "fps_den"
@@ -77,6 +79,22 @@ function linkedSound(
   return soundPartner(layer.params.media_id, audio, (a) => a.media)?.layer ?? null;
 }
 
+/// The sound clips of the crossfade at the cut `from` | `to`, when their
+/// linked sound already crossfades there: the one a picture edit at that cut
+/// carries (`linkedAudioTransition`, ADR 0177).
+function carriedCrossfade(
+  comp: CutGateComposition,
+  from: LayerSummary,
+  to: LayerSummary,
+): { from: LayerSummary; to: LayerSummary } | null {
+  const a = linkedSound(comp, from);
+  const b = linkedSound(comp, to);
+  if (!a || !b) return null;
+  return comp.transitions.some((t) => t.from_layer === a.id && t.to_layer === b.id)
+    ? { from: a, to: b }
+    : null;
+}
+
 /// Whether an overlap add of `durationUs` at the cut `from` | `to` fits: the
 /// window rounds to whole frames as the add rounds it, and takes no more than
 /// either clip's room (`windowRoomFrames`) nor, when the clips' linked sound
@@ -93,10 +111,8 @@ function overlapAddFits(
   const frames = frameOf(durationUs);
   if (frames > windowRoomFrames(comp.transitions, from, to, frameOf(from.t_end_us), frameOf))
     return false;
-  const a = linkedSound(comp, from);
-  const b = linkedSound(comp, to);
-  const carried = a && b && comp.transitions.some((t) => t.from_layer === a.id && t.to_layer === b.id);
-  return !carried || frames <= carriedCrossfadeRoomFrames(comp.transitions, { from: a, to: b }, frameOf);
+  const carried = carriedCrossfade(comp, from, to);
+  return !carried || frames <= carriedCrossfadeRoomFrames(comp.transitions, carried, frameOf);
 }
 
 /// Find the cut among `layers` (one track's) nearest to `tUs` within
@@ -265,22 +281,33 @@ export interface TrackTransitionChip {
   /// the rule `add_transition` and `update_transition` read.
   leftLimitUs: number;
   rightLimitUs: number;
+  /// How many whole frames each edge may move outward before the sound
+  /// crossfade at the cut, which follows the window (ADR 0177), runs out of
+  /// room: the left edge moves the incoming sound with B
+  /// (`carriedCrossfadeRoomFrames`), the right edge the outgoing sound's end
+  /// with A's (`carriedCrossfadeTailRoomFrames`) — the bound
+  /// `update_transition` refuses past. Infinite with no such crossfade.
+  soundRoomFrames: { left: number; right: number };
 }
 
-/// Chips whose BOTH participants live on `track`. Reconcile guarantees the
+/// Chips whose BOTH participants live on `track`, one of `comp`'s tracks
+/// (possibly with its layers at their drag landings). Reconcile guarantees the
 /// invariant at the commit seam; a mid-refresh mismatch simply drops the chip
 /// for a frame instead of drawing it detached.
 export function transitionChipsForTrack(
   track: TrackSummary,
-  transitions: readonly TransitionSummary[] | undefined,
+  comp: CutGateComposition,
 ): TrackTransitionChip[] {
-  if (!transitions || transitions.length === 0) return [];
+  const { transitions } = comp;
+  if (transitions.length === 0) return [];
+  const frameOf = (tUs: number) => frameIndexRound(tUs, comp.fps_num, comp.fps_den);
   const out: TrackTransitionChip[] = [];
   for (const tr of transitions) {
     const toLayer = track.layers.find((l) => l.id === tr.to_layer);
     if (!toLayer) continue;
     const fromLayer = track.layers.find((l) => l.id === tr.from_layer);
     if (!fromLayer || fromLayer.kind === "Audio" || toLayer.kind === "Audio") continue;
+    const sound = carriedCrossfade(comp, fromLayer, toLayer);
     out.push({
       transition: tr,
       fromLayer,
@@ -289,6 +316,12 @@ export function transitionChipsForTrack(
       endUs: toLayer.t_start_us + tr.duration_us,
       leftLimitUs: fromLayer.t_end_us - roomForWindowUs(transitions, fromLayer, "in"),
       rightLimitUs: toLayer.t_start_us + roomForWindowUs(transitions, toLayer, "out"),
+      soundRoomFrames: sound
+        ? {
+            left: carriedCrossfadeRoomFrames(transitions, sound, frameOf),
+            right: carriedCrossfadeTailRoomFrames(transitions, sound, frameOf),
+          }
+        : { left: Infinity, right: Infinity },
     });
   }
   return out;
@@ -328,9 +361,11 @@ export function transitionTailHandleUs(
 /// is the mutation's e′ ≤ d′ gate seen from this edge: the drag pins A.end by
 /// sending the CURRENT `extendedUs` explicitly, so a d′ below the live borrow
 /// would commit e′ > d′ — the ghost may never offer a target the commit
-/// refuses. All bounds are computed in frame indices between canonical
-/// boundaries (the fractional-rate discipline the mutation side documents on
-/// wholeFrameDurationUs).
+/// refuses. `soundRoomFrames` is the chip's `soundRoomFrames.left`: B carries
+/// its linked sound, so L may move left no further than the sound crossfade
+/// at the cut can grow. All bounds are computed in frame indices between
+/// canonical boundaries (the fractional-rate discipline the mutation side
+/// documents on wholeFrameDurationUs).
 export function transitionLeftEdgeClampUs(args: {
   targetUs: number;
   aStartUs: number;
@@ -338,21 +373,23 @@ export function transitionLeftEdgeClampUs(args: {
   bStartUs: number;
   bEndUs: number;
   extendedUs: number;
+  soundRoomFrames: number;
   fpsNum: number;
   fpsDen: number;
 }): number {
   const { fpsNum: num, fpsDen: den } = args;
   const endFrame = frameIndexRound(args.aEndUs, num, den);
+  const bStartFrame = frameIndexRound(args.bStartUs, num, den);
   const minLenFrames = Math.min(
     endFrame - frameIndexRound(args.aStartUs, num, den),
-    frameIndexRound(args.bEndUs, num, den) -
-      frameIndexRound(args.bStartUs, num, den),
+    frameIndexRound(args.bEndUs, num, den) - bStartFrame,
   );
   const eFrames =
     endFrame - frameIndexRound(args.aEndUs - args.extendedUs, num, den);
   const target = frameIndexRound(args.targetUs, num, den);
   const frame = Math.max(
     endFrame - minLenFrames,
+    bStartFrame - args.soundRoomFrames,
     Math.min(endFrame - Math.max(1, eFrames), target),
   );
   return timeUsAtFrame(frame, num, den);
@@ -367,13 +404,16 @@ export function transitionLeftEdgeClampUs(args: {
 /// (R − B.start ≤ B.end − B.start): without it the ghost would knowingly
 /// offer a target the commit refuses. The tail bound floors onto the
 /// canonical grid because the tail is raw media µs, not a boundary; B.end is
-/// already a boundary.
+/// already a boundary. `soundRoomFrames` is the chip's
+/// `soundRoomFrames.right`: A's linked sound borrows the same frames, so R
+/// moves right no further than the sound crossfade at the cut can grow.
 export function transitionRightEdgeClampUs(args: {
   targetUs: number;
   bStartUs: number;
   bEndUs: number;
   aEndUs: number;
   tailHandleUs: number;
+  soundRoomFrames: number;
   fpsNum: number;
   fpsDen: number;
 }): number {
@@ -383,7 +423,11 @@ export function transitionRightEdgeClampUs(args: {
   const tailUpper = Number.isFinite(args.tailHandleUs)
     ? frameIndexFloor(args.aEndUs + args.tailHandleUs, num, den)
     : Infinity;
-  const upper = Math.min(tailUpper, frameIndexRound(args.bEndUs, num, den));
+  const upper = Math.min(
+    tailUpper,
+    frameIndexRound(args.bEndUs, num, den),
+    frameIndexRound(args.aEndUs, num, den) + args.soundRoomFrames,
+  );
   const frame = Math.max(lower, Math.min(upper, target));
   return timeUsAtFrame(frame, num, den);
 }

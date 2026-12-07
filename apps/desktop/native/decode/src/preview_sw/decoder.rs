@@ -20,7 +20,9 @@ use std::ffi::CString;
 use std::ptr;
 
 use crate::color::Matrix;
-use crate::media_time::{frame_ends_by, source_us_to_ticks_floor, ticks_to_source_us, ticks_to_us};
+use crate::media_time::{
+    frame_ends_by, source_us_to_ticks_floor, ticks_to_source_us, ticks_to_us, FrameClock,
+};
 use crate::seek_retry::SeekRetry;
 
 // FF_THREAD_FRAME (1) / FF_THREAD_SLICE (2) from libavcodec/avcodec.h. Literals,
@@ -564,6 +566,8 @@ pub struct SwVideoStream {
     out_scratch: VideoFrame,
     /// Set once `send_eof` has been issued, so we only drain afterwards.
     eof_sent: bool,
+    /// Stamps each decoded frame; reset at every seek.
+    clock: FrameClock,
     /// Source frame dimensions as libavcodec reports them — the swscale SOURCE,
     /// not necessarily what ships (see `out_width`/`out_height`).
     pub width: u32,
@@ -751,6 +755,7 @@ impl SwVideoStream {
             frame: VideoFrame::empty(),
             out_scratch: VideoFrame::empty(),
             eof_sent: false,
+            clock: FrameClock::default(),
             width,
             height,
             out_width,
@@ -811,20 +816,12 @@ impl SwVideoStream {
                         ));
                     }
                 }
-                let (pts_us, dur_us) = unsafe {
-                    let p = self.frame.as_ptr();
-                    let pts = if (*p).pts != ffs::AV_NOPTS_VALUE {
-                        (*p).pts
-                    } else {
-                        (*p).best_effort_timestamp
-                    };
-                    let dur = (*p).duration;
-                    let dur_us = ticks_to_us(dur, self.time_base);
-                    (
-                        ticks_to_source_us(pts, self.time_base, self.start_pts_us),
-                        dur_us,
-                    )
+                let Some(pts) = self.clock.stamp(&self.frame) else {
+                    continue;
                 };
+                let pts_us = ticks_to_source_us(pts, self.time_base, self.start_pts_us);
+                let dur_us =
+                    ticks_to_us(unsafe { (*self.frame.as_ptr()).duration }, self.time_base);
                 // Decode is never skipped — long-GOP reference state remains
                 // correct — but an unselected frame stops HERE, before hardware
                 // copy-back, swscale, output packing, and the IPC byte buffer.
@@ -915,6 +912,7 @@ impl SwVideoStream {
             ffs::avcodec_flush_buffers(self.decoder.as_mut_ptr());
         }
         self.eof_sent = false;
+        self.clock.reset();
         // A new seek anchor must always yield its first decoded candidate.
         // Besides deterministic scrub, `seek_at_or_before` judges the landing
         // by that candidate.
@@ -1271,6 +1269,16 @@ pub(crate) const TS_25: &str = concat!(
 pub(crate) const PS_25: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/tiny_mpeg2_25.mpg"
+);
+/// H.264 in MPEG-PS, as some CCTV exports carry it: `ffmpeg -f lavfi -i
+/// testsrc2=size=192x144:rate=25:duration=2 -c:v libx264 -pix_fmt yuv420p
+/// -g 12 -bf 2 -x264-params scenecut=0 -f mpeg`. About a fifth of its frames,
+/// one key frame among them, decode with no PTS, no packet DTS and no
+/// best-effort timestamp.
+#[cfg(test)]
+pub(crate) const PS_H264_25: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/tiny_h264_25.mpg"
 );
 
 /// Every frame of `path` as `(pts, dur)`, read from the open with no seek: the
@@ -2374,9 +2382,45 @@ mod tests {
     }
 
     #[test]
+    fn every_frame_without_a_timestamp_follows_the_frame_before_it() {
+        // Read straight through, each frame starts where the previous one
+        // ends, whether or not the container stamped it.
+        let frames = super::read_through(super::PS_H264_25);
+        for w in frames.windows(2) {
+            assert_eq!(w[1].0, w[0].0 + w[0].1, "frames: {frames:?}");
+        }
+    }
+
+    #[test]
+    fn a_walk_from_a_seek_carries_the_times_of_a_read_from_the_start() {
+        // A frame with no timestamp takes its time from the frame decoded
+        // before it; from a seek it must get the time a read from the start
+        // gives it.
+        let path = super::PS_H264_25;
+        let frames = super::read_through(path);
+        let mut s = SwVideoStream::open(path).unwrap();
+        for &(p, d) in &frames {
+            let t = p + d / 2;
+            let landing = s.seek_at_or_before(t, || false).unwrap().expect("a frame");
+            let mut walk = vec![(landing.pts_us, landing.dur_us)];
+            while walk.last().is_some_and(|&(q, _)| q < t) {
+                match s.next_frame().unwrap() {
+                    Some(f) => walk.push((f.pts_us, f.dur_us)),
+                    None => break,
+                }
+            }
+            let at = frames.iter().position(|&f| f == walk[0]);
+            assert!(
+                at.is_some_and(|i| frames[i..].starts_with(&walk)),
+                "the walk to {t}: {walk:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_seek_into_an_index_less_stream_lands_at_or_before_every_target() {
         // Inside every frame, at the end of the last one, and past it.
-        for path in [super::TS_25, super::PS_25, MPEG2] {
+        for path in [super::TS_25, super::PS_25, super::PS_H264_25, MPEG2] {
             let frames = super::read_through(path);
             let &(last, last_dur) = frames.last().unwrap();
             let mut targets: Vec<i64> = frames.iter().map(|&(p, d)| p + d / 2).collect();

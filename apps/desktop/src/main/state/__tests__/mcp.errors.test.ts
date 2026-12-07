@@ -131,4 +131,9 @@ describe('mapCommandError — a transition the carried sound crossfade cannot gr
     expect(out.message).toContain('2500000')
     expect(out.data).toEqual({ error: 'ValidationFailed', rule: 'TransitionDurationOutOfRange', transition: 'T1', duration: 2_500_000, requested: 1_000_000 })
   })
+  it('names the resize, not an add, when update_transition refuses', () => {
+    const out = mapCommandError(validationFailed({ rule: 'TransitionDurationOutOfRange', transition: 'T1', duration: 2_500_000, requested: 1_000_000 }), 'update_transition')
+    expect(out.message).toMatch(/^update_transition cannot resize the window to duration_us 1000000/)
+    expect(out.message).not.toContain('add_transition')
+  })
 })

@@ -2,9 +2,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { unzipSync, strFromU8 } from 'fflate'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { childGoneMessage, DiagnosticsStore, redactDiagnosticText, rendererGoneMessage } from './diagnosticsStore'
 import { KEEP_SESSIONS, MAX_LOG_BYTES, MAX_PENDING_BYTES } from '../shared/tuning'
+import { errno } from './state/__tests__/fixtures/memAtomicIo'
 
 const roots: string[] = []
 const stores: DiagnosticsStore[] = []
@@ -58,6 +59,16 @@ it('a failure line names the process that went, and is told apart from ordinary 
   })
   // The scheme tells the Motif capture host from other offscreen pages; the URL's path stays out.
   expect(JSON.parse(failures[1].message)).toEqual({ reason: 'crashed', exitCode: 11, renderer: 'offscreen', scheme: 'motif' })
+})
+
+it('a marker save another process blocks keeps the previous marker whole and leaves no temp beside it', () => {
+  const dir = root(), s = start(dir)
+  const session = path.join(dir, fs.readdirSync(dir)[0]!)
+  const blocked = vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw errno('EPERM') })
+  try { s.close(true) } finally { blocked.mockRestore() }
+  expect(fs.readdirSync(session)).toEqual(['session.json'])
+  // The clean quit never reached the marker, so the next start reports the session.
+  expect(start(dir).previous?.reason).toBe('unclean-exit')
 })
 
 it('tolerates corrupt markers without preventing the next session', () => {

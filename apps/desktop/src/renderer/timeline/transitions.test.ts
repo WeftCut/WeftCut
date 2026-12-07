@@ -474,7 +474,7 @@ describe("transitionChipsForTrack", () => {
   it("does not draw visual chips for audio transitions", () => {
     const a = audioLayer("a", 0, 2_000_000);
     const b = audioLayer("b", 1_000_000, 3_000_000);
-    expect(transitionChipsForTrack(track([a, b]), [crossfade("t", "a", "b", 1_000_000)])).toEqual([]);
+    expect(transitionChipsForTrack(track([a, b]), gate([], [crossfade("t", "a", "b", 1_000_000)]))).toEqual([]);
   });
 
   const a = visualLayer("a", 0, 2_500_000); // extended by the 0.5s overlap
@@ -482,7 +482,7 @@ describe("transitionChipsForTrack", () => {
   const tr = crossfade("tr-1", "a", "b", 500_000);
 
   it("chip window starts at the incoming layer's head and spans duration_us", () => {
-    const chips = transitionChipsForTrack(track([a, b]), [tr]);
+    const chips = transitionChipsForTrack(track([a, b]), gate([], [tr]));
     expect(chips).toHaveLength(1);
     expect(chips[0]).toMatchObject({
       startUs: 2_000_000,
@@ -498,11 +498,11 @@ describe("transitionChipsForTrack", () => {
     const x = visualLayer("x", 0, 1_300_000);
     const mid = visualLayer("a", 1_000_000, 2_500_000);
     const y = visualLayer("y", 3_600_000, 5_000_000);
-    const chips = transitionChipsForTrack(track([x, mid, b, y]), [
+    const chips = transitionChipsForTrack(track([x, mid, b, y]), gate([], [
       crossfade("xa", "x", "a", 300_000),
       tr,
       crossfade("by", "b", "y", 400_000),
-    ]);
+    ]));
     const limits = Object.fromEntries(chips.map((c) => [c.transition.id, [c.leftLimitUs, c.rightLimitUs]]));
     expect(limits).toEqual({
       xa: [0, 2_000_000], // x plays nothing before; a→b starts at b's head
@@ -512,12 +512,8 @@ describe("transitionChipsForTrack", () => {
   });
 
   it("drops transitions whose participants are not both on the track", () => {
-    expect(transitionChipsForTrack(track([b]), [tr])).toEqual([]);
-    expect(transitionChipsForTrack(track([a]), [tr])).toEqual([]);
-  });
-
-  it("treats an absent transitions field as empty", () => {
-    expect(transitionChipsForTrack(track([a, b]), undefined)).toEqual([]);
+    expect(transitionChipsForTrack(track([b]), gate([], [tr]))).toEqual([]);
+    expect(transitionChipsForTrack(track([a]), gate([], [tr]))).toEqual([]);
   });
 });
 
@@ -537,6 +533,7 @@ describe("transition edge clamp kernels", () => {
       bStartUs: 2_000_000,
       bEndUs: 4_000_000,
       extendedUs,
+      soundRoomFrames: Infinity,
       ...FPS,
     });
   const right = (targetUs: number, tailHandleUs: number) =>
@@ -546,6 +543,7 @@ describe("transition edge clamp kernels", () => {
       bEndUs: 4_000_000,
       aEndUs: 2_500_000,
       tailHandleUs,
+      soundRoomFrames: Infinity,
       ...FPS,
     });
 

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   createEvent,
   fireEvent,
@@ -278,6 +279,50 @@ describe("MediaPool card metadata", () => {
     expect(container.querySelector(".media-item-name")?.textContent).toBe(
       "long-media",
     );
+  });
+});
+
+// The card says what it is for through the app's tooltip, which shot tools and
+// accessibility tooling can read, and as its accessible description; no native
+// `title` on it or inside it would open a second one.
+describe("MediaPool card tooltip", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function hover(el: HTMLElement) {
+    fireEvent.pointerEnter(el, { pointerType: "mouse" });
+    fireEvent.mouseEnter(el);
+    fireEvent.mouseMove(el);
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+  }
+
+  it("opens the app tooltip with a missing card's hint", () => {
+    vi.useFakeTimers();
+    const media = makeMedia("card", { route: "bypass" });
+    renderPool([media], { readinessById: new Map([[media.id, { ready: false, reason: "missing" } as const]]) });
+    const card = document.querySelector<HTMLElement>("[data-media-id='card']")!;
+    const hint = "Source file not found: /media/card.mp4";
+
+    expect(card.getAttribute("aria-description")).toBe(hint);
+    expect([card, ...card.querySelectorAll("[title]")].filter((el) => el.hasAttribute("title"))).toEqual([]);
+    expect(document.querySelector(".app-tooltip")).toBeNull();
+
+    hover(card);
+    expect(document.querySelector(".app-tooltip")?.textContent).toBe(hint);
+  });
+
+  it("opens nothing over a ready card: placing and its menu need no explaining", () => {
+    vi.useFakeTimers();
+    renderPool([makeMedia("card", { route: "bypass" })]);
+    const card = document.querySelector<HTMLElement>("[data-media-id='card']")!;
+
+    expect(card.hasAttribute("aria-description")).toBe(false);
+    expect(card.hasAttribute("title")).toBe(false);
+    hover(card);
+    expect(document.querySelector(".app-tooltip")).toBeNull();
   });
 });
 

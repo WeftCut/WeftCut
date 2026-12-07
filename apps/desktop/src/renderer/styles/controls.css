@@ -490,6 +490,11 @@
   line-height: 1.4;
   box-shadow: var(--shadow-menu);
 }
+
+.app-tooltip-multiline {
+  white-space: pre-line;
+}
+
 .app-tooltip-key {
   flex: none;
   padding: 0 calc(5 * var(--ui-px));

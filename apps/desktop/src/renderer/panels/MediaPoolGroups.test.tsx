@@ -360,10 +360,13 @@ describe("a Group card", () => {
     renderPool();
     expect(card("comp-empty").draggable).toBe(false);
     expect(card("comp-empty").classList.contains("is-not-placeable")).toBe(true);
-    // One treatment, its own reason.
-    expect(card("comp-empty").getAttribute("title")).toBe(
+    // One treatment, its own reason, told by the app tooltip and as the
+    // card's accessible description; no native `title` opens a second one.
+    expect(card("comp-empty").getAttribute("aria-description")).toBe(
       "This Group is empty. Open it and add a clip first.",
     );
+    expect(card("comp-empty").hasAttribute("title")).toBe(false);
+    expect(card("comp-empty").querySelector("[title]")).toBeNull();
   });
 
   it("carries the composition, not a media id, into a timeline drop", () => {

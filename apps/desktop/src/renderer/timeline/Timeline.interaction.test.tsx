@@ -1214,7 +1214,8 @@ describe("Timeline seek/selection coupling", () => {
       chip={{ transition: { id: "transition", from_layer: layer.id, to_layer: "incoming",
         duration_us: 400_000, extended_us: 0, kind: { kind: "Crossfade" } },
         fromLayer: layer, toLayer: { ...layer, id: "incoming", t_start_us: 1_600_000, t_end_us: 4_000_000 },
-        startUs: 1_600_000, endUs: 2_000_000, leftLimitUs: layer.t_start_us, rightLimitUs: 4_000_000 }}
+        startUs: 1_600_000, endUs: 2_000_000, leftLimitUs: layer.t_start_us, rightLimitUs: 4_000_000,
+        soundRoomFrames: { left: Infinity, right: Infinity } }}
       pxPerSec={100} laneHeight={48} slice="full" isSelected={false}
       bladeMode={false} fpsNum={30} fpsDen={1} onContextMenu={vi.fn()} onResize={onResize}
     />);

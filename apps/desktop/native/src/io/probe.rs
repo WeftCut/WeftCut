@@ -130,8 +130,8 @@ pub async fn probe_metadata_scoped(
 }
 
 /// Where the first video stream ends, in the content time `duration_us` is
-/// measured in. `None` when ffprobe is missing or reports no duration for the
-/// stream (MKV/WebM carry it only at the format level).
+/// measured in. `None` when ffprobe is missing or the file gives no length for
+/// the stream: neither a stream duration nor, for MKV/WebM, a `DURATION` tag.
 pub async fn probe_video_end_us_scoped(
     path: &Path,
     cache: &crate::cache::CacheLayout,
@@ -355,6 +355,14 @@ struct RawDisposition {
     attached_pic: u8,
 }
 
+/// Stream tags. Only `DURATION` matters here: Matroska and WebM give a stream's
+/// length only there, as `HH:MM:SS.nnnnnnnnn`.
+#[derive(Deserialize, Default)]
+struct RawStreamTags {
+    #[serde(rename = "DURATION")]
+    duration: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "codec_type", rename_all = "lowercase")]
 enum RawStream {
@@ -373,6 +381,8 @@ enum RawStream {
         color_transfer: Option<String>,
         #[serde(default)]
         disposition: RawDisposition,
+        #[serde(default)]
+        tags: RawStreamTags,
     },
     Audio {
         sample_rate: Option<String>,
@@ -396,6 +406,15 @@ fn duration_seconds_to_us(s: &str) -> Option<i64> {
         .map(|v| (v * 1_000_000.0).round() as i64)
 }
 
+/// A Matroska `DURATION` tag, `HH:MM:SS.nnnnnnnnn`, in microseconds.
+fn tag_duration_to_us(s: &str) -> Option<i64> {
+    let mut parts = s.splitn(3, ':');
+    let hours: i64 = parts.next()?.parse().ok()?;
+    let minutes: i64 = parts.next()?.parse().ok()?;
+    let seconds_us = duration_seconds_to_us(parts.next()?)?;
+    Some((hours * 60 + minutes) * 60_000_000 + seconds_us)
+}
+
 fn max_opt(a: Option<i64>, b: i64) -> Option<i64> {
     Some(a.map_or(b, |cur| cur.max(b)))
 }
@@ -408,25 +427,37 @@ impl RawProbe {
     /// See `probe_video_end_us_scoped`. The video stream is the one
     /// `into_metadata` describes: the first that is not cover art.
     fn video_end_us(self) -> Option<i64> {
-        let (start, duration) = self.streams.iter().find_map(|stream| match stream {
+        let (start, duration, tag_end) = self.streams.iter().find_map(|stream| match stream {
             RawStream::Video {
                 start_time,
                 duration,
                 disposition,
+                tags,
                 ..
             } if disposition.attached_pic == 0 => Some((
                 start_time.as_deref().and_then(duration_seconds_to_us),
                 duration.as_deref().and_then(duration_seconds_to_us),
+                tags.duration.as_deref().and_then(tag_duration_to_us),
             )),
             _ => None,
         })?;
-        let duration = duration?;
         let content_start = self.into_metadata().start_pts_us;
-        let offset = match (start, content_start) {
-            (Some(start), Some(content_start)) => start - content_start,
-            _ => 0,
+        let end = match (duration, tag_end) {
+            (Some(duration), _) => {
+                let offset = match (start, content_start) {
+                    (Some(start), Some(content_start)) => start - content_start,
+                    _ => 0,
+                };
+                offset + duration
+            }
+            // ffmpeg's Matroska muxer writes where the track ends in container
+            // time (its last PTS plus duration), not how long it lasts. A muxer
+            // that writes the length instead makes a stream starting after 0
+            // end early here, never past its last frame.
+            (None, Some(tag_end)) => tag_end - content_start.unwrap_or(0),
+            (None, None) => return None,
         };
-        Some((offset + duration).max(0))
+        Some(end.max(0))
     }
 
     fn into_metadata(self) -> MediaMetadata {
@@ -493,6 +524,7 @@ impl RawProbe {
                     color_primaries,
                     color_transfer,
                     disposition: _,
+                    tags: _,
                 } if video.is_none() => {
                     consider_extent(start_time.as_deref(), duration.as_deref());
                     let start_pts_us = start_time.as_deref().and_then(duration_seconds_to_us);
@@ -794,6 +826,28 @@ mod tests {
         }"#;
         let probe: RawProbe = serde_json::from_str(json).unwrap();
         assert_eq!(probe.video_end_us(), Some(10_000_000));
+    }
+
+    #[test]
+    fn video_end_of_matroska_is_its_duration_tag() {
+        // Matroska and WebM give a stream's length only in its DURATION tag;
+        // the audio starts before the picture, so content time starts there.
+        let json = r#"{
+            "format": { "format_name": "matroska,webm", "start_time": "-0.023000",
+                        "duration": "1.623000" },
+            "streams": [
+                { "codec_type": "video", "start_time": "0.000000",
+                  "tags": { "DURATION": "00:00:01.000000000" } },
+                { "codec_type": "audio", "start_time": "-0.023000",
+                  "tags": { "DURATION": "00:00:01.623000000" } }
+            ]
+        }"#;
+        let probe: RawProbe = serde_json::from_str(json).unwrap();
+        assert_eq!(probe.video_end_us(), Some(1_023_000));
+        assert_eq!(
+            super::tag_duration_to_us("01:02:03.500000000"),
+            Some(3_723_500_000)
+        );
     }
 
     #[test]

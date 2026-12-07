@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { zipSync, strToU8 } from 'fflate'
 import type { DiagnosticIncident } from '../shared/diagnostics'
 import { KEEP_SESSIONS, MAX_LOG_BYTES, MAX_PENDING_BYTES } from '../shared/tuning'
+import { nodeAtomicWriteIo, writeFileAtomic } from './atomicWrite'
 
 const SESSION_NAME = /^\d{13}-[a-f0-9-]{36}$/
 
@@ -122,11 +123,8 @@ export class DiagnosticsStore {
   }
 
   private saveState(): void {
-    try {
-      const target = path.join(this.sessionDir, 'session.json')
-      fs.writeFileSync(`${target}.tmp`, JSON.stringify(this.state))
-      fs.renameSync(`${target}.tmp`, target)
-    } catch { this.writable = false }
+    try { writeFileAtomic(nodeAtomicWriteIo, path.join(this.sessionDir, 'session.json'), JSON.stringify(this.state)) }
+    catch { this.writable = false }
   }
 
   record(kind: string, message: string): void {

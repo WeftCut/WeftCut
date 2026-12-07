@@ -1,9 +1,39 @@
-import { describe, expect, it } from 'vitest'
-import { rasterSize, SVG_RASTER_LONG_EDGE, svgIntrinsicSize } from './svgRaster'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { rasterizeSvg, rasterSize, SVG_RASTER_LONG_EDGE, svgIntrinsicSize } from './svgRaster'
+import { errno } from './state/__tests__/fixtures/memAtomicIo'
 import { createActor } from './state/actor'
 import { seededGen } from './state/ids'
 import { createMediaImporter, type MediaImportDeps } from './state/mediaImport'
 import { blankProject } from './state/model'
+
+const renames = vi.hoisted(() => ({ blocked: false }))
+vi.mock('node:fs', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs')>()
+  const renameSync: typeof fs.renameSync = (from, to) => {
+    if (renames.blocked) throw errno('EPERM')
+    fs.renameSync(from, to)
+  }
+  return { ...fs, renameSync, default: { ...fs, renameSync } }
+})
+// A page that draws every SVG to the same PNG.
+vi.mock('electron', () => ({
+  session: { fromPartition: () => ({ webRequest: { onBeforeRequest: () => {} } }) },
+  BrowserWindow: class {
+    webContents = { executeJavaScript: async () => `data:image/png;base64,${Buffer.from('png bytes').toString('base64')}` }
+    async loadURL() {}
+    destroy() {}
+  },
+}))
+
+const roots: string[] = []
+function temp(): string { const dir = mkdtempSync(path.join(tmpdir(), 'svg-raster-')); roots.push(dir); return dir }
+afterEach(() => {
+  renames.blocked = false
+  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
 
 describe('SVG on import', () => {
   it('reads an SVG\'s own size from width and height, else its viewBox', () => {
@@ -41,5 +71,17 @@ describe('SVG on import', () => {
     expect(probed).toEqual(['/cache/svg-import/k/brain.png'])
     await expect(createMediaImporter({ ...deps, rasterizeSvg: async () => { throw new Error('not an SVG this app can draw') } }).ensureImported('/w/bad.svg')).rejects.toThrow(/drawing \/w\/bad.svg failed: not an SVG/)
     expect(actor.snapshot().media_pool).toEqual({})
+  })
+
+  it('a drawing another process blocks from saving leaves no PNG and no temp in the cache, so the next import draws it again', async () => {
+    const svg = path.join(temp(), 'brain.svg'), cache = temp()
+    writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>')
+    renames.blocked = true
+    await expect(rasterizeSvg(svg, cache)).rejects.toThrow('EPERM')
+    const [key] = readdirSync(cache)
+    expect(readdirSync(path.join(cache, key!))).toEqual([])
+    renames.blocked = false
+    const png = await rasterizeSvg(svg, cache)
+    expect(readdirSync(path.dirname(png))).toEqual([path.basename(png)])
   })
 })
