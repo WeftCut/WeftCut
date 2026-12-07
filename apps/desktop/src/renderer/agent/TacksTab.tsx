@@ -229,7 +229,6 @@ export function TacksTab({ editor }: { editor: boolean }) {
           {x.outdated && x.status === 'open' && (x.author === 'user'
             ? <span className="agent-tack-outdated" title={t('tacks.changed_hint')}>{t('tacks.changed')}</span>
             : <span className="agent-tack-outdated" title={t('tacks.outdated_hint')}>{t('tacks.outdated')}</span>)}
-          {open ? <AppIcon icon={ChevronDown} size="body" /> : <AppIcon icon={ChevronRight} size="body" />}
         </button>
         {editor ? <button type="button" aria-label={t('tacks.locate')} title={why ?? t('tacks.locate')} disabled={reason !== null}
           onClick={() => { focusThis(); locate({ kind: 'tack', tack: x }) }}><AppIcon icon={LocateFixed} size="body" /></button>
