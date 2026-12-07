@@ -1395,8 +1395,8 @@ mod tests {
     fn an_index_less_file_exports_from_its_first_frame_and_to_its_last() {
         // A seek to the start of MPEG-PS/TS can land inside the first GOP, and
         // a seek near the end at EOF.
-        use crate::preview_sw::decoder::{read_through, PS_25, TS_25};
-        for path in [TS_25, PS_25] {
+        use crate::preview_sw::decoder::{read_through, PS_25, PS_H264_25, TS_25};
+        for path in [TS_25, PS_25, PS_H264_25] {
             let frames = read_through(path);
             assert_eq!(linear_frames(path), frames, "{path}: the whole file from 0");
 

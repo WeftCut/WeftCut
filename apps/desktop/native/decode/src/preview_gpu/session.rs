@@ -2181,41 +2181,44 @@ mod tests {
 
     #[test]
     fn an_index_less_file_seeks_to_the_frame_for_every_target_and_past_its_end() {
-        // A seek into MPEG-TS can land after its target, or at EOF near the
-        // end, where nothing decodes.
-        use crate::preview_sw::decoder::{read_through, TS_25};
-        let frames = read_through(TS_25);
-        let &(last, last_dur) = frames.last().unwrap();
+        // A seek into MPEG-TS/PS can land after its target, or at EOF near the
+        // end, where nothing decodes. The PS file's H.264 also has frames with
+        // no timestamp at all, which take their time from the frame before.
+        use crate::preview_sw::decoder::{read_through, PS_H264_25, TS_25};
+        for path in [TS_25, PS_H264_25] {
+            let frames = read_through(path);
+            let &(last, last_dur) = frames.last().unwrap();
 
-        let s = Arc::new(PreviewGpuSessions::new());
-        let Some((_info, log)) = open_live_on(&s, "p", TS_25, 2, true) else {
-            return;
-        };
-        s.request_frame_at("p", 60_000_000, 1).unwrap();
-        assert!(
-            wait_for(|| ends(&log) == [Some(1)]),
-            "no end past the end: {:?}",
-            log.lock().unwrap()
-        );
-        s.close("p").unwrap();
-        assert_eq!(
-            order(&log),
-            [Some(last), None],
-            "past the end: the last frame, then the end"
-        );
-
-        let mut targets: Vec<i64> = frames.iter().step_by(5).map(|f| f.0 + f.1 / 2).collect();
-        targets.extend(frames[frames.len() - 3..].iter().map(|f| f.0 + 1));
-        targets.push(last + last_dur + 400_000);
-        for t in targets {
-            let Some(first) = first_after_seek(TS_25, t) else {
+            let s = Arc::new(PreviewGpuSessions::new());
+            let Some((_info, log)) = open_live_on(&s, "p", path, 2, true) else {
                 return;
             };
-            assert_eq!(
-                first,
-                Some(covering(&frames, t)),
-                "the first frame after a seek to {t} µs"
+            s.request_frame_at("p", 60_000_000, 1).unwrap();
+            assert!(
+                wait_for(|| ends(&log) == [Some(1)]),
+                "{path}: no end past the end: {:?}",
+                log.lock().unwrap()
             );
+            s.close("p").unwrap();
+            assert_eq!(
+                order(&log),
+                [Some(last), None],
+                "{path}: past the end, the last frame, then the end"
+            );
+
+            let mut targets: Vec<i64> = frames.iter().map(|f| f.0 + f.1 / 2).collect();
+            targets.extend(frames[frames.len() - 3..].iter().map(|f| f.0 + 1));
+            targets.push(last + last_dur + 400_000);
+            for t in targets {
+                let Some(first) = first_after_seek(path, t) else {
+                    return;
+                };
+                assert_eq!(
+                    first,
+                    Some(covering(&frames, t)),
+                    "{path}: the first frame after a seek to {t} µs"
+                );
+            }
         }
     }
 

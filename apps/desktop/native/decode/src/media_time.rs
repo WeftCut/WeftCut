@@ -41,6 +41,46 @@ pub(crate) fn frame_ends_by(pts_us: i64, dur_us: i64, t_us: i64) -> bool {
     pts_us.saturating_add(dur_us.max(1)) <= t_us
 }
 
+/// The presentation time of each frame one stream decodes, in stream ticks.
+/// Every lane's stream owns one, stamps each decoded frame through it, and
+/// resets it at each seek.
+///
+/// Some files stamp only some frames: H.264 in MPEG-PS leaves frames, key
+/// frames among them, with no PTS and no packet DTS, so no best-effort
+/// timestamp either. Decoded frames arrive in presentation order, so such a
+/// frame starts where the frame before it ends.
+#[derive(Debug, Default)]
+pub(crate) struct FrameClock {
+    /// Where the last stamped frame ends. `None` before the first stamped
+    /// frame since open or a seek (the frame decoded before a seek is not the
+    /// one before the next frame), and after a frame of unknown duration.
+    next_ticks: Option<i64>,
+}
+
+impl FrameClock {
+    /// `frame`'s PTS in stream ticks: its own PTS, else its best-effort
+    /// timestamp, else the end of the frame stamped before it. `None` when it
+    /// has none of the three: no time can be shown for it, so the caller drops
+    /// it. A seek's first frames can be such frames; the seek then lands late,
+    /// and [`crate::seek_retry::SeekRetry`] steps back to a stamped key frame.
+    pub(crate) fn stamp(&mut self, frame: &ffmpeg_next::frame::Video) -> Option<i64> {
+        // SAFETY: `frame` owns a valid AVFrame for the borrow.
+        let duration = unsafe { (*frame.as_ptr()).duration };
+        self.follow(frame.pts().or_else(|| frame.timestamp()), duration)
+    }
+
+    /// Forget the frame stamped before, at a seek.
+    pub(crate) fn reset(&mut self) {
+        self.next_ticks = None;
+    }
+
+    fn follow(&mut self, own_ticks: Option<i64>, duration: i64) -> Option<i64> {
+        let ticks = own_ticks.or(self.next_ticks)?;
+        self.next_ticks = (duration > 0).then(|| ticks.saturating_add(duration));
+        Some(ticks)
+    }
+}
+
 fn div_floor(numerator: i128, denominator: i128) -> i128 {
     debug_assert!(denominator > 0);
     let quotient = numerator / denominator;
@@ -54,7 +94,22 @@ fn div_floor(numerator: i128, denominator: i128) -> i128 {
 
 #[cfg(test)]
 mod tests {
-    use super::{source_us_to_ticks_floor, ticks_to_source_us, ticks_to_us};
+    use super::{source_us_to_ticks_floor, ticks_to_source_us, ticks_to_us, FrameClock};
+
+    #[test]
+    fn a_frame_without_a_time_follows_the_frame_before_it_until_a_seek() {
+        let mut clock = FrameClock::default();
+        assert_eq!(clock.follow(Some(100), 10), Some(100));
+        assert_eq!(clock.follow(None, 10), Some(110));
+        assert_eq!(clock.follow(None, 10), Some(120));
+        // A frame's own time wins over the one the frame before it implies.
+        assert_eq!(clock.follow(Some(200), 10), Some(200));
+        clock.reset();
+        assert_eq!(clock.follow(None, 10), None);
+        assert_eq!(clock.follow(Some(300), 0), Some(300));
+        // After a frame of unknown length the next one has no time either.
+        assert_eq!(clock.follow(None, 10), None);
+    }
 
     #[test]
     fn matches_webcodecs_shared_golden_vectors() {
