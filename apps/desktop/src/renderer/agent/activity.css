@@ -124,15 +124,11 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-tack-group-heading { display: flex; align-items: flex-start; gap: calc(4 * var(--ui-px)); }
 .agent-tack-group-heading > .agent-work-heading { flex: 1; min-width: 0; }
 .agent-tack-group-action { margin-top: calc(2 * var(--ui-px)); gap: calc(4 * var(--ui-px)); font-size: var(--font-size-caption); border: 1px solid var(--border); flex: none; }
-/* A group's resolved and dismissed tacks: a subheading inside the group, not
-   a second group heading. It starts at the rows' label column (27px, as the
-   row details do) and is only as wide as its words; its rows hang beneath
-   it, their kind icons on that same column. Clear is a quiet word sized like
-   the subheading — tidying up, below the heading's Resolve all. */
-.agent-tack-closed { margin: calc(2 * var(--ui-px)) 0 calc(4 * var(--ui-px)); }
-.agent-tack-closed-heading { display: flex; align-items: center; justify-content: space-between; gap: calc(4 * var(--ui-px)); padding-left: calc(20 * var(--ui-px)); }
+/* A group's resolved and dismissed tacks: lightly indented under the group
+   without a box or background fill, keeping hierarchy clear and width intact. */
+.agent-tack-closed { margin: calc(4 * var(--ui-px)) 0 calc(2 * var(--ui-px)); padding-left: calc(10 * var(--ui-px)); }
+.agent-tack-closed-heading { display: flex; align-items: center; justify-content: space-between; gap: calc(4 * var(--ui-px)); }
 .agent-tack-closed-heading > button { flex: none; gap: calc(2 * var(--ui-px)); color: var(--muted-foreground); font-size: var(--font-size-caption); padding-block: calc(3 * var(--ui-px)) !important; }
-.agent-tack-closed > .agent-tack { margin-left: calc(20 * var(--ui-px)); }
 .agent-tack { padding: calc(2 * var(--ui-px)) 0 calc(4 * var(--ui-px)); border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); border-radius: var(--radius-control); }
 /* A tack or change row hovers and selects as a Playhead panel row does: one
    fill over the whole row, the selection's over the hover's, no edge bar.
@@ -151,18 +147,43 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-tack.status-resolved .agent-activity-copy > span, .agent-tack.status-dismissed .agent-activity-copy > span { color: var(--muted-foreground); }
 .agent-tack.status-dismissed .agent-activity-copy > span { text-decoration: line-through; }
 .agent-tack.unplaced .agent-activity-copy small { font-style: italic; }
-.agent-tack-body { margin: 0 0 calc(8 * var(--ui-px)); white-space: pre-wrap; overflow-wrap: anywhere; max-height: calc(220 * var(--ui-px)); overflow: auto; }
 .agent-tack-kind.kind-user { color: var(--foreground); }
 .agent-tack-move { white-space: nowrap; }
 .agent-tack-new { gap: calc(4 * var(--ui-px)); font-size: var(--font-size-caption); border: 1px solid var(--border); }
-/* A tack's conversation (ADR 0185): plain messages under one another, each
-   headed by who wrote it; no bubbles and no side bars, the panel's flat rows. */
-.agent-tack-thread { list-style: none; margin: 0 0 calc(8 * var(--ui-px)); padding: 0; display: flex; flex-direction: column; gap: calc(6 * var(--ui-px)); max-height: calc(260 * var(--ui-px)); overflow: auto; }
-.agent-tack-message > small { color: var(--muted-foreground); font-size: var(--font-size-caption); }
-.agent-tack-message > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.agent-tack-reply { display: flex; flex-direction: column; gap: calc(4 * var(--ui-px)); margin-bottom: calc(8 * var(--ui-px)); }
-.agent-tack-reply > textarea { resize: vertical; }
+/* Expanded tack card steps in slightly under its row so parent/child ownership
+   reads immediately without giving up 27px of width in a narrow side panel. */
+.agent-activity-details.agent-tack-details { margin: calc(4 * var(--ui-px)) calc(4 * var(--ui-px)) calc(4 * var(--ui-px)) calc(8 * var(--ui-px)); padding: calc(8 * var(--ui-px)); border: 1px solid var(--border-soft); border-radius: var(--radius-card); }
+.agent-tack-details > dl { margin: calc(8 * var(--ui-px)) 0 0; padding-top: calc(8 * var(--ui-px)); border-top: 1px solid var(--border-soft); }
+/* A tack's conversation (ADR 0185): restrained left/right flat cards — agent
+   left in a soft tack tint, user right in a neutral raised block — capped at
+   88% so short replies stagger clearly while long notes stay readable. */
+.agent-tack-thread-wrap { position: relative; margin: 0 0 calc(8 * var(--ui-px)); }
+/* Soft fade at the foot while scrolled up so clipped messages recede cleanly
+   behind the Back-to-latest pill instead of colliding with it. */
+.agent-tack-thread-wrap[data-scrolled="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: calc(28 * var(--ui-px)); pointer-events: none; background: linear-gradient(to bottom, transparent, var(--background) 85%); }
+.agent-tack-thread { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: calc(8 * var(--ui-px)); max-height: calc(280 * var(--ui-px)); overflow: auto; }
+.agent-tack-latest { z-index: 2; bottom: calc(4 * var(--ui-px)); padding: calc(3 * var(--ui-px)) calc(9 * var(--ui-px)) !important; font-size: var(--font-size-micro); background: var(--surface-sunken); border-color: var(--border-on-dark-strong); color: var(--foreground); }
+.agent-activity-panel .agent-tack-latest:hover { background: var(--surface-raised); border-color: color-mix(in srgb, var(--foreground) 45%, transparent); }
+.agent-tack-message { width: fit-content; max-width: 88%; align-self: flex-end; padding: calc(6 * var(--ui-px)) calc(9 * var(--ui-px)) calc(8 * var(--ui-px)); border: 1px solid var(--border-soft); border-radius: var(--radius-card); background: var(--surface-raised); }
+.agent-tack-message[data-grouped="true"] { margin-top: calc(-4 * var(--ui-px)); }
+.agent-tack-message[data-author="agent"] { align-self: flex-start; border-color: color-mix(in srgb, var(--tack) 22%, transparent); background: color-mix(in srgb, var(--tack) 10%, var(--card)); }
+.agent-tack-message-head { display: flex; align-items: baseline; margin-bottom: calc(2 * var(--ui-px)); }
+.agent-tack-message-author { font-size: var(--font-size-micro); font-weight: 500; color: var(--muted-foreground); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-tack-message[data-author="agent"] .agent-tack-message-author { color: color-mix(in srgb, var(--tack) 82%, var(--foreground)); }
+/* Inline body + trailing right-floated status staggered below the text baseline,
+   so short lines stay compact and multi-line replies tuck the status into the
+   trailing corner without adding a blank row. */
+.agent-tack-message-body { display: flow-root; line-height: var(--line-height-body); }
+.agent-tack-message-body > p { display: inline; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-tack-message-body > .app-tooltip-trigger { float: right; margin: calc(6 * var(--ui-px)) 0 calc(-3 * var(--ui-px)) calc(6 * var(--ui-px)); }
+.agent-tack-message-seen { display: inline-flex; align-items: center; color: var(--muted-foreground); }
+.agent-tack-message-seen[data-seen="true"] { color: color-mix(in srgb, var(--tack) 75%, var(--muted-foreground)); }
+.agent-tack-reply { display: flex; flex-direction: column; gap: calc(6 * var(--ui-px)); padding-top: calc(8 * var(--ui-px)); border-top: 1px solid var(--border-soft); }
+.agent-tack-reply > textarea { resize: vertical; background: var(--surface-sunken); line-height: var(--line-height-body); padding: calc(6 * var(--ui-px)) calc(8 * var(--ui-px)); }
 .agent-tack-reply > button { align-self: flex-end; border: 1px solid var(--border); font-size: var(--font-size-caption); }
+.agent-tack-details-foot { display: flex; justify-content: flex-start; margin-top: calc(8 * var(--ui-px)); padding-top: calc(8 * var(--ui-px)); border-top: 1px solid var(--border-soft); }
+.agent-tack-details-foot > button { border: 1px solid var(--border); font-size: var(--font-size-caption); color: var(--muted-foreground); }
+.agent-tack-details-foot > button:hover:not(:disabled) { color: var(--foreground); }
 /* Changes tab (ADR 0115): rows reuse the tack row layout; the class badge
    carries the review hue, user-only rows (the user-changes switch) are muted. */
 .agent-panel-tab-count.tab-changes { background: color-mix(in srgb, var(--review-modified) 24%, transparent); }

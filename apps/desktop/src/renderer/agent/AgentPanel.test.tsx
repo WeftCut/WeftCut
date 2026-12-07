@@ -427,6 +427,9 @@ describe('AgentPanel Tacks tab', () => {
     expect(screen.getByRole('tab', { name: /Tacks/ }).getAttribute('aria-selected')).toBe('true')
     expect(screen.getByText('Keep the breath?')).toBeTruthy()
     expect(document.querySelector('[data-tack-id="t1"]')?.getAttribute('data-selected')).toBe('true')
+    fireEvent.click(within(tackRow('t1')).getByText('Long pause'))
+    expect(document.querySelector('[data-tack-id="t1"]')?.getAttribute('data-selected')).toBeNull()
+    expect(useReviewFocus.getState().focus).toBeNull()
   })
 
   it('names tacks 批注 in Chinese and never shows Tack', async () => {
@@ -457,7 +460,10 @@ describe('AgentPanel Tacks tab', () => {
 
   it('opens to the conversation, and the reply box sends the draft and keeps a refused one', async () => {
     seed([], { sessions: [work], tacks: [mine({ seen_at: 'then', awaiting: 'user', replies: [
+      { author: 'user', body: 'Also trim the end', at: '', client: null, seen_at: 'then' },
+      { author: 'user', body: 'One more check', at: '', client: null, seen_at: null },
       { author: 'agent', body: 'Cut it to 0.3 s', at: '', client: 'Test client', seen_at: null },
+      { author: 'agent', body: 'Trimmed the tail too', at: '', client: 'Test client', seen_at: null },
     ] })] })
     render(<AgentPanel />)
     openTacks()
@@ -465,7 +471,18 @@ describe('AgentPanel Tacks tab', () => {
     expect(row.textContent).toContain('Agent replied')
     fireEvent.click(within(row).getByText('Too slow'))
     const thread = row.querySelector('.agent-tack-thread')!
-    expect([...thread.querySelectorAll('li')].map(li => li.textContent)).toEqual(['You · seen by the agentToo slow', 'Test clientCut it to 0.3 s'])
+    expect([...thread.querySelectorAll('li')].map(li => ({
+      author: li.querySelector('.agent-tack-message-author')?.textContent ?? null,
+      seen: li.querySelector('.agent-tack-message-seen')?.getAttribute('aria-label') ?? null,
+      grouped: li.hasAttribute('data-grouped'),
+      body: li.querySelector('p')?.textContent,
+    }))).toEqual([
+      { author: 'You', seen: 'Agent has read it', grouped: false, body: 'Too slow' },
+      { author: null, seen: 'Agent has read it', grouped: true, body: 'Also trim the end' },
+      { author: null, seen: 'Agent has not read it yet', grouped: true, body: 'One more check' },
+      { author: 'Test client', seen: null, grouped: false, body: 'Cut it to 0.3 s' },
+      { author: null, seen: null, grouped: true, body: 'Trimmed the tail too' },
+    ])
     const box = within(row).getByTestId('tack-reply-text') as HTMLTextAreaElement
     fireEvent.change(box, { target: { value: 'Better, one more frame' } })
     fireEvent.click(within(row).getByRole('button', { name: 'Send' }))
@@ -480,6 +497,43 @@ describe('AgentPanel Tacks tab', () => {
     const send = within(row).getByRole('button', { name: 'Send' }) as HTMLButtonElement
     await vi.waitFor(() => expect(box.value === '' || !send.disabled).toBe(true))
     expect(box.value).toBe('Kept')
+  })
+
+  it('shows Back to latest when scrolled up and pins to the bottom on send', async () => {
+    const initial = mine({ replies: [{ author: 'agent', body: 'First reply', at: '', client: 'Test client', seen_at: null }] })
+    seed([], { sessions: [work], tacks: [initial] })
+    render(<AgentPanel />)
+    openTacks()
+    const row = tackRow('u1')
+    fireEvent.click(within(row).getByText('Too slow'))
+    const thread = row.querySelector<HTMLOListElement>('.agent-tack-thread')!
+    let scrollHeight = 600
+    Object.defineProperty(thread, 'scrollHeight', { configurable: true, get: () => scrollHeight })
+    Object.defineProperty(thread, 'clientHeight', { configurable: true, get: () => 200 })
+
+    // Scrolled up: Back-to-latest pill appears and jumps back on click.
+    thread.scrollTop = 0
+    fireEvent.scroll(thread)
+    const latest = within(row).getByTestId('tack-thread-latest')
+    fireEvent.click(latest)
+    expect(thread.scrollTop).toBe(600)
+    expect(within(row).queryByTestId('tack-thread-latest')).toBeNull()
+
+    // Scrolled up again when sending: sending re-pins and follows the newly appended message.
+    thread.scrollTop = 0
+    fireEvent.scroll(thread)
+    expect(within(row).getByTestId('tack-thread-latest')).toBeTruthy()
+    const box = within(row).getByTestId('tack-reply-text') as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: 'Follow up' } })
+    fireEvent.click(within(row).getByRole('button', { name: 'Send' }))
+    await vi.waitFor(() => expect(box.value).toBe(''))
+    scrollHeight = 720
+    act(() => seed([], { revision: 2, sessions: [work], tacks: [mine({ replies: [
+      ...initial.replies,
+      { author: 'user', body: 'Follow up', at: '', client: null, seen_at: null },
+    ] })] }))
+    expect(thread.scrollTop).toBe(720)
+    expect(within(row).queryByTestId('tack-thread-latest')).toBeNull()
   })
 })
 

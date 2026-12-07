@@ -1501,8 +1501,6 @@ const zhCN: Resources = {
     drag_hint: "拖过要批注的范围 · 单击为一帧 · Esc 取消",
     you: "你",
     agent: "代理",
-    seen: "代理已读",
-    not_seen: "尚未读取",
     awaiting_agent_seen: "代理已读",
     awaiting_agent_unseen: "代理尚未读取",
     awaiting_user: "代理已回复",

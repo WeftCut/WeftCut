@@ -1696,8 +1696,6 @@ const enUS = {
     drag_hint: "Drag over the range to tack · click for one frame · Esc cancels",
     you: "You",
     agent: "Agent",
-    seen: "seen by the agent",
-    not_seen: "not read yet",
     awaiting_agent_seen: "Agent has read it",
     awaiting_agent_unseen: "Agent has not read it yet",
     awaiting_user: "Agent replied",

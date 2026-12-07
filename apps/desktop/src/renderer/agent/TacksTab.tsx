@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, CheckCheck, ChevronDown, ChevronRight, LocateFixed, Plus, RotateCcw, X } from 'lucide-react'
+import { ArrowDown, Check, CheckCheck, ChevronDown, ChevronRight, LocateFixed, Mail, MailCheck, Plus, RotateCcw, X } from 'lucide-react'
 import { TACK_BODY_LIMIT, tackMark, type TackReply, type TackView } from '../../shared/agent-activity'
 import { formatTimecode } from '../frames'
 import { groupDisplayName, groupOrdinals } from '../lib/layerName'
 import { useProjectStore } from '../state/projectStore'
 import { AppIcon } from '@/components/AppIcon'
+import { AppTooltip, AppTooltipGroup } from '@/components/AppTooltip'
 import { useAgentActivity } from './activityStore'
 import { tackClosedKey, tackClosedOpenByDefault, tackGroupKey, tackGroupOpenByDefault, tackRowKey } from './expansion'
 import { setReviewFocus, setReviewHover, useReviewFocus } from './reviewFocus'
@@ -19,19 +20,36 @@ import { JumpButton } from './JumpButton'
 const NO_TACKS: TackView[] = []
 
 /** One message of a tack's conversation: who wrote it and, on the user's,
- *  whether an agent has read it. */
-function Message({ author, body, client, seen }: Pick<TackReply, 'author' | 'body' | 'client'> & { seen: boolean }) {
+ *  whether an agent has read it. Consecutive messages from the same sender
+ *  omit the repeated author label; each user message still carries its own
+ *  seen state at the bottom-right so per-message delivery stays explicit. */
+function Message({ author, body, client, seen, grouped }: Pick<TackReply, 'author' | 'body' | 'client'> & {
+  seen: boolean
+  grouped: boolean
+}) {
   const { t } = useTranslation()
   const who = author === 'user' ? t('tacks.you') : client ?? t('tacks.agent')
-  return <li className="agent-tack-message" data-author={author}>
-    <small>{who}{author === 'user' && <> · {t(seen ? 'tacks.seen' : 'tacks.not_seen')}</>}</small>
-    <p>{body}</p>
+  const seenLabel = t(seen ? 'tacks.awaiting_agent_seen' : 'tacks.awaiting_agent_unseen')
+  return <li className="agent-tack-message" data-author={author} data-grouped={grouped || undefined}>
+    {!grouped && <div className="agent-tack-message-head">
+      <span className="agent-tack-message-author">{who}</span>
+    </div>}
+    <div className="agent-tack-message-body">
+      <p>{body}</p>
+      {author === 'user' && (
+        <AppTooltip label={seenLabel}>
+          <span className="agent-tack-message-seen" data-seen={seen || undefined} role="img" aria-label={seenLabel}>
+            <AppIcon icon={seen ? MailCheck : Mail} size="body" aria-hidden />
+          </span>
+        </AppTooltip>
+      )}
+    </div>
   </li>
 }
 
 /** The user's next message on a tack. A draft per row, kept while the row is
  *  mounted; Ctrl/Cmd+Enter sends. A refused send keeps the draft. */
-function ReplyBox({ id }: { id: string }) {
+function ReplyBox({ id, onSent }: { id: string; onSent: () => void }) {
   const { t } = useTranslation()
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
@@ -39,7 +57,10 @@ function ReplyBox({ id }: { id: string }) {
   const send = async () => {
     if (!canSend) return
     setSending(true)
-    if (await replyToTack(id, text)) setText('')
+    if (await replyToTack(id, text)) {
+      setText('')
+      onSent()
+    }
     setSending(false)
   }
   return <div className="agent-tack-reply">
@@ -48,6 +69,82 @@ function ReplyBox({ id }: { id: string }) {
       onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send() } }} />
     <button type="button" disabled={!canSend} onClick={() => void send()}>{t('tacks.reply_send')}</button>
   </div>
+}
+
+const THREAD_BOTTOM_SLOP_PX = 16
+
+/** One tack's scrollable conversation + reply box. Opens pinned to the latest
+ *  message, stays pinned as new messages arrive while at the bottom (and always
+ *  jumps to the bottom when the user sends), and floats a Back-to-latest pill
+ *  while scrolled up. */
+function TackConversation({ tack }: { tack: TackView }) {
+  const { t } = useTranslation()
+  const threadRef = useRef<HTMLOListElement>(null)
+  const followingRef = useRef(true)
+  const [atBottom, setAtBottom] = useState(true)
+
+  const items = useMemo(() => [
+    tack.author === 'agent'
+      ? { author: 'agent' as const, body: tack.body.trim() || t('tacks.no_body'), client: tack.client, seen: false }
+      : { author: 'user' as const, body: tack.body.trim() || tack.label, client: null, seen: tack.seen_at !== null },
+    ...tack.replies.map(r => ({ author: r.author, body: r.body, client: r.client, seen: r.seen_at !== null })),
+  ], [tack.author, tack.body, tack.client, tack.label, tack.seen_at, tack.replies, t])
+
+  const isNearBottom = (el: HTMLElement) => el.scrollHeight - el.clientHeight - el.scrollTop < THREAD_BOTTOM_SLOP_PX
+
+  const syncBottom = () => {
+    const el = threadRef.current
+    if (!el) return
+    const near = isNearBottom(el)
+    followingRef.current = near
+    setAtBottom(near)
+  }
+
+  const jumpToLatest = () => {
+    const el = threadRef.current
+    followingRef.current = true
+    setAtBottom(true)
+    if (el) el.scrollTop = el.scrollHeight
+  }
+
+  useLayoutEffect(() => {
+    const el = threadRef.current
+    if (!el) return
+    if (followingRef.current) {
+      el.scrollTop = el.scrollHeight
+      setAtBottom(true)
+    } else {
+      setAtBottom(isNearBottom(el))
+    }
+  }, [items.length])
+
+  useEffect(() => {
+    const el = threadRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      if (followingRef.current) el.scrollTop = el.scrollHeight
+      else setAtBottom(isNearBottom(el))
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  return <>
+    <div className="agent-tack-thread-wrap" data-scrolled={!atBottom || undefined}>
+      <AppTooltipGroup>
+        <ol className="agent-tack-thread" ref={threadRef} onScroll={syncBottom}>
+          {items.map((m, i) => {
+            const prev = i > 0 ? items[i - 1] : undefined
+            const grouped = prev !== undefined && prev.author === m.author && prev.client === m.client
+            return <Message key={i} author={m.author} body={m.body} client={m.client} seen={m.seen} grouped={grouped} />
+          })}
+        </ol>
+      </AppTooltipGroup>
+      {!atBottom && <button type="button" className="agent-latest agent-tack-latest" data-testid="tack-thread-latest" onClick={jumpToLatest}>
+        <AppIcon icon={ArrowDown} size="caption" aria-hidden />{t('agent_panel.latest')}</button>}
+    </div>
+    <ReplyBox id={tack.id} onSent={jumpToLatest} />
+  </>
 }
 
 /** The Tacks tab of the shared agent panel: the user's own tacks first, then
@@ -118,7 +215,7 @@ export function TacksTab({ editor }: { editor: boolean }) {
       onMouseEnter={() => setReviewHover({ kind: 'tack', id: x.id })} onMouseLeave={() => setReviewHover(null)}>
       <div className="agent-tack-row">
         <button type="button" className="agent-tack-main" aria-expanded={open}
-          onClick={() => { toggle(tackRowKey(x.id)); focusThis() }}>
+          onClick={() => { toggle(tackRowKey(x.id)); if (open) { if (selected === x.id) setReviewFocus(null) } else focusThis() }}>
           <AppIcon icon={TACK_MARK_ICON[mark]} size="title" className={`agent-tack-kind kind-${mark}`} aria-label={t(`tacks.kind_${mark}`)} />
           {/* A closed tack's status leads its place line, leaving the label the row's width. */}
           <span className="agent-activity-copy"><span>{x.label}</span><small title={why ?? undefined}>
@@ -142,18 +239,15 @@ export function TacksTab({ editor }: { editor: boolean }) {
         </> : <button type="button" aria-label={t('tacks.reopen')} title={t('tacks.reopen')}
           onClick={() => void setTackStatus([x.id], 'open')}><AppIcon icon={RotateCcw} size="body" /></button>}
       </div>
-      {open && <div className="agent-activity-details">
-        {x.author === 'agent' && <p className="agent-tack-body">{x.body.trim() || t('tacks.no_body')}</p>}
-        {(x.author === 'user' || x.replies.length > 0) && <ol className="agent-tack-thread">
-          {x.author === 'user' && <Message author="user" body={x.body.trim() || x.label} client={null} seen={x.seen_at !== null} />}
-          {x.replies.map((r, i) => <Message key={i} author={r.author} body={r.body} client={r.client} seen={r.seen_at !== null} />)}
-        </ol>}
-        <ReplyBox id={x.id} />
+      {open && <div className="agent-activity-details agent-tack-details">
+        <TackConversation tack={x} />
         {(x.kind !== null || x.client !== null || why) && <dl>
           {x.kind !== null && <><dt>{t('tacks.kind')}</dt><dd>{t(`tacks.kind_${x.kind}`)}</dd></>}
           {x.client !== null && <><dt>{t('agent_panel.client')}</dt><dd>{x.client}</dd></>}
           {why && <><dt>{t('tacks.place')}</dt><dd>{why}</dd></>}</dl>}
-        <button type="button" disabled={reason !== null} title={why ?? t('tacks.convert_hint')} onClick={() => void convertTackToMarker(x)}>{t('tacks.convert')}</button>
+        <div className="agent-tack-details-foot">
+          <button type="button" disabled={reason !== null} title={why ?? t('tacks.convert_hint')} onClick={() => void convertTackToMarker(x)}>{t('tacks.convert')}</button>
+        </div>
       </div>}
     </article>
   }
