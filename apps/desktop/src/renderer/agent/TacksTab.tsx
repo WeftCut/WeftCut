@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowDown, Check, CheckCheck, ChevronDown, ChevronRight, LocateFixed, Mail, MailCheck, Plus, RotateCcw, X } from 'lucide-react'
+import { ArrowDown, Check, CheckCheck, ChevronDown, ChevronRight, Mail, MailCheck, Plus, RotateCcw, SquareArrowOutUpRight, X } from 'lucide-react'
 import { TACK_BODY_LIMIT, tackMark, type TackReply, type TackView } from '../../shared/agent-activity'
 import { formatTimecode } from '../frames'
 import { groupDisplayName, groupOrdinals } from '../lib/layerName'
@@ -235,7 +235,7 @@ export function TacksTab({ editor }: { editor: boolean }) {
             : <span className="agent-tack-outdated" title={t('tacks.outdated_hint')}>{t('tacks.outdated')}</span>)}
         </button>
         {editor ? <button type="button" aria-label={t('tacks.locate')} title={why ?? t('tacks.locate')} disabled={reason !== null}
-          onClick={() => { if (!open) setOpenTack(null); focusThis(); locate({ kind: 'tack', tack: x }) }}><AppIcon icon={LocateFixed} size="body" /></button>
+          onClick={() => { if (!open) setOpenTack(null); focusThis(); locate({ kind: 'tack', tack: x }) }}><AppIcon icon={SquareArrowOutUpRight} size="body" /></button>
           : <JumpButton item={{ kind: 'tack', tack: x }} why={why} onJump={() => { if (!open) setOpenTack(null); focusThis() }} />}
         {x.status === 'open' ? <>
           <button type="button" aria-label={t('tacks.resolve')} title={t('tacks.resolve_hint')}

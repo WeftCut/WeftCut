@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Crosshair } from 'lucide-react'
+import { SquareArrowOutUpRight } from 'lucide-react'
 import { AppIcon } from '@/components/AppIcon'
 import { useShownTimelineId } from '../state/compositionAnchorStore'
 import { useProjectStore } from '../state/projectStore'
@@ -17,5 +17,5 @@ export function JumpButton({ item, why = null, onJump }: { item: LocateItem; why
   const can = canJump(item)
   const title = can ? t('agent_panel.jump') : why ?? t('agent_panel.jump_elsewhere')
   return <button type="button" aria-label={t('agent_panel.jump')} title={title} disabled={!can}
-    onClick={() => { onJump?.(); jump(item) }}><AppIcon icon={Crosshair} size="body" /></button>
+    onClick={() => { onJump?.(); jump(item) }}><AppIcon icon={SquareArrowOutUpRight} size="body" /></button>
 }
