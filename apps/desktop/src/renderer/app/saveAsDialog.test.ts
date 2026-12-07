@@ -1,5 +1,5 @@
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import i18n from "../i18n";
 import { saveAsDialogOptions } from "./saveAsDialog";
@@ -9,6 +9,9 @@ const posix = async (...parts: string[]) => path.posix.join(...parts);
 const win32 = async (...parts: string[]) => path.win32.join(...parts);
 
 describe("saveAsDialogOptions", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en-US");
+  });
   it("offers a new folder beside the open one, named for the project, with no extension filter", async () => {
     const opts = await saveAsDialogOptions({ t, name: "My Film", openDir: "/home/u/Films/Cut", join: posix });
     expect(opts).toEqual({ title: t("dialogs.save_title"), defaultPath: "/home/u/Films/My Film copy" });
