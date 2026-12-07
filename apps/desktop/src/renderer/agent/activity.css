@@ -47,7 +47,8 @@
 .agent-work-heading > span { flex: 1; min-width: 0; }
 .agent-work-heading strong { display: block; overflow-wrap: anywhere; font-weight: 500; }
 .agent-work-heading small { display: block; margin-top: calc(3 * var(--ui-px)); }
-.agent-activity { padding: calc(3 * var(--ui-px)) 0 calc(7 * var(--ui-px)); border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+.agent-activity { padding: calc(3 * var(--ui-px)) 0 calc(5 * var(--ui-px)); }
+:is(.agent-activity, .agent-read-group) + :is(.agent-activity, .agent-read-group) { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
 .agent-activity-main { width: 100%; align-items: flex-start !important; }
 .agent-activity-main > svg { flex: none; margin-top: calc(2 * var(--ui-px)); color: var(--muted-foreground); }
 .agent-activity-copy { min-width: 0; flex: 1; overflow-wrap: anywhere; }
@@ -80,11 +81,15 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
    list would close with — which a non-empty list keeps as its footnote. */
 .agent-empty > .agent-empty-subtitle { max-width: calc(280 * var(--ui-px)); margin: calc(6 * var(--ui-px)) auto 0; font-size: var(--font-size-caption); line-height: 1.5; }
 .agent-retention-note { margin: 0; padding: calc(7 * var(--ui-px)) calc(12 * var(--ui-px)); color: var(--muted-foreground); font-size: var(--font-size-micro); line-height: 1.5; }
-/* The retention note closes the list and scrolls with it. */
-.agent-retention-note.agent-list-footnote { padding: calc(10 * var(--ui-px)) calc(7 * var(--ui-px)) 0; }
+/* The closing notes (user-changes switch and retention footnote) scroll with
+   the list behind one section hairline. */
+.agent-retention-note.agent-list-footnote { padding: calc(8 * var(--ui-px)) calc(7 * var(--ui-px)) 0; }
 /* The user's own changes, after the list (or under its empty message): a
    muted count and a text switch that lists them. */
-.agent-changes-user-note { margin: 0; padding: calc(10 * var(--ui-px)) calc(7 * var(--ui-px)) 0; color: var(--muted-foreground); font-size: var(--font-size-caption); }
+.agent-changes-user-note { margin: 0; padding: calc(8 * var(--ui-px)) calc(7 * var(--ui-px)) 0; color: var(--muted-foreground); font-size: var(--font-size-caption); }
+.agent-activity-list > .agent-changes-user-note,
+.agent-activity-list > .agent-list-footnote { margin-top: calc(6 * var(--ui-px)); border-top: 1px solid var(--border); }
+.agent-activity-list > .agent-changes-user-note + .agent-list-footnote { margin-top: 0; padding-top: calc(6 * var(--ui-px)); border-top: 0; }
 .agent-empty > .agent-changes-user-note { padding: calc(6 * var(--ui-px)) 0 0; }
 .agent-changes-user-note > button { display: inline; padding: 0; border: 0; background: none; color: var(--primary); font: inherit; cursor: pointer; }
 .agent-changes-user-note > button:hover { text-decoration: underline; }
@@ -131,13 +136,15 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-tack-closed { margin: calc(4 * var(--ui-px)) 0 calc(2 * var(--ui-px)); padding-left: calc(10 * var(--ui-px)); }
 .agent-tack-closed-heading { display: flex; align-items: center; justify-content: space-between; gap: calc(4 * var(--ui-px)); }
 .agent-tack-closed-heading > button { flex: none; gap: calc(2 * var(--ui-px)); color: var(--muted-foreground); font-size: var(--font-size-caption); padding-block: calc(3 * var(--ui-px)) !important; }
-.agent-tack { padding: calc(2 * var(--ui-px)) 0 calc(4 * var(--ui-px)); border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+.agent-tack { padding: calc(2 * var(--ui-px)) 0; }
+.agent-tack + .agent-tack { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
 /* A tack header row or change row hovers and selects as a Playhead panel row
-   does: one fill over the row, the selection's over the hover's, no edge bar.
-   Scoping tack highlight to `.agent-tack-row` keeps the expanded conversation
-   card out of the selection wash. */
-.agent-tack-row:hover, .agent-change:hover { background: var(--hover-neutral); }
-.agent-tack[data-selected="true"] > .agent-tack-row, .agent-change[data-selected="true"] { background: var(--selection-bg); }
+   does: one fill over `.agent-tack-row`, the selection's over the hover's, no
+   edge bar. Keeping fill and radius on `.agent-tack-row` leaves the outer
+   `<article>` square for straight row dividers and keeps expanded tack cards
+   out of the selection wash. */
+.agent-tack-row:hover { background: var(--hover-neutral); }
+.agent-tack[data-selected="true"] > .agent-tack-row, .agent-change[data-selected="true"] > .agent-tack-row { background: var(--selection-bg); }
 .agent-activity-panel .agent-tack-main:hover:not(:disabled) { background: none; }
 .agent-tack-row { display: flex; align-items: flex-start; gap: calc(2 * var(--ui-px)); border-radius: var(--radius-control); }
 .agent-tack-row > button:not(.agent-tack-main) { flex: none; color: var(--muted-foreground); }
@@ -217,8 +224,9 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-change-group-heading { display: flex; align-items: baseline; justify-content: space-between; gap: calc(8 * var(--ui-px)); margin: 0; padding: calc(4 * var(--ui-px)) calc(7 * var(--ui-px)); font-size: var(--font-size-body); font-weight: 500; }
 .agent-change-group-heading > span { min-width: 0; overflow-wrap: anywhere; }
 .agent-change-group-heading > small { flex: none; }
-.agent-change { padding: calc(2 * var(--ui-px)) 0 calc(4 * var(--ui-px)); border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); border-radius: var(--radius-control); }
-.agent-change .agent-tack-row { align-items: center; padding-left: calc(7 * var(--ui-px)); }
+.agent-change { padding: calc(2 * var(--ui-px)) 0; }
+.agent-change + .agent-change { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+.agent-change .agent-tack-row { align-items: center; }
 .agent-change-copy { padding-block: calc(4 * var(--ui-px)); }
 .agent-change-badge { flex: none; min-width: calc(58 * var(--ui-px)); padding: calc(1 * var(--ui-px)) calc(5 * var(--ui-px)); border-radius: var(--radius-control); font-size: var(--font-size-micro); text-align: center; border: 1px solid currentColor; }
 .agent-change-badge.class-added { color: var(--review-added); background: color-mix(in srgb, var(--review-added) 12%, transparent); }
@@ -236,7 +244,6 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 /* The review focus (shared with the timelines): a change row selects as a tack
    row does. Its main button carries badge and copy; pressed, it is the row's
    fill that shows it, not the toolbar's pressed fill. */
-.agent-change .agent-tack-row { padding-left: 0; }
 .agent-change-main { align-items: center !important; }
 .agent-tack-row > .agent-change-main[aria-pressed="true"] { color: inherit; background: none; }
 /* Tack states (ADR 0117): an open tack whose range plays differently from
@@ -263,8 +270,10 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 /* Its changes' rows framed as one group — one neutral ground, joined where
    they follow each other — and the rest stepped back. */
 .agent-changes[data-range-focus] .agent-change:not([data-in-range]) { opacity: .5; }
-.agent-change[data-in-range] { background: color-mix(in srgb, var(--hover-neutral) 60%, transparent); }
-.agent-change[data-in-range]:hover { background: var(--hover-neutral); }
-.agent-change[data-in-range][data-selected="true"] { background: var(--selection-bg); }
-.agent-change[data-in-range]:has(+ .agent-change[data-in-range]) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-.agent-change[data-in-range] + .agent-change[data-in-range] { border-top-left-radius: 0; border-top-right-radius: 0; }
+.agent-change[data-in-range] > .agent-tack-row { background: color-mix(in srgb, var(--hover-neutral) 60%, transparent); }
+.agent-change[data-in-range] > .agent-tack-row:hover { background: var(--hover-neutral); }
+.agent-change[data-in-range][data-selected="true"] > .agent-tack-row { background: var(--selection-bg); }
+.agent-change[data-in-range]:has(+ .agent-change[data-in-range]) { padding-bottom: 0; }
+.agent-change[data-in-range]:has(+ .agent-change[data-in-range]) > .agent-tack-row { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.agent-change[data-in-range] + .agent-change[data-in-range] { padding-top: 0; }
+.agent-change[data-in-range] + .agent-change[data-in-range] > .agent-tack-row { border-top-left-radius: 0; border-top-right-radius: 0; }
