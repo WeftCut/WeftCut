@@ -2086,21 +2086,22 @@ export const Timeline = memo(function Timeline({
                   tailSnapStrengthPx={tailSnapStrengthPx}
                 />
                 <MarqueeOverlay />
-                <TackDragOverlay
-                  compositionId={compositionId ?? rootCompositionId}
-                  canvasRef={canvasRef}
-                  pxPerSec={pxPerSec}
-                  fpsNum={fpsNum}
-                  fpsDen={fpsDen}
-                  snapTracks={visibleSnapTracks}
-                  links={links}
-                  linkByLayerId={linkByLayerId}
-                  snapEnabled={tailSnapEnabled}
-                  snapStrengthPx={tailSnapStrengthPx}
-                />
               </div>
             </div>
           </div>
+          <TackDragOverlay
+            compositionId={compositionId ?? rootCompositionId}
+            canvasRef={canvasRef}
+            headerColPx={headerColPx}
+            pxPerSec={pxPerSec}
+            fpsNum={fpsNum}
+            fpsDen={fpsDen}
+            snapTracks={visibleSnapTracks}
+            links={links}
+            linkByLayerId={linkByLayerId}
+            snapEnabled={tailSnapEnabled}
+            snapStrengthPx={tailSnapStrengthPx}
+          />
           {/* Paint order: the transient marks over the playhead they may sit on. */}
           <TimeMarkOverlay>
             <TimelinePlayhead compositionId={compositionId} anchorFrame={anchorFrame}

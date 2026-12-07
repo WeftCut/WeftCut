@@ -1694,7 +1694,6 @@ const enUS = {
     user_group: "Your tacks",
     new: "New tack",
     new_hint: "Tell the agent what should change: over the marked in/out range, or at the playhead's frame. Press N to drag a range instead",
-    drag_hint: "Drag over the range to tack · click for one frame · Esc cancels",
     you: "You",
     agent: "Agent",
     awaiting_agent_seen: "Agent has read it",
