@@ -161,7 +161,10 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 /* Soft fade at the foot while scrolled up so clipped messages recede cleanly
    behind the Back-to-latest pill instead of colliding with it. */
 .agent-tack-thread-wrap[data-scrolled="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: calc(28 * var(--ui-px)); pointer-events: none; background: linear-gradient(to bottom, transparent, var(--background) 85%); }
-.agent-tack-thread { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: calc(8 * var(--ui-px)); max-height: calc(280 * var(--ui-px)); overflow: auto; }
+.agent-tack-thread { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: calc(8 * var(--ui-px)); max-height: calc(280 * var(--ui-px)); overflow-x: hidden; overflow-y: auto; }
+/* Spend the card's right padding on the classic thin scrollbar gutter so
+   overflowing never shifts messages and the bar hugs the card's right edge. */
+html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px)); padding-right: calc(2 * var(--ui-px)); scrollbar-gutter: stable; }
 .agent-tack-latest { z-index: 2; bottom: calc(4 * var(--ui-px)); padding: calc(3 * var(--ui-px)) calc(9 * var(--ui-px)) !important; font-size: var(--font-size-micro); background: var(--surface-sunken); border-color: var(--border-on-dark-strong); color: var(--foreground); }
 .agent-activity-panel .agent-tack-latest:hover { background: var(--surface-raised); border-color: color-mix(in srgb, var(--foreground) 45%, transparent); }
 .agent-tack-message { width: fit-content; max-width: 88%; align-self: flex-end; padding: calc(6 * var(--ui-px)) calc(9 * var(--ui-px)) calc(8 * var(--ui-px)); border: 1px solid var(--border-soft); border-radius: var(--radius-card); background: var(--surface-raised); }
