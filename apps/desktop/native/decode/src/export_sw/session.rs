@@ -33,16 +33,6 @@ use crate::preview_sw::decoder::{
 )]
 pub const DEFAULT_CREDIT_WINDOW: u32 = 6;
 
-/// Largest number of backward re-seek attempts when a container's seek overshoots
-/// the target. Index-less MPEG-PS/TS estimate the seek byte-offset and can land
-/// AFTER the requested time, or at EOF when the target lies past the last
-/// frame; each retry steps the target back by a growing margin (1 s doubling,
-/// so the last lands 32 s before it). The final fallback (seek target 0)
-/// decodes from the start — always a valid at-or-before landing.
-const MAX_SEEK_RETRIES: u32 = 6;
-/// Initial backward step when re-seeking after an overshoot; doubles each retry.
-const SEEK_RETRY_MARGIN_US: i64 = 1_000_000;
-
 /// The pixel format a session emits (8-bit NV12 or 10-bit I420P10 — layouts on
 /// [`SwOutFormat`]); `parse` rejects any other requested format at `open` so a
 /// caller never receives silently wrong-format output.
@@ -123,52 +113,6 @@ impl RangeState {
     }
 }
 
-/// Robust seek: land on a keyframe AT/BEFORE `target_us` and return the first
-/// decoded frame there — the initial candidate for the forward scan. `Ok(None)`
-/// means the seek landed at EOF. See [`MAX_SEEK_RETRIES`] for why an overshoot
-/// is retried.
-///
-/// Unlike the preview's twin, a landing at EOF is retried too: a range past
-/// the last frame is answered with that frame ([`serve_range`]), which the
-/// walk can only find from a landing before it. The preview answers such a
-/// target with its `End` alone instead of paying the extra seeks.
-fn robust_seek_and_probe(
-    stream: &mut SwVideoStream,
-    target_us: i64,
-) -> Result<Option<SwFrame>, String> {
-    let mut seek_target = target_us;
-    let mut margin = SEEK_RETRY_MARGIN_US;
-    let mut attempt = 0u32;
-    loop {
-        stream
-            .seek(seek_target)
-            .map_err(|e| format!("seek to {seek_target}us failed: {e}"))?;
-        match stream.next_frame()? {
-            Some(f) => {
-                if f.pts_us > target_us && seek_target > 0 && attempt < MAX_SEEK_RETRIES {
-                    seek_target = (target_us - margin).max(0);
-                    margin = margin.saturating_mul(2);
-                    attempt += 1;
-                    continue;
-                }
-                return Ok(Some(f)); // landed at/before target (or can't retry further)
-            }
-            // Past the margins a target can still lie further past the end:
-            // decode from the start rather than answer with no frame.
-            None if seek_target > 0 => {
-                seek_target = if attempt < MAX_SEEK_RETRIES {
-                    (target_us - margin).max(0)
-                } else {
-                    0
-                };
-                margin = margin.saturating_mul(2);
-                attempt += 1;
-            }
-            None => return Ok(None),
-        }
-    }
-}
-
 fn mark(a: i64, b: i64) -> DecodeMsg {
     DecodeMsg::Mark {
         a_us: a as f64,
@@ -226,7 +170,7 @@ fn serve_range(
     // Backward jump (or first range): re-seek to the GOP key at/before `a` and
     // arm the scan on the landing frame. A forward range keeps `pending`.
     if !forward {
-        match robust_seek_and_probe(stream, a) {
+        match stream.seek_at_or_before(a, || ctx.cancelled()) {
             Ok(landing) => {
                 // A landing after `a` is the stream's first frame (or the
                 // earliest the seek's retries reached): no frame starts at or
@@ -1445,5 +1389,28 @@ mod tests {
             .expect("sessions usable after a caught decode panic");
         open(&s, "s", PRORES, "NV12", DEFAULT_CREDIT_WINDOW).expect("the id reopens");
         s.close("s").unwrap();
+    }
+
+    #[test]
+    fn an_index_less_file_exports_from_its_first_frame_and_to_its_last() {
+        // A seek to the start of MPEG-PS/TS can land inside the first GOP, and
+        // a seek near the end at EOF.
+        use crate::preview_sw::decoder::{read_through, PS_25, TS_25};
+        for path in [TS_25, PS_25] {
+            let frames = read_through(path);
+            assert_eq!(linear_frames(path), frames, "{path}: the whole file from 0");
+
+            let &(last, last_dur) = frames.last().unwrap();
+            let a = last + last_dur / 2;
+            let s = ExportSessions::new();
+            let (_info, got) = open(&s, "tail", path, "NV12", DEFAULT_CREDIT_WINDOW).unwrap();
+            run_range(&s, "tail", a, a + 100_000, &got);
+            assert!(wait_for(|| got.lock().unwrap().range_ends == 1));
+            let c = got.lock().unwrap();
+            assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+            assert_eq!(c.pts, vec![last], "{path}: events {:?}", c.events);
+            drop(c);
+            s.close("tail").unwrap();
+        }
     }
 }

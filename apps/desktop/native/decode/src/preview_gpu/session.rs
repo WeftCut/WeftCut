@@ -702,7 +702,7 @@ impl SessionState {
         }
         self.anchor = t;
         if needs_seek {
-            match self.stream.seek(t) {
+            match self.stream.seek_at_or_before(t, || ctx.cancelled()) {
                 Ok(()) => {
                     self.post_seek = true;
                     self.eof = false;
@@ -719,7 +719,7 @@ impl SessionState {
                     // Non-fatal: leave the decode position as-is and report it;
                     // the caller can retry. Don't set eof.
                     ctx.emit(DecodeMsg::Error {
-                        message: format!("seek to {t}us failed: {e}"),
+                        message: e,
                         terminal: false,
                     });
                 }
@@ -761,9 +761,9 @@ impl SessionState {
 
     /// `End` for the newest request, sent only right after the stream's last
     /// frame: `GpuTransport` takes the slot before an end as that frame. With
-    /// nothing delivered since the last seek (an index-less container whose
-    /// seek landed past its end decodes nothing), no slot can be named, so the
-    /// session stops at the end without sending it.
+    /// nothing delivered since the last seek (a stream that yields no frame
+    /// even from its start), no slot can be named, so the session stops at the
+    /// end without sending it.
     fn send_end(&self, ctx: &SessionCtx) {
         if self.last_slot_ends_stream() {
             ctx.emit(DecodeMsg::End {
@@ -1779,6 +1779,17 @@ mod tests {
         pool: u32,
         keep_up: bool,
     ) -> Option<(OpenInfo, Log)> {
+        open_live_on(sessions, id, H264, pool, keep_up)
+    }
+
+    /// [`open_live`] on the media at `path`.
+    fn open_live_on(
+        sessions: &Arc<PreviewGpuSessions>,
+        id: &str,
+        path: &str,
+        pool: u32,
+        keep_up: bool,
+    ) -> Option<(OpenInfo, Log)> {
         let log: Log = Arc::default();
         let log2 = Arc::clone(&log);
         let weak = Arc::downgrade(sessions);
@@ -1793,7 +1804,7 @@ mod tests {
             log2.lock().unwrap().push(msg);
         });
         let conversion = Conversion::parse("bt709", false, "bt709").unwrap();
-        match sessions.open(id, H264, pool, conversion, sink) {
+        match sessions.open(id, path, pool, conversion, sink) {
             Ok(info) => Some((info, log)),
             Err(e) => {
                 eprintln!("skipping: no d3d11va session on this host ({e})");
@@ -2133,5 +2144,109 @@ mod tests {
         );
         assert_eq!(s.take_timings("g").unwrap().lease_timeouts, 1);
         s.close("g").unwrap();
+    }
+
+    /// What a seek to `t` sends first on a fresh session of `path`. A first
+    /// target past [`SEEK_FORWARD_THRESHOLD_US`] seeks; an earlier one is
+    /// reached by a seek after a first request past the end, which it lies
+    /// behind. `None` without a d3d11va device.
+    fn first_after_seek(path: &str, t: i64) -> Option<Option<i64>> {
+        let s = Arc::new(PreviewGpuSessions::new());
+        let (_info, log) = open_live_on(&s, "g", path, 2, true)?;
+        if t <= SEEK_FORWARD_THRESHOLD_US {
+            s.request_frame_at("g", 60_000_000, 1).unwrap();
+            assert!(
+                wait_for(|| ends(&log).contains(&Some(1))),
+                "{path}: no end past the end: {:?}",
+                log.lock().unwrap()
+            );
+        }
+        let before = slots(&log).len();
+        s.request_frame_at("g", t, 2).unwrap();
+        let sent = wait_for(|| slots(&log).len() > before);
+        let first = sent.then(|| slots(&log)[before].2);
+        s.close("g").unwrap();
+        Some(first)
+    }
+
+    /// The frame that covers `t` among `frames` (`(pts, dur)`, in order).
+    fn covering(frames: &[(i64, i64)], t: i64) -> i64 {
+        frames
+            .iter()
+            .rev()
+            .find(|f| f.0 <= t)
+            .expect("a frame at or before the target")
+            .0
+    }
+
+    #[test]
+    fn an_index_less_file_seeks_to_the_frame_for_every_target_and_past_its_end() {
+        // A seek into MPEG-TS can land after its target, or at EOF near the
+        // end, where nothing decodes.
+        use crate::preview_sw::decoder::{read_through, TS_25};
+        let frames = read_through(TS_25);
+        let &(last, last_dur) = frames.last().unwrap();
+
+        let s = Arc::new(PreviewGpuSessions::new());
+        let Some((_info, log)) = open_live_on(&s, "p", TS_25, 2, true) else {
+            return;
+        };
+        s.request_frame_at("p", 60_000_000, 1).unwrap();
+        assert!(
+            wait_for(|| ends(&log) == [Some(1)]),
+            "no end past the end: {:?}",
+            log.lock().unwrap()
+        );
+        s.close("p").unwrap();
+        assert_eq!(
+            order(&log),
+            [Some(last), None],
+            "past the end: the last frame, then the end"
+        );
+
+        let mut targets: Vec<i64> = frames.iter().step_by(5).map(|f| f.0 + f.1 / 2).collect();
+        targets.extend(frames[frames.len() - 3..].iter().map(|f| f.0 + 1));
+        targets.push(last + last_dur + 400_000);
+        for t in targets {
+            let Some(first) = first_after_seek(TS_25, t) else {
+                return;
+            };
+            assert_eq!(
+                first,
+                Some(covering(&frames, t)),
+                "the first frame after a seek to {t} µs"
+            );
+        }
+    }
+
+    #[test]
+    fn a_seek_before_an_open_gop_keyframe_sends_the_frame_that_covers_it() {
+        // x265's default open GOP: a seek to a frame shown just before the
+        // keyframe at 1 s lands on that keyframe, whose leading frames cannot
+        // be decoded from it. Fixture: `ffmpeg -f lavfi -i
+        // testsrc2=size=192x144:rate=30:duration=3 -c:v libx265 -pix_fmt yuv420p
+        // -x265-params keyint=30:min-keyint=30:scenecut=0:open-gop=1:bframes=4`.
+        const OPEN_GOP: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/tiny_hevc_open_gop.mp4"
+        );
+        use crate::preview_sw::decoder::read_through;
+        let frames = read_through(OPEN_GOP);
+        let leading: Vec<i64> = frames
+            .iter()
+            .filter(|f| (800_000..1_000_000).contains(&f.0))
+            .map(|f| f.0 + 1)
+            .collect();
+        assert!(!leading.is_empty(), "the fixture has no frame before 1 s");
+        for t in leading {
+            let Some(first) = first_after_seek(OPEN_GOP, t) else {
+                return;
+            };
+            assert_eq!(
+                first,
+                Some(covering(&frames, t)),
+                "the first frame after a seek to {t} µs"
+            );
+        }
     }
 }

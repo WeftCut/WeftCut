@@ -194,6 +194,14 @@ Export uses the same Automatic/Standard/Lite vocabulary through
   (`shared/hwLaneEligibility.ts`). It then checks the capability cache or
   probes. Windows `d3d11va` uses `GpuTransport`. The copy-back hardware lanes
   (NVDEC, VAAPI, VideoToolbox) and software decode use `SwTransport`.
+- **A seek lands at or before its target, in every lane.** ffmpeg's backward
+  seek lands late on an index-less container (MPEG-PS/TS estimates a byte
+  offset, so it lands after the target or at EOF), on an open-GOP keyframe
+  (an HEVC CRA drops the frames shown before it), and at the start of an
+  MPEG-PS/TS file, which it compares against DTS. Each lane judges the first
+  frame a seek decodes; a late landing or EOF seeks again earlier, by 1 s
+  doubling, and finally from a second before the start
+  (`native/decode/src/seek_retry.rs`, shared with the export).
 - **Eligibility.** Every lane except VideoToolbox accepts 8-bit H.264, HEVC
   and VP9 only. VideoToolbox adds ProRes and 10-bit, shipped as I420P10. The
   list encodes seek safety, which a one-frame probe cannot test (MPEG-2 on
@@ -230,8 +238,7 @@ Export uses the same Automatic/Standard/Lite vocabulary through
   one of the pool's spare surfaces). If the stream ends before the walk sends
   a frame for the target, that frame goes out once, then `end`, with no
   extra decode. `end` is sent only right after the stream's last frame: a
-  seek that decodes nothing (an index-less container landing past its end)
-  stops without one. Once the decoder has stopped, a target at or before the
+  stream that decodes no frame at all stops without one. Once the decoder has stopped, a target at or before the
   last frame it decoded seeks again, even ahead of the session's anchor,
   which stays behind while `FfmpegSource` sends nothing after the end;
   a target past the end never seeks.
@@ -311,8 +318,7 @@ Export uses the same Automatic/Standard/Lite vocabulary through
   (`REFILL_LOOKAHEAD_US`), and not while `FrameRing.isLookaheadFull()`.
 - **A target past the last frame gets the last frame.** The walk to the end
   already decoded it, so it goes out once, before `end`, at no extra decode.
-  Later ticks past the end stay quiet. An index-less container (MPEG-PS/TS)
-  whose seek lands past its last frame decodes nothing, and gets only `end`.
+  Later ticks past the end stay quiet.
 - **Software delivery uses leases.** A session has at most 8 frames and
   32 MiB in flight (`WINDOW_FRAMES`, `WINDOW_BYTES` in
   `preview_sw/session.rs`); one oversized frame may travel alone. Each frame

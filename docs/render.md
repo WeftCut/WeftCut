@@ -404,8 +404,8 @@ stream, so a range can lie past the last video frame. The frame for a time is
 the one with the greatest PTS at or before it (`ExportFrameStore.selectFrame`),
 there the last frame. A native session answers a range the stream ends
 before reaching with that frame, then `end`, unless an earlier range already
-delivered it; on an index-less container (MPEG-PS/TS) it steps a seek that
-lands at EOF back to find it. The WebCodecs handle's key seek decodes the final
+delivered it; a seek that lands at EOF steps back to find it, as every lane's
+seek does ([`preview.md`](preview.md#the-standard-engine-ffmpegsource)). The WebCodecs handle's key seek decodes the final
 GOP, and retention keeps the frame. A source that drains without a single
 frame rejects the wait with an error instead of leaving the export waiting.
 

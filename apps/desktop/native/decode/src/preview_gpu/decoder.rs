@@ -10,6 +10,7 @@ use std::os::raw::c_void;
 use std::ptr;
 
 use crate::media_time::{source_us_to_ticks_floor, ticks_to_source_us, ticks_to_us};
+use crate::seek_retry::SeekRetry;
 
 /// Mirror of `libavutil/hwcontext_d3d11va.h`'s `AVD3D11VADeviceContext` (stable
 /// public ABI). Only the leading device/device_context + lock fields are read;
@@ -167,6 +168,9 @@ pub struct VideoStream {
     /// keeps its surface out of the decoder's reuse.
     held: VideoFrame,
     held_frame: Option<StreamFrame>,
+    /// The frame [`VideoStream::seek_at_or_before`] decoded to judge its
+    /// landing, still in `frame`: the next `next_frame` returns it.
+    landing: Option<StreamFrame>,
     /// Set once `send_eof` has been issued, so we only drain afterwards.
     eof_sent: bool,
     pub width: u32,
@@ -305,6 +309,7 @@ impl VideoStream {
             frame: VideoFrame::empty(),
             held: VideoFrame::empty(),
             held_frame: None,
+            landing: None,
             eof_sent: false,
             width,
             height,
@@ -322,6 +327,9 @@ impl VideoStream {
     /// returned `StreamFrame` borrows the stream's internal frame buffer, so it
     /// must be consumed (copied out) before the next `next_frame()` call.
     pub fn next_frame(&mut self) -> Result<Option<StreamFrame>, String> {
+        if let Some(landing) = self.landing.take() {
+            return Ok(Some(landing));
+        }
         let map = |e: ffmpeg_next::Error| e.to_string();
         loop {
             // Drain any already-decoded frame first.
@@ -414,9 +422,35 @@ impl VideoStream {
         }
     }
 
-    /// Seek to the keyframe at or before target_us, flush the decoder, and
-    /// arm forward decode. AVSEEK_FLAG_BACKWARD lands on a key packet <= target.
-    pub fn seek(&mut self, target_us: i64) -> Result<(), String> {
+    /// Seek so the walk to `target_us` starts at or before it ([`SeekRetry`]).
+    /// The frame that judged the landing is the next `next_frame`'s; at EOF
+    /// (not even the stream's start yields a frame) `next_frame` reports the
+    /// end. Returns early, the stream at its last landing, when `cancelled`
+    /// turns true between two attempts.
+    pub fn seek_at_or_before(
+        &mut self,
+        target_us: i64,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        let mut retry = SeekRetry::new(target_us);
+        loop {
+            let at = retry.seek_us();
+            self.seek(at)
+                .map_err(|e| format!("seek to {at}us failed: {e}"))?;
+            let landing = self.next_frame()?;
+            let again = retry.retry(landing.as_ref().map(|f| f.pts_us));
+            self.landing = landing;
+            if !again || cancelled() {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Seek toward the keyframe at or before target_us, flush the decoder, and
+    /// arm forward decode. Only indexed containers land at or before the
+    /// target every time ([`VideoStream::seek_at_or_before`]).
+    fn seek(&mut self, target_us: i64) -> Result<(), String> {
+        self.landing = None;
         self.release_held();
         let ts = source_us_to_ticks_floor(target_us, self.time_base, self.start_pts_us);
         unsafe {
