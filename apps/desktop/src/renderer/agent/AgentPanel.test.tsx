@@ -33,7 +33,7 @@ beforeEach(async () => {
   await i18n.changeLanguage('en-US')
   mocks.invoke.mockReset().mockResolvedValue({ available: true, url: 'http://127.0.0.1:1234/mcp', connections: [] })
   mocks.jump.mockReset(); mocks.reveal.mockReset().mockReturnValue(true); mocks.seekLocal.mockReset()
-  useAgentActivity.setState({ snapshot: null, ready: false, mode: 'editor', seenSession: null, expanded: {}, filter: 'all', anchor: null, following: true, tab: 'activity' })
+  useAgentActivity.setState({ snapshot: null, ready: false, mode: 'editor', seenSession: null, expanded: {}, tackDrafts: {}, filter: 'all', anchor: null, following: true, tab: 'activity' })
  
 useReviewFocus.setState({ focus: null, hover: null })
 })
@@ -602,6 +602,44 @@ describe('AgentPanel Tacks tab — states and the review focus', () => {
     fireEvent.pointerDown(screen.getByRole('button', { name: /Review pauses/ }))
     expect(useReviewFocus.getState().focus).toBeNull()
     expect(row('t1').dataset.selected).toBeUndefined()
+  })
+
+  it('keeps one tack open at a time, preserves drafts across switches, and refocuses on card interaction', () => {
+    const t1 = placed({ id: 't1', label: 'First note', body: 'Body one' })
+    const t2 = placed({ id: 't2', label: 'Second note', body: 'Body two' })
+    seed([], { sessions: [work], tacks: [t1, t2] })
+    render(<AgentPanel editor />)
+    openTacks()
+
+    // Opening t1 focuses it; typing a draft is preserved across accordion switches.
+    fireEvent.click(within(row('t1')).getByText('First note'))
+    expect(row('t1').querySelector('.agent-tack-details')).toBeTruthy()
+    expect(useReviewFocus.getState().focus).toEqual({ kind: 'tack', id: 't1' })
+    fireEvent.change(within(row('t1')).getByTestId('tack-reply-text'), { target: { value: 'Half-written' } })
+
+    // Opening t2 closes t1 and moves focus to t2.
+    fireEvent.click(within(row('t2')).getByText('Second note'))
+    expect(row('t1').querySelector('.agent-tack-details')).toBeNull()
+    expect(row('t2').querySelector('.agent-tack-details')).toBeTruthy()
+    expect(useReviewFocus.getState().focus).toEqual({ kind: 'tack', id: 't2' })
+
+    // Releasing focus via Esc keeps t2 open; interacting inside its card refocuses t2.
+    fireEvent.keyDown(within(row('t2')).getByRole('button', { name: /Second note/ }), { key: 'Escape' })
+    expect(useReviewFocus.getState().focus).toBeNull()
+    expect(row('t2').querySelector('.agent-tack-details')).toBeTruthy()
+    fireEvent.pointerDown(within(row('t2')).getByTestId('tack-reply-text'))
+    expect(useReviewFocus.getState().focus).toEqual({ kind: 'tack', id: 't2' })
+
+    // Locating collapsed t1 while t2 is open closes t2 so focus and open card stay aligned.
+    fireEvent.click(within(row('t1')).getByRole('button', { name: 'Locate on the timeline' }))
+    expect(row('t2').querySelector('.agent-tack-details')).toBeNull()
+    expect(useReviewFocus.getState().focus).toEqual({ kind: 'tack', id: 't1' })
+
+    // Reopening t1 restores its unsent draft; deleting t1 drops it.
+    fireEvent.click(within(row('t1')).getByText('First note'))
+    expect((within(row('t1')).getByTestId('tack-reply-text') as HTMLTextAreaElement).value).toBe('Half-written')
+    act(() => seed([], { revision: 2, sessions: [work], tacks: [t2] }))
+    expect(useAgentActivity.getState().tackDrafts).toEqual({})
   })
 
   it('a tab that does not list tacks lets the tack focus go', () => {

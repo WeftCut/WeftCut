@@ -131,7 +131,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   }
 
   const userCount = view?.user_count ?? 0
-  const empty = !view ? 'agent_panel.loading' : !view.has_baseline ? 'changes.no_baseline' : 'changes.empty'
+  const empty = !view ? 'changes.loading' : !view.has_baseline ? 'changes.no_baseline' : 'changes.empty'
   const toolbar = stale || unreviewed.length > 0
   /** The user's own changes, below the list: how many, and the switch that
    *  lists them. Last, since they need no review. */

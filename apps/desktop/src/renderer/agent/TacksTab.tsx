@@ -47,25 +47,28 @@ function Message({ author, body, client, seen, grouped }: Pick<TackReply, 'autho
   </li>
 }
 
-/** The user's next message on a tack. A draft per row, kept while the row is
- *  mounted; Ctrl/Cmd+Enter sends. A refused send keeps the draft. */
+/** The user's next message on a tack. Drafts persist per tack in the panel
+ *  store across accordion switches and tab changes; Ctrl/Cmd+Enter sends.
+ *  A refused send keeps the draft. */
 function ReplyBox({ id, onSent, leadingAction }: { id: string; onSent: () => void; leadingAction?: ReactNode }) {
   const { t } = useTranslation()
-  const [text, setText] = useState('')
+  const text = useAgentActivity(s => s.tackDrafts[id] ?? '')
+  const setDraft = useAgentActivity(s => s.setTackDraft)
   const [sending, setSending] = useState(false)
   const canSend = text.trim() !== '' && !sending
   const send = async () => {
     if (!canSend) return
+    const body = text
     setSending(true)
-    if (await replyToTack(id, text)) {
-      setText('')
+    if (await replyToTack(id, body)) {
+      setDraft(id, '')
       onSent()
     }
     setSending(false)
   }
   return <div className="agent-tack-reply">
     <textarea className="app-input" data-testid="tack-reply-text" rows={2} value={text} maxLength={TACK_BODY_LIMIT}
-      placeholder={t('tacks.reply_placeholder')} aria-label={t('tacks.reply')} onChange={e => setText(e.target.value)}
+      placeholder={t('tacks.reply_placeholder')} aria-label={t('tacks.reply')} onChange={e => setDraft(id, e.target.value)}
       onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send() } }} />
     <div className="agent-tack-reply-actions">
       {leadingAction}
@@ -174,6 +177,7 @@ export function TacksTab({ editor }: { editor: boolean }) {
   const ready = useAgentActivity(s => s.ready)
   const expanded = useAgentActivity(s => s.expanded)
   const toggle = useAgentActivity(s => s.toggle)
+  const setOpenTack = useAgentActivity(s => s.setOpenTack)
   const focus = useReviewFocus(s => s.focus)
   const selected = focus?.kind === 'tack' ? focus.id : null
   const summary = useProjectStore(s => s.summary)
@@ -218,7 +222,7 @@ export function TacksTab({ editor }: { editor: boolean }) {
       onMouseEnter={() => setReviewHover({ kind: 'tack', id: x.id })} onMouseLeave={() => setReviewHover(null)}>
       <div className="agent-tack-row">
         <button type="button" className="agent-tack-main" aria-expanded={open}
-          onClick={() => { toggle(tackRowKey(x.id)); if (open) { if (selected === x.id) setReviewFocus(null) } else focusThis() }}>
+          onClick={() => { if (open) { setOpenTack(null); if (selected === x.id) setReviewFocus(null) } else { setOpenTack(x.id); focusThis() } }}>
           <AppIcon icon={TACK_MARK_ICON[mark]} size="title" className={`agent-tack-kind kind-${mark}`} aria-label={t(`tacks.kind_${mark}`)} />
           {/* A closed tack's status leads its place line, leaving the label the row's width. */}
           <span className="agent-activity-copy"><span>{x.label}</span><small title={why ?? undefined}>
@@ -231,8 +235,8 @@ export function TacksTab({ editor }: { editor: boolean }) {
             : <span className="agent-tack-outdated" title={t('tacks.outdated_hint')}>{t('tacks.outdated')}</span>)}
         </button>
         {editor ? <button type="button" aria-label={t('tacks.locate')} title={why ?? t('tacks.locate')} disabled={reason !== null}
-          onClick={() => { focusThis(); locate({ kind: 'tack', tack: x }) }}><AppIcon icon={LocateFixed} size="body" /></button>
-          : <JumpButton item={{ kind: 'tack', tack: x }} why={why} onJump={focusThis} />}
+          onClick={() => { if (!open) setOpenTack(null); focusThis(); locate({ kind: 'tack', tack: x }) }}><AppIcon icon={LocateFixed} size="body" /></button>
+          : <JumpButton item={{ kind: 'tack', tack: x }} why={why} onJump={() => { if (!open) setOpenTack(null); focusThis() }} />}
         {x.status === 'open' ? <>
           <button type="button" aria-label={t('tacks.resolve')} title={t('tacks.resolve_hint')}
             onClick={() => void setTackStatus([x.id], 'resolved')}><AppIcon icon={Check} size="body" /></button>
@@ -241,7 +245,9 @@ export function TacksTab({ editor }: { editor: boolean }) {
         </> : <button type="button" aria-label={t('tacks.reopen')} title={t('tacks.reopen')}
           onClick={() => void setTackStatus([x.id], 'open')}><AppIcon icon={RotateCcw} size="body" /></button>}
       </div>
-      {open && <div className="agent-activity-details agent-tack-details">
+      {open && <div className="agent-activity-details agent-tack-details"
+        onPointerDown={() => { if (selected !== x.id) focusThis() }}
+        onFocus={() => { if (selected !== x.id) focusThis() }}>
         <TackConversation
           tack={x}
           leadingAction={
@@ -265,7 +271,7 @@ export function TacksTab({ editor }: { editor: boolean }) {
     <div className="agent-activity-list" ref={list}>
       {!groups.length && (ready
         ? <div className="agent-empty"><p>{t('tacks.empty')}</p><p className="agent-empty-subtitle">{t('tacks.retention')}</p></div>
-        : <p className="agent-empty">{t('agent_panel.loading')}</p>)}
+        : <p className="agent-empty">{t('tacks.loading')}</p>)}
       {groups.map(g => {
         const pending = g.tacks.filter(x => x.status === 'open')
         const closed = g.tacks.filter(x => x.status !== 'open')

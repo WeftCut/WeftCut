@@ -30,7 +30,7 @@ import { parseEntityKey, type Change, type ChangedRange, type EntityKey, type En
 import { useProjectStore } from '../state/projectStore'
 import { shownTimelineId, useCompositionAnchorStore } from '../state/compositionAnchorStore'
 import { useAgentActivity } from './activityStore'
-import { tackClosedKey, tackGroupKey, tackGroupOf, tackRowKey } from './expansion'
+import { tackClosedKey, tackGroupKey, tackGroupOf, withOpenTackRow } from './expansion'
 import { entityIdOf, groupChanges } from './changeModel'
 import { listedChanges, useReview } from './reviewStore'
 
@@ -172,14 +172,18 @@ export function setReviewHover(item: ReviewItem | null): void {
 }
 
 /** Focus one tack and show it in the Tacks tab: switch to it, expand its
- *  group (and, for a closed tack, the group's closed section) and its row. */
+ *  group (and, for a closed tack, the group's closed section) and open its row
+ *  alone so the panel stays one-to-one with the single timeline focus. */
 export function selectTack(id: string): void {
   const a = useAgentActivity.getState()
   const tack = a.snapshot?.tacks.find(t => t.id === id)
   if (!tack) return
   const group = tackGroupOf(tack)
   const closed = tack.status === 'open' ? {} : { [tackClosedKey(group)]: true }
-  useAgentActivity.setState({ tab: 'tacks', expanded: { ...a.expanded, [tackGroupKey(group)]: true, ...closed, [tackRowKey(id)]: true } })
+  useAgentActivity.setState({
+    tab: 'tacks',
+    expanded: { ...withOpenTackRow(a.expanded, id), [tackGroupKey(group)]: true, ...closed },
+  })
   setReviewFocus({ kind: 'tack', id })
 }
 

@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import { listen } from '@/bridge/events'
 import { invoke } from '@/bridge/ipc'
 import { AGENT_ACTIVITY_EVENT, AGENT_VIEW_EVENT, type AgentActivitySnapshot, type AgentActivityUpdate } from '../../shared/agent-activity'
-import { settleExpanded } from './expansion'
+import { settleExpanded, withOpenTackRow } from './expansion'
 import { setFilmView } from '../state/compositionAnchorStore'
 
 /** The agent panel's tabs, in display order: Activity · Tacks · Changes. */
@@ -18,6 +18,9 @@ interface AgentPanelState {
   seenSession: string | null
   filter: 'all' | 'errors'
   expanded: Record<string, boolean>
+  /** Unsent reply drafts keyed by tack id, kept across accordion switches and
+   *  tab changes until sent, cleared, or the tack / project leaves. */
+  tackDrafts: Record<string, string>
   anchor: { id: string; offset: number } | null
   following: boolean
   /** The open tab. The review focus (`reviewFocus.ts`) keeps an item only
@@ -33,11 +36,13 @@ interface AgentPanelState {
   shownPanels: number
   receive: (snapshot: AgentActivitySnapshot) => void
   toggle: (id: string, defaultValue?: boolean) => void
+  setOpenTack: (id: string | null) => void
+  setTackDraft: (id: string, text: string) => void
 }
 
 export const useAgentActivity = create<AgentPanelState>((set) => ({
   snapshot: null, ready: false, mode: 'editor', seenSession: null,
-  filter: 'all', expanded: {}, anchor: null, following: true,
+  filter: 'all', expanded: {}, tackDrafts: {}, anchor: null, following: true,
   tab: 'activity', reviewOverlay: true, shownPanels: 0,
   receive: snapshot => set(s => {
     // Revisions are monotonically increasing across project-open instances.
@@ -48,15 +53,30 @@ export const useAgentActivity = create<AgentPanelState>((set) => ({
     const kept = retained ? Object.fromEntries(Object.entries(s.expanded).filter(([key]) => key === 'connections' || key.startsWith('tack') || retained.has(key))) : s.expanded
     // What a section shows moves with the snapshot; its state does not (expansion.ts).
     const expanded = s.snapshot && !changedProject ? settleExpanded(s.snapshot, snapshot, kept) : kept
+    const draftIds = Object.keys(s.tackDrafts)
+    const liveTacks = !changedProject && draftIds.length > 0 ? new Set(snapshot.tacks.map(t => t.id)) : null
+    const tackDrafts = liveTacks && draftIds.some(id => !liveTacks.has(id))
+      ? Object.fromEntries(Object.entries(s.tackDrafts).filter(([id]) => liveTacks.has(id)))
+      : s.tackDrafts
     return {
       snapshot, ready: true,
       mode: newSession ? 'agent' : changedProject ? 'editor' : s.mode,
       seenSession: snapshot.session?.id ?? (changedProject ? null : s.seenSession),
       ...(expanded !== s.expanded ? { expanded } : {}),
-      ...(changedProject ? { filter: 'all' as const, expanded: {}, anchor: null, following: true } : {}),
+      ...(tackDrafts !== s.tackDrafts ? { tackDrafts } : {}),
+      ...(changedProject ? { filter: 'all' as const, expanded: {}, tackDrafts: {}, anchor: null, following: true } : {}),
     }
   }),
   toggle: (id, defaultValue = false) => set(s => ({ expanded: { ...s.expanded, [id]: !(s.expanded[id] ?? defaultValue) } })),
+  setOpenTack: (id) => set(s => ({ expanded: withOpenTackRow(s.expanded, id) })),
+  setTackDraft: (id, text) => set(s => {
+    if (text === '') {
+      if (!(id in s.tackDrafts)) return s
+      const { [id]: _, ...rest } = s.tackDrafts
+      return { tackDrafts: rest }
+    }
+    return s.tackDrafts[id] === text ? s : { tackDrafts: { ...s.tackDrafts, [id]: text } }
+  }),
 }))
 
 /** Count the calling panel as on screen while `shown`. */
