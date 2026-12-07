@@ -1,7 +1,7 @@
 // apps/desktop/src/main/atomicWrite.ts
 //
 // Whole-file replacement that a crash or a failed write cannot leave half done:
-// the target holds either its previous bytes or the complete new text. Owns the
+// the target holds either its previous bytes or the complete new ones. Owns the
 // write → fsync → rename sequence and its temp file; `writeFileAtomic` is pure
 // over an injected `AtomicWriteIo`, `nodeAtomicWriteIo` binds it to node:fs.
 // The workspace adapter's `writeFile` (project.wcpr, pre-upgrade backups) is
@@ -13,8 +13,8 @@ import path from 'node:path'
 export interface AtomicWriteIo {
   /** Creates or truncates the file for writing; returns its descriptor. */
   open(path: string): number
-  /** Writes the whole text (UTF-8). */
-  write(fd: number, text: string): void
+  /** Writes all of `data`, a string as UTF-8. */
+  write(fd: number, data: string | Uint8Array): void
   /** Flushes the file's data to the device. */
   fsync(fd: number): void
   close(fd: number): void
@@ -45,14 +45,15 @@ export const ATOMIC_TEMP_SUFFIX = '.tmp'
 const RENAME_RETRY_PAUSES_MS = [10, 20, 40] as const
 const RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
 
-/** Replaces `path` with `text`. On any failure the previous file stays as it
- *  was, the temp file is removed and the original error is thrown. */
-export function writeFileAtomic(io: AtomicWriteIo, path: string, text: string): void {
+/** Replaces `path` with `data`, a string as UTF-8. On any failure the previous
+ *  file stays as it was, the temp file is removed and the original error is
+ *  thrown. */
+export function writeFileAtomic(io: AtomicWriteIo, path: string, data: string | Uint8Array): void {
   const temp = path + ATOMIC_TEMP_SUFFIX
   try {
     const fd = io.open(temp)
     try {
-      io.write(fd, text)
+      io.write(fd, data)
       io.fsync(fd)
     } catch (error) {
       try { io.close(fd) } catch { /* the write's error is the one to report */ }
@@ -89,7 +90,7 @@ export const nodeAtomicWriteIo: AtomicWriteIo = {
   open: (p) => fs.openSync(p, 'w'),
   // writeFileSync on a descriptor loops until every byte is written; a bare
   // writeSync may stop short.
-  write: (fd, text) => fs.writeFileSync(fd, text, 'utf8'),
+  write: (fd, data) => fs.writeFileSync(fd, data, 'utf8'),
   fsync: (fd) => fs.fsyncSync(fd),
   close: (fd) => fs.closeSync(fd),
   rename: (from, to) => fs.renameSync(from, to),

@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { nodeAtomicWriteIo, writeFileAtomic } from './atomicWrite'
 
 /** The longest edge of the PNG an SVG becomes. */
 export const SVG_RASTER_LONG_EDGE = 2048
@@ -76,9 +77,8 @@ export async function rasterizeSvg(svgPath: string, outDir: string): Promise<str
     })()`) as string | null
     if (!png || !png.startsWith('data:image/png;base64,')) throw new Error(`${path.basename(svgPath)} is not an SVG this app can draw`)
     fs.mkdirSync(path.dirname(out), { recursive: true })
-    const tmp = `${out}.${process.pid}.tmp`
-    fs.writeFileSync(tmp, Buffer.from(png.slice('data:image/png;base64,'.length), 'base64'))
-    fs.renameSync(tmp, out)
+    // Whole or absent: a PNG already at `out` is never drawn again.
+    writeFileAtomic(nodeAtomicWriteIo, out, Buffer.from(png.slice('data:image/png;base64,'.length), 'base64'))
     return out
   } finally {
     win.destroy()

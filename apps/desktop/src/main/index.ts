@@ -1645,7 +1645,7 @@ void app.whenReady().then(async () => {
   const updateResume = createUpdateResume({
     version: app.getVersion(),
     read: () => fs.existsSync(resumePath) ? fs.readFileSync(resumePath, 'utf8') : null,
-    write: body => { fs.writeFileSync(resumePath + '.tmp', body); fs.renameSync(resumePath + '.tmp', resumePath) },
+    write: body => writeFileAtomic(nodeAtomicWriteIo, resumePath, body),
     clear: () => fs.rmSync(resumePath, { force: true }),
   })
   const resumeAfterUpdate = updateResume.take()

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import path from "node:path";
 
-const disk = vi.hoisted(() => ({ files: new Map<string, string>(), failRename: false }));
+const disk = vi.hoisted(() => ({ files: new Map<string, string>() }));
 const keyring = vi.hoisted(() => ({ available: true, checks: 0 }));
 vi.mock("electron", () => ({
   app: { getPath: () => "/test-credentials" },
@@ -21,18 +21,23 @@ vi.mock("electron", () => ({
 }));
 vi.mock("node:fs", () => ({ default: {
   readFileSync: (file: string) => { if (!disk.files.has(file)) throw new Error("Missing"); return disk.files.get(file); },
-  writeFileSync: (file: string, value: string) => { disk.files.set(file, value); },
-  renameSync: (from: string, to: string) => {
-    if (disk.failRename) throw new Error("Disk full");
-    disk.files.set(to, disk.files.get(from)!); disk.files.delete(from);
-  },
 } }));
+// The node binding of the atomic write, swapped for one over the same files that can fail a step.
+// It forwards to `io`, built below: the fixture imports this module, so the factory cannot.
+const io = vi.hoisted(() => ({ current: null as MemAtomicIo | null }));
+vi.mock("./atomicWrite", async importOriginal => ({
+  ...await importOriginal<typeof import("./atomicWrite")>(),
+  nodeAtomicWriteIo: new Proxy({}, { get: (_, step) => io.current![step as keyof MemAtomicIo] }),
+}));
 import { loadAllKeys, onKeyringChecked, setKey } from "./keys";
+import { errno, memAtomicIo, type MemAtomicIo } from "./state/__tests__/fixtures/memAtomicIo";
 const target = path.join("/test-credentials", "cloud_keys.json");
+io.current = memAtomicIo(disk.files);
+const fail: MemAtomicIo["fail"] = (step, error) => { io.current!.fail(step, error); };
 const reports: boolean[] = [];
 onKeyringChecked(available => { reports.push(available); });
 beforeEach(() => {
-  disk.files.clear(); disk.failRename = false;
+  disk.files.clear(); io.current?.heal();
   keyring.available = true; keyring.checks = 0; reports.length = 0;
 });
 
@@ -43,16 +48,24 @@ describe("credential persistence", () => {
     setKey("model-custom-test", "");
     expect(loadAllKeys()).toEqual({ openai: "first" });
   });
-  it("reports a failed atomic replacement and preserves all previous keys", () => {
+  it("reports a save another process blocks, preserves all previous keys and leaves no temp behind", () => {
     setKey("openai", "previous"); setKey("model-custom-test", "other");
-    disk.failRename = true;
-    expect(() => setKey("openai", "replacement")).toThrow("Disk full");
+    fail("rename", errno("EPERM"));
+    expect(() => setKey("openai", "replacement")).toThrow("EPERM");
+    expect([...disk.files.keys()]).toEqual([target]);
     expect(loadAllKeys()).toEqual({ openai: "previous", "model-custom-test": "other" });
+  });
+  it("a save that fails part-way through writing leaves the previous file whole", () => {
+    setKey("openai", "previous");
+    fail("write", errno("ENOSPC"));
+    expect(() => setKey("openai", "replacement")).toThrow("ENOSPC");
+    expect([...disk.files.keys()]).toEqual([target]);
+    expect(loadAllKeys()).toEqual({ openai: "previous" });
   });
   it("still reads usable keys if removing a corrupted entry cannot be persisted", () => {
     setKey("openai", "valid");
     disk.files.set(target, JSON.stringify({ ...JSON.parse(disk.files.get(target)!), corrupt: "invalid" }));
-    disk.failRename = true;
+    fail("rename", errno("EPERM"));
     expect(loadAllKeys()).toEqual({ openai: "valid" });
   });
 });

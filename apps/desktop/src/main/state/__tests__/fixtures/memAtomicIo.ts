@@ -42,8 +42,9 @@ export function memAtomicIo(files = new Map<string, string>()): MemAtomicIo {
       open.set(fd, path); files.set(path, '')
       return fd
     },
-    write: (fd, text) => {
+    write: (fd, data) => {
       const path = open.get(fd)!
+      const text = typeof data === 'string' ? data : Buffer.from(data).toString('utf8')
       // A failed write may already have put part of the text on disk.
       files.set(path, text.slice(0, Math.ceil(text.length / 2)))
       step('write')

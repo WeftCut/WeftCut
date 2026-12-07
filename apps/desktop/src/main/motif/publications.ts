@@ -9,9 +9,10 @@
 // a note. The user's own "Save to library" publishes directly (`publish`).
 // A proposal lives in `<library>/.proposals/`: `<proposal id>.json` records
 // it, `<proposal id>/` holds its frozen package while it waits.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { nodeAtomicWriteIo, writeFileAtomic } from '../atomicWrite'
 import { assignUniqueId, BUILTIN_IDS, builtinLineage, idFromName, isBuiltinLineage, type Manifest } from '../../shared/motifs/catalog'
 import { isProjectMotifKey, projectMotifKey, proposalPreviewId, type ProjectMotifSource } from '../../shared/motifs/projectMotifs'
 import { newLineage } from './lineage'
@@ -117,8 +118,7 @@ export class LibraryPublications {
   private save(p: Proposal): void {
     const file = this.recordFile(p.proposal_id)
     mkdirSync(path.dirname(file), { recursive: true })
-    writeFileSync(file + '.tmp', JSON.stringify(p))
-    renameSync(file + '.tmp', file)
+    writeFileAtomic(nodeAtomicWriteIo, file, JSON.stringify(p))
   }
 
   /** Every recorded proposal. An older release's proposals (folders named by
