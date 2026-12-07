@@ -33,7 +33,7 @@ beforeEach(async () => {
   await i18n.changeLanguage('en-US')
   mocks.invoke.mockReset().mockResolvedValue({ available: true, url: 'http://127.0.0.1:1234/mcp', connections: [] })
   mocks.jump.mockReset(); mocks.reveal.mockReset().mockReturnValue(true); mocks.seekLocal.mockReset()
-  useAgentActivity.setState({ snapshot: null, ready: false, mode: 'editor', seenSession: null, expanded: {}, filter: 'all', anchor: null, following: true, tab: 'activity' })
+  useAgentActivity.setState({ snapshot: null, ready: false, mode: 'editor', seenSession: null, expanded: {}, tackDrafts: {}, filter: 'all', anchor: null, following: true, tab: 'activity' })
  
 useReviewFocus.setState({ focus: null, hover: null })
 })
@@ -427,6 +427,9 @@ describe('AgentPanel Tacks tab', () => {
     expect(screen.getByRole('tab', { name: /Tacks/ }).getAttribute('aria-selected')).toBe('true')
     expect(screen.getByText('Keep the breath?')).toBeTruthy()
     expect(document.querySelector('[data-tack-id="t1"]')?.getAttribute('data-selected')).toBe('true')
+    fireEvent.click(within(tackRow('t1')).getByText('Long pause'))
+    expect(document.querySelector('[data-tack-id="t1"]')?.getAttribute('data-selected')).toBeNull()
+    expect(useReviewFocus.getState().focus).toBeNull()
   })
 
   it('names tacks 批注 in Chinese and never shows Tack', async () => {
@@ -457,7 +460,10 @@ describe('AgentPanel Tacks tab', () => {
 
   it('opens to the conversation, and the reply box sends the draft and keeps a refused one', async () => {
     seed([], { sessions: [work], tacks: [mine({ seen_at: 'then', awaiting: 'user', replies: [
+      { author: 'user', body: 'Also trim the end', at: '', client: null, seen_at: 'then' },
+      { author: 'user', body: 'One more check', at: '', client: null, seen_at: null },
       { author: 'agent', body: 'Cut it to 0.3 s', at: '', client: 'Test client', seen_at: null },
+      { author: 'agent', body: 'Trimmed the tail too', at: '', client: 'Test client', seen_at: null },
     ] })] })
     render(<AgentPanel />)
     openTacks()
@@ -465,7 +471,18 @@ describe('AgentPanel Tacks tab', () => {
     expect(row.textContent).toContain('Agent replied')
     fireEvent.click(within(row).getByText('Too slow'))
     const thread = row.querySelector('.agent-tack-thread')!
-    expect([...thread.querySelectorAll('li')].map(li => li.textContent)).toEqual(['You · seen by the agentToo slow', 'Test clientCut it to 0.3 s'])
+    expect([...thread.querySelectorAll('li')].map(li => ({
+      author: li.querySelector('.agent-tack-message-author')?.textContent ?? null,
+      seen: li.querySelector('.agent-tack-message-seen')?.getAttribute('aria-label') ?? null,
+      grouped: li.hasAttribute('data-grouped'),
+      body: li.querySelector('p')?.textContent,
+    }))).toEqual([
+      { author: 'You', seen: 'Agent has read it', grouped: false, body: 'Too slow' },
+      { author: null, seen: 'Agent has read it', grouped: true, body: 'Also trim the end' },
+      { author: null, seen: 'Agent has not read it yet', grouped: true, body: 'One more check' },
+      { author: 'Test client', seen: null, grouped: false, body: 'Cut it to 0.3 s' },
+      { author: null, seen: null, grouped: true, body: 'Trimmed the tail too' },
+    ])
     const box = within(row).getByTestId('tack-reply-text') as HTMLTextAreaElement
     fireEvent.change(box, { target: { value: 'Better, one more frame' } })
     fireEvent.click(within(row).getByRole('button', { name: 'Send' }))
@@ -480,6 +497,43 @@ describe('AgentPanel Tacks tab', () => {
     const send = within(row).getByRole('button', { name: 'Send' }) as HTMLButtonElement
     await vi.waitFor(() => expect(box.value === '' || !send.disabled).toBe(true))
     expect(box.value).toBe('Kept')
+  })
+
+  it('shows Back to latest when scrolled up and pins to the bottom on send', async () => {
+    const initial = mine({ replies: [{ author: 'agent', body: 'First reply', at: '', client: 'Test client', seen_at: null }] })
+    seed([], { sessions: [work], tacks: [initial] })
+    render(<AgentPanel />)
+    openTacks()
+    const row = tackRow('u1')
+    fireEvent.click(within(row).getByText('Too slow'))
+    const thread = row.querySelector<HTMLOListElement>('.agent-tack-thread')!
+    let scrollHeight = 600
+    Object.defineProperty(thread, 'scrollHeight', { configurable: true, get: () => scrollHeight })
+    Object.defineProperty(thread, 'clientHeight', { configurable: true, get: () => 200 })
+
+    // Scrolled up: Back-to-latest pill appears and jumps back on click.
+    thread.scrollTop = 0
+    fireEvent.scroll(thread)
+    const latest = within(row).getByTestId('tack-thread-latest')
+    fireEvent.click(latest)
+    expect(thread.scrollTop).toBe(600)
+    expect(within(row).queryByTestId('tack-thread-latest')).toBeNull()
+
+    // Scrolled up again when sending: sending re-pins and follows the newly appended message.
+    thread.scrollTop = 0
+    fireEvent.scroll(thread)
+    expect(within(row).getByTestId('tack-thread-latest')).toBeTruthy()
+    const box = within(row).getByTestId('tack-reply-text') as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: 'Follow up' } })
+    fireEvent.click(within(row).getByRole('button', { name: 'Send' }))
+    await vi.waitFor(() => expect(box.value).toBe(''))
+    scrollHeight = 720
+    act(() => seed([], { revision: 2, sessions: [work], tacks: [mine({ replies: [
+      ...initial.replies,
+      { author: 'user', body: 'Follow up', at: '', client: null, seen_at: null },
+    ] })] }))
+    expect(thread.scrollTop).toBe(720)
+    expect(within(row).queryByTestId('tack-thread-latest')).toBeNull()
   })
 })
 
@@ -542,6 +596,50 @@ describe('AgentPanel Tacks tab — states and the review focus', () => {
     fireEvent.keyDown(main, { key: 'Escape' })
     expect(useReviewFocus.getState().focus).toBeNull()
     expect(row('t1').dataset.selected).toBeUndefined()
+    // Pressing elsewhere in the Tacks panel (group heading, blank space) also releases tack focus.
+    act(() => selectTack('t1'))
+    expect(row('t1').dataset.selected).toBe('true')
+    fireEvent.pointerDown(screen.getByRole('button', { name: /Review pauses/ }))
+    expect(useReviewFocus.getState().focus).toBeNull()
+    expect(row('t1').dataset.selected).toBeUndefined()
+  })
+
+  it('keeps one tack open at a time, preserves drafts across switches, and refocuses on card interaction', () => {
+    const t1 = placed({ id: 't1', label: 'First note', body: 'Body one' })
+    const t2 = placed({ id: 't2', label: 'Second note', body: 'Body two' })
+    seed([], { sessions: [work], tacks: [t1, t2] })
+    render(<AgentPanel editor />)
+    openTacks()
+
+    // Opening t1 focuses it; typing a draft is preserved across accordion switches.
+    fireEvent.click(within(row('t1')).getByText('First note'))
+    expect(row('t1').querySelector('.agent-tack-details')).toBeTruthy()
+    expect(useReviewFocus.getState().focus).toEqual({ kind: 'tack', id: 't1' })
+    fireEvent.change(within(row('t1')).getByTestId('tack-reply-text'), { target: { value: 'Half-written' } })
+
+    // Opening t2 closes t1 and moves focus to t2.
+    fireEvent.click(within(row('t2')).getByText('Second note'))
+    expect(row('t1').querySelector('.agent-tack-details')).toBeNull()
+    expect(row('t2').querySelector('.agent-tack-details')).toBeTruthy()
+    expect(useReviewFocus.getState().focus).toEqual({ kind: 'tack', id: 't2' })
+
+    // Releasing focus via Esc keeps t2 open; interacting inside its card refocuses t2.
+    fireEvent.keyDown(within(row('t2')).getByRole('button', { name: /Second note/ }), { key: 'Escape' })
+    expect(useReviewFocus.getState().focus).toBeNull()
+    expect(row('t2').querySelector('.agent-tack-details')).toBeTruthy()
+    fireEvent.pointerDown(within(row('t2')).getByTestId('tack-reply-text'))
+    expect(useReviewFocus.getState().focus).toEqual({ kind: 'tack', id: 't2' })
+
+    // Locating collapsed t1 while t2 is open closes t2 so focus and open card stay aligned.
+    fireEvent.click(within(row('t1')).getByRole('button', { name: 'Locate on the timeline' }))
+    expect(row('t2').querySelector('.agent-tack-details')).toBeNull()
+    expect(useReviewFocus.getState().focus).toEqual({ kind: 'tack', id: 't1' })
+
+    // Reopening t1 restores its unsent draft; deleting t1 drops it.
+    fireEvent.click(within(row('t1')).getByText('First note'))
+    expect((within(row('t1')).getByTestId('tack-reply-text') as HTMLTextAreaElement).value).toBe('Half-written')
+    act(() => seed([], { revision: 2, sessions: [work], tacks: [t2] }))
+    expect(useAgentActivity.getState().tackDrafts).toEqual({})
   })
 
   it('a tab that does not list tacks lets the tack focus go', () => {

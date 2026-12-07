@@ -29,11 +29,23 @@ export const tackGroupOf = (t: Pick<TackView, 'author' | 'session_id'>): string 
  *  for tacks created outside a session). Prefixed so activity eviction keeps
  *  them. */
 export const tackRowKey = (id: string) => `tack-${id}`
+export const isTackRowKey = (key: string) => key.startsWith('tack-')
 export const tackGroupKey = (groupId: string | null) => `tacks-session-${groupId ?? 'none'}`
 /** A tack group's "closed" section: its resolved and dismissed tacks. */
 export const tackClosedKey = (groupId: string | null) => `tacks-closed-${groupId ?? 'none'}`
 /** An Activity tab section of one work session's calls. */
 export const sessionSectionKey = (section: Pick<ActivitySection, 'id'>) => `session-${section.id}`
+
+/** Keep at most one tack row open in `expanded` (null: close the open tack),
+ *  leaving group, closed-section and activity entries untouched. */
+export function withOpenTackRow(expanded: Record<string, boolean>, id: string | null): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  for (const [k, v] of Object.entries(expanded)) {
+    if (!isTackRowKey(k)) out[k] = v
+  }
+  if (id !== null) out[tackRowKey(id)] = true
+  return out
+}
 
 /** A tack group opens while it has open tacks. */
 export const tackGroupOpenByDefault = (openCount: number) => openCount > 0

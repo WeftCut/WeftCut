@@ -1,6 +1,6 @@
 .agent-activity-panel { font-size: var(--font-size-body); overflow: hidden; background: var(--card); }
 .agent-activity-panel button { display: inline-flex; align-items: center; gap: calc(6 * var(--ui-px)); padding: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)); border-radius: 4px; text-align: left; cursor: pointer; }
-.agent-activity-panel button:hover:not(:disabled) { background: var(--accent); }
+.agent-activity-panel button:hover:not(:disabled) { background: var(--hover-neutral); }
 .agent-activity-panel button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .agent-activity-panel button:disabled { opacity: .45; cursor: default; }
 .agent-activity-panel small { font-size: var(--font-size-micro); color: var(--muted-foreground); }
@@ -31,10 +31,10 @@
 .agent-history-lock > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-history-lock > button { flex: none; font-size: var(--font-size-caption); padding-block: calc(2 * var(--ui-px)) !important; white-space: nowrap; }
 .agent-activity-toolbar { display: flex; align-items: center; gap: calc(3 * var(--ui-px)); padding: calc(6 * var(--ui-px)) calc(10 * var(--ui-px)); }
-.agent-activity-toolbar button[aria-pressed="true"] { background: var(--accent); color: var(--accent-foreground); }
+.agent-activity-toolbar button[aria-pressed="true"] { background: var(--active-neutral); color: var(--foreground); }
 .agent-activity-body { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .agent-latest { position: absolute; z-index: 1; bottom: calc(10 * var(--ui-px)); left: 50%; transform: translateX(-50%); gap: calc(4 * var(--ui-px)) !important; border: 1px solid var(--border); border-radius: 999px !important; background: var(--popover); box-shadow: var(--shadow-popover); font-size: var(--font-size-caption); white-space: nowrap; }
-.agent-activity-panel .agent-latest:hover { background: var(--accent); }
+.agent-activity-panel .agent-latest:hover { background: var(--surface-raised); }
 .agent-activity-list { flex: 1; min-height: calc(60 * var(--ui-px)); overflow: auto; padding: 0 calc(10 * var(--ui-px)) calc(10 * var(--ui-px)); overflow-anchor: none; }
 /* A group's top hairline only separates it from earlier items in the list;
    the first group carries none, and a list directly under the tab bar adds the
@@ -47,7 +47,11 @@
 .agent-work-heading > span { flex: 1; min-width: 0; }
 .agent-work-heading strong { display: block; overflow-wrap: anywhere; font-weight: 500; }
 .agent-work-heading small { display: block; margin-top: calc(3 * var(--ui-px)); }
-.agent-activity { padding: calc(3 * var(--ui-px)) 0 calc(7 * var(--ui-px)); border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+.agent-activity { padding: calc(3 * var(--ui-px)) 0 calc(5 * var(--ui-px)); }
+:is(.agent-activity, .agent-read-group) + :is(.agent-activity, .agent-read-group) { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+/* Drop the last row's bottom padding so it doesn't stack on top of the next
+   section or footer divider's 6px top margin. */
+:is(.agent-activity, .agent-read-group, .agent-tack, .agent-change):last-child { padding-bottom: 0; }
 .agent-activity-main { width: 100%; align-items: flex-start !important; }
 .agent-activity-main > svg { flex: none; margin-top: calc(2 * var(--ui-px)); color: var(--muted-foreground); }
 .agent-activity-copy { min-width: 0; flex: 1; overflow-wrap: anywhere; }
@@ -72,7 +76,8 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-activity-details dd { margin: 0; overflow-wrap: anywhere; }
 .agent-activity-details summary { cursor: pointer; padding-top: calc(7 * var(--ui-px)); color: var(--muted-foreground); font-size: var(--font-size-micro); }
 .agent-activity-details pre { font-size: var(--font-size-micro); white-space: pre-wrap; overflow-wrap: anywhere; max-height: calc(220 * var(--ui-px)); overflow: auto; }
-.agent-read-group > button { color: var(--muted-foreground); font-size: var(--font-size-caption); padding-block: calc(8 * var(--ui-px)); }
+.agent-read-group { padding: calc(6 * var(--ui-px)) 0; }
+.agent-read-group > button { width: 100%; color: var(--muted-foreground); font-size: var(--font-size-caption); }
 .agent-read-group > article { margin-left: calc(12 * var(--ui-px)); }
 .agent-empty { padding: calc(28 * var(--ui-px)) calc(12 * var(--ui-px)); text-align: center; color: var(--muted-foreground); line-height: 1.7; }
 .agent-empty > p { margin: 0; }
@@ -80,11 +85,15 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
    list would close with — which a non-empty list keeps as its footnote. */
 .agent-empty > .agent-empty-subtitle { max-width: calc(280 * var(--ui-px)); margin: calc(6 * var(--ui-px)) auto 0; font-size: var(--font-size-caption); line-height: 1.5; }
 .agent-retention-note { margin: 0; padding: calc(7 * var(--ui-px)) calc(12 * var(--ui-px)); color: var(--muted-foreground); font-size: var(--font-size-micro); line-height: 1.5; }
-/* The retention note closes the list and scrolls with it. */
-.agent-retention-note.agent-list-footnote { padding: calc(10 * var(--ui-px)) calc(7 * var(--ui-px)) 0; }
+/* The closing notes (user-changes switch and retention footnote) scroll with
+   the list behind one section hairline. */
+.agent-retention-note.agent-list-footnote { padding: calc(8 * var(--ui-px)) calc(7 * var(--ui-px)) 0; }
 /* The user's own changes, after the list (or under its empty message): a
    muted count and a text switch that lists them. */
-.agent-changes-user-note { margin: 0; padding: calc(10 * var(--ui-px)) calc(7 * var(--ui-px)) 0; color: var(--muted-foreground); font-size: var(--font-size-caption); }
+.agent-changes-user-note { margin: 0; padding: calc(8 * var(--ui-px)) calc(7 * var(--ui-px)) 0; color: var(--muted-foreground); font-size: var(--font-size-caption); }
+.agent-activity-list > .agent-changes-user-note,
+.agent-activity-list > .agent-list-footnote { margin-top: calc(6 * var(--ui-px)); border-top: 1px solid var(--border); }
+.agent-activity-list > .agent-changes-user-note + .agent-list-footnote { margin-top: 0; padding-top: calc(6 * var(--ui-px)); border-top: 0; }
 .agent-empty > .agent-changes-user-note { padding: calc(6 * var(--ui-px)) 0 0; }
 .agent-changes-user-note > button { display: inline; padding: 0; border: 0; background: none; color: var(--primary); font: inherit; cursor: pointer; }
 .agent-changes-user-note > button:hover { text-decoration: underline; }
@@ -101,7 +110,7 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-panel-tabs { flex: 1 1 auto; min-width: 0; overflow: hidden; display: flex; gap: calc(2 * var(--ui-px)); padding: 0 calc(10 * var(--ui-px)); }
 .agent-panel-tabs > button { flex: none; white-space: nowrap; }
 .agent-panel-head-actions { flex: none; display: flex; align-items: center; gap: calc(2 * var(--ui-px)); padding-right: calc(6 * var(--ui-px)); }
-.agent-errors-only[aria-pressed="true"] { background: var(--accent); color: var(--accent-foreground); }
+.agent-errors-only[aria-pressed="true"] { background: var(--active-neutral); color: var(--foreground); }
 .agent-service-anchor { display: flex; }
 .agent-service-trigger { padding: calc(6 * var(--ui-px)) !important; }
 /* Placed against the head (the anchor is static) and kept inside the panel.
@@ -121,27 +130,28 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-panel-tab-count { min-width: calc(16 * var(--ui-px)); padding: 0 calc(4 * var(--ui-px)); border-radius: 999px; background: color-mix(in srgb, var(--tack) 22%, transparent); color: var(--foreground); font-size: var(--font-size-micro); text-align: center; }
 /* The Tacks tab fills the rest of the panel, as the activity list does. */
 .agent-tacks { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.agent-tack-group-heading { display: flex; align-items: flex-start; gap: calc(4 * var(--ui-px)); }
+.agent-tack-group-heading { display: flex; align-items: center; gap: calc(6 * var(--ui-px)); padding-right: calc(6 * var(--ui-px)); border-radius: var(--radius-control); }
+.agent-tack-group-heading:hover { background: var(--hover-neutral); }
 .agent-tack-group-heading > .agent-work-heading { flex: 1; min-width: 0; }
-.agent-tack-group-action { margin-top: calc(2 * var(--ui-px)); gap: calc(4 * var(--ui-px)); font-size: var(--font-size-caption); border: 1px solid var(--border); flex: none; }
-/* A group's resolved and dismissed tacks: a subheading inside the group, not
-   a second group heading. It starts at the rows' label column (27px, as the
-   row details do) and is only as wide as its words; its rows hang beneath
-   it, their kind icons on that same column. Clear is a quiet word sized like
-   the subheading — tidying up, below the heading's Resolve all. */
-.agent-tack-closed { margin: calc(2 * var(--ui-px)) 0 calc(4 * var(--ui-px)); }
-.agent-tack-closed-heading { display: flex; align-items: center; justify-content: space-between; gap: calc(4 * var(--ui-px)); padding-left: calc(20 * var(--ui-px)); }
+.agent-activity-panel .agent-tack-group-heading > .agent-work-heading:hover:not(:disabled) { background: none; }
+.agent-tack-group-action { gap: calc(4 * var(--ui-px)); font-size: var(--font-size-caption); border: 1px solid var(--border); flex: none; }
+/* A group's resolved and dismissed tacks: lightly indented under the group
+   without a box or background fill, keeping hierarchy clear and width intact. */
+.agent-tack-closed { margin: calc(4 * var(--ui-px)) 0 calc(2 * var(--ui-px)); padding-left: calc(10 * var(--ui-px)); }
+.agent-tack-closed-heading { display: flex; align-items: center; justify-content: space-between; gap: calc(4 * var(--ui-px)); }
 .agent-tack-closed-heading > button { flex: none; gap: calc(2 * var(--ui-px)); color: var(--muted-foreground); font-size: var(--font-size-caption); padding-block: calc(3 * var(--ui-px)) !important; }
-.agent-tack-closed > .agent-tack { margin-left: calc(20 * var(--ui-px)); }
-.agent-tack { padding: calc(2 * var(--ui-px)) 0 calc(4 * var(--ui-px)); border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); border-radius: var(--radius-control); }
-/* A tack or change row hovers and selects as a Playhead panel row does: one
-   fill over the whole row, the selection's over the hover's, no edge bar.
-   Its main button adds no fill of its own; the row's small actions do. */
-.agent-tack:hover, .agent-change:hover { background: var(--hover-neutral); }
-.agent-tack[data-selected="true"], .agent-change[data-selected="true"] { background: var(--selection-bg); }
+.agent-tack { padding: calc(2 * var(--ui-px)) 0; }
+.agent-tack + .agent-tack { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+/* A tack header row or change row hovers and selects as a Playhead panel row
+   does: one fill over `.agent-tack-row`, the selection's over the hover's, no
+   edge bar. Keeping fill and radius on `.agent-tack-row` leaves the outer
+   `<article>` square for straight row dividers and keeps expanded tack cards
+   out of the selection wash. */
+.agent-tack-row:hover { background: var(--hover-neutral); }
+.agent-tack[data-selected="true"] > .agent-tack-row, .agent-change[data-selected="true"] > .agent-tack-row { background: var(--selection-bg); }
 .agent-activity-panel .agent-tack-main:hover:not(:disabled) { background: none; }
-.agent-tack-row { display: flex; align-items: flex-start; gap: calc(2 * var(--ui-px)); }
-.agent-tack-row > button:not(.agent-tack-main) { flex: none; color: var(--muted-foreground); }
+.agent-tack-row { display: flex; align-items: center; gap: calc(2 * var(--ui-px)); padding-right: calc(4 * var(--ui-px)); border-radius: var(--radius-control); }
+.agent-tack-row > button:not(.agent-tack-main) { flex: none; padding: calc(5 * var(--ui-px)); color: var(--muted-foreground); }
 .agent-tack-main { flex: 1; min-width: 0; align-items: flex-start !important; }
 .agent-tack-main > svg { flex: none; margin-top: calc(2 * var(--ui-px)); }
 .agent-tack-kind { color: var(--tack); }
@@ -151,18 +161,47 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-tack.status-resolved .agent-activity-copy > span, .agent-tack.status-dismissed .agent-activity-copy > span { color: var(--muted-foreground); }
 .agent-tack.status-dismissed .agent-activity-copy > span { text-decoration: line-through; }
 .agent-tack.unplaced .agent-activity-copy small { font-style: italic; }
-.agent-tack-body { margin: 0 0 calc(8 * var(--ui-px)); white-space: pre-wrap; overflow-wrap: anywhere; max-height: calc(220 * var(--ui-px)); overflow: auto; }
 .agent-tack-kind.kind-user { color: var(--foreground); }
 .agent-tack-move { white-space: nowrap; }
 .agent-tack-new { gap: calc(4 * var(--ui-px)); font-size: var(--font-size-caption); border: 1px solid var(--border); }
-/* A tack's conversation (ADR 0185): plain messages under one another, each
-   headed by who wrote it; no bubbles and no side bars, the panel's flat rows. */
-.agent-tack-thread { list-style: none; margin: 0 0 calc(8 * var(--ui-px)); padding: 0; display: flex; flex-direction: column; gap: calc(6 * var(--ui-px)); max-height: calc(260 * var(--ui-px)); overflow: auto; }
-.agent-tack-message > small { color: var(--muted-foreground); font-size: var(--font-size-caption); }
-.agent-tack-message > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.agent-tack-reply { display: flex; flex-direction: column; gap: calc(4 * var(--ui-px)); margin-bottom: calc(8 * var(--ui-px)); }
-.agent-tack-reply > textarea { resize: vertical; }
-.agent-tack-reply > button { align-self: flex-end; border: 1px solid var(--border); font-size: var(--font-size-caption); }
+/* Expanded tack card steps in slightly under its row so parent/child ownership
+   reads immediately without giving up 27px of width in a narrow side panel. */
+.agent-activity-details.agent-tack-details { margin: calc(4 * var(--ui-px)) calc(4 * var(--ui-px)) calc(4 * var(--ui-px)) calc(8 * var(--ui-px)); padding: calc(8 * var(--ui-px)); border: 1px solid var(--border-soft); border-radius: var(--radius-card); }
+/* A tack's conversation (ADR 0185): restrained left/right flat cards — agent
+   left in a soft tack tint, user right in a neutral raised block — capped at
+   88% so short replies stagger clearly while long notes stay readable. */
+.agent-tack-thread-wrap { position: relative; margin: 0 0 calc(8 * var(--ui-px)); }
+/* Soft fade at the foot while scrolled up so clipped messages recede cleanly
+   behind the Back-to-latest pill instead of colliding with it. */
+.agent-tack-thread-wrap[data-scrolled="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: calc(28 * var(--ui-px)); pointer-events: none; background: linear-gradient(to bottom, transparent, var(--background) 85%); }
+.agent-tack-thread { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: calc(8 * var(--ui-px)); max-height: calc(280 * var(--ui-px)); overflow-x: hidden; overflow-y: auto; }
+/* Spend the card's right padding on the classic thin scrollbar gutter so
+   overflowing never shifts messages and the bar hugs the card's right edge. */
+html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px)); padding-right: calc(2 * var(--ui-px)); scrollbar-gutter: stable; }
+.agent-tack-latest { z-index: 2; bottom: calc(4 * var(--ui-px)); padding: calc(3 * var(--ui-px)) calc(9 * var(--ui-px)) !important; font-size: var(--font-size-micro); background: var(--surface-sunken); border-color: var(--border-on-dark-strong); color: var(--foreground); }
+.agent-activity-panel .agent-tack-latest:hover { background: var(--surface-raised); border-color: color-mix(in srgb, var(--foreground) 45%, transparent); }
+.agent-tack-message { width: fit-content; max-width: 88%; align-self: flex-end; padding: calc(6 * var(--ui-px)) calc(9 * var(--ui-px)) calc(8 * var(--ui-px)); border: 1px solid var(--border-soft); border-radius: var(--radius-card); background: var(--surface-raised); }
+.agent-tack-message[data-grouped="true"] { margin-top: calc(-4 * var(--ui-px)); }
+.agent-tack-message[data-author="agent"] { align-self: flex-start; border-color: color-mix(in srgb, var(--tack) 22%, transparent); background: color-mix(in srgb, var(--tack) 10%, var(--card)); }
+.agent-tack-message-head { display: flex; align-items: baseline; margin-bottom: calc(2 * var(--ui-px)); }
+.agent-tack-message-author { font-size: var(--font-size-micro); font-weight: 500; color: var(--muted-foreground); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-tack-message[data-author="agent"] .agent-tack-message-author { color: color-mix(in srgb, var(--tack) 82%, var(--foreground)); }
+/* Inline body + trailing right-floated status staggered below the text baseline,
+   so short lines stay compact and multi-line replies tuck the status into the
+   trailing corner without adding a blank row. */
+.agent-tack-message-body { display: flow-root; line-height: var(--line-height-body); }
+.agent-tack-message-body > p { display: inline; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-tack-message-body > .app-tooltip-trigger { float: right; margin: calc(6 * var(--ui-px)) 0 calc(-3 * var(--ui-px)) calc(6 * var(--ui-px)); }
+.agent-tack-message-seen { display: inline-flex; align-items: center; color: var(--muted-foreground); }
+.agent-tack-message-seen[data-seen="true"] { color: color-mix(in srgb, var(--tack) 75%, var(--muted-foreground)); }
+.agent-tack-reply { display: flex; flex-direction: column; gap: calc(6 * var(--ui-px)); padding-top: calc(8 * var(--ui-px)); border-top: 1px solid var(--border-soft); }
+.agent-tack-reply > textarea { resize: vertical; background: var(--surface-sunken); line-height: var(--line-height-body); padding: calc(6 * var(--ui-px)) calc(8 * var(--ui-px)); }
+.agent-tack-reply-actions { display: flex; align-items: center; justify-content: space-between; gap: calc(8 * var(--ui-px)); }
+.agent-tack-reply-actions > button { border: 1px solid var(--border); font-size: var(--font-size-caption); }
+.agent-tack-convert { color: var(--muted-foreground); }
+.agent-tack-convert:hover:not(:disabled) { color: var(--foreground); }
+.agent-tack-reply-send { margin-left: auto; }
+.agent-tack-unplaced-note { margin: calc(6 * var(--ui-px)) 0 0; font-size: var(--font-size-micro); color: var(--muted-foreground); }
 /* Changes tab (ADR 0115): rows reuse the tack row layout; the class badge
    carries the review hue, user-only rows (the user-changes switch) are muted. */
 .agent-panel-tab-count.tab-changes { background: color-mix(in srgb, var(--review-modified) 24%, transparent); }
@@ -189,8 +228,8 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-change-group-heading { display: flex; align-items: baseline; justify-content: space-between; gap: calc(8 * var(--ui-px)); margin: 0; padding: calc(4 * var(--ui-px)) calc(7 * var(--ui-px)); font-size: var(--font-size-body); font-weight: 500; }
 .agent-change-group-heading > span { min-width: 0; overflow-wrap: anywhere; }
 .agent-change-group-heading > small { flex: none; }
-.agent-change { padding: calc(2 * var(--ui-px)) 0 calc(4 * var(--ui-px)); border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); border-radius: var(--radius-control); }
-.agent-change .agent-tack-row { align-items: center; padding-left: calc(7 * var(--ui-px)); }
+.agent-change { padding: calc(2 * var(--ui-px)) 0; }
+.agent-change + .agent-change { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
 .agent-change-copy { padding-block: calc(4 * var(--ui-px)); }
 .agent-change-badge { flex: none; min-width: calc(58 * var(--ui-px)); padding: calc(1 * var(--ui-px)) calc(5 * var(--ui-px)); border-radius: var(--radius-control); font-size: var(--font-size-micro); text-align: center; border: 1px solid currentColor; }
 .agent-change-badge.class-added { color: var(--review-added); background: color-mix(in srgb, var(--review-added) 12%, transparent); }
@@ -208,7 +247,6 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 /* The review focus (shared with the timelines): a change row selects as a tack
    row does. Its main button carries badge and copy; pressed, it is the row's
    fill that shows it, not the toolbar's pressed fill. */
-.agent-change .agent-tack-row { padding-left: 0; }
 .agent-change-main { align-items: center !important; }
 .agent-tack-row > .agent-change-main[aria-pressed="true"] { color: inherit; background: none; }
 /* Tack states (ADR 0117): an open tack whose range plays differently from
@@ -227,7 +265,6 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-range-bar-line { flex: 1; min-width: 0; padding-inline: calc(4 * var(--ui-px)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-range-bar-spots { display: flex; align-items: center; flex: none; }
 .agent-activity-panel .agent-range-bar .agent-range-bar-spot { padding-inline: calc(4 * var(--ui-px)); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.agent-activity-panel .agent-range-bar .agent-range-bar-spot:hover { background: var(--hover-neutral); }
 .agent-activity-panel .agent-range-bar button { flex: none; display: inline-flex; align-items: center; gap: calc(4 * var(--ui-px)); padding: calc(3 * var(--ui-px)); border-radius: var(--radius-control); color: var(--muted-foreground); }
 .agent-activity-panel .agent-range-bar button:hover:not([aria-disabled]) { color: var(--foreground); }
 .agent-activity-panel .agent-range-bar button[aria-disabled="true"] { opacity: .4; cursor: default; background: none; }
@@ -236,8 +273,10 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 /* Its changes' rows framed as one group — one neutral ground, joined where
    they follow each other — and the rest stepped back. */
 .agent-changes[data-range-focus] .agent-change:not([data-in-range]) { opacity: .5; }
-.agent-change[data-in-range] { background: color-mix(in srgb, var(--hover-neutral) 60%, transparent); }
-.agent-change[data-in-range]:hover { background: var(--hover-neutral); }
-.agent-change[data-in-range][data-selected="true"] { background: var(--selection-bg); }
-.agent-change[data-in-range]:has(+ .agent-change[data-in-range]) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-.agent-change[data-in-range] + .agent-change[data-in-range] { border-top-left-radius: 0; border-top-right-radius: 0; }
+.agent-change[data-in-range] > .agent-tack-row { background: color-mix(in srgb, var(--hover-neutral) 60%, transparent); }
+.agent-change[data-in-range] > .agent-tack-row:hover { background: var(--hover-neutral); }
+.agent-change[data-in-range][data-selected="true"] > .agent-tack-row { background: var(--selection-bg); }
+.agent-change[data-in-range]:has(+ .agent-change[data-in-range]) { padding-bottom: 0; }
+.agent-change[data-in-range]:has(+ .agent-change[data-in-range]) > .agent-tack-row { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.agent-change[data-in-range] + .agent-change[data-in-range] { padding-top: 0; }
+.agent-change[data-in-range] + .agent-change[data-in-range] > .agent-tack-row { border-top-left-radius: 0; border-top-right-radius: 0; }

@@ -327,20 +327,21 @@ export function ReviewWasFrames({
   );
 }
 
-/// A focused change or range dims the rest of the timeline, so the focus ends
-/// with the look: a press on the lanes anywhere but a clip it names lets it go
-/// (approving it already does). A press on the focused clip keeps it, so
-/// it can still be selected and trimmed. Not Esc — on the timeline Esc already
-/// ends blade and region arms, and one key ending two things is a surprise.
+/// A focused review item (change, range, or tack) ends with a press on the
+/// track lanes anywhere except a clip it names. A press on the focused clip
+/// keeps it, so it can still be selected and trimmed. Not Esc — on the
+/// timeline Esc already ends blade and region arms, and one key ending two
+/// things is a surprise.
 export function ReviewFocusExit() {
-  const active = useReviewMarksRecede();
+  const active = useFocusPaint((s) => s.focus !== null);
   useEffect(() => {
     if (!active) return;
     const onDown = (e: PointerEvent) => {
       const el = e.target instanceof Element ? e.target : null;
       if (!el?.closest('[data-testid="track-lane"]')) return;
       const layerId = el.closest<HTMLElement>("[data-layer-id]")?.dataset.layerId;
-      if (layerId !== undefined && useFocusPaint.getState().layers.get(layerId) === "change") return;
+      const mark = layerId === undefined ? undefined : useFocusPaint.getState().layers.get(layerId);
+      if (mark === "change" || mark === "tack") return;
       releaseFocus();
     };
     window.addEventListener("pointerdown", onDown, true);

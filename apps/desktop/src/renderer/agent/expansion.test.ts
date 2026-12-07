@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentActivity, AgentWorkSession, TackStatus, TackView } from '../../shared/agent-activity'
-import { settleExpanded, tackClosedKey, tackGroupKey, tackRowKey } from './expansion'
+import { settleExpanded, tackClosedKey, tackGroupKey, tackRowKey, withOpenTackRow } from './expansion'
 
 const tack = (id: string, status: TackStatus = 'open', session_id: string | null = 'w'): TackView => ({
   id, session_id, status, connection_id: 'c', client: 'Client', activity_id: 'a', author: 'agent', seen_at: null, replies: [], awaiting: status === 'open' ? 'user' : null, kind: 'note', label: id, body: '',
@@ -52,6 +52,12 @@ describe('settleExpanded — tacks', () => {
   it('returns the same record when nothing moves', () => {
     const expanded = { [group]: true }
     expect(settleExpanded(snap([tack('a')]), snap([tack('a'), tack('b')]), expanded)).toBe(expanded)
+  })
+
+  it('withOpenTackRow keeps at most one tack row open while preserving group and activity keys', () => {
+    const base = { [group]: true, [closed]: false, 'session-a1': true, [tackRowKey('a')]: true }
+    expect(withOpenTackRow(base, 'b')).toEqual({ [group]: true, [closed]: false, 'session-a1': true, [tackRowKey('b')]: true })
+    expect(withOpenTackRow(base, null)).toEqual({ [group]: true, [closed]: false, 'session-a1': true })
   })
 })
 

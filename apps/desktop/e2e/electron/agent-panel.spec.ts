@@ -160,12 +160,14 @@ test('tacks: listed in the panel, chipped in the review lane, converted into one
     await lane.click({ position: { x: Math.min(laneBox.width - 10, 600), y: 4 } })
     await expect(chip).not.toHaveAttribute('data-selected', 'true')
     await expect(wash).toHaveCount(0)
-    // The row's own click focuses it again — chip solid, range washed over the
-    // lanes. (It also collapses the row; a second click reopens it.)
+    // Collapsing the open row keeps focus cleared; reopening it focuses the tack
+    // again — chip solid, range washed over the lanes.
+    await page.locator('.agent-tack .agent-tack-main').click()
+    await expect(page.locator('.agent-tack .agent-tack-main')).toHaveAttribute('aria-expanded', 'false')
+    await expect(chip).not.toHaveAttribute('data-selected', 'true')
     await page.locator('.agent-tack .agent-tack-main').click()
     await expect(chip).toHaveAttribute('data-selected', 'true')
     await expect(wash.first()).toBeAttached()
-    await page.locator('.agent-tack .agent-tack-main').click()
     await page.getByRole('button', { name: 'Convert to marker' }).click()
     await expect(page.locator('.agent-tack')).toHaveCount(0)
     await expect.poll(markers).toEqual([expect.objectContaining({ label: 'Long pause', note: 'Keep the breath?' })])

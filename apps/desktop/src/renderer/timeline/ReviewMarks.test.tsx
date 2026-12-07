@@ -377,6 +377,12 @@ describe("Review focus on the editor timeline", () => {
     act(() => selectChange("Layer:moved"));
     fireEvent.pointerDown(q(container, '[data-testid="track-lane"]')[0]!);
     expect(useReviewFocus.getState().focus).toBeNull();
+    // A focused tack also releases on a press elsewhere on the lanes, keeping focus on its followed clip.
+    act(() => selectTack("t1"));
+    fireEvent.pointerDown(q(container, '[data-layer-id="edited"]')[0]!);
+    expect(useReviewFocus.getState().focus).toEqual({ kind: "tack", id: "t1" });
+    fireEvent.pointerDown(q(container, '[data-testid="track-lane"]')[0]!);
+    expect(useReviewFocus.getState().focus).toBeNull();
   });
 });
 

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowDown, Check, AlertCircle, Loader2, ChevronDown, ChevronRight, Lock, Settings, LocateFixed, Highlighter, X, Hourglass, Unplug, Ban } from 'lucide-react'
+import { ArrowDown, Check, AlertCircle, Loader2, ChevronDown, ChevronRight, Lock, Settings, SquareArrowOutUpRight, Highlighter, X, Hourglass, Unplug, Ban } from 'lucide-react'
 import { invoke } from '@/bridge/ipc'
 import type { AgentActivity, AgentConnectionSnapshot } from '../../shared/agent-activity'
 import { agentSessionEnd, projectRestoreCheckpoint, type HistoryEntityRef } from '../ipc'
@@ -139,7 +139,7 @@ export function AgentPanel({ editor = false, onScreen = true }: { editor?: boole
           ? <button type="button" onClick={() => void showActivityChanges(a)}><AppIcon icon={Highlighter} size="body" /> {t('agent_panel.show_changes')}</button>
           : shown.status === 'unavailable' ? <p className="agent-activity-note">{t('agent_panel.changes_unavailable')}</p>
           : shown.status === 'ready' && shown.count === 0 ? <p className="agent-activity-note">{t('agent_panel.changes_none')}</p> : null)}
-        {editor && refs.length > 0 && <button type="button" disabled={!canReveal} onClick={() => revealAffected(refs)}><AppIcon icon={LocateFixed} size="body" /> {canReveal ? t('agent_panel.locate') : t('agent_panel.object_missing')}</button>}
+        {editor && refs.length > 0 && <button type="button" disabled={!canReveal} onClick={() => revealAffected(refs)}><AppIcon icon={SquareArrowOutUpRight} size="body" /> {canReveal ? t('agent_panel.locate') : t('agent_panel.object_missing')}</button>}
         <details><summary>{t('agent_panel.arguments')}</summary><pre>{JSON.stringify(a.args, null, 2)}</pre></details>
       </div>}
     </article>
