@@ -49,6 +49,9 @@
 .agent-work-heading small { display: block; margin-top: calc(3 * var(--ui-px)); }
 .agent-activity { padding: calc(3 * var(--ui-px)) 0 calc(5 * var(--ui-px)); }
 :is(.agent-activity, .agent-read-group) + :is(.agent-activity, .agent-read-group) { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+/* Drop the last row's bottom padding so it doesn't stack on top of the next
+   section or footer divider's 6px top margin. */
+:is(.agent-activity, .agent-read-group, .agent-tack, .agent-change):last-child { padding-bottom: 0; }
 .agent-activity-main { width: 100%; align-items: flex-start !important; }
 .agent-activity-main > svg { flex: none; margin-top: calc(2 * var(--ui-px)); color: var(--muted-foreground); }
 .agent-activity-copy { min-width: 0; flex: 1; overflow-wrap: anywhere; }
@@ -73,7 +76,8 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-activity-details dd { margin: 0; overflow-wrap: anywhere; }
 .agent-activity-details summary { cursor: pointer; padding-top: calc(7 * var(--ui-px)); color: var(--muted-foreground); font-size: var(--font-size-micro); }
 .agent-activity-details pre { font-size: var(--font-size-micro); white-space: pre-wrap; overflow-wrap: anywhere; max-height: calc(220 * var(--ui-px)); overflow: auto; }
-.agent-read-group > button { color: var(--muted-foreground); font-size: var(--font-size-caption); padding-block: calc(8 * var(--ui-px)); }
+.agent-read-group { padding: calc(6 * var(--ui-px)) 0; }
+.agent-read-group > button { width: 100%; color: var(--muted-foreground); font-size: var(--font-size-caption); }
 .agent-read-group > article { margin-left: calc(12 * var(--ui-px)); }
 .agent-empty { padding: calc(28 * var(--ui-px)) calc(12 * var(--ui-px)); text-align: center; color: var(--muted-foreground); line-height: 1.7; }
 .agent-empty > p { margin: 0; }
