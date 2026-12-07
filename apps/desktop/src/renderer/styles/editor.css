@@ -35,14 +35,15 @@
 /* Timeline blade-tool cursor. The only legacy timeline rule that
    survives the Tailwind migration — a data-URI SVG cursor is kept as
    CSS for readability. `.timeline-layer` is a bare JS hook class with
-   no other styles. Angled single-edge razor with the hotspot at the
-   bottom-left cutting tip so the cursor's "cut point" lines up with
-   the click X. Extended to chips + trim handles so the cursor doesn't
-   flicker back to `grab` / `ew-resize` while hovering content.
-   `crosshair` is the fallback for browsers that refuse SVG cursors. */
+   no other styles. Double-edge razor angled +35deg with an amber cutting
+   edge matching `TimelineBladeMark`; hotspot at the leftmost cutting
+   corner (4,11) so the cut X aligns with the leading edge while the
+   blade body sits down-right. Extended to chips + trim handles so the
+   cursor doesn't flicker back to `grab` / `ew-resize` while hovering
+   content. `crosshair` is the fallback. */
 .timeline-root-blade,
 .timeline-root-blade .timeline-layer {
-  cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><polygon points='4,18 18,4 20,6 6,20' fill='%23e5e7eb' stroke='%23000' stroke-width='1' stroke-linejoin='round'/><line x1='5' y1='19' x2='19' y2='5' stroke='%23fbbf24' stroke-width='1' stroke-linecap='round'/></svg>") 4 18, crosshair;
+  cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><g transform='translate(12 12) rotate(35)'><path d='M-7-3.6H7V-1.4H5.8V1.4H7V3.6H-7V1.4H-5.8V-1.4H-7Z' fill='%23f3f4f6' stroke='%23091314' stroke-width='2' stroke-linejoin='miter' stroke-miterlimit='3'/><path d='M-7-3.6H7V-1.4H5.8V1.4H7V3.6H-7V1.4H-5.8V-1.4H-7Z' fill='%23f3f4f6'/><path d='M-3.6 0H3.6' stroke='%23091314' stroke-width='1.1' stroke-linecap='square'/><circle cx='0' cy='0' r='1.2' fill='%23091314'/><path d='M-6.4 3.1H6.4' stroke='%23fbbf24' stroke-width='1' stroke-linecap='butt'/></g></svg>") 4 11, crosshair;
 }
 
 .mini-timeline {
@@ -250,19 +251,24 @@
 }
 
 /* The tack range being dragged (`N`, timeline/TackDragOverlay.tsx): the tack
-   hue over every lane, both ends in the full hue, so the drag shows the very
-   range the new tack will cover. The hint names the gesture and its way out. */
+   hue over the full timeline height, both ends in the full hue, so the drag
+   shows the very range the new tack will cover. Custom 24x24 SVG cursor matches
+   the blade cursor's weight: a slim I-beam range indicator (hotspot 8,10) with
+   a compact --tack speech bubble; `col-resize` is the fallback. */
+.tack-drag-cursor {
+  cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M6.5 3.5H10.5M8.5 3.5V16.5M6.5 16.5H10.5' fill='none' stroke='%23091314' stroke-width='2.2' stroke-linecap='round'/><path d='M6.5 3.5H10.5M8.5 3.5V16.5M6.5 16.5H10.5' fill='none' stroke='%23f3f4f6' stroke-width='1' stroke-linecap='round'/><path d='M14.6 14.2H19.9Q21.5 14.2 21.5 15.7V18.7Q21.5 20.2 19.9 20.2H15.3L13.2 22V15.7Q13.2 14.2 14.6 14.2Z' fill='%232dd4bf' stroke='%23091314' stroke-width='1' stroke-linejoin='round'/><circle cx='16' cy='17.2' r='0.75' fill='%230b1f1c'/><circle cx='18.7' cy='17.2' r='0.75' fill='%230b1f1c'/></svg>") 8 10, col-resize;
+}
+.tack-drag-guide {
+  background: var(--tack);
+  opacity: 0.8;
+}
+.tack-drag-guide[data-snapped] {
+  opacity: 1;
+  box-shadow: 0 0 4px color-mix(in srgb, var(--tack) 65%, transparent);
+}
 .tack-drag-range {
   background: color-mix(in srgb, var(--tack) 18%, transparent);
   box-shadow: inset 1px 0 0 var(--tack), inset -1px 0 0 var(--tack);
-}
-.tack-drag-hint {
-  padding: calc(3 * var(--ui-px)) calc(6 * var(--ui-px));
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--popover);
-  color: var(--foreground);
-  font-size: var(--font-size-caption);
 }
 
 /* Review lane chips (ADR 0115, timeline/ReviewLane.tsx). Opaque: the fill is

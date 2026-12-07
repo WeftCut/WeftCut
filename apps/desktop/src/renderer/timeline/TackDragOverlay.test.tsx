@@ -54,6 +54,51 @@ describe("TackDragOverlay", () => {
     expect(useTackComposeStore.getState().place).toEqual({ compositionId: "comp", tUs: 2 * S, endTUs: null });
   });
 
+  it("shows a vertical guide and ruler timecode flag on hover, then switches to a range flag while dragging", () => {
+    armTackDrag();
+    setup();
+    expect(screen.queryByTestId("timeline-tack-drag-guide")).toBeNull();
+    expect(screen.queryByTestId("timeline-tack-drag-flag")).toBeNull();
+    fireEvent.pointerMove(layer()!, { clientX: atSec(2) });
+    expect(screen.getByTestId("timeline-tack-drag-guide")).toBeTruthy();
+    expect(screen.getByTestId("timeline-tack-drag-flag").textContent).toBe("00:00:02:00");
+    fireEvent.pointerLeave(layer()!);
+    expect(screen.queryByTestId("timeline-tack-drag-guide")).toBeNull();
+    expect(screen.queryByTestId("timeline-tack-drag-flag")).toBeNull();
+    fireEvent.pointerMove(layer()!, { clientX: atSec(2) });
+    fireEvent.pointerDown(layer()!, { button: 0, clientX: atSec(2), pointerId: 1 });
+    expect(screen.queryByTestId("timeline-tack-drag-guide")).toBeNull();
+    expect(screen.getByTestId("timeline-tack-drag-range")).toBeTruthy();
+    expect(screen.getByTestId("timeline-tack-drag-flag").textContent).toBe("00:00:02:00");
+    fireEvent.pointerMove(layer()!, { clientX: atSec(5), pointerId: 1 });
+    expect(screen.getByTestId("timeline-tack-drag-flag").textContent).toBe("00:00:02:00 – 00:00:05:00");
+  });
+
+  it("marks the vertical guide and ruler flag as snapped when landing on a clip edge", () => {
+    armTackDrag();
+    const canvasRef = createRef<HTMLDivElement>();
+    const snapTracks = [{
+      id: "t1",
+      name: "V1",
+      role: null,
+      transient: true,
+      muted: false,
+      locked: false,
+      layers: [{ id: "l1", t_start_us: 2 * S, t_end_us: 4 * S, label: null, enabled: true, locked: false, color_hint: "", params: { kind: "Color", color: { r: 0, g: 0, b: 0, a: 255 } }, effects: [] }],
+    }] as never;
+    render(
+      <div ref={canvasRef}>
+        <TackDragOverlay compositionId="comp" canvasRef={canvasRef} pxPerSec={PX_PER_SEC} fpsNum={30} fpsDen={1}
+          snapTracks={snapTracks} links={[]} linkByLayerId={new Map()} snapEnabled={true} snapStrengthPx={8} />
+      </div>,
+    );
+    canvasRef.current!.getBoundingClientRect = () => ({ left: LEFT, top: 0, right: 2000, bottom: 200, width: 1950, height: 200, x: LEFT, y: 0, toJSON: () => ({}) });
+    fireEvent.pointerMove(layer()!, { clientX: atSec(2) + 3 });
+    expect(screen.getByTestId("timeline-tack-drag-guide").getAttribute("data-snapped")).toBe("true");
+    expect(screen.getByTestId("timeline-tack-drag-flag").getAttribute("data-snapped")).toBe("true");
+    expect(screen.getByTestId("timeline-tack-drag-flag").textContent).toBe("00:00:02:00");
+  });
+
   it("Esc and a right press put the timeline back without a prompt", () => {
     armTackDrag();
     setup();

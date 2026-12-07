@@ -1499,7 +1499,6 @@ const zhCN: Resources = {
     user_group: "你的批注",
     new: "新建批注",
     new_hint: "告诉代理这里要怎么改：覆盖已标记的入点/出点范围，或落在播放头所在的帧。按 N 可改为拖选范围",
-    drag_hint: "拖过要批注的范围 · 单击为一帧 · Esc 取消",
     you: "你",
     agent: "代理",
     awaiting_agent_seen: "代理已读",
