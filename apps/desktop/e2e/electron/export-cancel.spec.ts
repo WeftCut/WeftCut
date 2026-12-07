@@ -1,7 +1,7 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { launchApp, newProject, importAndPlaceMedia, invokeCmd, tmpDir, driveExport } from './helpers/driver'
+import { launchApp, newProject, importAndPlaceMedia, invokeCmd, tmpDir, driveExport, forceCloseApp } from './helpers/driver'
 
 const MEDIA = process.env.WEFTCUT_TEST_MEDIA || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/media')
 
@@ -14,6 +14,29 @@ const MEDIA = process.env.WEFTCUT_TEST_MEDIA || path.resolve(path.dirname(fileUR
 
 const addon = fileURLToPath(new URL('../../native/index.js', import.meta.url))
 const RUNNING = ['starting', 'preparing', 'progress', 'finalizing']
+// The first second of the 10 s fixture. Cancellation is about which stage is
+// running, not how much it renders. A whole-timeline export makes every stage
+// after the encode wait on 300 rendered 1080p frames, which on a slow runner
+// outlasts the waits below.
+const SHORT = { startUs: 0, endUs: 1_000_000 }
+
+type Launched = Awaited<ReturnType<typeof setup>>
+
+/** Runs `body` on a fresh app, then quits it. A body that failed mid-export
+ * leaves the export running, and a graceful quit then sits on the "export
+ * unfinished" question until the close limit; its error would replace the
+ * body's. So a failed body force-closes instead. */
+async function withApp(body: (launched: Launched) => Promise<void>) {
+  const launched = await setup()
+  try {
+    await body(launched)
+  } catch (error) {
+    forceCloseApp(launched.app)
+    await launched.app.close().catch(() => { })
+    throw error
+  }
+  await launched.app.close()
+}
 
 async function setup() {
   const { app, page } = await launchApp()
@@ -54,9 +77,10 @@ async function setup() {
 }
 
 /** Starts an export; with `hold`, that backend command waits until released. */
-async function startExport(page: Page, outputAbsPath: string, hold?: string): Promise<Set<string>> {
+async function startExport(page: Page, outputAbsPath: string, opts: { hold?: string; range?: typeof SHORT } = {}): Promise<Set<string>> {
+  const { hold, range } = opts
   const logsBefore = new Set((await invokeCmd<any[]>(page, 'log_list')).map(e => e.id as string))
-  await page.evaluate(({ outputAbsPath, hold }) => {
+  await page.evaluate(({ outputAbsPath, hold, range }) => {
     const w = window as any
     w.__held = false; w.__heldSettled = false; w.__done = false
     w.__weftcutE2EBackendInvokeInterceptor = async (cmd: string, args: unknown, next: any) => {
@@ -66,9 +90,9 @@ async function startExport(page: Page, outputAbsPath: string, hold?: string): Pr
       await new Promise<void>(resolve => { w.__release = resolve })
       try { return await next(cmd, args) } finally { w.__heldSettled = true }
     }
-    void w.__weftcutTest.exportTimeline({ outputAbsPath, settings: { encoderEngine: 'auto' } })
+    void w.__weftcutTest.exportTimeline({ outputAbsPath, settings: { encoderEngine: 'auto' }, range })
       .catch(() => { }).finally(() => { w.__done = true })
-  }, { outputAbsPath, hold })
+  }, { outputAbsPath, hold, range })
   return logsBefore
 }
 
@@ -125,15 +149,16 @@ async function expectReleasedAndReusable(app: ElectronApplication, page: Page, o
   expect.soft(await held(), 'every export lease is returned').toEqual([])
   const ledger = await app.evaluate((_e, addon) => JSON.parse(process.getBuiltinModule('module').createRequire(addon)(addon).resourcesSnapshot()), addon)
   expect.soft(ledger.holders.filter((h: any) => h.kind === 'export'), `no export holder remains; ledger ${JSON.stringify(ledger)}`).toEqual([])
-  const next = await driveExport(page, { outputAbsPath: path.join(path.dirname(output), 'after.mp4'), settings: { encoderEngine: 'auto' } }, { hook: 'exportTimeline' })
+  const next = await driveExport(page, { outputAbsPath: path.join(path.dirname(output), 'after.mp4'), settings: { encoderEngine: 'auto' }, range: SHORT }, { hook: 'exportTimeline' })
   expect(next.done.ok, next.done.error).toBe(true)
 }
 
 test('cancelling a native encode mid-render ends cancelled, with no failure reported', async () => {
   test.setTimeout(240_000)
-  const { app, page, consoleErrors, dialogs } = await setup()
-  try {
+  await withApp(async ({ app, page, consoleErrors, dialogs }) => {
     const output = path.join(tmpDir('weftcut-cancel-render-'), 'cancelled.mp4')
+    // The whole timeline: the cancel has to land while frames are still
+    // being encoded, and a short range can finish first on a fast runner.
     const logsBefore = await startExport(page, output)
     await page.waitForFunction(() => {
       const s = (window as any).__weftcutExportState
@@ -141,27 +166,25 @@ test('cancelling a native encode mid-render ends cancelled, with no failure repo
     }, undefined, { timeout: 120_000 })
     const jobId = await cancelAndSettle(app, page, false)
     await expectCleanCancel(app, page, jobId, output, consoleErrors, dialogs, logsBefore)
-  } finally { await app.close() }
+  })
 })
 
 for (const stage of ['export_project_audio_only', 'export_video_sink_start', 'mux_export']) {
   test(`cancelling while ${stage} runs ends cancelled, with no failure reported`, async () => {
     test.setTimeout(240_000)
-    const { app, page, consoleErrors, dialogs } = await setup()
-    try {
+    await withApp(async ({ app, page, consoleErrors, dialogs }) => {
       const output = path.join(tmpDir(`weftcut-cancel-${stage}-`), 'cancelled.mp4')
-      const logsBefore = await startExport(page, output, stage)
+      const logsBefore = await startExport(page, output, { hold: stage, range: SHORT })
       await page.waitForFunction(() => (window as any).__held, undefined, { timeout: 120_000 })
       const jobId = await cancelAndSettle(app, page, true)
       await expectCleanCancel(app, page, jobId, output, consoleErrors, dialogs, logsBefore)
-    } finally { await app.close() }
+    })
   })
 }
 
 test('discarding a failed finalization ends cancelled, logged as the user\'s cancel', async () => {
   test.setTimeout(240_000)
-  const { app, page } = await setup()
-  try {
+  await withApp(async ({ app, page }) => {
     // Publication fails once, so the encoded job awaits retry.
     await app.evaluate(({ ipcMain }) => {
       const handler = ipcMain._invokeHandlers.get('backend:invokePublished')!
@@ -173,7 +196,7 @@ test('discarding a failed finalization ends cancelled, logged as the user\'s can
       ;(globalThis as any).__openCancelGate()
     })
     const output = path.join(tmpDir('weftcut-cancel-discard-'), 'discarded.mp4')
-    const logsBefore = await startExport(page, output)
+    const logsBefore = await startExport(page, output, { range: SHORT })
     await page.waitForFunction(() => {
       const s = (window as any).__weftcutExportState
       return s?.kind === 'error' && typeof s.onDiscard === 'function'
@@ -193,5 +216,5 @@ test('discarding a failed finalization ends cancelled, logged as the user\'s can
     expect.soft(rows.find(e => e.i18n_key === 'log.export_cancelled'))
       .toMatchObject({ source: { kind: 'User' }, details: { output, cancelled_by: { kind: 'user' } } })
     await expectReleasedAndReusable(app, page, output)
-  } finally { await app.close() }
+  })
 })

@@ -1,5 +1,8 @@
 use windows::core::{Interface, HRESULT};
-use windows::Win32::Foundation::{GetHandleInformation, HANDLE, HMODULE, LUID};
+use windows::Win32::Foundation::{
+    CloseHandle, CompareObjectHandles, DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE, HMODULE,
+    LUID,
+};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device1, ID3D11Texture2D, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
@@ -7,6 +10,7 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::IDXGIKeyedMutex;
+use windows::Win32::System::Threading::GetCurrentProcess;
 
 use super::*;
 
@@ -137,15 +141,30 @@ fn dropping_a_shared_texture_closes_its_handle() {
         let texture = SharedTexture::create(&device, 16, 16, DXGI_FORMAT_R8G8B8A8_UNORM)
             .expect("create a shared texture");
         let handle = texture.handle();
-        let mut flags = 0u32;
+        // A second handle to the same object, to tell it apart from whatever
+        // reuses the closed handle's value.
+        let process = GetCurrentProcess();
+        let mut witness = HANDLE::default();
+        DuplicateHandle(
+            process,
+            handle,
+            process,
+            &mut witness,
+            0,
+            false,
+            DUPLICATE_SAME_ACCESS,
+        )
+        .expect("duplicate the texture's handle");
         assert!(
-            GetHandleInformation(handle, &mut flags).is_ok(),
-            "the handle is open while the texture lives"
+            CompareObjectHandles(handle, witness).as_bool(),
+            "the handle names the texture's object while the texture lives"
         );
         drop(texture);
-        assert!(
-            GetHandleInformation(handle, &mut flags).is_err(),
-            "the handle closed with the texture"
-        );
+        // LANDMINE: no validity check on the old value. Windows hands a closed
+        // handle's value out again at once, and the texture's own teardown can
+        // take it, so the value can be valid again while naming another object.
+        let still_names_it = CompareObjectHandles(handle, witness).as_bool();
+        let _ = CloseHandle(witness);
+        assert!(!still_names_it, "the handle closed with the texture");
     }
 }

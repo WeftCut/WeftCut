@@ -21,4 +21,4 @@ windows = { version = "0.62", features = [
 
 # The device tests build their own hardware device.
 [target.'cfg(windows)'.dev-dependencies]
-windows = { version = "0.62", features = ["Win32_Graphics_Direct3D"] }
+windows = { version = "0.62", features = ["Win32_Graphics_Direct3D", "Win32_System_Threading"] }
