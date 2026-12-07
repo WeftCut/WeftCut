@@ -1,6 +1,6 @@
 .agent-activity-panel { font-size: var(--font-size-body); overflow: hidden; background: var(--card); }
 .agent-activity-panel button { display: inline-flex; align-items: center; gap: calc(6 * var(--ui-px)); padding: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)); border-radius: 4px; text-align: left; cursor: pointer; }
-.agent-activity-panel button:hover:not(:disabled) { background: var(--accent); }
+.agent-activity-panel button:hover:not(:disabled) { background: var(--hover-neutral); }
 .agent-activity-panel button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .agent-activity-panel button:disabled { opacity: .45; cursor: default; }
 .agent-activity-panel small { font-size: var(--font-size-micro); color: var(--muted-foreground); }
@@ -31,10 +31,10 @@
 .agent-history-lock > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-history-lock > button { flex: none; font-size: var(--font-size-caption); padding-block: calc(2 * var(--ui-px)) !important; white-space: nowrap; }
 .agent-activity-toolbar { display: flex; align-items: center; gap: calc(3 * var(--ui-px)); padding: calc(6 * var(--ui-px)) calc(10 * var(--ui-px)); }
-.agent-activity-toolbar button[aria-pressed="true"] { background: var(--accent); color: var(--accent-foreground); }
+.agent-activity-toolbar button[aria-pressed="true"] { background: var(--active-neutral); color: var(--foreground); }
 .agent-activity-body { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .agent-latest { position: absolute; z-index: 1; bottom: calc(10 * var(--ui-px)); left: 50%; transform: translateX(-50%); gap: calc(4 * var(--ui-px)) !important; border: 1px solid var(--border); border-radius: 999px !important; background: var(--popover); box-shadow: var(--shadow-popover); font-size: var(--font-size-caption); white-space: nowrap; }
-.agent-activity-panel .agent-latest:hover { background: var(--accent); }
+.agent-activity-panel .agent-latest:hover { background: var(--surface-raised); }
 .agent-activity-list { flex: 1; min-height: calc(60 * var(--ui-px)); overflow: auto; padding: 0 calc(10 * var(--ui-px)) calc(10 * var(--ui-px)); overflow-anchor: none; }
 /* A group's top hairline only separates it from earlier items in the list;
    the first group carries none, and a list directly under the tab bar adds the
@@ -101,7 +101,7 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-panel-tabs { flex: 1 1 auto; min-width: 0; overflow: hidden; display: flex; gap: calc(2 * var(--ui-px)); padding: 0 calc(10 * var(--ui-px)); }
 .agent-panel-tabs > button { flex: none; white-space: nowrap; }
 .agent-panel-head-actions { flex: none; display: flex; align-items: center; gap: calc(2 * var(--ui-px)); padding-right: calc(6 * var(--ui-px)); }
-.agent-errors-only[aria-pressed="true"] { background: var(--accent); color: var(--accent-foreground); }
+.agent-errors-only[aria-pressed="true"] { background: var(--active-neutral); color: var(--foreground); }
 .agent-service-anchor { display: flex; }
 .agent-service-trigger { padding: calc(6 * var(--ui-px)) !important; }
 /* Placed against the head (the anchor is static) and kept inside the panel.
@@ -255,7 +255,6 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-range-bar-line { flex: 1; min-width: 0; padding-inline: calc(4 * var(--ui-px)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-range-bar-spots { display: flex; align-items: center; flex: none; }
 .agent-activity-panel .agent-range-bar .agent-range-bar-spot { padding-inline: calc(4 * var(--ui-px)); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.agent-activity-panel .agent-range-bar .agent-range-bar-spot:hover { background: var(--hover-neutral); }
 .agent-activity-panel .agent-range-bar button { flex: none; display: inline-flex; align-items: center; gap: calc(4 * var(--ui-px)); padding: calc(3 * var(--ui-px)); border-radius: var(--radius-control); color: var(--muted-foreground); }
 .agent-activity-panel .agent-range-bar button:hover:not([aria-disabled]) { color: var(--foreground); }
 .agent-activity-panel .agent-range-bar button[aria-disabled="true"] { opacity: .4; cursor: default; background: none; }
