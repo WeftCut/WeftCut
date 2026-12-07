@@ -9,7 +9,7 @@ import { AppIcon } from '@/components/AppIcon'
 import { AppTooltip, AppTooltipGroup } from '@/components/AppTooltip'
 import { useAgentActivity } from './activityStore'
 import { tackClosedKey, tackClosedOpenByDefault, tackGroupKey, tackGroupOpenByDefault, tackRowKey } from './expansion'
-import { setReviewFocus, setReviewHover, useReviewFocus } from './reviewFocus'
+import { releaseFocus, setReviewFocus, setReviewHover, useReviewFocus } from './reviewFocus'
 import { groupTacks, tackMoveKey, tackUnplacedReason } from './tackModel'
 import { convertTackToMarker, deleteTacks, replyToTack, setTackStatus } from './tackActions'
 import { TACK_MARK_ICON } from './tackIcons'
@@ -255,7 +255,8 @@ export function TacksTab({ editor }: { editor: boolean }) {
     </article>
   }
 
-  return <div className="agent-tacks" role="tabpanel" aria-label={t('agent_panel.tab_tacks')}>
+  return <div className="agent-tacks" role="tabpanel" aria-label={t('agent_panel.tab_tacks')}
+    onPointerDown={(e) => { if (selected !== null && !(e.target as Element).closest('[data-tack-id]')) releaseFocus() }}>
     {/* The count waiting on the user is the tab's badge; the subtitle, its
         title — the empty list's message already says what lands here. */}
     <div className="agent-activity-toolbar">

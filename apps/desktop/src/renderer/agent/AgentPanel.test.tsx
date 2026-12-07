@@ -596,6 +596,12 @@ describe('AgentPanel Tacks tab — states and the review focus', () => {
     fireEvent.keyDown(main, { key: 'Escape' })
     expect(useReviewFocus.getState().focus).toBeNull()
     expect(row('t1').dataset.selected).toBeUndefined()
+    // Pressing elsewhere in the Tacks panel (group heading, blank space) also releases tack focus.
+    act(() => selectTack('t1'))
+    expect(row('t1').dataset.selected).toBe('true')
+    fireEvent.pointerDown(screen.getByRole('button', { name: /Review pauses/ }))
+    expect(useReviewFocus.getState().focus).toBeNull()
+    expect(row('t1').dataset.selected).toBeUndefined()
   })
 
   it('a tab that does not list tacks lets the tack focus go', () => {

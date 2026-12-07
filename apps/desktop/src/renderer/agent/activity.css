@@ -129,14 +129,15 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-tack-closed { margin: calc(4 * var(--ui-px)) 0 calc(2 * var(--ui-px)); padding-left: calc(10 * var(--ui-px)); }
 .agent-tack-closed-heading { display: flex; align-items: center; justify-content: space-between; gap: calc(4 * var(--ui-px)); }
 .agent-tack-closed-heading > button { flex: none; gap: calc(2 * var(--ui-px)); color: var(--muted-foreground); font-size: var(--font-size-caption); padding-block: calc(3 * var(--ui-px)) !important; }
-.agent-tack { padding: calc(2 * var(--ui-px)) 0 calc(4 * var(--ui-px)); border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); border-radius: var(--radius-control); }
-/* A tack or change row hovers and selects as a Playhead panel row does: one
-   fill over the whole row, the selection's over the hover's, no edge bar.
-   Its main button adds no fill of its own; the row's small actions do. */
-.agent-tack:hover, .agent-change:hover { background: var(--hover-neutral); }
-.agent-tack[data-selected="true"], .agent-change[data-selected="true"] { background: var(--selection-bg); }
+.agent-tack { padding: calc(2 * var(--ui-px)) 0 calc(4 * var(--ui-px)); border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+/* A tack header row or change row hovers and selects as a Playhead panel row
+   does: one fill over the row, the selection's over the hover's, no edge bar.
+   Scoping tack highlight to `.agent-tack-row` keeps the expanded conversation
+   card out of the selection wash. */
+.agent-tack-row:hover, .agent-change:hover { background: var(--hover-neutral); }
+.agent-tack[data-selected="true"] > .agent-tack-row, .agent-change[data-selected="true"] { background: var(--selection-bg); }
 .agent-activity-panel .agent-tack-main:hover:not(:disabled) { background: none; }
-.agent-tack-row { display: flex; align-items: flex-start; gap: calc(2 * var(--ui-px)); }
+.agent-tack-row { display: flex; align-items: flex-start; gap: calc(2 * var(--ui-px)); border-radius: var(--radius-control); }
 .agent-tack-row > button:not(.agent-tack-main) { flex: none; color: var(--muted-foreground); }
 .agent-tack-main { flex: 1; min-width: 0; align-items: flex-start !important; }
 .agent-tack-main > svg { flex: none; margin-top: calc(2 * var(--ui-px)); }
