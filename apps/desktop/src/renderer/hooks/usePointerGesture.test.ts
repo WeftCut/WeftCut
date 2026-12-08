@@ -1,9 +1,34 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+
+// A dispatched shortcut logs through IPC, which has no backend here.
+vi.mock("../ipc", async (importActual) => ({
+  ...(await importActual<typeof import("../ipc")>()),
+  logEmit: vi.fn(),
+}));
+
+import { useShortcuts } from "../shortcuts/useShortcuts";
 import { usePointerGesture } from "./usePointerGesture";
 
 afterEach(cleanup);
+
+// The press that abandons a drag does only that: the app's own Escape actions
+// (here, restoring a maximized panel) wait for the next press.
+it("spends the Escape that ends a gesture, and only that one", () => {
+  const restore = vi.fn();
+  renderHook(() => useShortcuts({ handlers: { restoreMaximizedPanel: restore } }));
+  const { result } = renderHook(usePointerGesture);
+  const gesture = { move: vi.fn(), release: vi.fn(), cancel: vi.fn() };
+  result.current(1, gesture);
+
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(gesture.cancel, "Escape cancels the gesture").toHaveBeenCalledOnce();
+  expect(restore, "the cancelling Escape reaches no other handler").not.toHaveBeenCalled();
+
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(restore, "with no gesture live, Escape is the app's again").toHaveBeenCalledOnce();
+});
 
 it.each(["release", "cancel", "escape", "blur", "unmount", "replacement"])(
   "ends an owned pointer exactly once on %s and leaves no active listeners",

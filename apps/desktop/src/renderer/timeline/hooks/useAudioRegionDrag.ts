@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { tryMutate } from "../../errors/tryMutate";
+import { usePointerGesture } from "../../hooks/usePointerGesture";
 import { updateLayerParamTracks, type AnimTrack } from "../../ipc";
 import { useProjectStore } from "../../state/projectStore";
 import { armedRegionSelect, disarmRegionSelect } from "../audioRegionArmStore";
@@ -72,6 +73,7 @@ export interface RegionDragPreview {
 /// the band's handles hand over whichever they hold.
 export interface RegionPressEvent {
   button: number;
+  pointerId: number;
   clientX: number;
   preventDefault: () => void;
   stopPropagation: () => void;
@@ -182,17 +184,81 @@ export function useAudioRegionDrag(): {
     bound: RegionBound,
   ) => boolean;
 } {
-  // The frozen half of the gesture. A ref because nothing renders from it and
-  // the pointer handlers must see the CURRENT gesture, not the one their
-  // closure was built around.
-  const gestureRef = useRef<RegionGesture | null>(null);
-  // Mounts the window listeners, and nothing else — flipped exactly twice per
-  // gesture, so it is not an event-rate write.
-  const [active, setActive] = useState(false);
+  // Whether a gesture is in flight, for a commit that settles after its own
+  // release: a press that landed meanwhile owns the preview.
+  const liveRef = useRef(false);
   const [preview, setPreview] = useState<RegionDragPreview | null>(null);
   // Unsubscribe for the promise held between a commit and the summary that
   // carries it back; see the release path below.
   const holdRef = useRef<(() => void) | null>(null);
+
+  const beginGesture = usePointerGesture();
+
+  /// Hand the frozen gesture to a pointer session. Release commits; Escape, a
+  /// lost pointer or a lost window drops the drag and writes nothing. A
+  /// cancelled region drag leaves the arm in place, so the user can draw again;
+  /// the Escape after that one is the timeline's, and disarms.
+  const begin = useCallback(
+    (pointerId: number, gesture: RegionGesture, initial: RegionDragPreview) => {
+      beginGesture(pointerId, {
+        move: (e) => {
+          const next = previewFor(gesture, e.clientX);
+          setPreview((p) =>
+            p !== null && p.t0Us === next.t0Us && p.t1Us === next.t1Us ? p : next,
+          );
+        },
+        release: (e) => {
+          liveRef.current = false;
+          const { base } = gesture;
+          // The one-shot is spent by the GESTURE, not by the write: a refused
+          // commit must not leave the timeline armed with a crosshair on one
+          // clip and `not-allowed` everywhere else.
+          if (gesture.kind === "region") disarmRegionSelect();
+          const commit = releaseCommit(gesture, e.clientX);
+          if (commit === null) {
+            setPreview(null);
+            return;
+          }
+          // Held rather than dropped: the band has to keep painting the region
+          // for the round trip, or it would blank between the release and the
+          // refreshed project.
+          setPreview({ t0Us: commit.span.inUs, t1Us: commit.span.outUs });
+          void tryMutate(
+            () => updateLayerParamTracks(base.layerId, commit.entries),
+            "Edit sample region",
+          ).then((ok) => {
+            holdRef.current?.();
+            holdRef.current = null;
+            // A press that landed while the commit was in flight owns the
+            // preview now; clearing unconditionally would blank that band
+            // mid-gesture.
+            const settle = () => setPreview((p) => (liveRef.current ? p : null));
+            if (!ok) {
+              settle();
+              return;
+            }
+            // The command returning means the ACTOR has the region; the
+            // summary that brings it back arrives on the following
+            // `project:changed` round trip, and that is the frame the band can
+            // stop promising.
+            holdRef.current = useProjectStore.subscribe(() => {
+              holdRef.current?.();
+              holdRef.current = null;
+              settle();
+            });
+          });
+        },
+        cancel: () => {
+          liveRef.current = false;
+          setPreview(null);
+        },
+      });
+      // After the session starts: starting it cancels the one it replaces.
+      liveRef.current = true;
+      setPreview(initial);
+    },
+    [beginGesture],
+  );
 
   const startRegionDrag = useCallback(
     (e: RegionPressEvent, ctx: RegionDragContext): boolean => {
@@ -212,7 +278,10 @@ export function useAudioRegionDrag(): {
         tStartUs: ctx.tStartUs,
       };
       const pressUs = compUsFromPx(e.clientX, px);
-      gestureRef.current = {
+      // A press with no travel is already a region — the shortest the filter
+      // can learn from, centred on the anchor — so the band says so from the
+      // first frame rather than appearing once the pointer has moved far enough.
+      begin(e.pointerId, {
         kind: "region",
         base: {
           layerId: ctx.layerId,
@@ -227,15 +296,10 @@ export function useAudioRegionDrag(): {
           minUs: armed.minUs,
         },
         pressUs,
-      };
-      setActive(true);
-      // A press with no travel is already a region — the shortest the filter can
-      // learn from, centred on the anchor — so the band says so from the first
-      // frame rather than appearing once the pointer has moved far enough.
-      setPreview({ t0Us: pressUs, t1Us: pressUs });
+      }, { t0Us: pressUs, t1Us: pressUs });
       return true;
     },
-    [],
+    [begin],
   );
 
   const startHandleDrag = useCallback(
@@ -250,7 +314,7 @@ export function useAudioRegionDrag(): {
         blockLeftPx: ctx.blockLeftPx,
         tStartUs: ctx.tStartUs,
       };
-      gestureRef.current = {
+      begin(e.pointerId, {
         kind: "handle",
         base: {
           layerId: ctx.layerId,
@@ -268,86 +332,20 @@ export function useAudioRegionDrag(): {
         originUs: bound === "in" ? ctx.inUs : ctx.outUs,
         otherUs: bound === "in" ? ctx.outUs : ctx.inUs,
         startClientX: e.clientX,
-      };
-      setActive(true);
-      setPreview({ t0Us: ctx.inUs, t1Us: ctx.outUs });
+      }, { t0Us: ctx.inUs, t1Us: ctx.outUs });
       return true;
     },
-    [],
+    [begin],
   );
 
-  // A block torn down mid-gesture leaves neither a drag nor a subscription
-  // behind.
+  // A block torn down mid-gesture leaves no subscription behind; the pointer
+  // session ends the drag itself.
   useEffect(() => {
     return () => {
-      gestureRef.current = null;
       holdRef.current?.();
       holdRef.current = null;
     };
   }, []);
-
-  useEffect(() => {
-    if (!active) return;
-    const onMove = (e: PointerEvent) => {
-      const gesture = gestureRef.current;
-      if (gesture === null) return;
-      const next = previewFor(gesture, e.clientX);
-      setPreview((p) =>
-        p !== null && p.t0Us === next.t0Us && p.t1Us === next.t1Us ? p : next,
-      );
-    };
-    const onUp = (e: PointerEvent) => {
-      const gesture = gestureRef.current;
-      gestureRef.current = null;
-      setActive(false);
-      if (gesture === null) {
-        setPreview(null);
-        return;
-      }
-      const { base } = gesture;
-      // The one-shot is spent by the GESTURE, not by the write: a refused
-      // commit must not leave the timeline armed with a crosshair on one clip
-      // and `not-allowed` everywhere else.
-      if (gesture.kind === "region") disarmRegionSelect();
-      const commit = releaseCommit(gesture, e.clientX);
-      if (commit === null) {
-        setPreview(null);
-        return;
-      }
-      // Held rather than dropped: the band has to keep painting the region for
-      // the round trip, or it would blank between the release and the refreshed
-      // project.
-      setPreview({ t0Us: commit.span.inUs, t1Us: commit.span.outUs });
-      void tryMutate(
-        () => updateLayerParamTracks(base.layerId, commit.entries),
-        "Edit sample region",
-      ).then((ok) => {
-        holdRef.current?.();
-        holdRef.current = null;
-        // A press that landed while the commit was in flight owns the preview
-        // now; clearing unconditionally would blank that band mid-gesture.
-        const release = () => setPreview((p) => (gestureRef.current === null ? null : p));
-        if (!ok) {
-          release();
-          return;
-        }
-        // The command returning means the ACTOR has the region; the summary
-        // that brings it back arrives on the following `project:changed` round
-        // trip, and that is the frame the band can stop promising.
-        holdRef.current = useProjectStore.subscribe(() => {
-          holdRef.current?.();
-          holdRef.current = null;
-          release();
-        });
-      });
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-  }, [active]);
 
   return { preview, startRegionDrag, startHandleDrag };
 }

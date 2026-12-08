@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const ipcMocks = vi.hoisted(() => ({
@@ -20,6 +20,7 @@ import { useProjectStore } from "../../state/projectStore";
 import {
   armRegionSelect,
   armedRegionSelect,
+  disarmRegionSelect,
   useAudioRegionArmStore,
 } from "../audioRegionArmStore";
 import {
@@ -59,17 +60,23 @@ const HANDLE_CTX: RegionHandleContext = {
   outUs: 3_000_000,
 };
 
+const POINTER = 1;
+
 const press = (clientX: number) => ({
   button: 0,
+  pointerId: POINTER,
   clientX,
   preventDefault: vi.fn(),
   stopPropagation: vi.fn(),
 });
 
-/// jsdom has no PointerEvent; a MouseEvent under the pointer type carries the
-/// `clientX` the listeners read, which is all the gesture asks of an event.
-const pointer = (type: string, clientX: number) =>
-  new MouseEvent(type, { clientX });
+/// jsdom has no PointerEvent; a MouseEvent under the pointer type, given the
+/// pressing pointer's id, carries all the gesture asks of an event.
+const pointer = (type: string, clientX: number) => {
+  const e = new MouseEvent(type, { clientX });
+  Object.defineProperty(e, "pointerId", { value: POINTER });
+  return e;
+};
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -206,5 +213,90 @@ describe("useAudioRegionDrag handle gesture", () => {
     });
     expect(ipcMocks.updateLayerParamTracks).not.toHaveBeenCalled();
     expect(result.current.preview).toBeNull();
+  });
+});
+
+describe("useAudioRegionDrag abandon", () => {
+  // The timeline's own Escape for the arm: a bubble-phase window listener, as
+  // `Timeline.tsx` mounts it while a region select is armed.
+  const timelineDisarm = (e: KeyboardEvent) => {
+    if (e.key === "Escape") disarmRegionSelect();
+  };
+  beforeEach(() => window.addEventListener("keydown", timelineDisarm));
+  afterEach(() => window.removeEventListener("keydown", timelineDisarm));
+
+  const escape = () =>
+    act(() => {
+      fireEvent.keyDown(document.body, { key: "Escape" });
+    });
+
+  it.each(["Escape", "pointercancel", "blur"])(
+    "drops a region drag on %s: the release after it writes nothing",
+    async (ending) => {
+      const { result } = renderHook(() => useAudioRegionDrag());
+      armRegionSelect(PAYLOAD);
+      act(() => {
+        result.current.startRegionDrag(press(300), CTX);
+      });
+      act(() => {
+        window.dispatchEvent(pointer("pointermove", 400));
+      });
+
+      if (ending === "Escape") escape();
+      else
+        act(() => {
+          window.dispatchEvent(ending === "blur" ? new Event("blur") : pointer("pointercancel", 400));
+        });
+      await act(async () => {
+        window.dispatchEvent(pointer("pointerup", 400));
+      });
+
+      expect(ipcMocks.updateLayerParamTracks, "an abandoned region drag commits nothing on release").not.toHaveBeenCalled();
+      expect(result.current.preview).toBeNull();
+    },
+  );
+
+  it("drops a handle drag on Escape: the bound stays where it was", async () => {
+    const { result } = renderHook(() => useAudioRegionDrag());
+    act(() => {
+      result.current.startHandleDrag(press(400), HANDLE_CTX, "out");
+    });
+    act(() => {
+      window.dispatchEvent(pointer("pointermove", 450));
+    });
+
+    escape();
+    await act(async () => {
+      window.dispatchEvent(pointer("pointerup", 450));
+    });
+
+    expect(ipcMocks.updateLayerParamTracks, "an Escaped handle drag commits nothing on release").not.toHaveBeenCalled();
+    expect(result.current.preview).toBeNull();
+  });
+
+  // Escape takes back the drag, not the arm: the user can draw again, and only
+  // an Escape with no drag live disarms.
+  it("keeps the arm through an Escaped drag; the next Escape disarms", async () => {
+    const { result } = renderHook(() => useAudioRegionDrag());
+    armRegionSelect(PAYLOAD);
+    act(() => {
+      result.current.startRegionDrag(press(300), CTX);
+    });
+    escape();
+    expect(armedRegionSelect(), "the Escape that dropped the drag leaves the arm").toEqual(PAYLOAD);
+
+    let took = false;
+    act(() => {
+      took = result.current.startRegionDrag(press(300), CTX);
+    });
+    expect(took, "the armed clip takes a second drag").toBe(true);
+    act(() => {
+      window.dispatchEvent(pointer("pointerup", 300));
+    });
+    expect(armedRegionSelect(), "a released drag spends the arm").toBeNull();
+
+    armRegionSelect(PAYLOAD);
+    escape();
+    expect(armedRegionSelect(), "with no drag live, Escape disarms").toBeNull();
   });
 });

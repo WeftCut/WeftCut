@@ -354,7 +354,7 @@ export function LayerBlock({
     layerId: string,
     e: { altKey: boolean; shiftKey: boolean; metaKey: boolean },
   ) => boolean;
-  onDragStart: (state: DragSeed) => void;
+  onDragStart: (state: DragSeed, pointerId: number) => void;
   onContextMenu: (
     e: React.MouseEvent,
     layerId: string,
@@ -688,7 +688,7 @@ export function LayerBlock({
       // pre-click snapshot.
       selectedAtPointerDown: narrowLinkedSelection
         ? layerIdsOf(currentSelection()) : selectedAtPointerDown,
-    });
+    }, e.pointerId);
   };
 
   // A Group's source length is its composition's duration, so the two right-edge

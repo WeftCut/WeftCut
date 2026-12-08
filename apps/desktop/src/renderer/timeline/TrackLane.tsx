@@ -120,7 +120,7 @@ export function TrackLane({
     layerId: string,
     e: { altKey: boolean; shiftKey: boolean; metaKey: boolean },
   ) => boolean;
-  onDragStart: (state: DragSeed) => void;
+  onDragStart: (state: DragSeed, pointerId: number) => void;
   onMediaDrop: (
     track: TrackSummary,
     payload: MediaDragPayload,
