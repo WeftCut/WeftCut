@@ -8,7 +8,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { nodeAtomicWriteIo, writeFileAtomic, type AtomicWriteIo } from '../atomicWrite.js'
+import { nodeAtomicWriteIo, OWNER_ONLY_MODE, writeFileAtomic, type AtomicWriteIo } from '../atomicWrite.js'
 
 export const PAGE_KEY_FILE = 'companion_key.json'
 
@@ -20,21 +20,9 @@ export interface PageKeyIo {
   write: AtomicWriteIo
 }
 
-/** Owner-only on POSIX: `mode` applies when the temp file is created, and the
- *  chmod covers a temp left behind by a crash. Windows maps both to the
- *  read-only bit and gains nothing. */
-const ownerOnlyWriteIo: AtomicWriteIo = {
-  ...nodeAtomicWriteIo,
-  open: (p) => {
-    const fd = fs.openSync(p, 'w', 0o600)
-    fs.fchmodSync(fd, 0o600)
-    return fd
-  },
-}
-
 export const NODE_PAGE_KEY_IO: PageKeyIo = {
   read: (file) => { try { return fs.readFileSync(file, 'utf8') } catch { return null } },
-  write: ownerOnlyWriteIo,
+  write: nodeAtomicWriteIo,
 }
 
 /** The key in `<dir>/companion_key.json`, or a new one written there when the
@@ -46,7 +34,7 @@ export function loadOrCreatePageKey(dir: string, io: PageKeyIo = NODE_PAGE_KEY_I
   if (stored !== null) return stored
   const key = randomBytes(32).toString('hex')
   try {
-    writeFileAtomic(io.write, file, JSON.stringify({ page_key: key, created_at: now().toISOString() }))
+    writeFileAtomic(io.write, file, JSON.stringify({ page_key: key, created_at: now().toISOString() }), { mode: OWNER_ONLY_MODE })
   } catch (error) {
     console.warn('[companion] the page key could not be saved; links from this run stop working after a restart', error)
   }

@@ -37,11 +37,15 @@ const fail: MemAtomicIo["fail"] = (step, error) => { io.current!.fail(step, erro
 const reports: boolean[] = [];
 onKeyringChecked(available => { reports.push(available); });
 beforeEach(() => {
-  disk.files.clear(); io.current?.heal();
+  disk.files.clear(); io.current?.modes.clear(); io.current?.heal();
   keyring.available = true; keyring.checks = 0; reports.length = 0;
 });
 
 describe("credential persistence", () => {
+  it("keeps the key file readable by its owner only", () => {
+    setKey("openai", "secret");
+    expect(io.current!.modes.get(target)).toBe(0o600);
+  });
   it("persists keys independently and clears only the requested credential", () => {
     setKey("openai", " first "); setKey("model-custom-test", "second");
     expect(loadAllKeys()).toEqual({ openai: "first", "model-custom-test": "second" });

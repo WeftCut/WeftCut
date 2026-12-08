@@ -9,6 +9,7 @@ export {
   snapFrameRound,
   snapFrameFloor,
   snapFrameCeil,
+  frameIndexFloor,
   frameIndexRound,
   timeUsAtFrame,
   usToFrame,

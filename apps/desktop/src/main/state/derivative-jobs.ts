@@ -99,6 +99,14 @@ export function hasFailedDerivative(item: MediaItem): boolean {
 /** The native readers name the derivative they could not find. */
 const READER_NAME: Record<string, DerivativeName> = { waveform: 'waveform', thumbnail: 'thumbnails', thumbnails: 'thumbnails' }
 
+/** The state of a derivative whose file is MISSING, from the job events alone.
+ *  A job that reported complete made a file that is gone since (a cache
+ *  sweep): `pending`, like one never run — which is also the one state in which
+ *  nothing is going to make it unless someone starts a job. */
+export function missingDerivativeState(mediaId: string, derivative: string): DerivativeState {
+  return fromJobs(mediaId, ...(derivative === 'proxy' ? ['proxy', 'quick_proxy'] : [derivative]))
+}
+
 /** A reader's `DerivativeNotReady` refusal, said with the job's state: the
  *  reader saw only that the file is missing. `state` and `retry_after_s` join
  *  the data; a failed job is said as failed, with its reason, because waiting
@@ -107,10 +115,7 @@ export function withDerivativeState(err: { message: string; data?: unknown }): {
   const d = err.data as { error?: unknown; media_id?: unknown; derivative?: unknown } | undefined
   if (d?.error !== 'DerivativeNotReady' || typeof d.media_id !== 'string' || typeof d.derivative !== 'string') return err
   const derivative = READER_NAME[d.derivative] ?? d.derivative
-  const kinds = derivative === 'proxy' ? ['proxy', 'quick_proxy'] : [derivative]
-  // The file is missing, so a job that reported complete made a file that is
-  // gone since (a cache sweep): pending, like one never run.
-  const state = fromJobs(d.media_id, ...kinds)
+  const state = missingDerivativeState(d.media_id, derivative)
   if (typeof state === 'object') {
     return {
       message: `${derivative} failed for media ${d.media_id}: ${state.failed} — waiting will not make it; fix the cause, then call import_media with the same file to run the job again`,

@@ -167,7 +167,7 @@ export class DiagnosticsStore {
   dismissPrevious(): void {
     for (const s of this.previousStates) {
       s.acknowledged = true
-      fs.writeFileSync(path.join(this.root, s.id, 'session.json'), JSON.stringify(s))
+      writeFileAtomic(nodeAtomicWriteIo, path.join(this.root, s.id, 'session.json'), JSON.stringify(s))
     }
     this.previousStates = []
   }

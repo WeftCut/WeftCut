@@ -1959,8 +1959,13 @@ describe('update_transition moves the incoming clip with what its transitions an
   /** v1 | v2 with their sound crossfading over 0.5 s (a1's tail runs to
    *  2.5 s), then a 0.5 s picture transition that carries it: v2 and a2 move
    *  to 1.5 s and the crossfade grows to 1 s, half of a2. */
-  function carriedResize() {
+  function carriedResize(soundMediaUs?: number) {
     const cut = linkedCut()
+    if (soundMediaUs !== undefined) {
+      // v1's sound recorded apart: a1 plays its own media, the sole sound of v1's link.
+      addMedia(cut.p, 's', 'Audio', soundMediaUs)
+      ;(layerOf(cut.p, cut.a1).params as { media: string }).media = 's'
+    }
     const fade = applyAddTransition(cut.p, cut.gen, cut.a1, cut.a2, 500_000, CROSSFADE, 'extend').id
     const tid = applyAddTransition(cut.p, cut.gen, cut.v1, cut.v2, 500_000, CROSSFADE).id
     return { ...cut, fade, tid }
@@ -1983,17 +1988,25 @@ describe('update_transition moves the incoming clip with what its transitions an
     expect(p).toEqual(before)
   })
 
-  it('each transition bar edge stops where the update stops taking it', () => {
-    const { p, gen, tid } = carriedResize()
+  /** The transition bar of `tid` as the timeline builds it from what IPC
+   *  hands the renderer, read through its own (narrower) types, and whether
+   *  `update_transition` takes a resize. */
+  function bar(p: Project, gen: IdGen, tid: string) {
     const { actor } = loggingActor(structuredClone(p), gen)
-    // What IPC hands the renderer, read through its own (narrower) types.
-    const comp = buildProjectSummary(p, actor.historyStatus(), () => ({ source: 'present', quick_proxy: true, full_proxy: true, conform: true }))
-      .compositions[p.root_id] as unknown as CutGateComposition
-    const chip = comp.tracks.flatMap((t) => transitionChipsForTrack(t, comp)).find((c) => c.transition.id === tid)!
-    const fps = { fpsNum: 30, fpsDen: 1 }
-    const frame = timeUsAtFrame(1, 30, 1)
+    const summary = buildProjectSummary(p, actor.historyStatus(), () => ({ source: 'present', quick_proxy: true, full_proxy: true, conform: true }))
+    const comp = summary.compositions[p.root_id] as unknown as CutGateComposition
+    const mediaDurationUs = (id: string) => summary.media.find((m) => m.id === id)?.duration_us
+    const chip = comp.tracks.flatMap((t) => transitionChipsForTrack(t, comp, mediaDurationUs)).find((c) => c.transition.id === tid)!
     const accepts = (args: { durationUs: number; extendedUs: number }) => loggingActor(structuredClone(p), gen).actor
       .dispatch('update_transition', { transition: tid, duration_us: args.durationUs, extended_us: args.extendedUs }).ok
+    return { chip, accepts }
+  }
+
+  it('each transition bar edge stops where the update stops taking it', () => {
+    const { p, gen, tid } = carriedResize()
+    const { chip, accepts } = bar(p, gen, tid)
+    const fps = { fpsNum: 30, fpsDen: 1 }
+    const frame = timeUsAtFrame(1, 30, 1)
     // Dragged all the way out. The clips' media leave more tail than any room here.
     const left = transitionLeftEdgeClampUs({
       targetUs: -100 * M, aStartUs: chip.leftLimitUs, aEndUs: chip.endUs, bStartUs: chip.startUs, bEndUs: chip.rightLimitUs,
@@ -2005,6 +2018,20 @@ describe('update_transition moves the incoming clip with what its transitions an
     })
     expect([left, right]).toEqual([500_000, 3 * M]) // inside the picture's own room: [0, 3.5 s]
     expect([left, left - frame].map((l) => accepts(transitionLeftEdgeDragArgs(chip.transition, chip.endUs, l)))).toEqual([true, false])
+    expect([right, right + frame].map((r) => accepts(transitionRightEdgeDragArgs(chip.transition, chip.endUs, chip.startUs, r)))).toEqual([true, false])
+  })
+
+  it('the bar\'s right edge stops where the outgoing sound runs out of media', () => {
+    // a1's media runs 0.31 s past a1's end once the sound crossfade borrowed
+    // its 0.5 s: 9⅓ frames, fewer than the incoming sound's room.
+    const { p, gen, tid } = carriedResize(2_500_000 + 310_000)
+    const { chip, accepts } = bar(p, gen, tid)
+    const frame = timeUsAtFrame(1, 30, 1)
+    // Dragged all the way out. The picture's media leaves more tail than any room here.
+    const right = transitionRightEdgeClampUs({
+      targetUs: 100 * M, bStartUs: chip.startUs, bEndUs: chip.rightLimitUs, aEndUs: chip.endUs,
+      tailHandleUs: Infinity, soundRoomFrames: chip.soundRoomFrames.right, fpsNum: 30, fpsDen: 1,
+    })
     expect([right, right + frame].map((r) => accepts(transitionRightEdgeDragArgs(chip.transition, chip.endUs, chip.startUs, r)))).toEqual([true, false])
   })
 })

@@ -96,6 +96,24 @@ describe('history label keys', () => {
     expect(one('en-US').filter((text) => !/\b1 /.test(text) || /\bclips\b|\(s\)/.test(text))).toEqual([])
     expect(one('zh-CN').filter((text) => !/\b1 /.test(text) || text.startsWith('history.'))).toEqual([])
   })
+  // `summary` (served as-is by project://history and in undo/redo answers) is
+  // the same sentence the en-US panel row reads, at every count.
+  it('writes each templated summary as its en-US row reads, one clip or several', async () => {
+    const i18n = i18next.createInstance()
+    await i18n.init({ resources: { 'en-US': { translation: en } }, lng: 'en-US', interpolation: { escapeValue: false } })
+    const builders = [
+      (n: number) => removedMediaSummary('m-1', n), addedLayersSummary, pastedLayersSummary,
+      (n: number) => layersEnabledSummary(true, n), (n: number) => layersEnabledSummary(false, n),
+      groupCreateSummary, groupAddMembersSummary,
+      (n: number) => moveToCompositionSummary(n, 'Intro'), (n: number) => moveToCompositionSummary(n, null),
+    ]
+    for (const build of builders) {
+      for (const n of [1, 2]) {
+        const s = build(n)
+        expect(s.text, `${s.key} at ${n}`).toBe(i18n.t(s.key, s.label_args))
+      }
+    }
+  })
   // `satisfies` keeps the table's literal types, so the compiler already proves no
   // static entry carries `label_args`; what it can't see is a placeholder someone
   // adds to the locale string, which would then render literally.

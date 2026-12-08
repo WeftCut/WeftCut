@@ -54,9 +54,20 @@ export function carriedCrossfadeRoomFrames(transitions: readonly TransitionWindo
 }
 
 /** The most whole frames the outgoing sound's end may move right while the
- *  incoming sound stays: as far as the incoming sound's room
+ *  incoming sound stays: no further than the incoming sound's room
  *  (roomForWindowUs), the `endFrames` past which carriedCrossfadeRoomFrames
- *  turns negative. */
-export function carriedCrossfadeTailRoomFrames(transitions: readonly TransitionWindow[], crossfade: { from: Span; to: Span }, frameOf: FrameOf): number {
-  return frameOf(crossfade.to.t_start_us + roomForWindowUs(transitions, crossfade.to, 'out')) - frameOf(crossfade.from.t_end_us)
+ *  turns negative, nor than the outgoing sound's own media reaches past its
+ *  end (`tailFrames`, tailRoomFrames). */
+export function carriedCrossfadeTailRoomFrames(transitions: readonly TransitionWindow[], crossfade: { from: Span; to: Span }, frameOf: FrameOf, tailFrames: number): number {
+  return Math.min(tailFrames, frameOf(crossfade.to.t_start_us + roomForWindowUs(transitions, crossfade.to, 'out')) - frameOf(crossfade.from.t_end_us))
+}
+
+/** The most whole frames a clip ending at `endUs` may grow by into the
+ *  `tailUs` of source it has left past that end: the frames whose boundary
+ *  still lies inside it. Counted from the end's frame, as the edits move an
+ *  end, so a clip ending off the frame grid (an audio clip on the sample
+ *  grid) gets the same count the edit lands. `frameFloor` is the caller's
+ *  frameIndexFloor at the same rate as `frameOf`. */
+export function tailRoomFrames(endUs: number, tailUs: number, frameOf: FrameOf, frameFloor: FrameOf): number {
+  return Number.isFinite(tailUs) ? frameFloor(endUs + tailUs) - frameOf(endUs) : Infinity
 }

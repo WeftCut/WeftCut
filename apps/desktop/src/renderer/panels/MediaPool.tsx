@@ -109,6 +109,8 @@ interface MediaRemovalTarget {
 interface PoolMenuAnchor {
   x: number;
   y: number;
+  /// The card it was opened on, which the menu closes with when it moves.
+  card: HTMLElement;
   target:
     | { kind: "media"; mediaId: string }
     | { kind: "group"; item: GroupPoolItem };
@@ -463,6 +465,7 @@ export function MediaPool({
           key={`${menuCardId}:${menu.x}:${menu.y}`}
           x={menu.x}
           y={menu.y}
+          card={menu.card}
           target={menuTarget}
           onClose={closeMenu}
         />
@@ -668,6 +671,7 @@ export function MediaPool({
                     setMenu({
                       x: e.clientX,
                       y: e.clientY,
+                      card: e.currentTarget,
                       target: { kind: "media", mediaId: m.id },
                     });
                   }}
@@ -688,6 +692,7 @@ export function MediaPool({
                     setMenu({
                       x: rect.left + Math.min(32, rect.width / 2),
                       y: rect.top + Math.min(32, rect.height / 2),
+                      card: e.currentTarget,
                       target: { kind: "media", mediaId: m.id },
                     });
                   }}
@@ -821,7 +826,7 @@ function GroupPoolCard({
   item: GroupPoolItem;
   layout: MediaPoolLayout;
   /// Viewport coordinates to open this card's menu at; `null` closes it.
-  onMenu: (at: { x: number; y: number } | null) => void;
+  onMenu: (at: { x: number; y: number; card: HTMLElement } | null) => void;
 }) {
   const { t } = useTranslation();
   const selected = useSelectedCompositionId() === item.id;
@@ -835,9 +840,9 @@ function GroupPoolCard({
   const duration = formatMediaDuration(item.durationUs);
   const refs = t("media_pool.groups_refs", { count: item.refCount });
 
-  const openMenuAt = (x: number, y: number) => {
+  const openMenuAt = (x: number, y: number, card: HTMLElement) => {
     setCompositionSelection(item.id);
-    onMenu({ x, y });
+    onMenu({ x, y, card });
   };
 
   // As on a media card, only the state that refuses the drag explains itself.
@@ -866,7 +871,7 @@ function GroupPoolCard({
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        openMenuAt(e.clientX, e.clientY);
+        openMenuAt(e.clientX, e.clientY, e.currentTarget);
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
@@ -881,6 +886,7 @@ function GroupPoolCard({
         openMenuAt(
           rect.left + Math.min(32, rect.width / 2),
           rect.top + Math.min(32, rect.height / 2),
+          e.currentTarget,
         );
       }}
       onDragStart={(e) => {

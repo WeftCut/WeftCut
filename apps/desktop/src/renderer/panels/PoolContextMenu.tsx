@@ -1,11 +1,10 @@
 import { AppMenuPositioner } from "../components/PopupPositioner";
-import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { CircleDotIcon, CircleIcon } from "lucide-react";
 
 import { MenuHeading, MenuItem, MenuSeparator } from "../menu/Menu";
-import { useCursorAnchor } from "../timeline/contextMenuAnchor";
+import { useCloseOnAnchorMove, useCursorAnchor } from "../timeline/contextMenuAnchor";
 import type { MediaSummary } from "../ipc";
 import type { GroupPoolItem } from "./poolItems";
 import { AppIcon } from "@/components/AppIcon";
@@ -50,7 +49,7 @@ interface GroupMenuTarget {
 /// The media pool's right-click menu, for either kind of card.
 ///
 /// Owns the shell the kinds share: the cursor-anchored Base UI popup, the
-/// accessible name and the scroll dismissal. Owns none of the actions — they
+/// accessible name and the dismissal when the card moves. Owns none of the actions — they
 /// ride on `target`, and the rows dispatch on its kind.
 ///
 /// One menu is one open state in the Panel, so opening either kind closes the
@@ -58,22 +57,24 @@ interface GroupMenuTarget {
 export function PoolContextMenu({
   x,
   y,
+  card,
   target,
   onClose,
 }: {
   x: number;
   y: number;
+  /// The card the menu was opened on: the menu closes when it moves.
+  card: HTMLElement;
   target: PoolMenuTarget;
+  /// Stable, or the card's position is re-taken on every render.
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const anchor = useCursorAnchor(x, y);
-  // The coordinates are viewport-fixed, so any ancestor scroll leaves the menu
-  // floating detached from the card it belongs to. Close instead.
-  useEffect(() => {
-    window.addEventListener("scroll", onClose, true);
-    return () => window.removeEventListener("scroll", onClose, true);
-  }, [onClose]);
+  // The coordinates are viewport-fixed, so a scroll that moves the card leaves
+  // the menu floating detached from it. Close then — and only then: a scroll
+  // event that moved nothing is the one the menu's own opening fires.
+  useCloseOnAnchorMove(card, onClose);
 
   return (
     <MenuPrimitive.Root

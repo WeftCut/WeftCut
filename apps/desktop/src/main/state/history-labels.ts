@@ -19,9 +19,10 @@ export interface HistorySummary {
   label_args?: Record<string, string | number>
 }
 
-/** Every recorded commit's summary. `text` is byte-identical to the literal the
- *  commit site used before this table existed — `project://history` serves it
- *  verbatim, so the MCP contract is extended by `label_key`, never rewritten.
+/** Every recorded commit's summary. `text` is plain English for a reader:
+ *  `project://history` and undo/redo answers serve it as-is, and it reads as the
+ *  en-US History row does. Nothing keys on it; translation and any program
+ *  that tells rows apart use `label_key`, so its wording may be corrected.
  *  Keys mirror the `history.*` group in renderer/i18n/locales/; the two key sets
  *  are gated against each other by history-labels.test.ts. */
 export const HISTORY_SUMMARY = {
@@ -111,11 +112,14 @@ export const HISTORY_SUMMARY = {
 // ── templated summaries — the phrase embeds runtime data, so the text is built
 //    per call while the key stays a literal at exactly one site. ──
 
+/** "clip" after a count of one, else "clips", as the en-US `_one`/`_other` forms write it. */
+const clipWord = (count: number): string => (count === 1 ? 'clip' : 'clips')
+
 /** `remove_media force=true` — the cascade summary names the media and counts
  *  the layers that went with it. */
 export function removedMediaSummary(media: Uuid, referencingCount: number): HistorySummary {
   return {
-    key: 'history.media.remove_cascade', text: `Removed media ${media} and ${referencingCount} referencing clip(s)`,
+    key: 'history.media.remove_cascade', text: `Removed media ${media} and ${referencingCount} referencing ${clipWord(referencingCount)}`,
     label_args: { media, count: referencingCount },
   }
 }
@@ -144,19 +148,19 @@ export function restoredCheckpointSummary(label: string): HistorySummary {
 }
 /** `paste_layers` — the summary counts the clones. */
 export function addedLayersSummary(count: number): HistorySummary {
-  return { key: 'history.layer.add_multi', text: `Added ${count} clips`, label_args: { count } }
+  return { key: 'history.layer.add_multi', text: `Added ${count} ${clipWord(count)}`, label_args: { count } }
 }
 
 export function pastedLayersSummary(count: number): HistorySummary {
-  return { key: 'history.layer.paste_multi', text: `Duplicated ${count} clips`, label_args: { count } }
+  return { key: 'history.layer.paste_multi', text: `Duplicated ${count} ${clipWord(count)}`, label_args: { count } }
 }
 /** `groups_create` — the summary counts the members that went into the Group. */
 export function groupCreateSummary(count: number): HistorySummary {
-  return { key: 'history.group.create', text: `Grouped ${count} clips`, label_args: { count } }
+  return { key: 'history.group.create', text: `Grouped ${count} ${clipWord(count)}`, label_args: { count } }
 }
 /** `groups_add_members` — the summary counts the members that joined it. */
 export function groupAddMembersSummary(count: number): HistorySummary {
-  return { key: 'history.group.add_members', text: `Added ${count} clips to Group`, label_args: { count } }
+  return { key: 'history.group.add_members', text: `Added ${count} ${clipWord(count)} to Group`, label_args: { count } }
 }
 /** `move_layers_to_composition` — the summary names the DESTINATION, which is
  *  the only thing that tells this row from an ordinary move.
@@ -169,15 +173,15 @@ export function groupAddMembersSummary(count: number): HistorySummary {
 export function moveToCompositionSummary(count: number, compositionName: string | null): HistorySummary {
   const name = compositionName?.trim()
   return name
-    ? { key: 'history.layer.move_to_composition', text: `Moved ${count} clips to ${name}`, label_args: { count, composition: name } }
-    : { key: 'history.layer.move_to_composition_unnamed', text: `Moved ${count} clips elsewhere`, label_args: { count } }
+    ? { key: 'history.layer.move_to_composition', text: `Moved ${count} ${clipWord(count)} to ${name}`, label_args: { count, composition: name } }
+    : { key: 'history.layer.move_to_composition_unnamed', text: `Moved ${count} ${clipWord(count)} elsewhere`, label_args: { count } }
 }
 /** `set_layers_enabled` — one key per direction rather than a `{{state}}`
  *  placeholder, so each locale conjugates the verb natively. */
 export function layersEnabledSummary(enabled: boolean, count: number): HistorySummary {
   return enabled
-    ? { key: 'history.layer.enabled_multi', text: `Enabled ${count} clips`, label_args: { count } }
-    : { key: 'history.layer.disabled_multi', text: `Disabled ${count} clips`, label_args: { count } }
+    ? { key: 'history.layer.enabled_multi', text: `Enabled ${count} ${clipWord(count)}`, label_args: { count } }
+    : { key: 'history.layer.disabled_multi', text: `Disabled ${count} ${clipWord(count)}`, label_args: { count } }
 }
 
 /** Every key this module can emit — the table's plus the templated ones,

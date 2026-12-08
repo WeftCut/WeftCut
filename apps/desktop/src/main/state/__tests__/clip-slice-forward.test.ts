@@ -6,6 +6,7 @@ import {
   resolveTwoSliceArgs,
   CLIP_SLICE_TOOLS,
 } from '../clip-slice-forward'
+import { recordDerivativeJob, resetDerivativeJobs } from '../derivative-jobs'
 
 const media = { id: 'm1', file_hash_blake3: 'h' } as never
 const media2 = { id: 'm2', file_hash_blake3: 'h2' } as never
@@ -106,6 +107,28 @@ describe('resolvePauseComputeArgs', () => {
     const out = resolvePauseComputeArgs({ layer_id: 'A1' }, pauseSnap, () => null)
     expect(out.peaks_path).toBeNull()
     expect(out.layer).toBe(audio)
+  })
+
+  // A refusal for missing peaks waits on a waveform job. Rust starts one only
+  // when this says no job is under way and none has failed: starting one per
+  // retry would respawn a failing source forever, since every start reports
+  // `running` and hides the failure the retry was meant to read.
+  it('asks for the waveform job only while none is running or has failed', () => {
+    resetDerivativeJobs()
+    const ask = () => resolvePauseComputeArgs({ layer_id: 'A1' }, pauseSnap, () => null).start_waveform_job
+    expect(ask(), 'no job has run for this media').toBe(true)
+    recordDerivativeJob('media:job_started', { media_id: 'm2', kind: 'waveform' })
+    expect(ask(), 'one is running').toBe(false)
+    recordDerivativeJob('media:job_error', { media_id: 'm2', kind: 'waveform', error: 'ffmpeg exited with 1' })
+    expect(ask(), 'the last one failed').toBe(false)
+    recordDerivativeJob('media:job_complete', { media_id: 'm2', kind: 'waveform' })
+    expect(ask(), 'complete, so a missing file was swept since').toBe(true)
+    // Another media's or another kind's job says nothing about this one.
+    resetDerivativeJobs()
+    recordDerivativeJob('media:job_started', { media_id: 'm1', kind: 'waveform' })
+    recordDerivativeJob('media:job_started', { media_id: 'm2', kind: 'conform' })
+    expect(ask()).toBe(true)
+    resetDerivativeJobs()
   })
 
   it('injects a null layer for a missing id and lets Rust own the not-found refusal', () => {

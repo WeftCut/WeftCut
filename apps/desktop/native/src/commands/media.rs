@@ -429,13 +429,11 @@ pub async fn generate_quick_proxy(backend: &Backend, item: MediaItem) -> Result<
     Ok(())
 }
 
+/// Resolves once the conform job is queued; the audio-fx baker learns how the
+/// ask ended only from that job's `media:job_complete` / `media:job_error`.
+/// No shortcut here: an answer from the cache or a media without audio must
+/// still go through the job, which reports both, or the baker waits forever.
 pub async fn ensure_conform(backend: &Backend, item: MediaItem) -> Result<(), String> {
-    if item.metadata.audio.is_none() {
-        return Ok(());
-    }
-    if crate::jobs::conform::cached_path(&backend.cache, &item).is_some() {
-        return Ok(());
-    }
     crate::jobs::enqueue_conform(
         backend.events.clone(),
         backend.log_slot.clone(),

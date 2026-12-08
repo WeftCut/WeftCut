@@ -3,11 +3,11 @@ import { addTime, multiplyTime, exactTime, approximateTime } from '../../../rend
 import type { Composition, Layer, Project, Transition, Uuid } from '../model'
 import type { IdGen } from '../ids'
 import { CommandFailure } from '../errors'
-import { frameIndexRound, layerOverlapClass, timeUsAtFrame, travelBy, travelOnGrid, type Travel } from '../snap'
+import { frameIndexFloor, frameIndexRound, layerOverlapClass, timeUsAtFrame, travelBy, travelOnGrid, type Travel } from '../snap'
 import { layerEditLock } from '../../../shared/layerLocks'
 import { applyDurationAutofit, checkLayerEditable, hasSourceWindow, locateLayerIn, pickFreeOverlayTrack, requireLayer, sourceDurationUs } from './helpers'
 import { applyAddTrack } from './add'
-import { carriedCrossfadeRoomFrames, roomForWindowUs, windowRoomFrames, type FrameOf } from '../../../shared/transitionRoom'
+import { carriedCrossfadeRoomFrames, roomForWindowUs, tailRoomFrames, windowRoomFrames, type FrameOf } from '../../../shared/transitionRoom'
 import { applyDeleteLayer } from './delete'
 import { applySweep } from './ripple'
 import { checkLinkLock, linkedAudioPartner, linkSiblingsExcluding, indexLinks } from './links'
@@ -432,9 +432,10 @@ function planAudioCarry(p: Project, c: Composition, visualFrom: Uuid, audio: Tra
   if (frames === 0) return null
   const deltaUs = timeUsAtFrame(endFrame + frames, num, den) - from.t_end_us
   checkLinkLock(c, visualFrom, [from.id])
-  if (deltaUs > 0) {
+  if (frames > 0) {
+    // Counted by tailRoomFrames, the bound the transition bar's right edge reads too.
     const available = tailHandleUs(p, from)
-    if (available < deltaUs)
+    if (frames > tailRoomFrames(from.t_end_us, available, frameOf(c), (tUs) => frameIndexFloor(tUs, num, den)))
       throw new CommandFailure({ error: 'TransitionInsufficientHandle', layer: from.id, available_us: available })
   }
   const returnBorrow = deltaUs < 0 && trimFrames === 0 ? planBorrowReturn(p, from, -deltaUs) : null

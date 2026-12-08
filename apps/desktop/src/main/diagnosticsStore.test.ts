@@ -71,6 +71,22 @@ it('a marker save another process blocks keeps the previous marker whole and lea
   expect(start(dir).previous?.reason).toBe('unclean-exit')
 })
 
+it('a dismissal that fails part-way through writing keeps the previous marker whole', () => {
+  const dir = root(), a = start(dir); a.close(false)
+  const first = fs.readdirSync(dir)[0]
+  const b = start(dir)
+  const write = fs.writeFileSync
+  // A full device: half the text reaches the file, then the write fails.
+  const full = vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data) => {
+    write(file, String(data).slice(0, String(data).length >> 1))
+    throw errno('ENOSPC')
+  })
+  try { expect(() => b.dismissPrevious()).toThrow('ENOSPC') } finally { full.mockRestore() }
+  b.close(true)
+  // The dismissal never landed, so the next start still reports the first session.
+  expect(start(dir).previous).toMatchObject({ id: first, reason: 'unclean-exit' })
+})
+
 it('tolerates corrupt markers without preventing the next session', () => {
   const dir = root(), a = start(dir); a.close(false)
   const id = fs.readdirSync(dir)[0]!

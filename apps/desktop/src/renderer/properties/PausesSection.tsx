@@ -330,25 +330,29 @@ function PausesBody({ layer, subject, projectId, recipe }: {
     stopAudition();
   }, [subjectId, thresholdDb, minPauseUs, padUs, subjectWindow, fxStatus]);
 
-  // The waveform job. Subscribed for as long as the section is open rather than
-  // only while waiting: a re-import or a regenerated peaks file changes the
-  // answer of a detection that already landed, and the retry costs a cache
-  // walk.
+  // The waveform job, finished or failed. Subscribed for as long as the section
+  // is open rather than only while waiting: a re-import or a regenerated peaks
+  // file changes the answer of a detection that already landed, and the retry
+  // costs a cache walk. A failure re-asks too, because nothing else would end a
+  // wait on a job that will not finish; the answer then names the failure.
   useEffect(() => {
     if (mediaId === null) return;
-    let unlisten: UnlistenFn | null = null;
+    const unlisten: UnlistenFn[] = [];
     let stopped = false;
+    const onJob = (e: { payload: MediaJobEvent }) => {
+      if (e.payload.kind !== "waveform" || e.payload.media_id !== mediaId) return;
+      setRetry((n) => n + 1);
+    };
     void (async () => {
-      const off = await listen<MediaJobEvent>(MEDIA_JOB_EVENTS.complete, (e) => {
-        if (e.payload.kind !== "waveform" || e.payload.media_id !== mediaId) return;
-        setRetry((n) => n + 1);
-      });
-      if (stopped) off();
-      else unlisten = off;
+      for (const event of [MEDIA_JOB_EVENTS.complete, MEDIA_JOB_EVENTS.error]) {
+        const off = await listen<MediaJobEvent>(event, onJob);
+        if (stopped) off();
+        else unlisten.push(off);
+      }
     })();
     return () => {
       stopped = true;
-      unlisten?.();
+      for (const off of unlisten) off();
     };
   }, [mediaId]);
 

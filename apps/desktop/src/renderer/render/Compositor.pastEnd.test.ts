@@ -10,8 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayerSummary, MediaSummary, ProjectSummary, TrackSummary } from "../ipc";
 import { Compositor } from "./Compositor";
 import type { ActiveClipProbe } from "./CompositionNode";
+import type { ClockSyncSnapshot } from "./clock";
 import type { DecodeSession, DecoderPool } from "./decoder/session";
 import { FrameRing } from "./decoder/FrameRing";
+import { installTimedPresent } from "./previewPresentation";
 import { resolveSourceColor } from "./decoder/ffprobeColorSpace";
 import { VideoClipSprite } from "./sprite/VideoClipSprite";
 import { summaryFixture } from "../testing/summaryFixture";
@@ -80,13 +82,21 @@ describe("Compositor past a source's last frame", () => {
       release() {},
       dispose() { for (const s of sessions) s.dispose(); },
     };
+    // The present the preview's ticker runs, captured so a test can submit a
+    // composite the way a displayed frame does.
+    let present: (() => void) | null = null;
+    const app = {
+      stage: new Container(), render() {},
+      ticker: { add: (fn: () => void) => { present = fn; }, remove() {} },
+    } as unknown as Application;
     const compositor = new Compositor({
-      app: { stage: new Container() } as unknown as Application,
+      app,
       width: 1920, height: 1080, mode: "preview", pool,
       resolveSource: () => ({ engine: "ffmpeg", source: "original", status: "ok", target: "/home/u/clip.mp4", key: "ffmpeg:original:/home/u/clip.mp4" }),
       originalAssetUrl: () => null,
       sourceColor: () => resolveSourceColor({ width: 1920, height: 1080 }), mediaById: () => media,
     });
+    installTimedPresent(app);
     vi.spyOn(compositor, "scheduleRepaint").mockImplementation(() => {});
     compositor.setProject(summary([video("clip", CLIP_US)]));
     const push = (i: number) =>
@@ -109,7 +119,9 @@ describe("Compositor past a source's last frame", () => {
       compositor.setScrubbing(false);
       return probe();
     };
-    return { compositor, push, at, seekComposite, endOfStream };
+    const submit = () => present?.();
+    const dropFrames = () => sessions[0]!.ring.flush();
+    return { compositor, push, at, seekComposite, endOfStream, submit, dropFrames };
   }
 
   it("after a cold seek past the end, holds the pre-seek picture until the session answers, then shows the last frame", () => {
@@ -189,6 +201,71 @@ describe("Compositor past a source's last frame", () => {
       r.at(pts(290)); // paused inside the picture
       for (let i = 280; i <= LAST; i++) r.push(i);
       expect(playThrough(r, 290, 419)).toBeGreaterThan(0);
+    } finally {
+      r.compositor.dispose();
+    }
+  });
+
+  /// Plays comp frames `from` … `to` with the audio output exactly at the
+  /// composited time, submitting each composite, and returns every tick whose
+  /// "video late" reading is above zero.
+  function lateWhilePlayingInSync(r: ReturnType<typeof rig>, from: number, to: number) {
+    let outputUs = 0;
+    r.compositor.setOutputClock((): ClockSyncSnapshot => ({
+      source: "output-timestamp", timestampAgeMs: 0,
+      outputCompUs: outputUs, renderCompUs: outputUs, presentationUs: outputUs,
+    }));
+    r.compositor.setMasterPlayState(true);
+    const lateTicks: Array<{ frame: number; ms: number }> = [];
+    for (let f = from; f <= to; f++) {
+      outputUs = pts(f);
+      r.compositor.setAnchorTime(outputUs);
+      r.compositor.compositeFrame(outputUs);
+      r.submit();
+      const ms = r.compositor.getPerfSnapshot().sync?.videoLateMs ?? null;
+      if (ms !== null && ms > 0) lateTicks.push({ frame: f, ms });
+    }
+    return lateTicks;
+  }
+
+  // The file outlasts its last frame, so only the stream's end, not the
+  // media's duration, says that frame has no expiry. Sampled as expiring one
+  // frame after its PTS, the "video late" reading would grow with the playhead
+  // though picture and audio are where they should be.
+  it("in-sync playback past the last frame while the audio runs never reads as late video", () => {
+    const r = rig(fourteenSecondFile);
+    try {
+      r.at(pts(290));
+      for (let i = 280; i <= LAST; i++) r.push(i);
+      r.endOfStream(LAST);
+      expect(lateWhilePlayingInSync(r, 290, 419)).toEqual([]);
+    } finally {
+      r.compositor.dispose();
+    }
+  });
+
+  it("in-sync playback onto the last frame of a file no longer than its video never reads as late video", () => {
+    const r = rig({ id: "media-clip", kind: "Video", duration_us: pts(LAST + 1) } as MediaSummary);
+    try {
+      r.at(pts(290));
+      for (let i = 280; i <= LAST; i++) r.push(i);
+      r.endOfStream(LAST);
+      expect(lateWhilePlayingInSync(r, 290, 419)).toEqual([]);
+    } finally {
+      r.compositor.dispose();
+    }
+  });
+
+  it("in-sync playback on a held last frame the ring no longer serves never reads as late video", () => {
+    const r = rig(fourteenSecondFile);
+    try {
+      r.at(pts(290));
+      for (let i = 280; i <= LAST; i++) r.push(i);
+      r.endOfStream(LAST);
+      expect(lateWhilePlayingInSync(r, 290, 350)).toEqual([]);
+      // The sprite keeps the last frame's pixels while the ring is empty.
+      r.dropFrames();
+      expect(lateWhilePlayingInSync(r, 351, 419)).toEqual([]);
     } finally {
       r.compositor.dispose();
     }
