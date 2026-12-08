@@ -1,32 +1,98 @@
-//! Ends our ffmpeg / ffprobe children whatever ends the app.
+//! Ends the app's child processes whatever ends the app (ADR 0155).
 //!
-//! The owner in [`super::child`] stops a child it lets go of: stdin EOF,
-//! SIGTERM, a grace, then a kill from a background thread. That last step
-//! dies with the app. An app that exits (or is killed) with a child in flight
-//! leaves the child running, and one wedged in a hardware session ignores the
-//! SIGTERM it got — on the macOS CI VM it then held the test runner's pipes
-//! until the run timed out.
+//! An owner inside the app stops each child it lets go of, but its last step
+//! dies with the app: the kill from the ffmpeg owner's background thread
+//! (`crate::ffmpeg`), or Chromium's own shutdown for the Motif reader
+//! utility. An app that exits (or is killed) with a child in flight leaves the
+//! child running. One wedged in a hardware session ignores the SIGTERM it
+//! got, and a utility whose JS thread is stuck never notices its parent is
+//! gone.
 //!
-//! So every child is also handed, at spawn, to something that outlives the
-//! app and acts on its death:
+//! So every child is also handed, once it runs, to something that outlives
+//! the app and acts on its death:
 //!
 //! - macOS / Linux: the reaper process (`weftcut-reaper`, beside this addon;
 //!   see `reaper/src/lib.rs`). The kernel closes its input when the app exits,
 //!   however it exits, and it then runs the same stop for every child not yet
-//!   reaped.
+//!   taken back.
 //! - Windows: a job object that kills its processes when its last handle
 //!   closes, which is the app's exit. Windows has no SIGTERM, so this is the
 //!   kill the owner would have used.
 //!
-//! A child is taken back when its owner lets go of the reaped process
-//! ([`Adopted`]'s drop).
+//! ffmpeg / ffprobe children are adopted at spawn ([`adopt`]) and taken back
+//! when their owner lets go of the reaped process ([`Adopted`]'s drop). A
+//! process main forks itself is handed over by pid ([`guard_process`]) and
+//! taken back when main sees it exit ([`release_process`]).
+
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+
+use napi_derive::napi;
 
 #[cfg(all(test, unix))]
-pub(super) use unix::held;
+pub(crate) use unix::held;
 #[cfg(unix)]
-pub(super) use unix::{adopt, Adopted};
+pub(crate) use unix::{adopt, Adopted};
 #[cfg(windows)]
-pub(super) use windows_job::{adopt, Adopted};
+pub(crate) use windows_job::{adopt, Adopted};
+
+/// Hand a process main forked (the Motif reader utility) to the guard, so it
+/// ends with the app however the app ends. `pid` must be main's running
+/// child, from its `spawn` until its `exit` is reported: only then is the
+/// number still that process. False if it could not be held.
+#[napi]
+#[cfg_attr(test, allow(dead_code))] // napi registration is absent in a Rust unit-test executable.
+pub fn guard_process(pid: u32) -> bool {
+    let mut held = forked();
+    if held.contains_key(&pid) {
+        return true;
+    }
+    let Some(adopted) = adopt_pid(pid) else {
+        return false;
+    };
+    held.insert(pid, adopted);
+    true
+}
+
+/// Take back a process [`guard_process`] holds, once main has seen it exit.
+#[napi]
+#[cfg_attr(test, allow(dead_code))] // napi registration is absent in a Rust unit-test executable.
+pub fn release_process(pid: u32) {
+    forked().remove(&pid);
+}
+
+/// The processes main handed over by pid.
+fn forked() -> MutexGuard<'static, HashMap<u32, Adopted>> {
+    static FORKED: LazyLock<Mutex<HashMap<u32, Adopted>>> = LazyLock::new(Default::default);
+    FORKED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(unix)]
+fn adopt_pid(pid: u32) -> Option<Adopted> {
+    adopt(pid)
+}
+
+/// The job needs a handle with quota and terminate rights; once the process
+/// is in, the job holds it and the handle is closed.
+#[cfg(windows)]
+fn adopt_pid(pid: u32) -> Option<Adopted> {
+    use tracing::warn;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
+    // SAFETY: the handle is closed once the process is in the job.
+    unsafe {
+        let process = match OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid) {
+            Ok(process) => process,
+            Err(error) => {
+                warn!("could not open process {pid} for the app's job: {error}; it will outlive an app that dies");
+                return None;
+            }
+        };
+        let adopted = adopt(process.0 as usize);
+        let _ = CloseHandle(process);
+        adopted
+    }
+}
 
 #[cfg(unix)]
 mod unix {
@@ -43,7 +109,7 @@ mod unix {
 
     /// A child the reaper holds. Dropping it takes the child back; drop it
     /// only once the child is reaped (or its owner is gone with it).
-    pub(in crate::ffmpeg) struct Adopted {
+    pub(crate) struct Adopted {
         pid: u32,
     }
 
@@ -57,7 +123,7 @@ mod unix {
 
     /// Hand a running, unreaped child to the reaper. `None` if it has already
     /// exited.
-    pub(in crate::ffmpeg) fn adopt(pid: u32) -> Option<Adopted> {
+    pub(crate) fn adopt(pid: u32) -> Option<Adopted> {
         let start = start_time(pid)?;
         let mut reaper = lock();
         reaper.children.insert(pid, start);
@@ -95,7 +161,7 @@ mod unix {
                 if input.write_all(line.as_bytes()).is_ok() {
                     return;
                 }
-                warn!("the ffmpeg reaper exited; starting another");
+                warn!("the child reaper exited; starting another");
                 if let Some((mut process, _)) = self.process.take() {
                     let _ = process.kill();
                     let _ = process.wait();
@@ -114,7 +180,7 @@ mod unix {
                 Ok(process) => process,
                 Err(error) => {
                     warn!(
-                        "could not start the ffmpeg reaper {}: {error}; ffmpeg children will outlive an app that dies",
+                        "could not start the child reaper {}: {error}; child processes will outlive an app that dies",
                         binary.display()
                     );
                     self.binary = Some(None);
@@ -130,7 +196,7 @@ mod unix {
             if input.write_all(held.as_bytes()).is_ok() {
                 self.process = Some((process, input));
             } else {
-                warn!("the ffmpeg reaper exited at start");
+                warn!("the child reaper exited at start");
                 let _ = process.kill();
                 let _ = process.wait();
             }
@@ -144,7 +210,7 @@ mod unix {
             return Some(path);
         }
         warn!(
-            "no ffmpeg reaper at {}; ffmpeg children will outlive an app that dies",
+            "no child reaper at {}; child processes will outlive an app that dies",
             path.display()
         );
         None
@@ -166,7 +232,7 @@ mod unix {
     }
 
     #[cfg(test)]
-    pub(in crate::ffmpeg) fn held(pid: u32) -> Option<u64> {
+    pub(crate) fn held(pid: u32) -> Option<u64> {
         lock().children.get(&pid).copied()
     }
 }
@@ -186,20 +252,20 @@ mod windows_job {
 
     /// A child in the job. Nothing to undo: an exited process leaves the job
     /// by itself.
-    pub(in crate::ffmpeg) struct Adopted;
+    pub(crate) struct Adopted;
 
     /// Put a running child in the app's kill-on-close job. `process` is its
-    /// process handle.
-    pub(in crate::ffmpeg) fn adopt(process: usize) -> Option<Adopted> {
+    /// process handle, with quota and terminate rights.
+    pub(crate) fn adopt(process: usize) -> Option<Adopted> {
         let job = job()?;
         // SAFETY: both handles are open: the job for the app's life, the
-        // process because its owner has not reaped it.
+        // process because its caller holds it while the process runs.
         let assigned =
             unsafe { AssignProcessToJobObject(job, HANDLE(process as *mut std::ffi::c_void)) };
         match assigned {
             Ok(()) => Some(Adopted),
             Err(error) => {
-                warn!("could not put an ffmpeg child in the app's job: {error}; it will outlive an app that dies");
+                warn!("could not put a child process in the app's job: {error}; it will outlive an app that dies");
                 None
             }
         }
@@ -208,7 +274,7 @@ mod windows_job {
     /// The job, created once and never closed: the app's exit closes it, and
     /// that is what kills what is left in it. Not inheritable, so no child
     /// keeps it open.
-    fn job() -> Option<HANDLE> {
+    pub(super) fn job() -> Option<HANDLE> {
         static JOB: OnceLock<Option<usize>> = OnceLock::new();
         let job = (*JOB.get_or_init(|| {
             // SAFETY: plain Win32 calls; the limits struct outlives the call
@@ -217,7 +283,7 @@ mod windows_job {
                 let job = match CreateJobObjectW(None, PCWSTR::null()) {
                     Ok(job) => job,
                     Err(error) => {
-                        warn!("could not create the ffmpeg job: {error}; ffmpeg children will outlive an app that dies");
+                        warn!("could not create the app's job: {error}; child processes will outlive an app that dies");
                         return None;
                     }
                 };
@@ -230,7 +296,7 @@ mod windows_job {
                     std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
                 );
                 if let Err(error) = set {
-                    warn!("could not make the ffmpeg job kill on close: {error}; ffmpeg children will outlive an app that dies");
+                    warn!("could not make the app's job kill on close: {error}; child processes will outlive an app that dies");
                     let _ = CloseHandle(job);
                     return None;
                 }
@@ -238,5 +304,82 @@ mod windows_job {
             }
         }))?;
         Some(HANDLE(job as *mut std::ffi::c_void))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::{Child, Command, Stdio};
+
+    use super::*;
+
+    /// A long-running process that is not ffmpeg and not spawned through the
+    /// ffmpeg owner: what main hands over by pid.
+    fn sleeper() -> Child {
+        #[cfg(unix)]
+        let mut command = Command::new("sleep");
+        #[cfg(unix)]
+        command.arg("30");
+        #[cfg(windows)]
+        let mut command = Command::new("ping");
+        #[cfg(windows)]
+        command.args(["-n", "30", "127.0.0.1"]);
+        command
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn a sleeper")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_reaper_holds_a_process_handed_over_by_pid_until_it_is_released() {
+        let mut child = sleeper();
+        let pid = child.id();
+        assert!(guard_process(pid));
+        let start = weftcut_reaper::start_time(pid).expect("a running child has a start time");
+        assert_eq!(held(pid), Some(start));
+        // A second hand-over (a repeated `spawn`) keeps the one hold: one
+        // release must take it back.
+        assert!(guard_process(pid));
+        release_process(pid);
+        assert_eq!(held(pid), None);
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_job_holds_a_process_handed_over_by_pid() {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::JobObjects::IsProcessInJob;
+        let mut child = sleeper();
+        assert!(guard_process(child.id()));
+        let job = windows_job::job().expect("the app's job");
+        let mut member = windows::core::BOOL::default();
+        // SAFETY: both handles are open: the job for the test's life, the
+        // child's until it is waited on below.
+        unsafe { IsProcessInJob(HANDLE(child.as_raw_handle()), Some(job), &mut member) }
+            .expect("query job membership");
+        assert!(member.as_bool());
+        release_process(child.id());
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn a_pid_with_no_process_is_not_held() {
+        let pid = {
+            let mut child = sleeper();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            child.id()
+        };
+        // Reaped, and on Windows its handle closed with `child`: the number
+        // names no process (a reuse this soon is not expected), so there is
+        // nothing to hold.
+        assert!(!guard_process(pid));
+        release_process(pid);
     }
 }

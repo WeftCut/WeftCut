@@ -446,7 +446,8 @@ rounded up). At most three reads are in flight per document.
   reset reach the page by different routes.
 - **macOS, Linux and the Windows fallback — utility lane.** One app-wide
   utility process (`motif-reader-host.ts`, started on first use, restarted with
-  backoff, asked to exit with code 0 at quit, never killed) runs the core and posts scaled RGBA on a `MessagePortMain` to the
+  backoff, asked to exit with code 0 at quit, never killed by main, and ended
+  by the child guard if main dies first: [ADR 0155](adr/0155-an-ffmpeg-child-never-outlives-the-app.md)) runs the core and posts scaled RGBA on a `MessagePortMain` to the
   document's `motifReaderWorker.ts`, which makes the bitmap. Requests name
   `(hash, frame, scaleDiv)`; the utility resolves them under the raster root and
   workspace generation main gives it and reports misses to main with that

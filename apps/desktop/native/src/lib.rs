@@ -29,6 +29,7 @@ mod d3d;
 mod events;
 #[cfg(windows)]
 mod gpu_hardware;
+mod guard;
 #[cfg(target_os = "linux")]
 mod linux_gpu_memory;
 mod motif_alpha;

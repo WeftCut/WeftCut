@@ -1,23 +1,25 @@
 //! The reaper: a small process that outlives the app only to end the app's
-//! ffmpeg children, however the app ended.
+//! children (ffmpeg / ffprobe, the Motif reader utility), however the app
+//! ended.
 //!
 //! The addon starts one per app process and keeps the write end of its stdin.
-//! For each ffmpeg / ffprobe child it writes `+<pid> <start>`, and `-<pid>`
-//! once it has reaped it. The kernel closes that pipe when the app exits —
+//! For each child it writes `+<pid> <start>`, and `-<pid>` once the child is
+//! taken back. The kernel closes that pipe when the app exits —
 //! normally, by a crash or by SIGKILL — so end of input is the app's death.
 //! The reaper then runs the same stop the addon would ([`sweep`]): SIGTERM,
 //! up to [`STOP_GRACE`], then SIGKILL.
 //!
 //! Without it a child outlives an app that dies with work in flight: the
-//! in-process stop's kill comes from a thread that dies with the app, and a
+//! in-process stop's kill comes from a thread that dies with the app, a
 //! child wedged in a hardware session ignores the SIGTERM it did get
-//! (docs/notes/macos-runner-videotoolbox-kill-2026-10-31.md).
+//! (docs/notes/macos-runner-videotoolbox-kill-2026-10-31.md), and a utility
+//! whose JS thread is stuck never notices main is gone.
 //!
 //! The addon starts it with [`command`], in a process group of its own, so a
 //! signal to the app's group never reaches it.
 //!
 //! Unix only. Windows puts the children in a kill-on-close job instead
-//! (`crate::ffmpeg::guard` in the addon).
+//! (`crate::guard` in the addon).
 
 use std::collections::HashMap;
 use std::io::BufRead;

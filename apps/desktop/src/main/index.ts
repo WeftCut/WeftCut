@@ -124,7 +124,7 @@ import { MODEL_EVENTS, isCloudBackend, speechModelLanguages, type ModelUseReques
 import { stalledEncoderLimitMs } from './exportE2EStall.js'
 
 const require_ = createRequire(import.meta.url)
-const { Backend, jobsConfigureQuickProxies } = require_('@weftcut/core') as typeof import('@weftcut/core')
+const { Backend, jobsConfigureQuickProxies, guardProcess, releaseProcess } = require_('@weftcut/core') as typeof import('@weftcut/core')
 
 let backend: import('@weftcut/core').Backend | null = null
 // E2E builds only (exportE2EStall.ts). A production build folds the flag to
@@ -1761,6 +1761,8 @@ void app.whenReady().then(async () => {
       return { generation, root: generation === null ? null : wsCache }
     },
     reportMiss: (hash, frame) => currentMotifStore().reportMiss(hash, frame),
+    guard: guardProcess,
+    release: releaseProcess,
     log: line => console.warn(line),
   })
   const reader = motifReader

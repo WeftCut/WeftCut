@@ -24,10 +24,9 @@
 //! hole.
 //!
 //! Spawning and stopping those children lives in [`child`]; ending them when
-//! the app dies first, in [`guard`].
+//! the app dies first, in `crate::guard`.
 
 mod child;
-mod guard;
 
 use std::path::PathBuf;
 use std::process::Stdio;

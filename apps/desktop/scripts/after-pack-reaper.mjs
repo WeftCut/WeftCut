@@ -1,6 +1,6 @@
-// The ffmpeg reaper (native/reaper) must ship beside the core addon on macOS
+// The child reaper (native/reaper) must ship beside the core addon on macOS
 // and Linux: the addon starts it from there, and without it ffmpeg children
-// outlive an app that dies (native/src/ffmpeg/guard.rs). It reaches the
+// and the Motif reader outlive an app that dies (native/src/guard.rs). It reaches the
 // package through `files` + `asarUnpack`, two globs that degrade silently, so
 // a missing or non-executable copy fails the pack here instead of shipping a
 // build that only logs a warning. Windows uses a job object and ships none.
@@ -25,5 +25,5 @@ export default function afterPackReaper(context) {
   } catch {
     throw new Error(`${LABEL} ${path} is not executable.`)
   }
-  console.log(`  • ${LABEL} the ffmpeg reaper ships beside the addon.`)
+  console.log(`  • ${LABEL} the child reaper ships beside the addon.`)
 }

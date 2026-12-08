@@ -8,7 +8,9 @@ const { readerRestartMinMs, readerRestartMaxMs, readerStableMs } = MOTIF_DEADLIN
 
 const hash = 'b'.repeat(32)
 
+let nextPid = 1000
 class Child extends EventEmitter {
+  pid: number | undefined = nextPid++
   postMessage = vi.fn()
   // Never called: present so a regression to killing the utility is caught.
   kill = vi.fn(() => true)
@@ -34,12 +36,14 @@ function fixture() {
   let workspace: MotifReaderWorkspace = { generation: 1, root: 'root-1' }
   const reportMiss = vi.fn()
   const log = vi.fn()
-  const service = new MotifReaderService({ fork, channel, workspace: () => workspace, reportMiss, log })
+  const guard = vi.fn((_pid: number) => true)
+  const release = vi.fn()
+  const service = new MotifReaderService({ fork, channel, workspace: () => workspace, reportMiss, guard, release, log })
   const controls = (child: Child) => child.postMessage.mock.calls.map(([message]) => message)
   // The utility attached `port1` of `id`.
   const ack = (child: Child, id: number) => child.emit('message', { type: 'port-ready', id })
   return {
-    service, fork, children, channels, reportMiss, log, controls, ack,
+    service, fork, children, channels, reportMiss, guard, release, log, controls, ack,
     setWorkspace(next: MotifReaderWorkspace) { workspace = next; service.workspaceChanged() },
   }
 }
@@ -373,5 +377,59 @@ describe('MotifReaderService', () => {
     f.service.stop()
     expect(f.children[0].kill).not.toHaveBeenCalled()
     expect(f.controls(f.children[0])).toEqual([{ type: 'stop' }])
+  })
+
+  it('hands each utility to the guard from its spawn to its exit, restarts included', async () => {
+    const f = fixture()
+    const owner = new Contents()
+    f.service.connect(owner)
+    expect(f.guard).not.toHaveBeenCalled()
+    f.children[0].emit('spawn')
+    expect(f.guard.mock.calls).toEqual([[f.children[0].pid]])
+    f.children[0].emit('exit', 1)
+    expect(f.release.mock.calls).toEqual([[f.children[0].pid]])
+    f.service.connect(owner)
+    await vi.advanceTimersByTimeAsync(readerRestartMinMs)
+    f.children[1].emit('spawn')
+    expect(f.guard.mock.calls).toEqual([[f.children[0].pid], [f.children[1].pid]])
+    expect(f.release.mock.calls).toEqual([[f.children[0].pid]])
+  })
+
+  it('keeps a utility asked to stop guarded until it exits', () => {
+    const f = fixture()
+    f.service.connect(new Contents())
+    f.children[0].emit('spawn')
+    f.service.stop()
+    // It may never act on `stop`; only the guard outlives main.
+    expect(f.release).not.toHaveBeenCalled()
+    f.children[0].emit('exit', 0)
+    expect(f.release.mock.calls).toEqual([[f.children[0].pid]])
+  })
+
+  it('guards a utility that spawns after the quit asked it to stop', () => {
+    const f = fixture()
+    f.service.connect(new Contents())
+    f.service.stop()
+    f.children[0].emit('spawn')
+    expect(f.guard.mock.calls).toEqual([[f.children[0].pid]])
+  })
+
+  it('serves through a utility the guard cannot hold, and says so', () => {
+    const f = fixture()
+    f.guard.mockImplementationOnce(() => false)
+    f.guard.mockImplementationOnce(() => { throw new TypeError('guardProcess is not a function') })
+    for (const n of [0, 1]) {
+      const owner = new Contents()
+      f.service.connect(owner)
+      f.children[n].emit('spawn')
+      const pid = f.children[n].pid
+      expect(f.log).toHaveBeenLastCalledWith(expect.stringMatching(new RegExp(`utility process ${pid} is not guarded`)))
+      const id = (f.controls(f.children[n]).find((m: { type: string }) => m.type === 'port') as { id: number }).id
+      f.ack(f.children[n], id)
+      expect(owner.postMessage).toHaveBeenCalledWith('motif:reader-port', null, [f.channels.at(-1)!.port2])
+      f.children[n].emit('exit', 1)
+      vi.runOnlyPendingTimers()
+    }
+    expect(f.release).not.toHaveBeenCalled()
   })
 })
