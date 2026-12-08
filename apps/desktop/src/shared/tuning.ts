@@ -61,6 +61,14 @@ export const ENVELOPE_TEXT_CHARS = 80
  *  projection. */
 export const MAX_PATCHES = 2048
 
+// ─── Export (main) ──────────────────────────────────────────────────────────
+
+/** How long a confirmed quit waits for an export's cancel to settle before it
+ *  abandons the job (ms), and again for its intermediates to be removed
+ *  (`ExportJobs.drainForQuit`). A cancel every stage honours settles long before
+ *  it; it runs out on a stage that never returns. */
+export const QUIT_EXPORT_DRAIN_MS = 10_000
+
 // ─── Media ──────────────────────────────────────────────────────────────────
 
 /** Map a bare file extension (no dot) to its canonical image MIME type: the
