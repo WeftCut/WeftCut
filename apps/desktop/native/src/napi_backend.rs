@@ -2059,4 +2059,151 @@ mod tests {
             "ensure_full_proxy must call `commit_media_derivatives` (the TS-write seam)"
         );
     }
+
+    // ── ensure_conform answers every ask ────────────────────────────────────
+    // The audio-fx baker learns how its `ensure_conform` ask ended ONLY from a
+    // `media:job_complete` / `media:job_error` of kind `conform`
+    // (main/index.ts → `conformJobEnded`): the command resolves once a job is
+    // queued. So every ask ends in exactly one such outcome for its media,
+    // including asks that need no new work.
+
+    /// The conform outcomes (`media:job_complete` / `media:job_error` of kind
+    /// `conform`) the sink holds for `media_id`.
+    fn conform_outcomes(sink: &VecEventSink, media_id: &str) -> Vec<(String, serde_json::Value)> {
+        sink.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, payload)| {
+                (name == crate::jobs::EVENT_COMPLETE || name == crate::jobs::EVENT_ERROR)
+                    && payload["kind"] == "conform"
+                    && payload["media_id"] == media_id
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Every conform outcome for `media_id` once the first has arrived. The
+    /// deadline is a liveness bound ("no outcome ever came"), not a timing:
+    /// both asks below finish without running ffmpeg.
+    async fn await_conform_outcome(
+        sink: &VecEventSink,
+        media_id: &str,
+    ) -> Vec<(String, serde_json::Value)> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while std::time::Instant::now() < deadline {
+            if !conform_outcomes(sink, media_id).is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        conform_outcomes(sink, media_id)
+    }
+
+    async fn conform_backend() -> (Arc<VecEventSink>, Backend, tempfile::TempDir) {
+        let sink = Arc::new(VecEventSink::new());
+        let b = Backend::new_for_test_with_sink(sink.clone());
+        let ws = tempfile::TempDir::new().unwrap();
+        b.commit_workspace(ws.path().to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        (sink, b, ws)
+    }
+
+    fn conform_media(
+        audio: Option<crate::state::AudioStreamMeta>,
+        hash: &str,
+    ) -> crate::state::MediaItem {
+        let metadata = crate::state::MediaMetadata {
+            duration_us: Some(1_000_000),
+            audio,
+            ..Default::default()
+        };
+        serde_json::from_value(serde_json::json!({
+            "id": uuid::Uuid::now_v7(), "label": null, "path_abs": "/nonexistent/a.m4a",
+            "path_rel": null, "kind": "Audio",
+            "metadata": metadata,
+            "decode_route": { "route": "bypass" },
+            "waveform_path": null, "conform_path": null, "thumbnails_dir": null,
+            "file_hash_blake3": hash, "file_size": 0, "file_mtime": 0,
+            "imported_at": Utc::now(),
+        }))
+        .unwrap()
+    }
+
+    /// An Audio item whose probe found no audio stream: `detect_kind` falls
+    /// back to the extension, so a `.m4a` holding only a timed-text track is
+    /// Audio without one. Its ask ends in a failure the baker shows.
+    #[cfg(feature = "jobs")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ensure_conform_without_audio_stream_reports_a_failure() {
+        let (sink, b, _ws) = conform_backend().await;
+        let item = conform_media(None, "no-audio-hash");
+        let media_id = item.id.to_string();
+
+        crate::commands::media::ensure_conform(&b, item)
+            .await
+            .unwrap();
+
+        let outcomes = await_conform_outcome(&sink, &media_id).await;
+        assert_eq!(
+            outcomes.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
+            [crate::jobs::EVENT_ERROR],
+            "an ask for media without an audio stream ends in exactly one conform failure; \
+             events: {:?}",
+            sink.names()
+        );
+    }
+
+    /// The conform is already in the cache. The baker only asks when ITS item
+    /// names no usable conform, so a cache hit means the two disagree: the ask
+    /// ends complete, naming the cached file.
+    #[cfg(feature = "jobs")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ensure_conform_with_cached_conform_reports_it_complete() {
+        use crate::jobs::conform::{
+            cached_path, CONFORM_FORMAT_VERSION, CONFORM_SAMPLE_RATE, MAGIC,
+        };
+        let (sink, b, _ws) = conform_backend().await;
+        let audio = crate::state::AudioStreamMeta {
+            sample_rate: CONFORM_SAMPLE_RATE,
+            channels: 1,
+            codec: "pcm_f32le".into(),
+            start_pts_us: None,
+        };
+        let item = conform_media(Some(audio), "cached-conform-hash");
+        let media_id = item.id.to_string();
+        // A valid one-frame mono conform where the cache looks for it.
+        let dest = b.cache.audio_conform("cached-conform-hash");
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend_from_slice(&CONFORM_FORMAT_VERSION.to_le_bytes());
+        bytes.extend_from_slice(&CONFORM_SAMPLE_RATE.to_le_bytes());
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&1u64.to_le_bytes());
+        bytes.extend_from_slice(&0f32.to_le_bytes());
+        std::fs::write(&dest, bytes).unwrap();
+        assert!(
+            cached_path(&b.cache, &item).is_some(),
+            "fixture: the cache must hold a usable conform"
+        );
+
+        crate::commands::media::ensure_conform(&b, item)
+            .await
+            .unwrap();
+
+        let outcomes = await_conform_outcome(&sink, &media_id).await;
+        assert_eq!(
+            outcomes.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
+            [crate::jobs::EVENT_COMPLETE],
+            "an ask answered from the cache ends in exactly one conform completion; \
+             events: {:?}",
+            sink.names()
+        );
+        assert_eq!(
+            outcomes[0].1["path"],
+            serde_json::json!(dest),
+            "the completion names the cached conform"
+        );
+    }
 }
