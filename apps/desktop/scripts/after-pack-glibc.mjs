@@ -14,7 +14,7 @@ const ADDONS = ['core', 'native-decode']
 
 /**
  * The native libraries under the unpacked addon directories: each addon's
- * .node, the core addon's ffmpeg reaper, and the real files (not the SONAME
+ * .node, the core addon's child reaper, and the real files (not the SONAME
  * symlinks) of the shared objects co-located with an addon — the libav* set,
  * and the libva that ffmpeg dlopens for the VAAPI lane (held to the floor too,
  * so no distro the app starts on loses that lane to its glibc).

@@ -76,7 +76,7 @@ standalone `cargo test` can't link:
 ```bash
 cargo test -p weftcut-eval --manifest-path native/Cargo.toml           # eval crate (pure)
 cargo test -p weftcut-conversion --manifest-path native/Cargo.toml     # offline fitting (pure)
-cargo test -p weftcut-reaper --manifest-path native/Cargo.toml         # ffmpeg child reaper
+cargo test -p weftcut-reaper --manifest-path native/Cargo.toml         # child reaper
 cargo test --manifest-path native/Cargo.toml --lib --bins --features test-noop # root napi crate + conformance analyzer
 # decode crate — the repo's only ffmpeg-next consumer: needs FFMPEG_DIR to build
 # AND the bundled libav*.so on the loader path at run (its cargo-test binary has

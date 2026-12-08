@@ -1,4 +1,4 @@
-// Builds @weftcut/core: the addon, and on macOS and Linux the ffmpeg reaper
+// Builds @weftcut/core: the addon, and on macOS and Linux the child reaper
 // that ships beside it (native/reaper; the addon finds it next to its own
 // .node). A wrapper rather than a bare `napi build` for Linux: there both are
 // linked against an old glibc sysroot and held to the glibc floor
@@ -20,7 +20,7 @@ const build = (args) =>
 
 build('--platform --manifest-path native/Cargo.toml')
 // Windows has no reaper: a kill-on-close job ends the children there
-// (native/src/ffmpeg/guard.rs).
+// (native/src/guard.rs).
 if (process.platform !== 'win32') build('--manifest-path native/reaper/Cargo.toml --bin weftcut-reaper')
 
 if (sysroot.args) {
