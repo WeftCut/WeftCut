@@ -30,12 +30,14 @@ vi.mock("../ipc", async (importOriginal) => {
 });
 
 // TimelineFilmstrip's tile engine reads these globals directly (not
-// injected) — stub them as in FilmstripTileProducer.test.ts.
-vi.stubGlobal("fetch", vi.fn(async () => ({ blob: async () => new Blob() }) as unknown as Response));
-vi.stubGlobal(
-  "createImageBitmap",
-  vi.fn(async () => ({ width: 8, height: 8, close: vi.fn() }) as unknown as ImageBitmap),
-);
+// injected) — stub them for every test, as in FilmstripTileProducer.test.ts.
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async () => ({ blob: async () => new Blob() }) as unknown as Response));
+  vi.stubGlobal(
+    "createImageBitmap",
+    vi.fn(async () => ({ width: 8, height: 8, close: vi.fn() }) as unknown as ImageBitmap),
+  );
+});
 
 const staticNum = (value: number) => ({ mode: "Static" as const, value });
 
