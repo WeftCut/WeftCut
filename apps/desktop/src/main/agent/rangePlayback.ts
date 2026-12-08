@@ -31,7 +31,7 @@ import type { SourceInstant } from '../state/summary'
 import { localAtContent, sourceIn, sourceOut } from '../../renderer/layerTiming'
 import { addTime, approximateTime, compareTime, exactTime, ZERO_TIME } from '../../renderer/timeMapping'
 import type { TackFollows } from '../../shared/agent-activity'
-import { playbackValues } from './playbackValues'
+import { playbackValues } from '../state/playbackValues'
 
 /** One layer as it plays inside a range: the part of it the range covers, as
  *  offsets from the range's start, and the content time that part starts on.
