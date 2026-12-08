@@ -6,6 +6,7 @@ import { UserMotifStore } from './store'
 import { BUILTIN_MANIFESTS, composeMotifHtml, type Manifest } from '../../shared/motifs/catalog'
 import { builtinMotifs, motifToPayload, listMotifsInner, type BuiltinMotif } from './authoring'
 import { motifContentHash } from './contentHash'
+import { tempDir } from '../testing/tempDir'
 
 
 /** Minimal manifest factory. */
@@ -19,7 +20,7 @@ function doc(man: Manifest, body = 'x'): string {
 
 let root: string
 let store: UserMotifStore
-beforeEach(() => { root = mkdtempSync(path.join(tmpdir(), 'motif-auth-')); store = new UserMotifStore(root) })
+beforeEach(() => { root = tempDir('motif-auth-'); store = new UserMotifStore(root) })
 
 // A synthetic built-in (avoids depending on disk-relocated assets in this unit).
 const BUILTINS: BuiltinMotif[] = [{ id: 'countdown', manifest: m('Countdown', 'countdown'), html: doc(m('Countdown', 'countdown'), 'CD'), hasParamsUi: false }]

@@ -1,5 +1,5 @@
 import { CanvasTextMetrics, Container, TextStyle, type Application } from "pixi.js";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Compositor } from "../Compositor";
 import type { DecoderPool } from "../decoder/session";
@@ -49,7 +49,7 @@ function measureLines(text: string): string[] {
 /// stubbing the constructor owns the whole measurement path;
 /// `CanvasRenderingContext2D` exists only for Pixi's letter-spacing probe, which
 /// reads its prototype.
-beforeAll(() => {
+beforeEach(() => {
   const ctx = {
     font: "",
     letterSpacing: "0px",
