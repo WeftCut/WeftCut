@@ -1,4 +1,4 @@
-import type { AudioParams, LayerParams, MediaItem, Project, Track, Uuid } from '../model'
+import type { AudioParams, LayerParams, MediaItem, MediaMetadata, Project, Track, Uuid } from '../model'
 import type { DecodeRoute } from '../../../shared/decode-route'
 import type { ProjectPath } from '../../../shared/projectPath'
 import type { IdGen } from '../ids'
@@ -8,6 +8,7 @@ import { pruneEmptiedTrack, requireLayer } from './helpers'
 import { eachLayer } from '../model'
 import { mediaAtFolder } from '../projectFile'
 import type { PathPlatform } from '../projectPathNative'
+import { MIN_IMAGE_DURATION_US } from '../../../shared/tuning'
 
 /** The canonical VideoClip layer shape. blend_mode
  *  default = Normal, transform default per defaultTransform. */
@@ -24,6 +25,17 @@ export function audioParams(media: Uuid, srcInUs: number, srcOutUs: number): Aud
     gain_db: { mode: 'Static', value: 0 }, pan: { mode: 'Static', value: 0 },
     fade_in_us: 0, fade_out_us: 0, mute: false, role: 'music' }
 }
+/** Whether an image's probe found it animated: more than one frame, a
+ *  duration a placement keeps (`MIN_IMAGE_DURATION_US`), or the APNG
+ *  container, whose probe reports neither. LANDMINE: ffprobe reads an
+ *  animated WebP as it reads a still one (`webp_pipe`, no frame count, no
+ *  duration), so it reads as still here though the renderer, which counts
+ *  decoded frames, loops it. */
+export function isAnimatedImage(metadata: MediaMetadata): boolean {
+  return (metadata.video?.nb_frames ?? 0) > 1 || (metadata.duration_us ?? 0) >= MIN_IMAGE_DURATION_US
+    || (metadata.container_format ?? '').split(',').includes('apng')
+}
+
 /** Image overlay (no src range; validator checks
  *  only the media ref). Untagged unless the caller names a graphic role. */
 export function imageOverlayParams(media: Uuid, size?: { width: number; height: number }, graphicRole: string | null = null): LayerParams {

@@ -24,10 +24,16 @@ relative timing.
 - **Review compares what plays, aligned as a sequence.** Each composition, on
   both sides, becomes slices over which the same layers and transitions play,
   split where a layer's playback can change (its ends, fades, keyframes, a
-  Group's own slices). Two stretches play the same when the same kinds play on
-  the same content time, in track order, with equal values where they affect
-  playback — the content signature a tack also records (ADR 0117), with no
-  entity identity, so a razor split or a copy of a clip plays the same. Equal stretches are matched in order on both
+  Group's own slices). Two stretches play the same when the same things play
+  on the same content time, in track order, with equal values where they
+  affect playback — the content signature a tack also records (ADR 0117), with
+  no entity identity, so a razor split or a copy of a clip plays the same. A
+  thing is its kind and what it plays, at every Group depth: a medium by its
+  file's content hash (by its id while the hash is pending; a hash landing
+  between the two sides is no change), a Group by its composition, a Motif by
+  its revision. A text, a colour and a still image play on their own clock,
+  not on content time: an image is still unless its probe found more than one
+  frame, a duration a placement keeps, or the APNG container. Equal stretches are matched in order on both
   sides; a tie between equal content prefers the same entity, then the least
   displacement. Times compare exactly in µs.
 - **What stays unmatched between two matches is a changed range**, classified
@@ -127,7 +133,16 @@ relative timing.
   play the same, not the solid edge of a clip that changed; Revert all still
   moves them.
 - A razor split, or reused material playing the same, is no range while the
-  entity list still lists the new layer.
+  entity list still lists the new layer. So is a clip placed again from a file
+  imported twice, and a still image placed from another offset.
+- The comparison reads the model: a file overwritten outside the app keeps the
+  hash its item records (ADR 0153), so it is no range; the pool reads it as
+  changed. An animated WebP probes as a still one does (no frame count, no
+  duration), so it reads as still, as its placement does, though the renderer
+  loops it.
+- A Motif edited inside a Group is a range wherever the Group shows it. A
+  stretch where an edited Motif, or another file under a layer's own id,
+  plays is never out of sync only.
 - Two diffs answer two questions and can disagree by design: a Group whose
   changed part is trimmed away has a "contains changes" badge and no range on
   the outer timeline.

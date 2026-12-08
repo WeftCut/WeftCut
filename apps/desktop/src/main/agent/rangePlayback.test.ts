@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { produce } from 'immer'
 import { recordPlayback, replay } from './rangePlayback'
 import { createActor } from '../state/actor'
-import { blankProject, rootComposition, type Layer, type Project } from '../state/model'
+import { blankProject, rootComposition, type Layer, type MediaItem, type Project } from '../state/model'
 import { seededGen } from '../state/ids'
 import { applyAddLayer, colorParams, textParamsDefault } from '../state/mutations/add'
-import { audioParams, mediaItemTemplate, videoClipParams } from '../state/mutations/media'
+import { audioParams, imageOverlayParams, mediaItemTemplate, videoClipParams } from '../state/mutations/media'
+import { motifLayerParams } from '../state/mutations/motif'
 import { applySplitLayer } from '../state/mutations/split'
 import { applyRippleDeletePart } from '../state/mutations/ripple'
 import { applyTrimLayer } from '../state/mutations/trim'
@@ -247,5 +248,98 @@ describe('a tack anchors to content, not to layer ids', () => {
     })
     expect(replay(grouped, pb)!.same).toBe(true)
     expect(replay(flipped, pb)!.same).toBe(false)
+  })
+})
+
+/** One layer over [0, 6 s) on the root's first track and a tack on [2 s, 3 s)
+ *  of it, read by the tack and by Review alike. */
+describe('a tack reads what a piece plays as Review does', () => {
+  const AGAIN = '00000000-0000-0000-0000-0000000000a2'
+  const IMAGE = '00000000-0000-0000-0000-0000000000ce'
+  const HASH = 'a'.repeat(64), OTHER_HASH = 'b'.repeat(64)
+  const RANGE: [number, number] = [2 * S, 3 * S]
+  /** The tack's reading, and whether Review marks the root, where the tack is. */
+  const verdict = (before: Project, current: Project) => {
+    const at = replay(current, recordPlayback(before, before.root_id, ...RANGE))!
+    return {
+      review_marks: diffRanges(before, current, { unreviewed: diffProjects(before, current), user: [] }).some(r => r.composition_id === before.root_id),
+      tack: { t_us: at.t_us, same: at.same, follows: at.follows?.layer_id ?? null },
+    }
+  }
+  /** A clip of the picture file, holding `hash`, and the same file imported
+   *  again holding `againHash`. */
+  function imported(hash: string, againHash: string) {
+    const ids = seededGen()
+    const p = blankProject(ids, 'identity')
+    p.media_pool[MEDIA] = { ...mediaItemTemplate(MEDIA, 'Video', 60 * S), file_hash_blake3: hash }
+    p.media_pool[AGAIN] = { ...mediaItemTemplate(AGAIN, 'Video', 60 * S), file_hash_blake3: againHash }
+    const id = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, videoClipParams(MEDIA, 0, 6 * S), 0, 6 * S)
+    return { p, id }
+  }
+  /** The clip deleted and placed again, where it was, from the second import. */
+  const placedAgain = (d: Project, id: string) => {
+    const track = rootComposition(d).tracks[0]!
+    const was = track.layers.find(l => l.id === id)!
+    track.layers = [{ ...was, id: 'placed-again', params: { ...was.params, media: AGAIN } as Layer['params'] }]
+  }
+
+  it('reads a clip placed again from a file imported twice as the same content, and follows it', () => {
+    const { p, id } = imported(HASH, HASH)
+    expect(verdict(p, produce(p, d => { placedAgain(d, id) })))
+      .toEqual({ review_marks: false, tack: { t_us: RANGE[0], same: true, follows: 'placed-again' } })
+  })
+
+  it('reads a medium whose recorded bytes differ as playing differently', () => {
+    const { p, id } = imported(HASH, HASH)
+    expect(verdict(p, produce(p, d => { d.media_pool[MEDIA]!.file_hash_blake3 = OTHER_HASH })))
+      .toEqual({ review_marks: true, tack: { t_us: RANGE[0], same: false, follows: id } })
+  })
+
+  it('reads a medium by its id while its hash is pending, and the hash landing as no change', () => {
+    const unhashed = imported(`pending-${MEDIA}`, `pending-${AGAIN}`)
+    const hashing = imported(`pending-${MEDIA}`, `pending-${AGAIN}`)
+    const landed = imported(`pending-${MEDIA}`, `pending-${AGAIN}`)
+    expect({
+      'placed again, both pending': verdict(unhashed.p, produce(unhashed.p, d => { placedAgain(d, unhashed.id) })),
+      'hash landed': verdict(hashing.p, produce(hashing.p, d => { d.media_pool[MEDIA]!.file_hash_blake3 = HASH })),
+      'placed again, both hashed since': verdict(landed.p, produce(landed.p, d => {
+        d.media_pool[MEDIA]!.file_hash_blake3 = HASH
+        d.media_pool[AGAIN]!.file_hash_blake3 = HASH
+        placedAgain(d, landed.id)
+      })),
+    }).toEqual({
+      'placed again, both pending': { review_marks: true, tack: { t_us: RANGE[0], same: false, follows: null } },
+      'hash landed': { review_marks: false, tack: { t_us: RANGE[0], same: true, follows: hashing.id } },
+      'placed again, both hashed since': { review_marks: false, tack: { t_us: RANGE[0], same: true, follows: 'placed-again' } },
+    })
+  })
+
+  it('reads a still image shown from another offset as the same picture where it was, an animated one as content that moved', () => {
+    const read = (metadata: Partial<MediaItem['metadata']>) => {
+      const ids = seededGen()
+      const p = blankProject(ids, 'image')
+      const item = mediaItemTemplate(IMAGE, 'Image', null)
+      p.media_pool[IMAGE] = { ...item, metadata: { ...item.metadata, ...metadata } }
+      const id = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, imageOverlayParams(IMAGE), 0, 6 * S)
+      return verdict(p, produce(p, d => {
+        Object.assign(rootComposition(d).tracks[0]!.layers.find(l => l.id === id)!.params, { content_window: { in_us: S / 2, out_us: S / 2 + 6 * S } })
+      }))
+    }
+    // The animation shows each frame half a second earlier: the tack moves
+    // with it, and Review reads the slip.
+    expect({ still: read({}), animated: read({ duration_us: 8 * S, video: { nb_frames: 80 } }) }).toMatchObject({
+      still: { review_marks: false, tack: { t_us: RANGE[0], same: true } },
+      animated: { review_marks: true, tack: { t_us: RANGE[0] - S / 2, same: true } },
+    })
+  })
+
+  it('reads a Motif edited inside a Group as playing differently where the Group shows it', () => {
+    const ids = seededGen()
+    const p = blankProject(ids, 'motif')
+    p.motifs.countdown = { uid: '00000000-0000-0000-0000-0000000000dd', revision: HASH, from: null }
+    const motif = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, motifLayerParams('countdown', {}), 0, 6 * S)
+    applyGroupsCreate(p, ids, [motif], null)
+    expect(verdict(p, produce(p, d => { d.motifs.countdown!.revision = OTHER_HASH })))
+      .toMatchObject({ review_marks: true, tack: { t_us: RANGE[0], same: false } })
   })
 })

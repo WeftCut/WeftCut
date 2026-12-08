@@ -26,8 +26,10 @@ differently.
 - **A tack anchors to content, not to layer ids.** At creation the store
   records the range's content signature, the one Review compares: for its
   composition, what plays in the range in track order, each layer by kind and
-  content (media, Group composition, Motif and its revision; a text or colour
-  by kind) on the same content time, with the values that affect playback
+  content (a medium by its file's content hash, by its id while that is
+  pending; Group composition; Motif and its revision; a text or colour by
+  kind) on the same content time (a text, a colour or a still image on its own
+  clock instead, ADR 0169), with the values that affect playback
   from the range's start, the transitions playing there, role gains, and what
   each Group shows over the stretch it shows. Stretches compare across both
   sides' boundaries, so pieces that continue one another's content and values
@@ -41,10 +43,12 @@ differently.
 - **The range keeps its length and moves with its content.** Content with a
   source is found by the layer it was recorded on while that layer still shows
   the content time the covered part started on; else by the same content in
-  the tack's composition, nearest where it played. A text or a colour is found
-  by its layer id, displaced along the clock (from its start or its end) under
-  which more of it plays what it played, then the smaller move — Review's two
-  displacements for these kinds. The first covered layer in track order that
+  the tack's composition, nearest where it played — a file imported again
+  shows the same content. A text or a colour is found by its layer id, and a
+  still image by its layer id then by its content, displaced along the clock
+  (from its start or its end) under which more of it plays what it played,
+  then the smaller move — Review's two displacements for these kinds. The
+  first covered layer in track order that
   is found places the range, in µs without frame snap, and into another
   composition too, as a clip moved into a Group takes its anchored markers.
   If nothing is found, the range stays where it was recorded; a tack whose

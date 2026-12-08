@@ -17,7 +17,8 @@
 import type { Composition, Layer, Project, Track } from '../state/model'
 import { hasSourceWindow } from '../state/mutations/helpers'
 import {
-  instantAt, matchedTime, placeOf, playsAsRecorded, playsByPosition, recordStretch, timelineOf, type Recording, type Timeline,
+  contentHash, instantAt, matchedTime, mediaIdentity, placeOf, playsAsRecorded, playsByPosition, recordStretch, timelineOf,
+  type Recording, type Timeline,
 } from '../state/contentSignature'
 import type { SourceInstant } from '../state/summary'
 import { sourceIn, sourceOut } from '../../renderer/layerTiming'
@@ -25,8 +26,11 @@ import { addTime, compareTime, exactTime, ZERO_TIME } from '../../renderer/timeM
 import type { TackFollows } from '../../shared/agent-activity'
 
 /** One layer the range covered, as locating reads it: the recorded object,
- *  how far into the range its part starts, and the content time it starts on. */
-interface Covered { layer: Layer; from: number; at: SourceInstant }
+ *  how far into the range its part starts, the content time it starts on,
+ *  and what the project's tables said of it then — whether it plays by
+ *  position (`playsByPosition`), which content it shows (`contentKey`), and
+ *  whether that names a medium by its id, its hash still pending. */
+interface Covered { layer: Layer; from: number; at: SourceInstant; timed: boolean; content: string | null; pending: boolean }
 
 /** What played in a range when it was recorded. Opaque: only `replay` reads it. */
 export interface Playback {
@@ -87,46 +91,69 @@ export function recordPlayback(p: Project, compositionId: string, tUs: number, e
   const covered: Covered[] = []
   for (const track of c.tracks) for (const layer of overlapping(track, tUs, endTUs)) {
     const start = Math.max(layer.t_start_us, tUs)
-    covered.push({ layer, from: start - tUs, at: instantAt(layer, start) })
+    covered.push({
+      layer, from: start - tUs, at: instantAt(layer, start), timed: playsByPosition(p, layer), content: contentKey(p, layer),
+      pending: 'media' in layer.params && contentHash(p, layer.params.media) === null,
+    })
   }
   return { composition_id: compositionId, t_us: tUs, end_t_us: endTUs, recording: recordStretch(p, c, tUs, endTUs), covered }
 }
 
-/** Which content a layer with a source shows, without its values: a Motif by
- *  id alone, so an edited Motif is still found where it plays. */
-function contentKey(l: Layer): string | null {
+/** Which content a layer with a source shows in `project`, without its
+ *  values: a medium by its bytes, as the content signature names it
+ *  (`mediaIdentity`); a Motif by id alone, so an edited Motif is still found
+ *  where it plays. */
+function contentKey(project: Project, l: Layer): string | null {
   const p = l.params
   switch (p.kind) {
-    case 'VideoClip': case 'Audio': case 'ImageOverlay': return `${p.kind}:${p.media}`
+    case 'VideoClip': case 'Audio': case 'ImageOverlay': return `${p.kind}:${mediaIdentity(project, p.media)}`
     case 'CompositionRef': return `${p.kind}:${p.composition}`
     case 'Motif': return `${p.kind}:${p.motif_id}`
     case 'Text': case 'Color': return null
   }
 }
 
-/** A composition's layers by id and, for those with a source, by content —
- *  in track order, then by start. */
-interface LayerIndex { byId: Map<string, Layer>; byContent: Map<string, Layer[]> }
-const layerIndexes = new WeakMap<Composition, LayerIndex>()
-function layerIndex(c: Composition): LayerIndex {
-  let index = layerIndexes.get(c)
-  if (!index) {
-    index = { byId: new Map(), byContent: new Map() }
+/** The content to find `x` by in `p`: as recorded, or by the hash `p` has
+ *  read since for a medium recorded while its hash was pending. */
+function contentIn(p: Project, x: Covered): string | null {
+  return x.pending ? contentKey(p, x.layer) : x.content
+}
+
+/** A composition's layers by id, in track order, then by start. */
+const layerIndexes = new WeakMap<Composition, Map<string, Layer>>()
+function layerIndex(c: Composition): Map<string, Layer> {
+  let byId = layerIndexes.get(c)
+  if (!byId) {
+    byId = new Map()
+    for (const track of c.tracks) for (const layer of trackIndex(track).layers) byId.set(layer.id, layer)
+    layerIndexes.set(c, byId)
+  }
+  return byId
+}
+
+/** A composition's layers with a source by content in project `p`, in track
+ *  order, then by start: kept per composition object while the pool, which
+ *  names media by their bytes, is the same. */
+interface ContentIndex { pool: Project['media_pool']; byContent: Map<string, Layer[]> }
+const contentIndexes = new WeakMap<Composition, ContentIndex>()
+function contentIndex(p: Project, c: Composition): Map<string, Layer[]> {
+  let index = contentIndexes.get(c)
+  if (!index || index.pool !== p.media_pool) {
+    index = { pool: p.media_pool, byContent: new Map() }
     for (const track of c.tracks) for (const layer of trackIndex(track).layers) {
-      index.byId.set(layer.id, layer)
-      const key = contentKey(layer)
+      const key = contentKey(p, layer)
       if (key === null) continue
       const at = index.byContent.get(key)
       if (at) at.push(layer); else index.byContent.set(key, [layer])
     }
-    layerIndexes.set(c, index)
+    contentIndexes.set(c, index)
   }
-  return index
+  return index.byContent
 }
 
 function layerById(p: Project, id: string): { layer: Layer; composition: Composition } | null {
   for (const composition of Object.values(p.compositions)) {
-    const layer = layerIndex(composition).byId.get(id)
+    const layer = layerIndex(composition).get(id)
     if (layer) return { layer, composition }
   }
   return null
@@ -151,10 +178,11 @@ function shownAt(layer: Layer, at: SourceInstant): number | null {
   return t
 }
 
-/** How far `now` moved the content of `was`, one layer with no source (a text
- *  or a colour): of its two clocks — counted from its start and from its end
- *  — the one under which more of it plays what it played, then the smaller
- *  move. Review's two displacements for these kinds, and its ranking. */
+/** How far `now` moved the content of `was`, a layer whose content holds no
+ *  clock of its own (a text, a colour, a still image): of its two clocks —
+ *  counted from its start and from its end — the one under which more of it
+ *  plays what it played, then the smaller move. Review's two displacements
+ *  for these kinds, and its ranking. */
 const clockShifts = new WeakMap<Layer, WeakMap<Layer, number>>()
 function clockShift(was: Layer, now: Layer): number {
   let byNow = clockShifts.get(was)
@@ -172,10 +200,11 @@ function clockShift(was: Layer, now: Layer): number {
   return shift
 }
 
-/** Where `now`, the layer `x` was recorded on, plays the start of `x`'s part
- *  — null when it no longer plays it. `recordedAt`: where that part started. */
+/** Where `now`, the layer `x` was recorded on or one showing its content,
+ *  plays the start of `x`'s part — null when it does not play it.
+ *  `recordedAt`: where that part started. */
 function placeOnLayer(x: Covered, now: Layer, recordedAt: number): number | null {
-  if (playsByPosition(x.layer)) return shownAt(now, x.at)
+  if (x.timed) return shownAt(now, x.at)
   const t = recordedAt + clockShift(x.layer, now)
   return t >= now.t_start_us && t < now.t_end_us ? t : null
 }
@@ -191,8 +220,9 @@ function followsOf(layer: Layer, x: Covered, t_us: number): TackFollows {
  *  order, whose own id still plays its part — into another composition too, as
  *  a clip moved into a Group takes its anchored markers; else, for content
  *  with a source, the layer of the recorded composition showing the same
- *  content nearest where it played. A text or a colour is found by its id
- *  only: it has no content to tell one copy from another. Null when none. */
+ *  content nearest where it played (a still image placed along its clocks, as
+ *  `placeOnLayer` places it). A text or a colour is found by its id only: it
+ *  has no content to tell one copy from another. Null when none. */
 function locate(p: Project, pb: Playback): { composition: Composition; t: number; follows: TackFollows } | null {
   for (const x of pb.covered) {
     const found = layerById(p, x.layer.id)
@@ -201,14 +231,14 @@ function locate(p: Project, pb: Playback): { composition: Composition; t: number
   }
   const c = p.compositions[pb.composition_id]
   if (!c) return null
-  const index = layerIndex(c)
+  const byContent = contentIndex(p, c)
   for (const x of pb.covered) {
-    const key = contentKey(x.layer)
+    const key = contentIn(p, x)
     if (key === null) continue
     const was = pb.t_us + x.from
     let best: { layer: Layer; t: number } | null = null
-    for (const layer of index.byContent.get(key) ?? []) {
-      const t = shownAt(layer, x.at)
+    for (const layer of byContent.get(key) ?? []) {
+      const t = placeOnLayer(x, layer, was)
       if (t !== null && (best === null || Math.abs(t - was) < Math.abs(best.t - was))) best = { layer, t }
     }
     if (best) return { composition: c, t: best.t - x.from, follows: followsOf(best.layer, x, best.t) }

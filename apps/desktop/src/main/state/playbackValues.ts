@@ -95,9 +95,12 @@ function presets(l: Layer, offset: number, duration: number): unknown {
   return { entrance, exit }
 }
 
+/** `media` is left to the item's identity, which reads a medium by its bytes
+ *  (`contentSignature.ts` `mediaIdentity`): a file imported again is another
+ *  id playing the same picture. */
 export function playbackValues(l: Layer, offset: number, duration: number): unknown {
   const params = { ...l.params } as Record<string, unknown>
-  for (const key of ['src_in_us', 'src_out_us', 'content_window', 'source_phase', 'fade_in_us', 'fade_out_us', 'fade_phase', 'intro', 'outro']) delete params[key]
+  for (const key of ['media', 'src_in_us', 'src_out_us', 'content_window', 'source_phase', 'fade_in_us', 'fade_out_us', 'fade_phase', 'intro', 'outro']) delete params[key]
   return { enabled: l.enabled, metadata: l.metadata, params: values(params, offset, duration),
     effects: values(l.effects, offset, duration), fades: fades(l, offset, duration), presets: presets(l, offset, duration) }
 }
