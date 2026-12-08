@@ -152,29 +152,7 @@ async function seek(page: Page, us: number): Promise<void> {
   )
 }
 
-/// Wait for the UnsupportedClipCard, re-seeking each round to DRIVE our own
-/// composites rather than relying on a single async re-composite nudge landing.
-/// The import sweep marks a WebCodecs-blind original unusable asynchronously and
-/// nudges one `refreshSources()`; under load that lone nudge can be missed, and
-/// the card only surfaces on the next composite. Alternating two seek targets
-/// forces a fresh `compositeFrame` (→ `ensureClip` re-resolve) each round.
-async function waitForUnsupportedCard(
-  page: Page,
-  seekUs: number,
-  timeoutMs = 120_000,
-): Promise<void> {
-  const card = page.locator('[data-testid="unsupported-clip-card"]')
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    if (await card.isVisible().catch(() => false)) return
-    if (Date.now() > deadline) break
-    await seek(page, seekUs)
-    await seek(page, seekUs + 100_000)
-    await page.waitForTimeout(400)
-  }
-  // Final assert so a genuine failure reports through Playwright's matcher.
-  await expect(card).toBeVisible({ timeout: 2_000 })
-}
+const unsupportedCard = (page: Page) => page.locator('[data-testid="unsupported-clip-card"]')
 
 test.describe('decode-engine resolution (Electron)', () => {
   // The `encoderAvailable` probes below only defend a LOCAL machine whose
@@ -526,7 +504,7 @@ test.describe('decode-engine resolution (Electron)', () => {
   // `activeClipProbe`: an unsupported resolve builds NO clip, so `activeClipProbe`
   // stays null — the card is the observable surface of `status:"unsupported"`.
   // The sweep marks async and nudges a re-composite, so a generous visibility
-  // timeout is enough (no manual re-seek loop needed).
+  // timeout is enough.
   test('pinned webcodecs (Lite) + ProRes: WebCodecs-unsupported original surfaces the UnsupportedClipCard', async () => {
     test.setTimeout(180_000)
     const { app, page } = await launchApp()
@@ -544,11 +522,7 @@ test.describe('decode-engine resolution (Electron)', () => {
       expect(kind).toBe('Video')
 
       await waitForPreviewBridge(page)
-      // The sweep's DEFINITIVE-unsupported verdict + sticky mark land async;
-      // once set, a composite resolves status:"unsupported" and mounts the card.
-      // Poll with re-seeks rather than trusting the single async nudge — under
-      // load that nudge can be missed (see waitForUnsupportedCard).
-      await waitForUnsupportedCard(page, SEEK_US)
+      await expect(unsupportedCard(page)).toBeVisible({ timeout: 120_000 })
     } finally {
       if (toggledOn) {
         await invokeCmd(page, 'app_settings_set', { patch: { decode_engine: 'auto' } }).catch(() => {})
@@ -588,7 +562,7 @@ test.describe('decode-engine resolution (Electron)', () => {
       // Now pin Lite: webcodecs cannot decode ProRes, so the live clip must flip
       // to unsupported and surface the card (not stay on the stale ffmpeg frame).
       await invokeCmd(page, 'app_settings_set', { patch: { decode_engine: 'webcodecs' } })
-      await waitForUnsupportedCard(page, SEEK_US, 90_000)
+      await expect(unsupportedCard(page)).toBeVisible({ timeout: 90_000 })
     } finally {
       await invokeCmd(page, 'app_settings_set', { patch: { decode_engine: 'auto' } }).catch(() => {})
       await app.close()
