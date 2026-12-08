@@ -34,8 +34,10 @@ would have to override each of those.
 - **It points at an anchor and follows it.** The anchor is an element that draws
   the card's subject, such as the draft range on the timeline. Floating UI's
   `@floating-ui/react-dom`, the engine under Base UI's popups, places the card
-  beside it. It flips and shifts the card to keep it inside a boundary the
-  consumer names (the timeline panel), and moves the card when the anchor moves.
+  beside it. It flips and shifts the card to keep it, side to side, inside
+  a boundary the consumer names (the timeline panel), and top to bottom inside
+  the window, since a timeline panel is often shorter than the card. It moves
+  the card when the anchor moves.
   With no anchor on screen, the card waits centred above the status bar.
 - **Dragging detaches it.** A press on bare surface that travels past the
   marquee's 3 px threshold drags the card; controls inside keep their presses.

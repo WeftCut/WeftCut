@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { autoUpdate, flip, offset, shift, useFloating, type Placement, type ReferenceType } from "@floating-ui/react-dom";
+import { autoUpdate, flip, offset, shift, useFloating, type Placement, type Rect, type ReferenceType } from "@floating-ui/react-dom";
 import { useTranslation } from "react-i18next";
 import { PinIcon, XIcon } from "lucide-react";
 import { AppIcon } from "@/components/AppIcon";
@@ -88,9 +88,10 @@ export interface AppFloatProps {
   /// What the card points at and follows. Null when nothing on screen stands
   /// for its subject (no timeline shows it): the card waits at the window's foot.
   anchor: Element | null;
-  /// What a following card stays inside: the panel holding the anchor, so a
-  /// card whose anchor scrolled away waits at that panel's edge instead of
-  /// over a neighbour. Defaults to the window.
+  /// What a following card stays inside side to side: the panel holding the
+  /// anchor, so a card whose anchor scrolled away waits at that panel's edge
+  /// instead of over a neighbour. Top to bottom it keeps to the window, since a
+  /// timeline panel is often shorter than the card. Defaults to the window.
   boundary?: Element | null | undefined;
   placement?: Placement | undefined;
   /// A new value puts a dragged card back on its anchor: its owner picked a
@@ -124,15 +125,20 @@ export function AppFloat({
   const drag = useRef<{ pointerId: number; fromX: number; fromY: number; left: number; top: number; moved: boolean } | null>(null);
 
   const following = detached === null && anchor !== null;
-  const bounds = boundary ?? undefined;
+  // Read on each placement: the panel moves and resizes with the dock.
+  const bounds = (): Rect | undefined => {
+    if (!boundary) return undefined;
+    const r = boundary.getBoundingClientRect();
+    return { x: r.left, y: 0, width: r.width, height: window.innerHeight };
+  };
   const { refs, floatingStyles, isPositioned } = useFloating({
     strategy: "fixed",
     placement,
     elements: { reference: following ? anchor : null },
     middleware: [
       offset(ANCHOR_GAP_PX),
-      flip({ boundary: bounds, padding: EDGE_PX }),
-      shift({ boundary: bounds, padding: EDGE_PX, crossAxis: true }),
+      flip(() => ({ boundary: bounds(), padding: EDGE_PX })),
+      shift(() => ({ boundary: bounds(), padding: EDGE_PX, crossAxis: true })),
     ],
     whileElementsMounted: followAnchor,
   });
