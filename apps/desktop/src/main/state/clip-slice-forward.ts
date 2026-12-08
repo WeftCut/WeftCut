@@ -1,6 +1,7 @@
 import type { Layer, MediaItem, Project } from './model'
 import { eachLayer } from './model'
 import { playsNoSoundError, resolvePauseSubject } from './pauseSubject'
+import { missingDerivativeState } from './derivative-jobs'
 
 /** MCP clip compute tools whose Rust handler takes one layer + its MediaItem
  *  (the `resolve_clip_audio_source` / `resolve_clip_video_source` inputs) as an
@@ -122,6 +123,10 @@ export function resolvePauseComputeArgs(
     layer: subject,
     media: mediaId ? snapshot.media_pool[mediaId] ?? null : null,
     peaks_path: peaksPathFor(subject.id),
+    // Read by Rust only when the peaks file is missing: start the waveform job
+    // then, unless one is running or has failed. A failed one stays failed for
+    // the refusal to report; restarting it per retry would loop on a bad source.
+    start_waveform_job: mediaId !== null && missingDerivativeState(mediaId, 'waveform') === 'pending',
   }
 }
 

@@ -649,4 +649,32 @@ describe("PausesSection", () => {
     act(() => fire({ payload: { media_id: "m-1", kind: "waveform" } }));
     await waitFor(() => expect(mocks.detectPauses).toHaveBeenCalledTimes(2));
   });
+
+  // A failed job ends the wait as a finished one does: nothing else is coming,
+  // and the re-ask is answered with the failure and its reason.
+  it("stops waiting once the waveform job for its own media fails", async () => {
+    let failed = false;
+    mocks.detectPauses.mockImplementation(async () => {
+      throw ipcError(failed
+        ? "waveform failed for media m-1: ffmpeg exited with 1 — waiting will not make it; fix the cause, then call import_media with the same file to run the job again"
+        : "waveform not generated yet for media m-1 — the import's background jobs are still generating it; retry in a few seconds");
+    });
+    const audio = audioLayer("a-1", "m-1");
+    seed([audio]);
+    await open(audio);
+    await waitFor(() => expect(screen.getByText("Waiting for the waveform…")).toBeTruthy());
+    const fire = (event: string, payload: { media_id: string; kind: string; error?: string }) => {
+      for (const [name, handler] of mocks.listen.mock.calls) if (name === event) handler({ payload });
+    };
+    // Another source's failure, and another job's on this one: neither ends it.
+    act(() => fire("media:job_error", { media_id: "m-2", kind: "waveform", error: "x" }));
+    act(() => fire("media:job_error", { media_id: "m-1", kind: "proxy", error: "x" }));
+    await act(async () => { vi.runOnlyPendingTimers(); });
+    expect(mocks.detectPauses).toHaveBeenCalledTimes(1);
+
+    failed = true;
+    act(() => fire("media:job_error", { media_id: "m-1", kind: "waveform", error: "ffmpeg exited with 1" }));
+    await waitFor(() => expect(screen.getByTestId("pauses-error").textContent).toContain("waveform failed"));
+    expect(screen.queryByText("Waiting for the waveform…")).toBeNull();
+  });
 });

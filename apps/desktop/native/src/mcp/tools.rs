@@ -216,6 +216,15 @@ pub(super) struct DetectPausesArgs {
     #[serde(default)]
     #[schemars(skip)]
     pub peaks_path: Option<String>,
+    /// Injected by the host: no waveform job has run for this media since its
+    /// peaks file went missing (never made, or swept), so a refusal here would
+    /// wait on a job nobody started. The host decides because only it keeps the
+    /// job events (`main/state/derivative-jobs.ts`); a job that is running or
+    /// has failed is not started again, or a failing source would respawn one
+    /// per retry.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub start_waveform_job: bool,
 }
 
 /// One pause, timeline-absolute and clipped to the layer's span.
@@ -336,6 +345,17 @@ pub(super) async fn detect_pauses(
             let raw = b.cache.waveform(&media.file_hash_blake3);
             crate::cache::touch_if_stale(&raw);
             if !cached_ok(&raw) {
+                // The same producer the timeline's waveform readers queue on a
+                // miss (`commands::media::recover_derivative_read`), shared
+                // with any run already in flight.
+                if args.start_waveform_job && !media.file_hash_blake3.starts_with("pending-") {
+                    jobs::enqueue_waveform(
+                        b.events.clone(),
+                        b.log_slot.clone(),
+                        b.cache.snapshot(),
+                        media.clone(),
+                    );
+                }
                 let (message, data) =
                     super::wire::derivative_not_ready(&media_id.to_string(), "waveform", "");
                 return Err(McpToolError::invalid_request(message, Some(data)));
@@ -1249,6 +1269,7 @@ mod tests {
                 layer: Some(layer),
                 media: None,
                 peaks_path: None,
+                start_waveform_job: false,
             },
         )
         .await
@@ -1275,6 +1296,7 @@ mod tests {
                 layer: Some(layer),
                 media: Some(audio_media("no-such-waveform")),
                 peaks_path: None,
+                start_waveform_job: false,
             }
         };
         let err = detect_pauses(&b, call(None, Some(PAUSE_BRIDGE_US)))
@@ -1332,6 +1354,7 @@ mod tests {
                 layer: Some(layer),
                 media: Some(audio_media("raw-waveform-never-built")),
                 peaks_path: Some(fx_peaks.to_string_lossy().into_owned()),
+                start_waveform_job: false,
             },
         )
         .await
@@ -1363,6 +1386,7 @@ mod tests {
                 layer: Some(layer),
                 media: Some(audio_media("raw-waveform-never-built")),
                 peaks_path: Some(dir.join("missing.v4.peaks").to_string_lossy().into_owned()),
+                start_waveform_job: false,
             },
         )
         .await
@@ -1374,6 +1398,56 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A refusal the host marks as waiting on no job starts the waveform job,
+    /// so the wait it reports has something to end it: the waveform job for
+    /// that media starts, and its completion or failure follows.
+    #[cfg(feature = "jobs")]
+    #[tokio::test]
+    async fn detect_pauses_starts_the_waveform_job_it_would_wait_for() {
+        let sink = std::sync::Arc::new(crate::events::VecEventSink::new());
+        let b = Backend::new_for_test_with_sink(sink.clone());
+        b.init().await.unwrap();
+        let layer = audio_layer(0, 2_000_000);
+        let media = audio_media("waveform-swept-from-cache");
+        let media_id = media.id.to_string();
+        let err = detect_pauses(
+            &b,
+            DetectPausesArgs {
+                layer_id: layer.id.to_string(),
+                threshold_db: None,
+                min_pause_us: None,
+                layer: Some(layer),
+                media: Some(media),
+                peaks_path: None,
+                start_waveform_job: true,
+            },
+        )
+        .await
+        .expect_err("no peaks file yet");
+        assert!(
+            err.message.starts_with("waveform not generated yet"),
+            "{}",
+            err.message
+        );
+
+        // Starting is the claim, not how fast: the limit only ends a wait for
+        // an event that is not coming.
+        let waveform_job_for_media = || {
+            sink.events.lock().unwrap().iter().any(|(name, payload)| {
+                (name == jobs::EVENT_STARTED || name == jobs::EVENT_ERROR)
+                    && payload["kind"] == "waveform"
+                    && payload["media_id"] == media_id.as_str()
+            })
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while !waveform_job_for_media() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("a refusal that waits on no job must start the waveform job");
     }
 
     /// Probe M1: a clip at timeline 30 s playing source from 10 s. The shot
