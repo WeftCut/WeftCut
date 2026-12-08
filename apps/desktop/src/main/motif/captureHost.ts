@@ -84,6 +84,8 @@ export class CaptureHost implements PooledHost {
   /// committed since it was shown.
   private firstStepAt: number | null = null
   private stepped = false
+  /// Whether the host has delivered a witnessed paint for the version shown.
+  private painted = false
   private lastSize: { width: number; height: number }
   private retiredFlag = false
   /// Paints still to arrive for frames already rendered (ADR 0159). Settled
@@ -227,7 +229,7 @@ export class CaptureHost implements PooledHost {
           'Runtime.evaluate',
           { expression: `window.__motifShellFit(${width}, ${height}, ${rows})`, returnByValue: true },
           MOTIF_DEADLINES.captureCommandMs,
-          this.stepped ? 'fit Motif shell' : 'fit Motif shell (first frame)',
+          this.painted ? 'fit Motif shell' : 'fit Motif shell (first frame)',
         )
         if (fit?.exceptionDetails) throw new Error('capture host shell fit failed: ' + JSON.stringify(fit.exceptionDetails))
         this.lastSize = { width, height }
@@ -247,8 +249,7 @@ export class CaptureHost implements PooledHost {
    * inside the lease. Throws `HostRenderError`. */
   async render<T>(step: RenderStep, output: (frame: MotifOsrFrame) => Promise<T>): Promise<Rendered<T>> {
     const { props, meta } = step
-    const firstFrame = !this.stepped
-    const frameDeadlineMs = firstFrame ? MOTIF_DEADLINES.captureLoadMs : MOTIF_DEADLINES.captureCommandMs
+    const firstFrame = !this.painted
     let ev: any
     let phase = '__motifSetup'
     let lease: ReturnType<OffscreenFrames['expect']> | null = null
@@ -262,12 +263,13 @@ export class CaptureHost implements PooledHost {
       if (setup?.exceptionDetails) ev = setup
       else {
         phase = '__motifRender'
-        lease = this.frames.expect(step.width, step.height, { timeoutMs: frameDeadlineMs, firstFrame })
+        lease = this.frames.expect(step.width, step.height, { firstFrame })
+        void lease.frame.then(() => { this.painted = true }, () => {})
         const expr = `window.__motifRender(${JSON.stringify(step.tSec)}, ${JSON.stringify(props)}, ${JSON.stringify({ ...meta, frameId: lease.id })})`
         ev = await this.env.timed('renderMs', () => this.send(
           'Runtime.evaluate',
           { expression: expr, awaitPromise: true, returnByValue: true },
-          frameDeadlineMs,
+          MOTIF_DEADLINES.captureCommandMs,
           firstFrame ? 'render (first frame)' : 'render',
         ))
         if (!this.stepped && !ev?.exceptionDetails && this.firstStepAt !== null) {
@@ -350,6 +352,7 @@ export class CaptureHost implements PooledHost {
     this.pin = pin
     this.currentKey = key
     this.stepped = false
+    this.painted = false
     this.firstStepAt = null
     return true
   }
@@ -387,7 +390,7 @@ export class CaptureHost implements PooledHost {
         'Runtime.evaluate',
         { expression: probe, returnByValue: true },
         MOTIF_DEADLINES.captureCommandMs,
-        this.stepped ? 'ready probe' : 'ready probe (first frame)',
+        this.painted ? 'ready probe' : 'ready probe (first frame)',
       )
       const state: unknown = r?.result?.value
       if (state === 'ready') { this.readyFor = true; return }
