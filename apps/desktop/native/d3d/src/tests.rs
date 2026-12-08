@@ -12,6 +12,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::IDXGIKeyedMutex;
 use windows::Win32::System::Threading::GetCurrentProcess;
 
+use super::test_support::skip_without_hardware;
 use super::*;
 
 #[test]
@@ -104,7 +105,7 @@ fn open_elsewhere(
 #[test]
 fn a_held_key_locks_out_the_other_side_until_its_guard_drops() {
     let (Some(owner), Some(other)) = (hardware_device(), hardware_device()) else {
-        eprintln!("skipping: no hardware D3D11 device on this host");
+        skip_without_hardware("hardware D3D11 device");
         return;
     };
     // SAFETY: both devices live on this thread for the whole test.
@@ -133,7 +134,7 @@ fn a_held_key_locks_out_the_other_side_until_its_guard_drops() {
 #[test]
 fn dropping_a_shared_texture_closes_its_handle() {
     let Some(device) = hardware_device() else {
-        eprintln!("skipping: no hardware D3D11 device on this host");
+        skip_without_hardware("hardware D3D11 device");
         return;
     };
     // SAFETY: the device lives on this thread for the whole test.

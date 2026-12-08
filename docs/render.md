@@ -276,6 +276,11 @@ applies them, so preview and export play the same frames:
   away);
 - `Typewriter` reveals one character per 40 ms over at most half the layer.
 
+Both limits follow the layer's own length, so a trim, or a cut that leaves a
+piece under 1.2 s (under twice the reveal for `Typewriter`), shortens the
+preset that piece keeps. A 3 s title cut at 1 s enters over 333 ms instead of
+400 ms. The preset scales to the piece it plays on; Review marks the change.
+
 Set through `update_layer_params` (`null` clears). The properties panel does
 not expose them.
 

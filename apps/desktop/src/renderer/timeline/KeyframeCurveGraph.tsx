@@ -22,6 +22,7 @@ import {
 import { useNumberTrackPreview } from "../keyframe/easingPreviewStore";
 import { setTangent } from "../keyframe/edits";
 import { useKeyframeDrag } from "../keyframe/useKeyframeDrag";
+import { usePointerGesture } from "../hooks/usePointerGesture";
 import {
   handleDragToCoeff, keyInSpan, samplesToPolyline, segmentHandles, timeToXPx, valueToY, visibleCurve,
   type CurveGeom, type Seg,
@@ -85,9 +86,7 @@ export function KeyframeCurveGraph({
   const svgRef = useRef<SVGSVGElement>(null);
   const beginKeyframeDrag = useKeyframeDrag();
   const selectKey = useSelectKeyframe();
-  const teardownRef = useRef<(() => void) | null>(null);
-
-  useEffect(() => () => teardownRef.current?.(), []);
+  const beginGesture = usePointerGesture();
 
   const keys = track.value;
 
@@ -180,15 +179,16 @@ export function KeyframeCurveGraph({
       const next = setTangent(base, kfId, side, nextXY);
       if (next.mode === "Keyframed") setDrag({ baseKeys, track: next });
     };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      teardownRef.current = null;
-      if (nextXY) onSetTangent(kfId, side, nextXY);
-    };
-    teardownRef.current = up;
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    beginGesture(e.pointerId, {
+      move,
+      release: () => {
+        if (nextXY) onSetTangent(kfId, side, nextXY);
+      },
+      // Escape, a lost pointer or window, or unmount: the curve goes back to
+      // what the press found (a prior commit's preview, if still in flight)
+      // and nothing is written.
+      cancel: () => setDrag(drag),
+    });
   }
 
   /// A dot press hands the gesture to the shared drag: it moves the whole

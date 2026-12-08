@@ -383,8 +383,10 @@ for (const cancelWith of ["pointercancel", "Escape", "blade tool"] as const) {
       await expect(guide).toHaveAttribute("data-snap-boundary-us", "3000000");
       switch (cancelWith) {
         case "pointercancel":
+          // Chromium's mouse is pointer 1, and the drag belongs to the pointer
+          // that pressed: a cancel naming any other one is not this drag's.
           await page.evaluate(() => window.dispatchEvent(
-            new PointerEvent("pointercancel", { bubbles: true, pointerType: "mouse" }),
+            new PointerEvent("pointercancel", { bubbles: true, pointerType: "mouse", pointerId: 1 }),
           ));
           break;
         case "Escape":

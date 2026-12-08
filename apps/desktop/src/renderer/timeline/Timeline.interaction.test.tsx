@@ -12,9 +12,11 @@ import {
   createEvent,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
+import { useShortcuts } from "../shortcuts/useShortcuts";
 import "../i18n"; // initialize i18next so t(key) resolves in chrome
 import type {
   AnimTrack,
@@ -802,6 +804,30 @@ describe("Timeline seek/selection coupling", () => {
       33_333,
       false,
     );
+  });
+
+  // The press that abandons a clip drag does only that: the app's own Escape
+  // (here, restoring a maximized panel) waits for the next one.
+  it("spends the Escape that abandons a clip drag", () => {
+    useAppSettingsStore.setState((s) => ({
+      settings: { ...s.settings, tail_snap_enabled: false },
+    }));
+    const restore = vi.fn();
+    renderHook(() => useShortcuts({ handlers: { restoreMaximizedPanel: restore } }));
+    const { getByText } = renderTimeline({ selectedLayerId: layer.id });
+    const block = getByText("Clip A").closest(".timeline-layer") as HTMLElement;
+    fireEvent.pointerDown(block, { button: 0, clientX: 80, clientY: 30 });
+    fireEvent.pointerMove(window, { clientX: 83, clientY: 30 });
+    expect(useLayerDragStore.getState().drag).not.toBeNull();
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(useLayerDragStore.getState().drag, "Escape abandons the drag").toBeNull();
+    expect(restore, "the abandoning Escape reaches no other handler").not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { clientX: 83, clientY: 30 });
+    expect(ipcMocks.moveLayer).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(restore, "with no drag live, Escape is the app's again").toHaveBeenCalledOnce();
   });
 
   // -------- Cross-track hit-testing --------

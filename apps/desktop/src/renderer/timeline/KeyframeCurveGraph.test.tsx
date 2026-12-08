@@ -201,6 +201,32 @@ describe("KeyframeCurveGraph — tangent handles", () => {
     fireEvent.pointerUp(window);
   });
 
+  it.each(["Escape", "pointercancel", "blur"])(
+    "abandons a handle drag on %s: the curve goes back and the release writes nothing",
+    (ending) => {
+      const auto: Keyframed = {
+        ...track,
+        value: [
+          { ...track.value[0]!, out: { ...track.value[0]!.out, mode: "Auto" } },
+          track.value[1]!,
+        ],
+      };
+      const onSetTangent = vi.fn();
+      const { container } = renderGraph({ track: auto, onSetTangent });
+      fireEvent.pointerDown(handles(container)[0]!, { button: 0, clientX: 20, clientY: 40 });
+      fireEvent.pointerMove(window, { clientX: 30, clientY: 35 });
+      expect(handles(container)[0]!.getAttribute("data-mode")).toBe("Free");
+
+      if (ending === "Escape") fireEvent.keyDown(document.body, { key: "Escape" });
+      else if (ending === "blur") fireEvent.blur(window);
+      else fireEvent.pointerCancel(window);
+      expect(handles(container)[0]!.getAttribute("data-mode"), "the preview is dropped").toBe("Auto");
+
+      fireEvent.pointerUp(window);
+      expect(onSetTangent, "an abandoned handle drag commits nothing").not.toHaveBeenCalled();
+    },
+  );
+
   it("greys an Auto side and leaves a Free side accented", () => {
     const auto: Keyframed = {
       ...track,

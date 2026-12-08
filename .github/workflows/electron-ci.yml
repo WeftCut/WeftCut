@@ -1285,9 +1285,12 @@ jobs:
           cargo test -p weftcut-eval --manifest-path native/Cargo.toml
           cargo test -p weftcut-conversion --manifest-path native/Cargo.toml
           cargo test -p weftcut-reaper --manifest-path native/Cargo.toml
-          # weftcut-d3d compiles to an empty crate off Windows.
+          # weftcut-d3d compiles to an empty crate off Windows. The runner has
+          # no GPU, so its device tests pass by skipping: --show-output prints
+          # their "skipping: no ..." lines, here and in native-decode's run
+          # below. docs/agents/testing.md § Hardware run before a release.
           if [ "$RUNNER_OS" = "Windows" ]; then
-            cargo test -p weftcut-d3d --manifest-path native/Cargo.toml
+            cargo test -p weftcut-d3d --manifest-path native/Cargo.toml -- --show-output
           fi
           # The production feature union is the crate `default` (jobs/export/mcp/
           # speech — see native/Cargo.toml; motifs migrated to TS and is NOT a Cargo
@@ -1308,7 +1311,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             FFMPEG_DIR="$(cygpath -m "$PWD")/resources/ffmpeg-lgpl/win" \
             LIBCLANG_PATH="C:\\Program Files\\LLVM\\bin" \
-            cargo test --manifest-path native/decode/Cargo.toml --features test-noop
+            cargo test --manifest-path native/decode/Cargo.toml --features test-noop -- --show-output
           elif [ "$RUNNER_OS" = "Linux" ]; then
             FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
             LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib" \
