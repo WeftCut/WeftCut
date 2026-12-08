@@ -352,6 +352,9 @@ interface ActiveClip {
   /// no-flash source swap keeps the old pixels until the new source binds.
   boundFramePtsUs: number | null;
   boundFrameDurationUs: number | null;
+  /// The held frame is its stream's last (`FrameRing.markStreamEnd`): the
+  /// picture for every later time, so it has no expiry.
+  boundFrameFinal: boolean;
   boundFrameSourceKey: string | null;
   /// Which ingest path produced the pixels currently bound to `sprite` —
   /// `"p10"` (TenBitIngest), `"nv12"` (Nv12Ingest) or `"browser"` (the
@@ -1346,6 +1349,7 @@ export class CompositionNode {
       boundFrameTargetUs: null,
       boundFramePtsUs: null,
       boundFrameDurationUs: null,
+      boundFrameFinal: false,
       boundFrameSourceKey: null,
       boundFrameKind: null,
       loggedNull: false,
@@ -1542,13 +1546,16 @@ export class CompositionNode {
     if (this.host.mode === "preview" && this.host.playing() && !this.host.scrubbing()) {
       const pts = selected?.ptsUs ?? clip.boundFramePtsUs;
       const duration = selected?.durationUs ?? clip.boundFrameDurationUs;
+      const isLast = selected ? selected.final === true : clip.boundFrameFinal;
       const groupRate = approximateTime(this.clock.rate);
       const sourceRate = groupRate * layerRateNumber(params);
       const rootUs = approximateTime(this.clock.origin) + tUs / groupRate;
       const startUs = pts === null ? null : rootUs + (pts - srcTUs) / sourceRate;
-      // Unknown durations and EOS holds have no reliable expiry; keep them
-      // explicit instead of manufacturing a zero-lag sample.
-      const endUs = startUs === null || !duration || (media?.duration_us != null && srcTUs >= media.duration_us)
+      // Unknown durations and the stream's last frame have no reliable expiry;
+      // keep them explicit instead of manufacturing a zero-lag sample. The
+      // last frame is the producer's report, not the media's duration: a file
+      // whose audio outlasts its video is longer than its last frame.
+      const endUs = startUs === null || !duration || isLast
         ? null : startUs + duration / sourceRate;
       this.host.noteFrameTiming?.(startUs, endUs);
     }
@@ -1578,6 +1585,7 @@ export class CompositionNode {
       clip.boundFramePtsUs = selected.ptsUs;
       clip.boundFrameTargetUs = srcTUs;
       clip.boundFrameDurationUs = selected.durationUs;
+      clip.boundFrameFinal = selected.final === true;
       clip.boundFrameSourceKey = clip.builtFromKey;
       if (this.host.mode === 'preview') this.host.noteImportFrame?.(clip.mediaId, clip.builtFromKey.split(':', 1)[0] ?? 'unknown');
     } else {
