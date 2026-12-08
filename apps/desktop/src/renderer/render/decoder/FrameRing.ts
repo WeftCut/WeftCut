@@ -44,6 +44,14 @@ const DEFAULT_LOOKBEHIND_US = 500_000;
 /// anchor an earlier frame may stand in for a time (`lookup`).
 const CLAMP_TO_FIRST_GAP_US = 100_000;
 
+/// The frame at `ptsUs` lasting `durationUs` ends at or before `tUs`: a walk
+/// toward `tUs` passes it without delivering it. Twin of `frame_ends_by` in
+/// `native/decode/src/media_time.rs`, which every native lane's walk uses;
+/// the two must agree on which frames a request skips.
+function frameEndsBy(ptsUs: number, durationUs: number, tUs: number): boolean {
+  return ptsUs + Math.max(durationUs, 1) <= tUs;
+}
+
 interface RingEntry {
   ptsUs: number;
   durationUs: number;
@@ -151,6 +159,10 @@ export class FrameRing {
   /// not the entry reference on purpose: holding the reference would keep one
   /// evicted entry (and its closed frame) alive past its eviction.
   private lastServedPtsUs: number | null = null;
+  /// Targets the producer was asked for while the ring did not cover them
+  /// (`noteRequest`), ascending. Each marks where a walk may have skipped
+  /// frames, so `intervalEnd` does not stretch an entry across it.
+  private uncoveredTargetsUs: number[] = [];
 
   constructor(init: FrameRingInit = {}) {
     this.lookaheadUs = init.lookaheadUs ?? DEFAULT_LOOKAHEAD_US;
@@ -235,6 +247,34 @@ export class FrameRing {
         break;
       }
     }
+    // A target can separate two entries only when one ends by it. None does
+    // when the target is at or before the first entry, and one that does at
+    // or behind the window's back edge is evicted once a newer frame is held.
+    // Pruning on the window too bounds the list while nothing is evicted: past
+    // the end of a stream every tick requests a new uncovered target.
+    const cutoffUs = Math.max(this.anchorUs - this.lookbehindUs, this.entries[0]?.ptsUs ?? -Infinity);
+    const kept = this.uncoveredTargetsUs.findIndex((t) => t > cutoffUs);
+    this.uncoveredTargetsUs.splice(0, kept === -1 ? this.uncoveredTargetsUs.length : kept);
+  }
+
+  /// The producer is being asked for `tUs`. When the ring does not cover it,
+  /// the producer's walk starts at the frame covering `tUs` and passes every
+  /// frame that ends by it (`frameEndsBy`), so what it delivers may sit after a
+  /// hole in the ring; the target is kept so `intervalEnd` does not bridge one.
+  /// Call before every request to the producer.
+  noteRequest(tUs: number): void {
+    if (this.containsPts(tUs)) return;
+    const at = this.uncoveredTargetsUs.findIndex((t) => t >= tUs);
+    if (at === -1) this.uncoveredTargetsUs.push(tUs);
+    else if (this.uncoveredTargetsUs[at] !== tUs) this.uncoveredTargetsUs.splice(at, 0, tUs);
+  }
+
+  /// Whether a walk toward a noted target passed `e` but not `next`, so frames
+  /// between them may never have been delivered.
+  private walkSkippedBetween(e: RingEntry, next: RingEntry): boolean {
+    return this.uncoveredTargetsUs.some(
+      (t) => frameEndsBy(e.ptsUs, e.durationUs, t) && !frameEndsBy(next.ptsUs, next.durationUs, t),
+    );
   }
 
   /// Whether a frame at `tUs` is *needed* given the current anchor +
@@ -465,6 +505,7 @@ export class FrameRing {
       if (!e.served) this._fate.flushedUnserved += 1;
     }
     this.entries = [];
+    this.uncoveredTargetsUs = [];
     this._retainedBytes = 0;
     cacheBudget.release(this);
     // A flushed ring can re-push the same PTS, and the compositor painting it
@@ -494,10 +535,7 @@ export class FrameRing {
   /// a backward seek requires a reset (target not cached) or can
   /// rely on existing decoded frames.
   ///
-  /// Effective duration: the next entry's PTS bounds this entry's
-  /// interval when one exists; otherwise we fall back to the
-  /// recorded `durationUs`. This avoids depending on
-  /// `VideoFrame.duration` (which WebCodecs allows to be null).
+  /// Effective duration: see `intervalEnd`.
   containsPts(tUs: number): boolean {
     if (this.entries.length === 0) return false;
     const idx = this.findLatestAtOrBefore(tUs);
@@ -508,15 +546,19 @@ export class FrameRing {
   }
 
   /// End of the presentation interval of the entry at `idx`, as `containsPts`
-  /// defines it.
+  /// defines it. The next entry's PTS bounds it, not the recorded duration:
+  /// `VideoFrame.duration` may be null, and a spill cadence ships frames that
+  /// last one frame two frames apart. That bridge holds only while the two
+  /// entries came from one walk. Where a walk toward a noted target skipped
+  /// what lies between them (`walkSkippedBetween`), a known duration bounds
+  /// the interval instead, so the hole reads as uncovered and gets requested.
   private intervalEnd(idx: number): number {
     const e = this.entries[idx]!;
     const next = this.entries[idx + 1];
-    return next
-      ? next.ptsUs
-      : e.durationUs > 0
-        ? e.ptsUs + e.durationUs
-        : e.ptsUs + 1;
+    const ownEnd = e.durationUs > 0 ? e.ptsUs + e.durationUs : e.ptsUs + 1;
+    if (!next) return ownEnd;
+    if (e.durationUs <= 0 || !this.walkSkippedBetween(e, next)) return next.ptsUs;
+    return Math.min(ownEnd, next.ptsUs);
   }
 
   /// Index of the latest entry with `ptsUs <= tUs`, or 0 if `tUs`
