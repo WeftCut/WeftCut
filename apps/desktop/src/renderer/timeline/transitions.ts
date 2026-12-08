@@ -18,9 +18,12 @@ import {
   carriedCrossfadeRoomFrames,
   carriedCrossfadeTailRoomFrames,
   roomForWindowUs,
+  tailRoomFrames,
   windowRoomFrames,
 } from "../../shared/transitionRoom";
 import { soundPartner } from "../../shared/soundPartner";
+import { layerRateNumber, sourceOut } from "../layerTiming";
+import { approximateTime } from "../timeMapping";
 
 const US_PER_SEC = 1_000_000;
 
@@ -285,7 +288,8 @@ export interface TrackTransitionChip {
   /// crossfade at the cut, which follows the window (ADR 0177), runs out of
   /// room: the left edge moves the incoming sound with B
   /// (`carriedCrossfadeRoomFrames`), the right edge the outgoing sound's end
-  /// with A's (`carriedCrossfadeTailRoomFrames`) — the bound
+  /// with A's, into the incoming sound's room and the outgoing sound's own
+  /// media tail (`carriedCrossfadeTailRoomFrames`) — the bounds
   /// `update_transition` refuses past. Infinite with no such crossfade.
   soundRoomFrames: { left: number; right: number };
 }
@@ -293,14 +297,17 @@ export interface TrackTransitionChip {
 /// Chips whose BOTH participants live on `track`, one of `comp`'s tracks
 /// (possibly with its layers at their drag landings). Reconcile guarantees the
 /// invariant at the commit seam; a mid-refresh mismatch simply drops the chip
-/// for a frame instead of drawing it detached.
+/// for a frame instead of drawing it detached. `mediaDurationUs` looks up a
+/// media item's duration, for the outgoing sound's tail.
 export function transitionChipsForTrack(
   track: TrackSummary,
   comp: CutGateComposition,
+  mediaDurationUs: (mediaId: string) => number | null | undefined,
 ): TrackTransitionChip[] {
   const { transitions } = comp;
   if (transitions.length === 0) return [];
   const frameOf = (tUs: number) => frameIndexRound(tUs, comp.fps_num, comp.fps_den);
+  const frameFloor = (tUs: number) => frameIndexFloor(tUs, comp.fps_num, comp.fps_den);
   const out: TrackTransitionChip[] = [];
   for (const tr of transitions) {
     const toLayer = track.layers.find((l) => l.id === tr.to_layer);
@@ -319,7 +326,17 @@ export function transitionChipsForTrack(
       soundRoomFrames: sound
         ? {
             left: carriedCrossfadeRoomFrames(transitions, sound, frameOf),
-            right: carriedCrossfadeTailRoomFrames(transitions, sound, frameOf),
+            right: carriedCrossfadeTailRoomFrames(
+              transitions,
+              sound,
+              frameOf,
+              tailRoomFrames(
+                sound.from.t_end_us,
+                layerTailHandleUs(sound.from, mediaDurationUs),
+                frameOf,
+                frameFloor,
+              ),
+            ),
           }
         : { left: Infinity, right: Infinity },
     });
@@ -347,6 +364,22 @@ export function transitionTailHandleUs(
   if (kind !== "VideoClip" && kind !== "Audio") return Infinity;
   if (mediaDurationUs === null || mediaDurationUs === undefined) return Infinity;
   return Math.max(mediaDurationUs - srcOutUs, 0);
+}
+
+/// `layer`'s tail handle in timeline µs: `transitionTailHandleUs` at its
+/// source out, over its rate. `mediaDurationUs` looks up a media item's
+/// duration.
+export function layerTailHandleUs(
+  layer: LayerSummary,
+  mediaDurationUs: (mediaId: string) => number | null | undefined,
+): number {
+  const params = layer.params;
+  if (params.kind !== "VideoClip" && params.kind !== "Audio") return Infinity;
+  return transitionTailHandleUs(
+    params.kind,
+    approximateTime(sourceOut(layer)),
+    mediaDurationUs(params.media_id),
+  ) / layerRateNumber(params);
 }
 
 /// Left edge = B's timeline start; A.end is pinned. Snap the DESTINATION to
@@ -406,7 +439,8 @@ export function transitionLeftEdgeClampUs(args: {
 /// canonical grid because the tail is raw media µs, not a boundary; B.end is
 /// already a boundary. `soundRoomFrames` is the chip's
 /// `soundRoomFrames.right`: A's linked sound borrows the same frames, so R
-/// moves right no further than the sound crossfade at the cut can grow.
+/// moves right no further than the sound crossfade at the cut can grow nor
+/// than that sound's own media reaches.
 export function transitionRightEdgeClampUs(args: {
   targetUs: number;
   bStartUs: number;

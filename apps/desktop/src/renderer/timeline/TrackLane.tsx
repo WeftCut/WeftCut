@@ -14,6 +14,7 @@ import {
   type LinkTab,
 } from "./geometry";
 import { formatTimecode } from "../frames";
+import { useProjectStore } from "../state/projectStore";
 import { TransitionChip } from "./TransitionChip";
 import {
   transitionChipsForTrack,
@@ -249,17 +250,22 @@ export function TrackLane({
 
   // A transition travels with its participants, including the pending commit
   // bridge. Use the same landings as the clip bodies; playback never drives it.
+  const mediaById = useProjectStore((s) => s.mediaById);
   const transitionChips = useMemo(() => {
     const landings = dragState?.duplicate ? null : dragState?.movePlacements;
     const layers = renderedLayers.map((layer) => {
       const landing = landings?.get(layer.id);
       return landing ? { ...layer, t_start_us: landing.tStartUs, t_end_us: landing.tEndUs } : layer;
     });
-    return transitionChipsForTrack({ ...track, layers }, comp).filter((chip) =>
+    return transitionChipsForTrack(
+      { ...track, layers },
+      comp,
+      (id) => mediaById.get(id)?.duration_us,
+    ).filter((chip) =>
       Math.min(chip.fromLayer.t_end_us, chip.toLayer.t_end_us) -
         Math.max(chip.fromLayer.t_start_us, chip.toLayer.t_start_us) === chip.transition.duration_us,
     );
-  }, [track, comp, renderedLayers, dragState]);
+  }, [track, comp, renderedLayers, dragState, mediaById]);
 
   // One in-flight clone ghost per duplicate subject landing on THIS lane: the
   // dragged seed follows the pointer's lane, every other member stays on its
