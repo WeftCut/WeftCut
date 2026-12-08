@@ -304,9 +304,11 @@
        a dead button, or as a backdrop that will not dismiss because the drag
        it started resized the dock instead. Ordered as they stack when open
        together. A dialog's popup is its backdrop +1, and a dialog opened
-       from a dialog takes the next pair up. */
+       from a dialog takes the next pair up. A floating card is under every
+       dialog: a dialog that holds the user covers the cards it interrupts. */
     --layer-log-console: 100;
     --layer-status-panel: 101;
+    --layer-float: 105;
     --layer-dialog: 110;
     --layer-menu: 1000;
 

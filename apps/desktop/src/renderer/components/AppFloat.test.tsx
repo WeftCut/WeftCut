@@ -1,0 +1,179 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { AppFloat } from "./AppFloat";
+
+// jsdom has no PointerEvent; the card's drag reads only coordinates and button.
+if (typeof window !== "undefined" && !window.PointerEvent) {
+  (window as unknown as Record<string, unknown>).PointerEvent = window.MouseEvent;
+}
+
+afterEach(cleanup);
+
+function renderFloat(props: { onClose?: () => void; placeKey?: string; withAnchor?: boolean } = {}) {
+  const anchor = document.createElement("div");
+  document.body.appendChild(anchor);
+  const view = render(
+    <>
+      <button type="button">Editor</button>
+      <AppFloat
+        title="Card"
+        anchor={props.withAnchor === false ? null : anchor}
+        placeKey={props.placeKey}
+        onClose={props.onClose}
+        data-testid="float"
+      >
+        <textarea aria-label="Text" />
+      </AppFloat>
+    </>,
+  );
+  const card = () => screen.getByTestId("float");
+  const rerender = (next: { placeKey?: string }) =>
+    view.rerender(
+      <>
+        <button type="button">Editor</button>
+        <AppFloat title="Card" anchor={anchor} placeKey={next.placeKey} onClose={props.onClose} data-testid="float">
+          <textarea aria-label="Text" />
+        </AppFloat>
+      </>,
+    );
+  return { card, rerender, unmount: view.unmount };
+}
+
+function dragBy(target: Element, dx: number, dy: number) {
+  fireEvent.pointerDown(target, { button: 0, clientX: 100, clientY: 100 });
+  fireEvent.pointerMove(target, { clientX: 100 + dx, clientY: 100 + dy });
+  fireEvent.pointerUp(target, { clientX: 100 + dx, clientY: 100 + dy });
+}
+
+describe("AppFloat", () => {
+  it("is a non-modal dialog that a press outside leaves open", () => {
+    const onClose = vi.fn();
+    const { card } = renderFloat({ onClose });
+    expect(card().getAttribute("role")).toBe("dialog");
+    expect(card().getAttribute("aria-modal")).toBe("false");
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Editor" }), { button: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "Editor" }));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("owns Escape only while the focus is inside it", () => {
+    const onClose = vi.fn();
+    const windowSaw = vi.fn();
+    window.addEventListener("keydown", windowSaw);
+    try {
+      renderFloat({ onClose });
+      const editor = screen.getByRole("button", { name: "Editor" });
+      editor.focus();
+      fireEvent.keyDown(editor, { key: "Escape" });
+      expect(onClose).not.toHaveBeenCalled();
+      expect(windowSaw).toHaveBeenCalledTimes(1);
+
+      const text = screen.getByLabelText("Text");
+      text.focus();
+      fireEvent.keyDown(text, { key: "Escape" });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(windowSaw).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", windowSaw);
+    }
+  });
+
+  it("leaves the Escape that ends an IME composition to the input method", () => {
+    const onClose = vi.fn();
+    renderFloat({ onClose });
+    const text = screen.getByLabelText("Text");
+    fireEvent.keyDown(text, { key: "Escape", isComposing: true });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("without onClose has no close button and lets Escape pass", () => {
+    const windowSaw = vi.fn();
+    window.addEventListener("keydown", windowSaw);
+    try {
+      renderFloat();
+      expect(screen.queryByLabelText("modal.close")).toBeNull();
+      fireEvent.keyDown(screen.getByLabelText("Text"), { key: "Escape" });
+      expect(windowSaw).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", windowSaw);
+    }
+  });
+
+  it("follows its anchor until its bare surface is dragged, then sits where it was dropped", () => {
+    const { card } = renderFloat({ onClose: () => {} });
+    expect(card().dataset.float).toBe("following");
+    dragBy(card(), 40, 30);
+    expect(card().dataset.float).toBe("detached");
+    // jsdom lays the card out at the origin: it moved by the pointer's travel.
+    expect(card().style.left).toBe("40px");
+    expect(card().style.top).toBe("30px");
+  });
+
+  it("treats a press that barely moves as a click, which focuses the card", () => {
+    const { card } = renderFloat({ onClose: () => {} });
+    dragBy(card(), 1, 1);
+    expect(card().dataset.float).toBe("following");
+    expect(document.activeElement).toBe(card());
+  });
+
+  it("never drags from a control inside it", () => {
+    const { card } = renderFloat({ onClose: () => {} });
+    dragBy(screen.getByLabelText("Text"), 40, 30);
+    dragBy(screen.getByLabelText("modal.close"), 40, 30);
+    expect(card().dataset.float).toBe("following");
+  });
+
+  it("goes back to its anchor from the pin, and when its owner picks a new place", () => {
+    const { card, rerender } = renderFloat({ onClose: () => {}, placeKey: "a" });
+    dragBy(card(), 40, 30);
+    fireEvent.click(screen.getByRole("button", { name: "float.reattach", hidden: true }));
+    expect(card().dataset.float).toBe("following");
+
+    dragBy(card(), 40, 30);
+    rerender({ placeKey: "b" });
+    expect(card().dataset.float).toBe("following");
+  });
+
+  it("offers no pin when it has no anchor to go back to", () => {
+    const { card } = renderFloat({ onClose: () => {}, withAnchor: false });
+    expect(card().dataset.float).toBe("waiting");
+    dragBy(card(), 40, 30);
+    expect(card().dataset.float).toBe("detached");
+    expect(screen.queryByRole("button", { name: "float.reattach", hidden: true })).toBeNull();
+  });
+
+  it("moves by arrow keys when the card itself has the focus, never from its text", () => {
+    const { card } = renderFloat({ onClose: () => {} });
+    fireEvent.keyDown(screen.getByLabelText("Text"), { key: "ArrowRight" });
+    expect(card().dataset.float).toBe("following");
+
+    // jsdom has no layout: the card reports the place its style gives it.
+    const el = card();
+    vi.spyOn(el, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(Number.parseFloat(el.style.left) || 100, Number.parseFloat(el.style.top) || 100, 0, 0),
+    );
+    el.focus();
+    fireEvent.keyDown(el, { key: "ArrowRight" });
+    fireEvent.keyDown(el, { key: "ArrowDown", shiftKey: true });
+    expect(el.dataset.float).toBe("detached");
+    const right = Number.parseFloat(el.style.left) - 100, down = Number.parseFloat(el.style.top) - 100;
+    expect(right).toBeGreaterThan(0);
+    expect(down, "Shift moves further than a plain arrow").toBeGreaterThan(right);
+  });
+
+  it("hands the focus back to where it was when it closes with the focus inside", () => {
+    const editor = document.createElement("button");
+    document.body.appendChild(editor);
+    editor.focus();
+    const { unmount } = render(
+      <AppFloat title="Card" anchor={null} onClose={() => {}}>
+        <textarea aria-label="Text" autoFocus />
+      </AppFloat>,
+    );
+    expect(document.activeElement).toBe(screen.getByLabelText("Text"));
+    unmount();
+    expect(document.activeElement).toBe(editor);
+    editor.remove();
+  });
+});

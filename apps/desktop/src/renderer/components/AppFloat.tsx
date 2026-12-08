@@ -1,0 +1,246 @@
+// The non-modal floating card (ADR 0191): it points at an anchor and follows
+// it, leaves it once dragged, and never blocks the editor behind it. Dialogs
+// that must hold the user use `AppDialog`.
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
+import { autoUpdate, flip, offset, shift, useFloating, type Placement } from "@floating-ui/react-dom";
+import { useTranslation } from "react-i18next";
+import { PinIcon, XIcon } from "lucide-react";
+import { AppIcon } from "@/components/AppIcon";
+import { cn } from "@/lib/utils";
+
+/// Pointer travel below which a press on the card is a click, not a drag: the
+/// marquee's threshold (`useMarqueeAnchor.ts`), so every drag arms alike.
+const DRAG_TRAVEL_PX = 3;
+/// How far an arrow key moves a focused card, and with Shift.
+const NUDGE_PX = 8;
+const NUDGE_FAR_PX = 64;
+/// Kept clear of the window's and the boundary's edges.
+const EDGE_PX = 8;
+const ANCHOR_GAP_PX = 6;
+
+/// A press on these keeps its own meaning; only bare card surface drags.
+const NO_DRAG =
+  'button,a[href],input,textarea,select,[contenteditable="true"],[data-float-no-drag]';
+
+const NUDGE: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
+
+interface At {
+  x: number;
+  y: number;
+}
+
+/// Inside the window, whatever the card's size; a card larger than the window
+/// keeps its top-left corner on screen.
+function clampToWindow(at: At, width: number, height: number): At {
+  return {
+    x: Math.max(EDGE_PX, Math.min(window.innerWidth - width - EDGE_PX, at.x)),
+    y: Math.max(EDGE_PX, Math.min(window.innerHeight - height - EDGE_PX, at.y)),
+  };
+}
+
+export interface AppFloatProps {
+  title: ReactNode;
+  /// What the card points at and follows. Null when nothing on screen stands
+  /// for its subject (no timeline shows it): the card waits at the window's foot.
+  anchor: Element | null;
+  /// What a following card stays inside: the panel holding the anchor, so a
+  /// card whose anchor scrolled away waits at that panel's edge instead of
+  /// over a neighbour. Defaults to the window.
+  boundary?: Element | null | undefined;
+  placement?: Placement | undefined;
+  /// A new value puts a dragged card back on its anchor: its owner picked a
+  /// new place for it.
+  placeKey?: string | number | undefined;
+  /// ✕, and Escape while focus is inside the card. Omit while the card must
+  /// stay (a save in flight); it then has no ✕ and Escape passes through.
+  onClose?: (() => void) | undefined;
+  className?: string | undefined;
+  "data-testid"?: string | undefined;
+  children: ReactNode;
+}
+
+export function AppFloat({
+  title,
+  anchor,
+  boundary,
+  placement = "right-start",
+  placeKey,
+  onClose,
+  className,
+  "data-testid": testId,
+  children,
+}: AppFloatProps) {
+  const { t } = useTranslation();
+  const titleId = useId();
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  /// Where a dragged card sits, in window coordinates; null while it follows
+  /// its anchor (or waits at the window's foot when it has none).
+  const [detached, setDetached] = useState<At | null>(null);
+  const drag = useRef<{ pointerId: number; fromX: number; fromY: number; left: number; top: number; moved: boolean } | null>(null);
+
+  const following = detached === null && anchor !== null;
+  const bounds = boundary ?? undefined;
+  const { refs, floatingStyles, isPositioned } = useFloating({
+    strategy: "fixed",
+    placement,
+    elements: { reference: following ? anchor : null },
+    middleware: [
+      offset(ANCHOR_GAP_PX),
+      flip({ boundary: bounds, padding: EDGE_PX }),
+      shift({ boundary: bounds, padding: EDGE_PX, crossAxis: true }),
+    ],
+    // Layout shift is how it sees an anchor moved by the timeline's
+    // scroll-driven animation (`.timeline-follow-scroll-x`): that scroll
+    // container is not the anchor's ancestor, so no scroll event reaches here.
+    whileElementsMounted: (reference, floating, update) =>
+      autoUpdate(reference, floating, update, { layoutShift: true }),
+  });
+
+  const setCard = (node: HTMLDivElement | null) => {
+    cardRef.current = node;
+    refs.setFloating(node);
+  };
+
+  // React's reset-on-prop pattern: a new place re-attaches in the same render.
+  const [placedFor, setPlacedFor] = useState(placeKey);
+  if (placedFor !== placeKey) {
+    setPlacedFor(placeKey);
+    setDetached(null);
+  }
+
+  // A card left at the window's edge comes back inside when the window shrinks.
+  const isDetached = detached !== null;
+  useEffect(() => {
+    if (!isDetached) return;
+    const onResize = () => {
+      const card = cardRef.current;
+      if (!card) return;
+      setDetached((at) => (at === null ? at : clampToWindow(at, card.offsetWidth, card.offsetHeight)));
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [isDetached]);
+
+  // Focus goes back where it came from when the card leaves with it inside:
+  // typing into a card and closing it returns the keyboard to the editor.
+  // Read while rendering: by the first layout effect a child's `autoFocus`
+  // already holds the focus.
+  const [focusBefore] = useState(() => document.activeElement);
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    return () => {
+      const active = document.activeElement;
+      const hadFocus = card !== null && (active === null || active === document.body || card.contains(active));
+      if (hadFocus && focusBefore instanceof HTMLElement && focusBefore.isConnected) focusBefore.focus({ preventScroll: true });
+    };
+  }, [focusBefore]);
+
+  const moveTo = (at: At) => {
+    const card = cardRef.current;
+    if (!card) return;
+    setDetached(clampToWindow(at, card.offsetWidth, card.offsetHeight));
+  };
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || (e.target as Element).closest(NO_DRAG)) return;
+    const card = cardRef.current;
+    if (!card) return;
+    // No text selection and no focus change while dragging: a card picked up
+    // mid-sentence keeps the caret where it was.
+    e.preventDefault();
+    const rect = card.getBoundingClientRect();
+    drag.current = { pointerId: e.pointerId, fromX: e.clientX, fromY: e.clientY, left: rect.left, top: rect.top, moved: false };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (d === null || d.pointerId !== e.pointerId) return;
+    const dx = e.clientX - d.fromX, dy = e.clientY - d.fromY;
+    if (!d.moved && Math.hypot(dx, dy) < DRAG_TRAVEL_PX) return;
+    d.moved = true;
+    moveTo({ x: d.left + dx, y: d.top + dy });
+  };
+
+  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (d === null || d.pointerId !== e.pointerId) return;
+    drag.current = null;
+    // A click on bare surface takes the focus, so the arrow keys move the card.
+    if (!d.moved) cardRef.current?.focus({ preventScroll: true });
+  };
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented || e.nativeEvent.isComposing) return;
+    if (e.key === "Escape" && onClose) {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+      return;
+    }
+    const step = NUDGE[e.key];
+    if (step && e.target === cardRef.current && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = cardRef.current.getBoundingClientRect();
+      const by = e.shiftKey ? NUDGE_FAR_PX : NUDGE_PX;
+      moveTo({ x: rect.left + step[0] * by, y: rect.top + step[1] * by });
+    }
+  };
+
+  const style = detached !== null
+    ? { left: detached.x, top: detached.y }
+    : following
+      ? { ...floatingStyles, visibility: isPositioned ? undefined : ("hidden" as const) }
+      : undefined;
+
+  return createPortal(
+    <div
+      ref={setCard}
+      role="dialog"
+      aria-modal="false"
+      aria-labelledby={titleId}
+      tabIndex={-1}
+      data-testid={testId}
+      data-float={detached !== null ? "detached" : following ? "following" : "waiting"}
+      className={cn("app-float", detached === null && !following ? "app-float-waiting" : null, className)}
+      style={style}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => { drag.current = null; }}
+      onKeyDown={onKeyDown}
+    >
+      <header className="app-float-header">
+        <h2 id={titleId}>{title}</h2>
+        {detached !== null && anchor !== null && (
+          <button type="button" className="app-float-icon" onClick={() => setDetached(null)} aria-label={t("float.reattach")} title={t("float.reattach")}>
+            <AppIcon icon={PinIcon} size="body" aria-hidden />
+          </button>
+        )}
+        {onClose && (
+          <button type="button" className="app-float-icon" onClick={onClose} aria-label={t("modal.close")}>
+            <AppIcon icon={XIcon} size="body" aria-hidden />
+          </button>
+        )}
+      </header>
+      {children}
+    </div>,
+    document.body,
+  );
+}

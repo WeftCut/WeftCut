@@ -1,0 +1,81 @@
+/* ===================================================================
+   Floating card (`components/AppFloat.tsx`, ADR 0191): a non-modal card
+   over the editor. Its position is inline (anchor-following, dragged, or
+   the waiting spot below); the skin is a dialog's, one shadow lighter
+   because nothing behind it is dimmed.
+   =================================================================== */
+
+.app-float {
+  position: fixed;
+  z-index: var(--layer-float);
+  width: min(var(--dialog-width-prompt), calc(100vw - calc(32 * var(--ui-px))));
+  max-height: calc(100vh - calc(16 * var(--ui-px)));
+  overflow-y: auto;
+  padding: calc(12 * var(--ui-px)) calc(14 * var(--ui-px)) calc(14 * var(--ui-px));
+  background: var(--card);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-popover);
+  color: var(--foreground);
+  font-size: var(--font-size-body);
+  display: flex;
+  flex-direction: column;
+  gap: calc(10 * var(--ui-px));
+  cursor: grab;
+  outline: none;
+  touch-action: none;
+}
+
+.app-float:active {
+  cursor: grabbing;
+}
+
+.app-float:focus-visible {
+  border-color: var(--ring);
+}
+
+/* Interactive content keeps its own cursor; only bare surface reads as a grip. */
+.app-float :is(button, a[href], input, textarea, select, [data-float-no-drag]) {
+  cursor: auto;
+}
+
+.app-float button {
+  cursor: pointer;
+}
+
+/* No anchor on screen: centred above the status bar until dragged. */
+.app-float-waiting {
+  left: 50%;
+  bottom: calc(48 * var(--ui-px));
+  transform: translateX(-50%);
+}
+
+.app-float-header {
+  display: flex;
+  align-items: center;
+  gap: calc(4 * var(--ui-px));
+  user-select: none;
+}
+
+.app-float-header h2 {
+  margin: 0 auto 0 0;
+  font-size: var(--font-size-label);
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.app-float-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(2 * var(--ui-px));
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-control);
+  color: var(--muted-foreground);
+}
+
+.app-float-icon:hover {
+  color: var(--foreground);
+  background: var(--accent);
+}
