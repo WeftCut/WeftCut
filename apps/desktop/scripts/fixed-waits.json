@@ -1,6 +1,5 @@
 {
   "e2e/electron/colorpick.spec.ts": 1,
-  "e2e/electron/decode-engine.spec.ts": 1,
   "e2e/electron/determinism.spec.ts": 1,
   "e2e/electron/effects-smoke.spec.ts": 13,
   "e2e/electron/export-native-wedges.spec.ts": 1,

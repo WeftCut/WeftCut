@@ -82,9 +82,9 @@ export const MATRIX = [
   // 10-bit BT.709 grayscale ramp (HEVC Main10) — axis B "proxy fidelity on gradients"
   { gradient: true },
   // 10-bit ramps as H.264 High10 (the one 10-bit shape Chromium software-
-  // decodes) — the 10-bit export gates (export_codecs.spec.ts): a static 1s ramp
-  // (end-to-end fidelity) + a 10s animated long-GOP/B-frame ramp (reorder-tail
-  // regression).
+  // decodes) — the 10-bit export gates: a static 1s ramp (end-to-end
+  // fidelity, export-native-wedges.spec.ts) + a 10s animated long-GOP/B-frame
+  // ramp (frame alignment through the reorder tail, export_codecs.spec.ts).
   { gradientH264: true },
   { gradientH264Bf: true },
   // 10-bit ramp as AV1 10-bit — the AV1-10 source admission probe + export
