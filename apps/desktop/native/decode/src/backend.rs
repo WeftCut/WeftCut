@@ -182,8 +182,8 @@ pub struct PreviewGpuProbeResult {
 // ── export-decode wire structs ───────────────────────────────────────────────
 
 /// Reply of `export_decode_open`: the decoded stream's dimensions, source color
-/// tags, and source-normalized start PTS (the offset applied to every frame's
-/// `pts_us`). The color tags are the session's; its frames carry none.
+/// tags, and container start PTS (the origin every frame's `pts_us` is measured
+/// from). The color tags are the session's; its frames carry none.
 /// `start_pts_us` crosses as `f64` (napi has no ergonomic `i64`), matching the
 /// `pts_us`/`target_us` convention. Color tags are canonical FFmpeg string
 /// names or `null` where unspecified.

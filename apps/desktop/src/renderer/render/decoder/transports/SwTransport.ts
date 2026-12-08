@@ -169,8 +169,8 @@ export class SwTransport implements DecodeTransport {
       return;
     }
     // ptsUs is already source-normalized microseconds (Rust's shared
-    // `media_time::ticks_to_source_us`, matching DecodeClock's truncation
-    // contract) — no further offset needed before handing it to the caller.
+    // `media_time::ticks_to_source_us`, DecodeClock's twin) — no further
+    // offset needed before handing it to the caller.
     if (this.newestPtsUs === null || msg.ptsUs > this.newestPtsUs) this.newestPtsUs = msg.ptsUs;
     this.frameCb?.(frame, msg.ptsUs, msg.durUs);
   }
