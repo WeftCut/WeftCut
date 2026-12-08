@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import {
   spacingUs,
   chooseFilmstripLod,
@@ -28,15 +28,17 @@ vi.mock("@/bridge/ipc", () => ({
 }));
 
 // The producer's fetch pipeline reads the ambient `fetch`/`createImageBitmap`
-// globals directly (not injected), so stub them once for the whole file and
+// globals directly (not injected), so stub them for every test and
 // steer individual calls with mockResolvedValueOnce where a test cares about
 // the exact bitmap it gets back.
 const fetchMock = vi.fn(async () => ({ blob: async () => new Blob() }) as unknown as Response);
 const createImageBitmapMock = vi.fn(
   async () => ({ width: 8, height: 8, close: vi.fn() }) as unknown as ImageBitmap,
 );
-vi.stubGlobal("fetch", fetchMock);
-vi.stubGlobal("createImageBitmap", createImageBitmapMock);
+beforeEach(() => {
+  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("createImageBitmap", createImageBitmapMock);
+});
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;
