@@ -23,8 +23,14 @@ export const MAX_NESTING = 32
 
 // ── Slices ────────────────────────────────────────────────────────────────────
 
-/** One layer playing over a slice: the snapshot's own object. */
-export interface Item { layer: Layer; role_gain_db: number }
+/** One layer playing over a slice: the snapshot's own object, with what the
+ *  project's tables say it plays (`itemOf`). */
+export interface Item {
+  layer: Layer
+  role_gain_db: number
+  /** What it plays, apart from its values (`itemKey`). */
+  key: string
+}
 /** A transition playing over a slice, and where it opens. */
 export interface Played { tr: Transition; start: number }
 /** A stretch over which the same items and transitions play, in track order. */
@@ -55,6 +61,11 @@ function itemKey(project: Project, l: Layer): string {
     case 'Motif': return `${p.kind}:${p.motif_id}@${motifEntry(project.motifs, p.motif_id)?.revision ?? ''}`
     case 'Text': case 'Color': return p.kind
   }
+}
+
+/** `l` as an item of project `p`. */
+export function itemOf(p: Project, l: Layer): Item {
+  return { layer: l, role_gain_db: roleGain(p, l), key: itemKey(p, l) }
 }
 
 /** Every keyframe time of an animated value under `value`, relative to its
@@ -177,12 +188,12 @@ function slice(p: Project, c: Composition, inner: ReadonlyMap<string, Timeline>)
       for (let j = cursor[ti]!; j < ls.length && ls[j]!.t_start_us <= s; j++) {
         const l = ls[j]!
         if (l.t_end_us <= s) continue
-        items.push({ layer: l, role_gain_db: roleGain(p, l) })
+        items.push(itemOf(p, l))
       }
     })
     const transitions: Played[] = []
     for (const tr of c.transitions) { const w = windows.get(tr); if (w !== undefined && w[0] <= s && w[1] > s) transitions.push({ tr, start: w[0] }) }
-    const key = items.length === 0 ? '' : `${items.map(x => itemKey(p, x.layer)).join('|')}#${transitions.length}`
+    const key = items.length === 0 ? '' : `${items.map(x => x.key).join('|')}#${transitions.length}`
     slices.push({ start: s, end: e, items, transitions, key })
   }
   return { slices, end }
@@ -270,23 +281,18 @@ export function playsByPosition(l: Layer): boolean {
 }
 
 /** Whether `x` at `ta` and `y` at `tb` start on the same content of the same
- *  kind, under the same role gain — the cheap half of playing the same. */
+ *  thing, under the same role gain — the cheap half of playing the same. */
 export function sameStart(x: Item, ta: number, y: Item, tb: number): boolean {
-  return x.role_gain_db === y.role_gain_db && x.layer.params.kind === y.layer.params.kind
+  return x.role_gain_db === y.role_gain_db && x.layer.params.kind === y.layer.params.kind && x.key === y.key
     && ((!playsByPosition(x.layer) && !playsByPosition(y.layer)) || sameInstant(instantAt(x.layer, ta), instantAt(y.layer, tb)))
 }
 
-/** How a comparison reads identity and instants. Review's alignment only
- *  pairs top-level slices of one `Slice.key` and never compares a zero-length
- *  stretch, so it leaves both off — and inside a Group compares no key, so a
- *  Motif edited there plays the same to Review; a recording has no alignment,
- *  and compares both at every depth.
- *  `identity`: slices also play the same things (`Slice.key`, which holds a
- *  Motif's revision). `points`: a zero-length stretch is compared at its
- *  instant instead of passing as empty. */
-export interface Strictness { identity: boolean; points: boolean }
-const LOOSE: Strictness = { identity: false, points: false }
-const STRICT: Strictness = { identity: true, points: true }
+/** How a comparison reads instants. Review's alignment never compares a
+ *  zero-length stretch, so it leaves `points` off; a recording compares a
+ *  point at its instant instead of passing it as empty. */
+export interface Strictness { points: boolean }
+const LOOSE: Strictness = { points: false }
+const STRICT: Strictness = { points: true }
 
 /** Whether `x` at `ta` on side A plays what `y` plays at `tb` on side B, for
  *  `d` µs, once they start the same (`sameStart`). */
@@ -316,7 +322,6 @@ function sameTransitions(a: Slice | null, ta: number, b: Slice | null, tb: numbe
 export function samePiece(A: Side, a: Slice | null, ta: number, B: Side, b: Slice | null, tb: number, d: number, depth: number, strict = LOOSE): boolean {
   const xs = a?.items ?? [], ys = b?.items ?? []
   if (xs.length !== ys.length || !sameTransitions(a, ta, b, tb)) return false
-  if (strict.identity && (a?.key ?? '') !== (b?.key ?? '')) return false
   // Every item's start before any item's values: reused material that lines
   // up on one track fails on another without comparing values at all.
   for (let i = 0; i < xs.length; i++) if (!sameStart(xs[i]!, ta, ys[i]!, tb)) return false

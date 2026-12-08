@@ -6,6 +6,7 @@ import { blankProject, rootComposition, type Layer, type Project } from '../stat
 import { seededGen } from '../state/ids'
 import { applyAddLayer, colorParams, textParamsDefault } from '../state/mutations/add'
 import { audioParams, mediaItemTemplate, videoClipParams } from '../state/mutations/media'
+import { motifLayerParams } from '../state/mutations/motif'
 import { applySplitLayer } from '../state/mutations/split'
 import { applyRippleDeletePart } from '../state/mutations/ripple'
 import { applyTrimLayer } from '../state/mutations/trim'
@@ -247,5 +248,30 @@ describe('a tack anchors to content, not to layer ids', () => {
     })
     expect(replay(grouped, pb)!.same).toBe(true)
     expect(replay(flipped, pb)!.same).toBe(false)
+  })
+})
+
+/** One layer over [0, 6 s) on the root's first track and a tack on [2 s, 3 s)
+ *  of it, read by the tack and by Review alike. */
+describe('a tack reads what a piece plays as Review does', () => {
+  const HASH = 'a'.repeat(64), OTHER_HASH = 'b'.repeat(64)
+  const RANGE: [number, number] = [2 * S, 3 * S]
+  /** The tack's reading, and whether Review marks the root, where the tack is. */
+  const verdict = (before: Project, current: Project) => {
+    const at = replay(current, recordPlayback(before, before.root_id, ...RANGE))!
+    return {
+      review_marks: diffRanges(before, current, { unreviewed: diffProjects(before, current), user: [] }).some(r => r.composition_id === before.root_id),
+      tack: { t_us: at.t_us, same: at.same, follows: at.follows?.layer_id ?? null },
+    }
+  }
+
+  it('reads a Motif edited inside a Group as playing differently where the Group shows it', () => {
+    const ids = seededGen()
+    const p = blankProject(ids, 'motif')
+    p.motifs.countdown = { uid: '00000000-0000-0000-0000-0000000000dd', revision: HASH, from: null }
+    const motif = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, motifLayerParams('countdown', {}), 0, 6 * S)
+    applyGroupsCreate(p, ids, [motif], null)
+    expect(verdict(p, produce(p, d => { d.motifs.countdown!.revision = OTHER_HASH })))
+      .toMatchObject({ review_marks: true, tack: { t_us: RANGE[0], same: false } })
   })
 })

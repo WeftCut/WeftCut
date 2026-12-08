@@ -6,6 +6,8 @@ import { blankProject, rootComposition, type AudioParams, type Layer, type Proje
 import { seededGen } from './ids'
 import { applyAddGroupLayer, applyAddLayer, applyAddTrack, colorParams, textParamsDefault } from './mutations/add'
 import { audioParams, imageOverlayParams, mediaItemTemplate, videoClipParams } from './mutations/media'
+import { motifLayerParams } from './mutations/motif'
+import { applyGroupsCreate } from './mutations/groups'
 import { applySplitLayer } from './mutations/split'
 import { applyRippleDeletePart } from './mutations/ripple'
 import { applyLinksCreate } from './mutations/links'
@@ -388,6 +390,46 @@ describe('diffRanges', () => {
     const rs = ranges(p, after)
     // Inside, the change is where it is; outside, the Group never shows it.
     expect(rs.map(r => [r.composition_id, r.t_start_us / S, r.t_end_us / S])).toEqual([['inner', 4, 8]])
+  })
+})
+
+describe('diffRanges reads what a piece plays', () => {
+  const HASH = 'a'.repeat(64), OTHER_HASH = 'b'.repeat(64)
+  const AGAIN = '00000000-0000-0000-0000-0000000000a2'
+
+  it('reads a stretch where an edited Motif or another file plays as more than out of sync, though the picture moved against the sound', () => {
+    // A clip over [0, 4 s) moves a second later against the music bed; over
+    // it an edited Motif, or another file under the clip's own id, plays.
+    const readings = Object.fromEntries((['Motif edited', 'file swapped'] as const).map(what => {
+      const ids = seededGen()
+      const p = blankProject(ids, 'sync')
+      p.media_pool[VIDEO] = { ...mediaItemTemplate(VIDEO, 'Video', 60 * S), file_hash_blake3: HASH }
+      p.media_pool[AGAIN] = { ...mediaItemTemplate(AGAIN, 'Video', 60 * S), file_hash_blake3: OTHER_HASH }
+      p.media_pool[MUSIC] = mediaItemTemplate(MUSIC, 'Audio', 60 * S)
+      p.motifs.countdown = { uid: '00000000-0000-0000-0000-0000000000dd', revision: HASH, from: null }
+      const clip = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, videoClipParams(VIDEO, 0, 4 * S), 0, 4 * S)
+      applyAddLayer(p, ids, applyAddTrack(p, ids, 'Overlay'), motifLayerParams('countdown', {}), 0, 4 * S)
+      applyAddLayer(p, ids, applyAddTrack(p, ids, 'Music'), audioParams(MUSIC, 0, 8 * S), 0, 8 * S)
+      const after = produce(p, d => {
+        shift(d, clip, S)
+        if (what === 'Motif edited') d.motifs.countdown!.revision = OTHER_HASH
+        else (layer(d, clip).params as { media: string }).media = AGAIN
+      })
+      return [what, ranges(p, after).filter(r => r.sync_offset_us !== undefined).map(r => [r.t_start_us / S, r.t_end_us / S, r.only ?? null])]
+    }))
+    // Past the Motif, the clip only plays later than the music.
+    expect(readings).toEqual({ 'Motif edited': [[0, 4, null], [4, 5, 'sync']], 'file swapped': [[0, 5, null]] })
+  })
+
+  it('reads a Motif edited inside a Group where the Group shows it, as inside the Group', () => {
+    const ids = seededGen()
+    const p = blankProject(ids, 'motif')
+    p.motifs.countdown = { uid: '00000000-0000-0000-0000-0000000000dd', revision: HASH, from: null }
+    const motif = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, motifLayerParams('countdown', {}), 0, 4 * S)
+    const { compositionId } = applyGroupsCreate(p, ids, [motif], null)
+    const after = produce(p, d => { d.motifs.countdown!.revision = OTHER_HASH })
+    expect(ranges(p, after).map(r => [r.composition_id, r.t_start_us / S, r.t_end_us / S, r.change_ids]))
+      .toEqual([[p.root_id, 0, 4, ['Motif:countdown']], [compositionId, 0, 4, ['Motif:countdown']]])
   })
 })
 

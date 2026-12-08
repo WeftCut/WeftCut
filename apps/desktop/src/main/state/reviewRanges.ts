@@ -11,7 +11,7 @@ import type { Change, ChangeClass, ChangedRange, EntityKey } from '../../shared/
 import { entityKey } from '../../shared/review'
 import type { AudioRole, Composition, Layer, Project, Transition } from './model'
 import {
-  EMPTY_TIMELINE, MAX_NESTING, firstEndingAfter, instantAt, placeOf, playsByPosition, projectSide, roleGain, sameRest,
+  EMPTY_TIMELINE, MAX_NESTING, firstEndingAfter, instantAt, itemOf, placeOf, playsByPosition, projectSide, sameRest,
   samePiece, sameStart, sliceAt, timelineOf, transitionWindow, type Item, type Slice, type Timeline,
 } from './contentSignature'
 import { jsonEqual } from './reviewEntities'
@@ -295,7 +295,7 @@ function syncFacts(A: Side, ca: Composition, b: number, b1: number, B: Side, cb:
       ds.add(sign * (at - s))
     }
     if (at < y.t_start_us || at + (e - s) > y.t_end_us) return 'apart'
-    const twin: Item = { layer: y, role_gain_db: roleGain(T.p, y) }
+    const twin = itemOf(T.p, y)
     // Baseline first, as the alignment compares.
     return (sign === 1 ? samePlay(x, s, twin, at, e - s) : samePlay(twin, at, x, s, e - s)) ? 'same' : 'apart'
   }

@@ -24,10 +24,12 @@ relative timing.
 - **Review compares what plays, aligned as a sequence.** Each composition, on
   both sides, becomes slices over which the same layers and transitions play,
   split where a layer's playback can change (its ends, fades, keyframes, a
-  Group's own slices). Two stretches play the same when the same kinds play on
-  the same content time, in track order, with equal values where they affect
-  playback — the content signature a tack also records (ADR 0117), with no
-  entity identity, so a razor split or a copy of a clip plays the same. Equal stretches are matched in order on both
+  Group's own slices). Two stretches play the same when the same things play
+  on the same content time, in track order, with equal values where they
+  affect playback — the content signature a tack also records (ADR 0117), with
+  no entity identity, so a razor split or a copy of a clip plays the same. A
+  thing is its kind and what it plays, at every Group depth: a medium by its
+  id, a Group by its composition, a Motif by its revision. Equal stretches are matched in order on both
   sides; a tie between equal content prefers the same entity, then the least
   displacement. Times compare exactly in µs.
 - **What stays unmatched between two matches is a changed range**, classified
@@ -128,6 +130,8 @@ relative timing.
   moves them.
 - A razor split, or reused material playing the same, is no range while the
   entity list still lists the new layer.
+- A Motif edited inside a Group is a range wherever the Group shows it. A
+  stretch where an edited Motif plays is never out of sync only.
 - Two diffs answer two questions and can disagree by design: a Group whose
   changed part is trimmed away has a "contains changes" badge and no range on
   the outer timeline.
