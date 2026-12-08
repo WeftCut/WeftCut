@@ -1,9 +1,11 @@
 // apps/desktop/src/main/state/contentSignature.ts
 //
 // What plays over a stretch of a composition, and whether two stretches play
-// the same: the content signature Review aligns (ADR 0169). Owns slicing a
-// composition into what plays and the shift-free comparison of two stretches.
-// Not the alignment, the classification or sync (`reviewRanges.ts`).
+// the same: the content signature Review aligns (ADR 0169) and a tack records
+// (ADR 0117). Owns slicing a composition into what plays, the shift-free
+// comparison of two stretches and the record of one stretch. Not Review's
+// alignment, classification or sync (`reviewRanges.ts`), nor where a tack's
+// recorded content plays now (`agent/rangePlayback.ts`).
 import { keyTimeUs } from '../../shared/keyframe'
 import { textAnimationSpans } from '../../shared/textAnimation'
 import { motifEntry } from '../../shared/motifs/projectMotifs'
@@ -274,9 +276,21 @@ export function sameStart(x: Item, ta: number, y: Item, tb: number): boolean {
     && ((!playsByPosition(x.layer) && !playsByPosition(y.layer)) || sameInstant(instantAt(x.layer, ta), instantAt(y.layer, tb)))
 }
 
+/** How a comparison reads identity and instants. Review's alignment only
+ *  pairs top-level slices of one `Slice.key` and never compares a zero-length
+ *  stretch, so it leaves both off — and inside a Group compares no key, so a
+ *  Motif edited there plays the same to Review; a recording has no alignment,
+ *  and compares both at every depth.
+ *  `identity`: slices also play the same things (`Slice.key`, which holds a
+ *  Motif's revision). `points`: a zero-length stretch is compared at its
+ *  instant instead of passing as empty. */
+export interface Strictness { identity: boolean; points: boolean }
+const LOOSE: Strictness = { identity: false, points: false }
+const STRICT: Strictness = { identity: true, points: true }
+
 /** Whether `x` at `ta` on side A plays what `y` plays at `tb` on side B, for
  *  `d` µs, once they start the same (`sameStart`). */
-export function sameRest(A: Side, x: Item, ta: number, B: Side, y: Item, tb: number, d: number, depth: number): boolean {
+export function sameRest(A: Side, x: Item, ta: number, B: Side, y: Item, tb: number, d: number, depth: number, strict = LOOSE): boolean {
   if (!sameValues(x.layer, ta - x.layer.t_start_us, y.layer, tb - y.layer.t_start_us, d)) return false
   const px = x.layer.params, py = y.layer.params
   if (px.kind !== 'CompositionRef' || py.kind !== 'CompositionRef') return true
@@ -286,7 +300,7 @@ export function sameRest(A: Side, x: Item, ta: number, B: Side, y: Item, tb: num
   // Equal values include the rate, so both sides show as much of their Group.
   const ia = instantAt(x.layer, ta), ib = instantAt(y.layer, tb)
   const innerEnd = instantAt(x.layer, ta + d).src_us
-  return sameStretch(A, ca, ia.src_us, B, cb, ib.src_us, Math.max(0, innerEnd - ia.src_us), depth + 1)
+  return sameStretch(A, ca, ia.src_us, B, cb, ib.src_us, Math.max(0, innerEnd - ia.src_us), depth + 1, strict)
 }
 
 function sameTransitions(a: Slice | null, ta: number, b: Slice | null, tb: number): boolean {
@@ -299,27 +313,102 @@ function sameTransitions(a: Slice | null, ta: number, b: Slice | null, tb: numbe
 
 /** Whether two slices play the same from `ta` and `tb`, for `d` µs (both
  *  stretches inside their slice; null = nothing plays). */
-export function samePiece(A: Side, a: Slice | null, ta: number, B: Side, b: Slice | null, tb: number, d: number, depth: number): boolean {
+export function samePiece(A: Side, a: Slice | null, ta: number, B: Side, b: Slice | null, tb: number, d: number, depth: number, strict = LOOSE): boolean {
   const xs = a?.items ?? [], ys = b?.items ?? []
   if (xs.length !== ys.length || !sameTransitions(a, ta, b, tb)) return false
+  if (strict.identity && (a?.key ?? '') !== (b?.key ?? '')) return false
   // Every item's start before any item's values: reused material that lines
   // up on one track fails on another without comparing values at all.
   for (let i = 0; i < xs.length; i++) if (!sameStart(xs[i]!, ta, ys[i]!, tb)) return false
-  for (let i = 0; i < xs.length; i++) if (!sameRest(A, xs[i]!, ta, B, ys[i]!, tb, d, depth)) return false
+  for (let i = 0; i < xs.length; i++) if (!sameRest(A, xs[i]!, ta, B, ys[i]!, tb, d, depth, strict)) return false
   return true
 }
 
 /** Whether `tla` from `ta` on side A plays what `tlb` plays from `tb` on side
  *  B, for `d` µs — across however many slices either side has there. */
-export function sameStretch(A: Side, tla: Timeline, ta: number, B: Side, tlb: Timeline, tb: number, d: number, depth = 0): boolean {
+export function sameStretch(A: Side, tla: Timeline, ta: number, B: Side, tlb: Timeline, tb: number, d: number, depth = 0, strict = LOOSE): boolean {
+  if (d === 0 && strict.points) return samePiece(A, sliceAt(tla, ta), ta, B, sliceAt(tlb, tb), tb, 0, depth, strict)
   let pos = 0
   while (pos < d) {
     const sa = sliceAt(tla, ta + pos), sb = sliceAt(tlb, tb + pos)
     const nextA = sa ? sa.end - ta : nextStart(tla, ta + pos) - ta
     const nextB = sb ? sb.end - tb : nextStart(tlb, tb + pos) - tb
     const to = Math.min(nextA, nextB, d)
-    if (!samePiece(A, sa, ta + pos, B, sb, tb + pos, to - pos, depth)) return false
+    if (!samePiece(A, sa, ta + pos, B, sb, tb + pos, to - pos, depth, strict)) return false
     pos = to
   }
   return true
+}
+
+/** How long `b` plays what `a` plays `delta` later, over the stretch both
+ *  cover once `a` is moved by `delta`: Review's measure of a displacement,
+ *  for two objects of one layer. Split where either one's playback can
+ *  change, so a fade, a preset or a key counts only over its own stretch. */
+export function matchedTime(a: Layer, b: Layer, delta: number): number {
+  const lo = Math.max(a.t_start_us + delta, b.t_start_us), hi = Math.min(a.t_end_us + delta, b.t_end_us)
+  if (hi <= lo) return 0
+  const shifted: number[] = []
+  layerBoundaries(a, shifted)
+  const bounds = [lo, hi, ...shifted.map(t => t + delta)]
+  layerBoundaries(b, bounds)
+  const at = [...new Set(bounds)].filter(t => t >= lo && t <= hi).sort((x, y) => x - y)
+  let matched = 0
+  for (let i = 0; i + 1 < at.length; i++) {
+    const u = at[i]!, v = at[i + 1]!
+    if (sameValues(a, u - delta - a.t_start_us, b, u - b.t_start_us, v - u)) matched += v - u
+  }
+  return matched
+}
+
+// ── A recorded stretch ────────────────────────────────────────────────────────
+
+/** What played over one stretch of a composition: its slices there, and the
+ *  slices of each Group composition over what a Group showed of it. Holds the
+ *  slices' own layer objects (immer never mutates them) and nothing else of
+ *  the project, so it does not grow with later edits. */
+export interface Recording {
+  readonly t_us: number
+  readonly end_t_us: number | null
+  readonly timeline: Timeline
+  readonly inner: ReadonlyMap<string, Timeline>
+}
+
+/** The slices of `tl` over `[lo, hi]`; the one at `lo` for a point. */
+function within(tl: Timeline, lo: number, hi: number): Timeline {
+  return { slices: tl.slices.filter(s => s.end > lo && s.start <= hi), end: tl.end }
+}
+
+/** Record what plays in `[tUs, endTUs)` of `c` — at the instant `tUs` for a point. */
+export function recordStretch(p: Project, c: Composition, tUs: number, endTUs: number | null): Recording {
+  const timeline = within(timelineOf(p, c), tUs, endTUs ?? tUs)
+  /** Each Group composition shown, over all of it any Group showed. */
+  const windows = new Map<string, [number, number]>()
+  const visit = (tl: Timeline, t0: number, t1: number, depth: number) => {
+    if (depth >= MAX_NESTING) return
+    for (const s of tl.slices) for (const x of s.items) {
+      const l = x.layer
+      if (l.params.kind !== 'CompositionRef') continue
+      const ic = p.compositions[l.params.composition]
+      const a = Math.max(t0, s.start, l.t_start_us), b = Math.min(t1, s.end, l.t_end_us)
+      if (!ic || b < a) continue
+      const lo = instantAt(l, a).src_us, hi = instantAt(l, b).src_us
+      const was = windows.get(ic.id)
+      if (was && was[0] <= lo && was[1] >= hi) continue
+      const w: [number, number] = was ? [Math.min(was[0], lo), Math.max(was[1], hi)] : [lo, hi]
+      windows.set(ic.id, w)
+      visit(within(timelineOf(p, ic), w[0], w[1]), w[0], w[1], depth + 1)
+    }
+  }
+  visit(timeline, tUs, endTUs ?? tUs, 0)
+  const inner = new Map<string, Timeline>()
+  for (const [id, [lo, hi]] of windows) inner.set(id, within(timelineOf(p, p.compositions[id]!), lo, hi))
+  return { t_us: tUs, end_t_us: endTUs, timeline, inner }
+}
+
+/** Whether `c` in `p`, from `tUs`, plays what `r` recorded: the same things
+ *  on the same content with the same values, at every depth. */
+export function playsAsRecorded(r: Recording, p: Project, c: Composition, tUs: number): boolean {
+  const recorded: Side = { timeline: (id) => r.inner.get(id) ?? null }
+  const d = r.end_t_us === null ? 0 : r.end_t_us - r.t_us
+  return sameStretch(recorded, r.timeline, r.t_us, projectSide(p), timelineOf(p, c), tUs, d, 0, STRICT)
 }

@@ -122,16 +122,17 @@ describe('placement over one clip', () => {
     expect(s.view(id!)).toMatchObject({ t_us: 2_000_000, outdated: false, follows: { layer_id: s.clip } })
   })
 
-  it('is outdated by a split inside its range, and follows the piece that keeps its start', async () => {
+  it('stays current through a split inside its range, and a point on the right piece follows that piece', async () => {
     const s = setup()
     const [region, point] = await s.create([
       s.input({ t_us: 2_000_000, end_t_us: 4_000_000 }),
       s.input({ t_us: 4_000_000 }),
     ])
     s.mcp('split_layer', { layer_id: s.clip, t_cut_us: [3_000_000] })
-    expect(s.view(region!)).toMatchObject({ t_us: 2_000_000, end_t_us: 4_000_000, outdated: true, follows: { layer_id: s.clip } })
-    // The right piece is a new layer: what plays at the point is not the clip it was.
-    expect(s.view(point!)).toMatchObject({ t_us: 4_000_000, outdated: true, follows: null })
+    expect(s.view(region!)).toMatchObject({ t_us: 2_000_000, end_t_us: 4_000_000, outdated: false, follows: { layer_id: s.clip } })
+    // The right piece is a new layer playing the same content.
+    const right = s.root().tracks[0]!.layers.find(l => l.id !== s.clip)!.id
+    expect(s.view(point!)).toMatchObject({ t_us: 4_000_000, outdated: false, follows: { layer_id: right, src_us: 5_000_000 } })
   })
 
   it('is outdated, in place and listed, when its clip is deleted, and current again on undo', async () => {
@@ -363,17 +364,18 @@ describe('outdated', () => {
     expect(m.view(id)).toMatchObject({ t_us: 12_200_000, end_t_us: 12_800_000, outdated: false })
   })
 
-  it('is not raised by a pure shift or edits outside the range, and is by a trim, a split or a param change inside it', async () => {
+  it('is not raised by a pure shift, a split or edits outside the range, and is by a trim or a param change inside it', async () => {
     const m = multi()
     const id = await m.tack(3_500_000, 4_500_000)
     const aRoll = () => m.actor.snapshot().compositions[m.actor.snapshot().root_id]!.tracks[0]!.id
     m.mcp('move_layers', { layer_ids: [m.c.D], t_start_us: 6_500_000, track_id: aRoll() })
     m.mcp('trim_layer', { layer_id: m.c.B, edge: 'out', t_edge_us: 4_800_000 })
     m.mcp('update_layer_params', { layer_id: m.c.A, patch: { kind: 'VideoClip', flip_h: true } })
+    m.mcp('split_layer', { layer_id: m.c.B, t_cut_us: [4_000_000] })
     expect(m.view(id).outdated).toBe(false)
+    m.mcp('undo', {})
     for (const [name, args] of [
       ['trim_layer', { layer_id: m.c.B, edge: 'out', t_edge_us: 4_200_000 }],
-      ['split_layer', { layer_id: m.c.B, t_cut_us: [4_000_000] }],
       ['update_layer_params', { layer_id: m.c.B, patch: { kind: 'VideoClip', flip_h: true } }],
     ] as const) {
       m.mcp(name, args)
