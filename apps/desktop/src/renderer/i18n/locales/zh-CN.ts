@@ -1031,6 +1031,9 @@ const zhCN: Resources = {
   modal: {
     close: "关闭",
   },
+  float: {
+    reattach: "贴回原位",
+  },
   dialogs: {
     save_title: "项目另存为",
     save_as_default_name: "{{name}} 副本",
@@ -1511,7 +1514,6 @@ const zhCN: Resources = {
       at_range: "范围 {{time}}",
       placeholder: "这里要怎么改？",
       hint: "代理在你让它查看批注时才会读取，例如说“看一下我的批注”。",
-      cancel: "取消",
       confirm: "添加批注",
     },
     outside_session: "工作会话之外",

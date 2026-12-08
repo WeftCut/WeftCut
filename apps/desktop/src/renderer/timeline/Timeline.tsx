@@ -126,6 +126,7 @@ import { LayerContextMenu } from "./LayerContextMenu";
 import { ForeignDragGhost } from "./ForeignDragGhost";
 import { MarqueeOverlay } from "./MarqueeOverlay";
 import { TackDragOverlay } from "./TackDragOverlay";
+import { TackDraftMark } from "./TackDraftMark";
 import { beginGroupRename, beginLayerRename } from "./renameStore";
 import {
   MarqueeAnchorContext,
@@ -2094,6 +2095,11 @@ export const Timeline = memo(function Timeline({
               </div>
             </div>
           </div>
+          <TackDraftMark
+            compositionId={compositionId ?? rootCompositionId}
+            headerColPx={headerColPx}
+            pxPerSec={pxPerSec}
+          />
           <TackDragOverlay
             compositionId={compositionId ?? rootCompositionId}
             canvasRef={canvasRef}

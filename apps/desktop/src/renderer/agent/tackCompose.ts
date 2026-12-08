@@ -1,8 +1,8 @@
-// The "new tack" prompt (ADR 0185): where the user's tack will sit, as
-// module-level state so the command works with every panel closed — App
-// renders the dialog, as it does the marker rename prompt. Also whether the
-// next timeline drag picks a tack's range (`N`, `timeline/TackDragOverlay`):
-// one gesture, then the timeline is back to what it was.
+// The new-tack draft (ADR 0185, ADR 0191): where the user's tack will sit and
+// what they have written so far, as module-level state so the command works
+// with every panel closed — App renders the card. Also whether the next
+// timeline drag picks a tack's range (`N`, `timeline/TackDragOverlay`): one
+// gesture, then the timeline is back to what it was.
 import { create } from 'zustand'
 import { displayedFrameStartUs } from '../frames'
 import { focusedPlayheadUs } from '../state/playheadProjection'
@@ -11,9 +11,17 @@ import { rangeInUs, rangeOutUs, resolveMarkedRange } from '../state/rangeStore'
 
 export interface TackPlace { compositionId: string; tUs: number; endTUs: number | null }
 
-interface TackComposeState { place: TackPlace | null; dragArmed: boolean }
+interface TackComposeState {
+  place: TackPlace | null
+  /** The draft's words. Kept when the place is picked again, dropped with the draft. */
+  text: string
+  dragArmed: boolean
+  /** The draft's range as a timeline draws it (`timeline/TackDraftMark`); the
+   *  card points at it. Null while no timeline on screen shows the place. */
+  anchor: Element | null
+}
 
-export const useTackComposeStore = create<TackComposeState>(() => ({ place: null, dragArmed: false }))
+export const useTackComposeStore = create<TackComposeState>(() => ({ place: null, text: '', dragArmed: false, anchor: null }))
 
 export const useTackDragArmed = (): boolean => useTackComposeStore((s) => s.dragArmed)
 
@@ -26,7 +34,8 @@ export function disarmTackDrag(): void {
   useTackComposeStore.setState({ dragArmed: false })
 }
 
-/** The prompt for a place the user picked; ends the drag that picked it. */
+/** The draft at a place the user picked; ends the drag that picked it. A draft
+ *  already open moves there with its words: picking again is re-aiming. */
 export function openTackComposeAt(place: TackPlace): void {
   useTackComposeStore.setState({ place, dragArmed: false })
 }
@@ -51,6 +60,20 @@ export function openTackCompose(): void {
   if (place) useTackComposeStore.setState({ place })
 }
 
+export function setTackComposeText(text: string): void {
+  useTackComposeStore.setState({ text })
+}
+
+/** Drops the draft, words included. */
 export function closeTackCompose(): void {
-  useTackComposeStore.setState({ place: null })
+  useTackComposeStore.setState({ place: null, text: '' })
+}
+
+/** Publish the element drawing the draft's range. The returned unregister is
+ *  identity-guarded, so a stale cleanup after a remount keeps the newer one. */
+export function registerTackDraftAnchor(el: Element): () => void {
+  useTackComposeStore.setState({ anchor: el })
+  return () => {
+    if (useTackComposeStore.getState().anchor === el) useTackComposeStore.setState({ anchor: null })
+  }
 }

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const playhead = vi.hoisted(() => ({ us: 0 }))
 vi.mock('../state/playheadProjection', () => ({ focusedPlayheadUs: () => playhead.us }))
 
-import { newTackPlace } from './tackCompose'
+import { closeTackCompose, newTackPlace, openTackComposeAt, registerTackDraftAnchor, setTackComposeText, useTackComposeStore } from './tackCompose'
 import { useProjectStore } from '../state/projectStore'
 import { useRangeStore } from '../state/rangeStore'
 import { ROOT_ID, summaryFixture } from '../testing/summaryFixture'
@@ -29,5 +29,31 @@ describe('where a new tack goes', () => {
     expect(newTackPlace()).toEqual(atPlayhead)
     useRangeStore.setState({ inUs: null, outUs: 9 * S })
     expect(newTackPlace()).toEqual(atPlayhead)
+  })
+})
+
+describe('the new-tack draft', () => {
+  const place = (tUs: number) => ({ compositionId: ROOT_ID, tUs, endTUs: null })
+  beforeEach(() => useTackComposeStore.setState({ place: null, text: '', dragArmed: false, anchor: null }))
+
+  it('keeps its words when its place is picked again, and drops them with the draft', () => {
+    openTackComposeAt(place(1 * S))
+    setTackComposeText('tighten this')
+    openTackComposeAt(place(3 * S))
+    expect(useTackComposeStore.getState()).toMatchObject({ place: place(3 * S), text: 'tighten this' })
+
+    closeTackCompose()
+    openTackComposeAt(place(1 * S))
+    expect(useTackComposeStore.getState().text).toBe('')
+  })
+
+  it('points at the newest drawing of its range, whatever order old ones unmount in', () => {
+    const first = {} as Element, second = {} as Element
+    const dropFirst = registerTackDraftAnchor(first)
+    const dropSecond = registerTackDraftAnchor(second)
+    dropFirst()
+    expect(useTackComposeStore.getState().anchor).toBe(second)
+    dropSecond()
+    expect(useTackComposeStore.getState().anchor).toBeNull()
   })
 })

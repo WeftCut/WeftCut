@@ -25,7 +25,7 @@ const atSec = (sec: number) => LEFT + sec * PX_PER_SEC;
 const layer = () => screen.queryByTestId("timeline-tack-drag");
 
 describe("TackDragOverlay", () => {
-  beforeEach(() => useTackComposeStore.setState({ place: null, dragArmed: false }));
+  beforeEach(() => useTackComposeStore.setState({ place: null, text: "", dragArmed: false, anchor: null }));
   afterEach(cleanup);
 
   it("takes no press until armed", () => {
@@ -42,7 +42,7 @@ describe("TackDragOverlay", () => {
     fireEvent.pointerMove(layer()!, { clientX: atSec(1), pointerId: 1 });
     expect(screen.getByTestId("timeline-tack-drag-range")).toBeTruthy();
     fireEvent.pointerUp(layer()!, { clientX: atSec(1), pointerId: 1 });
-    expect(useTackComposeStore.getState()).toEqual({ place: { compositionId: "comp", tUs: 1 * S, endTUs: 3 * S }, dragArmed: false });
+    expect(useTackComposeStore.getState()).toMatchObject({ place: { compositionId: "comp", tUs: 1 * S, endTUs: 3 * S }, dragArmed: false });
     expect(layer()).toBeNull();
   });
 
@@ -103,10 +103,10 @@ describe("TackDragOverlay", () => {
     armTackDrag();
     setup();
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(useTackComposeStore.getState()).toEqual({ place: null, dragArmed: false });
+    expect(useTackComposeStore.getState()).toMatchObject({ place: null, dragArmed: false });
     act(() => armTackDrag());
     fireEvent.pointerDown(layer()!, { button: 2, clientX: atSec(2), pointerId: 1 });
-    expect(useTackComposeStore.getState()).toEqual({ place: null, dragArmed: false });
+    expect(useTackComposeStore.getState()).toMatchObject({ place: null, dragArmed: false });
     act(() => disarmTackDrag());
   });
 });
