@@ -111,6 +111,47 @@ shape changed, refusing to deserialize a project it no longer recognises, and
 that failure is reported by whichever feature happened to cross the boundary
 first, so it reads as a bug in that feature.
 
+## Hardware run before a release
+
+The hosted Windows and Linux runners have no GPU, so every test that needs one
+passes there by skipping (the Rust ones print `skipping: no ... on this host`,
+shown in the `rust-test` log); the macOS runner's VideoToolbox tests do run.
+Before a release, run the Windows ones on the Windows test PC, which has a GPU.
+
+**Rust.** `WEFTCUT_REQUIRE_HW=1` turns each skip into a failure naming the
+missing hardware (`native/d3d/src/test_support.rs`). From `apps/desktop` in Git
+Bash, with the LGPL ffmpeg DLLs on `PATH` as in `electron-ci.yml`:
+
+```bash
+export WEFTCUT_REQUIRE_HW=1
+cargo test -p weftcut-d3d --manifest-path native/Cargo.toml
+FFMPEG_DIR="$(cygpath -m "$PWD")/resources/ffmpeg-lgpl/win" \
+  LIBCLANG_PATH="C:\\Program Files\\LLVM\\bin" \
+  cargo test --manifest-path native/decode/Cargo.toml --features test-noop
+```
+
+**E2E no CI job runs.** About 60 tests start on CI and skip for want of a GPU
+or a fixture CI never generates. With the native-decode addon built,
+`npm run e2e` turns on `WEFTCUT_DECODE_E2E` by itself (`scripts/run-e2e.mjs`).
+`WEFTCUT_REQUIRE_HW_VARIANTS=d3d11va-h264` makes a missing D3D11VA lane fail
+rather than skip (`e2e/lib/hardware-evidence.mjs`). On the Windows test PC,
+from `apps/desktop`:
+
+```bash
+node e2e/scripts/gen-order-fixture.mjs   # needs an ffmpeg with libx265 (PATH or $FFMPEG)
+WEFTCUT_REQUIRE_HW_VARIANTS=d3d11va-h264 npm run e2e -- \
+  preview-hw-color.spec.ts preview-hw-conformance.spec.ts decode-engine.spec.ts \
+  preview-reopen-stress.spec.ts preview-gpu-order.spec.ts \
+  motif-bake.spec.ts motif-frame-reader.spec.ts motif-frame-transport.spec.ts
+```
+
+The Motif texture tests in the last three files have no such switch: read
+their report for skips, which mean Chromium reported no D3D shared images.
+Those files' other lanes need other machines: `nvdec` and `vaapi` cells a Linux
+GPU host, ProRes in `preview-hw-conformance` an M1 Pro/Max or later Mac, and
+the `videotoolbox` cells of `preview-reopen-stress` a Mac with
+`WEFTCUT_DECODE_E2E=1`.
+
 ## Why not one directory
 
 - **Unit tests are colocated on purpose.** They sit beside the module (short

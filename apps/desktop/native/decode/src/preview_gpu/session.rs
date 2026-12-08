@@ -1807,7 +1807,7 @@ mod tests {
         match sessions.open(id, path, pool, conversion, sink) {
             Ok(info) => Some((info, log)),
             Err(e) => {
-                eprintln!("skipping: no d3d11va session on this host ({e})");
+                weftcut_d3d::test_support::skip_without_hardware(&format!("d3d11va session ({e})"));
                 None
             }
         }

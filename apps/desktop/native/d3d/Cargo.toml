@@ -19,6 +19,11 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
 ] }
 
+[features]
+# `test_support`, for the decode crate's hardware tests. Test-only: enabled from
+# a dev-dependency, never by an addon build.
+test-support = []
+
 # The device tests build their own hardware device.
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "0.62", features = ["Win32_Graphics_Direct3D", "Win32_System_Threading"] }
