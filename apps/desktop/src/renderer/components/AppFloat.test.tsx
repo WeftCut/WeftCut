@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AppFloat } from "./AppFloat";
 
 // jsdom has no PointerEvent; the card's drag reads only coordinates and button.
@@ -160,6 +160,40 @@ describe("AppFloat", () => {
     const right = Number.parseFloat(el.style.left) - 100, down = Number.parseFloat(el.style.top) - 100;
     expect(right).toBeGreaterThan(0);
     expect(down, "Shift moves further than a plain arrow").toBeGreaterThan(right);
+  });
+
+  it("follows an anchor moved by a scroll it is not inside, and by its own restyle", async () => {
+    // A timeline mark: moved by a scroll-driven animation, so neither the
+    // scroll nor the move reaches the anchor's own ancestors. The layout-shift
+    // observer stays silent here, as it does once the anchor has left the screen.
+    vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } });
+    // jsdom's viewport has no size, which would clamp the card to its corner.
+    const html = document.documentElement;
+    Object.defineProperty(html, "clientWidth", { value: 1600, configurable: true });
+    Object.defineProperty(html, "clientHeight", { value: 900, configurable: true });
+    let left = 300;
+    const anchor = document.createElement("div");
+    anchor.getBoundingClientRect = () => new DOMRect(left, 20, 100, 200);
+    const scroller = document.createElement("div");
+    document.body.append(anchor, scroller);
+    render(<AppFloat title="Card" anchor={anchor} placement="right-start" data-testid="float"><p>x</p></AppFloat>);
+    const card = screen.getByTestId("float");
+    const x = () => Number(/translate\((-?[\d.]+)px/.exec(card.style.transform)?.[1]);
+    await waitFor(() => expect(x()).toBeGreaterThan(400));
+    const start = x();
+
+    left = 600;
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect(x(), "a scroll anywhere re-places the card").toBe(start + 300));
+
+    left = 100;
+    anchor.style.left = "100px";
+    await waitFor(() => expect(x(), "the anchor's restyle re-places the card").toBe(start - 200));
+    anchor.remove();
+    scroller.remove();
+    Reflect.deleteProperty(html, "clientWidth");
+    Reflect.deleteProperty(html, "clientHeight");
+    vi.unstubAllGlobals();
   });
 
   it("hands the focus back to where it was when it closes with the focus inside", () => {

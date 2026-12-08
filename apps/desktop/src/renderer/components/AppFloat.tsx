@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { autoUpdate, flip, offset, shift, useFloating, type Placement } from "@floating-ui/react-dom";
+import { autoUpdate, flip, offset, shift, useFloating, type Placement, type ReferenceType } from "@floating-ui/react-dom";
 import { useTranslation } from "react-i18next";
 import { PinIcon, XIcon } from "lucide-react";
 import { AppIcon } from "@/components/AppIcon";
@@ -50,6 +50,36 @@ function clampToWindow(at: At, width: number, height: number): At {
   return {
     x: Math.max(EDGE_PX, Math.min(window.innerWidth - width - EDGE_PX, at.x)),
     y: Math.max(EDGE_PX, Math.min(window.innerHeight - height - EDGE_PX, at.y)),
+  };
+}
+
+/// Floating UI's tracking, plus the two moves it misses on a timeline anchor.
+///
+/// LANDMINE: the timeline's marks follow scroll through a scroll-driven
+/// animation (`.timeline-follow-scroll-x`) whose scroller is not the anchor's
+/// ancestor, so no scroll event reaches autoUpdate. Its layout-shift observer
+/// sees those moves while the anchor is on screen, but once the anchor scrolls
+/// fully out of view the observer goes quiet and never re-arms, leaving the card
+/// stranded off screen. So every scroll anywhere re-places the card, one frame
+/// later because the animation has not applied the new offset yet when the
+/// scroll event fires. An anchor that re-lays itself through inline style (a
+/// new range, a zoom) re-places it too. Polling every frame would also work,
+/// but it forces a layout read per frame during playback.
+function followAnchor(reference: ReferenceType, floating: HTMLElement, update: () => void): () => void {
+  const stop = autoUpdate(reference, floating, update, { layoutShift: true });
+  let frame = 0;
+  const onScroll = () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(update);
+  };
+  document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+  const restyled = new MutationObserver(update);
+  if (reference instanceof Element) restyled.observe(reference, { attributes: true, attributeFilter: ["style", "class"] });
+  return () => {
+    stop();
+    cancelAnimationFrame(frame);
+    document.removeEventListener("scroll", onScroll, { capture: true });
+    restyled.disconnect();
   };
 }
 
@@ -104,11 +134,7 @@ export function AppFloat({
       flip({ boundary: bounds, padding: EDGE_PX }),
       shift({ boundary: bounds, padding: EDGE_PX, crossAxis: true }),
     ],
-    // Layout shift is how it sees an anchor moved by the timeline's
-    // scroll-driven animation (`.timeline-follow-scroll-x`): that scroll
-    // container is not the anchor's ancestor, so no scroll event reaches here.
-    whileElementsMounted: (reference, floating, update) =>
-      autoUpdate(reference, floating, update, { layoutShift: true }),
+    whileElementsMounted: followAnchor,
   });
 
   const setCard = (node: HTMLDivElement | null) => {

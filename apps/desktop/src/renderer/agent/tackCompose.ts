@@ -69,6 +69,15 @@ export function closeTackCompose(): void {
   useTackComposeStore.setState({ place: null, text: '' })
 }
 
+// The draft belongs to its composition in this opening: closing the project or
+// removing the composition drops it, as a tack would go. The card does not hold
+// the user, so a project can close under an open draft, and a draft carried
+// into the next project would tack a place that is not there.
+useProjectStore.subscribe((s) => {
+  const place = useTackComposeStore.getState().place
+  if (place !== null && s.summary?.compositions[place.compositionId] === undefined) closeTackCompose()
+})
+
 /** Publish the element drawing the draft's range. The returned unregister is
  *  identity-guarded, so a stale cleanup after a remount keeps the newer one. */
 export function registerTackDraftAnchor(el: Element): () => void {

@@ -47,6 +47,25 @@ describe('the new-tack draft', () => {
     expect(useTackComposeStore.getState().text).toBe('')
   })
 
+  it('goes with its project, and with its composition', () => {
+    openTackComposeAt(place(1 * S))
+    setTackComposeText('tighten this')
+    useProjectStore.setState({ summary: null })
+    expect(useTackComposeStore.getState()).toMatchObject({ place: null, text: '' })
+
+    useProjectStore.setState({ summary: summaryFixture({ root: { duration_us: 20 * S } }) })
+    openTackComposeAt({ compositionId: 'not-in-this-project', tUs: 0, endTUs: null })
+    useProjectStore.setState({ summary: summaryFixture({ root: { duration_us: 30 * S } }) })
+    expect(useTackComposeStore.getState().place).toBeNull()
+  })
+
+  it('stays while its composition stays', () => {
+    useProjectStore.setState({ summary: summaryFixture({ root: { duration_us: 20 * S } }) })
+    openTackComposeAt(place(1 * S))
+    useProjectStore.setState({ summary: summaryFixture({ root: { duration_us: 30 * S } }) })
+    expect(useTackComposeStore.getState().place).toEqual(place(1 * S))
+  })
+
   it('points at the newest drawing of its range, whatever order old ones unmount in', () => {
     const first = {} as Element, second = {} as Element
     const dropFirst = registerTackDraftAnchor(first)

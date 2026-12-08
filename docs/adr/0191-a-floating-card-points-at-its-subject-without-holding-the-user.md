@@ -55,9 +55,13 @@ would have to override each of those.
 - Dialogs that must hold the user (confirmations, settings, export) stay on
   `AppDialog`. A new prompt about a place on screen uses `AppFloat`.
 - Floating UI is a direct dependency at the version Base UI already brings in.
-- The card follows a timeline range through layout shift rather than scroll
-  events. The timeline's marks follow scroll through a scroll-driven
-  animation, whose scroll container is not the anchor's ancestor.
+- The timeline's marks follow scroll through a scroll-driven animation, whose
+  scroll container is not the anchor's ancestor, so autoUpdate's own scroll
+  tracking misses them. Its layout-shift observer sees them only while the
+  anchor is on screen: an anchor that scrolls fully out of view silences it for
+  good. So the card also re-places itself one frame after any scroll in the
+  document, and whenever its anchor's style changes. It does not poll every
+  frame, which would read layout on every frame of playback.
 - Only one draft exists at a time. Showing a tack's conversation in a card is a
   separate step.
 
