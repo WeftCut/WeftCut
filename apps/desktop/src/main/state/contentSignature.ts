@@ -40,7 +40,9 @@ export interface Slice {
   items: readonly Item[]
   transitions: readonly Played[]
   /** What plays, without times or values: equal for any two slices that can
-   *  play the same, so matching only compares slices that share one. */
+   *  play the same, save where one side names a medium by its id while its
+   *  hash is pending (`keyAs`), so matching only compares slices that share
+   *  one. */
   key: string
 }
 export interface Timeline {
@@ -51,12 +53,31 @@ export interface Timeline {
 
 export const EMPTY_TIMELINE: Timeline = { slices: [], end: 0 }
 
-/** What a layer plays, apart from its values: a Motif's is the revision its
- *  project holds, so an edited Motif plays differently wherever it plays. */
+const BLAKE3 = /^[0-9a-f]{64}$/i
+
+/** The content hash the pool holds for a medium; null while an import still
+ *  hashes it (`pending-…`), or for none at all. */
+export function contentHash(p: Project, mediaId: string): string | null {
+  const hash = p.media_pool[mediaId]?.file_hash_blake3
+  return hash !== undefined && BLAKE3.test(hash) ? hash.toLowerCase() : null
+}
+
+/** Which file a medium plays, by its bytes (`contentHash`), so a file
+ *  imported again plays the same as its first copy; by its id until the hash
+ *  is known. A file overwritten outside the app keeps the item's recorded
+ *  hash: the pool records only the bytes it imported (ADR 0153). */
+export function mediaIdentity(p: Project, mediaId: string): string {
+  return identityOf(contentHash(p, mediaId), mediaId)
+}
+const identityOf = (hash: string | null, mediaId: string) => hash !== null ? `blake3:${hash}` : `media:${mediaId}`
+
+/** What a layer plays, apart from its values: a medium by its bytes
+ *  (`mediaIdentity`); a Motif by the revision its project holds, so an edited
+ *  Motif plays differently wherever it plays. */
 function itemKey(project: Project, l: Layer): string {
   const p = l.params
   switch (p.kind) {
-    case 'VideoClip': case 'Audio': case 'ImageOverlay': return `${p.kind}:${p.media}`
+    case 'VideoClip': case 'Audio': case 'ImageOverlay': return `${p.kind}:${mediaIdentity(project, p.media)}`
     case 'CompositionRef': return `${p.kind}:${p.composition}`
     case 'Motif': return `${p.kind}:${p.motif_id}@${motifEntry(project.motifs, p.motif_id)?.revision ?? ''}`
     case 'Text': case 'Color': return p.kind
@@ -66,6 +87,21 @@ function itemKey(project: Project, l: Layer): string {
 /** `l` as an item of project `p`. */
 export function itemOf(p: Project, l: Layer): Item {
   return { layer: l, role_gain_db: roleGain(p, l), key: itemKey(p, l) }
+}
+
+/** `x`'s key as side `S` reads it: a medium named by its id while its hash
+ *  was pending is named by the hash `S` holds for that id, once it holds one —
+ *  the hash that lands is that medium's own. */
+function keyAs(S: Side, x: Item): string {
+  const p = x.layer.params
+  if (!('media' in p) || x.key !== `${p.kind}:${identityOf(null, p.media)}`) return x.key
+  const hash = S.hash(p.media)
+  return hash === null ? x.key : `${p.kind}:${identityOf(hash, p.media)}`
+}
+
+/** Whether `x` on side A and `y` on side B play the same thing. */
+function sameThing(A: Side, x: Item, B: Side, y: Item): boolean {
+  return x.key === y.key || keyAs(B, x) === keyAs(A, y)
 }
 
 /** Every keyframe time of an animated value under `value`, relative to its
@@ -113,15 +149,46 @@ export function transitionWindow(tr: Transition, layers: ReadonlyMap<string, Lay
 
 /** A composition's slices, kept per composition object: a commit re-slices
  *  only the compositions it touched (immer keeps the rest), and a reader of
- *  both sides slices the baseline once. */
-interface Kept { roles: Project['audio_roles']; motifs: string; inner: Map<string, Timeline>; timeline: Timeline }
+ *  both sides slices the baseline once. `tables`: what the project's tables
+ *  said of each medium and Motif its layers play (`tableReads`), last found to
+ *  hold for the pool and Motif table objects `pool` and `motifs`. */
+interface Kept {
+  roles: Project['audio_roles']
+  pool: Project['media_pool']; motifs: Project['motifs']; tables: ReadonlyMap<string, string>
+  inner: Map<string, Timeline>; timeline: Timeline
+}
 const kept = new WeakMap<Composition, Kept>()
 
-/** The table revisions of the Motifs `c`'s layers play, as one string. */
-function motifRevisions(p: Project, c: Composition): string {
-  let out = ''
-  for (const t of c.tracks) for (const l of t.layers) if (l.params.kind === 'Motif') out += `${l.params.motif_id}@${motifEntry(p.motifs, l.params.motif_id)?.revision ?? ''}|`
+/** Whether what `k`'s tables read still holds in `p`, remembering the tables
+ *  it holds for, so an unchanged pool and Motif table cost no reads. */
+function tablesHold(k: Kept, p: Project): boolean {
+  if (k.pool === p.media_pool && k.motifs === p.motifs) return true
+  for (const [ref, read] of k.tables) if (tableRead(p, ref) !== read) return false
+  k.pool = p.media_pool; k.motifs = p.motifs
+  return true
+}
+
+/** What the project's tables say of each medium and Motif `c`'s layers play —
+ *  all an item's `key` reads from them — by medium or Motif. */
+function tableReads(p: Project, c: Composition): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const t of c.tracks) for (const l of t.layers) {
+    const ref = tableRef(l)
+    if (ref !== null && !out.has(ref)) out.set(ref, tableRead(p, ref))
+  }
   return out
+}
+function tableRef(l: Layer): string | null {
+  const p = l.params
+  switch (p.kind) {
+    case 'VideoClip': case 'Audio': case 'ImageOverlay': return `media:${p.media}`
+    case 'Motif': return `motif:${p.motif_id}`
+    case 'CompositionRef': case 'Text': case 'Color': return null
+  }
+}
+function tableRead(p: Project, ref: string): string {
+  const at = ref.indexOf(':'), table = ref.slice(0, at), id = ref.slice(at + 1)
+  return table === 'motif' ? motifEntry(p.motifs, id)?.revision ?? '' : mediaIdentity(p, id)
 }
 
 /** The Group compositions `c` shows, by id. */
@@ -131,8 +198,9 @@ function referenced(c: Composition): Set<string> {
   return ids
 }
 
-/** `c`'s slices in project `p`: kept while `c`, the role gains, the revisions
- *  of the Motifs it plays and every Group timeline it shows are the same. */
+/** `c`'s slices in project `p`: kept while `c`, the role gains, what the
+ *  project's tables say of its media and Motifs, and every Group timeline it
+ *  shows are the same. */
 export function timelineOf(p: Project, c: Composition, depth = 0): Timeline {
   const refs = referenced(c)
   const inner = new Map<string, Timeline>()
@@ -142,11 +210,10 @@ export function timelineOf(p: Project, c: Composition, depth = 0): Timeline {
   }
   const k = kept.get(c)
   const hasAudio = c.tracks.some(t => t.layers.some(l => l.params.kind === 'Audio'))
-  const motifs = motifRevisions(p, c)
-  if (k && (!hasAudio || k.roles === p.audio_roles) && k.motifs === motifs && k.inner.size === inner.size
-    && [...inner].every(([id, tl]) => k.inner.get(id) === tl)) return k.timeline
+  if (k && (!hasAudio || k.roles === p.audio_roles) && k.inner.size === inner.size
+    && [...inner].every(([id, tl]) => k.inner.get(id) === tl) && tablesHold(k, p)) return k.timeline
   const timeline = slice(p, c, inner)
-  kept.set(c, { roles: p.audio_roles, motifs, inner, timeline })
+  kept.set(c, { roles: p.audio_roles, pool: p.media_pool, motifs: p.motifs, tables: tableReads(p, c), inner, timeline })
   return timeline
 }
 
@@ -262,12 +329,13 @@ function sameValues(a: Layer, aOffset: number, b: Layer, bOffset: number, durati
 }
 
 /** One side of a comparison: where it finds the timeline of a composition a
- *  Group layer on it shows, null for one it lacks. */
-export interface Side { timeline(compositionId: string): Timeline | null }
+ *  Group layer on it shows, null for one it lacks, and the content hash it
+ *  holds for a medium (`contentHash`), null for none. */
+export interface Side { timeline(compositionId: string): Timeline | null; hash(mediaId: string): string | null }
 
 /** A project as one side of a comparison. */
 export function projectSide(p: Project): Side & { p: Project } {
-  return { p, timeline: (id) => { const c = p.compositions[id]; return c ? timelineOf(p, c) : null } }
+  return { p, timeline: (id) => { const c = p.compositions[id]; return c ? timelineOf(p, c) : null }, hash: (id) => contentHash(p, id) }
 }
 
 /** Whether what `l` plays at an instant depends on where in it the instant
@@ -280,10 +348,11 @@ export function playsByPosition(l: Layer): boolean {
   return l.params.kind !== 'Color' && l.params.kind !== 'Text'
 }
 
-/** Whether `x` at `ta` and `y` at `tb` start on the same content of the same
- *  thing, under the same role gain — the cheap half of playing the same. */
-export function sameStart(x: Item, ta: number, y: Item, tb: number): boolean {
-  return x.role_gain_db === y.role_gain_db && x.layer.params.kind === y.layer.params.kind && x.key === y.key
+/** Whether `x` at `ta` on side A and `y` at `tb` on side B start on the same
+ *  content of the same thing, under the same role gain — the cheap half of
+ *  playing the same. */
+export function sameStart(A: Side, x: Item, ta: number, B: Side, y: Item, tb: number): boolean {
+  return x.role_gain_db === y.role_gain_db && x.layer.params.kind === y.layer.params.kind && sameThing(A, x, B, y)
     && ((!playsByPosition(x.layer) && !playsByPosition(y.layer)) || sameInstant(instantAt(x.layer, ta), instantAt(y.layer, tb)))
 }
 
@@ -324,7 +393,7 @@ export function samePiece(A: Side, a: Slice | null, ta: number, B: Side, b: Slic
   if (xs.length !== ys.length || !sameTransitions(a, ta, b, tb)) return false
   // Every item's start before any item's values: reused material that lines
   // up on one track fails on another without comparing values at all.
-  for (let i = 0; i < xs.length; i++) if (!sameStart(xs[i]!, ta, ys[i]!, tb)) return false
+  for (let i = 0; i < xs.length; i++) if (!sameStart(A, xs[i]!, ta, B, ys[i]!, tb)) return false
   for (let i = 0; i < xs.length; i++) if (!sameRest(A, xs[i]!, ta, B, ys[i]!, tb, d, depth, strict)) return false
   return true
 }
@@ -413,7 +482,8 @@ export function recordStretch(p: Project, c: Composition, tUs: number, endTUs: n
 /** Whether `c` in `p`, from `tUs`, plays what `r` recorded: the same things
  *  on the same content with the same values, at every depth. */
 export function playsAsRecorded(r: Recording, p: Project, c: Composition, tUs: number): boolean {
-  const recorded: Side = { timeline: (id) => r.inner.get(id) ?? null }
+  // The record keeps no pool: its items' keys hold the hashes it read.
+  const recorded: Side = { timeline: (id) => r.inner.get(id) ?? null, hash: () => null }
   const d = r.end_t_us === null ? 0 : r.end_t_us - r.t_us
   return sameStretch(recorded, r.timeline, r.t_us, projectSide(p), timelineOf(p, c), tUs, d, 0, STRICT)
 }

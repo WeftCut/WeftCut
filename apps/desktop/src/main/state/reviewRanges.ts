@@ -9,10 +9,10 @@
 // their list (ADR 0115).
 import type { Change, ChangeClass, ChangedRange, EntityKey } from '../../shared/review'
 import { entityKey } from '../../shared/review'
-import type { AudioRole, Composition, Layer, Project, Transition } from './model'
+import type { AudioRole, Composition, Layer, MediaItem, Project, Transition } from './model'
 import {
-  EMPTY_TIMELINE, MAX_NESTING, firstEndingAfter, instantAt, itemOf, placeOf, playsByPosition, projectSide, sameRest,
-  samePiece, sameStart, sliceAt, timelineOf, transitionWindow, type Item, type Slice, type Timeline,
+  EMPTY_TIMELINE, MAX_NESTING, contentHash, firstEndingAfter, instantAt, itemOf, placeOf, playsByPosition, projectSide,
+  sameRest, samePiece, sameStart, sliceAt, timelineOf, transitionWindow, type Item, type Slice, type Timeline,
 } from './contentSignature'
 import { jsonEqual } from './reviewEntities'
 
@@ -282,7 +282,7 @@ function syncFacts(A: Side, ca: Composition, b: number, b1: number, B: Side, cb:
   const deltas = new Map<string, Set<number>>()
   let same = true, goneUntil = -Infinity
   const samePlay = (bx: Item, bt: number, cx: Item, ct: number, d: number) =>
-    sameStart(bx, bt, cx, ct) && sameRest(A, bx, bt, B, cx, ct, d, 0)
+    sameStart(A, bx, bt, B, cx, ct) && sameRest(A, bx, bt, B, cx, ct, d, 0)
   /** `x` over `[s, e)` followed to `y` on side `T`; `sign` turns the gap
    *  between them into now minus baseline. */
   const follow = (x: Item, s: number, e: number, T: Side, y: Layer | undefined, sign: 1 | -1): 'gone' | 'same' | 'apart' => {
@@ -380,10 +380,28 @@ function listIndex(lists: ChangeLists): Map<EntityKey, Listed> {
 
 let unattributedWarned = false
 
+/** Both sides, each medium whose hash one side still awaits taking the hash
+ *  the other holds for it. The alignment pairs only slices of one
+ *  `Slice.key`, which names such a medium by its id; a hash landing between
+ *  the two sides is no change, as `sameStart` reads it. */
+function settleHashes(a: Project, b: Project): [Project, Project] {
+  return a.media_pool === b.media_pool ? [a, b] : [withHashesOf(a, b), withHashesOf(b, a)]
+}
+function withHashesOf(p: Project, from: Project): Project {
+  let pool: Record<string, MediaItem> | null = null
+  for (const [id, item] of Object.entries(p.media_pool)) {
+    const hash = contentHash(from, id)
+    if (hash === null || contentHash(p, id) !== null) continue
+    (pool ??= { ...p.media_pool })[id] = { ...item, file_hash_blake3: hash }
+  }
+  return pool === null ? p : { ...p, media_pool: pool }
+}
+
 /** The changed ranges of every composition of `current` against `baseline`,
  *  in composition then time order. */
 export function diffRanges(baseline: Project, current: Project, lists: ChangeLists): ChangedRange[] {
   if (baseline === current) return []
+  ;[baseline, current] = settleHashes(baseline, current)
   const A = projectSide(baseline), B = projectSide(current)
   const index = listIndex(lists)
   const out: ChangedRange[] = []
@@ -561,6 +579,7 @@ export function rangesToReview(ranges: readonly ChangedRange[], unreviewed: read
  *  since is dropped. */
 export function placeRanges(ranges: readonly ChangedRange[], then: Project, current: Project): ChangedRange[] {
   if (then === current || ranges.length === 0) return [...ranges]
+  ;[then, current] = settleHashes(then, current)
   const A = projectSide(then), B = projectSide(current)
   const maps = new Map<string, Match[] | null>()
   const mapOf = (id: string): Match[] | null => {

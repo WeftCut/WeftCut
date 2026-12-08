@@ -254,6 +254,7 @@ describe('a tack anchors to content, not to layer ids', () => {
 /** One layer over [0, 6 s) on the root's first track and a tack on [2 s, 3 s)
  *  of it, read by the tack and by Review alike. */
 describe('a tack reads what a piece plays as Review does', () => {
+  const AGAIN = '00000000-0000-0000-0000-0000000000a2'
   const HASH = 'a'.repeat(64), OTHER_HASH = 'b'.repeat(64)
   const RANGE: [number, number] = [2 * S, 3 * S]
   /** The tack's reading, and whether Review marks the root, where the tack is. */
@@ -264,6 +265,53 @@ describe('a tack reads what a piece plays as Review does', () => {
       tack: { t_us: at.t_us, same: at.same, follows: at.follows?.layer_id ?? null },
     }
   }
+  /** A clip of the picture file, holding `hash`, and the same file imported
+   *  again holding `againHash`. */
+  function imported(hash: string, againHash: string) {
+    const ids = seededGen()
+    const p = blankProject(ids, 'identity')
+    p.media_pool[MEDIA] = { ...mediaItemTemplate(MEDIA, 'Video', 60 * S), file_hash_blake3: hash }
+    p.media_pool[AGAIN] = { ...mediaItemTemplate(AGAIN, 'Video', 60 * S), file_hash_blake3: againHash }
+    const id = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, videoClipParams(MEDIA, 0, 6 * S), 0, 6 * S)
+    return { p, id }
+  }
+  /** The clip deleted and placed again, where it was, from the second import. */
+  const placedAgain = (d: Project, id: string) => {
+    const track = rootComposition(d).tracks[0]!
+    const was = track.layers.find(l => l.id === id)!
+    track.layers = [{ ...was, id: 'placed-again', params: { ...was.params, media: AGAIN } as Layer['params'] }]
+  }
+
+  it('reads a clip placed again from a file imported twice as the same content, and follows it', () => {
+    const { p, id } = imported(HASH, HASH)
+    expect(verdict(p, produce(p, d => { placedAgain(d, id) })))
+      .toEqual({ review_marks: false, tack: { t_us: RANGE[0], same: true, follows: 'placed-again' } })
+  })
+
+  it('reads a medium whose recorded bytes differ as playing differently', () => {
+    const { p, id } = imported(HASH, HASH)
+    expect(verdict(p, produce(p, d => { d.media_pool[MEDIA]!.file_hash_blake3 = OTHER_HASH })))
+      .toEqual({ review_marks: true, tack: { t_us: RANGE[0], same: false, follows: id } })
+  })
+
+  it('reads a medium by its id while its hash is pending, and the hash landing as no change', () => {
+    const unhashed = imported(`pending-${MEDIA}`, `pending-${AGAIN}`)
+    const hashing = imported(`pending-${MEDIA}`, `pending-${AGAIN}`)
+    const landed = imported(`pending-${MEDIA}`, `pending-${AGAIN}`)
+    expect({
+      'placed again, both pending': verdict(unhashed.p, produce(unhashed.p, d => { placedAgain(d, unhashed.id) })),
+      'hash landed': verdict(hashing.p, produce(hashing.p, d => { d.media_pool[MEDIA]!.file_hash_blake3 = HASH })),
+      'placed again, both hashed since': verdict(landed.p, produce(landed.p, d => {
+        d.media_pool[MEDIA]!.file_hash_blake3 = HASH
+        d.media_pool[AGAIN]!.file_hash_blake3 = HASH
+        placedAgain(d, landed.id)
+      })),
+    }).toEqual({
+      'placed again, both pending': { review_marks: true, tack: { t_us: RANGE[0], same: false, follows: null } },
+      'hash landed': { review_marks: false, tack: { t_us: RANGE[0], same: true, follows: hashing.id } },
+      'placed again, both hashed since': { review_marks: false, tack: { t_us: RANGE[0], same: true, follows: 'placed-again' } },
+    })
+  })
 
   it('reads a Motif edited inside a Group as playing differently where the Group shows it', () => {
     const ids = seededGen()
