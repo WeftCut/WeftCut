@@ -9,7 +9,8 @@ low-quality PR may be closed without a detailed review.
 
 ## Start in the right place
 
-**Open a PR directly** for a small bug fix. Show the reproduction in the PR.
+**Open a PR directly** for a small bug fix, unless its issue is labelled
+`maintainer`. Show the reproduction in the PR.
 
 **Open an issue first, and wait for it to be accepted,** for anything else:
 
@@ -19,6 +20,9 @@ low-quality PR may be closed without a detailed review.
 
 An issue is accepted once the maintainer says so in it. An open issue alone is
 not acceptance.
+
+Issues labelled [`maintainer`](https://github.com/WeftCut/WeftCut/labels/maintainer)
+are kept for the maintainer to handle. Please don't open a PR for them.
 
 Issues labelled [`help wanted`](https://github.com/WeftCut/WeftCut/labels/help%20wanted)
 are good places to start. They can be broad, so say in the issue which piece you
