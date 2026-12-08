@@ -13,9 +13,10 @@ const MEDIA_DIR = process.env.WEFTCUT_TEST_MEDIA || path.resolve(__dirname, '../
 // (pinned 2s GOPs), sized so sample 150 still lands cross-GOP (GOP 3 of 3)
 // while the full-clip export stays ~40% cheaper than the 10s clips.
 const SOURCE = path.resolve(MEDIA_DIR, 'test_1080p_30fps_6s.mp4')
-// 10-bit H.264 gradient ramp source — proves >256 luma levels survive the
-// f16/WebGL2 + yuv420p10le pack + native IPC video sink + ffmpeg HEVC Main10 chain.
-const SOURCE_10BIT = path.resolve(MEDIA_DIR, 'test_1080p_gradient10_h264.mp4')
+// 10-bit H.264 High10 ramp that moves every frame, long-GOP with B-frames: each
+// frame is a distinct picture, so a frame-alignment check can tell a shifted
+// frame from its neighbours (a static ramp's frames are all the same picture).
+const SOURCE_10BIT = path.resolve(MEDIA_DIR, 'test_1080p_gradient10_h264_bf.mp4')
 
 // ---------------------------------------------------------------------------
 // Export settings per codec. The `codec` field is the routing discriminator.
@@ -161,15 +162,15 @@ function probeVideoStream(file: string, entries: string): Record<string, string>
 }
 
 // ---------------------------------------------------------------------------
-// Shared assertions for the cells that export SOURCE whole on a 30 fps canvas.
+// Shared assertions for the cells that export a source whole on a 30 fps canvas.
 // ---------------------------------------------------------------------------
 const FRAME_PERIOD_S = 1 / 30
 
 /// The file holds every source frame over the source's span (within one frame
 /// period of the canvas).
-function expectSpansSource(output: string): void {
+function expectSpansSource(output: string, source = SOURCE): void {
   const st = probeVideoStream(output, 'nb_frames,duration')
-  const src = probeVideoStream(SOURCE, 'nb_frames,duration')
+  const src = probeVideoStream(source, 'nb_frames,duration')
   console.log('[e2e] frames/duration output:', JSON.stringify(st), 'source:', JSON.stringify(src))
   expect(Number(src.nb_frames), 'the source reports its frame count').toBeGreaterThan(0)
   expect(Number(st.nb_frames), 'every source frame is in the file').toBe(Number(src.nb_frames))
@@ -353,15 +354,14 @@ test.describe('multi-codec export smoke (Electron)', () => {
   // -------------------------------------------------------------------------
   // 10-bit HEVC (native IPC video sink → ffmpeg HEVC Main10).
   //   { codec:"hevc", bitDepth:10, container:"mp4", audio:{include:false} }
-  // Source: test_1080p_gradient10_h264.mp4 (10-bit H.264 Hi10P gradient ramp).
-  // Asserts: export completes, output is HEVC Main10 / 10-bit pix_fmt, file exists.
-  // Note: SSIM comparison against a 10-bit source via the 8-bit media_conformance
-  // analyzer is indicative only — the strict gradient-row distinct-level check
-  // (>600 of 1023 luma levels) lives in export-native-wedges.spec.ts's ramp
-  // precision gates via analyzeGradientRow. The smoke here proves pipeline
-  // completion + codec-shape (hevc / yuv420p10le or p010le / Main 10 profile).
+  // Source: SOURCE_10BIT, the animated 10 s ramp, exported whole.
+  // Asserts: codec shape (hevc / yuv420p10le or p010le / Main 10), spans the
+  // source, every sampled frame aligned with its own source frame, and an SSIM
+  // floor against garbage output. The SSIM runs through the 8-bit analyzer, so
+  // it says nothing about 10-bit precision: the distinct-level check (>600 of
+  // 1023 luma levels) is export-native-wedges.spec.ts's ramp precision gate.
   // -------------------------------------------------------------------------
-  test('10-bit HEVC export completes with correct codec shape (Electron) @matrix', async () => {
+  test('10-bit HEVC export produces an aligned Main 10 file (Electron) @matrix', async () => {
     test.skip(
       !existsSync(SOURCE_10BIT),
       `10-bit source not found at ${SOURCE_10BIT} (set WEFTCUT_TEST_MEDIA or run generate-fixtures.mjs)`,
@@ -398,19 +398,15 @@ test.describe('multi-codec export smoke (Electron)', () => {
       expect(st.color_primaries).toBe('bt709')
       expect(st.color_range).toBe('tv')
 
-      // The strict gradient-row check (analyzeGradientRow, distinct luma
-      // levels > 600) is export-native-wedges.spec.ts's ramp precision gate;
-      // here we run a wide-window analyze() as a
-      // loose smoke: the 1s gradient ramp is 30 frames, so we use the window
-      // parameter to tolerate minor frame-grid differences (the 10-bit path's
-      // Hi10P SW decode + the chunked video-sink path can shift PTS by a frame or two).
-      // The primary quality gate here is the codec-shape check above.
+      expectSpansSource(OUTPUT, SOURCE_10BIT)
+
+      // Samples: inside the first GOP, past the keyframe at 120, and the last
+      // frame whose search window still fits in the source (the reorder tail).
       const SSIM_FLOOR = 0.6
-      const report = analyze({ output: OUTPUT, source: SOURCE_10BIT, samples: [10], ssimMin: SSIM_FLOOR, window: 5 })
+      const report = analyze({ output: OUTPUT, source: SOURCE_10BIT, samples: [10, 150, 297], ssimMin: SSIM_FLOOR })
       console.log('[e2e] 10-bit conformance report:', JSON.stringify(report))
-      // Verify SSIM quality (the encode must produce a faithful 10-bit output,
-      // not garbage). We do NOT gate on strict frame alignment here — the 30-frame
-      // gradient clip's PTS grid can shift by 1–2 frames through the video-sink path.
+      const misaligned = report.samples.filter((s: any) => !s.aligned)
+      expect(misaligned, JSON.stringify(misaligned)).toHaveLength(0)
       const lowSsim = report.samples.filter((s: any) => s.ssim < SSIM_FLOOR)
       expect(lowSsim, 'SSIM must exceed ' + SSIM_FLOOR + ': ' + JSON.stringify(lowSsim)).toHaveLength(0)
     } finally {
