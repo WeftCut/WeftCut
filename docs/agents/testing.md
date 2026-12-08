@@ -224,7 +224,9 @@ its own and removes it when the run ends. Temp files made by product code under
 test, or by a worker that died, go with it, and the next run sweeps a root whose
 run was killed. Windows never empties its temp dir, so without this every leak
 stays on a long-lived test host. `WEFTCUT_TEST_KEEP_TMP=1` keeps both for
-debugging. The E2E driver's `tmpDir` does the same for specs (`e2e/README.md`).
+debugging, until a run without the flag sweeps them. Removal is best effort: a
+file Windows still holds is left for that sweep rather than failing the run. The
+E2E driver's `tmpDir` does the same for specs (`e2e/README.md`).
 
 ### Stubs, spies and timers
 

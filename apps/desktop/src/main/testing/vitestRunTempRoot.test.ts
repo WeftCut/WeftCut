@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import setup from './vitestRunTempRoot'
+import { basename, dirname, join } from 'node:path'
+import setup, { RUN_ROOT_PREFIX } from './vitestRunTempRoot'
 import { tempDir } from './tempDir'
 
 /// A pid that belonged to a process which has already exited.
@@ -12,11 +12,18 @@ function deadPid(): number {
   return child.pid!
 }
 
+/// Run setup() against `dir` as the system temp dir, with cleanup on even when
+/// the outer run keeps its temp files.
 function pointTempAt(dir: string): void {
   for (const key of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(key, dir)
+  vi.stubEnv('WEFTCUT_TEST_KEEP_TMP', '')
 }
 
 describe('the per-run temp root', () => {
+  it("is this worker's temp dir: the pool inherited it from globalSetup", () => {
+    expect(basename(tmpdir())).toMatch(new RegExp(`^${RUN_ROOT_PREFIX}\\d+-`))
+  })
+
   it('moves the temp dir under its own root and removes it at the end', () => {
     const parent = tempDir('run-root-parent-')
     pointTempAt(parent)
