@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { ATOMIC_TEMP_SUFFIX, nodeAtomicWriteIo, writeFileAtomic } from './atomicWrite'
@@ -100,5 +100,22 @@ describe('nodeAtomicWriteIo', () => {
     const target = path.join(dir, 'missing', 'project.wcpr')
     expect(thrown(() => writeFileAtomic(nodeAtomicWriteIo, target, NEXT))).toMatchObject({ code: 'ENOENT' })
     expect(readdirSync(dir)).toEqual([])
+  })
+
+  // POSIX only: Windows maps a mode to the read-only bit.
+  it.skipIf(process.platform === 'win32')('an owner-only write narrows a file that others could read', () => {
+    dir = mkdtempSync(path.join(tmpdir(), 'weftcut-atomic-write-'))
+    const target = path.join(dir, 'keys.json')
+    writeFileSync(target, GOOD); chmodSync(target, 0o644)
+    writeFileAtomic(nodeAtomicWriteIo, target, NEXT, { mode: 0o600 })
+    expect(statSync(target).mode & 0o777).toBe(0o600)
+  })
+
+  it.skipIf(process.platform === 'win32')('a temp left readable by others does not widen an owner-only write', () => {
+    dir = mkdtempSync(path.join(tmpdir(), 'weftcut-atomic-write-'))
+    const target = path.join(dir, 'keys.json')
+    writeFileSync(target + ATOMIC_TEMP_SUFFIX, '{"half":'); chmodSync(target + ATOMIC_TEMP_SUFFIX, 0o666)
+    writeFileAtomic(nodeAtomicWriteIo, target, NEXT, { mode: 0o600 })
+    expect(statSync(target).mode & 0o777).toBe(0o600)
   })
 })

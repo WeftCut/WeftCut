@@ -7,6 +7,9 @@ type Step = 'open' | 'write' | 'fsync' | 'close' | 'rename' | 'syncDir'
 
 export interface MemAtomicIo extends AtomicWriteIo {
   files: Map<string, string>
+  /** The permission bits a file was opened with; absent for the default.
+   *  A rename carries them to the target, as replacing the inode does. */
+  modes: Map<string, number>
   /** Fails `step` with `error` on its next `times` calls (default: every call). */
   fail(step: Step, error: Error, times?: number): void
   /** Drops every pending fault. */
@@ -23,6 +26,7 @@ export function memAtomicIo(files = new Map<string, string>()): MemAtomicIo {
   const faults = new Map<Step, { error: Error; left: number }>()
   const open = new Map<number, string>()
   const log: string[] = []
+  const modes = new Map<string, number>()
   let nextFd = 3
   const step = (name: Step) => {
     log.push(name)
@@ -32,14 +36,16 @@ export function memAtomicIo(files = new Map<string, string>()): MemAtomicIo {
     throw fault.error
   }
   return {
-    files, log,
+    files, log, modes,
     fail: (s, error, times = Infinity) => { faults.set(s, { error, left: times }) },
     heal: () => { faults.clear() },
-    open: (path) => {
+    open: (path, mode) => {
       step('open')
       const fd = nextFd++
       // Truncates on open, as node's 'w' does.
       open.set(fd, path); files.set(path, '')
+      // Without a mode an existing file keeps its own, as on disk.
+      if (mode !== undefined) modes.set(path, mode)
       return fd
     },
     write: (fd, data) => {
@@ -57,9 +63,12 @@ export function memAtomicIo(files = new Map<string, string>()): MemAtomicIo {
       const text = files.get(from)
       if (text === undefined) throw errno('ENOENT')
       files.set(to, text); files.delete(from)
+      const mode = modes.get(from)
+      if (mode === undefined) modes.delete(to); else modes.set(to, mode)
+      modes.delete(from)
     },
     syncDir: () => { step('syncDir') },
-    rm: (p) => { log.push('rm'); files.delete(p) },
+    rm: (p) => { log.push('rm'); files.delete(p); modes.delete(p) },
     pause: () => { log.push('pause') },
   }
 }
