@@ -16,8 +16,7 @@
 // EXCEPTION with its reason. A new write tool, or a new optional field, with
 // neither a case nor an exception fails the coverage tests below.
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { MCP_TOOL_DEFS } from '../mcp-commands'
 import { handleCallTool } from '../../mcp/server'
@@ -34,6 +33,7 @@ import { mediaItemTemplate } from '../mutations/media'
 import { canonicalString } from '../canonical'
 import { serializeProject } from '../serialize'
 import { root } from './fixtures/project'
+import { tempDir } from '../../testing/tempDir'
 
 const RUST_CATALOG = readFileSync('fixtures/mcp/rust-catalog-snapshot.json', 'utf8')
 const CATALOG = mergeMcpCatalog(JSON.parse(RUST_CATALOG).tools, [...MCP_TOOL_DEFS, ...MOTIF_TOOL_DEFS, ...EXPORT_TOOL_DEFS])
@@ -114,7 +114,7 @@ async function world(): Promise<World> {
   const actor = createActor({ initial: p, idGen, clock: () => '<TS>' })
   const agent = new AgentActivityService(actor, () => {})
   agent.start()
-  const dir = mkdtempSync(join(tmpdir(), 'weftcut-sweep-'))
+  const dir = tempDir('weftcut-sweep-')
   const fail = () => { throw new Error('no native compute in this fixture') }
   const hybridDeps = {
     actor, compute: new Proxy({}, { get: () => async () => fail() }), enqueueDerivatives: async () => {}, enqueueWorkspaceCopy: async () => null,

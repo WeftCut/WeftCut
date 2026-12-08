@@ -26,8 +26,11 @@ export default defineConfig({
     ],
     // Loads the weftcut-eval wasm before every test file (snap/keyframe/audio
     // math now runs through it). Requires the generated module — the `pretest`
-    // npm hook runs build:wasm first.
-    setupFiles: ['./src/renderer/testSetup.ts'],
+    // npm hook runs build:wasm first. The second file removes each file's
+    // tempDir() directories.
+    setupFiles: ['./src/renderer/testSetup.ts', './src/main/testing/tempDirSetup.ts'],
+    // One temp root per run, removed at its end (docs/agents/testing.md § Temp files).
+    globalSetup: ['./src/main/testing/vitestRunTempRoot.ts'],
     // Same split as the e2e `parallel` project in playwright.config.ts. One worker
     // per logical core starves renders past the 5 s test timeout on many-core
     // hosts; CI's small runners keep the default.

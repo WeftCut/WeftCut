@@ -8,6 +8,7 @@ import { EventEmitter } from 'node:events'
 import { ProjectMotifStore, type MotifState } from './projectStore'
 import { TRUST_FILES } from './trust'
 import { DEBOUNCE_QUIET_MS, Debouncer, spawnMotifWatcher, watchProjectMotifs } from './watcher'
+import { tempDir } from '../testing/tempDir'
 
 // The OS watch, replaced only by a test that sets `fakeWatch.next`: what a
 // watch reports is then emitted by the test itself.
@@ -78,7 +79,7 @@ describe('spawnMotifWatcher', () => {
     afterEach(() => vi.useRealTimers())
 
     it('fires for a library change, never for the trust record beside the library', () => {
-      const root = mkdtempSync(path.join(tmpdir(), 'motifwatch-'))
+      const root = tempDir('motifwatch-')
       const tree = Object.assign(new EventEmitter(), { close: () => {} })
       fakeWatch.next = tree
       const fired = vi.fn()
@@ -103,7 +104,7 @@ describe('spawnMotifWatcher', () => {
   })
 
   it('fires onChange on a real file write under the root', async () => {
-    await expectFiresOnWrite(mkdtempSync(path.join(tmpdir(), 'motifwatch-')))
+    await expectFiresOnWrite(tempDir('motifwatch-'))
   }, 2 * WATCH_REPORTS_MS)
 
   // An 8.3 short name is how GitHub's Windows runners spell os.tmpdir()
@@ -112,7 +113,7 @@ describe('spawnMotifWatcher', () => {
   // On volumes with 8.3 generation disabled `%~sI` returns the long name, which
   // just collapses this case into the one above.
   it.runIf(process.platform === 'win32')('survives a root spelled as an 8.3 short name', async () => {
-    const long = mkdtempSync(path.join(tmpdir(), 'motifwatch-long-name-for-8dot3-'))
+    const long = tempDir('motifwatch-long-name-for-8dot3-')
     // Verbatim + `/s`: Node's own cmd.exe quoting would double the inner quotes.
     const short = spawnSync('cmd.exe', ['/d', '/s', '/c', `"for %I in ("${long}") do @echo %~sI"`], {
       encoding: 'utf8',

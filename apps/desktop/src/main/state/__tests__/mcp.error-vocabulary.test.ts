@@ -14,8 +14,7 @@
 // shape, and no result text may carry those words or name an event no MCP
 // client receives.
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { MCP_TOOL_DEFS, mapCommandError } from '../mcp-commands'
 import type { CommandError } from '../errors'
@@ -31,6 +30,7 @@ import { uuidV7Gen } from '../ids'
 import { blankProject, rootComposition } from '../model'
 import { root } from './fixtures/project'
 import { MotifRefusal, revisionConflict } from '../../motif/refusal'
+import { tempDir } from '../../testing/tempDir'
 
 /** A capture failing with the raw IPC text the model must never see. */
 const failingCapture = async (): Promise<string> => { throw new Error("Error invoking remote method 'motif:capture': Error: capture failed") }
@@ -284,7 +284,7 @@ function rawHost() {
     workspaceDir: () => null, readFile: () => raw(), statPath: () => ({ kind: 'file' as const, readable: true }),
     snapshotComposition: () => root(actor.snapshot()),
   }
-  const dir = mkdtempSync(join(tmpdir(), 'weftcut-vocab-'))
+  const dir = tempDir('weftcut-vocab-')
   const host: Record<string, unknown> = {
     actor, hybridDeps, mediaImporter: createMediaImporter(hybridDeps as never),
     mcpCall: (name: string, argsJson: string) => actor.mcpCall(name, argsJson),
@@ -378,7 +378,7 @@ describe('mcp.error-vocabulary over the whole catalog', () => {
 describe('the export, render and Motif file routes refuse in the model', () => {
   it('export_motif to a missing parent folder is PathNotFound, not bare ENOENT', async () => {
     const host = rawHost()
-    const target = join(mkdtempSync(join(tmpdir(), 'weftcut-vocab-')), 'no-such-folder', 'card.zip')
+    const target = join(tempDir('weftcut-vocab-'), 'no-such-folder', 'card.zip')
     host.motifTool = () => { writeFileSync(target, 'zip'); return null }
     const r = await handleCallTool(rawBackend(), () => host as never, 'export_motif', { motif_id: 'card', path: target }) as Answer
     expect(r.isError).toBe(true)

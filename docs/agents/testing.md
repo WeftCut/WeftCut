@@ -208,6 +208,23 @@ preserve the failure pattern with invented examples instead.
 Keep them separate: unit fixtures stay tiny and committed, e2e fixtures are
 large and generated. Merging them would recouple the two and bloat the repo.
 
+## Isolation between unit tests
+
+`vitest.config.ts` keeps one test's leftovers from piling up on the machine.
+
+### Temp files
+
+Make a scratch directory with `tempDir(prefix)` from
+`src/main/testing/tempDir.ts`. It is removed when its test file finishes, pass or
+fail, so it works from `beforeAll`, `beforeEach` or a test body; there is no
+cleanup to write. Behind it, the run's `globalSetup`
+(`src/main/testing/vitestRunTempRoot.ts`) points `TMPDIR`/`TEMP`/`TMP` at a root of
+its own and removes it when the run ends. Temp files made by product code under
+test, or by a worker that died, go with it, and the next run sweeps a root whose
+run was killed. Windows never empties its temp dir, so without this every leak
+stays on a long-lived test host. `WEFTCUT_TEST_KEEP_TMP=1` keeps both for
+debugging. The E2E driver's `tmpDir` does the same for specs (`e2e/README.md`).
+
 ## Generated output (gitignored — not clutter to tidy, not committable)
 
 These appear in a working tree but are never tracked; they're rebuilt locally or

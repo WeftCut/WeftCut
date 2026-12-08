@@ -34,6 +34,7 @@ import type { PortabilityReport } from '../../shared/portability'
 import { settleQuitSave } from '../quitSave'
 import { SAVE_STATUS_CHANNEL, SAVE_STATUS_EVENT, type SaveStatus } from '../../shared/save-status'
 import { parseProjectPath } from '../../shared/projectPath'
+import { tempDir } from '../testing/tempDir'
 
 describe('mapChangeEvent', () => {
   it('maps a User ChangeEvent to the project:changed payload shape, refs included', () => {
@@ -1372,7 +1373,7 @@ describe('createTsActorHost — persistence-route integration', () => {
 
   it('handleInvoke routes a motif channel through runMotifTool (restore_motif_version)', async () => {
     const { deps, sent } = makeInMemoryDeps()
-    const motifStore = new UserMotifStore(mkdtempSync(nodePath.join(tmpdir(), 'host-motif-')))
+    const motifStore = new UserMotifStore(tempDir('host-motif-'))
     const page = (name: string) => Buffer.from(composeMotifHtml({ id: 'foo', name, version: 1, size: [10, 10], default_duration_s: 1, props_schema: {} }, '<head></head><body></body>'))
     motifStore.addVersion('foo', 1, [{ path: 'index.html', bytes: page('Foo v1') }])
     motifStore.addVersion('foo', 2, [{ path: 'index.html', bytes: page('Foo v2') }])
