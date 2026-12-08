@@ -198,4 +198,22 @@ describe('OffscreenFrames', () => {
     frames.dispose()
     await expect(lease.frame).rejects.toThrow('closed')
   })
+
+  it('labels first-frame paint timeouts while keeping the configured deadline', async () => {
+    vi.useFakeTimers()
+    try {
+      const { frames } = setup(5000)
+      const first = frames.expect(128, 64, { firstFrame: true })
+      const firstFail = expect(first.frame).rejects.toThrow(/^Motif OSR paint timed out after 5000ms \(first frame\)$/)
+      await vi.advanceTimersByTimeAsync(5001)
+      await firstFail
+
+      const steady = frames.expect(128, 64)
+      const steadyFail = expect(steady.frame).rejects.toThrow(/^Motif OSR paint timed out after 5000ms$/)
+      await vi.advanceTimersByTimeAsync(5001)
+      await steadyFail
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

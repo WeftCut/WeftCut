@@ -61,15 +61,20 @@ export class OffscreenFrames {
   }
 
   /** Reserves the next frame id. Taken before the page renders the frame: its
-   * paint can arrive before the render call returns. */
-  expect(width: number, height: number): FrameLease {
+   * paint can arrive before the render call returns. Pass `firstFrame` until
+   * the host's first paint arrives so cold paint timeouts carry the label. */
+  expect(width: number, height: number, options?: { firstFrame?: boolean }): FrameLease {
     const id = this.nextId
     this.nextId = this.nextId === 0xffff_ffff ? 1 : this.nextId + 1
+    const suffix = options?.firstFrame ? ' (first frame)' : ''
     let pending!: Pending
     const frame = new Promise<MotifOsrFrame>((resolve, reject) => {
       pending = {
         id, width, height, resolve, reject,
-        timer: setTimeout(() => this.settle(pending, new Error('Motif OSR paint timed out')), this.timeoutMs),
+        timer: setTimeout(
+          () => this.settle(pending, new Error(`Motif OSR paint timed out after ${this.timeoutMs}ms${suffix}`)),
+          this.timeoutMs,
+        ),
       }
     })
     // Its render may still be running when the frame times out or the host
