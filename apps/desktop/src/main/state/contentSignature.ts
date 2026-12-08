@@ -14,6 +14,7 @@ import { addTime, approximateTime, exactTime, ZERO_TIME } from '../../renderer/t
 import { playbackValues } from './playbackValues'
 import type { Composition, Layer, Project, Transition } from './model'
 import { sourceInstantAt } from './mutations/markers'
+import { isAnimatedImage } from './mutations/media'
 import { jsonEqual } from './reviewEntities'
 import type { SourceInstant } from './summary'
 
@@ -30,6 +31,8 @@ export interface Item {
   role_gain_db: number
   /** What it plays, apart from its values (`itemKey`). */
   key: string
+  /** Whether what it plays depends on where in it an instant falls (`playsByPosition`). */
+  timed: boolean
 }
 /** A transition playing over a slice, and where it opens. */
 export interface Played { tr: Transition; start: number }
@@ -86,7 +89,7 @@ function itemKey(project: Project, l: Layer): string {
 
 /** `l` as an item of project `p`. */
 export function itemOf(p: Project, l: Layer): Item {
-  return { layer: l, role_gain_db: roleGain(p, l), key: itemKey(p, l) }
+  return { layer: l, role_gain_db: roleGain(p, l), key: itemKey(p, l), timed: playsByPosition(p, l) }
 }
 
 /** `x`'s key as side `S` reads it: a medium named by its id while its hash
@@ -169,7 +172,7 @@ function tablesHold(k: Kept, p: Project): boolean {
 }
 
 /** What the project's tables say of each medium and Motif `c`'s layers play —
- *  all an item's `key` reads from them — by medium or Motif. */
+ *  all an item's `key` and `timed` read from them — by medium or Motif. */
 function tableReads(p: Project, c: Composition): Map<string, string> {
   const out = new Map<string, string>()
   for (const t of c.tracks) for (const l of t.layers) {
@@ -181,14 +184,16 @@ function tableReads(p: Project, c: Composition): Map<string, string> {
 function tableRef(l: Layer): string | null {
   const p = l.params
   switch (p.kind) {
-    case 'VideoClip': case 'Audio': case 'ImageOverlay': return `media:${p.media}`
+    case 'VideoClip': case 'Audio': return `media:${p.media}`
+    case 'ImageOverlay': return `image:${p.media}`
     case 'Motif': return `motif:${p.motif_id}`
     case 'CompositionRef': case 'Text': case 'Color': return null
   }
 }
 function tableRead(p: Project, ref: string): string {
   const at = ref.indexOf(':'), table = ref.slice(0, at), id = ref.slice(at + 1)
-  return table === 'motif' ? motifEntry(p.motifs, id)?.revision ?? '' : mediaIdentity(p, id)
+  if (table === 'motif') return motifEntry(p.motifs, id)?.revision ?? ''
+  return table === 'image' ? `${mediaIdentity(p, id)}/${imageTimed(p, id)}` : mediaIdentity(p, id)
 }
 
 /** The Group compositions `c` shows, by id. */
@@ -340,12 +345,30 @@ export function projectSide(p: Project): Side & { p: Project } {
 
 /** Whether what `l` plays at an instant depends on where in it the instant
  *  falls, beyond the values `sameValues` compares from the stretch's start. A
- *  colour or a text has no source: its content time is only the offset from
- *  its own start, so comparing it would read the right half of a razor split
- *  as new. A text's entrance and exit play against the layer's own ends, and
- *  `sameValues` compares them from there, as it does a fade. */
-export function playsByPosition(l: Layer): boolean {
-  return l.params.kind !== 'Color' && l.params.kind !== 'Text'
+ *  colour or a text has no source, and a still image shows one picture
+ *  throughout (`isAnimatedImage`): their content time is only an offset, so
+ *  comparing it would read the right half of a razor split, or the same
+ *  picture placed again, as new. A text's entrance and exit play against the
+ *  layer's own ends, and `sameValues` compares them from there, as it does a
+ *  fade. An image the pool lacks keeps its content time. */
+export function playsByPosition(p: Project, l: Layer): boolean {
+  const params = l.params
+  if (params.kind === 'Color' || params.kind === 'Text') return false
+  return params.kind !== 'ImageOverlay' || imageTimed(p, params.media)
+}
+function imageTimed(p: Project, mediaId: string): boolean {
+  const media = p.media_pool[mediaId]
+  return media === undefined || isAnimatedImage(media.metadata)
+}
+
+/** The content time `x` plays at `t`: a timed item's source instant, an
+ *  untimed one's offset from its own start. */
+export function clockAt(x: Item, t: number): SourceInstant {
+  return x.timed ? instantAt(x.layer, t) : { src_us: t - x.layer.t_start_us }
+}
+/** Where `x` plays content time `at`, read as `clockAt` reads it. */
+export function placeAt(x: Item, at: SourceInstant): number {
+  return x.timed ? placeOf(x.layer, at) : x.layer.t_start_us + at.src_us
 }
 
 /** Whether `x` at `ta` on side A and `y` at `tb` on side B start on the same
@@ -353,7 +376,7 @@ export function playsByPosition(l: Layer): boolean {
  *  playing the same. */
 export function sameStart(A: Side, x: Item, ta: number, B: Side, y: Item, tb: number): boolean {
   return x.role_gain_db === y.role_gain_db && x.layer.params.kind === y.layer.params.kind && sameThing(A, x, B, y)
-    && ((!playsByPosition(x.layer) && !playsByPosition(y.layer)) || sameInstant(instantAt(x.layer, ta), instantAt(y.layer, tb)))
+    && ((!x.timed && !y.timed) || sameInstant(instantAt(x.layer, ta), instantAt(y.layer, tb)))
 }
 
 /** How a comparison reads instants. Review's alignment never compares a

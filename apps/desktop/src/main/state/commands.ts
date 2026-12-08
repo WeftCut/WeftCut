@@ -7,12 +7,12 @@
 
 import { roleTokens, styleText } from '../taste/apply'
 import type { Tokens } from '../taste/schema'
-import type { LayerParams, Project } from './model'
+import type { LayerParams, MediaMetadata, Project } from './model'
 import { textParamsDefault } from './mutations/add'
-import { videoClipParams, audioParams, imageOverlayParams, mediaExtent } from './mutations/media'
+import { videoClipParams, audioParams, imageOverlayParams, isAnimatedImage, mediaExtent } from './mutations/media'
 import { McpArgError, parseGraphicRoleOpt, parseRgba, parseNumOpt, parseStr, parseStrOpt } from './mcp-commands'
 import { staticPosition } from '../../shared/position'
-import { DEFAULT_IMAGE_DURATION_US, FALLBACK_MEDIA_DURATION_US, MIN_IMAGE_DURATION_US } from '../../shared/tuning'
+import { DEFAULT_IMAGE_DURATION_US, FALLBACK_MEDIA_DURATION_US } from '../../shared/tuning'
 
 /** Default color layer: BLACK at composition size. */
 export function prodColorParams(a: Record<string, unknown>, comp: { width: number; height: number }): LayerParams {
@@ -57,10 +57,9 @@ export function prodTextParams(a: Record<string, unknown>, comp: { width: number
 }
 
 /** Image layer span: a still takes the default, an animated image its own duration. */
-function imageLayerSpanUs(metadata: { duration_us: number | null; video?: { nb_frames?: number | null } | null }): number {
-  const multiFrame = (metadata.video?.nb_frames ?? 0) > 1
+function imageLayerSpanUs(metadata: MediaMetadata): number {
   const d = metadata.duration_us
-  if (d != null && d > 0 && (multiFrame || d >= MIN_IMAGE_DURATION_US)) return d
+  if (d != null && d > 0 && isAnimatedImage(metadata)) return d
   return DEFAULT_IMAGE_DURATION_US
 }
 
@@ -93,7 +92,7 @@ export function prodMediaLayer(
     case 'Audio':
       return { params: audioParams(mediaId, 0, totalSrc), durationUs: totalSrc, autoPairAudio: null }
     case 'Image': {
-      const span = imageLayerSpanUs(item.metadata as { duration_us: number | null; video?: { nb_frames?: number | null } | null })
+      const span = imageLayerSpanUs(item.metadata)
       return { params: imageOverlayParams(mediaId, mediaExtent(item)), durationUs: span, autoPairAudio: null }
     }
     default:

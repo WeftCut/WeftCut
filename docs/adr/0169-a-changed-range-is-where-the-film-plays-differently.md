@@ -31,7 +31,9 @@ relative timing.
   thing is its kind and what it plays, at every Group depth: a medium by its
   file's content hash (by its id while the hash is pending; a hash landing
   between the two sides is no change), a Group by its composition, a Motif by
-  its revision. Equal stretches are matched in order on both
+  its revision. A text, a colour and a still image play on their own clock,
+  not on content time: an image is still unless its probe found more than one
+  frame, a duration a placement keeps, or the APNG container. Equal stretches are matched in order on both
   sides; a tie between equal content prefers the same entity, then the least
   displacement. Times compare exactly in µs.
 - **What stays unmatched between two matches is a changed range**, classified
@@ -132,10 +134,12 @@ relative timing.
   moves them.
 - A razor split, or reused material playing the same, is no range while the
   entity list still lists the new layer. So is a clip placed again from a file
-  imported twice.
+  imported twice, and a still image placed from another offset.
 - The comparison reads the model: a file overwritten outside the app keeps the
   hash its item records (ADR 0153), so it is no range; the pool reads it as
-  changed.
+  changed. An animated WebP probes as a still one does (no frame count, no
+  duration), so it reads as still, as its placement does, though the renderer
+  loops it.
 - A Motif edited inside a Group is a range wherever the Group shows it. A
   stretch where an edited Motif, or another file under a layer's own id,
   plays is never out of sync only.

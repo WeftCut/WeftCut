@@ -11,8 +11,8 @@ import type { Change, ChangeClass, ChangedRange, EntityKey } from '../../shared/
 import { entityKey } from '../../shared/review'
 import type { AudioRole, Composition, Layer, MediaItem, Project, Transition } from './model'
 import {
-  EMPTY_TIMELINE, MAX_NESTING, contentHash, firstEndingAfter, instantAt, itemOf, placeOf, playsByPosition, projectSide,
-  sameRest, samePiece, sameStart, sliceAt, timelineOf, transitionWindow, type Item, type Slice, type Timeline,
+  EMPTY_TIMELINE, MAX_NESTING, clockAt, contentHash, firstEndingAfter, instantAt, itemOf, placeAt, projectSide, sameRest,
+  samePiece, sameStart, sliceAt, timelineOf, transitionWindow, type Item, type Slice, type Timeline,
 } from './contentSignature'
 import { jsonEqual } from './reviewEntities'
 
@@ -34,8 +34,8 @@ interface Match {
 /** The content time a slice's first item plays over it: two slices can only
  *  play the same where these overlap. */
 function contentSpan(sl: Slice): [number, number] {
-  const x = sl.items[0]!.layer
-  return [instantAt(x, sl.start).src_us, instantAt(x, sl.end).src_us]
+  const x = sl.items[0]!
+  return [clockAt(x, sl.start).src_us, clockAt(x, sl.end).src_us]
 }
 
 /** Baseline slices that play the same things, by where in their first item's
@@ -108,15 +108,16 @@ function candidates(A: Side, tla: Timeline, B: Side, tlb: Timeline): Match[] {
       const [s0, s1] = bucket.spans[i]!
       if (s1 <= from && !(s0 === s1 && s0 === from)) continue
       const bs = bucket.slices[i]!
-      const x = bs.items[0]!.layer, y = cs.items[0]!.layer
-      // A colour or a text has no source to line up: its content time counts
-      // from its own start, but an exit plays into its end. Lining up the ends
-      // finds the tail a Delete start left where the head was.
-      const ends = y.t_end_us - x.t_end_us
-      if (!playsByPosition(x) && !playsByPosition(y) && !endsTried.has(ends)) { endsTried.add(ends); along(ends) }
+      const x = bs.items[0]!, y = cs.items[0]!
+      // A colour, a text or a still image has no source time to line up: its
+      // content time counts from its own start, but an exit plays into its
+      // end. Lining up the ends finds the tail a Delete start left where the
+      // head was.
+      const ends = y.layer.t_end_us - x.layer.t_end_us
+      if (!x.timed && !y.timed && !endsTried.has(ends)) { endsTried.add(ends); along(ends) }
       // The displacement that lines up the first item's content: where the
       // baseline shows what the current slice opens on.
-      const delta = cs.start - placeOf(x, instantAt(y, cs.start))
+      const delta = cs.start - placeAt(x, clockAt(y, cs.start))
       const c0 = Math.max(bs.start + delta, cs.start), c1 = Math.min(bs.end + delta, cs.end)
       if (c1 <= c0) continue
       if (!samePiece(A, bs, c0 - delta, B, cs, c0, c1 - c0, 0)) continue
@@ -287,7 +288,8 @@ function syncFacts(A: Side, ca: Composition, b: number, b1: number, B: Side, cb:
    *  between them into now minus baseline. */
   const follow = (x: Item, s: number, e: number, T: Side, y: Layer | undefined, sign: 1 | -1): 'gone' | 'same' | 'apart' => {
     if (!y) return 'gone'
-    const at = placeOf(y, instantAt(x.layer, s))
+    const twin = itemOf(T.p, y)
+    const at = placeAt(twin, clockAt(x, s))
     if (at >= y.t_end_us || at + (e - s) <= y.t_start_us) return 'gone'
     if (SYNCED_KINDS.has(x.layer.params.kind)) {
       let ds = deltas.get(x.layer.id)
@@ -295,7 +297,6 @@ function syncFacts(A: Side, ca: Composition, b: number, b1: number, B: Side, cb:
       ds.add(sign * (at - s))
     }
     if (at < y.t_start_us || at + (e - s) > y.t_end_us) return 'apart'
-    const twin = itemOf(T.p, y)
     // Baseline first, as the alignment compares.
     return (sign === 1 ? samePlay(x, s, twin, at, e - s) : samePlay(twin, at, x, s, e - s)) ? 'same' : 'apart'
   }

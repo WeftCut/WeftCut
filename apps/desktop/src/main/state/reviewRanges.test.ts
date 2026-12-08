@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { produce } from 'immer'
 import { diffRanges, placeRanges, rangesToReview } from './reviewRanges'
 import { diffProjects } from './reviewDiff'
-import { blankProject, rootComposition, type AudioParams, type Layer, type Project } from './model'
+import { blankProject, rootComposition, type AudioParams, type Layer, type MediaItem, type Project } from './model'
 import { seededGen } from './ids'
 import { applyAddGroupLayer, applyAddLayer, applyAddTrack, colorParams, textParamsDefault } from './mutations/add'
 import { audioParams, imageOverlayParams, mediaItemTemplate, videoClipParams } from './mutations/media'
@@ -481,6 +481,24 @@ describe('diffRanges reads what a piece plays', () => {
     }))
     // Past the Motif, the clip only plays later than the music.
     expect(readings).toEqual({ 'Motif edited': [[0, 4, null], [4, 5, 'sync']], 'file swapped': [[0, 5, null]] })
+  })
+
+  it('reads a still image placed from another offset as the same picture, an animated one as a slipped clip', () => {
+    const IMAGE = '00000000-0000-0000-0000-0000000000cc'
+    const verdict = (metadata: Partial<MediaItem['metadata']>) => {
+      const ids = seededGen()
+      const p = blankProject(ids, 'image')
+      p.media_pool[IMAGE] = { ...mediaItemTemplate(IMAGE, 'Image', null), metadata: { ...mediaItemTemplate(IMAGE, 'Image', null).metadata, ...metadata } }
+      const id = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, imageOverlayParams(IMAGE), 0, 3 * S)
+      const after = produce(p, d => { Object.assign(layer(d, id).params, { content_window: { in_us: S / 2, out_us: S / 2 + 3 * S } }) })
+      return brief(ranges(p, after))
+    }
+    // The animation's first half-second is gone from the head; half a second
+    // more of it plays at the tail.
+    const slipped = [['removed', 0, 0, 0, 0.5], ['added', 2.5, 3, 3, 3]]
+    // An APNG's probe reports neither frames nor a duration: its container tells.
+    expect({ still: verdict({}), animated: verdict({ duration_us: 4 * S, video: { nb_frames: 40 } }), apng: verdict({ container_format: 'apng' }) })
+      .toEqual({ still: [], animated: slipped, apng: slipped })
   })
 
   it('reads a Motif edited inside a Group where the Group shows it, as inside the Group', () => {

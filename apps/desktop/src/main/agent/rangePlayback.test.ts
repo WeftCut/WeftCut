@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { produce } from 'immer'
 import { recordPlayback, replay } from './rangePlayback'
 import { createActor } from '../state/actor'
-import { blankProject, rootComposition, type Layer, type Project } from '../state/model'
+import { blankProject, rootComposition, type Layer, type MediaItem, type Project } from '../state/model'
 import { seededGen } from '../state/ids'
 import { applyAddLayer, colorParams, textParamsDefault } from '../state/mutations/add'
-import { audioParams, mediaItemTemplate, videoClipParams } from '../state/mutations/media'
+import { audioParams, imageOverlayParams, mediaItemTemplate, videoClipParams } from '../state/mutations/media'
 import { motifLayerParams } from '../state/mutations/motif'
 import { applySplitLayer } from '../state/mutations/split'
 import { applyRippleDeletePart } from '../state/mutations/ripple'
@@ -255,6 +255,7 @@ describe('a tack anchors to content, not to layer ids', () => {
  *  of it, read by the tack and by Review alike. */
 describe('a tack reads what a piece plays as Review does', () => {
   const AGAIN = '00000000-0000-0000-0000-0000000000a2'
+  const IMAGE = '00000000-0000-0000-0000-0000000000ce'
   const HASH = 'a'.repeat(64), OTHER_HASH = 'b'.repeat(64)
   const RANGE: [number, number] = [2 * S, 3 * S]
   /** The tack's reading, and whether Review marks the root, where the tack is. */
@@ -310,6 +311,25 @@ describe('a tack reads what a piece plays as Review does', () => {
       'placed again, both pending': { review_marks: true, tack: { t_us: RANGE[0], same: false, follows: null } },
       'hash landed': { review_marks: false, tack: { t_us: RANGE[0], same: true, follows: hashing.id } },
       'placed again, both hashed since': { review_marks: false, tack: { t_us: RANGE[0], same: true, follows: 'placed-again' } },
+    })
+  })
+
+  it('reads a still image shown from another offset as the same picture where it was, an animated one as content that moved', () => {
+    const read = (metadata: Partial<MediaItem['metadata']>) => {
+      const ids = seededGen()
+      const p = blankProject(ids, 'image')
+      const item = mediaItemTemplate(IMAGE, 'Image', null)
+      p.media_pool[IMAGE] = { ...item, metadata: { ...item.metadata, ...metadata } }
+      const id = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, imageOverlayParams(IMAGE), 0, 6 * S)
+      return verdict(p, produce(p, d => {
+        Object.assign(rootComposition(d).tracks[0]!.layers.find(l => l.id === id)!.params, { content_window: { in_us: S / 2, out_us: S / 2 + 6 * S } })
+      }))
+    }
+    // The animation shows each frame half a second earlier: the tack moves
+    // with it, and Review reads the slip.
+    expect({ still: read({}), animated: read({ duration_us: 8 * S, video: { nb_frames: 80 } }) }).toMatchObject({
+      still: { review_marks: false, tack: { t_us: RANGE[0], same: true } },
+      animated: { review_marks: true, tack: { t_us: RANGE[0] - S / 2, same: true } },
     })
   })
 
