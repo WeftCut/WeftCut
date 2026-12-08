@@ -1,7 +1,9 @@
-// Internal to rangePlayback: the values that can affect a layer's covered
-// interval. Animation compares intersecting interpolation segments, including
-// their boundary keys; it never samples on a frame or half-frame grid.
-import type { Animated, Keyframe, Layer } from '../state/model'
+// apps/desktop/src/main/state/playbackValues.ts
+// The values that can affect what a layer plays over a stretch of it: the
+// values part of the content signature (`contentSignature.ts`). Animation
+// compares intersecting interpolation segments, including their boundary keys;
+// it never samples on a frame or half-frame grid.
+import type { Animated, Keyframe, Layer } from './model'
 import { keyTimeUs } from '../../shared/keyframe'
 import { keyTimeExact } from '../../renderer/layerTiming'
 import { approximateTime, exactTime, subtractTime } from '../../renderer/timeMapping'

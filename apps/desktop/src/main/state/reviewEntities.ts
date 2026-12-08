@@ -103,7 +103,7 @@ export function jsonEqual(a: unknown, b: unknown): boolean {
   return true
 }
 
-export function transitionEqual(a: Transition, b: Transition): boolean {
+function transitionEqual(a: Transition, b: Transition): boolean {
   // Compared: participants, duration, kind (+ direction). `extended_us` is the
   // inverse ops' bookkeeping, not something the user reviews (spec table).
   return a.from_layer === b.from_layer && a.to_layer === b.to_layer && a.duration_us === b.duration_us && jsonEqual(a.kind, b.kind)

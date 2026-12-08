@@ -26,8 +26,8 @@ relative timing.
   split where a layer's playback can change (its ends, fades, keyframes, a
   Group's own slices). Two stretches play the same when the same kinds play on
   the same content time, in track order, with equal values where they affect
-  playback — ADR 0117's comparison without entity identity, so a razor split or
-  a copy of a clip plays the same. Equal stretches are matched in order on both
+  playback — the content signature a tack also records (ADR 0117), with no
+  entity identity, so a razor split or a copy of a clip plays the same. Equal stretches are matched in order on both
   sides; a tie between equal content prefers the same entity, then the least
   displacement. Times compare exactly in µs.
 - **What stays unmatched between two matches is a changed range**, classified
