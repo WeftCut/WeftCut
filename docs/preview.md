@@ -316,6 +316,12 @@ Export uses the same Automatic/Standard/Lite vocabulary through
   every request cost 137× decode amplification on a 240-frame GOP. The
   renderer requests a refill only when forward coverage drops below 150 ms
   (`REFILL_LOOKAHEAD_US`), and not while `FrameRing.isLookaheadFull()`.
+- **A skipped stretch stays a hole in the ring.** A walk toward a target
+  passes every frame that ends before it, so after a short forward seek the
+  ring holds the old frames, a hole, then the target's. The ring keeps each
+  target it did not cover when requested (`FrameRing.noteRequest`) and does
+  not stretch a frame of known duration across one, so stepping back into the
+  hole requests it instead of showing the last frame before it.
 - **A target past the last frame gets the last frame.** The walk to the end
   already decoded it, so it goes out once, before `end`, at no extra decode.
   Later ticks past the end stay quiet.

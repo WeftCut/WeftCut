@@ -406,6 +406,104 @@ describe("FrameRing.containsPts", () => {
   });
 });
 
+// A producer asked for a time the ring does not cover starts at the frame
+// covering it and passes every earlier frame (`noteRequest`), so its frames
+// can follow a hole. A time in the hole must read as uncovered, or it is never
+// requested and the frame before the hole stays on screen for it.
+describe("FrameRing.containsPts across a requested target", () => {
+  const FRAME_US = 33_333;
+  const push = (ring: FrameRing, ptsUs: number, durationUs = FRAME_US) =>
+    ring.push(makeBitmap(ptsUs), ptsUs, durationUs);
+
+  it("does not cover the hole between the frames before a target and the frames its walk delivered", () => {
+    const ring = new FrameRing();
+    ring.setAnchor(1_000_000);
+    for (let i = 0; i < 3; i++) push(ring, 1_000_000 + i * FRAME_US);
+    const targetUs = 1_410_000;
+    ring.noteRequest(targetUs);
+    push(ring, 1_400_000); // the frame covering the target
+    push(ring, 1_400_000 + FRAME_US);
+    ring.setAnchor(1_300_000);
+    expect(ring.containsPts(1_300_000), "a time in the hole").toBe(false);
+    expect(ring.containsPts(1_000_000 + 2 * FRAME_US + 10), "inside the last frame before the hole").toBe(true);
+    expect(ring.containsPts(targetUs), "the target").toBe(true);
+    ring.dispose();
+  });
+
+  it("covers a target's neighbourhood when the walk delivered every frame up to it", () => {
+    const ring = new FrameRing();
+    for (let i = 0; i < 3; i++) push(ring, i * FRAME_US);
+    ring.noteRequest(3 * FRAME_US + 10);
+    for (let i = 3; i < 6; i++) push(ring, i * FRAME_US);
+    for (let t = 0; t < 6 * FRAME_US; t += FRAME_US / 4) {
+      expect(ring.containsPts(t), `time ${t}`).toBe(true);
+    }
+    ring.dispose();
+  });
+
+  it("bridges frames of one walk that last less than their spacing (a spill cadence ships every other frame)", () => {
+    const ring = new FrameRing();
+    for (let i = 0; i < 6; i += 2) push(ring, i * FRAME_US);
+    expect(ring.containsPts(FRAME_US + 10)).toBe(true);
+    expect(ring.containsPts(3 * FRAME_US + 10)).toBe(true);
+    ring.dispose();
+  });
+
+  it("bridges an entry of unknown duration across a target: nothing tells a hole after it apart", () => {
+    const ring = new FrameRing();
+    for (let i = 0; i < 3; i++) push(ring, i * FRAME_US, 0);
+    ring.noteRequest(400_000);
+    push(ring, 400_000, 0);
+    expect(ring.containsPts(300_000)).toBe(true);
+    ring.dispose();
+  });
+
+  it("keeps a frame of the earlier walk that arrives after the request on the near side of the hole", () => {
+    const ring = new FrameRing();
+    for (let i = 0; i < 3; i++) push(ring, i * FRAME_US);
+    ring.noteRequest(400_000);
+    push(ring, 3 * FRAME_US); // still in flight when the request went out
+    push(ring, 12 * FRAME_US); // covers 400 000
+    expect(ring.containsPts(3 * FRAME_US + 10), "inside the late frame").toBe(true);
+    expect(ring.containsPts(300_000), "a time in the hole").toBe(false);
+    ring.dispose();
+  });
+
+  it("keeps each hole uncovered when a second target is requested before the first one's frames arrive", () => {
+    const ring = new FrameRing();
+    for (let i = 0; i < 3; i++) push(ring, i * FRAME_US);
+    ring.noteRequest(400_000);
+    ring.noteRequest(800_000);
+    push(ring, 12 * FRAME_US); // the walk to 400 000
+    push(ring, 13 * FRAME_US);
+    push(ring, 24 * FRAME_US); // the walk to 800 000
+    expect(ring.containsPts(300_000), "the hole before the first target").toBe(false);
+    expect(ring.containsPts(600_000), "the hole before the second target").toBe(false);
+    ring.dispose();
+  });
+
+  it("keeps the hole uncovered when the frame after it is redelivered at the same PTS", () => {
+    const ring = new FrameRing();
+    for (let i = 0; i < 3; i++) push(ring, i * FRAME_US);
+    ring.noteRequest(400_000);
+    push(ring, 12 * FRAME_US);
+    push(ring, 12 * FRAME_US);
+    expect(ring.containsPts(300_000)).toBe(false);
+    ring.dispose();
+  });
+
+  it("forgets requested targets on flush: the frames after it are one walk", () => {
+    const ring = new FrameRing();
+    push(ring, 0);
+    // Between the two cadence frames pushed below: kept, it would split them.
+    ring.noteRequest(3 * FRAME_US + 20_000);
+    ring.flush();
+    for (let i = 0; i < 6; i += 2) push(ring, i * FRAME_US);
+    expect(ring.containsPts(3 * FRAME_US + 10)).toBe(true);
+    ring.dispose();
+  });
+});
+
 describe("pushCount", () => {
   it("counts accepted pushes and ignores dropped-behind ones", () => {
     const ring = new FrameRing();
