@@ -55,39 +55,86 @@ fn publish_noreplace(source: &Path, target: &Path) -> io::Result<()> {
     }
 }
 
+/// The OS's reason for a file operation's failure, without the path tempfile
+/// appends to it: that path is an internal probe or staging name, never the
+/// one the user chose.
+fn reason(error: &io::Error) -> String {
+    match error.raw_os_error() {
+        Some(_) => error.to_string(),
+        None => error.kind().to_string(),
+    }
+}
+
+/// Why `folder` cannot take an export, as said to the user.
+enum Refusal {
+    Unwritable(io::Error),
+    Overwrites,
+    NotAtomic(io::Error),
+    Mismatch,
+}
+
+/// Publication's own operation, run on two probe files in `folder`: it must
+/// refuse to replace an existing file and then move a finished one in.
+fn probe_publication(folder: &Path) -> Result<(), Refusal> {
+    let file = || {
+        tempfile::Builder::new()
+            .prefix(".weftcut-probe-")
+            .tempfile_in(folder)
+            .map(|file| file.into_temp_path())
+    };
+    let source = file().map_err(Refusal::Unwritable)?;
+    std::fs::write(&source, b"completed").map_err(Refusal::Unwritable)?;
+    let target = file().map_err(Refusal::Unwritable)?;
+    std::fs::write(&target, b"existing").map_err(Refusal::Unwritable)?;
+    let operation = publish_noreplace;
+    if operation(&source, &target).is_ok()
+        || std::fs::read(&target).map_err(Refusal::Unwritable)? != b"existing"
+    {
+        return Err(Refusal::Overwrites);
+    }
+    std::fs::remove_file(&target).map_err(Refusal::Unwritable)?;
+    operation(&source, &target).map_err(Refusal::NotAtomic)?;
+    if std::fs::read(&target).map_err(Refusal::Unwritable)? != b"completed" {
+        return Err(Refusal::Mismatch);
+    }
+    Ok(())
+}
+
 /// Probe success AND collision behavior in the actual destination directory.
 /// The same operation is used at publication, including its rename fallback.
+/// A refusal names the destination folder, never a probe file.
 pub fn prepare(output: &Path) -> Result<String> {
     let parent = output.parent().context("output has no directory")?;
-    {
-        let source = tempfile::Builder::new()
-            .prefix(".weftcut-probe-")
-            .tempfile_in(parent)?;
-        let source = source.into_temp_path();
-        std::fs::write(&source, b"completed")?;
-        let target = tempfile::Builder::new()
-            .prefix(".weftcut-probe-")
-            .tempfile_in(parent)?
-            .into_temp_path();
-        std::fs::write(&target, b"existing")?;
-        let operation = publish_noreplace;
-        if operation(&source, &target).is_ok() || std::fs::read(&target)? != b"existing" {
-            anyhow::bail!("destination cannot safely publish without overwriting");
-        }
-        std::fs::remove_file(&target)?;
-        operation(&source, &target).context("destination lacks atomic no-overwrite publication")?;
-        if std::fs::read(&target)? != b"completed" {
-            anyhow::bail!("publication probe failed");
-        }
-    }
+    let folder = parent.display();
     let extension = output
         .extension()
         .and_then(|v| v.to_str())
         .context("output needs an extension")?;
+    probe_publication(parent).map_err(|refusal| match refusal {
+        Refusal::Unwritable(error) => anyhow::anyhow!(
+            "cannot write an export into {folder}: {}; choose another folder",
+            reason(&error)
+        ),
+        Refusal::Overwrites | Refusal::Mismatch => anyhow::anyhow!(
+            "cannot export into {folder}: its file system cannot add a finished file without \
+             risking overwriting another; choose another folder"
+        ),
+        Refusal::NotAtomic(error) => anyhow::anyhow!(
+            "cannot export into {folder}: its file system cannot add a finished file without \
+             risking overwriting another ({}); choose another folder",
+            reason(&error)
+        ),
+    })?;
     let staged = tempfile::Builder::new()
         .prefix(".weftcut-export-")
         .suffix(&format!(".{extension}"))
-        .tempfile_in(parent)?
+        .tempfile_in(parent)
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "cannot write an export into {folder}: {}; choose another folder",
+                reason(&error)
+            )
+        })?
         .into_temp_path();
     let path = staged.keep().context("retain export staging")?;
     Ok(path.to_string_lossy().into_owned())
@@ -280,6 +327,30 @@ mod tests {
         assert!(!source.exists());
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
     }
+    // The refusal names the folder the user chose, never the probe file the
+    // check happened to create in it.
+    #[cfg(unix)]
+    #[test]
+    fn an_unwritable_folder_is_refused_by_its_own_name() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("read-only");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // A user who may write anywhere (root) has no unwritable folder.
+        if std::fs::write(folder.join("x"), b"").is_ok() {
+            return;
+        }
+        let error = format!("{:#}", prepare(&folder.join("clip.mp4")).unwrap_err());
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            error.contains(&folder.display().to_string()),
+            "names the folder: {error}"
+        );
+        assert!(!error.contains(".weftcut-probe-"), "{error}");
+        assert!(!error.contains(".weftcut-export-"), "{error}");
+    }
+
     #[test]
     fn probe_and_publish_preserve_existing_files() {
         let d = tempfile::tempdir().unwrap();

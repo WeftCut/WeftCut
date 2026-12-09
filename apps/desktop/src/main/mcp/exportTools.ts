@@ -85,6 +85,8 @@ const EXPORT_REFUSALS: Record<string, { code: McpErrorCode; error: string; next?
   job_not_found: { code: 'invalid_params', error: 'ExportJobNotFound', next: 'get_export_status without job_id reports the current job' },
   output_conflict: { code: 'invalid_params', error: 'PathExists', next: "send another output_path, or on_conflict 'rename' to add a number" },
   output_parent_missing: { code: 'invalid_params', error: 'PathNotFound', next: 'create the folder first or choose another output_path' },
+  // The native refusal names the folder and says to choose another.
+  output_unavailable: { code: 'invalid_params', error: 'OutputUnavailable' },
   request_id_conflict: { code: 'invalid_params', error: 'RequestIdConflict', next: 'reuse a request_id only with the same arguments; send a new one for a new export' },
   export_busy: { code: 'invalid_request', error: 'ExportBusy', next: 'get_export_status reports its progress; wait for it to finish, or cancel_export it' },
   export_active: { code: 'invalid_request', error: 'ExportBusy', next: 'get_export_status reports its progress; retry when it is terminal' },

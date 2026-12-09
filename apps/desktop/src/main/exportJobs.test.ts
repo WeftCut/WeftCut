@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ExportJobs, exportBasename, exportedMotifIds, exportNameIssue, exportPathExists, suggestExportName } from './exportJobs';
+import { exportRefusal } from './mcp/exportTools';
 import { blankProject, rootComposition } from './state/model';
 import { seededGen } from './state/ids';
 import { withGroup } from './state/__tests__/fixtures/project';
@@ -416,6 +417,50 @@ it('refuses a retry filename too long to publish, saying why', async () => {
   await expect(s.jobs.retry(job.job_id, `${'a'.repeat(300)}.mp4`)).rejects.toMatchObject({ code: 'invalid_params', message: expect.stringMatching(/file name/) });
   expect(s.jobs.status(job.job_id)?.state).toBe('awaiting_retry');
   await s.jobs.cancel(job.job_id, USER); await s.jobs.update(job.job_id, 'renderer', { state: 'cancelled' });
+});
+
+// The folder check (publication's probe) runs before an agent's job exists:
+// the refusal is the call's answer, and a refused request id is no recorded
+// intent, so the same id runs once the folder is fixed.
+it('refuses an agent export into a folder publication cannot use before a job exists; the same request_id then runs', async () => {
+  const s = await setup(); s.ready();
+  const refusal = 'cannot write an export into /home/u/Videos: Permission denied (os error 13); choose another folder';
+  s.native.mockImplementationOnce(async (channel: string) => { if (channel === 'export_prepare_output') throw new Error(refusal); return null; });
+  const request = { request_id: 'r1', output_path: path.join(s.dir, 'cut.mp4') };
+  const error = await s.jobs.start(request).then(() => null, (e: { code: string; message: string; data?: unknown }) => e);
+  expect(error).toMatchObject({ code: 'output_unavailable', message: refusal });
+  expect(exportRefusal(error!)).toMatchObject({ code: 'invalid_params', message: refusal, data: { error: 'OutputUnavailable' } });
+  expect(s.jobs.latest()).toBeNull();
+  expect(s.native.mock.calls.some(([c]) => c === 'export_begin')).toBe(false);
+  const job = await s.jobs.start(request);
+  expect(job.state).toBe('preparing');
+  await s.jobs.cancel(job.job_id, USER); await s.jobs.update(job.job_id, 'renderer', { state: 'cancelled' });
+});
+
+it('an agent request refused after its folder check leaves no staging file behind', async () => {
+  const s = await setup(); s.ready();
+  let n = 0;
+  s.native.mockImplementation(async (channel: string) => {
+    if (channel === 'export_prepare_output') { const p = path.join(s.dir, `.staged-${n++}.mp4`); await fs.writeFile(p, ''); return p; }
+    return null;
+  });
+  const results = await Promise.allSettled([s.jobs.start({ request_id: 'one' }), s.jobs.start({ request_id: 'two' })]);
+  expect(results.filter(r => r.status === 'rejected')).toEqual([expect.objectContaining({ reason: expect.objectContaining({ code: 'export_busy' }) })]);
+  const staged = (await fs.readdir(s.dir)).filter(f => f.startsWith('.staged-'));
+  expect(staged).toEqual([path.basename(s.run().staging_path)]);
+  const job = s.jobs.status()!;
+  await s.jobs.cancel(job.job_id, USER); await s.jobs.update(job.job_id, 'renderer', { state: 'cancelled' });
+});
+
+// The UI's job is reserved first and fails in view, naming its file.
+it('a folder publication cannot use fails the UI\'s job in view, before rendering', async () => {
+  const s = await setup(); s.ready();
+  const refusal = 'cannot write an export into /home/u/Videos: Permission denied (os error 13); choose another folder';
+  s.native.mockImplementationOnce(async (channel: string) => { if (channel === 'export_prepare_output') throw new Error(refusal); return null; });
+  const output = path.join(s.dir, 'cut.mp4');
+  const job = await s.jobs.start({ output_path: output, settings: { includeAudio: false } }, false);
+  expect(job).toMatchObject({ state: 'failed', output_path: output, error: { code: 'output_unavailable', message: refusal } });
+  expect(s.send.mock.calls.some(([event]) => event === 'export:run')).toBe(false);
 });
 
 it('allows a previously busy request id to be admitted after the active job drains', async () => {

@@ -305,17 +305,25 @@ export class ExportJobs {
     // Snapshot the selected recipe before any await; edits cannot change an admitted job.
     const preset = this.preset(a.preset_id);
     const policy = (a.on_conflict ?? (agent ? 'rename' : 'fail')) as Entry['policy'];
-    // An agent's settings, path, extension and conflict are checked BEFORE a
-    // job exists, so a request that cannot run is refused as the call's answer
-    // rather than reported as a job that failed in preparation. The UI's job
-    // is reserved first and fails in view, as its panel expects.
+    // An agent's settings, path, name, extension, conflict and folder (`stage`)
+    // are checked BEFORE a job exists, so a request that cannot run is refused
+    // as the call's answer rather than reported as a job that failed in
+    // preparation. The UI's job is reserved first and fails in view, as its
+    // panel expects.
     const session = this.session(h);
     const planned = agent ? await this.plan(h, preset, a, agent, policy) : undefined;
-    if (agent) {
-      // The plan awaited: whatever started or switched meanwhile wins.
-      if (this.stopping) throw new ExportJobError('app_closing', 'The application is closing');
-      this.assertWritable();
-      if (this.session(this.host()) !== session) throw new ExportJobError('project_busy', 'The project changed while the export was being prepared; start it again');
+    const staged = planned ? await this.stage(planned.destination) : undefined;
+    if (planned) {
+      // The plan awaited: whatever started or switched meanwhile wins, and
+      // the refused request leaves no staging file behind.
+      try {
+        if (this.stopping) throw new ExportJobError('app_closing', 'The application is closing');
+        this.assertWritable();
+        if (this.session(this.host()) !== session) throw new ExportJobError('project_busy', 'The project changed while the export was being prepared; start it again');
+      } catch (e) {
+        if (staged) await fs.rm(staged, { force: true }).catch(() => { });
+        throw e;
+      }
     }
     // Reserve synchronously from here (a UI job before reading defaults or
     // touching the filesystem).
@@ -330,7 +338,7 @@ export class ExportJobs {
       j.video = path.join(os.tmpdir(), `weftcut-export-${j.view.job_id}-video.${['prores', 'dnxhr'].includes(resolved.settings.codec) ? 'mov' : 'mp4'}`);
       j.audio = path.join(os.tmpdir(), `weftcut-export-${j.view.job_id}-audio.${resolved.settings.audio.codec === 'opus' ? 'mka' : 'm4a'}`);
       j.view.output_path = destination; j.view.filename = path.basename(destination);
-      j.staging = await this.deps.native('export_prepare_output', { output: destination }) as string;
+      j.staging = planned ? staged! : await this.stage(destination);
       await this.deps.native('export_begin', {});
       j.prepared = true;
     })();
@@ -390,6 +398,15 @@ export class ExportJobs {
     if (nameIssue) throw new ExportValidationError(nameIssue);
     if (policy === 'fail' && await exportPathExists(destination)) throw new ExportJobError('output_conflict', `${destination} already exists and on_conflict is fail; nothing is overwritten`, { path: destination });
     return { resolved, destination };
+  }
+  /** Publication's probe of the destination's folder (`export/publication.rs`
+   *  `prepare`): it refuses a folder the app cannot write or publish into
+   *  without overwriting, naming the folder, and otherwise leaves the staging
+   *  file the render writes. */
+  private stage(destination: string): Promise<string> {
+    return this.deps.native('export_prepare_output', { output: destination }).then(staging => staging as string, (e: unknown) => {
+      throw new ExportJobError('output_unavailable', e instanceof Error ? e.message : String(e));
+    });
   }
   rendererReady(token: string, rootId: string, generation = 0) {
     const h = this.host();
