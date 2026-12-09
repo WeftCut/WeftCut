@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { MotifFrameProducer, MotifFrameInbox, closeMotifPacket, type MotifFramePacket } from "./motifStream";
+import { MotifFrameProducer, MotifFrameInbox, closeMotifPacket, type MotifFramePacket, type MotifFrameSubject } from "./motifStream";
+import { thrownFault } from "../../../shared/exportFaultError";
+import { decodeExportFault } from "../../../shared/exportFault";
+import { MotifError } from "../../../shared/motifs/errors";
 
 const bitmap = () => ({ width: 2, height: 2, close: vi.fn() }) as unknown as ImageBitmap;
 function deferred<T>() {
@@ -8,6 +11,7 @@ function deferred<T>() {
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
+const SUBJECT: MotifFrameSubject = { motif_id: "countdown", layer_id: "m", t_us: 0 };
 
 describe("Motif export credits", () => {
   it("stops admission immediately if transferring a packet fails", () => {
@@ -25,7 +29,7 @@ describe("Motif export credits", () => {
     // a frame before checking its budget.
     const started: number[] = [];
     const send = vi.fn(), fail = vi.fn(), plan = vi.fn(index => [{
-      layerId: 'm', frame: index, bytes: 16, read: () => { started.push(index); return reads[index]!.promise; },
+      layerId: 'm', frame: index, bytes: 16, subject: SUBJECT, read: () => { started.push(index); return reads[index]!.promise; },
     }]);
     const producer = new MotifFrameProducer({ totalFrames: 1000, maxBytes: 64, maxFrames: 3, plan, send, fail });
     producer.start();
@@ -53,8 +57,8 @@ describe("Motif export credits", () => {
     const wait = deferred<ImageBitmap>(), late = bitmap(), readNext = vi.fn(async () => bitmap());
     const send = vi.fn(), fail = vi.fn();
     const producer = new MotifFrameProducer({ totalFrames: 2, maxFrames: 1, send, fail,
-      plan: () => [{ layerId: 'a', frame: 0, bytes: 16, read: () => wait.promise },
-        { layerId: 'b', frame: 0, bytes: 16, read: readNext }],
+      plan: () => [{ layerId: 'a', frame: 0, bytes: 16, subject: SUBJECT, read: () => wait.promise },
+        { layerId: 'b', frame: 0, bytes: 16, subject: SUBJECT, read: readNext }],
     });
     producer.start(); producer.dispose(); wait.resolve(late);
     await vi.waitFor(() => expect(late.close).toHaveBeenCalledOnce());
@@ -66,9 +70,9 @@ describe("Motif export credits", () => {
     const fail = vi.fn(), send = vi.fn();
     const producer = new MotifFrameProducer({ totalFrames: 2, send, fail,
       plan: index => index === 0 ? [
-        { layerId: 'a', frame: 0, bytes: 16, read: async () => first },
-        { layerId: 'b', frame: 0, bytes: 16, read: async () => { throw new Error('capture failed'); } },
-      ] : [{ layerId: 'c', frame: 0, bytes: 16, read: () => wait.promise }],
+        { layerId: 'a', frame: 0, bytes: 16, subject: SUBJECT, read: async () => first },
+        { layerId: 'b', frame: 0, bytes: 16, subject: SUBJECT, read: async () => { throw new Error('capture failed'); } },
+      ] : [{ layerId: 'c', frame: 0, bytes: 16, subject: SUBJECT, read: () => wait.promise }],
     });
     producer.start();
     await vi.waitFor(() => expect(fail).toHaveBeenCalledOnce());
@@ -80,12 +84,58 @@ describe("Motif export credits", () => {
   it("rejects an oversized frame before allocating or reading it", () => {
     const send = vi.fn(), fail = vi.fn(), read = vi.fn(async () => bitmap());
     const producer = new MotifFrameProducer({ totalFrames: 2, maxBytes: 1, send, fail,
-      plan: index => [{ layerId: 'a', frame: index, bytes: 16, read }],
+      plan: index => [{ layerId: 'a', frame: index, bytes: 16, subject: SUBJECT, read }],
     });
     producer.start();
     expect(fail).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('memory target') }));
     expect(send).not.toHaveBeenCalled(); expect(read).not.toHaveBeenCalled();
     expect(producer.stats.peakBytes).toBe(0);
+  });
+});
+
+// ADR 0192: a Motif frame the export could not read names its Motif, its own
+// layer id and the frame's timeline time, with the Motif's code as the cause.
+describe("a failed Motif frame read", () => {
+  const task = (index: number, read: () => Promise<ImageBitmap>) => ({
+    layerId: "group/m", frame: index, bytes: 16, read,
+    subject: { motif_id: "countdown", layer_id: "m", t_us: index * 1_000_000 },
+  });
+  /** Runs one frame at a time, consuming each sent frame, until frame
+   *  `failAt`'s read rejects with `error`. */
+  async function failure(failAt: number, error: unknown) {
+    const send = vi.fn(), fail = vi.fn();
+    const producer = new MotifFrameProducer({ totalFrames: 10, maxFrames: 1, send, fail,
+      plan: index => [task(index, async () => { if (index === failAt) throw error; return bitmap(); })],
+    });
+    producer.start();
+    for (let i = 0; i < failAt; i++) {
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(i + 1));
+      closeMotifPacket(send.mock.calls[i]![0]);
+      producer.release(i);
+    }
+    await vi.waitFor(() => expect(fail).toHaveBeenCalledOnce());
+    return { error: fail.mock.calls[0]![0] as unknown, sent: send.mock.calls.length };
+  }
+
+  it("the first frame: MotifFrameFailed naming the Motif, its own layer id and the frame's time", async () => {
+    const { error, sent } = await failure(0, new MotifError("content", "frame(t) threw: boom"));
+    expect(sent).toBe(0);
+    expect(thrownFault(error)).toEqual({ error: "MotifFrameFailed", motif_id: "countdown", layer_id: "m", t_us: 0, cause: "content", detail: "frame(t) threw: boom" });
+  });
+
+  it("a later frame, after earlier ones were sent: the fault names that frame's time", async () => {
+    const { error, sent } = await failure(3, new MotifError("timeout", "capture step ran past its deadline"));
+    expect(sent).toBe(3);
+    expect(thrownFault(error)).toMatchObject({ error: "MotifFrameFailed", layer_id: "m", t_us: 3_000_000, cause: "timeout" });
+  });
+
+  it("a capacity refusal stays the resource admission's, and an uncoded failure stays itself", async () => {
+    const refused = new MotifError("capacity", 'resource-capacity-exceeded: {"kind":"blocked","reason":"busy","requestedMiB":414,"availableMiB":0,"workMiB":512,"revision":1}');
+    const capacity = await failure(0, refused);
+    expect(capacity.error).toBe(refused);
+    expect(decodeExportFault(capacity.error)).toMatchObject({ error: "ResourceBusy" });
+    const plain = new Error("createImageBitmap failed");
+    expect((await failure(0, plain)).error).toBe(plain);
   });
 });
 

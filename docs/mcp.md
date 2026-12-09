@@ -1358,7 +1358,11 @@ Export jobs are application-session jobs shared with the UI (ADR 0111).
   `ResourceBusy` with `holders`, …, else `ExportFailed`), with its ids and
   data (an `EncoderFailed` names its `encoder`: `{ engine, name, hardware }`,
   and a hardware one offers `start_export { from_job_id, settings: { hw_accel:
-  "software" } }`, that job again on the CPU); an English `message`
+  "software" } }`, that job again on the CPU; a `MotifFrameFailed` names
+  `motif_id`, `layer_id`, the frame's timeline `t_us` and the Motif failure
+  code as `cause`, and offers `preview_motif` (with `local_t_s` to choose) and
+  `read_motif` on that Motif, then `start_export { from_job_id }` once); an
+  English `message`
   naming the cause, its subjects and every option; `options[]`, which for
   a failed job always include a new `request_id`; and `detail`, the lower
   layer's own words, for reading only. `code` keeps the job's code

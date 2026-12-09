@@ -1,6 +1,9 @@
 // Ownership spans the reader, postMessage transfer and worker consumption.
 // Credits return only after the worker closes a packet's bitmaps.
 import { RESOURCE_CAPACITY_EXCEEDED } from "../../../shared/resource-policy";
+import { decodeExportFault, type FaultOf } from "../../../shared/exportFault";
+import { ExportFaultError } from "../../../shared/exportFaultError";
+import { MotifError } from "../../../shared/motifs/errors";
 export interface InjectedMotifFrame { frame: number; bitmap: ImageBitmap }
 export type InjectedMotifFrames = readonly ImageBitmap[] | InjectedMotifFrame;
 export interface MotifFramePacket {
@@ -13,11 +16,23 @@ export function closeMotifPacket(packet: MotifFramePacket): void {
   for (const bitmap of bitmaps) bitmap.close();
 }
 
+/** What a failed read names: the Motif, its layer and the timeline time. */
+export type MotifFrameSubject = Pick<FaultOf<"MotifFrameFailed">, "motif_id" | "layer_id" | "t_us">;
+
 export interface MotifReadTask {
   layerId: string;
   frame: number;
   bytes: number;
+  subject: MotifFrameSubject;
   read(signal: AbortSignal): Promise<ImageBitmap>;
+}
+
+/** A read's Motif failure as `MotifFrameFailed` naming `subject`. A failure
+ *  that already has a kind (a `capacity` refusal still reads as the resource
+ *  admission that refused it) or is no `MotifError` stays as it is. */
+function motifFrameFault(error: unknown, subject: MotifFrameSubject): unknown {
+  if (!(error instanceof MotifError) || decodeExportFault(error).error !== "ExportFailed") return error;
+  return new ExportFaultError({ error: "MotifFrameFailed", ...subject, cause: error.code, detail: error.detail });
 }
 
 export class MotifFrameProducer {
@@ -76,10 +91,13 @@ export class MotifFrameProducer {
 
   private async load(index: number, tasks: MotifReadTask[]): Promise<void> {
     const packet: MotifFramePacket = { index, frames: {} };
+    let reading: MotifReadTask | null = null;
     try {
       for (const task of tasks) {
         if (this.controller.signal.aborted) break;
+        reading = task;
         const bitmap = await task.read(this.controller.signal);
+        reading = null;
         packet.frames[task.layerId] = { frame: task.frame, bitmap };
         this.stats.framesRead++;
       }
@@ -89,7 +107,7 @@ export class MotifFrameProducer {
       closeMotifPacket(packet);
       if (!this.controller.signal.aborted) {
         this.dispose();
-        this.deps.fail(error);
+        this.deps.fail(reading ? motifFrameFault(error, reading.subject) : error);
       }
     }
   }

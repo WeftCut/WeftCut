@@ -4,6 +4,7 @@ import { projectSummary } from '../ipc';
 import { useAppSettingsStore } from '../settings/appSettingsStore';
 import { exportTerminal, type ExportJob, type ExportRun } from '../../shared/exportJob';
 import { decodeExportFault, jobFault, type ExportFault } from '../../shared/exportFault';
+import { thrownFault } from '../../shared/exportFaultError';
 import { createExportRunner } from './exportRunner';
 import { RendererCannotDrawError, type OmittableFeature } from '../render/rendererCapability';
 import { composeStillsSheet } from './stillsSheet';
@@ -135,7 +136,11 @@ export function createExportJobController(deps: Omit<Parameters<typeof createExp
                 ? { frames: frames.map(({ t_us, width, height, omitted }) => ({ t_us, width, height, ...(omitted ? { omitted } : {}) })), sheet: { ...sheet, jpeg: new Uint8Array(sheet.jpeg) } }
                 : { frames: frames.map((f) => ({ ...f, jpeg: new Uint8Array(f.jpeg) })) });
             } catch (error) {
-              await reply({ error: error instanceof Error ? error.message : String(error), ...(error instanceof RendererCannotDrawError ? { fault: error.fault } : {}) }).catch(reportError);
+              // A fault's message is its cause alone; its lower layer's words
+              // (a Motif script's error) follow, as the answer has no `detail`.
+              const message = error instanceof Error ? error.message : String(error);
+              const detail = thrownFault(error)?.detail;
+              await reply({ error: detail ? `${message}: ${detail}` : message, ...(error instanceof RendererCannotDrawError ? { fault: error.fault } : {}) }).catch(reportError);
             }
           });
         }),

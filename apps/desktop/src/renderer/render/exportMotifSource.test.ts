@@ -47,6 +47,9 @@ describe('streamed Motif selection', () => {
     const tasks = planExportMotifFrame(p, at(4));
     expect(tasks.map(t => t.layerId)).toEqual(['a/m', 'b/m']);
     expect(tasks.map(t => t.frame)).toEqual([0, 9]);
+    // A failed read names the layer by the id tools take, and the root time.
+    expect(tasks.map(t => t.subject)).toEqual([
+      { motif_id: 'countdown', layer_id: 'm', t_us: at(4) }, { motif_id: 'countdown', layer_id: 'm', t_us: at(4) }]);
   });
 
   it('gets each frame through one full-size export request that the stream then owns', async () => {

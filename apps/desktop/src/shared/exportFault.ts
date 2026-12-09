@@ -8,7 +8,7 @@
 // writer of a job record's `error`.
 import type { TFunction } from 'i18next'
 import { FFMPEG_STALLED } from './ffmpeg-stall'
-import { isMotifErrorCode, type MotifErrorCode } from './motifs/errors'
+import type { MotifErrorCode } from './motifs/errors'
 import type { UnavailableMotif } from './motifs/projectMotifs'
 import { RESOURCE_CAPACITY_EXCEEDED, type ResourceHolder } from './resource-policy'
 import { resourceFailureReason } from './export-resources'
@@ -38,7 +38,8 @@ export type ExportFault = { detail?: string } & (
   | { error: 'EncoderFailed'; stream: 'video' | 'audio' | null; encoder: FaultEncoder | null; codec: string | null; bit_depth: number | null;
       width: number | null; height: number | null; stage: 'start' | 'encode' | 'finish' | 'stalled'; frames_sent: number | null }
   | { error: 'MotifUnavailable'; motif_ids: string[]; motifs: UnavailableMotif[] }
-  | { error: 'MotifFrameFailed'; motif_id: string | null; layer_id: string | null; t_us: number | null; cause: MotifErrorCode }
+  /** `t_us` is the root timeline's time of the frame that failed. */
+  | { error: 'MotifFrameFailed'; motif_id: string; layer_id: string; t_us: number; cause: MotifErrorCode }
   | { error: 'MediaUnavailable'; media: Array<FaultMedia & { state: 'missing' | 'changed' }>; layer_ids: string[] }
   /** Every item that failed at `stage`: a readiness gate reports them together. */
   | { error: 'MediaUnreadable'; media: FaultMedia[]; stage: 'probe' | 'proxy' | 'conform' | 'decode' }
@@ -189,12 +190,13 @@ const RULES: { [K in ExportFaultKind]: KindRule<K> } = {
   },
   MotifFrameFailed: {
     refusal: 'internal', job: 'export_failed',
-    cause: f => `${f.motif_id ? `Motif '${f.motif_id}'${f.layer_id ? ` on clip ${f.layer_id}` : ''}${f.t_us === null ? '' : ` at t_us ${f.t_us}`}` : 'a Motif'} could not render a frame during the export (${f.cause})`,
-    next: f => `${f.motif_id ? `call preview_motif or read_motif on ${f.motif_id} to see it; ` : ''}call start_export with a new request_id to try once more; if it fails again, ask the user`,
-    options: f => [...(f.motif_id ? [
-      { action: 'call', tool: 'preview_motif', args: { motif_id: f.motif_id } },
-      { action: 'call', tool: 'read_motif', args: { motif_id: f.motif_id } }] satisfies FaultOption[] : []),
-    AGAIN, { action: 'ask_user', about: 'the Motif failure in detail' }],
+    cause: f => `Motif '${f.motif_id}' on clip ${f.layer_id} could not render its frame at timeline t_us ${f.t_us} (${f.cause})`,
+    next: (f, job) => `call preview_motif on ${f.motif_id} with local_t_s at that frame's time within the clip, or read_motif on ${f.motif_id}, to see why; call start_export with a new request_id${job ? ` and from_job_id ${job}` : ''} to try once more; if it fails again, ask the user, showing them detail`,
+    options: (f, job) => [
+      { action: 'call', tool: 'preview_motif', args: { motif_id: f.motif_id }, change: ['local_t_s'] },
+      { action: 'call', tool: 'read_motif', args: { motif_id: f.motif_id } },
+      ...(job ? [{ action: 'call', tool: 'start_export', args: { from_job_id: job } } satisfies FaultOption] : []),
+      AGAIN, { action: 'ask_user', about: 'the Motif failure in detail' }],
     detail: t => t('export.fault.motif_frame_failed'),
   },
   MediaUnavailable: {
@@ -325,9 +327,6 @@ export function faultDetail(t: TFunction, fault: ExportFault): string {
  *  `EncoderFailed` read from a tag. */
 export type EncodeContext = Pick<FaultOf<'EncoderFailed'>, 'stream' | 'encoder' | 'codec' | 'bit_depth' | 'width' | 'height'>
 const NO_ENCODE: EncodeContext = { stream: null, encoder: null, codec: null, bit_depth: null, width: null, height: null }
-// LANDMINE: the same literal as `shared/motifs/errors.ts` and
-// `native/src/motif_error.rs`; their tests pin it.
-const MOTIF_TAG = /\[motif:([a-z]+)\]/
 /** Leads a native export failure that has a kind; its JSON follows.
  *  LANDMINE: the same literal as `EXPORT_FAULT_TAG` in
  *  `native/src/export/fault.rs`; `fixtures/export-fault-golden.json` pins it
@@ -370,7 +369,8 @@ function taggedFault(text: string): ExportFault | null {
 /** The fault a lower layer's rejection names through a message tag: native
  *  export code's `[export-fault]` (its kind, with its own words as `detail`),
  *  the resource admission's `resource-capacity-exceeded`, the ffmpeg
- *  watchdog's `ffmpeg-stalled`, a Motif's `[motif:<code>]`. Anything else is
+ *  watchdog's `ffmpeg-stalled`. A Motif frame names its own fault where it
+ *  is read (`render/worker/motifStream.ts`). Anything else is
  *  `ExportFailed`. The text stays as `detail`, after `step` (which step it
  *  came from) when one is named. `encode` fills what an `EncoderFailed` left
  *  unknown. */
@@ -390,8 +390,6 @@ export function decodeExportFault(error: unknown, encode: Partial<EncodeContext>
     return { error: 'ResourceBusy', reason, detail }
   }
   if (text.includes(FFMPEG_STALLED)) return { error: 'EncoderFailed', ...NO_ENCODE, ...encode, stage: 'stalled', frames_sent: null, detail }
-  const motif = MOTIF_TAG.exec(text)
-  if (motif && isMotifErrorCode(motif[1])) return { error: 'MotifFrameFailed', motif_id: null, layer_id: null, t_us: null, cause: motif[1], detail }
   return { error: 'ExportFailed', detail }
 }
 

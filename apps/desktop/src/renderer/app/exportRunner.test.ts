@@ -1000,11 +1000,14 @@ describe("exportRunner", () => {
       expect(record).toMatchObject({ code: "encoder_unavailable", message: expect.stringContaining("tried hevc_nvenc") });
     });
 
-    it("a Motif frame that fails mid-render: MotifFrameFailed with its cause", async () => {
+    it("a Motif frame that fails mid-render: MotifFrameFailed naming the Motif, its clip and the time", async () => {
       await load([track("track-v", "Video", [COLOR_LAYER])]);
-      const { fault, record } = await failure(VIDEO_ONLY, { render: async () => { throw new Error("[motif:timeout] capture step ran past its deadline"); } });
-      expect(fault).toMatchObject({ error: "MotifFrameFailed", cause: "timeout" });
-      expect(record.message).toContain("timeout");
+      // What the render's Motif stream rejects with (motifStream.ts).
+      const frame = { error: "MotifFrameFailed", motif_id: "lower-third", layer_id: "layer-m", t_us: 1_000_000, cause: "timeout", detail: "capture step ran past its deadline" } as const;
+      const { fault, record } = await failure(VIDEO_ONLY, { render: async () => { throw new ExportFaultError(frame); } });
+      expect(fault).toEqual(frame);
+      expect(record.message).toMatch(/lower-third.*layer-m.*1000000.*timeout/);
+      expect(record.options).toContainEqual({ action: "call", tool: "read_motif", args: { motif_id: "lower-third" } });
     });
 
     it("an image or source the render could not load: MediaUnreadable at decode, naming it", async () => {

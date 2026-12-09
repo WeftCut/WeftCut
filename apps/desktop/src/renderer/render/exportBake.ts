@@ -20,6 +20,9 @@ export interface MotifBakeSpec {
   /// path-prefixed inside a Group, because two placements of one Group reach
   /// different frames of the same Motif layer and each needs its own array.
   layerId: string;
+  /// The layer's own id, the one the project and its tools name; `layerId`
+  /// is path-prefixed inside a Group.
+  ownLayerId: string;
   motif: Motif;
   view: MotifView;
   /// Layer duration in microseconds (`t_end_us - t_start_us`).
@@ -115,6 +118,7 @@ export function motifLayersToBake(
 
     out.push({
       layerId: instanceKey(placed.path, layer.id),
+      ownLayerId: layer.id,
       motif,
       view,
       durationUs,
