@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { TFunction } from 'i18next';
 import { createExportJobController } from './exportJobController';
-import { faultCause, jobFault } from '../../shared/exportFault';
+import { faultCause, jobFaults } from '../../shared/exportFault';
 import { ExportFaultError } from '../../shared/exportFaultError';
 import { failedState } from '../panels/ExportPanel';
 import i18n from '../i18n';
@@ -228,8 +228,8 @@ it('a render_frames failure with a fault answers its cause and its own words', a
 it('words a failure that carries no kind in the UI language', () => {
   for (const lng of ['en-US', 'zh-CN']) {
     const t = i18n.getFixedT(lng);
-    expect(failedState(t, jobFault(undefined)).detail, lng).toBe(t('export.fault.export_failed'));
-    expect(failedState(t, jobFault({ code: 'encoder_failed', message: 'pipe closed' })).detail, lng).toBe(`${t('export.fault.export_failed')}\npipe closed`);
+    expect(failedState(t, jobFaults(undefined)).detail, lng).toBe(t('export.fault.export_failed'));
+    expect(failedState(t, jobFaults({ code: 'encoder_failed', message: 'pipe closed' })).detail, lng).toBe(`${t('export.fault.export_failed')}\npipe closed`);
   }
   expect(i18n.getFixedT('zh-CN')('export.fault.export_failed')).not.toBe(i18n.getFixedT('en-US')('export.fault.export_failed'));
 });

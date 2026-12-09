@@ -4,10 +4,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ExportJobs, exportBasename, exportedMotifIds, exportNameIssue, exportPathExists, suggestExportName } from './exportJobs';
+import { ExportJobs, drawsAnything, exportBasename, exportedMotifIds, exportNameIssue, exportPathExists, suggestExportName } from './exportJobs';
+import { recordDerivativeJob, resetDerivativeJobs } from './state/derivative-jobs';
 import { exportRefusal } from './mcp/exportTools';
-import { blankProject, rootComposition, type AudioParams, type Layer, type LayerParams, type MediaItem } from './state/model';
+import { blankProject, rootComposition, type AudioParams, type Layer, type LayerParams, type MediaItem, type Project } from './state/model';
 import { audioParams, imageOverlayParams, mediaItemTemplate, videoClipParams } from './state/mutations/media';
+import { colorParams } from './state/mutations/add';
 import { createPoolFiles } from './state/poolFiles';
 import { memDisk } from './state/__tests__/fixtures/memDisk';
 import { seededGen } from './state/ids';
@@ -18,7 +20,7 @@ import type { UnavailableMotif } from '../shared/motifs/projectMotifs';
 import { motifLayerParams } from './state/mutations/motif';
 import { QUIT_EXPORT_DRAIN_MS } from '../shared/tuning';
 import { readFileSync } from 'node:fs';
-import { decodeExportFault, faultMessage, type ExportFault } from '../shared/exportFault';
+import { decodeExportFault, faultMessage, faultsMessage, faultsOf, jobFaults, type ExportFault } from '../shared/exportFault';
 import { EXPORT_FAULT_FIXTURES } from '../shared/testing/exportFaults';
 
 /** What native/src/export/fault.rs writes, and the fault each message is. */
@@ -28,6 +30,14 @@ const cleanup: string[] = [];
 const USER = { kind: 'user' } as const;
 const READY_TIMEOUT_MS = 40;
 const flushMicrotasks = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+/** A colour layer over [0, `endUs`) on the root's last track: something a
+ *  video export draws, so the start gate finds material. */
+function backdrop(project: Project, endUs = rootComposition(project).duration_us): Layer {
+  const layer = { id: crypto.randomUUID(), label: null, t_start_us: 0, t_end_us: endUs, enabled: true, locked: false, metadata: {},
+    params: colorParams({ r: 0, g: 0, b: 0, a: 255 }, 64, 64), effects: [] } as unknown as Layer;
+  rootComposition(project).tracks.at(-1)!.layers.push(layer);
+  return layer;
+}
 it('suggests an unused numbered name without creating or replacing any file', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'weftcut-export-name-'));
   cleanup.push(dir);
@@ -57,6 +67,7 @@ async function setup(exportPreferences?: () => ExportPresetPreferences) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'weftcut-export-test-')); cleanup.push(dir);
   const project = blankProject(() => crypto.randomUUID(), 'Project');
   rootComposition(project).duration_us = 1_000_000;
+  backdrop(project);
   let opened = { dir } as { dir: string } | null;
   const handleInvoke = vi.fn(async (_channel: string, _args?: unknown): Promise<unknown> => null);
   const host = { actor: { snapshot: () => project }, openedProject: () => opened, handleInvoke } as unknown as TsActorHost;
@@ -322,7 +333,7 @@ describe('the folder check names its kind', () => {
   it("an agent's start is refused as DestinationRefused naming the file, before a job exists", async () => {
     const s = await refusing();
     const e = await s.jobs.start({}).then(() => null, (error: unknown) => error as { code: string; message: string; data?: unknown });
-    expect(exportRefusal(e!)).toMatchObject({ code: 'invalid_params', data: { error: 'DestinationRefused', reason: 'permission', path: (refused.fault as { path: string }).path } });
+    expect(exportRefusal(e!)).toMatchObject({ code: 'invalid_params', data: { error: 'DestinationRefused', reason: 'permission', path: path.join(s.dir, 'output', 'Project.mp4') } });
     expect(s.jobs.latest()).toBeNull();
   });
 
@@ -435,19 +446,19 @@ it('refuses, before a job exists, while a layer uses a Motif that cannot render,
   ];
   let held = unavailable;
   const host = { actor: { snapshot: () => project }, openedProject: () => ({ dir }), handleInvoke: async () => null, unavailableMotifs: () => held } as unknown as TsActorHost;
-  const native = vi.fn(async () => null);
+  const native = vi.fn(async (_channel: string, _args: Record<string, unknown>): Promise<unknown> => null);
   const jobs = new ExportJobs({ host: () => host, send: vi.fn(), native, readyTimeoutMs: 40 });
   const refused = jobs.start({ settings: { include_audio: false } });
   await expect(refused).rejects.toMatchObject({ code: 'motif_unavailable', data: { error: 'MotifUnavailable', motif_ids: ['gone'],
     options: expect.arrayContaining([{ action: 'new_request_id', tool: 'start_export' }]) } });
   await expect(refused).rejects.toThrow(/Motif 'gone' is missing/);
-  expect(native).not.toHaveBeenCalled();
+  expect(native.mock.calls.some(([c]) => c === 'export_begin')).toBe(false);
   // An untrusted Motif is refused the same way, named as untrusted.
   held = [{ motif_id: 'gone', status: 'untrusted', diagnostic: 'not trusted on this machine', revision: 'a'.repeat(64) }];
   const untrusted = jobs.start({ settings: { include_audio: false } });
   await expect(untrusted).rejects.toMatchObject({ code: 'motif_unavailable', data: { error: 'MotifUnavailable', motif_ids: ['gone'] } });
   await expect(untrusted).rejects.toThrow(/Motif 'gone' is untrusted \(not trusted on this machine\).*ask the user to trust the project \(File > Trust this project\)/);
-  expect(native).not.toHaveBeenCalled();
+  expect(native.mock.calls.some(([c]) => c === 'export_begin')).toBe(false);
   // A UI export is a job, and the refusal is that job's failure: its record
   // keeps the refused Motifs, which is what the export panel names them from.
   held = unavailable;
@@ -471,7 +482,7 @@ it('refuses only for a Motif the export draws: outside its range, on a disabled 
   project.compositions[spareId] = spare.compositions[spareId]!;
   project.compositions[spareId]!.tracks[0]!.layers.push(motifLayer('unplaced', 0, 500_000));
   const r = rootComposition(project);
-  r.duration_us = 3_000_000;
+  r.duration_us = 3_000_000; backdrop(project);
   r.tracks[0]!.layers.push(motifLayer('late', 2_000_000, 3_000_000), motifLayer('off', 0, 1_000_000, false));
 
   expect([...exportedMotifIds(project, { startUs: 0, endUs: 1_000_000 })]).toEqual(['nested']);
@@ -494,7 +505,7 @@ it('reads a Group through its window, and an export without video draws no Motif
     g.tracks[0]!.layers.push({ id: idGen(), label: null, t_start_us: 2_000_000, t_end_us: 3_000_000, enabled: true, locked: false,
       metadata: {}, params: motifLayerParams('late', {}, [64, 64]), effects: [] } as never);
   });
-  rootComposition(project).duration_us = 3_000_000;
+  rootComposition(project).duration_us = 3_000_000; backdrop(project);
   expect([...exportedMotifIds(project, { startUs: 0, endUs: 1_000_000 })]).toEqual([]);
   expect([...exportedMotifIds(project, { startUs: 2_000_000, endUs: 3_000_000 })]).toEqual(['late']);
 
@@ -522,7 +533,7 @@ async function mediaWorld() {
   const idGen = seededGen();
   const disk = memDisk();
   const project = blankProject(idGen, 'Project');
-  rootComposition(project).duration_us = 3_000_000;
+  rootComposition(project).duration_us = 3_000_000; const ground = backdrop(project);
   const add = (kind: MediaItem['kind'], name: string, bytes: string | null, withAudio = false): MediaItem => {
     const at = `/home/u/Project/Media/${name}`;
     if (bytes !== null) disk.put(at, bytes, 50);
@@ -536,10 +547,11 @@ async function mediaWorld() {
     return layer;
   };
   const poolFiles = createPoolFiles({ ...disk.poolFs, hash: async (p) => `h:${disk.read(p)}`, confirmed: () => {}, changed: () => {} });
-  const native = vi.fn(async () => null);
-  const host = { actor: { snapshot: () => project }, openedProject: () => ({ dir }), handleInvoke: async () => null, poolFiles } as unknown as TsActorHost;
+  const native = vi.fn(async (_channel: string, _args: Record<string, unknown>): Promise<unknown> => null);
+  let motifs: UnavailableMotif[] = [];
+  const host = { actor: { snapshot: () => project }, openedProject: () => ({ dir }), handleInvoke: async () => null, poolFiles, unavailableMotifs: () => motifs } as unknown as TsActorHost;
   const jobs = () => new ExportJobs({ host: () => host, send: vi.fn(), native, readyTimeoutMs: READY_TIMEOUT_MS });
-  return { project, disk, add, place, native, jobs };
+  return { dir, project, ground, disk, add, place, native, jobs, unavailable: (m: UnavailableMotif[]) => { motifs = m; } };
 }
 
 it('refuses, before a job exists, while the export reads a media file that is missing or no longer holds its bytes, naming each', async () => {
@@ -567,7 +579,7 @@ it('refuses, before a job exists, while the export reads a media file that is mi
   } });
   const error = await refused.then(() => null, (e: unknown) => e as { code: string; message: string; data?: unknown });
   expect(exportRefusal(error!)).toMatchObject({ code: 'invalid_request', data: { error: 'MediaUnavailable' } });
-  expect(w.native).not.toHaveBeenCalled();
+  expect(w.native.mock.calls.some(([c]) => c === 'export_begin')).toBe(false);
   expect(jobs.latest()).toBeNull();
   // A UI export is a job, and the refusal is that job's failure, with its kind.
   const failed = await jobs.start({ settings: { includeAudio: false } }, false);
@@ -596,6 +608,189 @@ it('refuses only for media the export reads: in range, in a stream it writes, an
   // The whole timeline draws the missing video; an audio-only export does not.
   await expect(w.jobs().start({ settings: { include_audio: false } })).rejects.toMatchObject({ data: { error: 'MediaUnavailable', media: [{ media_id: late.id }] } });
   await expect(w.jobs().start({ settings: { include_video: false } })).resolves.toMatchObject({ state: expect.any(String) });
+});
+
+// The start gate (ADR 0192 §3): the request refuses alone, then every cheap
+// fault of the content and the destination is refused together.
+describe('the start gate', () => {
+  afterEach(() => resetDerivativeJobs());
+  const full = NATIVE.find(n => n.fault.error === 'DiskFull')!;
+  type Refusal = { code: string; message: string; data?: unknown };
+  const refusal = (p: Promise<unknown>) => p.then(() => { throw new Error('the start was not refused'); }, (e: unknown) => e as Refusal);
+  const staged = async (dir: string) => (await fs.readdir(dir)).filter(f => f.startsWith('.weftcut-') || f.startsWith('.staged'));
+
+  /** Only audio on the timeline, read by a video export with audio: nothing
+   *  is drawn, one heard file is missing, and the destination's disk is
+   *  full. */
+  async function everythingWrong() {
+    const w = await mediaWorld();
+    w.ground.enabled = false;
+    const music = w.add('Audio', 'music.wav', null);
+    const bed = w.place(audioParams(music.id, 0, 1_000_000), 0, 1_000_000, 1);
+    w.native.mockImplementation(async (channel: string) => {
+      if (channel === 'export_prepare_output') throw new Error(full.message);
+      return null;
+    });
+    return { ...w, music, bed };
+  }
+
+  it('refuses every cheap fault together, in the gate\'s order, before a job exists', async () => {
+    const w = await everythingWrong();
+    const e = await refusal(w.jobs().start({}));
+    const kinds = ['NoMaterial', 'MediaUnavailable', 'DiskFull'];
+    expect(e.data).toMatchObject({ error: 'NoMaterial', stream: 'video', faults: kinds.map(error => ({ error })) });
+    const faults = faultsOf(e.data);
+    expect(faults[1]).toMatchObject({ media: [{ media_id: w.music.id, state: 'missing' }], layer_ids: [w.bed.id] });
+    // Each fault is said in the one message, with its own options.
+    for (const f of faults) expect(e.message).toContain(faultMessage(f));
+    const mcp = exportRefusal(e);
+    // A missing file is fixed by no argument, so neither is the call.
+    expect(mcp).toMatchObject({ code: 'invalid_request', data: { error: 'NoMaterial', faults: kinds.map(error => ({ error, options: expect.arrayContaining([{ action: 'new_request_id', tool: 'start_export' }]) })) } });
+    expect(w.jobs().latest()).toBeNull();
+    expect(w.native.mock.calls.some(([c]) => c === 'export_begin')).toBe(false);
+  });
+
+  it('a refused start makes no folder and leaves no staging file', async () => {
+    const w = await everythingWrong();
+    // The folder passes its check, which leaves its staging file as
+    // publication's `prepare` does; the content still refuses the start.
+    const checked: string[] = [];
+    w.native.mockImplementation(async (channel: string, args: Record<string, unknown>) => {
+      if (channel !== 'export_prepare_output') return null;
+      checked.push(path.dirname(String(args.output)));
+      const at = path.join(path.dirname(String(args.output)), `.weftcut-export-${checked.length}.mp4`);
+      await fs.writeFile(at, '');
+      return at;
+    });
+    // The default output/ is still to be made: it is checked through the
+    // project folder above it, and not made.
+    await refusal(w.jobs().start({}));
+    expect(checked).toEqual([w.dir]);
+    await expect(fs.stat(path.join(w.dir, 'output'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await staged(w.dir)).toEqual([]);
+    // A UI path's missing folders are not made either.
+    await w.jobs().start({ output_path: path.join(w.dir, 'a', 'b', 'cut.mp4') }, false);
+    await expect(fs.stat(path.join(w.dir, 'a'))).rejects.toMatchObject({ code: 'ENOENT' });
+    // A folder that exists keeps no staging file from a refused start.
+    await refusal(w.jobs().start({ output_path: path.join(w.dir, 'cut.mp4') }));
+    expect(await staged(w.dir)).toEqual([]);
+  });
+
+  it('a folder made once the gate passed is removed again when its own check then fails', async () => {
+    const s = await setup(); s.ready();
+    s.native.mockImplementation(async (channel: string, args: Record<string, unknown>) => {
+      if (channel !== 'export_prepare_output') return null;
+      if (path.dirname(String(args.output)) !== s.dir) throw new Error('cannot write an export into the new folder');
+      const at = path.join(s.dir, '.weftcut-export-probe.mp4');
+      await fs.writeFile(at, '');
+      return at;
+    });
+    const job = await s.jobs.start({ output_path: path.join(s.dir, 'a', 'b', 'cut.mp4'), settings: { includeAudio: false } }, false);
+    expect(job).toMatchObject({ state: 'failed', error: { code: 'output_unavailable' } });
+    await expect(fs.stat(path.join(s.dir, 'a'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await staged(s.dir)).toEqual([]);
+  });
+
+  it('the UI\'s start passes the same gate: its job fails in view with every fault', async () => {
+    const w = await everythingWrong();
+    const agent = faultsOf((await refusal(w.jobs().start({}))).data);
+    const job = await w.jobs().start({}, false);
+    expect(job.state).toBe('failed');
+    expect(faultsOf(job.error)).toEqual(agent);
+    expect(jobFaults(job.error)).toEqual(agent);
+    expect(job.error).toMatchObject({ error: 'NoMaterial', message: faultsMessage(agent, { job_id: job.job_id }) });
+    expect(w.native.mock.calls.some(([c]) => c === 'export_begin')).toBe(false);
+  });
+
+  it('a request error refuses alone and first, before any fault is looked for', async () => {
+    const w = await everythingWrong();
+    const taken = path.join(w.dir, 'taken.mp4');
+    await fs.writeFile(taken, 'mine');
+    await expect(w.jobs().start({ output_path: path.join(w.dir, 'cut.mov') })).rejects.toMatchObject({ code: 'invalid_params' });
+    await expect(w.jobs().start({ output_path: taken, on_conflict: 'fail' })).rejects.toMatchObject({ code: 'output_conflict' });
+    await expect(w.jobs().start({ output_path: path.join(w.dir, 'missing', 'cut.mp4') })).rejects.toMatchObject({ code: 'output_parent_missing' });
+    expect(w.native).not.toHaveBeenCalled();
+  });
+
+  it('a Motif that cannot render, a missing image and a folder the app may not write are refused together', async () => {
+    const w = await mediaWorld();
+    const refused = NATIVE.find(n => n.fault.error === 'DestinationRefused')!;
+    w.native.mockImplementation(async (channel: string) => { if (channel === 'export_prepare_output') throw new Error(refused.message); return null; });
+    const lost = w.add('Image', 'logo.png', null);
+    w.place(imageOverlayParams(lost.id), 0, 1_000_000, 0);
+    w.place(motifLayerParams('gone', {}, [64, 64]), 1_000_000, 2_000_000, 0);
+    w.unavailable([{ motif_id: 'gone', status: 'untrusted', diagnostic: 'not trusted on this machine', revision: 'a'.repeat(64) }]);
+    const output = path.join(w.dir, 'output', 'Project.mp4');
+    const e = await refusal(w.jobs().start({ settings: { include_audio: false } }));
+    expect(faultsOf(e.data).map(f => f.error)).toEqual(['MotifUnavailable', 'MediaUnavailable', 'DestinationRefused']);
+    // The default output/ is checked through the folder above it; the
+    // refusal still names the user's file.
+    expect(faultsOf(e.data)[2]).toMatchObject({ path: output, reason: 'permission' });
+  });
+
+  it('one fault refuses as it always has, without a list', async () => {
+    const w = await everythingWrong();
+    w.ground.enabled = true;
+    w.native.mockImplementation(async () => null);
+    const e = await refusal(w.jobs().start({}));
+    expect(e.data).toMatchObject({ error: 'MediaUnavailable' });
+    expect(e.data).not.toHaveProperty('faults');
+    expect(exportRefusal(e)).toEqual({ code: 'invalid_request', message: faultMessage(faultsOf(e.data)[0]!), data: e.data });
+  });
+
+  // The running export enqueues a failed conform again, and the retry can
+  // pass; a start refused for it would block an export that could finish.
+  it('a heard item whose conform failed does not refuse the start', async () => {
+    const w = await mediaWorld();
+    const voice = w.add('Audio', 'voice.wav', 'voice');
+    w.place(audioParams(voice.id, 0, 1_000_000), 0, 1_000_000, 1);
+    recordDerivativeJob('media:job_error', { media_id: voice.id, kind: 'conform', error: 'unreadable' });
+    await expect(w.jobs().start({})).resolves.toMatchObject({ state: expect.any(String) });
+    expect(w.native.mock.calls.some(([c]) => c === 'export_begin')).toBe(true);
+  });
+});
+
+describe('drawsAnything: whether a video export draws anything', () => {
+  const at = (kind: LayerParams['kind'], start = 0, end = 1_000_000, enabled = true) =>
+    ({ id: crypto.randomUUID(), label: null, t_start_us: start, t_end_us: end, enabled, locked: false, metadata: {}, params: { kind } as LayerParams, effects: [] }) as unknown as Layer;
+  const range = { startUs: 0, endUs: 1_000_000 };
+
+  it('any leaf but an Audio layer is drawn', () => {
+    for (const kind of ['VideoClip', 'ImageOverlay', 'Text', 'Color', 'Motif'] as const) {
+      const p = blankProject(seededGen(), 'P');
+      rootComposition(p).tracks[0]!.layers.push(at(kind));
+      expect(drawsAnything(p, range), kind).toBe(true);
+    }
+    const p = blankProject(seededGen(), 'P');
+    rootComposition(p).tracks[0]!.layers.push(at('Audio'));
+    expect(drawsAnything(p, range)).toBe(false);
+  });
+
+  it('a disabled track or layer, or a layer outside the half-open range, draws nothing', () => {
+    const p = blankProject(seededGen(), 'P');
+    const [off, on] = rootComposition(p).tracks;
+    off!.enabled = false;
+    off!.layers.push(at('Color'));
+    on!.layers.push(at('Color', 0, 1_000_000, false), at('Color', 1_000_000, 2_000_000));
+    expect(drawsAnything(p, range)).toBe(false);
+    expect(drawsAnything(p, { startUs: 0, endUs: 1_000_001 })).toBe(true);
+  });
+
+  it('a Group draws what is inside it, through its window', () => {
+    const idGen = seededGen();
+    const { p, groupId, refLayerId } = withGroup(blankProject(idGen, 'P'), idGen);
+    expect(drawsAnything(p, range)).toBe(false);
+    p.compositions[groupId]!.tracks[0]!.layers.push(at('Audio'));
+    expect(drawsAnything(p, range)).toBe(false);
+    p.compositions[groupId]!.tracks[0]!.layers.push(at('Color', 2_000_000, 3_000_000));
+    // The Group shows [0, 1 s) of its composition, which holds nothing drawn.
+    const ref = rootComposition(p).tracks.flatMap(t => t.layers).find(l => l.id === refLayerId)!;
+    Object.assign(ref, { t_start_us: 0, t_end_us: 1_000_000 });
+    Object.assign(ref.params, { src_in_us: 0, src_out_us: 1_000_000 });
+    expect(drawsAnything(p, range)).toBe(false);
+    Object.assign(ref.params, { src_in_us: 2_000_000, src_out_us: 3_000_000 });
+    expect(drawsAnything(p, range)).toBe(true);
+  });
 });
 
 

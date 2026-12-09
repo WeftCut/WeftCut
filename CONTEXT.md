@@ -27,6 +27,13 @@ says it in English with the calls that fix it; the panel says it in the UI
 language. See [ADR 0192](docs/adr/0192-an-export-failure-names-its-kind-its-subjects-and-the-call-that-fixes-it.md).
 _Avoid_: export error, export block.
 
+**Start gate**:
+The checks every export start passes, from the UI or an agent, before any
+heavy work: the request first, refused alone; then the export faults that
+are cheap to find, refused together. Heavier faults are found by the running
+export. See [ADR 0192](docs/adr/0192-an-export-failure-names-its-kind-its-subjects-and-the-call-that-fixes-it.md) §3.
+_Avoid_: preflight (the export's memory admission step), check_export.
+
 **Finalization**:
 Finishing an encoded export: muxing and publishing. A failed finalization can
 be retried without re-encoding.

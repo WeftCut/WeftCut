@@ -8,7 +8,7 @@ import { reveal as revealInShell } from "@/bridge/shell";
 import { getCurrentWindow, ProgressBarStatus, SecondaryWindow } from "@/bridge/window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { decodeExportFault, jobFault } from "../../shared/exportFault";
+import { decodeExportFault, jobFaults } from "../../shared/exportFault";
 import { failedState, type ExportState } from "../panels/ExportPanel";
 import { type ProxyState } from "../panels/mediaReadiness";
 import {
@@ -158,7 +158,7 @@ export function useExportFlow(deps: {
   const startJob = useCallback(async (request: Record<string, unknown>) => {
     try {
       const job = await invoke<import('../../shared/exportJob').ExportJob>('export_job_start', request);
-      if (job.state === 'failed') setExportState(failedState(translationRef.current, jobFault(job.error)));
+      if (job.state === 'failed') setExportState(failedState(translationRef.current, jobFaults(job.error)));
       else if (!['completed', 'cancelled', 'awaiting_retry'].includes(job.state)) await controllerRef.current?.waitUntilSettled(job.job_id);
     } catch (e) { setExportState(failedState(translationRef.current, decodeExportFault(e))); }
   }, []);

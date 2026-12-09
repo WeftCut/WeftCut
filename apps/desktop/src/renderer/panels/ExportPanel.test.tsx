@@ -67,6 +67,17 @@ describe("every export fault's sentence", () => {
   }
 });
 
+// The start gate refuses several faults at once (ADR 0192 §3): the panel
+// keeps the first's generic headline and says every one in the details.
+it("faults refused together keep the generic headline and are each said in the folded details", async () => {
+  const faults = [EXPORT_FAULT_FIXTURES.NoMaterial[0]!, EXPORT_FAULT_FIXTURES.MediaUnavailable[0]!] as const;
+  render(<ExportPanel state={failedState(i18n.t, faults)} onClose={vi.fn()} />);
+  expect(screen.getByRole("alert").textContent).toMatch(/Check the technical details/);
+  expect(document.querySelector(".export-error-details")?.hasAttribute("open")).toBe(false);
+  await userEvent.click(screen.getByText("Technical details"));
+  expect(document.querySelector(".export-error-details pre")?.textContent).toBe(faults.map(f => faultDetail(i18n.t, f)).join("\n"));
+});
+
 describe("ExportPanel complete state", () => {
   it("labels Reveal, Play and Dismiss from the en-US locale", () => {
     render(

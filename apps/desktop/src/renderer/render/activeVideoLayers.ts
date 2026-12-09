@@ -71,26 +71,3 @@ export function referencedVideoMediaIds(
     selectActiveVideoLayers(summary, startUs, endUs - 1).map((l) => l.mediaId),
   );
 }
-
-/// True iff the export of `[startUs, endUs)` has any *visible* content — an
-/// enabled non-Audio layer (VideoClip / ImageOverlay / Text / Color / Motif)
-/// on an enabled track overlapping the range. A video export with nothing
-/// visible would emit pure black; the caller rejects that as "no video
-/// material" instead. (Audio emptiness is judged Rust-side — a video clip's
-/// audio stream isn't visible from a ProjectSummary.)
-///
-/// A Group layer is not itself content: the walk reports what is INSIDE it, so
-/// a Group over an empty composition contributes nothing and a range holding
-/// only such Groups is correctly empty. The walk has no early exit, so this
-/// visits every reachable layer; the callback is a kind test.
-export function hasVisibleContent(
-  summary: ProjectSummary,
-  startUs: number,
-  endUs: number,
-): boolean {
-  let visible = false;
-  forEachLayerInTime(summary, summary.root_id, startUs, endUs, 0, ({ layer }) => {
-    if (layer.params.kind !== "Audio") visible = true;
-  });
-  return visible;
-}

@@ -13,7 +13,7 @@ import { enterClock, rootAt, ROOT_CLOCK, type CompositionClock } from '../render
 import { resolveExportRequest, resolveExportOptions, EXPORT_COMPATIBILITY, ExportValidationError } from '../shared/exportValidation';
 import { exportTerminal, exportWire, type ExportCanceller, type ExportJob, type ExportRun } from '../shared/exportJob';
 import { QUIT_EXPORT_DRAIN_MS } from '../shared/tuning';
-import { decodeExportFault, faultJobCode, faultMessage, faultOptions, isExportFault, type ExportFault, type FaultEncoder, type FaultOf } from '../shared/exportFault';
+import { decodeExportFault, faultJobCode, faultMessage, faultOptions, faultsData, faultsMessage, faultsOf, isExportFault, type ExportFault, type FaultEncoder, type FaultOf } from '../shared/exportFault';
 import { describeFault } from './mcp/faultText';
 
 /** Rendered stills: JPEG bytes per time, or one labelled sheet of them. */
@@ -39,8 +39,13 @@ interface Entry {
    *  whether it was allowed experimental 10-bit. */
   rerun?: { destination: string; allow10: boolean };
 }
-/** A finished job a start reruns, in the shape `plan()` takes. */
+/** A finished job a start reruns, in the shape `request()` takes. */
 interface RerunBase { settings: ExportSettings; range: ExportJob['range']; destination: string; policy: Entry['policy']; allow10: boolean }
+/** A start request as it resolved: what it exports and where. */
+interface Requested { resolved: ReturnType<typeof resolveExportRequest>; destination: string; allow10: boolean }
+/** A start the gate passed, with the staging file publication's probe left
+ *  in the destination's folder. */
+interface Gated extends Requested { staging: string }
 interface Deps {
   host: () => TsActorHost | null;
   native: (channel: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -86,6 +91,22 @@ export function exportBasename(name: string): string {
 /** A missing entry is safe to report as absent; unreadable entries are not. */
 export async function exportPathExists(file: string): Promise<boolean> {
   try { await fs.lstat(file); return true; } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false; throw e; }
+}
+const isFolder = (dir: string) => fs.stat(dir).then(st => st.isDirectory(), () => false);
+/** The folder `dir` or, when it is still to be made, the nearest folder above
+ *  it: the one a start's folder check can probe without making anything. */
+async function existingFolder(dir: string): Promise<string> {
+  while (!await isFolder(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+  return dir;
+}
+/** Makes `dir` and the missing folders between it and `above`, the existing
+ *  folder over it; answers the undo, which removes them, deepest first,
+ *  while they are still empty. */
+async function makeFolder(dir: string, above: string): Promise<() => Promise<void>> {
+  await fs.mkdir(dir, { recursive: true });
+  return async () => {
+    for (let d = dir; d !== above && path.dirname(d) !== d; d = path.dirname(d)) await fs.rmdir(d).catch(() => { });
+  };
 }
 
 /** The renderer's account of a queued admission, kept to the wire shape. */
@@ -164,6 +185,15 @@ async function unavailableMedia(h: TsActorHost, settings: ExportSettings, range:
     media: gone.map(({ item, state }) => ({ media_id: item.id, label: mediaLabel(item), path: item.path_abs, state })),
     layer_ids: gone.flatMap(g => g.layerIds),
   };
+}
+
+/** Whether the export of `range` draws anything: any leaf it reaches but an
+ *  Audio layer (a clip, a still, text, a colour, a Motif). A video export
+ *  that draws nothing would be black from end to end. */
+export function drawsAnything(p: Pick<Project, 'compositions' | 'root_id'>, range: { startUs: number; endUs: number }): boolean {
+  let drawn = false;
+  forEachExportedLayer(p, range, layer => { if (layer.params.kind !== 'Audio') drawn = true; });
+  return drawn;
 }
 
 /** The project's Motifs that cannot render and that the export of `range`
@@ -358,23 +388,21 @@ export class ExportJobs {
     const preset = this.preset(a.preset_id);
     const from = this.rerunOf(h, a, agent);
     const policy = (a.on_conflict ?? from?.policy ?? (agent ? 'rename' : 'fail')) as Entry['policy'];
-    // An agent's settings, path, name, extension, conflict and folder (`stage`)
-    // are checked BEFORE a job exists, so a request that cannot run is refused
-    // as the call's answer rather than reported as a job that failed in
-    // preparation. The UI's job is reserved first and fails in view, as its
-    // panel expects.
+    // Both entry points pass the same gate. An agent's runs BEFORE a job
+    // exists, so a request that cannot run is refused as the call's answer
+    // rather than reported as a job that failed in preparation. The UI's job
+    // is reserved first and fails in view, as its panel expects.
     const session = this.session(h);
-    const planned = agent ? await this.plan(h, preset, a, agent, policy, from) : undefined;
-    const staged = planned ? await this.stage(planned.destination) : undefined;
+    const planned = agent ? await this.gate(h, preset, a, agent, policy, from) : undefined;
     if (planned) {
-      // The plan awaited: whatever started or switched meanwhile wins, and
+      // The gate awaited: whatever started or switched meanwhile wins, and
       // the refused request leaves no staging file behind.
       try {
         if (this.stopping) throw new ExportJobError('app_closing', 'The application is closing');
         this.assertWritable();
         if (this.session(this.host()) !== session) throw new ExportJobError('project_busy', 'The project changed while the export was being prepared; start it again');
       } catch (e) {
-        if (staged) await fs.rm(staged, { force: true }).catch(() => { });
+        if (planned.staging) await fs.rm(planned.staging, { force: true }).catch(() => { });
         throw e;
       }
     }
@@ -385,14 +413,18 @@ export class ExportJobs {
       staging: '', video: '', audio: '', policy, session, dispatched: false, cancelling: false, published: false, preparation: Promise.resolve()
     };
     this.active = j; this.entries.set(j.view.job_id, j);
-    j.preparation = (async () => {
-      const { resolved, destination, allow10 } = planned ?? await this.plan(h, preset, a, agent, policy, from);
+    // The job names what it exports as soon as the request resolves, so a UI
+    // job the gate refuses still shows its settings and file.
+    const adopt = ({ resolved, destination, allow10 }: Requested) => {
       Object.assign(j.view, { settings: resolved.settings, range: resolved.range });
       j.rerun = { destination, allow10 };
       j.video = path.join(os.tmpdir(), `weftcut-export-${j.view.job_id}-video.${['prores', 'dnxhr'].includes(resolved.settings.codec) ? 'mov' : 'mp4'}`);
       j.audio = path.join(os.tmpdir(), `weftcut-export-${j.view.job_id}-audio.${resolved.settings.audio.codec === 'opus' ? 'mka' : 'm4a'}`);
       j.view.output_path = destination; j.view.filename = path.basename(destination);
-      j.staging = planned ? staged! : await this.stage(destination);
+    };
+    j.preparation = (async () => {
+      if (planned) adopt(planned);
+      j.staging = (planned ?? await this.gate(h, preset, a, agent, policy, from, adopt)).staging;
       await this.deps.native('export_begin', {});
       j.prepared = true;
     })();
@@ -412,8 +444,8 @@ export class ExportJobs {
       // the UI names what was refused from it. Any other refusal of a UI job
       // keeps its service code, its words as the detail.
       const message = e instanceof Error ? e.message : String(e);
-      const fault = e instanceof ExportJobError && isExportFault(e.data) ? e.data : { error: 'ExportFailed' as const, detail: message };
-      await this.finish(j, 'failed', fault, e instanceof ExportJobError ? e.code : e instanceof ExportValidationError ? 'invalid_params' : 'output_unavailable');
+      const faults = e instanceof ExportJobError ? faultsOf(e.data) : [];
+      await this.finish(j, 'failed', faults.length ? faults : { error: 'ExportFailed', detail: message }, e instanceof ExportJobError ? e.code : e instanceof ExportValidationError ? 'invalid_params' : 'output_unavailable');
     }
     return this.status(j.view.job_id)!;
   }
@@ -437,40 +469,87 @@ export class ExportJobs {
     return { settings: structuredClone(j.view.settings), range: { ...j.view.range }, destination: j.rerun.destination,
       policy: agent && j.policy === 'overwrite' ? 'fail' : j.policy, allow10: j.rerun.allow10 };
   }
-  /** The resolved settings and the destination file of a start request:
-   *  settings validated, an explicit `output_path` absolute and in a folder
-   *  that exists (the UI's is created, and so is the project's own output/),
-   *  its extension the one the settings write (`get_export_options`), and no
-   *  file there under `on_conflict: fail`. A rerun starts from `from`'s
-   *  settings, range and path in place of the saved settings and defaults. */
-  private async plan(h: TsActorHost, preset: ExportPreset | undefined, a: Record<string, unknown>, agent: boolean, policy: Entry['policy'], from?: RerunBase) {
+  /** The gate every start passes, the UI's and an agent's (ADR 0192 §3).
+   *  First the request (`request`), whose errors refuse alone. Then the
+   *  faults that are cheap to find, collected and refused together so one
+   *  round fixes them all, in this order: nothing drawn (`NoMaterial`), a
+   *  Motif that cannot render, a media file missing or changed, and
+   *  publication's folder check
+   *  (`DestinationRefused`, `DiskFull`). Heavier faults (encoder, decode,
+   *  Motif frames, audio effects, memory) stay with the running export,
+   *  which names them by kind. A refusal leaves nothing behind: no staging
+   *  file, and no folder; one still to be made is checked through the
+   *  nearest folder above it and made only once the gate passed. `seen`
+   *  hears the request once it resolved, whatever the gate then finds. */
+  private async gate(h: TsActorHost, preset: ExportPreset | undefined, a: Record<string, unknown>, agent: boolean, policy: Entry['policy'], from?: RerunBase, seen?: (r: Requested) => void): Promise<Gated> {
+    const requested = await this.request(h, preset, a, agent, policy, from);
+    seen?.(requested);
+    const { resolved, destination, allow10 } = requested;
+    const p = h.actor.snapshot();
+    const faults: ExportFault[] = [];
+    if (resolved.settings.includeVideo && !drawsAnything(p, resolved.range))
+      faults.push({ error: 'NoMaterial', stream: 'video', range: { t_start_us: resolved.range.startUs, t_end_us: resolved.range.endUs } });
+    const motifs = unrenderableMotifs(h, resolved.settings, resolved.range);
+    if (motifs.length) faults.push({ error: 'MotifUnavailable', motif_ids: motifs.map(m => m.motif_id), motifs });
+    const media = await unavailableMedia(h, resolved.settings, resolved.range);
+    if (media) faults.push(media);
+    // The folder check: in the folder itself, whose staging file the export
+    // then keeps, or through the folder above one still to be made.
+    const folder = path.dirname(destination);
+    const probed = await existingFolder(folder);
+    const inPlace = probed === folder;
+    let staging: string | undefined;
+    // A refusal the folder check leads has the folder check's job code.
+    let code: string | undefined;
+    try {
+      const staged = await this.stage(inPlace ? destination : path.join(probed, path.basename(destination)));
+      if (inPlace) staging = staged; else if (staged) await fs.rm(staged, { force: true });
+    } catch (e) {
+      const [fault] = e instanceof ExportJobError ? faultsOf(e.data) : [];
+      // A check that failed without a kind refuses alone (`OutputUnavailable`).
+      if (!fault) throw e;
+      if (!faults.length) code = (e as ExportJobError).code;
+      // Checked above its folder, the refusal still names the user's file.
+      faults.push(fault.error === 'DestinationRefused' && !inPlace ? { ...fault, path: destination } : fault);
+    }
+    if (faults.length) {
+      if (staging) await fs.rm(staging, { force: true }).catch(() => { });
+      throw exportFaultError(faults, code);
+    }
+    if (inPlace) return { resolved, destination, allow10, staging: staging! };
+    const unmake = await makeFolder(folder, probed);
+    try {
+      return { resolved, destination, allow10, staging: await this.stage(destination) };
+    } catch (e) {
+      await unmake();
+      throw e;
+    }
+  }
+  /** A start request as it reads, before anything about the project or the
+   *  disk is judged: settings validated; the destination absolute, its
+   *  extension the one the settings write (`get_export_options`), its name
+   *  one a file system holds, and no file there under `on_conflict: fail`.
+   *  An agent's folder must exist, unless it is the project's own output/;
+   *  the UI's is made, as the default path's is. A rerun starts from
+   *  `from`'s settings, range and path in place of the saved settings and
+   *  defaults. Writes nothing. */
+  private async request(h: TsActorHost, preset: ExportPreset | undefined, a: Record<string, unknown>, agent: boolean, policy: Entry['policy'], from?: RerunBase) {
     const base = !from ? await this.savedSettings(h, preset) : preset ? applyExportPreset(preset, this.composition(h), from.settings) : from.settings;
     const range = a.range === undefined ? from?.range : agent ? exportWire(a.range, false) : a.range;
     const allow10 = !agent || a.allow_experimental_10bit === true || !!from?.allow10;
     const resolved = resolveExportRequest(base, agent ? exportWire(a.settings, false) : a.settings,
       this.composition(h), range as ExportJob['range'] | undefined, allow10, snapFrameRound);
-    const motifs = unrenderableMotifs(h, resolved.settings, resolved.range);
-    if (motifs.length) {
-      throw exportFaultError({ error: 'MotifUnavailable', motif_ids: motifs.map(m => m.motif_id), motifs });
-    }
-    const media = await unavailableMedia(h, resolved.settings, resolved.range);
-    if (media) throw exportFaultError(media);
     let destination: string;
+    const own = path.join(h.openedProject()!.dir, 'output');
     const requested = a.output_path ?? from?.destination;
-    if (requested === undefined) {
-      const dir = path.join(h.openedProject()!.dir, 'output');
-      await fs.mkdir(dir, { recursive: true });
-      destination = path.join(dir, `${exportBasename(h.actor.snapshot().metadata.name)}.${resolved.extension}`);
-    } else {
+    if (requested === undefined) destination = path.join(own, `${exportBasename(h.actor.snapshot().metadata.name)}.${resolved.extension}`);
+    else {
       if (typeof requested !== 'string' || !path.isAbsolute(requested)) throw new ExportValidationError(`output_path must be an absolute file path, got ${JSON.stringify(requested)}`);
       destination = path.resolve(requested);
       const parent = path.dirname(destination);
-      const isFolder = () => fs.stat(parent).then(st => st.isDirectory(), () => false);
       // The project's own output/ is the default path's folder: made on demand,
       // and only it (never a folder above it).
-      const own = path.relative(path.join(h.openedProject()!.dir, 'output'), parent) === '';
-      if (!agent) await fs.mkdir(parent, { recursive: true });
-      else if (!await isFolder() && !(own && await fs.mkdir(parent).then(isFolder, isFolder)))
+      if (agent && !await isFolder(parent) && (path.relative(own, parent) !== '' || await exportPathExists(parent)))
         throw new ExportJobError('output_parent_missing', `${parent} is not an existing folder; an export is written only into a folder that already exists`, { path: parent });
     }
     if (path.extname(destination).toLowerCase() !== `.${resolved.extension}`) throw new ExportValidationError(`output_path must end in .${resolved.extension}, the extension these settings write (get_export_options reports it); got ${path.basename(destination)}`);
@@ -481,8 +560,8 @@ export class ExportJobs {
   }
   /** Publication's probe of the destination's folder (`export/publication.rs`
    *  `prepare`): it refuses a folder the app cannot write or publish into
-   *  without overwriting, naming the folder, and otherwise leaves the staging
-   *  file the render writes. */
+   *  without overwriting, or one on a nearly full disk, naming the folder,
+   *  and otherwise leaves the staging file the render writes. */
   private stage(destination: string): Promise<string> {
     return this.deps.native('export_prepare_output', { output: destination }).then(staging => staging as string, (e: unknown) => {
       const fault = decodeExportFault(e);
@@ -582,7 +661,7 @@ export class ExportJobs {
   private stopNative(j: Entry) {
     return j.stopping ??= this.deps.native('export_cancel', {}).catch(error => { j.stopping = undefined; throw error; });
   }
-  private async finish(j: Entry, state: 'completed' | 'failed' | 'cancelled', fault?: ExportFault, code?: string) {
+  private async finish(j: Entry, state: 'completed' | 'failed' | 'cancelled', fault?: ExportFault | readonly ExportFault[], code?: string) {
     if (j.finishing) return j.finishing;
     j.finishing = (async () => {
       clearTimeout(j.timer);
@@ -592,7 +671,7 @@ export class ExportJobs {
       if (j.abandoned) return;
       j.view.state = j.published ? 'completed' : state;
       j.view.phase = j.view.state;
-      if (fault && !j.published) recordError(j.view, code ?? faultJobCode(fault), fault);
+      if (fault && !j.published) recordError(j.view, code ?? faultJobCode(Array.isArray(fault) ? fault[0]! : fault as ExportFault), fault);
       else delete j.view.error;
       this.release(j);
       this.notify(j);
@@ -657,10 +736,13 @@ export class ExportJobs {
   }
 }
 
-/** A refusal before a job exists that carries its export fault: the
- *  agent's words and options come from the kind (`exportRefusal`). */
-export function exportFaultError(fault: ExportFault): ExportJobError {
-  return new ExportJobError(faultJobCode(fault), faultMessage(fault), { ...fault, options: faultOptions(fault) });
+/** A refusal before a job exists that carries its export faults, the first
+ *  flat and, with several, all of them under `faults`: the agent's words and
+ *  options come from the kinds (`exportRefusal`). `code`, the job's code,
+ *  is the first kind's unless the failure point names its own. */
+export function exportFaultError(fault: ExportFault | readonly ExportFault[], code?: string): ExportJobError {
+  const faults: readonly ExportFault[] = Array.isArray(fault) ? fault : [fault as ExportFault];
+  return new ExportJobError(code ?? faultJobCode(faults[0]!), faultsMessage(faults), faultsData(faults));
 }
 
 /** The renderer's fault as main trusts it: a kind it knows, else
@@ -680,11 +762,21 @@ function isFaultEncoder(value: unknown): value is FaultEncoder {
 const IPC_PREFIX = /Error invoking remote method '[^']*': (?:[A-Za-z]*Error: )?/g;
 
 /** The one writer of a job record's `error`: the agent's English message and
- *  options from the kind, the lower layer's words as `detail` without
- *  Electron's IPC wrapper. An `ExportFailed` or resource kind whose detail a
- *  family of `describeFault` reads is completed from it once: admission text
- *  gives the resource data, a full disk becomes `DiskFull`. */
-export function recordError(view: ExportJob, code: string, raw: ExportFault, ctx: { awaiting_retry_job_id?: string } = {}): void {
+ *  options from the kind (from each kind, for the faults a start gate
+ *  refused together: `faultsData`), the lower layer's words as `detail`
+ *  without Electron's IPC wrapper. An `ExportFailed` or resource kind whose
+ *  detail a family of `describeFault` reads is completed from it once:
+ *  admission text gives the resource data, a full disk becomes `DiskFull`. */
+export function recordError(view: ExportJob, code: string, raw: ExportFault | readonly ExportFault[], ctx: { awaiting_retry_job_id?: string } = {}): void {
+  const faults = (Array.isArray(raw) ? raw : [raw as ExportFault]).map(recorded);
+  // The record is the job's own, so its options may name it (`from_job_id`).
+  const at = { job_id: view.job_id, ...ctx };
+  view.error = { ...faultsData(faults, at), code, message: faultsMessage(faults, at) };
+}
+
+/** `raw` as a record keeps it: its detail without the IPC wrapper, and its
+ *  kind completed from that detail where `describeFault` reads one. */
+function recorded(raw: ExportFault): ExportFault {
   let fault: ExportFault = raw.detail === undefined ? raw : { ...raw, detail: raw.detail.replace(IPC_PREFIX, '') };
   if (fault.detail && (fault.error === 'ExportFailed' || fault.error === 'ResourceBusy' || fault.error === 'ResourceBudget')) {
     const read = describeFault(fault.detail);
@@ -694,9 +786,7 @@ export function recordError(view: ExportJob, code: string, raw: ExportFault, ctx
       fault = { error: 'DiskFull', path: at, volume: at === null ? null : isInside(at, os.tmpdir()) ? 'temp' : 'destination', free_bytes: null, detail: fault.detail };
     }
   }
-  // The record is the job's own, so its options may name it (`from_job_id`).
-  const at = { job_id: view.job_id, ...ctx };
-  view.error = { ...fault, code, message: faultMessage(fault, at), options: faultOptions(fault, at) };
+  return fault;
 }
 
 const isInside = (file: string, dir: string) => { const rel = path.relative(dir, file); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
