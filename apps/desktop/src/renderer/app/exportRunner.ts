@@ -1,8 +1,8 @@
 import { listen } from "@/bridge/events";
 import { remove, writeFile } from "@/bridge/fs";
 import { convertFileSrc } from "@/bridge/ipc";
-import { getAudioEffect } from "../../shared/audioEffects/catalog";
 import { isResourceCapacityError } from "../../shared/resource-policy";
+import { decodeExportFault, faultCause, type EncodeContext, type ExportFault, type FaultMedia } from "../../shared/exportFault";
 import { approxFrameDurUs } from "../frames";
 import {
   ensureExportAudioConform,
@@ -21,7 +21,7 @@ import {
   type MediaSummary,
   type ProjectSummary,
 } from "../ipc";
-import { type ExportState } from "../panels/ExportPanel";
+import { failedState, type ExportState } from "../panels/ExportPanel";
 import { type ProxyState } from "../panels/mediaReadiness";
 import { suspendExportPreview } from "../render/exportPreviewSuspension";
 import { runExport, type RunExportResult } from "../render/worker/runExport";
@@ -36,7 +36,6 @@ import {
   RendererCannotDrawError,
   type DrawNeeds,
   type OmittableFeature,
-  type RendererCannotDraw,
   type RendererCapability,
 } from "../render/rendererCapability";
 import { smokeEncode } from "../render/exportCodecProbe";
@@ -77,15 +76,25 @@ import { rootCompositionOf, useProjectStore } from "../state/projectStore";
 import type { TFunction } from 'i18next';
 import { EXPORT_AUDIO_MIX_MIB, type ExportResourceBlock } from "../../shared/export-resources";
 import type { ExportRun } from '../../shared/exportJob';
-/// The status-bar detail for an exception out of a readiness gate. A proxy or
-/// conform failure names its media through `prepareDetail`; any other
-/// exception — a napi deserialization error, an IPC fault — is reported as
-/// itself, because dressing it as a media failure with an empty label hides
-/// the cause behind "Couldn't prepare  for export".
-function gateFailureDetail(e: unknown, prepareDetail: (mediaId: string) => string): string {
-  if (e instanceof ExportProxyFailed) return prepareDetail(e.mediaId);
-  return e instanceof Error ? e.message : String(e);
+/// The media a fault names, as the project store knows it.
+function faultMedia(id: string): FaultMedia {
+  const m = useProjectStore.getState().mediaById.get(id);
+  return { media_id: id, label: m?.label ?? id, path: m?.path ?? null };
 }
+
+/// The fault for an exception out of a readiness gate. A proxy or conform
+/// failure names its media; any other exception — a napi deserialization
+/// error, an IPC fault — is reported as itself, because dressing it as a
+/// media failure with no media hides the cause.
+function gateFault(e: unknown, stage: "proxy" | "conform"): ExportFault {
+  if (e instanceof ExportProxyFailed) return { error: "MediaUnreadable", media: [faultMedia(e.mediaId)], stage };
+  return decodeExportFault(e);
+}
+
+/// What an audio failure knows of its encode: the mix writes through the
+/// native encoder.
+const audioEncode = (settings: ExportRun["settings"]): Partial<EncodeContext> =>
+  ({ stream: "audio", encoder: { engine: "native", name: null, hardware: null }, codec: settings.audio.codec });
 
 /// The name an export error gives one layer: its own label, else the source it
 /// was cut from, else the id. `lib/layerName.ts`'s ladder minus the rungs no
@@ -147,11 +156,6 @@ export function createExportRunner(deps: {
   const render = deps.render ?? runExport;
   const suspendPreview = deps.suspendPreview ?? suspendExportPreview;
   const capability = deps.capability ?? rendererCapability;
-  /// The UI sentence for a refusal: renderer and the features, in the UI's words.
-  const cannotDrawDetail = (r: RendererCannotDraw) => t("export.renderer_cannot_draw", {
-    renderer: r.renderer,
-    features: r.missing.map((f) => t(`preview.renderer_feature_${f}`)).join(t("preview.renderer_feature_separator")),
-  });
   const runningRef = { current: false };
   const pendingFinalization = { current: null as ReturnType<typeof createExportFinalization> | null };
   let state: ExportState | null = null;
@@ -162,6 +166,9 @@ export function createExportRunner(deps: {
     state = next?.kind === "error" && exportController.signal.aborted ? null : next;
     deps.onState(state);
   };
+  /// Every failure leaves through here: the run reports a kind and its
+  /// subjects; main words it for the agent, the panel for the user.
+  const fail = (fault: ExportFault) => setExportState(failedState(t, fault));
   /// A mux behind a running derivative reads queued and names it, as admission
   /// does, then returns to the step it was on.
   async function watchMuxWait(mux: () => Promise<void>) {
@@ -179,7 +186,7 @@ export function createExportRunner(deps: {
       mux: async () => { if (!muxed) { await watchMuxWait(mux); muxed = true; } actual = await deps.publish(); },
       cleanup: async () => { await cleanup(); pendingFinalization.current = null; },
       onRunning: () => setExportState({ kind: 'finalizing', step: 'mux', onCancel: deps.cancel }),
-      onFailure: detail => setExportState({ kind: 'error', detail, onRetry: async () => { await finalization.retry(); }, onDiscard: async () => { await finalization.discard(); setExportState(null); } }),
+      onFailure: error => setExportState({ ...failedState(t, decodeExportFault(error, {}, 'finishing the file')), onRetry: async () => { await finalization.retry(); }, onDiscard: async () => { await finalization.discard(); setExportState(null); } }),
       onComplete: () => setExportState({ kind: 'complete', payload: { outputPath: actual, durationUs } }),
     });
     pendingFinalization.current = finalization;
@@ -195,19 +202,6 @@ export function createExportRunner(deps: {
         ensure: (r) => ensureExportAudioFx(r),
         range,
         layerName: (id) => audioLayerLabel(proj, id),
-        effectName: (kind) => {
-          if (kind === null) return null;
-          const descriptor = getAudioEffect(kind);
-          return descriptor ? t(descriptor.nameI18nKey) : kind;
-        },
-        // An unreadable source normally fails the conform gate ahead of this
-        // one; said here it is the same fact, so it gets the same sentence.
-        failureDetail: ({ effect, layer, cause }) =>
-          cause === "conform"
-            ? t("export.failed_prepare", { labels: layer })
-            : effect === null
-              ? t("export.failed_audio_fx_chain", { layer })
-              : t("export.failed_audio_fx", { effect, layer }),
         onWaiting: (labels) => {
           const ctrl = exportController;
           setExportState({
@@ -229,7 +223,7 @@ export function createExportRunner(deps: {
   async function videoGate(
     proj: ProjectSummary, startUs: number, endUs: number, settings: ExportRun["settings"], cap: RendererCapability,
     signal: AbortSignal, onWaiting: (labels: string[]) => void,
-  ): Promise<{ ok: true; decodeRouting: ExportDecodeRouting } | { ok: false; detail: string | null }> {
+  ): Promise<{ ok: true; decodeRouting: ExportDecodeRouting } | { ok: false; fault: ExportFault | null }> {
     const store = useProjectStore.getState();
     const referencedMedia = [...referencedVideoMediaIds(proj, startUs, endUs)]
       .map((id) => store.mediaById.get(id))
@@ -250,10 +244,7 @@ export function createExportRunner(deps: {
       urlForOriginal: (m) => convertFileSrc(m.path),
       memo: decodeProbeMemo.current,
     });
-    if (prep.failed.length > 0) {
-      const labels = prep.failed.map((id) => store.mediaById.get(id)?.label ?? id).join(", ");
-      return { ok: false, detail: t("export.failed_prepare", { labels }) };
-    }
+    if (prep.failed.length > 0) return { ok: false, fault: { error: "MediaUnreadable", media: prep.failed.map(faultMedia), stage: "proxy" } };
     if (prep.waiting.length > 0) {
       onWaiting(prep.waiting.map((id) => store.mediaById.get(id)?.label ?? id));
       try {
@@ -282,8 +273,8 @@ export function createExportRunner(deps: {
           signal,
         });
       } catch (e) {
-        if (e instanceof ExportCancelled) return { ok: false, detail: null };
-        return { ok: false, detail: gateFailureDetail(e, (id) => t("export.failed_prepare", { labels: store.mediaById.get(id)?.label ?? id })) };
+        if (e instanceof ExportCancelled) return { ok: false, fault: null };
+        return { ok: false, fault: gateFault(e, "proxy") };
       }
     }
     return { ok: true, decodeRouting };
@@ -322,7 +313,7 @@ export function createExportRunner(deps: {
       // The frames whose picture the skip changed: never a silent degrade.
       const omittedAt = new Set(effects ? [] : times.filter((t) => drawNeeds(summary, summary.root_id, t, t + frameUs).has("effects")));
       const gate = await videoGate(summary, times[0]!, times.at(-1)! + frameUs, request.settings, cap, signal, () => { });
-      if (!gate.ok) throw new Error(gate.detail ?? "render cancelled");
+      if (!gate.ok) throw new Error(gate.fault ? faultCause(gate.fault) : "render cancelled");
       const out: Array<{ t_us: number; width: number; height: number; jpeg: ArrayBuffer; omitted?: OmittableFeature[] }> = [];
       for (const t of times) {
         if (signal.aborted) throw new Error("render cancelled");
@@ -414,7 +405,7 @@ export function createExportRunner(deps: {
           // Export renders the ROOT, whatever composition is open (compositionAnchorStore.ts).
           const eUs = range?.endUs ?? rootCompositionOf(proj).duration_us;
           if (!hasVisibleContent(proj, sUs, eUs)) {
-            setExportState({ kind: "error", detail: t("export.no_video_material") });
+            fail({ error: "NoMaterial", stream: "video", range: { t_start_us: sUs, t_end_us: eUs } });
             return;
           }
           // ---- Renderer capability ------------------------------------------
@@ -423,7 +414,7 @@ export function createExportRunner(deps: {
           // here, before any wait or encode — never an export without it.
           const refusal = cannotDraw(cap, drawNeeds(proj, proj.root_id, sUs, eUs));
           if (refusal) {
-            setExportState({ kind: "error", detail: cannotDrawDetail(refusal), code: "renderer_cannot_draw", fault: refusal });
+            fail(refusal);
             return;
           }
         }
@@ -443,7 +434,7 @@ export function createExportRunner(deps: {
         // "no audio material".
         const proj = await projectSummary().catch(() => store.summary);
         if (!proj) {
-          setExportState({ kind: "error", detail: "No project loaded." });
+          fail({ error: "ExportFailed", detail: "No project loaded." });
           return;
         }
         const startUs = range?.startUs ?? 0;
@@ -469,12 +460,7 @@ export function createExportRunner(deps: {
             setExportState(null);
             return;
           }
-          setExportState({
-            kind: "error",
-            detail: gateFailureDetail(e, (id) =>
-              t("export.failed_prepare", { labels: store.mediaById.get(id)?.label ?? id }),
-            ),
-          });
+          fail(gateFault(e, "conform"));
           return;
         } finally {
           tracker.dispose();
@@ -487,7 +473,7 @@ export function createExportRunner(deps: {
           return;
         }
         if (fx.kind === "error") {
-          setExportState({ kind: "error", detail: fx.detail });
+          fail(fx.fault);
           return;
         }
         let audioPlan: { token: string; release: () => void } | undefined;
@@ -510,10 +496,7 @@ export function createExportRunner(deps: {
           if (!produced) {
             // No audio layers in range → Rust wrote nothing. Surface it rather
             // than reporting a "complete" export with no file on disk.
-            setExportState({
-              kind: "error",
-              detail: t("export.no_audio_material"),
-            });
+            fail({ error: "NoMaterial", stream: "audio", range: { t_start_us: startUs, t_end_us: endUs } });
             return;
           }
         } catch (e) {
@@ -521,9 +504,8 @@ export function createExportRunner(deps: {
             setExportState(null);
             return;
           }
-          const msg = e instanceof Error ? e.message : String(e);
           console.error("[weftcut/pixi] audio-only export failed:", e);
-          setExportState({ kind: "error", detail: `Audio export failed: ${msg}` });
+          fail(decodeExportFault(e, audioEncode(settings), "audio export"));
           return;
         } finally {
           audioPlan?.release();
@@ -538,10 +520,8 @@ export function createExportRunner(deps: {
       // WebGL; a combination with no path on this host names the setting.
       const resolved = resolveEncodeTarget(settings, cap.webgl);
       if (resolved.engine === "unavailable") {
-        setExportState({
-          kind: "error", detail: t("export.encoder_needs_webgl"), code: "encoder_unavailable",
-          fault: { error: "EncoderUnavailable", renderer: cap.renderer, option: "encoder_engine", needs: "WebGL2" },
-        });
+        fail({ error: "EncoderUnavailable", engine: "native", codec: settings.codec, bit_depth: settings.bitDepth,
+          renderer: cap.renderer, option: "encoder_engine", needs: "WebGL2" });
         return;
       }
 
@@ -554,7 +534,7 @@ export function createExportRunner(deps: {
         const store = useProjectStore.getState();
         const proj = store.summary; // block-scoped; avoids shadowing the later `summary` local
         if (!proj) {
-          setExportState({ kind: "error", detail: "No project loaded." });
+          fail({ error: "ExportFailed", detail: "No project loaded." });
           return;
         }
         const startUs = range?.startUs ?? 0;
@@ -566,7 +546,7 @@ export function createExportRunner(deps: {
         const gate = await videoGate(proj, startUs, endUs, settings, cap, exportController.signal, (labels) =>
           setExportState({ kind: "preparing", labels, onCancel: deps.cancel }));
         if (!gate.ok) {
-          setExportState(gate.detail === null ? null : { kind: "error", detail: gate.detail });
+          if (gate.fault) fail(gate.fault); else setExportState(null);
           return;
         }
         decodeRouting = gate.decodeRouting;
@@ -602,12 +582,7 @@ export function createExportRunner(deps: {
               setExportState(null);
               return;
             }
-            setExportState({
-              kind: "error",
-              detail: gateFailureDetail(e, (id) =>
-                t("export.failed_prepare", { labels: store.mediaById.get(id)?.label ?? id }),
-              ),
-            });
+            fail(gateFault(e, "conform"));
             return;
           } finally {
             tracker.dispose();
@@ -621,7 +596,7 @@ export function createExportRunner(deps: {
             return;
           }
           if (fx.kind === "error") {
-            setExportState({ kind: "error", detail: fx.detail });
+            fail(fx.fault);
             return;
           }
         }
@@ -659,12 +634,7 @@ export function createExportRunner(deps: {
       // fallback.
       let target: EncodeTarget = resolved;
       if (target.engine === "webcodecs" && !await smokeEncode(target.workerCodec, dims.width, dims.height, outFps)) {
-        setExportState({
-          kind: "error",
-          detail: t("export_dialog.codec_unsupported", {
-            codec: settings.codec.toUpperCase(),
-          }),
-        });
+        fail({ error: "EncoderUnavailable", engine: "webcodecs", codec: settings.codec, bit_depth: settings.bitDepth });
         return;
       }
       // `let`, not `const`: a native sink-start failure under `auto` can flip
@@ -674,6 +644,12 @@ export function createExportRunner(deps: {
       // each site re-checks `sinkTarget` (or reads it after the flip settles).
       let nativeSink = target.engine === "native";
       let sinkTarget = target.engine === "native" ? target : null;
+      /// What a video failure knows of its encode, read when it fails (the
+      /// fallback below can change the engine).
+      const videoEncode = (): Partial<EncodeContext> => ({
+        stream: "video", encoder: { engine: nativeSink ? "native" : "webcodecs", name: null, hardware: null },
+        codec: settings.codec, bit_depth: settings.bitDepth, width: dims.width, height: dims.height,
+      });
 
       setExportState({ kind: "preparing", labels: [t("export.plan_resources")], message: t("export.plan_resources"), onCancel });
       const resourcePlans = await prepareExportResourcePlans({
@@ -764,11 +740,9 @@ export function createExportRunner(deps: {
               dims.height,
               outFps,
             );
+            // Neither engine can write it: the native start's words stay the detail.
             if (!fallbackOk) {
-              setExportState({
-                kind: "error",
-                detail: t("export_dialog.native_unavailable_no_fallback"),
-              });
+              fail({ error: "EncoderUnavailable", engine: null, codec: settings.codec, bit_depth: settings.bitDepth, detail: `native encoder start: ${msg}` });
               return;
             }
             target = {
@@ -778,7 +752,7 @@ export function createExportRunner(deps: {
             nativeSink = false;
             sinkTarget = null;
           } else {
-            setExportState({ kind: "error", detail: `Failed to start the native encoder: ${msg}` });
+            fail(decodeExportFault(e, videoEncode(), "native encoder start"));
             return;
           }
         }
@@ -874,9 +848,8 @@ export function createExportRunner(deps: {
         }
         // A failed mix stops the video; its error is the one to report.
         await audioJob;
-        const failure = audioError ?? e;
-        console.error("[weftcut/pixi] export failed:", failure);
-        setExportState({ kind: "error", detail: failure instanceof Error ? failure.message : String(failure) });
+        console.error("[weftcut/pixi] export failed:", audioError ?? e);
+        fail(audioError ? decodeExportFault(audioError, audioEncode(settings), "audio mix") : decodeExportFault(e, videoEncode()));
         return;
       }
 
@@ -889,9 +862,8 @@ export function createExportRunner(deps: {
           await exportVideoSinkFinish();
         } catch (e) {
           if (exportController.signal.aborted) { setExportState(null); return; }
-          const msg = e instanceof Error ? e.message : String(e);
           console.error("[weftcut/pixi] sink finish failed:", e);
-          setExportState({ kind: "error", detail: `Finalize failed: ${msg}` });
+          fail(decodeExportFault(e, videoEncode(), "native encoder finish"));
           return;
         }
       }
@@ -899,13 +871,14 @@ export function createExportRunner(deps: {
       audioProduced = await audioJob;
       if (audioError) {
         if (exportController.signal.aborted) { setExportState(null); return; }
-        throw audioError;
+        fail(decodeExportFault(audioError, audioEncode(settings), "audio mix"));
+        return;
       }
       const durationUs = Math.round((result.totalFrames * 1_000_000 * fpsDen) / fpsNum);
       retained = true;
       await finalize(() => muxExport(tempVideoPath, tempAudioPath, path, { token: finalizationReservation.token, audioRequired: audioProduced, stagingOutput: true }), cleanup, durationUs);
     } catch (error) {
-      setExportState({ kind: "error", detail: error instanceof Error ? error.message : String(error) });
+      fail(decodeExportFault(error));
     } finally {
       await audioJob;
       if (!retained) await cleanup?.();

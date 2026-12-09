@@ -1,5 +1,4 @@
 import { EXPORT_TOOL_DEFS, EXPORT_TOOLS, EXPORT_PRESET_TOOLS, EXPORT_STATUS_MAX_WAIT_S, exportRefusal, unknownExportArguments } from "./exportTools";
-import { describeFault } from "./faultText";
 import { beatSamples } from "./frameSamples";
 import { runExportPresetTool } from './exportPresetTools';
 import { ExportJobError } from "../exportJobs";
@@ -503,7 +502,7 @@ async function dispatchTool(
         await jobs.waitForStateChange(id, (args.wait_s as number) * 1000);
       }
       const job = id ? jobs.status(id) : jobs.latest();
-      const answer = { job: job === null ? null : exportRecordForAgent(exportWire(job, true) as Record<string, unknown>) };
+      const answer = { job: job === null ? null : exportWire(job, true) };
       return { content: [{ type: 'text', text: JSON.stringify(answer) }], structuredContent: answer } as ServerResult;
     }
     const record = (name === 'get_export_options' ? result : exportWire(result, true)) ?? {job:null};
@@ -515,8 +514,7 @@ async function dispatchTool(
       if (tsHost.audits.summary(snap, snap.root_id, taste).state !== 'fresh') tsHost.audits.run(snap, snap.root_id, taste)
       ;(record as Record<string, unknown>).audit = tsHost.audits.summary(snap, snap.root_id, taste)
     }
-    const answer = exportRecordForAgent(record as Record<string, unknown>)
-    return {content:[{type:'text',text:JSON.stringify(answer)}],structuredContent:answer} as ServerResult;
+    return {content:[{type:'text',text:JSON.stringify(record)}],structuredContent:record} as ServerResult;
   }
   if (tsHost?.agent && (name === 'begin_agent_session' || name === 'end_agent_session')) {
     try {
@@ -811,19 +809,6 @@ async function dispatchTool(
   // Spread last, so the selection is the user's whatever the caller sent.
   const forwarded = name === 'list_voices' ? { ...args, ...getVoiceover() } : args
   return unwrapToolEnvelope(await backend.mcpCallTool(name, JSON.stringify(forwarded)), name)
-}
-
-/** A job record as an agent reads it: a failed job's `error.message` comes
- *  from the renderer and may carry IPC or admission text, which is said in
- *  the error model's words here (`faultText.ts`). The job service and the
- *  Export panel keep the raw text. */
-function exportRecordForAgent(record: Record<string, unknown>): Record<string, unknown> {
-  const error = record.error as { message?: unknown } | undefined
-  if (!error || typeof error.message !== 'string') return record
-  // A failure of a known family carries its variant and data, as a refusal
-  // does: a busy budget names its holders and when to retry.
-  const fault = describeFault(error.message)
-  return { ...record, error: { ...error, message: fault.message, ...(fault.error ? { error: fault.error, ...fault.data } : {}) } }
 }
 
 /** `HistoryLocked` with its holder, which only the host knows: the work

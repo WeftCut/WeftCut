@@ -1882,6 +1882,17 @@ const zhCN: Resources = {
     notify_done_body: "已保存到 {{path}}",
     notify_failed_title: "导出失败",
     notify_failed_body: "{{detail}}",
+    fault: {
+      renderer_unavailable: "负责渲染导出的应用窗口已关闭或尚未就绪，导出已停止。",
+      encoder_failed: "导出时编码器出错。",
+      motif_frame_failed: "导出时某个 Motif 未能渲染画面。",
+      media_unavailable: "{{labels}} 已丢失或在磁盘上被更改，未导出任何内容。请重新链接或重新导入后再导出。",
+      destination_refused: "无法将导出保存到 {{path}}。请选择其他文件夹或更短的文件名。",
+      disk_full: "磁盘空间不足，无法完成导出。请释放空间或导出到其他磁盘。",
+      resource_busy: "其他处理任务占用了此导出所需的内存。",
+      resource_budget: "此导出所需的工作内存超出了内存使用目标的允许范围。",
+      export_failed: "导出失败，应用无法确定原因。",
+    },
   },
   export_presets: {
     default_badge: "默认",
@@ -2015,8 +2026,6 @@ const zhCN: Resources = {
     experimental_proceed: "仍要导出",
     native_unavailable_fallback:
       "原生 FFmpeg 编码器不可用。改用 WebCodecs 编码器导出？（仅码率模式；色彩标记依赖默认值。）",
-    native_unavailable_no_fallback:
-      "原生 FFmpeg 编码器不可用，且该格式没有 WebCodecs 兜底。",
   },
   app_notice: {
     dismiss: "知道了",

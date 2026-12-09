@@ -439,11 +439,6 @@ describe("audio effect-chain gate", () => {
       range: { startUs: 0, endUs: 1_000_000 },
       ensure: async () => ({ waiting: [], failed: [] }),
       layerName: (id) => `layer(${id})`,
-      effectName: (kind) => (kind === null ? null : `name(${kind})`),
-      failureDetail: ({ effect, layer, cause }) =>
-        effect === null
-          ? `audio effects on "${layer}": ${cause}`
-          : `audio effect "${effect}" on "${layer}": ${cause}`,
       onWaiting: () => new AbortController().signal,
       ...over,
     });
@@ -489,8 +484,7 @@ describe("audio effect-chain gate", () => {
       );
       expect(out).toEqual({
         kind: "error",
-        detail:
-          'audio effect "name(audio.denoise)" on "layer(L1)": bake',
+        fault: { error: "AudioEffectFailed", failures: [{ layer_id: "L1", label: "layer(L1)", effect_id: "e1", effect_kind: "audio.denoise", cause: "bake" }] },
       });
     });
 
@@ -511,7 +505,7 @@ describe("audio effect-chain gate", () => {
       );
       expect(out).toEqual({
         kind: "error",
-        detail: 'audio effects on "layer(L1)": conform',
+        fault: { error: "AudioEffectFailed", failures: [{ layer_id: "L1", label: "layer(L1)", effect_id: null, effect_kind: null, cause: "conform" }] },
       });
     });
 
@@ -542,9 +536,9 @@ describe("audio effect-chain gate", () => {
       );
       await w.shown;
       h.push("L1", failedFor("bake aborted"));
-      expect(await pending).toEqual({
+      expect(await pending).toMatchObject({
         kind: "error",
-        detail: 'audio effect "name(audio.denoise)" on "layer(L1)": bake',
+        fault: { error: "AudioEffectFailed", failures: [{ layer_id: "L1", label: "layer(L1)", effect_kind: "audio.denoise", cause: "bake" }] },
       });
     });
 
@@ -576,7 +570,7 @@ describe("audio effect-chain gate", () => {
       );
       expect(out).toEqual({
         kind: "error",
-        detail: "the audio-fx baker is not started yet",
+        fault: { error: "ExportFailed", detail: "the audio-fx baker is not started yet" },
       });
     });
   });

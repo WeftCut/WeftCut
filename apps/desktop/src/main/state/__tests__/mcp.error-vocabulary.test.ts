@@ -22,7 +22,10 @@ import { handleCallTool } from '../../mcp/server'
 import { mergeMcpCatalog } from '../../mcp/mcpCatalog'
 import { MOTIF_TOOL_DEFS } from '../../mcp/motifToolDefs'
 import { EXPORT_TOOL_DEFS } from '../../mcp/exportTools'
-import { ExportJobError, ExportJobs } from '../../exportJobs'
+import { ExportJobError, ExportJobs, exportFaultError } from '../../exportJobs'
+import { HOST_RESOURCE_DEFS } from '../../mcp/hostResources'
+import { decodeExportFault, faultRefusalCode, type ExportFault, type FaultOption } from '../../../shared/exportFault'
+import { ALL_EXPORT_FAULTS } from '../../../shared/testing/exportFaults'
 import { AgentActivityService } from '../../agent/activity'
 import { createActor } from '../actor'
 import { createMediaImporter } from '../mediaImport'
@@ -261,12 +264,19 @@ describe('the messages the descriptions promise', () => {
 const RUST_CATALOG = readFileSync('fixtures/mcp/rust-catalog-snapshot.json', 'utf8')
 const CATALOG = mergeMcpCatalog(JSON.parse(RUST_CATALOG).tools, [...MCP_TOOL_DEFS, ...MOTIF_TOOL_DEFS, ...EXPORT_TOOL_DEFS])
 const NOWHERE = '00000000-0000-7000-8000-00000000dead'
-/** The words no result text may carry. */
-const FORBIDDEN: ReadonlyArray<[string, RegExp]> = [
-  ['an IPC wrapper', /Error invoking remote method/],
+/** The words no result text may carry. A failed export's `error.detail` is
+ *  the lower layer's own words, kept for reading (ADR 0192): only the IPC
+ *  wrapper is forbidden there too. */
+const FORBIDDEN: ReadonlyArray<[string, RegExp, 'detail too'?]> = [
+  ['an IPC wrapper', /Error invoking remote method/, 'detail too'],
   ['an errno prefix', /\bE[A-Z]{3,}\b:/],
+  ['an OS error code', /\(os error \d+\)/],
   ['an event no MCP client receives', /media:job_complete/],
 ]
+/** `text` without the values of its `detail` keys, when it is JSON. */
+function withoutDetail(text: string): string {
+  try { return JSON.stringify(JSON.parse(text), (key, value: unknown) => key === 'detail' ? undefined : value) } catch { return text }
+}
 const CODES = new Set(['invalid_params', 'invalid_request', 'internal', 'cancelled'])
 const IPC_ENOENT = "Error invoking remote method 'backend:invoke': Error: ENOENT: no such file or directory, open '/nowhere/missing.bin'"
 const ADMISSION = `Error invoking remote method 'resources:plan-export': Error: resource-capacity-exceeded: {"availableMiB":372,"kind":"blocked","reason":"busy","requestedMiB":414,"revision":3,"workMiB":512}`
@@ -341,7 +351,7 @@ function assertInModel(tool: string, args: Record<string, unknown>, r: Answer) {
   const label = `${tool} ${JSON.stringify(args)}`
   for (const b of r.content ?? []) {
     if (b.type !== 'text') continue
-    for (const [what, re] of FORBIDDEN) expect(b.text, `${label}: ${what}`).not.toMatch(re)
+    for (const [what, re, scope] of FORBIDDEN) expect(scope ? b.text : withoutDetail(b.text!), `${label}: ${what}`).not.toMatch(re)
   }
   if (!r.isError) return
   const sc = r.structuredContent ?? {}
@@ -373,6 +383,78 @@ describe('mcp.error-vocabulary over the whole catalog', () => {
     for (const f of readdirSync(dir).filter((x) => x.endsWith('.rs'))) expect(readFileSync(join(dir, f), 'utf8'), f).not.toContain('media:job_complete')
     expect(RUST_CATALOG).not.toContain('media:job_complete')
   })
+})
+
+/** A host with one export job running, ready for the renderer's report. */
+async function failedJobHost() {
+  const host = rawHost()
+  const dir = (host.openedProject as () => { dir: string })().dir
+  const jobs = new ExportJobs({ host: () => host as never, send: () => {}, native: async (channel) => channel === 'export_prepare_output' ? join(dir, '.staged.mp4') : null })
+  host.exportJobs = jobs
+  jobs.rendererReady('renderer', (host.actor as { snapshot(): { root_id: string } }).snapshot().root_id)
+  const started = await handleCallTool(rawBackend(), () => host as never, 'start_export', {}) as Answer
+  return { host, jobs, jobId: started.structuredContent!.job_id as string }
+}
+
+const RESOURCES = new Set([...HOST_RESOURCE_DEFS.map(r => r.uri), ...(JSON.parse(RUST_CATALOG).resources as Array<{ uri: string }>).map(r => r.uri)])
+
+/** Each option names a tool the catalog advertises with arguments it takes,
+ *  or a resource the server lists: an agent following it is never refused
+ *  for the call's shape. */
+function assertCallable(label: string, options: FaultOption[]) {
+  for (const o of options) {
+    if (o.action === 'read') expect(RESOURCES.has(o.resource), `${label}: ${o.resource} is a resource`).toBe(true)
+    if (o.action !== 'call' && o.action !== 'new_request_id') continue
+    const tool = CATALOG.find(t => t.name === o.tool)
+    expect(tool, `${label}: ${o.tool} is a tool`).toBeDefined()
+    if (o.action !== 'call') continue
+    const props = ((tool!.inputSchema as { properties?: Record<string, { properties?: Record<string, unknown> }> }).properties) ?? {}
+    const takes = (path: string[], value?: unknown) => {
+      const [head, sub] = path
+      expect(props, `${label}: ${o.tool} takes ${head}`).toHaveProperty([head!])
+      if (sub) expect(props[head!]!.properties ?? {}, `${label}: ${o.tool} takes ${path.join('.')}`).toHaveProperty([sub])
+      if (value && typeof value === 'object' && !Array.isArray(value) && props[head!]!.properties) for (const k of Object.keys(value)) takes([head!, k])
+    }
+    for (const [k, v] of Object.entries(o.args ?? {})) takes([k], v)
+    for (const path of o.change ?? []) takes(path.split('.'))
+  }
+}
+
+describe('every export fault reads in the model', () => {
+  for (const fault of ALL_EXPORT_FAULTS) {
+    const label = `${fault.error} ${JSON.stringify(fault).slice(0, 60)}`
+    it(`${label}: as a failed job, its message English and its options callable`, async () => {
+      const { host, jobs, jobId } = await failedJobHost()
+      await jobs.update(jobId, 'renderer', { state: 'failed', fault })
+      const r = await handleCallTool(rawBackend(), () => host as never, 'get_export_status', { job_id: jobId }) as Answer
+      assertInModel('get_export_status', { job_id: jobId }, r)
+      const error = (r.structuredContent!.job as { error: ExportFault & { code: string; message: string; options: FaultOption[] } }).error
+      expect(error.error, label).toBe(fault.error)
+      expect(error.message, label).not.toMatch(/[\u3400-\u9fff]/)
+      assertCallable(label, error.options)
+    })
+
+    it(`${label}: while only finishing failed, the retry and the discard are callable`, async () => {
+      const { host, jobs, jobId } = await failedJobHost()
+      await jobs.update(jobId, 'renderer', { state: 'awaiting_retry', code: 'finalization_failed', fault })
+      const r = await handleCallTool(rawBackend(), () => host as never, 'get_export_status', { job_id: jobId }) as Answer
+      assertInModel('get_export_status', { job_id: jobId }, r)
+      const job = r.structuredContent!.job as { state: string; error: { code: string; options: FaultOption[] } }
+      expect(job).toMatchObject({ state: 'awaiting_retry', error: { code: 'finalization_failed', error: fault.error } })
+      assertCallable(label, job.error.options)
+      await jobs.cancel(jobId, { kind: 'user' })
+    })
+
+    it(`${label}: as a refusal before a job exists, in the model with its kind's code`, async () => {
+      const host = rawHost()
+      host.exportJobs = { start: async () => { throw exportFaultError(fault) } }
+      const r = await handleCallTool(rawBackend(), () => host as never, 'start_export', {}) as Answer
+      expect(r.isError).toBe(true)
+      assertInModel('start_export', {}, r)
+      expect(r.structuredContent).toMatchObject({ code: faultRefusalCode(fault), error: fault.error })
+      assertCallable(label, (r.structuredContent as { options: FaultOption[] }).options)
+    })
+  }
 })
 
 describe('the export, render and Motif file routes refuse in the model', () => {
@@ -480,20 +562,17 @@ describe('the export, render and Motif file routes refuse in the model', () => {
   })
 
   it('a failed export job reports its cause without the IPC wrapper', async () => {
-    const host = rawHost()
-    const dir = (host.openedProject as () => { dir: string })().dir
-    const jobs = new ExportJobs({ host: () => host as never, send: () => {}, native: async (channel) => channel === 'export_prepare_output' ? join(dir, '.staged.mp4') : null })
-    host.exportJobs = jobs
-    jobs.rendererReady('renderer', (host.actor as { snapshot(): { root_id: string } }).snapshot().root_id)
-    const started = await handleCallTool(rawBackend(), () => host as never, 'start_export', {}) as Answer
-    const jobId = started.structuredContent!.job_id as string
-    await jobs.update(jobId, 'renderer', { state: 'failed', error: { code: 'export_failed', message: IPC_ENOENT } })
+    const { host, jobs, jobId } = await failedJobHost()
+    // What a runner catch site sends for a rejection it has no kind for.
+    await jobs.update(jobId, 'renderer', { state: 'failed', fault: decodeExportFault(new Error(IPC_ENOENT)) })
     const r = await handleCallTool(rawBackend(), () => host as never, 'get_export_status', { job_id: jobId }) as Answer
     assertInModel('get_export_status', { job_id: jobId }, r)
-    const job = r.structuredContent!.job as { state: string; error: { message: string } }
+    const job = r.structuredContent!.job as { state: string; error: { error: string; message: string; detail: string } }
     expect(job.state).toBe('failed')
-    expect(job.error.message).not.toMatch(/Error invoking remote method/)
-    expect(job.error.message).toContain('/nowhere/missing.bin')
+    expect(job.error.error).toBe('ExportFailed')
+    expect(job.error.message).not.toMatch(/ENOENT|Error invoking remote method/)
+    // The lower layer's words are kept for reading, without the IPC wrapper.
+    expect(job.error.detail).toBe("ENOENT: no such file or directory, open '/nowhere/missing.bin'")
   })
 
   it('an unknown export argument names the key and the tool that takes it', async () => {

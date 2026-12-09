@@ -42,7 +42,7 @@ const terminalStates = [
     body: 'export.notify_done_body:{"path":"clip.mp4"}',
   },
   {
-    state: { kind: 'error', detail: 'Encoder failed' },
+    state: { kind: 'error', fault: { error: 'ExportFailed' }, detail: 'Encoder failed' },
     title: 'export.notify_failed_title',
     body: 'export.notify_failed_body:{"detail":"Encoder failed"}',
   },
@@ -97,7 +97,7 @@ describe('export taskbar progress', () => {
     const { result } = setup()
     await act(async () => { result.current.setExportState({ kind: 'starting' } as ExportState) })
     expect(setProgressBar).toHaveBeenLastCalledWith({ status: 'indeterminate' })
-    await act(async () => { result.current.setExportState({ kind: 'error', detail: 'Encoder failed' }) })
+    await act(async () => { result.current.setExportState({ kind: 'error', fault: { error: 'ExportFailed' }, detail: 'Encoder failed' }) })
     expect(setProgressBar).toHaveBeenLastCalledWith({ status: 'error', progress: 100 })
     await act(async () => { result.current.setExportState(terminalStates[0].state) })
     expect(setProgressBar).toHaveBeenLastCalledWith({ status: 'none' })

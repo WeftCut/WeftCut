@@ -174,10 +174,10 @@ it('keeps admission during cancellation until the renderer acknowledges cleanup'
 it('ends a cancelled job cancelled, adopting no later state or failure the renderer reports', async () => {
   const s = await setup(); s.ready(); const job = await s.jobs.start({});
   await s.jobs.cancel(job.job_id, USER);
-  await s.jobs.update(job.job_id, 'renderer', { state: 'awaiting_retry', error: { code: 'finalization_failed', message: 'export cancelled' } });
+  await s.jobs.update(job.job_id, 'renderer', { state: 'awaiting_retry', code: 'finalization_failed', fault: { error: 'ExportFailed', detail: 'export cancelled' } });
   expect(s.jobs.status(job.job_id)).toMatchObject({ phase: 'cancelling', can_retry: false });
   expect(s.jobs.status(job.job_id)?.state).not.toBe('awaiting_retry');
-  await s.jobs.update(job.job_id, 'renderer', { state: 'failed', error: { code: 'export_failed', message: 'no active video sink' } });
+  await s.jobs.update(job.job_id, 'renderer', { state: 'failed', fault: { error: 'ExportFailed', detail: 'no active video sink' } });
   const status = s.jobs.status(job.job_id);
   expect(status?.state).toBe('cancelled');
   expect(status).not.toHaveProperty('error');
@@ -220,7 +220,7 @@ it('releases a cancelled export only after its one native stop ends, even when t
 it('retains files for finalization retry and removes overwrite approval for a new filename', async () => {
   const s = await setup(); s.ready(); const job = await s.jobs.start({ on_conflict: 'overwrite' }, false);
   await fs.writeFile(s.run().staging_path, 'encoded');
-  await s.jobs.update(job.job_id, 'renderer', { state: 'awaiting_retry', error: { code: 'io', message: 'disk full' } });
+  await s.jobs.update(job.job_id, 'renderer', { state: 'awaiting_retry', code: 'finalization_failed', fault: { error: 'ExportFailed', detail: 'disk full' } });
   expect(s.jobs.status(job.job_id)?.can_retry).toBe(true);
   await expect(s.jobs.retry(job.job_id, '../other.mp4')).rejects.toThrow('basename');
   await s.jobs.retry(job.job_id, 'different.mp4');
@@ -245,8 +245,38 @@ it('times out waiting for initialization without retaining the edit lock', async
   await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS - 1);
   expect(s.jobs.isActive()).toBe(true);
   await vi.advanceTimersByTimeAsync(1);
-  await vi.waitFor(() => expect(s.jobs.status(job.job_id)).toMatchObject({ state: 'failed', error: { code: 'renderer_unavailable' } }));
+  await vi.waitFor(() => expect(s.jobs.status(job.job_id)).toMatchObject({ state: 'failed', error: { code: 'renderer_unavailable', error: 'RendererUnavailable',
+    options: expect.arrayContaining([{ action: 'new_request_id', tool: 'start_export' }]) } }));
   expect(s.jobs.isActive()).toBe(false);
+});
+
+// The renderer reports a fault with the words it had; main completes it from
+// the text a lower layer left before writing the agent's record.
+describe("a failed job's record", () => {
+  async function failWith(fault: unknown) {
+    const s = await setup(); s.ready(); const job = await s.jobs.start({});
+    await s.jobs.update(job.job_id, 'renderer', { state: 'failed', fault });
+    return s.jobs.status(job.job_id)!.error!;
+  }
+
+  it('a refused admission carries the numbers its text holds, without the IPC wrapper', async () => {
+    const error = await failWith({ error: 'ResourceBusy', reason: 'busy',
+      detail: `native encoder start: Error invoking remote method 'backend:invoke': Error: resource-capacity-exceeded: {"availableMiB":372,"kind":"blocked","reason":"busy","requestedMiB":414,"revision":3,"workMiB":512}` });
+    expect(error).toMatchObject({ code: 'export_failed', error: 'ResourceBusy', requested_mib: 414, available_mib: 372, retry_after_s: expect.any(Number) });
+    expect(error.message).toContain('414 MiB');
+    expect(error.detail).not.toMatch(/Error invoking remote method/);
+  });
+
+  it('a full disk under the temp folder is DiskFull there, and the agent is not told to move the output', async () => {
+    const at = path.join(os.tmpdir(), 'weftcut-x', 'audio.m4a');
+    const error = await failWith({ error: 'ExportFailed', detail: `audio mix: ENOSPC: no space left on device, write '${at}'` });
+    expect(error).toMatchObject({ error: 'DiskFull', volume: 'temp', path: at });
+    expect(error.options).not.toContainEqual(expect.objectContaining({ change: ['output_path'] }));
+  });
+
+  it('a payload that is not a fault is the export failing, kept to read', async () => {
+    expect(await failWith('not a fault')).toMatchObject({ code: 'export_failed', error: 'ExportFailed' });
+  });
 });
 
 it('refuses an agent request that cannot run before a job exists: strict conflict, wrong extension, missing folder (ME10)', async () => {
@@ -275,14 +305,15 @@ it('refuses, before a job exists, while a layer uses a Motif that cannot render,
   const native = vi.fn(async () => null);
   const jobs = new ExportJobs({ host: () => host, send: vi.fn(), native, readyTimeoutMs: 40 });
   const refused = jobs.start({ settings: { include_audio: false } });
-  await expect(refused).rejects.toMatchObject({ code: 'motif_unavailable', data: { error: 'MotifUnavailable', motif_ids: ['gone'] } });
+  await expect(refused).rejects.toMatchObject({ code: 'motif_unavailable', data: { error: 'MotifUnavailable', motif_ids: ['gone'],
+    options: expect.arrayContaining([{ action: 'new_request_id', tool: 'start_export' }]) } });
   await expect(refused).rejects.toThrow(/Motif 'gone' is missing/);
   expect(native).not.toHaveBeenCalled();
   // An untrusted Motif is refused the same way, named as untrusted.
   held = [{ motif_id: 'gone', status: 'untrusted', diagnostic: 'not trusted on this machine', revision: 'a'.repeat(64) }];
   const untrusted = jobs.start({ settings: { include_audio: false } });
   await expect(untrusted).rejects.toMatchObject({ code: 'motif_unavailable', data: { error: 'MotifUnavailable', motif_ids: ['gone'] } });
-  await expect(untrusted).rejects.toThrow(/Motif 'gone' is untrusted \(not trusted on this machine\).*the user trusts the project \(File > Trust this project\)/);
+  await expect(untrusted).rejects.toThrow(/Motif 'gone' is untrusted \(not trusted on this machine\).*ask the user to trust the project \(File > Trust this project\)/);
   expect(native).not.toHaveBeenCalled();
   // A UI export is a job, and the refusal is that job's failure: its record
   // keeps the refused Motifs, which is what the export panel names them from.
@@ -378,7 +409,7 @@ it('refuses a file name longer than a file system holds before rendering, from e
   await expect(s.jobs.start({ output_path: long })).rejects.toMatchObject({ code: 'invalid_params', message: expect.stringMatching(/file name/) });
   expect(s.jobs.latest()).toBeNull();
   const ui = await s.jobs.start({ output_path: long, settings: { includeAudio: false } }, false);
-  expect(ui).toMatchObject({ state: 'failed', error: { code: 'invalid_params', message: expect.stringMatching(/file name/) } });
+  expect(ui).toMatchObject({ state: 'failed', error: { code: 'invalid_params', error: 'ExportFailed', detail: expect.stringMatching(/file name/) } });
   expect(s.native.mock.calls.some(([c]) => c === 'export_prepare_output' || c === 'export_begin')).toBe(false);
   expect(s.send.mock.calls.some(([event]) => event === 'export:run')).toBe(false);
 });
@@ -413,7 +444,7 @@ it('a long project name still makes a default file name that publishes, renamed 
 
 it('refuses a retry filename too long to publish, saying why', async () => {
   const s = await setup(); s.ready(); const job = await s.jobs.start({}, false);
-  await s.jobs.update(job.job_id, 'renderer', { state: 'awaiting_retry', error: { code: 'io', message: 'File name too long' } });
+  await s.jobs.update(job.job_id, 'renderer', { state: 'awaiting_retry', code: 'finalization_failed', fault: { error: 'ExportFailed', detail: 'File name too long' } });
   await expect(s.jobs.retry(job.job_id, `${'a'.repeat(300)}.mp4`)).rejects.toMatchObject({ code: 'invalid_params', message: expect.stringMatching(/file name/) });
   expect(s.jobs.status(job.job_id)?.state).toBe('awaiting_retry');
   await s.jobs.cancel(job.job_id, USER); await s.jobs.update(job.job_id, 'renderer', { state: 'cancelled' });
@@ -459,7 +490,7 @@ it('a folder publication cannot use fails the UI\'s job in view, before renderin
   s.native.mockImplementationOnce(async (channel: string) => { if (channel === 'export_prepare_output') throw new Error(refusal); return null; });
   const output = path.join(s.dir, 'cut.mp4');
   const job = await s.jobs.start({ output_path: output, settings: { includeAudio: false } }, false);
-  expect(job).toMatchObject({ state: 'failed', output_path: output, error: { code: 'output_unavailable', message: refusal } });
+  expect(job).toMatchObject({ state: 'failed', output_path: output, error: { code: 'output_unavailable', error: 'ExportFailed', detail: refusal } });
   expect(s.send.mock.calls.some(([event]) => event === 'export:run')).toBe(false);
 });
 
@@ -514,7 +545,7 @@ it('removes the staging file publication leaves behind, and a failed job\'s stag
   const failed = await s.jobs.start({});
   expect(lastRun().job_id).toBe(failed.job_id);
   await fs.writeFile(lastRun().staging_path, 'partial');
-  await s.jobs.update(failed.job_id, 'renderer', { state: 'failed', error: { code: 'export_failed', message: 'encoder failed' } });
+  await s.jobs.update(failed.job_id, 'renderer', { state: 'failed', fault: { error: 'ExportFailed', detail: 'encoder failed' } });
   expect(s.jobs.status(failed.job_id)?.state).toBe('failed');
   await expect(fs.stat(lastRun().staging_path)).rejects.toMatchObject({ code: 'ENOENT' });
 });
@@ -612,7 +643,7 @@ describe('a quit ends the active export, settled or not', () => {
     await drain;
     await expectEnded(s, job.job_id, files);
     // The renderer's late answer changes nothing.
-    await expect(s.jobs.update(job.job_id, 'renderer', { state: 'failed', error: { code: 'export_failed', message: 'late' } })).rejects.toMatchObject({ code: 'stale_renderer' });
+    await expect(s.jobs.update(job.job_id, 'renderer', { state: 'failed', fault: { error: 'ExportFailed', detail: 'late' } })).rejects.toMatchObject({ code: 'stale_renderer' });
     expect(s.jobs.status(job.job_id)).toMatchObject({ state: 'cancelled' });
   });
 

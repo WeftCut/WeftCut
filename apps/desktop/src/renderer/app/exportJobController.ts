@@ -1,27 +1,13 @@
-import type { TFunction } from 'i18next';
 import { invoke } from '@/bridge/ipc';
 import { listen } from '@/bridge/events';
 import { projectSummary } from '../ipc';
 import { useAppSettingsStore } from '../settings/appSettingsStore';
 import { exportTerminal, type ExportJob, type ExportRun } from '../../shared/exportJob';
-import type { UnavailableMotif } from '../../shared/motifs/projectMotifs';
+import { decodeExportFault, jobFault, type ExportFault } from '../../shared/exportFault';
 import { createExportRunner } from './exportRunner';
 import { RendererCannotDrawError, type OmittableFeature } from '../render/rendererCapability';
 import { composeStillsSheet } from './stillsSheet';
-import type { ExportState } from '../panels/ExportPanel';
-
-/** The failure text for a job main failed before any run. A job's `message` is
- *  written for agents (it names layers and tools), so a refusal the UI has its
- *  own words for is shown in those, keyed on `code`. A Motif refusal names each
- *  Motif with the status word Insert > Motifs… shows for it. */
-export function jobFailureDetail(error: ExportJob['error'], t: TFunction): string {
-  if (error?.code === 'motif_unavailable') {
-    const motifs = (error.motifs ?? []) as UnavailableMotif[];
-    const names = motifs.map(m => t('export.failed_motif_item', { motif: m.motif_id, status: t(`motif_picker.status.${m.status}`) }));
-    return t('export.failed_motif_unavailable', { count: motifs.length, motifs: names.join(t('export.list_separator')) });
-  }
-  return error?.message ?? t('export.notify_failed_title');
-}
+import { failedState, type ExportState } from '../panels/ExportPanel';
 
 /** Renderer adapter: readiness is announced only after all control listeners
  * exist. A terminal acknowledgement is sent only after runner cleanup settles.
@@ -81,20 +67,21 @@ export function createExportJobController(deps: Omit<Parameters<typeof createExp
     await invoke('export_job_update', { ...args(job), update });
     if (exportTerminal(update.state as ExportJob['state'])) ended.add(job.job_id);
   };
+  // A failure is sent as its kind and subjects, never as words: main writes
+  // the record's English message and options from it (`recordError`).
   const settle = async (job: ExportRun, aborted: AbortSignal) => {
     const final = runner.state();
     await report(job, final?.kind === 'complete' ? { state: 'completed', duration_us: final.payload.durationUs }
-      : final?.kind === 'error' && final.onRetry && !aborted.aborted ? { state: 'awaiting_retry', error: { code: 'finalization_failed', message: final.detail } }
+      : final?.kind === 'error' && final.onRetry && !aborted.aborted ? { state: 'awaiting_retry', code: 'finalization_failed', fault: final.fault }
         : aborted.aborted || !final ? { state: 'cancelled' }
-          : { state: 'failed', error: final.kind === 'error'
-            ? { ...final.fault, code: final.code ?? 'export_failed', message: final.detail }
-            : { code: 'export_failed', message: 'Export ended without a result' } });
+          : { state: 'failed', fault: final.kind === 'error' ? final.fault : { error: 'ExportFailed', detail: 'the export ended without a result' } satisfies ExportFault });
   };
   const enqueue = (job: ExportRun | undefined, operation: () => Promise<void>) => {
     running = running.then(operation).catch(async error => {
       reportError(error);
-      state = { kind: 'error', detail: String(error) }; display();
-      if (job) await report(job, { state: 'failed', error: { code: 'export_failed', message: String(error) } }).catch(reportError);
+      const fault = decodeExportFault(error);
+      state = failedState(deps.t, fault); display();
+      if (job) await report(job, { state: 'failed', fault }).catch(reportError);
     });
     return running;
   };
@@ -179,7 +166,7 @@ export function createExportJobController(deps: Omit<Parameters<typeof createExp
             display();
           }
           else if (!active || exportTerminal(active.state)) {
-            if (payload.state === 'failed') deps.onState({ kind: 'error', job: payload, detail: jobFailureDetail(payload.error, deps.t) });
+            if (payload.state === 'failed') deps.onState({ ...failedState(deps.t, jobFault(payload.error)), job: payload });
             else if (payload.state === 'cancelled') deps.onState(null);
             else if (!exportTerminal(payload.state)) deps.onState({ kind: 'starting', job: payload, background: useAppSettingsStore.getState().settings.resource_policy?.preview_during_export === true, onCancel: () => { void invoke('export_job_cancel', { job_id: payload.job_id }).catch(reportError); } });
           }

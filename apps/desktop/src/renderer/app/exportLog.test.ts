@@ -60,7 +60,7 @@ describe("createExportLogMirror", () => {
     const m = createExportLogMirror();
     m.job(JOB);
     m.observe({ kind: "starting", job: JOB });
-    m.observe({ kind: "error", detail: "boom" });
+    m.observe({ kind: "error", fault: { error: "ExportFailed" }, detail: "boom" });
     vi.advanceTimersByTime(1000);
 
     expect(rows()).toHaveLength(1);
@@ -75,7 +75,7 @@ describe("createExportLogMirror", () => {
   it("refused before it began (idle → error) logs one standalone Error row", () => {
     const m = createExportLogMirror();
     m.job(JOB);
-    m.observe({ kind: "error", detail: "no video material" });
+    m.observe({ kind: "error", fault: { error: "ExportFailed" }, detail: "no video material" });
     vi.advanceTimersByTime(1000);
 
     expect(rows()).toHaveLength(1);
@@ -148,7 +148,7 @@ describe("createExportLogMirror", () => {
     m.job(JOB);
     m.observe({ kind: "finalizing", step: "mux", job: JOB });
     vi.advanceTimersByTime(SLOW_OP_MS);
-    m.observe({ kind: "error", detail: "disk full", job: JOB });
+    m.observe({ kind: "error", fault: { error: "ExportFailed" }, detail: "disk full", job: JOB });
     const awaiting = { ...JOB, state: "awaiting_retry" } as ExportJob;
     m.job(awaiting);
     m.job({ ...awaiting, phase: "cancelling", cancelled_by: by });
@@ -167,7 +167,7 @@ describe("createExportLogMirror", () => {
     const m = createExportLogMirror();
     m.job(JOB);
     m.observe({ kind: "finalizing", step: "mux", job: JOB });
-    m.observe({ kind: "error", detail: "disk full", job: JOB });
+    m.observe({ kind: "error", fault: { error: "ExportFailed" }, detail: "disk full", job: JOB });
     const awaiting = { ...JOB, state: "awaiting_retry" } as ExportJob;
     m.job(awaiting);
     // Retried, then cancelled while the retry runs: the retry's run owns it.

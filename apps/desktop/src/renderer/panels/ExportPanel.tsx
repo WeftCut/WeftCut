@@ -2,15 +2,13 @@ import { useId, useState } from "react";
 import { AppInput } from "../components/AppInput";
 import { AppIcon } from "../components/AppIcon";
 import { LoaderCircle } from "lucide-react";
-import { resourceFailureReason } from '../../shared/export-resources';
+import { faultDetail, type ExportFault } from '../../shared/exportFault';
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
 import { AppDialog } from "../components/AppDialog";
 import { Button } from "@/components/ui/button";
 import { rendererOS, type RendererOS } from "@/platform";
-import { isResourceCapacityError } from "../../shared/resource-policy";
-import { isFfmpegStallError } from "../../shared/ffmpeg-stall";
 
 export interface ExportProgress {
   progress: number;
@@ -40,9 +38,14 @@ type ExportPhase =
   // step makes both the user's wait and the probe's stall budget honest.
   | { kind: "finalizing"; step: FinalizeStep }
   | { kind: "complete"; payload: ExportComplete }
-  // `code` + `fault`: a typed refusal (`RendererCannotDraw`), carried onto the
-  // job record so an agent reads the variant and its ids, not just the text.
-  | { kind: "error"; detail: string; code?: string; fault?: Record<string, unknown>; onRetry?: (filename?: string) => Promise<void>; onDiscard?: () => Promise<void> };
+  // `fault` is what main records for the agent; `detail` is its localized
+  // sentence for Technical details (`failedState`).
+  | { kind: "error"; fault: ExportFault; detail: string; onRetry?: (filename?: string) => Promise<void>; onDiscard?: () => Promise<void> };
+
+/// The error state for `fault`, its technical detail in the UI language.
+export function failedState(t: TFunction, fault: ExportFault): Extract<ExportPhase, { kind: "error" }> {
+  return { kind: "error", fault, detail: faultDetail(t, fault) };
+}
 
 /// Ordered as they run. `sink` only occurs on the native-encode path.
 export type FinalizeStep = "sink" | "audio" | "mux";
@@ -107,13 +110,15 @@ export function ExportPanel({
   const cancelling = state.job?.phase === "cancelling";
   const dismissable = !cancelling && (state.kind === "complete" || state.kind === "error");
   const retryable = !cancelling && state.kind === "error" && !!state.onRetry;
-  const resourceError = state.kind === "error" && isResourceCapacityError(state.detail);
-  const resourceReason = state.kind === "error" ? resourceFailureReason(state.detail) : undefined;
-  const resourceMessage = resourceReason === "budget-too-small" ? "export.resource_budget"
-    : resourceReason === "host-pressure" || resourceReason === "pressure" ? "export.resource_pressure" : "export.resource_unavailable";
+  const fault = state.kind === "error" ? state.fault : undefined;
+  const resourceError = fault?.error === "ResourceBusy" || fault?.error === "ResourceBudget";
+  // Only a reduced plan's refusal says no smaller plan helps; one claim over
+  // the allowance keeps the generic headline.
+  const resourceMessage = fault?.error === "ResourceBudget" && fault.plan_reduced ? "export.resource_budget"
+    : fault?.error === "ResourceBusy" && fault.reason !== "busy" ? "export.resource_pressure" : "export.resource_unavailable";
   // A finalization retry repeats only the steps that do not encode, so it
   // keeps its own hint; otherwise the stall hint names the software encoder.
-  const stalled = state.kind === "error" && !resourceError && isFfmpegStallError(state.detail);
+  const stalled = fault?.error === "EncoderFailed" && fault.stage === "stalled";
   // Publication can choose a new name. Completion always shows the saved path.
   const outputPath = state.kind === "complete" ? state.payload.outputPath : state.job?.output_path;
   const separator = outputPath ? Math.max(outputPath.lastIndexOf("/"), outputPath.lastIndexOf("\\")) : -1;
