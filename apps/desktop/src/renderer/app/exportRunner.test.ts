@@ -108,7 +108,11 @@ vi.mock("react-i18next", () => ({
 import { createExportRunner, queuedExportMessage } from "./exportRunner";
 import { EXPORT_AUDIO_MIX_MIB } from "../../shared/export-resources";
 import { capabilityOf, RendererCannotDrawError, type RendererCapability } from "../render/rendererCapability";
-import { faultJobCode, faultMessage, faultOptions } from "../../shared/exportFault";
+import { faultJobCode, faultMessage, faultOptions, type ExportFault, type FaultEncoder } from "../../shared/exportFault";
+import goldenJson from "../../../fixtures/export-fault-golden.json";
+
+/** What native/src/export/fault.rs writes for each native kind, and the fault it is. */
+const NATIVE = goldenJson as unknown as Array<{ message: string; fault: ExportFault }>;
 
 const GPU = capabilityOf("webgpu", true);
 const CANVAS = capabilityOf("canvas", false);
@@ -212,6 +216,7 @@ function mount(pipeline = createRef<ExportHarness>(), cap: RendererCapability = 
   let output = '';
   const controller = new AbortController();
   const states: Array<ExportState | null> = [];
+  const encoders: FaultEncoder[] = [];
   return renderHook(() => {
     const [exportState, setState] = useState<ExportState | null>(null);
     const runner = useMemo(() => createExportRunner({
@@ -219,10 +224,10 @@ function mount(pipeline = createRef<ExportHarness>(), cap: RendererCapability = 
       suspendPreview: by => pipeline.current?.suspendPreview(by) ?? (() => {}),
       proxyStateRef: { current: new Map() }, decodeProbeMemo: { current: new Map() },
       t: t as TFunction, onState: next => { states.push(next); setState(next); }, cancel: () => controller.abort(), publish: async () => output,
-      capability: async () => cap,
+      capability: async () => cap, onEncoder: encoder => { encoders.push(encoder); },
 }), []);
     return {
-exportState, runner, controller, states, runExportWithSettings: async (settings: ExportSettings, path: string, range?: { startUs: number; endUs: number }) => {
+exportState, runner, controller, states, encoders, runExportWithSettings: async (settings: ExportSettings, path: string, range?: { startUs: number; endUs: number }) => {
         output = path;
         await runner.run({ job_id: 'test', state: 'preparing', filename: 'out.mp4', renderer_token: 'test', agent: false, settings, range: range ?? { startUs: 0, endUs: 2_000_000 }, output_path: path, staging_path: path, encoded_video_path: '/tmp/video.mp4', encoded_audio_path: '/tmp/audio.m4a' }, controller, background);
       }
@@ -826,6 +831,8 @@ describe("exportRunner", () => {
       expect(runs[0]!.nativeSinkPixFmt).toBeUndefined();
       expect(runs[0]!.encoderConfig?.codec).toMatch(/^avc1\./);
       await waitFor(() => expect(result.current.exportState?.kind).toBe("complete"));
+      // The job names the engine; WebCodecs never says which encoder or whether it is hardware.
+      expect(result.current.encoders).toEqual([{ engine: "webcodecs", name: null, hardware: null }]);
     });
 
     it("a native pin without WebGL fails naming encoder_engine", async () => {
@@ -951,6 +958,45 @@ describe("exportRunner", () => {
       const { fault } = await failure(VIDEO_ONLY);
       expect(fault).toMatchObject({ error: "EncoderFailed", stage: "stalled", stream: "video", codec: VIDEO_ONLY.codec, width: 1920, height: 1080,
         encoder: { engine: "native", name: null, hardware: null }, detail: expect.stringMatching(/^native encoder finish: /) });
+    });
+
+    // Native code names its own failure (native/src/export/fault.rs); the
+    // runner keeps it whole, with the step it came from leading the detail.
+    it("a native encoder failure: EncoderFailed naming the adapter the sink reported, with the software retry", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      const hardware = NATIVE.find(n => n.fault.error === "EncoderFailed" && n.fault.encoder?.hardware)!;
+      bridge.answers.set("export_video_sink_start", () => ({ engine: "native", name: "h264_nvenc", hardware: true }));
+      bridge.answers.set("export_video_sink_finish", () => { throw new Error(`Error invoking remote method 'backend:invoke': Error: ${hardware.message}`); });
+      const { fault, record } = await failure(VIDEO_ONLY);
+      expect(fault).toEqual({ ...hardware.fault, detail: `native encoder finish: ${hardware.fault.detail}` });
+      expect(record.options).toContainEqual({ action: "call", tool: "start_export", args: { settings: { hw_accel: "software" } } });
+    });
+
+    it("a native encoder that fails mid-encode keeps its kind through the render's rejection", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      const hardware = NATIVE.find(n => n.fault.error === "EncoderFailed" && n.fault.encoder?.hardware)!;
+      bridge.answers.set("export_video_sink_start", () => ({ engine: "native", name: "h264_nvenc", hardware: true }));
+      // The Worker relays the sink write's error as its message (runExport rejects with it).
+      const { fault, record } = await failure(VIDEO_ONLY, { render: async () => { throw new Error(hardware.message); } });
+      expect(fault).toEqual(hardware.fault);
+      expect(record.options).toContainEqual({ action: "call", tool: "start_export", args: { settings: { hw_accel: "software" } } });
+    });
+
+    it("the encoder the native sink runs is reported for the job", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      bridge.answers.set("export_video_sink_start", () => ({ engine: "native", name: "libx264", hardware: false }));
+      const { result } = mount(pipelineOf(), GPU);
+      await act(async () => { await result.current.runExportWithSettings(VIDEO_ONLY, "/out/movie.mp4"); });
+      expect(result.current.encoders).toEqual([{ engine: "native", name: "libx264", hardware: false }]);
+    });
+
+    it("no native encoder for the codec: EncoderUnavailable with what was tried, code encoder_unavailable", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      const unavailable = NATIVE.find(n => n.fault.error === "EncoderUnavailable")!;
+      bridge.answers.set("export_video_sink_start", () => { throw new Error(unavailable.message); });
+      const { fault, record } = await failure(VIDEO_ONLY);
+      expect(fault).toEqual({ ...unavailable.fault, detail: `native encoder start: ${unavailable.fault.detail}` });
+      expect(record).toMatchObject({ code: "encoder_unavailable", message: expect.stringContaining("tried hevc_nvenc") });
     });
 
     it("a Motif frame that fails mid-render: MotifFrameFailed with its cause", async () => {

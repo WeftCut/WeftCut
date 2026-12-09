@@ -30,7 +30,11 @@ export type ExportFault = { detail?: string } & (
   | { error: 'RendererUnavailable' }
   | { error: 'EncoderUnavailable'; engine: 'native' | 'webcodecs' | null; codec: string; bit_depth: number;
       /** The setting that has a path on this host, when one does. */
-      option?: 'encoder_engine'; renderer?: string; needs?: string }
+      option?: 'encoder_engine'; renderer?: string; needs?: string;
+      /** The native registry's refusal: the export's `hw_accel` and every
+       *  adapter it tried, with ffmpeg's own words for why it could not encode as
+       *  that attempt's `detail` (for reading, like the fault's). */
+      acceleration?: 'auto' | 'software'; attempts?: Array<{ adapter: string; detail: string }> }
   | { error: 'EncoderFailed'; stream: 'video' | 'audio' | null; encoder: FaultEncoder | null; codec: string | null; bit_depth: number | null;
       width: number | null; height: number | null; stage: 'start' | 'encode' | 'finish' | 'stalled'; frames_sent: number | null }
   | { error: 'MotifUnavailable'; motif_ids: string[]; motifs: UnavailableMotif[] }
@@ -43,6 +47,8 @@ export type ExportFault = { detail?: string } & (
    *  audio could not be read. `label` is the clip's name. */
   | { error: 'AudioEffectFailed'; failures: Array<{ layer_id: string; label: string; effect_id: string | null; effect_kind: string | null; cause: 'conform' | 'bake' }> }
   | { error: 'DestinationRefused'; path: string; reason: 'permission' | 'no_atomic_publish' | 'name_too_long' | 'not_a_folder'; limit_bytes?: number }
+  /** `path` is on the full volume: the file a write failed on, or the folder
+   *  a failed ffmpeg child wrote into. */
   | { error: 'DiskFull'; path: string | null; volume: 'temp' | 'destination' | null; free_bytes: number | null; estimated_bytes?: number }
   /** The data past `reason` is filled in by main from `detail` (`recordError`). */
   | { error: 'ResourceBusy'; reason: 'busy' | 'pressure' | 'host-pressure'; requested_mib?: number | null; available_mib?: number | null; budget_mib?: number | null; holders?: ResourceHolder[]; retry_after_s?: number }
@@ -142,7 +148,7 @@ const RULES: { [K in ExportFaultKind]: KindRule<K> } = {
   },
   EncoderUnavailable: {
     refusal: 'invalid_params', job: 'encoder_unavailable',
-    cause: f => `no ${f.engine ? `${f.engine} ` : ''}encoder on this host can write ${f.codec} at ${f.bit_depth}-bit${f.needs ? ` (the native encoder needs ${f.needs}, which this host lacks)` : ''}`,
+    cause: f => `no ${f.engine ? `${f.engine} ` : ''}encoder on this host can write ${f.codec} at ${f.bit_depth}-bit${f.needs ? ` (the native encoder needs ${f.needs}, which this host lacks)` : ''}${f.attempts?.length ? ` (tried ${list(f.attempts.map(a => a.adapter))})` : ''}`,
     next: f => `call get_export_options to read which codecs and bit depths work, then call start_export with a new request_id and another settings.codec${f.option ? `, or settings.${f.option} set to auto or webcodecs` : ''}`,
     options: f => [{ action: 'call', tool: 'get_export_options' },
       { action: 'call', tool: 'start_export', change: ['settings.codec'] },
@@ -314,16 +320,61 @@ const NO_ENCODE: EncodeContext = { stream: null, encoder: null, codec: null, bit
 // LANDMINE: the same literal as `shared/motifs/errors.ts` and
 // `native/src/motif_error.rs`; their tests pin it.
 const MOTIF_TAG = /\[motif:([a-z]+)\]/
+/** Leads a native export failure that has a kind; its JSON follows.
+ *  LANDMINE: the same literal as `EXPORT_FAULT_TAG` in
+ *  `native/src/export/fault.rs`; `fixtures/export-fault-golden.json` pins it
+ *  on both sides. */
+export const EXPORT_FAULT_TAG = '[export-fault]'
+/** The kinds native code classifies. */
+const NATIVE_KINDS: ReadonlySet<ExportFaultKind> = new Set<ExportFaultKind>(['EncoderFailed', 'EncoderUnavailable', 'DestinationRefused', 'DiskFull'])
+const ENCODE_KEYS = ['stream', 'encoder', 'codec', 'bit_depth', 'width', 'height'] as const
 
 const textOf = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
-/** The fault a lower layer's rejection names through a message tag: the
- *  resource admission's `resource-capacity-exceeded`, the ffmpeg watchdog's
- *  `ffmpeg-stalled`, a Motif's `[motif:<code>]`. Anything else is
+/** The JSON object that opens at `from` in `text`, else null. Words after it
+ *  are not part of it. */
+function jsonObjectAt(text: string, from: number): unknown {
+  let depth = 0
+  let quoted = false
+  for (let i = from; i < text.length; i++) {
+    const c = text[i]
+    if (quoted) {
+      if (c === '\\') i++
+      else if (c === '"') quoted = false
+    } else if (c === '"') quoted = true
+    else if (c === '{') depth++
+    else if (c === '}' && --depth === 0) {
+      try { return JSON.parse(text.slice(from, i + 1)) } catch { return null }
+    }
+  }
+  return null
+}
+
+/** The native fault `[export-fault] {json}` in `text`, wherever a wrapper or
+ *  a step put it; null without one, or with one this side cannot read. */
+function taggedFault(text: string): ExportFault | null {
+  const at = text.indexOf(EXPORT_FAULT_TAG)
+  const open = at < 0 ? -1 : text.indexOf('{', at)
+  const value = open < 0 ? null : jsonObjectAt(text, open)
+  return isExportFault(value) && NATIVE_KINDS.has(value.error) && typeof value.detail === 'string' ? value : null
+}
+
+/** The fault a lower layer's rejection names through a message tag: native
+ *  export code's `[export-fault]` (its kind, with its own words as `detail`),
+ *  the resource admission's `resource-capacity-exceeded`, the ffmpeg
+ *  watchdog's `ffmpeg-stalled`, a Motif's `[motif:<code>]`. Anything else is
  *  `ExportFailed`. The text stays as `detail`, after `step` (which step it
- *  came from) when one is named. */
+ *  came from) when one is named. `encode` fills what an `EncoderFailed` left
+ *  unknown. */
 export function decodeExportFault(error: unknown, encode: Partial<EncodeContext> = {}, step = ''): ExportFault {
   const text = textOf(error)
+  const native = taggedFault(text)
+  if (native) {
+    const own = step ? `${step}: ${native.detail}` : native.detail!
+    if (native.error !== 'EncoderFailed') return { ...native, detail: own }
+    const known = Object.fromEntries(ENCODE_KEYS.flatMap(k => native[k] == null && encode[k] != null ? [[k, encode[k]]] : []))
+    return { ...native, ...known, detail: own }
+  }
   const detail = step ? `${step}: ${text}` : text
   if (text.includes(`${RESOURCE_CAPACITY_EXCEEDED}:`)) {
     const reason = resourceFailureReason(text) ?? (/memory is under pressure/.test(text) ? 'pressure' : /exceeds the \d+ MiB allowance/.test(text) ? 'budget-too-small' : 'busy')

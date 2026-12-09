@@ -12,7 +12,7 @@ import { enterClock, rootAt, ROOT_CLOCK, type CompositionClock } from '../render
 import { resolveExportRequest, resolveExportOptions, EXPORT_COMPATIBILITY, ExportValidationError } from '../shared/exportValidation';
 import { exportTerminal, exportWire, type ExportCanceller, type ExportJob, type ExportRun } from '../shared/exportJob';
 import { QUIT_EXPORT_DRAIN_MS } from '../shared/tuning';
-import { faultJobCode, faultMessage, faultOptions, isExportFault, type ExportFault } from '../shared/exportFault';
+import { decodeExportFault, faultJobCode, faultMessage, faultOptions, isExportFault, type ExportFault, type FaultEncoder } from '../shared/exportFault';
 import { describeFault } from './mcp/faultText';
 
 /** Rendered stills: JPEG bytes per time, or one labelled sheet of them. */
@@ -406,7 +406,9 @@ export class ExportJobs {
    *  file the render writes. */
   private stage(destination: string): Promise<string> {
     return this.deps.native('export_prepare_output', { output: destination }).then(staging => staging as string, (e: unknown) => {
-      throw new ExportJobError('output_unavailable', e instanceof Error ? e.message : String(e));
+      const fault = decodeExportFault(e);
+      if (fault.error === 'ExportFailed') throw new ExportJobError('output_unavailable', e instanceof Error ? e.message : String(e));
+      throw new ExportJobError('output_unavailable', faultMessage(fault), { ...fault, options: faultOptions(fault) });
     });
   }
   rendererReady(token: string, rootId: string, generation = 0) {
@@ -428,8 +430,13 @@ export class ExportJobs {
   }
   /** The renderer's report on its job. A failure arrives as `fault` (its kind
    *  and subjects) and `code` when its failure point names one; never as words. */
-  async update(id: string, token: string, update: Partial<Omit<ExportJob, 'error'>> & { fault?: unknown; code?: string }) {
+  async update(id: string, token: string, update: Partial<Omit<ExportJob, 'error' | 'encoder'>> & { fault?: unknown; code?: string; encoder?: unknown }) {
     const j = this.owned(id, token);
+    if (isFaultEncoder(update.encoder)) {
+      const { engine, name, hardware } = update.encoder;
+      j.view.encoder = { engine, name, hardware };
+      if (!update.state) this.notify(j);
+    }
     if (typeof update.progress === 'number' && Number.isFinite(update.progress)) j.view.progress = Math.max(0, Math.min(1, update.progress));
     if (typeof update.duration_us === 'number') j.view.duration_us = update.duration_us;
     if (update.state && exportTerminal(update.state)) {
@@ -578,6 +585,13 @@ export function exportFaultError(fault: ExportFault): ExportJobError {
 function rendererFault(value: unknown): ExportFault {
   if (isExportFault(value)) return value;
   return { error: 'ExportFailed', detail: typeof value === 'string' ? value : 'the export renderer reported a failure without its kind' };
+}
+
+/** An encoder as the renderer reports it, kept to the wire shape. */
+function isFaultEncoder(value: unknown): value is FaultEncoder {
+  const v = value as Partial<FaultEncoder> | null;
+  return !!v && (v.engine === 'native' || v.engine === 'webcodecs')
+    && (v.name === null || typeof v.name === 'string') && (v.hardware === null || typeof v.hardware === 'boolean');
 }
 
 const IPC_PREFIX = /Error invoking remote method '[^']*': (?:[A-Za-z]*Error: )?/g;

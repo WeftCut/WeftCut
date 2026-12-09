@@ -6,9 +6,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   decodeExportFault, EXPORT_FAULT_KINDS, faultJobCode, faultMessage, faultOptions, faultRefusalCode, jobFault,
-  type FaultOption,
+  type ExportFault, type FaultOption,
 } from './exportFault'
 import { ALL_EXPORT_FAULTS, EXPORT_FAULT_FIXTURES } from './testing/exportFaults'
+import goldenJson from '../../fixtures/export-fault-golden.json'
+
+/** What native/src/export/fault.rs writes, byte for byte (its test pins the
+ *  same file), and the fault each message is. */
+const golden = goldenJson as unknown as Array<{ message: string; fault: ExportFault }>
 
 const CJK = /[㐀-鿿　-〿＀-￯]/
 
@@ -103,6 +108,27 @@ describe('decodeExportFault reads the tags a lower layer leaves in its text', ()
   it('a Motif failure names its cause, and no Motif it does not know', () => {
     expect(decodeExportFault(new Error("Error invoking remote method 'motif:capture': Error: [motif:timeout] capture step ran past its deadline")))
       .toMatchObject({ error: 'MotifFrameFailed', cause: 'timeout', motif_id: null, layer_id: null })
+  })
+
+  it('a native fault is read whole from its tag, its own words the detail', () => {
+    for (const { message, fault } of golden) expect(decodeExportFault(new Error(message)), message.slice(0, 60)).toEqual(fault)
+  })
+
+  it('a native fault behind the IPC wrapper and a step keeps its kind; the step leads its detail', () => {
+    const [stalled] = golden
+    const fault = decodeExportFault(new Error(`Error invoking remote method 'backend:invoke': Error: ${stalled!.message}`), {}, 'native encoder finish')
+    expect(fault).toEqual({ ...stalled!.fault, detail: `native encoder finish: ${stalled!.fault.detail}` })
+  })
+
+  it('what the failure point knows fills only what the native fault left unknown', () => {
+    const audio = golden.find(g => g.fault.error === 'EncoderFailed' && g.fault.stream === 'audio')!
+    const fault = decodeExportFault(audio.message, { stream: 'video', encoder: { engine: 'native', name: null, hardware: null }, codec: 'opus', bit_depth: 16, width: 9, height: 9 })
+    expect(fault).toEqual({ ...audio.fault, bit_depth: 16, width: 9, height: 9 })
+  })
+
+  it('a tag it cannot read, or naming a kind native code never sends, is ExportFailed', () => {
+    for (const text of ['[export-fault] {"error":"EncoderFailed"', '[export-fault] not json', '[export-fault] {"error":"MotifUnavailable","detail":"x"}', '[export-fault] {"error":"DiskFull"}'])
+      expect(decodeExportFault(text), text).toEqual({ error: 'ExportFailed', detail: text })
   })
 
   it('anything else is ExportFailed with its words as the detail', () => {
