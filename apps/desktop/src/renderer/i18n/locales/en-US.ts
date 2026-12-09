@@ -2104,6 +2104,19 @@ const enUS = {
     notify_done_body: "Saved to {{path}}",
     notify_failed_title: "Export failed",
     notify_failed_body: "{{detail}}",
+    // One sentence per export fault kind without a sentence of its own above
+    // (shared/exportFault.ts `faultDetail`), shown under Technical details.
+    fault: {
+      renderer_unavailable: "The app window that renders the export closed or wasn't ready, so the export stopped.",
+      encoder_failed: "The encoder failed while exporting.",
+      motif_frame_failed: "A Motif couldn't render a frame during the export.",
+      media_unavailable: "{{labels}} is missing or changed on disk, so nothing was exported. Relink or re-import it, then export again.",
+      destination_refused: "The export can't be saved to {{path}}. Choose another folder or a shorter name.",
+      disk_full: "There isn't enough disk space to finish the export. Free some space or export to another disk.",
+      resource_busy: "Other processing was using the memory this export needs.",
+      resource_budget: "This export needs more working memory than the Memory target allows.",
+      export_failed: "The export failed for a reason the app couldn't identify.",
+    },
   },
   export_presets: {
     default_badge: "Default",
@@ -2247,8 +2260,6 @@ const enUS = {
     experimental_proceed: "Export anyway",
     native_unavailable_fallback:
       "The native FFmpeg encoder is unavailable. Export with the WebCodecs encoder instead? (Bitrate mode only; color tags rely on defaults.)",
-    native_unavailable_no_fallback:
-      "The native FFmpeg encoder is unavailable and this format has no WebCodecs fallback.",
   },
   app_notice: {
     dismiss: "Got it",

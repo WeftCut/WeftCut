@@ -20,6 +20,13 @@ One app-session task that produces a rendered file, shared by the UI and MCP.
 It holds the project edit lock while it runs; a disconnected agent can
 reconnect to it.
 
+**Export fault**:
+Why an export job failed or was refused: one kind from a closed set, the ids
+it is about, and the lower layer's words kept for reading. The agent's record
+says it in English with the calls that fix it; the panel says it in the UI
+language. See [ADR 0192](docs/adr/0192-an-export-failure-names-its-kind-its-subjects-and-the-call-that-fixes-it.md).
+_Avoid_: export error, export block.
+
 **Finalization**:
 Finishing an encoded export: muxing and publishing. A failed finalization can
 be retried without re-encoding.

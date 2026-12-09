@@ -126,7 +126,10 @@ re-encodes (the native sink already applied codec tags such as `hvc1`). The
 audio input is omitted when no audio file exists, unless the run produced
 audio (`audioRequired`), which is then an error rather than a silent
 video-only file. Mux takes its CPU slot through the finalization reservation
-(`resources::continue_finalization`, 15 s wait).
+(`resources::continue_finalization`): it waits, with no deadline, ahead of
+every fresh claim for as long as a running derivative holds the slot; the
+panel reads queued and names what it waits behind, and a cancel ends the
+wait.
 
 Publication (`export/publication.rs`) moves the complete staging file to the
 destination in the same directory. With overwrite it renames over the target;
@@ -149,15 +152,31 @@ editor teardown releases the reservation and deletes the intermediates
 
 ## Failure messages
 
-A failed export's panel leads with a summary and keeps the raw error under
-**Technical details**. A resource refusal (`resource-capacity-exceeded`)
-says what to wait for or which Performance setting to raise. A stalled
-encoder, an ffmpeg child its progress watchdog stopped (`ffmpeg-stalled`;
-[architecture.md](architecture.md#3-ffmpeg-never-composites)), reads "The
+Every failure point names its failure as an export fault (ADR 0192,
+`shared/exportFault.ts`): a kind from one closed set (`NoMaterial`,
+`RendererCannotDraw`, `EncoderUnavailable`, `EncoderFailed`,
+`MediaUnreadable`, `AudioEffectFailed`, `ResourceBusy`, … or
+`ExportFailed`), the ids it is about, and the lower layer's own words as
+`detail`. The text tags native and Motif errors carry
+(`resource-capacity-exceeded`, `ffmpeg-stalled`, `[motif:<code>]`) are read
+into a kind where they enter TypeScript (`decodeExportFault`); every other
+native failure is `ExportFailed` until native errors carry their kind.
+
+A failed export's panel leads with a summary. **Technical details** holds one
+sentence for the kind in the UI language, then `detail`. A resource refusal
+(`ResourceBusy`, `ResourceBudget`) says what to wait for or which
+Performance setting to raise. A stalled encoder (`EncoderFailed` at stage
+`stalled`: an ffmpeg child its progress watchdog stopped;
+[architecture.md](architecture.md#3-ffmpeg-never-composites)) reads "The
 encoder stopped responding" and suggests exporting again with **Video
 encoder** set to **Software** on the Video tab; when only finishing can be
 retried, the retry hint replaces that suggestion. Anything else gets the
 generic hint.
+
+The agent reads the same fault in the job's `error`, written by main
+(`recordError`, `main/exportJobs.ts`): an English `message` whatever the
+UI language, and `options[]` naming the calls that fix it
+([mcp.md](mcp.md)).
 
 ## Export jobs (UI and MCP)
 

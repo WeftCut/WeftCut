@@ -12,6 +12,8 @@ import { enterClock, rootAt, ROOT_CLOCK, type CompositionClock } from '../render
 import { resolveExportRequest, resolveExportOptions, EXPORT_COMPATIBILITY, ExportValidationError } from '../shared/exportValidation';
 import { exportTerminal, exportWire, type ExportCanceller, type ExportJob, type ExportRun } from '../shared/exportJob';
 import { QUIT_EXPORT_DRAIN_MS } from '../shared/tuning';
+import { faultJobCode, faultMessage, faultOptions, isExportFault, type ExportFault } from '../shared/exportFault';
+import { describeFault } from './mcp/faultText';
 
 /** Rendered stills: JPEG bytes per time, or one labelled sheet of them. */
 export interface StillsResult {
@@ -349,15 +351,17 @@ export class ExportJobs {
         this.notify(j);
         if (!this.dispatch(j)) {
           j.view.phase = 'waiting_for_renderer'; this.notify(j);
-          j.timer = setTimeout(() => { void this.finish(j, 'failed', 'Export renderer did not become ready', 'renderer_unavailable').catch(() => { }); }, this.deps.readyTimeoutMs ?? 30_000);
+          j.timer = setTimeout(() => { void this.finish(j, 'failed', { error: 'RendererUnavailable', detail: 'the export renderer did not become ready' }).catch(() => { }); }, this.deps.readyTimeoutMs ?? 30_000);
           j.timer.unref?.();
         }
       }
     } catch (e) {
-      // A refusal keeps its data on the job, as a renderer's fault does: the
-      // UI names what was refused from it, not from the agent-facing message.
-      const fault = e instanceof ExportJobError && e.data !== null && typeof e.data === 'object' ? e.data as ExportJob['error'] : undefined;
-      await this.finish(j, 'failed', e instanceof Error ? e.message : String(e), e instanceof ExportJobError ? e.code : e instanceof ExportValidationError ? 'invalid_params' : 'output_unavailable', fault);
+      // A typed refusal keeps its kind on the job, as a renderer's fault does:
+      // the UI names what was refused from it. Any other refusal of a UI job
+      // keeps its service code, its words as the detail.
+      const message = e instanceof Error ? e.message : String(e);
+      const fault = e instanceof ExportJobError && isExportFault(e.data) ? e.data : { error: 'ExportFailed' as const, detail: message };
+      await this.finish(j, 'failed', fault, e instanceof ExportJobError ? e.code : e instanceof ExportValidationError ? 'invalid_params' : 'output_unavailable');
     }
     return this.status(j.view.job_id)!;
   }
@@ -371,10 +375,7 @@ export class ExportJobs {
       this.composition(h), (agent ? exportWire(a.range, false) : a.range) as ExportJob['range'] | undefined, !agent || a.allow_experimental_10bit === true, snapFrameRound);
     const motifs = unrenderableMotifs(h, resolved.settings, resolved.range);
     if (motifs.length) {
-      const ids = motifs.map(m => m.motif_id);
-      const trust = motifs.some(m => m.status === 'untrusted') ? 'the user trusts the project (File > Trust this project); ' : ''
-      throw new ExportJobError('motif_unavailable', `${motifs.map(m => `Motif '${m.motif_id}' is ${m.status} (${m.diagnostic})`).join('; ')}; a layer in the export uses ${ids.length > 1 ? 'them' : 'it'}, so nothing was exported — ${trust}restore its folder under Motifs/, fix its files, or remove the layers that use it`,
-        { error: 'MotifUnavailable', motif_ids: ids, motifs });
+      throw exportFaultError({ error: 'MotifUnavailable', motif_ids: motifs.map(m => m.motif_id), motifs });
     }
     let destination: string;
     if (a.output_path === undefined) {
@@ -425,7 +426,9 @@ export class ExportJobs {
     if (!j || j !== this.active || j.renderer !== token) throw new ExportJobError('stale_renderer', 'Export renderer or job is no longer current');
     return j;
   }
-  async update(id: string, token: string, update: Partial<ExportJob>) {
+  /** The renderer's report on its job. A failure arrives as `fault` (its kind
+   *  and subjects) and `code` when its failure point names one; never as words. */
+  async update(id: string, token: string, update: Partial<Omit<ExportJob, 'error'>> & { fault?: unknown; code?: string }) {
     const j = this.owned(id, token);
     if (typeof update.progress === 'number' && Number.isFinite(update.progress)) j.view.progress = Math.max(0, Math.min(1, update.progress));
     if (typeof update.duration_us === 'number') j.view.duration_us = update.duration_us;
@@ -433,10 +436,12 @@ export class ExportJobs {
       if (update.state === 'completed' && !j.published) throw new ExportJobError('invalid_state', 'Export cannot complete before publication');
       // A cancel wins over whatever the renderer reports after it, failure included.
       const state = j.published ? 'completed' : j.cancelling ? 'cancelled' : update.state;
-      if (state === 'failed') await this.finish(j, state, update.error?.message, update.error?.code, update.error);
+      if (state === 'failed') await this.finish(j, state, rendererFault(update.fault), update.code);
       else await this.finish(j, state);
     } else if (!j.cancelling && update.state && ['queued', 'preparing', 'rendering', 'finalizing', 'awaiting_retry'].includes(update.state)) {
-      j.view.state = update.state; j.view.error = update.error;
+      j.view.state = update.state;
+      if (update.state === 'awaiting_retry') recordError(j.view, update.code ?? 'finalization_failed', rendererFault(update.fault), { awaiting_retry_job_id: j.view.job_id });
+      else delete j.view.error;
       if (update.state === 'queued') j.view.queued = exportQueued(update.queued); else delete j.view.queued;
       j.view.phase = update.phase && ['sink', 'audio', 'mux'].includes(update.phase) ? update.phase : update.state;
       this.notify(j);
@@ -487,7 +492,7 @@ export class ExportJobs {
   private stopNative(j: Entry) {
     return j.stopping ??= this.deps.native('export_cancel', {}).catch(error => { j.stopping = undefined; throw error; });
   }
-  private async finish(j: Entry, state: 'completed' | 'failed' | 'cancelled', message?: string, code = 'export_failed', fault?: ExportJob['error']) {
+  private async finish(j: Entry, state: 'completed' | 'failed' | 'cancelled', fault?: ExportFault, code?: string) {
     if (j.finishing) return j.finishing;
     j.finishing = (async () => {
       clearTimeout(j.timer);
@@ -497,7 +502,7 @@ export class ExportJobs {
       if (j.abandoned) return;
       j.view.state = j.published ? 'completed' : state;
       j.view.phase = j.view.state;
-      if (message && !j.published) j.view.error = { ...fault, code, message };
+      if (fault && !j.published) recordError(j.view, code ?? faultJobCode(fault), fault);
       else delete j.view.error;
       this.release(j);
       this.notify(j);
@@ -505,7 +510,7 @@ export class ExportJobs {
       if (j.abandoned) return;
       j.finishing = undefined;
       j.view.phase = 'cleanup_failed';
-      j.view.error = { code: 'cleanup_failed', message: String(error) };
+      recordError(j.view, 'cleanup_failed', { error: 'ExportFailed', detail: `removing the export's intermediate files: ${String(error)}` });
       this.notify(j);
       throw error;
     });
@@ -526,7 +531,7 @@ export class ExportJobs {
     const j = this.active;
     if (!j) return;
     await this.cancel(j.view.job_id, { kind: 'app' });
-    await this.finish(j, 'failed', 'Export renderer disconnected', 'renderer_unavailable');
+    await this.finish(j, 'failed', { error: 'RendererUnavailable', detail: 'the export renderer disconnected' });
   }
   /** A confirmed quit: refuse new exports and end the active one through its
    *  normal cancel. A cancel that has not settled within the quit bound, or
@@ -561,6 +566,41 @@ export class ExportJobs {
       .catch(error => { console.warn('[exportJobs] removing an abandoned export\'s files failed', error); });
   }
 }
+
+/** A refusal before a job exists that carries its export fault: the
+ *  agent's words and options come from the kind (`exportRefusal`). */
+export function exportFaultError(fault: ExportFault): ExportJobError {
+  return new ExportJobError(faultJobCode(fault), faultMessage(fault), { ...fault, options: faultOptions(fault) });
+}
+
+/** The renderer's fault as main trusts it: a kind it knows, else
+ *  `ExportFailed` keeping whatever words came with it. */
+function rendererFault(value: unknown): ExportFault {
+  if (isExportFault(value)) return value;
+  return { error: 'ExportFailed', detail: typeof value === 'string' ? value : 'the export renderer reported a failure without its kind' };
+}
+
+const IPC_PREFIX = /Error invoking remote method '[^']*': (?:[A-Za-z]*Error: )?/g;
+
+/** The one writer of a job record's `error`: the agent's English message and
+ *  options from the kind, the lower layer's words as `detail` without
+ *  Electron's IPC wrapper. An `ExportFailed` or resource kind whose detail a
+ *  family of `describeFault` reads is completed from it once: admission text
+ *  gives the resource data, a full disk becomes `DiskFull`. */
+export function recordError(view: ExportJob, code: string, raw: ExportFault, ctx: { awaiting_retry_job_id?: string } = {}): void {
+  let fault: ExportFault = raw.detail === undefined ? raw : { ...raw, detail: raw.detail.replace(IPC_PREFIX, '') };
+  if (fault.detail && (fault.error === 'ExportFailed' || fault.error === 'ResourceBusy' || fault.error === 'ResourceBudget')) {
+    const read = describeFault(fault.detail);
+    if (read.error === 'ResourceBusy' || read.error === 'ResourceBudget') fault = { ...(fault.error === read.error ? fault : {}), ...read.data, error: read.error, detail: fault.detail } as ExportFault;
+    else if (read.error === 'DiskFull' && fault.error === 'ExportFailed') {
+      const at = typeof read.data?.path === 'string' ? read.data.path : null;
+      fault = { error: 'DiskFull', path: at, volume: at === null ? null : isInside(at, os.tmpdir()) ? 'temp' : 'destination', free_bytes: null, detail: fault.detail };
+    }
+  }
+  view.error = { ...fault, code, message: faultMessage(fault, ctx), options: faultOptions(fault, ctx) };
+}
+
+const isInside = (file: string, dir: string) => { const rel = path.relative(dir, file); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
 
 /** Whether `work` settled within `ms`; its rejection, if first, rejects. */
 function within(work: Promise<unknown>, ms: number): Promise<boolean> {

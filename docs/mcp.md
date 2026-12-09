@@ -1319,7 +1319,18 @@ Export jobs are application-session jobs shared with the UI (ADR 0111).
   `null` only before any job ran. `wait_s` (≤ 60) blocks until that job's
   `state` changes (progress does not wake it) and answers at once when it is
   terminal; there are no progress notifications. A failed job's `error`
-  carries its family's variant and data (`ResourceBusy` with `holders`).
+  carries its kind, an export fault variant (ADR 0192: `NoMaterial`,
+  `RendererCannotDraw`, `EncoderUnavailable`, `EncoderFailed`,
+  `MotifUnavailable`, `MotifFrameFailed`, `MediaUnreadable`,
+  `AudioEffectFailed`, `DiskFull`, `ResourceBusy` with `holders`, …,
+  else `ExportFailed`), with its ids and data; an English `message`
+  naming the cause, its subjects and every option; `options[]`, which for
+  a failed job always include a new `request_id`; and `detail`, the lower
+  layer's own words, for reading only. `code` keeps the job's code
+  (`export_failed`, `encoder_unavailable`, `finalization_failed`, …):
+  branch on `error`. A job `awaiting_retry` carries the same `error`; its
+  options are `retry_export` and `cancel_export` on that job, then asking
+  the user.
   Once anyone cancels a job, `cancelled_by` names the first to ask: `user`,
   `agent` with its `client`, or `app` (quit, the export window gone). It
   stays whatever the job ends as: a cancel that loses to publication ends
@@ -1498,12 +1509,18 @@ lives only in `structuredContent`.
   variant gets the code's (`InvalidArgument`, `InvalidRequest`, `Internal`).
   Export refusals map the job service's codes onto variants
   (`exportRefusal`, `main/mcp/exportTools.ts`); an unknown argument names the
-  key and the export tool that takes it. A failed job's `error.message` in an
-  export record is said in the same words.
+  key and the export tool that takes it. A refusal that is an export fault
+  (`MotifUnavailable`) carries the same fields as a failed job's `error`.
+  Main writes a job's `error` once (`recordError`, `main/exportJobs.ts`)
+  from the fault the failure point reported: `message` is English whatever
+  the UI language, and the raw text, without the wrapper, is `detail`.
 - `mcp.error-vocabulary` sweeps every catalog tool (TS, Motif, export and the
   Rust snapshot) and fails on a refusal outside this shape, and on
   `Error invoking remote method`, an errno prefix or `media:job_complete` in
-  any result text.
+  any result text (an errno prefix is allowed in an export `detail`, the
+  lower layer's words). It also sends every export fault kind as a failed
+  job, a job awaiting retry and a refusal, and checks each option names a
+  catalog tool with arguments it takes, or a listed resource.
 - JSON-RPC errors are reserved for faults of the request: an unknown tool name
   (`-32602`), a failing `resources/read` or `prompts/get` (no `isError`
   slot; a gated resource read is `InvalidRequest` with the no-project message;

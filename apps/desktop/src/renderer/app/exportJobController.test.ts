@@ -1,7 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { TFunction } from 'i18next';
-import { createExportJobController, jobFailureDetail } from './exportJobController';
-import type { ExportJob } from '../../shared/exportJob';
+import { createExportJobController } from './exportJobController';
+import { jobFault } from '../../shared/exportFault';
+import { failedState } from '../panels/ExportPanel';
 import i18n from '../i18n';
 
 const mock = vi.hoisted(() => ({
@@ -186,7 +187,7 @@ it('shows a Motif refusal in the UI language, not the agent-facing message', asy
       { motif_id: 'gone', status: 'missing', diagnostic: 'Motifs/gone/ is missing' },
       { motif_id: 'held', status: 'untrusted', diagnostic: 'not trusted on this machine' },
     ];
-    emit('export:status', { ...(job('m') as object), state: 'failed', error: { code: 'motif_unavailable', motifs, message: "Motif 'gone' is missing (no folder); a layer in the export uses it, so nothing was exported" } });
+    emit('export:status', { ...(job('m') as object), state: 'failed', error: { code: 'motif_unavailable', error: 'MotifUnavailable', motif_ids: motifs.map(m => m.motif_id), motifs, message: "Motif 'gone' is missing (no folder); a clip in the export uses it, so nothing was exported" } });
     const detail = (onState.mock.calls.at(-1)![0] as { kind: string; detail: string });
     expect(detail.kind, lng).toBe('error');
     // The locale's sentence, naming each Motif with the status word of Insert > Motifs….
@@ -203,13 +204,13 @@ it('shows a Motif refusal in the UI language, not the agent-facing message', asy
   }
 });
 
-// A job that failed without a message still names its failure in the UI
-// language: the panel's own title for a failed export.
-it('words a failure that carries no message in the UI language', () => {
+// A job record without a kind it knows still names its failure in the UI
+// language, its words kept as the detail.
+it('words a failure that carries no kind in the UI language', () => {
   for (const lng of ['en-US', 'zh-CN']) {
     const t = i18n.getFixedT(lng);
-    expect(jobFailureDetail(undefined, t), lng).toBe(t('export.notify_failed_title'));
-    expect(jobFailureDetail({ code: 'encoder_failed' } as ExportJob['error'], t), lng).toBe(t('export.notify_failed_title'));
+    expect(failedState(t, jobFault(undefined)).detail, lng).toBe(t('export.fault.export_failed'));
+    expect(failedState(t, jobFault({ code: 'encoder_failed', message: 'pipe closed' })).detail, lng).toBe(`${t('export.fault.export_failed')}\npipe closed`);
   }
-  expect(i18n.getFixedT('zh-CN')('export.notify_failed_title')).not.toBe(i18n.getFixedT('en-US')('export.notify_failed_title'));
+  expect(i18n.getFixedT('zh-CN')('export.fault.export_failed')).not.toBe(i18n.getFixedT('en-US')('export.fault.export_failed'));
 });

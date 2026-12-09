@@ -16,8 +16,14 @@ vi.mock("@/platform", async (importActual) => {
 });
 
 import i18n from "../i18n";
-import { ExportPanel, type ExportState } from "./ExportPanel";
+import { ExportPanel, failedState, type ExportState } from "./ExportPanel";
 import { DEFAULT_EXPORT_SETTINGS } from "../../shared/exportSettings";
+import { decodeExportFault, faultDetail, type ExportFault } from "../../shared/exportFault";
+import { ALL_EXPORT_FAULTS } from "../../shared/testing/exportFaults";
+
+/// The panel's state for a failure whose lower layer said `raw`, as a
+/// runner catch site reports it, in the current language.
+const failure = (raw: string) => failedState(i18n.t, decodeExportFault(raw));
 
 const OUTPUT = "C:/Users/me/Videos/final.mp4";
 const COMPLETE: ExportState = {
@@ -41,6 +47,25 @@ function actions() {
   if (!row) throw new Error("no .export-actions row rendered");
   return within(row as HTMLElement);
 }
+
+// The folded technical details say each kind in one sentence of the UI
+// language, then the lower layer's words unchanged.
+describe("every export fault's sentence", () => {
+  const CJK = /[㐀-鿿]/;
+  for (const fault of ALL_EXPORT_FAULTS) {
+    const label = `${fault.error} ${JSON.stringify(fault).slice(0, 80)}`;
+    it(`${label}: one in each UI language`, () => {
+      const bare = { ...fault, detail: undefined } as unknown as ExportFault;
+      const en = faultDetail(i18n.getFixedT("en-US"), bare);
+      const zh = faultDetail(i18n.getFixedT("zh-CN"), bare);
+      for (const text of [en, zh]) expect(text, label).not.toMatch(/\b(export|export_dialog|preview|audio_fx)\.[a-z_.]+/);
+      expect(zh, label).toMatch(CJK);
+      expect(en, label).not.toMatch(CJK);
+      const withWords = { ...fault, detail: "ffmpeg exited 1" } as unknown as ExportFault;
+      expect(faultDetail(i18n.getFixedT("zh-CN"), withWords), label).toBe(`${zh}\nffmpeg exited 1`);
+    });
+  }
+});
 
 describe("ExportPanel complete state", () => {
   it("labels Reveal, Play and Dismiss from the en-US locale", () => {
@@ -103,7 +128,7 @@ describe("ExportPanel complete state", () => {
 it("keeps a recoverable export modal and offers translated retry and discard actions", async () => {
   await i18n.changeLanguage("zh-CN");
   const onRetry = vi.fn(async () => {}), onDiscard = vi.fn(async () => {}), onClose = vi.fn();
-  render(<ExportPanel state={{ kind: "error", detail: "Resources are busy", onRetry, onDiscard }} onClose={onClose} />);
+  render(<ExportPanel state={{ ...failure("Resources are busy"), onRetry, onDiscard }} onClose={onClose} />);
   expect(screen.getByText(/无需重新编码/)).toBeTruthy();
   expect(actions().queryByRole("button", { name: "关闭" })).toBeNull();
   await userEvent.keyboard("{Escape}");
@@ -117,7 +142,7 @@ it("keeps a recoverable export modal and offers translated retry and discard act
 it("only renames a retry when the user chooses to edit the filename", async () => {
   const onRetry = vi.fn(async () => {});
   render(<ExportPanel state={{
-    kind: "error", detail: "Output already exists", onRetry,
+    ...failure("Output already exists"), onRetry,
     job: { job_id: "retry", state: "awaiting_retry", filename: "final.mp4", output_path: OUTPUT,
       settings: DEFAULT_EXPORT_SETTINGS, range: { startUs: 0, endUs: 6_000_000 }, agent: false },
   }} onClose={vi.fn()} />);
@@ -151,7 +176,7 @@ it("shows the actual published filename and keeps finishing work indeterminate",
 
 it("shows cancellation while cleanup drains, with no retry or repeated cancel action", () => {
   const onClose = vi.fn();
-  render(<ExportPanel state={{ kind: "error", detail: "Output is busy", onRetry: vi.fn(), onDiscard: vi.fn(),
+  render(<ExportPanel state={{ ...failure("Output is busy"), onRetry: vi.fn(), onDiscard: vi.fn(),
     job: { job_id: "cancel", state: "awaiting_retry", phase: "cancelling", filename: "final.mp4", output_path: OUTPUT,
       settings: DEFAULT_EXPORT_SETTINGS, range: { startUs: 0, endUs: 6_000_000 }, agent: false },
   }} onClose={onClose} />);
@@ -165,31 +190,54 @@ describe("ExportPanel stalled encoder", () => {
   const STALLED = "ffmpeg stdin: ffmpeg-stalled: ffmpeg made no progress for 400 s and was stopped";
 
   it("says the encoder stopped responding and points at the software encoder", async () => {
-    render(<ExportPanel state={{ kind: "error", detail: STALLED }} onClose={vi.fn()} />);
+    render(<ExportPanel state={failure(STALLED)} onClose={vi.fn()} />);
     expect(screen.getByText("The encoder stopped responding, so the export was stopped.")).toBeTruthy();
     expect(screen.getByText(/set Video encoder to Software on the Video tab/)).toBeTruthy();
     expect(screen.queryByText(/Check the technical details/)).toBeNull();
     await userEvent.click(screen.getByText("Technical details"));
-    expect(document.querySelector(".export-error-details pre")?.textContent).toBe(STALLED);
+    expect(document.querySelector(".export-error-details pre")?.textContent).toBe(`The encoder failed while exporting.\n${STALLED}`);
   });
 
   it("says the same in zh-CN", async () => {
     await i18n.changeLanguage("zh-CN");
-    render(<ExportPanel state={{ kind: "error", detail: `Finalize failed: ffmpeg wait: ${STALLED.slice(14)}` }} onClose={vi.fn()} />);
+    render(<ExportPanel state={failure(`native encoder finish: ffmpeg wait: ${STALLED.slice(14)}`)} onClose={vi.fn()} />);
     expect(screen.getByText("编码器停止响应，导出已停止。")).toBeTruthy();
     expect(screen.getByText(/“视频”页将“视频编码器”设为“软件”/)).toBeTruthy();
   });
 
   it("keeps the finalization retry hint when only finishing is retried", () => {
-    render(<ExportPanel state={{ kind: "error", detail: `ffmpeg mux: ${STALLED.slice(14)}`, onRetry: vi.fn(async () => {}) }} onClose={vi.fn()} />);
+    render(<ExportPanel state={{ ...failure(`ffmpeg mux: ${STALLED.slice(14)}`), onRetry: vi.fn(async () => {}) }} onClose={vi.fn()} />);
     expect(screen.getByText("The encoder stopped responding, so the export was stopped.")).toBeTruthy();
     expect(screen.getByText(/Retry finishing the export without encoding again/)).toBeTruthy();
     expect(screen.queryByText(/set Video encoder to Software/)).toBeNull();
   });
 
   it("leaves other failures with the generic hint", () => {
-    render(<ExportPanel state={{ kind: "error", detail: "ffmpeg exited 1" }} onClose={vi.fn()} />);
+    render(<ExportPanel state={failure("ffmpeg exited 1")} onClose={vi.fn()} />);
     expect(screen.queryByText(/encoder stopped responding/)).toBeNull();
     expect(screen.getByText(/Check the technical details/)).toBeTruthy();
+  });
+});
+
+describe("ExportPanel resource refusal", () => {
+  // The admission's refusal as it crosses IPC: its reason picks the headline,
+  // and every one offers the Performance settings.
+  const refusal = (reason: string) => `Error invoking remote method 'resources:plan-export': Error: resource-capacity-exceeded: {"availableMiB":372,"kind":"blocked","reason":"${reason}","requestedMiB":414,"revision":3,"workMiB":512}`;
+
+  it.each([
+    ["budget-too-small", /needs more working memory than the current target allows/],
+    ["pressure", /Available memory is low/],
+    ["host-pressure", /Available memory is low/],
+    ["busy", /aren't enough resources available to finish exporting/],
+  ])("leads a %s refusal with its own headline and offers the settings", (reason, headline) => {
+    render(<ExportPanel state={failure(refusal(reason))} onClose={vi.fn()} onOpenSettings={vi.fn()} />);
+    expect(screen.getByRole("alert").textContent).toMatch(headline);
+    expect(actions().getByRole("button", { name: "Open settings" })).toBeTruthy();
+  });
+  it("keeps the generic headline for one claim over the allowance: no smaller plan was tried", () => {
+    const over = "Error invoking remote method 'resources:acquire': Error: resource-capacity-exceeded: Requested 6615 MiB working memory exceeds the 4505 MiB allowance; raise the Memory target in Settings › Performance";
+    render(<ExportPanel state={failure(over)} onClose={vi.fn()} onOpenSettings={vi.fn()} />);
+    expect(screen.getByRole("alert").textContent).toMatch(/aren't enough resources available to finish exporting/);
+    expect(actions().getByRole("button", { name: "Open settings" })).toBeTruthy();
   });
 });

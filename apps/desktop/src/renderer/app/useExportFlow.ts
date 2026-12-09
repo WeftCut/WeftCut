@@ -8,9 +8,8 @@ import { reveal as revealInShell } from "@/bridge/shell";
 import { getCurrentWindow, ProgressBarStatus, SecondaryWindow } from "@/bridge/window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { isResourceCapacityError } from "../../shared/resource-policy";
-import { isFfmpegStallError } from "../../shared/ffmpeg-stall";
-import { type ExportState } from "../panels/ExportPanel";
+import { decodeExportFault, jobFault } from "../../shared/exportFault";
+import { failedState, type ExportState } from "../panels/ExportPanel";
 import { type ProxyState } from "../panels/mediaReadiness";
 import {
   type ProbeState
@@ -18,7 +17,7 @@ import {
 import {
   type ExportSettings
 } from "../render/exportSettings";
-import { createExportJobController, jobFailureDetail } from "./exportJobController";
+import { createExportJobController } from "./exportJobController";
 import { createExportLogMirror } from "./exportLog";
 
 /// UI adapter for the shared application job: panel/dialog state, taskbar
@@ -127,9 +126,9 @@ export function useExportFlow(deps: {
         } else {
           sendNotification({
             title: t("export.notify_failed_title"),
-            body: isResourceCapacityError(state.detail)
+            body: state.fault.error === "ResourceBusy" || state.fault.error === "ResourceBudget"
               ? t("export.resource_unavailable")
-              : isFfmpegStallError(state.detail)
+              : state.fault.error === "EncoderFailed" && state.fault.stage === "stalled"
                 ? t("export.encoder_stalled")
                 : t("export.notify_failed_body", { detail: state.detail }),
           });
@@ -150,15 +149,15 @@ export function useExportFlow(deps: {
       ...deps, t: translate, onState: setExportState, onBegin: () => setExportDialogOpen(false), onJob: job => exportLog.job(job),
 });
     controllerRef.current = controller;
-    void controller.mount().catch(error => setExportState({ kind: 'error', detail: String(error) }));
+    void controller.mount().catch(error => setExportState(failedState(translationRef.current, decodeExportFault(error))));
     return () => { controllerRef.current = null; void controller.dispose(); };
   }, [deps.proxyStateRef, deps.decodeProbeMemo, exportLog]);
   const runExportWithSettings = useCallback(async (settings: ExportSettings, path: string, range?: { startUs: number; endUs: number }, overwrite = false) => {
     try {
       const job = await invoke<import('../../shared/exportJob').ExportJob>('export_job_start', { settings, output_path: path, ...(range ? { range } : {}), on_conflict: overwrite ? 'overwrite' : 'fail' });
-      if (job.state === 'failed') setExportState({ kind: 'error', detail: jobFailureDetail(job.error, translationRef.current) });
+      if (job.state === 'failed') setExportState(failedState(translationRef.current, jobFault(job.error)));
       else if (!['completed', 'cancelled', 'awaiting_retry'].includes(job.state)) await controllerRef.current?.waitUntilSettled(job.job_id);
-    } catch (e) { setExportState({ kind: 'error', detail: e instanceof Error ? e.message : String(e) }); }
+    } catch (e) { setExportState(failedState(translationRef.current, decodeExportFault(e))); }
   }, []);
 
   // E2E-only: mirror the export phase onto window so a WebDriver diagnostic can

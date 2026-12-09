@@ -1,6 +1,7 @@
 import { EXPORT_SETTINGS_SCHEMA } from '../../shared/exportValidation';
 import type { McpErrorCode, McpToolErrorJson } from "../state/mcp-commands";
 import { describeFault } from "./faultText";
+import { faultMessage, faultOptions, faultRefusalCode, isExportFault } from '../../shared/exportFault';
 import { exportWire } from '../../shared/exportJob';
 import type { CatalogTool } from './mcpCatalog';
 import { EXPORT_PRESET_NAME_LIMIT } from '../../shared/export-presets';
@@ -98,12 +99,15 @@ const EXPORT_REFUSALS: Record<string, { code: McpErrorCode; error: string; next?
   render_timeout: { code: 'internal', error: 'RenderTimeout', next: 'retry with fewer t_us or a smaller width' },
   render_failed: { code: 'internal', error: 'RenderFailed' },
   renderer_cannot_draw: { code: 'invalid_request', error: 'RendererCannotDraw' },
-  motif_unavailable: { code: 'invalid_request', error: 'MotifUnavailable', next: 'project://session lists why; restore the folder under Motifs/, fix its files, ask the user to trust the project for an untrusted one (File > Trust this project), or remove the layers using it' },
   export_unavailable: { code: 'internal', error: 'ExportUnavailable' },
 }
 export function exportRefusal(e: { code: string; message: string; data?: unknown }): McpToolErrorJson {
   const known = EXPORT_REFUSALS[e.code]
-  // A typed refusal names its own variant in its data and is passed on whole.
+  // An export fault refuses with its kind's code, words and options
+  // (`exportFaultError`); `render_frames` words its `RendererCannotDraw` for
+  // itself and keeps them.
+  if (isExportFault(e.data) && e.code !== 'renderer_cannot_draw') return { code: faultRefusalCode(e.data), message: faultMessage(e.data), data: { ...e.data, options: faultOptions(e.data) } }
+  // Any other typed refusal names its own variant in its data and is passed on whole.
   const typed = e.data !== null && typeof e.data === 'object' && typeof (e.data as { error?: unknown }).error === 'string'
   if (typed && known) return { code: known.code, message: e.message, data: e.data }
   // A render that failed for a reason with its own family (the admission
