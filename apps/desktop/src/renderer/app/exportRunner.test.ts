@@ -885,11 +885,13 @@ describe("exportRunner", () => {
       return { fault: state.fault, record, state };
     }
 
-    it("the no-material guard: NoMaterial for video, with the range", async () => {
+    // Main's start gate refuses a video export that draws nothing
+    // (`main/exportJobs.ts` `gate`); the runner has no guard of its own and
+    // goes on to its next check.
+    it("a video export that draws nothing is not the runner's to refuse", async () => {
       await load([track("track-v", "Video", [])]);
-      const { fault, record } = await failure(VIDEO_ONLY);
-      expect(fault).toEqual({ error: "NoMaterial", stream: "video", range: { t_start_us: 0, t_end_us: 2_000_000 } });
-      expect(record).toMatchObject({ code: "export_failed", error: "NoMaterial", message: expect.stringContaining("[0, 2000000)") });
+      const { fault } = await failure(VIDEO_ONLY, { cap: CANVAS });
+      expect(fault.error).toBe("EncoderUnavailable");
     });
 
     it("an audio-only export with nothing audible: NoMaterial for audio", async () => {

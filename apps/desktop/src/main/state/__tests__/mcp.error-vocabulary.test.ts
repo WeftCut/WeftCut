@@ -24,7 +24,7 @@ import { MOTIF_TOOL_DEFS } from '../../mcp/motifToolDefs'
 import { EXPORT_TOOL_DEFS } from '../../mcp/exportTools'
 import { ExportJobError, ExportJobs, exportFaultError } from '../../exportJobs'
 import { HOST_RESOURCE_DEFS } from '../../mcp/hostResources'
-import { decodeExportFault, faultRefusalCode, type ExportFault, type FaultOption } from '../../../shared/exportFault'
+import { decodeExportFault, faultRefusalCode, faultsRefusalCode, type ExportFault, type FaultOption } from '../../../shared/exportFault'
 import { ALL_EXPORT_FAULTS } from '../../../shared/testing/exportFaults'
 import { AgentActivityService } from '../../agent/activity'
 import { createActor } from '../actor'
@@ -400,7 +400,9 @@ async function failedJobHost() {
   const jobs = new ExportJobs({ host: () => host as never, send: () => {}, native: async (channel) => channel === 'export_prepare_output' ? join(dir, '.staged.mp4') : null })
   host.exportJobs = jobs
   jobs.rendererReady('renderer', (host.actor as { snapshot(): { root_id: string } }).snapshot().root_id)
-  const started = await handleCallTool(rawBackend(), () => host as never, 'start_export', {}) as Answer
+  // Audio only: the sweep's project draws nothing, which a video export's
+  // start gate refuses.
+  const started = await handleCallTool(rawBackend(), () => host as never, 'start_export', { settings: { include_video: false } }) as Answer
   return { host, jobs, jobId: started.structuredContent!.job_id as string }
 }
 
@@ -463,6 +465,20 @@ describe('every export fault reads in the model', () => {
       assertCallable(label, (r.structuredContent as { options: FaultOption[] }).options)
     })
   }
+
+  it('every fault the start gate refuses together is in the model, each with its options callable', async () => {
+    const host = rawHost()
+    const kinds = new Set(['NoMaterial', 'MotifUnavailable', 'MediaUnavailable', 'MediaUnreadable', 'DestinationRefused', 'DiskFull'])
+    const faults = ALL_EXPORT_FAULTS.filter(f => kinds.has(f.error))
+    host.exportJobs = { start: async () => { throw exportFaultError(faults) } }
+    const r = await handleCallTool(rawBackend(), () => host as never, 'start_export', {}) as Answer
+    expect(r.isError).toBe(true)
+    assertInModel('start_export', {}, r)
+    const content = r.structuredContent as { code: string; error: string; faults: Array<ExportFault & { options: FaultOption[] }> }
+    expect(content).toMatchObject({ code: faultsRefusalCode(faults), error: faults[0]!.error })
+    expect(content.faults.map(f => f.error)).toEqual(faults.map(f => f.error))
+    for (const f of content.faults) assertCallable(`${f.error} among several`, f.options)
+  })
 })
 
 describe('the export, render and Motif file routes refuse in the model', () => {

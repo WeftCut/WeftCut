@@ -1328,15 +1328,22 @@ Export jobs are application-session jobs shared with the UI (ADR 0111).
   `range` is `{ t_start_us, t_end_us }`, timeline µs, half-open.
   Reuse a `request_id` only when unsure a request arrived; different arguments
   under one id fail. Conflict policy `rename` (default) or `fail`; MCP never
-  overwrites. Settings, `output_path` (absolute, in an existing folder or the
-  project's own `output/`, created on demand; the extension
+  overwrites. Every start passes one gate before a job exists (ADR 0192 §3).
+  First the request: settings, `output_path` (absolute, in an existing folder
+  or the project's own `output/`, created on demand; the extension
   `get_export_options` reports; a file name the file system holds, with room
-  for the number `rename` may add), an `on_conflict: fail` collision and a
-  folder the app cannot write or publish into are checked before a job exists
-  and refused as `invalid_params` (`PathExists`, `PathNotFound`,
-  `InvalidArgument`, `DestinationRefused` with its `reason`, else
-  `OutputUnavailable`; a full disk there is `DiskFull`, `invalid_request`);
-  a refused `request_id` is not
+  for the number `rename` may add) and an `on_conflict: fail` collision, each
+  refused alone as `invalid_params` (`PathExists`, `PathNotFound`,
+  `InvalidArgument`). Then the faults that are cheap to find, in this order:
+  `NoMaterial` (a video export that draws nothing in range),
+  `MotifUnavailable`, `MediaUnavailable` and the folder check
+  (`DestinationRefused` with its `reason`; `DiskFull` when the folder's disk
+  has under 64 MiB free; else `OutputUnavailable`, alone). Every fault found
+  is refused together: the first's fields flat as one fault is refused,
+  `faults` listing them all (the first included) with each one's `options`,
+  and one `message` saying each. The call is `invalid_params` only when an
+  argument fixes every fault, else `invalid_request`. A refused start leaves
+  no staging file and makes no folder. A refused `request_id` is not
   recorded, so the same id runs once the cause is fixed. `from_job_id`
   reruns a finished job (completed, failed or cancelled) of the open project:
   its resolved settings, range, `output_path` and conflict policy are the
@@ -1552,8 +1559,10 @@ lives only in `structuredContent`.
   Export refusals map the job service's codes onto variants
   (`exportRefusal`, `main/mcp/exportTools.ts`); an unknown argument names the
   key and the export tool that takes it. A refusal that is an export fault
-  (`MotifUnavailable`, `MediaUnavailable`) carries the same fields as a
-  failed job's `error`.
+  (`NoMaterial`, `MotifUnavailable`, `MediaUnavailable`, …) carries the same
+  fields as a failed job's `error`; several found together by the start gate
+  add `faults`, each with its own `options`, on the refusal and on a UI job's
+  `error` alike.
   Main writes a job's `error` once (`recordError`, `main/exportJobs.ts`)
   from the fault the failure point reported: `message` is English whatever
   the UI language, and the raw text, without the wrapper, is `detail`.

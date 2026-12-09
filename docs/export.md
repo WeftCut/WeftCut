@@ -8,29 +8,48 @@ finalization and the job/preset surfaces.
 ## Pipeline
 
 `ExportJobs` (`src/main/exportJobs.ts`) admits one job per app session (UI or
-MCP, [ADR 0111](adr/0111-ui-and-mcp-share-session-export-jobs.md)), resolves
-settings, probes the destination via `export_prepare_output` (which also
-creates the same-directory staging file), and allocates encoded temp files in
-the OS temp dir (`weftcut-export-<id>-video.{mp4|mov}`, `-audio.{m4a|mka}`).
-The renderer's `createExportRunner` (`src/renderer/app/exportRunner.ts`) then
-runs, in order:
+MCP, [ADR 0111](adr/0111-ui-and-mcp-share-session-export-jobs.md)). Every
+start, the UI's and an agent's, passes one **start gate** (`gate`, ADR 0192
+§3) before any heavy work:
 
-1. **No-material guard** — a video export with nothing visible in range fails
-   with "no video material" rather than encoding black.
-2. **Readiness gates** — decode-routing/proxy readiness for video referenced
+1. **The request** — settings, the output path, its extension and name
+   length, and an `on_conflict: fail` collision. An error here refuses alone.
+2. **Cheap faults, collected** — in order: a video export that draws nothing
+   in range (`NoMaterial`, rather than encoding black), a Motif that cannot
+   render, a media file missing or changed (`MediaUnavailable`), and the
+   destination folder check `export_prepare_output`
+   (`DestinationRefused`, or `DiskFull` when the folder's disk has under
+   `DISK_FULL_FLOOR_BYTES`, 64 MiB, free). Every fault found is refused
+   together, so one round fixes them all.
+
+A refused start leaves nothing behind: no staging file, and no folder. A
+folder still to be made (the project's `output/`, or a UI path's missing
+folders) is checked through the nearest folder above it and made once the
+gate passed. A passing check leaves the same-directory staging file; main
+then allocates encoded temp files in the OS temp dir
+(`weftcut-export-<id>-video.{mp4|mov}`, `-audio.{m4a|mka}`). The renderer's
+`createExportRunner` (`src/renderer/app/exportRunner.ts`) then runs, in
+order:
+
+1. **Readiness gates** — decode-routing/proxy readiness for video referenced
    by the range; audio conform and baked-effect readiness for audible layers
    ([`audio.md`](audio.md#readiness-and-errors)).
-3. **Encode target** — `resolveEncodeTarget` (render.md § Encode exits);
+2. **Encode target** — `resolveEncodeTarget` (render.md § Encode exits);
    resource plans from `prepareExportResourcePlans`.
-4. **Admission** — `admitExportResources` reserves one working set, the
+3. **Admission** — `admitExportResources` reserves one working set, the
    audio mix included
    ([ADR 0104](adr/0104-export-finalization-retains-admission-and-encoded-files.md)).
-5. **Audio and video together** — `exportProjectAudioOnly` writes the encoded
+4. **Audio and video together** — `exportProjectAudioOnly` writes the encoded
    audio file while the Worker renders the half-open range into the native
    sink or the WebCodecs fMP4 path. A failed mix stops the video and is the
    failure reported; both finish before mux, and temp files are removed only
    once the mix has settled.
-6. **Finalization** — stream-copy mux into the staging file, then publication.
+5. **Finalization** — stream-copy mux into the staging file, then publication.
+
+The heavier faults are found here, during the running export, and fail the
+job with their kind: an encoder that cannot open or fails at the real size,
+a source that will not decode or a proxy that fails, a Motif frame, an audio
+effect, the memory budget, a disk that fills while writing.
 
 Audio-only (`includeVideo: false`) skips the video stages and writes the audio
 straight to the staging path. Video-only keeps the full pipeline and omits the
@@ -177,25 +196,31 @@ Native code classifies its own failures where the typed error still exists
 | Sink start, frame write, finish; the audio encode tail; the watchdog stopping either | `EncoderFailed`, naming the encoder the plan chose and whether it is hardware; `stage` is `start` (no frame taken yet), `encode`, `finish` or `stalled` |
 | Any of those, or the mux, when the child's output volume has under `DISK_FULL_FLOOR_BYTES` (64 MiB) free | `DiskFull`, measured at the failure, before `EncoderFailed`: a full disk never reads as an encoder failure |
 | Folder check (`prepare`) and publication: permission denied, read-only, a missing folder, a name the file system cannot hold, a folder that takes neither a hard link nor a no-replace rename | `DestinationRefused` naming the user's file (`permission`, `not_a_folder`, `name_too_long`, `no_atomic_publish`); a full volume there is `DiskFull` |
+| Folder check (`prepare`), before it writes anything: the folder's volume has under `DISK_FULL_FLOOR_BYTES` free | `DiskFull` naming the folder, so an export does not start where its failure would read as a full disk |
 
 A mux failure on a volume with room, and anything else without a kind, stays
 plain text and reads `ExportFailed`. The sink's start answers the encoder it
 runs, and the job record names it as `encoder`.
 
-Media is checked twice. Before a job exists, `plan()` (`main/exportJobs.ts`)
-settles the original file of every item the export reads (`poolFiles`, ADR
+Media is checked twice. At the start gate (`main/exportJobs.ts`), before a
+job exists, main settles the original file of every item the export reads (`poolFiles`, ADR
 0153): video and image layers drawn in the range when video is exported, and
 audio layers heard in it when audio is (unmuted, in a role the mix plays),
 Groups entered through their windows. A file that is gone or holds other bytes
 refuses the export as `MediaUnavailable`, naming each item, its state and the
-layers using it; a proxy or conformed copy does not stand in for it. During
-the render, a source whose decoder will not open, or an image the range
+layers using it; a proxy or conformed copy does not stand in for it. A
+derivative that already failed does not refuse the start: the audio
+readiness gate enqueues a failed conform again, and decode routing may read
+the source without its proxy. Either fails the export as `MediaUnreadable`
+at stage `conform` or `proxy` only if it fails again. During the render, a source whose decoder will not open, or an image the range
 draws that did not load, fails the export as `MediaUnreadable` at stage
 `decode`, naming the item (`render/exportMediaFaults.ts`). The export never
 draws such an image as nothing, as preview does.
 
 A failed export's panel leads with a summary. **Technical details** holds one
-sentence for the kind in the UI language, then `detail`. A resource refusal
+sentence for the kind in the UI language, then `detail`; for faults the start
+gate refused together, one such entry per fault, in the gate's order, under
+the first fault's summary. A resource refusal
 (`ResourceBusy`, `ResourceBudget`) says what to wait for or which
 Performance setting to raise. A stalled encoder (`EncoderFailed` at stage
 `stalled`: an ffmpeg child its progress watchdog stopped;
@@ -241,9 +266,10 @@ frozen while a job is active or awaiting retry (ADR 0111).
 - **MCP tools.** `get_export_options`, `start_export`, `get_export_status`,
   `retry_export`, `cancel_export`. A repeated `request_id` with identical
   arguments returns the same job; different arguments conflict. An agent's
-  settings, path, file name, extension, `on_conflict: fail` collision and a
-  folder the app cannot write or publish into are refused before a job
-  exists; `get_export_status` answers `{ job }` (the named, else
+  start passes the start gate before a job exists: a request error refuses
+  alone, and the cheap faults found are refused together (the first flat,
+  all of them in `faults`); a UI start fails its job in view with the same
+  faults; `get_export_status` answers `{ job }` (the named, else
   active, else most recent job). `start_export { from_job_id }` reruns a
   finished job with overrides, the agent's way to the software retry. Records survive reconnects, not app
   restart. Agents must report the completed
