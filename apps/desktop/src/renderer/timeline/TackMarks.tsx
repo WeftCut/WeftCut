@@ -51,11 +51,10 @@ interface EndDrag {
   before: TackPlace;
 }
 
-/** The draft's range: a fill and a line at each end, from the ruler's label
- *  band down, as the `N` drag drew it. Each end has a grip the timeline's
- *  full height, where the `N` drag took its press: dragging it moves that end,
- *  and the other end stays. An end on a clip's edge takes that edge's trim
- *  while the draft is open. */
+/** The draft's range: a fill and a line at each end, from the ruler down.
+ *  Each line is its end's grip, a few pixels wide: dragging it moves that
+ *  end, and the other end stays. The ruler is left to the playhead. A grip on
+ *  a clip's edge takes that edge's trim while the draft is open. */
 function TackDraftRange({ compositionId, pointer, dpr }: { compositionId: string | null; pointer: TackPointerSource; dpr: number }) {
   const place = useTackComposeStore((s) => (s.place !== null && s.place.compositionId === compositionId ? s.place : null));
   const armed = useTackDragArmed();
@@ -148,7 +147,7 @@ function TackDraftRange({ compositionId, pointer, dpr }: { compositionId: string
           data-testid="timeline-tack-draft-edge"
           data-snapped={(i === 1 && snapped) || undefined}
           className="absolute bottom-0"
-          style={{ top: TIME_MARK_FLAG_TOP_PX, ...edge, backgroundColor: i === 1 && snapped ? SNAP_TARGET_COLOR : "var(--tack)" }}
+          style={{ top: RULER_HEIGHT_PX, ...edge, backgroundColor: i === 1 && snapped ? SNAP_TARGET_COLOR : "var(--tack)" }}
         />
       ))}
       {/* Off while `N` is armed: a press at an old end picks a new range. A
@@ -161,7 +160,7 @@ function TackDraftRange({ compositionId, pointer, dpr }: { compositionId: string
             data-testid="timeline-tack-draft-grip"
             data-end={end}
             className="pointer-events-auto absolute cursor-ew-resize"
-            style={{ top: 0, bottom: 0, width: GRIP_PX, left: box.left + box.width / 2 - GRIP_PX / 2 }}
+            style={{ top: RULER_HEIGHT_PX, bottom: 0, width: GRIP_PX, left: box.left + box.width / 2 - GRIP_PX / 2 }}
             onPointerDown={press(end)}
             onPointerMove={move}
             onPointerUp={release}

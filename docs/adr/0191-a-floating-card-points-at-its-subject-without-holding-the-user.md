@@ -56,8 +56,8 @@ would have to override each of those.
   lives in `tackCompose`. The timeline keeps the drawn range on screen as the
   card's anchor until the draft is sent or dropped. Picking the range again with
   `N` moves the draft and keeps its words. Its two ends are also moved one at a
-  time: typed as timecodes in the card, or dragged by grips on the range's ends,
-  the timeline's full height as the `N` drag's press is. A grip over a clip
+  time: typed as timecodes in the card, or dragged by the lines at the range's
+  ends, from the ruler down; the ruler stays the playhead's. A grip over a clip
   edge takes that edge's trim while the draft is open; a grip in the ruler
   only was tried first and left too little to grab. Moving an end is not a new pick: a detached
   card stays where it was dropped, and a timecode typed in one field leaves
