@@ -161,14 +161,14 @@ async function seedPair(
 
 /// Block until the media's PEAKS exist.
 ///
-/// Not politeness — a readiness gate. `detect_pauses` refuses with
-/// "waveform not generated yet" until the peaks file is `cached_ok`, and the
-/// section recovers from that only through the `media:job_complete` listener it
-/// registers ASYNCHRONOUSLY on mount. A waveform that lands inside that window
-/// leaves the section reading *Waiting for the waveform…* with nothing left to
-/// wake it. `sampleWaveformRms` polls the same producer that reads the same
-/// file, so its answer IS the precondition, and it is the suite's existing
-/// waveform wait rather than a new one.
+/// A readiness gate, so each spec starts from a section that detects rather than
+/// waits. `detect_pauses` refuses with "waveform not generated yet" until the
+/// peaks file is `cached_ok`; the section recovers by itself when the waveform
+/// job ends (`media:job_complete` or `media:job_error`), but a spec that opened
+/// it first would be timing that recovery instead of the step it is about.
+/// `sampleWaveformRms` polls the same producer that reads the same file, so its
+/// answer IS the precondition, and it is the suite's existing waveform wait
+/// rather than a new one.
 async function waitForPeaks(page: Page, mediaId: string): Promise<void> {
   await waitForHook(page, 'sampleWaveformRms')
   const probe = (await page.evaluate(

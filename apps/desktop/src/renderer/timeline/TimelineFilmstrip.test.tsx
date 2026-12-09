@@ -28,14 +28,12 @@ vi.mock("../ipc", async (importOriginal) => {
 });
 
 // The producer's fetch pipeline reads the ambient `fetch`/`createImageBitmap`
-// globals directly (not injected) — stub them once for the whole file, as in
+// globals directly (not injected) — stub them for every test, as in
 // FilmstripTileProducer.test.ts.
 const fetchMock = vi.fn(async () => ({ blob: async () => new Blob() }) as unknown as Response);
 const createImageBitmapMock = vi.fn(
   async () => ({ width: 8, height: 8, close: vi.fn() }) as unknown as ImageBitmap,
 );
-vi.stubGlobal("fetch", fetchMock);
-vi.stubGlobal("createImageBitmap", createImageBitmapMock);
 
 // Fixed geometry shared by most tests: layerHeightPx=54 with the default
 // 16:9 fallback gives thumbWidthPx=96 (54 * 16/9), and pxPerSec=130 keeps
@@ -60,14 +58,14 @@ function renderFilmstrip(mediaId: string, overrides: Partial<typeof GEOMETRY> = 
 }
 
 beforeEach(() => {
+  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("createImageBitmap", createImageBitmapMock);
   mocks.getFilmstripTile.mockReset();
   mocks.getFilmstripTile.mockResolvedValue({ path: "tile.jpg", widthPx: 96, heightPx: 54 });
 });
 
 afterEach(() => {
   cleanup();
-  vi.restoreAllMocks();
-  vi.useRealTimers();
 });
 
 describe("tileDrawRect", () => {

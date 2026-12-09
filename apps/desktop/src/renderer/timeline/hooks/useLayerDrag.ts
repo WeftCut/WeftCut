@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   moveLayer,
   moveLayers,
@@ -38,6 +38,7 @@ import { foreignCompositionAtPoint } from "../timelineSurfaces";
 import { playheadClockUs } from "../../state/playheadProjection";
 import { useToolStore } from "../../state/toolStore";
 import { useModKeyReading } from "../../modKeyReading";
+import { usePointerGesture } from "../../hooks/usePointerGesture";
 import {
   evaluateTimelinePlacements,
   previewTrackId,
@@ -128,7 +129,9 @@ export function useLayerDrag(opts: {
   onLaneSpawned: (trackId: string) => void;
   onMutated: () => Promise<void>;
 }): {
-  setDrag: (s: DragSeed | null) => void;
+  /// A clip press that may become a move or trim, owned by `pointerId` until
+  /// its release or abandonment.
+  startDrag: (seed: DragSeed, pointerId: number) => void;
   pendingPlacements: PendingLayerPlacement[] | null;
   pendingLayerById: ReadonlyMap<string, LayerSummary>;
   dragLayerById: ReadonlyMap<string, LayerSummary>;
@@ -157,9 +160,10 @@ export function useLayerDrag(opts: {
   // rather than a condition every reader has to remember. Once it arms, the
   // armed half — and only that half — is published to `layerDragStore`.
   const gestureRef = useRef<LayerDragGesture | null>(null);
-  // Mounts the window listeners below, and nothing else. Flipped exactly twice
-  // per gesture, at pointerdown and at release, so it is not an event-rate
-  // write: the pointer handlers read the ref rather than closing over state.
+  // Mounts the arm timer, the Mod reading and the tool watch below, and nothing
+  // else. Flipped exactly twice per gesture, at pointerdown and at release, so
+  // it is not an event-rate write: the pointer handlers read the ref rather
+  // than closing over state.
   const [gestureActive, setGestureActive] = useState(false);
   // Local, not in the store: a placement is written once on commit and cleared
   // once the refreshed project shows the layer where it was promised, never at
@@ -200,7 +204,7 @@ export function useLayerDrag(opts: {
   }, [layerEntryById, pendingPlacements]);
 
   // LANDMINE: memoized on the SUBJECTS reference, never on the whole gesture.
-  // `subjects` is minted once in `setDrag` and every `{ ...state, … }` spread
+  // `subjects` is minted once in `startDrag` and every `{ ...state, … }` spread
   // downstream preserves its identity, so this map keeps one identity for the
   // length of a drag — which is what stops the lanes that receive it as a prop
   // from re-rendering per pointermove. Widen the dep to the `DragState` and
@@ -349,25 +353,38 @@ export function useLayerDrag(opts: {
   );
 
   // One exit for the source gesture: release, Esc/cancel, pointercancel and
-  // Panel teardown all go through the same store + guide cleanup.
-  const finishLayerGesture = useCallback((updateUI = true) => {
+  // Panel teardown all go through the same store + guide cleanup. Guarded on
+  // this Panel's OWN gesture: `end()` clears the one store every Panel shares,
+  // so abandoning a gesture this Panel never had would abandon the neighbour's.
+  const finishLayerGesture = useCallback(() => {
     if (gestureRef.current === null) return;
     gestureRef.current = null;
-    if (updateUI) setGestureActive(false);
+    setGestureActive(false);
     useLayerDragStore.getState().end();
     setTimelineSnapGuide(compositionId, "layer", null);
   }, [compositionId]);
 
-  const setDrag = useCallback(
-    (seed: DragSeed | null) => {
+  const beginGesture = usePointerGesture();
+  // The live session's abort, for the ends that are not the pointer's own: a
+  // tool switch and a Panel that changes composition or unmounts.
+  const abortGestureRef = useRef<(() => void) | null>(null);
+  // The pointer handlers as of the latest render. The session keeps the
+  // handlers it was started with, while these read lanes, zoom and snap targets
+  // that can change under a held pointer.
+  const pointerEndsRef = useRef<{
+    move: (e: PointerEvent) => void;
+    release: (e: PointerEvent) => Promise<void>;
+  } | null>(null);
+
+  const startDrag = useCallback(
+    (seed: DragSeed, pointerId: number) => {
+      // First, so ending a gesture this press replaces cannot clear this one.
+      abortGestureRef.current = beginGesture(pointerId, {
+        move: (e) => pointerEndsRef.current?.move(e),
+        release: (e) => void pointerEndsRef.current?.release(e),
+        cancel: finishLayerGesture,
+      });
       announcedForeignRef.current = null;
-      if (!seed) {
-        // Guarded on this Panel's OWN gesture: `end()` clears the one store
-        // every Panel shares, so abandoning a gesture this Panel never had
-        // would abandon the neighbour's instead.
-        finishLayerGesture();
-        return;
-      }
       // The link override reaches this whole gesture through the seed's own
       // escape flag, folded in ONCE: the subject set, the snapping exclusions
       // and every IPC the commit sends already read `escapeLink`, so nothing
@@ -410,18 +427,13 @@ export function useLayerDrag(opts: {
       };
       setGestureActive(true);
     },
-    [buildDragSubjects, compositionId, finishLayerGesture, orderedTracks],
+    [beginGesture, buildDragSubjects, compositionId, finishLayerGesture, orderedTracks],
   );
 
   // Module state outlives this Panel. A Panel torn down mid-gesture would
-  // otherwise leave a drag published with nobody left to end it; the ref guard
-  // is what keeps a SECOND Panel's unmount from ending the first one's drag.
-  useEffect(
-    () => () => {
-      finishLayerGesture(false);
-    },
-    [finishLayerGesture],
-  );
+  // otherwise leave a drag published with nobody left to end it, and one that
+  // switched composition would carry a drag measured on the old axis.
+  useEffect(() => () => abortGestureRef.current?.(), [compositionId]);
 
   // -------- Layer drag (move / trim) --------
 
@@ -1000,28 +1012,16 @@ export function useLayerDrag(opts: {
     return () => window.clearTimeout(timer);
   }, [evaluatePointer, gestureActive, modKey, showLayerSnapGuide]);
 
+  useLayoutEffect(() => {
+    pointerEndsRef.current = { move: handlePointerMove, release: handlePointerUp };
+  }, [handlePointerMove, handlePointerUp]);
+
+  // A tool switch abandons the drag the way Escape does, so the shared drag
+  // state and magnetic guide are never stranded under the new tool.
   useEffect(() => {
     if (!gestureActive) return;
-    // A lost/cancelled pointer must use the same exit as release and Escape;
-    // otherwise the shared drag state and magnetic guide can remain stranded.
-    // This is intentionally covered by the pointercancel Electron regression.
-    const cancel = () => setDrag(null);
-    const cancelOnEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") cancel();
-    };
-    window.addEventListener("keydown", cancelOnEscape);
-    window.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerup", handlePointerUp);
-    window.addEventListener("pointercancel", cancel);
-    const unsubscribeTool = useToolStore.subscribe(cancel);
-    return () => {
-      unsubscribeTool();
-      window.removeEventListener("keydown", cancelOnEscape);
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerup", handlePointerUp);
-      window.removeEventListener("pointercancel", cancel);
-    };
-  }, [gestureActive, handlePointerMove, handlePointerUp, setDrag]);
+    return useToolStore.subscribe(() => abortGestureRef.current?.());
+  }, [gestureActive]);
 
-  return { setDrag, pendingPlacements, pendingLayerById, dragLayerById };
+  return { startDrag, pendingPlacements, pendingLayerById, dragLayerById };
 }

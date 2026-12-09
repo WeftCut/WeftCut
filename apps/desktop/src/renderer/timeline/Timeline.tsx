@@ -982,7 +982,7 @@ export const Timeline = memo(function Timeline({
   // belongs to the clip block (`LayerBlock` → `useAudioRegionDrag`), and this
   // subscription flips twice per arm, not at event rate.
   const armedRegion = useArmedRegionSelect();
-  const { setDrag, pendingPlacements, pendingLayerById, dragLayerById } =
+  const { startDrag, pendingPlacements, pendingLayerById, dragLayerById } =
     useLayerDrag({
       compositionId,
       tracks,
@@ -2027,7 +2027,7 @@ export const Timeline = memo(function Timeline({
                     onBladeSplit={splitFromClientX}
                     onBladePreview={updateBladePreview}
                     onSelectFromClick={selectFromClick}
-                    onDragStart={(state) => setDrag(state)}
+                    onDragStart={startDrag}
                     onContextMenu={onContextMenu}
                     onChipContextMenu={onChipContextMenu}
                     onGapContextMenu={onGapContextMenu}

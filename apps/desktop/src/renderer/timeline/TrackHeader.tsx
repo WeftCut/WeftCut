@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { tryMutate } from "../errors/tryMutate";
 import { ChevronDown, ChevronRight, Eye, EyeOff, GripVertical, Lock, LockOpen, Music } from "lucide-react";
@@ -10,6 +10,7 @@ import { useComposition } from "../state/projectStore";
 import { trackHeaderControls } from "./geometry";
 import { beginTrackRename, endRename, useEditingTrackId } from "./renameStore";
 import { TrackContextMenu } from "./TrackContextMenu";
+import { useCloseOnAnchorMove } from "./contextMenuAnchor";
 import type { TrackMove } from "./trackReorder";
 import { AppIcon } from "@/components/AppIcon";
 
@@ -87,7 +88,7 @@ export function TrackHeader({ compositionId, track, height, isRevealed, isExpand
 
   const isEditing = useEditingTrackId() === track.id;
   const [draft, setDraft] = useState("");
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; anchor: HTMLElement } | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     if (!isEditing) return;
@@ -99,14 +100,11 @@ export function TrackHeader({ compositionId, track, height, isRevealed, isExpand
     inputRef.current?.select();
   }, [isEditing, track.id, track.label]);
 
-  // Close the menu when the timeline scrolls under it — same reason the layer
-  // menu does it: the popup is anchored to fixed cursor coordinates.
-  useEffect(() => {
-    if (menu === null) return;
-    const onScroll = () => setMenu(null);
-    window.addEventListener("scroll", onScroll, true);
-    return () => window.removeEventListener("scroll", onScroll, true);
-  }, [menu]);
+  // Close the menu when the header moves under it: the popup is anchored to
+  // fixed cursor coordinates. Movement, not any scroll event — see
+  // `useCloseOnAnchorMove` for the one its own opening fires.
+  const closeMenu = useCallback(() => setMenu(null), []);
+  useCloseOnAnchorMove(menu?.anchor ?? null, closeMenu);
 
   const commitRename = () => {
     const next = draft.trim();
@@ -134,7 +132,7 @@ export function TrackHeader({ compositionId, track, height, isRevealed, isExpand
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        setMenu({ x: e.clientX, y: e.clientY });
+        setMenu({ x: e.clientX, y: e.clientY, anchor: e.currentTarget });
       }}
     >
       {ordering && (

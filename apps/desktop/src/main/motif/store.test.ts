@@ -6,6 +6,7 @@ import { UserMotifStore, versionDirName, type Trash } from "./store";
 import { composeMotifHtml, type Manifest } from "../../shared/motifs/catalog";
 import { packageContentHash } from "./contentHash";
 import { readMotifDirectory, type MotifFile } from "./packageFiles";
+import { tempDir } from "../testing/tempDir";
 
 let root: string;
 /** Whether the temp volume keeps two names that differ only in case apart
@@ -104,7 +105,7 @@ describe("UserMotifStore versions", () => {
 
 describe("UserMotifStore delete", () => {
   function trashing(fail = false) {
-    const bin = mkdtempSync(path.join(tmpdir(), "motif-trash-"));
+    const bin = tempDir("motif-trash-");
     const trashed: string[] = [];
     const trash: Trash = async (target) => {
       if (fail) throw new Error("the trash is unavailable");
@@ -126,7 +127,6 @@ describe("UserMotifStore delete", () => {
     expect(s.installedManifest("foo")).toBeNull();
     expect(existsSync(path.join(root, "drafts", "foo", "index.html"))).toBe(true);
     expect(readdirSync(path.join(bin, "1")).sort()).toEqual(["v1", "v2"]);
-    rmSync(bin, { recursive: true, force: true });
   });
 
   it("leaves the Motif installed and throws when the trash refuses", async () => {

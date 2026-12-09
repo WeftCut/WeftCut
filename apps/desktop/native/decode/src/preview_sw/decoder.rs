@@ -580,9 +580,12 @@ pub struct SwVideoStream {
     /// Video stream's `(numerator, denominator)`, captured at `open`. Needed by
     /// `ticks_to_source_us` and by `seek`'s target-us -> stream-timestamp math.
     pub time_base: (i32, i32),
-    /// Container's first-packet PTS (source-normalized microseconds), so
-    /// `ticks_to_source_us` reports source t=0 at the visible start rather than at
-    /// the container's internal PTS origin.
+    /// Container's first-packet PTS in stream ticks (0 when unknown): the
+    /// origin `ticks_to_source_us` measures every frame from, so source t=0 is
+    /// the visible start rather than the container's internal PTS origin.
+    pub start_ticks: i64,
+    /// `start_ticks` truncated to microseconds, for `seek`'s target-us ->
+    /// stream-timestamp math (see `source_us_to_ticks_floor`).
     pub start_pts_us: i64,
     /// Stream color metadata, read once at `open` (stable for the whole stream).
     pub color: SwColorTags,
@@ -684,14 +687,12 @@ impl SwVideoStream {
             stream.time_base().denominator(),
         );
         // `start_time()` is the container's first-packet PTS in stream time_base
-        // units (AV_NOPTS_VALUE if unknown); convert to source-normalized us so
-        // `ticks_to_source_us` reports t=0 at the visible start. Fall back to 0.
-        let start_time_raw = stream.start_time();
-        let start_pts_us = if start_time_raw != ffs::AV_NOPTS_VALUE {
-            ticks_to_us(start_time_raw, time_base)
-        } else {
-            0
+        // units (AV_NOPTS_VALUE if unknown). Fall back to 0.
+        let start_ticks = match stream.start_time() {
+            ffs::AV_NOPTS_VALUE => 0,
+            ticks => ticks,
         };
+        let start_pts_us = ticks_to_us(start_ticks, time_base);
 
         let mut codec_ctx =
             ffmpeg_next::codec::context::Context::from_parameters(stream.parameters())
@@ -761,6 +762,7 @@ impl SwVideoStream {
             out_width,
             out_height,
             time_base,
+            start_ticks,
             start_pts_us,
             color,
             thread_count,
@@ -819,7 +821,7 @@ impl SwVideoStream {
                 let Some(pts) = self.clock.stamp(&self.frame) else {
                     continue;
                 };
-                let pts_us = ticks_to_source_us(pts, self.time_base, self.start_pts_us);
+                let pts_us = ticks_to_source_us(pts, self.time_base, self.start_ticks);
                 let dur_us =
                     ticks_to_us(unsafe { (*self.frame.as_ptr()).duration }, self.time_base);
                 // Decode is never skipped — long-GOP reference state remains
@@ -1279,6 +1281,16 @@ pub(crate) const PS_25: &str = concat!(
 pub(crate) const PS_H264_25: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/tiny_h264_25.mpg"
+);
+
+/// 30 fps H.264 in MPEG-TS whose 90 kHz start, 126007 ticks, sits 7/9 of the
+/// way into a microsecond: `ffmpeg -f lavfi -i
+/// testsrc2=size=64x48:rate=30:duration=1 -c:v libx264 -pix_fmt yuv420p -g 30
+/// -bf 0 -output_ts_offset 0.0000778 -f mpegts`.
+#[cfg(test)]
+pub(crate) const TS_30_LATE_START: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/tiny_h264_30_90k.ts"
 );
 
 /// Every frame of `path` as `(pts, dur)`, read from the open with no seek: the
@@ -2414,6 +2426,26 @@ mod tests {
                 at.is_some_and(|i| frames[i..].starts_with(&walk)),
                 "the walk to {t}: {walk:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_90khz_stream_starting_late_in_its_microsecond_shows_each_frame_at_its_own_grid_time() {
+        let path = super::TS_30_LATE_START;
+        let s = SwVideoStream::open(path).unwrap();
+        assert_eq!(s.time_base, (1, 90_000));
+        assert!(
+            s.start_ticks % 9 >= 6,
+            "the fixture's start, {} ticks, must sit 2/3 or more into its microsecond",
+            s.start_ticks
+        );
+        let frames = super::read_through(path);
+        assert_eq!(frames.len(), 30);
+        // Each lane shows the last frame at or before the time it is asked for.
+        for k in 0..frames.len() {
+            let t_us = crate::media_time::grid_us(k as i64, (30, 1));
+            let shown = frames.iter().rposition(|&(p, _)| p <= t_us);
+            assert_eq!(shown, Some(k), "grid {t_us} µs; frames: {frames:?}");
         }
     }
 

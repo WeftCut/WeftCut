@@ -203,3 +203,90 @@ test('MCP export reconnects, reports the actual renamed file, and retries public
     await app.close();
   }
 });
+
+// ADR 0192 §2/§4: a hardware encoder failure offers the agent this job again
+// on software, and the offered call runs. The hardware encoder is the E2E
+// build's failing stand-in (export-software-retry.spec.ts).
+test('MCP: a failed hardware encode offers its from_job_id software rerun, and that call exports', async () => {
+  test.setTimeout(180_000);
+  const { app, page } = await launchApp({ env: { WEFTCUT_E2E_FAILING_HARDWARE_ENCODER: '1' } });
+  let client: Client | undefined;
+  try {
+    const info = await page.evaluate(() => window.api.mcp.getInfo()) as McpInfoView;
+    client = new Client({ name: 'software-rerun-e2e', version: '1' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(info.url), { requestInit: { headers: { Authorization: `Bearer ${info.bearer_token}` } } }));
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const result = await client!.callTool({ name, arguments: args });
+      expect(result.isError, JSON.stringify(result)).toBeFalsy();
+      return result.structuredContent as Record<string, any>;
+    };
+    await call('create_project', { parent_folder: tmpDir('weftcut-mcp-rerun-project-'), name: 'MCP rerun', width: 640, height: 360, fps_num: 30, fps_den: 1 });
+    const trackId = await invokeCmd<string>(page, 'add_track', {});
+    await invokeCmd(page, 'add_color_layer', { trackId, color: { r: 0, g: 1, b: 0, a: 1 }, tStartUs: 0, durationUs: 1_000_000 });
+    const output = path.join(tmpDir('weftcut-mcp-rerun-output-'), 'rerun.mp4');
+    const first = await call('start_export', { request_id: 'hardware', output_path: output, settings: { encoder_engine: 'native', include_audio: false } });
+    const ended = (job_id: string) => expect.poll(async () => (await call('get_export_status', { job_id, wait_s: 10 })).job.state, { timeout: 120_000 })
+      .toMatch(/^(completed|failed|cancelled)$/);
+    await ended(first.job_id);
+    const failed = (await call('get_export_status', { job_id: first.job_id })).job;
+    expect(failed).toMatchObject({ state: 'failed', error: { error: 'EncoderFailed', encoder: { engine: 'native', hardware: true } } });
+    const rerun = failed.error.options.find((o: { action: string; args?: { from_job_id?: string } }) => o.action === 'call' && o.args?.from_job_id);
+    expect(rerun).toEqual({ action: 'call', tool: 'start_export', args: { from_job_id: first.job_id, settings: { hw_accel: 'software' } } });
+    expect(failed.error.message).toContain(`from_job_id ${first.job_id}`);
+    const second = await call(rerun.tool, { ...rerun.args, request_id: 'software' });
+    await ended(second.job_id);
+    const done = (await call('get_export_status', { job_id: second.job_id })).job;
+    expect(done).toMatchObject({ state: 'completed', output_path: output, settings: { hw_accel: 'software' }, encoder: { hardware: false } });
+    expect(statSync(output).size).toBeGreaterThan(100);
+  } finally {
+    await client?.close();
+    await app.close();
+  }
+});
+
+// ADR 0192 F12: a Motif frame the export cannot render fails the job naming
+// the Motif, its clip, the frame's time and the Motif's code, and offers the
+// Motif to look at and the job once more. Main's capture handler is the
+// stand-in: it refuses every capture as `content`, as a Motif whose script
+// throws does. Nothing is captured, so nothing is stored for the export to read.
+test('MCP: a Motif frame that cannot render fails the job naming its Motif, clip and time', async () => {
+  test.setTimeout(180_000);
+  const { app, page } = await launchApp();
+  let client: Client | undefined;
+  try {
+    const info = await page.evaluate(() => window.api.mcp.getInfo()) as McpInfoView;
+    client = new Client({ name: 'motif-frame-fault-e2e', version: '1' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(info.url), { requestInit: { headers: { Authorization: `Bearer ${info.bearer_token}` } } }));
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const result = await client!.callTool({ name, arguments: args });
+      expect(result.isError, JSON.stringify(result)).toBeFalsy();
+      return result.structuredContent as Record<string, any>;
+    };
+    await call('create_project', { parent_folder: tmpDir('weftcut-mcp-motif-fault-project-'), name: 'MCP Motif fault', width: 640, height: 360, fps_num: 30, fps_den: 1 });
+    await app.evaluate(({ ipcMain }) => {
+      const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, unknown> })._invokeHandlers;
+      if (!handlers.has('motif:capture')) throw new Error('motif:capture has no handler');
+      handlers.set('motif:capture', async () => { throw new Error('[motif:content] e2e stand-in: frame(t) threw'); });
+    });
+    await call('add_layers', { layers: [{ t_start_us: 0, t_end_us: 1_000_000, content: { kind: 'motif', motif_id: 'countdown' } }] });
+    const tracks = JSON.parse(((await client.readResource({ uri: 'project://tracks' })).contents[0] as { text: string }).text) as Array<{ layers: Array<{ layer_id: string; kind: string }> }>;
+    const layerId = tracks.flatMap(t => t.layers).find(l => l.kind === 'Motif')!.layer_id;
+    const output = path.join(tmpDir('weftcut-mcp-motif-fault-output-'), 'motif.mp4');
+    const started = await call('start_export', { request_id: 'motif-fault', output_path: output, settings: { include_audio: false } });
+    await expect.poll(async () => (await call('get_export_status', { job_id: started.job_id, wait_s: 10 })).job.state, { timeout: 120_000 })
+      .toMatch(/^(completed|failed|cancelled)$/);
+    const failed = (await call('get_export_status', { job_id: started.job_id })).job;
+    expect(failed).toMatchObject({ state: 'failed', error: { error: 'MotifFrameFailed', motif_id: 'countdown', layer_id: layerId, cause: 'content' } });
+    // The time names a frame of the clip.
+    expect(failed.error.t_us).toBeGreaterThanOrEqual(0);
+    expect(failed.error.t_us).toBeLessThan(1_000_000);
+    expect(failed.error.options).toEqual(expect.arrayContaining([
+      { action: 'call', tool: 'read_motif', args: { motif_id: 'countdown' } },
+      { action: 'call', tool: 'start_export', args: { from_job_id: started.job_id } },
+    ]));
+    expect(failed.error.message).toContain(`from_job_id ${started.job_id}`);
+  } finally {
+    await client?.close();
+    await app.close();
+  }
+});

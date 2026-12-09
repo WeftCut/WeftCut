@@ -4,7 +4,8 @@ export function createExportFinalization(deps: {
   mux: () => Promise<void>;
   cleanup: () => Promise<void>;
   onRunning: () => void;
-  onFailure: (detail: string) => void;
+  /** The mux or publication rejection, as it was raised. */
+  onFailure: (error: unknown) => void;
   onComplete: () => void;
 }) {
   let busy = false;
@@ -28,7 +29,7 @@ export function createExportFinalization(deps: {
         await cleanup();
         if (!discarded) deps.onComplete();
       } catch (error) {
-        if (!discarded) deps.onFailure(error instanceof Error ? error.message : String(error));
+        if (!discarded) deps.onFailure(error);
       } finally {
         busy = false;
         try { if (discarded) await cleanup(); } finally { resolve(); }

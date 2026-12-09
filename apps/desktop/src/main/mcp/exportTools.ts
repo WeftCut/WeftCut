@@ -1,6 +1,7 @@
 import { EXPORT_SETTINGS_SCHEMA } from '../../shared/exportValidation';
 import type { McpErrorCode, McpToolErrorJson } from "../state/mcp-commands";
 import { describeFault } from "./faultText";
+import { faultMessage, faultOptions, faultRefusalCode, isExportFault } from '../../shared/exportFault';
 import { exportWire } from '../../shared/exportJob';
 import type { CatalogTool } from './mcpCatalog';
 import { EXPORT_PRESET_NAME_LIMIT } from '../../shared/export-presets';
@@ -16,7 +17,7 @@ const HELP: Record<string, string> = {
   encoderEngine: 'Auto: native, or WebCodecs without WebGL.', decodeEngine: 'Source decoding engine for this job.',
   bitDepth: 'Output bit depth. Delivery-codec 10-bit needs explicit experimental opt-in.', container: 'Video container; audio-only uses m4a or mka.',
   audio: 'Audio settings overrides.', include: 'Include audio; must agree with include_audio if both are set.', bitrate: 'Audio bitrate in bits/second.',
-  sampleRate: 'Audio sample rate in Hz; null follows composition.', channels: 'Audio channels, mono or stereo; null follows composition.',
+  sampleRate: 'Audio sample rate in Hz; null follows composition, or 48000 when the codec cannot encode its rate.', channels: 'Audio channels, mono or stereo; null follows composition.',
 };
 function exportSettingsSchema(): Record<string, unknown> {
   const visit = (schema: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(schema).map(([k, v]) =>
@@ -52,7 +53,7 @@ export const EXPORT_PRESET_TOOLS = new Set(EXPORT_PRESET_TOOL_DEFS.map(d => d.na
 export const EXPORT_TOOL_DEFS = [
   ...EXPORT_PRESET_TOOL_DEFS,
   definition('get_export_options', 'Read effective export settings and composition limits. Optional preset_id previews that preset without changing project settings; otherwise uses saved project settings, then the global default.', schema({ preset_id: presetId }), true, true),
-  definition('start_export', 'Start an asynchronous export. Use one request_id per intent; reuse it when reconnecting. Settings, path, extension and an on_conflict: fail collision are refused before a job exists. get_export_status { wait_s } reports the actual completed path.', schema({
+  definition('start_export', 'Start an asynchronous export. Use one request_id per intent; reuse it when reconnecting. Settings, path, extension and an on_conflict: fail collision are refused before a job exists. from_job_id reruns a finished job; fields sent override it. get_export_status { wait_s } reports the actual completed path.', schema({
     request_id: { ...id, maxLength: 200, description: 'Unique export intent id. Reuse with identical arguments after reconnecting.' },
     output_path: { ...id, description: 'Absolute candidate file path in an existing folder or the project output/. Its extension must match the container (.mp4, .mov, .mkv; audio-only .m4a, Opus .mka): get_export_options reports it as extension. Omit for project/output/project-name.ext.' },
     on_conflict: { enum: ['rename', 'fail'], description: 'Default rename adds a number. Fail requires the exact name. Neither overwrites.' },
@@ -60,6 +61,7 @@ export const EXPORT_TOOL_DEFS = [
     settings: { ...exportSettingsSchema(), description: 'Partial per-job overrides, applied after preset_id. Without preset_id, uses saved project settings then the global default. Does not change the preset or saved project settings.' },
     range: { ...schema({ t_start_us: { type: 'integer', minimum: 0, description: 'Inclusive start, timeline µs.' }, t_end_us: { type: 'integer', minimum: 1, description: 'Exclusive end, timeline µs.' } }, ['t_start_us', 't_end_us']), description: 'Span inside the root composition, snapped to its frame grid. Omit for the whole composition.' },
     allow_experimental_10bit: { type: 'boolean', description: 'Explicit opt-in for experimental HEVC/AV1 10-bit export.' },
+    from_job_id: { ...id, description: 'Finished job whose settings, range, output_path and on_conflict this export starts from. Needs a new request_id.' },
   }), false, false),
   definition('render_frames', 'See the root composition as export renders it (footage, Motifs, text, captions and Groups composited) as JPEGs. Pass t_us, or layer_ids to judge beats over their whole span: each is sampled settled, in the middle, in its exit, and just after every cut or shot change under it. Returns one labelled contact sheet (default) or one image per frame, plus each time and why it was taken. Read-only; refused while an export runs, or (RendererCannotDraw) for frames with effects, crops or transitions the host cannot draw; without: ["effects"] skips effects. Seconds per frame.', schema({
     t_us: { type: 'array', items: { type: 'integer', minimum: 0 }, minItems: 1, maxItems: 24, description: 'Timeline times in µs.' },
@@ -85,6 +87,8 @@ const EXPORT_REFUSALS: Record<string, { code: McpErrorCode; error: string; next?
   job_not_found: { code: 'invalid_params', error: 'ExportJobNotFound', next: 'get_export_status without job_id reports the current job' },
   output_conflict: { code: 'invalid_params', error: 'PathExists', next: "send another output_path, or on_conflict 'rename' to add a number" },
   output_parent_missing: { code: 'invalid_params', error: 'PathNotFound', next: 'create the folder first or choose another output_path' },
+  // The native refusal names the folder and says to choose another.
+  output_unavailable: { code: 'invalid_params', error: 'OutputUnavailable' },
   request_id_conflict: { code: 'invalid_params', error: 'RequestIdConflict', next: 'reuse a request_id only with the same arguments; send a new one for a new export' },
   export_busy: { code: 'invalid_request', error: 'ExportBusy', next: 'get_export_status reports its progress; wait for it to finish, or cancel_export it' },
   export_active: { code: 'invalid_request', error: 'ExportBusy', next: 'get_export_status reports its progress; retry when it is terminal' },
@@ -96,12 +100,15 @@ const EXPORT_REFUSALS: Record<string, { code: McpErrorCode; error: string; next?
   render_timeout: { code: 'internal', error: 'RenderTimeout', next: 'retry with fewer t_us or a smaller width' },
   render_failed: { code: 'internal', error: 'RenderFailed' },
   renderer_cannot_draw: { code: 'invalid_request', error: 'RendererCannotDraw' },
-  motif_unavailable: { code: 'invalid_request', error: 'MotifUnavailable', next: 'project://session lists why; restore the folder under Motifs/, fix its files, ask the user to trust the project for an untrusted one (File > Trust this project), or remove the layers using it' },
   export_unavailable: { code: 'internal', error: 'ExportUnavailable' },
 }
 export function exportRefusal(e: { code: string; message: string; data?: unknown }): McpToolErrorJson {
   const known = EXPORT_REFUSALS[e.code]
-  // A typed refusal names its own variant in its data and is passed on whole.
+  // An export fault refuses with its kind's code, words and options
+  // (`exportFaultError`); `render_frames` words its `RendererCannotDraw` for
+  // itself and keeps them.
+  if (isExportFault(e.data) && e.code !== 'renderer_cannot_draw') return { code: faultRefusalCode(e.data), message: faultMessage(e.data), data: { ...e.data, options: faultOptions(e.data) } }
+  // Any other typed refusal names its own variant in its data and is passed on whole.
   const typed = e.data !== null && typeof e.data === 'object' && typeof (e.data as { error?: unknown }).error === 'string'
   if (typed && known) return { code: known.code, message: e.message, data: e.data }
   // A render that failed for a reason with its own family (the admission

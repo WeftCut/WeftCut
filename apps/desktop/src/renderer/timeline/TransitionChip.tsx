@@ -1,5 +1,3 @@
-import { sourceOut, layerRateNumber } from '../layerTiming';
-import { approximateTime } from '../timeMapping';
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeftRight } from "lucide-react";
@@ -14,7 +12,7 @@ import {
   transitionLeftEdgeDragArgs,
   transitionRightEdgeClampUs,
   transitionRightEdgeDragArgs,
-  transitionTailHandleUs,
+  layerTailHandleUs,
   type TrackTransitionChip,
   type TransitionResizeArgs,
 } from "./transitions";
@@ -124,11 +122,7 @@ export function TransitionChip({
       // (overlap === duration); the clamp inputs are summary spans only.
       const aEndUs = chip.endUs;
       const bStartUs = chip.startUs;
-      const tailUs = transitionTailHandleUs(
-        fromParams.kind,
-        isMediaBearing ? approximateTime(sourceOut(chip.fromLayer)) : 0,
-        fromMedia?.duration_us,
-      ) / layerRateNumber(fromParams);
+      const tailUs = layerTailHandleUs(chip.fromLayer, () => fromMedia?.duration_us);
       const initialUs = edge === "left" ? bStartUs : aEndUs;
       let lastUs = initialUs;
       const onMove = (me: PointerEvent) => {

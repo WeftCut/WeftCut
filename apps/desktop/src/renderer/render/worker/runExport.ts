@@ -29,6 +29,7 @@ import { exportFrameCount } from "./frameGrid";
 import { resolveSourceColor, type SourceColor } from "../decoder/ffprobeColorSpace";
 import { hwExportDecodeAllowed, takesTenBitLane, type ExportDecodeRouting } from "../exportDecodeRouting";
 import type { SinkPixFmt } from "../../../shared/export-resources";
+import { ExportFaultError } from "../../../shared/exportFaultError";
 import type {
   ExportEvent,
   ExportProjectSnapshot,
@@ -409,7 +410,7 @@ export async function runExport(init: RunExportInit): Promise<RunExportResult> {
         resolve({ framesEncoded, totalFrames });
       } else if (ev.type === "error") {
         cleanup();
-        reject(new Error(ev.message));
+        reject(ev.fault ? new ExportFaultError(ev.fault) : new Error(ev.message));
       } else if (ev.type === "nd:open") {
         // Native export-decode: open the session in main and hand its port to
         // the Worker, which talks to the session directly from then on. An

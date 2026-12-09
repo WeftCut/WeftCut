@@ -90,6 +90,7 @@ describe('update_layer_params advertises one variant per kind, from the table th
         if (k === 'graphic_role') probe[k] = 'title'
         if (k === 'intro') probe[k] = 'FadeIn'
         if (k === 'outro') probe[k] = 'FadeOut'
+        if (k === 'media_id') probe[k] = '00000000-0000-7000-8000-000000000001'
         expect(() => parseLayerParamsPatch(probe), `${kind}.${k}`).not.toThrow()
       }
     }

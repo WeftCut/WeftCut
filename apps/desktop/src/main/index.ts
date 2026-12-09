@@ -124,13 +124,16 @@ import { MODEL_EVENTS, isCloudBackend, speechModelLanguages, type ModelUseReques
 import { stalledEncoderLimitMs } from './exportE2EStall.js'
 
 const require_ = createRequire(import.meta.url)
-const { Backend, jobsConfigureQuickProxies } = require_('@weftcut/core') as typeof import('@weftcut/core')
+const { Backend, jobsConfigureQuickProxies, guardProcess, releaseProcess } = require_('@weftcut/core') as typeof import('@weftcut/core')
 
 let backend: import('@weftcut/core').Backend | null = null
 // E2E builds only (exportE2EStall.ts). A production build folds the flag to
 // '0', so this is null and the native sink never sees the stand-in request.
 const e2eStalledEncoderMs = process.env.WEFTCUT_E2E_BUILD === '1'
   ? stalledEncoderLimitMs(process.env.WEFTCUT_E2E_STALLED_ENCODER_MS) : null
+// E2E builds only: a hardware encoder that fails, for the software retry
+// (`e2e_failing_hardware_encoder` in native/src/export/videosink.rs).
+const e2eFailingHardwareEncoder = process.env.WEFTCUT_E2E_BUILD === '1' && process.env.WEFTCUT_E2E_FAILING_HARDWARE_ENCODER === '1'
 let mainWindow: BrowserWindow | null = null
 let layoutTheme = DEFAULT_LAYOUT_THEME
 // The one read of WEFTCUT_MOTIF_TUNING (docs/motifs.md#tuning). Every Motif
@@ -1761,6 +1764,8 @@ void app.whenReady().then(async () => {
       return { generation, root: generation === null ? null : wsCache }
     },
     reportMiss: (hash, frame) => currentMotifStore().reportMiss(hash, frame),
+    guard: guardProcess,
+    release: releaseProcess,
     log: line => console.warn(line),
   })
   const reader = motifReader
@@ -1884,12 +1889,13 @@ void app.whenReady().then(async () => {
     if (channel === IMPORT_DIAGNOSTIC_MILESTONE) { importDiagnostics?.milestone(args); return null }
     if (['export_begin','export_cancel','export_prepare_output','export_publish_output'].includes(channel)) throw new Error('Native export lifecycle is main-owned');
     if (channel === 'export_video_sink_start') {
-      // The stand-in encoder is main's to request, never the renderer's.
-      const { finalizationToken, finalizationId: _id, finalization_id: _alias, e2eStalledEncoderMs: _stall, ...rest } = args?.args ?? {};
+      // The stand-in encoders are main's to request, never the renderer's.
+      const { finalizationToken, finalizationId: _id, finalization_id: _alias, e2eStalledEncoderMs: _stall, e2eFailingHardwareEncoder: _failing, ...rest } = args?.args ?? {};
       const parent = resolveExportFinalization(_e.sender.id, finalizationToken);
       if (parent === undefined) throw new Error('The video sink needs an admitted export plan');
       args = { ...args, args: { ...rest, finalizationId: parent,
-        ...(e2eStalledEncoderMs === null ? {} : { e2eStalledEncoderMs }) } };
+        ...(e2eStalledEncoderMs === null ? {} : { e2eStalledEncoderMs }),
+        ...(e2eFailingHardwareEncoder ? { e2eFailingHardwareEncoder } : {}) } };
     }
     if (channel === 'mux_export') {
       // Never accept a renderer-supplied native lease number (including the
@@ -3151,7 +3157,7 @@ function confirmQuit(): Promise<boolean> {
     if (exporting) {
       const result = await dialog.showMessageBox({type:'question',
         message:zh ? '导出尚未完成，是否取消并退出？' : 'An export is unfinished. Cancel it and quit?',
-        detail:zh ? '等待重试的导出也会被丢弃。退出前将等待清理完成。' : 'Pending export results will be discarded. Cleanup must finish before quitting.',
+        detail:zh ? '等待重试的导出也会被丢弃。' : 'Pending export results will be discarded.',
         buttons:zh ? ['留在应用','取消导出并退出'] : ['Stay','Cancel export and quit'], defaultId:0,cancelId:0});
       if (result.response !== 1) return false;
     }
@@ -3165,6 +3171,7 @@ function confirmQuit(): Promise<boolean> {
     // Native children (ffmpeg, the engines) are reaped per job, not left to
     // the process exit.
     computeJobs?.cancelAll();
+    // Bounded: an export whose cancel never settles is abandoned, not waited on.
     if (exporting) await jobs!.drainForQuit();
     return true;
   })().finally(() => { quitPrompt = undefined; });

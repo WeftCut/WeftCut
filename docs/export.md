@@ -59,7 +59,9 @@ reset; a `webcodecs` encoder pin with an intermediate or 10-bit falls back to
 because preview stays 8-bit SDR; MCP must pass `allow_experimental_10bit`.
 AAC muxes into any container; Opus only into `mkv` (Opus-in-MP4/MOV playback
 is unreliable in Chromium). Audio-only output is `.m4a` (AAC) or `.mka` (Opus).
-Audio `sampleRate`/`channels` of `null` follow the composition.
+Audio `sampleRate`/`channels` of `null` follow the composition; a
+composition rate the audio codec cannot encode is written at 48 kHz
+([audio](audio.md), `target_sample_rate`).
 
 The packaged ffmpeg sidecar must carry every encoder export can select on its
 OS, or packaging fails, naming the missing ones
@@ -124,7 +126,10 @@ re-encodes (the native sink already applied codec tags such as `hvc1`). The
 audio input is omitted when no audio file exists, unless the run produced
 audio (`audioRequired`), which is then an error rather than a silent
 video-only file. Mux takes its CPU slot through the finalization reservation
-(`resources::continue_finalization`, 15 s wait).
+(`resources::continue_finalization`): it waits, with no deadline, ahead of
+every fresh claim for as long as a running derivative holds the slot; the
+panel reads queued and names what it waits behind, and a cancel ends the
+wait.
 
 Publication (`export/publication.rs`) moves the complete staging file to the
 destination in the same directory. With overwrite it renames over the target;
@@ -147,15 +152,75 @@ editor teardown releases the reservation and deletes the intermediates
 
 ## Failure messages
 
-A failed export's panel leads with a summary and keeps the raw error under
-**Technical details**. A resource refusal (`resource-capacity-exceeded`)
-says what to wait for or which Performance setting to raise. A stalled
-encoder, an ffmpeg child its progress watchdog stopped (`ffmpeg-stalled`;
-[architecture.md](architecture.md#3-ffmpeg-never-composites)), reads "The
+Every failure point names its failure as an export fault (ADR 0192,
+`shared/exportFault.ts`): a kind from one closed set (`NoMaterial`,
+`RendererCannotDraw`, `EncoderUnavailable`, `EncoderFailed`,
+`MediaUnreadable`, `AudioEffectFailed`, `ResourceBusy`, … or
+`ExportFailed`), the ids it is about, and the lower layer's own words as
+`detail`. The text tags native errors carry (`[export-fault] {json}`,
+`resource-capacity-exceeded`, `ffmpeg-stalled`) are read into a kind where
+they enter TypeScript (`decodeExportFault`); every other native failure is
+`ExportFailed`. A Motif frame the export cannot read fails where the frame is
+read (`render/worker/motifStream.ts`) as `MotifFrameFailed`, naming the
+Motif (`motif_id`), its layer's own id (`layer_id`, not its path inside a
+Group), the frame's root timeline time (`t_us`) and the Motif failure code
+(`cause`, [motifs.md](motifs.md#failure-codes)). A read that fails without a
+Motif code is `ExportFailed`, and a `capacity` refusal stays the resource
+kind of the admission that refused it.
+
+Native code classifies its own failures where the typed error still exists
+(`native/src/export/fault.rs`) and sends them as `[export-fault] {json}`:
+
+| Failure point | Kind |
+| --- | --- |
+| Sink start: the encoder registry found no adapter, or refused the request | `EncoderUnavailable` with `acceleration` and every adapter tried (`attempts`) |
+| Sink start, frame write, finish; the audio encode tail; the watchdog stopping either | `EncoderFailed`, naming the encoder the plan chose and whether it is hardware; `stage` is `start` (no frame taken yet), `encode`, `finish` or `stalled` |
+| Any of those, or the mux, when the child's output volume has under `DISK_FULL_FLOOR_BYTES` (64 MiB) free | `DiskFull`, measured at the failure, before `EncoderFailed`: a full disk never reads as an encoder failure |
+| Folder check (`prepare`) and publication: permission denied, read-only, a missing folder, a name the file system cannot hold, a folder that takes neither a hard link nor a no-replace rename | `DestinationRefused` naming the user's file (`permission`, `not_a_folder`, `name_too_long`, `no_atomic_publish`); a full volume there is `DiskFull` |
+
+A mux failure on a volume with room, and anything else without a kind, stays
+plain text and reads `ExportFailed`. The sink's start answers the encoder it
+runs, and the job record names it as `encoder`.
+
+Media is checked twice. Before a job exists, `plan()` (`main/exportJobs.ts`)
+settles the original file of every item the export reads (`poolFiles`, ADR
+0153): video and image layers drawn in the range when video is exported, and
+audio layers heard in it when audio is (unmuted, in a role the mix plays),
+Groups entered through their windows. A file that is gone or holds other bytes
+refuses the export as `MediaUnavailable`, naming each item, its state and the
+layers using it; a proxy or conformed copy does not stand in for it. During
+the render, a source whose decoder will not open, or an image the range
+draws that did not load, fails the export as `MediaUnreadable` at stage
+`decode`, naming the item (`render/exportMediaFaults.ts`). The export never
+draws such an image as nothing, as preview does.
+
+A failed export's panel leads with a summary. **Technical details** holds one
+sentence for the kind in the UI language, then `detail`. A resource refusal
+(`ResourceBusy`, `ResourceBudget`) says what to wait for or which
+Performance setting to raise. A stalled encoder (`EncoderFailed` at stage
+`stalled`: an ffmpeg child its progress watchdog stopped;
+[architecture.md](architecture.md#3-ffmpeg-never-composites)) reads "The
 encoder stopped responding" and suggests exporting again with **Video
 encoder** set to **Software** on the Video tab; when only finishing can be
 retried, the retry hint replaces that suggestion. Anything else gets the
 generic hint.
+
+When a hardware encoder failed (`EncoderFailed` with `encoder.hardware`,
+under `hw_accel: auto`, at any stage, `stalled` included), the panel also
+offers **Retry with software encoding** (ADR 0192 §4). It starts one new job
+through `export_job_start { from_job_id, settings: { hwAccel: "software" } }`:
+the failed job's settings, range, path and overwrite consent on the software
+encoder, and the panel follows that job. It retries this export only: nothing
+is written to `export.json` or a preset, and the next `auto` export probes
+hardware again, since the failed encode withdrew its cached choice and a
+software request resolves its own cache key. A software, WebCodecs or
+unknown encoder, `EncoderUnavailable`, `DiskFull` and a finishing retry never
+show it.
+
+The agent reads the same fault in the job's `error`, written by main
+(`recordError`, `main/exportJobs.ts`): an English `message` whatever the
+UI language, and `options[]` naming the calls that fix it
+([mcp.md](mcp.md)).
 
 ## Export jobs (UI and MCP)
 
@@ -168,15 +233,31 @@ frozen while a job is active or awaiting retry (ADR 0111).
   suggestion, adopted only on click. MCP `on_conflict` is `rename` (default,
   numbered name) or `fail`; MCP never overwrites. Renaming during retry keeps
   the directory and extension and clears that job's overwrite consent.
+- **File names.** A name longer than its file system holds (255 bytes of
+  UTF-8; 255 UTF-16 units on Windows), and under `rename` one with no room
+  left for the ` (N)` a rename adds, is refused before rendering, as is a
+  retry's new filename. A default name from a long project name is shortened
+  to fit.
 - **MCP tools.** `get_export_options`, `start_export`, `get_export_status`,
   `retry_export`, `cancel_export`. A repeated `request_id` with identical
   arguments returns the same job; different arguments conflict. An agent's
-  settings, path, extension and `on_conflict: fail` collision are refused
-  before a job exists; `get_export_status` answers `{ job }` (the named, else
-  active, else most recent job). Records survive reconnects, not app
+  settings, path, file name, extension, `on_conflict: fail` collision and a
+  folder the app cannot write or publish into are refused before a job
+  exists; `get_export_status` answers `{ job }` (the named, else
+  active, else most recent job). `start_export { from_job_id }` reruns a
+  finished job with overrides, the agent's way to the software retry. Records survive reconnects, not app
   restart. Agents must report the completed
   `output_path`. MCP settings are per-job overrides; MCP never falls back from
   native to WebCodecs.
+- **Quit.** Quitting with a job active or awaiting retry asks first
+  ("Cancel export and quit"). On yes the job gets its normal cancel and new
+  jobs are refused (`app_closing`). A cancel that has not settled within
+  `QUIT_EXPORT_DRAIN_MS` (`src/shared/tuning.ts`), or that fails, does not hold
+  the quit: the job ends `cancelled` by `app` and removing its staging and
+  intermediate files is attempted (a file a stuck stage still holds open can
+  stay; the staging file's `.weftcut-export-*` name never reads as a finished
+  export). Whatever stage never returned ends with the process; the
+  process guard stops ffmpeg children ([ADR 0155](adr/0155-an-ffmpeg-child-never-outlives-the-app.md)).
 
 ## Export presets
 
@@ -213,4 +294,5 @@ new values or both. Names are capped at
 Gates: [`conformance.md`](conformance.md). Export-specific specs under
 `apps/desktop/e2e/electron/`: `export_codecs`, `export_eos_tail`,
 `export-finalization-retry`, `export-resource-admission`,
-`export-stalled-encoder`, `export-presets`, `mcp-export`.
+`export-stalled-encoder`, `export-software-retry`, `export-quit`,
+`export-presets`, `mcp-export`.

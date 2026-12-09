@@ -40,6 +40,23 @@ describe.each([["tiny.mp4"], ["tiny.mkv"]])("openMediaInput(%s)", (name) => {
     opened.dispose();
     vi.unstubAllGlobals();
   });
+
+  it("times every packet in whole ticks of the track's time resolution", async () => {
+    // DecodeClock reads the tick back from each packet's truncated
+    // microsecond timestamp, which holds only if this does.
+    vi.stubGlobal("fetch", makeRangeFetchMock(fixture(name)).fetch);
+    const opened = await openMediaInput("weftcut-media://clip");
+    const ticksPerSecond = await opened.videoTrack.getTimeResolution();
+    let packets = 0;
+    for (let p = await opened.packetSink.getFirstPacket(); p; p = await opened.packetSink.getNextPacket(p)) {
+      const ticks = p.timestamp * ticksPerSecond;
+      expect(Math.abs(ticks - Math.round(ticks)), `packet at ${p.timestamp} s`).toBeLessThan(1e-6);
+      packets++;
+    }
+    expect(packets).toBeGreaterThan(1);
+    opened.dispose();
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("openMediaInput error handling", () => {

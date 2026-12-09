@@ -1,9 +1,8 @@
-// Geometry for the GPU byte-pack passes (PackYuvPlanar). Each pack pass
-// renders into an RGBA8 target whose 4-byte texels carry either two u16LE
-// samples (10-bit) or four u8 samples (8-bit). Widths that don't divide the
-// samples-per-texel get a PADDED pass row (ceil), and the CPU readback trims
-// each row to `rowBytes` — this is what admits W%4==2 outputs (e.g. 1366)
-// that the frozen PackYuv420p10 rejects.
+// Geometry for the GPU byte-pack passes (PackYuvPlanar, PackYuv420p10). Each
+// pack pass renders into an RGBA8 target whose 4-byte texels carry either two
+// u16LE samples (10-bit) or four u8 samples (8-bit). Widths that don't divide
+// the samples-per-texel get a PADDED pass row (ceil), and the CPU readback
+// trims each row to `rowBytes` — this is what admits W%4==2 outputs (e.g. 1366).
 
 import type { NativePixFmt } from "../encodeTarget";
 

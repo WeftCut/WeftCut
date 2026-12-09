@@ -8,6 +8,7 @@ import type { TFunction } from "i18next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import enUS from "../i18n/locales/en-US";
+import zhCN from "../i18n/locales/zh-CN";
 import { DEFAULT_EXPORT_SETTINGS } from "../render/exportSettings";
 import { ROOT_ID, summaryFixture } from "../testing/summaryFixture";
 import type { LayerSummary, TrackSummary } from "../ipc";
@@ -79,9 +80,9 @@ vi.mock("@/bridge/fs", () => ({
 
 vi.mock("@/bridge/shell", () => ({ reveal: async () => { } }));
 
-/// Resolves the real en-US copy for a dotted key and interpolates it, so the
+/// Resolves a catalog's real copy for a dotted key and interpolates it, so the
 /// assertions below read the shipped sentence rather than a stand-in.
-function translate(key: string, vars?: Record<string, unknown>): string {
+const translatorFor = (catalog: unknown) => (key: string, vars?: Record<string, unknown>): string => {
   const raw = key
     .split(".")
     .reduce<unknown>(
@@ -89,13 +90,16 @@ function translate(key: string, vars?: Record<string, unknown>): string {
         typeof node === "object" && node !== null
           ? (node as Record<string, unknown>)[part]
           : undefined,
-      enUS,
+      catalog,
     );
   if (typeof raw !== "string") return key;
   return raw.replace(/{{(\w+)}}/g, (_m, name: string) =>
     String(vars?.[name] ?? ""),
   );
-}
+};
+const translate = translatorFor(enUS);
+/// The runner's `t` for a user whose UI is in Chinese.
+const translateZh = translatorFor(zhCN);
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: translate, i18n: { resolvedLanguage: "en-US" } }),
@@ -104,6 +108,12 @@ vi.mock("react-i18next", () => ({
 import { createExportRunner, queuedExportMessage } from "./exportRunner";
 import { EXPORT_AUDIO_MIX_MIB } from "../../shared/export-resources";
 import { capabilityOf, RendererCannotDrawError, type RendererCapability } from "../render/rendererCapability";
+import { faultJobCode, faultMessage, faultOptions, type ExportFault, type FaultEncoder } from "../../shared/exportFault";
+import { ExportFaultError } from "../../shared/exportFaultError";
+import goldenJson from "../../../fixtures/export-fault-golden.json";
+
+/** What native/src/export/fault.rs writes for each native kind, and the fault it is. */
+const NATIVE = goldenJson as unknown as Array<{ message: string; fault: ExportFault }>;
 
 const GPU = capabilityOf("webgpu", true);
 const CANVAS = capabilityOf("canvas", false);
@@ -187,6 +197,7 @@ const CONFORM_FAILED = {
 /// can find (the clip, the effect), and never carries ffmpeg's own words.
 const fxFailure = (...names: string[]) => ({
   kind: "error",
+  fault: expect.objectContaining({ error: "AudioEffectFailed" }),
   detail: expect.toSatisfy(
     (d: string) => names.every((n) => d.includes(n)) && !d.includes("ffmpeg exited 1"),
   ),
@@ -202,21 +213,22 @@ type ExportHarness = {
   suspendPreview(by: PreviewSuspendedBy): () => void;
   render(opts: RunExportInit): Promise<RunExportResult>;
 };
-function mount(pipeline = createRef<ExportHarness>(), cap: RendererCapability = GPU, background = true) {
+function mount(pipeline = createRef<ExportHarness>(), cap: RendererCapability = GPU, background = true, t = translate) {
   let output = '';
   const controller = new AbortController();
   const states: Array<ExportState | null> = [];
+  const encoders: FaultEncoder[] = [];
   return renderHook(() => {
     const [exportState, setState] = useState<ExportState | null>(null);
     const runner = useMemo(() => createExportRunner({
       render: init => pipeline.current!.render(init),
       suspendPreview: by => pipeline.current?.suspendPreview(by) ?? (() => {}),
       proxyStateRef: { current: new Map() }, decodeProbeMemo: { current: new Map() },
-      t: translate as TFunction, onState: next => { states.push(next); setState(next); }, cancel: () => controller.abort(), publish: async () => output,
-      capability: async () => cap,
+      t: t as TFunction, onState: next => { states.push(next); setState(next); }, cancel: () => controller.abort(), publish: async () => output,
+      capability: async () => cap, onEncoder: encoder => { encoders.push(encoder); },
 }), []);
     return {
-exportState, runner, controller, states, runExportWithSettings: async (settings: ExportSettings, path: string, range?: { startUs: number; endUs: number }) => {
+exportState, runner, controller, states, encoders, runExportWithSettings: async (settings: ExportSettings, path: string, range?: { startUs: number; endUs: number }) => {
         output = path;
         await runner.run({ job_id: 'test', state: 'preparing', filename: 'out.mp4', renderer_token: 'test', agent: false, settings, range: range ?? { startUs: 0, endUs: 2_000_000 }, output_path: path, staging_path: path, encoded_video_path: '/tmp/video.mp4', encoded_audio_path: '/tmp/audio.m4a' }, controller, background);
       }
@@ -460,7 +472,7 @@ describe("exportRunner", () => {
       audio: { ...DEFAULT_EXPORT_SETTINGS.audio, include: true },
     }, "/out/movie.mp4"));
     expect(render).toHaveBeenCalledOnce();
-    expect(result.current.exportState).toMatchObject({ kind: "error", detail: "audio encoder failed" });
+    expect(result.current.exportState).toMatchObject({ kind: "error", fault: { error: "ExportFailed", detail: "audio mix: audio encoder failed" } });
     expect(mux).not.toHaveBeenCalled();
     expect(remove).toHaveBeenCalledTimes(2);
   });
@@ -804,7 +816,7 @@ describe("exportRunner", () => {
       await act(async () => {
         await result.current.runExportWithSettings({ ...DEFAULT_EXPORT_SETTINGS, includeVideo: true, audio: { ...DEFAULT_EXPORT_SETTINGS.audio, include: false } }, "/out/movie.mp4");
       });
-      expect(result.current.exportState).toMatchObject({ kind: "error", code: "renderer_cannot_draw", fault: { error: "RendererCannotDraw", layer_ids: ["layer-dark"] } });
+      expect(result.current.exportState).toMatchObject({ kind: "error", fault: { error: "RendererCannotDraw", layer_ids: ["layer-dark"] } });
       expect(bridge.log).not.toContain("invoke export_video_sink_start");
     });
 
@@ -820,6 +832,8 @@ describe("exportRunner", () => {
       expect(runs[0]!.nativeSinkPixFmt).toBeUndefined();
       expect(runs[0]!.encoderConfig?.codec).toMatch(/^avc1\./);
       await waitFor(() => expect(result.current.exportState?.kind).toBe("complete"));
+      // The job names the engine; WebCodecs never says which encoder or whether it is hardware.
+      expect(result.current.encoders).toEqual([{ engine: "webcodecs", name: null, hardware: null }]);
     });
 
     it("a native pin without WebGL fails naming encoder_engine", async () => {
@@ -828,8 +842,201 @@ describe("exportRunner", () => {
       await act(async () => {
         await result.current.runExportWithSettings({ ...DEFAULT_EXPORT_SETTINGS, encoderEngine: "native", includeVideo: true, audio: { ...DEFAULT_EXPORT_SETTINGS.audio, include: false } }, "/out/movie.mp4");
       });
-      expect(result.current.exportState).toMatchObject({ kind: "error", code: "encoder_unavailable", fault: { error: "EncoderUnavailable", option: "encoder_engine" } });
+      expect(result.current.exportState).toMatchObject({ kind: "error", fault: { error: "EncoderUnavailable", option: "encoder_engine" } });
       expect((result.current.exportState as { detail: string }).detail).toContain("encoder_engine");
+    });
+  });
+
+  // Each failure point reports its kind and the subjects it names; main writes
+  // the agent's record from that (`export_job_update { state, fault }` →
+  // `recordError`, whose completions exportJobs.test.ts covers) with the
+  // shared words used here. The user reads Chinese: the panel's detail is in
+  // Chinese, the agent's message in English.
+  describe("each failure point reports its kind, in English for the agent whatever the UI language", () => {
+    const CJK = /[㐀-鿿]/;
+    const VIDEO_ONLY = { ...DEFAULT_EXPORT_SETTINGS, encoderEngine: "native" as const, includeVideo: true, audio: { ...DEFAULT_EXPORT_SETTINGS.audio, include: false } };
+    const AUDIO_ONLY = { ...DEFAULT_EXPORT_SETTINGS, includeVideo: false, includeAudio: true };
+    const FX: LayerSummary = { ...COLOR_LAYER, id: "layer-fx", effects: [{ id: "fx-1", kind: "brightness", enabled: true, params: {} }] };
+    const ENCODED = { framesEncoded: 60, totalFrames: 60, fpsNum: 30, fpsDen: 1 };
+    const pipelineOf = (render: () => Promise<unknown> = async () => ENCODED) => {
+      const pipeline = createRef<ExportHarness>();
+      pipeline.current = { suspendPreview: () => () => { }, render } as unknown as ExportHarness;
+      return pipeline;
+    };
+    async function load(tracks: TrackSummary[]) {
+      const project = summary(tracks);
+      const { useProjectStore } = await import("../state/projectStore");
+      act(() => { useProjectStore.getState().apply(project); });
+      bridge.answers.set("project_summary", () => project);
+    }
+    /// Runs one export for a zh-CN user and answers its failure: the panel's
+    /// state and the record main writes for the agent from it.
+    async function failure(settings: ExportSettings, opts: { cap?: RendererCapability; render?: () => Promise<unknown> } = {}) {
+      const { result } = mount(pipelineOf(opts.render), opts.cap ?? GPU, true, translateZh);
+      await act(async () => { await result.current.runExportWithSettings(settings, "/out/movie.mp4"); });
+      const state = result.current.exportState;
+      if (state?.kind !== "error") throw new Error(`no failure: ${JSON.stringify(state)}`);
+      expect(state.detail).toMatch(CJK);
+      const ctx = state.onRetry ? { awaiting_retry_job_id: "job-1" } : {};
+      const record = { ...state.fault, code: state.onRetry ? "finalization_failed" : faultJobCode(state.fault), message: faultMessage(state.fault, ctx), options: faultOptions(state.fault, ctx) };
+      // Nothing in the record is in the UI language: not the message, not a
+      // name or the detail the failure point put in the fault.
+      expect(JSON.stringify(record)).not.toMatch(CJK);
+      return { fault: state.fault, record, state };
+    }
+
+    it("the no-material guard: NoMaterial for video, with the range", async () => {
+      await load([track("track-v", "Video", [])]);
+      const { fault, record } = await failure(VIDEO_ONLY);
+      expect(fault).toEqual({ error: "NoMaterial", stream: "video", range: { t_start_us: 0, t_end_us: 2_000_000 } });
+      expect(record).toMatchObject({ code: "export_failed", error: "NoMaterial", message: expect.stringContaining("[0, 2000000)") });
+    });
+
+    it("an audio-only export with nothing audible: NoMaterial for audio", async () => {
+      await load([track("track-a", "Audio", [AUDIO_LAYER])]);
+      bridge.answers.set("ensure_export_audio_fx", () => ({ waiting: [], failed: [] }));
+      bridge.answers.set("export_project_audio_only", () => false);
+      const { fault } = await failure(AUDIO_ONLY);
+      expect(fault).toEqual({ error: "NoMaterial", stream: "audio", range: { t_start_us: 0, t_end_us: 2_000_000 } });
+    });
+
+    it("the capability check: RendererCannotDraw naming the clips", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER, FX])]);
+      const { fault, record } = await failure(VIDEO_ONLY, { cap: CANVAS });
+      expect(fault).toMatchObject({ error: "RendererCannotDraw", missing: ["effects"], layer_ids: ["layer-fx"] });
+      expect(record).toMatchObject({ code: "renderer_cannot_draw", message: expect.stringContaining("layer-fx") });
+      expect(record.options).toContainEqual({ action: "call", tool: "delete_effect", layer_ids: ["layer-fx"] });
+    });
+
+    it("no WebGL for the native encoder: EncoderUnavailable naming encoder_engine", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      const { fault, record } = await failure(VIDEO_ONLY, { cap: CANVAS });
+      expect(fault).toMatchObject({ error: "EncoderUnavailable", engine: "native", codec: VIDEO_ONLY.codec, option: "encoder_engine" });
+      expect(record).toMatchObject({ code: "encoder_unavailable" });
+      expect(record.options).toContainEqual({ action: "call", tool: "start_export", change: ["settings.encoder_engine"] });
+    });
+
+    it("a WebCodecs encoder that cannot encode one frame: EncoderUnavailable for WebCodecs", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      // No WebGL, so `auto` encodes with WebCodecs; this host has no VideoEncoder.
+      const { fault, record } = await failure({ ...VIDEO_ONLY, encoderEngine: "auto", codec: "hevc" }, { cap: CANVAS });
+      expect(fault).toEqual({ error: "EncoderUnavailable", engine: "webcodecs", codec: "hevc", bit_depth: 8 });
+      expect(record).toMatchObject({ code: "encoder_unavailable", message: expect.stringContaining("hevc") });
+    });
+
+    it("a source whose audio cannot be conformed: MediaUnreadable at conform, naming it", async () => {
+      await load([track("track-a", "Audio", [AUDIO_LAYER])]);
+      bridge.answers.set("ensure_export_audio_conform", () => {
+        for (const h of bridge.handlers.get("media:job_error") ?? []) h({ payload: { media_id: "media-1", kind: "conform" } });
+        return ["media-1"];
+      });
+      const { fault, record } = await failure(AUDIO_ONLY);
+      expect(fault).toMatchObject({ error: "MediaUnreadable", stage: "conform", media: [{ media_id: "media-1" }] });
+      expect(record.message).toContain("media-1");
+    });
+
+    it("the audio-effect gate: AudioEffectFailed naming the clip and the effect", async () => {
+      await load([track("track-a", "Audio", [AUDIO_LAYER])]);
+      bridge.answers.set("ensure_export_audio_fx", () => DENOISE_FAILED);
+      const { fault, record } = await failure(AUDIO_ONLY);
+      expect(fault).toMatchObject({ error: "AudioEffectFailed", failures: [{ layer_id: "layer-vo", effect_id: "effect-1", cause: "bake" }] });
+      expect(record.options).toContainEqual({ action: "call", tool: "delete_effect", args: { layer_id: "layer-vo", effect_id: "effect-1" } });
+    });
+
+    it("a refused admission at the sink start: ResourceBusy, its text kept for main to read the numbers from", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      bridge.answers.set("export_video_sink_start", () => {
+        throw new Error(`Error invoking remote method 'backend:invoke': Error: resource-capacity-exceeded: {"availableMiB":372,"kind":"blocked","reason":"busy","requestedMiB":414,"revision":3,"workMiB":512}`);
+      });
+      const { fault, record } = await failure(VIDEO_ONLY);
+      expect(fault).toMatchObject({ error: "ResourceBusy", reason: "busy", detail: expect.stringContaining('"requestedMiB":414') });
+      expect(record.options).toContainEqual(expect.objectContaining({ action: "wait" }));
+    });
+
+    it("a stalled encoder at the sink finish: EncoderFailed, stalled, with the encode it stopped", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      bridge.answers.set("export_video_sink_finish", () => { throw new Error("ffmpeg wait: ffmpeg-stalled: ffmpeg made no progress for 400 s and was stopped"); });
+      const { fault } = await failure(VIDEO_ONLY);
+      expect(fault).toMatchObject({ error: "EncoderFailed", stage: "stalled", stream: "video", codec: VIDEO_ONLY.codec, width: 1920, height: 1080,
+        encoder: { engine: "native", name: null, hardware: null }, detail: expect.stringMatching(/^native encoder finish: /) });
+    });
+
+    // Native code names its own failure (native/src/export/fault.rs); the
+    // runner keeps it whole, with the step it came from leading the detail.
+    it("a native encoder failure: EncoderFailed naming the adapter the sink reported, with the software retry", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      const hardware = NATIVE.find(n => n.fault.error === "EncoderFailed" && n.fault.encoder?.hardware)!;
+      bridge.answers.set("export_video_sink_start", () => ({ engine: "native", name: "h264_nvenc", hardware: true }));
+      bridge.answers.set("export_video_sink_finish", () => { throw new Error(`Error invoking remote method 'backend:invoke': Error: ${hardware.message}`); });
+      const { fault, record } = await failure(VIDEO_ONLY);
+      expect(fault).toEqual({ ...hardware.fault, detail: `native encoder finish: ${hardware.fault.detail}` });
+      expect(record.options).toContainEqual({ action: "call", tool: "start_export", args: { settings: { hw_accel: "software" } } });
+    });
+
+    it("a native encoder that fails mid-encode keeps its kind through the render's rejection", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      const hardware = NATIVE.find(n => n.fault.error === "EncoderFailed" && n.fault.encoder?.hardware)!;
+      bridge.answers.set("export_video_sink_start", () => ({ engine: "native", name: "h264_nvenc", hardware: true }));
+      // The Worker relays the sink write's error as its message (runExport rejects with it).
+      const { fault, record } = await failure(VIDEO_ONLY, { render: async () => { throw new Error(hardware.message); } });
+      expect(fault).toEqual(hardware.fault);
+      expect(record.options).toContainEqual({ action: "call", tool: "start_export", args: { settings: { hw_accel: "software" } } });
+    });
+
+    it("the encoder the native sink runs is reported for the job", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      bridge.answers.set("export_video_sink_start", () => ({ engine: "native", name: "libx264", hardware: false }));
+      const { result } = mount(pipelineOf(), GPU);
+      await act(async () => { await result.current.runExportWithSettings(VIDEO_ONLY, "/out/movie.mp4"); });
+      expect(result.current.encoders).toEqual([{ engine: "native", name: "libx264", hardware: false }]);
+    });
+
+    it("no native encoder for the codec: EncoderUnavailable with what was tried, code encoder_unavailable", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      const unavailable = NATIVE.find(n => n.fault.error === "EncoderUnavailable")!;
+      bridge.answers.set("export_video_sink_start", () => { throw new Error(unavailable.message); });
+      const { fault, record } = await failure(VIDEO_ONLY);
+      expect(fault).toEqual({ ...unavailable.fault, detail: `native encoder start: ${unavailable.fault.detail}` });
+      expect(record).toMatchObject({ code: "encoder_unavailable", message: expect.stringContaining("tried hevc_nvenc") });
+    });
+
+    it("a Motif frame that fails mid-render: MotifFrameFailed naming the Motif, its clip and the time", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      // What the render's Motif stream rejects with (motifStream.ts).
+      const frame = { error: "MotifFrameFailed", motif_id: "lower-third", layer_id: "layer-m", t_us: 1_000_000, cause: "timeout", detail: "capture step ran past its deadline" } as const;
+      const { fault, record } = await failure(VIDEO_ONLY, { render: async () => { throw new ExportFaultError(frame); } });
+      expect(fault).toEqual(frame);
+      expect(record.message).toMatch(/lower-third.*layer-m.*1000000.*timeout/);
+      expect(record.options).toContainEqual({ action: "call", tool: "read_motif", args: { motif_id: "lower-third" } });
+    });
+
+    it("an image or source the render could not load: MediaUnreadable at decode, naming it", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      const logo = { media_id: "media-logo", label: "logo.png", path: "/home/u/Project/Media/logo.png" };
+      const { fault, record } = await failure(VIDEO_ONLY, { render: async () => {
+        throw new ExportFaultError({ error: "MediaUnreadable", media: [logo], stage: "decode", detail: "image media-logo (clip layer-logo): the file could not be read (HTTP 404)" });
+      } });
+      expect(fault).toMatchObject({ error: "MediaUnreadable", stage: "decode", media: [logo] });
+      expect(record.message).toContain("media-logo");
+      expect(record.options).toContainEqual({ action: "call", tool: "update_layer_params", change: ["layer_id", "patch"] });
+    });
+
+    it("anything else at a native stage: ExportFailed, its words kept with the stage", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      bridge.answers.set("export_video_sink_start", () => { throw new Error("Permission denied (os error 13)"); });
+      const { fault, record } = await failure(VIDEO_ONLY);
+      expect(fault).toEqual({ error: "ExportFailed", detail: "native encoder start: Permission denied (os error 13)" });
+      expect(record.message).not.toContain("os error");
+    });
+
+    it("a failed mux: the retry is offered, and the agent is told to retry_export that job", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      bridge.answers.set("mux_export", () => { throw new Error("mux failed"); });
+      const { fault, record, state } = await failure(VIDEO_ONLY);
+      expect(state.onRetry).toBeTypeOf("function");
+      expect(fault).toEqual({ error: "ExportFailed", detail: "finishing the file: mux failed" });
+      expect(record).toMatchObject({ code: "finalization_failed" });
+      expect(record.options).toContainEqual({ action: "call", tool: "retry_export", args: { job_id: "job-1" }, change: ["filename"] });
     });
   });
 });

@@ -471,10 +471,12 @@ describe("presetTransitionDurationUs", () => {
 // ── chip geometry ────────────────────────────────────────────────────────────
 
 describe("transitionChipsForTrack", () => {
+  // No chip here carries a sound crossfade, so no media is looked up.
+  const noMedia = () => undefined;
   it("does not draw visual chips for audio transitions", () => {
     const a = audioLayer("a", 0, 2_000_000);
     const b = audioLayer("b", 1_000_000, 3_000_000);
-    expect(transitionChipsForTrack(track([a, b]), gate([], [crossfade("t", "a", "b", 1_000_000)]))).toEqual([]);
+    expect(transitionChipsForTrack(track([a, b]), gate([], [crossfade("t", "a", "b", 1_000_000)]), noMedia)).toEqual([]);
   });
 
   const a = visualLayer("a", 0, 2_500_000); // extended by the 0.5s overlap
@@ -482,7 +484,7 @@ describe("transitionChipsForTrack", () => {
   const tr = crossfade("tr-1", "a", "b", 500_000);
 
   it("chip window starts at the incoming layer's head and spans duration_us", () => {
-    const chips = transitionChipsForTrack(track([a, b]), gate([], [tr]));
+    const chips = transitionChipsForTrack(track([a, b]), gate([], [tr]), noMedia);
     expect(chips).toHaveLength(1);
     expect(chips[0]).toMatchObject({
       startUs: 2_000_000,
@@ -502,7 +504,7 @@ describe("transitionChipsForTrack", () => {
       crossfade("xa", "x", "a", 300_000),
       tr,
       crossfade("by", "b", "y", 400_000),
-    ]));
+    ]), noMedia);
     const limits = Object.fromEntries(chips.map((c) => [c.transition.id, [c.leftLimitUs, c.rightLimitUs]]));
     expect(limits).toEqual({
       xa: [0, 2_000_000], // x plays nothing before; a→b starts at b's head
@@ -512,8 +514,8 @@ describe("transitionChipsForTrack", () => {
   });
 
   it("drops transitions whose participants are not both on the track", () => {
-    expect(transitionChipsForTrack(track([b]), gate([], [tr]))).toEqual([]);
-    expect(transitionChipsForTrack(track([a]), gate([], [tr]))).toEqual([]);
+    expect(transitionChipsForTrack(track([b]), gate([], [tr]), noMedia)).toEqual([]);
+    expect(transitionChipsForTrack(track([a]), gate([], [tr]), noMedia)).toEqual([]);
   });
 });
 

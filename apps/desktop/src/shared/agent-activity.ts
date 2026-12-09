@@ -75,10 +75,11 @@ export interface TackReply {
 }
 /** A tack's range as `create_tacks` made it, on its composition's frame grid. */
 export interface TackRange { composition_id: string; t_us: number; end_t_us: number | null }
-/** The layer a tack's range moves with right now — the first it covered that
- *  still shows the content its covered part started on — and the timeline
- *  time that content reads at now. For a layer with a source window, the
- *  source instant too: the pair a `MarkerAnchor` stores. */
+/** The layer a tack's range moves with right now — the one that plays the
+ *  start of what a covered layer played, which after a razor split may be
+ *  the new half (ADR 0117) — and the timeline time that content reads at
+ *  now. For a layer with a source window, the source instant too: the pair a
+ *  `MarkerAnchor` stores. */
 export interface TackFollows { layer_id: string; t_us: number; src_us?: number; src_fraction?: ExactTime }
 export interface Tack {
   id: string

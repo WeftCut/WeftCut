@@ -36,5 +36,8 @@ pub fn luid_string(luid: LUID) -> String {
     format!("{:08x}:{:08x}", luid.HighPart as u32, luid.LowPart)
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+
 #[cfg(test)]
 mod tests;

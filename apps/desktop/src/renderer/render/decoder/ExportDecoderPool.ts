@@ -485,8 +485,9 @@ export class ExportSourceHandle implements ExportDecodeSession {
     // Match preview: offset comes from the decode target's first packet, not
     // import-time metadata (re-encoded proxies start at PTS 0).
     const first = await opened.packetSink.getFirstPacket();
+    const ticksPerSecond = await opened.videoTrack.getTimeResolution();
     if (this._disposed) return;
-    this.clock = DecodeClock.fromFirstPacket(first, this.knownStartPtsUs ?? 0);
+    this.clock = DecodeClock.fromFirstPacket(first, this.knownStartPtsUs ?? 0, ticksPerSecond);
     // The decode target's own colr tag per field, else the media's resolved
     // colour — the same colour preview and the native export lane use.
     this.config = withDefaultColorSpace(config, this.sourceColor);

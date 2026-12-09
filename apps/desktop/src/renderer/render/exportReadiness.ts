@@ -20,6 +20,7 @@ import {
   type MediaJobEvent,
   type MediaSummary,
 } from "../ipc";
+import { decodeExportFault, type ExportFault } from "../../shared/exportFault";
 import { deriveStatus } from "../state/audioFxStore";
 import type { WebcodecsDecodeVerdict } from "./decoder/probeSourceDecodable";
 import { resolveDecode } from "./decodeRoute";
@@ -434,7 +435,7 @@ export function waitForAudioFx(
 export type AudioFxGateOutcome =
   | { kind: "ok" }
   | { kind: "cancelled" }
-  | { kind: "error"; detail: string };
+  | { kind: "error"; fault: ExportFault };
 
 export interface AudioFxGateDeps {
   listen: ListenLike;
@@ -445,20 +446,8 @@ export interface AudioFxGateDeps {
     endUs: number | null;
   }) => Promise<EnsureExportAudioFxResult>;
   range: { startUs: number | null; endUs: number | null };
-  /// Display name for one layer, and for one effect kind (its catalog i18n
-  /// name; a kind the catalog doesn't know is named by its bare `kind`).
+  /// Display name for one layer.
   layerName: (layerId: string) => string;
-  effectName: (kind: string | null) => string | null;
-  /// One failure, already named — the translated sentence the status bar shows.
-  /// `effect` is null when the failure belongs to the CHAIN rather than to one
-  /// effect (a missing conform, an ffmpeg refusal of the composed graph): the
-  /// error says so instead of blaming an arbitrary card. The sentence is chosen
-  /// by `cause`; ffmpeg's own words stay on the effect card's tooltip.
-  failureDetail: (parts: {
-    effect: string | null;
-    layer: string;
-    cause: AudioFxFailureCause;
-  }) => string;
   /// Show the "preparing" panel for these layers and hand back the signal its
   /// Cancel button aborts.
   onWaiting: (labels: string[]) => AbortSignal;
@@ -467,27 +456,25 @@ export interface AudioFxGateDeps {
 /// The audio-effect half of the export gate, shared by the audio-only and the
 /// full-export paths so the two cannot drift. Listener first, then the command,
 /// then the wait; every failure, whether the command reported it or the wait
-/// raised it, becomes the same named error.
+/// raised it, becomes the same `AudioEffectFailed`. A failure with no effect
+/// id belongs to the CHAIN (a missing conform, an ffmpeg refusal of the
+/// composed graph) and blames no card; ffmpeg's own words stay on the effect
+/// card's tooltip.
 export async function runAudioFxGate(
   deps: AudioFxGateDeps,
 ): Promise<AudioFxGateOutcome> {
-  const detailFor = (f: {
-    layer_id: string;
-    kind: string | null;
-    cause: AudioFxFailureCause;
-  }): string =>
-    deps.failureDetail({
-      effect: deps.effectName(f.kind),
-      layer: deps.layerName(f.layer_id),
-      cause: f.cause,
-    });
+  const failed = (fs: Array<{ layer_id: string; effect_id: string | null; kind: string | null; cause: AudioFxFailureCause }>): AudioFxGateOutcome => ({
+    kind: "error",
+    fault: {
+      error: "AudioEffectFailed",
+      failures: fs.map((f) => ({ layer_id: f.layer_id, label: deps.layerName(f.layer_id), effect_id: f.effect_id, effect_kind: f.kind, cause: f.cause })),
+    },
+  });
   const tracker = createAudioFxTracker(deps.listen);
   try {
     await tracker.ready;
     const result = await deps.ensure(deps.range);
-    if (result.failed.length > 0) {
-      return { kind: "error", detail: result.failed.map(detailFor).join("; ") };
-    }
+    if (result.failed.length > 0) return failed(result.failed);
     if (result.waiting.length === 0) return { kind: "ok" };
     const signal = deps.onWaiting(result.waiting.map(deps.layerName));
     await waitForAudioFx(result.waiting, {
@@ -498,20 +485,8 @@ export async function runAudioFxGate(
     return { kind: "ok" };
   } catch (e) {
     if (e instanceof ExportCancelled) return { kind: "cancelled" };
-    if (e instanceof ExportAudioFxFailed) {
-      return {
-        kind: "error",
-        detail: detailFor({
-          layer_id: e.layerId,
-          kind: e.kind,
-          cause: e.cause,
-        }),
-      };
-    }
-    return {
-      kind: "error",
-      detail: e instanceof Error ? e.message : String(e),
-    };
+    if (e instanceof ExportAudioFxFailed) return failed([{ layer_id: e.layerId, effect_id: e.effectId, kind: e.kind, cause: e.cause }]);
+    return { kind: "error", fault: decodeExportFault(e) };
   } finally {
     tracker.dispose();
   }

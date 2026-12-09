@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { isShrunk, TEXT_BOX_MIN_PX } from "../textBox";
 import { blockAnchorInBox, TextSprite } from "./TextSprite";
 import type { FontIndex } from "../../../shared/fonts/types";
@@ -47,7 +47,7 @@ let ctxMeasureCalls = 0;
 /// so stubbing the constructor is enough to own the whole measurement path.
 /// `CanvasRenderingContext2D` exists only for Pixi's letter-spacing capability
 /// probe, which reads its prototype.
-beforeAll(() => {
+beforeEach(() => {
   const ctx = {
     font: "",
     letterSpacing: "0px",

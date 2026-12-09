@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { moveMarker, type LinkSummary, type TrackSummary } from "../../ipc";
 import { snapFrameRound } from "../../frames";
 import { tryMutate } from "../../errors/tryMutate";
@@ -14,6 +14,7 @@ import {
 import { resolveTimelineTimeSnap } from "../snapping";
 import { setTimelineSnapGuide } from "../timelineSnapFeedbackStore";
 import { useModKeyReading } from "../../modKeyReading";
+import { usePointerGesture } from "../../hooks/usePointerGesture";
 
 const US_PER_SEC = 1_000_000;
 
@@ -160,8 +161,8 @@ export function useMarkerDrag(opts: {
   // the pointer handlers must see the CURRENT one, not the one their closure was
   // built around.
   const contextRef = useRef<MarkerDragContext | null>(null);
-  // Mounts the window listeners, and nothing else — flipped exactly twice per
-  // gesture, so it is not an event-rate write.
+  // Arms the Mod reading, and nothing else — flipped exactly twice per gesture,
+  // so it is not an event-rate write.
   const [active, setActive] = useState(false);
   const [preview, setPreview] = useState<MarkerDragPreview | null>(null);
   // Where the pointer last was, so a Mod change with the pointer still can
@@ -204,6 +205,10 @@ export function useMarkerDrag(opts: {
     setTimelineSnapGuide(compositionId, "marker", null);
   }, [compositionId]);
 
+  const beginGesture = usePointerGesture();
+
+  // The gesture's handlers close over this render's axis: the composition and
+  // zoom a lane draws in hold still while its pointer is down.
   const beginMarkerDrag = useCallback(
     (markerId: string) => (e: React.PointerEvent) => {
       if (e.button !== 0) return;
@@ -213,85 +218,62 @@ export function useMarkerDrag(opts: {
       e.preventDefault();
       const ctx = freezeMarkerDrag(compositionId, markerId, e.clientX, pxPerSec);
       if (ctx === null) return;
+      beginGesture(e.pointerId, {
+        move: (me) => showLanding(me.clientX, modKey.observe(me)),
+        release: (me) => {
+          // Mod as the preview last showed it, not as this event reads it — see
+          // `modKeyReading.ts`.
+          const tUs = landing(me.clientX, modKey.held())?.timeUs ?? null;
+          finishMarkerGesture();
+          setActive(false);
+          // A drag that lands where it started is not an edit. No channel call,
+          // so no history entry standing between the user and their last real
+          // one.
+          if (tUs === null || tUs === ctx.originalTUs) {
+            setPreview(null);
+            return;
+          }
+          setPreview({ markerId: ctx.markerId, tUs });
+          // ONE patch for the whole gesture, at release — the moves previewed
+          // locally and lowered nothing. The preview is held until the commit
+          // lands rather than dropped here, or the glyph would paint one frame
+          // back at its old time before the refreshed project arrives.
+          void tryMutate(
+            () =>
+              moveMarker(
+                ctx.markerId,
+                tUs,
+                ctx.anchored || ctx.originalEndTUs === null
+                  ? null
+                  : ctx.originalEndTUs + (tUs - ctx.originalTUs),
+              ),
+            "move_marker",
+          ).then(() =>
+            // A press that landed while the commit was in flight owns the
+            // preview now; clearing unconditionally would blank that glyph
+            // mid-gesture.
+            setPreview((p) => (contextRef.current === null ? null : p)),
+          );
+        },
+        // Abandoned the same ways a clip drag is (`useLayerDrag`): a lost
+        // pointer, Escape or a lost window puts the mark back, and the release
+        // that follows sends nothing. Unmount ends here too, so a Panel torn
+        // down mid-gesture leaves no drag behind.
+        cancel: () => {
+          finishMarkerGesture();
+          setActive(false);
+          setPreview(null);
+        },
+      });
+      // After the session starts: starting it cancels the one it replaces.
       contextRef.current = ctx;
       lastClientXRef.current = e.clientX;
       modKey.observe(e);
       setActive(true);
       setPreview({ markerId, tUs: ctx.originalTUs });
     },
-    [compositionId, modKey, pxPerSec],
+    [beginGesture, compositionId, finishMarkerGesture, landing, modKey, pxPerSec, showLanding],
   );
-
-  // A Panel torn down mid-gesture leaves no drag behind.
-  useEffect(() => {
-    return () => {
-      finishMarkerGesture();
-    };
-  }, [finishMarkerGesture]);
-
-  useEffect(() => {
-    if (!active) return;
-    const onMove = (e: PointerEvent) => showLanding(e.clientX, modKey.observe(e));
-    const onUp = (e: PointerEvent) => {
-      const ctx = contextRef.current;
-      // Mod as the preview last showed it, not as this event reads it — see
-      // `modKeyReading.ts`.
-      const result = landing(e.clientX, modKey.held());
-      const tUs = result?.timeUs ?? null;
-      finishMarkerGesture();
-      setActive(false);
-      if (ctx === null || tUs === null) {
-        setPreview(null);
-        return;
-      }
-      // A drag that lands where it started is not an edit. No channel call, so
-      // no history entry standing between the user and their last real one.
-      if (tUs === ctx.originalTUs) {
-        setPreview(null);
-        return;
-      }
-      setPreview({ markerId: ctx.markerId, tUs });
-      // ONE patch for the whole gesture, at release — the moves previewed
-      // locally and lowered nothing. The preview is held until the commit lands
-      // rather than dropped here, or the glyph would paint one frame back at its
-      // old time before the refreshed project arrives.
-      void tryMutate(
-        () =>
-          moveMarker(
-            ctx.markerId,
-            tUs,
-            ctx.anchored || ctx.originalEndTUs === null
-              ? null
-              : ctx.originalEndTUs + (tUs - ctx.originalTUs),
-          ),
-        "move_marker",
-      ).then(() =>
-        // A press that landed while the commit was in flight owns the preview
-        // now; clearing unconditionally would blank that glyph mid-gesture.
-        setPreview((p) => (contextRef.current === null ? null : p)),
-      );
-    };
-    // Abandoned the same ways a clip drag is (`useLayerDrag`): a lost pointer
-    // or Escape puts the mark back and the release that follows sends nothing.
-    const onCancel = () => {
-      finishMarkerGesture();
-      setActive(false);
-      setPreview(null);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCancel();
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onCancel);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [active, finishMarkerGesture, landing, modKey, showLanding]);
 
   return { preview, beginMarkerDrag };
 }

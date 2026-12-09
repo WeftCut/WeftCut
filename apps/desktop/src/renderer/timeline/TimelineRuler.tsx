@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useUiScale } from "../settings/layoutTheme";
 import { RulerContextMenu } from "./RulerContextMenu";
+import { useCloseOnAnchorMove } from "./contextMenuAnchor";
 import { useRangeInUs, useRangeOutUs } from "../state/rangeStore";
 import { useAnchorFrame } from "../state/playheadProjection";
 import { rootToLocalIn, type AnchorFrame } from "../render/timeProjection";
@@ -149,19 +150,16 @@ export function TimelineRuler({
   // anywhere on the ruler opens it, because the ruler carries no object a menu
   // could be about — the per-marker menu belongs to the marker lane, with the
   // glyphs it acts on.
-  const [rulerMenu, setRulerMenu] = useState<{ x: number; y: number } | null>(
-    null,
-  );
-  // Close the menu when anything scrolls under it — the popup is anchored to
-  // fixed cursor coordinates, so it would float detached over moving content.
-  // Outside-click and Escape closing belong to Base UI. Same effect every
-  // context-menu call site carries (Timeline, TrackHeader, MarkerLane).
-  useEffect(() => {
-    if (!rulerMenu) return;
-    const onScroll = () => setRulerMenu(null);
-    window.addEventListener("scroll", onScroll, true);
-    return () => window.removeEventListener("scroll", onScroll, true);
-  }, [rulerMenu]);
+  const [rulerMenu, setRulerMenu] = useState<
+    { x: number; y: number; anchor: HTMLElement } | null
+  >(null);
+  // Close the menu when the strip it hangs from moves — the popup is anchored to
+  // fixed cursor coordinates. The strip follows the viewport's horizontal
+  // scroll (`TimelineFixedRow`), so a real scroll moves it; a scroll event that
+  // moved nothing does not (`useCloseOnAnchorMove`). Outside-click and Escape
+  // closing belong to Base UI.
+  const closeRulerMenu = useCallback(() => setRulerMenu(null), []);
+  useCloseOnAnchorMove(rulerMenu?.anchor ?? null, closeRulerMenu);
   // Plain subscriptions, not the playhead's transient-DOM-mutation pattern:
   // in/out change when the user marks them, not once per composition frame, so
   // a React commit per change costs nothing worth optimising away. Atomic
@@ -169,7 +167,7 @@ export function TimelineRuler({
   const openRulerMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setRulerMenu({ x: e.clientX, y: e.clientY });
+    setRulerMenu({ x: e.clientX, y: e.clientY, anchor: e.currentTarget as HTMLElement });
   };
   const rangeInUs = useRangeInUs();
   const rangeOutUs = useRangeOutUs();

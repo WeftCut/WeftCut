@@ -3,7 +3,7 @@
 //! [`SyncFfmpegChild`] (`std::process`, for the export video sink and the sync
 //! probes) own the running process. Both end it through the same stop sequence
 //! (see [`STOP_GRACE`]), and both are bounded (see [`Bound`]). Each child is
-//! also held by `super::guard` from spawn to reap, which ends it if the app
+//! also held by `crate::guard` from spawn to reap, which ends it if the app
 //! dies before its owner does.
 
 use std::ffi::{OsStr, OsString};
@@ -661,12 +661,12 @@ enum Feed {
 ///
 /// LANDMINE: the handle is what a stop thread carries until the reap, so
 /// dropping it is also what takes the child back from the guard
-/// (`super::guard`). A handle dropped before its reap would leave a running
+/// (`crate::guard`). A handle dropped before its reap would leave a running
 /// child unguarded.
 struct Handle<C: Process> {
     child: C,
     watch: Option<Arc<Watch>>,
-    _guard: Option<super::guard::Adopted>,
+    _guard: Option<crate::guard::Adopted>,
 }
 
 impl<C: Process> Handle<C> {
@@ -887,11 +887,11 @@ impl Target {
 
     /// Hand the just-spawned child to the guard that ends it if the app dies
     /// first.
-    fn adopt(&self) -> Option<super::guard::Adopted> {
+    fn adopt(&self) -> Option<crate::guard::Adopted> {
         #[cfg(unix)]
-        return super::guard::adopt(self.pid);
+        return crate::guard::adopt(self.pid);
         #[cfg(windows)]
-        return super::guard::adopt(self.handle);
+        return crate::guard::adopt(self.handle);
     }
 
     /// Unix: SIGTERM. Windows has no such request, so it terminates.
@@ -1336,7 +1336,7 @@ mod unix_tests {
 
     #[tokio::test]
     async fn the_guard_holds_a_child_until_its_owner_lets_go_of_the_reaped_process() {
-        use super::super::guard::held;
+        use crate::guard::held;
         let mut child = spawn_ready(&mut sh(
             "echo ready; exec sleep 30",
             Duration::from_secs(10),
@@ -1354,7 +1354,7 @@ mod unix_tests {
 
     #[tokio::test]
     async fn a_dropped_owner_leaves_the_child_guarded_until_the_stop_thread_reaps_it() {
-        use super::super::guard::held;
+        use crate::guard::held;
         let child = spawn_ready(&mut sh(
             "trap '' TERM; echo ready; exec sleep 30",
             LONG_GRACE,

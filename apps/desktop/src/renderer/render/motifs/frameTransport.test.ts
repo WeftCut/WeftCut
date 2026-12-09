@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { captureMotif, readMotifTexture, type MotifCaptureRequest } from './frameTransport';
 import { MotifError } from '../../../shared/motifs/errors';
 import { MOTIF_DEADLINES } from '../../../shared/motifs/tuning';
@@ -9,7 +9,9 @@ const requests: Record<string, unknown>[] = [];
 let replies: Reply[] = [];
 let preloadPort: MessagePort | null = null;
 
-beforeAll(() => {
+// framePort() opens the port once and keeps it, so only the first test's stub
+// is ever posted to; the rest re-stub the same shape.
+beforeEach(() => {
   vi.stubGlobal('window', {
     postMessage: (_message: unknown, _origin: string, [port]: MessagePort[]) => {
       preloadPort = port!;
@@ -23,7 +25,7 @@ beforeAll(() => {
     },
   });
 });
-afterAll(() => { preloadPort?.close(); vi.unstubAllGlobals(); });
+afterAll(() => { preloadPort?.close(); });
 beforeEach(() => { requests.length = 0; replies = []; });
 
 const cache = { hash: 'c'.repeat(32), frame: 5 };

@@ -15,6 +15,7 @@ import {
   type RefObject,
 } from "react";
 
+import { beginPointerGesture } from "../../hooks/usePointerGesture";
 import { headerColumnPx } from "../geometry";
 import { activeTool } from "../../state/toolStore";
 import {
@@ -173,39 +174,30 @@ export function beginMarquee(
     publish();
     updateAutoScroll();
   };
-  const onKey = (ev: KeyboardEvent) => {
-    if (ev.key === "Escape") cancel();
-  };
-  const teardown = () => {
+  const stop = () => {
     speed = 0;
     if (raf !== 0) cancelAnimationFrame(raf);
-    window.removeEventListener("pointermove", onMove);
-    window.removeEventListener("pointerup", release);
-    window.removeEventListener("pointercancel", cancel);
-    window.removeEventListener("keydown", onKey);
     clearMarquee();
   };
-  /// Escape — and an abort, which is not a release either — puts the selection
-  /// back where the press found it.
-  const cancel = () => {
-    teardown();
-    restoreSnapshot();
-  };
-  /// A release KEEPS whatever the last move computed; there is no separate
-  /// commit step. One that never armed is the background click.
-  const release = () => {
-    teardown();
-    // `x0` and not the release point: the press decided where the click is,
-    // and a release a pixel or two away is still that click.
-    if (!armed) anchor.onBackgroundClick(kind, { trackId, canvasX: x0 });
-  };
-
-  window.addEventListener("pointermove", onMove);
-  window.addEventListener("pointerup", release);
-  // A browser-aborted gesture must not stay armed, or the next unrelated
-  // pointerup reads as this one's release.
-  window.addEventListener("pointercancel", cancel);
-  window.addEventListener("keydown", onKey);
+  // A plain session rather than `usePointerGesture`: this press handler belongs
+  // to no one component (the Timeline calls it directly).
+  beginPointerGesture(e.pointerId, {
+    move: onMove,
+    /// A release KEEPS whatever the last move computed; there is no separate
+    /// commit step. One that never armed is the background click.
+    release: () => {
+      stop();
+      // `x0` and not the release point: the press decided where the click is,
+      // and a release a pixel or two away is still that click.
+      if (!armed) anchor.onBackgroundClick(kind, { trackId, canvasX: x0 });
+    },
+    /// Escape, a browser-aborted pointer or a lost window puts the selection
+    /// back where the press found it.
+    cancel: () => {
+      stop();
+      restoreSnapshot();
+    },
+  });
 }
 
 /// Arms one anchor surface. `kind` is the surface's own answer to "which

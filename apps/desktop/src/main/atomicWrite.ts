@@ -11,8 +11,9 @@ import path from 'node:path'
 
 /** The file-level steps `writeFileAtomic` composes; node:fs in production. */
 export interface AtomicWriteIo {
-  /** Creates or truncates the file for writing; returns its descriptor. */
-  open(path: string): number
+  /** Creates or truncates the file for writing; returns its descriptor. With
+   *  `mode`, the file has those permission bits, new or not. */
+  open(path: string, mode?: number): number
   /** Writes all of `data`, a string as UTF-8. */
   write(fd: number, data: string | Uint8Array): void
   /** Flushes the file's data to the device. */
@@ -45,13 +46,22 @@ export const ATOMIC_TEMP_SUFFIX = '.tmp'
 const RENAME_RETRY_PAUSES_MS = [10, 20, 40] as const
 const RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
 
+/** Permission bits for a file only its owner may read: a secret, or what
+ *  guards one. Windows maps a mode to the read-only bit, so there it changes
+ *  nothing. */
+export const OWNER_ONLY_MODE = 0o600
+
 /** Replaces `path` with `data`, a string as UTF-8. On any failure the previous
  *  file stays as it was, the temp file is removed and the original error is
- *  thrown. */
-export function writeFileAtomic(io: AtomicWriteIo, path: string, data: string | Uint8Array): void {
+ *  thrown. `mode` is set on the temp before it takes the target's place, so
+ *  the file never exists with wider bits, and a wider file it replaces is
+ *  narrowed. */
+export function writeFileAtomic(
+  io: AtomicWriteIo, path: string, data: string | Uint8Array, options: { mode?: number } = {},
+): void {
   const temp = path + ATOMIC_TEMP_SUFFIX
   try {
-    const fd = io.open(temp)
+    const fd = io.open(temp, options.mode)
     try {
       io.write(fd, data)
       io.fsync(fd)
@@ -87,7 +97,15 @@ export function renameWithRetry(io: AtomicWriteIo, from: string, to: string): vo
 const pauseCell = new Int32Array(new SharedArrayBuffer(4))
 
 export const nodeAtomicWriteIo: AtomicWriteIo = {
-  open: (p) => fs.openSync(p, 'w'),
+  open: (p, mode) => {
+    const fd = fs.openSync(p, 'w', mode)
+    // openSync's mode applies only when it creates the file; a temp left by a
+    // crash keeps the bits it was made with.
+    if (mode !== undefined) {
+      try { fs.fchmodSync(fd, mode) } catch (error) { fs.closeSync(fd); throw error }
+    }
+    return fd
+  },
   // writeFileSync on a descriptor loops until every byte is written; a bare
   // writeSync may stop short.
   write: (fd, data) => fs.writeFileSync(fd, data, 'utf8'),

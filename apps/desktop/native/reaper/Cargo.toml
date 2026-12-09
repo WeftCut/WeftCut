@@ -5,7 +5,7 @@ license = "MIT"
 edition = "2021"
 publish = false
 rust-version = "1.88"
-description = "Ends the app's ffmpeg children when the app process is gone, however it ended"
+description = "Ends the app's ffmpeg children and Motif reader when the app process is gone, however it ended"
 
 # The bin ships beside the core addon on macOS and Linux (napi-build-core.mjs);
 # the lib is the protocol and process identity the addon shares with it.

@@ -5,6 +5,7 @@ import type { LayerSummary } from "../ipc";
 import { Compositor } from "./Compositor";
 import type { DecoderPool } from "./decoder/session";
 import { ImageOverlaySprite } from "./sprite/ImageOverlaySprite";
+import { sharedAnimatedImageCache } from "./sprite/animatedImageCache";
 import { summaryFixture } from "../testing/summaryFixture";
 import { resolveSourceColor } from "./decoder/ffprobeColorSpace";
 
@@ -102,6 +103,14 @@ describe("Compositor repaint ownership", () => {
     const sweep = vi.spyOn(compositor.rootNode(), "compositeVisual").mockImplementation(() => {});
     compositor.compositeFrame(0);
     expect(sweep).toHaveBeenCalledOnce();
+  });
+
+  it("export: an image whose file cannot be read is answered by the preload, not drawn as nothing", async () => {
+    vi.mocked(ImageOverlaySprite.prototype.loadFromAsset).mockRestore();
+    vi.spyOn(sharedAnimatedImageCache, "acquire").mockRejectedValue(new Error("not an animation"));
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404 })));
+    open("export");
+    expect(await compositor.preloadImages()).toEqual([{ layerId: "still", mediaId: "image", reason: "the file could not be read (HTTP 404)" }]);
   });
 
   it("preview: an image finishing its preload repaints, coalescing later arrivals", async () => {

@@ -892,7 +892,19 @@ layer's edges and play in preview and export alike,
 normalized source rect, `null` resets; `src_in_us` on VideoClip, Audio, Motif
 and Group is a **slip** — the window moves at its length, the span stays —
 and there is no `src_out_us`: a window's length is changed by `trim_layer`, its
-rate by `retime_layers`), `trim_layer`, `restack_layer` (anchored
+rate by `retime_layers`; `media_id` on VideoClip, ImageOverlay and Audio
+**repoints** the layer at another pool item, keeping its transform, effects,
+keyframes, retime and role, and moves the members of its link that play the
+same old item with it, answered in `siblings: [{ layer_id, media_id, … }]`;
+a member on another item stays. One undo takes the whole repoint back. It
+refuses, writing nothing, an item the layer or a moving partner cannot play
+(`MediaKindMismatch`: an Audio layer takes an audio item or a video item with
+sound), an item shorter than a source window (`SourceTooShort`, never
+clamped; an un-retimed Audio window already past its old item needs only a
+new item at least as long), a locked partner (`LinkLockedMember`), and the
+item the layer already plays; a refusal about a partner names its `link_id`
+and the `update_link { remove_layer_ids }` that repoints the layer alone,
+ADR 0192), `trim_layer`, `restack_layer` (anchored
 z-reorder, [features.md](features.md#track-placement)), `split_layer` (an array of cuts, one atomic edit),
 `auto_split_by_shot` (the cached shot scan at `analyze_clip`'s defaults) — both
 split link partners in lockstep and answer `siblings: [{ layer_id, segments }]`
@@ -1160,7 +1172,16 @@ layer uses it). A stale `expected_revision` on any of them refuses
 `RevisionConflict` with `current_revision`. A Motif that cannot render is
 named in `project://session` (`motifs: {missing, invalid, untrusted}`), and
 `start_export` refuses `MotifUnavailable` with its `motif_ids` while a layer
-uses one.
+uses one. It refuses `MediaUnavailable` the same way, before a job exists,
+while the export reads a media item whose original file is `missing` or
+`changed` (`project://media`): a video or image layer drawn in the range
+when video is exported, or an audio layer heard in it when audio is,
+Groups included. It names each item (`media[]` of `{ media_id, label, path,
+state }`) and the `layer_ids` using them, and its options are `import_media`
+of the original file (the same bytes relink the item) or a repoint of those
+layers with `update_layer_params { patch: { kind, media_id } }`. An item that
+is missing outside the range, or only in a muted or unplayed stream, does not
+stop the export.
 
 **A Motif runs only when trusted on this machine (ADR 0174, ADR 0182).** Every
 Motif of a project whose folder the user trusts runs. In any other project, a
@@ -1309,14 +1330,49 @@ Export jobs are application-session jobs shared with the UI (ADR 0111).
   under one id fail. Conflict policy `rename` (default) or `fail`; MCP never
   overwrites. Settings, `output_path` (absolute, in an existing folder or the
   project's own `output/`, created on demand; the extension
-  `get_export_options` reports) and an `on_conflict: fail` collision
-  are checked before a job exists and refused as `invalid_params`
-  (`PathExists`, `PathNotFound`, `InvalidArgument`). `get_export_status`
+  `get_export_options` reports; a file name the file system holds, with room
+  for the number `rename` may add), an `on_conflict: fail` collision and a
+  folder the app cannot write or publish into are checked before a job exists
+  and refused as `invalid_params` (`PathExists`, `PathNotFound`,
+  `InvalidArgument`, `DestinationRefused` with its `reason`, else
+  `OutputUnavailable`; a full disk there is `DiskFull`, `invalid_request`);
+  a refused `request_id` is not
+  recorded, so the same id runs once the cause is fixed. `from_job_id`
+  reruns a finished job (completed, failed or cancelled) of the open project:
+  its resolved settings, range, `output_path` and conflict policy are the
+  base, and `preset_id`, `settings`, `range`, `output_path` and `on_conflict`
+  sent with it override them. It needs a new `request_id`; a UI job's
+  `overwrite` reruns as `fail`, so rerunning a completed job onto its own file
+  refuses `PathExists` unless `on_conflict: rename`; a job's experimental
+  10-bit opt-in carries over. An unknown job is `ExportJobNotFound`; a job of
+  another project, or one that failed before its settings resolved, is
+  `InvalidArgument`; a running one is the active export (`ExportBusy`). `get_export_status`
   answers `{ job }`: the job named, else the active one, else the most recent;
   `null` only before any job ran. `wait_s` (≤ 60) blocks until that job's
   `state` changes (progress does not wake it) and answers at once when it is
   terminal; there are no progress notifications. A failed job's `error`
-  carries its family's variant and data (`ResourceBusy` with `holders`).
+  carries its kind, an export fault variant (ADR 0192: `NoMaterial`,
+  `RendererCannotDraw`, `EncoderUnavailable`, `EncoderFailed`,
+  `MotifUnavailable`, `MotifFrameFailed`, `MediaUnavailable`,
+  `MediaUnreadable`, `AudioEffectFailed`, `DestinationRefused`, `DiskFull`,
+  `ResourceBusy` with `holders`, …, else `ExportFailed`), with its ids and
+  data (an `EncoderFailed` names its `encoder`: `{ engine, name, hardware }`,
+  and a hardware one offers `start_export { from_job_id, settings: { hw_accel:
+  "software" } }`, that job again on the CPU; a `MotifFrameFailed` names
+  `motif_id`, `layer_id`, the frame's timeline `t_us` and the Motif failure
+  code as `cause`, and offers `preview_motif` (with `local_t_s` to choose) and
+  `read_motif` on that Motif, then `start_export { from_job_id }` once); an
+  English `message`
+  naming the cause, its subjects and every option; `options[]`, which for
+  a failed job always include a new `request_id`; and `detail`, the lower
+  layer's own words, for reading only. `code` keeps the job's code
+  (`export_failed`, `encoder_unavailable`, `finalization_failed`, …):
+  branch on `error`. A job `awaiting_retry` carries the same `error`; its
+  options are `retry_export` and `cancel_export` on that job, then asking
+  the user.
+  Once the video encoder is chosen, the job's `encoder` names it
+  (`{ engine: "native" | "webcodecs", name, hardware }`; WebCodecs names
+  neither), so a software encode under `hw_accel: auto` is never silent.
   Once anyone cancels a job, `cancelled_by` names the first to ask: `user`,
   `agent` with its `client`, or `app` (quit, the export window gone). It
   stays whatever the job ends as: a cancel that loses to publication ends
@@ -1495,12 +1551,19 @@ lives only in `structuredContent`.
   variant gets the code's (`InvalidArgument`, `InvalidRequest`, `Internal`).
   Export refusals map the job service's codes onto variants
   (`exportRefusal`, `main/mcp/exportTools.ts`); an unknown argument names the
-  key and the export tool that takes it. A failed job's `error.message` in an
-  export record is said in the same words.
+  key and the export tool that takes it. A refusal that is an export fault
+  (`MotifUnavailable`, `MediaUnavailable`) carries the same fields as a
+  failed job's `error`.
+  Main writes a job's `error` once (`recordError`, `main/exportJobs.ts`)
+  from the fault the failure point reported: `message` is English whatever
+  the UI language, and the raw text, without the wrapper, is `detail`.
 - `mcp.error-vocabulary` sweeps every catalog tool (TS, Motif, export and the
   Rust snapshot) and fails on a refusal outside this shape, and on
   `Error invoking remote method`, an errno prefix or `media:job_complete` in
-  any result text.
+  any result text (an errno prefix is allowed in an export `detail`, the
+  lower layer's words). It also sends every export fault kind as a failed
+  job, a job awaiting retry and a refusal, and checks each option names a
+  catalog tool with arguments it takes, or a listed resource.
 - JSON-RPC errors are reserved for faults of the request: an unknown tool name
   (`-32602`), a failing `resources/read` or `prompts/get` (no `isError`
   slot; a gated resource read is `InvalidRequest` with the no-project message;

@@ -73,9 +73,9 @@ pub struct ExportOpenInfo {
     pub width: u32,
     pub height: u32,
     pub color: SwColorTags,
-    /// The container's first-packet PTS in source-normalized microseconds (the
-    /// offset `media_time::ticks_to_source_us` subtracts). 0 for a stream that
-    /// starts at t=0.
+    /// The container's first-packet PTS, truncated to microseconds: the origin
+    /// every frame's `pts_us` is measured from (in ticks, by
+    /// `media_time::ticks_to_source_us`). 0 for a stream that starts at t=0.
     pub start_pts_us: i64,
 }
 

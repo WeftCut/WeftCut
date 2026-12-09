@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, useCallback, useMemo, useState } from "react";
 import { shallow } from "zustand/shallow";
 import { useUiScale } from "../settings/layoutTheme";
 import { useTranslation } from "react-i18next";
@@ -18,6 +18,7 @@ import { selectChange, useReviewMarksRecede, useSpotlit, useSpotlitChanges } fro
 import { getCommand } from "../commands/registry";
 import { useMarkerDrag } from "./hooks/useMarkerDrag";
 import { MarkerContextMenu } from "./MarkerContextMenu";
+import { useCloseOnAnchorMove } from "./contextMenuAnchor";
 import { openMarkerRenamePrompt } from "./markerRenamePrompt";
 import { UI_METRICS } from "../settings/uiMetrics";
 import { useRulerScrollBlockPx } from "./TimelineRuler";
@@ -169,7 +170,7 @@ const MarkerGlyph = memo(function MarkerGlyph({
   view: LaneMarker;
   title: string;
   dragging: boolean;
-  onOpenMenu: (xPx: number, yPx: number, markerId: string) => void;
+  onOpenMenu: (xPx: number, yPx: number, markerId: string, anchor: HTMLElement) => void;
   onBeginDrag: (id: string) => (e: React.PointerEvent) => void;
 }) {
   const scale = useUiScale();
@@ -181,7 +182,7 @@ const MarkerGlyph = memo(function MarkerGlyph({
   const openMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    onOpenMenu(e.clientX, e.clientY, view.id);
+    onOpenMenu(e.clientX, e.clientY, view.id, e.currentTarget as HTMLElement);
   };
   return (
     <>
@@ -474,19 +475,16 @@ export function MarkerLane({
     x: number;
     y: number;
     markerId: string;
+    anchor: HTMLElement;
   } | null>(null);
-  const openMarkerMenu = useCallback((x: number, y: number, markerId: string) =>
-    setMarkerMenu({ x, y, markerId }), []);
-  // Close it when anything scrolls under it — the popup is anchored to fixed
-  // cursor coordinates, so it would float detached over moving content.
-  // Outside-click and Escape closing belong to Base UI. Same effect every
-  // context-menu call site carries (Timeline, TrackHeader, TimelineRuler).
-  useEffect(() => {
-    if (!markerMenu) return;
-    const onScroll = () => setMarkerMenu(null);
-    window.addEventListener("scroll", onScroll, true);
-    return () => window.removeEventListener("scroll", onScroll, true);
-  }, [markerMenu]);
+  const openMarkerMenu = useCallback((x: number, y: number, markerId: string, anchor: HTMLElement) =>
+    setMarkerMenu({ x, y, markerId, anchor }), []);
+  // Close it when the glyph it was opened on moves — the popup is anchored to
+  // fixed cursor coordinates, so it would float detached from the marker.
+  // Movement, not any scroll event (`useCloseOnAnchorMove`). Outside-click and
+  // Escape closing belong to Base UI.
+  const closeMarkerMenu = useCallback(() => setMarkerMenu(null), []);
+  useCloseOnAnchorMove(markerMenu?.anchor ?? null, closeMarkerMenu);
   // Hover text is composed HERE rather than at each glyph: every title is a pair
   // of `formatTimecode` calls through the wasm frame grid, so composing per
   // glyph would re-run all of them on every render instead of once per window.

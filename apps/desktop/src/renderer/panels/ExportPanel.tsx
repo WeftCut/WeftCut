@@ -2,15 +2,13 @@ import { useId, useState } from "react";
 import { AppInput } from "../components/AppInput";
 import { AppIcon } from "../components/AppIcon";
 import { LoaderCircle } from "lucide-react";
-import { resourceFailureReason } from '../../shared/export-resources';
+import { faultDetail, type ExportFault } from '../../shared/exportFault';
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
 import { AppDialog } from "../components/AppDialog";
 import { Button } from "@/components/ui/button";
 import { rendererOS, type RendererOS } from "@/platform";
-import { isResourceCapacityError } from "../../shared/resource-policy";
-import { isFfmpegStallError } from "../../shared/ffmpeg-stall";
 
 export interface ExportProgress {
   progress: number;
@@ -40,9 +38,23 @@ type ExportPhase =
   // step makes both the user's wait and the probe's stall budget honest.
   | { kind: "finalizing"; step: FinalizeStep }
   | { kind: "complete"; payload: ExportComplete }
-  // `code` + `fault`: a typed refusal (`RendererCannotDraw`), carried onto the
-  // job record so an agent reads the variant and its ids, not just the text.
-  | { kind: "error"; detail: string; code?: string; fault?: Record<string, unknown>; onRetry?: (filename?: string) => Promise<void>; onDiscard?: () => Promise<void> };
+  // `fault` is what main records for the agent; `detail` is its localized
+  // sentence for Technical details (`failedState`).
+  | { kind: "error"; fault: ExportFault; detail: string; onRetry?: (filename?: string) => Promise<void>; onDiscard?: () => Promise<void> };
+
+/// The error state for `fault`, its technical detail in the UI language.
+export function failedState(t: TFunction, fault: ExportFault): Extract<ExportPhase, { kind: "error" }> {
+  return { kind: "error", fault, detail: faultDetail(t, fault) };
+}
+
+/// Whether a failed export offers "Retry with software encoding" (ADR 0192
+/// §4): a hardware encoder failed, at any stage, under `hw_accel: auto`, and
+/// the job is over. A finishing retry keeps its own encode, so it never does.
+export function offersSoftwareRetry(state: ExportState): boolean {
+  return state.kind === "error" && !state.onRetry && state.job?.state === "failed"
+    && state.fault.error === "EncoderFailed" && state.fault.encoder?.hardware === true
+    && state.job.settings.hwAccel === "auto";
+}
 
 /// Ordered as they run. `sink` only occurs on the native-encode path.
 export type FinalizeStep = "sink" | "audio" | "mux";
@@ -86,6 +98,7 @@ export function ExportPanel({
   onPlay,
   onReveal,
   onOpenSettings,
+  onRetrySoftware,
 }: {
   state: ExportState;
   onClose: () => void;
@@ -97,6 +110,9 @@ export function ExportPanel({
   /// in the OS file manager (label per OS, see REVEAL_KEY).
   onReveal?: (path: string) => void;
   onOpenSettings?: () => void;
+  /// Starts job `jobId` again on the software encoder, this once; shown only
+  /// where `offersSoftwareRetry` holds.
+  onRetrySoftware?: (jobId: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
   const renameId = useId();
@@ -107,13 +123,16 @@ export function ExportPanel({
   const cancelling = state.job?.phase === "cancelling";
   const dismissable = !cancelling && (state.kind === "complete" || state.kind === "error");
   const retryable = !cancelling && state.kind === "error" && !!state.onRetry;
-  const resourceError = state.kind === "error" && isResourceCapacityError(state.detail);
-  const resourceReason = state.kind === "error" ? resourceFailureReason(state.detail) : undefined;
-  const resourceMessage = resourceReason === "budget-too-small" ? "export.resource_budget"
-    : resourceReason === "host-pressure" || resourceReason === "pressure" ? "export.resource_pressure" : "export.resource_unavailable";
+  const fault = state.kind === "error" ? state.fault : undefined;
+  const resourceError = fault?.error === "ResourceBusy" || fault?.error === "ResourceBudget";
+  // Only a reduced plan's refusal says no smaller plan helps; one claim over
+  // the allowance keeps the generic headline.
+  const resourceMessage = fault?.error === "ResourceBudget" && fault.plan_reduced ? "export.resource_budget"
+    : fault?.error === "ResourceBusy" && fault.reason !== "busy" ? "export.resource_pressure" : "export.resource_unavailable";
   // A finalization retry repeats only the steps that do not encode, so it
   // keeps its own hint; otherwise the stall hint names the software encoder.
-  const stalled = state.kind === "error" && !resourceError && isFfmpegStallError(state.detail);
+  const stalled = fault?.error === "EncoderFailed" && fault.stage === "stalled";
+  const softwareRetry = !cancelling && !!onRetrySoftware && offersSoftwareRetry(state);
   // Publication can choose a new name. Completion always shows the saved path.
   const outputPath = state.kind === "complete" ? state.payload.outputPath : state.job?.output_path;
   const separator = outputPath ? Math.max(outputPath.lastIndexOf("/"), outputPath.lastIndexOf("\\")) : -1;
@@ -198,7 +217,7 @@ export function ExportPanel({
             <Button variant="secondary" size="lg" onClick={state.onCancel}>{t("export.preparing_cancel")}</Button>
           )}
           {dismissable && !retryable && (
-            <Button variant={state.kind === "complete" && !onReveal && !onPlay || state.kind === "error" && !(resourceError && onOpenSettings) ? "default" : "secondary"}
+            <Button variant={state.kind === "complete" && !onReveal && !onPlay || state.kind === "error" && !(resourceError && onOpenSettings) && !softwareRetry ? "default" : "secondary"}
               size="lg" onClick={onClose}>{t("export.dismiss")}</Button>
           )}
           {state.kind === "complete" && onPlay && (
@@ -208,6 +227,10 @@ export function ExportPanel({
           {state.kind === "complete" && onReveal && (
             <Button variant="default" size="lg" onClick={() => onReveal(state.payload.outputPath)}
               title={t("export.reveal_hint")}>{t(REVEAL_KEY[rendererOS])}</Button>
+          )}
+          {softwareRetry && (
+            <Button variant="default" size="lg" disabled={pendingAction}
+              onClick={() => { void runAction(() => onRetrySoftware!(state.job!.job_id)); }}>{t("export.retry_software")}</Button>
           )}
           {resourceError && onOpenSettings && (
             <Button variant={retryable ? "secondary" : "default"} size="lg" disabled={pendingAction} onClick={onOpenSettings}>{t("export.open_settings")}</Button>

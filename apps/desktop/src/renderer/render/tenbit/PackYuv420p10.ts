@@ -3,12 +3,15 @@
 // (submit/drain, see PboFrameReader — byte-exact). The pass samples the
 // composite BILINEARLY at output resolution, so encoder downscale folds in
 // here. Chroma = one bilinear tap at each 2×2 block midpoint (an exact box
-// average). Readback needs no CPU row flip — see `PACK_ROW_FLIP`.
+// average). Readback needs no CPU row flip — see `PACK_ROW_FLIP`. Pass sizes
+// and row padding come from yuvPlaneLayout, which pads a chroma row of odd
+// sample count (W % 4 == 2, e.g. 1366) to whole texels; readback trims it.
 
 import { Mesh, MeshGeometry, RenderTexture, Shader } from "pixi.js";
 import type { TextureSource, WebGLRenderer } from "pixi.js";
 import type { Texture } from "pixi.js";
 import { PboFrameReader } from "../yuv/pboReadback";
+import { yuvPlaneLayout, type PlanePass, type YuvLayout } from "../yuv/yuvPlaneLayout";
 
 /// Pixi's GL renderer applies a Y-flip projection (y=0 = RT top), so
 /// gl_FragCoord.y=0.5 corresponds to visual row 0 (top). readPixels at y=0
@@ -68,9 +71,10 @@ void main() {
            mod(c1, 256.0) / 255.0, floor(c1 / 256.0) / 255.0);
 }`;
 
-interface Pass { rt: RenderTexture; mesh: Mesh<MeshGeometry, Shader>; w: number; h: number }
+interface Pass { rt: RenderTexture; mesh: Mesh<MeshGeometry, Shader>; plane: PlanePass }
 
 export class PackYuv420p10 {
+  private layout: YuvLayout;
   private y: Pass | null = null;
   private u: Pass | null = null;
   private v: Pass | null = null;
@@ -84,12 +88,11 @@ export class PackYuv420p10 {
     /// Frames read back per batch (the plan's `readbackFrames`).
     private readbackFrames: number,
   ) {
-    if (outW % 4 !== 0 || outH % 2 !== 0) {
-      throw new Error(`PackYuv420p10: width%4==0 and height%2==0 required, got ${outW}x${outH}`);
-    }
+    this.layout = yuvPlaneLayout("yuv420p10le", outW, outH); // throws on odd dims
   }
 
-  private buildPass(frag: string, w: number, h: number, sel: number | null, composite: Texture): Pass {
+  private buildPass(frag: string, plane: PlanePass, sel: number | null, composite: Texture): Pass {
+    const { passW: w, passH: h } = plane;
     const rt = RenderTexture.create({ width: w, height: h, format: "rgba8unorm" });
     const geometry = new MeshGeometry({
       positions: new Float32Array([0, 0, w, 0, w, h, 0, h]),
@@ -107,7 +110,7 @@ export class PackYuv420p10 {
         },
       },
     });
-    return { rt, mesh: new Mesh<MeshGeometry, Shader>({ geometry, shader }), w, h };
+    return { rt, mesh: new Mesh<MeshGeometry, Shader>({ geometry, shader }), plane };
   }
 
   /// Render the three pack passes off `composite` and queue their async GPU
@@ -118,17 +121,16 @@ export class PackYuv420p10 {
     } else if (composite.source !== this.boundSource) {
       throw new Error("PackYuv420p10: composite texture changed after first submit() — recreate the packer");
     }
-    const W = this.outW, H = this.outH;
-    this.y ??= this.buildPass(FRAG_Y, W / 2, H, null, composite);
-    this.u ??= this.buildPass(FRAG_C, W / 4, H / 2, 0, composite);
-    this.v ??= this.buildPass(FRAG_C, W / 4, H / 2, 1, composite);
+    this.y ??= this.buildPass(FRAG_Y, this.layout.y, null, composite);
+    this.u ??= this.buildPass(FRAG_C, this.layout.c, 0, composite);
+    this.v ??= this.buildPass(FRAG_C, this.layout.c, 1, composite);
     const passes = [this.y, this.u, this.v];
     for (const pass of passes) {
       this.renderer.render({ container: pass.mesh, target: pass.rt });
     }
     this.reader ??= new PboFrameReader(
       this.renderer.gl,
-      passes.map((p) => ({ w: p.w, h: p.h, dstRowBytes: p.w * 4, flipRows: PACK_ROW_FLIP })),
+      passes.map((p) => ({ w: p.plane.passW, h: p.plane.passH, dstRowBytes: p.plane.rowBytes, flipRows: PACK_ROW_FLIP })),
       this.readbackFrames,
     );
     this.reader.submit((i) => this.renderer.renderTarget.bind({ target: passes[i]!.rt, clear: false }));

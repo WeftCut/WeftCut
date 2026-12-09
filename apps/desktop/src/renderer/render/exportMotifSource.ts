@@ -23,6 +23,7 @@ export function planExportMotifFrame(
     return {
       layerId: spec.layerId, frame: spec.firstFrame,
       bytes: desc.renderW * desc.renderH * 4,
+      subject: { motif_id: spec.view.motif_id, layer_id: spec.ownLayerId, t_us: t },
       async read(signal) {
         // Full size, read through the export's finalization or captured and
         // kept by main (ADR 0158). A transport error fails the export: the

@@ -9,11 +9,13 @@
 // through the actor's commit path.
 //
 // At creation the store records what plays in the range, across every track;
-// every read replays that record against the current project
-// (`rangePlayback.ts`, which owns what "plays the same" means). Two states only: current while it plays the
-// same, outdated otherwise (as a review comment on changed lines is on GitHub
-// or Gerrit). Derived, never latched: an undo that restores the content makes
-// the tack current again.
+// every read finds that content again in the current project and compares it
+// with the record (`rangePlayback.ts`; what "plays the same" means is the
+// content signature Review shares). Two states only: current while it plays
+// the same, outdated otherwise (as a review comment on changed lines is on
+// GitHub or Gerrit). Derived from the record and the current project alone,
+// never latched: an undo that restores the content makes the tack current
+// again.
 import { randomUUID } from 'node:crypto'
 import type { Project } from '../state/model'
 import { CommandFailure } from '../state/errors'

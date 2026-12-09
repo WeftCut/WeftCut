@@ -394,13 +394,16 @@ The fold to mono and the sample-rate conversion (`aformat`; ffmpeg inserts the
 same resampler an output `-ac`/`-ar` would) run first, so the limiter is the last
 stage before the encoder and works on the signal in the layout and rate the
 file will have. The trailing `-ar` restates that rate and converts nothing; it
-keeps ffmpeg from adding a resampler past the limiter when the encoder cannot
-take the rate (AAC has no 50 kHz), so such an export fails instead.
+keeps ffmpeg from adding a resampler past the limiter should the encoder not
+take the rate, so such an export would fail rather than limit at one rate and
+encode at another.
 
-`target_sr` is the export's sample rate, else the composition's, with one
-exception (`target_sample_rate`): libopus encodes only 48, 24, 16, 12 and
-8 kHz, so an Opus export asked for any other rate (44.1 kHz, or a composition
-at 22.05 kHz) is written at 48 kHz. That conversion is the `aformat` stage
+`target_sr` is the export's sample rate, else the composition's, held to a
+rate the codec's encoder takes (`target_sample_rate`): libopus encodes only
+48, 24, 16, 12 and 8 kHz, and FFmpeg's AAC encoder 7.35–96 kHz at the MPEG-4
+rates (no 50 kHz, nothing above 96 kHz). An export asked for any other rate
+(Opus at 44.1 kHz, or a composition at 22.05 kHz; AAC following a composition
+at 50 or 192 kHz) is written at 48 kHz. That conversion is the `aformat` stage
 above, ahead of the limiter.
 
 The export settings show the same thing: with Opus the dialog offers no

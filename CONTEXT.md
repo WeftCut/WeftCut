@@ -20,6 +20,13 @@ One app-session task that produces a rendered file, shared by the UI and MCP.
 It holds the project edit lock while it runs; a disconnected agent can
 reconnect to it.
 
+**Export fault**:
+Why an export job failed or was refused: one kind from a closed set, the ids
+it is about, and the lower layer's words kept for reading. The agent's record
+says it in English with the calls that fix it; the panel says it in the UI
+language. See [ADR 0192](docs/adr/0192-an-export-failure-names-its-kind-its-subjects-and-the-call-that-fixes-it.md).
+_Avoid_: export error, export block.
+
 **Finalization**:
 Finishing an encoded export: muxing and publishing. A failed finalization can
 be retried without re-encoding.
@@ -371,6 +378,15 @@ Moving a clip's source window under a fixed span: the span and the window's
 length stay, what plays changes (`src_in_us` on VideoClip, Audio, Motif and
 Group). Distinct from a trim (changes the span) and a retime (changes the rate).
 _Avoid_: slide (moves the span), offset, source shift
+
+**Repoint**:
+Pointing a VideoClip, ImageOverlay or Audio layer at another media item while
+the layer keeps its span, source window, transform, effects and role
+(`update_layer_params { media_id }`). Link members playing the same old item
+move with it; a shorter item or one of the wrong kind is refused, never
+clamped (ADR 0192). Distinct from a relink, where `import_media` of the same
+bytes finds a moved file for the same item.
+_Avoid_: replace, swap media, relink (the same item found again)
 
 ## Markers
 

@@ -2,7 +2,7 @@
 status: accepted
 ---
 
-# An ffmpeg child never outlives the app
+# No ffmpeg child or Motif reader outlives the app
 
 Date: 2026-11-01
 
@@ -30,11 +30,21 @@ An app killed outright (crash, SIGKILL, Task Manager) leaves every running
 child behind in the same way, wedged or not. A transcode writing to a file
 does not notice its parent is gone and runs to the end.
 
+The Motif reader utility (ADR 0154) is forked by main, not by the addon. On a
+normal quit Chromium ends it, even a reader whose JS thread spins or whose
+threads are all suspended (gone within 0.5 s of main on Windows). A healthy
+reader also exits once main is killed. A stuck one does not: on Windows,
+with main ended by TerminateProcess, a reader with a spinning JS thread used
+60 s of CPU in the next 60 s and kept running, its parent gone.
+
 ## Decision
 
-**Every ffmpeg / ffprobe child is handed at spawn to something outside the app
-that ends it when the app dies, however the app dies** (`native/src/ffmpeg/guard.rs`).
-It is taken back when its owner drops the reaped process.
+**Every ffmpeg / ffprobe child, and the Motif reader utility, is handed once
+it runs to something outside the app that ends it when the app dies, however
+the app dies** (`native/src/guard.rs`). An ffmpeg child is adopted at spawn
+and taken back when its owner drops the reaped process. Main hands over the
+reader's pid on its `spawn` (`guardProcess`) and takes it back on its `exit`
+(`releaseProcess`), so each restarted reader is held too.
 
 - **macOS and Linux: the reaper.** `weftcut-reaper` (`native/reaper`, libc
   only, ~0.5 MB) ships beside the core addon. The addon finds it next to its
@@ -52,10 +62,13 @@ It is taken back when its owner drops the reaped process.
 - **Windows: a job object** with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. The
   handle is created once, never inherited and never closed, so the app's exit
   closes it and the kernel kills whatever is left. Windows has no SIGTERM, and
-  the owner would have killed the child too.
+  the owner would have killed the child too. The reader is opened by pid with
+  the quota and terminate rights the assignment needs; the job then holds it.
 - **Normal quit and abnormal exit take the same path.** Quit does not wait for
   children. The in-process owner still stops each child and runs the watchdog
-  while the app lives.
+  while the app lives. The reader is still asked to `stop` at quit and is
+  never signalled by main; the guard acts only once main is gone, so
+  `child-process-gone` reports are unchanged.
 - `napi:build` builds the reaper with the addon's toolchain (the glibc 2.28
   sysroot on Linux). The Rust artifact cache carries it. electron-builder
   unpacks it beside the addon. afterPack refuses a macOS or Linux package
@@ -63,7 +76,8 @@ It is taken back when its owner drops the reaped process.
 
 ## Consequences
 
-- One more small process per app on macOS and Linux, idle on a pipe.
+- One more small process per app on macOS and Linux, idle on a pipe. It
+  starts with the first child, which is the reader whenever Motifs are read.
 - An app that is killed (or exits) with a child wedged in a hardware session
   takes up to 2 s more to leave no trace, and the trace never stays.
 - If the reaper is missing in a dev build, the addon logs a warning and

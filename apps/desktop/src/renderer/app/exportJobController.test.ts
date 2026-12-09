@@ -1,13 +1,16 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { TFunction } from 'i18next';
-import { createExportJobController, jobFailureDetail } from './exportJobController';
-import type { ExportJob } from '../../shared/exportJob';
+import { createExportJobController } from './exportJobController';
+import { faultCause, jobFault } from '../../shared/exportFault';
+import { ExportFaultError } from '../../shared/exportFaultError';
+import { failedState } from '../panels/ExportPanel';
 import i18n from '../i18n';
 
 const mock = vi.hoisted(() => ({
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
   invoke: vi.fn(), summary: vi.fn(), onState: undefined as undefined | ((state: unknown) => void),
-  runner: { state: () => null as unknown, discard: async () => { }, run: async (_request: unknown, _abort: AbortController) => { }, retry: async () => { } },
+  runner: { state: () => null as unknown, discard: async () => { }, run: async (_request: unknown, _abort: AbortController) => { }, retry: async () => { },
+    runStills: async (_request: unknown, _signal: AbortSignal): Promise<unknown[]> => [] },
 }));
 vi.mock('@/bridge/ipc', () => ({ invoke: mock.invoke }));
 vi.mock('@/bridge/events', () => ({
@@ -22,13 +25,14 @@ vi.mock('./exportRunner', () => ({ createExportRunner: (deps: { onState: (state:
   return {
     state: () => mock.runner.state(), discard: () => mock.runner.discard(),
     run: (request: unknown, abort: AbortController) => mock.runner.run(request, abort), retry: () => mock.runner.retry(),
+    runStills: (request: unknown, signal: AbortSignal) => mock.runner.runStills(request, signal),
   };
 } }));
 
 beforeEach(() => {
   mock.listeners.clear(); mock.invoke.mockReset(); mock.summary.mockReset();
   mock.runner.state = () => null; mock.runner.discard = async () => { };
-  mock.runner.run = async () => { }; mock.runner.retry = async () => { };
+  mock.runner.run = async () => { }; mock.runner.retry = async () => { }; mock.runner.runStills = async () => [];
 });
 const onJob = vi.fn();
 const controller = () => createExportJobController({
@@ -186,7 +190,7 @@ it('shows a Motif refusal in the UI language, not the agent-facing message', asy
       { motif_id: 'gone', status: 'missing', diagnostic: 'Motifs/gone/ is missing' },
       { motif_id: 'held', status: 'untrusted', diagnostic: 'not trusted on this machine' },
     ];
-    emit('export:status', { ...(job('m') as object), state: 'failed', error: { code: 'motif_unavailable', motifs, message: "Motif 'gone' is missing (no folder); a layer in the export uses it, so nothing was exported" } });
+    emit('export:status', { ...(job('m') as object), state: 'failed', error: { code: 'motif_unavailable', error: 'MotifUnavailable', motif_ids: motifs.map(m => m.motif_id), motifs, message: "Motif 'gone' is missing (no folder); a clip in the export uses it, so nothing was exported" } });
     const detail = (onState.mock.calls.at(-1)![0] as { kind: string; detail: string });
     expect(detail.kind, lng).toBe('error');
     // The locale's sentence, naming each Motif with the status word of Insert > Motifs….
@@ -203,13 +207,29 @@ it('shows a Motif refusal in the UI language, not the agent-facing message', asy
   }
 });
 
-// A job that failed without a message still names its failure in the UI
-// language: the panel's own title for a failed export.
-it('words a failure that carries no message in the UI language', () => {
+// `render_frames` answers with a message only: a fault's cause names its ids,
+// and the lower layer's words (a Motif script's error) must follow it.
+it('a render_frames failure with a fault answers its cause and its own words', async () => {
+  mock.invoke.mockImplementation(async channel => channel === 'export_job_session' ? { root_id: 'root', generation: 1 } : undefined);
+  mock.summary.mockResolvedValue({ root_id: 'root' });
+  const fault = { error: 'MotifFrameFailed', motif_id: 'lower-third', layer_id: 'layer-m', t_us: 1_000_000, cause: 'content', detail: 'frame(t) threw: boom' } as const;
+  mock.runner.runStills = async () => { throw new ExportFaultError(fault); };
+  const c = controller(); await c.mount();
+  const token = mock.invoke.mock.calls.find(([channel]) => channel === 'export_job_ready')![1].renderer_token as string;
+  emit('render_frames:run', { request_id: 'r1', renderer_token: token, times_us: [1_000_000], width: 320, sheet: false, settings: {} });
+  await vi.waitFor(() => expect(mock.invoke).toHaveBeenCalledWith('export_job_stills', expect.objectContaining({ request_id: 'r1' })));
+  const answer = mock.invoke.mock.calls.find(([channel]) => channel === 'export_job_stills')![1] as { error: string };
+  expect(answer.error).toBe(`${faultCause(fault)}: ${fault.detail}`);
+  await c.dispose();
+});
+
+// A job record without a kind it knows still names its failure in the UI
+// language, its words kept as the detail.
+it('words a failure that carries no kind in the UI language', () => {
   for (const lng of ['en-US', 'zh-CN']) {
     const t = i18n.getFixedT(lng);
-    expect(jobFailureDetail(undefined, t), lng).toBe(t('export.notify_failed_title'));
-    expect(jobFailureDetail({ code: 'encoder_failed' } as ExportJob['error'], t), lng).toBe(t('export.notify_failed_title'));
+    expect(failedState(t, jobFault(undefined)).detail, lng).toBe(t('export.fault.export_failed'));
+    expect(failedState(t, jobFault({ code: 'encoder_failed', message: 'pipe closed' })).detail, lng).toBe(`${t('export.fault.export_failed')}\npipe closed`);
   }
-  expect(i18n.getFixedT('zh-CN')('export.notify_failed_title')).not.toBe(i18n.getFixedT('en-US')('export.notify_failed_title'));
+  expect(i18n.getFixedT('zh-CN')('export.fault.export_failed')).not.toBe(i18n.getFixedT('en-US')('export.fault.export_failed'));
 });

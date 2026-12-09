@@ -21,6 +21,10 @@ What is unmeasured or deferred is listed at the end of this page.
 - The encoder registry (`native/src/export/encoder_registry.rs`) owns
   candidates, real availability probes and software fallback. Its status-log
   entry names the encoder actually selected; a listed adapter is not proof.
+  The session keeps a choice only while it works: a resolution that found no
+  encoder, a choice made while a preferred adapter's probe timed out, and a
+  choice whose encode failed are probed again by the next export. A failed
+  encode never switches encoders inside its own export.
   QSV, AMF and VAAPI encode are unmeasured because NVENC won selection or the
   GPU was absent.
 - Preview eligibility lives in `shared/hwLaneEligibility.ts` (seek-validated

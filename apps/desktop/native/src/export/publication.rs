@@ -1,5 +1,6 @@
 //! Only completed files cross the publication boundary. Both paths stay on one
 //! filesystem; unsupported no-replace operations fail without a copy fallback.
+use super::fault::{ExportFault, Refusal as FaultReason};
 use anyhow::{Context, Result};
 use std::{
     io,
@@ -55,39 +56,105 @@ fn publish_noreplace(source: &Path, target: &Path) -> io::Result<()> {
     }
 }
 
+/// The OS's reason for a file operation's failure, without the path tempfile
+/// appends to it: that path is an internal probe or staging name, never the
+/// one the user chose.
+fn reason(error: &io::Error) -> String {
+    match error.raw_os_error() {
+        Some(_) => error.to_string(),
+        None => error.kind().to_string(),
+    }
+}
+
+/// Why `folder` cannot take an export, as said to the user.
+enum Refusal {
+    Unwritable(io::Error),
+    Overwrites,
+    NotAtomic(io::Error),
+    Mismatch,
+}
+
+/// Publication's own operation, run on two probe files in `folder`: it must
+/// refuse to replace an existing file and then move a finished one in.
+fn probe_publication(folder: &Path) -> Result<(), Refusal> {
+    let file = || {
+        tempfile::Builder::new()
+            .prefix(".weftcut-probe-")
+            .tempfile_in(folder)
+            .map(|file| file.into_temp_path())
+    };
+    let source = file().map_err(Refusal::Unwritable)?;
+    std::fs::write(&source, b"completed").map_err(Refusal::Unwritable)?;
+    let target = file().map_err(Refusal::Unwritable)?;
+    std::fs::write(&target, b"existing").map_err(Refusal::Unwritable)?;
+    let operation = publish_noreplace;
+    if operation(&source, &target).is_ok()
+        || std::fs::read(&target).map_err(Refusal::Unwritable)? != b"existing"
+    {
+        return Err(Refusal::Overwrites);
+    }
+    std::fs::remove_file(&target).map_err(Refusal::Unwritable)?;
+    operation(&source, &target).map_err(Refusal::NotAtomic)?;
+    if std::fs::read(&target).map_err(Refusal::Unwritable)? != b"completed" {
+        return Err(Refusal::Mismatch);
+    }
+    Ok(())
+}
+
+/// The failure of a write into `output`'s folder: its kind when it has one
+/// (`fault::ExportFault::destination`), else `detail` alone.
+fn unwritable(error: &io::Error, output: &Path, detail: String) -> anyhow::Error {
+    match ExportFault::destination(error, output, detail.clone()) {
+        Some(fault) => fault.into(),
+        None => anyhow::Error::msg(detail),
+    }
+}
+
 /// Probe success AND collision behavior in the actual destination directory.
 /// The same operation is used at publication, including its rename fallback.
+/// A refusal names the destination folder, never a probe file; a classified
+/// one (`DestinationRefused`, `DiskFull`) names the caller's file.
 pub fn prepare(output: &Path) -> Result<String> {
     let parent = output.parent().context("output has no directory")?;
-    {
-        let source = tempfile::Builder::new()
-            .prefix(".weftcut-probe-")
-            .tempfile_in(parent)?;
-        let source = source.into_temp_path();
-        std::fs::write(&source, b"completed")?;
-        let target = tempfile::Builder::new()
-            .prefix(".weftcut-probe-")
-            .tempfile_in(parent)?
-            .into_temp_path();
-        std::fs::write(&target, b"existing")?;
-        let operation = publish_noreplace;
-        if operation(&source, &target).is_ok() || std::fs::read(&target)? != b"existing" {
-            anyhow::bail!("destination cannot safely publish without overwriting");
-        }
-        std::fs::remove_file(&target)?;
-        operation(&source, &target).context("destination lacks atomic no-overwrite publication")?;
-        if std::fs::read(&target)? != b"completed" {
-            anyhow::bail!("publication probe failed");
-        }
-    }
+    let folder = parent.display();
     let extension = output
         .extension()
         .and_then(|v| v.to_str())
         .context("output needs an extension")?;
+    let unwritable_folder = |error: &io::Error| {
+        let detail = format!(
+            "cannot write an export into {folder}: {}; choose another folder",
+            reason(error)
+        );
+        unwritable(error, output, detail)
+    };
+    probe_publication(parent).map_err(|refusal| match refusal {
+        Refusal::Unwritable(error) => unwritable_folder(&error),
+        Refusal::Overwrites | Refusal::Mismatch => ExportFault::refused(
+            output,
+            FaultReason::NoAtomicPublish,
+            format!(
+                "cannot export into {folder}: its file system cannot add a finished file \
+                 without risking overwriting another; choose another folder"
+            ),
+        )
+        .into(),
+        Refusal::NotAtomic(error) => ExportFault::refused(
+            output,
+            FaultReason::NoAtomicPublish,
+            format!(
+                "cannot export into {folder}: its file system cannot add a finished file \
+                 without risking overwriting another ({}); choose another folder",
+                reason(&error)
+            ),
+        )
+        .into(),
+    })?;
     let staged = tempfile::Builder::new()
         .prefix(".weftcut-export-")
         .suffix(&format!(".{extension}"))
-        .tempfile_in(parent)?
+        .tempfile_in(parent)
+        .map_err(|error| unwritable_folder(&error))?
         .into_temp_path();
     let path = staged.keep().context("retain export staging")?;
     Ok(path.to_string_lossy().into_owned())
@@ -125,6 +192,24 @@ fn clear_published_hidden_flag(path: &Path) {
     }
 }
 
+/// A failed publication of the finished file as `output`. With `noreplace`,
+/// both the hard link and the no-replace rename failed; an error saying the
+/// folder's file system takes neither is `no_atomic_publish`.
+fn publish_failed(error: io::Error, output: &Path, noreplace: bool) -> anyhow::Error {
+    let detail = format!("publish completed export: {error}");
+    let unsupported = matches!(
+        error.kind(),
+        io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput | io::ErrorKind::CrossesDevices
+    );
+    if noreplace && unsupported {
+        return ExportFault::refused(output, FaultReason::NoAtomicPublish, detail).into();
+    }
+    match ExportFault::destination(&error, output, detail) {
+        Some(fault) => fault.into(),
+        None => anyhow::Error::new(error).context("publish completed export"),
+    }
+}
+
 pub fn publish(args: PublishArgs) -> Result<String> {
     if args.staging.parent() != args.output.parent() {
         anyhow::bail!("publication must stay in the destination directory");
@@ -135,7 +220,8 @@ pub fn publish(args: PublishArgs) -> Result<String> {
     }
     if args.policy == "overwrite" {
         #[cfg(unix)]
-        std::fs::rename(&args.staging, &args.output)?;
+        std::fs::rename(&args.staging, &args.output)
+            .map_err(|error| publish_failed(error, &args.output, false))?;
         #[cfg(windows)]
         {
             use std::os::windows::ffi::OsStrExt;
@@ -162,7 +248,7 @@ pub fn publish(args: PublishArgs) -> Result<String> {
                     MOVEFILE_REPLACE_EXISTING,
                 )
             }
-            .map_err(|_| io::Error::last_os_error())?;
+            .map_err(|_| publish_failed(io::Error::last_os_error(), &args.output, false))?;
         }
         #[cfg(target_os = "macos")]
         clear_published_hidden_flag(&args.output);
@@ -197,7 +283,7 @@ pub fn publish(args: PublishArgs) -> Result<String> {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists && args.policy == "rename" => {
                 continue
             }
-            Err(e) => return Err(e).context("publish completed export"),
+            Err(e) => return Err(publish_failed(e, &args.output, true)),
         }
     }
     anyhow::bail!("too many output name conflicts")
@@ -280,6 +366,101 @@ mod tests {
         assert!(!source.exists());
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
     }
+    // The refusal names the folder the user chose, never the probe file the
+    // check happened to create in it.
+    #[cfg(unix)]
+    #[test]
+    fn an_unwritable_folder_is_refused_by_its_own_name() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("read-only");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // A user who may write anywhere (root) has no unwritable folder.
+        if std::fs::write(folder.join("x"), b"").is_ok() {
+            return;
+        }
+        let output = folder.join("clip.mp4");
+        let error = format!("{:#}", prepare(&output).unwrap_err());
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            error.contains(&folder.display().to_string()),
+            "names the folder: {error}"
+        );
+        assert!(!error.contains(".weftcut-probe-"), "{error}");
+        assert!(!error.contains(".weftcut-export-"), "{error}");
+        let fault = super::super::fault::decoded(&error).expect("a classified refusal");
+        assert_eq!(fault["error"], "DestinationRefused", "{error}");
+        assert_eq!(fault["reason"], "permission");
+        assert_eq!(fault["path"], output.to_string_lossy().as_ref());
+    }
+
+    #[test]
+    fn a_folder_that_does_not_exist_is_refused_as_not_a_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let output = d.path().join("gone").join("clip.mp4");
+        let error = format!("{:#}", prepare(&output).unwrap_err());
+        let fault = super::super::fault::decoded(&error).expect("a classified refusal");
+        assert_eq!(fault["error"], "DestinationRefused", "{error}");
+        assert_eq!(fault["reason"], "not_a_folder");
+        assert_eq!(fault["path"], output.to_string_lossy().as_ref());
+    }
+
+    // Only publication tries the user's own name (the probe's names are short):
+    // a name the folder's file system cannot hold is refused there, by kind,
+    // and the export stays staged for a retry under another name. Unix only:
+    // how Windows reports an over-long name at the rename is not yet verified.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_too_long_for_the_folder_is_refused_at_publication() {
+        let d = tempfile::tempdir().unwrap();
+        let fits = d.path().join("clip.mp4");
+        let staging = PathBuf::from(prepare(&fits).unwrap());
+        std::fs::write(&staging, b"complete").unwrap();
+        let output = d.path().join(format!("{}.mp4", "n".repeat(300)));
+        let error = format!(
+            "{:#}",
+            publish(PublishArgs {
+                staging: staging.clone(),
+                output: output.clone(),
+                policy: "fail".into(),
+            })
+            .unwrap_err()
+        );
+        let fault = super::super::fault::decoded(&error).expect("a classified refusal");
+        assert_eq!(fault["error"], "DestinationRefused", "{error}");
+        assert_eq!(fault["reason"], "name_too_long");
+        assert_eq!(fault["path"], output.to_string_lossy().as_ref());
+        assert_eq!(std::fs::read(&staging).unwrap(), b"complete");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_became_unwritable_is_refused_at_publication() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("out");
+        std::fs::create_dir(&folder).unwrap();
+        let output = folder.join("clip.mp4");
+        let staging = PathBuf::from(prepare(&output).unwrap());
+        std::fs::write(&staging, b"complete").unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+        if std::fs::write(folder.join("x"), b"").is_ok() {
+            return; // root writes anywhere
+        }
+        let result = publish(PublishArgs {
+            staging,
+            output: output.clone(),
+            policy: "rename".into(),
+        });
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let error = format!("{:#}", result.unwrap_err());
+        let fault = super::super::fault::decoded(&error).expect("a classified refusal");
+        assert_eq!(fault["error"], "DestinationRefused", "{error}");
+        assert_eq!(fault["reason"], "permission");
+        assert_eq!(fault["path"], output.to_string_lossy().as_ref());
+    }
+
     #[test]
     fn probe_and_publish_preserve_existing_files() {
         let d = tempfile::tempdir().unwrap();

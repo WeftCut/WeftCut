@@ -10,6 +10,8 @@ export interface MotifReaderPort { close(): void }
 
 /** `UtilityProcess`, as far as main uses it. */
 export interface MotifReaderChild {
+  /** Set from 'spawn' until 'exit'. */
+  readonly pid: number | undefined
   on(event: 'spawn', listener: () => void): unknown
   on(event: 'message', listener: (message: unknown) => void): unknown
   on(event: 'exit', listener: (code: number) => void): unknown
@@ -33,6 +35,11 @@ interface Dependencies {
    * null during a transition and with no workspace. */
   workspace(): MotifReaderWorkspace
   reportMiss(hash: string, frame: number): void
+  /** Hand a running utility to the native guard that ends it with the app,
+   * however the app ends (ADR 0155); false if it could not be held. */
+  guard(pid: number): boolean
+  /** Take an exited utility back from the guard. */
+  release(pid: number): void
   log(line: string): void
 }
 
@@ -91,7 +98,8 @@ export class MotifReaderService {
    * killed: a SIGTERMed utility reaches `child-process-gone` as `killed`, and
    * the next start would report a normal quit as a failed process. Main does
    * not wait for it. One that never acts on `stop` is ended by Chromium's own
-   * shutdown, which tells no `child-process-gone` listener. */
+   * shutdown, which tells no `child-process-gone` listener, and failing that
+   * by the guard once main is gone. */
   stop(): void {
     this.stopped = true
     if (this.restart) clearTimeout(this.restart)
@@ -160,7 +168,11 @@ export class MotifReaderService {
     }
     this.child = child
     this.spawned = false
+    // Held from spawn to exit even once superseded: a utility asked to stop
+    // may be stuck, and only the guard outlives main.
+    let guarded: number | null = null
     child.on('spawn', () => {
+      guarded = this.guard(child.pid)
       if (this.child !== child) return
       this.spawned = true
       this.workspaceChanged()
@@ -169,7 +181,24 @@ export class MotifReaderService {
     child.on('message', message => { if (this.child === child) this.received(message) })
     // A V8 fatal error is followed by 'exit'; an unhandled 'error' would throw in main.
     child.on('error', () => {})
-    child.on('exit', code => { if (this.child === child) this.exited(`code ${code}`) })
+    child.on('exit', code => {
+      if (guarded !== null) this.unguard(guarded)
+      if (this.child === child) this.exited(`code ${code}`)
+    })
+  }
+
+  /** The pid now held, or null: an unheld utility still serves, it only
+   * outlives an app that dies. */
+  private guard(pid: number | undefined): number | null {
+    if (pid === undefined) return null
+    let reason = 'refused'
+    try { if (this.deps.guard(pid)) return pid } catch (error) { reason = String(error).slice(0, 256) }
+    this.deps.log(`[motif-reader] utility process ${pid} is not guarded (${reason}); it outlives an app that dies`)
+    return null
+  }
+
+  private unguard(pid: number): void {
+    try { this.deps.release(pid) } catch { /* nothing left to undo */ }
   }
 
   private exited(reason: string): void {

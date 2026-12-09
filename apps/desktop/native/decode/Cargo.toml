@@ -47,6 +47,11 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_Direct3D_Fxc",
 ] }
 
+# The GPU preview tests skip, or fail under WEFTCUT_REQUIRE_HW=1, through the
+# shared helper (../d3d/src/test_support.rs).
+[target.'cfg(windows)'.dev-dependencies]
+weftcut-d3d = { path = "../d3d", features = ["test-support"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 

@@ -16,8 +16,7 @@
 // EXCEPTION with its reason. A new write tool, or a new optional field, with
 // neither a case nor an exception fails the coverage tests below.
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { MCP_TOOL_DEFS } from '../mcp-commands'
 import { handleCallTool } from '../../mcp/server'
@@ -34,6 +33,7 @@ import { mediaItemTemplate } from '../mutations/media'
 import { canonicalString } from '../canonical'
 import { serializeProject } from '../serialize'
 import { root } from './fixtures/project'
+import { tempDir } from '../../testing/tempDir'
 
 const RUST_CATALOG = readFileSync('fixtures/mcp/rust-catalog-snapshot.json', 'utf8')
 const CATALOG = mergeMcpCatalog(JSON.parse(RUST_CATALOG).tools, [...MCP_TOOL_DEFS, ...MOTIF_TOOL_DEFS, ...EXPORT_TOOL_DEFS])
@@ -114,7 +114,7 @@ async function world(): Promise<World> {
   const actor = createActor({ initial: p, idGen, clock: () => '<TS>' })
   const agent = new AgentActivityService(actor, () => {})
   agent.start()
-  const dir = mkdtempSync(join(tmpdir(), 'weftcut-sweep-'))
+  const dir = tempDir('weftcut-sweep-')
   const fail = () => { throw new Error('no native compute in this fixture') }
   const hybridDeps = {
     actor, compute: new Proxy({}, { get: () => async () => fail() }), enqueueDerivatives: async () => {}, enqueueWorkspaceCopy: async () => null,
@@ -319,7 +319,7 @@ const EXCEPTIONS: Record<string, string> = {
   update_motif_files: 'writes a project Motif folder on disk; motifTools.test.ts covers expected_revision null repairing an invalid folder and refused for a valid one',
   create_export_preset: 'writes the app preference store (exportPresetTools.test.ts)',
   update_export_preset: 'writes the app preference store; exportPresetTools.test.ts covers name / settings / default alone and together',
-  start_export: 'its fields shape an asynchronous job that needs the renderer (exportJobs.test.ts; the pre-reservation refusals in this file)',
+  start_export: 'its fields shape an asynchronous job that needs the renderer (exportJobs.test.ts, from_job_id included; the pre-reservation refusals in this file)',
   retry_export: 'needs a job awaiting finalization retry (exportJobs.test.ts)',
   create_project: 'replaces the open workspace (projectTools / workspace-orchestrator tests)',
   'begin_agent_session.force': 'force only acts on a session another connection holds (server.session.test.ts)',
@@ -498,6 +498,9 @@ describe('the audit probes refuse or change state', () => {
     writeFileSync(join(dir, 'taken.mp4'), 'mine')
     expect((await call(w, 'start_export', { output_path: join(dir, 'taken.mp4'), on_conflict: 'fail' })).structuredContent).toMatchObject({ code: 'invalid_params', error: 'PathExists' })
     expect(readFileSync(join(dir, 'taken.mp4'), 'utf8')).toBe('mine')
+    // A rerun names a job that exists, as a new intent.
+    expect((await call(w, 'start_export', { request_id: 'rerun', from_job_id: 'no-such-job' })).structuredContent).toMatchObject({ code: 'invalid_params', error: 'ExportJobNotFound' })
+    expect((await call(w, 'start_export', { from_job_id: 'no-such-job' })).structuredContent).toMatchObject({ code: 'invalid_params', error: 'InvalidArgument' })
     // Nothing refused left a job behind.
     expect((await call(w, 'get_export_status', {})).structuredContent).toEqual({ job: null })
     const started = id(await must(w, 'start_export', {}), 'job_id')
@@ -529,5 +532,18 @@ describe('the audit probes refuse or change state', () => {
     const tooMany = await call(w, 'preview_motif', { motif_id: 'lower-third', local_t_s: Array.from({ length: 25 }, (_, i) => i / 10) })
     expect(tooMany.isError).toBe(true)
     expect(text(tooMany)).toContain('1–24')
+  })
+
+  // The sweep reads `patch.properties`, and update_layer_params' per-kind
+  // fields live in its `oneOf` arms, so the repoint is probed here (ADR 0192).
+  it('update_layer_params media_id alone: another item repoints the layer, the one it plays refuses', async () => {
+    const w = await world()
+    const before = fingerprint(w)
+    const same = await call(w, 'update_layer_params', { layer_id: w.ids.al, patch: { kind: 'Audio', media_id: AUDIO } })
+    expect(same.isError).toBe(true)
+    expect(fingerprint(w)).toBe(before)
+    const other = await call(w, 'update_layer_params', { layer_id: w.ids.al, patch: { kind: 'Audio', media_id: VIDEO } })
+    expect(other.isError, text(other)).toBeFalsy()
+    expect(fingerprint(w)).not.toBe(before)
   })
 })

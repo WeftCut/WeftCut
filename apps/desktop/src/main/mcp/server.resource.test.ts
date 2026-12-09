@@ -1,6 +1,5 @@
 import { beforeAll, describe, it, expect, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { configureSkillBundle } from './skillResources'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -13,6 +12,7 @@ import { createActor } from '../state/actor'
 import { uuidV7Gen } from '../state/ids'
 import { blankProject, rootComposition } from '../state/model'
 import { EFFECT_KINDS, effectParamDefault, effectParamSpecs } from '../../shared/effects/params'
+import { tempDir } from '../testing/tempDir'
 
 // A still's thumbnail goes through Electron's image decoder. Unit jobs install
 // no Electron binary, and loading `electron` without one downloads it
@@ -44,7 +44,7 @@ function contents(out: unknown) {
 describe('the served skill', () => {
   const noBackend = fakeBackend(async () => { throw new Error('no backend') })
   beforeAll(() => {
-    const root = mkdtempSync(join(tmpdir(), 'weftcut-served-skill-'))
+    const root = tempDir('weftcut-served-skill-')
     mkdirSync(join(root, 'weftcut', 'craft'), { recursive: true })
     writeFileSync(join(root, 'weftcut', 'SKILL.md'), '---\nname: weftcut\ndescription: Drive it.\n---\n# Long form\n')
     writeFileSync(join(root, 'weftcut', 'craft', 'rules.md'), 'rules\n')

@@ -13,11 +13,10 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::sync::Mutex;
 use tokio::time::timeout;
 use tracing::{debug, info, warn};
 
@@ -84,7 +83,7 @@ impl BitDepth {
         }
     }
 
-    fn bits(self) -> u8 {
+    pub(crate) fn bits(self) -> u8 {
         match self {
             Self::Eight => 8,
             Self::Ten => 10,
@@ -303,6 +302,9 @@ pub(crate) struct EncoderPlan {
     pub encoder_name: &'static str,
     pub acceleration: SelectedAcceleration,
     pub ffmpeg_args: Vec<OsString>,
+    /// The registry's cached choice this plan came from; `None` for a probe's
+    /// own plan. An encode that fails with it withdraws it.
+    pub selection: Option<Selection>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -572,15 +574,81 @@ impl From<EncoderIntent> for CapabilityKey {
     }
 }
 
-#[derive(Clone, Debug)]
-enum CachedSelection {
-    Available(AdapterId),
-    Unavailable(Vec<EncoderAttempt>),
+type Selections = Arc<Mutex<HashMap<CapabilityKey, AdapterId>>>;
+
+/// One cached adapter choice, held by the sink that encodes with it. An encode
+/// that fails withdraws it, so the next export probes again rather than reusing
+/// a choice that just failed. Withdrawing never demotes the adapter: the next
+/// probe decides, in the same preference order.
+#[derive(Clone)]
+pub(crate) struct Selection {
+    selections: Selections,
+    key: CapabilityKey,
+    adapter: AdapterId,
+}
+
+impl Selection {
+    pub(crate) fn withdraw(&self) {
+        let mut selections = self.selections.lock().unwrap();
+        if selections.get(&self.key) == Some(&self.adapter) {
+            selections.remove(&self.key);
+            info!(
+                codec = %self.key.codec,
+                bit_depth = self.key.bit_depth.bits(),
+                encoder = self.adapter.name(),
+                "FFmpeg encoder choice withdrawn after a failed encode"
+            );
+        }
+    }
+}
+
+impl PartialEq for Selection {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key && self.adapter == other.adapter
+    }
+}
+
+impl Eq for Selection {}
+
+impl fmt::Debug for Selection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Selection")
+            .field("key", &self.key)
+            .field("adapter", &self.adapter)
+            .finish()
+    }
+}
+
+/// Why one adapter's probe failed. A timeout says the machine was too busy to
+/// answer, not that the adapter is unusable.
+#[derive(Debug)]
+struct ProbeFailure {
+    reason: String,
+    timed_out: bool,
+}
+
+impl From<String> for ProbeFailure {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            timed_out: false,
+        }
+    }
+}
+
+impl From<&str> for ProbeFailure {
+    fn from(reason: &str) -> Self {
+        reason.to_string().into()
+    }
 }
 
 #[async_trait::async_trait]
 trait CapabilityProbe: Send + Sync {
-    async fn probe(&self, adapter: AdapterId, capability: CapabilityKey) -> Result<(), String>;
+    async fn probe(
+        &self,
+        adapter: AdapterId,
+        capability: CapabilityKey,
+    ) -> Result<(), ProbeFailure>;
 }
 
 /// How long one encoder probe may take before it is called unavailable.
@@ -591,8 +659,8 @@ trait CapabilityProbe: Send + Sync {
 /// "this encoder is unusable", never "this machine was busy": a saturated CI
 /// box (two suite workers exporting at once) was measured pushing every spawn
 /// past 15s, so the budget is generous. Candidates probe concurrently, so a
-/// resolution pays this budget once, and each result is cached per capability
-/// key.
+/// resolution pays this budget once. A busy machine can still outlast it, so
+/// no resolution a timeout decided is cached (`EncoderRegistry`).
 const PROBE_TIMEOUT: Duration = Duration::from_secs(45);
 
 #[derive(Default)]
@@ -600,7 +668,11 @@ struct FfmpegCapabilityProbe;
 
 #[async_trait::async_trait]
 impl CapabilityProbe for FfmpegCapabilityProbe {
-    async fn probe(&self, adapter: AdapterId, capability: CapabilityKey) -> Result<(), String> {
+    async fn probe(
+        &self,
+        adapter: AdapterId,
+        capability: CapabilityKey,
+    ) -> Result<(), ProbeFailure> {
         let intent = probe_intent(adapter, capability);
         let plan = build_plan(intent, adapter).map_err(|error| error.to_string())?;
         let source = match capability.bit_depth {
@@ -635,10 +707,11 @@ impl CapabilityProbe for FfmpegCapabilityProbe {
             .spawn()
             .map_err(|error| format!("spawn failed: {error}"))?;
         let output = child.output().await.map_err(|error| match error.kind() {
-            std::io::ErrorKind::TimedOut => {
-                format!("probe timed out after {}s", PROBE_TIMEOUT.as_secs())
-            }
-            _ => format!("wait failed: {error}"),
+            std::io::ErrorKind::TimedOut => ProbeFailure {
+                reason: format!("probe timed out after {}s", PROBE_TIMEOUT.as_secs()),
+                timed_out: true,
+            },
+            _ => format!("wait failed: {error}").into(),
         })?;
         if output.status.success() {
             return Ok(());
@@ -652,16 +725,20 @@ impl CapabilityProbe for FfmpegCapabilityProbe {
             .chars()
             .take(240)
             .collect::<String>();
-        Err(format!("exit {}: {summary}", output.status))
+        Err(format!("exit {}: {summary}", output.status).into())
     }
 }
 
-/// Process-lifetime capability resolver. Cached entries include failures, so
-/// a missing library or terminally unusable device is not reprobed per export.
+/// Process-lifetime capability resolver. It caches only a choice it can stand
+/// behind: an adapter that passed its probe while no preferred adapter timed
+/// out. A resolution that found no adapter, a choice made around a timeout, and
+/// a choice whose encode failed (`Selection::withdraw`) are probed again by the
+/// next export, so one busy moment or one failed encode does not decide the
+/// rest of the session.
 pub(crate) struct EncoderRegistry {
     platform: Platform,
     probe: Arc<dyn CapabilityProbe>,
-    selections: Mutex<HashMap<CapabilityKey, CachedSelection>>,
+    selections: Selections,
 }
 
 impl Default for EncoderRegistry {
@@ -669,7 +746,7 @@ impl Default for EncoderRegistry {
         Self {
             platform: Platform::current(),
             probe: Arc::new(FfmpegCapabilityProbe),
-            selections: Mutex::new(HashMap::new()),
+            selections: Selections::default(),
         }
     }
 }
@@ -697,7 +774,7 @@ impl EncoderRegistry {
                 let result = timeout(Duration::from_secs(8), self.probe.probe(adapter, key)).await;
                 let (ok, reason) = match result {
                     Ok(Ok(())) => (true, None),
-                    Ok(Err(reason)) => (false, Some(reason)),
+                    Ok(Err(failure)) => (false, Some(failure.reason)),
                     Err(_) => (false, Some("diagnostic timeout".to_string())),
                 };
                 results.push(HardwareEncoderDiagnostic {
@@ -720,31 +797,37 @@ impl EncoderRegistry {
         validate_intent(intent)?;
         let key = CapabilityKey::from(intent);
 
-        let cached = self.selections.lock().await.get(&key).cloned();
-        let selection = match cached {
-            Some(selection) => selection,
-            None => {
-                let resolved = self.select(key).await;
-                let mut selections = self.selections.lock().await;
-                selections
+        let cached = self.selections.lock().unwrap().get(&key).copied();
+        let adapter = match cached {
+            Some(adapter) => adapter,
+            None => match self.select(key).await {
+                Selected::Cacheable(adapter) => *self
+                    .selections
+                    .lock()
+                    .unwrap()
                     .entry(key)
-                    .or_insert_with(|| resolved.clone())
-                    .clone()
-            }
+                    .or_insert(adapter),
+                Selected::Uncached(adapter) => adapter,
+                Selected::None(attempts) => {
+                    return Err(EncodeUnavailable::NoCapableEncoder {
+                        codec: intent.codec,
+                        bit_depth: intent.bit_depth,
+                        acceleration: intent.acceleration,
+                        attempts,
+                    })
+                }
+            },
         };
-
-        match selection {
-            CachedSelection::Available(adapter) => build_plan(intent, adapter),
-            CachedSelection::Unavailable(attempts) => Err(EncodeUnavailable::NoCapableEncoder {
-                codec: intent.codec,
-                bit_depth: intent.bit_depth,
-                acceleration: intent.acceleration,
-                attempts,
-            }),
-        }
+        let mut plan = build_plan(intent, adapter)?;
+        plan.selection = Some(Selection {
+            selections: Arc::clone(&self.selections),
+            key,
+            adapter,
+        });
+        Ok(plan)
     }
 
-    async fn select(&self, key: CapabilityKey) -> CachedSelection {
+    async fn select(&self, key: CapabilityKey) -> Selected {
         let candidates = candidate_adapters(self.platform, key);
         // Concurrent: sequential probing multiplies the timeout by the
         // candidate count on a machine where probes run slow (GPU-less CI),
@@ -762,10 +845,11 @@ impl EncoderRegistry {
             results.push(
                 handle
                     .await
-                    .unwrap_or_else(|e| Err(format!("probe task failed: {e}"))),
+                    .unwrap_or_else(|e| Err(format!("probe task failed: {e}").into())),
             );
         }
         let mut attempts = Vec::with_capacity(candidates.len());
+        let mut preferred_timed_out = false;
         for (&adapter, result) in candidates.iter().zip(results) {
             match result {
                 Ok(()) => {
@@ -776,9 +860,13 @@ impl EncoderRegistry {
                         encoder = adapter.name(),
                         "FFmpeg encoder adapter selected"
                     );
-                    return CachedSelection::Available(adapter);
+                    return if preferred_timed_out {
+                        Selected::Uncached(adapter)
+                    } else {
+                        Selected::Cacheable(adapter)
+                    };
                 }
-                Err(reason) => {
+                Err(ProbeFailure { reason, timed_out }) => {
                     debug!(
                         codec = %key.codec,
                         bit_depth = key.bit_depth.bits(),
@@ -786,6 +874,7 @@ impl EncoderRegistry {
                         %reason,
                         "FFmpeg encoder adapter unavailable"
                     );
+                    preferred_timed_out |= timed_out;
                     attempts.push(EncoderAttempt {
                         adapter: adapter.name().to_string(),
                         reason,
@@ -799,7 +888,7 @@ impl EncoderRegistry {
             acceleration = %key.acceleration,
             "no FFmpeg encoder adapter passed its capability probe"
         );
-        CachedSelection::Unavailable(attempts)
+        Selected::None(attempts)
     }
 
     #[cfg(test)]
@@ -807,9 +896,39 @@ impl EncoderRegistry {
         Self {
             platform,
             probe,
-            selections: Mutex::new(HashMap::new()),
+            selections: Selections::default(),
         }
     }
+
+    /// A Linux registry whose probes pass only for `adapters`: stands in for
+    /// encoders this machine lacks, such as a hardware one on a runner
+    /// without a GPU. The plans it answers run the real FFmpeg arguments.
+    #[cfg(test)]
+    pub(crate) fn passing(adapters: &[&'static str]) -> Self {
+        Self::with_probe(Platform::Linux, Arc::new(tests::FakeProbe::new(adapters)))
+    }
+
+    /// The adapter cached for `intent`'s capability, if any.
+    #[cfg(test)]
+    pub(crate) fn cached(&self, intent: EncoderIntent) -> Option<&'static str> {
+        let key = CapabilityKey::from(intent);
+        self.selections
+            .lock()
+            .unwrap()
+            .get(&key)
+            .map(|adapter| adapter.name())
+    }
+}
+
+/// What one resolution's probes found.
+enum Selected {
+    /// The first adapter that passed, with no preferred adapter timed out.
+    Cacheable(AdapterId),
+    /// The first adapter that passed while a preferred one timed out: used for
+    /// this export only.
+    Uncached(AdapterId),
+    /// No adapter passed; each attempt says why.
+    None(Vec<EncoderAttempt>),
 }
 
 #[derive(Serialize)]
@@ -1062,6 +1181,7 @@ fn build_plan(intent: EncoderIntent, adapter: AdapterId) -> Result<EncoderPlan, 
             SelectedAcceleration::Software
         },
         ffmpeg_args: args,
+        selection: None,
     })
 }
 
@@ -1202,17 +1322,36 @@ mod tests {
         assert!(!probe.calls().contains(&"libx264"));
     }
 
-    struct FakeProbe {
-        supported: HashSet<&'static str>,
+    pub(super) struct FakeProbe {
+        supported: StdMutex<HashSet<&'static str>>,
+        timing_out: StdMutex<HashSet<&'static str>>,
         calls: StdMutex<Vec<&'static str>>,
     }
 
     impl FakeProbe {
-        fn new(supported: &[&'static str]) -> Self {
+        pub(super) fn new(supported: &[&'static str]) -> Self {
             Self {
-                supported: supported.iter().copied().collect(),
+                supported: StdMutex::new(supported.iter().copied().collect()),
+                timing_out: StdMutex::new(HashSet::new()),
                 calls: StdMutex::new(Vec::new()),
             }
+        }
+
+        fn timing_out(self, adapters: &[&'static str]) -> Self {
+            self.timing_out.lock().unwrap().extend(adapters);
+            self
+        }
+
+        fn answer_in_time(&self, adapter: &'static str) {
+            self.timing_out.lock().unwrap().remove(adapter);
+        }
+
+        fn support(&self, adapter: &'static str) {
+            self.supported.lock().unwrap().insert(adapter);
+        }
+
+        fn withdraw_support(&self, adapter: &'static str) {
+            self.supported.lock().unwrap().remove(adapter);
         }
 
         fn calls(&self) -> Vec<&'static str> {
@@ -1226,9 +1365,14 @@ mod tests {
             &self,
             adapter: AdapterId,
             _capability: CapabilityKey,
-        ) -> Result<(), String> {
+        ) -> Result<(), ProbeFailure> {
             self.calls.lock().unwrap().push(adapter.name());
-            if self.supported.contains(adapter.name()) {
+            if self.timing_out.lock().unwrap().contains(adapter.name()) {
+                Err(ProbeFailure {
+                    reason: "probe timed out".into(),
+                    timed_out: true,
+                })
+            } else if self.supported.lock().unwrap().contains(adapter.name()) {
                 Ok(())
             } else {
                 Err("not installed or unusable".into())
@@ -1310,15 +1454,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn all_missing_candidates_return_structured_attempts_and_are_cached() {
+    async fn all_missing_candidates_return_structured_attempts() {
         let probe = Arc::new(FakeProbe::new(&[]));
         let registry = EncoderRegistry::with_probe(Platform::Linux, probe.clone());
         let intent = delivery_intent(VideoCodec::Av1, BitDepth::Eight, Acceleration::Software);
 
-        let first = registry.resolve(intent).await.unwrap_err();
-        let second = registry.resolve(intent).await.unwrap_err();
-        assert_eq!(first, second);
-        let EncodeUnavailable::NoCapableEncoder { attempts, .. } = first else {
+        let EncodeUnavailable::NoCapableEncoder { attempts, .. } =
+            registry.resolve(intent).await.unwrap_err()
+        else {
             panic!("expected a capability failure")
         };
         assert_eq!(
@@ -1328,7 +1471,110 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["libsvtav1", "libaom-av1"]
         );
-        assert_eq!(probe.calls(), vec!["libsvtav1", "libaom-av1"]);
+    }
+
+    // A resolution that found nothing is not the session's answer: the next
+    // export probes again and uses the encoder that now passes.
+    #[tokio::test]
+    async fn a_resolution_that_found_no_encoder_is_probed_again_by_the_next_export() {
+        let probe = Arc::new(FakeProbe::new(&[]));
+        let registry = EncoderRegistry::with_probe(Platform::Linux, probe.clone());
+        let intent = delivery_intent(VideoCodec::Av1, BitDepth::Eight, Acceleration::Software);
+
+        registry.resolve(intent).await.unwrap_err();
+        probe.support("libsvtav1");
+        let plan = registry.resolve(intent).await.unwrap();
+        assert_eq!(plan.encoder_name, "libsvtav1");
+    }
+
+    // A preferred adapter that timed out may only have met a busy machine, so
+    // the adapter chosen around it serves this export and is not cached.
+    #[tokio::test]
+    async fn a_choice_made_while_a_preferred_adapter_timed_out_is_not_cached() {
+        let probe = Arc::new(FakeProbe::new(&["libx264"]).timing_out(&["h264_nvenc"]));
+        let registry = EncoderRegistry::with_probe(Platform::Linux, probe.clone());
+        let intent = delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Automatic);
+
+        assert_eq!(
+            registry.resolve(intent).await.unwrap().encoder_name,
+            "libx264"
+        );
+        assert_eq!(registry.cached(intent), None);
+        probe.answer_in_time("h264_nvenc");
+        probe.support("h264_nvenc");
+        assert_eq!(
+            registry.resolve(intent).await.unwrap().encoder_name,
+            "h264_nvenc"
+        );
+        assert_eq!(registry.cached(intent), Some("h264_nvenc"));
+    }
+
+    // A failed encode withdraws the choice it used; the next export probes
+    // again in the same preference order, so the adapter is re-chosen when it
+    // passes and never demoted for having failed once.
+    #[tokio::test]
+    async fn a_withdrawn_choice_is_probed_again_and_not_demoted() {
+        let probe = Arc::new(FakeProbe::new(&["h264_nvenc", "libx264"]));
+        let registry = EncoderRegistry::with_probe(Platform::Linux, probe.clone());
+        let intent = delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Automatic);
+
+        let plan = registry.resolve(intent).await.unwrap();
+        assert_eq!(registry.cached(intent), Some("h264_nvenc"));
+        plan.selection.as_ref().unwrap().withdraw();
+        assert_eq!(registry.cached(intent), None);
+
+        let probes_before = probe.calls().len();
+        let again = registry.resolve(intent).await.unwrap();
+        assert!(
+            probe.calls().len() > probes_before,
+            "the next export probes again"
+        );
+        assert_eq!(again.encoder_name, "h264_nvenc");
+    }
+
+    // A withdrawal from a superseded choice leaves the current one alone.
+    #[tokio::test]
+    async fn withdrawing_a_superseded_choice_keeps_the_current_one() {
+        let probe = Arc::new(FakeProbe::new(&["h264_nvenc", "libx264"]));
+        let registry = EncoderRegistry::with_probe(Platform::Linux, probe.clone());
+        let intent = delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Automatic);
+
+        let old = registry.resolve(intent).await.unwrap();
+        old.selection.as_ref().unwrap().withdraw();
+        probe.withdraw_support("h264_nvenc");
+        registry.resolve(intent).await.unwrap();
+        assert_eq!(registry.cached(intent), Some("libx264"));
+        old.selection.as_ref().unwrap().withdraw();
+        assert_eq!(registry.cached(intent), Some("libx264"));
+    }
+
+    // The software retry of a failed hardware export (ADR 0192 §4) resolves
+    // its own key: neither the hardware choice nor its withdrawal reaches it.
+    #[tokio::test]
+    async fn a_hardware_choice_never_serves_or_clears_a_software_request() {
+        let probe = Arc::new(FakeProbe::new(&["h264_nvenc", "libx264"]));
+        let registry = EncoderRegistry::with_probe(Platform::Linux, probe.clone());
+        let auto = delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Automatic);
+        let software = delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Software);
+
+        let hardware = registry.resolve(auto).await.unwrap();
+        assert_eq!(hardware.encoder_name, "h264_nvenc");
+        assert_eq!(
+            registry.cached(software),
+            None,
+            "the hardware choice is not the software key's"
+        );
+        assert_eq!(
+            registry.resolve(software).await.unwrap().encoder_name,
+            "libx264"
+        );
+        hardware.selection.as_ref().unwrap().withdraw();
+        assert_eq!(registry.cached(auto), None);
+        assert_eq!(
+            registry.cached(software),
+            Some("libx264"),
+            "withdrawing the hardware choice keeps the software one"
+        );
     }
 
     #[tokio::test]

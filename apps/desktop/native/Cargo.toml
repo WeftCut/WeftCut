@@ -29,9 +29,9 @@ napi-build = "2"
 # `Keyframe<T>` stays Serialize/Deserialize. `Rational` (which also needs
 # schemars, forbidden in the leaf) stays in state/time.rs.
 weftcut-eval = { path = "eval", features = ["serde"] }
-# The reaper's protocol and process identity (src/ffmpeg/guard.rs). Its binary
-# ships beside this addon on macOS and Linux and ends our ffmpeg children when
-# the app dies; see reaper/src/lib.rs.
+# The reaper's protocol and process identity (src/guard.rs). Its binary
+# ships beside this addon on macOS and Linux and ends our ffmpeg children and
+# Motif reader when the app dies; see reaper/src/lib.rs.
 weftcut-reaper = { path = "reaper" }
 
 # napi-rs: WeftCut's domain core is exposed to Electron as a native addon.

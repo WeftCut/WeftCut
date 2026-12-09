@@ -105,6 +105,7 @@ beforeEach(() => {
   vi.mocked(openMediaInput).mockImplementation(async () =>
     ({
       videoTrack: {
+        getTimeResolution: async () => 30,
         getDecoderConfig: async () =>
           ({ codec: "avc1.640028", codedWidth: 1920, codedHeight: 1080 }) as VideoDecoderConfig,
       },
@@ -324,6 +325,7 @@ describe("SourceHandle past the last frame", () => {
     vi.mocked(openMediaInput).mockImplementationOnce(async () =>
       ({
         videoTrack: {
+          getTimeResolution: async () => 30,
           getDecoderConfig: async () =>
             ({ codec: "avc1.640028", codedWidth: 1920, codedHeight: 1080 }) as VideoDecoderConfig,
         },

@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { produce } from 'immer'
 import { diffRanges, placeRanges, rangesToReview } from './reviewRanges'
 import { diffProjects } from './reviewDiff'
-import { blankProject, rootComposition, type AudioParams, type Layer, type Project } from './model'
+import { blankProject, rootComposition, type AudioParams, type Layer, type MediaItem, type Project } from './model'
 import { seededGen } from './ids'
 import { applyAddGroupLayer, applyAddLayer, applyAddTrack, colorParams, textParamsDefault } from './mutations/add'
 import { audioParams, imageOverlayParams, mediaItemTemplate, videoClipParams } from './mutations/media'
+import { motifLayerParams } from './mutations/motif'
+import { applyGroupsCreate } from './mutations/groups'
 import { applySplitLayer } from './mutations/split'
 import { applyRippleDeletePart } from './mutations/ripple'
 import { applyLinksCreate } from './mutations/links'
@@ -391,6 +393,126 @@ describe('diffRanges', () => {
   })
 })
 
+describe('diffRanges reads what a piece plays', () => {
+  const HASH = 'a'.repeat(64), OTHER_HASH = 'b'.repeat(64)
+  const AGAIN = '00000000-0000-0000-0000-0000000000a2'
+  const pending = (id: string) => `pending-${id}`
+  /** `setup`, its picture file holding `hash`, and `again`: the same file
+   *  imported a second time, holding `againHash`. */
+  const imported = (hash: string, againHash: string) => {
+    const s = setup()
+    s.p.media_pool[VIDEO]!.file_hash_blake3 = hash
+    s.p.media_pool[AGAIN] = { ...mediaItemTemplate(AGAIN, 'Video', 60 * S), file_hash_blake3: againHash }
+    return s
+  }
+  /** B placed again from the second import, where it was. */
+  const placedAgain = (d: Project, s: ReturnType<typeof setup>) => { (layer(d, s.b).params as { media: string }).media = AGAIN }
+
+  it('reads a clip placed again from a file imported twice as the same picture: a medium is its bytes, not its id', () => {
+    const s = imported(HASH, HASH)
+    expect(ranges(s.p, produce(s.p, d => { placedAgain(d, s) }))).toEqual([])
+  })
+
+  it('reads a medium whose recorded bytes differ as playing differently wherever it plays', () => {
+    const s = imported(HASH, HASH)
+    // Only the pool changes: every composition object is the baseline's own.
+    const after = produce(s.p, d => { d.media_pool[VIDEO]!.file_hash_blake3 = OTHER_HASH })
+    expect(after.compositions).toBe(s.p.compositions)
+    expect(brief(ranges(s.p, after))).toEqual([['modified', 0, 6, 0, 6]])
+  })
+
+  it('reads a medium by its id while its hash is pending, and a hash landing as no change', () => {
+    // Two imports still hashing cannot be told the same file.
+    const unhashed = imported(pending(VIDEO), pending(AGAIN))
+    expect(brief(ranges(unhashed.p, produce(unhashed.p, d => { placedAgain(d, unhashed) })))).toEqual([['modified', 2, 4, 2, 4]])
+    // The baseline read the import before its hash landed, the one change
+    // the app makes to a recorded hash.
+    const hashing = imported(pending(VIDEO), pending(AGAIN))
+    expect(ranges(hashing.p, produce(hashing.p, d => { d.media_pool[VIDEO]!.file_hash_blake3 = HASH }))).toEqual([])
+    // Since, both hashed alike and B plays from the second.
+    const landed = imported(pending(VIDEO), pending(AGAIN))
+    const after = produce(landed.p, d => {
+      d.media_pool[VIDEO]!.file_hash_blake3 = HASH
+      d.media_pool[AGAIN]!.file_hash_blake3 = HASH
+      placedAgain(d, landed)
+    })
+    expect(ranges(landed.p, after)).toEqual([])
+  })
+
+  it('reads a medium inside a Group by its bytes, where the Group shows it', () => {
+    /** A clip of the picture file at [0, 4 s), moved into a Group. */
+    const grouped = () => {
+      const ids = seededGen()
+      const p = blankProject(ids, 'grouped')
+      p.media_pool[VIDEO] = { ...mediaItemTemplate(VIDEO, 'Video', 60 * S), file_hash_blake3: HASH }
+      p.media_pool[AGAIN] = { ...mediaItemTemplate(AGAIN, 'Video', 60 * S), file_hash_blake3: HASH }
+      p.media_pool[MUSIC] = { ...mediaItemTemplate(MUSIC, 'Video', 60 * S), file_hash_blake3: OTHER_HASH }
+      const clip = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, videoClipParams(VIDEO, 0, 4 * S), 0, 4 * S)
+      applyGroupsCreate(p, ids, [clip], null)
+      return { p, clip }
+    }
+    const playing = (media: string) => {
+      const { p, clip } = grouped()
+      return ranges(p, produce(p, d => { (layer(d, clip).params as { media: string }).media = media })).map(r => r.composition_id === p.root_id ? 'root' : 'group')
+    }
+    expect({ 'the same file imported again': playing(AGAIN), 'another file': playing(MUSIC) })
+      .toEqual({ 'the same file imported again': [], 'another file': ['root', 'group'] })
+  })
+
+  it('reads a stretch where an edited Motif or another file plays as more than out of sync, though the picture moved against the sound', () => {
+    // A clip over [0, 4 s) moves a second later against the music bed; over
+    // it an edited Motif, or another file under the clip's own id, plays.
+    const readings = Object.fromEntries((['Motif edited', 'file swapped'] as const).map(what => {
+      const ids = seededGen()
+      const p = blankProject(ids, 'sync')
+      p.media_pool[VIDEO] = { ...mediaItemTemplate(VIDEO, 'Video', 60 * S), file_hash_blake3: HASH }
+      p.media_pool[AGAIN] = { ...mediaItemTemplate(AGAIN, 'Video', 60 * S), file_hash_blake3: OTHER_HASH }
+      p.media_pool[MUSIC] = mediaItemTemplate(MUSIC, 'Audio', 60 * S)
+      p.motifs.countdown = { uid: '00000000-0000-0000-0000-0000000000dd', revision: HASH, from: null }
+      const clip = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, videoClipParams(VIDEO, 0, 4 * S), 0, 4 * S)
+      applyAddLayer(p, ids, applyAddTrack(p, ids, 'Overlay'), motifLayerParams('countdown', {}), 0, 4 * S)
+      applyAddLayer(p, ids, applyAddTrack(p, ids, 'Music'), audioParams(MUSIC, 0, 8 * S), 0, 8 * S)
+      const after = produce(p, d => {
+        shift(d, clip, S)
+        if (what === 'Motif edited') d.motifs.countdown!.revision = OTHER_HASH
+        else (layer(d, clip).params as { media: string }).media = AGAIN
+      })
+      return [what, ranges(p, after).filter(r => r.sync_offset_us !== undefined).map(r => [r.t_start_us / S, r.t_end_us / S, r.only ?? null])]
+    }))
+    // Past the Motif, the clip only plays later than the music.
+    expect(readings).toEqual({ 'Motif edited': [[0, 4, null], [4, 5, 'sync']], 'file swapped': [[0, 5, null]] })
+  })
+
+  it('reads a still image placed from another offset as the same picture, an animated one as a slipped clip', () => {
+    const IMAGE = '00000000-0000-0000-0000-0000000000cc'
+    const verdict = (metadata: Partial<MediaItem['metadata']>) => {
+      const ids = seededGen()
+      const p = blankProject(ids, 'image')
+      p.media_pool[IMAGE] = { ...mediaItemTemplate(IMAGE, 'Image', null), metadata: { ...mediaItemTemplate(IMAGE, 'Image', null).metadata, ...metadata } }
+      const id = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, imageOverlayParams(IMAGE), 0, 3 * S)
+      const after = produce(p, d => { Object.assign(layer(d, id).params, { content_window: { in_us: S / 2, out_us: S / 2 + 3 * S } }) })
+      return brief(ranges(p, after))
+    }
+    // The animation's first half-second is gone from the head; half a second
+    // more of it plays at the tail.
+    const slipped = [['removed', 0, 0, 0, 0.5], ['added', 2.5, 3, 3, 3]]
+    // An APNG's probe reports neither frames nor a duration: its container tells.
+    expect({ still: verdict({}), animated: verdict({ duration_us: 4 * S, video: { nb_frames: 40 } }), apng: verdict({ container_format: 'apng' }) })
+      .toEqual({ still: [], animated: slipped, apng: slipped })
+  })
+
+  it('reads a Motif edited inside a Group where the Group shows it, as inside the Group', () => {
+    const ids = seededGen()
+    const p = blankProject(ids, 'motif')
+    p.motifs.countdown = { uid: '00000000-0000-0000-0000-0000000000dd', revision: HASH, from: null }
+    const motif = applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, motifLayerParams('countdown', {}), 0, 4 * S)
+    const { compositionId } = applyGroupsCreate(p, ids, [motif], null)
+    const after = produce(p, d => { d.motifs.countdown!.revision = OTHER_HASH })
+    expect(ranges(p, after).map(r => [r.composition_id, r.t_start_us / S, r.t_end_us / S, r.change_ids]))
+      .toEqual([[p.root_id, 0, 4, ['Motif:countdown']], [compositionId, 0, 4, ['Motif:countdown']]])
+  })
+})
+
 describe('placeRanges', () => {
   it('moves a range found between earlier snapshots to where its content plays now', () => {
     const s = setup()
@@ -402,5 +524,13 @@ describe('placeRanges', () => {
       closeBed(d, s, 2 * S, 4 * S)
     })
     expect(placeRanges(found, then, now).map(r => [r.t_start_us / S, r.t_end_us / S])).toEqual([[2, 4]])
+  })
+
+  it('keeps a range in place when the hash of the file under it lands in between', () => {
+    const s = setup()
+    s.p.media_pool[VIDEO]!.file_hash_blake3 = `pending-${VIDEO}`
+    const then = produce(s.p, d => { (layer(d, s.c).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 } })
+    const now = produce(then, d => { d.media_pool[VIDEO]!.file_hash_blake3 = 'a'.repeat(64) })
+    expect(placeRanges(ranges(s.p, then), then, now).map(r => [r.t_start_us / S, r.t_end_us / S])).toEqual([[4, 6]])
   })
 })

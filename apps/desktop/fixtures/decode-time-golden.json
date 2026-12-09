@@ -1,5 +1,5 @@
 {
-  "contract": "truncate container ticks toward zero to integer microseconds, then subtract the origin converted by the same rule",
+  "contract": "containerUs truncates ticks toward zero to integer microseconds; sourceUs subtracts the origin in ticks first, then truncates the difference the same way",
   "vectors": [
     {
       "name": "30fps-mp4-nonzero-origin",
@@ -9,8 +9,8 @@
       "originUs": 66666,
       "samples": [
         { "ticks": 1024, "containerUs": 66666, "sourceUs": 0 },
-        { "ticks": 1536, "containerUs": 100000, "sourceUs": 33334 },
-        { "ticks": 2048, "containerUs": 133333, "sourceUs": 66667 }
+        { "ticks": 1536, "containerUs": 100000, "sourceUs": 33333 },
+        { "ticks": 2048, "containerUs": 133333, "sourceUs": 66666 }
       ]
     },
     {
@@ -21,8 +21,8 @@
       "originUs": 41666,
       "samples": [
         { "ticks": 1, "containerUs": 41666, "sourceUs": 0 },
-        { "ticks": 2, "containerUs": 83333, "sourceUs": 41667 },
-        { "ticks": 3, "containerUs": 125000, "sourceUs": 83334 }
+        { "ticks": 2, "containerUs": 83333, "sourceUs": 41666 },
+        { "ticks": 3, "containerUs": 125000, "sourceUs": 83333 }
       ]
     },
     {
@@ -33,8 +33,8 @@
       "originUs": 33366,
       "samples": [
         { "ticks": 1001, "containerUs": 33366, "sourceUs": 0 },
-        { "ticks": 2002, "containerUs": 66733, "sourceUs": 33367 },
-        { "ticks": 3003, "containerUs": 100100, "sourceUs": 66734 }
+        { "ticks": 2002, "containerUs": 66733, "sourceUs": 33366 },
+        { "ticks": 3003, "containerUs": 100100, "sourceUs": 66733 }
       ]
     },
     {
@@ -46,7 +46,20 @@
       "samples": [
         { "ticks": 1001, "containerUs": 16683, "sourceUs": 0 },
         { "ticks": 2002, "containerUs": 33366, "sourceUs": 16683 },
-        { "ticks": 3003, "containerUs": 50050, "sourceUs": 33367 }
+        { "ticks": 3003, "containerUs": 50050, "sourceUs": 33366 }
+      ]
+    },
+    {
+      "name": "90khz-30fps-origin-late-in-its-microsecond",
+      "timeBaseNum": 1,
+      "timeBaseDen": 90000,
+      "originTicks": 126006,
+      "originUs": 1400066,
+      "samples": [
+        { "ticks": 126006, "containerUs": 1400066, "sourceUs": 0 },
+        { "ticks": 129006, "containerUs": 1433400, "sourceUs": 33333 },
+        { "ticks": 132006, "containerUs": 1466733, "sourceUs": 66666 },
+        { "ticks": 135006, "containerUs": 1500066, "sourceUs": 100000 }
       ]
     },
     {

@@ -76,7 +76,7 @@ standalone `cargo test` can't link:
 ```bash
 cargo test -p weftcut-eval --manifest-path native/Cargo.toml           # eval crate (pure)
 cargo test -p weftcut-conversion --manifest-path native/Cargo.toml     # offline fitting (pure)
-cargo test -p weftcut-reaper --manifest-path native/Cargo.toml         # ffmpeg child reaper
+cargo test -p weftcut-reaper --manifest-path native/Cargo.toml         # child reaper
 cargo test --manifest-path native/Cargo.toml --lib --bins --features test-noop # root napi crate + conformance analyzer
 # decode crate — the repo's only ffmpeg-next consumer: needs FFMPEG_DIR to build
 # AND the bundled libav*.so on the loader path at run (its cargo-test binary has
@@ -110,6 +110,47 @@ A stale addon is not detected at launch — it fails the first call whose wire
 shape changed, refusing to deserialize a project it no longer recognises, and
 that failure is reported by whichever feature happened to cross the boundary
 first, so it reads as a bug in that feature.
+
+## Hardware run before a release
+
+The hosted Windows and Linux runners have no GPU, so every test that needs one
+passes there by skipping (the Rust ones print `skipping: no ... on this host`,
+shown in the `rust-test` log); the macOS runner's VideoToolbox tests do run.
+Before a release, run the Windows ones on the Windows test PC, which has a GPU.
+
+**Rust.** `WEFTCUT_REQUIRE_HW=1` turns each skip into a failure naming the
+missing hardware (`native/d3d/src/test_support.rs`). From `apps/desktop` in Git
+Bash, with the LGPL ffmpeg DLLs on `PATH` as in `electron-ci.yml`:
+
+```bash
+export WEFTCUT_REQUIRE_HW=1
+cargo test -p weftcut-d3d --manifest-path native/Cargo.toml
+FFMPEG_DIR="$(cygpath -m "$PWD")/resources/ffmpeg-lgpl/win" \
+  LIBCLANG_PATH="C:\\Program Files\\LLVM\\bin" \
+  cargo test --manifest-path native/decode/Cargo.toml --features test-noop
+```
+
+**E2E no CI job runs.** About 60 tests start on CI and skip for want of a GPU
+or a fixture CI never generates. With the native-decode addon built,
+`npm run e2e` turns on `WEFTCUT_DECODE_E2E` by itself (`scripts/run-e2e.mjs`).
+`WEFTCUT_REQUIRE_HW_VARIANTS=d3d11va-h264` makes a missing D3D11VA lane fail
+rather than skip (`e2e/lib/hardware-evidence.mjs`). On the Windows test PC,
+from `apps/desktop`:
+
+```bash
+node e2e/scripts/gen-order-fixture.mjs   # needs an ffmpeg with libx265 (PATH or $FFMPEG)
+WEFTCUT_REQUIRE_HW_VARIANTS=d3d11va-h264 npm run e2e -- \
+  preview-hw-color.spec.ts preview-hw-conformance.spec.ts decode-engine.spec.ts \
+  preview-reopen-stress.spec.ts preview-gpu-order.spec.ts \
+  motif-bake.spec.ts motif-frame-reader.spec.ts motif-frame-transport.spec.ts
+```
+
+The Motif texture tests in the last three files have no such switch: read
+their report for skips, which mean Chromium reported no D3D shared images.
+Those files' other lanes need other machines: `nvdec` and `vaapi` cells a Linux
+GPU host, ProRes in `preview-hw-conformance` an M1 Pro/Max or later Mac, and
+the `videotoolbox` cells of `preview-reopen-stress` a Mac with
+`WEFTCUT_DECODE_E2E=1`.
 
 ## Why not one directory
 
@@ -207,6 +248,34 @@ preserve the failure pattern with invented examples instead.
 
 Keep them separate: unit fixtures stay tiny and committed, e2e fixtures are
 large and generated. Merging them would recouple the two and bloat the repo.
+
+## Isolation between unit tests
+
+`vitest.config.ts` gives every unit test the same starting state, so one test's
+leftovers cannot decide another's outcome or pile up on the machine.
+
+### Temp files
+
+Make a scratch directory with `tempDir(prefix)` from
+`src/main/testing/tempDir.ts`. It is removed when its test file finishes, pass or
+fail, so it works from `beforeAll`, `beforeEach` or a test body; there is no
+cleanup to write. Behind it, the run's `globalSetup`
+(`src/main/testing/vitestRunTempRoot.ts`) points `TMPDIR`/`TEMP`/`TMP` at a root of
+its own and removes it when the run ends. Temp files made by product code under
+test, or by a worker that died, go with it, and the next run sweeps a root whose
+run was killed. Windows never empties its temp dir, so without this every leak
+stays on a long-lived test host. `WEFTCUT_TEST_KEEP_TMP=1` keeps both for
+debugging, until a run without the flag sweeps them. Removal is best effort: a
+file Windows still holds is left for that sweep rather than failing the run. The
+E2E driver's `tmpDir` does the same for specs (`e2e/README.md`).
+
+### Stubs, spies and timers
+
+`restoreMocks`, `unstubEnvs` and `unstubGlobals` are on, and the shared setup
+file switches back to real timers after each test. Everything made with
+`vi.spyOn`, `vi.stubEnv` or `vi.stubGlobal` is undone before the next test
+starts. So set them in the test or its `beforeEach`; one made in `beforeAll` or at
+module scope is gone by the first test. A `vi.fn()` keeps its implementation.
 
 ## Generated output (gitignored — not clutter to tidy, not committable)
 

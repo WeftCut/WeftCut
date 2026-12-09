@@ -385,8 +385,15 @@ export class FfmpegSource implements PreviewDecodeSession {
     // Only a lane CHANGE emits — the trail, not this call site, keeps it
     // once-per-transition across the initial open, fallbacks and re-opens.
     noteLaneOpen({ layerId: this.layerId, mediaId: this.mediaId, lane, ...(transition ?? {}) });
-    if (this.lastTargetUs !== null) transport.requestFrameAt(this.requestedTargetUs ?? this.lastTargetUs);
+    if (this.lastTargetUs !== null) this.ask(transport, this.requestedTargetUs ?? this.lastTargetUs);
     return null;
+  }
+
+  /// Every request to a transport goes through here, so the ring learns of
+  /// each target its frames may skip ahead to (`FrameRing.noteRequest`).
+  private ask(transport: DecodeTransport, tUs: number): void {
+    this.ring.noteRequest(tUs);
+    transport.requestFrameAt(tUs);
   }
 
   /// Close `transport` and wait for it: main frees its session, memory
@@ -562,7 +569,7 @@ export class FfmpegSource implements PreviewDecodeSession {
     // steady playback never reaches here and the native cursor sets the pace.
     if (this.ring.isLookaheadFull()) return;
     if (this.ring.hasLookaheadAt(tUs, REFILL_LOOKAHEAD_US)) return;
-    attempt.transport.requestFrameAt(tUs);
+    this.ask(attempt.transport, tUs);
   }
 
   /// Pool-only ordered teardown. Unlike ordinary fire-and-forget `dispose`,
