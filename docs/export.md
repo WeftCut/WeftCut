@@ -59,7 +59,9 @@ reset; a `webcodecs` encoder pin with an intermediate or 10-bit falls back to
 because preview stays 8-bit SDR; MCP must pass `allow_experimental_10bit`.
 AAC muxes into any container; Opus only into `mkv` (Opus-in-MP4/MOV playback
 is unreliable in Chromium). Audio-only output is `.m4a` (AAC) or `.mka` (Opus).
-Audio `sampleRate`/`channels` of `null` follow the composition.
+Audio `sampleRate`/`channels` of `null` follow the composition; a
+composition rate the audio codec cannot encode is written at 48 kHz
+([audio](audio.md), `target_sample_rate`).
 
 The packaged ffmpeg sidecar must carry every encoder export can select on its
 OS, or packaging fails, naming the missing ones
@@ -168,11 +170,17 @@ frozen while a job is active or awaiting retry (ADR 0111).
   suggestion, adopted only on click. MCP `on_conflict` is `rename` (default,
   numbered name) or `fail`; MCP never overwrites. Renaming during retry keeps
   the directory and extension and clears that job's overwrite consent.
+- **File names.** A name longer than its file system holds (255 bytes of
+  UTF-8; 255 UTF-16 units on Windows), and under `rename` one with no room
+  left for the ` (N)` a rename adds, is refused before rendering, as is a
+  retry's new filename. A default name from a long project name is shortened
+  to fit.
 - **MCP tools.** `get_export_options`, `start_export`, `get_export_status`,
   `retry_export`, `cancel_export`. A repeated `request_id` with identical
   arguments returns the same job; different arguments conflict. An agent's
-  settings, path, extension and `on_conflict: fail` collision are refused
-  before a job exists; `get_export_status` answers `{ job }` (the named, else
+  settings, path, file name, extension, `on_conflict: fail` collision and a
+  folder the app cannot write or publish into are refused before a job
+  exists; `get_export_status` answers `{ job }` (the named, else
   active, else most recent job). Records survive reconnects, not app
   restart. Agents must report the completed
   `output_path`. MCP settings are per-job overrides; MCP never falls back from

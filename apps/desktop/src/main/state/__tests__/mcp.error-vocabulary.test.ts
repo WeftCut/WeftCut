@@ -296,8 +296,8 @@ function rawHost() {
     agent: new AgentActivityService(actor, () => {}),
     start: () => {}, stop: () => {},
   }
-  // Only the output preparation fails, so a start_export is admitted and its
-  // job fails with the raw text; cleanup succeeds.
+  // Only the output preparation fails, so a start_export passes every other
+  // check and is refused with the raw text before a job exists.
   host.exportJobs = new ExportJobs({ host: () => host as never, send: () => {}, native: async (channel) => channel === 'export_prepare_output' ? raw() : null })
   return host
 }
@@ -469,13 +469,31 @@ describe('the export, render and Motif file routes refuse in the model', () => {
     expect(r.content![0]!.text).toContain('render_frames takes without')
   })
 
-  it('a failed export job reports its cause without the IPC wrapper', async () => {
+  it('an export refused at its folder check reports its cause without the IPC wrapper, and leaves no job', async () => {
     const host = rawHost()
     const r = await handleCallTool(rawBackend(), () => host as never, 'start_export', {}) as Answer
-    expect(r.isError).toBeFalsy()
+    expect(r.isError).toBe(true)
     assertInModel('start_export', {}, r)
-    expect(r.structuredContent).toMatchObject({ state: 'failed' })
-    expect((r.structuredContent!.error as { message: string }).message).toContain('/nowhere/missing.bin')
+    expect(r.structuredContent).toMatchObject({ code: 'invalid_params', error: 'OutputUnavailable' })
+    expect(r.content![0]!.text).toContain('/nowhere/missing.bin')
+    expect((host.exportJobs as ExportJobs).latest()).toBeNull()
+  })
+
+  it('a failed export job reports its cause without the IPC wrapper', async () => {
+    const host = rawHost()
+    const dir = (host.openedProject as () => { dir: string })().dir
+    const jobs = new ExportJobs({ host: () => host as never, send: () => {}, native: async (channel) => channel === 'export_prepare_output' ? join(dir, '.staged.mp4') : null })
+    host.exportJobs = jobs
+    jobs.rendererReady('renderer', (host.actor as { snapshot(): { root_id: string } }).snapshot().root_id)
+    const started = await handleCallTool(rawBackend(), () => host as never, 'start_export', {}) as Answer
+    const jobId = started.structuredContent!.job_id as string
+    await jobs.update(jobId, 'renderer', { state: 'failed', error: { code: 'export_failed', message: IPC_ENOENT } })
+    const r = await handleCallTool(rawBackend(), () => host as never, 'get_export_status', { job_id: jobId }) as Answer
+    assertInModel('get_export_status', { job_id: jobId }, r)
+    const job = r.structuredContent!.job as { state: string; error: { message: string } }
+    expect(job.state).toBe('failed')
+    expect(job.error.message).not.toMatch(/Error invoking remote method/)
+    expect(job.error.message).toContain('/nowhere/missing.bin')
   })
 
   it('an unknown export argument names the key and the tool that takes it', async () => {
