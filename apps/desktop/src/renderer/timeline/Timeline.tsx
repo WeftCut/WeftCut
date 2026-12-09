@@ -126,7 +126,7 @@ import { LayerContextMenu } from "./LayerContextMenu";
 import { ForeignDragGhost } from "./ForeignDragGhost";
 import { MarqueeOverlay } from "./MarqueeOverlay";
 import { TackDragOverlay } from "./TackDragOverlay";
-import { TackDraftMark } from "./TackDraftMark";
+import { TackMarks } from "./TackMarks";
 import { beginGroupRename, beginLayerRename } from "./renameStore";
 import {
   MarqueeAnchorContext,
@@ -2095,11 +2095,6 @@ export const Timeline = memo(function Timeline({
               </div>
             </div>
           </div>
-          <TackDraftMark
-            compositionId={compositionId ?? rootCompositionId}
-            headerColPx={headerColPx}
-            pxPerSec={pxPerSec}
-          />
           <TackDragOverlay
             compositionId={compositionId ?? rootCompositionId}
             canvasRef={canvasRef}
@@ -2113,8 +2108,11 @@ export const Timeline = memo(function Timeline({
             snapEnabled={tailSnapEnabled}
             snapStrengthPx={tailSnapStrengthPx}
           />
-          {/* Paint order: the transient marks over the playhead they may sit on. */}
+          {/* Paint order: a tack's range under the playhead, as a span it covers;
+              the transient marks over the playhead they may sit on. */}
           <TimeMarkOverlay>
+            <TackMarks compositionId={compositionId ?? rootCompositionId}
+              pxPerSec={pxPerSec} fpsNum={fpsNum} fpsDen={fpsDen} />
             <TimelinePlayhead compositionId={compositionId} anchorFrame={anchorFrame}
               pxPerSec={pxPerSec} fpsNum={fpsNum} fpsDen={fpsDen} visible={visible} />
             <TimelineSnapGuide compositionId={compositionId} pxPerSec={pxPerSec} />

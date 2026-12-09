@@ -11,17 +11,29 @@ import { rangeInUs, rangeOutUs, resolveMarkedRange } from '../state/rangeStore'
 
 export interface TackPlace { compositionId: string; tUs: number; endTUs: number | null }
 
+/** The pointer on an armed timeline: the frame under it before the press, the
+ *  range while the button is down. `flip` puts the flag on the mark's left,
+ *  where the pointer is near the timeline's right edge. Written by
+ *  `timeline/TackDragOverlay`, drawn by `timeline/TackMarks` in the Time mark
+ *  layer of each timeline showing the composition. */
+export interface TackDragPreview {
+  compositionId: string
+  hover: { timeUs: number; snapped: boolean; flip: boolean } | null
+  span: { fromUs: number; toUs: number; toSnapped: boolean; flip: boolean } | null
+}
+
 interface TackComposeState {
   place: TackPlace | null
   /** The draft's words. Kept when the place is picked again, dropped with the draft. */
   text: string
   dragArmed: boolean
-  /** The draft's range as a timeline draws it (`timeline/TackDraftMark`); the
+  preview: TackDragPreview | null
+  /** The draft's range as a timeline draws it (`timeline/TackMarks`); the
    *  card points at it. Null while no timeline on screen shows the place. */
   anchor: Element | null
 }
 
-export const useTackComposeStore = create<TackComposeState>(() => ({ place: null, text: '', dragArmed: false, anchor: null }))
+export const useTackComposeStore = create<TackComposeState>(() => ({ place: null, text: '', dragArmed: false, preview: null, anchor: null }))
 
 export const useTackDragArmed = (): boolean => useTackComposeStore((s) => s.dragArmed)
 
@@ -31,13 +43,21 @@ export function armTackDrag(): void {
 }
 
 export function disarmTackDrag(): void {
-  useTackComposeStore.setState({ dragArmed: false })
+  useTackComposeStore.setState({ dragArmed: false, preview: null })
 }
+
+export function setTackDragPreview(preview: TackDragPreview | null): void {
+  useTackComposeStore.setState({ preview })
+}
+
+/** The armed drag's pointer on `compositionId`, or null. */
+export const useTackDragPreview = (compositionId: string | null): TackDragPreview | null =>
+  useTackComposeStore((s) => (s.preview !== null && s.preview.compositionId === compositionId ? s.preview : null))
 
 /** The draft at a place the user picked; ends the drag that picked it. A draft
  *  already open moves there with its words: picking again is re-aiming. */
 export function openTackComposeAt(place: TackPlace): void {
-  useTackComposeStore.setState({ place, dragArmed: false })
+  useTackComposeStore.setState({ place, dragArmed: false, preview: null })
 }
 
 /** Where a new tack goes: the marked range while the open timeline is the

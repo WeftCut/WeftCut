@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createRef } from "react";
 
 import { TackDragOverlay } from "./TackDragOverlay";
+import { TackMarks } from "./TackMarks";
 import { armTackDrag, disarmTackDrag, useTackComposeStore } from "../agent/tackCompose";
 
 const S = 1_000_000;
@@ -17,6 +18,7 @@ function setup() {
     <div ref={canvasRef}>
       <TackDragOverlay compositionId="comp" canvasRef={canvasRef} pxPerSec={PX_PER_SEC} fpsNum={30} fpsDen={1}
         snapTracks={[]} links={[]} linkByLayerId={new Map()} snapEnabled={false} snapStrengthPx={8} />
+      <TackMarks compositionId="comp" pxPerSec={PX_PER_SEC} fpsNum={30} fpsDen={1} />
     </div>,
   );
   canvasRef.current!.getBoundingClientRect = () => ({ left: LEFT, top: 0, right: 2000, bottom: 200, width: 1950, height: 200, x: LEFT, y: 0, toJSON: () => ({}) });
@@ -25,7 +27,7 @@ const atSec = (sec: number) => LEFT + sec * PX_PER_SEC;
 const layer = () => screen.queryByTestId("timeline-tack-drag");
 
 describe("TackDragOverlay", () => {
-  beforeEach(() => useTackComposeStore.setState({ place: null, text: "", dragArmed: false, anchor: null }));
+  beforeEach(() => useTackComposeStore.setState({ place: null, text: "", dragArmed: false, preview: null, anchor: null }));
   afterEach(cleanup);
 
   it("takes no press until armed", () => {
@@ -63,6 +65,17 @@ describe("TackDragOverlay", () => {
     }
     expect(px(start.style.left)).toBe(px(band.style.left));
     expect(px(end.style.left) + px(end.style.width)).toBe(px(band.style.left) + px(band.style.width));
+  });
+
+  it("takes the pointer only: what it points at is drawn among the Time marks, not in its own layer", () => {
+    armTackDrag();
+    setup();
+    fireEvent.pointerDown(layer()!, { button: 0, clientX: atSec(1), pointerId: 1 });
+    fireEvent.pointerMove(layer()!, { clientX: atSec(3), pointerId: 1 });
+    expect(layer()!.childElementCount).toBe(0);
+    for (const id of ["timeline-tack-drag-range", "timeline-tack-drag-anchor", "timeline-tack-drag-flag"]) {
+      expect(layer()!.contains(screen.getByTestId(id)), id).toBe(false);
+    }
   });
 
   it("a click without travel picks the one frame under it", () => {
@@ -109,6 +122,7 @@ describe("TackDragOverlay", () => {
       <div ref={canvasRef}>
         <TackDragOverlay compositionId="comp" canvasRef={canvasRef} pxPerSec={PX_PER_SEC} fpsNum={30} fpsDen={1}
           snapTracks={snapTracks} links={[]} linkByLayerId={new Map()} snapEnabled={true} snapStrengthPx={8} />
+        <TackMarks compositionId="comp" pxPerSec={PX_PER_SEC} fpsNum={30} fpsDen={1} />
       </div>,
     );
     canvasRef.current!.getBoundingClientRect = () => ({ left: LEFT, top: 0, right: 2000, bottom: 200, width: 1950, height: 200, x: LEFT, y: 0, toJSON: () => ({}) });
