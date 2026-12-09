@@ -20,7 +20,7 @@ use tracing::{info, warn};
 use super::encoder_registry::{
     Acceleration, BitDepth, BitrateMode, DnxhrProfile, EncodeUnavailable, EncoderIntent,
     EncoderPlan, EncoderRegistry, OutputContainer, ProresProfile, RateControl,
-    SelectedAcceleration, Speed, VideoCodec,
+    SelectedAcceleration, Selection, Speed, VideoCodec,
 };
 use crate::logs::{LogBusSlot, LogCategory, LogEntryInput, LogLevel, LogSource};
 
@@ -48,6 +48,20 @@ pub struct SinkShared {
     pub stderr_tail: Mutex<String>,
     pub cancelled: std::sync::atomic::AtomicBool,
     pub stderr_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// The registry's choice this encode runs with (None without an encode).
+    pub selection: Option<Selection>,
+}
+
+impl SinkShared {
+    /// The encode failed for a reason of its own (not a cancel): give the
+    /// encoder choice back, so the next export probes again.
+    fn encode_failed(&self) {
+        if !self.cancelled.load(Ordering::SeqCst) {
+            if let Some(selection) = &self.selection {
+                selection.withdraw();
+            }
+        }
+    }
 }
 
 pub struct ActiveSink {
@@ -313,6 +327,7 @@ pub async fn export_video_sink_start_cancellable(
     let mut child_opt: Option<SyncFfmpegChild> = None;
     let mut stdin_opt: Option<FfmpegStdin> = None;
     let mut stderr_temp: Option<std::process::ChildStderr> = None;
+    let mut selection: Option<Selection> = None;
 
     if !args.output_path.is_empty() {
         let intent = encoder_intent(&args).map_err(|error| error.to_string())?;
@@ -321,6 +336,7 @@ pub async fn export_video_sink_start_cancellable(
             .await
             .map_err(|error| error.to_string())?;
         cancellation.check().map_err(|e| e.to_string())?;
+        selection = plan.selection.clone();
         info!(
             encoder = plan.encoder_name,
             codec = ?plan.codec,
@@ -407,6 +423,7 @@ pub async fn export_video_sink_start_cancellable(
         stderr_tail: Mutex::new(String::new()),
         cancelled: std::sync::atomic::AtomicBool::new(false),
         stderr_thread: Mutex::new(None),
+        selection,
     });
 
     if let Some(stderr) = stderr_temp {
@@ -471,8 +488,10 @@ pub async fn video_sink_write(
         {
             let mut stdin = shared.stdin.lock().unwrap();
             if let Some(s) = stdin.as_mut() {
-                s.write_all(&data)
-                    .map_err(|e| format!("ffmpeg stdin: {e}{}", tail_suffix(&shared)))?;
+                s.write_all(&data).map_err(|e| {
+                    shared.encode_failed();
+                    format!("ffmpeg stdin: {e}{}", tail_suffix(&shared))
+                })?;
             }
         }
         shared
@@ -540,6 +559,9 @@ pub async fn export_video_sink_finish(state: &VideoSinkState) -> Result<SinkStat
     if shared.cancelled.load(Ordering::SeqCst) {
         return Err("export cancelled".into());
     }
+    if result.is_err() {
+        shared.encode_failed();
+    }
     result?;
     let bytes = shared.ipc_bytes.load(Ordering::Relaxed);
     let frames = shared.ipc_frames.load(Ordering::Relaxed);
@@ -589,6 +611,7 @@ mod tests {
             stderr_tail: Mutex::new(String::new()),
             cancelled: std::sync::atomic::AtomicBool::new(false),
             stderr_thread: Mutex::new(None),
+            selection: None,
         })
     }
 
@@ -944,6 +967,52 @@ mod tests {
         crate::resources::release_test_export_plan(plan);
     }
 
+    // An encode that fails gives its encoder choice back to the registry, so
+    // the next export probes again instead of reusing a choice that just
+    // failed; a cancelled encode keeps it. Real ffmpeg: an output in a folder
+    // that does not exist fails the encode.
+    #[tokio::test]
+    async fn a_failed_encode_withdraws_its_encoder_choice_and_a_cancel_does_not() {
+        let registry = EncoderRegistry::default();
+        let workspace = tempfile::tempdir().expect("tempdir");
+        let run = |output: std::path::PathBuf| {
+            let mut args = args_8bit("h264");
+            args.width = 64;
+            args.height = 64;
+            args.output_path = output.to_string_lossy().into_owned();
+            args
+        };
+
+        let state = VideoSinkState::default();
+        let plan = crate::resources::test_export_plan(256);
+        let mut cancelled = run(workspace.path().join("cancelled.mp4"));
+        cancelled.finalization_id = plan;
+        let intent = encoder_intent(&cancelled).unwrap();
+        export_video_sink_start(&state, &registry, &LogBusSlot::new(), cancelled)
+            .await
+            .expect("start");
+        let chosen = registry.cached(intent);
+        assert!(chosen.is_some(), "the start cached its choice");
+        export_video_sink_cancel(&state).await.expect("cancel");
+        assert_eq!(registry.cached(intent), chosen, "a cancel keeps the choice");
+
+        let mut failing = run(workspace.path().join("missing").join("failed.mp4"));
+        failing.finalization_id = plan;
+        export_video_sink_start(&state, &registry, &LogBusSlot::new(), failing)
+            .await
+            .expect("start");
+        let _ = video_sink_write(&state, vec![0; 64 * 64 * 3 / 2], 0).await;
+        export_video_sink_finish(&state)
+            .await
+            .expect_err("the encode cannot open its output");
+        crate::resources::release_test_export_plan(plan);
+        assert_eq!(
+            registry.cached(intent),
+            None,
+            "the failed encode withdrew its choice"
+        );
+    }
+
     // Unknown codecs are rejected while translating the wire request, before
     // any adapter name can be guessed or any probe can run.
     #[tokio::test]
@@ -983,6 +1052,7 @@ mod tests {
                 "-tag:v".into(),
                 "hvc1".into(),
             ],
+            selection: None,
         };
         let argv = sink_cmd_args(&args_10bit(), &plan, 2);
         let s: Vec<String> = argv
