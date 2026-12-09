@@ -109,6 +109,7 @@ import { createExportRunner, queuedExportMessage } from "./exportRunner";
 import { EXPORT_AUDIO_MIX_MIB } from "../../shared/export-resources";
 import { capabilityOf, RendererCannotDrawError, type RendererCapability } from "../render/rendererCapability";
 import { faultJobCode, faultMessage, faultOptions, type ExportFault, type FaultEncoder } from "../../shared/exportFault";
+import { ExportFaultError } from "../../shared/exportFaultError";
 import goldenJson from "../../../fixtures/export-fault-golden.json";
 
 /** What native/src/export/fault.rs writes for each native kind, and the fault it is. */
@@ -1004,6 +1005,17 @@ describe("exportRunner", () => {
       const { fault, record } = await failure(VIDEO_ONLY, { render: async () => { throw new Error("[motif:timeout] capture step ran past its deadline"); } });
       expect(fault).toMatchObject({ error: "MotifFrameFailed", cause: "timeout" });
       expect(record.message).toContain("timeout");
+    });
+
+    it("an image or source the render could not load: MediaUnreadable at decode, naming it", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      const logo = { media_id: "media-logo", label: "logo.png", path: "/home/u/Project/Media/logo.png" };
+      const { fault, record } = await failure(VIDEO_ONLY, { render: async () => {
+        throw new ExportFaultError({ error: "MediaUnreadable", media: [logo], stage: "decode", detail: "image media-logo (clip layer-logo): the file could not be read (HTTP 404)" });
+      } });
+      expect(fault).toMatchObject({ error: "MediaUnreadable", stage: "decode", media: [logo] });
+      expect(record.message).toContain("media-logo");
+      expect(record.options).toContainEqual({ action: "call", tool: "update_layer_params", change: ["layer_id", "patch"] });
     });
 
     it("anything else at a native stage: ExportFailed, its words kept with the stage", async () => {

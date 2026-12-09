@@ -11,6 +11,7 @@ import { convertFileSrc } from '@/bridge/ipc';
 import { forEachLayerInTime, instanceKey } from './compositionWalk';
 import { motifLayersToBake } from './exportBake';
 import { admitExportMetadata, exportBufferBytes } from './resourceClient';
+import { openFailure } from './exportMediaFaults';
 import { EXPORT_AUDIO_MIX_MIB, exportReadbackFrames, sinkBytesPerPixel, type SinkPixFmt, EXPORT_FRAME_WINDOW, EXPORT_MIN_FRAMES, exportDecoderMiB, minimumExportFrames, type ExportResourcePlan } from '../../shared/export-resources';
 
 export interface ExportSourceDemand { width: number; height: number; tenBit: boolean; minimumFrames: number; nativeMiB?: number }
@@ -136,17 +137,21 @@ export async function prepareExportResourcePlans(input: {
     const media=input.media.get(id)!;
     const native=input.routing?.routes[id];
     const tenBit=input.bitDepth===10 && takesTenBitLane(media);
+    // A source that will not open here is named as the item it is.
     if (native?.engine==='native') {
-      sources[id]={width:0,height:0,tenBit,minimumFrames:24,nativeMiB:await window.api.resources.estimateDecoder(native.sourcePath)};
+      const nativeMiB=await window.api.resources.estimateDecoder(native.sourcePath).catch((error: unknown) => { throw openFailure(error, { media_id: id, label: media.label, path: media.path }, input.signal); });
+      sources[id]={width:0,height:0,tenBit,minimumFrames:24,nativeMiB};
     } else {
       const path=tenBit ? media.path : resolveDecode(media).exportPath;
       if (!path) throw new Error(`Export source is not ready: ${media.label}`);
-      const opened=await openMediaInput(convertFileSrc(path),input.signal);
       try {
-        const config=await opened.videoTrack.getDecoderConfig();
-        if (!config?.codedWidth || !config.codedHeight) throw new Error(`Missing coded dimensions: ${media.label}`);
-        sources[id]={width:config.codedWidth,height:config.codedHeight,tenBit,minimumFrames:minimumExportFrames(config)};
-      } finally { opened.dispose(); }
+        const opened=await openMediaInput(convertFileSrc(path),input.signal);
+        try {
+          const config=await opened.videoTrack.getDecoderConfig();
+          if (!config?.codedWidth || !config.codedHeight) throw new Error(`Missing coded dimensions: ${media.label}`);
+          sources[id]={width:config.codedWidth,height:config.codedHeight,tenBit,minimumFrames:minimumExportFrames(config)};
+        } finally { opened.dispose(); }
+      } catch (error) { throw openFailure(error, { media_id: id, label: media.label, path: media.path }, input.signal); }
     }
   }
   } finally { releaseMetadata(); }

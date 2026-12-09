@@ -6,7 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { ExportJobs, exportBasename, exportedMotifIds, exportNameIssue, exportPathExists, suggestExportName } from './exportJobs';
 import { exportRefusal } from './mcp/exportTools';
-import { blankProject, rootComposition } from './state/model';
+import { blankProject, rootComposition, type AudioParams, type Layer, type LayerParams, type MediaItem } from './state/model';
+import { audioParams, imageOverlayParams, mediaItemTemplate, videoClipParams } from './state/mutations/media';
+import { createPoolFiles } from './state/poolFiles';
+import { memDisk } from './state/__tests__/fixtures/memDisk';
 import { seededGen } from './state/ids';
 import { withGroup } from './state/__tests__/fixtures/project';
 import type { TsActorHost } from './state/ts-actor-host';
@@ -436,6 +439,91 @@ it('reads a Group through its window, and an export without video draws no Motif
   expect([...exportedMotifIds(project, { startUs: 0, endUs: 1_000_000 })]).toEqual(['late']);
   expect([...exportedMotifIds(project, { startUs: 1_000_000, endUs: 3_000_000 })]).toEqual([]);
 });
+
+/** A project over an in-memory disk whose pool files are read by the app's own
+ *  rule (`createPoolFiles`): a file that is gone is missing, one whose bytes
+ *  differ from the item's hash is changed. */
+async function mediaWorld() {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'weftcut-export-media-')); cleanup.push(dir);
+  const idGen = seededGen();
+  const disk = memDisk();
+  const project = blankProject(idGen, 'Project');
+  rootComposition(project).duration_us = 3_000_000;
+  const add = (kind: MediaItem['kind'], name: string, bytes: string | null, withAudio = false): MediaItem => {
+    const at = `/home/u/Project/Media/${name}`;
+    if (bytes !== null) disk.put(at, bytes, 50);
+    const item = { ...mediaItemTemplate(idGen(), kind, 3_000_000, withAudio), path_abs: at, file_hash_blake3: `h:${bytes ?? 'gone'}`, file_size: bytes?.length ?? 4, file_mtime: 50 };
+    project.media_pool[item.id] = item;
+    return item;
+  };
+  const place = (params: LayerParams, start: number, end: number, track = 0) => {
+    const layer = { id: idGen(), label: null, t_start_us: start, t_end_us: end, enabled: true, locked: false, metadata: {}, params, effects: [] } as Layer;
+    rootComposition(project).tracks[track]!.layers.push(layer);
+    return layer;
+  };
+  const poolFiles = createPoolFiles({ ...disk.poolFs, hash: async (p) => `h:${disk.read(p)}`, confirmed: () => {}, changed: () => {} });
+  const native = vi.fn(async () => null);
+  const host = { actor: { snapshot: () => project }, openedProject: () => ({ dir }), handleInvoke: async () => null, poolFiles } as unknown as TsActorHost;
+  const jobs = () => new ExportJobs({ host: () => host, send: vi.fn(), native, readyTimeoutMs: READY_TIMEOUT_MS });
+  return { project, disk, add, place, native, jobs };
+}
+
+it('refuses, before a job exists, while the export reads a media file that is missing or no longer holds its bytes, naming each', async () => {
+  const w = await mediaWorld();
+  const video = w.add('Video', 'interview.mov', null);
+  const still = w.add('Image', 'logo.png', 'logo');
+  const clip = w.place(videoClipParams(video.id, 0, 1_000_000), 0, 1_000_000, 0);
+  const logo = w.place(imageOverlayParams(still.id), 0, 1_000_000, 1);
+  const lost = w.add('Image', 'title.png', null);
+  const title = w.place(imageOverlayParams(lost.id), 1_000_000, 2_000_000, 0);
+  // Same size, a new mtime and other bytes: only reading them tells.
+  w.disk.put(still.path_abs, 'LOGO', 60);
+  const jobs = w.jobs();
+  const refused = jobs.start({ settings: { include_audio: false } });
+  const used = [clip.id, title.id, logo.id];
+  await expect(refused).rejects.toMatchObject({ data: {
+    error: 'MediaUnavailable',
+    media: expect.arrayContaining([
+      { media_id: video.id, label: 'interview.mov', path: video.path_abs, state: 'missing' },
+      { media_id: lost.id, label: 'title.png', path: lost.path_abs, state: 'missing' },
+      { media_id: still.id, label: 'logo.png', path: still.path_abs, state: 'changed' },
+    ]),
+    layer_ids: expect.arrayContaining(used),
+    options: expect.arrayContaining([{ action: 'call', tool: 'update_layer_params', change: ['patch'], layer_ids: expect.arrayContaining(used) }]),
+  } });
+  const error = await refused.then(() => null, (e: unknown) => e as { code: string; message: string; data?: unknown });
+  expect(exportRefusal(error!)).toMatchObject({ code: 'invalid_request', data: { error: 'MediaUnavailable' } });
+  expect(w.native).not.toHaveBeenCalled();
+  expect(jobs.latest()).toBeNull();
+  // A UI export is a job, and the refusal is that job's failure, with its kind.
+  const failed = await jobs.start({ settings: { includeAudio: false } }, false);
+  expect(failed).toMatchObject({ state: 'failed', error: { error: 'MediaUnavailable', layer_ids: expect.arrayContaining(used) } });
+});
+
+it('refuses only for media the export reads: in range, in a stream it writes, and heard by the mix', async () => {
+  const w = await mediaWorld();
+  const late = w.add('Video', 'late.mov', null, true);
+  const music = w.add('Audio', 'music.wav', null);
+  const voice = w.add('Audio', 'voice.wav', 'voice');
+  w.place(videoClipParams(late.id, 0, 1_000_000), 2_000_000, 3_000_000, 0);
+  const bed = w.place({ ...audioParams(music.id, 0, 1_000_000), role: 'music' }, 0, 1_000_000, 1);
+  w.place({ ...audioParams(voice.id, 0, 1_000_000), role: 'dialogue' }, 1_000_000, 2_000_000, 1);
+  const early = { range: { t_start_us: 0, t_end_us: 2_000_000 } };
+  // The missing video plays after the range; the missing music is heard.
+  await expect(w.jobs().start({ ...early, settings: { include_video: false } })).rejects.toMatchObject({ data: { error: 'MediaUnavailable', media: [{ media_id: music.id }], layer_ids: [bed.id] } });
+  // A muted role is silent, and so is every role but the soloed one.
+  w.project.audio_roles.music = { gain_db: 0, muted: true, solo: false };
+  await expect(w.jobs().start({ ...early, settings: { include_video: false } })).resolves.toMatchObject({ state: expect.any(String) });
+  w.project.audio_roles = { dialogue: { gain_db: 0, muted: false, solo: true } };
+  await expect(w.jobs().start({ ...early, settings: { include_video: false } })).resolves.toMatchObject({ state: expect.any(String) });
+  w.project.audio_roles = {};
+  (bed.params as AudioParams).mute = true;
+  await expect(w.jobs().start({ ...early, settings: { include_video: false } })).resolves.toMatchObject({ state: expect.any(String) });
+  // The whole timeline draws the missing video; an audio-only export does not.
+  await expect(w.jobs().start({ settings: { include_audio: false } })).rejects.toMatchObject({ data: { error: 'MediaUnavailable', media: [{ media_id: late.id }] } });
+  await expect(w.jobs().start({ settings: { include_video: false } })).resolves.toMatchObject({ state: expect.any(String) });
+});
+
 
 it('the UI\'s strict conflict still fails in view, and the latest job outlives its end (ME11)', async () => {
   const s = await setup(); const output = path.join(s.dir, 'exists.mp4'); await fs.writeFile(output, 'original');

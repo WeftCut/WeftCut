@@ -1535,14 +1535,21 @@ export function createActor(opts: ActorOptions): ActorHandle {
         // its linked Scale out itself and toggles the link through
         // `set_scale_linked`): while the layer stays linked, one axis sent
         // writes both, and `scale_linked` lands after the scale fields.
-        case 'update_layer_params': commit(HISTORY_SUMMARY.layerUpdateParams, [{ kind: 'Layer', id: a.layer as Uuid }], { kind: 'Layer', id: a.layer as Uuid }, (d) => {
-          const layer = a.layer as Uuid
-          const linkTo = a.scale_linked as boolean | undefined
-          const patch = a.link_fan_out === true ? fanOutLinkedScale(d, layer, a.patch as LayerParamsPatch, linkTo) : a.patch as LayerParamsPatch
-          applyUpdateLayerParams(d, layer, patch, motifCatalog)
-          if (linkTo !== undefined) applySetScaleLinked(d, idGen, layer, linkTo)
-          enforceScaleLinkInvariant(d, layer)
-        }); return { ok: true, value: null }
+        // A repoint (`media_id`) moves the layer's link partners on the same
+        // item too (ADR 0192 §2), so its hint is not the one layer.
+        case 'update_layer_params': {
+          const repoint = (a.patch as { media_id?: unknown }).media_id !== undefined
+          commit(HISTORY_SUMMARY.layerUpdateParams, (moved: Uuid[]) => layerRefs([a.layer as Uuid, ...moved]), repoint ? { kind: 'Coarse' } : { kind: 'Layer', id: a.layer as Uuid }, (d) => {
+            const layer = a.layer as Uuid
+            const linkTo = a.scale_linked as boolean | undefined
+            const patch = a.link_fan_out === true ? fanOutLinkedScale(d, layer, a.patch as LayerParamsPatch, linkTo) : a.patch as LayerParamsPatch
+            const moved = applyUpdateLayerParams(d, layer, patch, motifCatalog)
+            if (linkTo !== undefined) applySetScaleLinked(d, idGen, layer, linkTo)
+            enforceScaleLinkInvariant(d, layer)
+            return moved
+          })
+          return { ok: true, value: null }
+        }
         case 'set_position': commit(HISTORY_SUMMARY.layerKeyframeParams, [{kind:'Layer',id:a.layer as Uuid}], {kind:'Layer',id:a.layer as Uuid},d=>applySetPosition(d,a.layer as Uuid,a.position as PositionAnimation,a.geometry_only===true)); return {ok:true,value:null}
         case 'translate_position': commit(HISTORY_SUMMARY.layerKeyframeParams, [{ kind: 'Layer', id: a.layer as Uuid }], { kind: 'Layer', id: a.layer as Uuid }, (d) => applyTranslatePosition(d, a.layer as Uuid, a.dx as number, a.dy as number)); return { ok: true, value: null }
         case 'translate_path': commit(HISTORY_SUMMARY.layerKeyframeParams, [{kind:'Layer',id:a.layer as Uuid}], {kind:'Layer',id:a.layer as Uuid},d=>applyTranslatePath(d,a.layer as Uuid,a.dx as number,a.dy as number)); return {ok:true,value:null}

@@ -39,10 +39,14 @@ export const EXPORT_FAULT_FIXTURES: { [K in ExportFaultKind]: FaultOf<K>[] } = {
     { error: 'MotifFrameFailed', motif_id: 'lower-third', layer_id: LAYER, t_us: 1_000_000, cause: 'timeout' },
     { error: 'MotifFrameFailed', motif_id: null, layer_id: null, t_us: null, cause: 'content', detail: '[motif:content] script threw' },
   ],
-  MediaUnavailable: [{ error: 'MediaUnavailable', media: [{ ...MEDIA, state: 'missing' }], layer_ids: [LAYER] }],
+  MediaUnavailable: [
+    { error: 'MediaUnavailable', media: [{ ...MEDIA, state: 'missing' }], layer_ids: [LAYER] },
+    { error: 'MediaUnavailable', media: [{ ...MEDIA, state: 'changed' }], layer_ids: [LAYER] },
+  ],
   MediaUnreadable: [
     { error: 'MediaUnreadable', media: [MEDIA], stage: 'proxy' },
     { error: 'MediaUnreadable', media: [{ ...MEDIA, path: null }], stage: 'conform' },
+    { error: 'MediaUnreadable', media: [MEDIA], stage: 'decode', detail: 'Input has an unsupported or unrecognizable format.' },
   ],
   AudioEffectFailed: [
     { error: 'AudioEffectFailed', failures: [{ layer_id: LAYER, label: 'vo.wav', effect_id: EFFECT, effect_kind: 'audio.denoise', cause: 'bake' }] },

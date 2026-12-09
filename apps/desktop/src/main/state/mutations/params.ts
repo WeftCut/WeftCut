@@ -1,12 +1,13 @@
-import { sourceIn, sourceOut, layerRate, layerRateNumber, writeSourceWindow } from '../../../renderer/layerTiming'
-import { approximateTime, exactTime, subtractTime, addTime, multiplyTime } from '../../../renderer/timeMapping'
+import { sourceIn, sourceOut, layerRate, layerRateNumber, writeSourceWindow, padsWithSilence } from '../../../renderer/layerTiming'
+import { approximateTime, exactTime, subtractTime, addTime, multiplyTime, compareTime } from '../../../renderer/timeMapping'
 import { canonicalCrop, cropProblem, type CropRect } from '../../../shared/crop'
-import type { Animated, AudioParams, AudioRole, ColorParams, CompositionRefParams, ImageOverlayParams, Layer, MotifParams, Project, Rgba, TextAlign, TextAnimPreset, TextParams, Uuid, VAlign, VideoClipParams , Shadow} from '../model'
+import type { Animated, AudioParams, AudioRole, ColorParams, Composition, CompositionRefParams, ImageOverlayParams, Layer, LayerParams, MediaItem, MotifParams, Project, Rgba, TextAlign, TextAnimPreset, TextParams, Uuid, VAlign, VideoClipParams , Shadow} from '../model'
 import { CommandFailure } from '../errors'
 import { TEXT_INTROS, TEXT_OUTROS } from '../../../shared/textAnimation'
 import { automationGrid, snapFrameCeil, snapFrameFloor, snapOnGrid } from '../snap'
 import { authoredExtentPx, authoredValue, quantizeTrack } from '../quantize'
-import { checkLayerEditable, applyDurationAutofit, requireLayer } from './helpers'
+import { checkLayerEditable, applyDurationAutofit, requireLayer, locateLayerIn } from './helpers'
+import { checkLinkLock, indexLinks, linkSiblingsExcluding } from './links'
 import { checkAudioEffectParamStatic } from './effects'
 import { normalizeKeyframes } from './animated'
 import { solveAutoTangents } from '../../../shared/tangents'
@@ -31,11 +32,11 @@ import { graphicRoleProblem } from '../../../shared/graphicRole'
  *  `graphic_role` (Text, ImageOverlay, Motif) is another: null clears the tag. */
 export type LayerParamsPatch =
   | { kind: 'Text'; content?: string; font_family?: string; font_size_px?: number; font_weight?: number; italic?: boolean; shadow?: Shadow | null; color?: Rgba; x?: number; y?: number; opacity?: number; rotation_deg?: number; anchor_x?: number; anchor_y?: number; align?: TextAlign; valign?: VAlign; box_w?: number | null; box_h?: number | null; line_height?: number; letter_spacing?: number; outline_width?: number; outline_color?: Rgba; graphic_role?: string | null; intro?: TextAnimPreset | null; outro?: TextAnimPreset | null }
-  | { kind: 'VideoClip'; crop?: CropRect | null; src_in_us?: number; src_out_us?: number; x?: number; y?: number; scale_x?: number; scale_y?: number; opacity?: number; rotation_deg?: number; anchor_x?: number; anchor_y?: number; flip_h?: boolean; flip_v?: boolean; fade_in_us?: number; fade_out_us?: number }
-  | { kind: 'ImageOverlay'; x?: number; y?: number; scale_x?: number; scale_y?: number; opacity?: number; rotation_deg?: number; anchor_x?: number; anchor_y?: number; fade_in_us?: number; fade_out_us?: number; graphic_role?: string | null }
+  | { kind: 'VideoClip'; media_id?: Uuid; crop?: CropRect | null; src_in_us?: number; src_out_us?: number; x?: number; y?: number; scale_x?: number; scale_y?: number; opacity?: number; rotation_deg?: number; anchor_x?: number; anchor_y?: number; flip_h?: boolean; flip_v?: boolean; fade_in_us?: number; fade_out_us?: number }
+  | { kind: 'ImageOverlay'; media_id?: Uuid; x?: number; y?: number; scale_x?: number; scale_y?: number; opacity?: number; rotation_deg?: number; anchor_x?: number; anchor_y?: number; fade_in_us?: number; fade_out_us?: number; graphic_role?: string | null }
   | { kind: 'Motif'; x?: number; y?: number; scale_x?: number; scale_y?: number; opacity?: number; rotation_deg?: number; anchor_x?: number; anchor_y?: number; src_in_us?: number; motif_id?: string; props?: Record<string, unknown>; graphic_role?: string | null }
   | { kind: 'Color'; color?: Rgba; width?: number; height?: number }
-  | { kind: 'Audio'; src_in_us?: number; src_out_us?: number; gain_db?: number; pan?: number; fade_in_us?: number; fade_out_us?: number; mute?: boolean; role?: AudioRole }
+  | { kind: 'Audio'; media_id?: Uuid; src_in_us?: number; src_out_us?: number; gain_db?: number; pan?: number; fade_in_us?: number; fade_out_us?: number; mute?: boolean; role?: AudioRole }
   /** A Group layer (ADR 0052 §4). The media-bearing set minus what v1 leaves
    *  out: no `speed` (AE's time-remap), no `crop`, no `flip_*`, no ref-level
    *  audio gain. `src_in_us`/`src_out_us` take NO upper bound here — overhang
@@ -305,6 +306,7 @@ export function applyParamsPatch(layer: Layer, patch: LayerParamsPatch): void {
           detail: 'Use retime_layers to change playback rate' })
       }
       writeWindow(layer, v, patch.src_in_us, patch.src_out_us)
+      if (patch.media_id !== undefined) v.media = patch.media_id
       if (a.x !== undefined) setPositionTrack(v.transform.position, 'x', stat(a.x))
       if (a.y !== undefined) setPositionTrack(v.transform.position, 'y', stat(a.y))
       if (a.scale_x !== undefined) v.transform.scale_x = stat(a.scale_x)
@@ -323,6 +325,7 @@ export function applyParamsPatch(layer: Layer, patch: LayerParamsPatch): void {
     case 'ImageOverlay': {
       const i = p as ImageOverlayParams
       const a = authoredTransform(patch)
+      if (patch.media_id !== undefined) i.media = patch.media_id
       if (a.x !== undefined) setPositionTrack(i.transform.position, 'x', stat(a.x))
       if (a.y !== undefined) setPositionTrack(i.transform.position, 'y', stat(a.y))
       if (a.scale_x !== undefined) i.transform.scale_x = stat(a.scale_x)
@@ -396,6 +399,7 @@ export function applyParamsPatch(layer: Layer, patch: LayerParamsPatch): void {
       // projects written before this check existed.
       const panP = authored('pan', patch.pan)
       writeWindow(layer, au, patch.src_in_us, patch.src_out_us)
+      if (patch.media_id !== undefined) au.media = patch.media_id
       if (gainP !== undefined) au.gain_db = stat(gainP)
       if (panP !== undefined) au.pan = stat(panP)
       if (patch.fade_in_us !== undefined) au.fade_in_us = patch.fade_in_us
@@ -407,8 +411,62 @@ export function applyParamsPatch(layer: Layer, patch: LayerParamsPatch): void {
   }
 }
 
+/** The kinds `media_id` repoints: the ones that play a media item. */
+type MediaLayerParams = VideoClipParams | ImageOverlayParams | AudioParams
+const playsMedia = (p: LayerParams): p is MediaLayerParams => p.kind === 'VideoClip' || p.kind === 'ImageOverlay' || p.kind === 'Audio'
+
+/** Whether `item` holds what a layer of `kind` plays, by `add_layers`' rule: a
+ *  Video item for a VideoClip, an Image for an ImageOverlay, an audio stream
+ *  (an Audio item, or a Video item with one) for an Audio layer. */
+function mediaFits(kind: MediaLayerParams['kind'], item: MediaItem): boolean {
+  switch (kind) {
+    case 'VideoClip': return item.kind === 'Video'
+    case 'ImageOverlay': return item.kind === 'Image'
+    case 'Audio': return item.kind === 'Audio' || (item.kind === 'Video' && item.metadata.audio != null)
+  }
+}
+
+/** The link partners a repoint of `layer` to `media` carries (ADR 0192 §2):
+ *  the members of its link that play the item it plays now. A partner on
+ *  another item (a voice-over linked to B-roll, a recorder's track synced to
+ *  the camera) stays. Refuses, before anything is written, a no-op, an item
+ *  the pool lacks, a locked partner, and any of the set whose kind cannot
+ *  play the item, naming that layer. */
+function repointPartners(p: Project, c: Composition, layer: Layer & { params: MediaLayerParams }, media: Uuid): Array<Layer & { params: MediaLayerParams }> {
+  const item = p.media_pool[media]
+  if (item === undefined) throw new CommandFailure({ error: 'MediaNotFound', media })
+  const old = layer.params.media
+  if (old === media) throw new CommandFailure({ error: 'InvalidArgument', field: 'media_id', detail: `layer ${layer.id} already plays media ${media}, so the repoint would change nothing; send another media_id (project://media lists the pool)` })
+  const partners = linkSiblingsExcluding(c, layer.id).flatMap((id) => {
+    const l = locateLayerIn(c, id)?.layer
+    return l !== undefined && playsMedia(l.params) && l.params.media === old ? [l as Layer & { params: MediaLayerParams }] : []
+  })
+  checkLinkLock(c, layer.id, partners.map((l) => l.id))
+  const link = indexLinks(c.links).get(layer.id) ?? null
+  for (const l of [layer, ...partners]) {
+    if (!mediaFits(l.params.kind, item)) throw new CommandFailure({ error: 'MediaKindMismatch', layer: l.id, layer_kind: l.params.kind, media, media_kind: item.kind, link: l === layer ? null : link })
+  }
+  return partners
+}
+
+/** A repointed layer's source window must lie inside its new item: a shorter
+ *  one is refused, never clamped. An un-retimed Audio window may already
+ *  reach past its old item into silence (ADR 0038); what it played from the
+ *  old item must then fit, so a window the old item did not fill either stays
+ *  as it is. Unknown durations are not checked, as validation does not. */
+function checkRepointWindow(p: Project, l: Layer & { params: MediaLayerParams }, oldDurationUs: number | null | undefined, link: Uuid | null): void {
+  if (l.params.kind === 'ImageOverlay') return
+  const duration = p.media_pool[l.params.media]?.metadata.duration_us
+  if (duration == null) return
+  const end = sourceOut(l)
+  if (compareTime(end, exactTime(duration)) <= 0) return
+  if (padsWithSilence(l.params) && oldDurationUs != null && oldDurationUs <= duration) return
+  throw new CommandFailure({ error: 'SourceTooShort', layer: l.id, media: l.params.media, src_out_us: Math.ceil(approximateTime(end)), duration_us: duration, link })
+}
+
 /** update_layer_params (mutation half): lock-check, locate,
- *  field-merge, then Motif content-window clamp.
+ *  field-merge, then Motif content-window clamp. Answers the link partners a
+ *  repoint (`media_id`) moved along with the layer.
  *  After the field-merge: if the layer is a Motif with a known catalog entry and
  *  a finite contentDur, and the placed window exceeds that contentDur, clamp
  *  src_in_us + t_end_us into the new content. Growing never resizes.
@@ -416,7 +474,7 @@ export function applyParamsPatch(layer: Layer, patch: LayerParamsPatch): void {
  *  LANDMINE: JS numbers are exact to 2^53 µs — consistent with the
  *  resolveMotifTEndUs twin note in catalog.ts — diverges from Rust saturating
  *  arithmetic only for absurd timestamps far beyond realistic use. */
-export function applyUpdateLayerParams(p: Project, id: Uuid, patch: LayerParamsPatch, catalog: MotifManifests): void {
+export function applyUpdateLayerParams(p: Project, id: Uuid, patch: LayerParamsPatch, catalog: MotifManifests): Uuid[] {
   const { comp: c, layer } = checkLayerEditable(p, id) // LayerNotFound / TrackLocked
   if (layer.params.kind !== 'Color' && layer.params.kind !== 'Text') {
     const pa = layer.params;
@@ -450,7 +508,23 @@ export function applyUpdateLayerParams(p: Project, id: Uuid, patch: LayerParamsP
       }
     }
   }
+  // A repoint is checked whole before the merge writes it; the windows are
+  // checked after, against the window the patch leaves (a slip may ride along).
+  // A refusal there aborts the commit, so nothing lands.
+  const repoint = 'media_id' in patch && patch.media_id !== undefined && patch.kind === layer.params.kind && playsMedia(layer.params)
+    ? { media: patch.media_id, old: layer.params.media } : null
+  const partners = repoint ? repointPartners(p, c, layer as Layer & { params: MediaLayerParams }, repoint.media) : []
   applyParamsPatch(layer, patch)
+  if (repoint) {
+    const oldDuration = p.media_pool[repoint.old]?.metadata.duration_us
+    const link = indexLinks(c.links).get(layer.id) ?? null
+    checkRepointWindow(p, layer as Layer & { params: MediaLayerParams }, oldDuration, null)
+    for (const l of partners) {
+      l.params.media = repoint.media
+      checkRepointWindow(p, l, oldDuration, link)
+    }
+    return partners.map((l) => l.id)
+  }
 
   // Content-window model: after a Motif params update, if the cap-driving prop
   // (e.g. `seconds`) shrank the content below the current window, clamp the
@@ -458,9 +532,9 @@ export function applyUpdateLayerParams(p: Project, id: Uuid, patch: LayerParamsP
   if (layer.params.kind === 'Motif') {
     const params = layer.params as MotifParams
     const manifest = catalog.get(params.motif_id)
-    if (manifest === undefined) return // unknown motif → no clamp
+    if (manifest === undefined) return [] // unknown motif → no clamp
     const contentDur = resolveMotifMaxDurUs(manifest, params.props)
-    if (contentDur === null) return // unbounded → no clamp
+    if (contentDur === null) return [] // unbounded → no clamp
 
     const tStart = layer.t_start_us
     const tEnd = layer.t_end_us
@@ -468,7 +542,7 @@ export function applyUpdateLayerParams(p: Project, id: Uuid, patch: LayerParamsP
     const rate = layerRateNumber(params)
     const width = (tEnd - tStart) * rate
 
-    if (srcIn + width <= contentDur) return // grow / within content → no geometry change
+    if (srcIn + width <= contentDur) return [] // grow / within content → no geometry change
 
     // Clamp the window start into content (keep >= 0, < contentDur). Floor (not
     // round) so newSrcIn can never round UP toward contentDur on off-grid inputs.
@@ -487,6 +561,7 @@ export function applyUpdateLayerParams(p: Project, id: Uuid, patch: LayerParamsP
     layer.t_end_us = newTEnd
     applyDurationAutofit(c)
   }
+  return []
 }
 
 /** native/src/state/layer.rs `parse_effect_param_key` — parse

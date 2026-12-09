@@ -206,6 +206,19 @@ export function movedLayers(before: Project, after: Project, exclude: ReadonlySe
   return out
 }
 
+/** The layers other than `target` whose media item a repoint changed, each
+ *  with the item it now plays. */
+function repointedLayers(before: Project, after: Project, target: Uuid): Array<LayerRecord & { media_id: Uuid }> {
+  const out: Array<LayerRecord & { media_id: Uuid }> = []
+  for (const { layer } of eachLayer(after)) {
+    if (layer.id === target || !('media' in layer.params)) continue
+    const prev = located(before, layer.id)?.layer.params
+    const r = layerRecord(after, layer.id)
+    if (r && prev && 'media' in prev && prev.media !== layer.params.media) out.push({ ...r, media_id: layer.params.media })
+  }
+  return out
+}
+
 /** The link partners a split of `target` cut too, each with its segments in
  *  timeline order — what `split_layer` and `auto_split_by_shot` answer as
  *  `siblings`, so the next step (a ripple delete of one shot and its audio)
@@ -369,7 +382,8 @@ export const MCP_RESULT_READERS: Record<string, ResultReader> = {
   // and the scale pair with its link whenever the patch touched scale — a
   // linked write sets the axis the caller did not send. A Motif whose props
   // shortened its content pulls the layer's end (and its source offset) in;
-  // the record says so, since the caller sent neither.
+  // the record says so, since the caller sent neither. A repoint lists the
+  // link partners it moved too, as `siblings`.
   update_layer_params: (c) => {
     const id = str(c.args.layer_id)
     const prev = located(c.before, id)
@@ -378,6 +392,7 @@ export const MCP_RESULT_READERS: Record<string, ResultReader> = {
     const scaled = 'scale_x' in patch || 'scale_y' in patch || 'scale_linked' in patch
     const keys = [...Object.keys(patch).filter((k) => k !== 'kind'), ...(scaled ? ['scale_x', 'scale_y', 'scale_linked'] : [])]
     const rec = { ...layerOf(c), ...(next ? { params: Object.fromEntries([...new Set(keys)].map((k) => [k, committedParam(next.layer, k)])) } : {}) }
+    if (patch.media_id !== undefined) return { ...rec, siblings: repointedLayers(c.before, c.after, id) }
     if (!prev || !next || next.layer.params.kind !== 'Motif') return rec
     const pairs: Array<readonly [string, unknown, number]> = [['t_end_us', prev.layer.t_end_us, next.layer.t_end_us]]
     if (patch.src_in_us === undefined) pairs.push(['src_in_us', (prev.layer.params as { src_in_us: number }).src_in_us, (next.layer.params as { src_in_us: number }).src_in_us])
@@ -563,6 +578,8 @@ export const MCP_RESULT_READERS: Record<string, ResultReader> = {
  *  stored. Position reads its XY track; a Path-mode layer refuses x/y first. */
 function committedParam(layer: Layer, key: string): unknown {
   const p = layer.params as unknown as Record<string, unknown> & { transform?: Record<string, unknown> & { position: { mode: string; x?: unknown; y?: unknown } } }
+  // The wire's `media_id` is the stored `media`.
+  if (key === 'media_id') return p.media ?? null
   const t = p.transform
   const raw = t && (key === 'x' || key === 'y') ? t.position[key]
     : t && key in t ? t[key]

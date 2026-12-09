@@ -267,5 +267,11 @@ export type CommandError =
   // resets the stack) and differ only in what the message can honestly say; with
   // `history`, `layer_count` is 0 and must NOT be read as "nothing is blocking".
   | { error: 'FpsLockedByContent'; current: Rational; requested: Rational; layer_count: number; locked_by: 'current' | 'history' }
+  // ── Repointing a layer at another media item (`update_layer_params {
+  // media_id }`, ADR 0192 §2). Refused, never clamped. `layer` is the layer
+  // that cannot take `media`: the one repointed, or a link partner moving with
+  // it, in which case `link` names the link it moves through.
+  | { error: 'MediaKindMismatch'; layer: Uuid; layer_kind: 'VideoClip' | 'ImageOverlay' | 'Audio'; media: Uuid; media_kind: string; link: Uuid | null }
+  | { error: 'SourceTooShort'; layer: Uuid; media: Uuid; src_out_us: TimeUs; duration_us: TimeUs; link: Uuid | null }
   | { error: 'InvalidArgument'; field: string; detail: string }
   | { error: 'Backend'; detail: string }

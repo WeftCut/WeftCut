@@ -66,8 +66,8 @@ existing `ExportState.fault` and `describeFault`. In the table, `media` means
 | `EncoderFailed` | `stream: "video" \| "audio"`, `encoder`, `codec`, `bit_depth`, `width`, `height`, `stage: "start" \| "encode" \| "finish" \| "stalled"`, `frames_sent` | native sink start/write/finish, audio encode tail, ffmpeg watchdog, WebCodecs `VideoEncoder` error callback |
 | `MotifUnavailable` | `motif_ids`, `motifs[]` | `plan()` |
 | `MotifFrameFailed` | `motif_id`, `layer_id`, `t_us`, `cause` (Motif error code) | `worker/motifStream.ts` load and pump; until then the `[motif:<code>]` tag, ids null |
-| `MediaUnavailable` | `media[]` with `state: "missing" \| "changed"`, `layer_ids` | `plan()`, from `poolFiles` source state, for video, image and audio layers drawn or heard in range, Groups included |
-| `MediaUnreadable` | `media[]`, `stage: "probe" \| "proxy" \| "conform" \| "decode"` | `ExportProxyFailed`, conform tracker, decoder open, missing image load during export |
+| `MediaUnavailable` | `media[]` with `state: "missing" \| "changed"`, `layer_ids` | `plan()`, from `poolFiles` source state of the original file (a proxy or conform of it does not stand in), for video and image layers drawn in range when video is exported and audio layers heard in range when audio is (an unmuted layer in a role the mix plays), Groups included |
+| `MediaUnreadable` | `media[]`, `stage: "probe" \| "proxy" \| "conform" \| "decode"` | `ExportProxyFailed`, conform tracker, decoder open (resource plan and Worker), an image the range draws that failed to load in the export Worker |
 | `AudioEffectFailed` | `failures[]` of `{ layer_id, label, effect_id, effect_kind, cause: "conform" \| "bake" }` (`effect_id` null for the chain) | `runAudioFxGate` |
 | `DestinationRefused` | `path` (the user's file, never the probe), `reason: "permission" \| "no_atomic_publish" \| "name_too_long" \| "not_a_folder"`, `limit_bytes?` | `publication::prepare` / `publish` |
 | `DiskFull` | `path` (on the full volume: the file a write failed on, or the folder a failed child wrote into), `volume: "temp" \| "destination"`, `free_bytes`, `estimated_bytes?` | see below; preflight estimate |
@@ -232,20 +232,36 @@ wrong.
 convention is one `update_*` per resource. On the wire it is `media_id`,
 stored as the existing `media` field. The repoint is per layer:
 
-- **Kind.** The new item's kind must fit the layer (video, image, or a media
-  item with an audio stream). Otherwise it refuses with `MediaKindMismatch`.
+- **Kind.** The new item's kind must fit the layer: a VideoClip takes a
+  video item, an ImageOverlay an image, an Audio layer an audio item or a
+  video item with an audio stream. Otherwise it refuses with
+  `MediaKindMismatch { layer_id, layer_kind, media_id, media_kind, link_id }`.
 - **Duration.** The layer's source window must lie inside the new item's
   duration. Otherwise it refuses with
-  `SourceTooShort { layer_id, src_out_us, duration_us }` and never clamps.
+  `SourceTooShort { layer_id, media_id, src_out_us, duration_us, link_id }`
+  and never clamps. One case is narrower. An un-retimed Audio window may
+  already run past its old item into silence (ADR 0038); such a window passes
+  when the new item is at least as long as the old one, because everything it
+  played from the old item still fits. An image has no duration, and an item
+  whose duration is unknown is not checked, as validation does not check it.
 - **Kept.** Transform, effects, keyframes, retime and role stay. The change is
-  one recorded commit.
+  one recorded commit, so one undo takes back the layer and its partners.
 - **No-op.** Sending the current id refuses as a no-op (ADR 0156), and the
   no-silent-outcomes gate sends `media_id` alone.
-- **Link partners.** Partners that play the same old item move with it,
-  echoed in `siblings`. If a partner cannot take the new item, the write
-  refuses and names it. ADR 0052 fans out move, trim and split over a link;
-  this extends it to the source. A pool-wide "replace this item everywhere"
-  is not part of this decision.
+- **Link partners.** The partners are the members of the layer's link whose
+  kind plays media and whose `media` is the layer's old item, so a camera
+  clip and its own audio move together. A member on another item stays, such
+  as a voice-over linked to B-roll or a recorder's track synced to the
+  camera: moving it would replace a recording the user chose with one the
+  call never named. The moved partners are echoed in `siblings`. Each partner
+  is checked by its own kind and window, and if one cannot take the new item
+  the whole write refuses, naming it and the link (`link_id`) and the
+  `update_link { remove_layer_ids }` call that takes it out first. A locked
+  partner refuses with `LinkLockedMember`, as a fanned-out trim does. There
+  is no escape flag; the link edit is the explicit way to repoint one member
+  alone. ADR 0052 fans out move, trim and split over a link; this extends it
+  to the source. A pool-wide "replace this item everywhere" is not part of
+  this decision.
 
 ### 3. Preflight: `check_export`
 

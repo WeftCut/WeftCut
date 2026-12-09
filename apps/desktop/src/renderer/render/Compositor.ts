@@ -51,6 +51,7 @@ import type { FontIndex } from "../../shared/fonts/types";
 import { installCjkLineBreaking } from "./fonts/lineBreak";
 import type { TextFit } from "./textBox";
 import { STAGE, stageAdd, stageRecord } from "./perf/stageTimers";
+import type { ImageLoadFailure } from "./exportMediaFaults";
 import {
   UnderrunTracker,
   type UnderrunSessionSummary,
@@ -988,11 +989,12 @@ export class Compositor {
   }
 
   /// Pre-trigger image loading for every ImageOverlay layer in the drawn
-  /// composition, Groups' included, and resolve once ALL are loaded. Called by
-  /// the export Worker before the frame loop (`CompositionNode.preloadImages`).
-  async preloadImages(): Promise<void> {
-    if (!this.projectSummary) return;
-    await this.root.preloadImages();
+  /// composition, Groups' included, and resolve once ALL are loaded, with the
+  /// ones that failed. Called by the export Worker before the frame loop
+  /// (`CompositionNode.preloadImages`).
+  async preloadImages(): Promise<ImageLoadFailure[]> {
+    if (!this.projectSummary) return [];
+    return this.root.preloadImages();
   }
 
   /// Refresh every live Motif sprite against the project's render catalog

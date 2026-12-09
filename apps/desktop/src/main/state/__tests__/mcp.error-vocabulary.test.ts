@@ -99,6 +99,14 @@ const SAMPLES: { [K in CommandError['error']]: Array<Extract<CommandError, { err
   EffectKindNotApplicable: [{ error: 'EffectKindNotApplicable', kind: 'audio.denoise', layer_kind: 'Text' }],
   AudioEffectParamStatic: [{ error: 'AudioEffectParamStatic', effect: X1, param: 'strength' }],
   FpsLockedByContent: [{ error: 'FpsLockedByContent', current: { num: 30, den: 1 }, requested: { num: 25, den: 1 }, layer_count: 3, locked_by: 'current' }],
+  MediaKindMismatch: [
+    { error: 'MediaKindMismatch', layer: L1, layer_kind: 'ImageOverlay', media: X1, media_kind: 'Video', link: null },
+    { error: 'MediaKindMismatch', layer: L2, layer_kind: 'Audio', media: X1, media_kind: 'Video', link: T1 },
+  ],
+  SourceTooShort: [
+    { error: 'SourceTooShort', layer: L1, media: X1, src_out_us: 4_000_000, duration_us: 2_000_000, link: null },
+    { error: 'SourceTooShort', layer: L2, media: X1, src_out_us: 4_000_000, duration_us: 2_000_000, link: T1 },
+  ],
   RetimeRejected: [
     { error: 'RetimeRejected', reason: { kind: 'Collision', layer_id: L1, blocking_layer_id: L2, requested_duration: { num: 9, den: 1 }, maximum_duration_us: 4_000_000, minimum_rate: { num: 3, den: 2 } } },
     { error: 'RetimeRejected', reason: { kind: 'Locked', layer_id: L1 } },

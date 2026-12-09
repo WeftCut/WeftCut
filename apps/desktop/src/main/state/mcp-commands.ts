@@ -494,11 +494,11 @@ type PatchKeysOf<K extends LayerParamsPatch['kind']> = Exclude<keyof Extract<Lay
 const keysOf = <K extends LayerParamsPatch['kind']>(_kind: K, table: Record<PatchKeysOf<K>, true>): readonly string[] => Object.keys(table).filter((k) => k !== 'src_out_us')
 export const LAYER_PARAMS_KEYS: Readonly<Record<string, readonly string[]>> = {
   Text: keysOf('Text', { content: true, font_family: true, font_size_px: true, font_weight: true, italic: true, color: true, x: true, y: true, opacity: true, rotation_deg: true, anchor_x: true, anchor_y: true, align: true, valign: true, box_w: true, box_h: true, line_height: true, letter_spacing: true, outline_width: true, outline_color: true, shadow: true, graphic_role: true, intro: true, outro: true }),
-  VideoClip: keysOf('VideoClip', { crop: true, src_in_us: true, src_out_us: true, x: true, y: true, scale_x: true, scale_y: true, rotation_deg: true, anchor_x: true, anchor_y: true, opacity: true, flip_h: true, flip_v: true, fade_in_us: true, fade_out_us: true }),
-  ImageOverlay: keysOf('ImageOverlay', { x: true, y: true, scale_x: true, scale_y: true, rotation_deg: true, anchor_x: true, anchor_y: true, opacity: true, fade_in_us: true, fade_out_us: true, graphic_role: true }),
+  VideoClip: keysOf('VideoClip', { media_id: true, crop: true, src_in_us: true, src_out_us: true, x: true, y: true, scale_x: true, scale_y: true, rotation_deg: true, anchor_x: true, anchor_y: true, opacity: true, flip_h: true, flip_v: true, fade_in_us: true, fade_out_us: true }),
+  ImageOverlay: keysOf('ImageOverlay', { media_id: true, x: true, y: true, scale_x: true, scale_y: true, rotation_deg: true, anchor_x: true, anchor_y: true, opacity: true, fade_in_us: true, fade_out_us: true, graphic_role: true }),
   Motif: keysOf('Motif', { x: true, y: true, scale_x: true, scale_y: true, rotation_deg: true, anchor_x: true, anchor_y: true, opacity: true, src_in_us: true, motif_id: true, props: true, graphic_role: true }),
   Color: keysOf('Color', { color: true, width: true, height: true }),
-  Audio: keysOf('Audio', { src_in_us: true, src_out_us: true, gain_db: true, pan: true, fade_in_us: true, fade_out_us: true, mute: true, role: true }),
+  Audio: keysOf('Audio', { media_id: true, src_in_us: true, src_out_us: true, gain_db: true, pan: true, fade_in_us: true, fade_out_us: true, mute: true, role: true }),
   CompositionRef: keysOf('CompositionRef', { src_in_us: true, src_out_us: true, x: true, y: true, scale_x: true, scale_y: true, rotation_deg: true, anchor_x: true, anchor_y: true, opacity: true }),
 }
 export const LAYER_PARAM_KINDS: readonly string[] = Object.keys(LAYER_PARAMS_KEYS)
@@ -536,6 +536,7 @@ function parseLayerParamValue(k: string, v: unknown): unknown {
       return v
     }
     case 'content': case 'font_family': case 'motif_id': return parseStr(v, field)
+    case 'media_id': return parseUuid(v, field)
     case 'graphic_role': return parseGraphicRoleOpt(v, field)
     case 'intro': return parseOneOf(v, TEXT_INTROS, field)
     case 'outro': return parseOneOf(v, TEXT_OUTROS, field)
@@ -1265,8 +1266,13 @@ function commandErrorArm(e: CommandError, tool?: string): McpToolErrorJson {
       return { code: 'invalid_params', message: `track ${e.track} is locked and refuses edits to the layers on it (a locked track blocks the WHOLE batch it appears in). set_track_flags { track_id: "${e.track}", locked: false } clears it; a layer's own \`locked\` is separate (set_layer_flags)`, data: { error: 'TrackLocked', track: e.track, options: [{ action: 'unlock_track', tool: 'set_track_flags', track_id: e.track, locked: false }] } }
     case 'SplitOutsideLayer':
       return { code: 'invalid_params', message: `split at ${e.at_t} µs is outside layer ${e.layer}: t_cut_us must be strictly inside the layer's span (t_start_us, t_end_us) — project://layers/${e.layer} has the span. Nothing was split`, data: { error: 'SplitOutsideLayer', layer: e.layer, t_cut_us: e.at_t } }
-    case 'LinkLockedMember':
-      return { code: 'invalid_params', message: `layer ${e.touched} moves with link ${e.link}, whose member ${e.locked_layer} is locked, so the whole link refuses. Unlock it (set_layer_flags { layer_ids: ["${e.locked_layer}"], locked: false }) or pass escape_link: true to move ${e.touched} alone`, data: { error: 'LinkLockedMember', link: e.link, locked_layer: e.locked_layer, touched: e.touched } }
+    case 'LinkLockedMember': {
+      // A repoint has no escape_link: a partner leaves the link to stay behind.
+      const alone = tool === 'update_layer_params'
+        ? `drop it from the link (update_link { link_id: "${e.link}", remove_layer_ids: ["${e.locked_layer}"] }) to repoint ${e.touched} alone`
+        : `pass escape_link: true to move ${e.touched} alone`
+      return { code: 'invalid_params', message: `layer ${e.touched} moves with link ${e.link}, whose member ${e.locked_layer} is locked, so the whole link refuses. Unlock it (set_layer_flags { layer_ids: ["${e.locked_layer}"], locked: false }) or ${alone}`, data: { error: 'LinkLockedMember', link: e.link, locked_layer: e.locked_layer, touched: e.touched } }
+    }
     case 'LayerParamsKindMismatch':
       return { code: 'invalid_params', message: `layer ${e.layer} is a ${e.actual} layer, not ${e.patch}: send patch.kind "${e.actual}" (project://tracks reports each layer's kind). Nothing was changed`, data: { error: 'LayerParamsKindMismatch', layer: e.layer, actual: e.actual, patch: e.patch } }
     case 'LinkNotFound':
@@ -1294,6 +1300,19 @@ function commandErrorArm(e: CommandError, tool?: string): McpToolErrorJson {
       return { code: 'invalid_params', message: `effect ${e.effect} not found on that layer — project://layers/<layer_id> lists the chain under \`effects\`, and add_effect's answer carries the effect_id it minted` }
     case 'EffectIndexOutOfRange':
       return { code: 'invalid_params', message: `new_index ${e.index} is out of range for a chain of ${e.len} effect(s): indices run 0..${Math.max(0, e.len - 1)}, 0 applied first`, data: { error: 'EffectIndexOutOfRange', index: e.index, len: e.len } }
+    case 'MediaKindMismatch': {
+      const plays = { VideoClip: 'a Video item', ImageOverlay: 'an Image item', Audio: 'an item with an audio stream (an Audio item, or a Video item that has one)' }[e.layer_kind]
+      const what = `media ${e.media} is ${e.media_kind === 'Video' && e.layer_kind === 'Audio' ? 'a Video item with no audio stream' : `a${/^[AEIOU]/.test(e.media_kind) ? 'n' : ''} ${e.media_kind} item`}`
+      const message = e.link === null
+        ? `layer ${e.layer} is a ${e.layer_kind} layer, which plays ${plays}, and ${what}. Send a media_id of that kind (project://media reports each item's kind). Nothing was changed`
+        : `layer ${e.layer} plays the same item as the layer repointed and moves with it through link ${e.link}, but it is a ${e.layer_kind} layer, which plays ${plays}, and ${what}. Send a media_id both can play, or drop ${e.layer} from the link first (update_link { link_id: "${e.link}", remove_layer_ids: ["${e.layer}"] }). Nothing was changed`
+      return { code: 'invalid_params', message, data: { error: 'MediaKindMismatch', layer_id: e.layer, layer_kind: e.layer_kind, media_id: e.media, media_kind: e.media_kind, link_id: e.link } }
+    }
+    case 'SourceTooShort': {
+      const who = e.link === null ? `layer ${e.layer}` : `layer ${e.layer}, which plays the same item and moves with it through link ${e.link},`
+      const alone = e.link === null ? '' : `, or drop ${e.layer} from the link first (update_link { link_id: "${e.link}", remove_layer_ids: ["${e.layer}"] })`
+      return { code: 'invalid_params', message: `media ${e.media} is ${e.duration_us} µs long, but ${who} plays source time up to ${e.src_out_us} µs; a repoint never shortens a clip. Trim the layer to play no further than ${e.duration_us} µs of source (trim_layer), or send a longer media_id${alone}. Nothing was changed`, data: { error: 'SourceTooShort', layer_id: e.layer, media_id: e.media, src_out_us: e.src_out_us, duration_us: e.duration_us, link_id: e.link } }
+    }
     case 'FpsLockedByContent':
       return { code: 'invalid_params', message: `fps is locked at ${e.current.num}/${e.current.den}: changing it to ${e.requested.num}/${e.requested.den} would re-snap every edit point, and ${e.locked_by === 'current' ? `the timeline holds ${e.layer_count} layer(s)` : 'a history snapshot or checkpoint still holds layers (undo could resurrect them)'}. Set the rate on a project that has never held a layer, or empty the timeline and reopen the project to clear the history lock`, data: { error: 'FpsLockedByContent', current: e.current, requested: e.requested, layer_count: e.layer_count, locked_by: e.locked_by } }
     case 'ValidationFailed': {
@@ -1627,6 +1646,7 @@ const LAYER_PARAM_FIELD_SCHEMAS: Readonly<Record<string, Record<string, unknown>
   width: { type: 'integer', description: 'Colour block width, px.' },
   height: { type: 'integer', description: 'Colour block height, px.' },
   motif_id: { type: 'string', description: "A Motif id of this project's (list_motifs)." },
+  media_id: { type: 'string', description: 'Another pool item to play (project://media).' },
   props: { type: 'object', description: "Motif props, matched against its props_schema." },
   graphic_role: { ...GRAPHIC_ROLE_SCHEMA, type: ['string', 'null'], description: 'Graphic role; null clears.' },
   intro: { type: ['string', 'null'], enum: [...TEXT_INTROS, null], description: 'Entrance played from the layer start (400 ms, or a third of a short layer); null: none.' },
@@ -1813,7 +1833,7 @@ export const MCP_TOOL_DEFS: ReadonlyArray<McpToolDef> = [
       return { op: 'set_layer_flags', args: { layers: asNonEmptyArray(a.layer_ids, 'layer_ids', 'name at least one layer').map((s) => parseUuid(s, 'layer_ids')), enabled, locked } }
     } },
   { name: 'update_layer_params', exec: 'table', annotations: ANN_SET,
-    description: "Patch static fields of one layer; fields are kind-specific (schema variants). A static write replaces that field's animation, x/y included (Path mode refuses x/y: translate_position; new motion: set_position); set_param_track animates. `scale_linked` links the scale pair; while linked, one axis writes both. Text has no scale fields: resize its box. `src_in_us` slips the source window (span kept); retime_layers changes the rate. Returns the layer with `params`, each patched field as committed (values are quantized); locked layers and invalid values are refused.",
+    description: "Patch static fields of one layer; fields are kind-specific (schema variants). A static write replaces that field's animation, x/y included (Path mode refuses x/y: translate_position; new motion: set_position); set_param_track animates. `scale_linked` links the scale pair; while linked, one axis writes both. Text has no scale fields: resize its box. `src_in_us` slips the source window (span kept); retime_layers changes the rate. `media_id` repoints a video/image/audio layer and its link partners on that item; a wrong kind or shorter item refuses. Returns the layer with `params`, each patched field as committed (values are quantized); locked layers and invalid values are refused.",
     inputSchema: { type: 'object', properties: { layer_id: LAYER_ID_SCHEMA, patch: LAYER_PARAMS_PATCH_SCHEMA }, required: ['layer_id', 'patch'] },
     parseArgs: (a) => {
       const { scale_linked, ...patch } = parseLayerParamsPatch(a.patch)

@@ -3,6 +3,7 @@ import { remove, writeFile } from "@/bridge/fs";
 import { convertFileSrc } from "@/bridge/ipc";
 import { isResourceCapacityError } from "../../shared/resource-policy";
 import { decodeExportFault, faultCause, type EncodeContext, type ExportFault, type FaultEncoder, type FaultMedia } from "../../shared/exportFault";
+import { thrownFault } from "../../shared/exportFaultError";
 import { approxFrameDurUs } from "../frames";
 import {
   ensureExportAudioConform,
@@ -855,7 +856,7 @@ export function createExportRunner(deps: {
         // A failed mix stops the video; its error is the one to report.
         await audioJob;
         console.error("[weftcut/pixi] export failed:", audioError ?? e);
-        fail(audioError ? decodeExportFault(audioError, audioEncode(settings), "audio mix") : decodeExportFault(e, videoEncode()));
+        fail(audioError ? decodeExportFault(audioError, audioEncode(settings), "audio mix") : thrownFault(e) ?? decodeExportFault(e, videoEncode()));
         return;
       }
 
@@ -884,7 +885,7 @@ export function createExportRunner(deps: {
       retained = true;
       await finalize(() => muxExport(tempVideoPath, tempAudioPath, path, { token: finalizationReservation.token, audioRequired: audioProduced, stagingOutput: true }), cleanup, durationUs);
     } catch (error) {
-      fail(decodeExportFault(error));
+      fail(thrownFault(error) ?? decodeExportFault(error));
     } finally {
       await audioJob;
       if (!retained) await cleanup?.();

@@ -176,6 +176,18 @@ A mux failure on a volume with room, and anything else without a kind, stays
 plain text and reads `ExportFailed`. The sink's start answers the encoder it
 runs, and the job record names it as `encoder`.
 
+Media is checked twice. Before a job exists, `plan()` (`main/exportJobs.ts`)
+settles the original file of every item the export reads (`poolFiles`, ADR
+0153): video and image layers drawn in the range when video is exported, and
+audio layers heard in it when audio is (unmuted, in a role the mix plays),
+Groups entered through their windows. A file that is gone or holds other bytes
+refuses the export as `MediaUnavailable`, naming each item, its state and the
+layers using it; a proxy or conformed copy does not stand in for it. During
+the render, a source whose decoder will not open, or an image the range
+draws that did not load, fails the export as `MediaUnreadable` at stage
+`decode`, naming the item (`render/exportMediaFaults.ts`). The export never
+draws such an image as nothing, as preview does.
+
 A failed export's panel leads with a summary. **Technical details** holds one
 sentence for the kind in the UI language, then `detail`. A resource refusal
 (`ResourceBusy`, `ResourceBudget`) says what to wait for or which

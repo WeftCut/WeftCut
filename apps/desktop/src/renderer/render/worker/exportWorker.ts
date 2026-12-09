@@ -40,6 +40,8 @@ import { MotifFrameInbox, closeMotifPacket } from "./motifStream";
 import { paceSystemTicker } from "../pixiSystemTicker";
 import { SinkFrameStream } from "./sinkFrameStream";
 import { cannotDraw, cannotDrawMessage, capabilityOf, drawNeeds, rendererNameOf } from "../rendererCapability";
+import { failedImagesFault, namedMedia, openFailure } from "../exportMediaFaults";
+import { ExportFaultError, thrownFault } from "../../../shared/exportFaultError";
 
 // PixiJS defaults to `BrowserAdapter`, which calls `document.*`
 // and `new Image()`. In a Worker neither exists, so any renderer
@@ -97,7 +99,8 @@ self.onmessage = (e: MessageEvent<ExportRequest>) => {
       // eslint-disable-next-line no-console
       console.error("[weftcut/export] worker threw:", err);
       motifInbox.dispose(err instanceof Error ? err : new Error(String(err)));
-      if (!cancelled) post({ type: "error", message: msg });
+      const fault = thrownFault(err);
+      if (!cancelled) post({ type: "error", message: msg, ...(fault ? { fault } : {}) });
     });
   } else if (req.type === "cancel") {
     cancelled = true;
@@ -292,7 +295,14 @@ async function runExport(req: Extract<ExportRequest, { type: "start" }>) {
   // animated GIFs are fully decoded and every output frame sees a valid
   // bitmap (ensureImage fires loadFromAsset fire-and-forget; without this
   // wait the decoder races the frame loop and all frames composite black).
-  await compositor.preloadImages();
+  // An image the range draws that did not load fails the export: preview
+  // leaves it blank, an export would ship without it.
+  const imageFault = failedImagesFault(
+    req.project.summary as ProjectSummary,
+    { startUs: req.startUs, endUs: req.endUs },
+    await compositor.preloadImages(),
+  );
+  if (imageFault) throw new ExportFaultError(imageFault);
 
   // Output fps: caller override (resolution/fps dialog) or composition fps.
   const outFpsNum = req.outputFpsNum ?? req.project.fpsNum;
@@ -492,7 +502,11 @@ async function runExport(req: Extract<ExportRequest, { type: "start" }>) {
               : {}),
             ...(nativeExport ? { nativeExport } : {}),
           });
-          await handle.ensureReady();
+          try {
+            await handle.ensureReady();
+          } catch (error) {
+            throw openFailure(error, namedMedia(summary, g.mediaId));
+          }
           // Dispatch can park on its admitted frame window. Consumption must
           // start now, and may cross a planning-block boundary before dispatch
           // through a long GOP finishes. The handle serializes subsequent ranges.
