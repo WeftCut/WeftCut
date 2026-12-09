@@ -113,10 +113,20 @@ fn unwritable(error: &io::Error, output: &Path, detail: String) -> anyhow::Error
 /// Probe success AND collision behavior in the actual destination directory.
 /// The same operation is used at publication, including its rename fallback.
 /// A refusal names the destination folder, never a probe file; a classified
-/// one (`DestinationRefused`, `DiskFull`) names the caller's file.
+/// one (`DestinationRefused`, `DiskFull`) names the caller's file. A folder
+/// on a volume below `fault::DISK_FULL_FLOOR_BYTES` free is refused as
+/// `DiskFull` before anything is written: the floor a failing child is judged
+/// by, so an export does not start where its failure would read as a full disk.
 pub fn prepare(output: &Path) -> Result<String> {
     let parent = output.parent().context("output has no directory")?;
     let folder = parent.display();
+    let floor = format!(
+        "cannot export into {folder}: its disk has less than {} MiB free",
+        super::fault::DISK_FULL_FLOOR_BYTES >> 20
+    );
+    if let Some(full) = super::fault::disk_full(output, &floor) {
+        return Err(full.into());
+    }
     let extension = output
         .extension()
         .and_then(|v| v.to_str())
@@ -404,6 +414,30 @@ mod tests {
         assert_eq!(fault["error"], "DestinationRefused", "{error}");
         assert_eq!(fault["reason"], "not_a_folder");
         assert_eq!(fault["path"], output.to_string_lossy().as_ref());
+    }
+
+    #[test]
+    fn a_folder_on_a_nearly_full_disk_is_refused_before_anything_is_written() {
+        use super::super::fault::{stand_in, DISK_FULL_FLOOR_BYTES};
+        let d = tempfile::tempdir().unwrap();
+        let output = d.path().join("clip.mp4");
+        {
+            let _full = stand_in::free_space(d.path(), DISK_FULL_FLOOR_BYTES - 1);
+            let error = format!("{:#}", prepare(&output).unwrap_err());
+            let fault = super::super::fault::decoded(&error).expect("a classified refusal");
+            assert_eq!(fault["error"], "DiskFull", "{error}");
+            assert_eq!(fault["path"], d.path().to_string_lossy().as_ref());
+            assert_eq!(fault["free_bytes"], DISK_FULL_FLOOR_BYTES - 1);
+            assert_eq!(
+                std::fs::read_dir(d.path()).unwrap().count(),
+                0,
+                "no probe or staging file is left"
+            );
+        }
+        // Exactly the floor free is room enough, whatever this machine has.
+        let _floor = stand_in::free_space(d.path(), DISK_FULL_FLOOR_BYTES);
+        let staged = prepare(&output).expect("a folder at the floor takes an export");
+        assert!(Path::new(&staged).exists());
     }
 
     // Only publication tries the user's own name (the probe's names are short):

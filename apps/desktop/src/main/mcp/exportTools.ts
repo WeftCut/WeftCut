@@ -1,7 +1,7 @@
 import { EXPORT_SETTINGS_SCHEMA } from '../../shared/exportValidation';
 import type { McpErrorCode, McpToolErrorJson } from "../state/mcp-commands";
 import { describeFault } from "./faultText";
-import { faultMessage, faultOptions, faultRefusalCode, isExportFault } from '../../shared/exportFault';
+import { faultsData, faultsMessage, faultsOf, faultsRefusalCode, isExportFault } from '../../shared/exportFault';
 import { exportWire } from '../../shared/exportJob';
 import type { CatalogTool } from './mcpCatalog';
 import { EXPORT_PRESET_NAME_LIMIT } from '../../shared/export-presets';
@@ -104,10 +104,14 @@ const EXPORT_REFUSALS: Record<string, { code: McpErrorCode; error: string; next?
 }
 export function exportRefusal(e: { code: string; message: string; data?: unknown }): McpToolErrorJson {
   const known = EXPORT_REFUSALS[e.code]
-  // An export fault refuses with its kind's code, words and options
+  // An export fault refuses with its kind's code, words and options, and
+  // the faults a start gate found together with all of theirs
   // (`exportFaultError`); `render_frames` words its `RendererCannotDraw` for
   // itself and keeps them.
-  if (isExportFault(e.data) && e.code !== 'renderer_cannot_draw') return { code: faultRefusalCode(e.data), message: faultMessage(e.data), data: { ...e.data, options: faultOptions(e.data) } }
+  if (isExportFault(e.data) && e.code !== 'renderer_cannot_draw') {
+    const faults = faultsOf(e.data)
+    return { code: faultsRefusalCode(faults), message: faultsMessage(faults), data: faultsData(faults) }
+  }
   // Any other typed refusal names its own variant in its data and is passed on whole.
   const typed = e.data !== null && typeof e.data === 'object' && typeof (e.data as { error?: unknown }).error === 'string'
   if (typed && known) return { code: known.code, message: e.message, data: e.data }

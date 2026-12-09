@@ -5,7 +5,7 @@
 // kind's sentence in both UI languages by ExportPanel.test.tsx.
 import { describe, expect, it } from 'vitest'
 import {
-  decodeExportFault, EXPORT_FAULT_KINDS, faultJobCode, faultMessage, faultOptions, faultRefusalCode, jobFault,
+  decodeExportFault, EXPORT_FAULT_KINDS, faultJobCode, faultMessage, faultOptions, faultRefusalCode, faultsData, faultsMessage, faultsOf, faultsRefusalCode, jobFaults,
   type ExportFault, type FaultOption,
 } from './exportFault'
 import { ALL_EXPORT_FAULTS, EXPORT_FAULT_FIXTURES } from './testing/exportFaults'
@@ -169,13 +169,41 @@ describe('decodeExportFault reads the tags a lower layer leaves in its text', ()
   })
 })
 
-describe('jobFault', () => {
+describe('jobFaults', () => {
   it('reads the fault back out of a job record', () => {
     const fault = EXPORT_FAULT_FIXTURES.MediaUnreadable[0]!
-    expect(jobFault({ ...fault, code: 'export_failed', message: faultMessage(fault), options: faultOptions(fault) })).toEqual(fault)
+    expect(jobFaults({ ...fault, code: 'export_failed', message: faultMessage(fault), options: faultOptions(fault) })).toEqual([fault])
+  })
+  it('reads every fault of a record the start gate wrote for several, without the record\'s fields', () => {
+    const faults = [EXPORT_FAULT_FIXTURES.NoMaterial[0]!, EXPORT_FAULT_FIXTURES.MediaUnavailable[0]!]
+    expect(jobFaults({ ...faultsData(faults, { job_id: 'j' }), code: 'export_failed', message: faultsMessage(faults) })).toEqual(faults)
   })
   it('keeps the words of a record without a kind it knows', () => {
-    expect(jobFault({ code: 'export_failed', message: 'pipe closed' })).toEqual({ error: 'ExportFailed', detail: 'pipe closed' })
-    expect(jobFault(undefined)).toEqual({ error: 'ExportFailed' })
+    expect(jobFaults({ code: 'export_failed', message: 'pipe closed' })).toEqual([{ error: 'ExportFailed', detail: 'pipe closed' }])
+    expect(jobFaults(undefined)).toEqual([{ error: 'ExportFailed' }])
+  })
+})
+
+// The start gate refuses every cheap fault it found at once (ADR 0192 §3).
+describe('several faults together', () => {
+  const material = EXPORT_FAULT_FIXTURES.NoMaterial[0]!
+  const missing = EXPORT_FAULT_FIXTURES.MediaUnavailable[0]!
+  it('one fault is carried and said exactly as it always was', () => {
+    expect(faultsMessage([missing])).toBe(faultMessage(missing))
+    expect(faultsData([missing])).toEqual({ ...missing, options: faultOptions(missing) })
+    expect(faultsRefusalCode([missing])).toBe(faultRefusalCode(missing))
+  })
+  it('several are each said with their options, the first carried flat, all of them listed', () => {
+    const message = faultsMessage([material, missing])
+    for (const f of [material, missing]) expect(message).toContain(faultMessage(f))
+    expect(faultsData([material, missing])).toEqual({ ...material, options: faultOptions(material),
+      faults: [{ ...material, options: faultOptions(material) }, { ...missing, options: faultOptions(missing) }] })
+    expect(faultsOf(faultsData([material, missing]))).toEqual([material, missing])
+  })
+  it('the call is invalid_params only when an argument fixes every fault', () => {
+    expect(faultRefusalCode(material)).toBe('invalid_params')
+    expect(faultsRefusalCode([material, EXPORT_FAULT_FIXTURES.DestinationRefused[0]!])).toBe('invalid_params')
+    expect(faultRefusalCode(missing)).toBe('invalid_request')
+    expect(faultsRefusalCode([material, missing])).toBe('invalid_request')
   })
 })

@@ -59,18 +59,18 @@ existing `ExportState.fault` and `describeFault`. In the table, `media` means
 
 | Variant | Data | Produced at |
 | --- | --- | --- |
-| `NoMaterial` | `stream: "video" \| "audio"`, `range` | no-material guard; audio-only `produced: false` |
+| `NoMaterial` | `stream: "video" \| "audio"`, `range` | the start gate (§3) for video; audio-only `produced: false` |
 | `RendererCannotDraw` | `renderer`, `missing[]`, `layer_ids`, `needs` | capability check |
 | `RendererUnavailable` | — | ready timeout, renderer gone |
 | `EncoderUnavailable` | `engine`, `codec`, `bit_depth`, `option`; native: `acceleration`, `attempts[]` of `{ adapter, detail }` | no WebGL; registry `NoCapableEncoder` / `InvalidIntent`; WebCodecs `smokeEncode` false |
 | `EncoderFailed` | `stream: "video" \| "audio"`, `encoder`, `codec`, `bit_depth`, `width`, `height`, `stage: "start" \| "encode" \| "finish" \| "stalled"`, `frames_sent` | native sink start/write/finish, audio encode tail, ffmpeg watchdog, WebCodecs `VideoEncoder` error callback |
-| `MotifUnavailable` | `motif_ids`, `motifs[]` | `plan()` |
+| `MotifUnavailable` | `motif_ids`, `motifs[]` | the start gate (§3) |
 | `MotifFrameFailed` | `motif_id`, `layer_id`, `t_us`, `cause` (Motif error code) | `worker/motifStream.ts`, where a frame's read fails with a Motif code; `layer_id` is the layer's own id, `t_us` the frame's root time |
-| `MediaUnavailable` | `media[]` with `state: "missing" \| "changed"`, `layer_ids` | `plan()`, from `poolFiles` source state of the original file (a proxy or conform of it does not stand in), for video and image layers drawn in range when video is exported and audio layers heard in range when audio is (an unmuted layer in a role the mix plays), Groups included |
+| `MediaUnavailable` | `media[]` with `state: "missing" \| "changed"`, `layer_ids` | the start gate (§3), from `poolFiles` source state of the original file (a proxy or conform of it does not stand in), for video and image layers drawn in range when video is exported and audio layers heard in range when audio is (an unmuted layer in a role the mix plays), Groups included |
 | `MediaUnreadable` | `media[]`, `stage: "probe" \| "proxy" \| "conform" \| "decode"` | `ExportProxyFailed`, conform tracker, decoder open (resource plan and Worker), an image the range draws that failed to load in the export Worker |
 | `AudioEffectFailed` | `failures[]` of `{ layer_id, label, effect_id, effect_kind, cause: "conform" \| "bake" }` (`effect_id` null for the chain) | `runAudioFxGate` |
 | `DestinationRefused` | `path` (the user's file, never the probe), `reason: "permission" \| "no_atomic_publish" \| "name_too_long" \| "not_a_folder"`, `limit_bytes?` | `publication::prepare` / `publish` |
-| `DiskFull` | `path` (on the full volume: the file a write failed on, or the folder a failed child wrote into), `volume: "temp" \| "destination"`, `free_bytes`, `estimated_bytes?` | see below; preflight estimate |
+| `DiskFull` | `path` (on the full volume: the file a write failed on, or the folder a failed child wrote into), `volume: "temp" \| "destination"`, `free_bytes` | see below; the start gate's folder check below `DISK_FULL_FLOOR_BYTES` |
 | `ResourceBusy` / `ResourceBudget` | the admission data | admission |
 | `ExportFailed` | — | anything else (IPC fault, no project, an unclassified throw) |
 
@@ -99,8 +99,9 @@ the typed fact still exists:
 - **`DiskFull`**: a direct write fails with `io::ErrorKind::StorageFull`.
   When a sink, mix or mux child fails, the free space on that child's output
   volume is measured at the failure, before cleanup. Below
-  `DISK_FULL_FLOOR_BYTES` (64 MiB, `native/src/export/fault.rs`, its only
-  reader) it is `DiskFull`, whatever the stderr says. ffmpeg reports a full
+  `DISK_FULL_FLOOR_BYTES` (64 MiB, `native/src/export/fault.rs`) it is
+  `DiskFull`, whatever the stderr says. The start gate's folder check (§3)
+  refuses a destination below the same floor. ffmpeg reports a full
   disk only as text, and that text can be missing, so this check comes
   before `EncoderFailed`. A full disk therefore never shows the
   software-retry button. `volume` is `temp` when the folder is under the OS
@@ -113,7 +114,7 @@ the typed fact still exists:
   no codec of its own, so it names the request's.
 
 One TS function, `decodeExportFault`, reads the tags where a native message
-enters TypeScript: the runner's catch sites and main's `plan()`. A test on
+enters TypeScript: the runner's catch sites and main's start gate (§3). A test on
 each side pins the same literal, as `motif_error.rs` does. A landmine comment
 notes that `anyhow` drops an inner tag under outer context, so these errors
 leave Rust through `{e:#}`.
@@ -132,7 +133,9 @@ leave Rust through `{e:#}`.
 - The folded technical details show `faultDetail(t, fault)`: one localized
   sentence per kind, then `fault.detail`.
 - A job main failed reaches the panel as its record, read back with
-  `jobFault`, and takes the same path, whichever side failed.
+  `jobFaults`, and takes the same path, whichever side failed. Faults the
+  start gate refused together keep the first's headline, and the details
+  say each one.
 
 **Main writes the agent's record through one helper.** `settle` sends
 `{ state, fault }` and no message. Three places write `j.view.error`:
@@ -166,18 +169,20 @@ software encode under `auto` is never silent, and the panel can decide on
 the button (§4). The runner reports it with `export_job_update { encoder }`,
 since only the renderer knows a WebCodecs encode.
 
-**Main-half faults refuse; renderer-half faults fail the job.** An agent's
-`start_export` already refuses before a job exists for settings and path
-errors. The main half of the check list (§3) joins that refusal set:
+**Start-gate faults refuse; the running export's faults fail the job.** An
+agent's `start_export` already refuses before a job exists for settings and
+path errors. The faults of the start gate (§3) join that refusal set:
 
 | Code | Variants |
 | --- | --- |
 | `invalid_params` | `NoMaterial` (video), `DestinationRefused` |
-| `invalid_request` | `MotifUnavailable`, `MediaUnavailable`, `MediaUnreadable`, `DiskFull` |
+| `invalid_request` | `MotifUnavailable`, `MediaUnavailable`, `DiskFull` |
 
-The renderer half (`RendererCannotDraw`, `EncoderUnavailable`, probe
-`MediaUnreadable`, `ResourceBudget`) still fails an admitted job, with the
-same variant. A UI job reserves its slot first and fails in view.
+Every other fault (`RendererCannotDraw`, `EncoderUnavailable`,
+`EncoderFailed`, `MediaUnreadable`,
+`MotifFrameFailed`, `AudioEffectFailed`, `ResourceBudget`, …) is found by the
+running export and fails the admitted job, with the same variant. A UI job
+reserves its slot first and fails in view.
 
 ### 2. What the agent does next: `options[]`, not a new `next`
 
@@ -268,94 +273,89 @@ stored as the existing `media` field. The repoint is per layer:
   to the source. A pool-wide "replace this item everywhere" is not part of
   this decision.
 
-### 3. Preflight: `check_export`
+### 3. A fixed, cheap gate at every start
 
-`check_export` is read-only. It takes `start_export`'s arguments except
-`request_id`, so the agent can send the same object to both.
+Every export start, from the UI and from an agent, passes one gate in main
+(`ExportJobs.gate`, `main/exportJobs.ts`) before any heavy work begins. It
+holds only checks that are cheap to make. A heavy check stays where it runs
+today, inside the running export, which already names its fault's kind.
+
+**Order.**
+
+1. **The request.** The arguments' shape, `preset_id`, `from_job_id`,
+   settings validation, `output_path` (absolute, the settings' extension, a
+   name a file system holds) and an `on_conflict: fail` collision. Each
+   error refuses alone, and first, as `InvalidArgument`, `PathNotFound`,
+   `PathExists`, `ExportPresetNotFound` or `ExportJobNotFound`. Nothing on
+   disk is touched.
+2. **The cheap faults, collected.** In this order:
+   1. `NoMaterial` (video): the export of the range draws nothing. Main
+      walks the layers with the same walker as the Motif and media checks.
+      The runner's own guard is deleted, so one function answers.
+   2. `MotifUnavailable`: a Motif the range draws cannot render.
+   3. `MediaUnavailable`: an original file the range reads is missing or
+      changed.
+   4. The folder check, `export_prepare_output`. It reports
+      `DestinationRefused`, or `DiskFull` when the folder's volume has
+      under `DISK_FULL_FLOOR_BYTES` (64 MiB) free. That floor is the one a
+      failed child is judged by, and it is measured before anything is
+      written. A check that fails without a kind refuses alone, as
+      `OutputUnavailable`.
+
+A derivative that already failed is not judged here. The running export
+enqueues a failed conform again, and its decode routing can read a source
+without its proxy, so either export can still finish; a refusal at the
+start would block it until the user re-imports the file.
+
+**Everything found is refused together**, so one round fixes it all. The
+refusal carries the first fault flat, as a single fault is refused. With
+several, it adds `faults`, listing them all (the first included), each with
+its own `options`. One `message` says each fault and each option, numbered.
+
+The envelope code is `invalid_params` only when an argument fixes every
+fault (here, `NoMaterial` and `DestinationRefused`), else
+`invalid_request`. A UI start reserves its job first and fails it in view.
+The job's `error` has the same shape. The panel keeps the first fault's
+headline and says every fault in the folded details.
 
 ```json
-{ "ok": false, "faults": [ … ], "waits": [ … ], "builds": [ { "media_id": "…", "derivative": "proxy" } ],
-  "resolved": { "settings": { … }, "range": { … }, "output_path": "…",
-                "encoder": { "engine": "native", "name": "h264_nvenc", "hardware": true,
-                             "probed": { "width": 5120, "height": 2880 } } },
-  "unchecked": ["encoder_session_limits", "mid_render_decode", "motif_capture", "disk_space"] }
+{ "code": "invalid_request", "error": "NoMaterial", "message": "3 problems stop this export, … (1) … (2) … (3) …",
+  "stream": "video", "range": { "t_start_us": 0, "t_end_us": 2000000 }, "options": [ … ],
+  "faults": [ { "error": "NoMaterial", …, "options": [ … ] },
+              { "error": "MediaUnavailable", "media": [ … ], "layer_ids": [ … ], "options": [ … ] },
+              { "error": "DiskFull", "path": "/home/u/Videos", "volume": "destination", "free_bytes": 1048576, "options": [ … ] } ] }
 ```
 
-- **`faults`** holds every fault with its options. `ok` is true when there is
-  none.
-- **`waits`** is what a start would wait for, in the existing
-  `DerivativeNotReady` shape.
-- **`builds`** is what a start would enqueue. It is a separate list, so the
-  four-value derivative state stays four values.
-- **`unchecked`** names what this call could not know (ADR 0156: a read that
-  delivers less says so in a typed field).
+**No side effects before the gate passes.** A refused start leaves no
+staging file and makes no folder. A folder still to be made (the project's
+`output/`, or a UI path's missing folders) is checked through the nearest
+folder above it. Its probe file is removed. The folder is made, and its
+staging file written, only once the gate has passed.
 
-**Name.** `check_composition` already uses the verb `check_`.
+**What stays in the running export**, failing the job with its kind:
 
-- **Not a `dry_run` flag on `start_export`:** a read would then carry a
-  write tool's annotations, and the agent panel splits reads from writes on
-  `readOnlyHint`.
-- **Not on `get_export_options`:** that tool resolves settings, without a
-  range, a path or the project's content.
+- the real-size encoder (`EncoderUnavailable`, `EncoderFailed`);
+- decode, proxies and audio conforms (`MediaUnreadable` at `probe`,
+  `proxy`, `conform` or `decode`): a conform that failed before the start
+  is enqueued again, and fails the job only if it fails again;
+- Motif frames (`MotifFrameFailed`);
+- audio effects (`AudioEffectFailed`);
+- the renderer's readiness gates (`RendererCannotDraw`, `ResourceBudget`);
+- a disk that runs out while writing (`DiskFull`).
 
-Siblings lines: `check_export` vs `start_export` (the same arguments, checked
-without a job vs run as a job); `check_export` vs `get_export_options`
-(whether this export can run vs what its settings are).
+**Dropped: `check_export`, the real-size encoder probe and the disk-use
+estimate.** The owner chose a fixed cheap gate over a separate preflight
+tool. A preflight would have run the renderer's gates a second time without
+their side effects. It would also have opened a second encoder session at
+the real size, beside preview, and estimated disk use from a bitrate that
+static content often undershoots. All of that would buy a forecast of
+failures the export already names by kind when they happen. No MCP tool is
+added.
 
-To stay under the 158,000 B catalog cap, `check_export.settings` is typed
-`object` with "as `start_export`", and it goes through the same strict
-parser. The headroom is measured before it lands.
-
-**One ordered check list.** The real export runs these functions in this
-order and stops at the first fault. `check_export` runs them all and
-collects. "Cannot disagree" means the same function with the same inputs,
-for the checks in this list.
-
-- **Main half: `ExportJobs.plan()`.**
-  1. Settings validation, refused as `InvalidArgument` as today.
-  2. Video `NoMaterial`. Main imports `hasVisibleContent`, which is pure over
-     the summary, as it already imports `compositionClock`.
-  3. `MotifUnavailable`.
-  4. `MediaUnavailable`.
-  5. `MediaUnreadable` for a derivative already `failed`.
-  6. `DestinationRefused`, via `export_prepare_output { check: true }`. It
-     probes the folder and the real name length, removes its probe, and keeps
-     no staging file.
-  7. `DiskFull`, from `statfs` of the temp and destination volumes against
-     (video + audio bitrate) × duration, doubled when they share a volume.
-     Bitrate modes only. CRF, ProRes and DNxHR add `disk_space` to
-     `unchecked`.
-- **Renderer half: `runner.preflight()`, split out of `run()`.** It is reached
-  over an `export_preflight:run` round trip, like `render_frames:run`.
-  1. `RendererCannotDraw`.
-  2. `EncoderUnavailable`: `resolveEncodeTarget`, the registry's `resolve`,
-     and `smokeEncode` for WebCodecs.
-  3. Probe `MediaUnreadable`, from the memoized decodability probe.
-  4. `ResourceBudget` from the plan. This runs only when metadata admission
-     is granted immediately; otherwise `memory_budget` is added to
-     `unchecked`, and no claim is queued.
-  5. `waits` and `builds`, computed by query. `ensureFullProxy`,
-     `ensureExportAudioConform` and `ensureExportAudioFx` are not called.
-- **Outside the list.** `check_export` only, deadline-bound: a one-frame probe
-  of the selected adapter at the real output size, on every call and never
-  cached. About a second per call buys a probe of the encoder the export
-  will open. The real export's sink start is the stronger version of this
-  probe. Audio `NoMaterial` is known only after mixing, so it adds
-  `audio_material` to `unchecked`.
-
-**Time bound.** The call answers within `EXPORT_CHECK_DEADLINE_MS` (30 s,
-inside the 60 s client bound). An encoder `resolve` started by
-`check_export` caches a success but never a timeout. An expired probe adds
-`encoder` to `unchecked`.
-
-**Refusals.** `check_export` refuses `RendererUnavailable` before the window
-has announced the project, and `ExportBusy` while an export runs.
-
-**What `check_export` cannot know:** hardware session limits, or a driver
-reset or GPU switch between the check and the start; a corrupt packet in the
-middle of a file; a Motif capture timeout; disk use when the output has no
-bitrate; files changed after the check; whether admission is busy at the
-start (that is a wait, not a failure).
+**What the gate cannot know:** hardware encoder limits and real-size
+support; a corrupt packet mid-file; a Motif capture timeout; disk use
+beyond the floor; files changed after the start; whether admission is busy
+(a wait, not a failure).
 
 ### 4. The "Retry with software encoding" button
 
@@ -386,13 +386,17 @@ start (that is a wait, not a failure).
 
 - **MCP additions:** on every failed job's `error`, the `error` variant, its
   data, `detail` and `options`; the job's `encoder`;
-  `start_export { from_job_id }`; `check_export`; `media_id` on three
-  `update_layer_params` arms.
+  `start_export { from_job_id }`; `faults` on a start-gate refusal (and a UI
+  job's `error`) that found several; `media_id` on three
+  `update_layer_params` arms. No new tool.
 - **MCP behaviour changes, all toward the documented contract:**
   - `error.message` is always the English agent sentence. The raw text moves
     to `detail`, and message text was never a contract.
   - An agent's `start_export` refuses video `NoMaterial` and the media and
-    disk faults before a job exists, instead of answering with a failed job.
+    disk faults before a job exists, instead of answering
+    with a failed job, and refuses every one it finds together.
+  - A request error (path, extension, name, collision) now refuses before a
+    missing Motif or media file is looked for; it used to come after them.
   - A WebCodecs encoder that cannot encode, and no encoder left after the
     native one could not start, read `code: "encoder_unavailable"` (they read
     `export_failed`), the code `EncoderUnavailable` already had.
@@ -408,7 +412,8 @@ start (that is a wait, not a failure).
   `mcp.docs-coverage`, `mcp.no-silent-outcomes` (`from_job_id`, `media_id`),
   and `mcp.error-vocabulary` extended to export records: every fault kind as
   a failed job, a job awaiting retry and a refusal is in the model, its
-  options callable; `message` carries no errno prefix, `os error` or IPC
+  options callable, and so is a refusal of several start-gate faults
+  together; `message` carries no errno prefix, `os error` or IPC
   wrapper. `detail` is a listed exception for errno text, because it is the
   lower layer's own words, kept for reading; it never carries the IPC
   wrapper.
@@ -422,18 +427,21 @@ start (that is a wait, not a failure).
   whose record `message` is English.
 - **One producer test per kind**, asserting the kind and its ids at the
   failure point:
-  - runner tests with injected `render`, `capability` and IPC: `NoMaterial`,
-    `RendererCannotDraw`, `EncoderUnavailable`, `MediaUnreadable`,
-    `AudioEffectFailed`, `MotifFrameFailed`, and a tagged native rejection;
-  - `exportJobs.test.ts`: `MediaUnavailable` (a missing image too),
-    `DestinationRefused`, `DiskFull` via a stubbed `statfs`;
+  - runner tests with injected `render`, `capability` and IPC: audio
+    `NoMaterial`, `RendererCannotDraw`, `EncoderUnavailable`,
+    `MediaUnreadable`, `AudioEffectFailed`, `MotifFrameFailed`, and a tagged
+    native rejection;
+  - `exportJobs.test.ts`: video `NoMaterial`, `MediaUnavailable` (a missing
+    image too), `DestinationRefused`, `DiskFull`, and a failed conform
+    that does not refuse the start;
   - Rust: a stand-in ffmpeg that exits under a hardware plan →
-    `EncoderFailed`; a nearly full volume → `DiskFull`, not `EncoderFailed`;
-    a read-only folder → `DestinationRefused` naming the user's path; the tag
-    literal.
-- **Agreement.** A main-half fixture fault is listed by `check_export` and is
-  the first refusal from `start_export`. A renderer-half one is listed and
-  fails the job with the same variant.
+    `EncoderFailed`; a nearly full volume → `DiskFull`, not `EncoderFailed`,
+    and at the folder check before anything is written; a read-only folder
+    → `DestinationRefused` naming the user's path; the tag literal.
+- **The gate.** Several start-gate faults at once are refused together, in
+  the gate's order, from the agent's start and as the UI job's failure
+  alike; a request error refuses alone and first; a refused start leaves no
+  folder and no staging file; one fault is refused exactly as before.
 - **E2E.** CI has no GPU, so a stand-in `e2e_failing_hardware_encoder`, like
   `e2e_stalled_encoder_ms`, reports a hardware plan and exits. One spec clicks
   the button and asserts that a second job ran in software and completed.
@@ -445,10 +453,10 @@ start (that is a wait, not a failure).
 | --- | --- |
 | F1 | The headline stays. The details now come from the kind, and §4 adds the button. |
 | F2 | The contract (§1). |
-| F3 | `check_export` (§3); `from_job_id` and `media_id` (§2). |
+| F3 | The start gate (§3) refuses every cheap fault at once; `from_job_id` and `media_id` (§2). |
 | F4 | `EncoderFailed`, the button and its option; the next `auto` export probes hardware again. |
 | F5 | `DestinationRefused` naming the user's path. |
-| F6 | `DiskFull` measured at failure and estimated in preflight. Moving intermediates onto the destination volume is out of scope. |
+| F6 | `DiskFull` measured at failure, and refused at start when the destination is under the floor. No disk-use estimate (§3). Moving intermediates onto the destination volume is out of scope. |
 | F7 | `MediaUnavailable` (images too: export stops drawing a missing image as nothing), `MediaUnreadable`, the `media_id` repoint (`SourceTooShort` refuses a shorter replacement). |
 | F8 | Out of scope: a hang has no failure point. A job watchdog is its own proposal and adds a kind here. |
 | F9 | An audio encode that still fails is `EncoderFailed { stream: "audio" }`. |
@@ -475,11 +483,12 @@ Each PR ships on its own.
    plan so the job gets `encoder`.
 3. **Software retry.** `from_job_id`, the button, the e2e stand-in and specs,
    before/after screenshots.
-4. **Media.** `MediaUnavailable` in `plan()`; the export image path throws;
+4. **Media.** `MediaUnavailable` before a job exists; the export image path throws;
    `MediaUnreadable` at its failure points; `media_id`.
-5. **`check_export`.** `plan()` order and the main-half refusals, the
-   `runner.preflight()` split, `prepare_output { check }`, disk estimate,
-   real-size probe, deadline, agreement test.
+5. **The start gate.** Request errors first; then video `NoMaterial` moved
+   from the runner into main, and the folder check with
+   its disk floor, all collected with the Motif and media faults and refused
+   together (`faults`); nothing made or staged by a refused start.
 6. **Motif frame faults.** `MotifFrameFailed` with its ids.
 
 Order: 1, then 2 and 3. PRs 4 and 6 need only PR 1. PR 5 comes last.
@@ -490,7 +499,7 @@ Order: 1, then 2 and 3. PRs 4 and 6 need only PR 1. PR 5 comes last.
   never parses prose or UI-language text.
 - A new failure path picks a kind or lands in `ExportFailed`, where review
   sees it. The panel looks the same plus one button.
-- A new check joins the ordered list, so the export and `check_export` gain
-  it together.
+- A new cheap check joins the start gate's list and is refused with the
+  others; a heavy one stays in the running export and names its kind there.
 - Message tags go from three to four; a structured napi error object could
   replace them all later.

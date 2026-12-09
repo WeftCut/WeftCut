@@ -55,7 +55,7 @@ export const EXPORT_FAULT_FIXTURES: { [K in ExportFaultKind]: FaultOf<K>[] } = {
       detail: 'cannot write an export into C:\\Users\\u\\Videos: Access is denied. (os error 5); choose another folder' },
   ],
   DiskFull: [
-    { error: 'DiskFull', path: '/home/u/Videos/final.mp4', volume: 'destination', free_bytes: 1024, estimated_bytes: 4_000_000 },
+    { error: 'DiskFull', path: '/home/u/Videos/final.mp4', volume: 'destination', free_bytes: 1024 },
     { error: 'DiskFull', path: null, volume: 'temp', free_bytes: null },
     { error: 'DiskFull', path: '/home/u/Videos', volume: 'destination', free_bytes: 4096, detail: 'ffmpeg mux exited exit status: 1. Tail:\nNo space left on device' },
   ],

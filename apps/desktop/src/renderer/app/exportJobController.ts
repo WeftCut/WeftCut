@@ -3,7 +3,7 @@ import { listen } from '@/bridge/events';
 import { projectSummary } from '../ipc';
 import { useAppSettingsStore } from '../settings/appSettingsStore';
 import { exportTerminal, type ExportJob, type ExportRun } from '../../shared/exportJob';
-import { decodeExportFault, jobFault, type ExportFault } from '../../shared/exportFault';
+import { decodeExportFault, jobFaults, type ExportFault } from '../../shared/exportFault';
 import { thrownFault } from '../../shared/exportFaultError';
 import { createExportRunner } from './exportRunner';
 import { RendererCannotDrawError, type OmittableFeature } from '../render/rendererCapability';
@@ -174,7 +174,7 @@ export function createExportJobController(deps: Omit<Parameters<typeof createExp
             display();
           }
           else if (!active || exportTerminal(active.state)) {
-            if (payload.state === 'failed') deps.onState({ ...failedState(deps.t, jobFault(payload.error)), job: payload });
+            if (payload.state === 'failed') deps.onState({ ...failedState(deps.t, jobFaults(payload.error)), job: payload });
             else if (payload.state === 'cancelled') deps.onState(null);
             else if (!exportTerminal(payload.state)) deps.onState({ kind: 'starting', job: payload, background: useAppSettingsStore.getState().settings.resource_policy?.preview_during_export === true, onCancel: () => { void invoke('export_job_cancel', { job_id: payload.job_id }).catch(reportError); } });
           }

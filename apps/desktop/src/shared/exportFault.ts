@@ -50,7 +50,7 @@ export type ExportFault = { detail?: string } & (
   | { error: 'DestinationRefused'; path: string; reason: 'permission' | 'no_atomic_publish' | 'name_too_long' | 'not_a_folder'; limit_bytes?: number }
   /** `path` is on the full volume: the file a write failed on, or the folder
    *  a failed ffmpeg child wrote into. */
-  | { error: 'DiskFull'; path: string | null; volume: 'temp' | 'destination' | null; free_bytes: number | null; estimated_bytes?: number }
+  | { error: 'DiskFull'; path: string | null; volume: 'temp' | 'destination' | null; free_bytes: number | null }
   /** The data past `reason` is filled in by main from `detail` (`recordError`). */
   | { error: 'ResourceBusy'; reason: 'busy' | 'pressure' | 'host-pressure'; requested_mib?: number | null; available_mib?: number | null; budget_mib?: number | null; holders?: ResourceHolder[]; retry_after_s?: number }
   /** `plan_reduced`: the export's plan admission refused it with its buffering
@@ -247,7 +247,7 @@ const RULES: { [K in ExportFaultKind]: KindRule<K> } = {
     refusal: 'invalid_request', job: 'export_failed',
     cause: f => {
       const disk = f.volume === 'temp' ? 'the disk holding temporary files' : f.volume === 'destination' ? 'the destination disk' : 'a disk the export writes to'
-      const free = f.free_bytes === null ? '' : ` (${f.free_bytes} bytes free${f.estimated_bytes ? `, about ${f.estimated_bytes} needed` : ''})`
+      const free = f.free_bytes === null ? '' : ` (${f.free_bytes} bytes free)`
       return `${disk}${f.path ? ` (${f.path})` : ''} is full${free}`
     },
     next: f => `ask the user to free space on it, then call start_export with a new request_id${f.volume === 'temp' ? '' : ', or with an output_path on another disk'}`,
@@ -307,6 +307,40 @@ export function faultMessage(fault: ExportFault, ctx: FaultContext = {}): string
   const job = ctx.awaiting_retry_job_id
   if (job) return `The export was encoded but finishing the file failed${fault.error === 'ExportFailed' ? '' : `: ${rule(fault).cause(fault)}`}; detail holds the lower layer's own words. Options: call retry_export with job_id ${job} (optionally with a new filename) to finish without encoding again, or cancel_export to discard it; if it fails again, ask the user, showing them detail.`
   return `${faultCause(fault)}. Options: ${rule(fault).next(fault, ctx.job_id)}.`
+}
+
+/** The agent's sentence for every fault the start gate found together
+ *  (`main/exportJobs.ts` `gate`): one fault's is `faultMessage`'s, several
+ *  are each said in full, numbered, so one round fixes them all. */
+export function faultsMessage(faults: readonly ExportFault[], ctx: FaultContext = {}): string {
+  if (faults.length === 1) return faultMessage(faults[0]!, ctx)
+  return `${faults.length} problems stop this export, and nothing was exported; fix all of them before starting it again. ${faults.map((f, i) => `(${i + 1}) ${faultMessage(f, ctx)}`).join(' ')}`
+}
+
+/** The envelope code of a refusal carrying `faults`: `invalid_params` only
+ *  when an argument fixes every one of them (the error model), else
+ *  `invalid_request`, and `internal` if any fault is. */
+export function faultsRefusalCode(faults: readonly ExportFault[]): McpCode {
+  const codes = new Set(faults.map(faultRefusalCode))
+  return codes.has('internal') ? 'internal' : codes.has('invalid_request') ? 'invalid_request' : 'invalid_params'
+}
+
+/** The fields a refusal or a job record carries for `faults`: the first
+ *  flat with its options, as one fault is carried; with several, `faults`
+ *  lists them all (the first included), each with its own options. */
+export function faultsData(faults: readonly ExportFault[], ctx: FaultContext = {}): ExportFault & { options: FaultOption[]; faults?: Array<ExportFault & { options: FaultOption[] }> } {
+  const [first, ...more] = faults.map(f => ({ ...f, options: faultOptions(f, ctx) }))
+  return more.length ? { ...first!, faults: [first!, ...more] } : first!
+}
+
+/** Every fault a refusal's data or a job record's `error` carries: its
+ *  `faults` when the gate found several, else the one; none when it carries
+ *  no fault. The record's own fields are not part of a fault. */
+export function faultsOf(value: unknown): ExportFault[] {
+  if (!isExportFault(value)) return []
+  const bare = ({ code: _code, message: _message, options: _options, faults: _faults, ...fault }: Record<string, unknown>) => fault as ExportFault
+  const list = (value as { faults?: unknown }).faults
+  return Array.isArray(list) && list.length && list.every(isExportFault) ? list.map(bare) : [bare(value)]
 }
 
 /** The cause alone, for a caller whose ways out are not an export's
@@ -393,9 +427,10 @@ export function decodeExportFault(error: unknown, encode: Partial<EncodeContext>
   return { error: 'ExportFailed', detail }
 }
 
-/** A job record's fault: its `error` without the record's own fields. */
-export function jobFault(error: { code: string; message: string; [key: string]: unknown } | undefined): ExportFault {
-  if (!error) return { error: 'ExportFailed' }
-  const { code: _code, message, options: _options, ...fault } = error
-  return isExportFault(fault) ? fault : { error: 'ExportFailed', detail: message }
+/** A job record's faults: its `error` without the record's own fields, one
+ *  per fault the start gate found together (`faultsOf`). */
+export function jobFaults(error: { code: string; message: string; [key: string]: unknown } | undefined): [ExportFault, ...ExportFault[]] {
+  if (!error) return [{ error: 'ExportFailed' }]
+  const [first, ...more] = faultsOf(error)
+  return first ? [first, ...more] : [{ error: 'ExportFailed', detail: error.message }]
 }

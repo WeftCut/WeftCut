@@ -26,7 +26,7 @@ import { failedState, type ExportState } from "../panels/ExportPanel";
 import { type ProxyState } from "../panels/mediaReadiness";
 import { suspendExportPreview } from "../render/exportPreviewSuspension";
 import { runExport, type RunExportResult } from "../render/worker/runExport";
-import { hasVisibleContent, referencedVideoMediaIds } from "../render/activeVideoLayers";
+import { referencedVideoMediaIds } from "../render/activeVideoLayers";
 import { classifyWebcodecsDecodability } from "../render/decoder/probeSourceDecodable";
 import { resolveDecode } from "../render/decodeRoute";
 import { resolveEncodeTarget, type EncodeTarget } from "../render/encodeTarget";
@@ -391,26 +391,19 @@ export function createExportRunner(deps: {
     try {
       restorePreview = suspendPreview("export");
       const cap = await capability();
-      // ---- No-material guard -----------------------------------------------
-      // A video export with nothing visible to render would emit pure black —
-      // reject it as "no video material" instead. (Audio emptiness is judged
-      // below via export_project_audio_only's `produced` flag, since a clip's
-      // audio stream isn't visible from the project summary.)
+      // A video export that draws nothing is refused by main's start gate
+      // (`main/exportJobs.ts` `gate`) before this runs.
       if (settings.includeVideo) {
         // Read the project from Rust, not the event-driven store: the store summary
         // can lag a just-added layer (its autofit `duration_us` arrives a tick
-        // later), so a stale `duration_us` of 0 windows the export to [0,0] and
-        // false-rejects a present layer. Same hazard the audio-only path below
-        // already guards against by reading fresh from Rust.
+        // later), so a stale `duration_us` of 0 windows the export to [0,0].
+        // Same hazard the audio-only path below guards against by reading
+        // fresh from Rust.
         const proj = await projectSummary().catch(() => useProjectStore.getState().summary);
         if (proj) {
           const sUs = range?.startUs ?? 0;
           // Export renders the ROOT, whatever composition is open (compositionAnchorStore.ts).
           const eUs = range?.endUs ?? rootCompositionOf(proj).duration_us;
-          if (!hasVisibleContent(proj, sUs, eUs)) {
-            fail({ error: "NoMaterial", stream: "video", range: { t_start_us: sUs, t_end_us: eUs } });
-            return;
-          }
           // ---- Renderer capability ------------------------------------------
           // Every video path composites with this renderer (the GL ones need
           // WebGL, which draws everything), so content it cannot draw refuses

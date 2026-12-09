@@ -43,8 +43,11 @@ type ExportPhase =
   | { kind: "error"; fault: ExportFault; detail: string; onRetry?: (filename?: string) => Promise<void>; onDiscard?: () => Promise<void> };
 
 /// The error state for `fault`, its technical detail in the UI language.
-export function failedState(t: TFunction, fault: ExportFault): Extract<ExportPhase, { kind: "error" }> {
-  return { kind: "error", fault, detail: faultDetail(t, fault) };
+/// Several faults the start gate refused together keep the first's headline;
+/// the technical details say each one, in order.
+export function failedState(t: TFunction, fault: ExportFault | readonly [ExportFault, ...ExportFault[]]): Extract<ExportPhase, { kind: "error" }> {
+  const faults: readonly ExportFault[] = Array.isArray(fault) ? fault : [fault as ExportFault];
+  return { kind: "error", fault: faults[0]!, detail: faults.map(f => faultDetail(t, f)).join("\n") };
 }
 
 /// Whether a failed export offers "Retry with software encoding" (ADR 0192

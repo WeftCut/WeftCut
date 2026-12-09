@@ -26,7 +26,9 @@ pub(crate) const EXPORT_FAULT_TAG: &str = "[export-fault]";
 /// A failed ffmpeg child whose output volume has fewer free bytes than this is
 /// `DiskFull`, whatever its stderr says. ffmpeg reports a full disk only as
 /// text, which can be missing; a child that fails this close to the end of its
-/// disk is taken to have failed for it.
+/// disk is taken to have failed for it. The folder check
+/// (`publication::prepare`) refuses a destination below it before the export
+/// starts.
 pub(crate) const DISK_FULL_FLOOR_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
