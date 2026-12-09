@@ -3153,7 +3153,7 @@ function confirmQuit(): Promise<boolean> {
     if (exporting) {
       const result = await dialog.showMessageBox({type:'question',
         message:zh ? '导出尚未完成，是否取消并退出？' : 'An export is unfinished. Cancel it and quit?',
-        detail:zh ? '等待重试的导出也会被丢弃。退出前将等待清理完成。' : 'Pending export results will be discarded. Cleanup must finish before quitting.',
+        detail:zh ? '等待重试的导出也会被丢弃。' : 'Pending export results will be discarded.',
         buttons:zh ? ['留在应用','取消导出并退出'] : ['Stay','Cancel export and quit'], defaultId:0,cancelId:0});
       if (result.response !== 1) return false;
     }
@@ -3167,6 +3167,7 @@ function confirmQuit(): Promise<boolean> {
     // Native children (ffmpeg, the engines) are reaped per job, not left to
     // the process exit.
     computeJobs?.cancelAll();
+    // Bounded: an export whose cancel never settles is abandoned, not waited on.
     if (exporting) await jobs!.drainForQuit();
     return true;
   })().finally(() => { quitPrompt = undefined; });

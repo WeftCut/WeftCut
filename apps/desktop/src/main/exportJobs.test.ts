@@ -1,6 +1,6 @@
 import { BUILTIN_EXPORT_PRESETS, exportPresetValues, type ExportPresetPreferences } from '../shared/export-presets';
 import { mergeSettings } from '../shared/exportSettings';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +12,7 @@ import type { TsActorHost } from './state/ts-actor-host';
 import type { ExportRun } from '../shared/exportJob';
 import type { UnavailableMotif } from '../shared/motifs/projectMotifs';
 import { motifLayerParams } from './state/mutations/motif';
+import { QUIT_EXPORT_DRAIN_MS } from '../shared/tuning';
 
 const cleanup: string[] = [];
 const USER = { kind: 'user' } as const;
@@ -471,4 +472,113 @@ it('tells its idle listeners when the active export ends, once edits are taken a
   expect(writable).toEqual([]);
   await s.jobs.cancel(job.job_id, USER); await s.jobs.update(job.job_id, 'renderer', { state: 'cancelled' });
   expect(writable).toEqual([true]);
+});
+
+// A confirmed quit cancels the export and waits for it only so long: a stage
+// that never returns must not keep the app from quitting.
+describe('a quit ends the active export, settled or not', () => {
+  /** The run's intermediates written as a part-done export leaves them. */
+  async function partialFiles(run: ExportRun) {
+    const files = [run.staging_path, run.encoded_video_path];
+    cleanup.push(run.encoded_video_path);
+    for (const file of files) await fs.writeFile(file, 'partial');
+    return files;
+  }
+  async function expectEnded(s: Awaited<ReturnType<typeof setup>>, jobId: string, files: string[]) {
+    expect(s.jobs.isActive()).toBe(false);
+    expect(s.jobs.status(jobId)).toMatchObject({ state: 'cancelled', cancelled_by: { kind: 'app' } });
+    for (const file of files) await expect(fs.stat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(s.jobs.start({})).rejects.toMatchObject({ code: 'app_closing' });
+  }
+
+  it('a cancel the renderer acknowledges ends the drain, without the bound', async () => {
+    const s = await setup(); s.ready(); const job = await s.jobs.start({});
+    const files = await partialFiles(s.run());
+    vi.useFakeTimers();
+    const drain = s.jobs.drainForQuit();
+    await vi.waitFor(() => expect(s.send).toHaveBeenCalledWith('export:cancel', expect.objectContaining({ job_id: job.job_id })));
+    await s.jobs.update(job.job_id, 'renderer', { state: 'cancelled' });
+    await drain;
+    await expectEnded(s, job.job_id, files);
+  });
+
+  it('a renderer that never acknowledges the cancel holds the quit until the bound, then the job is abandoned', async () => {
+    const s = await setup(); s.ready(); const job = await s.jobs.start({});
+    const files = await partialFiles(s.run());
+    vi.useFakeTimers();
+    let drained = false;
+    const drain = s.jobs.drainForQuit().then(() => { drained = true; });
+    await vi.advanceTimersByTimeAsync(QUIT_EXPORT_DRAIN_MS - 1);
+    // The normal cancel ran: native stopped and the renderer was asked.
+    expect(s.native.mock.calls.some(([c]) => c === 'export_cancel')).toBe(true);
+    expect(s.send).toHaveBeenCalledWith('export:cancel', expect.objectContaining({ job_id: job.job_id }));
+    expect(drained).toBe(false);
+    expect(s.jobs.isActive()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    await drain;
+    await expectEnded(s, job.job_id, files);
+    // The renderer's late answer changes nothing.
+    await expect(s.jobs.update(job.job_id, 'renderer', { state: 'failed', error: { code: 'export_failed', message: 'late' } })).rejects.toMatchObject({ code: 'stale_renderer' });
+    expect(s.jobs.status(job.job_id)).toMatchObject({ state: 'cancelled' });
+  });
+
+  it('a native stop that never returns is abandoned at the bound, and its late return changes nothing', async () => {
+    const s = await setup();
+    // Not dispatched: once the stop returns, the cancel itself finishes the job.
+    vi.useFakeTimers();
+    const job = await s.jobs.start({});
+    // The staging file `setup`'s native prepares; nothing else was written yet.
+    const files = [path.join(s.dir, '.staged.mp4')];
+    await fs.stat(files[0]);
+    let stop!: () => void;
+    const stopped = new Promise<void>(resolve => { stop = resolve; });
+    s.native.mockImplementation(async (channel: string) => { if (channel === 'export_cancel') await stopped; return null; });
+    const drain = s.jobs.drainForQuit();
+    await vi.advanceTimersByTimeAsync(QUIT_EXPORT_DRAIN_MS);
+    await drain;
+    await expectEnded(s, job.job_id, files);
+    const statuses = s.send.mock.calls.filter(([event]) => event === 'export:status').length;
+    // The returning stop lets the cancel finish the job: its file removal is
+    // the witness that the late finish ran up to deciding the job's state.
+    const rm = vi.spyOn(fs, 'rm');
+    try {
+      stop();
+      await vi.waitFor(() => expect(rm).toHaveBeenCalled());
+      await Promise.allSettled(rm.mock.results.map(r => r.value));
+      await flushMicrotasks();
+    } finally { rm.mockRestore(); }
+    expect(s.jobs.status(job.job_id)).toMatchObject({ state: 'cancelled', phase: 'cancelled' });
+    expect(s.jobs.status(job.job_id)).not.toHaveProperty('error');
+    expect(s.send.mock.calls.filter(([event]) => event === 'export:status')).toHaveLength(statuses);
+  });
+
+  it('a native stop that fails after the job was abandoned reports no cleanup failure', async () => {
+    const s = await setup(); s.ready(); const job = await s.jobs.start({});
+    let fail!: (error: Error) => void;
+    const stopped = new Promise<void>((_, reject) => { fail = reject; });
+    s.native.mockImplementation(async (channel: string) => { if (channel === 'export_cancel') await stopped; return null; });
+    vi.useFakeTimers();
+    const drain = s.jobs.drainForQuit();
+    // The renderer settles while the stop is out: its finish waits on the same stop.
+    const settled = s.jobs.update(job.job_id, 'renderer', { state: 'cancelled' });
+    await vi.advanceTimersByTimeAsync(QUIT_EXPORT_DRAIN_MS);
+    await drain;
+    fail(new Error('sink cancel failed'));
+    await settled;
+    expect(s.jobs.status(job.job_id)).toMatchObject({ state: 'cancelled', phase: 'cancelled' });
+    expect(s.jobs.status(job.job_id)).not.toHaveProperty('error');
+  });
+
+  it('a cancel that fails does not hold the quit: the job is abandoned at once', async () => {
+    const s = await setup(); s.ready(); const job = await s.jobs.start({});
+    const files = await partialFiles(s.run());
+    s.native.mockImplementation(async (channel: string) => { if (channel === 'export_cancel') throw new Error('sink cancel failed'); return null; });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => { });
+    try {
+      // No timer advanced: the bound is never reached.
+      vi.useFakeTimers();
+      await s.jobs.drainForQuit();
+      await expectEnded(s, job.job_id, files);
+    } finally { warn.mockRestore(); }
+  });
 });

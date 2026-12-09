@@ -177,6 +177,15 @@ frozen while a job is active or awaiting retry (ADR 0111).
   restart. Agents must report the completed
   `output_path`. MCP settings are per-job overrides; MCP never falls back from
   native to WebCodecs.
+- **Quit.** Quitting with a job active or awaiting retry asks first
+  ("Cancel export and quit"). On yes the job gets its normal cancel and new
+  jobs are refused (`app_closing`). A cancel that has not settled within
+  `QUIT_EXPORT_DRAIN_MS` (`src/shared/tuning.ts`), or that fails, does not hold
+  the quit: the job ends `cancelled` by `app` and removing its staging and
+  intermediate files is attempted (a file a stuck stage still holds open can
+  stay; the staging file's `.weftcut-export-*` name never reads as a finished
+  export). Whatever stage never returned ends with the process; the
+  process guard stops ffmpeg children ([ADR 0155](adr/0155-an-ffmpeg-child-never-outlives-the-app.md)).
 
 ## Export presets
 
@@ -213,4 +222,4 @@ new values or both. Names are capped at
 Gates: [`conformance.md`](conformance.md). Export-specific specs under
 `apps/desktop/e2e/electron/`: `export_codecs`, `export_eos_tail`,
 `export-finalization-retry`, `export-resource-admission`,
-`export-stalled-encoder`, `export-presets`, `mcp-export`.
+`export-stalled-encoder`, `export-quit`, `export-presets`, `mcp-export`.

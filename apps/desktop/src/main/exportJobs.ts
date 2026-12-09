@@ -11,6 +11,7 @@ import { snapFrameRound } from './state/snap';
 import { enterClock, rootAt, ROOT_CLOCK, type CompositionClock } from '../renderer/render/compositionClock';
 import { resolveExportRequest, resolveExportOptions, EXPORT_COMPATIBILITY, ExportValidationError } from '../shared/exportValidation';
 import { exportTerminal, exportWire, type ExportCanceller, type ExportJob, type ExportRun } from '../shared/exportJob';
+import { QUIT_EXPORT_DRAIN_MS } from '../shared/tuning';
 
 /** Rendered stills: JPEG bytes per time, or one labelled sheet of them. */
 export interface StillsResult {
@@ -28,6 +29,8 @@ interface Entry {
   session: string; renderer?: string; dispatched: boolean; cancelling: boolean;
   published: boolean; prepared?: boolean; timer?: ReturnType<typeof setTimeout>; preparation: Promise<void>;
   publishing?: Promise<string>; finishing?: Promise<void>; stopping?: Promise<unknown>;
+  /** Ended by a quit before its cancel settled (`drainForQuit`): whatever settles later changes nothing. */
+  abandoned?: boolean;
 }
 interface Deps {
   host: () => TsActorHost | null;
@@ -441,17 +444,16 @@ export class ExportJobs {
       clearTimeout(j.timer);
       j.cancelling = true;
       if (!j.published) await this.stopNative(j);
-      await Promise.all([j.staging, j.video, j.audio].filter(Boolean).map(file => fs.rm(file, { force: true })));
+      await this.removeIntermediates(j);
+      if (j.abandoned) return;
       j.view.state = j.published ? 'completed' : state;
       j.view.phase = j.view.state;
       if (message && !j.published) j.view.error = { ...fault, code, message };
       else delete j.view.error;
-      if (this.active === j) {
-        this.active = undefined; this.idleWaiters.forEach(resolve => resolve()); this.idleWaiters.clear();
-        for (const listener of [...this.idleListeners]) { try { listener(); } catch (error) { console.warn('[exportJobs] idle listener failed', error); } }
-      }
+      this.release(j);
       this.notify(j);
     })().catch(error => {
+      if (j.abandoned) return;
       j.finishing = undefined;
       j.view.phase = 'cleanup_failed';
       j.view.error = { code: 'cleanup_failed', message: String(error) };
@@ -459,6 +461,15 @@ export class ExportJobs {
       throw error;
     });
     return j.finishing;
+  }
+  private removeIntermediates(j: Entry) {
+    return Promise.all([j.staging, j.video, j.audio].filter(Boolean).map(file => fs.rm(file, { force: true })));
+  }
+  /** Edits are taken again: wake whoever waits for the end of `j`. */
+  private release(j: Entry) {
+    if (this.active !== j) return;
+    this.active = undefined; this.idleWaiters.forEach(resolve => resolve()); this.idleWaiters.clear();
+    for (const listener of [...this.idleListeners]) { try { listener(); } catch (error) { console.warn('[exportJobs] idle listener failed', error); } }
   }
   async rendererGone(token?: string) {
     if (token && this.ready?.token !== token) return;
@@ -468,12 +479,43 @@ export class ExportJobs {
     await this.cancel(j.view.job_id, { kind: 'app' });
     await this.finish(j, 'failed', 'Export renderer disconnected', 'renderer_unavailable');
   }
+  /** A confirmed quit: refuse new exports and end the active one through its
+   *  normal cancel. A cancel that has not settled within the quit bound, or
+   *  that fails, does not hold the quit: the job is abandoned (`abandon`).
+   *  Never rejects, so the quit always goes on. */
   async drainForQuit() {
     this.stopping = true;
     const j = this.active;
     if (!j) return;
     const drained = new Promise<void>(resolve => this.idleWaiters.add(resolve));
-    try { await this.cancel(j.view.job_id, { kind: 'app' }); await drained; }
-    catch (error) { this.stopping = false; throw error; }
+    const settled = await within(this.cancel(j.view.job_id, { kind: 'app' }).then(() => drained), QUIT_EXPORT_DRAIN_MS)
+      .catch(error => { console.warn('[exportJobs] cancel for quit failed', error); return false; });
+    if (!settled && this.active === j) await this.abandon(j);
   }
+  /** Ends `j` without its cancel: what never returned (a renderer stage that
+   *  never reports, a native stage that never drops) is left to the process
+   *  exit, whose guard stops ffmpeg children (ADR 0155). The job reads as
+   *  cancelled by the app (completed only once published) and removing its
+   *  intermediates is tried, within the same bound; a file a stuck stage still
+   *  holds open can stay. The staging file carries a `.weftcut-export-*` name
+   *  beside the destination (`export/publication.rs`), so even one left
+   *  behind never reads as a finished export. */
+  private async abandon(j: Entry) {
+    j.abandoned = true; j.cancelling = true; clearTimeout(j.timer);
+    j.view.cancelled_by ??= { kind: 'app' };
+    j.view.state = j.published ? 'completed' : 'cancelled';
+    j.view.phase = j.view.state;
+    delete j.view.error;
+    this.release(j);
+    this.notify(j);
+    await within(this.removeIntermediates(j), QUIT_EXPORT_DRAIN_MS)
+      .catch(error => { console.warn('[exportJobs] removing an abandoned export\'s files failed', error); });
+  }
+}
+
+/** Whether `work` settled within `ms`; its rejection, if first, rejects. */
+function within(work: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), ms); });
+  return Promise.race([work.then(() => true), bound]).finally(() => clearTimeout(timer));
 }
