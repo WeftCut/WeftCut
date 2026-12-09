@@ -1548,6 +1548,35 @@ mod tests {
         assert_eq!(registry.cached(intent), Some("libx264"));
     }
 
+    // The software retry of a failed hardware export (ADR 0192 §4) resolves
+    // its own key: neither the hardware choice nor its withdrawal reaches it.
+    #[tokio::test]
+    async fn a_hardware_choice_never_serves_or_clears_a_software_request() {
+        let probe = Arc::new(FakeProbe::new(&["h264_nvenc", "libx264"]));
+        let registry = EncoderRegistry::with_probe(Platform::Linux, probe.clone());
+        let auto = delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Automatic);
+        let software = delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Software);
+
+        let hardware = registry.resolve(auto).await.unwrap();
+        assert_eq!(hardware.encoder_name, "h264_nvenc");
+        assert_eq!(
+            registry.cached(software),
+            None,
+            "the hardware choice is not the software key's"
+        );
+        assert_eq!(
+            registry.resolve(software).await.unwrap().encoder_name,
+            "libx264"
+        );
+        hardware.selection.as_ref().unwrap().withdraw();
+        assert_eq!(registry.cached(auto), None);
+        assert_eq!(
+            registry.cached(software),
+            Some("libx264"),
+            "withdrawing the hardware choice keeps the software one"
+        );
+    }
+
     #[tokio::test]
     async fn constant_quality_automatic_intent_uses_a_software_adapter() {
         let probe = Arc::new(FakeProbe::new(&["h264_nvenc", "libx264"]));

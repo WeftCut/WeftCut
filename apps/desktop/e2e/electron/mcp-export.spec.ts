@@ -203,3 +203,43 @@ test('MCP export reconnects, reports the actual renamed file, and retries public
     await app.close();
   }
 });
+
+// ADR 0192 §2/§4: a hardware encoder failure offers the agent this job again
+// on software, and the offered call runs. The hardware encoder is the E2E
+// build's failing stand-in (export-software-retry.spec.ts).
+test('MCP: a failed hardware encode offers its from_job_id software rerun, and that call exports', async () => {
+  test.setTimeout(180_000);
+  const { app, page } = await launchApp({ env: { WEFTCUT_E2E_FAILING_HARDWARE_ENCODER: '1' } });
+  let client: Client | undefined;
+  try {
+    const info = await page.evaluate(() => window.api.mcp.getInfo()) as McpInfoView;
+    client = new Client({ name: 'software-rerun-e2e', version: '1' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(info.url), { requestInit: { headers: { Authorization: `Bearer ${info.bearer_token}` } } }));
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const result = await client!.callTool({ name, arguments: args });
+      expect(result.isError, JSON.stringify(result)).toBeFalsy();
+      return result.structuredContent as Record<string, any>;
+    };
+    await call('create_project', { parent_folder: tmpDir('weftcut-mcp-rerun-project-'), name: 'MCP rerun', width: 640, height: 360, fps_num: 30, fps_den: 1 });
+    const trackId = await invokeCmd<string>(page, 'add_track', {});
+    await invokeCmd(page, 'add_color_layer', { trackId, color: { r: 0, g: 1, b: 0, a: 1 }, tStartUs: 0, durationUs: 1_000_000 });
+    const output = path.join(tmpDir('weftcut-mcp-rerun-output-'), 'rerun.mp4');
+    const first = await call('start_export', { request_id: 'hardware', output_path: output, settings: { encoder_engine: 'native', include_audio: false } });
+    const ended = (job_id: string) => expect.poll(async () => (await call('get_export_status', { job_id, wait_s: 10 })).job.state, { timeout: 120_000 })
+      .toMatch(/^(completed|failed|cancelled)$/);
+    await ended(first.job_id);
+    const failed = (await call('get_export_status', { job_id: first.job_id })).job;
+    expect(failed).toMatchObject({ state: 'failed', error: { error: 'EncoderFailed', encoder: { engine: 'native', hardware: true } } });
+    const rerun = failed.error.options.find((o: { action: string; args?: { from_job_id?: string } }) => o.action === 'call' && o.args?.from_job_id);
+    expect(rerun).toEqual({ action: 'call', tool: 'start_export', args: { from_job_id: first.job_id, settings: { hw_accel: 'software' } } });
+    expect(failed.error.message).toContain(`from_job_id ${first.job_id}`);
+    const second = await call(rerun.tool, { ...rerun.args, request_id: 'software' });
+    await ended(second.job_id);
+    const done = (await call('get_export_status', { job_id: second.job_id })).job;
+    expect(done).toMatchObject({ state: 'completed', output_path: output, settings: { hw_accel: 'software' }, encoder: { hardware: false } });
+    expect(statSync(output).size).toBeGreaterThan(100);
+  } finally {
+    await client?.close();
+    await app.close();
+  }
+});

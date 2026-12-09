@@ -16,6 +16,8 @@ vi.mock('./exportJobController', () => ({
 vi.mock('./exportLog', () => ({
   createExportLogMirror: () => ({ job: vi.fn(), observe: vi.fn() }),
 }))
+const invoke = vi.hoisted(() => vi.fn())
+vi.mock('@/bridge/ipc', () => ({ invoke, convertFileSrc: (path: string) => path }))
 
 function translate(key: string, args?: Record<string, unknown>) {
   return args ? `${key}:${JSON.stringify(args)}` : key
@@ -101,5 +103,23 @@ describe('export taskbar progress', () => {
     expect(setProgressBar).toHaveBeenLastCalledWith({ status: 'error', progress: 100 })
     await act(async () => { result.current.setExportState(terminalStates[0].state) })
     expect(setProgressBar).toHaveBeenLastCalledWith({ status: 'none' })
+  })
+})
+
+describe('Retry with software encoding', () => {
+  // The button's whole effect on the backend: one new job, the failed job's
+  // own rerun on the software encoder; no export settings are written.
+  it('starts one job, rerunning the failed one with software, and nothing else', async () => {
+    invoke.mockReset().mockResolvedValue({ job_id: 'next', state: 'completed' })
+    const { result } = setup()
+    await act(async () => { await result.current.retryInSoftware('failed-hw') })
+    expect(invoke.mock.calls).toEqual([['export_job_start', { from_job_id: 'failed-hw', settings: { hwAccel: 'software' } }]])
+  })
+
+  it('a refused rerun shows the refusal as the failure', async () => {
+    invoke.mockReset().mockRejectedValue(new Error('Export job failed-hw exported another project'))
+    const { result } = setup()
+    await act(async () => { await result.current.retryInSoftware('failed-hw') })
+    expect(result.current.exportState).toMatchObject({ kind: 'error', fault: { error: 'ExportFailed', detail: 'Export job failed-hw exported another project' } })
   })
 })

@@ -145,6 +145,14 @@ pub struct VideoSinkStartArgs {
     /// every renderer request (`src/main/index.ts`).
     #[serde(default)]
     pub e2e_stalled_encoder_ms: Option<u64>,
+    /// E2E builds only: under automatic acceleration, replace the encoder with
+    /// a stand-in that the sink reports as hardware and that exits without
+    /// taking a frame, so the software retry (ADR 0192 §4) can be driven end
+    /// to end on a host with no GPU. A software request encodes as usual.
+    /// Main sets it from `WEFTCUT_E2E_FAILING_HARDWARE_ENCODER` and strips it
+    /// from every renderer request (`src/main/index.ts`).
+    #[serde(default)]
+    pub e2e_failing_hardware_encoder: bool,
 }
 
 fn default_sink_pix_fmt() -> String {
@@ -166,6 +174,33 @@ fn stalled_encoder_stand_in(limit: Duration) -> FfmpegCommand {
         "lavfi",
         "-i",
         "color=size=16x16:rate=1/3600",
+        "-f",
+        "null",
+        "-",
+    ]);
+    command
+}
+
+/// The name `failing_hardware_encoder_stand_in` reports and asks ffmpeg for.
+/// No ffmpeg has an encoder by that name, so it exits before reading a frame.
+const FAILING_HARDWARE_STAND_IN: &str = "e2e_hardware_stand_in";
+
+/// See `VideoSinkStartArgs::e2e_failing_hardware_encoder`.
+fn failing_hardware_encoder_stand_in() -> FfmpegCommand {
+    let mut command = FfmpegCommand::ffmpeg(Bound::watchdog());
+    command.args([
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=size=16x16",
+        "-frames:v",
+        "1",
+        "-c:v",
+        FAILING_HARDWARE_STAND_IN,
         "-f",
         "null",
         "-",
@@ -420,12 +455,17 @@ pub async fn export_video_sink_start_cancellable(
             })),
             ..Default::default()
         });
+        let failing_hardware = args.e2e_failing_hardware_encoder && !args.software;
         let sink_encode = Encode {
             stream: Stream::Video,
-            encoder: Encoder::native(
-                plan.encoder_name,
-                plan.acceleration == SelectedAcceleration::Hardware,
-            ),
+            encoder: if failing_hardware {
+                Encoder::native(FAILING_HARDWARE_STAND_IN, true)
+            } else {
+                Encoder::native(
+                    plan.encoder_name,
+                    plan.acceleration == SelectedAcceleration::Hardware,
+                )
+            },
             codec: plan.codec.to_string(),
             bit_depth: Some(plan.bit_depth.bits()),
             width: Some(args.width),
@@ -434,6 +474,7 @@ pub async fn export_video_sink_start_cancellable(
         };
         let mut command = match args.e2e_stalled_encoder_ms {
             Some(limit_ms) => stalled_encoder_stand_in(Duration::from_millis(limit_ms)),
+            None if failing_hardware => failing_hardware_encoder_stand_in(),
             None => {
                 let mut command = FfmpegCommand::ffmpeg(Bound::watchdog());
                 command.args(sink_cmd_args(
@@ -845,6 +886,7 @@ mod tests {
             profile: None,
             finalization_id: 0,
             e2e_stalled_encoder_ms: None,
+            e2e_failing_hardware_encoder: false,
         }
     }
 
@@ -868,6 +910,7 @@ mod tests {
             profile: None,
             finalization_id: 0,
             e2e_stalled_encoder_ms: None,
+            e2e_failing_hardware_encoder: false,
         }
     }
 
@@ -1062,6 +1105,56 @@ mod tests {
             shared.child.lock().unwrap().is_none(),
             "the encoder is reaped"
         );
+        crate::resources::release_test_export_plan(plan);
+    }
+
+    // The failing-hardware stand-in the software-retry e2e selects: under
+    // automatic acceleration the sink reports a hardware encoder whose first
+    // frame write fails as that encoder's `EncoderFailed`; a software request
+    // with the same flag encodes on the software encoder.
+    #[tokio::test]
+    async fn the_failing_hardware_stand_in_fails_as_hardware_and_spares_software() {
+        let registry = EncoderRegistry::default();
+        let workspace = tempfile::tempdir().expect("tempdir");
+        let start = |name: &str, software: bool| {
+            let mut args = args_8bit("h264");
+            args.output_path = workspace.path().join(name).to_string_lossy().into_owned();
+            args.software = software;
+            args.e2e_failing_hardware_encoder = true;
+            args
+        };
+
+        let state = VideoSinkState::default();
+        let plan = crate::resources::test_export_plan(256);
+        let mut args = start("hardware.mp4", false);
+        args.finalization_id = plan;
+        let encoder = export_video_sink_start(&state, &registry, &LogBusSlot::new(), args)
+            .await
+            .expect("start")
+            .expect("an encode");
+        assert!(encoder.hardware, "{encoder:?}");
+        // One 1080p frame, far larger than a pipe buffer: the write ends when
+        // the stand-in does.
+        let error = video_sink_write(&state, vec![0; 1920 * 1080 * 3 / 2], 0)
+            .await
+            .unwrap_err();
+        let fault = fault::decoded(&error).expect("a classified failure");
+        assert_eq!(fault["error"], "EncoderFailed", "{error}");
+        assert_eq!(fault["encoder"]["hardware"], true, "{error}");
+        let _ = export_video_sink_finish(&state).await;
+        crate::resources::release_test_export_plan(plan);
+
+        let state = VideoSinkState::default();
+        let plan = crate::resources::test_export_plan(256);
+        let mut args = start("software.mp4", true);
+        args.finalization_id = plan;
+        let encoder = export_video_sink_start(&state, &registry, &LogBusSlot::new(), args)
+            .await
+            .expect("start")
+            .expect("an encode");
+        assert!(!encoder.hardware, "{encoder:?}");
+        assert_ne!(encoder.name, FAILING_HARDWARE_STAND_IN);
+        export_video_sink_cancel(&state).await.expect("cancel");
         crate::resources::release_test_export_plan(plan);
     }
 
@@ -1300,6 +1393,7 @@ mod tests {
                 profile: None,
                 finalization_id: 0,
                 e2e_stalled_encoder_ms: None,
+                e2e_failing_hardware_encoder: false,
             },
         )
         .await

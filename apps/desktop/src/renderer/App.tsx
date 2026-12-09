@@ -548,6 +548,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     exportDialogOpen,
     setExportDialogOpen,
     runExportWithSettings,
+    retryInSoftware,
     openRenderPlayPopup,
     revealExportedFile,
   } = useExportFlow({ proxyStateRef, decodeProbeMemo });
@@ -1249,6 +1250,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
       }}
       onPlay={openRenderPlayPopup}
       onReveal={revealExportedFile}
+      onRetrySoftware={retryInSoftware}
       onOpenSettings={() => {
         if (exportState.kind !== "error" || !exportState.onRetry) setExportState(null);
         setExportDialogOpen(false);

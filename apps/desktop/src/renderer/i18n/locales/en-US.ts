@@ -2079,6 +2079,7 @@ const enUS = {
     finalize_sink: "Flushing the encoder…",
     finalize_audio: "Rendering audio…",
     retry_finalize: "Retry finishing export",
+    retry_software: "Retry with software encoding",
     discard_pending: "Discard export",
     retry_hint: "Retry finishing the export without encoding again. Closing the project or discarding this export deletes its temporary files.",
     finalize_mux: "Writing the output file…",

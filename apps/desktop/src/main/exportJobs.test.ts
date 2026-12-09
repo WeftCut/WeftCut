@@ -19,6 +19,7 @@ import { motifLayerParams } from './state/mutations/motif';
 import { QUIT_EXPORT_DRAIN_MS } from '../shared/tuning';
 import { readFileSync } from 'node:fs';
 import { decodeExportFault, faultMessage, type ExportFault } from '../shared/exportFault';
+import { EXPORT_FAULT_FIXTURES } from '../shared/testing/exportFaults';
 
 /** What native/src/export/fault.rs writes, and the fault each message is. */
 const NATIVE: Array<{ message: string; fault: ExportFault }> = JSON.parse(readFileSync('fixtures/export-fault-golden.json', 'utf8'));
@@ -57,7 +58,8 @@ async function setup(exportPreferences?: () => ExportPresetPreferences) {
   const project = blankProject(() => crypto.randomUUID(), 'Project');
   rootComposition(project).duration_us = 1_000_000;
   let opened = { dir } as { dir: string } | null;
-  const host = { actor: { snapshot: () => project }, openedProject: () => opened, handleInvoke: async () => null } as unknown as TsActorHost;
+  const handleInvoke = vi.fn(async (_channel: string, _args?: unknown): Promise<unknown> => null);
+  const host = { actor: { snapshot: () => project }, openedProject: () => opened, handleInvoke } as unknown as TsActorHost;
   const send = vi.fn();
   const native = vi.fn(async (channel: string, args: Record<string, unknown>): Promise<unknown> => {
     if (channel === 'export_prepare_output') { const p = path.join(dir, '.staged.mp4'); await fs.writeFile(p, ''); return p; }
@@ -67,7 +69,7 @@ async function setup(exportPreferences?: () => ExportPresetPreferences) {
   const jobs = new ExportJobs({ host: () => host, send, native, readyTimeoutMs: READY_TIMEOUT_MS, exportPreferences });
   const ready = () => jobs.rendererReady('renderer', project.root_id);
   const run = () => send.mock.calls.find(([event]) => event === 'export:run')![1] as ExportRun;
-  return { jobs, dir, project, send, native, ready, run, close: () => { opened = null; } };
+  return { jobs, dir, project, send, native, ready, run, handleInvoke, open: (to: string) => { opened = { dir: to }; }, close: () => { opened = null; } };
 }
 
 it('admits one of two agent requests racing through their plans and refuses the other as busy', async () => {
@@ -261,9 +263,11 @@ it('times out waiting for initialization without retaining the edit lock', async
 // The renderer reports a fault with the words it had; main completes it from
 // the text a lower layer left before writing the agent's record.
 describe("a failed job's record", () => {
+  let failed = '';
   async function failWith(fault: unknown) {
     const s = await setup(); s.ready(); const job = await s.jobs.start({});
     await s.jobs.update(job.job_id, 'renderer', { state: 'failed', fault });
+    failed = job.job_id;
     return s.jobs.status(job.job_id)!.error!;
   }
 
@@ -295,9 +299,11 @@ describe("a failed job's record", () => {
     const error = await failWith(fault);
     expect(error).toMatchObject({ code: 'export_failed', error: 'EncoderFailed', stage: 'stalled', frames_sent: 120,
       encoder: { engine: 'native', name: 'h264_nvenc', hardware: true }, width: 5120, height: 2880 });
-    expect(error.message).toBe(faultMessage(fault));
+    expect(error.message).toBe(faultMessage(fault, { job_id: failed }));
     expect(error.message).toContain('h264_nvenc (hardware)');
-    expect(error.options).toContainEqual({ action: 'call', tool: 'start_export', args: { settings: { hw_accel: 'software' } } });
+    // The rerun of this very job, on the CPU, in words and as the call.
+    expect(error.message).toContain(`from_job_id ${failed} and settings.hw_accel software`);
+    expect(error.options).toContainEqual({ action: 'call', tool: 'start_export', args: { from_job_id: failed, settings: { hw_accel: 'software' } } });
     expect(error.detail).toBe(`native encoder finish: ${(native.fault as { detail: string }).detail}`);
   });
 });
@@ -325,6 +331,74 @@ describe('the folder check names its kind', () => {
     const job = await s.jobs.start({}, false);
     expect(job.state).toBe('failed');
     expect(job.error).toMatchObject({ code: 'output_unavailable', error: 'DestinationRefused', reason: 'permission', detail: (refused.fault as { detail: string }).detail });
+  });
+});
+
+// A rerun of a finished job (ADR 0192 §2), the call behind "Retry with
+// software encoding" and an agent's hardware `EncoderFailed` option.
+describe('start_export { from_job_id }', () => {
+  const HARDWARE = EXPORT_FAULT_FIXTURES.EncoderFailed[0]!;
+  const published = (s: Awaited<ReturnType<typeof setup>>) => s.native.mock.calls.filter(([c]) => c === 'export_publish_output').at(-1)![1];
+
+  it("reruns the job's settings, range, path and conflict policy under the override, reading no saved export settings", async () => {
+    const s = await setup(); s.ready();
+    const first = await s.jobs.start({ settings: { keyframeIntervalSec: 1, includeAudio: false }, output_path: path.join(s.dir, 'cut.mp4'),
+      range: { startUs: 0, endUs: 500_000 }, on_conflict: 'overwrite' }, false);
+    await s.jobs.update(first.job_id, 'renderer', { state: 'failed', fault: HARDWARE });
+    const failed = s.jobs.status(first.job_id)!;
+    s.handleInvoke.mockClear();
+    const rerun = await s.jobs.start({ from_job_id: failed.job_id, settings: { hwAccel: 'software' } }, false);
+    expect(rerun.job_id).not.toBe(failed.job_id);
+    expect(rerun.settings).toEqual({ ...failed.settings, hwAccel: 'software' });
+    expect(rerun.range).toEqual(failed.range);
+    expect(rerun.output_path).toBe(failed.output_path);
+    expect(s.handleInvoke, 'the rerun starts from the job, never from or into export.json').not.toHaveBeenCalled();
+    await s.jobs.publish(rerun.job_id, 'renderer');
+    expect(published(s)).toMatchObject({ output: failed.output_path, policy: 'overwrite' });
+    await s.jobs.update(rerun.job_id, 'renderer', { state: 'completed' });
+  });
+
+  it("an agent's rerun takes a new request_id, and a UI job's overwrite reruns as fail, refusing the job's own output", async () => {
+    const s = await setup(); s.ready();
+    const ui = await s.jobs.start({ output_path: path.join(s.dir, 'cut.mp4'), on_conflict: 'overwrite' }, false);
+    await s.jobs.publish(ui.job_id, 'renderer'); await s.jobs.update(ui.job_id, 'renderer', { state: 'completed' });
+    await expect(s.jobs.start({ from_job_id: ui.job_id })).rejects.toMatchObject({ code: 'invalid_params', message: expect.stringContaining('request_id') });
+    await expect(s.jobs.start({ request_id: 'again', from_job_id: ui.job_id })).rejects.toMatchObject({ code: 'output_conflict' });
+    const renamed = await s.jobs.start({ request_id: 'renamed', from_job_id: ui.job_id, on_conflict: 'rename' });
+    expect(renamed.output_path).toBe(path.join(s.dir, 'cut.mp4'));
+    await s.jobs.publish(renamed.job_id, 'renderer');
+    expect(published(s)).toMatchObject({ policy: 'rename' });
+    await s.jobs.update(renamed.job_id, 'renderer', { state: 'completed' });
+  });
+
+  it('refuses an unknown job, a running one, one that never resolved its plan and one of another project', async () => {
+    const s = await setup(); s.ready();
+    await expect(s.jobs.start({ request_id: 'a', from_job_id: 'no-such-job' })).rejects.toMatchObject({ code: 'job_not_found' });
+    const running = await s.jobs.start({ request_id: 'running' });
+    await expect(s.jobs.start({ request_id: 'b', from_job_id: running.job_id })).rejects.toMatchObject({ code: 'export_busy' });
+    await s.jobs.cancel(running.job_id, USER); await s.jobs.update(running.job_id, 'renderer', { state: 'cancelled' });
+    // A UI job refused at its plan (its file exists under `fail`) has no settings to rerun.
+    const taken = path.join(s.dir, 'taken.mp4'); await fs.writeFile(taken, 'existing');
+    const refused = await s.jobs.start({ output_path: taken, on_conflict: 'fail' }, false);
+    expect(refused.state).toBe('failed');
+    await expect(s.jobs.start({ request_id: 'c', from_job_id: refused.job_id })).rejects.toMatchObject({ code: 'invalid_params', message: expect.stringContaining('nothing to rerun') });
+    const other = await fs.mkdtemp(path.join(os.tmpdir(), 'weftcut-export-other-')); cleanup.push(other);
+    s.open(other);
+    await expect(s.jobs.start({ request_id: 'd', from_job_id: running.job_id })).rejects.toMatchObject({ code: 'invalid_params', message: expect.stringContaining('another project') });
+    expect(s.native.mock.calls.filter(([c]) => c === 'export_begin')).toHaveLength(1);
+  });
+
+  it('keeps the experimental 10-bit consent its job had; asking for 10-bit anew still needs it', async () => {
+    const s = await setup(); s.ready();
+    const eight = await s.jobs.start({ request_id: 'eight' });
+    await s.jobs.update(eight.job_id, 'renderer', { state: 'failed', fault: HARDWARE });
+    await expect(s.jobs.start({ request_id: 'ten-anew', from_job_id: eight.job_id, settings: { codec: 'hevc', bit_depth: 10 } }))
+      .rejects.toMatchObject({ code: 'invalid_params', message: expect.stringContaining('10-bit') });
+    const ten = await s.jobs.start({ request_id: 'ten', settings: { codec: 'hevc', bit_depth: 10 }, allow_experimental_10bit: true });
+    await s.jobs.update(ten.job_id, 'renderer', { state: 'failed', fault: HARDWARE });
+    const rerun = await s.jobs.start({ request_id: 'ten-again', from_job_id: ten.job_id, settings: { hw_accel: 'software' } });
+    expect(rerun.settings).toMatchObject({ codec: 'hevc', bitDepth: 10, hwAccel: 'software' });
+    await s.jobs.cancel(rerun.job_id, USER); await s.jobs.update(rerun.job_id, 'renderer', { state: 'cancelled' });
   });
 });
 

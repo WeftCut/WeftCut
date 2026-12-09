@@ -47,6 +47,15 @@ export function failedState(t: TFunction, fault: ExportFault): Extract<ExportPha
   return { kind: "error", fault, detail: faultDetail(t, fault) };
 }
 
+/// Whether a failed export offers "Retry with software encoding" (ADR 0192
+/// §4): a hardware encoder failed, at any stage, under `hw_accel: auto`, and
+/// the job is over. A finishing retry keeps its own encode, so it never does.
+export function offersSoftwareRetry(state: ExportState): boolean {
+  return state.kind === "error" && !state.onRetry && state.job?.state === "failed"
+    && state.fault.error === "EncoderFailed" && state.fault.encoder?.hardware === true
+    && state.job.settings.hwAccel === "auto";
+}
+
 /// Ordered as they run. `sink` only occurs on the native-encode path.
 export type FinalizeStep = "sink" | "audio" | "mux";
 
@@ -89,6 +98,7 @@ export function ExportPanel({
   onPlay,
   onReveal,
   onOpenSettings,
+  onRetrySoftware,
 }: {
   state: ExportState;
   onClose: () => void;
@@ -100,6 +110,9 @@ export function ExportPanel({
   /// in the OS file manager (label per OS, see REVEAL_KEY).
   onReveal?: (path: string) => void;
   onOpenSettings?: () => void;
+  /// Starts job `jobId` again on the software encoder, this once; shown only
+  /// where `offersSoftwareRetry` holds.
+  onRetrySoftware?: (jobId: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
   const renameId = useId();
@@ -119,6 +132,7 @@ export function ExportPanel({
   // A finalization retry repeats only the steps that do not encode, so it
   // keeps its own hint; otherwise the stall hint names the software encoder.
   const stalled = fault?.error === "EncoderFailed" && fault.stage === "stalled";
+  const softwareRetry = !cancelling && !!onRetrySoftware && offersSoftwareRetry(state);
   // Publication can choose a new name. Completion always shows the saved path.
   const outputPath = state.kind === "complete" ? state.payload.outputPath : state.job?.output_path;
   const separator = outputPath ? Math.max(outputPath.lastIndexOf("/"), outputPath.lastIndexOf("\\")) : -1;
@@ -203,7 +217,7 @@ export function ExportPanel({
             <Button variant="secondary" size="lg" onClick={state.onCancel}>{t("export.preparing_cancel")}</Button>
           )}
           {dismissable && !retryable && (
-            <Button variant={state.kind === "complete" && !onReveal && !onPlay || state.kind === "error" && !(resourceError && onOpenSettings) ? "default" : "secondary"}
+            <Button variant={state.kind === "complete" && !onReveal && !onPlay || state.kind === "error" && !(resourceError && onOpenSettings) && !softwareRetry ? "default" : "secondary"}
               size="lg" onClick={onClose}>{t("export.dismiss")}</Button>
           )}
           {state.kind === "complete" && onPlay && (
@@ -213,6 +227,10 @@ export function ExportPanel({
           {state.kind === "complete" && onReveal && (
             <Button variant="default" size="lg" onClick={() => onReveal(state.payload.outputPath)}
               title={t("export.reveal_hint")}>{t(REVEAL_KEY[rendererOS])}</Button>
+          )}
+          {softwareRetry && (
+            <Button variant="default" size="lg" disabled={pendingAction}
+              onClick={() => { void runAction(() => onRetrySoftware!(state.job!.job_id)); }}>{t("export.retry_software")}</Button>
           )}
           {resourceError && onOpenSettings && (
             <Button variant={retryable ? "secondary" : "default"} size="lg" disabled={pendingAction} onClick={onOpenSettings}>{t("export.open_settings")}</Button>

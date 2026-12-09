@@ -82,6 +82,17 @@ describe('every export fault kind', () => {
     expect(faultOptions(hardware!)).toContainEqual({ action: 'call', tool: 'start_export', args: { settings: { hw_accel: 'software' } } })
     expect(JSON.stringify(faultOptions(stalled!))).not.toContain('hw_accel')
   })
+
+  it('a hardware failure recorded on a job offers that job again on software (from_job_id), in words and as the call', () => {
+    const ctx = { job_id: 'job-9' }
+    for (const fault of EXPORT_FAULT_FIXTURES.EncoderFailed) {
+      const rerun = faultOptions(fault, ctx).filter(o => o.action === 'call' && 'from_job_id' in (o.args ?? {}))
+      if (fault.encoder?.hardware) {
+        expect(rerun, JSON.stringify(fault)).toEqual([{ action: 'call', tool: 'start_export', args: { from_job_id: 'job-9', settings: { hw_accel: 'software' } } }])
+        expect(faultMessage(fault, ctx)).toContain('from_job_id job-9 and settings.hw_accel software')
+      } else expect(rerun, JSON.stringify(fault)).toEqual([])
+    }
+  })
 })
 
 describe('decodeExportFault reads the tags a lower layer leaves in its text', () => {

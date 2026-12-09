@@ -73,8 +73,10 @@ export type FaultOption =
   /** Reusing a `request_id` answers with the same failed job. */
   | { action: 'new_request_id'; tool: 'start_export' }
 
-/** What the job is waiting for besides a new start: only finishing failed. */
-export interface FaultContext { awaiting_retry_job_id?: string }
+/** The job the fault is recorded on (`job_id`, which a rerun names as
+ *  `from_job_id`), and whether it waits for its finishing to be retried. A
+ *  refusal before a job exists has neither. */
+export interface FaultContext { job_id?: string; awaiting_retry_job_id?: string }
 
 type McpCode = 'invalid_params' | 'invalid_request' | 'internal'
 interface KindRule<K extends ExportFaultKind> {
@@ -85,9 +87,10 @@ interface KindRule<K extends ExportFaultKind> {
   job: string
   /** The cause and its subjects, in English. */
   cause: (f: FaultOf<K>) => string
-  /** Every option of `options`, said in words. */
-  next: (f: FaultOf<K>) => string
-  options: (f: FaultOf<K>) => FaultOption[]
+  /** Every option of `options`, said in words. `job` is the failed job, when
+   *  the fault is recorded on one. */
+  next: (f: FaultOf<K>, job?: string) => string
+  options: (f: FaultOf<K>, job?: string) => FaultOption[]
   /** The panel's one sentence for this kind, in the UI language. */
   detail: (t: TFunction, f: FaultOf<K>) => string
 }
@@ -163,11 +166,13 @@ const RULES: { [K in ExportFaultKind]: KindRule<K> } = {
       const sent = f.frames_sent === null ? '' : ` after ${f.frames_sent} frames`
       return `${what} ${STAGE_WORDS[f.stage]}${f.stream ? ` on the ${f.stream} stream` : ''}${format ? ` (${format})` : ''}${sent}`
     },
-    next: f => f.encoder?.hardware
-      ? 'call start_export with a new request_id and settings.hw_accel software to encode on the CPU'
+    // Hardware is chosen only under `hw_accel: auto`, so software is the one
+    // encoder left to try: this job again, on the CPU (ADR 0192 §4).
+    next: (f, job) => f.encoder?.hardware
+      ? `call start_export with a new request_id${job ? `, from_job_id ${job}` : ''} and settings.hw_accel software to encode on the CPU`
       : 'call start_export with a new request_id to try once more; if it fails again, ask the user, showing them detail',
-    options: f => f.encoder?.hardware
-      ? [{ action: 'call', tool: 'start_export', args: { settings: { hw_accel: 'software' } } }, AGAIN]
+    options: (f, job) => f.encoder?.hardware
+      ? [{ action: 'call', tool: 'start_export', args: { ...(job ? { from_job_id: job } : {}), settings: { hw_accel: 'software' } } }, AGAIN]
       : [AGAIN, { action: 'ask_user', about: 'the encoder failure in detail' }],
     detail: t => t('export.fault.encoder_failed'),
   },
@@ -291,7 +296,7 @@ export function faultOptions(fault: ExportFault, ctx: FaultContext = {}): FaultO
   const job = ctx.awaiting_retry_job_id
   if (job) return [{ action: 'call', tool: 'retry_export', args: { job_id: job }, change: ['filename'] },
     { action: 'call', tool: 'cancel_export', args: { job_id: job } }, { action: 'ask_user', about: 'the failure in detail' }]
-  return rule(fault).options(fault)
+  return rule(fault).options(fault, ctx.job_id)
 }
 
 /** The agent's sentence for `fault`: English whatever the UI language, naming
@@ -299,7 +304,7 @@ export function faultOptions(fault: ExportFault, ctx: FaultContext = {}): FaultO
 export function faultMessage(fault: ExportFault, ctx: FaultContext = {}): string {
   const job = ctx.awaiting_retry_job_id
   if (job) return `The export was encoded but finishing the file failed${fault.error === 'ExportFailed' ? '' : `: ${rule(fault).cause(fault)}`}; detail holds the lower layer's own words. Options: call retry_export with job_id ${job} (optionally with a new filename) to finish without encoding again, or cancel_export to discard it; if it fails again, ask the user, showing them detail.`
-  return `${faultCause(fault)}. Options: ${rule(fault).next(fault)}.`
+  return `${faultCause(fault)}. Options: ${rule(fault).next(fault, ctx.job_id)}.`
 }
 
 /** The cause alone, for a caller whose ways out are not an export's

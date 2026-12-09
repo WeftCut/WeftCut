@@ -319,7 +319,7 @@ const EXCEPTIONS: Record<string, string> = {
   update_motif_files: 'writes a project Motif folder on disk; motifTools.test.ts covers expected_revision null repairing an invalid folder and refused for a valid one',
   create_export_preset: 'writes the app preference store (exportPresetTools.test.ts)',
   update_export_preset: 'writes the app preference store; exportPresetTools.test.ts covers name / settings / default alone and together',
-  start_export: 'its fields shape an asynchronous job that needs the renderer (exportJobs.test.ts; the pre-reservation refusals in this file)',
+  start_export: 'its fields shape an asynchronous job that needs the renderer (exportJobs.test.ts, from_job_id included; the pre-reservation refusals in this file)',
   retry_export: 'needs a job awaiting finalization retry (exportJobs.test.ts)',
   create_project: 'replaces the open workspace (projectTools / workspace-orchestrator tests)',
   'begin_agent_session.force': 'force only acts on a session another connection holds (server.session.test.ts)',
@@ -498,6 +498,9 @@ describe('the audit probes refuse or change state', () => {
     writeFileSync(join(dir, 'taken.mp4'), 'mine')
     expect((await call(w, 'start_export', { output_path: join(dir, 'taken.mp4'), on_conflict: 'fail' })).structuredContent).toMatchObject({ code: 'invalid_params', error: 'PathExists' })
     expect(readFileSync(join(dir, 'taken.mp4'), 'utf8')).toBe('mine')
+    // A rerun names a job that exists, as a new intent.
+    expect((await call(w, 'start_export', { request_id: 'rerun', from_job_id: 'no-such-job' })).structuredContent).toMatchObject({ code: 'invalid_params', error: 'ExportJobNotFound' })
+    expect((await call(w, 'start_export', { from_job_id: 'no-such-job' })).structuredContent).toMatchObject({ code: 'invalid_params', error: 'InvalidArgument' })
     // Nothing refused left a job behind.
     expect((await call(w, 'get_export_status', {})).structuredContent).toEqual({ job: null })
     const started = id(await must(w, 'start_export', {}), 'job_id')

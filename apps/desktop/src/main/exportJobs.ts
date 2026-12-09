@@ -34,7 +34,13 @@ interface Entry {
   publishing?: Promise<string>; finishing?: Promise<void>; stopping?: Promise<unknown>;
   /** Ended by a quit before its cancel settled (`drainForQuit`): whatever settles later changes nothing. */
   abandoned?: boolean;
+  /** What a rerun (`from_job_id`) starts from, once the plan resolved: the
+   *  path the job asked for (publication may have numbered the file) and
+   *  whether it was allowed experimental 10-bit. */
+  rerun?: { destination: string; allow10: boolean };
 }
+/** A finished job a start reruns, in the shape `plan()` takes. */
+interface RerunBase { settings: ExportSettings; range: ExportJob['range']; destination: string; policy: Entry['policy']; allow10: boolean }
 interface Deps {
   host: () => TsActorHost | null;
   native: (channel: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -330,7 +336,7 @@ export class ExportJobs {
     if (this.stopping) throw new ExportJobError('app_closing', 'The application is closing');
     this.assertWritable();
     const h = this.host();
-    const allowed = ['request_id', 'output_path', 'on_conflict', 'settings', 'range', 'allow_experimental_10bit', 'preset_id'];
+    const allowed = ['request_id', 'output_path', 'on_conflict', 'settings', 'range', 'allow_experimental_10bit', 'preset_id', 'from_job_id'];
     const unknown = Object.keys(a).filter(k => !allowed.includes(k));
     if (unknown.length) throw new ExportValidationError(`start_export does not take ${unknown.join(', ')}; it takes ${allowed.join(', ')}`);
     if (a.on_conflict !== undefined && !['rename', 'fail', ...(!agent ? ['overwrite'] : [])].includes(String(a.on_conflict))) throw new ExportValidationError('Invalid on_conflict policy');
@@ -350,14 +356,15 @@ export class ExportJobs {
     }
     // Snapshot the selected recipe before any await; edits cannot change an admitted job.
     const preset = this.preset(a.preset_id);
-    const policy = (a.on_conflict ?? (agent ? 'rename' : 'fail')) as Entry['policy'];
+    const from = this.rerunOf(h, a, agent);
+    const policy = (a.on_conflict ?? from?.policy ?? (agent ? 'rename' : 'fail')) as Entry['policy'];
     // An agent's settings, path, name, extension, conflict and folder (`stage`)
     // are checked BEFORE a job exists, so a request that cannot run is refused
     // as the call's answer rather than reported as a job that failed in
     // preparation. The UI's job is reserved first and fails in view, as its
     // panel expects.
     const session = this.session(h);
-    const planned = agent ? await this.plan(h, preset, a, agent, policy) : undefined;
+    const planned = agent ? await this.plan(h, preset, a, agent, policy, from) : undefined;
     const staged = planned ? await this.stage(planned.destination) : undefined;
     if (planned) {
       // The plan awaited: whatever started or switched meanwhile wins, and
@@ -379,8 +386,9 @@ export class ExportJobs {
     };
     this.active = j; this.entries.set(j.view.job_id, j);
     j.preparation = (async () => {
-      const { resolved, destination } = planned ?? await this.plan(h, preset, a, agent, policy);
+      const { resolved, destination, allow10 } = planned ?? await this.plan(h, preset, a, agent, policy, from);
       Object.assign(j.view, { settings: resolved.settings, range: resolved.range });
+      j.rerun = { destination, allow10 };
       j.video = path.join(os.tmpdir(), `weftcut-export-${j.view.job_id}-video.${['prores', 'dnxhr'].includes(resolved.settings.codec) ? 'mov' : 'mp4'}`);
       j.audio = path.join(os.tmpdir(), `weftcut-export-${j.view.job_id}-audio.${resolved.settings.audio.codec === 'opus' ? 'mka' : 'm4a'}`);
       j.view.output_path = destination; j.view.filename = path.basename(destination);
@@ -409,14 +417,38 @@ export class ExportJobs {
     }
     return this.status(j.view.job_id)!;
   }
+  /** The finished job `from_job_id` names (ADR 0192 §2): one of this
+   *  project's whose plan resolved. A job still running is the active one,
+   *  which `assertWritable` has refused already. An agent's rerun is a new
+   *  intent, so it carries a new `request_id`; MCP never overwrites, so a UI
+   *  job's `overwrite` reruns as `fail`. */
+  private rerunOf(h: TsActorHost, a: Record<string, unknown>, agent: boolean): RerunBase | undefined {
+    const id = a.from_job_id;
+    if (id === undefined) return undefined;
+    if (typeof id !== 'string' || !id) throw new ExportValidationError('from_job_id must be a nonempty string');
+    if (agent && a.request_id === undefined) throw new ExportValidationError('from_job_id needs a new request_id: a rerun is a new export');
+    const j = this.entries.get(id);
+    if (!j) throw new ExportJobError('job_not_found', `Unknown export job ${id}`);
+    // The session's last line is the workspace generation, new at every open;
+    // a job from an earlier open of this project still names its paths.
+    const project = (s: string) => s.slice(0, s.lastIndexOf('\n'));
+    if (project(j.session) !== project(this.session(h))) throw new ExportValidationError(`Export job ${id} exported another project; start this one without from_job_id`);
+    if (!j.rerun) throw new ExportValidationError(`Export job ${id} stopped before its settings were resolved, so there is nothing to rerun; start without from_job_id`);
+    return { settings: structuredClone(j.view.settings), range: { ...j.view.range }, destination: j.rerun.destination,
+      policy: agent && j.policy === 'overwrite' ? 'fail' : j.policy, allow10: j.rerun.allow10 };
+  }
   /** The resolved settings and the destination file of a start request:
    *  settings validated, an explicit `output_path` absolute and in a folder
    *  that exists (the UI's is created, and so is the project's own output/),
    *  its extension the one the settings write (`get_export_options`), and no
-   *  file there under `on_conflict: fail`. */
-  private async plan(h: TsActorHost, preset: ExportPreset | undefined, a: Record<string, unknown>, agent: boolean, policy: Entry['policy']) {
-    const resolved = resolveExportRequest(await this.savedSettings(h, preset), agent ? exportWire(a.settings, false) : a.settings,
-      this.composition(h), (agent ? exportWire(a.range, false) : a.range) as ExportJob['range'] | undefined, !agent || a.allow_experimental_10bit === true, snapFrameRound);
+   *  file there under `on_conflict: fail`. A rerun starts from `from`'s
+   *  settings, range and path in place of the saved settings and defaults. */
+  private async plan(h: TsActorHost, preset: ExportPreset | undefined, a: Record<string, unknown>, agent: boolean, policy: Entry['policy'], from?: RerunBase) {
+    const base = !from ? await this.savedSettings(h, preset) : preset ? applyExportPreset(preset, this.composition(h), from.settings) : from.settings;
+    const range = a.range === undefined ? from?.range : agent ? exportWire(a.range, false) : a.range;
+    const allow10 = !agent || a.allow_experimental_10bit === true || !!from?.allow10;
+    const resolved = resolveExportRequest(base, agent ? exportWire(a.settings, false) : a.settings,
+      this.composition(h), range as ExportJob['range'] | undefined, allow10, snapFrameRound);
     const motifs = unrenderableMotifs(h, resolved.settings, resolved.range);
     if (motifs.length) {
       throw exportFaultError({ error: 'MotifUnavailable', motif_ids: motifs.map(m => m.motif_id), motifs });
@@ -424,13 +456,14 @@ export class ExportJobs {
     const media = await unavailableMedia(h, resolved.settings, resolved.range);
     if (media) throw exportFaultError(media);
     let destination: string;
-    if (a.output_path === undefined) {
+    const requested = a.output_path ?? from?.destination;
+    if (requested === undefined) {
       const dir = path.join(h.openedProject()!.dir, 'output');
       await fs.mkdir(dir, { recursive: true });
       destination = path.join(dir, `${exportBasename(h.actor.snapshot().metadata.name)}.${resolved.extension}`);
     } else {
-      if (typeof a.output_path !== 'string' || !path.isAbsolute(a.output_path)) throw new ExportValidationError(`output_path must be an absolute file path, got ${JSON.stringify(a.output_path)}`);
-      destination = path.resolve(a.output_path);
+      if (typeof requested !== 'string' || !path.isAbsolute(requested)) throw new ExportValidationError(`output_path must be an absolute file path, got ${JSON.stringify(requested)}`);
+      destination = path.resolve(requested);
       const parent = path.dirname(destination);
       const isFolder = () => fs.stat(parent).then(st => st.isDirectory(), () => false);
       // The project's own output/ is the default path's folder: made on demand,
@@ -444,7 +477,7 @@ export class ExportJobs {
     const nameIssue = exportNameIssue(path.basename(destination), policy);
     if (nameIssue) throw new ExportValidationError(nameIssue);
     if (policy === 'fail' && await exportPathExists(destination)) throw new ExportJobError('output_conflict', `${destination} already exists and on_conflict is fail; nothing is overwritten`, { path: destination });
-    return { resolved, destination };
+    return { resolved, destination, allow10 };
   }
   /** Publication's probe of the destination's folder (`export/publication.rs`
    *  `prepare`): it refuses a folder the app cannot write or publish into
@@ -532,7 +565,11 @@ export class ExportJobs {
       const nameIssue = filename ? exportNameIssue(filename, j.policy === 'overwrite' ? 'fail' : j.policy) : null;
       if (nameIssue) throw new ExportValidationError(nameIssue);
       if (!filename || exportBasename(filename) !== filename || path.basename(filename) !== filename || path.extname(filename).toLowerCase() !== path.extname(j.view.output_path).toLowerCase()) throw new ExportValidationError('filename must be a valid basename with the same extension');
-      if (filename !== j.view.filename) { j.view.output_path = path.join(path.dirname(j.view.output_path), filename); j.view.filename = filename; if (j.policy === 'overwrite') j.policy = 'fail'; }
+      if (filename !== j.view.filename) {
+        j.view.output_path = path.join(path.dirname(j.view.output_path), filename); j.view.filename = filename;
+        if (j.policy === 'overwrite') j.policy = 'fail';
+        if (j.rerun) j.rerun.destination = j.view.output_path;
+      }
     }
     j.view.state = 'finalizing'; j.view.phase = 'finalizing'; delete j.view.error; this.notify(j);
     this.deps.send('export:retry', { job_id: id, renderer_token: j.renderer });
@@ -657,7 +694,9 @@ export function recordError(view: ExportJob, code: string, raw: ExportFault, ctx
       fault = { error: 'DiskFull', path: at, volume: at === null ? null : isInside(at, os.tmpdir()) ? 'temp' : 'destination', free_bytes: null, detail: fault.detail };
     }
   }
-  view.error = { ...fault, code, message: faultMessage(fault, ctx), options: faultOptions(fault, ctx) };
+  // The record is the job's own, so its options may name it (`from_job_id`).
+  const at = { job_id: view.job_id, ...ctx };
+  view.error = { ...fault, code, message: faultMessage(fault, at), options: faultOptions(fault, at) };
 }
 
 const isInside = (file: string, dir: string) => { const rel = path.relative(dir, file); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
