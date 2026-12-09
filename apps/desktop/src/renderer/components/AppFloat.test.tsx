@@ -124,7 +124,31 @@ describe("AppFloat", () => {
     expect(card().dataset.float).toBe("following");
   });
 
-  it("goes back to its anchor from the pin, and when its owner picks a new place", () => {
+  it("keeps Escape in reach after it is handled: re-attached, or dragged while the editor held the focus", () => {
+    const onClose = vi.fn();
+    const { card } = renderFloat({ onClose });
+    const editor = screen.getByRole("button", { name: "Editor" });
+    editor.focus();
+    dragBy(card(), 40, 30);
+    expect(document.activeElement, "a drag from outside hands the focus to the card").toBe(card());
+
+    const reattach = screen.getByRole("button", { name: "float.reattach", hidden: true });
+    reattach.focus();
+    fireEvent.click(reattach);
+    expect(document.activeElement, "the re-attach button leaves, the focus stays in the card").toBe(card());
+    fireEvent.keyDown(card(), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the caret where it was when picked up mid-sentence", () => {
+    const { card } = renderFloat({ onClose: () => {} });
+    const text = screen.getByLabelText("Text");
+    text.focus();
+    dragBy(card(), 40, 30);
+    expect(document.activeElement).toBe(text);
+  });
+
+  it("goes back to its anchor from the re-attach button, and when its owner picks a new place", () => {
     const { card, rerender } = renderFloat({ onClose: () => {}, placeKey: "a" });
     dragBy(card(), 40, 30);
     fireEvent.click(screen.getByRole("button", { name: "float.reattach", hidden: true }));
@@ -135,7 +159,7 @@ describe("AppFloat", () => {
     expect(card().dataset.float).toBe("following");
   });
 
-  it("offers no pin when it has no anchor to go back to", () => {
+  it("offers no way back when it has no anchor to go back to", () => {
     const { card } = renderFloat({ onClose: () => {}, withAnchor: false });
     expect(card().dataset.float).toBe("waiting");
     dragBy(card(), 40, 30);

@@ -41,9 +41,15 @@ would have to override each of those.
   With no anchor on screen, the card waits centred above the status bar.
 - **Dragging detaches it.** A press on bare surface that travels past the
   marquee's 3 px threshold drags the card; controls inside keep their presses.
-  A dragged card stays where it was dropped and is kept inside the window. A pin
-  puts it back on its anchor, and so does the consumer picking a new place. The
-  arrow keys move a focused card. Positions are not saved.
+  A dragged card stays where it was dropped and is kept inside the window. A
+  text button in its header ("Back to its place") puts it back on its anchor,
+  and so does the consumer picking a new place; a pin icon was tried and read
+  as "keep it here", the opposite. The arrow keys move a focused card.
+  Positions are not saved.
+- **Handling the card gives it the focus.** A drag that starts while the focus
+  is elsewhere, and the re-attach button that leaves with the detachment, hand
+  the focus to the card, so Escape reaches the card the user just moved. A drag
+  taken mid-sentence leaves the caret where it was.
 - **Stacking**: `--layer-float` is below every dialog, so a dialog that holds
   the user covers the cards it interrupts.
 - **The new-tack prompt is its first consumer.** The draft (place and words)

@@ -14,7 +14,7 @@ import {
 import { createPortal } from "react-dom";
 import { autoUpdate, flip, offset, shift, useFloating, type Placement, type Rect, type ReferenceType } from "@floating-ui/react-dom";
 import { useTranslation } from "react-i18next";
-import { PinIcon, XIcon } from "lucide-react";
+import { XIcon } from "lucide-react";
 import { AppIcon } from "@/components/AppIcon";
 import { cn } from "@/lib/utils";
 
@@ -213,8 +213,20 @@ export function AppFloat({
     const d = drag.current;
     if (d === null || d.pointerId !== e.pointerId) return;
     drag.current = null;
-    // A click on bare surface takes the focus, so the arrow keys move the card.
-    if (!d.moved) cardRef.current?.focus({ preventScroll: true });
+    // The card takes the focus unless it already holds it: Escape and the
+    // arrow keys act on the card the user just handled. A card picked up
+    // mid-sentence keeps its caret.
+    if (!d.moved || !holdsFocus()) takeFocus();
+  };
+
+  const holdsFocus = () => cardRef.current?.contains(document.activeElement) ?? false;
+  const takeFocus = () => cardRef.current?.focus({ preventScroll: true });
+
+  // The button that re-attaches goes with the detachment, so the focus it held
+  // would fall to the page, out of Escape's reach.
+  const reattach = () => {
+    setDetached(null);
+    takeFocus();
   };
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -261,8 +273,8 @@ export function AppFloat({
       <header className="app-float-header">
         <h2 id={titleId}>{title}</h2>
         {detached !== null && anchor !== null && (
-          <button type="button" className="app-float-icon" onClick={() => setDetached(null)} aria-label={t("float.reattach")} title={t("float.reattach")}>
-            <AppIcon icon={PinIcon} size="body" aria-hidden />
+          <button type="button" className="app-float-text-button" onClick={reattach}>
+            {t("float.reattach")}
           </button>
         )}
         {onClose && (
