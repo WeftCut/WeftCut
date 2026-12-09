@@ -52,9 +52,10 @@ interface EndDrag {
 }
 
 /** The draft's range: a fill and a line at each end, from the ruler's label
- *  band down, as the `N` drag drew it. The part of each end in the ruler is
- *  its grip: dragging it moves that end, and the other end stays. The grips
- *  keep to the ruler, so an end on a clip's edge leaves that edge's trim. */
+ *  band down, as the `N` drag drew it. Each end has a grip the timeline's
+ *  full height, where the `N` drag took its press: dragging it moves that end,
+ *  and the other end stays. An end on a clip's edge takes that edge's trim
+ *  while the draft is open. */
 function TackDraftRange({ compositionId, pointer, dpr }: { compositionId: string | null; pointer: TackPointerSource; dpr: number }) {
   const place = useTackComposeStore((s) => (s.place !== null && s.place.compositionId === compositionId ? s.place : null));
   const armed = useTackDragArmed();
@@ -160,7 +161,7 @@ function TackDraftRange({ compositionId, pointer, dpr }: { compositionId: string
             data-testid="timeline-tack-draft-grip"
             data-end={end}
             className="pointer-events-auto absolute cursor-ew-resize"
-            style={{ top: 0, height: RULER_HEIGHT_PX, width: GRIP_PX, left: box.left + box.width / 2 - GRIP_PX / 2 }}
+            style={{ top: 0, bottom: 0, width: GRIP_PX, left: box.left + box.width / 2 - GRIP_PX / 2 }}
             onPointerDown={press(end)}
             onPointerMove={move}
             onPointerUp={release}

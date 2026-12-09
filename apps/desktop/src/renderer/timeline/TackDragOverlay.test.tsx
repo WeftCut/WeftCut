@@ -5,7 +5,6 @@ import { createRef } from "react";
 
 import { TackDragOverlay } from "./TackDragOverlay";
 import { TackMarks } from "./TackMarks";
-import { RULER_HEIGHT_PX } from "./geometry";
 import type { TackPointerSource } from "./tackPointerTime";
 import { armTackDrag, disarmTackDrag, openTackComposeAt, useTackComposeStore } from "../agent/tackCompose";
 
@@ -252,12 +251,12 @@ describe("the draft range's ends", () => {
     expect(useTackComposeStore.getState().toWords).toBeGreaterThan(toWords);
   });
 
-  it("take the pointer in the ruler only, and not while N is armed", () => {
+  it("take the pointer the timeline's full height, as the N drag does, and not while N is armed", () => {
     drawn();
     setup();
     for (const end of ["start", "end"] as const) {
       expect(grip(end).style.top).toBe("0px");
-      expect(grip(end).style.height).toBe(`${RULER_HEIGHT_PX}px`);
+      expect(grip(end).style.bottom).toBe("0px");
     }
     act(() => armTackDrag());
     expect(screen.queryAllByTestId("timeline-tack-draft-grip")).toEqual([]);
