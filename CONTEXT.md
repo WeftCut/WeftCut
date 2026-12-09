@@ -375,6 +375,15 @@ length stay, what plays changes (`src_in_us` on VideoClip, Audio, Motif and
 Group). Distinct from a trim (changes the span) and a retime (changes the rate).
 _Avoid_: slide (moves the span), offset, source shift
 
+**Repoint**:
+Pointing a VideoClip, ImageOverlay or Audio layer at another media item while
+the layer keeps its span, source window, transform, effects and role
+(`update_layer_params { media_id }`). Link members playing the same old item
+move with it; a shorter item or one of the wrong kind is refused, never
+clamped (ADR 0192). Distinct from a relink, where `import_media` of the same
+bytes finds a moved file for the same item.
+_Avoid_: replace, swap media, relink (the same item found again)
+
 ## Markers
 
 **Free marker**:

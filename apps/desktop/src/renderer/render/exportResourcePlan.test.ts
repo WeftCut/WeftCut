@@ -4,6 +4,7 @@ import { EXPORT_FRAME_WINDOW, exportDecoderMiB, minimumExportFrames, type Export
 import type { MediaSummary, ProjectSummary } from '../ipc';
 import type { ExportDecodeRouting } from './exportDecodeRouting';
 import { hydrateResourceAllocation, resolveResourcePolicy, DEFAULT_RESOURCE_POLICY } from '../../shared/resource-policy';
+import { thrownFault } from '../../shared/exportFaultError';
 
 describe('export working-set plans', () => {
   it('fits the real 2304 MiB Main10 target by reducing dispatch, retaining private surfaces and quality', () => {
@@ -125,6 +126,18 @@ describe('metadata preflight admission', () => {
       await expect(prepareExportResourcePlans(big1080)).rejects.toThrow(/resource-capacity-exceeded/);
       expect(b.planExport).not.toHaveBeenCalled();
     } finally { hydrateResourceAllocation(resolveResourcePolicy(DEFAULT_RESOURCE_POLICY)); }
+  });
+
+  it('a source whose decoder will not open fails as MediaUnreadable naming it; a refused admission keeps its own kind', async () => {
+    const answer = (estimateDecoder: () => Promise<number>) => vi.stubGlobal('window', { api: { resources: {
+      planExport: vi.fn(async () => 0), estimateDecoder, release: vi.fn(), onExportWaiting: () => () => {} } } });
+    answer(async () => { throw new Error('Invalid data found when processing input'); });
+    const failure = await prepareExportResourcePlans(input(new AbortController().signal, () => {})).then(() => null, (e: unknown) => e);
+    expect(thrownFault(failure)).toEqual({ error: 'MediaUnreadable', stage: 'decode', media: [{ media_id: 'm1', label: 'clip', path: '/media/clip.mp4' }],
+      detail: 'Invalid data found when processing input' });
+    const busy = new Error('resource-capacity-exceeded: {"availableMiB":0,"kind":"blocked","reason":"busy","requestedMiB":64,"revision":1,"workMiB":512}');
+    answer(async () => { throw busy; });
+    await expect(prepareExportResourcePlans(input(new AbortController().signal, () => {}))).rejects.toBe(busy);
   });
 
   it('cancelling the queued wait rejects and withdraws the request', async () => {

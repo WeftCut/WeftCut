@@ -530,4 +530,17 @@ describe('the audit probes refuse or change state', () => {
     expect(tooMany.isError).toBe(true)
     expect(text(tooMany)).toContain('1–24')
   })
+
+  // The sweep reads `patch.properties`, and update_layer_params' per-kind
+  // fields live in its `oneOf` arms, so the repoint is probed here (ADR 0192).
+  it('update_layer_params media_id alone: another item repoints the layer, the one it plays refuses', async () => {
+    const w = await world()
+    const before = fingerprint(w)
+    const same = await call(w, 'update_layer_params', { layer_id: w.ids.al, patch: { kind: 'Audio', media_id: AUDIO } })
+    expect(same.isError).toBe(true)
+    expect(fingerprint(w)).toBe(before)
+    const other = await call(w, 'update_layer_params', { layer_id: w.ids.al, patch: { kind: 'Audio', media_id: VIDEO } })
+    expect(other.isError, text(other)).toBeFalsy()
+    expect(fingerprint(w)).not.toBe(before)
+  })
 })

@@ -14,6 +14,7 @@ import type { MotifFramePacket } from "./motifStream";
 import type { SinkPixFmt } from "../../../shared/export-resources";
 import type { ExportDecodeOpenInfo, PlaneColor } from "../../../shared/frameCarrier/wire";
 import type { FaceRef, FontIndex } from "../../../shared/fonts/types";
+import type { ExportFault } from "../../../shared/exportFault";
 
 /// Snapshot of project state needed to render the export. The Worker
 /// receives this as a structured-clone of the live `ProjectSummary`,
@@ -202,7 +203,9 @@ export type ExportEvent =
   /// Encode + mux complete; the temp file is fully written on the main side.
   /// `perf` carries aggregate decode/timing counters for the E2E harness.
   | { type: "done"; perf?: ExportPerf }
-  | { type: "error"; message: string }
+  /// `fault`: the export fault the Worker classified (a source that would not
+  /// open, an image that did not load), read back as an `ExportFaultError`.
+  | { type: "error"; message: string; fault?: ExportFault }
   /// Asks the page to open a native export decode session; answered by
   /// `nd:openResult` with the same `reqId`. No frame and no per-frame message
   /// of the session passes the page.

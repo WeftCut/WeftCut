@@ -195,8 +195,10 @@ const RULES: { [K in ExportFaultKind]: KindRule<K> } = {
   MediaUnavailable: {
     refusal: 'invalid_request', job: 'export_failed',
     cause: f => `${f.media.map(m => `media ${named(m)} is ${m.state === 'missing' ? 'missing' : 'changed on disk'}${m.path ? ` at ${m.path}` : ''}`).join('; ')}${f.layer_ids.length ? `; clip(s) ${list(f.layer_ids)} in the range use it` : ''}, so nothing was exported`,
-    next: () => 'call import_media with the original file\'s path (the same bytes relink the item), or ask the user where the file went; then call start_export with a new request_id',
-    options: () => [{ action: 'call', tool: 'import_media', change: ['paths'] }, { action: 'ask_user', about: 'where the file went' }, AGAIN],
+    next: f => `call import_media with the original file (the same bytes relink the item); or import the replacement and call update_layer_params with patch { kind, media_id } on each of clip(s) ${list(f.layer_ids)}; or ask the user where the file went; then call start_export with a new request_id`,
+    options: f => [{ action: 'call', tool: 'import_media', change: ['paths'] },
+      { action: 'call', tool: 'update_layer_params', change: ['patch'], layer_ids: f.layer_ids },
+      { action: 'ask_user', about: 'where the file went' }, AGAIN],
     detail: (t, f) => t('export.fault.media_unavailable', { labels: f.media.map(m => m.label).join(t('export.list_separator')) }),
   },
   MediaUnreadable: {
@@ -204,11 +206,12 @@ const RULES: { [K in ExportFaultKind]: KindRule<K> } = {
     cause: f => `media ${f.media.map(named).join(', ')} could not be ${READ_WORDS[f.stage]} for the export`,
     next: f => {
       const paths = f.media.map(m => m.path).filter((p): p is string => !!p)
-      return `call import_media with the same file${paths.length ? ` (${list(paths)})` : ''} to build it again; if it still fails, ask the user to replace the file; then call start_export with a new request_id`
+      return `call import_media with the same file${paths.length ? ` (${list(paths)})` : ''} to build it again; if it still fails, import a replacement and call update_layer_params with patch { kind, media_id } on each clip that uses it, or ask the user to replace the file; then call start_export with a new request_id`
     },
     options: f => {
       const paths = f.media.map(m => m.path)
       return [paths.every((p): p is string => !!p) ? { action: 'call', tool: 'import_media', args: { paths } } : { action: 'call', tool: 'import_media', change: ['paths'] },
+        { action: 'call', tool: 'update_layer_params', change: ['layer_id', 'patch'] },
         { action: 'ask_user', about: 'replacing the file' }, AGAIN]
     },
     detail: (t, f) => t('export.failed_prepare', { labels: f.media.map(m => m.label).join(t('export.list_separator')) }),

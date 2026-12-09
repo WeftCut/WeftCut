@@ -5,14 +5,15 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import type { TsActorHost } from './state/ts-actor-host';
-import { rootComposition, type Project } from './state/model';
+import { rootComposition, type Layer, type Project } from './state/model';
+import { mediaLabel } from './state/summary';
 import type { UnavailableMotif } from '../shared/motifs/projectMotifs';
 import { snapFrameRound } from './state/snap';
 import { enterClock, rootAt, ROOT_CLOCK, type CompositionClock } from '../renderer/render/compositionClock';
 import { resolveExportRequest, resolveExportOptions, EXPORT_COMPATIBILITY, ExportValidationError } from '../shared/exportValidation';
 import { exportTerminal, exportWire, type ExportCanceller, type ExportJob, type ExportRun } from '../shared/exportJob';
 import { QUIT_EXPORT_DRAIN_MS } from '../shared/tuning';
-import { decodeExportFault, faultJobCode, faultMessage, faultOptions, isExportFault, type ExportFault, type FaultEncoder } from '../shared/exportFault';
+import { decodeExportFault, faultJobCode, faultMessage, faultOptions, isExportFault, type ExportFault, type FaultEncoder, type FaultOf } from '../shared/exportFault';
 import { describeFault } from './mcp/faultText';
 
 /** Rendered stills: JPEG bytes per time, or one labelled sheet of them. */
@@ -91,12 +92,11 @@ function exportQueued(value: unknown): NonNullable<ExportJob['queued']> {
   return { reason, holders };
 }
 
-/** The Motifs an export of `range` draws: those of the enabled layers on
+/** Every leaf layer an export of `range` reaches: the enabled layers on
  *  enabled tracks whose root-time placement overlaps `range`, entering each
  *  Group through its own window and clock as the renderer's walk does
  *  (`forEachLayerInTime`, which `renderer/render/exportBake.ts` bakes from). */
-export function exportedMotifIds(p: Pick<Project, 'compositions' | 'root_id'>, range: { startUs: number; endUs: number }): Set<string> {
-  const ids = new Set<string>();
+function forEachExportedLayer(p: Pick<Project, 'compositions' | 'root_id'>, range: { startUs: number; endUs: number }, visit: (layer: Layer) => void): void {
   // Validation refuses a reference cycle, so the walk ends; a Group placed twice
   // is entered once per placement, each through its own window.
   const walk = (compositionId: string, clock: CompositionClock, windowStartUs: number, windowEndUs: number) => {
@@ -107,13 +107,57 @@ export function exportedMotifIds(p: Pick<Project, 'compositions' | 'root_id'>, r
         const startUs = Math.max(rootAt(clock, layer.t_start_us), windowStartUs);
         const endUs = Math.min(rootAt(clock, layer.t_end_us), windowEndUs);
         if (startUs >= endUs || endUs <= range.startUs || startUs >= range.endUs) continue;
-        if (layer.params.kind === 'Motif') ids.add(layer.params.motif_id);
-        else if (layer.params.kind === 'CompositionRef') walk(layer.params.composition, enterClock(clock, layer), startUs, endUs);
+        if (layer.params.kind === 'CompositionRef') walk(layer.params.composition, enterClock(clock, layer), startUs, endUs);
+        else visit(layer);
       }
     }
   };
   walk(p.root_id, ROOT_CLOCK, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY);
+}
+
+/** The Motifs an export of `range` draws. */
+export function exportedMotifIds(p: Pick<Project, 'compositions' | 'root_id'>, range: { startUs: number; endUs: number }): Set<string> {
+  const ids = new Set<string>();
+  forEachExportedLayer(p, range, layer => { if (layer.params.kind === 'Motif') ids.add(layer.params.motif_id); });
   return ids;
+}
+
+/** The media items an export of `range` reads, each with the layers reading
+ *  it: with video, the video and image layers it draws; with audio, the Audio
+ *  layers the mix hears. The mix's rule (`audible_audio_layers` in
+ *  native/src/audio/mix.rs): a muted layer is silent, a muted role is silent,
+ *  and while any role is soloed only the soloed roles play. */
+export function exportedMedia(p: Pick<Project, 'compositions' | 'root_id' | 'audio_roles'>, range: { startUs: number; endUs: number }, streams: { video: boolean; audio: boolean }): Map<string, string[]> {
+  const soloing = Object.values(p.audio_roles).some(r => r.solo);
+  const heard = (role: string) => { const r = p.audio_roles[role]; return !r?.muted && (!soloing || r?.solo === true); };
+  const used = new Map<string, string[]>();
+  forEachExportedLayer(p, range, layer => {
+    const q = layer.params;
+    if (q.kind !== 'VideoClip' && q.kind !== 'ImageOverlay' && q.kind !== 'Audio') return;
+    const reads = q.kind === 'Audio' ? streams.audio && !q.mute && heard(q.role) : streams.video;
+    if (reads) used.set(q.media, [...(used.get(q.media) ?? []), layer.id]);
+  });
+  return used;
+}
+
+/** The media the export of `range` reads whose file is missing, or no longer
+ *  holds the bytes the item records (ADR 0153), each settled as a reader of
+ *  the bytes settles it (`poolFiles.settle`). An export never decodes another
+ *  file in its place, a derivative included. */
+async function unavailableMedia(h: TsActorHost, settings: ExportSettings, range: { startUs: number; endUs: number }): Promise<FaultOf<'MediaUnavailable'> | null> {
+  const files = h.poolFiles;
+  if (!files) return null;
+  const p = h.actor.snapshot();
+  const used = [...exportedMedia(p, range, { video: settings.includeVideo, audio: settings.includeAudio })]
+    .flatMap(([id, layerIds]) => { const item = p.media_pool[id]; return item ? [{ item, layerIds }] : []; });
+  const states = await Promise.all(used.map(u => files.settle(u.item)));
+  const gone = used.flatMap((u, i) => { const state = states[i]!; return state === 'present' ? [] : [{ ...u, state }]; });
+  if (!gone.length) return null;
+  return {
+    error: 'MediaUnavailable',
+    media: gone.map(({ item, state }) => ({ media_id: item.id, label: mediaLabel(item), path: item.path_abs, state })),
+    layer_ids: gone.flatMap(g => g.layerIds),
+  };
 }
 
 /** The project's Motifs that cannot render and that the export of `range`
@@ -377,6 +421,8 @@ export class ExportJobs {
     if (motifs.length) {
       throw exportFaultError({ error: 'MotifUnavailable', motif_ids: motifs.map(m => m.motif_id), motifs });
     }
+    const media = await unavailableMedia(h, resolved.settings, resolved.range);
+    if (media) throw exportFaultError(media);
     let destination: string;
     if (a.output_path === undefined) {
       const dir = path.join(h.openedProject()!.dir, 'output');

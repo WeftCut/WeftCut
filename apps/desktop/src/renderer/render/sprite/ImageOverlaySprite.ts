@@ -48,6 +48,9 @@ export class ImageOverlaySprite implements StageableSprite {
   private boundIndex = -1;
   /// Reject async binds after dispose.
   private disposed = false;
+  /// Why the last load drew nothing, or null. Preview leaves the layer blank;
+  /// export reads this and fails (`CompositionNode.preloadImages`).
+  loadFailure: string | null = null;
 
   constructor(init: ImageOverlaySpriteInit) {
     this.layerId = init.layerId;
@@ -71,6 +74,7 @@ export class ImageOverlaySprite implements StageableSprite {
   /// unsupported type / decode error falls back to a one-shot bitmap. Idempotent.
   async loadFromAsset(assetUrl: string): Promise<void> {
     if (this.anim || this.texture || this.disposed) return;
+    this.loadFailure = null;
     const key = `${this.mediaId}@${this.maxWidth}x${this.maxHeight}`;
     try {
       const anim = await sharedAnimatedImageCache.acquire(
@@ -93,6 +97,7 @@ export class ImageOverlaySprite implements StageableSprite {
     try {
       const res = await fetch(assetUrl);
       if (!res.ok) {
+        this.loadFailure = `the file could not be read (HTTP ${res.status})`;
         // eslint-disable-next-line no-console
         console.error(`[weftcut/pixi] ImageOverlay ${this.layerId}: fetch ${assetUrl} → ${res.status}`);
         return;
@@ -105,6 +110,7 @@ export class ImageOverlaySprite implements StageableSprite {
       }
       this.bindBitmap(bitmap);
     } catch (e) {
+      this.loadFailure = e instanceof Error ? e.message : String(e);
       // eslint-disable-next-line no-console
       console.error(`[weftcut/pixi] ImageOverlay ${this.layerId}: load failed`, e);
     }

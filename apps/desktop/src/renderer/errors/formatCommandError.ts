@@ -376,6 +376,10 @@ const COMMAND_COPY: { [C in CommandCode]: Spec<CommandOf<C>> } = {
   EffectIndexOutOfRange: { tier: "generic" },
   EffectKindNotApplicable: { tier: "generic" },
   AudioEffectParamStatic: { tier: "generic" },
+  // Raised only by the MCP repoint (`update_layer_params { media_id }`); no UI
+  // gesture sends one.
+  MediaKindMismatch: { tier: "generic" },
+  SourceTooShort: { tier: "generic" },
   FpsLockedByContent: {
     tier: "curated",
     key: "errors.fps_locked_by_content",

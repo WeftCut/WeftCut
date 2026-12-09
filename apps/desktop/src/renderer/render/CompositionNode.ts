@@ -70,6 +70,7 @@ import { effectsFor } from "./effects/effectsFor";
 import { selectActiveTransitions } from "./transitions/activeTransitions";
 import { TransitionNodeManager } from "./transitions/TransitionNodes";
 import { STAGE, stageAdd, stageNow } from "./perf/stageTimers";
+import type { ImageLoadFailure } from "./exportMediaFaults";
 import { judgeFrameSelection } from "./underrunTracker";
 import {
   childFrame,
@@ -575,15 +576,7 @@ export class CompositionNode {
       if (!livingLayerIds.has(layerId)) this.evictClip(layerId, c);
     }
     for (const [layerId, i] of this.images) {
-      if (!livingLayerIds.has(layerId)) {
-        i.sprite.dispose();
-        i.effects.dispose();
-        this.images.delete(layerId);
-        // Delete + undo restores the same layer id; a reservation left behind
-        // here is exactly the stale completion ensureImage's identity check
-        // defends against — clean it at the source too.
-        this.imageLoadPromises.delete(layerId);
-      }
+      if (!livingLayerIds.has(layerId)) this.evictImage(layerId, i);
     }
     for (const [layerId, c] of this.colors) {
       if (!livingLayerIds.has(layerId)) {
@@ -653,15 +646,8 @@ export class CompositionNode {
     // Stale-size RTs are destroyed as they come back (see TransitionRtPool).
     this.transitionNodes?.setSize(width, height);
     // Evict image sprites so the next composite re-creates them at the new
-    // cap; same dispose pair the per-frame sweep uses. The load reservation
-    // goes with the sprite it belongs to — a survivor here would let a stale
-    // completion delete the re-created sprite's entry (see ensureImage).
-    for (const [layerId, i] of this.images) {
-      i.sprite.dispose();
-      i.effects.dispose();
-      this.images.delete(layerId);
-      this.imageLoadPromises.delete(layerId);
-    }
+    // cap.
+    for (const [layerId, i] of this.images) this.evictImage(layerId, i);
   }
 
   // ============================================================
@@ -1187,7 +1173,13 @@ export class CompositionNode {
     if (layer.params.kind !== "VideoClip") return null;
     const host = this.host;
     const key = this.keyFor(layer.id);
-    const existing = this.clips.get(layer.id);
+    let existing = this.clips.get(layer.id);
+    // A repoint (`update_layer_params { media_id }`) keeps the layer id: what
+    // was built for the old item, colour and start included, goes with it.
+    if (existing && existing.mediaId !== layer.params.media_id) {
+      this.evictClip(layer.id, existing);
+      existing = undefined;
+    }
     // The cached `source` may be a disposed handle — the pool's idle sweep
     // reclaims any clip the playhead isn't feeding (see `SourceDecoderPool`).
     // Fall through and re-acquire when it is.
@@ -1644,11 +1636,23 @@ export class CompositionNode {
   // ImageOverlay
   // ============================================================
 
+  /// The sprite goes with its load reservation: delete + undo restores the same
+  /// layer id, and a reservation left behind is exactly the stale completion
+  /// ensureImage's identity check defends against.
+  private evictImage(layerId: string, image: ActiveImage): void {
+    image.sprite.dispose();
+    image.effects.dispose();
+    this.images.delete(layerId);
+    this.imageLoadPromises.delete(layerId);
+  }
+
   private ensureImage(layer: LayerSummary): ActiveImage | null {
     if (layer.params.kind !== "ImageOverlay") return null;
-    const existing = this.images.get(layer.id);
-    if (existing) return existing;
     const mediaId = layer.params.media_id;
+    const existing = this.images.get(layer.id);
+    if (existing?.mediaId === mediaId) return existing;
+    // A repoint keeps the layer id; the old item's sprite and its load go.
+    if (existing) this.evictImage(layer.id, existing);
     const url = this.host.originalAssetUrl(mediaId);
     if (!url) {
       // eslint-disable-next-line no-console
@@ -1693,24 +1697,31 @@ export class CompositionNode {
   /// by the export Worker before the frame loop so that animated GIF frames
   /// are available before compositing begins (ensureImage fires loadFromAsset
   /// as fire-and-forget; without this wait the decoder races the frame loop
-  /// and all frames composite as transparent).
-  async preloadImages(): Promise<void> {
-    const pending: Promise<void>[] = [];
+  /// and all frames composite as transparent). Answers every image that
+  /// failed to load, whatever its time: which of them matter is the export's
+  /// range to decide (`failedImagesFault`).
+  async preloadImages(): Promise<ImageLoadFailure[]> {
+    const pending: Promise<ImageLoadFailure[]>[] = [];
     for (const track of this.composition.tracks) {
       for (const layer of track.layers) {
         if (layer.params.kind === "ImageOverlay") {
           // Force-create sprites for any not yet ensured (the sweep would do
           // this lazily, but we want the load promises in flight immediately).
-          this.ensureImage(layer);
-          const p = this.imageLoadPromises.get(layer.id);
-          if (p) pending.push(p);
+          const image = this.ensureImage(layer);
+          const failure = { layerId: layer.id, mediaId: layer.params.media_id };
+          if (!image) {
+            pending.push(Promise.resolve([{ ...failure, reason: "the app has no address for its file" }]));
+            continue;
+          }
+          const p = this.imageLoadPromises.get(layer.id) ?? Promise.resolve();
+          pending.push(p.then(() => image.sprite.loadFailure === null ? [] : [{ ...failure, reason: image.sprite.loadFailure }]));
         } else if (layer.params.kind === "CompositionRef") {
           const ref = this.ensureCompositionRef(layer);
           if (ref) pending.push(ref.sprite.node.preloadImages());
         }
       }
     }
-    if (pending.length > 0) await Promise.all(pending);
+    return (await Promise.all(pending)).flat();
   }
 
   private updateImage(

@@ -892,7 +892,19 @@ layer's edges and play in preview and export alike,
 normalized source rect, `null` resets; `src_in_us` on VideoClip, Audio, Motif
 and Group is a **slip** — the window moves at its length, the span stays —
 and there is no `src_out_us`: a window's length is changed by `trim_layer`, its
-rate by `retime_layers`), `trim_layer`, `restack_layer` (anchored
+rate by `retime_layers`; `media_id` on VideoClip, ImageOverlay and Audio
+**repoints** the layer at another pool item, keeping its transform, effects,
+keyframes, retime and role, and moves the members of its link that play the
+same old item with it, answered in `siblings: [{ layer_id, media_id, … }]`;
+a member on another item stays. One undo takes the whole repoint back. It
+refuses, writing nothing, an item the layer or a moving partner cannot play
+(`MediaKindMismatch`: an Audio layer takes an audio item or a video item with
+sound), an item shorter than a source window (`SourceTooShort`, never
+clamped; an un-retimed Audio window already past its old item needs only a
+new item at least as long), a locked partner (`LinkLockedMember`), and the
+item the layer already plays; a refusal about a partner names its `link_id`
+and the `update_link { remove_layer_ids }` that repoints the layer alone,
+ADR 0192), `trim_layer`, `restack_layer` (anchored
 z-reorder, [features.md](features.md#track-placement)), `split_layer` (an array of cuts, one atomic edit),
 `auto_split_by_shot` (the cached shot scan at `analyze_clip`'s defaults) — both
 split link partners in lockstep and answer `siblings: [{ layer_id, segments }]`
@@ -1160,7 +1172,16 @@ layer uses it). A stale `expected_revision` on any of them refuses
 `RevisionConflict` with `current_revision`. A Motif that cannot render is
 named in `project://session` (`motifs: {missing, invalid, untrusted}`), and
 `start_export` refuses `MotifUnavailable` with its `motif_ids` while a layer
-uses one.
+uses one. It refuses `MediaUnavailable` the same way, before a job exists,
+while the export reads a media item whose original file is `missing` or
+`changed` (`project://media`): a video or image layer drawn in the range
+when video is exported, or an audio layer heard in it when audio is,
+Groups included. It names each item (`media[]` of `{ media_id, label, path,
+state }`) and the `layer_ids` using them, and its options are `import_media`
+of the original file (the same bytes relink the item) or a repoint of those
+layers with `update_layer_params { patch: { kind, media_id } }`. An item that
+is missing outside the range, or only in a muted or unplayed stream, does not
+stop the export.
 
 **A Motif runs only when trusted on this machine (ADR 0174, ADR 0182).** Every
 Motif of a project whose folder the user trusts runs. In any other project, a
@@ -1323,11 +1344,11 @@ Export jobs are application-session jobs shared with the UI (ADR 0111).
   terminal; there are no progress notifications. A failed job's `error`
   carries its kind, an export fault variant (ADR 0192: `NoMaterial`,
   `RendererCannotDraw`, `EncoderUnavailable`, `EncoderFailed`,
-  `MotifUnavailable`, `MotifFrameFailed`, `MediaUnreadable`,
-  `AudioEffectFailed`, `DestinationRefused`, `DiskFull`, `ResourceBusy`
-  with `holders`, …, else `ExportFailed`), with its ids and data (an
-  `EncoderFailed` names its `encoder`: `{ engine, name, hardware }`, and a
-  hardware one offers `settings.hw_accel: "software"`); an English `message`
+  `MotifUnavailable`, `MotifFrameFailed`, `MediaUnavailable`,
+  `MediaUnreadable`, `AudioEffectFailed`, `DestinationRefused`, `DiskFull`,
+  `ResourceBusy` with `holders`, …, else `ExportFailed`), with its ids and
+  data (an `EncoderFailed` names its `encoder`: `{ engine, name, hardware }`,
+  and a hardware one offers `settings.hw_accel: "software"`); an English `message`
   naming the cause, its subjects and every option; `options[]`, which for
   a failed job always include a new `request_id`; and `detail`, the lower
   layer's own words, for reading only. `code` keeps the job's code
@@ -1517,7 +1538,8 @@ lives only in `structuredContent`.
   Export refusals map the job service's codes onto variants
   (`exportRefusal`, `main/mcp/exportTools.ts`); an unknown argument names the
   key and the export tool that takes it. A refusal that is an export fault
-  (`MotifUnavailable`) carries the same fields as a failed job's `error`.
+  (`MotifUnavailable`, `MediaUnavailable`) carries the same fields as a
+  failed job's `error`.
   Main writes a job's `error` once (`recordError`, `main/exportJobs.ts`)
   from the fault the failure point reported: `message` is English whatever
   the UI language, and the raw text, without the wrapper, is `detail`.
