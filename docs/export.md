@@ -199,6 +199,18 @@ encoder** set to **Software** on the Video tab; when only finishing can be
 retried, the retry hint replaces that suggestion. Anything else gets the
 generic hint.
 
+When a hardware encoder failed (`EncoderFailed` with `encoder.hardware`,
+under `hw_accel: auto`, at any stage, `stalled` included), the panel also
+offers **Retry with software encoding** (ADR 0192 §4). It starts one new job
+through `export_job_start { from_job_id, settings: { hwAccel: "software" } }`:
+the failed job's settings, range, path and overwrite consent on the software
+encoder, and the panel follows that job. It retries this export only: nothing
+is written to `export.json` or a preset, and the next `auto` export probes
+hardware again, since the failed encode withdrew its cached choice and a
+software request resolves its own cache key. A software, WebCodecs or
+unknown encoder, `EncoderUnavailable`, `DiskFull` and a finishing retry never
+show it.
+
 The agent reads the same fault in the job's `error`, written by main
 (`recordError`, `main/exportJobs.ts`): an English `message` whatever the
 UI language, and `options[]` naming the calls that fix it
@@ -226,7 +238,8 @@ frozen while a job is active or awaiting retry (ADR 0111).
   settings, path, file name, extension, `on_conflict: fail` collision and a
   folder the app cannot write or publish into are refused before a job
   exists; `get_export_status` answers `{ job }` (the named, else
-  active, else most recent job). Records survive reconnects, not app
+  active, else most recent job). `start_export { from_job_id }` reruns a
+  finished job with overrides, the agent's way to the software retry. Records survive reconnects, not app
   restart. Agents must report the completed
   `output_path`. MCP settings are per-job overrides; MCP never falls back from
   native to WebCodecs.
@@ -275,4 +288,5 @@ new values or both. Names are capped at
 Gates: [`conformance.md`](conformance.md). Export-specific specs under
 `apps/desktop/e2e/electron/`: `export_codecs`, `export_eos_tail`,
 `export-finalization-retry`, `export-resource-admission`,
-`export-stalled-encoder`, `export-quit`, `export-presets`, `mcp-export`.
+`export-stalled-encoder`, `export-software-retry`, `export-quit`,
+`export-presets`, `mcp-export`.

@@ -19,7 +19,7 @@ import i18n from "../i18n";
 import { ExportPanel, failedState, type ExportState } from "./ExportPanel";
 import { DEFAULT_EXPORT_SETTINGS } from "../../shared/exportSettings";
 import { decodeExportFault, faultDetail, type ExportFault } from "../../shared/exportFault";
-import { ALL_EXPORT_FAULTS } from "../../shared/testing/exportFaults";
+import { ALL_EXPORT_FAULTS, EXPORT_FAULT_FIXTURES } from "../../shared/testing/exportFaults";
 
 /// The panel's state for a failure whose lower layer said `raw`, as a
 /// runner catch site reports it, in the current language.
@@ -239,5 +239,58 @@ describe("ExportPanel resource refusal", () => {
     render(<ExportPanel state={failure(over)} onClose={vi.fn()} onOpenSettings={vi.fn()} />);
     expect(screen.getByRole("alert").textContent).toMatch(/aren't enough resources available to finish exporting/);
     expect(actions().getByRole("button", { name: "Open settings" })).toBeTruthy();
+  });
+});
+
+// "Retry with software encoding" (ADR 0192 §4): only where software is the
+// one encoder left to try, and it reruns the failed job itself.
+describe("ExportPanel software retry", () => {
+  const [HARDWARE, , HARDWARE_STALLED] = EXPORT_FAULT_FIXTURES.EncoderFailed;
+  const RETRY = "Retry with software encoding";
+  /// The panel of job `hw`, failed (or in `state`) with `fault` under `hwAccel`.
+  const failedJob = (fault: ExportFault, hwAccel: "auto" | "software" = "auto", state: "failed" | "rendering" = "failed"): Extract<ExportState, { kind: "error" }> => ({
+    ...failedState(i18n.t, fault),
+    job: { job_id: "hw", state, filename: "final.mp4", output_path: OUTPUT, settings: { ...DEFAULT_EXPORT_SETTINGS, hwAccel },
+      range: { startUs: 0, endUs: 6_000_000 }, agent: false },
+  });
+
+  it.each(["start", "encode", "finish", "stalled"] as const)("offers it for a hardware encoder that failed at %s under auto; a click reruns that job once", async (stage) => {
+    const onRetrySoftware = vi.fn(async (_jobId: string) => {});
+    render(<ExportPanel state={failedJob({ ...HARDWARE!, stage })} onClose={vi.fn()} onRetrySoftware={onRetrySoftware} />);
+    await userEvent.click(actions().getByRole("button", { name: RETRY }));
+    expect(onRetrySoftware).toHaveBeenCalledExactlyOnceWith("hw");
+    // The panel keeps its look: the generic or stall headline, details folded.
+    expect(screen.getByRole("alert").textContent).toMatch(stage === "stalled" ? /encoder stopped responding/ : /Check the technical details/);
+    expect(document.querySelector(".export-error-details")?.hasAttribute("open")).toBe(false);
+  });
+
+  it("keeps the stall hint beside the button that carries it out", () => {
+    render(<ExportPanel state={failedJob(HARDWARE_STALLED!)} onClose={vi.fn()} onRetrySoftware={vi.fn()} />);
+    expect(screen.getByText(/set Video encoder to Software on the Video tab/)).toBeTruthy();
+    expect(actions().getByRole("button", { name: RETRY })).toBeTruthy();
+  });
+
+  it("is named in zh-CN too", async () => {
+    await i18n.changeLanguage("zh-CN");
+    render(<ExportPanel state={failedJob(HARDWARE!)} onClose={vi.fn()} onRetrySoftware={vi.fn()} />);
+    expect(actions().getByRole("button", { name: "使用软件编码重试" })).toBeTruthy();
+  });
+
+  it("never offers it where software is not what is left: every other fault, WebCodecs, a software setting, a job still running, a finishing retry", () => {
+    const others = ALL_EXPORT_FAULTS.filter(f => !(f.error === "EncoderFailed" && f.encoder?.hardware));
+    expect(others.map(f => f.error)).toEqual(expect.arrayContaining(["DiskFull", "EncoderUnavailable", "EncoderFailed"]));
+    const cases: Array<[string, ExportState]> = [
+      ...others.map((f): [string, ExportState] => [JSON.stringify(f).slice(0, 80), failedJob(f)]),
+      ["WebCodecs", failedJob({ ...HARDWARE!, encoder: { engine: "webcodecs", name: null, hardware: null } })],
+      ["hw_accel software", failedJob(HARDWARE!, "software")],
+      ["still rendering", failedJob(HARDWARE!, "auto", "rendering")],
+      ["finishing retry", { ...failedJob(HARDWARE!), onRetry: vi.fn(async () => {}), onDiscard: vi.fn(async () => {}) }],
+      ["no job", failedState(i18n.t, HARDWARE!)],
+    ];
+    for (const [label, state] of cases) {
+      const { unmount } = render(<ExportPanel state={state} onClose={vi.fn()} onRetrySoftware={vi.fn()} />);
+      expect(screen.queryByRole("button", { name: RETRY }), label).toBeNull();
+      unmount();
+    }
   });
 });

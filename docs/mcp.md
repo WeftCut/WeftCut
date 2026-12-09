@@ -1337,7 +1337,16 @@ Export jobs are application-session jobs shared with the UI (ADR 0111).
   `InvalidArgument`, `DestinationRefused` with its `reason`, else
   `OutputUnavailable`; a full disk there is `DiskFull`, `invalid_request`);
   a refused `request_id` is not
-  recorded, so the same id runs once the cause is fixed. `get_export_status`
+  recorded, so the same id runs once the cause is fixed. `from_job_id`
+  reruns a finished job (completed, failed or cancelled) of the open project:
+  its resolved settings, range, `output_path` and conflict policy are the
+  base, and `preset_id`, `settings`, `range`, `output_path` and `on_conflict`
+  sent with it override them. It needs a new `request_id`; a UI job's
+  `overwrite` reruns as `fail`, so rerunning a completed job onto its own file
+  refuses `PathExists` unless `on_conflict: rename`; a job's experimental
+  10-bit opt-in carries over. An unknown job is `ExportJobNotFound`; a job of
+  another project, or one that failed before its settings resolved, is
+  `InvalidArgument`; a running one is the active export (`ExportBusy`). `get_export_status`
   answers `{ job }`: the job named, else the active one, else the most recent;
   `null` only before any job ran. `wait_s` (≤ 60) blocks until that job's
   `state` changes (progress does not wake it) and answers at once when it is
@@ -1348,7 +1357,8 @@ Export jobs are application-session jobs shared with the UI (ADR 0111).
   `MediaUnreadable`, `AudioEffectFailed`, `DestinationRefused`, `DiskFull`,
   `ResourceBusy` with `holders`, …, else `ExportFailed`), with its ids and
   data (an `EncoderFailed` names its `encoder`: `{ engine, name, hardware }`,
-  and a hardware one offers `settings.hw_accel: "software"`); an English `message`
+  and a hardware one offers `start_export { from_job_id, settings: { hw_accel:
+  "software" } }`, that job again on the CPU); an English `message`
   naming the cause, its subjects and every option; `options[]`, which for
   a failed job always include a new `request_id`; and `detail`, the lower
   layer's own words, for reading only. `code` keeps the job's code

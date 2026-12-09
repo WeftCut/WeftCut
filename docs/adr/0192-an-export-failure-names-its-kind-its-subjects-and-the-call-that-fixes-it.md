@@ -223,7 +223,10 @@ own options: it holds the export until one of them ends it.
 job's resolved settings, range, `output_path` and conflict policy. `preset_id`
 and `settings` overlay it, and a new `request_id` is required. An agent
 re-running a UI job that was allowed to `overwrite` gets `fail`, because MCP
-never overwrites. It is one optional field on an existing tool. Without it,
+never overwrites. The named job is a completed, failed or cancelled job of
+the open project whose settings resolved; `range`, `output_path` and
+`on_conflict` sent with it override too, and its experimental 10-bit opt-in
+carries over. It is one optional field on an existing tool. Without it,
 the agent copies a whole resolved settings object back and can get one field
 wrong.
 

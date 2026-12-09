@@ -1860,6 +1860,7 @@ const zhCN: Resources = {
     finalize_sink: "正在保存已编码的视频…",
     finalize_audio: "正在渲染音频…",
     retry_finalize: "重试完成导出",
+    retry_software: "使用软件编码重试",
     discard_pending: "放弃导出",
     retry_hint: "可重试完成导出，无需重新编码。关闭项目或放弃导出将删除临时文件。",
     finalize_mux: "正在写出文件…",

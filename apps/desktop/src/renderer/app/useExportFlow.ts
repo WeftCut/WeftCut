@@ -33,6 +33,7 @@ export function useExportFlow(deps: {
   setExportDialogOpen: React.Dispatch<React.SetStateAction<boolean>>;
   runExportWithSettings: (settings: ExportSettings, path: string,
     range?: { startUs: number; endUs: number }, overwrite?: boolean) => Promise<void>;
+  retryInSoftware: (jobId: string) => Promise<void>;
   openRenderPlayPopup: (path: string) => Promise<void>;
   revealExportedFile: (path: string) => void;
 } {
@@ -152,13 +153,22 @@ export function useExportFlow(deps: {
     void controller.mount().catch(error => setExportState(failedState(translationRef.current, decodeExportFault(error))));
     return () => { controllerRef.current = null; void controller.dispose(); };
   }, [deps.proxyStateRef, deps.decodeProbeMemo, exportLog]);
-  const runExportWithSettings = useCallback(async (settings: ExportSettings, path: string, range?: { startUs: number; endUs: number }, overwrite = false) => {
+  // Every UI export starts here, through main's job service; none writes the
+  // project's export settings.
+  const startJob = useCallback(async (request: Record<string, unknown>) => {
     try {
-      const job = await invoke<import('../../shared/exportJob').ExportJob>('export_job_start', { settings, output_path: path, ...(range ? { range } : {}), on_conflict: overwrite ? 'overwrite' : 'fail' });
+      const job = await invoke<import('../../shared/exportJob').ExportJob>('export_job_start', request);
       if (job.state === 'failed') setExportState(failedState(translationRef.current, jobFault(job.error)));
       else if (!['completed', 'cancelled', 'awaiting_retry'].includes(job.state)) await controllerRef.current?.waitUntilSettled(job.job_id);
     } catch (e) { setExportState(failedState(translationRef.current, decodeExportFault(e))); }
   }, []);
+  const runExportWithSettings = useCallback((settings: ExportSettings, path: string, range?: { startUs: number; endUs: number }, overwrite = false) =>
+    startJob({ settings, output_path: path, ...(range ? { range } : {}), on_conflict: overwrite ? 'overwrite' : 'fail' }), [startJob]);
+  // "Retry with software encoding" (ADR 0192 §4): the failed job's own
+  // settings, range, path and conflict policy, on the software encoder, for
+  // this export only.
+  const retryInSoftware = useCallback((jobId: string) =>
+    startJob({ from_job_id: jobId, settings: { hwAccel: 'software' } }), [startJob]);
 
   // E2E-only: mirror the export phase onto window so a WebDriver diagnostic can
   // see where a hung export is stuck (null → starting → preparing → progress →
@@ -221,6 +231,7 @@ export function useExportFlow(deps: {
     exportDialogOpen,
     setExportDialogOpen,
     runExportWithSettings,
+    retryInSoftware,
     openRenderPlayPopup,
     revealExportedFile,
   };
