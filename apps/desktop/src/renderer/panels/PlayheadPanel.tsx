@@ -3,7 +3,7 @@
 // At-playhead restack drag (grip per visual stack row) and the row context
 // menu (the drag's non-drag equivalent); double-click renames via the
 // recorded Layer label command. Every clip has its own row; linked clips
-// share an accent and chain icon. Unlink commits straight through IPC, with
+// show a chain icon in the link's hue. Unlink commits straight through IPC, with
 // the project:changed bridge refreshing the view. Windowing,
 // filtering, the At-playhead / Nearby split and the drop's / menu's anchor
 // mappings live in `playheadItems.ts` (docs/features.md#track-placement). The
@@ -98,15 +98,14 @@ function rowLabel(
   return layerDisplayName(item.layer, t, groupOrdinals);
 }
 
-/// The link accent, in the hue every member wears on the timeline
-/// (`LayerBlock`'s left border uses the same formula).
+/// The link's hue, which colours the row's chain icon.
 function linkAccent(linkId: string): string {
   return `hsl(${linkHue(linkId)} 75% 60%)`;
 }
 
 export interface PlayheadPanelProps {
   tracks: TrackSummary[];
-  /// `ProjectSummary.links` supplies each clip's association accent and icon.
+  /// `ProjectSummary.links` supplies the linked clips and their chain icon's hue.
   links: LinkSummary[];
   selectedLayerId: string | null;
   fpsNum: number;
@@ -762,14 +761,11 @@ function PlayheadRow({
       onKeyDown={openMenuFromKeyboard}
     >
       {/* Hover / selection / LIVE paint on the ROW, not the inner button —
-          the grip and Go To must sit on the same surface as the content.
-          The link accent is an inset shadow rather than a border so a linked
-          row's content lines up with its unlinked neighbours'. */}
+          the grip and Go To must sit on the same surface as the content. */}
       <div
         className={`playhead-item-row ${isSelected ? "is-selected" : ""} ${
           item.spansPlayhead ? "is-live" : ""
         }`}
-        style={accent ? { boxShadow: `inset 2px 0 0 ${accent}` } : undefined}
       >
         {/* Restack affordance: the row body already
             spends click on select and double-click on rename, so the drag

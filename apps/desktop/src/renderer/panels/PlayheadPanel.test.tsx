@@ -1190,7 +1190,9 @@ describe("PlayheadPanel linked clip rows", () => {
       expect(row.querySelector(".playhead-name-line")!.textContent).toBe(title);
       // No disclosure: nothing on the row expands or collapses.
       expect(row.querySelector("[aria-expanded]")).toBeNull();
-      expect(row.querySelector<HTMLElement>(".playhead-item-row")!.style.boxShadow).toContain("inset 2px 0 0");
+      // The link's hue is on the icon alone: the row draws no bar.
+      expect(icon.style.color).not.toBe("");
+      expect(row.querySelector<HTMLElement>(".playhead-item-row")!.style.boxShadow).toBe("");
     }
     expect(screen.getByTitle("Wash").closest("li")!.querySelector(".playhead-link-indicator")).toBeNull();
     expect(screen.queryByLabelText("Drag to restack Cam audio")).toBeNull();
