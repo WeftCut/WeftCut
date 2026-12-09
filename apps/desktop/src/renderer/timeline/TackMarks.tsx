@@ -58,7 +58,7 @@ interface EndDrag {
 function TackDraftRange({ compositionId, pointer, dpr }: { compositionId: string | null; pointer: TackPointerSource; dpr: number }) {
   const place = useTackComposeStore((s) => (s.place !== null && s.place.compositionId === compositionId ? s.place : null));
   const armed = useTackDragArmed();
-  // An `N` drag drawing a new range for this draft: the draft's range would
+  // An `N` drag drawing the range of a draft to replace this one: this range would
   // stack its translucent fill on the new one's, so only the new one is drawn.
   const repicking = useTackComposeStore((s) => s.preview !== null && s.preview.compositionId === compositionId && s.preview.span !== null);
   const [drag, setDrag] = useState<EndDrag | null>(null);

@@ -54,9 +54,11 @@ would have to override each of those.
   the user covers the cards it interrupts.
 - **The new-tack prompt is its first consumer.** The draft (place and words)
   lives in `tackCompose`. The timeline keeps the drawn range on screen as the
-  card's anchor until the draft is sent or dropped. Picking the range again with
-  `N` moves the draft and keeps its words. Its two ends are also moved one at a
-  time: typed as timecodes in the card, or dragged by the lines at the range's
+  card's anchor until the draft is sent or dropped. One draft exists at a
+  time: `N` with a draft open starts a new one when its range is drawn, and the
+  old one goes, words and all; Escape before then keeps the old one. (`N` first
+  moved the draft and kept its words, when that was the only way to change its
+  range.) Its two ends are moved one at a time: typed as timecodes in the card, or dragged by the lines at the range's
   ends, from the ruler down; the ruler stays the playhead's. A grip over a clip
   edge takes that edge's trim while the draft is open; a grip in the ruler
   only was tried first and left too little to grab. Moving an end is not a new pick: a detached

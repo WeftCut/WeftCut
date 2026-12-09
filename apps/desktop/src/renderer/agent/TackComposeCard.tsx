@@ -26,7 +26,8 @@ function selectWhenListed(id: string): void {
 
 /// The user's new tack (ADR 0185) as a card beside the range it will cover
 /// (ADR 0191): the editor stays usable while it is open, so the user can play
-/// the range or pick it again (`N`) without losing what they wrote. Rendered by
+/// the range or move its ends without losing what they wrote; `N` again starts
+/// a new draft in its place. Rendered by
 /// App so the command works with every panel closed. Escape and ✕ drop the
 /// draft. On success the tack is focused in the Tacks tab, where its
 /// conversation goes on. The range's two ends are typed here as timecodes or

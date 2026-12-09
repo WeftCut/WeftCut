@@ -31,7 +31,7 @@ interface TackComposeState {
   /** Counts the times the keyboard went back to the draft's words after the
    *  user worked an end on the timeline, which took the focus there. */
   toWords: number
-  /** The draft's words. Kept when the place is picked again, dropped with the draft. */
+  /** The draft's words. Kept while its ends move, dropped with the draft. */
   text: string
   dragArmed: boolean
   preview: TackDragPreview | null
@@ -61,10 +61,13 @@ export function setTackDragPreview(preview: TackDragPreview | null): void {
 export const useTackDragPreview = (compositionId: string | null): TackDragPreview | null =>
   useTackComposeStore((s) => (s.preview !== null && s.preview.compositionId === compositionId ? s.preview : null))
 
-/** The draft at a place the user picked; ends the drag that picked it. A draft
- *  already open moves there with its words: picking again is re-aiming. */
+/** A new draft at a place the user picked; ends the drag that picked it. One
+ *  draft at a time: an open one is dropped, words and all. Its range is not
+ *  re-picked but moved by its ends (`setTackComposeEnd`, the grips), so a
+ *  pick is always a new tack. Only a finished pick drops it: an `N` given up
+ *  with Escape leaves the open draft as it was. */
 export function openTackComposeAt(place: TackPlace): void {
-  useTackComposeStore.setState((s) => ({ place, pick: s.pick + 1, dragArmed: false, preview: null }))
+  useTackComposeStore.setState((s) => ({ place, pick: s.pick + 1, text: '', dragArmed: false, preview: null }))
 }
 
 /** The draft's range with its ends at `aUs` and `bUs`, in either order; one
@@ -111,7 +114,7 @@ export function newTackPlace(): TackPlace | null {
 
 export function openTackCompose(): void {
   const place = newTackPlace()
-  if (place) useTackComposeStore.setState((s) => ({ place, pick: s.pick + 1 }))
+  if (place) useTackComposeStore.setState((s) => ({ place, pick: s.pick + 1, text: '' }))
 }
 
 export function setTackComposeText(text: string): void {

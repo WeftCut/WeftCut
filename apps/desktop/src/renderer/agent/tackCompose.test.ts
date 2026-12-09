@@ -36,12 +36,15 @@ describe('the new-tack draft', () => {
   const place = (tUs: number) => ({ compositionId: ROOT_ID, tUs, endTUs: null })
   beforeEach(() => useTackComposeStore.setState({ place: null, text: '', dragArmed: false, anchor: null }))
 
-  it('keeps its words when its place is picked again, and drops them with the draft', () => {
+  it('is one at a time: a new pick drops the open draft, words and all; moving its ends keeps them', () => {
     openTackComposeAt(place(1 * S))
     setTackComposeText('tighten this')
+    setTackComposeRange(1 * S, 2 * S)
+    expect(useTackComposeStore.getState().text).toBe('tighten this')
     openTackComposeAt(place(3 * S))
-    expect(useTackComposeStore.getState()).toMatchObject({ place: place(3 * S), text: 'tighten this' })
+    expect(useTackComposeStore.getState()).toMatchObject({ place: place(3 * S), text: '' })
 
+    setTackComposeText('and this')
     closeTackCompose()
     openTackComposeAt(place(1 * S))
     expect(useTackComposeStore.getState().text).toBe('')

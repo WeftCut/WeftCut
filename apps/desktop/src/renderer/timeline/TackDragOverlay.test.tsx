@@ -271,6 +271,22 @@ describe("the draft range's ends", () => {
     expect(screen.getAllByTestId("timeline-tack-draft-edge")).toHaveLength(2);
   });
 
+  it("stay with their words when N is given up before a new range is drawn, and go when one is", () => {
+    drawn();
+    act(() => useTackComposeStore.setState({ text: "hold it" }));
+    setup();
+    act(() => armTackDrag());
+    fireEvent.pointerDown(layer()!, { button: 0, clientX: atSec(4), pointerId: 1 });
+    fireEvent.pointerMove(layer()!, { clientX: atSec(6), pointerId: 1 });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useTackComposeStore.getState()).toMatchObject({ place: { tUs: 1 * S, endTUs: 3 * S }, text: "hold it" });
+    act(() => armTackDrag());
+    fireEvent.pointerDown(layer()!, { button: 0, clientX: atSec(4), pointerId: 2 });
+    fireEvent.pointerMove(layer()!, { clientX: atSec(6), pointerId: 2 });
+    fireEvent.pointerUp(layer()!, { clientX: atSec(6), pointerId: 2 });
+    expect(useTackComposeStore.getState()).toMatchObject({ place: { tUs: 4 * S, endTUs: 6 * S }, text: "" });
+  });
+
   it("take the pointer from the ruler down, leaving the ruler to the playhead, and not while N is armed", () => {
     drawn();
     setup();
