@@ -260,9 +260,12 @@
   overflow-wrap: anywhere;
 }
 
-.export-failure {
-  padding-left: calc(12 * var(--ui-px));
-  border-left: calc(2 * var(--ui-px)) solid var(--warning);
+/* The failure wears the shared warning callout (.settings-warn); the body's
+   gap spaces it, so its own margin goes. Compound selector on purpose:
+   export.css is imported before settings.css, so a lone .export-failure
+   loses the margin to .settings-warn. */
+.settings-warn.export-failure {
+  margin: 0;
 }
 
 .export-error-details {

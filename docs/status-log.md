@@ -258,7 +258,7 @@ already says what it is has no title.
   listed or everything is dismissed. Its accessible name states the severity
   ("Needs attention: warning"). The same bell sits in agent mode's titlebar.
 - Modes are not badges: a switch the user is in shows on its own control (the
-  link override on its Quick Actions toggle and the dimmed link accents).
+  link override on its Quick Actions toggle and the dimmed link glyphs).
 - A visually hidden `aria-live="polite"` region announces errors with the
   unseen count, and the turn to failing saves (once per turn; its log row is a
   `Warn`).

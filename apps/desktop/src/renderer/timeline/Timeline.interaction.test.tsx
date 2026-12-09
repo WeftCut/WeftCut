@@ -4507,11 +4507,42 @@ describe("Timeline link chrome", () => {
     vi.useRealTimers();
   });
 
-  it("a linked clip carries its link id and, when wide enough for its full label, the chain glyph", () => {
+  it("a linked clip carries its link id and the chain glyph", () => {
     renderTimeline({ tracks: [linkedTrack], links: [link] });
     const first = blockOf("Clip A");
     expect(first.getAttribute("data-link-id")).toBe(link.id);
     expect(first.querySelector('[data-testid="link-glyph"]')).not.toBeNull();
+  });
+
+  it("marks a link with the chain glyph alone, on every member wide enough to hold it", () => {
+    const m = UI_METRICS.timeline;
+    // One member too narrow for the glyph, then one inside each wider tier,
+    // placed end to end so each keeps its own width.
+    const widthsPx = [
+      (m.layerSliverMax + m.layerLinkGlyphMin) / 2,
+      (m.layerLinkGlyphMin + m.layerLabelMin) / 2,
+      (m.layerLabelMin + m.layerFullLabelMin) / 2,
+      m.layerFullLabelMin * 2,
+    ];
+    let startUs = 0;
+    const members = widthsPx.map((px, i) => {
+      const endUs = startUs + Math.round((px / DEFAULT_PX_PER_SEC) * 1_000_000);
+      const member: LayerSummary = { ...layer, id: `tier-${i}`, label: `Tier ${i}`, t_start_us: startUs, t_end_us: endUs };
+      startUs = endUs;
+      return member;
+    });
+    const { container } = renderTimeline({
+      tracks: [{ ...track, layers: members }],
+      links: [{ id: "link-tiers", layer_ids: members.map((x) => x.id) }],
+    });
+    const glyphs = members.map((x) => {
+      const block = container.querySelector<HTMLElement>(`[data-layer-id="${x.id}"]`)!;
+      // No edge in the link's hue: the glyph is the one mark a link makes.
+      expect(block.style.borderLeftWidth).toBe("");
+      expect(block.style.borderLeftColor).toBe("");
+      return block.querySelector('[data-testid="link-glyph"]') !== null;
+    });
+    expect(glyphs).toEqual([false, true, true, true]);
   });
 
   it("an unlinked clip carries neither the id nor the glyph", () => {

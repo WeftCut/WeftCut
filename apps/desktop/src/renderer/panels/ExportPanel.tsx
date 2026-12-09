@@ -176,7 +176,7 @@ export function ExportPanel({
           </section>
         )}
         {!cancelling && state.kind === "error" && (
-          <div className="export-failure" role="alert">
+          <div className="settings-warn export-failure" role="alert">
             <p className="export-progress-status">{resourceError ? t(resourceMessage) : stalled ? t("export.encoder_stalled")
               : t(retryable ? "export.retry_hint" : "export.failure_hint")}</p>
             {resourceError && retryable && <p className="export-progress-detail">{t("export.retry_hint")}</p>}

@@ -75,6 +75,8 @@ export interface ClipDetail {
   /// Width of each trim zone at the chip's edges; 0 when the chip is too
   /// narrow to trim.
   trimEdgePx: number;
+  /// The link's chain glyph, on a linked chip.
+  linkGlyph: boolean;
   /// The (shortened) label, and the corner badges, which need the same room.
   label: boolean;
   fullAffordances: boolean;
@@ -85,6 +87,7 @@ export function clipDetail(widthPx: number, uiScale: number): ClipDetail {
   return {
     sliver: widthPx < m.layerSliverMax * uiScale,
     trimEdgePx: widthPx >= m.layerTrimMin * uiScale ? m.trimEdgeZone * uiScale : 0,
+    linkGlyph: widthPx >= m.layerLinkGlyphMin * uiScale,
     label: widthPx >= m.layerLabelMin * uiScale,
     fullAffordances: widthPx > m.layerFullLabelMin * uiScale,
   };

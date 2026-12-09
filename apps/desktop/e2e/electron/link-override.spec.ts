@@ -94,13 +94,14 @@ test.describe("link override", () => {
       await expect(toggle).toHaveAttribute("aria-pressed", "false");
       await clickCentre(page, videoClip);
       expect(await selectedLayerIds(page)).toEqual(pair);
-      const accentOn = await videoClip.evaluate((el) => getComputedStyle(el).borderLeftColor);
+      const glyph = videoClip.getByTestId("link-glyph");
+      const accentOn = await glyph.evaluate((el) => getComputedStyle(el).color);
 
       await page.keyboard.press("Alt+Shift+G");
       await expect(toggle).toHaveAttribute("aria-pressed", "true");
-      // The canvas says so too: the accent dims (its colour changes) while on.
+      // The canvas says so too: the chain glyph dims (its colour changes) while on.
       await expect
-        .poll(() => videoClip.evaluate((el) => getComputedStyle(el).borderLeftColor))
+        .poll(() => glyph.evaluate((el) => getComputedStyle(el).color))
         .not.toBe(accentOn);
 
       // Plain click, one member.
