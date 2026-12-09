@@ -9,11 +9,7 @@ import { registerTackDraftAnchor, useTackComposeStore, useTackDragPreview, type 
 import { RULER_HEIGHT_PX, timeMarkBoxPx, timeRangeBoxPx, timeRangeEdgesPx } from "./geometry";
 import { useDevicePixelRatio } from "./hooks/useDprVersion";
 import { SNAP_TARGET_COLOR } from "./TimelineSnapGuide";
-
-/// Match `TimelineBladeMark`: the flag stays inside the ruler's label band
-/// above its bottom 8 px ticks, hung from a stem on the mark's x.
-const FLAG_TOP_PX = 1;
-const FLAG_HEIGHT_PX = 11;
+import { TIME_MARK_FLAG_TOP_PX, TimeMarkFlag } from "./TimeMarkFlag";
 
 export interface TackMarksProps {
   /// The composition this Panel shows; null only before a project is open.
@@ -123,7 +119,7 @@ function TackDragMarks({ preview, pxPerSec, fpsNum, fpsDen, dpr }: {
             data-testid="timeline-tack-drag-anchor"
             aria-hidden="true"
             className="absolute"
-            style={{ top: FLAG_TOP_PX, bottom: 0, ...edges.from, backgroundColor: "var(--tack)" }}
+            style={{ top: TIME_MARK_FLAG_TOP_PX, bottom: 0, ...edges.from, backgroundColor: "var(--tack)" }}
           />
         </>
       )}
@@ -134,21 +130,14 @@ function TackDragMarks({ preview, pxPerSec, fpsNum, fpsDen, dpr }: {
           aria-hidden="true"
           className="absolute"
           style={{
-            top: FLAG_TOP_PX,
+            top: TIME_MARK_FLAG_TOP_PX,
             left: flag.left,
             width: flag.width,
-            ...(flag.toFoot ? { bottom: 0 } : { height: RULER_HEIGHT_PX - FLAG_TOP_PX }),
+            ...(flag.toFoot ? { bottom: 0 } : { height: RULER_HEIGHT_PX - TIME_MARK_FLAG_TOP_PX }),
             backgroundColor: flagColor,
           }}
         >
-          <div
-            className={`absolute top-0 flex items-center whitespace-nowrap border bg-black/80 px-1 font-mono text-[length:var(--font-size-micro)] font-medium leading-none text-teal-100 shadow-[0_1px_5px_rgba(0,0,0,0.45)] ${
-              flag.flip ? "right-full rounded-l-sm border-r-0" : "left-full rounded-r-sm border-l-0"
-            }`}
-            style={{ height: FLAG_HEIGHT_PX, borderColor: flagBorder }}
-          >
-            {flag.label}
-          </div>
+          <TimeMarkFlag label={flag.label} flip={flag.flip} borderColor={flagBorder} textClassName="text-teal-100" />
         </div>
       )}
     </>

@@ -2,15 +2,11 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { RULER_HEIGHT_PX, timeMarkBoxPx } from "./geometry";
 import { useDevicePixelRatio } from "./hooks/useDprVersion";
 import { SNAP_TARGET_COLOR } from "./TimelineSnapGuide";
+import { TIME_MARK_FLAG_TOP_PX, TimeMarkFlag } from "./TimeMarkFlag";
 
 const BLADE_COLOR = "#fcd34d";
 /// Room the flag needs before it flips to the mark's left side.
 const FLAG_FLIP_PX = 96;
-/// The flag keeps to the ruler's label band: the ruler's ticks rise up to 8 px
-/// from its bottom edge (`TimelineRuler`), and stay readable around the cut.
-/// Its stem crosses that band to the line, as one more tick in the mark's colour.
-const FLAG_TOP_PX = 1;
-const FLAG_HEIGHT_PX = 11;
 
 /** One cut clip's rows, in the mark's own coordinates. */
 interface CutSpan {
@@ -95,16 +91,11 @@ export function TimelineBladeMark({
             boxShadow: `0 0 0 0.5px rgba(0,0,0,0.65), 0 0 8px ${color}8c`,
           }} />
       ))}
+      {/* The stem crosses the ruler's label band to the line, as one more tick
+          in the mark's colour. */}
       <div data-testid="timeline-blade-flag" className="absolute inset-x-0"
-        style={{ top: FLAG_TOP_PX - RULER_HEIGHT_PX, height: RULER_HEIGHT_PX - FLAG_TOP_PX, backgroundColor: color }}>
-        <div
-          className={`absolute top-0 flex items-center whitespace-nowrap border bg-black/80 px-1 font-mono text-[length:var(--font-size-micro)] font-medium leading-none text-amber-100 shadow-[0_1px_5px_rgba(0,0,0,0.45)] ${
-            flip ? "right-full rounded-l-sm border-r-0" : "left-full rounded-r-sm border-l-0"
-          }`}
-          style={{ height: FLAG_HEIGHT_PX, borderColor: `${color}80` }}
-        >
-          {label}
-        </div>
+        style={{ top: TIME_MARK_FLAG_TOP_PX - RULER_HEIGHT_PX, height: RULER_HEIGHT_PX - TIME_MARK_FLAG_TOP_PX, backgroundColor: color }}>
+        <TimeMarkFlag label={label} flip={flip} borderColor={`${color}80`} textClassName="text-amber-100" />
       </div>
     </div>
   );
