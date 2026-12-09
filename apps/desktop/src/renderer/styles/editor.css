@@ -272,6 +272,13 @@
 .tack-drag-range {
   background: color-mix(in srgb, var(--tack) 18%, transparent);
 }
+/* The new-tack card's range: its two ends as timecode fields (agent/TackComposeCard.tsx). */
+.tack-compose-range {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+  color: var(--muted-foreground);
+}
 
 /* Review lane chips (ADR 0115, timeline/ReviewLane.tsx). Opaque: the fill is
    the tack hue mixed into the lane's own surface, not laid over it at an

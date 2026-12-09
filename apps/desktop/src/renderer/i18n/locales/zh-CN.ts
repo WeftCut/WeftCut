@@ -1510,8 +1510,9 @@ const zhCN: Resources = {
     reply_send: "发送",
     compose: {
       title: "新建批注",
-      at_point: "位于 {{time}}",
-      at_range: "范围 {{time}}",
+      range: "范围",
+      start: "开始",
+      end: "结束",
       placeholder: "这里要怎么改？",
       hint: "代理在你让它查看批注时才会读取，例如说“看一下我的批注”。",
       confirm: "添加批注",

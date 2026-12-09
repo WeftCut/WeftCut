@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 const created = vi.hoisted(() => ({ id: null as string | null, calls: 0 }));
 vi.mock("./tackActions", () => ({
@@ -11,7 +12,7 @@ vi.mock("./tackActions", () => ({
 }));
 
 import { TackComposeCard } from "./TackComposeCard";
-import { openTackComposeAt, useTackComposeStore } from "./tackCompose";
+import { openTackComposeAt, setTackComposeRange, useTackComposeStore } from "./tackCompose";
 
 const place = { compositionId: "comp", tUs: 1_000_000, endTUs: 2_000_000 };
 const text = () => screen.getByTestId("tack-compose-text") as HTMLTextAreaElement;
@@ -27,7 +28,7 @@ function renderCard() {
 
 describe("TackComposeCard", () => {
   beforeEach(() => {
-    useTackComposeStore.setState({ place: null, text: "", dragArmed: false, anchor: null });
+    useTackComposeStore.setState({ place: null, pick: 0, text: "", dragArmed: false, anchor: null });
     created.id = null;
     created.calls = 0;
   });
@@ -49,6 +50,49 @@ describe("TackComposeCard", () => {
     timeline.focus();
     fireEvent.keyDown(timeline, { key: "Escape" });
     expect(useTackComposeStore.getState()).toMatchObject({ place, text: "too long" });
+  });
+
+  it("types each end of the range as a timecode; the range moves, the card and the words stay", async () => {
+    openTackComposeAt(place);
+    renderCard();
+    fireEvent.change(text(), { target: { value: "too long" } });
+    const pick = useTackComposeStore.getState().pick;
+    const fields = (end: "start" | "end") => within(screen.getByTestId(`tack-compose-${end}`));
+    expect(fields("start").getByLabelText("seconds")).toHaveProperty("value", "01");
+    expect(fields("end").getByLabelText("seconds")).toHaveProperty("value", "02");
+
+    await userEvent.click(fields("end").getByLabelText("seconds"));
+    await userEvent.keyboard("05");
+    // Tab on to the start: the end commits, the keyboard stays where it went.
+    await userEvent.click(fields("start").getByLabelText("frames"));
+    expect(useTackComposeStore.getState().place).toEqual({ ...place, endTUs: 5_000_000 });
+    expect(document.activeElement).toBe(fields("start").getByLabelText("frames"));
+    await userEvent.keyboard("15");
+    await userEvent.click(text());
+    expect(useTackComposeStore.getState()).toMatchObject({ place: { ...place, tUs: 1_500_000, endTUs: 5_000_000 }, pick, text: "too long" });
+    expect(document.activeElement).toBe(text());
+  });
+
+  it("keeps an end dragged on the timeline while its field held the focus untouched", async () => {
+    openTackComposeAt(place);
+    renderCard();
+    const end = within(screen.getByTestId("tack-compose-end"));
+    await userEvent.click(end.getByLabelText("seconds"));
+    act(() => setTackComposeRange(1_000_000, 4_000_000));
+    await userEvent.click(text());
+    expect(useTackComposeStore.getState().place).toEqual({ ...place, endTUs: 4_000_000 });
+    expect(end.getByLabelText("seconds")).toHaveProperty("value", "04");
+  });
+
+  it("reverts a field on Escape in it, and keeps the draft", async () => {
+    openTackComposeAt(place);
+    renderCard();
+    const end = within(screen.getByTestId("tack-compose-end"));
+    await userEvent.click(end.getByLabelText("seconds"));
+    await userEvent.keyboard("07{Escape}");
+    expect(useTackComposeStore.getState().place).toEqual(place);
+    expect(screen.getByTestId("tack-compose")).toBeTruthy();
+    expect(end.getByLabelText("seconds")).toHaveProperty("value", "02");
   });
 
   it("drops the draft, words and all, on Escape inside it", () => {

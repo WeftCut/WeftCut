@@ -5,12 +5,8 @@
 // the pointer only: what the pointer points at goes to `tackCompose` as the
 // drag preview, and `TackMarks` draws it among the Time marks. Esc or a right
 // press puts the timeline back.
-import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
 
-import type { LinkSummary, TrackSummary } from "../ipc";
-import { snapFrameRound } from "../frames";
-import { modKeyHeld } from "../platform";
-import { playheadClockUs } from "../state/playheadProjection";
 import {
   disarmTackDrag,
   openTackComposeAt,
@@ -19,7 +15,7 @@ import {
   useTackDragPreview,
   type TackDragPreview,
 } from "../agent/tackCompose";
-import { resolveTimelineTimeSnap } from "./snapping";
+import { tackTimeAt, type TackPointerSource } from "./tackPointerTime";
 
 /// Pointer travel below which a press is a click on one frame — the marquee's
 /// threshold (`useMarqueeAnchor.ts`), so the two gestures arm alike.
@@ -28,26 +24,16 @@ const ARM_TRAVEL_PX = 3;
 const SINGLE_FLAG_FLIP_PX = 96;
 const RANGE_FLAG_FLIP_PX = 168;
 
-export interface TackDragOverlayProps {
+export interface TackDragOverlayProps extends TackPointerSource {
   /// The composition this Panel shows; null only before a project is open.
   compositionId: string | null;
-  /// `timeline-canvas`: x = 0 is t = 0 on this Panel's axis.
-  canvasRef: RefObject<HTMLElement | null>;
   /// Left inset matching the sticky header column on `timeline-shell`.
   headerColPx?: number;
-  pxPerSec: number;
-  fpsNum: number;
-  fpsDen: number;
-  snapTracks: readonly TrackSummary[];
-  links: readonly LinkSummary[];
-  linkByLayerId: ReadonlyMap<string, string>;
-  snapEnabled: boolean;
-  snapStrengthPx: number;
 }
 
 export function TackDragOverlay(props: TackDragOverlayProps) {
   const armed = useTackDragArmed();
-  const { compositionId, canvasRef, headerColPx = 0, pxPerSec, fpsNum, fpsDen } = props;
+  const { compositionId, headerColPx = 0 } = props;
   const preview = useTackDragPreview(compositionId);
   const span = preview?.span ?? null;
   const startX = useRef(0);
@@ -75,24 +61,7 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
     return rect.width > 0 && e.clientX - rect.left > rect.width - thresholdPx;
   };
 
-  const resolveAt = (e: ReactPointerEvent): { timeUs: number; snapped: boolean } | null => {
-    const canvas = canvasRef.current;
-    if (canvas === null || !(pxPerSec > 0)) return null;
-    const rawUs = Math.max(0, Math.round(((e.clientX - canvas.getBoundingClientRect().left) / pxPerSec) * 1_000_000));
-    const res = resolveTimelineTimeSnap({
-      timeUs: snapFrameRound(rawUs, fpsNum, fpsDen),
-      visibleTracks: props.snapTracks,
-      links: props.links,
-      linkByLayerId: props.linkByLayerId,
-      currentTimeUs: playheadClockUs(compositionId),
-      fpsNum,
-      fpsDen,
-      pxPerSec,
-      enabled: props.snapEnabled && !modKeyHeld(e),
-      strengthPx: props.snapStrengthPx,
-    });
-    return { timeUs: res.timeUs, snapped: res.boundaryUs !== null };
-  };
+  const resolveAt = (e: ReactPointerEvent) => tackTimeAt(props, compositionId, e);
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     e.preventDefault();

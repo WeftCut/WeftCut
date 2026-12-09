@@ -1,24 +1,40 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 
 import { TackDragOverlay } from "./TackDragOverlay";
 import { TackMarks } from "./TackMarks";
-import { armTackDrag, disarmTackDrag, useTackComposeStore } from "../agent/tackCompose";
+import { RULER_HEIGHT_PX } from "./geometry";
+import type { TackPointerSource } from "./tackPointerTime";
+import { armTackDrag, disarmTackDrag, openTackComposeAt, useTackComposeStore } from "../agent/tackCompose";
 
 const S = 1_000_000;
 // 100 px per second on a 30 fps axis, canvas starting at client x = 50.
 const LEFT = 50;
 const PX_PER_SEC = 100;
 
-function setup() {
+/// A clip from 2 s to 4 s, for the snap cases.
+const CLIP_TRACKS = [{
+  id: "t1",
+  name: "V1",
+  role: null,
+  transient: true,
+  muted: false,
+  locked: false,
+  layers: [{ id: "l1", t_start_us: 2 * S, t_end_us: 4 * S, label: null, enabled: true, locked: false, color_hint: "", params: { kind: "Color", color: { r: 0, g: 0, b: 0, a: 255 } }, effects: [] }],
+}] as never;
+
+function setup(snap: Partial<TackPointerSource> = {}) {
   const canvasRef = createRef<HTMLDivElement>();
+  const pointer: TackPointerSource = {
+    canvasRef, pxPerSec: PX_PER_SEC, fpsNum: 30, fpsDen: 1,
+    snapTracks: [], links: [], linkByLayerId: new Map(), snapEnabled: false, snapStrengthPx: 8, ...snap,
+  };
   render(
     <div ref={canvasRef}>
-      <TackDragOverlay compositionId="comp" canvasRef={canvasRef} pxPerSec={PX_PER_SEC} fpsNum={30} fpsDen={1}
-        snapTracks={[]} links={[]} linkByLayerId={new Map()} snapEnabled={false} snapStrengthPx={8} />
-      <TackMarks compositionId="comp" pxPerSec={PX_PER_SEC} fpsNum={30} fpsDen={1} />
+      <TackDragOverlay compositionId="comp" {...pointer} />
+      <TackMarks compositionId="comp" {...pointer} />
     </div>,
   );
   canvasRef.current!.getBoundingClientRect = () => ({ left: LEFT, top: 0, right: 2000, bottom: 200, width: 1950, height: 200, x: LEFT, y: 0, toJSON: () => ({}) });
@@ -108,24 +124,7 @@ describe("TackDragOverlay", () => {
 
   it("marks the vertical guide and ruler flag as snapped when landing on a clip edge", () => {
     armTackDrag();
-    const canvasRef = createRef<HTMLDivElement>();
-    const snapTracks = [{
-      id: "t1",
-      name: "V1",
-      role: null,
-      transient: true,
-      muted: false,
-      locked: false,
-      layers: [{ id: "l1", t_start_us: 2 * S, t_end_us: 4 * S, label: null, enabled: true, locked: false, color_hint: "", params: { kind: "Color", color: { r: 0, g: 0, b: 0, a: 255 } }, effects: [] }],
-    }] as never;
-    render(
-      <div ref={canvasRef}>
-        <TackDragOverlay compositionId="comp" canvasRef={canvasRef} pxPerSec={PX_PER_SEC} fpsNum={30} fpsDen={1}
-          snapTracks={snapTracks} links={[]} linkByLayerId={new Map()} snapEnabled={true} snapStrengthPx={8} />
-        <TackMarks compositionId="comp" pxPerSec={PX_PER_SEC} fpsNum={30} fpsDen={1} />
-      </div>,
-    );
-    canvasRef.current!.getBoundingClientRect = () => ({ left: LEFT, top: 0, right: 2000, bottom: 200, width: 1950, height: 200, x: LEFT, y: 0, toJSON: () => ({}) });
+    setup({ snapTracks: CLIP_TRACKS, snapEnabled: true });
     fireEvent.pointerMove(layer()!, { clientX: atSec(2) + 3 });
     expect(screen.getByTestId("timeline-tack-drag-guide").getAttribute("data-snapped")).toBe("true");
     expect(screen.getByTestId("timeline-tack-drag-flag").getAttribute("data-snapped")).toBe("true");
@@ -140,6 +139,90 @@ describe("TackDragOverlay", () => {
     act(() => armTackDrag());
     fireEvent.pointerDown(layer()!, { button: 2, clientX: atSec(2), pointerId: 1 });
     expect(useTackComposeStore.getState()).toMatchObject({ place: null, dragArmed: false });
+    act(() => disarmTackDrag());
+  });
+});
+
+describe("the draft range's ends", () => {
+  beforeEach(() => useTackComposeStore.setState({ place: null, pick: 0, text: "", dragArmed: false, preview: null, anchor: null }));
+  afterEach(cleanup);
+
+  const grip = (end: "start" | "end") =>
+    screen.getAllByTestId("timeline-tack-draft-grip").find((el) => el.dataset.end === end)!;
+  const placeNow = () => useTackComposeStore.getState().place;
+  const drawn = () => {
+    openTackComposeAt({ compositionId: "comp", tUs: 1 * S, endTUs: 3 * S });
+    return useTackComposeStore.getState().pick;
+  };
+
+  it("move one end each, the other staying, and the card's pick with them", () => {
+    const pick = drawn();
+    setup();
+    fireEvent.pointerDown(grip("end"), { button: 0, clientX: atSec(3), pointerId: 1 });
+    fireEvent.pointerMove(grip("end"), { clientX: atSec(4.5), pointerId: 1 });
+    expect(placeNow()).toMatchObject({ tUs: 1 * S, endTUs: 4.5 * S });
+    fireEvent.pointerUp(grip("end"), { clientX: atSec(4.5), pointerId: 1 });
+    // The start dragged past the end: the end stays, and the two swap names.
+    fireEvent.pointerDown(grip("start"), { button: 0, clientX: atSec(1), pointerId: 2 });
+    fireEvent.pointerMove(grip("start"), { clientX: atSec(6), pointerId: 2 });
+    fireEvent.pointerUp(grip("start"), { clientX: atSec(6), pointerId: 2 });
+    expect(placeNow()).toMatchObject({ compositionId: "comp", tUs: 4.5 * S, endTUs: 6 * S });
+    expect(useTackComposeStore.getState().pick).toBe(pick);
+  });
+
+  it("make a point of a range when one end meets the other, and pull a point open again", () => {
+    drawn();
+    setup();
+    fireEvent.pointerDown(grip("end"), { button: 0, clientX: atSec(3), pointerId: 1 });
+    fireEvent.pointerMove(grip("end"), { clientX: atSec(1), pointerId: 1 });
+    fireEvent.pointerUp(grip("end"), { clientX: atSec(1), pointerId: 1 });
+    expect(placeNow()).toMatchObject({ tUs: 1 * S, endTUs: null });
+    fireEvent.pointerDown(grip("end"), { button: 0, clientX: atSec(1), pointerId: 2 });
+    fireEvent.pointerMove(grip("end"), { clientX: atSec(0.5), pointerId: 2 });
+    fireEvent.pointerUp(grip("end"), { clientX: atSec(0.5), pointerId: 2 });
+    expect(placeNow()).toMatchObject({ tUs: 0.5 * S, endTUs: 1 * S });
+  });
+
+  it("snap the moving end to a clip edge in reach, and show it in the snap colour", () => {
+    drawn();
+    setup({ snapTracks: CLIP_TRACKS, snapEnabled: true });
+    fireEvent.pointerDown(grip("end"), { button: 0, clientX: atSec(3), pointerId: 1 });
+    fireEvent.pointerMove(grip("end"), { clientX: atSec(4) + 3, pointerId: 1 });
+    expect(placeNow()).toMatchObject({ tUs: 1 * S, endTUs: 4 * S });
+    const edges = screen.getAllByTestId("timeline-tack-draft-edge");
+    expect(edges.map((el) => el.dataset.snapped ?? null)).toEqual([null, "true"]);
+    fireEvent.pointerUp(grip("end"), { clientX: atSec(4) + 3, pointerId: 1 });
+    expect(screen.getAllByTestId("timeline-tack-draft-edge").some((el) => el.dataset.snapped)).toBe(false);
+  });
+
+  it("put the range back on Escape mid-drag, and keep the draft", () => {
+    drawn();
+    setup();
+    fireEvent.pointerDown(grip("start"), { button: 0, clientX: atSec(1), pointerId: 1 });
+    fireEvent.pointerMove(grip("start"), { clientX: atSec(2), pointerId: 1 });
+    // Taken before anything under the window reads it: the card would drop
+    // the draft on it.
+    const seen = vi.fn();
+    document.body.addEventListener("keydown", seen);
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    act(() => { document.body.dispatchEvent(escape); });
+    document.body.removeEventListener("keydown", seen);
+    expect(seen).not.toHaveBeenCalled();
+    expect(placeNow()).toMatchObject({ tUs: 1 * S, endTUs: 3 * S });
+    // The drag is over: the pointer moving on changes nothing.
+    fireEvent.pointerMove(grip("start"), { clientX: atSec(2.5), pointerId: 1 });
+    expect(placeNow()).toMatchObject({ tUs: 1 * S, endTUs: 3 * S });
+  });
+
+  it("take the pointer in the ruler only, and not while N is armed", () => {
+    drawn();
+    setup();
+    for (const end of ["start", "end"] as const) {
+      expect(grip(end).style.top).toBe("0px");
+      expect(grip(end).style.height).toBe(`${RULER_HEIGHT_PX}px`);
+    }
+    act(() => armTackDrag());
+    expect(screen.queryAllByTestId("timeline-tack-draft-grip")).toEqual([]);
     act(() => disarmTackDrag());
   });
 });

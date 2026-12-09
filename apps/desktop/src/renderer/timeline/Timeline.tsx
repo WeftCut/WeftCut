@@ -127,6 +127,7 @@ import { ForeignDragGhost } from "./ForeignDragGhost";
 import { MarqueeOverlay } from "./MarqueeOverlay";
 import { TackDragOverlay } from "./TackDragOverlay";
 import { TackMarks } from "./TackMarks";
+import type { TackPointerSource } from "./tackPointerTime";
 import { beginGroupRename, beginLayerRename } from "./renameStore";
 import {
   MarqueeAnchorContext,
@@ -543,6 +544,12 @@ export const Timeline = memo(function Timeline({
     () => orderedTracks.map(({ track }) => track),
     [orderedTracks],
   );
+  // How a pointer on this Panel reads as a time for a tack's range: the `N`
+  // drag and the draft's ends snap alike.
+  const tackPointer: TackPointerSource = {
+    canvasRef, pxPerSec, fpsNum, fpsDen, snapTracks: visibleSnapTracks, links, linkByLayerId,
+    snapEnabled: tailSnapEnabled, snapStrengthPx: tailSnapStrengthPx,
+  };
   // Each link's anchor member and what it draws there. Built from the RENDERED
   // lanes, so the hidden-member count follows the display filter and the
   // inline reveal with no rule of its own.
@@ -2095,24 +2102,11 @@ export const Timeline = memo(function Timeline({
               </div>
             </div>
           </div>
-          <TackDragOverlay
-            compositionId={compositionId ?? rootCompositionId}
-            canvasRef={canvasRef}
-            headerColPx={headerColPx}
-            pxPerSec={pxPerSec}
-            fpsNum={fpsNum}
-            fpsDen={fpsDen}
-            snapTracks={visibleSnapTracks}
-            links={links}
-            linkByLayerId={linkByLayerId}
-            snapEnabled={tailSnapEnabled}
-            snapStrengthPx={tailSnapStrengthPx}
-          />
+          <TackDragOverlay compositionId={compositionId ?? rootCompositionId} headerColPx={headerColPx} {...tackPointer} />
           {/* Paint order: a tack's range under the playhead, as a span it covers;
               the transient marks over the playhead they may sit on. */}
           <TimeMarkOverlay>
-            <TackMarks compositionId={compositionId ?? rootCompositionId}
-              pxPerSec={pxPerSec} fpsNum={fpsNum} fpsDen={fpsDen} />
+            <TackMarks compositionId={compositionId ?? rootCompositionId} {...tackPointer} />
             <TimelinePlayhead compositionId={compositionId} anchorFrame={anchorFrame}
               pxPerSec={pxPerSec} fpsNum={fpsNum} fpsDen={fpsDen} visible={visible} />
             <TimelineSnapGuide compositionId={compositionId} pxPerSec={pxPerSec} />

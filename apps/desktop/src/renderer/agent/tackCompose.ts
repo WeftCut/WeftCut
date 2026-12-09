@@ -24,6 +24,10 @@ export interface TackDragPreview {
 
 interface TackComposeState {
   place: TackPlace | null
+  /** Counts the times the user picked a place (`N`, the New tack command).
+   *  Moving an end of the range keeps it, so the card stays where the user put
+   *  it and the keyboard stays in the field being typed in. */
+  pick: number
   /** The draft's words. Kept when the place is picked again, dropped with the draft. */
   text: string
   dragArmed: boolean
@@ -33,7 +37,7 @@ interface TackComposeState {
   anchor: Element | null
 }
 
-export const useTackComposeStore = create<TackComposeState>(() => ({ place: null, text: '', dragArmed: false, preview: null, anchor: null }))
+export const useTackComposeStore = create<TackComposeState>(() => ({ place: null, pick: 0, text: '', dragArmed: false, preview: null, anchor: null }))
 
 export const useTackDragArmed = (): boolean => useTackComposeStore((s) => s.dragArmed)
 
@@ -57,7 +61,28 @@ export const useTackDragPreview = (compositionId: string | null): TackDragPrevie
 /** The draft at a place the user picked; ends the drag that picked it. A draft
  *  already open moves there with its words: picking again is re-aiming. */
 export function openTackComposeAt(place: TackPlace): void {
-  useTackComposeStore.setState({ place, dragArmed: false, preview: null })
+  useTackComposeStore.setState((s) => ({ place, pick: s.pick + 1, dragArmed: false, preview: null }))
+}
+
+/** The draft's range with its ends at `aUs` and `bUs`, in either order; one
+ *  time is a point. Not a new pick: the draft keeps its card and its words. */
+export function setTackComposeRange(aUs: number, bUs: number): void {
+  const place = useTackComposeStore.getState().place
+  if (place === null) return
+  const tUs = Math.max(0, Math.min(aUs, bUs)), hi = Math.max(0, aUs, bUs)
+  const endTUs = hi > tUs ? hi : null
+  if (tUs === place.tUs && endTUs === place.endTUs) return
+  useTackComposeStore.setState({ place: { ...place, tUs, endTUs } })
+}
+
+/** Type one end of the draft's range: the other end stays, and the two are
+ *  put in order. A point has its start and its end at one time; typing its
+ *  start moves the point, typing its end opens a range from it. */
+export function setTackComposeEnd(end: 'start' | 'end', us: number): void {
+  const place = useTackComposeStore.getState().place
+  if (place === null) return
+  if (end === 'start') setTackComposeRange(us, place.endTUs ?? us)
+  else setTackComposeRange(place.tUs, us)
 }
 
 /** Where a new tack goes: the marked range while the open timeline is the
@@ -77,7 +102,7 @@ export function newTackPlace(): TackPlace | null {
 
 export function openTackCompose(): void {
   const place = newTackPlace()
-  if (place) useTackComposeStore.setState({ place })
+  if (place) useTackComposeStore.setState((s) => ({ place, pick: s.pick + 1 }))
 }
 
 export function setTackComposeText(text: string): void {

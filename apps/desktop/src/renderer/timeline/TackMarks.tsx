@@ -1,63 +1,152 @@
 // The tack's Time marks in `TimeMarkOverlay`: what the armed `N` drag points
 // at (`TackDragOverlay` takes the pointer, `tackCompose` carries the preview),
 // and the new-tack draft's range, held until the draft is sent or dropped. The
-// draft card points at that range (`agent/TackComposeCard`). Display only.
-import { useCallback, useRef } from "react";
+// draft card points at that range (`agent/TackComposeCard`). The only parts
+// that take the pointer are the grips on the draft's ends.
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { formatTimecode } from "../frames";
-import { registerTackDraftAnchor, useTackComposeStore, useTackDragPreview, type TackDragPreview } from "../agent/tackCompose";
+import {
+  registerTackDraftAnchor,
+  setTackComposeRange,
+  useTackComposeStore,
+  useTackDragArmed,
+  useTackDragPreview,
+  type TackDragPreview,
+  type TackPlace,
+} from "../agent/tackCompose";
 import { RULER_HEIGHT_PX, timeMarkBoxPx, timeRangeBoxPx, timeRangeEdgesPx } from "./geometry";
 import { useDevicePixelRatio } from "./hooks/useDprVersion";
 import { SNAP_TARGET_COLOR } from "./TimelineSnapGuide";
 import { TIME_MARK_FLAG_TOP_PX, TimeMarkFlag } from "./TimeMarkFlag";
+import { tackTimeAt, type TackPointerSource } from "./tackPointerTime";
 
-export interface TackMarksProps {
+/// How wide a grip on a draft end takes the pointer, centred on the end.
+const GRIP_PX = 8;
+
+export interface TackMarksProps extends TackPointerSource {
   /// The composition this Panel shows; null only before a project is open.
   compositionId: string | null;
-  pxPerSec: number;
-  fpsNum: number;
-  fpsDen: number;
 }
 
-export function TackMarks({ compositionId, pxPerSec, fpsNum, fpsDen }: TackMarksProps) {
+export function TackMarks(props: TackMarksProps) {
+  const { compositionId, pxPerSec, fpsNum, fpsDen } = props;
   const dpr = useDevicePixelRatio();
   const preview = useTackDragPreview(compositionId);
   return (
     <>
-      <TackDraftRange compositionId={compositionId} pxPerSec={pxPerSec} dpr={dpr} />
+      <TackDraftRange compositionId={compositionId} pointer={props} dpr={dpr} />
       {preview !== null && <TackDragMarks preview={preview} pxPerSec={pxPerSec} fpsNum={fpsNum} fpsDen={fpsDen} dpr={dpr} />}
     </>
   );
 }
 
-/** The draft's range: a fill and a line at each end, from the ruler down. */
-function TackDraftRange({ compositionId, pxPerSec, dpr }: { compositionId: string | null; pxPerSec: number; dpr: number }) {
+interface EndDrag {
+  /// The end left where it was, and the one under the pointer.
+  fixedUs: number;
+  movingUs: number;
+  snapped: boolean;
+  /// The place before the press, which Escape puts back.
+  before: TackPlace;
+}
+
+/** The draft's range: a fill and a line at each end, from the ruler's label
+ *  band down, as the `N` drag drew it. The part of each end in the ruler is
+ *  its grip: dragging it moves that end, and the other end stays. The grips
+ *  keep to the ruler, so an end on a clip's edge leaves that edge's trim. */
+function TackDraftRange({ compositionId, pointer, dpr }: { compositionId: string | null; pointer: TackPointerSource; dpr: number }) {
   const place = useTackComposeStore((s) => (s.place !== null && s.place.compositionId === compositionId ? s.place : null));
+  const armed = useTackDragArmed();
+  const [drag, setDrag] = useState<EndDrag | null>(null);
   const unregister = useRef<(() => void) | null>(null);
   const setBand = useCallback((el: HTMLDivElement | null) => {
     unregister.current?.();
     unregister.current = el ? registerTackDraftAnchor(el) : null;
   }, []);
 
+  // Capture phase: Escape puts the range back before the card reads it as
+  // "drop the draft".
+  useEffect(() => {
+    if (drag === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setTackComposeRange(drag.before.tUs, drag.before.endTUs ?? drag.before.tUs);
+      setDrag(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [drag]);
+
   if (place === null) return null;
+  const px = pointer.pxPerSec;
   const endUs = place.endTUs ?? place.tUs;
-  const edges = timeRangeEdgesPx(place.tUs, endUs, pxPerSec, dpr);
+  // While an end moves, it is the range's `to` end, wherever it has crossed to.
+  const edges = drag === null
+    ? timeRangeEdgesPx(place.tUs, endUs, px, dpr)
+    : timeRangeEdgesPx(drag.fixedUs, drag.movingUs, px, dpr);
+  const snapped = drag?.snapped ?? false;
+
+  const press = (end: "start" | "end") => (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    // No text selection or native drag. The press still hands the focus to
+    // the timeline (`useFocusRegions`), as any press on it does.
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setDrag(end === "start"
+      ? { fixedUs: endUs, movingUs: place.tUs, snapped: false, before: place }
+      : { fixedUs: place.tUs, movingUs: endUs, snapped: false, before: place });
+  };
+  const move = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (drag === null) return;
+    const at = tackTimeAt(pointer, place.compositionId, e);
+    if (at === null) return;
+    setDrag({ ...drag, movingUs: at.timeUs, snapped: at.snapped });
+    setTackComposeRange(drag.fixedUs, at.timeUs);
+  };
+  const cancel = () => {
+    if (drag === null) return;
+    setTackComposeRange(drag.before.tUs, drag.before.endTUs ?? drag.before.tUs);
+    setDrag(null);
+  };
+
   return (
     <>
       <div
         ref={setBand}
         data-testid="timeline-tack-draft"
         className="tack-drag-range absolute bottom-0"
-        style={{ top: RULER_HEIGHT_PX, ...timeRangeBoxPx(place.tUs, endUs, pxPerSec, dpr) }}
+        style={{ top: RULER_HEIGHT_PX, ...timeRangeBoxPx(place.tUs, endUs, px, dpr) }}
       />
       {[edges.from, edges.to].map((edge, i) => (
         <div
           key={i}
           data-testid="timeline-tack-draft-edge"
-          className="absolute bottom-0 bg-[var(--tack)]"
-          style={{ top: RULER_HEIGHT_PX, ...edge }}
+          data-snapped={(i === 1 && snapped) || undefined}
+          className="absolute bottom-0"
+          style={{ top: TIME_MARK_FLAG_TOP_PX, ...edge, backgroundColor: i === 1 && snapped ? SNAP_TARGET_COLOR : "var(--tack)" }}
         />
       ))}
+      {/* Off while `N` is armed: a press at an old end picks a new range. A
+          held grip may move off its end; its pointer capture keeps the drag. */}
+      {!armed && (["start", "end"] as const).map((end) => {
+        const box = timeMarkBoxPx(end === "start" ? place.tUs : endUs, px, dpr);
+        return (
+          <div
+            key={end}
+            data-testid="timeline-tack-draft-grip"
+            data-end={end}
+            className="pointer-events-auto absolute cursor-ew-resize"
+            style={{ top: 0, height: RULER_HEIGHT_PX, width: GRIP_PX, left: box.left + box.width / 2 - GRIP_PX / 2 }}
+            onPointerDown={press(end)}
+            onPointerMove={move}
+            onPointerUp={() => setDrag(null)}
+            onPointerCancel={cancel}
+          />
+        );
+      })}
     </>
   );
 }

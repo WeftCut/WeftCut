@@ -1704,8 +1704,9 @@ const enUS = {
     reply_send: "Send",
     compose: {
       title: "New tack",
-      at_point: "At {{time}}",
-      at_range: "Over {{time}}",
+      range: "Range",
+      start: "Start",
+      end: "End",
       placeholder: "What should change here?",
       hint: "The agent reads tacks when you ask it to check them — for example, “check my tacks”.",
       confirm: "Add tack",
