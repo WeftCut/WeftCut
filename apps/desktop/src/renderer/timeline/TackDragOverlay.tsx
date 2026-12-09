@@ -12,7 +12,7 @@ import { formatTimecode, snapFrameRound } from "../frames";
 import { modKeyHeld } from "../platform";
 import { playheadClockUs } from "../state/playheadProjection";
 import { disarmTackDrag, openTackComposeAt, useTackDragArmed } from "../agent/tackCompose";
-import { RULER_HEIGHT_PX, TIME_MARK_WIDTH_PX, timeMarkLeftPx } from "./geometry";
+import { RULER_HEIGHT_PX, TIME_MARK_WIDTH_PX, timeMarkLeftPx, timeRangeBoxPx } from "./geometry";
 import { resolveTimelineTimeSnap } from "./snapping";
 import { SNAP_TARGET_COLOR } from "./TimelineSnapGuide";
 
@@ -144,8 +144,7 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
 
   const lo = span === null ? 0 : Math.min(span.fromUs, span.toUs);
   const hi = span === null ? 0 : Math.max(span.fromUs, span.toUs);
-  const rangeLeft = timeMarkLeftPx(lo, pxPerSec);
-  const rangeWidth = Math.max(TIME_MARK_WIDTH_PX, timeMarkLeftPx(hi, pxPerSec) - rangeLeft);
+  const range = timeRangeBoxPx(lo, hi, pxPerSec);
 
   const activeFlag = span !== null
     ? {
@@ -202,7 +201,7 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
             <div
               data-testid="timeline-tack-drag-range"
               className="tack-drag-range absolute bottom-0"
-              style={{ top: RULER_HEIGHT_PX, left: rangeLeft, width: rangeWidth }}
+              style={{ top: RULER_HEIGHT_PX, ...range }}
             />
             {hi > lo && (
               <div

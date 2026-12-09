@@ -266,9 +266,11 @@
   opacity: 1;
   box-shadow: 0 0 4px color-mix(in srgb, var(--tack) 65%, transparent);
 }
+/* Edges as thick as a Time mark (TIME_MARK_WIDTH_PX): the box from
+   timeRangeBoxPx puts them under the ruler flags at either end. */
 .tack-drag-range {
   background: color-mix(in srgb, var(--tack) 18%, transparent);
-  box-shadow: inset 1px 0 0 var(--tack), inset -1px 0 0 var(--tack);
+  box-shadow: inset 2px 0 0 var(--tack), inset -2px 0 0 var(--tack);
 }
 
 /* Review lane chips (ADR 0115, timeline/ReviewLane.tsx). Opaque: the fill is

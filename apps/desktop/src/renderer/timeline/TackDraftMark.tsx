@@ -4,7 +4,7 @@
 import { useCallback, useRef } from "react";
 
 import { registerTackDraftAnchor, useTackComposeStore } from "../agent/tackCompose";
-import { RULER_HEIGHT_PX, TIME_MARK_WIDTH_PX, timeMarkLeftPx } from "./geometry";
+import { RULER_HEIGHT_PX, timeRangeBoxPx } from "./geometry";
 
 export interface TackDraftMarkProps {
   /// The composition this Panel shows; null only before a project is open.
@@ -23,10 +23,7 @@ export function TackDraftMark({ compositionId, headerColPx, pxPerSec }: TackDraf
   }, []);
 
   if (place === null) return null;
-  const left = timeMarkLeftPx(place.tUs, pxPerSec);
-  const width = place.endTUs === null
-    ? TIME_MARK_WIDTH_PX
-    : Math.max(TIME_MARK_WIDTH_PX, timeMarkLeftPx(place.endTUs, pxPerSec) - left);
+  const box = timeRangeBoxPx(place.tUs, place.endTUs ?? place.tUs, pxPerSec);
 
   return (
     <div
@@ -39,7 +36,7 @@ export function TackDraftMark({ compositionId, headerColPx, pxPerSec }: TackDraf
           ref={setBand}
           data-testid="timeline-tack-draft"
           className="tack-drag-range absolute bottom-0"
-          style={{ top: RULER_HEIGHT_PX, left, width }}
+          style={{ top: RULER_HEIGHT_PX, ...box }}
         />
       </div>
     </div>

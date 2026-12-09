@@ -17,12 +17,15 @@ import {
   layerSliceRect,
   playheadFrameShadowPx,
   sourceWindowTail,
+  timeMarkLeftPx,
+  timeRangeBoxPx,
   trackHeaderControls,
   trackIdAtClientY,
   trackKeyframeProperties,
   visualOrderedTracks,
   MIN_TIMELINE_END_PADDING_PX,
   MIN_TIMELINE_SECONDS,
+  TIME_MARK_WIDTH_PX,
   TIMELINE_END_PADDING_VIEWPORT_RATIO,
 } from "./geometry";
 import type { LayerSummary, TrackSummary } from "../ipc";
@@ -59,6 +62,21 @@ function track(partial: Partial<TrackSummary>): TrackSummary {
     ...partial,
   };
 }
+
+describe("timeRangeBoxPx", () => {
+  it("spans from the mark at its start to the far side of the mark at its end, whichever end comes first", () => {
+    const pxPerSec = 100;
+    const lo = 1_000_000, hi = 2_500_000;
+    for (const box of [timeRangeBoxPx(lo, hi, pxPerSec), timeRangeBoxPx(hi, lo, pxPerSec)]) {
+      expect(box.left).toBe(timeMarkLeftPx(lo, pxPerSec));
+      expect(box.left + box.width).toBe(timeMarkLeftPx(hi, pxPerSec) + TIME_MARK_WIDTH_PX);
+    }
+  });
+
+  it("is one mark wide when both ends are the same time", () => {
+    expect(timeRangeBoxPx(500_000, 500_000, 100)).toEqual({ left: timeMarkLeftPx(500_000, 100), width: TIME_MARK_WIDTH_PX });
+  });
+});
 
 describe("clamp", () => {
   it("clamps to bounds", () => {

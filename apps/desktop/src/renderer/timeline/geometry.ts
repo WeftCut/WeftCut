@@ -378,6 +378,15 @@ export function timeMarkLeftPx(tUs: number, pxPerSec: number): number {
   return (tUs / 1_000_000) * pxPerSec;
 }
 
+/// Box of a time range drawn between two Time marks: from the mark at its
+/// start to the far side of the mark at its end, so edges drawn
+/// TIME_MARK_WIDTH_PX thick cover the very pixels of the marks at `loUs` and
+/// `hiUs` (a flag on the ruler, the playhead). Accepts the ends in any order.
+export function timeRangeBoxPx(aUs: number, bUs: number, pxPerSec: number): { left: number; width: number } {
+  const left = timeMarkLeftPx(Math.min(aUs, bUs), pxPerSec);
+  return { left, width: timeMarkLeftPx(Math.max(aUs, bUs), pxPerSec) - left + TIME_MARK_WIDTH_PX };
+}
+
 // Below this on-screen frame width the shadow reads as line jitter, not an
 // area — hide it and let the playhead line stand alone.
 const PLAYHEAD_FRAME_SHADOW_MIN_PX = 5;
