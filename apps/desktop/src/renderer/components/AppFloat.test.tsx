@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AppFloat } from "./AppFloat";
 
 // jsdom has no PointerEvent; the card's drag reads only coordinates and button.
@@ -138,6 +138,30 @@ describe("AppFloat", () => {
     expect(document.activeElement, "the re-attach button leaves, the focus stays in the card").toBe(card());
     fireEvent.keyDown(card(), { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("names its header buttons in the app's tooltip, which leaves Escape to the card", () => {
+    vi.useFakeTimers();
+    try {
+      const onClose = vi.fn();
+      const { card } = renderFloat({ onClose });
+      const close = screen.getByLabelText("modal.close");
+      expect(close.hasAttribute("title"), "no native tooltip beside the app's").toBe(false);
+      const box = close.parentElement!;
+      fireEvent.pointerEnter(box, { pointerType: "mouse" });
+      fireEvent.mouseEnter(box);
+      fireEvent.mouseMove(close);
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(document.querySelector(".app-tooltip")?.textContent).toBe("modal.close");
+
+      const text = screen.getByLabelText("Text");
+      text.focus();
+      fireEvent.keyDown(text, { key: "Escape" });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(card()).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the caret where it was when picked up mid-sentence", () => {

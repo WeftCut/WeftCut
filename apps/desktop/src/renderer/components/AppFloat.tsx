@@ -16,6 +16,7 @@ import { autoUpdate, flip, offset, shift, useFloating, type Placement, type Rect
 import { useTranslation } from "react-i18next";
 import { MagnetIcon, XIcon } from "lucide-react";
 import { AppIcon } from "@/components/AppIcon";
+import { AppTooltip, AppTooltipGroup } from "@/components/AppTooltip";
 import { cn } from "@/lib/utils";
 
 /// Pointer travel below which a press on the card is a click, not a drag: the
@@ -272,16 +273,22 @@ export function AppFloat({
     >
       <header className="app-float-header">
         <h2 id={titleId}>{title}</h2>
-        {detached !== null && anchor !== null && (
-          <button type="button" className="app-float-icon" onClick={reattach} aria-label={t("float.reattach")} title={t("float.reattach")}>
-            <AppIcon icon={MagnetIcon} size="body" aria-hidden />
-          </button>
-        )}
-        {onClose && (
-          <button type="button" className="app-float-icon" onClick={onClose} aria-label={t("modal.close")}>
-            <AppIcon icon={XIcon} size="body" aria-hidden />
-          </button>
-        )}
+        <AppTooltipGroup>
+          {detached !== null && anchor !== null && (
+            <AppTooltip label={t("float.reattach")}>
+              <button type="button" className="app-float-icon" onClick={reattach} aria-label={t("float.reattach")}>
+                <AppIcon icon={MagnetIcon} size="body" aria-hidden />
+              </button>
+            </AppTooltip>
+          )}
+          {onClose && (
+            <AppTooltip label={t("modal.close")}>
+              <button type="button" className="app-float-icon" onClick={onClose} aria-label={t("modal.close")}>
+                <AppIcon icon={XIcon} size="body" aria-hidden />
+              </button>
+            </AppTooltip>
+          )}
+        </AppTooltipGroup>
       </header>
       {children}
     </div>,
