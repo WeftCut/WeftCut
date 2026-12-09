@@ -378,13 +378,25 @@ export function timeMarkLeftPx(tUs: number, pxPerSec: number): number {
   return (tUs / 1_000_000) * pxPerSec;
 }
 
-/// Box of a time range drawn between two Time marks: from the mark at its
-/// start to the far side of the mark at its end, so edges drawn
-/// TIME_MARK_WIDTH_PX thick cover the very pixels of the marks at `loUs` and
-/// `hiUs` (a flag on the ruler, the playhead). Accepts the ends in any order.
+/// Box of a time range drawn between two Time marks: from the near side of the
+/// mark at its earlier end to the far side of the mark at its later end.
+/// Accepts the ends in any order.
 export function timeRangeBoxPx(aUs: number, bUs: number, pxPerSec: number): { left: number; width: number } {
   const left = timeMarkLeftPx(Math.min(aUs, bUs), pxPerSec);
   return { left, width: timeMarkLeftPx(Math.max(aUs, bUs), pxPerSec) - left + TIME_MARK_WIDTH_PX };
+}
+
+/// A range's edge is half a Time mark: a range with both ends at one time is
+/// its two edges side by side, one mark wide, and a drag pulls them apart.
+export const TIME_RANGE_EDGE_PX = TIME_MARK_WIDTH_PX / 2;
+
+/// Left x of the edge at each end of a range, on the outer half of that end's
+/// mark, inside the box from timeRangeBoxPx.
+export function timeRangeEdgesPx(fromUs: number, toUs: number, pxPerSec: number): { from: number; to: number } {
+  const box = timeRangeBoxPx(fromUs, toUs, pxPerSec);
+  const near = box.left;
+  const far = box.left + box.width - TIME_RANGE_EDGE_PX;
+  return fromUs <= toUs ? { from: near, to: far } : { from: far, to: near };
 }
 
 // Below this on-screen frame width the shadow reads as line jitter, not an

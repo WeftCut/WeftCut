@@ -19,6 +19,7 @@ import {
   sourceWindowTail,
   timeMarkLeftPx,
   timeRangeBoxPx,
+  timeRangeEdgesPx,
   trackHeaderControls,
   trackIdAtClientY,
   trackKeyframeProperties,
@@ -26,6 +27,7 @@ import {
   MIN_TIMELINE_END_PADDING_PX,
   MIN_TIMELINE_SECONDS,
   TIME_MARK_WIDTH_PX,
+  TIME_RANGE_EDGE_PX,
   TIMELINE_END_PADDING_VIEWPORT_RATIO,
 } from "./geometry";
 import type { LayerSummary, TrackSummary } from "../ipc";
@@ -75,6 +77,25 @@ describe("timeRangeBoxPx", () => {
 
   it("is one mark wide when both ends are the same time", () => {
     expect(timeRangeBoxPx(500_000, 500_000, 100)).toEqual({ left: timeMarkLeftPx(500_000, 100), width: TIME_MARK_WIDTH_PX });
+  });
+});
+
+describe("timeRangeEdgesPx", () => {
+  const pxPerSec = 100;
+
+  it("puts each end's edge on the outer side of the box, following the end through a backward drag", () => {
+    const lo = 1_000_000, hi = 2_500_000;
+    const box = timeRangeBoxPx(lo, hi, pxPerSec);
+    const outer = { near: box.left, far: box.left + box.width - TIME_RANGE_EDGE_PX };
+    expect(timeRangeEdgesPx(lo, hi, pxPerSec)).toEqual({ from: outer.near, to: outer.far });
+    expect(timeRangeEdgesPx(hi, lo, pxPerSec)).toEqual({ from: outer.far, to: outer.near });
+  });
+
+  it("lays the two edges side by side as one mark when both ends are the same time", () => {
+    const t = 500_000;
+    const { from, to } = timeRangeEdgesPx(t, t, pxPerSec);
+    expect(from).toBe(timeMarkLeftPx(t, pxPerSec));
+    expect(to + TIME_RANGE_EDGE_PX - from).toBe(TIME_MARK_WIDTH_PX);
   });
 });
 

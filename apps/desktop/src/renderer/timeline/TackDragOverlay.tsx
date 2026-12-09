@@ -12,7 +12,7 @@ import { formatTimecode, snapFrameRound } from "../frames";
 import { modKeyHeld } from "../platform";
 import { playheadClockUs } from "../state/playheadProjection";
 import { disarmTackDrag, openTackComposeAt, useTackDragArmed } from "../agent/tackCompose";
-import { RULER_HEIGHT_PX, TIME_MARK_WIDTH_PX, timeMarkLeftPx, timeRangeBoxPx } from "./geometry";
+import { RULER_HEIGHT_PX, TIME_MARK_WIDTH_PX, TIME_RANGE_EDGE_PX, timeMarkLeftPx, timeRangeBoxPx, timeRangeEdgesPx } from "./geometry";
 import { resolveTimelineTimeSnap } from "./snapping";
 import { SNAP_TARGET_COLOR } from "./TimelineSnapGuide";
 
@@ -145,10 +145,13 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
   const lo = span === null ? 0 : Math.min(span.fromUs, span.toUs);
   const hi = span === null ? 0 : Math.max(span.fromUs, span.toUs);
   const range = timeRangeBoxPx(lo, hi, pxPerSec);
+  // The ruler stems stand on the band's edges, so they split apart with them.
+  const edges = span === null ? null : timeRangeEdgesPx(span.fromUs, span.toUs, pxPerSec);
 
-  const activeFlag = span !== null
+  const activeFlag = edges !== null && span !== null
     ? {
-        x: timeMarkLeftPx(span.toUs, pxPerSec),
+        x: edges.to,
+        width: TIME_RANGE_EDGE_PX,
         snapped: span.toSnapped,
         flip: span.flip,
         label: hi > lo
@@ -158,6 +161,7 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
     : hover !== null
       ? {
           x: timeMarkLeftPx(hover.timeUs, pxPerSec),
+          width: TIME_MARK_WIDTH_PX,
           snapped: hover.snapped,
           flip: hover.flip,
           label: formatTimecode(hover.timeUs, fpsNum, fpsDen),
@@ -196,26 +200,25 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
             }}
           />
         )}
-        {span !== null && (
+        {edges !== null && (
           <>
             <div
               data-testid="timeline-tack-drag-range"
               className="tack-drag-range absolute bottom-0"
               style={{ top: RULER_HEIGHT_PX, ...range }}
             />
-            {hi > lo && (
-              <div
-                aria-hidden="true"
-                className="absolute"
-                style={{
-                  top: FLAG_TOP_PX,
-                  left: timeMarkLeftPx(span.fromUs, pxPerSec),
-                  width: TIME_MARK_WIDTH_PX,
-                  height: RULER_HEIGHT_PX - FLAG_TOP_PX,
-                  backgroundColor: "var(--tack)",
-                }}
-              />
-            )}
+            <div
+              data-testid="timeline-tack-drag-anchor"
+              aria-hidden="true"
+              className="absolute"
+              style={{
+                top: FLAG_TOP_PX,
+                left: edges.from,
+                width: TIME_RANGE_EDGE_PX,
+                height: RULER_HEIGHT_PX - FLAG_TOP_PX,
+                backgroundColor: "var(--tack)",
+              }}
+            />
           </>
         )}
         {activeFlag !== null && (
@@ -227,7 +230,7 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
             style={{
               top: FLAG_TOP_PX,
               left: activeFlag.x,
-              width: TIME_MARK_WIDTH_PX,
+              width: activeFlag.width,
               height: RULER_HEIGHT_PX - FLAG_TOP_PX,
               backgroundColor: flagColor,
             }}
