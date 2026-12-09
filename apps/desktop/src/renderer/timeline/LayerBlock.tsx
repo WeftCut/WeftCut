@@ -730,21 +730,18 @@ export function LayerBlock({
     slice,
   );
 
-  // `docs/features.md#links` — a 2 px left border in the link's hue on every
-  // member wider than a sliver, plus a chain glyph inside that edge on a clip
-  // wide enough for its full label (a narrow clip keeps the accent alone). The glyph is the same
-  // `Link2` the inspector's scale-link uses: one chain means "tied together"
-  // everywhere. The extra left padding keeps the label clear of the glyph.
+  // `docs/features.md#links` — a chain glyph in the link's hue at the left of
+  // every member wide enough to hold it; a narrower member draws no link. The
+  // glyph is the same `Link2` the inspector's scale-link uses: one chain means
+  // "tied together" everywhere. The extra left padding keeps the label clear
+  // of the glyph.
   const linkHueValue = linkId !== null ? linkHue(linkId) : null;
-  const showLinkGlyph = linkHueValue !== null && showFullAffordances;
+  const showLinkGlyph = linkHueValue !== null && detail.linkGlyph;
   // Dimmed to 40 % under the link override (`linkOverrideStore.ts`), so the
   // canvas itself says links are not in force.
   const linkAccentAlpha = linksOff ? 0.4 : 1;
   const linkStyle: React.CSSProperties = {};
-  if (linkHueValue !== null && !detail.sliver) {
-    linkStyle.borderLeft = `2px solid hsl(${linkHueValue} 75% 60% / ${linkAccentAlpha})`;
-  }
-  if (showLinkGlyph) linkStyle.paddingLeft = 16;
+  if (showLinkGlyph && showLabel) linkStyle.paddingLeft = 16;
   // The count the anchor's badge draws. During a move the dragged member's
   // ghost carries the drag's own count instead — that is the one moment the
   // invisible fan-out is happening — and every other member draws none.

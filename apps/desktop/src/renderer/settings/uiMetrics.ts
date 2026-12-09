@@ -53,6 +53,9 @@ export const UI_METRICS = {
     /** Below this a layer chip is a sliver: a mark of where the clip sits, with
      * no border, padding or content that could spill past its time span. */
     layerSliverMax: 6,
+    /** Narrowest layer chip that shows its link's chain glyph: the micro icon
+     * with its 3 px inset on either side. Narrower, a link is not drawn. */
+    layerLinkGlyphMin: 16,
     /** Layer chip widths below which its label shortens, then disappears. The
      * corner badges share the shorter threshold: below it they cannot fit. */
     layerLabelMin: 48,

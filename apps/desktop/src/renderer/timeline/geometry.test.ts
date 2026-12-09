@@ -391,18 +391,20 @@ describe("clipDetail", () => {
   const m = UI_METRICS.timeline;
   const tierAt = (widthPx: number, uiScale = 1) => clipDetail(widthPx, uiScale);
 
-  it("drops affordances in one direction as a chip narrows: label, trim, frame", () => {
+  it("drops affordances in one direction as a chip narrows: label, trim, link, frame", () => {
     // Each width tells a strictly wider chip's story minus something, never
     // plus something.
-    expect(m.layerSliverMax).toBeLessThan(m.layerTrimMin);
+    expect(m.layerSliverMax).toBeLessThan(m.layerLinkGlyphMin);
+    expect(m.layerLinkGlyphMin).toBeLessThan(m.layerTrimMin);
     expect(m.layerTrimMin).toBeLessThan(m.layerLabelMin);
     expect(m.layerLabelMin).toBeLessThan(m.layerFullLabelMin);
-    const widths = [1, m.layerSliverMax, m.layerTrimMin, m.layerLabelMin, m.layerFullLabelMin + 1];
+    const widths = [1, m.layerSliverMax, m.layerLinkGlyphMin, m.layerTrimMin, m.layerLabelMin, m.layerFullLabelMin + 1];
     for (let i = 1; i < widths.length; i++) {
       const narrow = tierAt(widths[i - 1]!);
       const wide = tierAt(widths[i]!);
       expect(wide.sliver && !narrow.sliver).toBe(false);
       expect(wide.trimEdgePx).toBeGreaterThanOrEqual(narrow.trimEdgePx);
+      expect(narrow.linkGlyph && !wide.linkGlyph).toBe(false);
       expect(narrow.label && !wide.label).toBe(false);
       expect(narrow.fullAffordances && !wide.fullAffordances).toBe(false);
     }
@@ -419,6 +421,8 @@ describe("clipDetail", () => {
     expect(tierAt(m.layerTrimMin * 1.5, 1.5).trimEdgePx).toBe(m.trimEdgeZone * 1.5);
     expect(tierAt(m.layerTrimMin, 1.5).trimEdgePx).toBe(0);
     expect(tierAt(m.layerSliverMax, 1.5).sliver).toBe(true);
+    expect(tierAt(m.layerLinkGlyphMin, 1.5).linkGlyph).toBe(false);
+    expect(tierAt(m.layerLinkGlyphMin * 1.5, 1.5).linkGlyph).toBe(true);
   });
 });
 

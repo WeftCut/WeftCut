@@ -335,7 +335,8 @@ collision on any member shows the drag invalid. *Enable / Disable N clips* in th
 clip menu sends exactly the selection in one `set_layers_enabled` (mixed or all
 disabled → Enable; all enabled → Disable); a locked clip or track disables the
 row with a reason. The inspector's Enabled switch affects only the displayed
-clip. Linked layers show a 2 px left accent in a hue derived from `link_id`.
+clip. A linked layer at least 16 px wide shows a chain glyph at its left, in a
+hue derived from `link_id`; a narrower one shows no link.
 `Mod+L` toggles link ↔ unlink: a selection inside one link unlinks it; two or more
 unlinked layers link; anything else greys with the reason. It is also in the
 Quick Actions `edit` section.
@@ -344,7 +345,7 @@ Quick Actions `edit` section.
 row) is a session switch standing in for a held `Alt`: every site that consults
 links treats them as absent — click selects one member, drag moves or
 duplicates one, blade and `Mod+B` split one, marquee takes what it touched. The
-Quick Actions toggle shows pressed and link accents dim to 40 %. Nothing is written:
+Quick Actions toggle shows pressed and link glyphs dim to 40 %. Nothing is written:
 memberships stay, no history entry, not persisted. MCP is unaffected (agents
 pass `escape_link`).
 
