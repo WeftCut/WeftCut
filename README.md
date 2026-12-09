@@ -185,3 +185,5 @@ WeftCut is built and maintained by [UncleChair](https://github.com/UncleChair).
 ## License
 
 WeftCut is licensed under the [MIT License](LICENSE). Packaged installers bundle FFmpeg binaries under their own licenses (LGPL shared libraries for in-process decode, GPL command-line tools run as a separate process) — see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and [docs/licensing.md](docs/licensing.md) for the full model.
+
+The MIT license covers the code, not the WeftCut name or logo — see [TRADEMARKS.md](TRADEMARKS.md).
