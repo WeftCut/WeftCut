@@ -120,7 +120,8 @@ export class SourceMedia {
       // getKeyPacket seek past EOF, the first-packet fallback decodes at PTS≈0,
       // normalized timestamps go negative, and lookbehind evicts every frame.
       const firstPacket = await opened.packetSink.getFirstPacket();
-      this.clock = DecodeClock.fromFirstPacket(firstPacket, this.knownStartPtsUs ?? 0);
+      const ticksPerSecond = await opened.videoTrack.getTimeResolution();
+      this.clock = DecodeClock.fromFirstPacket(firstPacket, this.knownStartPtsUs ?? 0, ticksPerSecond);
       // The decode target's own colr tag per field, else the media's
       // resolved colour — the same colour the export pool and the native
       // lanes decode this media with.

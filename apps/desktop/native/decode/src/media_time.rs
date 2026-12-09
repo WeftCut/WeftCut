@@ -1,24 +1,34 @@
 const MICROSECONDS_PER_SECOND: i128 = 1_000_000;
 
 /// Convert integer container ticks to integer microseconds using truncation
-/// toward zero. This is the native adapter for Mediabunny/WebCodecs'
-/// `microsecondTimestamp` contract; origin and sample PTS must both pass
-/// through this function before subtraction.
+/// toward zero.
 pub(crate) fn ticks_to_us(ticks: i64, time_base: (i32, i32)) -> i64 {
     let (num, den) = (time_base.0 as i128, time_base.1 as i128);
     debug_assert!(num > 0 && den > 0, "invalid media time base {num}/{den}");
     (ticks as i128 * num * MICROSECONDS_PER_SECOND / den) as i64
 }
 
-/// Container PTS ticks → source-normalized microseconds.
-pub(crate) fn ticks_to_source_us(ticks: i64, time_base: (i32, i32), origin_us: i64) -> i64 {
-    ticks_to_us(ticks, time_base) - origin_us
+/// Container PTS ticks → source-normalized microseconds: the distance from
+/// `origin_ticks` (the stream's first PTS), converted once. Truncating the
+/// origin and the PTS separately and then subtracting can put a frame 1 µs past
+/// its own time, where a query at that time still picks the frame before it.
+/// `renderer/render/decoder/decodeClock.ts` is the WebCodecs twin; both pass
+/// `fixtures/decode-time-golden.json`.
+pub(crate) fn ticks_to_source_us(ticks: i64, time_base: (i32, i32), origin_ticks: i64) -> i64 {
+    ticks_to_us(ticks.saturating_sub(origin_ticks), time_base)
 }
 
 /// Source-normalized microseconds → container ticks for an at-or-before seek.
 /// Integer division in Rust truncates toward zero, which is AFTER the target
 /// for negative values; use mathematical floor so AVSEEK_FLAG_BACKWARD never
 /// starts from a tick later than requested.
+///
+/// `origin_us` is the stream's first PTS truncated to microseconds, not its
+/// exact tick: the truncation can only move the result earlier, so the seek
+/// still lands at or before every frame [`ticks_to_source_us`] places at
+/// `source_us`. An exact origin would put a seek to source 0 on the start tick
+/// itself, which an MPEG-PS/TS stream can resolve to a packet inside the
+/// first GOP.
 pub(crate) fn source_us_to_ticks_floor(
     source_us: i64,
     time_base: (i32, i32),
@@ -81,6 +91,14 @@ impl FrameClock {
     }
 }
 
+/// The composition grid's time of frame `k` at `fps` (`num/den`), the time a
+/// lane is asked for that frame: `time_us_at_frame` in `native/eval`, which
+/// rounds half up.
+#[cfg(test)]
+pub(crate) fn grid_us(k: i64, fps: (i64, i64)) -> i64 {
+    (k * 1_000_000 * fps.1 + fps.0 / 2).div_euclid(fps.0)
+}
+
 fn div_floor(numerator: i128, denominator: i128) -> i128 {
     debug_assert!(denominator > 0);
     let quotient = numerator / denominator;
@@ -94,7 +112,7 @@ fn div_floor(numerator: i128, denominator: i128) -> i128 {
 
 #[cfg(test)]
 mod tests {
-    use super::{source_us_to_ticks_floor, ticks_to_source_us, ticks_to_us, FrameClock};
+    use super::{grid_us, source_us_to_ticks_floor, ticks_to_source_us, ticks_to_us, FrameClock};
 
     #[test]
     fn a_frame_without_a_time_follows_the_frame_before_it_until_a_seek() {
@@ -123,7 +141,9 @@ mod tests {
                 vector["timeBaseNum"].as_i64().expect("timeBaseNum") as i32,
                 vector["timeBaseDen"].as_i64().expect("timeBaseDen") as i32,
             );
+            let origin_ticks = vector["originTicks"].as_i64().expect("originTicks");
             let origin_us = vector["originUs"].as_i64().expect("originUs");
+            assert_eq!(ticks_to_us(origin_ticks, time_base), origin_us, "{name}");
 
             for sample in vector["samples"].as_array().expect("samples array") {
                 let ticks = sample["ticks"].as_i64().expect("ticks");
@@ -131,9 +151,97 @@ mod tests {
                 let source_us = sample["sourceUs"].as_i64().expect("sourceUs");
                 assert_eq!(ticks_to_us(ticks, time_base), container_us, "{name}");
                 assert_eq!(
-                    ticks_to_source_us(ticks, time_base, origin_us),
+                    ticks_to_source_us(ticks, time_base, origin_ticks),
                     source_us,
                     "{name}"
+                );
+            }
+        }
+    }
+
+    /// Time `frames` frames `ticks_per_frame` apart from `start_ticks`, then
+    /// pick for each grid time what every lane shows there: the last frame whose
+    /// source time is at or before it. Grid frame `k` must show source frame `k`.
+    fn assert_each_frame_shows_at_its_own_grid_time(
+        start_ticks: i64,
+        ticks_per_frame: i64,
+        time_base: (i32, i32),
+        fps: (i64, i64),
+    ) {
+        let frames = 300;
+        let source_us: Vec<i64> = (0..frames)
+            .map(|k| ticks_to_source_us(start_ticks + k * ticks_per_frame, time_base, start_ticks))
+            .collect();
+        for (k, _) in source_us.iter().enumerate() {
+            let t_us = grid_us(k as i64, fps);
+            let shown = source_us.iter().rposition(|&us| us <= t_us);
+            assert_eq!(
+                shown,
+                Some(k),
+                "start {start_ticks} ticks at {}/{}: grid {t_us} µs shows the wrong frame \
+                 (source times from frame {}: {:?})",
+                time_base.0,
+                time_base.1,
+                k.saturating_sub(1),
+                &source_us[k.saturating_sub(1)..(k + 2).min(source_us.len())],
+            );
+        }
+    }
+
+    /// Frame spacing of a 90 kHz stream at 30, 29.97 and 60 fps, in whole ticks.
+    const NINETY_KHZ_RATES: [(i64, (i64, i64)); 3] =
+        [(3000, (30, 1)), (3003, (30_000, 1001)), (1500, (60, 1))];
+
+    #[test]
+    fn a_90khz_start_late_in_its_microsecond_still_shows_every_frame_once() {
+        // A tick is 11.1 µs, so a start of `9n + r` ticks sits r/9 of the way
+        // into a microsecond: r = 6..8 is a fraction of 2/3 or more.
+        for start_ticks in [126_006, 126_007, 126_008, 48_006, 900_008] {
+            for (ticks_per_frame, fps) in NINETY_KHZ_RATES {
+                assert_each_frame_shows_at_its_own_grid_time(
+                    start_ticks,
+                    ticks_per_frame,
+                    (1, 90_000),
+                    fps,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_90khz_start_early_in_its_microsecond_shows_every_frame_once() {
+        for start_ticks in [0, 48_000, 126_001, 126_002, 126_003, 126_004, 126_005] {
+            for (ticks_per_frame, fps) in NINETY_KHZ_RATES {
+                assert_each_frame_shows_at_its_own_grid_time(
+                    start_ticks,
+                    ticks_per_frame,
+                    (1, 90_000),
+                    fps,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_millisecond_time_base_shows_every_frame_once() {
+        for start_ticks in [0, 1, 1_234] {
+            assert_each_frame_shows_at_its_own_grid_time(start_ticks, 40, (1, 1000), (25, 1));
+            assert_each_frame_shows_at_its_own_grid_time(start_ticks, 20, (1, 1000), (50, 1));
+        }
+    }
+
+    #[test]
+    fn a_seek_to_a_frames_source_time_lands_at_or_before_that_frame() {
+        let time_base = (1, 90_000);
+        for start_ticks in [126_000, 126_003, 126_006, 126_008] {
+            let origin_us = ticks_to_us(start_ticks, time_base);
+            for k in 0..300 {
+                let ticks = start_ticks + k * 3000;
+                let source_us = ticks_to_source_us(ticks, time_base, start_ticks);
+                let seek_ticks = source_us_to_ticks_floor(source_us, time_base, origin_us);
+                assert!(
+                    seek_ticks <= ticks,
+                    "start {start_ticks}: frame at {ticks} ticks seeks to {seek_ticks}"
                 );
             }
         }

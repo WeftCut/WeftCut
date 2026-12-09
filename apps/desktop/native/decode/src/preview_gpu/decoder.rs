@@ -185,9 +185,12 @@ pub struct VideoStream {
     /// Video stream's `(numerator, denominator)`, captured at `open`. Needed by
     /// `ticks_to_source_us` and by `seek`'s target-us -> stream-timestamp math.
     pub time_base: (i32, i32),
-    /// Container's first-packet PTS (source-normalized microseconds), so
-    /// `ticks_to_source_us` can report source t=0 at the visible start rather
-    /// than at the container's internal PTS origin.
+    /// Container's first-packet PTS in stream ticks (0 when unknown): the
+    /// origin `ticks_to_source_us` measures every frame from, so source t=0 is
+    /// the visible start rather than the container's internal PTS origin.
+    pub start_ticks: i64,
+    /// `start_ticks` truncated to microseconds, for `seek`'s target-us ->
+    /// stream-timestamp math (see `source_us_to_ticks_floor`).
     pub start_pts_us: i64,
 }
 
@@ -243,14 +246,12 @@ impl VideoStream {
             stream.time_base().denominator(),
         );
         // `start_time()` is the container's first-packet PTS in stream time_base
-        // units (AV_NOPTS_VALUE if unknown); convert to source-normalized us so
-        // `ticks_to_source_us` reports t=0 at the visible start. Fall back to 0.
-        let start_time_raw = stream.start_time();
-        let start_pts_us = if start_time_raw != ffs::AV_NOPTS_VALUE {
-            ticks_to_us(start_time_raw, time_base)
-        } else {
-            0
+        // units (AV_NOPTS_VALUE if unknown). Fall back to 0.
+        let start_ticks = match stream.start_time() {
+            ffs::AV_NOPTS_VALUE => 0,
+            ticks => ticks,
         };
+        let start_pts_us = ticks_to_us(start_ticks, time_base);
         let mut codec_ctx =
             ffmpeg_next::codec::context::Context::from_parameters(stream.parameters())
                 .map_err(map)?;
@@ -322,6 +323,7 @@ impl VideoStream {
             unlock,
             lock_ctx,
             time_base,
+            start_ticks,
             start_pts_us,
         })
     }
@@ -353,7 +355,7 @@ impl VideoStream {
                     (
                         (*p).data[0] as *mut c_void,
                         (*p).data[1] as usize as u32,
-                        ticks_to_source_us(pts, self.time_base, self.start_pts_us),
+                        ticks_to_source_us(pts, self.time_base, self.start_ticks),
                         dur_us,
                     )
                 };

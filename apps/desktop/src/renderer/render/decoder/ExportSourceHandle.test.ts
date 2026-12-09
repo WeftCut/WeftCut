@@ -136,6 +136,9 @@ beforeEach(() => {
   vi.mocked(openMediaInput).mockImplementation(async () =>
     ({
       videoTrack: {
+        // The packets mix 1/30 s, 20 ms and arbitrary-microsecond times, and the
+        // tests query the truncated microseconds: the clock counts microseconds.
+        getTimeResolution: async () => 1_000_000,
         getDecoderConfig: async () =>
           ({ codec: "avc1.640028", codedWidth: 1920, codedHeight: 1080 }) as VideoDecoderConfig,
       },
