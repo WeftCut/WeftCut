@@ -157,10 +157,16 @@ Every failure point names its failure as an export fault (ADR 0192,
 `RendererCannotDraw`, `EncoderUnavailable`, `EncoderFailed`,
 `MediaUnreadable`, `AudioEffectFailed`, `ResourceBusy`, … or
 `ExportFailed`), the ids it is about, and the lower layer's own words as
-`detail`. The text tags native and Motif errors carry
-(`[export-fault] {json}`, `resource-capacity-exceeded`, `ffmpeg-stalled`,
-`[motif:<code>]`) are read into a kind where they enter TypeScript
-(`decodeExportFault`); every other native failure is `ExportFailed`.
+`detail`. The text tags native errors carry (`[export-fault] {json}`,
+`resource-capacity-exceeded`, `ffmpeg-stalled`) are read into a kind where
+they enter TypeScript (`decodeExportFault`); every other native failure is
+`ExportFailed`. A Motif frame the export cannot read fails where the frame is
+read (`render/worker/motifStream.ts`) as `MotifFrameFailed`, naming the
+Motif (`motif_id`), its layer's own id (`layer_id`, not its path inside a
+Group), the frame's root timeline time (`t_us`) and the Motif failure code
+(`cause`, [motifs.md](motifs.md#failure-codes)). A read that fails without a
+Motif code is `ExportFailed`, and a `capacity` refusal stays the resource
+kind of the admission that refused it.
 
 Native code classifies its own failures where the typed error still exists
 (`native/src/export/fault.rs`) and sends them as `[export-fault] {json}`:

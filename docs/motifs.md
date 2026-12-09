@@ -645,7 +645,10 @@ A missing frame is captured with the same host and frame-grid inputs as preview
 and kept by main, sharing one capture with a bake or preview of the same frame
 queued at the time ([Admission](#admission)). A failed
 write leaves that frame uncached and the export keeps its pixels; a capture
-failure fails the export. Cancelling stops admission and keeps completed cache files.
+failure fails the export as `MotifFrameFailed`, naming the Motif, its layer,
+the frame's timeline time and the failure code
+(`render/worker/motifStream.ts`, ADR 0192). Cancelling stops admission and
+keeps completed cache files.
 
 ## Project Motifs and the library
 

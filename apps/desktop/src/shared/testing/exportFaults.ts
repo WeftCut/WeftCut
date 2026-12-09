@@ -35,10 +35,7 @@ export const EXPORT_FAULT_FIXTURES: { [K in ExportFaultKind]: FaultOf<K>[] } = {
     { error: 'MotifUnavailable', motif_ids: ['gone'], motifs: [{ motif_id: 'gone', status: 'missing', diagnostic: 'Motifs/gone/ is missing' }] },
     { error: 'MotifUnavailable', motif_ids: ['held'], motifs: [{ motif_id: 'held', status: 'untrusted', diagnostic: 'not trusted on this machine' }] },
   ],
-  MotifFrameFailed: [
-    { error: 'MotifFrameFailed', motif_id: 'lower-third', layer_id: LAYER, t_us: 1_000_000, cause: 'timeout' },
-    { error: 'MotifFrameFailed', motif_id: null, layer_id: null, t_us: null, cause: 'content', detail: '[motif:content] script threw' },
-  ],
+  MotifFrameFailed: [{ error: 'MotifFrameFailed', motif_id: 'lower-third', layer_id: LAYER, t_us: 1_000_000, cause: 'timeout', detail: 'capture step ran past its deadline' }],
   MediaUnavailable: [
     { error: 'MediaUnavailable', media: [{ ...MEDIA, state: 'missing' }], layer_ids: [LAYER] },
     { error: 'MediaUnavailable', media: [{ ...MEDIA, state: 'changed' }], layer_ids: [LAYER] },

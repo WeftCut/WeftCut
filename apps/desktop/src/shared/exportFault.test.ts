@@ -95,6 +95,28 @@ describe('every export fault kind', () => {
   })
 })
 
+describe('a Motif frame that failed', () => {
+  const [fault] = EXPORT_FAULT_FIXTURES.MotifFrameFailed
+
+  it('offers the Motif to look at, and on a job that job once more (from_job_id), in words and as the calls', () => {
+    const ctx = { job_id: 'job-9' }
+    const options = faultOptions(fault!, ctx)
+    expect(options).toEqual(expect.arrayContaining([
+      { action: 'call', tool: 'preview_motif', args: { motif_id: fault!.motif_id }, change: ['local_t_s'] },
+      { action: 'call', tool: 'read_motif', args: { motif_id: fault!.motif_id } },
+      { action: 'call', tool: 'start_export', args: { from_job_id: 'job-9' } },
+    ]))
+    const message = faultMessage(fault!, ctx)
+    expect(message).toContain(`t_us ${fault!.t_us}`)
+    expect(message).toContain(`(${fault!.cause})`)
+    expect(message).toContain('from_job_id job-9')
+  })
+
+  it('offers no rerun of a job before one exists', () => {
+    expect(faultOptions(fault!).filter(o => o.action === 'call' && o.tool === 'start_export')).toEqual([])
+  })
+})
+
 describe('decodeExportFault reads the tags a lower layer leaves in its text', () => {
   const admission = (reason: string) => `Error invoking remote method 'resources:plan-export': Error: resource-capacity-exceeded: {"availableMiB":372,"kind":"blocked","reason":"${reason}","requestedMiB":414,"revision":3,"workMiB":512}`
 
@@ -116,9 +138,9 @@ describe('decodeExportFault reads the tags a lower layer leaves in its text', ()
       detail: 'native encoder finish: ffmpeg stdin: ffmpeg-stalled: no progress for 400 s' })
   })
 
-  it('a Motif failure names its cause, and no Motif it does not know', () => {
-    expect(decodeExportFault(new Error("Error invoking remote method 'motif:capture': Error: [motif:timeout] capture step ran past its deadline")))
-      .toMatchObject({ error: 'MotifFrameFailed', cause: 'timeout', motif_id: null, layer_id: null })
+  it('a Motif tag alone names no kind: the frame read that failed names its Motif (motifStream.ts)', () => {
+    const text = "Error invoking remote method 'motif:capture': Error: [motif:timeout] capture step ran past its deadline"
+    expect(decodeExportFault(new Error(text))).toEqual({ error: 'ExportFailed', detail: text })
   })
 
   it('a native fault is read whole from its tag, its own words the detail', () => {
@@ -144,7 +166,6 @@ describe('decodeExportFault reads the tags a lower layer leaves in its text', ()
 
   it('anything else is ExportFailed with its words as the detail', () => {
     expect(decodeExportFault(new Error('pipe closed'), {}, 'audio mix')).toEqual({ error: 'ExportFailed', detail: 'audio mix: pipe closed' })
-    expect(decodeExportFault('[motif:nonsense] x')).toMatchObject({ error: 'ExportFailed' })
   })
 })
 

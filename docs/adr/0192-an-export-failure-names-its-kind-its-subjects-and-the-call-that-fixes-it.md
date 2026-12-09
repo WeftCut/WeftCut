@@ -65,7 +65,7 @@ existing `ExportState.fault` and `describeFault`. In the table, `media` means
 | `EncoderUnavailable` | `engine`, `codec`, `bit_depth`, `option`; native: `acceleration`, `attempts[]` of `{ adapter, detail }` | no WebGL; registry `NoCapableEncoder` / `InvalidIntent`; WebCodecs `smokeEncode` false |
 | `EncoderFailed` | `stream: "video" \| "audio"`, `encoder`, `codec`, `bit_depth`, `width`, `height`, `stage: "start" \| "encode" \| "finish" \| "stalled"`, `frames_sent` | native sink start/write/finish, audio encode tail, ffmpeg watchdog, WebCodecs `VideoEncoder` error callback |
 | `MotifUnavailable` | `motif_ids`, `motifs[]` | `plan()` |
-| `MotifFrameFailed` | `motif_id`, `layer_id`, `t_us`, `cause` (Motif error code) | `worker/motifStream.ts` load and pump; until then the `[motif:<code>]` tag, ids null |
+| `MotifFrameFailed` | `motif_id`, `layer_id`, `t_us`, `cause` (Motif error code) | `worker/motifStream.ts`, where a frame's read fails with a Motif code; `layer_id` is the layer's own id, `t_us` the frame's root time |
 | `MediaUnavailable` | `media[]` with `state: "missing" \| "changed"`, `layer_ids` | `plan()`, from `poolFiles` source state of the original file (a proxy or conform of it does not stand in), for video and image layers drawn in range when video is exported and audio layers heard in range when audio is (an unmuted layer in a role the mix plays), Groups included |
 | `MediaUnreadable` | `media[]`, `stage: "probe" \| "proxy" \| "conform" \| "decode"` | `ExportProxyFailed`, conform tracker, decoder open (resource plan and Worker), an image the range draws that failed to load in the export Worker |
 | `AudioEffectFailed` | `failures[]` of `{ layer_id, label, effect_id, effect_kind, cause: "conform" \| "bake" }` (`effect_id` null for the chain) | `runAudioFxGate` |
@@ -123,8 +123,10 @@ leave Rust through `{e:#}`.
 - Each `kind: "error"` site sets `fault`. The tags that exist today are
   decoded in `shared/` at the same catch sites: `resource-capacity-exceeded`
   becomes `ResourceBusy` / `ResourceBudget` via `resourceFailureReason`,
-  `ffmpeg-stalled` becomes `EncoderFailed { stage: "stalled" }`, and
-  `[motif:<code>]` becomes `MotifFrameFailed`.
+  and `ffmpeg-stalled` becomes `EncoderFailed { stage: "stalled" }`. A Motif
+  failure code becomes `MotifFrameFailed` where the frame is read, the one
+  place that knows its Motif, layer and time; the catch sites do not read the
+  `[motif:<code>]` tag.
 - The panel's substring tests become tests on the kind, and its visible text
   stays as it is.
 - The folded technical details show `faultDetail(t, fault)`: one localized
@@ -205,7 +207,7 @@ offers at that moment; the error-vocabulary gate checks each against it.
 | `EncoderFailed`, hardware | `start_export { from_job_id, settings: { hw_accel: "software" } }` |
 | `EncoderFailed`, otherwise | `ask_user` with `detail` |
 | `MotifUnavailable` | repair or trust the Motif, or remove its layers |
-| `MotifFrameFailed` | `preview_motif` / `read_motif` on `motif_id`; `start_export { from_job_id }` once |
+| `MotifFrameFailed` | `preview_motif` (`local_t_s` the agent's to choose) / `read_motif` on `motif_id`; `start_export { from_job_id }` once |
 | `MediaUnavailable` | `import_media` of the original file (same bytes relink the item); else import the replacement and `update_layer_params { patch: { media_id } }` on each of `layer_ids`; `ask_user` |
 | `MediaUnreadable` | `import_media` of the same file (re-runs a failed derivative); repoint as above |
 | `AudioEffectFailed` | `update_effect` / `delete_effect` on `layer_id` |

@@ -243,3 +243,50 @@ test('MCP: a failed hardware encode offers its from_job_id software rerun, and t
     await app.close();
   }
 });
+
+// ADR 0192 F12: a Motif frame the export cannot render fails the job naming
+// the Motif, its clip, the frame's time and the Motif's code, and offers the
+// Motif to look at and the job once more. Main's capture handler is the
+// stand-in: it refuses every capture as `content`, as a Motif whose script
+// throws does. Nothing is captured, so nothing is stored for the export to read.
+test('MCP: a Motif frame that cannot render fails the job naming its Motif, clip and time', async () => {
+  test.setTimeout(180_000);
+  const { app, page } = await launchApp();
+  let client: Client | undefined;
+  try {
+    const info = await page.evaluate(() => window.api.mcp.getInfo()) as McpInfoView;
+    client = new Client({ name: 'motif-frame-fault-e2e', version: '1' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(info.url), { requestInit: { headers: { Authorization: `Bearer ${info.bearer_token}` } } }));
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const result = await client!.callTool({ name, arguments: args });
+      expect(result.isError, JSON.stringify(result)).toBeFalsy();
+      return result.structuredContent as Record<string, any>;
+    };
+    await call('create_project', { parent_folder: tmpDir('weftcut-mcp-motif-fault-project-'), name: 'MCP Motif fault', width: 640, height: 360, fps_num: 30, fps_den: 1 });
+    await app.evaluate(({ ipcMain }) => {
+      const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, unknown> })._invokeHandlers;
+      if (!handlers.has('motif:capture')) throw new Error('motif:capture has no handler');
+      handlers.set('motif:capture', async () => { throw new Error('[motif:content] e2e stand-in: frame(t) threw'); });
+    });
+    await call('add_layers', { layers: [{ t_start_us: 0, t_end_us: 1_000_000, content: { kind: 'motif', motif_id: 'countdown' } }] });
+    const tracks = JSON.parse(((await client.readResource({ uri: 'project://tracks' })).contents[0] as { text: string }).text) as Array<{ layers: Array<{ layer_id: string; kind: string }> }>;
+    const layerId = tracks.flatMap(t => t.layers).find(l => l.kind === 'Motif')!.layer_id;
+    const output = path.join(tmpDir('weftcut-mcp-motif-fault-output-'), 'motif.mp4');
+    const started = await call('start_export', { request_id: 'motif-fault', output_path: output, settings: { include_audio: false } });
+    await expect.poll(async () => (await call('get_export_status', { job_id: started.job_id, wait_s: 10 })).job.state, { timeout: 120_000 })
+      .toMatch(/^(completed|failed|cancelled)$/);
+    const failed = (await call('get_export_status', { job_id: started.job_id })).job;
+    expect(failed).toMatchObject({ state: 'failed', error: { error: 'MotifFrameFailed', motif_id: 'countdown', layer_id: layerId, cause: 'content' } });
+    // The time names a frame of the clip.
+    expect(failed.error.t_us).toBeGreaterThanOrEqual(0);
+    expect(failed.error.t_us).toBeLessThan(1_000_000);
+    expect(failed.error.options).toEqual(expect.arrayContaining([
+      { action: 'call', tool: 'read_motif', args: { motif_id: 'countdown' } },
+      { action: 'call', tool: 'start_export', args: { from_job_id: started.job_id } },
+    ]));
+    expect(failed.error.message).toContain(`from_job_id ${started.job_id}`);
+  } finally {
+    await client?.close();
+    await app.close();
+  }
+});
