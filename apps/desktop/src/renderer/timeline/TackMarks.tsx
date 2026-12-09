@@ -58,6 +58,9 @@ interface EndDrag {
 function TackDraftRange({ compositionId, pointer, dpr }: { compositionId: string | null; pointer: TackPointerSource; dpr: number }) {
   const place = useTackComposeStore((s) => (s.place !== null && s.place.compositionId === compositionId ? s.place : null));
   const armed = useTackDragArmed();
+  // An `N` drag drawing a new range for this draft: the draft's range would
+  // stack its translucent fill on the new one's, so only the new one is drawn.
+  const repicking = useTackComposeStore((s) => s.preview !== null && s.preview.compositionId === compositionId && s.preview.span !== null);
   const [drag, setDrag] = useState<EndDrag | null>(null);
   const unregister = useRef<(() => void) | null>(null);
   const setBand = useCallback((el: HTMLDivElement | null) => {
@@ -135,13 +138,14 @@ function TackDraftRange({ compositionId, pointer, dpr }: { compositionId: string
 
   return (
     <>
+      {/* Kept while hidden: it is the card's anchor. */}
       <div
         ref={setBand}
         data-testid="timeline-tack-draft"
         className="tack-drag-range absolute bottom-0"
-        style={{ top: RULER_HEIGHT_PX, ...timeRangeBoxPx(place.tUs, endUs, px, dpr) }}
+        style={{ top: RULER_HEIGHT_PX, ...timeRangeBoxPx(place.tUs, endUs, px, dpr), visibility: repicking ? "hidden" : undefined }}
       />
-      {[edges.from, edges.to].map((edge, i) => (
+      {!repicking && [edges.from, edges.to].map((edge, i) => (
         <div
           key={i}
           data-testid="timeline-tack-draft-edge"
@@ -192,10 +196,12 @@ function TackDragMarks({ preview, pxPerSec, fpsNum, fpsDen, dpr }: {
   const edges = span === null ? null : timeRangeEdgesPx(span.fromUs, span.toUs, pxPerSec, dpr);
   const hoverMark = hover === null ? null : timeMarkBoxPx(hover.timeUs, pxPerSec, dpr);
 
+  // The line under the pointer, or at the moving end, is one element from the
+  // ruler to the lane's foot: drawn in two, the part in the ruler and the part
+  // below differed (the lower one was translucent, so the clips showed in it).
   const flag = edges !== null && span !== null
     ? {
         ...edges.to,
-        toFoot: true,
         snapped: span.toSnapped,
         flip: span.flip,
         label: hi > lo
@@ -203,7 +209,7 @@ function TackDragMarks({ preview, pxPerSec, fpsNum, fpsDen, dpr }: {
           : formatTimecode(lo, fpsNum, fpsDen),
       }
     : hover !== null && hoverMark !== null
-      ? { ...hoverMark, toFoot: false, snapped: hover.snapped, flip: hover.flip, label: formatTimecode(hover.timeUs, fpsNum, fpsDen) }
+      ? { ...hoverMark, snapped: hover.snapped, flip: hover.flip, label: formatTimecode(hover.timeUs, fpsNum, fpsDen) }
       : null;
 
   const flagColor = flag?.snapped ? SNAP_TARGET_COLOR : "var(--tack)";
@@ -211,15 +217,6 @@ function TackDragMarks({ preview, pxPerSec, fpsNum, fpsDen, dpr }: {
 
   return (
     <>
-      {span === null && hover !== null && hoverMark !== null && (
-        <div
-          data-testid="timeline-tack-drag-guide"
-          data-snapped={hover.snapped || undefined}
-          aria-hidden="true"
-          className="tack-drag-guide absolute bottom-0"
-          style={{ top: RULER_HEIGHT_PX, ...hoverMark, backgroundColor: flagColor }}
-        />
-      )}
       {edges !== null && (
         <>
           <div
@@ -241,13 +238,7 @@ function TackDragMarks({ preview, pxPerSec, fpsNum, fpsDen, dpr }: {
           data-snapped={flag.snapped || undefined}
           aria-hidden="true"
           className="absolute"
-          style={{
-            top: TIME_MARK_FLAG_TOP_PX,
-            left: flag.left,
-            width: flag.width,
-            ...(flag.toFoot ? { bottom: 0 } : { height: RULER_HEIGHT_PX - TIME_MARK_FLAG_TOP_PX }),
-            backgroundColor: flagColor,
-          }}
+          style={{ top: TIME_MARK_FLAG_TOP_PX, bottom: 0, left: flag.left, width: flag.width, backgroundColor: flagColor }}
         >
           <TimeMarkFlag label={flag.label} flip={flag.flip} borderColor={flagBorder} textClassName="text-teal-100" />
         </div>

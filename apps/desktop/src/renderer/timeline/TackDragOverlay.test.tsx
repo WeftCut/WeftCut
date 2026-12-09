@@ -102,31 +102,32 @@ describe("TackDragOverlay", () => {
     expect(useTackComposeStore.getState().place).toEqual({ compositionId: "comp", tUs: 2 * S, endTUs: null });
   });
 
-  it("shows a vertical guide and ruler timecode flag on hover, then switches to a range flag while dragging", () => {
+  it("shows the frame under the pointer as one line and a ruler timecode flag, then a range flag while dragging", () => {
     armTackDrag();
     setup();
-    expect(screen.queryByTestId("timeline-tack-drag-guide")).toBeNull();
     expect(screen.queryByTestId("timeline-tack-drag-flag")).toBeNull();
     fireEvent.pointerMove(layer()!, { clientX: atSec(2) });
-    expect(screen.getByTestId("timeline-tack-drag-guide")).toBeTruthy();
-    expect(screen.getByTestId("timeline-tack-drag-flag").textContent).toBe("00:00:02:00");
+    // One element from the ruler's label band to the lane's foot, so the part
+    // in the ruler and the part over the clips are drawn alike.
+    const line = screen.getByTestId("timeline-tack-drag-flag");
+    expect(line.textContent).toBe("00:00:02:00");
+    expect(line.style.bottom).toBe("0px");
+    expect(line.style.opacity).toBe("");
+    expect(screen.getByTestId("timeline-tack-drag-flag").parentElement!.querySelectorAll("[aria-hidden]")).toHaveLength(1);
     fireEvent.pointerLeave(layer()!);
-    expect(screen.queryByTestId("timeline-tack-drag-guide")).toBeNull();
     expect(screen.queryByTestId("timeline-tack-drag-flag")).toBeNull();
     fireEvent.pointerMove(layer()!, { clientX: atSec(2) });
     fireEvent.pointerDown(layer()!, { button: 0, clientX: atSec(2), pointerId: 1 });
-    expect(screen.queryByTestId("timeline-tack-drag-guide")).toBeNull();
     expect(screen.getByTestId("timeline-tack-drag-range")).toBeTruthy();
     expect(screen.getByTestId("timeline-tack-drag-flag").textContent).toBe("00:00:02:00");
     fireEvent.pointerMove(layer()!, { clientX: atSec(5), pointerId: 1 });
     expect(screen.getByTestId("timeline-tack-drag-flag").textContent).toBe("00:00:02:00 – 00:00:05:00");
   });
 
-  it("marks the vertical guide and ruler flag as snapped when landing on a clip edge", () => {
+  it("marks the line and its ruler flag as snapped when landing on a clip edge", () => {
     armTackDrag();
     setup({ snapTracks: CLIP_TRACKS, snapEnabled: true });
     fireEvent.pointerMove(layer()!, { clientX: atSec(2) + 3 });
-    expect(screen.getByTestId("timeline-tack-drag-guide").getAttribute("data-snapped")).toBe("true");
     expect(screen.getByTestId("timeline-tack-drag-flag").getAttribute("data-snapped")).toBe("true");
     expect(screen.getByTestId("timeline-tack-drag-flag").textContent).toBe("00:00:02:00");
   });
@@ -250,6 +251,24 @@ describe("the draft range's ends", () => {
     fireEvent.pointerCancel(grip("end"), { pointerId: 3 });
     expect(placeNow()).toMatchObject({ tUs: 1 * S, endTUs: 3 * S });
     expect(useTackComposeStore.getState().toWords).toBeGreaterThan(toWords);
+  });
+
+  it("give way to a new range N is drawing: one fill on screen, the band kept as the card's anchor", () => {
+    drawn();
+    setup();
+    act(() => armTackDrag());
+    // Armed, before the press: the draft still shows where it is.
+    fireEvent.pointerMove(layer()!, { clientX: atSec(2) });
+    expect(screen.getByTestId("timeline-tack-draft").style.visibility).toBe("");
+    fireEvent.pointerDown(layer()!, { button: 0, clientX: atSec(2), pointerId: 1 });
+    fireEvent.pointerMove(layer()!, { clientX: atSec(5), pointerId: 1 });
+    expect(screen.getByTestId("timeline-tack-draft").style.visibility).toBe("hidden");
+    expect(screen.queryAllByTestId("timeline-tack-draft-edge")).toEqual([]);
+    expect(useTackComposeStore.getState().anchor).toBe(screen.getByTestId("timeline-tack-draft"));
+    fireEvent.pointerUp(layer()!, { clientX: atSec(5), pointerId: 1 });
+    expect(placeNow()).toMatchObject({ tUs: 2 * S, endTUs: 5 * S });
+    expect(screen.getByTestId("timeline-tack-draft").style.visibility).toBe("");
+    expect(screen.getAllByTestId("timeline-tack-draft-edge")).toHaveLength(2);
   });
 
   it("take the pointer from the ruler down, leaving the ruler to the playhead, and not while N is armed", () => {
