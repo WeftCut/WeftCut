@@ -46,6 +46,25 @@ describe("TackDragOverlay", () => {
     expect(layer()).toBeNull();
   });
 
+  it("draws each end of a drawn range as one line from the ruler to the lane's foot, on the band's outer edge", () => {
+    armTackDrag();
+    setup();
+    fireEvent.pointerDown(layer()!, { button: 0, clientX: atSec(1), pointerId: 1 });
+    fireEvent.pointerMove(layer()!, { clientX: atSec(3), pointerId: 1 });
+    const band = screen.getByTestId("timeline-tack-drag-range");
+    const start = screen.getByTestId("timeline-tack-drag-anchor");
+    const end = screen.getByTestId("timeline-tack-drag-flag");
+    const px = (v: string) => parseFloat(v);
+    for (const line of [start, end]) {
+      // One element through the ruler and down beside the band: its two
+      // parts cannot round to different device pixels.
+      expect(px(line.style.top)).toBeLessThan(px(band.style.top));
+      expect(line.style.bottom).toBe("0px");
+    }
+    expect(px(start.style.left)).toBe(px(band.style.left));
+    expect(px(end.style.left) + px(end.style.width)).toBe(px(band.style.left) + px(band.style.width));
+  });
+
   it("a click without travel picks the one frame under it", () => {
     armTackDrag();
     setup();

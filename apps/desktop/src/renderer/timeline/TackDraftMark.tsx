@@ -4,7 +4,7 @@
 import { useCallback, useRef } from "react";
 
 import { registerTackDraftAnchor, useTackComposeStore } from "../agent/tackCompose";
-import { RULER_HEIGHT_PX, timeRangeBoxPx } from "./geometry";
+import { RULER_HEIGHT_PX, TIME_RANGE_EDGE_PX, timeRangeBoxPx, timeRangeEdgesPx } from "./geometry";
 
 export interface TackDraftMarkProps {
   /// The composition this Panel shows; null only before a project is open.
@@ -23,7 +23,9 @@ export function TackDraftMark({ compositionId, headerColPx, pxPerSec }: TackDraf
   }, []);
 
   if (place === null) return null;
-  const box = timeRangeBoxPx(place.tUs, place.endTUs ?? place.tUs, pxPerSec);
+  const endUs = place.endTUs ?? place.tUs;
+  const box = timeRangeBoxPx(place.tUs, endUs, pxPerSec);
+  const edges = timeRangeEdgesPx(place.tUs, endUs, pxPerSec);
 
   return (
     <div
@@ -38,6 +40,14 @@ export function TackDraftMark({ compositionId, headerColPx, pxPerSec }: TackDraf
           className="tack-drag-range absolute bottom-0"
           style={{ top: RULER_HEIGHT_PX, ...box }}
         />
+        {[edges.from, edges.to].map((left, i) => (
+          <div
+            key={i}
+            data-testid="timeline-tack-draft-edge"
+            className="absolute bottom-0 bg-[var(--tack)]"
+            style={{ top: RULER_HEIGHT_PX, left, width: TIME_RANGE_EDGE_PX }}
+          />
+        ))}
       </div>
     </div>
   );

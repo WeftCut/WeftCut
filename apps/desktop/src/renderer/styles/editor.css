@@ -266,12 +266,11 @@
   opacity: 1;
   box-shadow: 0 0 4px color-mix(in srgb, var(--tack) 65%, transparent);
 }
-/* Edges half a Time mark thick (TIME_RANGE_EDGE_PX), on the outer halves of
-   the end marks: a one-time range reads as one mark, and the ruler stems
-   (timeRangeEdgesPx) stand on the edges. */
+/* The fill only. Its edges are lines of their own (timeRangeEdgesPx), each
+   one element from the ruler down: an inset shadow is not snapped to device
+   pixels and drew half a pixel off the ruler stem above it at 110 %. */
 .tack-drag-range {
   background: color-mix(in srgb, var(--tack) 18%, transparent);
-  box-shadow: inset 1px 0 0 var(--tack), inset -1px 0 0 var(--tack);
 }
 
 /* Review lane chips (ADR 0115, timeline/ReviewLane.tsx). Opaque: the fill is

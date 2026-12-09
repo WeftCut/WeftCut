@@ -145,13 +145,15 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
   const lo = span === null ? 0 : Math.min(span.fromUs, span.toUs);
   const hi = span === null ? 0 : Math.max(span.fromUs, span.toUs);
   const range = timeRangeBoxPx(lo, hi, pxPerSec);
-  // The ruler stems stand on the band's edges, so they split apart with them.
+  // Each end is one line from the ruler to the lane's foot, so its part in the
+  // ruler and its part beside the band round to the same device pixels.
   const edges = span === null ? null : timeRangeEdgesPx(span.fromUs, span.toUs, pxPerSec);
 
   const activeFlag = edges !== null && span !== null
     ? {
         x: edges.to,
         width: TIME_RANGE_EDGE_PX,
+        toFoot: true,
         snapped: span.toSnapped,
         flip: span.flip,
         label: hi > lo
@@ -162,6 +164,7 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
       ? {
           x: timeMarkLeftPx(hover.timeUs, pxPerSec),
           width: TIME_MARK_WIDTH_PX,
+          toFoot: false,
           snapped: hover.snapped,
           flip: hover.flip,
           label: formatTimecode(hover.timeUs, fpsNum, fpsDen),
@@ -213,9 +216,9 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
               className="absolute"
               style={{
                 top: FLAG_TOP_PX,
+                bottom: 0,
                 left: edges.from,
                 width: TIME_RANGE_EDGE_PX,
-                height: RULER_HEIGHT_PX - FLAG_TOP_PX,
                 backgroundColor: "var(--tack)",
               }}
             />
@@ -231,7 +234,7 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
               top: FLAG_TOP_PX,
               left: activeFlag.x,
               width: activeFlag.width,
-              height: RULER_HEIGHT_PX - FLAG_TOP_PX,
+              ...(activeFlag.toFoot ? { bottom: 0 } : { height: RULER_HEIGHT_PX - FLAG_TOP_PX }),
               backgroundColor: flagColor,
             }}
           >
