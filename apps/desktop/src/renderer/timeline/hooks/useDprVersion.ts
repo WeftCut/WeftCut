@@ -30,3 +30,9 @@ export function useDprVersion(): number {
   }, []);
   return version;
 }
+
+/// `window.devicePixelRatio`, rendering again when it changes.
+export function useDevicePixelRatio(): number {
+  useDprVersion();
+  return window.devicePixelRatio || 1;
+}

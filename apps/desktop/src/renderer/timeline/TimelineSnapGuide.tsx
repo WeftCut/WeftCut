@@ -1,4 +1,5 @@
-import { RULER_HEIGHT_PX, TIME_MARK_WIDTH_PX, timeMarkLeftPx } from "./geometry";
+import { RULER_HEIGHT_PX, timeMarkBoxPx } from "./geometry";
+import { useDevicePixelRatio } from "./hooks/useDprVersion";
 import { useMediaDragStore } from "./mediaDrag";
 import { useTimelineSnapBoundary } from "./timelineSnapFeedbackStore";
 
@@ -20,7 +21,9 @@ export function TimelineSnapGuide({
     dropTarget?.compositionId === compositionId ? dropTarget.snapBoundaryUs : null,
   );
   const boundaryUs = mediaBoundaryUs ?? gestureBoundaryUs;
+  const dpr = useDevicePixelRatio();
   if (boundaryUs === null) return null;
+  const box = timeMarkBoxPx(boundaryUs, pxPerSec, dpr);
   return (
     <div
       data-testid="timeline-snap-guide"
@@ -29,9 +32,8 @@ export function TimelineSnapGuide({
       className="absolute bottom-0 border-dashed opacity-90"
       style={{
         top: RULER_HEIGHT_PX,
-        left: timeMarkLeftPx(boundaryUs, pxPerSec),
-        width: TIME_MARK_WIDTH_PX,
-        borderLeftWidth: TIME_MARK_WIDTH_PX,
+        ...box,
+        borderLeftWidth: box.width,
         borderColor: SNAP_TARGET_COLOR,
       }}
     />

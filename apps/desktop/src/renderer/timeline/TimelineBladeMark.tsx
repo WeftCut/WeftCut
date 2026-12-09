@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { RULER_HEIGHT_PX, TIME_MARK_WIDTH_PX, timeMarkLeftPx } from "./geometry";
+import { RULER_HEIGHT_PX, timeMarkBoxPx } from "./geometry";
+import { useDevicePixelRatio } from "./hooks/useDprVersion";
 import { SNAP_TARGET_COLOR } from "./TimelineSnapGuide";
 
 const BLADE_COLOR = "#fcd34d";
@@ -42,6 +43,7 @@ export function TimelineBladeMark({
   trackViewportRef: RefObject<HTMLDivElement | null>;
 }) {
   const markRef = useRef<HTMLDivElement>(null);
+  const dpr = useDevicePixelRatio();
   const [cuts, setCuts] = useState<readonly CutSpan[]>([]);
   const cutKey = cutLayerIds.join(" ");
   useLayoutEffect(() => {
@@ -68,7 +70,8 @@ export function TimelineBladeMark({
     return () => viewport.removeEventListener("scroll", measure);
   }, [cutKey, trackViewportRef]);
 
-  const x = timeMarkLeftPx(atUs, pxPerSec);
+  const box = timeMarkBoxPx(atUs, pxPerSec, dpr);
+  const x = box.left;
   const color = snapped ? SNAP_TARGET_COLOR : BLADE_COLOR;
   const flip = x > widthPx - FLAG_FLIP_PX;
   return (
@@ -79,7 +82,7 @@ export function TimelineBladeMark({
       data-snapped={snapped}
       aria-hidden="true"
       className="absolute bottom-0"
-      style={{ top: RULER_HEIGHT_PX, left: x, width: TIME_MARK_WIDTH_PX }}
+      style={{ top: RULER_HEIGHT_PX, ...box }}
     >
       <div className="absolute inset-0 opacity-35" style={{ backgroundColor: color }} />
       {cuts.map((cut) => (

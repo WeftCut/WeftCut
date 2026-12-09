@@ -12,7 +12,8 @@ import { formatTimecode, snapFrameRound } from "../frames";
 import { modKeyHeld } from "../platform";
 import { playheadClockUs } from "../state/playheadProjection";
 import { disarmTackDrag, openTackComposeAt, useTackDragArmed } from "../agent/tackCompose";
-import { RULER_HEIGHT_PX, TIME_MARK_WIDTH_PX, TIME_RANGE_EDGE_PX, timeMarkLeftPx, timeRangeBoxPx, timeRangeEdgesPx } from "./geometry";
+import { RULER_HEIGHT_PX, timeMarkBoxPx, timeRangeBoxPx, timeRangeEdgesPx } from "./geometry";
+import { useDevicePixelRatio } from "./hooks/useDprVersion";
 import { resolveTimelineTimeSnap } from "./snapping";
 import { SNAP_TARGET_COLOR } from "./TimelineSnapGuide";
 
@@ -49,6 +50,7 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
   const [span, setSpan] = useState<{ fromUs: number; toUs: number; toSnapped: boolean; flip: boolean } | null>(null);
   const [hover, setHover] = useState<{ timeUs: number; snapped: boolean; flip: boolean } | null>(null);
   const startX = useRef(0);
+  const dpr = useDevicePixelRatio();
 
   // Capture phase, so Esc ends the drag before a shortcut or the agent panel
   // reads it as "let the review focus go".
@@ -144,15 +146,15 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
 
   const lo = span === null ? 0 : Math.min(span.fromUs, span.toUs);
   const hi = span === null ? 0 : Math.max(span.fromUs, span.toUs);
-  const range = timeRangeBoxPx(lo, hi, pxPerSec);
+  const range = timeRangeBoxPx(lo, hi, pxPerSec, dpr);
   // Each end is one line from the ruler to the lane's foot, so its part in the
   // ruler and its part beside the band round to the same device pixels.
-  const edges = span === null ? null : timeRangeEdgesPx(span.fromUs, span.toUs, pxPerSec);
+  const edges = span === null ? null : timeRangeEdgesPx(span.fromUs, span.toUs, pxPerSec, dpr);
+  const hoverMark = hover === null ? null : timeMarkBoxPx(hover.timeUs, pxPerSec, dpr);
 
   const activeFlag = edges !== null && span !== null
     ? {
-        x: edges.to,
-        width: TIME_RANGE_EDGE_PX,
+        ...edges.to,
         toFoot: true,
         snapped: span.toSnapped,
         flip: span.flip,
@@ -160,10 +162,9 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
           ? `${formatTimecode(lo, fpsNum, fpsDen)} – ${formatTimecode(hi, fpsNum, fpsDen)}`
           : formatTimecode(lo, fpsNum, fpsDen),
       }
-    : hover !== null
+    : hover !== null && hoverMark !== null
       ? {
-          x: timeMarkLeftPx(hover.timeUs, pxPerSec),
-          width: TIME_MARK_WIDTH_PX,
+          ...hoverMark,
           toFoot: false,
           snapped: hover.snapped,
           flip: hover.flip,
@@ -189,7 +190,7 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
       onContextMenu={(e) => e.preventDefault()}
     >
       <div className="timeline-follow-scroll-x pointer-events-none absolute inset-0">
-        {span === null && hover !== null && (
+        {span === null && hover !== null && hoverMark !== null && (
           <div
             data-testid="timeline-tack-drag-guide"
             data-snapped={hover.snapped || undefined}
@@ -197,8 +198,7 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
             className="tack-drag-guide absolute bottom-0"
             style={{
               top: RULER_HEIGHT_PX,
-              left: timeMarkLeftPx(hover.timeUs, pxPerSec),
-              width: TIME_MARK_WIDTH_PX,
+              ...hoverMark,
               backgroundColor: flagColor,
             }}
           />
@@ -217,8 +217,7 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
               style={{
                 top: FLAG_TOP_PX,
                 bottom: 0,
-                left: edges.from,
-                width: TIME_RANGE_EDGE_PX,
+                ...edges.from,
                 backgroundColor: "var(--tack)",
               }}
             />
@@ -232,7 +231,7 @@ export function TackDragOverlay(props: TackDragOverlayProps) {
             className="absolute"
             style={{
               top: FLAG_TOP_PX,
-              left: activeFlag.x,
+              left: activeFlag.left,
               width: activeFlag.width,
               ...(activeFlag.toFoot ? { bottom: 0 } : { height: RULER_HEIGHT_PX - FLAG_TOP_PX }),
               backgroundColor: flagColor,

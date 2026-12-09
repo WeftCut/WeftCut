@@ -4,7 +4,8 @@
 import { useCallback, useRef } from "react";
 
 import { registerTackDraftAnchor, useTackComposeStore } from "../agent/tackCompose";
-import { RULER_HEIGHT_PX, TIME_RANGE_EDGE_PX, timeRangeBoxPx, timeRangeEdgesPx } from "./geometry";
+import { RULER_HEIGHT_PX, timeRangeBoxPx, timeRangeEdgesPx } from "./geometry";
+import { useDevicePixelRatio } from "./hooks/useDprVersion";
 
 export interface TackDraftMarkProps {
   /// The composition this Panel shows; null only before a project is open.
@@ -17,6 +18,7 @@ export interface TackDraftMarkProps {
 export function TackDraftMark({ compositionId, headerColPx, pxPerSec }: TackDraftMarkProps) {
   const place = useTackComposeStore((s) => (s.place !== null && s.place.compositionId === compositionId ? s.place : null));
   const unregister = useRef<(() => void) | null>(null);
+  const dpr = useDevicePixelRatio();
   const setBand = useCallback((el: HTMLDivElement | null) => {
     unregister.current?.();
     unregister.current = el ? registerTackDraftAnchor(el) : null;
@@ -24,8 +26,8 @@ export function TackDraftMark({ compositionId, headerColPx, pxPerSec }: TackDraf
 
   if (place === null) return null;
   const endUs = place.endTUs ?? place.tUs;
-  const box = timeRangeBoxPx(place.tUs, endUs, pxPerSec);
-  const edges = timeRangeEdgesPx(place.tUs, endUs, pxPerSec);
+  const box = timeRangeBoxPx(place.tUs, endUs, pxPerSec, dpr);
+  const edges = timeRangeEdgesPx(place.tUs, endUs, pxPerSec, dpr);
 
   return (
     <div
@@ -40,12 +42,12 @@ export function TackDraftMark({ compositionId, headerColPx, pxPerSec }: TackDraf
           className="tack-drag-range absolute bottom-0"
           style={{ top: RULER_HEIGHT_PX, ...box }}
         />
-        {[edges.from, edges.to].map((left, i) => (
+        {[edges.from, edges.to].map((edge, i) => (
           <div
             key={i}
             data-testid="timeline-tack-draft-edge"
             className="absolute bottom-0 bg-[var(--tack)]"
-            style={{ top: RULER_HEIGHT_PX, left, width: TIME_RANGE_EDGE_PX }}
+            style={{ top: RULER_HEIGHT_PX, ...edge }}
           />
         ))}
       </div>

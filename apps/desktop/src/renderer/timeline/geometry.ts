@@ -378,25 +378,58 @@ export function timeMarkLeftPx(tUs: number, pxPerSec: number): number {
   return (tUs / 1_000_000) * pxPerSec;
 }
 
+/// A Time mark's box on the overlay, in CSS px placed on whole device pixels.
+///
+/// LANDMINE: Chromium rounds each edge of a box to device pixels on its own, so
+/// at a fractional device pixel ratio (110 %, 125 % on Windows) a 2 px mark at
+/// an arbitrary x comes out 2 device pixels at one x and 3 at the next, and a
+/// moving mark visibly changes weight. Placing the left edge on a device pixel
+/// and giving the width a whole number of them keeps every mark the same weight
+/// wherever it is. The overlay's own origin and its scroll offset land on
+/// device pixels already (Chromium snaps scroll offsets), so the mark's own
+/// numbers are the only ones to round. `dpr` is `window.devicePixelRatio`.
+export function timeMarkBoxPx(tUs: number, pxPerSec: number, dpr: number): { left: number; width: number } {
+  return { left: onDevicePx(timeMarkLeftPx(tUs, pxPerSec), dpr) / dpr, width: markDevicePx(dpr) / dpr };
+}
+
 /// Box of a time range drawn between two Time marks: from the near side of the
 /// mark at its earlier end to the far side of the mark at its later end.
 /// Accepts the ends in any order.
-export function timeRangeBoxPx(aUs: number, bUs: number, pxPerSec: number): { left: number; width: number } {
-  const left = timeMarkLeftPx(Math.min(aUs, bUs), pxPerSec);
-  return { left, width: timeMarkLeftPx(Math.max(aUs, bUs), pxPerSec) - left + TIME_MARK_WIDTH_PX };
+export function timeRangeBoxPx(aUs: number, bUs: number, pxPerSec: number, dpr: number): { left: number; width: number } {
+  const lo = timeMarkBoxPx(Math.min(aUs, bUs), pxPerSec, dpr);
+  const hi = timeMarkBoxPx(Math.max(aUs, bUs), pxPerSec, dpr);
+  return { left: lo.left, width: hi.left + hi.width - lo.left };
 }
 
-/// A range's edge is half a Time mark: a range with both ends at one time is
-/// its two edges side by side, one mark wide, and a drag pulls them apart.
-export const TIME_RANGE_EDGE_PX = TIME_MARK_WIDTH_PX / 2;
-
-/// Left x of the edge at each end of a range, on the outer half of that end's
-/// mark, inside the box from timeRangeBoxPx.
-export function timeRangeEdgesPx(fromUs: number, toUs: number, pxPerSec: number): { from: number; to: number } {
-  const box = timeRangeBoxPx(fromUs, toUs, pxPerSec);
-  const near = box.left;
-  const far = box.left + box.width - TIME_RANGE_EDGE_PX;
+/// The line at each end of a range: the outer part of that end's mark, split
+/// so the two parts make one mark. A range with both ends at one time is
+/// those two parts side by side, one mark wide, and a drag pulls them apart.
+/// The earlier end takes the larger part when the mark is an odd number of
+/// device pixels.
+export function timeRangeEdgesPx(
+  fromUs: number,
+  toUs: number,
+  pxPerSec: number,
+  dpr: number,
+): { from: { left: number; width: number }; to: { left: number; width: number } } {
+  const mark = markDevicePx(dpr);
+  const nearW = Math.ceil(mark / 2);
+  const farW = Math.max(1, mark - nearW);
+  const lo = onDevicePx(timeMarkLeftPx(Math.min(fromUs, toUs), pxPerSec), dpr);
+  const hi = onDevicePx(timeMarkLeftPx(Math.max(fromUs, toUs), pxPerSec), dpr);
+  const near = { left: lo / dpr, width: nearW / dpr };
+  const far = { left: (hi + mark - farW) / dpr, width: farW / dpr };
   return fromUs <= toUs ? { from: near, to: far } : { from: far, to: near };
+}
+
+/// A Time mark's width in whole device pixels, never none.
+function markDevicePx(dpr: number): number {
+  return Math.max(1, Math.round(TIME_MARK_WIDTH_PX * dpr));
+}
+
+/// The device pixel a CSS x falls on.
+function onDevicePx(cssPx: number, dpr: number): number {
+  return Math.round(cssPx * dpr);
 }
 
 // Below this on-screen frame width the shadow reads as line jitter, not an
