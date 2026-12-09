@@ -14,7 +14,7 @@ import {
 import { createPortal } from "react-dom";
 import { autoUpdate, flip, offset, shift, useFloating, type Placement, type Rect, type ReferenceType } from "@floating-ui/react-dom";
 import { useTranslation } from "react-i18next";
-import { XIcon } from "lucide-react";
+import { LocateFixedIcon, XIcon } from "lucide-react";
 import { AppIcon } from "@/components/AppIcon";
 import { cn } from "@/lib/utils";
 
@@ -273,8 +273,8 @@ export function AppFloat({
       <header className="app-float-header">
         <h2 id={titleId}>{title}</h2>
         {detached !== null && anchor !== null && (
-          <button type="button" className="app-float-text-button" onClick={reattach}>
-            {t("float.reattach")}
+          <button type="button" className="app-float-icon" onClick={reattach} aria-label={t("float.reattach")} title={t("float.reattach")}>
+            <AppIcon icon={LocateFixedIcon} size="body" aria-hidden />
           </button>
         )}
         {onClose && (

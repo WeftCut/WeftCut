@@ -80,17 +80,3 @@
   background: var(--accent);
 }
 
-.app-float-text-button {
-  padding: calc(2 * var(--ui-px)) calc(6 * var(--ui-px));
-  background: transparent;
-  border: none;
-  border-radius: var(--radius-control);
-  color: var(--muted-foreground);
-  font-size: var(--font-size-caption);
-  white-space: nowrap;
-}
-
-.app-float-text-button:hover {
-  color: var(--foreground);
-  background: var(--accent);
-}

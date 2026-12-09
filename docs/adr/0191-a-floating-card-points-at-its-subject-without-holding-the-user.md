@@ -42,9 +42,9 @@ would have to override each of those.
 - **Dragging detaches it.** A press on bare surface that travels past the
   marquee's 3 px threshold drags the card; controls inside keep their presses.
   A dragged card stays where it was dropped and is kept inside the window. A
-  text button in its header ("Back to its place") puts it back on its anchor,
-  and so does the consumer picking a new place; a pin icon was tried and read
-  as "keep it here", the opposite. The arrow keys move a focused card.
+  reticle in its header ("Back to its place") puts it back on its anchor, and
+  so does the consumer picking a new place; a pin was tried first and read as
+  "keep it here", the opposite. The arrow keys move a focused card.
   Positions are not saved.
 - **Handling the card gives it the focus.** A drag that starts while the focus
   is elsewhere, and the re-attach button that leaves with the detachment, hand
