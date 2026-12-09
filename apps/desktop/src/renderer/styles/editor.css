@@ -275,17 +275,16 @@
 /* Review lane chips (ADR 0115, timeline/ReviewLane.tsx). Opaque: the fill is
    the tack hue mixed into the lane's own surface, not laid over it at an
    alpha, so a chip reads the same wherever it sits — and tacks that would
-   overlap share one group chip, so no two ever stack. The left edge is drawn in the full hue: it is
-   the tack's start, the one x a range chip states exactly. */
+   overlap share one group chip, so no two ever stack. The chip's own left
+   edge is the tack's start, the one x a range chip states exactly. */
 .review-tack {
   position: absolute;
   display: flex;
   align-items: center;
   gap: calc(2 * var(--ui-px));
-  padding: 0 calc(2 * var(--ui-px));
+  padding: 0 calc(3 * var(--ui-px));
   overflow: hidden;
   border-radius: 2px;
-  box-shadow: inset 2px 0 0 var(--tack);
   background: color-mix(in srgb, var(--tack) 26%, var(--card));
   color: var(--foreground);
   font-size: var(--font-size-fine);
@@ -427,7 +426,7 @@
 /* The Tacks tab row under the pointer names its chip: a ring, no fill, so it
    never reads as the selection. */
 .review-tack[data-hovered]:not([data-selected]) {
-  box-shadow: inset 2px 0 0 var(--tack), 0 0 0 1px var(--tack);
+  box-shadow: 0 0 0 1px var(--tack);
 }
 
 /* The review focus across the editor's lanes (agent/reviewFocus.ts,
