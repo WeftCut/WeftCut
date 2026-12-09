@@ -4,11 +4,8 @@ import {
   localPlayheadIn,
   subscribeLocalPlayhead,
 } from "../state/playheadProjection";
-import {
-  TIME_MARK_WIDTH_PX,
-  playheadFrameShadowPx,
-  timeMarkLeftPx,
-} from "./geometry";
+import { playheadFrameShadowPx, timeMarkBoxPx } from "./geometry";
+import { useDevicePixelRatio } from "./hooks/useDprVersion";
 
 /** A Time mark in `TimeMarkOverlay`, so the head, line, gradient and frame
  * shadow are painted once for the whole shell. Playback mutates this leaf's DOM
@@ -28,32 +25,37 @@ export function TimelinePlayhead({
 }) {
   const lineRef = useRef<HTMLDivElement>(null);
   const shadowRef = useRef<HTMLDivElement>(null);
+  const dpr = useDevicePixelRatio();
   useLayoutEffect(() => {
     if (!visible) return;
     return subscribeLocalPlayhead(compositionId, anchorFrame, (tUs) => {
       if (lineRef.current) lineRef.current.style.display = tUs === null ? "none" : "block";
       if (tUs === null) return;
-      const leftPx = timeMarkLeftPx(tUs, pxPerSec);
-      if (lineRef.current) lineRef.current.style.left = `${leftPx}px`;
+      const box = timeMarkBoxPx(tUs, pxPerSec, dpr);
+      if (lineRef.current) {
+        lineRef.current.style.left = `${box.left}px`;
+        lineRef.current.style.width = `${box.width}px`;
+      }
       if (shadowRef.current) {
         const shadow = playheadFrameShadowPx(tUs, fpsNum, fpsDen, pxPerSec);
         shadowRef.current.style.display = shadow ? "block" : "none";
         if (shadow) {
-          shadowRef.current.style.left = `${shadow.leftPx - leftPx}px`;
+          shadowRef.current.style.left = `${shadow.leftPx - box.left}px`;
           shadowRef.current.style.width = `${shadow.widthPx}px`;
         }
       }
     });
-  }, [anchorFrame, compositionId, pxPerSec, fpsNum, fpsDen, visible]);
+  }, [anchorFrame, compositionId, pxPerSec, fpsNum, fpsDen, visible, dpr]);
   const firstPaintUs = localPlayheadIn(compositionId, anchorFrame);
+  const firstBox = timeMarkBoxPx(firstPaintUs ?? 0, pxPerSec, dpr);
   return (
     <div
       ref={lineRef}
       data-testid="timeline-playhead"
       className="absolute inset-y-0 rounded-[1px] bg-gradient-to-b from-red-300 via-red-500 to-red-500 shadow-[0_0_0_0.5px_rgba(0,0,0,0.55),0_0_6px_rgba(239,68,68,0.35)]"
       style={{
-        left: timeMarkLeftPx(firstPaintUs ?? 0, pxPerSec),
-        width: TIME_MARK_WIDTH_PX,
+        left: firstBox.left,
+        width: firstBox.width,
         display: firstPaintUs === null ? "none" : undefined,
       }}
     >

@@ -308,10 +308,14 @@ _Avoid_: add-track row, ghost lane, phantom track
 
 **Time mark**:
 A vertical line that marks a time on the timeline: the playhead, the snap guide,
-the blade mark. Its left edge is at the time's x and it draws into the frame
-that begins there, so marks at one time coincide. All draw in one overlay
-(`TimeMarkOverlay.tsx`, `timeMarkLeftPx`); only the playhead, the ruler's
-scrub handle, crosses the ruler, the others start at its bottom edge.
+the blade mark, the ends of a tack's range. Its left edge is at the time's x
+and it draws into the frame that begins there, so marks at one time coincide.
+Its box sits on whole device pixels (`timeMarkBoxPx`), so a mark keeps one
+weight wherever it moves at a fractional display scale. All draw in one
+overlay (`TimeMarkOverlay.tsx`). The playhead crosses the ruler as its scrub
+handle, and the ends of a range an `N` drag is drawing cross it too. The
+others start at the ruler's bottom edge, save the stem of a timecode flag
+(`TimeMarkFlag`) up into the ruler's label band.
 _Avoid_: cursor line, indicator
 
 **Marquee**:

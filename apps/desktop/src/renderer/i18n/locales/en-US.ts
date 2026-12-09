@@ -1163,6 +1163,9 @@ const enUS = {
   modal: {
     close: "Close",
   },
+  float: {
+    reattach: "Back to its place",
+  },
   dialogs: {
     save_title: "Save project as",
     save_as_default_name: "{{name}} copy",
@@ -1701,11 +1704,11 @@ const enUS = {
     reply_send: "Send",
     compose: {
       title: "New tack",
-      at_point: "At {{time}}",
-      at_range: "Over {{time}}",
+      range: "Range",
+      start: "Start",
+      end: "End",
       placeholder: "What should change here?",
       hint: "The agent reads tacks when you ask it to check them — for example, “check my tacks”.",
-      cancel: "Cancel",
       confirm: "Add tack",
     },
     outside_session: "Outside a work session",

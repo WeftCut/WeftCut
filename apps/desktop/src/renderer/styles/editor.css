@@ -258,17 +258,18 @@
 .tack-drag-cursor {
   cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M6.5 3.5H10.5M8.5 3.5V16.5M6.5 16.5H10.5' fill='none' stroke='%23091314' stroke-width='2.2' stroke-linecap='round'/><path d='M6.5 3.5H10.5M8.5 3.5V16.5M6.5 16.5H10.5' fill='none' stroke='%23f3f4f6' stroke-width='1' stroke-linecap='round'/><path d='M14.6 14.2H19.9Q21.5 14.2 21.5 15.7V18.7Q21.5 20.2 19.9 20.2H15.3L13.2 22V15.7Q13.2 14.2 14.6 14.2Z' fill='%232dd4bf' stroke='%23091314' stroke-width='1' stroke-linejoin='round'/><circle cx='16' cy='17.2' r='0.75' fill='%230b1f1c'/><circle cx='18.7' cy='17.2' r='0.75' fill='%230b1f1c'/></svg>") 8 10, col-resize;
 }
-.tack-drag-guide {
-  background: var(--tack);
-  opacity: 0.8;
-}
-.tack-drag-guide[data-snapped] {
-  opacity: 1;
-  box-shadow: 0 0 4px color-mix(in srgb, var(--tack) 65%, transparent);
-}
+/* The fill only. Its edges are lines of their own (timeRangeEdgesPx), each
+   one element from the ruler down: an inset shadow is not snapped to device
+   pixels and drew half a pixel off the ruler stem above it at 110 %. */
 .tack-drag-range {
   background: color-mix(in srgb, var(--tack) 18%, transparent);
-  box-shadow: inset 1px 0 0 var(--tack), inset -1px 0 0 var(--tack);
+}
+/* The new-tack card's range: its two ends as timecode fields (agent/TackComposeCard.tsx). */
+.tack-compose-range {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+  color: var(--muted-foreground);
 }
 
 /* Review lane chips (ADR 0115, timeline/ReviewLane.tsx). Opaque: the fill is

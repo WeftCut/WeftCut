@@ -169,7 +169,7 @@ import {
   markerStartingInFrame,
 } from "./timeline/markerAtFrame";
 import { MarkerRenameDialog } from "./timeline/MarkerRenameDialog";
-import { TackComposeDialog } from "./agent/TackComposeDialog";
+import { TackComposeCard } from "./agent/TackComposeCard";
 import { armTackDrag } from "./agent/tackCompose";
 import { openMarkerRenamePrompt } from "./timeline/markerRenamePrompt";
 import {
@@ -1235,7 +1235,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
         />
         <ComputeJobNotice />
         {/* The user can tack what they watch, so the prompt is here too. */}
-        <TackComposeDialog />
+        <TackComposeCard />
       </ShortcutBindingsProvider>
     );
   }
@@ -1286,7 +1286,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
           renders nothing until something calls `openCheckpointPrompt()`. */}
       <CheckpointPromptDialog />
       <MarkerRenameDialog />
-      <TackComposeDialog />
+      <TackComposeCard />
 
       {/* The clip-analysis dialogs, owned here for the same reason: every one
           of their commands reaches the Edit menu and the palette, which must

@@ -17,6 +17,10 @@ import {
   layerSliceRect,
   playheadFrameShadowPx,
   sourceWindowTail,
+  timeMarkLeftPx,
+  timeMarkBoxPx,
+  timeRangeBoxPx,
+  timeRangeEdgesPx,
   trackHeaderControls,
   trackIdAtClientY,
   trackKeyframeProperties,
@@ -59,6 +63,60 @@ function track(partial: Partial<TrackSummary>): TrackSummary {
     ...partial,
   };
 }
+
+describe("Time marks on device pixels", () => {
+  // 100 %, the fractional Windows scales, and 2x.
+  const DPRS = [1, 1.1, 1.25, 1.5, 1.75, 2];
+  const PX_PER_SEC = 160 / 3; // a zoom where frames fall between pixels
+  const TIMES = [0, 33_367, 1_000_000, 1_234_567, 2_500_000, 7_777_777];
+  const onDevice = (cssPx: number, dpr: number) => Math.abs(cssPx * dpr - Math.round(cssPx * dpr)) < 1e-6;
+
+  it("puts every mark on whole device pixels, the same weight at any time, within half a device pixel of its time", () => {
+    for (const dpr of DPRS) {
+      const widths = new Set<number>();
+      for (const t of TIMES) {
+        const box = timeMarkBoxPx(t, PX_PER_SEC, dpr);
+        expect(onDevice(box.left, dpr) && onDevice(box.width, dpr), `dpr ${dpr} t ${t}`).toBe(true);
+        expect(Math.abs(box.left - timeMarkLeftPx(t, PX_PER_SEC))).toBeLessThanOrEqual(0.5 / dpr + 1e-9);
+        widths.add(Math.round(box.width * dpr));
+      }
+      expect(widths.size, `dpr ${dpr}`).toBe(1);
+    }
+  });
+
+  it("spans a range from its earlier mark to the far side of its later mark, whichever end comes first", () => {
+    for (const dpr of DPRS) {
+      const lo = timeMarkBoxPx(1_000_000, PX_PER_SEC, dpr);
+      const hi = timeMarkBoxPx(2_500_000, PX_PER_SEC, dpr);
+      const want = { left: lo.left, width: hi.left + hi.width - lo.left };
+      expect(timeRangeBoxPx(1_000_000, 2_500_000, PX_PER_SEC, dpr)).toEqual(want);
+      expect(timeRangeBoxPx(2_500_000, 1_000_000, PX_PER_SEC, dpr)).toEqual(want);
+    }
+  });
+
+  it("draws each end of a range on the outer side of its box, following the end through a backward drag", () => {
+    for (const dpr of DPRS) {
+      const box = timeRangeBoxPx(1_000_000, 2_500_000, PX_PER_SEC, dpr);
+      const fwd = timeRangeEdgesPx(1_000_000, 2_500_000, PX_PER_SEC, dpr);
+      const back = timeRangeEdgesPx(2_500_000, 1_000_000, PX_PER_SEC, dpr);
+      expect(fwd.from.left).toBeCloseTo(box.left, 9);
+      expect(fwd.to.left + fwd.to.width).toBeCloseTo(box.left + box.width, 9);
+      expect(back).toEqual({ from: fwd.to, to: fwd.from });
+      for (const e of [fwd.from, fwd.to]) expect(onDevice(e.left, dpr) && onDevice(e.width, dpr) && e.width > 0).toBe(true);
+    }
+  });
+
+  it("lays the two ends of a one-time range side by side as exactly one mark", () => {
+    for (const dpr of DPRS) {
+      const t = 1_234_567;
+      const mark = timeMarkBoxPx(t, PX_PER_SEC, dpr);
+      const { from, to } = timeRangeEdgesPx(t, t, PX_PER_SEC, dpr);
+      expect(from.left).toBeCloseTo(mark.left, 9);
+      expect(to.left).toBeCloseTo(from.left + from.width, 9);
+      expect(from.width + to.width).toBeCloseTo(mark.width, 9);
+    }
+  });
+});
 
 describe("clamp", () => {
   it("clamps to bounds", () => {
