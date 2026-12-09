@@ -70,18 +70,30 @@ fn target_channels(spec: &AudioEncodeSpec, composition_channels: u8) -> u8 {
 /// `OPUS_SAMPLE_RATES` in src/shared/exportSettings.ts.
 const OPUS_SAMPLE_RATES: [u32; 5] = [48_000, 24_000, 16_000, 12_000, 8_000];
 
+/// The rates FFmpeg's native AAC encoder takes (`ffmpeg -h encoder=aac`); it
+/// refuses any other at encoder open.
+const AAC_SAMPLE_RATES: [u32; 13] = [
+    96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000,
+    7_350,
+];
+
 /// Resolve the output sample rate: the export's, else the composition's, as
-/// `target_channels` does. An Opus export at a rate libopus lacks (44.1 kHz,
-/// or a composition at 22.05 kHz) is written at the mixer's 48 kHz. The
-/// conversion has to be chosen here, so it runs in `limiter_args` ahead of the
-/// limiter, never in a resampler ffmpeg would add past it. Every other codec
-/// gets the rate it asked for.
+/// `target_channels` does. A rate the codec's encoder lacks (Opus at 44.1 kHz,
+/// AAC at 50 or 192 kHz, picked or followed from the composition) is written at
+/// the mixer's 48 kHz. The conversion has to be chosen here, so it runs in
+/// `limiter_args` ahead of the limiter, never in a resampler ffmpeg would add
+/// past it.
 fn target_sample_rate(spec: &AudioEncodeSpec, composition_rate: u32) -> u32 {
     let requested = spec.sample_rate.unwrap_or(composition_rate);
-    if spec.codec == "opus" && !OPUS_SAMPLE_RATES.contains(&requested) {
-        48_000
+    let encodable: &[u32] = if spec.codec == "opus" {
+        &OPUS_SAMPLE_RATES
     } else {
+        &AAC_SAMPLE_RATES
+    };
+    if encodable.contains(&requested) {
         requested
+    } else {
+        48_000
     }
 }
 
@@ -514,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn target_sample_rate_holds_opus_to_rates_libopus_encodes() {
+    fn target_sample_rate_holds_each_codec_to_rates_its_encoder_takes() {
         let spec = |codec: &str, sample_rate| super::AudioEncodeSpec {
             codec: codec.into(),
             bitrate: 128_000,
@@ -533,10 +545,15 @@ mod tests {
             assert_eq!(rate(&spec("opus", Some(r)), 24_000), 48_000, "picked {r}");
             assert_eq!(rate(&spec("opus", None), r), 48_000, "followed {r}");
         }
-        // AAC gets what it asked for, the composition's included.
-        for r in [48_000, 44_100, 32_000, 22_050, 50_000] {
+        // A rate AAC encodes is kept, picked or followed.
+        for r in super::AAC_SAMPLE_RATES {
             assert_eq!(rate(&spec("aac", Some(r)), 24_000), r);
             assert_eq!(rate(&spec("aac", None), r), r);
+        }
+        // Any other is written at the mixer's 48 kHz, picked or followed.
+        for r in [50_000, 192_000, 176_400, 20_000] {
+            assert_eq!(rate(&spec("aac", Some(r)), 24_000), 48_000, "picked {r}");
+            assert_eq!(rate(&spec("aac", None), r), 48_000, "followed {r}");
         }
     }
 
@@ -920,6 +937,62 @@ mod tests {
                 other => panic!("{case}: the export fails: {other:?}"),
             }
             assert_eq!(opus_head_input_rate(&out), encoded, "{case}");
+        }
+    }
+
+    /// FFmpeg's AAC encoder refuses a rate outside `AAC_SAMPLE_RATES` at
+    /// encoder open, and a composition's rate is any integer an agent set. An
+    /// AAC export that follows a composition at such a rate is written at the
+    /// mixer's 48 kHz instead of failing; a rate AAC takes is kept. Runs the
+    /// product's whole encode tail through the ffmpeg the crate resolves.
+    #[tokio::test]
+    async fn an_aac_export_is_written_at_a_rate_aac_encodes() {
+        let tmp = TempDir::new().unwrap();
+        let mut p = two_layer_project(tmp.path());
+        // (the composition's rate, the rate encoded)
+        for (composition, encoded) in [
+            (192_000u32, 48_000u32),
+            (50_000, 48_000),
+            (44_100, 44_100),
+            (22_050, 22_050),
+        ] {
+            p.root_mut().sample_rate = composition;
+            let case = format!("composition {composition} Hz");
+            let out = tmp.path().join(format!("{composition}.m4a"));
+            let spec = super::AudioEncodeSpec {
+                codec: "aac".into(),
+                bitrate: 128_000,
+                sample_rate: None,
+                channels: Some(2),
+            };
+            let plan = crate::resources::test_export_plan(crate::resources::EXPORT_AUDIO_MIX_MIB);
+            let produced = super::mix_and_encode(
+                &p,
+                &out,
+                &spec,
+                None,
+                None,
+                plan,
+                &super::cancellation::ExportCancellation::default(),
+            )
+            .await;
+            crate::resources::release_test_export_plan(plan);
+            match produced {
+                Ok(true) => {}
+                other => panic!("{case}: the export fails: {other:?}"),
+            }
+            let probed = std::process::Command::new(crate::ffmpeg::ffprobe_path())
+                .args(["-v", "error", "-select_streams", "a:0"])
+                .args(["-show_entries", "stream=sample_rate", "-of", "json"])
+                .arg(&out)
+                .output()
+                .expect("probe the encode");
+            let stream: serde_json::Value = serde_json::from_slice(&probed.stdout).unwrap();
+            assert_eq!(
+                stream["streams"][0]["sample_rate"],
+                encoded.to_string(),
+                "{case}: {stream}"
+            );
         }
     }
 

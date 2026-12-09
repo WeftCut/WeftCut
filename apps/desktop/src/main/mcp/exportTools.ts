@@ -16,7 +16,7 @@ const HELP: Record<string, string> = {
   encoderEngine: 'Auto: native, or WebCodecs without WebGL.', decodeEngine: 'Source decoding engine for this job.',
   bitDepth: 'Output bit depth. Delivery-codec 10-bit needs explicit experimental opt-in.', container: 'Video container; audio-only uses m4a or mka.',
   audio: 'Audio settings overrides.', include: 'Include audio; must agree with include_audio if both are set.', bitrate: 'Audio bitrate in bits/second.',
-  sampleRate: 'Audio sample rate in Hz; null follows composition.', channels: 'Audio channels, mono or stereo; null follows composition.',
+  sampleRate: 'Audio sample rate in Hz; null follows composition, or 48000 when the codec cannot encode its rate.', channels: 'Audio channels, mono or stereo; null follows composition.',
 };
 function exportSettingsSchema(): Record<string, unknown> {
   const visit = (schema: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(schema).map(([k, v]) =>

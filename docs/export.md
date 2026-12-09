@@ -59,7 +59,9 @@ reset; a `webcodecs` encoder pin with an intermediate or 10-bit falls back to
 because preview stays 8-bit SDR; MCP must pass `allow_experimental_10bit`.
 AAC muxes into any container; Opus only into `mkv` (Opus-in-MP4/MOV playback
 is unreliable in Chromium). Audio-only output is `.m4a` (AAC) or `.mka` (Opus).
-Audio `sampleRate`/`channels` of `null` follow the composition.
+Audio `sampleRate`/`channels` of `null` follow the composition; a
+composition rate the audio codec cannot encode is written at 48 kHz
+([audio](audio.md), `target_sample_rate`).
 
 The packaged ffmpeg sidecar must carry every encoder export can select on its
 OS, or packaging fails, naming the missing ones
