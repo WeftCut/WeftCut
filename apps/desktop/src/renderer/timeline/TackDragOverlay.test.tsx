@@ -144,7 +144,7 @@ describe("TackDragOverlay", () => {
 });
 
 describe("the draft range's ends", () => {
-  beforeEach(() => useTackComposeStore.setState({ place: null, pick: 0, text: "", dragArmed: false, preview: null, anchor: null }));
+  beforeEach(() => useTackComposeStore.setState({ place: null, pick: 0, toWords: 0, text: "", dragArmed: false, preview: null, anchor: null }));
   afterEach(cleanup);
 
   const grip = (end: "start" | "end") =>
@@ -212,6 +212,44 @@ describe("the draft range's ends", () => {
     // The drag is over: the pointer moving on changes nothing.
     fireEvent.pointerMove(grip("start"), { clientX: atSec(2.5), pointerId: 1 });
     expect(placeNow()).toMatchObject({ tUs: 1 * S, endTUs: 3 * S });
+  });
+
+  it("give the keyboard back to the words when let go, the press having taken it to the timeline", () => {
+    drawn();
+    setup();
+    fireEvent.pointerDown(grip("end"), { button: 0, clientX: atSec(3), pointerId: 1 });
+    fireEvent.pointerMove(grip("end"), { clientX: atSec(4), pointerId: 1 });
+    expect(useTackComposeStore.getState().toWords).toBe(0);
+    fireEvent.pointerUp(grip("end"), { clientX: atSec(4), pointerId: 1 });
+    expect(useTackComposeStore.getState().toWords).toBeGreaterThan(0);
+  });
+
+  it("end a drag the grip did not see end: N arming or the window losing the focus puts the range back", () => {
+    drawn();
+    setup();
+    fireEvent.pointerDown(grip("end"), { button: 0, clientX: atSec(3), pointerId: 1 });
+    fireEvent.pointerMove(grip("end"), { clientX: atSec(5), pointerId: 1 });
+    act(() => armTackDrag());
+    expect(placeNow()).toMatchObject({ tUs: 1 * S, endTUs: 3 * S });
+    // No drag is left listening: Escape now only disarms N.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useTackComposeStore.getState()).toMatchObject({ dragArmed: false, place: { tUs: 1 * S, endTUs: 3 * S } });
+    expect(screen.getAllByTestId("timeline-tack-draft-edge").some((el) => el.dataset.snapped)).toBe(false);
+
+    fireEvent.pointerDown(grip("start"), { button: 0, clientX: atSec(1), pointerId: 2 });
+    fireEvent.pointerMove(grip("start"), { clientX: atSec(2), pointerId: 2 });
+    act(() => { window.dispatchEvent(new Event("blur")); });
+    expect(placeNow()).toMatchObject({ tUs: 1 * S, endTUs: 3 * S });
+    fireEvent.pointerMove(grip("start"), { clientX: atSec(2.5), pointerId: 2 });
+    expect(placeNow()).toMatchObject({ tUs: 1 * S, endTUs: 3 * S });
+
+    // A pointer the system took away: the range goes back, the keyboard to the words.
+    const toWords = useTackComposeStore.getState().toWords;
+    fireEvent.pointerDown(grip("end"), { button: 0, clientX: atSec(3), pointerId: 3 });
+    fireEvent.pointerMove(grip("end"), { clientX: atSec(4), pointerId: 3 });
+    fireEvent.pointerCancel(grip("end"), { pointerId: 3 });
+    expect(placeNow()).toMatchObject({ tUs: 1 * S, endTUs: 3 * S });
+    expect(useTackComposeStore.getState().toWords).toBeGreaterThan(toWords);
   });
 
   it("take the pointer in the ruler only, and not while N is armed", () => {

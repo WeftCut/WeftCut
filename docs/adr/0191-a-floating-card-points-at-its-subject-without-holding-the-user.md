@@ -60,10 +60,11 @@ would have to override each of those.
   in the ruler. The grips keep to the ruler, so an end snapped onto a clip edge
   does not cover that edge's trim. Moving an end is not a new pick: a detached
   card stays where it was dropped, and a timecode typed in one field leaves
-  the keyboard in the next. A grip is part of the timeline, so pressing it
-  gives the timeline the focus, as any press there does. Escape or ✕ drops the
-  draft; Escape during a grip's drag puts the range back instead. The modal
-  prompt is removed.
+  the keyboard in the next. Pressing a grip gives the timeline the focus, as
+  any press there does; letting go hands the keyboard back to the words, as a
+  pick does, so writing goes on. Escape or ✕ drops the draft; Escape during a
+  grip's drag puts the range back instead, as do N and the window losing the
+  focus. The modal prompt is removed.
 
 ## Consequences
 

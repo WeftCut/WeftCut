@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 
 import { formatTimecode } from "../frames";
 import {
+  focusTackComposeWords,
   registerTackDraftAnchor,
   setTackComposeRange,
   useTackComposeStore,
@@ -64,20 +65,33 @@ function TackDraftRange({ compositionId, pointer, dpr }: { compositionId: string
     unregister.current = el ? registerTackDraftAnchor(el) : null;
   }, []);
 
-  // Capture phase: Escape puts the range back before the card reads it as
-  // "drop the draft".
+  // A drag that ends any way but a release puts the range back: Escape (in the
+  // capture phase, before the card reads it as "drop the draft"), the window
+  // losing the focus, or `N` arming, which takes the grips away. Either way
+  // the keyboard goes back to the words, as the press took it to the timeline.
+  const dragging = drag !== null;
+  const before = drag?.before ?? null;
   useEffect(() => {
-    if (drag === null) return;
+    if (!dragging || before === null) return;
+    const abort = () => {
+      setTackComposeRange(before.tUs, before.endTUs ?? before.tUs);
+      setDrag(null);
+      focusTackComposeWords();
+    };
+    if (armed) return abort();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
-      setTackComposeRange(drag.before.tUs, drag.before.endTUs ?? drag.before.tUs);
-      setDrag(null);
+      abort();
     };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [drag]);
+    window.addEventListener("blur", abort);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", abort);
+    };
+  }, [dragging, before, armed]);
 
   if (place === null) return null;
   const px = pointer.pxPerSec;
@@ -91,7 +105,8 @@ function TackDraftRange({ compositionId, pointer, dpr }: { compositionId: string
   const press = (end: "start" | "end") => (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     // No text selection or native drag. The press still hands the focus to
-    // the timeline (`useFocusRegions`), as any press on it does.
+    // the timeline (`useFocusRegions`), as any press on it does; letting go
+    // hands it back to the words.
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -110,6 +125,12 @@ function TackDraftRange({ compositionId, pointer, dpr }: { compositionId: string
     if (drag === null) return;
     setTackComposeRange(drag.before.tUs, drag.before.endTUs ?? drag.before.tUs);
     setDrag(null);
+    focusTackComposeWords();
+  };
+  const release = () => {
+    if (drag === null) return;
+    setDrag(null);
+    focusTackComposeWords();
   };
 
   return (
@@ -142,8 +163,10 @@ function TackDraftRange({ compositionId, pointer, dpr }: { compositionId: string
             style={{ top: 0, height: RULER_HEIGHT_PX, width: GRIP_PX, left: box.left + box.width / 2 - GRIP_PX / 2 }}
             onPointerDown={press(end)}
             onPointerMove={move}
-            onPointerUp={() => setDrag(null)}
+            onPointerUp={release}
             onPointerCancel={cancel}
+            // After a release this finds no drag; without one, the drag ends where it is.
+            onLostPointerCapture={release}
           />
         );
       })}

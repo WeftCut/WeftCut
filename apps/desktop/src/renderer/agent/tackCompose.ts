@@ -28,6 +28,9 @@ interface TackComposeState {
    *  Moving an end of the range keeps it, so the card stays where the user put
    *  it and the keyboard stays in the field being typed in. */
   pick: number
+  /** Counts the times the keyboard went back to the draft's words after the
+   *  user worked an end on the timeline, which took the focus there. */
+  toWords: number
   /** The draft's words. Kept when the place is picked again, dropped with the draft. */
   text: string
   dragArmed: boolean
@@ -37,7 +40,7 @@ interface TackComposeState {
   anchor: Element | null
 }
 
-export const useTackComposeStore = create<TackComposeState>(() => ({ place: null, pick: 0, text: '', dragArmed: false, preview: null, anchor: null }))
+export const useTackComposeStore = create<TackComposeState>(() => ({ place: null, pick: 0, toWords: 0, text: '', dragArmed: false, preview: null, anchor: null }))
 
 export const useTackDragArmed = (): boolean => useTackComposeStore((s) => s.dragArmed)
 
@@ -73,6 +76,12 @@ export function setTackComposeRange(aUs: number, bUs: number): void {
   const endTUs = hi > tUs ? hi : null
   if (tUs === place.tUs && endTUs === place.endTUs) return
   useTackComposeStore.setState({ place: { ...place, tUs, endTUs } })
+}
+
+/** Hand the keyboard back to the draft's words, as a pick does, without
+ *  re-placing the card. */
+export function focusTackComposeWords(): void {
+  useTackComposeStore.setState((s) => ({ toWords: s.toWords + 1 }))
 }
 
 /** Type one end of the draft's range: the other end stays, and the two are

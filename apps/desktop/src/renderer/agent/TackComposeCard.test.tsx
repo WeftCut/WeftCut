@@ -12,7 +12,7 @@ vi.mock("./tackActions", () => ({
 }));
 
 import { TackComposeCard } from "./TackComposeCard";
-import { openTackComposeAt, setTackComposeRange, useTackComposeStore } from "./tackCompose";
+import { focusTackComposeWords, openTackComposeAt, setTackComposeRange, useTackComposeStore } from "./tackCompose";
 
 const place = { compositionId: "comp", tUs: 1_000_000, endTUs: 2_000_000 };
 const text = () => screen.getByTestId("tack-compose-text") as HTMLTextAreaElement;
@@ -28,7 +28,7 @@ function renderCard() {
 
 describe("TackComposeCard", () => {
   beforeEach(() => {
-    useTackComposeStore.setState({ place: null, pick: 0, text: "", dragArmed: false, anchor: null });
+    useTackComposeStore.setState({ place: null, pick: 0, toWords: 0, text: "", dragArmed: false, anchor: null });
     created.id = null;
     created.calls = 0;
   });
@@ -82,6 +82,29 @@ describe("TackComposeCard", () => {
     await userEvent.click(text());
     expect(useTackComposeStore.getState().place).toEqual({ ...place, endTUs: 4_000_000 });
     expect(end.getByLabelText("seconds")).toHaveProperty("value", "04");
+  });
+
+  it("takes a typed end after an Escape in its field and a drag since", async () => {
+    openTackComposeAt(place);
+    renderCard();
+    const end = within(screen.getByTestId("tack-compose-end"));
+    await userEvent.click(end.getByLabelText("seconds"));
+    await userEvent.keyboard("{Escape}");
+    act(() => setTackComposeRange(1_000_000, 4_000_000));
+    await userEvent.click(end.getByLabelText("seconds"));
+    await userEvent.keyboard("02");
+    await userEvent.click(text());
+    expect(useTackComposeStore.getState().place).toEqual(place);
+  });
+
+  it("gives the words the keyboard when asked, the card staying where it is", async () => {
+    openTackComposeAt(place);
+    renderCard();
+    const pick = useTackComposeStore.getState().pick;
+    await userEvent.click(within(screen.getByTestId("tack-compose-start")).getByLabelText("seconds"));
+    act(() => focusTackComposeWords());
+    expect(document.activeElement).toBe(text());
+    expect(useTackComposeStore.getState().pick).toBe(pick);
   });
 
   it("reverts a field on Escape in it, and keeps the draft", async () => {

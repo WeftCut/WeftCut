@@ -36,6 +36,7 @@ export function TackComposeCard() {
   const { t } = useTranslation();
   const place = useTackComposeStore((s) => s.place);
   const pick = useTackComposeStore((s) => s.pick);
+  const toWords = useTackComposeStore((s) => s.toWords);
   const text = useTackComposeStore((s) => s.text);
   const anchor = useTackComposeStore((s) => s.anchor);
   const composition = useProjectStore((s) => (place ? s.summary?.compositions[place.compositionId] ?? null : null));
@@ -46,11 +47,12 @@ export function TackComposeCard() {
   const focusedAt = useRef<Record<"start" | "end", number | null>>({ start: null, end: null });
   const [redraw, setRedraw] = useState<Record<"start" | "end", number>>({ start: 0, end: 0 });
 
-  // Picking the place again (`N`) hands the keyboard back to the words.
+  // Picking the place again (`N`) hands the keyboard back to the words, and so
+  // does letting go of an end's grip.
   const placeKey = place === null ? null : pick;
   useEffect(() => {
     if (placeKey !== null) textRef.current?.focus({ preventScroll: true });
-  }, [placeKey]);
+  }, [placeKey, toWords]);
 
   if (place === null) return null;
 
@@ -80,6 +82,10 @@ export function TackComposeCard() {
         fpsDen={composition?.fps_den ?? 1}
         ariaLabel={t(end === "start" ? "tacks.compose.start" : "tacks.compose.end")}
         onCommit={commitEnd(end)}
+        // Escape reverts without a commit; the next focus starts afresh.
+        onCancel={() => {
+          focusedAt.current[end] = null;
+        }}
       />
     </span>
   );

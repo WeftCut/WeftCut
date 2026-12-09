@@ -306,8 +306,9 @@ and it draws into the frame that begins there, so marks at one time coincide.
 Its box sits on whole device pixels (`timeMarkBoxPx`), so a mark keeps one
 weight wherever it moves at a fractional display scale. All draw in one
 overlay (`TimeMarkOverlay.tsx`). The playhead crosses the ruler as its scrub
-handle; the others start at the ruler's bottom edge, save the stem of a
-timecode flag (`TimeMarkFlag`) up into the ruler's label band.
+handle; the ends of a tack's range cross it too, as their grips. The others
+start at the ruler's bottom edge, save the stem of a timecode flag
+(`TimeMarkFlag`) up into the ruler's label band.
 _Avoid_: cursor line, indicator
 
 **Marquee**:
