@@ -42,8 +42,36 @@ interface Deps {
 }
 const canonical = (v: unknown): string => JSON.stringify(v, (_k, value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
   ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value);
+/** The longest file name an export's folder takes: 255 UTF-16 code units on
+ *  Windows (NTFS), 255 bytes of UTF-8 elsewhere (ext4; APFS is held to the
+ *  same). A longer name fails only at publication, after the whole render. */
+const NAME_LIMIT = 255;
+/** The most `on_conflict: rename` adds to a name: ` (9999)`, the last number
+ *  publication tries (`publish` in native/src/export/publication.rs). */
+const RENAME_SUFFIX = ' (9999)';
+/** A name's length as the platform's file systems count it. */
+export function exportNameLength(name: string, platform: NodeJS.Platform = process.platform): number {
+  return platform === 'win32' ? name.length : Buffer.byteLength(name, 'utf8');
+}
+/** Why `name` cannot be published under `policy`, or null. A rename may add
+ *  its number, so under it the name keeps room for one. */
+export function exportNameIssue(name: string, policy: 'rename' | 'fail' | 'overwrite', platform: NodeJS.Platform = process.platform): string | null {
+  const most = NAME_LIMIT - (policy === 'rename' ? exportNameLength(RENAME_SUFFIX, platform) : 0);
+  const length = exportNameLength(name, platform);
+  if (length <= most) return null;
+  const unit = platform === 'win32' ? 'characters' : 'bytes';
+  return `The file name is ${length} ${unit} long; a file name here holds at most ${most}${policy === 'rename' ? ', leaving room for the number a rename may add' : ''} — choose a shorter name`;
+}
+/** A default name's stem leaves room for the extension and a rename's number. */
+const DEFAULT_STEM_BYTES = NAME_LIMIT - '.mp4'.length - RENAME_SUFFIX.length;
 export function exportBasename(name: string): string {
-  const safe = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/g, '').slice(0, 120);
+  let safe = '', bytes = 0;
+  for (const ch of [...name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')].slice(0, 120)) {
+    bytes += Buffer.byteLength(ch, 'utf8');
+    if (bytes > DEFAULT_STEM_BYTES) break;
+    safe += ch;
+  }
+  safe = safe.replace(/[. ]+$/g, '');
   return !safe || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(safe) ? 'weftcut-export' : safe;
 }
 /** A missing entry is safe to report as absent; unreadable entries are not. */
@@ -358,6 +386,8 @@ export class ExportJobs {
         throw new ExportJobError('output_parent_missing', `${parent} is not an existing folder; an export is written only into a folder that already exists`, { path: parent });
     }
     if (path.extname(destination).toLowerCase() !== `.${resolved.extension}`) throw new ExportValidationError(`output_path must end in .${resolved.extension}, the extension these settings write (get_export_options reports it); got ${path.basename(destination)}`);
+    const nameIssue = exportNameIssue(path.basename(destination), policy);
+    if (nameIssue) throw new ExportValidationError(nameIssue);
     if (policy === 'fail' && await exportPathExists(destination)) throw new ExportJobError('output_conflict', `${destination} already exists and on_conflict is fail; nothing is overwritten`, { path: destination });
     return { resolved, destination };
   }
@@ -424,6 +454,8 @@ export class ExportJobs {
     const j = this.entries.get(id);
     if (!j || j !== this.active || j.view.state !== 'awaiting_retry' || j.cancelling) throw new ExportJobError('not_retryable', 'Export is not awaiting retry');
     if (filename !== undefined) {
+      const nameIssue = filename ? exportNameIssue(filename, j.policy === 'overwrite' ? 'fail' : j.policy) : null;
+      if (nameIssue) throw new ExportValidationError(nameIssue);
       if (!filename || exportBasename(filename) !== filename || path.basename(filename) !== filename || path.extname(filename).toLowerCase() !== path.extname(j.view.output_path).toLowerCase()) throw new ExportValidationError('filename must be a valid basename with the same extension');
       if (filename !== j.view.filename) { j.view.output_path = path.join(path.dirname(j.view.output_path), filename); j.view.filename = filename; if (j.policy === 'overwrite') j.policy = 'fail'; }
     }

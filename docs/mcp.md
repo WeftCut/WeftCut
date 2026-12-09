@@ -1309,9 +1309,10 @@ Export jobs are application-session jobs shared with the UI (ADR 0111).
   under one id fail. Conflict policy `rename` (default) or `fail`; MCP never
   overwrites. Settings, `output_path` (absolute, in an existing folder or the
   project's own `output/`, created on demand; the extension
-  `get_export_options` reports) and an `on_conflict: fail` collision
-  are checked before a job exists and refused as `invalid_params`
-  (`PathExists`, `PathNotFound`, `InvalidArgument`). `get_export_status`
+  `get_export_options` reports; a file name the file system holds, with room
+  for the number `rename` may add) and an `on_conflict: fail` collision are
+  checked before a job exists and refused as `invalid_params` (`PathExists`,
+  `PathNotFound`, `InvalidArgument`). `get_export_status`
   answers `{ job }`: the job named, else the active one, else the most recent;
   `null` only before any job ran. `wait_s` (≤ 60) blocks until that job's
   `state` changes (progress does not wake it) and answers at once when it is

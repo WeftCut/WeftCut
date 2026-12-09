@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ExportJobs, exportBasename, exportedMotifIds, exportPathExists, suggestExportName } from './exportJobs';
+import { ExportJobs, exportBasename, exportedMotifIds, exportNameIssue, exportPathExists, suggestExportName } from './exportJobs';
 import { blankProject, rootComposition } from './state/model';
 import { seededGen } from './state/ids';
 import { withGroup } from './state/__tests__/fixtures/project';
@@ -367,6 +367,55 @@ it('does not accept a completion acknowledgement without publication', async () 
 it('sanitizes portable default filenames', () => {
   expect(exportBasename('CON')).toBe('weftcut-export');
   expect(exportBasename('clip/one:two. ')).toBe('clip_one_two');
+});
+
+// Publication fails on a name the file system cannot hold only after the
+// whole render; both entry points refuse it before rendering instead.
+it('refuses a file name longer than a file system holds before rendering, from either entry point', async () => {
+  const s = await setup(); s.ready();
+  const long = path.join(s.dir, `${'a'.repeat(300)}.mp4`);
+  await expect(s.jobs.start({ output_path: long })).rejects.toMatchObject({ code: 'invalid_params', message: expect.stringMatching(/file name/) });
+  expect(s.jobs.latest()).toBeNull();
+  const ui = await s.jobs.start({ output_path: long, settings: { includeAudio: false } }, false);
+  expect(ui).toMatchObject({ state: 'failed', error: { code: 'invalid_params', message: expect.stringMatching(/file name/) } });
+  expect(s.native.mock.calls.some(([c]) => c === 'export_prepare_output' || c === 'export_begin')).toBe(false);
+  expect(s.send.mock.calls.some(([event]) => event === 'export:run')).toBe(false);
+});
+
+// A rename publishes `name (N).ext`, so under it the name keeps room for the number.
+it('refuses, under rename only, a name with no room left for the number a rename adds', async () => {
+  const s = await setup(); s.ready();
+  const name = `${'a'.repeat(250)}.mp4`;
+  await expect(s.jobs.start({ output_path: path.join(s.dir, name) })).rejects.toMatchObject({ code: 'invalid_params', message: expect.stringMatching(/rename/) });
+  const job = await s.jobs.start({ output_path: path.join(s.dir, name), on_conflict: 'fail' });
+  expect(job.state).toBe('preparing');
+  await s.jobs.cancel(job.job_id, USER); await s.jobs.update(job.job_id, 'renderer', { state: 'cancelled' });
+});
+
+it('counts a name as each platform\'s file systems do: UTF-16 units on Windows, UTF-8 bytes elsewhere', () => {
+  const name = `${'视'.repeat(100)}.mp4`;
+  expect(exportNameIssue(name, 'fail', 'win32')).toBeNull();
+  expect(exportNameIssue(name, 'fail', 'linux')).toMatch(/304 bytes/);
+});
+
+it('a long project name still makes a default file name that publishes, renamed or not', async () => {
+  for (const projectName of ['视'.repeat(200), '🎬'.repeat(200), 'a'.repeat(300)]) {
+    const stem = exportBasename(projectName);
+    for (const platform of ['linux', 'win32'] as const) expect(exportNameIssue(`${stem}.mp4`, 'rename', platform), projectName).toBeNull();
+    expect(projectName.startsWith(stem), 'whole characters are kept').toBe(true);
+  }
+  const s = await setup(); s.ready(); s.project.metadata.name = '视'.repeat(200);
+  const job = await s.jobs.start({});
+  expect(job.state).toBe('preparing');
+  await s.jobs.cancel(job.job_id, USER); await s.jobs.update(job.job_id, 'renderer', { state: 'cancelled' });
+});
+
+it('refuses a retry filename too long to publish, saying why', async () => {
+  const s = await setup(); s.ready(); const job = await s.jobs.start({}, false);
+  await s.jobs.update(job.job_id, 'renderer', { state: 'awaiting_retry', error: { code: 'io', message: 'File name too long' } });
+  await expect(s.jobs.retry(job.job_id, `${'a'.repeat(300)}.mp4`)).rejects.toMatchObject({ code: 'invalid_params', message: expect.stringMatching(/file name/) });
+  expect(s.jobs.status(job.job_id)?.state).toBe('awaiting_retry');
+  await s.jobs.cancel(job.job_id, USER); await s.jobs.update(job.job_id, 'renderer', { state: 'cancelled' });
 });
 
 it('allows a previously busy request id to be admitted after the active job drains', async () => {
