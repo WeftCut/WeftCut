@@ -83,7 +83,7 @@ impl BitDepth {
         }
     }
 
-    fn bits(self) -> u8 {
+    pub(crate) fn bits(self) -> u8 {
         match self {
             Self::Eight => 8,
             Self::Ten => 10,
@@ -900,6 +900,14 @@ impl EncoderRegistry {
         }
     }
 
+    /// A Linux registry whose probes pass only for `adapters`: stands in for
+    /// encoders this machine lacks, such as a hardware one on a runner
+    /// without a GPU. The plans it answers run the real FFmpeg arguments.
+    #[cfg(test)]
+    pub(crate) fn passing(adapters: &[&'static str]) -> Self {
+        Self::with_probe(Platform::Linux, Arc::new(tests::FakeProbe::new(adapters)))
+    }
+
     /// The adapter cached for `intent`'s capability, if any.
     #[cfg(test)]
     pub(crate) fn cached(&self, intent: EncoderIntent) -> Option<&'static str> {
@@ -1314,14 +1322,14 @@ mod tests {
         assert!(!probe.calls().contains(&"libx264"));
     }
 
-    struct FakeProbe {
+    pub(super) struct FakeProbe {
         supported: StdMutex<HashSet<&'static str>>,
         timing_out: StdMutex<HashSet<&'static str>>,
         calls: StdMutex<Vec<&'static str>>,
     }
 
     impl FakeProbe {
-        fn new(supported: &[&'static str]) -> Self {
+        pub(super) fn new(supported: &[&'static str]) -> Self {
             Self {
                 supported: StdMutex::new(supported.iter().copied().collect()),
                 timing_out: StdMutex::new(HashSet::new()),

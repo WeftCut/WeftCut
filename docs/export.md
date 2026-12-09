@@ -158,9 +158,23 @@ Every failure point names its failure as an export fault (ADR 0192,
 `MediaUnreadable`, `AudioEffectFailed`, `ResourceBusy`, … or
 `ExportFailed`), the ids it is about, and the lower layer's own words as
 `detail`. The text tags native and Motif errors carry
-(`resource-capacity-exceeded`, `ffmpeg-stalled`, `[motif:<code>]`) are read
-into a kind where they enter TypeScript (`decodeExportFault`); every other
-native failure is `ExportFailed` until native errors carry their kind.
+(`[export-fault] {json}`, `resource-capacity-exceeded`, `ffmpeg-stalled`,
+`[motif:<code>]`) are read into a kind where they enter TypeScript
+(`decodeExportFault`); every other native failure is `ExportFailed`.
+
+Native code classifies its own failures where the typed error still exists
+(`native/src/export/fault.rs`) and sends them as `[export-fault] {json}`:
+
+| Failure point | Kind |
+| --- | --- |
+| Sink start: the encoder registry found no adapter, or refused the request | `EncoderUnavailable` with `acceleration` and every adapter tried (`attempts`) |
+| Sink start, frame write, finish; the audio encode tail; the watchdog stopping either | `EncoderFailed`, naming the encoder the plan chose and whether it is hardware; `stage` is `start` (no frame taken yet), `encode`, `finish` or `stalled` |
+| Any of those, or the mux, when the child's output volume has under `DISK_FULL_FLOOR_BYTES` (64 MiB) free | `DiskFull`, measured at the failure, before `EncoderFailed`: a full disk never reads as an encoder failure |
+| Folder check (`prepare`) and publication: permission denied, read-only, a missing folder, a name the file system cannot hold, a folder that takes neither a hard link nor a no-replace rename | `DestinationRefused` naming the user's file (`permission`, `not_a_folder`, `name_too_long`, `no_atomic_publish`); a full volume there is `DiskFull` |
+
+A mux failure on a volume with room, and anything else without a kind, stays
+plain text and reads `ExportFailed`. The sink's start answers the encoder it
+runs, and the job record names it as `encoder`.
 
 A failed export's panel leads with a summary. **Technical details** holds one
 sentence for the kind in the UI language, then `detail`. A resource refusal

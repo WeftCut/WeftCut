@@ -1,0 +1,63 @@
+[
+  {
+    "message": "[export-fault] {\"error\":\"EncoderFailed\",\"stream\":\"video\",\"encoder\":{\"engine\":\"native\",\"name\":\"h264_nvenc\",\"hardware\":true},\"codec\":\"h264\",\"bit_depth\":8,\"width\":5120,\"height\":2880,\"stage\":\"stalled\",\"frames_sent\":120,\"detail\":\"ffmpeg stdin: ffmpeg-stalled: ffmpeg made no progress for 60 s and was stopped\"}",
+    "fault": {
+      "error": "EncoderFailed",
+      "stream": "video",
+      "encoder": { "engine": "native", "name": "h264_nvenc", "hardware": true },
+      "codec": "h264",
+      "bit_depth": 8,
+      "width": 5120,
+      "height": 2880,
+      "stage": "stalled",
+      "frames_sent": 120,
+      "detail": "ffmpeg stdin: ffmpeg-stalled: ffmpeg made no progress for 60 s and was stopped"
+    }
+  },
+  {
+    "message": "[export-fault] {\"error\":\"EncoderFailed\",\"stream\":\"audio\",\"encoder\":{\"engine\":\"native\",\"name\":\"aac\",\"hardware\":false},\"codec\":\"aac\",\"bit_depth\":null,\"width\":null,\"height\":null,\"stage\":\"encode\",\"frames_sent\":null,\"detail\":\"ffmpeg exited exit status: 1. Tail:\\nError while opening encoder\"}",
+    "fault": {
+      "error": "EncoderFailed",
+      "stream": "audio",
+      "encoder": { "engine": "native", "name": "aac", "hardware": false },
+      "codec": "aac",
+      "bit_depth": null,
+      "width": null,
+      "height": null,
+      "stage": "encode",
+      "frames_sent": null,
+      "detail": "ffmpeg exited exit status: 1. Tail:\nError while opening encoder"
+    }
+  },
+  {
+    "message": "[export-fault] {\"error\":\"EncoderUnavailable\",\"engine\":\"native\",\"codec\":\"hevc\",\"bit_depth\":10,\"acceleration\":\"auto\",\"attempts\":[{\"adapter\":\"hevc_nvenc\",\"detail\":\"exit exit status: 1: Cannot load libcuda.so.1\"}],\"detail\":\"no usable FFmpeg encoder for hevc 10-bit (automatic); tried hevc_nvenc (exit exit status: 1: Cannot load libcuda.so.1)\"}",
+    "fault": {
+      "error": "EncoderUnavailable",
+      "engine": "native",
+      "codec": "hevc",
+      "bit_depth": 10,
+      "acceleration": "auto",
+      "attempts": [{ "adapter": "hevc_nvenc", "detail": "exit exit status: 1: Cannot load libcuda.so.1" }],
+      "detail": "no usable FFmpeg encoder for hevc 10-bit (automatic); tried hevc_nvenc (exit exit status: 1: Cannot load libcuda.so.1)"
+    }
+  },
+  {
+    "message": "[export-fault] {\"error\":\"DestinationRefused\",\"path\":\"/home/u/Videos/final \\\"cut\\\".mp4\",\"reason\":\"permission\",\"detail\":\"cannot write an export into /home/u/Videos: Permission denied (os error 13); choose another folder\"}",
+    "fault": {
+      "error": "DestinationRefused",
+      "path": "/home/u/Videos/final \"cut\".mp4",
+      "reason": "permission",
+      "detail": "cannot write an export into /home/u/Videos: Permission denied (os error 13); choose another folder"
+    }
+  },
+  {
+    "message": "[export-fault] {\"error\":\"DiskFull\",\"path\":\"/tmp\",\"volume\":\"temp\",\"free_bytes\":4096,\"detail\":\"ffmpeg exited exit status: 1 ffmpeg stderr tail:\\nNo space left on device\"}",
+    "fault": {
+      "error": "DiskFull",
+      "path": "/tmp",
+      "volume": "temp",
+      "free_bytes": 4096,
+      "detail": "ffmpeg exited exit status: 1 ffmpeg stderr tail:\nNo space left on device"
+    }
+  }
+]

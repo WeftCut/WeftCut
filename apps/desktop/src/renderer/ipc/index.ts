@@ -1,5 +1,6 @@
 import type { MotifStatus } from '../../shared/motifs/projectMotifs';
 import type { PortabilityReport } from '../../shared/portability';
+import type { FaultEncoder } from '../../shared/exportFault';
 import type { TimingFields } from '../../shared/timeMapping'
 import type { CropRect } from '../../shared/crop';
 // Renderer-side IPC surface: typed `invoke` wrappers plus the wire shapes the
@@ -3433,8 +3434,9 @@ export interface VideoSinkStartArgs {
   profile?: string;
 }
 
-/// Start a native-encode video sink.
-export function exportVideoSinkStart(args: VideoSinkStartArgs): Promise<void> {
+/// Start a native-encode video sink. Answers the encoder it runs (null
+/// without an `outputPath`).
+export function exportVideoSinkStart(args: VideoSinkStartArgs): Promise<FaultEncoder | null> {
   return invoke("export_video_sink_start", { args });
 }
 

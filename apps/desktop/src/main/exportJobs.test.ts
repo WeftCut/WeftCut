@@ -14,6 +14,11 @@ import type { ExportRun } from '../shared/exportJob';
 import type { UnavailableMotif } from '../shared/motifs/projectMotifs';
 import { motifLayerParams } from './state/mutations/motif';
 import { QUIT_EXPORT_DRAIN_MS } from '../shared/tuning';
+import { readFileSync } from 'node:fs';
+import { decodeExportFault, faultMessage, type ExportFault } from '../shared/exportFault';
+
+/** What native/src/export/fault.rs writes, and the fault each message is. */
+const NATIVE: Array<{ message: string; fault: ExportFault }> = JSON.parse(readFileSync('fixtures/export-fault-golden.json', 'utf8'));
 
 const cleanup: string[] = [];
 const USER = { kind: 'user' } as const;
@@ -277,6 +282,57 @@ describe("a failed job's record", () => {
   it('a payload that is not a fault is the export failing, kept to read', async () => {
     expect(await failWith('not a fault')).toMatchObject({ code: 'export_failed', error: 'ExportFailed' });
   });
+
+  // A native failure reaches the record as its kind, as the runner's catch
+  // site decodes it: the agent reads the encoder and the software retry
+  // without parsing words, and the native words stay as the detail.
+  it('a native hardware encoder failure names its encoder, offers software, and keeps the native words', async () => {
+    const native = NATIVE.find(n => n.fault.error === 'EncoderFailed' && n.fault.encoder?.hardware)!;
+    const fault = decodeExportFault(new Error(`Error invoking remote method 'backend:invoke': Error: ${native.message}`), {}, 'native encoder finish');
+    const error = await failWith(fault);
+    expect(error).toMatchObject({ code: 'export_failed', error: 'EncoderFailed', stage: 'stalled', frames_sent: 120,
+      encoder: { engine: 'native', name: 'h264_nvenc', hardware: true }, width: 5120, height: 2880 });
+    expect(error.message).toBe(faultMessage(fault));
+    expect(error.message).toContain('h264_nvenc (hardware)');
+    expect(error.options).toContainEqual({ action: 'call', tool: 'start_export', args: { settings: { hw_accel: 'software' } } });
+    expect(error.detail).toBe(`native encoder finish: ${(native.fault as { detail: string }).detail}`);
+  });
+});
+
+describe('the folder check names its kind', () => {
+  const refused = NATIVE.find(n => n.fault.error === 'DestinationRefused')!;
+  async function refusing() {
+    const s = await setup(); s.ready();
+    s.native.mockImplementation(async (channel: string): Promise<unknown> => {
+      if (channel === 'export_prepare_output') throw new Error(refused.message);
+      return null;
+    });
+    return s;
+  }
+
+  it("an agent's start is refused as DestinationRefused naming the file, before a job exists", async () => {
+    const s = await refusing();
+    const e = await s.jobs.start({}).then(() => null, (error: unknown) => error as { code: string; message: string; data?: unknown });
+    expect(exportRefusal(e!)).toMatchObject({ code: 'invalid_params', data: { error: 'DestinationRefused', reason: 'permission', path: (refused.fault as { path: string }).path } });
+    expect(s.jobs.latest()).toBeNull();
+  });
+
+  it("the UI's job fails in view with the folder check's code and the kind", async () => {
+    const s = await refusing();
+    const job = await s.jobs.start({}, false);
+    expect(job.state).toBe('failed');
+    expect(job.error).toMatchObject({ code: 'output_unavailable', error: 'DestinationRefused', reason: 'permission', detail: (refused.fault as { detail: string }).detail });
+  });
+});
+
+it('the job names the encoder the renderer reports it runs', async () => {
+  const s = await setup(); s.ready(); const job = await s.jobs.start({});
+  await s.jobs.update(job.job_id, 'renderer', { encoder: { engine: 'native', name: 'hevc_nvenc', hardware: true, extra: 1 } });
+  expect(s.jobs.status(job.job_id)!.encoder).toEqual({ engine: 'native', name: 'hevc_nvenc', hardware: true });
+  // Anything else is not an encoder and changes nothing.
+  await s.jobs.update(job.job_id, 'renderer', { encoder: { engine: 'gpu', name: 1 } });
+  expect(s.jobs.status(job.job_id)!.encoder).toEqual({ engine: 'native', name: 'hevc_nvenc', hardware: true });
+  await s.jobs.cancel(job.job_id, USER); await s.jobs.update(job.job_id, 'renderer', { state: 'cancelled' });
 });
 
 it('refuses an agent request that cannot run before a job exists: strict conflict, wrong extension, missing folder (ME10)', async () => {

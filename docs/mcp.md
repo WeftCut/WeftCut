@@ -1313,7 +1313,9 @@ Export jobs are application-session jobs shared with the UI (ADR 0111).
   for the number `rename` may add), an `on_conflict: fail` collision and a
   folder the app cannot write or publish into are checked before a job exists
   and refused as `invalid_params` (`PathExists`, `PathNotFound`,
-  `InvalidArgument`, `OutputUnavailable`); a refused `request_id` is not
+  `InvalidArgument`, `DestinationRefused` with its `reason`, else
+  `OutputUnavailable`; a full disk there is `DiskFull`, `invalid_request`);
+  a refused `request_id` is not
   recorded, so the same id runs once the cause is fixed. `get_export_status`
   answers `{ job }`: the job named, else the active one, else the most recent;
   `null` only before any job ran. `wait_s` (≤ 60) blocks until that job's
@@ -1322,8 +1324,10 @@ Export jobs are application-session jobs shared with the UI (ADR 0111).
   carries its kind, an export fault variant (ADR 0192: `NoMaterial`,
   `RendererCannotDraw`, `EncoderUnavailable`, `EncoderFailed`,
   `MotifUnavailable`, `MotifFrameFailed`, `MediaUnreadable`,
-  `AudioEffectFailed`, `DiskFull`, `ResourceBusy` with `holders`, …,
-  else `ExportFailed`), with its ids and data; an English `message`
+  `AudioEffectFailed`, `DestinationRefused`, `DiskFull`, `ResourceBusy`
+  with `holders`, …, else `ExportFailed`), with its ids and data (an
+  `EncoderFailed` names its `encoder`: `{ engine, name, hardware }`, and a
+  hardware one offers `settings.hw_accel: "software"`); an English `message`
   naming the cause, its subjects and every option; `options[]`, which for
   a failed job always include a new `request_id`; and `detail`, the lower
   layer's own words, for reading only. `code` keeps the job's code
@@ -1331,6 +1335,9 @@ Export jobs are application-session jobs shared with the UI (ADR 0111).
   branch on `error`. A job `awaiting_retry` carries the same `error`; its
   options are `retry_export` and `cancel_export` on that job, then asking
   the user.
+  Once the video encoder is chosen, the job's `encoder` names it
+  (`{ engine: "native" | "webcodecs", name, hardware }`; WebCodecs names
+  neither), so a software encode under `hw_accel: auto` is never silent.
   Once anyone cancels a job, `cancelled_by` names the first to ask: `user`,
   `agent` with its `client`, or `app` (quit, the export window gone). It
   stays whatever the job ends as: a cancel that loses to publication ends

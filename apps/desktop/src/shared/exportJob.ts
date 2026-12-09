@@ -1,6 +1,7 @@
 import type { ExportSettings } from './exportSettings';
 import type { ResourceWaitReason } from './export-resources';
 import type { ResourceHolder } from './resource-policy';
+import type { FaultEncoder } from './exportFault';
 
 /** `queued`: admission waits for the resource budget, for as long as it takes. */
 export type ExportJobState = 'queued' | 'preparing' | 'rendering' | 'finalizing' | 'awaiting_retry' | 'completed' | 'failed' | 'cancelled';
@@ -23,6 +24,10 @@ export interface ExportJob {
   /** While `queued`: why admission waits and what holds the budget, largest
    *  first (the `ResourceBusy` holders). */
   queued?: { reason: Exclude<ResourceWaitReason, 'budget-too-small'>; holders: ResourceHolder[] };
+  /** The video encoder the export runs, once chosen: the native adapter and
+   *  whether it is hardware, or WebCodecs (which never says). Absent for an
+   *  audio-only export. */
+  encoder?: FaultEncoder;
   /** A typed failure also carries its variant (`error`) and data, flat. */
   error?: { code: string; message: string; [key: string]: unknown };
   /** The first cancel asked of this job; set from then on, whatever the job ends as. */

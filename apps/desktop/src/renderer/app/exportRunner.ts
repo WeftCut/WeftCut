@@ -2,7 +2,7 @@ import { listen } from "@/bridge/events";
 import { remove, writeFile } from "@/bridge/fs";
 import { convertFileSrc } from "@/bridge/ipc";
 import { isResourceCapacityError } from "../../shared/resource-policy";
-import { decodeExportFault, faultCause, type EncodeContext, type ExportFault, type FaultMedia } from "../../shared/exportFault";
+import { decodeExportFault, faultCause, type EncodeContext, type ExportFault, type FaultEncoder, type FaultMedia } from "../../shared/exportFault";
 import { approxFrameDurUs } from "../frames";
 import {
   ensureExportAudioConform,
@@ -151,6 +151,8 @@ export function createExportRunner(deps: {
   publish: () => Promise<string>;
   /// The host renderer's capability; the shared query unless a test injects one.
   capability?: () => Promise<RendererCapability>;
+  /// The video encoder the export runs, once chosen, for the job record.
+  onEncoder?: (encoder: FaultEncoder) => void;
 }) {
   const { proxyStateRef, decodeProbeMemo, t } = deps;
   const render = deps.render ?? runExport;
@@ -644,10 +646,12 @@ export function createExportRunner(deps: {
       // each site re-checks `sinkTarget` (or reads it after the flip settles).
       let nativeSink = target.engine === "native";
       let sinkTarget = target.engine === "native" ? target : null;
+      /// The adapter the native sink reports it runs.
+      let sinkEncoder: FaultEncoder | null = null;
       /// What a video failure knows of its encode, read when it fails (the
       /// fallback below can change the engine).
       const videoEncode = (): Partial<EncodeContext> => ({
-        stream: "video", encoder: { engine: nativeSink ? "native" : "webcodecs", name: null, hardware: null },
+        stream: "video", encoder: nativeSink ? sinkEncoder ?? { engine: "native", name: null, hardware: null } : { engine: "webcodecs", name: null, hardware: null },
         codec: settings.codec, bit_depth: settings.bitDepth, width: dims.width, height: dims.height,
       });
 
@@ -686,7 +690,7 @@ export function createExportRunner(deps: {
       // existing fMP4 streaming path is used.
       if (nativeSink && sinkTarget) {
         try {
-          await exportVideoSinkStart({
+          sinkEncoder = await exportVideoSinkStart({
             finalizationToken: finalizationReservation.token,
             width: dims.width,
             height: dims.height,
@@ -720,6 +724,7 @@ export function createExportRunner(deps: {
         } catch (e) {
           if (exportController.signal.aborted) { setExportState(null); return; }
           const msg = e instanceof Error ? e.message : String(e);
+          const nativeFault = decodeExportFault(e, videoEncode(), "native encoder start");
           console.error("[weftcut/pixi] video sink start failed:", e);
           // Native encoder unavailable under `auto`, on a combo WebCodecs can
           // actually take (8-bit, non-intermediate): offer an explicit-consent
@@ -742,7 +747,7 @@ export function createExportRunner(deps: {
             );
             // Neither engine can write it: the native start's words stay the detail.
             if (!fallbackOk) {
-              fail({ error: "EncoderUnavailable", engine: null, codec: settings.codec, bit_depth: settings.bitDepth, detail: `native encoder start: ${msg}` });
+              fail({ error: "EncoderUnavailable", engine: null, codec: settings.codec, bit_depth: settings.bitDepth, ...(nativeFault.detail ? { detail: nativeFault.detail } : {}) });
               return;
             }
             target = {
@@ -752,11 +757,12 @@ export function createExportRunner(deps: {
             nativeSink = false;
             sinkTarget = null;
           } else {
-            fail(decodeExportFault(e, videoEncode(), "native encoder start"));
+            fail(nativeFault);
             return;
           }
         }
       }
+      deps.onEncoder?.(videoEncode().encoder!);
       // `target`/`nativeSink` are final past this point (the only reassignment
       // is the fallback retry above) — safe to read `target` while building the
       // worker-facing encoder config below.

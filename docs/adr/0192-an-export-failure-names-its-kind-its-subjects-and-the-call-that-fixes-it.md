@@ -62,7 +62,7 @@ existing `ExportState.fault` and `describeFault`. In the table, `media` means
 | `NoMaterial` | `stream: "video" \| "audio"`, `range` | no-material guard; audio-only `produced: false` |
 | `RendererCannotDraw` | `renderer`, `missing[]`, `layer_ids`, `needs` | capability check |
 | `RendererUnavailable` | — | ready timeout, renderer gone |
-| `EncoderUnavailable` | `engine`, `codec`, `bit_depth`, `option`; later `acceleration`, `attempts[]` | no WebGL; registry `NoCapableEncoder` / `InvalidIntent`; WebCodecs `smokeEncode` false |
+| `EncoderUnavailable` | `engine`, `codec`, `bit_depth`, `option`; native: `acceleration`, `attempts[]` of `{ adapter, detail }` | no WebGL; registry `NoCapableEncoder` / `InvalidIntent`; WebCodecs `smokeEncode` false |
 | `EncoderFailed` | `stream: "video" \| "audio"`, `encoder`, `codec`, `bit_depth`, `width`, `height`, `stage: "start" \| "encode" \| "finish" \| "stalled"`, `frames_sent` | native sink start/write/finish, audio encode tail, ffmpeg watchdog, WebCodecs `VideoEncoder` error callback |
 | `MotifUnavailable` | `motif_ids`, `motifs[]` | `plan()` |
 | `MotifFrameFailed` | `motif_id`, `layer_id`, `t_us`, `cause` (Motif error code) | `worker/motifStream.ts` load and pump; until then the `[motif:<code>]` tag, ids null |
@@ -70,7 +70,7 @@ existing `ExportState.fault` and `describeFault`. In the table, `media` means
 | `MediaUnreadable` | `media[]`, `stage: "probe" \| "proxy" \| "conform" \| "decode"` | `ExportProxyFailed`, conform tracker, decoder open, missing image load during export |
 | `AudioEffectFailed` | `failures[]` of `{ layer_id, label, effect_id, effect_kind, cause: "conform" \| "bake" }` (`effect_id` null for the chain) | `runAudioFxGate` |
 | `DestinationRefused` | `path` (the user's file, never the probe), `reason: "permission" \| "no_atomic_publish" \| "name_too_long" \| "not_a_folder"`, `limit_bytes?` | `publication::prepare` / `publish` |
-| `DiskFull` | `path`, `volume: "temp" \| "destination"`, `free_bytes`, `estimated_bytes?` | see below; preflight estimate |
+| `DiskFull` | `path` (on the full volume: the file a write failed on, or the folder a failed child wrote into), `volume: "temp" \| "destination"`, `free_bytes`, `estimated_bytes?` | see below; preflight estimate |
 | `ResourceBusy` / `ResourceBudget` | the admission data | admission |
 | `ExportFailed` | — | anything else (IPC fault, no project, an unclassified throw) |
 
@@ -90,17 +90,27 @@ the typed fact still exists:
   `ENAMETOOLONG` → `name_too_long`; a hard link and a no-replace rename that
   both fail → `no_atomic_publish`. Each names the caller's path.
 - **`EncoderFailed`**: the sink's own `EncoderPlan` supplies the adapter name
-  and whether it is hardware. The child's exit gives the stage. The
-  watchdog's `ffmpeg-stalled` gives `stage: "stalled"`.
+  and whether it is hardware; the audio tail names its codec's encoder,
+  never hardware. The stage is the call that saw the child fail: `start` for
+  a spawn or a frame write before any frame was taken, `encode` for a later
+  write (and the audio tail), `finish` at the sink's finish. The watchdog's
+  `Stalled` error (`ffmpeg::is_stalled`) gives `stage: "stalled"`, so a
+  stalled hardware encode still names its hardware encoder.
 - **`DiskFull`**: a direct write fails with `io::ErrorKind::StorageFull`.
   When a sink, mix or mux child fails, the free space on that child's output
   volume is measured at the failure, before cleanup. Below
-  `DISK_FULL_FLOOR_BYTES` (`shared/tuning.ts`) it is `DiskFull`, whatever the
-  stderr says. ffmpeg reports a full disk only as text, and that text can be
-  missing, so this check comes before `EncoderFailed`. A full disk therefore
-  never shows the software-retry button.
-- **`EncoderUnavailable`**: `EncodeUnavailable` already serializes and is
-  wrapped as is.
+  `DISK_FULL_FLOOR_BYTES` (64 MiB, `native/src/export/fault.rs`, its only
+  reader) it is `DiskFull`, whatever the stderr says. ffmpeg reports a full
+  disk only as text, and that text can be missing, so this check comes
+  before `EncoderFailed`. A full disk therefore never shows the
+  software-retry button. `volume` is `temp` when the folder is under the OS
+  temp folder, where main places the intermediates, else `destination`. A
+  mux failure on a volume with room has no kind (a stream copy has no
+  encoder to blame) and reads `ExportFailed`.
+- **`EncoderUnavailable`**: the registry's `EncodeUnavailable` is mapped, not
+  wrapped: `engine: "native"`, the bit depth in bits, `acceleration` as the
+  `hw_accel` value (`auto`, `software`), and `attempts`. `InvalidIntent` has
+  no codec of its own, so it names the request's.
 
 One TS function, `decodeExportFault`, reads the tags where a native message
 enters TypeScript: the runner's catch sites and main's `plan()`. A test on
@@ -151,7 +161,8 @@ the field to branch on. A finalization failure reads
 The job view gains `encoder: { engine, name, hardware }`.
 `export_video_sink_start` returns its plan instead of only logging it, so a
 software encode under `auto` is never silent, and the panel can decide on
-the button (§4).
+the button (§4). The runner reports it with `export_job_update { encoder }`,
+since only the renderer knows a WebCodecs encode.
 
 **Main-half faults refuse; renderer-half faults fail the job.** An agent's
 `start_export` already refuses before a job exists for settings and path

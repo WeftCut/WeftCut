@@ -9,7 +9,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 
-use crate::ffmpeg::{Bound, FfmpegCommand, FfmpegStdin, SyncFfmpegChild};
+use crate::ffmpeg::{is_stalled, Bound, FfmpegCommand, FfmpegStdin, SyncFfmpegChild};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -22,6 +22,7 @@ use super::encoder_registry::{
     EncoderPlan, EncoderRegistry, OutputContainer, ProresProfile, RateControl,
     SelectedAcceleration, Selection, Speed, VideoCodec,
 };
+use super::fault::{Encode, Encoder, ExportFault, Stage, Stream};
 use crate::logs::{LogBusSlot, LogCategory, LogEntryInput, LogLevel, LogSource};
 
 #[derive(Default)]
@@ -50,6 +51,8 @@ pub struct SinkShared {
     pub stderr_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     /// The registry's choice this encode runs with (None without an encode).
     pub selection: Option<Selection>,
+    /// What a failure of this encode names (None without an encode).
+    pub encode: Option<Encode>,
 }
 
 impl SinkShared {
@@ -60,6 +63,21 @@ impl SinkShared {
             if let Some(selection) = &self.selection {
                 selection.withdraw();
             }
+        }
+    }
+
+    /// The message of this encode's failure at `stage`: its fault, or
+    /// `detail` alone for a sink that runs no encoder or was cancelled (a
+    /// cancel breaks the pipe; that is no encoder's failure).
+    fn failure(&self, stage: Stage, detail: String) -> String {
+        if self.cancelled.load(Ordering::SeqCst) {
+            return detail;
+        }
+        match &self.encode {
+            Some(encode) => encode
+                .failed(stage, Some(self.ipc_frames.load(Ordering::Relaxed)), detail)
+                .to_string(),
+            None => detail,
         }
     }
 }
@@ -243,6 +261,16 @@ fn encoder_intent(args: &VideoSinkStartArgs) -> Result<EncoderIntent, EncodeUnav
     })
 }
 
+/// The message of the registry's refusal: `EncoderUnavailable` naming the
+/// request's codec and bit depth.
+fn unavailable(error: &EncodeUnavailable, args: &VideoSinkStartArgs) -> String {
+    let bit_depth = BitDepth::from_raw_pixel_format(&args.pix_fmt)
+        .ok()
+        .map(BitDepth::bits);
+    ExportFault::unavailable(error, &args.codec, bit_depth)
+        .map_or_else(|| error.to_string(), |fault| fault.to_string())
+}
+
 /// The full ffmpeg argv (minus program name) for one sink run. The sink owns
 /// raw-frame input and process lifecycle; every output-side encoder argument
 /// comes from the already probed `EncoderPlan`.
@@ -289,7 +317,7 @@ pub async fn export_video_sink_start(
     registry: &EncoderRegistry,
     log_slot: &LogBusSlot,
     args: VideoSinkStartArgs,
-) -> Result<(), String> {
+) -> Result<Option<Encoder>, String> {
     export_video_sink_start_cancellable(
         state,
         registry,
@@ -299,13 +327,15 @@ pub async fn export_video_sink_start(
     )
     .await
 }
+/// Start the sink's encode. Answers the encoder it runs, so the job names it
+/// (`None` without an encode).
 pub async fn export_video_sink_start_cancellable(
     state: &VideoSinkState,
     registry: &EncoderRegistry,
     log_slot: &LogBusSlot,
     args: VideoSinkStartArgs,
     cancellation: &super::cancellation::ExportCancellation,
-) -> Result<(), String> {
+) -> Result<Option<Encoder>, String> {
     cancellation.check().map_err(|e| e.to_string())?;
     // An active sink here is always stale (single-export invariant); reclaim it.
     reclaim_stale_sink(&state.0).await;
@@ -328,13 +358,14 @@ pub async fn export_video_sink_start_cancellable(
     let mut stdin_opt: Option<FfmpegStdin> = None;
     let mut stderr_temp: Option<std::process::ChildStderr> = None;
     let mut selection: Option<Selection> = None;
+    let mut encode: Option<Encode> = None;
 
     if !args.output_path.is_empty() {
-        let intent = encoder_intent(&args).map_err(|error| error.to_string())?;
+        let intent = encoder_intent(&args).map_err(|error| unavailable(&error, &args))?;
         let plan = registry
             .resolve(intent)
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| unavailable(&error, &args))?;
         cancellation.check().map_err(|e| e.to_string())?;
         selection = plan.selection.clone();
         info!(
@@ -389,6 +420,18 @@ pub async fn export_video_sink_start_cancellable(
             })),
             ..Default::default()
         });
+        let sink_encode = Encode {
+            stream: Stream::Video,
+            encoder: Encoder::native(
+                plan.encoder_name,
+                plan.acceleration == SelectedAcceleration::Hardware,
+            ),
+            codec: plan.codec.to_string(),
+            bit_depth: Some(plan.bit_depth.bits()),
+            width: Some(args.width),
+            height: Some(args.height),
+            output: std::path::PathBuf::from(&args.output_path),
+        };
         let mut command = match args.e2e_stalled_encoder_ms {
             Some(limit_ms) => stalled_encoder_stand_in(Duration::from_millis(limit_ms)),
             None => {
@@ -406,11 +449,17 @@ pub async fn export_video_sink_start_cancellable(
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn_sync()
-            .map_err(|e| format!("spawn ffmpeg: {e}"))?;
+            .map_err(|e| {
+                sink_encode
+                    .failed(Stage::Start, Some(0), format!("spawn ffmpeg: {e}"))
+                    .to_string()
+            })?;
         stdin_opt = child.take_stdin();
         stderr_temp = child.take_stderr();
         child_opt = Some(child);
+        encode = Some(sink_encode);
     }
+    let encoder = encode.as_ref().map(|e| e.encoder.clone());
 
     let shared = Arc::new(SinkShared {
         child: Mutex::new(child_opt),
@@ -424,6 +473,7 @@ pub async fn export_video_sink_start_cancellable(
         cancelled: std::sync::atomic::AtomicBool::new(false),
         stderr_thread: Mutex::new(None),
         selection,
+        encode,
     });
 
     if let Some(stderr) = stderr_temp {
@@ -465,7 +515,7 @@ pub async fn export_video_sink_start_cancellable(
         "video sink started (ipc, output={})",
         !args.output_path.is_empty()
     );
-    Ok(())
+    Ok(encoder)
 }
 
 /// Write one raw frame, in the sink's configured rawvideo pix_fmt, to the
@@ -490,7 +540,15 @@ pub async fn video_sink_write(
             if let Some(s) = stdin.as_mut() {
                 s.write_all(&data).map_err(|e| {
                     shared.encode_failed();
-                    format!("ffmpeg stdin: {e}{}", tail_suffix(&shared))
+                    // No frame taken yet: the encoder never started encoding.
+                    let stage = if is_stalled(&e) {
+                        Stage::Stalled
+                    } else if shared.ipc_frames.load(Ordering::Relaxed) == 0 {
+                        Stage::Start
+                    } else {
+                        Stage::Encode
+                    };
+                    shared.failure(stage, format!("ffmpeg stdin: {e}{}", tail_suffix(&shared)))
                 })?;
             }
         }
@@ -531,13 +589,25 @@ pub async fn export_video_sink_finish(state: &VideoSinkState) -> Result<SinkStat
             }
         };
         match status {
-            Err(e) => break Err(format!("ffmpeg wait: {e}{}", tail_suffix(&shared))),
+            Err(e) => {
+                let stage = if is_stalled(&e) {
+                    Stage::Stalled
+                } else {
+                    Stage::Finish
+                };
+                break Err(
+                    shared.failure(stage, format!("ffmpeg wait: {e}{}", tail_suffix(&shared)))
+                );
+            }
             Ok(Some(status)) => {
                 shared.child.lock().unwrap().take();
                 if status.success() {
                     break Ok(());
                 }
-                break Err(format!("ffmpeg exited {status}{}", tail_suffix(&shared)));
+                break Err(shared.failure(
+                    Stage::Finish,
+                    format!("ffmpeg exited {status}{}", tail_suffix(&shared)),
+                ));
             }
             Ok(None) if shared.child.lock().unwrap().is_none() => break Ok(()),
             Ok(None) => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
@@ -565,7 +635,6 @@ pub async fn export_video_sink_finish(state: &VideoSinkState) -> Result<SinkStat
     result?;
     let bytes = shared.ipc_bytes.load(Ordering::Relaxed);
     let frames = shared.ipc_frames.load(Ordering::Relaxed);
-    // See the `copy_ns` / `write_ns` fields on `SinkShared`.
     // See the `copy_ns` / `write_ns` fields on `SinkShared`.
     let copy_ms = shared.copy_ns.load(Ordering::Relaxed) / 1_000_000;
     let write_ms = shared.write_ns.load(Ordering::Relaxed) / 1_000_000;
@@ -597,9 +666,14 @@ pub async fn export_video_sink_cancel(state: &VideoSinkState) -> Result<(), Stri
 
 #[cfg(test)]
 mod tests {
+    use super::super::fault;
     use super::*;
 
     fn dummy_shared() -> Arc<SinkShared> {
+        shared_encoding(None)
+    }
+
+    fn shared_encoding(encode: Option<Encode>) -> Arc<SinkShared> {
         Arc::new(SinkShared {
             child: Mutex::new(None),
             stdin: Mutex::new(None),
@@ -612,6 +686,7 @@ mod tests {
             cancelled: std::sync::atomic::AtomicBool::new(false),
             stderr_thread: Mutex::new(None),
             selection: None,
+            encode,
         })
     }
 
@@ -685,7 +760,16 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancellation_unblocks_and_reaps_a_pipe_writer() {
-        let shared = dummy_shared();
+        let workspace = tempfile::tempdir().expect("tempdir");
+        let shared = shared_encoding(Some(Encode {
+            stream: Stream::Video,
+            encoder: Encoder::native("h264_nvenc", true),
+            codec: "h264".into(),
+            bit_depth: Some(8),
+            width: Some(64),
+            height: Some(64),
+            output: workspace.path().join("v.mp4"),
+        }));
         let mut child = fixture_child();
         *shared.stdin.lock().unwrap() = child.take_stdin();
         *shared.child.lock().unwrap() = Some(child);
@@ -707,11 +791,13 @@ mod tests {
         .await
         .expect("the write reaches the pipe");
         export_video_sink_cancel(&state).await.unwrap();
-        assert!(tokio::time::timeout(HANG, writer)
+        let error = tokio::time::timeout(HANG, writer)
             .await
             .unwrap()
             .unwrap()
-            .is_err());
+            .unwrap_err();
+        // The pipe the cancel broke is not the encoder failing.
+        assert!(fault::decoded(&error).is_none(), "{error}");
         assert!(shared.child.lock().unwrap().is_none());
         assert!(shared.stdin.lock().unwrap().is_none());
     }
@@ -880,9 +966,10 @@ mod tests {
             .into_owned();
         let plan = crate::resources::test_export_plan(256);
         args.finalization_id = plan;
-        export_video_sink_start(&state, &registry, &slot, args)
+        let started = export_video_sink_start(&state, &registry, &slot, args)
             .await
-            .expect("start");
+            .expect("start")
+            .expect("an encode answers its encoder");
         export_video_sink_cancel(&state).await.expect("cancel");
         crate::resources::release_test_export_plan(plan);
 
@@ -906,6 +993,10 @@ mod tests {
             !encoder.is_empty(),
             "details.encoder must carry the resolved name"
         );
+        // The job names the encoder that runs: the one start answers is the
+        // one it logged.
+        assert_eq!(started.name, encoder);
+        assert_eq!(started.hardware, entry.message.ends_with("(hardware)"));
         // The binary that answered the probes travels with the encoder name:
         // an encoder that "failed" because an exe-adjacent shadow build lacks
         // it (issue #7 boundary #7) is otherwise indistinguishable from one the
@@ -956,9 +1047,16 @@ mod tests {
         let error = video_sink_write(&state, vec![0; 1920 * 1080 * 3 / 2], 0)
             .await
             .unwrap_err();
-        assert!(error.contains("ffmpeg-stalled: "), "{error}");
+        let fault = fault::decoded(&error).expect("a classified failure");
+        assert_eq!(fault["error"], "EncoderFailed", "{error}");
+        assert_eq!(fault["stage"], "stalled", "{error}");
+        assert!(fault["detail"]
+            .as_str()
+            .unwrap()
+            .contains("ffmpeg-stalled: "));
         let error = export_video_sink_finish(&state).await.unwrap_err();
-        assert!(error.contains("ffmpeg-stalled: "), "{error}");
+        let fault = fault::decoded(&error).expect("a classified failure");
+        assert_eq!(fault["stage"], "stalled", "{error}");
         assert!(state.0.lock().unwrap().is_none(), "finish clears the sink");
         assert!(
             shared.child.lock().unwrap().is_none(),
@@ -1013,6 +1111,87 @@ mod tests {
         );
     }
 
+    /// The first failure of an encode into `output`: the frame write's when
+    /// the encoder had already exited, else finish's.
+    async fn first_failure(
+        registry: &EncoderRegistry,
+        output: std::path::PathBuf,
+    ) -> (&'static str, String) {
+        let state = VideoSinkState::default();
+        let mut args = args_8bit("h264");
+        args.software = false;
+        args.width = 64;
+        args.height = 64;
+        args.output_path = output.to_string_lossy().into_owned();
+        let plan = crate::resources::test_export_plan(256);
+        args.finalization_id = plan;
+        export_video_sink_start(&state, registry, &LogBusSlot::new(), args)
+            .await
+            .expect("start");
+        let failure = match video_sink_write(&state, vec![0; 64 * 64 * 3 / 2], 0).await {
+            Err(error) => {
+                export_video_sink_cancel(&state).await.expect("cancel");
+                ("start", error)
+            }
+            Ok(()) => (
+                "finish",
+                export_video_sink_finish(&state)
+                    .await
+                    .expect_err("the encode cannot open its output"),
+            ),
+        };
+        crate::resources::release_test_export_plan(plan);
+        failure
+    }
+
+    // A hardware encoder that exits fails as itself, naming the adapter the
+    // plan chose and that it is hardware: what the software retry offers
+    // itself on. The registry's probe stands in for the GPU; the encode runs
+    // the real arguments and fails for real (its output folder is missing).
+    #[tokio::test]
+    async fn a_failed_hardware_encode_names_its_adapter_and_the_call_that_saw_it() {
+        let workspace = tempfile::tempdir().expect("tempdir");
+        // Exactly the floor free: room enough, whatever this machine has.
+        let _roomy = fault::stand_in::free_space(workspace.path(), fault::DISK_FULL_FLOOR_BYTES);
+        let registry = EncoderRegistry::passing(&["h264_nvenc"]);
+        let (stage, error) =
+            first_failure(&registry, workspace.path().join("missing").join("v.mp4")).await;
+        let fault = fault::decoded(&error).expect("a classified failure");
+        assert_eq!(fault["error"], "EncoderFailed", "{error}");
+        assert_eq!(
+            fault["encoder"],
+            serde_json::json!({ "engine": "native", "name": "h264_nvenc", "hardware": true })
+        );
+        assert_eq!(fault["stream"], "video");
+        assert_eq!(fault["codec"], "h264");
+        assert_eq!(fault["bit_depth"], 8);
+        assert_eq!(
+            (fault["width"].clone(), fault["height"].clone()),
+            (64.into(), 64.into())
+        );
+        assert_eq!(fault["stage"], stage, "{error}");
+        assert_eq!(fault["frames_sent"], if stage == "start" { 0 } else { 1 });
+        assert!(fault["detail"]
+            .as_str()
+            .is_some_and(|d| d.starts_with("ffmpeg ")));
+    }
+
+    // A full disk is classified before the encoder, so a full disk never reads
+    // as a hardware failure (and never offers the software retry).
+    #[tokio::test]
+    async fn a_failed_encode_on_a_nearly_full_volume_is_a_full_disk() {
+        let workspace = tempfile::tempdir().expect("tempdir");
+        let _nearly_full =
+            fault::stand_in::free_space(workspace.path(), fault::DISK_FULL_FLOOR_BYTES - 1);
+        let registry = EncoderRegistry::passing(&["h264_nvenc"]);
+        let folder = workspace.path().join("missing");
+        let (_, error) = first_failure(&registry, folder.join("v.mp4")).await;
+        let fault = fault::decoded(&error).expect("a classified failure");
+        assert_eq!(fault["error"], "DiskFull", "{error}");
+        assert_eq!(fault["path"], folder.to_string_lossy().as_ref());
+        assert_eq!(fault["free_bytes"], fault::DISK_FULL_FLOOR_BYTES - 1);
+    }
+
     // Unknown codecs are rejected while translating the wire request, before
     // any adapter name can be guessed or any probe can run.
     #[tokio::test]
@@ -1026,8 +1205,14 @@ mod tests {
             .await
             .unwrap_err();
         crate::resources::release_test_export_plan(plan);
+        let fault = fault::decoded(&err).expect("a classified refusal");
+        assert_eq!(fault["error"], "EncoderUnavailable", "{err}");
+        assert_eq!(fault["codec"], "vp9", "{err}");
         assert!(
-            err.contains("invalid encoder intent codec"),
+            fault["detail"]
+                .as_str()
+                .unwrap()
+                .contains("invalid encoder intent codec"),
             "unexpected error: {err}"
         );
         assert!(state.0.lock().unwrap().is_none(), "no sink left active");

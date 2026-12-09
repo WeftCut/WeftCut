@@ -9,6 +9,7 @@
 
 pub mod cancellation;
 mod encoder_registry;
+pub(crate) mod fault;
 pub mod publication;
 pub(crate) use encoder_registry::EncoderRegistry;
 pub mod videosink;
@@ -39,11 +40,20 @@ pub struct AudioEncodeSpec {
     pub channels: Option<u8>,
 }
 
-/// Build the `-c:a ... -b:a ...` audio-encode args. AAC is the default; "opus"
-/// maps to libopus (MKV-only, enforced renderer-side).
+/// The FFmpeg encoder of an audio codec. AAC is the default; "opus" maps to
+/// libopus (MKV-only, enforced renderer-side).
+fn audio_encoder(codec: &str) -> &'static str {
+    if codec == "opus" {
+        "libopus"
+    } else {
+        "aac"
+    }
+}
+
+/// Build the `-c:a ... -b:a ...` audio-encode args.
 fn audio_encode_args(codec: &str, bitrate_bps: u64) -> Vec<std::ffi::OsString> {
     use std::ffi::OsString;
-    let enc = if codec == "opus" { "libopus" } else { "aac" };
+    let enc = audio_encoder(codec);
     vec![
         "-c:a".into(),
         OsString::from(enc),
@@ -304,11 +314,33 @@ async fn mix_and_encode(
     drop(rx);
     drop(stdin);
     let mixer_result = mix_task.await.context("join mixer");
-    let status = tokio::select! {
+    let waited = tokio::select! {
         _ = cancellation.cancelled() => child.stop().await,
         status = child.wait() => status,
-    }
-    .context("await ffmpeg")?;
+    };
+    let encode = fault::Encode {
+        stream: fault::Stream::Audio,
+        encoder: fault::Encoder::native(audio_encoder(&audio.codec), false),
+        codec: audio.codec.clone(),
+        bit_depth: None,
+        width: None,
+        height: None,
+        output: output.to_path_buf(),
+    };
+    let status = match waited {
+        Ok(status) => status,
+        Err(error) => {
+            cancellation.check()?;
+            let stage = if crate::ffmpeg::is_stalled(&error) {
+                fault::Stage::Stalled
+            } else {
+                fault::Stage::Encode
+            };
+            return Err(encode
+                .failed(stage, None, format!("await ffmpeg: {error}"))
+                .into());
+        }
+    };
     let stderr_tail = stderr_task.await.unwrap_or_default();
     cancellation.check()?;
     mixer_result??;
@@ -317,16 +349,14 @@ async fn mix_and_encode(
             "ffmpeg exited with {}\nstderr tail:\n{}",
             status, stderr_tail
         );
-        anyhow::bail!(
-            "ffmpeg exited {}. Tail:\n{}",
-            status,
-            stderr_tail
-                .lines()
-                .rev()
-                .take(8)
-                .collect::<Vec<_>>()
-                .join("\n")
-        );
+        let tail = stderr_tail
+            .lines()
+            .rev()
+            .take(8)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let detail = format!("ffmpeg exited {status}. Tail:\n{tail}");
+        return Err(encode.failed(fault::Stage::Encode, None, detail).into());
     }
     info!("audio mix+encode complete → {}", output.display());
     Ok(true)
@@ -460,16 +490,18 @@ pub async fn mux_to_file(
     let stderr_tail = stderr_task.await.unwrap_or_default();
     cancellation.check()?;
     if !status.success() {
-        anyhow::bail!(
-            "ffmpeg mux exited {}. Tail:\n{}",
-            status,
-            stderr_tail
-                .lines()
-                .rev()
-                .take(8)
-                .collect::<Vec<_>>()
-                .join("\n")
-        );
+        let tail = stderr_tail
+            .lines()
+            .rev()
+            .take(8)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let detail = format!("ffmpeg mux exited {status}. Tail:\n{tail}");
+        // A stream copy has no encoder to blame: only a full disk has a kind.
+        return Err(match fault::disk_full(target, &detail) {
+            Some(full) => full.into(),
+            None => anyhow::Error::msg(detail),
+        });
     }
     if let Some(staged) = staged {
         staged
@@ -874,6 +906,98 @@ mod tests {
             (peak - expect).abs() < tolerance,
             "decoded mid-file peak {peak}, expected {expect} ± {tolerance}"
         );
+    }
+
+    /// The mix of `two_layer_project` encoded as AAC into `out`.
+    async fn mix_into(out: &std::path::Path) -> anyhow::Result<bool> {
+        let tmp = TempDir::new().unwrap();
+        let p = two_layer_project(tmp.path());
+        let spec = super::AudioEncodeSpec {
+            codec: "aac".into(),
+            bitrate: 192_000,
+            sample_rate: Some(48_000),
+            channels: Some(2),
+        };
+        let plan = crate::resources::test_export_plan(crate::resources::EXPORT_AUDIO_MIX_MIB);
+        let result = super::mix_and_encode(
+            &p,
+            out,
+            &spec,
+            None,
+            None,
+            plan,
+            &super::cancellation::ExportCancellation::default(),
+        )
+        .await;
+        crate::resources::release_test_export_plan(plan);
+        result
+    }
+
+    // The audio encode tail failing is the audio encoder failing, named; on a
+    // nearly full volume it is the disk. Real ffmpeg: an output whose
+    // extension names no container fails it.
+    #[tokio::test]
+    async fn a_failed_audio_encode_names_the_audio_encoder_unless_the_disk_is_full() {
+        let tmp = TempDir::new().unwrap();
+        let out = tmp.path().join("mix.not-a-container");
+        let roomy =
+            super::fault::stand_in::free_space(tmp.path(), super::fault::DISK_FULL_FLOOR_BYTES);
+        let error = format!("{:#}", mix_into(&out).await.unwrap_err());
+        drop(roomy);
+        let fault = super::fault::decoded(&error).expect("a classified failure");
+        assert_eq!(fault["error"], "EncoderFailed", "{error}");
+        assert_eq!(fault["stream"], "audio");
+        assert_eq!(
+            fault["encoder"],
+            serde_json::json!({ "engine": "native", "name": "aac", "hardware": false })
+        );
+        assert_eq!(fault["codec"], "aac");
+
+        let _nearly_full =
+            super::fault::stand_in::free_space(tmp.path(), super::fault::DISK_FULL_FLOOR_BYTES - 1);
+        let error = format!("{:#}", mix_into(&out).await.unwrap_err());
+        let fault = super::fault::decoded(&error).expect("a classified failure");
+        assert_eq!(fault["error"], "DiskFull", "{error}");
+        assert_eq!(fault["path"], tmp.path().to_string_lossy().as_ref());
+    }
+
+    // A mux is a stream copy: its failure has no encoder to name, so only a
+    // full disk gives it a kind. Real ffmpeg: the video input is not a video.
+    #[tokio::test]
+    async fn a_failed_mux_is_a_full_disk_only_on_a_nearly_full_volume() {
+        let tmp = TempDir::new().unwrap();
+        let video = tmp.path().join("v.mp4");
+        std::fs::write(&video, b"not a video").unwrap();
+        let output = tmp.path().join(".weftcut-export-staged.mp4");
+        let mux = || async {
+            let plan = crate::resources::test_export_plan(256);
+            let result = super::mux_to_file(
+                &video,
+                &tmp.path().join("none.m4a"),
+                &output,
+                plan,
+                false,
+                true,
+                &super::cancellation::ExportCancellation::default(),
+                &crate::events::VecEventSink::new(),
+            )
+            .await;
+            crate::resources::release_test_export_plan(plan);
+            format!("{:#}", result.unwrap_err())
+        };
+        let roomy =
+            super::fault::stand_in::free_space(tmp.path(), super::fault::DISK_FULL_FLOOR_BYTES);
+        let error = mux().await;
+        drop(roomy);
+        assert!(super::fault::decoded(&error).is_none(), "{error}");
+        assert!(error.starts_with("ffmpeg mux exited"), "{error}");
+
+        let _nearly_full =
+            super::fault::stand_in::free_space(tmp.path(), super::fault::DISK_FULL_FLOOR_BYTES - 1);
+        let error = mux().await;
+        let fault = super::fault::decoded(&error).expect("a classified failure");
+        assert_eq!(fault["error"], "DiskFull", "{error}");
+        assert_eq!(fault["path"], tmp.path().to_string_lossy().as_ref());
     }
 
     /// The input rate libopus recorded in the file's OpusHead (RFC 7845 §5.1:
