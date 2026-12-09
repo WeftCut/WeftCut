@@ -21,6 +21,10 @@ const CLIP_S = 600
 /// Float noise only. A range off by a device pixel puts the rows up to that
 /// far off the lanes at the far end, which this catches at any scale.
 const TOLERANCE_PX = 0.1
+/// A Time mark sits on the device pixel its time falls on (`timeMarkBoxPx`),
+/// so the playhead may stand up to half a device pixel from its exact x; a
+/// drifting range still moves it a whole device pixel or more.
+const markTolerancePx = (dpr: number) => TOLERANCE_PX + 0.5 / dpr
 
 interface Reading {
   scrollLeft: number
@@ -28,6 +32,7 @@ interface Reading {
   rulerOffPx: number
   /// The same for the playhead, which lives in the time-mark layer.
   playheadOffPx: number
+  dpr: number
 }
 
 /** Scroll the track viewport to `scrollLeft` (clamped by the page, so a huge
@@ -46,9 +51,9 @@ async function readAt(page: Page, scrollLeft: number): Promise<Reading> {
     const tickLeftPx = (tick.attributeStyleMap.get('left') as CSSUnitValue).value
     const rulerOffPx = tick.getBoundingClientRect().left - (clip.left + tickLeftPx)
     const playhead = document.querySelector<HTMLElement>('[data-testid="timeline-playhead"]')!
-    const playheadS = (window as unknown as { __playheadS: number }).__playheadS
+    const playheadS = (window as unknown as { __weftcutTest: { getPlayheadUs(): number } }).__weftcutTest.getPlayheadUs() / 1e6
     const playheadOffPx = playhead.getBoundingClientRect().left - (clip.left + playheadS * pxPerSec)
-    return { scrollLeft: viewport.scrollLeft, rulerOffPx, playheadOffPx }
+    return { scrollLeft: viewport.scrollLeft, rulerOffPx, playheadOffPx, dpr: devicePixelRatio }
   }, { scrollLeft, clipS: CLIP_S })
 }
 
@@ -75,23 +80,15 @@ for (const { label, appArgs, dpr } of [
     await expect(viewport.locator('[data-layer-id]')).toHaveCount(1)
 
     // The playhead is the time-mark layer's one mark here; park it mid-film
-    // with a click on the ruler and read back the time it took.
+    // with a click on the ruler. Its time is read from the playhead store, not
+    // from where it is drawn, which is on a device pixel near that time.
     const ruler = await page.locator('[data-testid="timeline-ruler"]').boundingBox()
     const view = await viewport.boundingBox()
     if (!ruler || !view) throw new Error('timeline has no layout box')
     await page.mouse.click(view.x + view.width * 0.6, ruler.y + ruler.height / 2)
-    const parkPlayhead = () => page.evaluate((clipS) => {
-      const viewport = document.querySelector<HTMLElement>('[data-testid="timeline-track-viewport"]')!
-      const clip = viewport.querySelector<HTMLElement>('[data-layer-id]')!.getBoundingClientRect()
-      const playhead = document.querySelector<HTMLElement>('[data-testid="timeline-playhead"]')!.getBoundingClientRect()
-      const s = (playhead.left - clip.left) / (clip.width / clipS)
-      ;(window as unknown as { __playheadS: number }).__playheadS = s
-      return s
-    }, CLIP_S)
-    // Read at rest, with nothing scrolled: this is the time the later readings
-    // hold the playhead to.
     await viewport.evaluate(el => { el.scrollLeft = 0 })
-    expect(await parkPlayhead()).toBeGreaterThan(0)
+    await expect.poll(() => page.evaluate(() =>
+      (window as unknown as { __weftcutTest: { getPlayheadUs(): number } }).__weftcutTest.getPlayheadUs())).toBeGreaterThan(0)
 
     const sweep = async () => {
       const far = (await readAt(page, 1e9)).scrollLeft
@@ -99,7 +96,7 @@ for (const { label, appArgs, dpr } of [
       for (const offset of [0, 137.5, far / 3, far / 2, far - 1, far]) {
         const got = await readAt(page, offset)
         expect.soft(Math.abs(got.rulerOffPx), `ruler at scrollLeft ${got.scrollLeft}`).toBeLessThanOrEqual(TOLERANCE_PX)
-        expect.soft(Math.abs(got.playheadOffPx), `playhead at scrollLeft ${got.scrollLeft}`).toBeLessThanOrEqual(TOLERANCE_PX)
+        expect.soft(Math.abs(got.playheadOffPx), `playhead at scrollLeft ${got.scrollLeft}`).toBeLessThanOrEqual(markTolerancePx(got.dpr))
       }
       return far
     }
