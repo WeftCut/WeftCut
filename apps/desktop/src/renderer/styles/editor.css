@@ -666,49 +666,6 @@
   text-overflow: ellipsis;
 }
 
-.row-time {
-  font-size: var(--font-size-micro);
-  font-variant-numeric: tabular-nums;
-  color: var(--color-gray-500);
-  letter-spacing: 0.04em;
-}
-
-.row-icon {
-  font-size: var(--font-size-label);
-  width: calc(14 * var(--ui-px));
-  text-align: center;
-}
-
-.row-icon.status-running {
-  color: var(--color-blue-400);
-  animation: agent-spin 1.4s linear infinite;
-}
-
-.row-icon.status-done {
-  color: var(--color-emerald-400);
-}
-
-.row-icon.status-error {
-  color: var(--destructive);
-}
-
-.row-body {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-gray-300);
-}
-
-.checkpoint-row {
-  background: rgba(96, 165, 250, 0.06);
-  border-left-color: var(--color-blue-400);
-}
-
-.checkpoint-row .row-checkpoint-label {
-  color: #fafafa;
-  font-weight: 500;
-}
-
 .properties {
   border-left: 1px solid var(--border-soft);
   background: var(--card);

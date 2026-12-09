@@ -105,37 +105,6 @@
   }
 }
 
-.standalone-row.level-error .row-body {
-  color: var(--destructive);
-}
-
-.standalone-row.level-warn .row-body {
-  color: var(--color-amber-400);
-}
-
-.op-row.status-error {
-  border-left-color: var(--destructive);
-}
-
-.op-row.status-running {
-  border-left-color: var(--color-blue-400);
-}
-
-/* Restore-divider row — short marker showing where the rolled-back
-   window ends. Pre-restore rows in that window are pruned upstream
-   in buildRows(); only this divider + the target checkpoint pin
-   stay visible across the boundary. */
-.restore-divider-row {
-  background: rgba(148, 163, 184, 0.06);
-  border-left-color: var(--color-slate-400);
-  color: var(--color-slate-400);
-  font-style: italic;
-}
-
-.restore-divider-row .row-icon {
-  color: var(--color-slate-400);
-}
-
 .placeholder {
   font-size: var(--font-size-body);
   color: var(--color-gray-500);
