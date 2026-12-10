@@ -81,7 +81,8 @@ With the inbox, on all three systems:
 ## Not run
 
 Claude Code on Windows and macOS; real agy and Codex bridges on Windows with
-the inbox shape; agy's background-command waiter with the inbox shape; the
-app's own listener. Read from documentation, not measured: tool timeouts
-(Codex 60 s, agy 180 s); Claude Code Channels, its messaging socket and its
-`FileChanged` hook.
+the inbox shape; agy's background-command waiter with the inbox shape; a host
+connected by URL, with no bridge; the app's own listener.
+
+Read from documentation, not measured: tool timeouts (Codex 60 s, agy 180 s);
+Claude Code Channels, its messaging socket and its `FileChanged` hook.

@@ -30,9 +30,10 @@ MCP connection: it is another process, started by the host.
 ## Decision
 
 - **The app has an inbox beside MCP**, on the listener the MCP server uses,
-  behind the same token. It says whether something is new and for whom, never
-  what: a tack's text is read with `read_tacks`, which stamps `seen_at`
-  (ADR 0185).
+  behind the same token, and it goes where that listener goes: what may reach
+  `/mcp` may ask the inbox with the same credential. It says whether something
+  is new and for whom, never what: a tack's text is read with `read_tacks`,
+  which stamps `seen_at` (ADR 0185).
 - **`weftcut inbox` asks it, and anything may run that command.** `--check`
   answers at once; `--wait` blocks until something is new. The exit code,
   stdout and stderr are templates the caller writes, so one command fits any
@@ -44,11 +45,11 @@ MCP connection: it is another process, started by the host.
   The agent writes the hook into its host's user-level configuration after the
   user agrees, never into the project folder, which travels (ADR 0178).
   `weftcut inbox test` sends a nudge that proves the hook.
-- **The app matches a hook to an MCP connection.** By the host's session id,
-  when the connection's tool calls carry it in `_meta` (Codex, agy); else by
-  the bridge's parent process being an ancestor of the hook (Claude Code). An
-  unmatched hook stays silent: a user-level hook also runs in sessions that
-  never touched WeftCut.
+- **The app matches a hook to an MCP connection by the host's session id**,
+  which the connection's tool calls carry in `_meta` (Codex, agy). On the
+  app's machine a host that sends none (Claude Code) is matched by process:
+  the bridge's parent is an ancestor of the hook. An unmatched hook stays
+  silent: a user-level hook also runs in sessions that never touched WeftCut.
 - **A message is for one connection once it can be.** The user's reply is for
   the connection whose tack it answers; a tack the user opened is for every
   connection until one replies.
@@ -71,7 +72,10 @@ MCP connection: it is another process, started by the host.
   PowerShell and agy through cmd, so a template holding JSON goes in a file
   (`@file`), not on the command line.
 - The command's flags are a contract with every hook and script written
-  against them.
+  against them. What the command sends the app is not: it changes with the
+  binary, which the app writes.
+- A connection with no bridge and no session id in its calls, Claude Code
+  connected by URL, gets no nudge.
 
 Rejected: a tool that waits (host timeouts, and it holds the session); the
 inbox as an MCP method (a connection that is no agent); a signal file the app
