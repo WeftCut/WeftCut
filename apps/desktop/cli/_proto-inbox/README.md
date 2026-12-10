@@ -92,14 +92,6 @@ through a background command, and Codex only within a turn or on the next
 prompt. Models can misjudge their own host. A short, non-binding hint per
 known host in the instructions would have saved the Codex round.
 
-Open, not answered here:
-
-- how the real command reaches the app without counting as a connected agent;
-- clearing a waiter record whose host session has ended;
-- how a waiter whose host never re-arms it (Claude Code past `--max-wait`)
-  gets restarted;
-- hook files written inside a project folder, which travels in a pack;
-
 ## Windows (Codex 0.175.0 GPT-6, agy 1.5.27 Gemini 4 Neon)
 
 Fixed hooks written by hand, not self-setup: each variant has its own key and
@@ -139,11 +131,48 @@ both in a plain folder and in one whose path has spaces.
   real instructions should name the hook's output as the user's tack notice,
   not leave it looking like hidden context.
 
+## Pairing a hook with its bridge (Claude Code 2.1.341, agy 1.5.27, Codex 0.175.0; Linux)
+
+Design under test: the hook's command reaches the app only through the
+agent's own running `weftcut` bridge, found by process ancestry. The `mcp`
+stand-in registers itself with its parent (the host process) as
+`pid:name:start`. Every check records the live bridges whose host appears in
+its own chain, as `pairs`.
+
+- **Claude Code:** three concurrent `claude -p` runs, A and A2 each with a
+  bridge, B without. A's hooks paired with A's bridge only, A2's with A2's,
+  and B's with none. The bridge is up before the first `UserPromptSubmit`.
+  Claude Code kills its bridge on exit without closing stdin, so the bridge
+  never deregisters; the start-time liveness check discarded the stale
+  entries.
+- **agy:** two concurrent `agy -p` runs. Each conversation's hooks paired with
+  its own bridge (`hook < sh < agy`, the bridge a child of the same `agy`).
+  agy closes stdin on exit, so its bridges deregistered.
+- **Codex, interactive:** hooks run as direct children of the shared
+  `codex app-server` daemon, and so do the bridges. Ancestry pairs every Codex
+  hook with every Codex bridge. How many bridges serve the threads varies:
+  in one round three sessions shared one bridge (one `initialize`), in the
+  next two sessions got one each. A bridge outlives the sessions that used
+  it. Bridges start lazily: the first `UserPromptSubmit` of a fresh session
+  found none.
+
+  Codex does identify the thread on every tool call:
+  `tools/call` params carry `_meta.sessionId` / `_meta.threadId` (also inside
+  `x-codex-turn-metadata`), equal to the `session_id` its hooks receive on
+  stdin. So for Codex the hook's `session_id`, matched against the
+  `_meta.sessionId` the bridge forwards, identifies the thread exactly, and the
+  bridge only has to exist.
+
+Result: the identity of a waiting hook is the pair (bridge found by ancestry,
+host session id when the host sends one). Claude Code and agy are told apart
+by ancestry; Codex by the session id in `_meta`.
+
 Open, not answered here:
 
-- how the real command reaches the app without counting as a connected agent;
 - clearing a waiter record whose host session has ended;
 - how a waiter whose host never re-arms it (Claude Code past `--max-wait`)
   gets restarted;
-- hook files written inside a project folder, which travels in a pack;
+- whether Claude Code and agy send a session id in `_meta` (not needed for
+  pairing, but would make the rule one shape);
+- where agy reads user-level hooks;
 - Claude Code on Windows (not run there).

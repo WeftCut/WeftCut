@@ -40,20 +40,57 @@ type check struct {
 	Cwd    string   `json:"cwd"`
 	Result string   `json:"result"`
 	Chain  []string `json:"chain,omitempty"`
+	Pairs  []string `json:"pairs"`
+}
+
+// shim stands in for a running weftcut MCP bridge. Host is its parent, the
+// agent process that spawned it, as "pid:name:start".
+type shim struct {
+	Self   string `json:"self"`
+	Host   string `json:"host"`
+	Client string `json:"client"`
+	At     string `json:"at"`
 }
 
 var myChain []string
 
-func mk(mode, key, cwd, result string) check { return check{now(), mode, key, cwd, result, myChain} }
+// mk records a check with the live bridges whose host is one of this
+// process's ancestors: the pairing the real command would use.
+func mk(s *state, mode, key, cwd, result string) check {
+	pairs := []string{}
+	for _, sh := range s.Shims {
+		if !alive(sh.Self) {
+			continue
+		}
+		for _, a := range myChain {
+			if a == sh.Host {
+				pairs = append(pairs, sh.Self+" "+sh.Client+" via "+sh.Host)
+			}
+		}
+	}
+	return check{now(), mode, key, cwd, result, myChain, pairs}
+}
+
+// alive reports whether a "pid:name:start" entry is still that same process.
+func alive(entry string) bool {
+	f := strings.Split(entry, ":")
+	if len(f) < 3 {
+		return false
+	}
+	pid, _ := strconv.Atoi(f[0])
+	return pid > 0 && startOf(pid) == f[len(f)-1]
+}
 
 type state struct {
-	Seq      int            `json:"seq"`
-	Messages []message      `json:"messages"`
-	Nudged   map[string]int `json:"nudged"`  // key → highest seq already announced to that key
-	Waiters  map[string]int `json:"waiters"` // key → pid of the one live --wait
-	Checks   []check        `json:"checks"`
-	TestAt   string         `json:"test_at,omitempty"`
-	Clients  []string       `json:"mcp_clients"`
+	Seq      int             `json:"seq"`
+	Messages []message       `json:"messages"`
+	Nudged   map[string]int  `json:"nudged"`  // key → highest seq already announced to that key
+	Waiters  map[string]int  `json:"waiters"` // key → pid of the one live --wait
+	Checks   []check         `json:"checks"`
+	TestAt   string          `json:"test_at,omitempty"`
+	Clients  []string        `json:"mcp_clients"`
+	Shims    map[string]shim `json:"shims"`
+	Calls    []string        `json:"tool_calls,omitempty"` // raw tools/call params, to see per-thread metadata
 }
 
 func stateDir() string {
@@ -83,6 +120,9 @@ func withState(f func(s *state)) {
 	}
 	if s.Waiters == nil {
 		s.Waiters = map[string]int{}
+	}
+	if s.Shims == nil {
+		s.Shims = map[string]shim{}
 	}
 	f(&s)
 	if len(s.Checks) > 200 {
@@ -187,7 +227,7 @@ func inbox(args []string) int {
 				}
 			}
 			s.Waiters[*key] = me
-			s.Checks = append(s.Checks, mk("wait-start", *key, cwd, ""))
+			s.Checks = append(s.Checks, mk(s, "wait-start", *key, cwd, ""))
 		})
 		deadline := time.Now().Add(*maxWait)
 		for {
@@ -202,7 +242,7 @@ func inbox(args []string) int {
 				n, text = announce(s, *key)
 				if n > 0 || time.Now().After(deadline) {
 					delete(s.Waiters, *key)
-					s.Checks = append(s.Checks, mk("wait-end", *key, cwd, strconv.Itoa(n)+" new"))
+					s.Checks = append(s.Checks, mk(s, "wait-end", *key, cwd, strconv.Itoa(n)+" new"))
 				}
 			})
 			if replaced {
@@ -222,7 +262,7 @@ func inbox(args []string) int {
 	var text string
 	withState(func(s *state) {
 		n, text = announce(s, *key)
-		s.Checks = append(s.Checks, mk("check", *key, cwd, strconv.Itoa(n)+" new"))
+		s.Checks = append(s.Checks, mk(s, "check", *key, cwd, strconv.Itoa(n)+" new"))
 	})
 	if n > 0 {
 		return emit(unread, n, text, *asJSON)
@@ -323,6 +363,9 @@ func serveMCP() {
 			_ = json.Unmarshal(req.Params, &p)
 			withState(func(s *state) {
 				s.Clients = append(s.Clients, now()+" "+p.ClientInfo.Name+" "+p.ClientInfo.Version+" chain="+strings.Join(myChain, " < "))
+				if len(myChain) > 1 {
+					s.Shims[myChain[0]] = shim{myChain[0], myChain[1], p.ClientInfo.Name, now()}
+				}
 			})
 			pv := p.ProtocolVersion
 			if pv == "" || pv > "2025-11-25" {
@@ -343,12 +386,17 @@ func serveMCP() {
 				Name string `json:"name"`
 			}
 			_ = json.Unmarshal(req.Params, &p)
+			raw := string(req.Params)
+			withState(func(s *state) { s.Calls = append(s.Calls, now()+" "+raw) })
 			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": callTool(p.Name)}}}
 		default:
 			_ = out.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32601, "message": "method not found"}})
 			continue
 		}
 		_ = out.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	}
+	if len(myChain) > 0 {
+		withState(func(s *state) { delete(s.Shims, myChain[0]) })
 	}
 }
 

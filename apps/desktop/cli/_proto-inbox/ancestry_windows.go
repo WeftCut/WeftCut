@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"syscall"
 	"unsafe"
 )
@@ -63,4 +64,11 @@ func createdAt(pid uint32) int64 {
 		return 0
 	}
 	return c.Nanoseconds() / 1e9
+}
+
+func startOf(pid int) string {
+	if c := createdAt(uint32(pid)); c != 0 {
+		return strconv.FormatInt(c, 10)
+	}
+	return ""
 }
