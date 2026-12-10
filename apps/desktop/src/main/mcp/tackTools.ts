@@ -17,10 +17,11 @@ export const TACK_TOOLS: ReadonlySet<string> = new Set(['create_tacks', 'update_
 /** A tack as MCP shows it: keyed `tack_id`, as `affected_tacks` and
  *  `delete_tacks` name it, and with the stored range end `end_t_us` as
  *  `t_end_us`, at the top and in `range`, the name every timeline time on the
- *  surface takes. The panel reads the stored shape. */
-function tackWire({ id, end_t_us, range, ...rest }: TackView): Record<string, unknown> {
+ *  surface takes. `for_you` is the reader's own: whether the conversation is
+ *  with the calling connection (ADR 0193). The panel reads the stored shape. */
+function tackWire(store: TackStore, { id, end_t_us, range, ...rest }: TackView): Record<string, unknown> {
   const { end_t_us: rangeEnd, ...r } = range
-  return { tack_id: id, ...rest, t_end_us: end_t_us, range: { ...r, t_end_us: rangeEnd } }
+  return { tack_id: id, ...rest, for_you: store.forCaller(id), t_end_us: end_t_us, range: { ...r, t_end_us: rangeEnd } }
 }
 
 /** A refusal an argument could fix is `invalid_params`; the limits, a call
@@ -39,10 +40,10 @@ export function runTackTool(store: TackStore, name: string, args: Record<string,
       const views = store.viewsOf(new Set(ids))
       const created = ids.map((id) => views.find((v) => v.id === id)!)
       const hints = [...createTackHints(inputs, created), ...samePlaceHints(created, store.views())]
-      return toolRecord({ tacks: created.map(tackWire), ...(hints.length ? { hints } : {}) }) as unknown as ServerResult
+      return toolRecord({ tacks: created.map((v) => tackWire(store, v)), ...(hints.length ? { hints } : {}) }) as unknown as ServerResult
     }
-    if (name === 'update_tack') return toolRecord(tackWire(store.update(p.tack_id as string, p.patch as TackPatch, 'agent'))) as unknown as ServerResult
-    if (name === 'reply_tack') return toolRecord(tackWire(store.reply(p.tack_id as string, 'agent', p.body as string))) as unknown as ServerResult
+    if (name === 'update_tack') return toolRecord(tackWire(store, store.update(p.tack_id as string, p.patch as TackPatch, 'agent'))) as unknown as ServerResult
+    if (name === 'reply_tack') return toolRecord(tackWire(store, store.reply(p.tack_id as string, 'agent', p.body as string))) as unknown as ServerResult
     const selector = typeof p.session_id === 'string' ? { session_id: p.session_id } : { tack_ids: p.tack_ids as string[] }
     return toolRecord({ deleted_tack_ids: store.delete(selector, 'agent') }) as unknown as ServerResult
   } catch (e) {
@@ -107,7 +108,7 @@ export function samePlaceHints(created: readonly TackView[], all: readonly TackV
  *  reads the activity snapshot and never comes here. */
 function readForAgent(store: TackStore, compositionId: string | null): Record<string, unknown>[] {
   const views = store.views(compositionId)
-  const wire = views.map(tackWire)
+  const wire = views.map((v) => tackWire(store, v))
   store.markSeen(views.map((v) => v.id))
   return wire
 }

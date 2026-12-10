@@ -32,7 +32,7 @@ MCP connection: it is another process, started by the host.
 - **The app has an inbox beside MCP**, on the listener the MCP server uses,
   behind the same token, and it goes where that listener goes: what may reach
   `/mcp` may ask the inbox with the same credential. It says whether something
-  is new and for whom, never what: a tack's text is read with `read_tacks`,
+  is new and for whom, never what: a tack's text comes from the tacks read,
   which stamps `seen_at` (ADR 0185).
 - **`weftcut inbox` asks it, and anything may run that command.** `--check`
   answers at once; `--wait` blocks until something is new. The exit code,

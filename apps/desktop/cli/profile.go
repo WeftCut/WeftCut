@@ -112,6 +112,10 @@ func (a auth) endpoint() string {
 	return "http://127.0.0.1:" + strconv.Itoa(a.Port) + "/mcp"
 }
 
+func (a auth) inboxEndpoint() string {
+	return "http://127.0.0.1:" + strconv.Itoa(a.Port) + "/inbox"
+}
+
 func parseAuth(data []byte) (auth, bool) {
 	var raw struct {
 		Token *string         `json:"token"`

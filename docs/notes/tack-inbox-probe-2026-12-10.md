@@ -10,7 +10,8 @@ host's limit. ADR 0193 is the decision.
 
 - A stand-alone Go program (branch `proto/tack-wake-inbox`, `8a83ea746`) that
   plays the app, the stdio bridge and the `inbox` command. The app side is Go,
-  not the app's Node listener.
+  not the app's Node listener; its one tool, `read_tacks`, stands for the
+  tacks read.
 - Hosts: Claude Code 2.1.341 (Linux only), Codex 0.175.0 (Linux) and 0.174.0
   (Windows), agy 1.5.27 (Antigravity's CLI; Linux, Windows).
 - Systems: Linux x86-64, Windows 11, macOS 26.5 arm64. On macOS only fake

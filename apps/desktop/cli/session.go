@@ -83,6 +83,10 @@ func (s *appSession) request(ctx context.Context, method string, body []byte) (*
 	if s.id != "" {
 		req.Header.Set("Mcp-Session-Id", s.id)
 		req.Header.Set("Mcp-Protocol-Version", s.protocol)
+	} else if host := hostProcess(); host != "" {
+		// The initialize request says which process this session serves, so
+		// the inbox can tell that host's hooks from another's (ADR 0193).
+		req.Header.Set(hostProcessHeader, host)
 	}
 	return req, nil
 }

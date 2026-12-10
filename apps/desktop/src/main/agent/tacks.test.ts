@@ -490,13 +490,13 @@ describe('tack conversations (ADR 0185)', () => {
     const id = userTack(s)
     await s.run('one', () => s.service.tacks.reply(id, 'agent', 'On it'))
     s.service.tacks.reply(id, 'user', 'Thanks')
-    s.service.tacks.markSeen([id])
+    await s.run('one', () => s.service.tacks.markSeen([id]))
     const seen = s.view(id)
     expect(seen.seen_at).not.toBeNull()
     expect(seen.replies.map(r => [r.author, r.seen_at !== null])).toEqual([['agent', false], ['user', true]])
     // A later read keeps the stamp it found.
     vi.setSystemTime(new Date('2026-01-01T00:01:00Z'))
-    s.service.tacks.markSeen([id])
+    await s.run('one', () => s.service.tacks.markSeen([id]))
     expect(s.view(id).seen_at).toBe(seen.seen_at)
     expect(s.view(id).replies[1]!.seen_at).toBe(seen.replies[1]!.seen_at)
   })
@@ -509,5 +509,74 @@ describe('tack conversations (ADR 0185)', () => {
     expect(s.view(id).outdated).toBe(true)
     expect(s.service.tacks.watch('client-one')).toBeNull()
     expect(s.service.tacks.toReview('client-one')).toEqual([])
+  })
+})
+
+describe('whom the user\'s messages are for (ADR 0193)', () => {
+  const userTack = (s: ReturnType<typeof setup>, text = 'Tighten this pause') =>
+    s.service.tacks.createByUser({ composition_id: s.root().id, t_us: 2_000_000, end_t_us: 3_000_000, text })
+  const reader = (connection: string, client = `client-${connection}`) => ({ connection_id: connection, client })
+  const unseen = (s: ReturnType<typeof setup>, ...readers: ReturnType<typeof reader>[]) => s.service.tacks.userMessages(readers).length
+  /** The service told which connections are open, as the MCP host tells it. */
+  const open = (s: ReturnType<typeof setup>, ...connections: string[]) =>
+    s.service.attachMcpHost({ connected: (id) => connections.includes(id), tacksChanged: () => {} })
+
+  it('give the reply on an agent\'s tack to the connection that opened it', async () => {
+    const s = setup()
+    open(s, 'one', 'two')
+    const [id] = await s.create([s.input()])
+    s.service.tacks.reply(id!, 'user', 'Shorter, please')
+    expect([unseen(s, reader('one')), unseen(s, reader('two'))]).toEqual([1, 0])
+    // Another agent's read shows it and leaves it unseen for its owner.
+    await s.run('two', () => s.service.tacks.markSeen([id!]))
+    expect(s.view(id!).replies[0]!.seen_at).toBeNull()
+    await s.run('one', () => s.service.tacks.markSeen([id!]))
+    expect(s.view(id!).replies[0]!.seen_at).not.toBeNull()
+    expect(unseen(s, reader('one'))).toBe(0)
+  })
+
+  it('give a user tack to every agent until one answers it, then to that one', async () => {
+    const s = setup()
+    open(s, 'one', 'two')
+    const id = userTack(s)
+    expect([unseen(s, reader('one')), unseen(s, reader('two'))]).toEqual([1, 1])
+    await s.run('two', () => { s.service.tacks.markSeen([id]); s.service.tacks.reply(id, 'agent', 'On it') })
+    s.service.tacks.reply(id, 'user', 'And the next one too')
+    expect([unseen(s, reader('one')), unseen(s, reader('two'))]).toEqual([0, 1])
+    expect(await s.run('one', () => s.service.tacks.forCaller(id))).toBe(false)
+    expect(await s.run('two', () => s.service.tacks.forCaller(id))).toBe(true)
+  })
+
+  it('hand a closed connection\'s tacks to its client\'s other connections, and to no other client', async () => {
+    const s = setup()
+    const [id] = await s.create([s.input()])
+    s.service.tacks.reply(id!, 'user', 'Shorter, please')
+    const again = reader('later', 'client-one')
+    open(s, 'one', 'later', 'two')
+    expect(unseen(s, again)).toBe(0)
+    open(s, 'later', 'two')
+    expect([unseen(s, again), unseen(s, reader('two'))]).toEqual([1, 0])
+  })
+
+  it('number the user\'s messages in the order written, across project openings', async () => {
+    const s = setup()
+    const first = userTack(s)
+    s.service.tacks.reply(first, 'user', 'More')
+    const before = s.service.tacks.userMessages(null)
+    expect(before).toHaveLength(2)
+    expect(before[1]!).toBeGreaterThan(before[0]!)
+    s.service.reset()
+    userTack(s)
+    const after = s.service.tacks.userMessages(null)
+    expect(after).toHaveLength(1)
+    expect(after[0]!).toBeGreaterThan(before[1]!)
+  })
+
+  it('tell the MCP host when the tacks change', () => {
+    const s = setup()
+    const tacksChanged = vi.fn()
+    s.service.attachMcpHost({ connected: () => true, tacksChanged })
+    userTack(s)
+    expect(tacksChanged).toHaveBeenCalled()
   })
 })
