@@ -25,6 +25,10 @@ function packetSpacings(file: string): Set<number> {
   return new Set(pts.slice(1).map((t, i) => t - pts[i]!))
 }
 
+/// How long the recording stays paused: many frame intervals, so paused time
+/// that reached the file would show as tens of frames over the bound below.
+const PAUSE_MS = 3000
+
 test('a display recording lands in Media/ at exactly the chosen frame rate', async () => {
   test.skip(process.platform === 'darwin', 'macOS needs a Screen Recording grant no CI runner holds')
   test.skip(process.platform === 'linux' && (!!process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland'),
@@ -58,19 +62,28 @@ test('a display recording lands in Media/ at exactly the chosen frame rate', asy
     await page.getByRole('menuitem', { name: 'File', exact: true }).click()
     await expect(page.getByRole('menuitem', { name: 'Stop Recording', exact: true })).toBeVisible()
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(1000)
+    // The pill shows the recorded time; a second of it is in the file before the pause.
+    const recordedSeconds = async (): Promise<number> => {
+      const time = /(\d+):(\d\d)/.exec(await pill.innerText())
+      return time ? Number(time[1]) * 60 + Number(time[2]) : -1
+    }
+    await expect.poll(recordedSeconds, { timeout: 15_000 }).toBeGreaterThanOrEqual(1)
     await pill.click()
     const recordingRow = page.locator('[data-work="screen-recording"]')
     await recordingRow.getByRole('button', { name: 'Pause recording' }).click()
     // Paused: the light stands still and the row offers Resume.
     await expect(recordingRow.getByRole('button', { name: 'Resume recording' })).toBeVisible()
     await expect(pill.locator('.screen-recording-dot')).toHaveAttribute('data-state', 'paused')
+    const pausedAt = await recordedSeconds()
     const pausedFrom = Date.now()
-    await page.waitForTimeout(3000)
+    await page.waitForTimeout(PAUSE_MS)
     const pausedFor = Date.now() - pausedFrom
+    // The recorded time stood still through the pause.
+    expect(await recordedSeconds()).toBe(pausedAt)
     await recordingRow.getByRole('button', { name: 'Resume recording' }).click()
     await expect(pill.locator('.screen-recording-dot')).toHaveAttribute('data-state', 'recording')
-    await page.waitForTimeout(1000)
+    // It runs again: pictures after the pause are in the file too.
+    await expect.poll(recordedSeconds, { timeout: 15_000 }).toBeGreaterThan(pausedAt)
     await recordingRow.getByRole('button', { name: 'Stop recording' }).click()
     const afterStop = Date.now()
     await expect(page.locator('.screen-recording-dot')).toBeHidden({ timeout: 30_000 })
