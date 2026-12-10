@@ -6,20 +6,41 @@ export type ScreenRecordingFps = 30 | 60;
 export type ScreenRecordingSize = 'source' | '1080p' | '720p';
 export type ScreenRecordingQuality = 'low' | 'medium' | 'high';
 
+/** How every recording is made; kept in app settings. The source is chosen per recording. */
 export interface ScreenRecordingSettings {
   fps: ScreenRecordingFps;
   size: ScreenRecordingSize;
   quality: ScreenRecordingQuality;
-  /** Minimize the editor window while a display is recorded. */
+  /** Minimize the editor window when a display recording starts. */
   minimize: boolean;
 }
+
+export const SCREEN_RECORDING_FPS: readonly ScreenRecordingFps[] = [30, 60];
+export const SCREEN_RECORDING_SIZES: readonly ScreenRecordingSize[] = ['source', '1080p', '720p'];
+export const SCREEN_RECORDING_QUALITIES: readonly ScreenRecordingQuality[] = ['low', 'medium', 'high'];
 
 export const DEFAULT_SCREEN_RECORDING_SETTINGS: ScreenRecordingSettings = {
   fps: 30,
   size: 'source',
   quality: 'medium',
-  minimize: true,
+  // Off: the editor stays usable while it records.
+  minimize: false,
 };
+
+/** Stored or patched settings with every unknown value replaced by its default. */
+export function readScreenRecordingSettings(raw: unknown): ScreenRecordingSettings {
+  const d = DEFAULT_SCREEN_RECORDING_SETTINGS;
+  if (!raw || typeof raw !== 'object') return { ...d };
+  const stored = raw as Partial<Record<keyof ScreenRecordingSettings, unknown>>;
+  const among = <T,>(values: readonly T[], value: unknown, fallback: T): T =>
+    (values as readonly unknown[]).includes(value) ? (value as T) : fallback;
+  return {
+    fps: among(SCREEN_RECORDING_FPS, stored.fps, d.fps),
+    size: among(SCREEN_RECORDING_SIZES, stored.size, d.size),
+    quality: among(SCREEN_RECORDING_QUALITIES, stored.quality, d.quality),
+    minimize: typeof stored.minimize === 'boolean' ? stored.minimize : d.minimize,
+  };
+}
 
 export interface ScreenRecordingSource {
   id: string;
@@ -50,7 +71,7 @@ export type ScreenRecordingSourcesReply =
   | { kind: 'sources'; sources: ScreenRecordingSource[] }
   /** The system's own dialog picks the source when recording starts (Wayland). */
   | { kind: 'system-picker' }
-  | { kind: 'error'; reason: ScreenRecordingError };
+  | { kind: 'error'; reason: Extract<ScreenRecordingError, 'permission' | 'capture'> };
 
 export interface ScreenRecordingBegin {
   id: string;
@@ -84,8 +105,11 @@ export interface ScreenRecordingApi {
   onStopRequested(callback: (id: string) => void): () => void;
 }
 
-/** Stops a recording from any application while one runs. */
-export const SCREEN_RECORDING_STOP_SHORTCUT = 'CommandOrControl+Shift+F9';
+/**
+ * Stops the recording from any application. No function key: on a Mac laptop
+ * F-keys are media keys unless Fn is held, and remote desktops drop them.
+ */
+export const SCREEN_RECORDING_STOP_SHORTCUT = 'CommandOrControl+Alt+Shift+R';
 
 /** Bits per pixel per frame for each quality. */
 export const SCREEN_RECORDING_BITS_PER_PIXEL: Record<ScreenRecordingQuality, number> = {

@@ -347,4 +347,28 @@ describe("background export in the work pill", () => {
     rerender(<WorkPill backgroundExport={encoding(0.01, { job: { ...JOB, job_id: "j2" } })} />);
     expect(elapsedShown()).toBe(elapsed(0));
   });
+
+  it("leads with a running screen recording and stops it from its row", async () => {
+    const { useScreenRecordingStore } = await import("../screenRecording/screenRecordingStore");
+    act(() => useScreenRecordingStore.setState({ phase: "recording", startedAt: Date.now() - 65_000 }));
+    try {
+      await publish([jobFixture("a", { kind: "inferring", done: 30, total: 100 })]);
+      const { container } = render(<WorkPill />);
+      const trigger = pill(container)!;
+      // The recording's time first, the other work counted after it.
+      expect(trigger.textContent).toBe(i18n.t("status_bar.work.with_more", { label: "1:05", count: 1 }));
+      expect(trigger.querySelector(".screen-recording-dot")).not.toBeNull();
+
+      fireEvent.click(trigger);
+      const row = container.querySelector('[data-work="screen-recording"]')!;
+      const stop = row.querySelector("button")!;
+      expect(stop.textContent).toBe(i18n.t("status_bar.work.recording_stop"));
+      // Finishing has nothing left to stop.
+      act(() => useScreenRecordingStore.setState({ phase: "finishing" }));
+      expect(container.querySelector('[data-work="screen-recording"] button')).toBeNull();
+      expect(pill(container)!.textContent).toContain(i18n.t("screen_recording.finishing"));
+    } finally {
+      act(() => useScreenRecordingStore.setState({ phase: "idle", startedAt: null }));
+    }
+  });
 });

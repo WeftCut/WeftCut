@@ -571,25 +571,28 @@
   color: var(--muted-foreground);
 }
 
-.screen-recording-settings {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: calc(8 * var(--ui-px));
-}
-
-.screen-recording-status {
+/* Over `.settings-toggle-hint`'s block layout: the values left, the link right. */
+.settings-toggle-hint.screen-recording-summary {
+  max-width: none;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: calc(8 * var(--ui-px));
-  margin: 0;
-  font-size: var(--font-size-title);
-  color: var(--foreground);
-  font-variant-numeric: tabular-nums;
 }
 
 .screen-recording-dot {
-  width: calc(10 * var(--ui-px));
-  height: calc(10 * var(--ui-px));
+  width: calc(8 * var(--ui-px));
+  height: calc(8 * var(--ui-px));
   border-radius: 50%;
   background: var(--destructive);
+}
+
+/* The stop shortcut as read-only key caps (Settings → Recording). */
+.screen-recording-key {
+  padding: calc(2 * var(--ui-px)) calc(7 * var(--ui-px));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  font-size: var(--font-size-caption);
+  font-family: inherit;
+  color: var(--foreground);
 }

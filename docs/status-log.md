@@ -207,19 +207,22 @@ already says what it is has no title.
   number fades out before it shrinks back. The button's accessible name is
   the exact count, the message and "Open the log".
 - **Work pill** (`WorkPill`, model in `logs/workView.ts`): one pill for a
+  screen recording (ADR 0194), a
   background export (Preview during export), a pack or unpack (ADR 0178),
   clip-compute jobs (ADR 0121), agent calls, derivative jobs and font copies
   into the project ("Copying
   fonts 2/6"; "Copying fonts into the project…" while a close waits for them). One piece of work is one row: an agent call
   running a clip-compute job is that job's row, tagged with the agent. Work
   shows once it has run 250 ms, so an agent's quick reads never flash; the
-  export and a pack, started by the user, show at once. The label: a running
+  recording, the export and a pack, started by the user, show at once. The
+  label: a screen recording leads with a red dot and its running time
+  ("1:05 · 2 more"), and its row holds Stop; without one, a running
   export leads with a progress ring and its percent, the rest counted after it
   ("Export 42% · 3 more"), and a pack leads the same way when no export runs
   ("Packing 42%"); otherwise one row names what it does (Transcribing,
   Generating derivatives…) and several are counted; when every row is queued
   for admission the spinner becomes an hourglass. The popover groups rows by
-  owner, the export first. A lone group has no heading, its rows and the
+  owner, the recording first, then the export. A lone group has no heading, its rows and the
   trigger naming the work; with several, each is headed so they can be told
   apart. A heading is the title alone. Actions sit at the bottom right: a row's
   Cancel ends its last line (a waiting job's reason may wrap, its wait time and

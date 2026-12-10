@@ -1310,36 +1310,44 @@ and cannot recover detail lost to a Quick proxy.
 
 **File → Record Screen…** records one display or one window into the open
 project ([ADR 0194](adr/0194-a-screen-recording-is-constant-frame-rate-by-construction.md)).
-The dialog lists displays first (the editor's own leading), then windows, each
-with a thumbnail, and three settings: Size (source size, or scaled down to
-1080p or 720p; never up), Frame rate (30 or 60) and Quality (three bitrates
-scaled to the picture size and rate). It needs an open project.
+The command is one trigger: idle, it opens a prompt that only picks the source
+(displays first, the editor's own leading, then windows, each with a
+thumbnail); while a recording runs it reads **Stop Recording** and stops it.
 
-Recording starts at the first captured picture. For a display source the
-editor minimizes first when *Minimize WeftCut while recording a display* is on.
-Stop from the dialog or with Ctrl/Cmd+Shift+F9 from any app; the shortcut also
-brings a minimized editor back. Discard removes what was recorded.
+How a recording is made lives in **Settings → Recording**, not in the prompt:
+Size (source size, or scaled down to 1080p or 720p; never up), Frame rate (30
+or 60), Quality (three bitrates scaled to the picture size and rate) and
+whether the editor minimizes when a display recording starts. The prompt reads
+the current values back and links to that pane. A change applies to the next
+recording.
+
+Start closes the prompt and the recording runs beside the editor, which stays
+fully usable. It leads the status bar's work pill with a red dot and its
+running time ([status-log.md](status-log.md#bar)). It is stopped from that
+pill's row, from the command, or with Ctrl+Alt+Shift+R (⌥⇧⌘R on macOS) from
+any application; the shortcut also brings a minimized editor back. The chord
+has no function key: on a Mac laptop those are media keys unless Fn is held.
 
 The result is `Media/Screen Recording <date> <time>.mp4`: H.264, video only,
 at exactly the chosen rate, imported like any file. No clip is added. The
 status log row names it and carries the encoder kind and the repeated,
-skipped and fitted counts; skipped pictures make the row a warning.
+skipped and fitted counts; skipped pictures make the row a warning. A failure
+is a status log error with a sentence for each cause the user can act on.
 
+- A recording belongs to the project it started in. Closing or replacing that
+  project, or quitting, discards a recording that has not been stopped.
 - A window resized during the recording is fitted into the first picture's
   frame with black bars, not stretched.
 - A source that ends on its own (a closed window, an unplugged display) ends
   the recording and keeps what was recorded.
-- A failure after recording keeps the staging file and names its path.
-- While it records, the dialog holds the editor: there is no editing during a
-  recording.
+- A failure after Stop keeps the staging file and names its path.
 
 **Limits:** no audio; one display or window per recording, never a stitched
-desktop. On Wayland the system dialog picks the source when the recording
-starts. The stop shortcut is offered only when the system let the app register
-it. Colour tags are whatever
-the capturer supplies (BT.601 for display captures on Windows and Linux).
-Verified end to end on Linux X11 only; the Windows and macOS paths ran in the
-probe build ([note](notes/screen-recording-capture-2026-12-10.md)).
+desktop. The stop shortcut is fixed. On Wayland the system dialog picks the
+source when the recording starts. Colour tags are whatever the capturer
+supplies (BT.601 for display captures on Windows and Linux). Verified end to
+end on Linux X11 only; the Windows and macOS paths ran in the probe build
+([note](notes/screen-recording-capture-2026-12-10.md)).
 
 ## On-canvas transform (gizmo)
 

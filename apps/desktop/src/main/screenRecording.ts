@@ -40,6 +40,8 @@ interface Recording {
   sender: WebContents;
   /** The source the next capture request of `sender` may have; null once used. */
   grant: { sourceId: string | null } | null;
+  /** The project the recording was started in; it goes there or nowhere. */
+  projectDir: string;
   staging: string;
   file: fs.promises.FileHandle;
   minimized: boolean;
@@ -185,7 +187,8 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
       return { kind: 'error', reason: 'capture' };
     }
     if (current) return { kind: 'error', reason: 'busy' };
-    if (!(await deps.projectDir())) return { kind: 'error', reason: 'no-project' };
+    const projectDir = await deps.projectDir();
+    if (!projectDir) return { kind: 'error', reason: 'no-project' };
     if (current) return { kind: 'error', reason: 'busy' };
     const staging = path.join(os.tmpdir(), `weftcut-recording-${request.id.replace(/[^A-Za-z0-9-]/g, '_')}.mp4`);
     let file: fs.promises.FileHandle;
@@ -199,7 +202,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
       return { kind: 'error', reason: 'busy' };
     }
     const recording: Recording = {
-      id: request.id, owner, sender: e.sender, grant: { sourceId: request.sourceId }, staging, file,
+      id: request.id, owner, sender: e.sender, grant: { sourceId: request.sourceId }, projectDir, staging, file,
       minimized: request.minimize === true && request.sourceId !== null && request.sourceId.startsWith('screen:'),
       finishing: false,
     };
@@ -237,9 +240,9 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
       deps.log(`[screen-recording] finish failed (${reason}): ${detail}; staging file kept at ${recording.staging}`);
       return { kind: 'error', reason, detail, kept: recording.staging };
     };
-    const projectDir = await deps.projectDir();
-    if (!projectDir) return failed('no-project', 'The project closed while recording');
-    const mediaDir = toNative(projectDir, MEDIA);
+    // The page discards a recording when its project closes; this holds if it did not.
+    if ((await deps.projectDir()) !== recording.projectDir) return failed('no-project', 'The project closed while recording');
+    const mediaDir = toNative(recording.projectDir, MEDIA);
     const finished = `${recording.staging}.finished.mp4`;
     try {
       await runFfmpeg(deps, finishArguments(recording.staging, finished));

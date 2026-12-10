@@ -22,11 +22,13 @@ import { cancelPackJob, packBytes, packPercent } from "../pack/packJobs";
 import { listenForPackJobs, usePackJobStore } from "../pack/packJobStore";
 import type { PackJobProgress } from "../../shared/projectPack";
 import { workView, type MediaWork, type WorkView } from "./workView";
+import { elapsedLabel } from "../screenRecording/labels";
+import { stopScreenRecording, useScreenRecordingStore, type ScreenRecordingPhase } from "../screenRecording/screenRecordingStore";
 
-/// What is running, as one pill: a background export (preview during export),
-/// a pack or unpack, clip-compute jobs, agent calls and derivative jobs, its
-/// details in a popover grouped by owner, the export first. Layout and behaviour:
-/// `docs/status-log.md` § Work pill.
+/// What is running, as one pill: a screen recording, a background export
+/// (preview during export), a pack or unpack, clip-compute jobs, agent calls
+/// and derivative jobs, its details in a popover grouped by owner, the
+/// recording first. Layout and behaviour: `docs/status-log.md` § Work pill.
 export function WorkPill({ backgroundExport }: {
   /// A running export that leaves the editor usable; a foreground export
   /// shows its own dialog instead.
@@ -60,24 +62,29 @@ export function WorkPill({ backgroundExport }: {
   // The export is the user's own and shows at once: no show delay.
   const exportStartedAt = useExportStartedAt(backgroundExport);
   const exportView = backgroundExport ? exportPhaseView(backgroundExport, t) : null;
-  const total = view.count + (backgroundExport ? 1 : 0);
+  // So is a screen recording, from Start until its file is in the pool.
+  const recordingPhase = useScreenRecordingStore((s) => s.phase);
+  const recording = recordingPhase === "starting" || recordingPhase === "recording" || recordingPhase === "finishing";
+  const total = view.count + (backgroundExport ? 1 : 0) + (recording ? 1 : 0);
 
   // The popover goes with the last piece of work (the hook closes it with its
   // anchor), and does not come back open.
   const { open, close, rootRef, detailsId, triggerProps } = useStatusPopover();
   if (total === 0) return null;
 
-  const waiting = !backgroundExport && view.waiting;
+  const waiting = !backgroundExport && !recording && view.waiting;
   // A pack leads after the export: both are the user's own and measured.
   const packLead = !exportView && view.pack ? { phase: packLabel(t, view.pack), percent: packPercent(view.pack) } : null;
-  const label = exportView
+  const label = recording
+    ? total > 1 ? t("status_bar.work.with_more", { label: t("status_bar.work.recording"), count: total - 1 }) : t("status_bar.work.recording")
+    : exportView
     ? exportLabel(t, exportView.percent, view.count)
     : packLead
       ? view.count > 1 ? t("status_bar.work.with_more", { label: packLead.phase, count: view.count - 1 }) : packLead.phase
       : pillLabel(t, view);
   // One group's rows say what they are, beside a trigger that names them, so
   // a lone group goes untitled; several are each titled to tell them apart.
-  const groupCount = [backgroundExport, view.pack, view.compute.length, view.agent.length, view.derivatives.length, view.fonts]
+  const groupCount = [recording, backgroundExport, view.pack, view.compute.length, view.agent.length, view.derivatives.length, view.fonts]
     .filter(Boolean).length;
   const titled = groupCount > 1;
   return (
@@ -91,17 +98,24 @@ export function WorkPill({ backgroundExport }: {
         title={label}
         aria-label={label}
       >
-        {exportView
+        {recording
+          ? <span className="screen-recording-dot" aria-hidden="true" />
+          : exportView
           ? <ProgressRing label={exportView.phase} percent={exportView.percent} />
           : packLead
             ? <ProgressRing label={packLead.phase} percent={packLead.percent} />
             : waiting
             ? <AppIcon icon={Hourglass} size="label" aria-hidden />
             : <span className="status-bar-spinner" aria-hidden="true" />}
-        {label}
+        {recording ? <RecordingLead phase={recordingPhase} others={total - 1} /> : label}
       </button>
       {open && (
         <section id={detailsId} className="status-popover work-pill-details" aria-label={t("status_bar.work.title")}>
+          {recording && (
+            <WorkGroup title={t("status_bar.work.group_recording")} titled={titled}>
+              <RecordingRow phase={recordingPhase} />
+            </WorkGroup>
+          )}
           {backgroundExport && exportView && exportStartedAt !== null && (
             <WorkGroup title={t("status_bar.work.group_export")} titled={titled}>
               <ExportRow state={backgroundExport} phase={exportView.phase} percent={exportView.percent} startedAt={exportStartedAt} />
@@ -116,6 +130,46 @@ export function WorkPill({ backgroundExport }: {
         </section>
       )}
     </div>
+  );
+}
+
+/// What a screen recording is doing, with its running time once pictures arrive.
+function useRecordingStatus(phase: ScreenRecordingPhase): string {
+  const { t } = useTranslation();
+  const startedAt = useScreenRecordingStore((s) => s.startedAt);
+  const now = useNow();
+  if (phase === "finishing") return t("screen_recording.finishing");
+  if (phase !== "recording" || startedAt === null) return t("screen_recording.starting");
+  return elapsedLabel(now - startedAt);
+}
+
+/// The trigger's text while a recording leads: the time, and the rest counted
+/// after it. Its own component so the clock runs only while a recording does.
+function RecordingLead({ phase, others }: { phase: ScreenRecordingPhase; others: number }) {
+  const { t } = useTranslation();
+  const status = useRecordingStatus(phase);
+  return <>{others > 0 ? t("status_bar.work.with_more", { label: status, count: others }) : status}</>;
+}
+
+/// The recording's one row: what it is doing, and Stop while it records.
+function RecordingRow({ phase }: { phase: ScreenRecordingPhase }) {
+  const { t } = useTranslation();
+  const status = useRecordingStatus(phase);
+  return (
+    <li className="work-row" data-work="screen-recording">
+      <div className="work-row-line">
+        <span className="work-row-name">{t("status_bar.work.group_recording")}</span>
+        <span className="work-row-elapsed">{status}</span>
+      </div>
+      {phase === "recording" && (
+        <div className="work-row-detail">
+          <span>{t("status_bar.work.recording_detail")}</span>
+          <button type="button" className="compute-job-cancel" onClick={stopScreenRecording} aria-label={t("screen_recording.stop")}>
+            {t("status_bar.work.recording_stop")}
+          </button>
+        </div>
+      )}
+    </li>
   );
 }
 

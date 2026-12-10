@@ -102,6 +102,8 @@ export const usePreviewGridEnabled = (): boolean =>
   useAppSettingsStore((s) => s.settings.preview_grid.enabled);
 export const usePreviewGridOpacity = (): number =>
   useAppSettingsStore((s) => s.settings.preview_grid.opacity);
+export const useScreenRecordingSettings = (): AppSettings["screen_recording"] =>
+  useAppSettingsStore((s) => s.settings.screen_recording);
 export const usePrebakeMotifsEnabled = (): boolean =>
   useAppSettingsStore((s) => s.settings.prebake_motifs);
 export const useDecodeEngine = (): AppSettings["decode_engine"] =>

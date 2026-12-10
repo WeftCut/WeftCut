@@ -140,7 +140,7 @@ import {
 } from "./commands/speechCommands";
 import { VoiceoverDialog } from "./speech/VoiceoverDialog";
 import { ScreenRecordingDialog } from "./screenRecording/ScreenRecordingDialog";
-import { openScreenRecordingPrompt } from "./screenRecording/screenRecordingStore";
+import { toggleScreenRecording } from "./screenRecording/screenRecordingStore";
 import { PortabilityDialog } from "./portability/PortabilityDialog";
 import { PackDialog } from "./pack/PackDialog";
 import { ProjectTrustHost } from "./motifs/ProjectTrustDialog";
@@ -1161,7 +1161,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
         applyDefaultTransition: () =>
           applyTransitionAtPlayhead("Crossfade", undefined, settle),
         openVoiceoverDialog: openVoiceoverPrompt,
-        recordScreen: openScreenRecordingPrompt,
+        recordScreen: toggleScreenRecording,
         checkPortability: () => setPortabilityOpen(true),
         projectTrust: runProjectTrustCommand,
         packProject: () => setPackOpen(true),

@@ -1,13 +1,11 @@
-// The Record Screen dialog's state and the one recording it runs. Rendered by
-// App like the other prompts; a recording outlives the dialog being hidden by
-// a minimized window, never the window itself.
+// The one screen recording the editor runs, and the source prompt that starts
+// it. The prompt closes at Start; the recording then runs beside the editor and
+// is stopped from the status bar, the menu or the global shortcut.
 import { create } from "zustand";
+import { notifyCommandRegistry } from "../commands/registry";
 import { logEmit } from "../ipc";
-import {
-  DEFAULT_SCREEN_RECORDING_SETTINGS,
-  type ScreenRecordingSettings,
-  type ScreenRecordingStats,
-} from "../../shared/screenRecording";
+import { useAppSettingsStore } from "../settings/appSettingsStore";
+import type { ScreenRecordingStats } from "../../shared/screenRecording";
 import {
   startScreenRecording,
   type ScreenRecordingFailure,
@@ -15,54 +13,57 @@ import {
   type ScreenRecordingSession,
 } from "./recorder";
 
-export type ScreenRecordingPhase = "closed" | "choosing" | "starting" | "recording" | "finishing";
-
-export interface ScreenRecordingFault {
-  reason: ScreenRecordingFailure;
-  detail: string;
-  /** A file that still holds the recording, when one was kept. */
-  kept: string | null;
-}
+export type ScreenRecordingPhase = "idle" | "choosing" | "starting" | "recording" | "finishing";
 
 interface ScreenRecordingState {
   phase: ScreenRecordingPhase;
-  settings: ScreenRecordingSettings;
-  /** `performance.now()` at the first recorded picture. */
-  startedAtMs: number | null;
+  /** `Date.now()` at the first recorded picture. */
+  startedAt: number | null;
+  /** The accelerator that stops from any application; null when the system refused it. */
   stopShortcut: string | null;
-  fault: ScreenRecordingFault | null;
 }
 
 export const useScreenRecordingStore = create<ScreenRecordingState>(() => ({
-  phase: "closed",
-  settings: DEFAULT_SCREEN_RECORDING_SETTINGS,
-  startedAtMs: null,
+  phase: "idle",
+  startedAt: null,
   stopShortcut: null,
-  fault: null,
 }));
 
 let session: ScreenRecordingSession | null = null;
 const set = useScreenRecordingStore.setState;
+const phase = (): ScreenRecordingPhase => useScreenRecordingStore.getState().phase;
 
-export function openScreenRecordingPrompt(): void {
-  if (useScreenRecordingStore.getState().phase === "closed") set({ phase: "choosing", fault: null });
+// The command's label and availability follow the phase.
+useScreenRecordingStore.subscribe((next, previous) => {
+  if (next.phase !== previous.phase) notifyCommandRegistry();
+});
+
+/** The one trigger: asks for a source when idle, stops a running recording. */
+export function toggleScreenRecording(): void {
+  if (phase() === "idle") set({ phase: "choosing" });
+  else stopScreenRecording();
+}
+
+/** False while a recording is starting or being finished: neither can be acted on. */
+export function screenRecordingToggleEnabled(): boolean {
+  return phase() !== "starting" && phase() !== "finishing";
+}
+
+export function screenRecordingLabelKey(): string {
+  return phase() === "idle" || phase() === "choosing" ? "actions.record_screen" : "actions.stop_screen_recording";
 }
 
 export function closeScreenRecordingPrompt(): void {
-  if (useScreenRecordingStore.getState().phase === "choosing") set({ phase: "closed", fault: null });
+  if (phase() === "choosing") set({ phase: "idle" });
 }
 
-export function setScreenRecordingSettings(patch: Partial<ScreenRecordingSettings>): void {
-  set((s) => ({ settings: { ...s.settings, ...patch } }));
-}
-
+/** Starts recording `sourceId` with the app's recording settings and closes the prompt. */
 export function beginScreenRecording(sourceId: string | null): void {
-  const state = useScreenRecordingStore.getState();
-  if (state.phase !== "choosing") return;
-  set({ phase: "starting", fault: null, startedAtMs: null, stopShortcut: null });
-  const started = startScreenRecording(sourceId, state.settings, {
+  if (phase() !== "choosing") return;
+  set({ phase: "starting", startedAt: null, stopShortcut: null });
+  const started = startScreenRecording(sourceId, useAppSettingsStore.getState().settings.screen_recording, {
     onArmed: (stopShortcut) => set({ stopShortcut }),
-    onStarted: () => set({ phase: "recording", startedAtMs: performance.now() }),
+    onStarted: () => set({ phase: "recording", startedAt: Date.now() }),
   });
   session = started;
   void started.outcome
@@ -70,60 +71,74 @@ export function beginScreenRecording(sourceId: string | null): void {
       kind: "failed", reason: "capture", detail: String(error instanceof Error ? error.message : error), kept: null,
     }))
     .then((outcome) => {
-      if (session === started) session = null;
-      settle(outcome);
+      if (session !== started) return;
+      session = null;
+      set({ phase: "idle", startedAt: null, stopShortcut: null });
+      report(outcome);
     });
 }
 
 /** Ends the recording and adds it to the media pool. */
 export function stopScreenRecording(): void {
-  if (useScreenRecordingStore.getState().phase !== "recording") return;
+  if (phase() !== "recording") return;
   set({ phase: "finishing" });
   session?.stop();
 }
 
-/** Ends the recording and drops it. */
+/** Drops the prompt and any recording not yet finished: its project is going away. */
 export function discardScreenRecording(): void {
-  const phase = useScreenRecordingStore.getState().phase;
-  if (phase === "starting" || phase === "recording") session?.cancel();
+  const running = session;
+  session = null;
+  running?.cancel();
+  if (phase() !== "idle") set({ phase: "idle", startedAt: null, stopShortcut: null });
 }
 
-function settle(outcome: ScreenRecordingOutcome): void {
-  if (outcome.kind === "cancelled") {
-    set({ phase: "closed", startedAtMs: null });
-    return;
-  }
+function report(outcome: ScreenRecordingOutcome): void {
+  if (outcome.kind === "cancelled") return;
   if (outcome.kind === "failed") {
-    // Back to the source list with the reason on it; the log keeps the record.
-    set({ phase: "choosing", startedAtMs: null, fault: { reason: outcome.reason, detail: outcome.detail, kept: outcome.kept } });
-    report("error", "log.screen_recording_failed", `Screen recording failed: ${outcome.reason}`, {
+    emit("error", failureKey(outcome.reason, outcome.kept), `Screen recording failed: ${outcome.reason}`, {
       reason: outcome.reason, detail: outcome.detail, kept: outcome.kept,
     });
     return;
   }
-  set({ phase: "closed", startedAtMs: null });
   const name = outcome.path.split(/[\\/]/).pop() ?? outcome.path;
   const stats = outcome.stats;
   if (outcome.endedEarly) {
-    report("warn", "log.screen_recording_ended_early", `Screen recording stopped early (${outcome.endedEarly.reason}); ${name} holds what was recorded`, {
+    emit("warn", "log.screen_recording_ended_early", `Screen recording stopped early (${outcome.endedEarly.reason}); ${name} holds what was recorded`, {
       name, reason: outcome.endedEarly.reason, detail: outcome.endedEarly.detail, media_id: outcome.mediaId, ...statsDetails(stats),
     });
   } else if (stats && stats.skipped > 0) {
-    report("warn", "log.screen_recording_done_skipped", `Screen recording added: ${name}; ${stats.skipped} pictures skipped, the encoder fell behind`, {
+    emit("warn", "log.screen_recording_done_skipped", `Screen recording added: ${name}; ${stats.skipped} pictures skipped, the encoder fell behind`, {
       name, skipped: stats.skipped, media_id: outcome.mediaId, ...statsDetails(stats),
     });
   } else {
-    report("info", "log.screen_recording_done", `Screen recording added: ${name}`, {
+    emit("info", "log.screen_recording_done", `Screen recording added: ${name}`, {
       name, media_id: outcome.mediaId, ...statsDetails(stats),
     });
   }
+}
+
+/** Reasons with a sentence of their own; any other names its code. */
+const FAILURE_KEYS: Partial<Record<ScreenRecordingFailure, string>> = {
+  capture: "log.screen_recording_failed_capture",
+  "too-large": "log.screen_recording_failed_too_large",
+  "no-encoder": "log.screen_recording_failed_no_encoder",
+  "no-picture": "log.screen_recording_failed_no_picture",
+  file: "log.screen_recording_failed_file",
+};
+
+function failureKey(reason: ScreenRecordingFailure, kept: string | null): string {
+  if (reason === "import" && kept) return "log.screen_recording_failed_import";
+  // A kept file matters more than why the save failed.
+  if (kept) return "log.screen_recording_failed_kept";
+  return FAILURE_KEYS[reason] ?? "log.screen_recording_failed";
 }
 
 function statsDetails(stats: ScreenRecordingStats | null): Record<string, unknown> {
   return stats ? { ...stats } : {};
 }
 
-function report(level: "info" | "warn" | "error", key: string, message: string, details: Record<string, unknown>): void {
+function emit(level: "info" | "warn" | "error", key: string, message: string, details: Record<string, unknown>): void {
   void logEmit({
     level,
     category: { kind: "Import" },

@@ -1,6 +1,7 @@
 // Screen recording closed loop on a real display capture: File → Record
-// Screen… → Start → Stop lands a constant-frame-rate MP4 in the project's
-// Media/ folder and in the media pool (ADR 0194).
+// Screen… → Start closes the prompt, the work pill stops the recording, and a
+// constant-frame-rate MP4 lands in the project's Media/ folder and in the media
+// pool (ADR 0194).
 import { test, expect } from '@playwright/test'
 import { launchApp, newProject, invokeCmd, tmpDir } from './helpers/driver'
 import { spawnSync } from 'node:child_process'
@@ -34,20 +35,28 @@ test('a display recording lands in Media/ at exactly the chosen frame rate', asy
     await newProject(page, { parentFolder, name: 'recording', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
     const logsBefore = new Set((await invokeCmd<any[]>(page, 'log_list')).map(e => e.id as string))
 
+    // How it records is an app setting; what it records is asked each time.
+    await invokeCmd(page, 'app_settings_set', { patch: { screen_recording: { fps: 30, size: '720p' } } })
+
     await page.getByRole('menuitem', { name: 'File', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Record Screen…', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Record Screen' })
     // Displays lead the list, so the first tile is one.
     await expect(dialog.locator('.screen-recording-source').first()).toBeVisible({ timeout: 20_000 })
     await dialog.locator('.screen-recording-source').first().click()
-    // Left on, the editor would minimize under the test.
-    await dialog.getByText('Minimize WeftCut while recording a display').click()
     await dialog.getByRole('button', { name: 'Start Recording', exact: true }).click()
 
-    await expect(dialog.locator('.screen-recording-dot')).toBeVisible({ timeout: 20_000 })
+    // The prompt closes at Start: the editor stays usable and the work pill holds the recording.
+    await expect(dialog).toBeHidden()
+    const pill = page.getByTestId('status-bar-work')
+    await expect(pill.locator('.screen-recording-dot')).toBeVisible({ timeout: 20_000 })
+    await page.getByRole('menuitem', { name: 'File', exact: true }).click()
+    await expect(page.getByRole('menuitem', { name: 'Stop Recording', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
     await page.waitForTimeout(2000)
-    await dialog.getByRole('button', { name: 'Stop', exact: true }).click()
-    await expect(dialog).toBeHidden({ timeout: 30_000 })
+    await pill.click()
+    await page.locator('[data-work="screen-recording"]').getByRole('button', { name: 'Stop recording' }).click()
+    await expect(page.locator('.screen-recording-dot')).toBeHidden({ timeout: 30_000 })
 
     const row = (await invokeCmd<any[]>(page, 'log_list'))
       .find(e => !logsBefore.has(e.id) && String(e.i18n_key ?? '').startsWith('log.screen_recording_'))
@@ -60,8 +69,9 @@ test('a display recording lands in Media/ at exactly the chosen frame rate', asy
     expect(existsSync(file), 'the file is in the project Media/ folder').toBe(true)
     expect(readdirSync(mediaDir), 'nothing but the finished file is left there').toEqual([stats.name])
 
-    const stream = probeVideoStream(file, 'codec_name,r_frame_rate,avg_frame_rate,nb_frames')
+    const stream = probeVideoStream(file, 'codec_name,height,r_frame_rate,avg_frame_rate,nb_frames')
     expect(stream.codec_name).toBe('h264')
+    expect(Number(stream.height), 'the size setting caps the height').toBeLessThanOrEqual(720)
     expect(stream.r_frame_rate, 'the rate the import reads').toBe('30/1')
     expect(stream.avg_frame_rate, 'the same rate on average: no frame is missing or doubled').toBe('30/1')
     expect(Number(stream.nb_frames), 'every frame the recorder counted is in the file').toBe(stats.frames)

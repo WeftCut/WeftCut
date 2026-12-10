@@ -4,6 +4,7 @@ import { canScaleLayer, scalePrimaryLayer } from './scaleCommands';
 import { useCropEditingStore } from '../state/cropEditingStore';
 import { usePackJobStore } from '../pack/packJobStore';
 import { projectTrustLabelKey, useProjectTrust } from '../motifs/projectTrust';
+import { screenRecordingLabelKey, screenRecordingToggleEnabled } from '../screenRecording/screenRecordingStore';
 import {
   logEmit,
   updateLayerParamTracks,
@@ -148,7 +149,8 @@ export const MENU_ONLY_COMMAND_IDS = [
   // the same rule for the self-contained block below).
   "openVoiceoverDialog",
   // Record Screen brings media in, like Import: no selection to act on, so it
-  // is menu-only for the same reason Voiceover is.
+  // is menu-only for the same reason Voiceover is. One command asks for a
+  // source and, while a recording runs, stops it.
   "recordScreen",
   // A read of the whole project, with no object to act on and no reflex
   // behind it: the File menu and the palette are its homes.
@@ -180,6 +182,7 @@ const MENU_ONLY_LABEL_KEYS: Record<MenuOnlyCommandId, string> = {
   toggleMarkersVisible: "actions.toggle_markers_visible",
   applyDefaultTransition: "actions.apply_default_transition",
   openVoiceoverDialog: "actions.open_voiceover",
+  // The idle label; a running recording's is `screenRecordingLabelKey`'s.
   recordScreen: "actions.record_screen",
   checkPortability: "actions.check_portability",
   // The untrusted label; a trusted project's is `projectTrustLabelKey`'s.
@@ -551,12 +554,14 @@ export function buildAppCommands(
     openProject: () => openProjectAllowed(flags.busy),
     // Until the first read lands, which of its two actions it is is unknown.
     projectTrust: () => useProjectTrust.getState().summary !== null,
+    recordScreen: screenRecordingToggleEnabled,
   };
 
   // Labels that follow state, live-read for `clearRange`'s reason; the store
   // notifies the registry when it changes.
   const menuLabelFor: Partial<Record<MenuOnlyCommandId, () => string>> = {
     projectTrust: projectTrustLabelKey,
+    recordScreen: screenRecordingLabelKey,
   };
 
   // …and check state, same shape and same rule as `checkedFor` above: a

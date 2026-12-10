@@ -183,6 +183,17 @@ describe('a recording', () => {
     expect(owner.restore).toHaveBeenCalledOnce();
     expect(owner.webContents.send).toHaveBeenCalledWith('screenRecording:stop-requested', 'one');
   });
+  it('never lands in another project than the one it started in', async () => {
+    await begin('one');
+    await invoke('screenRecording:append', owner, 'one', new Uint8Array([1]));
+    const started = projectDir!;
+    projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'recording-other-'));
+    const reply: ScreenRecordingFinishReply = await invoke('screenRecording:finish', owner, 'one');
+    expect(reply).toMatchObject({ kind: 'error', reason: 'no-project' });
+    expect(fs.existsSync(path.join(started, 'Media'))).toBe(false);
+    expect(fs.existsSync(path.join(projectDir, 'Media'))).toBe(false);
+    fs.rmSync(staging('one'));
+  });
   it('keeps the staging file and names it when the finish fails', async () => {
     await begin('one');
     await invoke('screenRecording:append', owner, 'one', new Uint8Array([1, 2, 3]));
