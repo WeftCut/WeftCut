@@ -10,22 +10,24 @@ WeftCut?
 
 ## What is here
 
-`main.go` is a stand-alone Go program (stdlib only; Linux and Windows). A
-state file beside the binary stands in for the app. Every check record and MCP
-client record carries the process ancestry (`chain`) of the process that wrote
-it.
+`main.go` is a stand-alone Go program (stdlib only; Linux, macOS, Windows).
+It is the third shape of this prototype: the app writes one small signal file,
+and the hook command only reads files. The sections below up to "Pairing" ran
+on the earlier shapes (one shared state file; `test_wake` as an MCP tool).
 
-- `say <text>`: the user writes a tack message.
-- `status`: print the whole state.
-- `inbox --check | --wait`: the hook primitive. The exit code, stdout and
-  stderr are free templates (`{text}`, `{text_json}`, `{count}`), and `--json`
-  is for wrapper scripts. A template starting with `@` is read from that
-  file, and so is `say @file`. Each message is announced once per key, and each key
-  has at most one live waiter, the newest.
-- `mcp`: a stdio MCP server with `read_tacks`, `test_wake` and `wake_status`.
-  Its instructions describe the command and nothing about any host.
+- `app`: the app stand-in. It is the only writer of `signal.json`: who is
+  connected (bridge, its host process, the host session ids seen in tool-call
+  `_meta`) and what each has unread, as counters. No tack text.
+- `mcp`: the bridge stand-in, a stdio MCP server with `read_tacks`. It tells
+  the app its host process when it connects and forwards a call's session id.
+- `say [--to ID] <text>`: the user writes a tack.
+- `inbox --check | --wait`: the hook primitive. It talks to nobody: it reads
+  `signal.json` and its own `inbox/<key>.json`. The exit code, stdout and
+  stderr are free templates (`{text}`, `{text_json}`, `{count}`; `@file` reads
+  one from a file). One announcement per key, one live waiter per key.
+- `inbox test`: a test nudge, written and read by the command alone.
 
-Run it with `go build -o /some/dir/weftcut-proto . && /some/dir/weftcut-proto status`.
+Run it with `go build -o /some/dir/weftcut-proto .`, then `weftcut-proto app`.
 
 ## Verdict (Claude Code 2.1.340 Sonnet, agy 1.5.26–1.5.27 Gemini 4 Neon)
 
@@ -180,18 +182,84 @@ Result: the identity of a waiting hook is the pair (bridge found by ancestry,
 host session id when the host sends one). Claude Code and agy are told apart
 by ancestry; Codex by the session id in `_meta`.
 
-Not tested: the relay itself. Pairing here went through a shared state file;
-the hook-to-bridge local channel (a per-bridge socket or pipe, which is a new
-local surface) and the app-to-bridge notification over the stream (no replay
-after a reconnect) are unproven. Claude Code kills its bridge without closing
-stdin, so a socket's cleanup cannot rely on an orderly exit. Windows pairing
-was not run.
+The relay through a per-bridge socket was not built: the signal file below
+made it unnecessary.
+
+## Signal file instead of a channel
+
+The bridge already finds the app through a file the app writes (port and
+token, read at every connect). A signal file is the same kind of thing: the
+app writes, the command reads, and the app gains no new entry point.
+
+**Who a waiting hook is.** In order: the host session id, when a connection
+has reported it; else the connections whose host process is one of the hook's
+ancestors. A host any of whose connections report session ids is matched by
+session id only. No match: the command stays silent, and `--wait` keeps
+looking.
+
+| Host | Session id in `tools/call` `_meta` | Equals the hook's stdin id |
+|---|---|---|
+| Codex 0.175 | `sessionId` (also `threadId`) | yes |
+| agy 1.5.27 | `antigravity.google/conversation_id` | yes |
+| Claude Code 2.1.341 | none (`claudecode/toolUseId` only) | — |
+
+Claude Code sets `CLAUDE_CODE_SESSION_ID` in the bridge's environment, but it
+is fixed at spawn (stale after `/clear`) and inherited by anything started
+from a Claude Code shell: an agy bridge started that way carried it. So Claude
+Code is paired by ancestry.
+
+**Results.**
+
+- **Windows file replace** (Node 24 writer, temp + rename flat out, against Go
+  readers): no torn or stale read in any run. With three readers in a tight
+  loop the rename mostly failed (`EPERM`; 22 of 600 writes gave up after
+  100 ms). With four readers at 250 ms: about 9,400 writes, 99.2 % first
+  try, none lost, longest 187 ms. Readers that open with `FILE_SHARE_DELETE`
+  had no failed read; with the default open about three in ten failed. So:
+  the reader opens with `FILE_SHARE_DELETE`, the writer retries the rename.
+- **Fake hosts** (a shell that spawns a bridge and runs the hook itself), on
+  Linux, macOS (ancestry from one `ps` run) and Windows (hook through `cmd`):
+  each host was nudged once for its own connection, a second check was
+  silent, an outsider was silent, and a tack woke both waiters.
+- **Wake latency** at a 250 ms poll: 80 ms (Windows), 155–165 ms (Linux),
+  144 ms into an idle interactive Claude Code session, which then called
+  `read_tacks` and re-armed its waiter.
+- **App killed hard:** `signal.json` stays behind; the command sees the app's
+  `pid:name:start` is gone and stays silent, and a waiter keeps waiting. After
+  the app returned and the bridge reconnected, a tack woke that waiter. An
+  orderly exit removes the file.
+- **Claude Code** (three concurrent `-p` runs): A and A2 paired by ancestry
+  and were nudged; B, without a bridge, was silent.
+- **Codex, interactive** (two sessions in one folder, sync check hooks): before
+  any tool call both paired by ancestry with both bridges. After session X
+  called `read_tacks`, a new tack nudged X by session id and left Y, which
+  never called a tool, silent.
+- **Codex ordering** (fake daemon): a waiter started before any bridge stayed
+  unpaired, became paired when a tool call carried its session id, and woke
+  on the next tack. A second waiter that never made a call ended silent.
+- **agy** (`-p`, user-level hook): paired by ancestry before its first tool
+  call and by session id after it.
+
+**For the real thing.**
+
+- The bridge reports its host process (pid and start time) when it opens the
+  app session; the app reads the session id from the two `_meta` keys above.
+- macOS: every poll that checks the app is alive costs a `ps` run (33 ms per
+  check measured). Check liveness only when the file changed, or read the
+  process table by `sysctl`.
+- A Codex bridge that exists before any tool call pairs with every Codex
+  thread on the machine: a tack written then nudges threads in other folders.
+- Two writers can race on one `inbox/<key>.json` (a check and a waiter of the
+  same key); the prototype lets the later write win.
+- The panel's watcher indicator would read `inbox/*.json`; not built.
+
+Not run: Claude Code on Windows and macOS; agy's and Codex's bridges on
+Windows (agy's bridge parent there is unknown, but its session id does not
+need it); agy's background `run_command` waiter; Claude Code's `FileChanged`
+hook and MCP-task idle wake as replacements for the waiter.
 
 Open, not answered here:
 
-- clearing a waiter record whose host session has ended;
+- clearing a key file whose host session has ended;
 - how a waiter whose host never re-arms it (Claude Code past `--max-wait`)
-  gets restarted;
-- whether Claude Code and agy send a session id in `_meta` (not needed for
-  pairing, but would make the rule one shape);
-- Claude Code on Windows (not run there).
+  gets restarted.
