@@ -11,7 +11,9 @@ host's limit. ADR 0193 is the decision.
 - A stand-alone Go program (branch `proto/tack-wake-inbox`, `8a83ea746`) that
   plays the app, the stdio bridge and the `inbox` command. The app side is Go,
   not the app's Node listener; its one tool, `read_tacks`, stands for the
-  tacks read.
+  tacks read. Its process match skipped every connection of a host one of
+  whose connections had named a session; the app skips only the connections
+  that named one ("The app itself" ran on the app's rule).
 - Hosts: Claude Code 2.1.341 (Linux only), Codex 0.175.0 (Linux) and 0.174.0
   (Windows), agy 1.5.27 (Antigravity's CLI; Linux, Windows).
 - Systems: Linux x86-64, Windows 11, macOS 26.5 arm64. On macOS only fake
@@ -79,11 +81,31 @@ With the inbox, on all three systems:
   waiter retried each second, found the new port and woke on the next tack;
 - a listener with no agent session (`--all`) heard each tack once.
 
+## The app itself
+
+The same day, the app built from the branch that carries the inbox, on Linux,
+with the `weftcut` binary as both stdio server and hook command:
+
+- **Claude Code 2.1.341.** Three concurrent print-mode sessions: the two with
+  the server were each nudged, the third stayed silent. An idle interactive
+  session with an `asyncRewake` waiter woke on a new tack, read the tacks and
+  waited again; the app listed its connection as listening, and dropped the
+  connection when the session closed.
+- **Codex 0.175.0, two interactive threads.** Before any tool call each was
+  nudged once for a tack the user opened. One thread then read the tacks and
+  answered the tack; the user's reply on it nudged that thread and left the
+  other silent.
+- **agy 1.5.27.** Its hook was matched by process before any tool call. Print
+  mode then refused the tool call for want of a permission prompt, so the
+  match by session id did not run against the app.
+- The command's own tests (a fake app, and the process walk) passed on Linux,
+  Windows 11 and macOS 26.5 arm64.
+
 ## Not run
 
-Claude Code on Windows and macOS; real agy and Codex bridges on Windows with
-the inbox shape; agy's background-command waiter with the inbox shape; a host
-connected by URL, with no bridge; the app's own listener.
+Claude Code on Windows and macOS; the app with any host on Windows or macOS;
+agy's match by session id and its background-command waiter against the app; a
+host connected by URL, with no bridge.
 
 Read from documentation, not measured: tool timeouts (Codex 60 s, agy 180 s);
 Claude Code Channels, its messaging socket and its `FileChanged` hook.
