@@ -118,7 +118,7 @@ function Choose() {
           </div>
         </div>
       )}
-      <label className="new-project-row">
+      <label className="new-project-row screen-recording-name">
         <span>{t("screen_recording.name")}</span>
         <AppInput
           value={name}
@@ -146,7 +146,7 @@ function Choose() {
         <span>{t("screen_recording.stop_hint", { keys: stopShortcutLabel(SCREEN_RECORDING_STOP_SHORTCUT) })}</span>
       </p>
       <footer className="new-project-actions">
-        <Button variant="ghost" size="lg" className="screen-recording-settings-link" onClick={openSettings}>
+        <Button variant="outline" size="lg" className="screen-recording-settings-link" onClick={openSettings}>
           {t("screen_recording.open_settings")}
         </Button>
         <Button size="lg" onClick={closeScreenRecordingPrompt}>

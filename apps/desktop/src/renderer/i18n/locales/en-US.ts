@@ -3701,12 +3701,12 @@ const enUS = {
     preview_none: "No preview",
     name: "Name",
     // What an empty name becomes.
-    name_placeholder: "Screen Recording with date and time",
+    name_placeholder: "Leave empty for the default name",
     display_size: "{{width}}×{{height}}",
     // The settings the recording will use, read back beside the Start button.
     summary: "{{size}} · {{fps}} fps · {{quality}} quality",
     open_settings: "Recording Settings…",
-    stop_hint: "The recording starts at Start. Stop it from the status bar, or with {{keys}} from any application.",
+    stop_hint: "Stop shortcut: {{keys}}",
     start: "Start Recording",
     cancel: "Cancel",
     stop: "Stop recording",

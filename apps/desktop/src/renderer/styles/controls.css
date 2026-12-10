@@ -603,6 +603,17 @@
   max-height: 100%;
 }
 
+/* Over `.new-project-row`'s column: the label sits before its input. */
+.new-project-row.screen-recording-name {
+  flex-direction: row;
+  align-items: center;
+  gap: calc(10 * var(--ui-px));
+}
+
+.screen-recording-name > span:first-child {
+  flex: none;
+}
+
 /* Over `.settings-toggle-hint`'s block layout: one fact a line. */
 .settings-toggle-hint.screen-recording-notes {
   max-width: none;
