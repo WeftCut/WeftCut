@@ -305,7 +305,7 @@ describe('the inbox beside /mcp (ADR 0193)', () => {
 
   /** A host whose tacks hold the user's messages `written`, each for every agent. */
   async function startWithTacks(written: number[]): Promise<{ host: McpHost; port: number }> {
-    const tsHost = { agent: { tacks: { userMessages: () => written }, end: () => {} } }
+    const tsHost = { agent: { tacks: { userMessages: () => written }, end: () => {} }, actor: { subscribe: () => () => {} } }
     const host = await startMcpHost({} as Backend, { log: collector().deps, getTsHost: () => tsHost as never })
     hosts.push(host)
     const bind = host.getInfo().bind

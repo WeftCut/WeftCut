@@ -101,11 +101,29 @@ with the `weftcut` binary as both stdio server and hook command:
 - The command's own tests (a fake app, and the process walk) passed on Linux,
   Windows 11 and macOS 26.5 arm64.
 
+Without a real host, on the same build:
+
+- **Stand-in hosts against the app, Linux and Windows 11.** Three node
+  processes each played a host: two started the binary as their stdio server,
+  one did not, and each ran the command as its hook (through `sh` on Linux,
+  `cmd.exe` and PowerShell on Windows). Both hosts with a server were told once
+  of a tack the user opened and the third heard nothing. After one answered,
+  the user's reply returned that host's wait and left the other silent; the
+  read said `for_you` to that host alone, and only its read marked the reply
+  seen. A waiting host was listed as listening, and not after its wait
+  returned or was killed. `--all` heard every message.
+- **The binary against the app's listener, on macOS 26.5 arm64.** The suite
+  `src/cli/inbox.integration.test.ts` starts the listener the app hosts and
+  runs the built binary as stdio server and as hook, so the match by process
+  comes from the OS's own process table. It passed there, on Linux and on
+  Windows 11. The app itself was not started on the Mac.
+
 ## Not run
 
-Claude Code on Windows and macOS; the app with any host on Windows or macOS;
-agy's match by session id and its background-command waiter against the app; a
-host connected by URL, with no bridge.
+Claude Code on Windows and macOS; a real host against the app on Windows or
+macOS; the app itself on macOS; agy's match by session id and its
+background-command waiter against the app; a host connected by URL, with no
+bridge.
 
 Read from documentation, not measured: tool timeouts (Codex 60 s, agy 180 s);
 Claude Code Channels, its messaging socket and its `FileChanged` hook.
