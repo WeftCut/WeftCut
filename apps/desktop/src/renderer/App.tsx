@@ -190,6 +190,7 @@ import {
 import type { ViewMenuWorkspaces } from "./app/ViewMenu";
 import { CheckpointPromptDialog } from "./history/CheckpointPromptDialog";
 import { openCheckpointPrompt } from "./history/checkpointPrompt";
+import { LandingProtoBar } from "./agent/LandingProto";
 
 interface AppProps {
   /// Hop the root router back to the StartupScreen — wired by `main.tsx`.
@@ -1262,6 +1263,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
   return (
     <ShortcutBindingsProvider overrides={shortcutOverrides}>
     <div className="app">
+      <LandingProtoBar />
       <div className="app-top-chrome">
         <AppMenuBar
           coreError={coreError}

@@ -22,6 +22,7 @@ import { useAgentActivity } from './activityStore'
 import type { AgentActivity } from '../../shared/agent-activity'
 import { changeWordsContext, type ChangeFrame, type ChangeWordsContext, type Translate } from './changeWords'
 import { rangeLine } from './rangeWords'
+import { wireLanding } from './landingProto'
 import { buildReviewHighlight, changeWeights, EMPTY_HIGHLIGHT, rangeMarks, type ReviewClipMark, type ReviewWeight, type ReviewCut, type ReviewGhost, type ReviewMarkerGhost, type ReviewHighlight, type ReviewRangeMark } from './reviewHighlight'
 
 /** One activity row's own changes (spec Part B, per-activity highlight):
@@ -174,8 +175,9 @@ function wire(): () => void {
     const held = useReview.getState().activity
     if (held !== null && held.status !== 'loading') void showActivityChanges({ id: held.activityId, history_ids: [...held.historyIds], effect: held.effect })
   })
+  const stopLanding = wireLanding() // PROTOTYPE
   void refreshReview()
-  return () => { disposed = true; stopEvent?.(); stopProject() }
+  return () => { disposed = true; stopEvent?.(); stopProject(); stopLanding() }
 }
 
 /** Register a review consumer; the returned function releases it. */

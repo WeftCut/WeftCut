@@ -225,6 +225,7 @@ import { ReviewFocusExit } from "./ReviewMarks";
 import { useAgentActivity } from "../agent/activityStore";
 import { useReviewConsumer } from "../agent/reviewStore";
 import { focusRevealScrollLeft, useFocusPaint } from "../agent/reviewFocus";
+import { LandingEdgeChips } from "../agent/LandingProto";
 
 interface TimelineProps {
   /// The composition this timeline renders — its Panel's own instance, never
@@ -1913,6 +1914,8 @@ export const Timeline = memo(function Timeline({
               fpsNum={fpsNum} fpsDen={fpsDen} onScrub={beginRulerScrub}
             />
           </TimelineFixedRow>
+          {/* PROTOTYPE: absolute over the ruler row, so it takes no grid row. */}
+          <LandingEdgeChips compositionId={compositionId} pxPerSec={pxPerSec} viewportWidthPx={viewportWidthPx} />
           <TimelineFixedRow widthPx={widthPx} inert={editingLocked} header={<MarkerLaneHeader />}>
             <MarkerLane compositionId={compositionId} pxPerSec={pxPerSec} widthPx={widthPx}
               viewportWidthPx={viewportWidthPx} fpsNum={fpsNum} fpsDen={fpsDen} />

@@ -6,7 +6,8 @@ import { useCompositionChangeRanges, useRangeMarkLabel } from "../agent/reviewSt
 import type { ReviewRangeMark } from "../agent/reviewHighlight";
 import { useReviewLaneExists } from "../agent/tackModel";
 import { uiScaled, useUiScale } from "../settings/layoutTheme";
-import { rangeSync } from "../../shared/review";
+import { parseEntityKey, rangeSync } from "../../shared/review";
+import { useLanding } from "../agent/landingProto";
 
 /// The narrowest desync range, in baseline px, that still holds its ⇄ beside
 /// the onset tick; a narrower one keeps the tick alone.
@@ -56,6 +57,10 @@ export function RulerRanges({
   const focusedRange = useReviewFocus((s) => (s.focus?.kind === "range" && s.range !== null ? rangeKey(s.range) : null));
   const hovered = useReviewFocus((s) => (s.hover?.kind === "change" ? s.hover.id : null));
   useUiScale(); // the ⇄'s room
+  // PROTOTYPE: a range listing a clip whose landing still plays takes the
+  // entrance too — a removal that closed up has no clip to play it on.
+  const landedLayers = useLanding((s) => s.layers);
+  const landingVariant = useLanding((s) => s.variant);
   if (ranges.length === 0) return null;
   const plays = (m: ReviewRangeMark, id: string | null) => id !== null && m.range.change_ids.includes(id as never);
   return (
@@ -65,9 +70,12 @@ export function RulerRanges({
         const w = ((m.tEndUs - m.tStartUs) / 1_000_000) * pxPerSec;
         const sync = m.cut ? undefined : rangeSync(m.range);
         const selected = rangeKey(m.range) === focusedRange || plays(m, focused);
+        const landed = landedLayers.size === 0 ? undefined
+          : m.range.change_ids.map((id) => landedLayers.get(parseEntityKey(id).id)).find((n) => n !== undefined);
         return (
           <div
-            key={m.key}
+            key={landed === undefined ? m.key : `${m.key}#${landed}`}
+            data-landed={landed === undefined ? undefined : landingVariant}
             data-testid="timeline-ruler-range"
             data-change-class={m.cls}
             data-cut={m.cut || undefined}

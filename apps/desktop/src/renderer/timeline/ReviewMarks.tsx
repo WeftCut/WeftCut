@@ -14,6 +14,7 @@ import {
   useTrackReviewGhosts,
 } from "../agent/reviewStore";
 import type { ReviewCut } from "../agent/reviewHighlight";
+import { useLanding, useLayerLanded } from "../agent/landingProto";
 import {
   useCompositionFocusWashes,
   useGhostFocus,
@@ -52,6 +53,9 @@ export function ReviewClipMarkLayer({ layerId }: { layerId: string }) {
   const mark = useLayerReviewMark(layerId);
   const weight = useLayerReviewWeight(layerId);
   const focus = useLayerFocusMark(layerId);
+  // PROTOTYPE: the entrance an agent's landing edit plays, full weight only.
+  const landed = useLayerLanded(layerId);
+  const landingVariant = useLanding((s) => s.variant);
   // While a change or range is focused every clip it does not name dims
   // (`ReviewFocusExit` ends it).
   const dim = useReviewMarksRecede() && focus !== "change";
@@ -68,6 +72,8 @@ export function ReviewClipMarkLayer({ layerId }: { layerId: string }) {
       )}
       {mark !== null && (
         <span
+          key={landed ?? "resting"}
+          data-landed={landed !== null && (weight ?? "full") === "full" ? landingVariant : undefined}
           data-testid="review-clip-mark"
           data-review-mark={mark}
           data-review-weight={weight ?? "full"}
@@ -174,6 +180,8 @@ export function ReviewGhosts({
 }) {
   const ghosts = useTrackReviewGhosts(trackId);
   const focus = useGhostFocus();
+  const landedLayers = useLanding((s) => s.layers); // PROTOTYPE
+  const landingVariant = useLanding((s) => s.variant);
   const words = useChangeWords({ active: false });
   if (ghosts.length === 0) return null;
   const band = layerSliceRect(laneHeight, "full");
@@ -221,6 +229,8 @@ export function ReviewGhosts({
         {/* Focused, its named box says it; the edge would draw it twice. */}
         {mark !== "change" && (
         <span
+          key={landedLayers.get(g.layerId) ?? "resting"}
+          data-landed={landedLayers.has(g.layerId) ? landingVariant : undefined}
           data-testid="review-ghost-edge"
           data-change-id={g.changeId}
           data-recede={recede}

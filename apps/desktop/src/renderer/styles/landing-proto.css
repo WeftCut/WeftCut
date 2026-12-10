@@ -1,0 +1,120 @@
+/* PROTOTYPE — throwaway, see `agent/landingProto.ts`. The entrance a review
+   clip mark plays when an agent's edit lands on its clip, in three variants,
+   the ruler-edge chip, and the prototype's own bar. Every entrance ends on
+   the mark's resting look, so dropping `data-landed` changes nothing. */
+
+/* A: the mark's hue fills the clip and drains to the resting edge. */
+.review-clip-mark[data-landed="wash"] { animation: landing-wash 1.2s ease-out both; }
+@keyframes landing-wash {
+  0% { background: color-mix(in srgb, var(--review-mark) 55%, transparent); box-shadow: inset 0 0 0 3px var(--review-mark); }
+  100% { background: transparent; box-shadow: inset 0 0 0 2px var(--review-mark); }
+}
+
+/* B: no fill; the edge alone comes in thick and settles. */
+.review-clip-mark[data-landed="edge"] { animation: landing-edge 0.9s ease-out both; }
+@keyframes landing-edge {
+  0% { box-shadow: inset 0 0 0 6px var(--review-mark); }
+  100% { box-shadow: inset 0 0 0 2px var(--review-mark); }
+}
+
+/* C: a soft fill that stays a few seconds, a trail of what just landed. */
+.review-clip-mark[data-landed="linger"] { animation: landing-linger 7s linear both; }
+@keyframes landing-linger {
+  0% { background: color-mix(in srgb, var(--review-mark) 45%, transparent); }
+  8%, 80% { background: color-mix(in srgb, var(--review-mark) 24%, transparent); }
+  100% { background: transparent; }
+}
+
+/* A removed clip has no body: its lane-top edge thickens and settles. */
+.review-ghost-edge[data-landed] { animation: landing-ghost 1.2s ease-out both; transform-origin: top; }
+.review-ghost-edge[data-landed="linger"] { animation-duration: 7s; }
+@keyframes landing-ghost {
+  0% { transform: scaleY(4); }
+  100% { transform: scaleY(1); }
+}
+
+/* The ruler's range over a landing: its wash comes in deep and settles; a
+   cut point, which has no width, comes in large. */
+.ruler-range[data-landed]:not([data-cut]):not([data-sync="loose"]) { animation: landing-range 1.2s ease-out both; }
+.ruler-range[data-landed="linger"]:not([data-cut]):not([data-sync="loose"]) { animation-duration: 7s; }
+@keyframes landing-range {
+  0% { background: color-mix(in srgb, var(--range-hue) 70%, transparent); }
+  100% { background: color-mix(in srgb, var(--range-hue) 14%, transparent); }
+}
+.ruler-range[data-landed][data-cut] { animation: landing-cut 1.2s ease-out both; transform-origin: bottom center; }
+.ruler-range[data-landed="linger"][data-cut] { animation-duration: 7s; }
+@keyframes landing-cut {
+  0% { scale: 2.4; }
+  100% { scale: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ruler-range[data-landed] { animation: none; }
+  .review-clip-mark[data-landed] {
+    animation: none;
+    background: color-mix(in srgb, var(--review-mark) 24%, transparent);
+  }
+  .review-ghost-edge[data-landed] { animation: none; transform: scaleY(3); }
+}
+
+/* Over the ruler row, from the header column to the right edge; only the
+   chips take the pointer. */
+.landing-edge-chips {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: calc(20 * var(--ui-px));
+  z-index: 6;
+  pointer-events: none;
+}
+.landing-edge-chip {
+  --chip-hue: var(--review-modified);
+  position: absolute;
+  top: calc(2 * var(--ui-px));
+  bottom: calc(2 * var(--ui-px));
+  display: flex;
+  align-items: center;
+  padding: 0 calc(6 * var(--ui-px));
+  border: 1px solid color-mix(in srgb, var(--chip-hue) 60%, var(--border));
+  border-radius: calc(3 * var(--ui-px));
+  background: var(--background);
+  color: var(--foreground);
+  font-size: var(--font-size-micro);
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.landing-edge-chip[data-change-class="added"] { --chip-hue: var(--review-added); }
+.landing-edge-chip[data-change-class="removed"] { --chip-hue: var(--review-removed); }
+.landing-edge-chip:hover { background: var(--hover-neutral); }
+
+/* The prototype's bar: loud on purpose, so it never reads as the design. */
+.landing-proto-bar {
+  position: fixed;
+  right: 44px;
+  bottom: 1px;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #1d1d1f;
+  color: #f5f5f7;
+  font: 12px/1.2 system-ui, sans-serif;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 45%);
+  white-space: nowrap;
+}
+.landing-proto-bar button {
+  padding: 1px 8px;
+  border: 1px solid #5a5a5e;
+  border-radius: 999px;
+  background: #2c2c2e;
+  color: inherit;
+  cursor: pointer;
+}
+.landing-proto-bar button:hover { background: #3a3a3c; }
+.landing-proto-tag { color: #ffd60a; font-weight: 700; letter-spacing: 0.06em; }
+.landing-proto-name { min-width: 15em; text-align: center; }
+.landing-proto-state { color: #a1a1a6; }
