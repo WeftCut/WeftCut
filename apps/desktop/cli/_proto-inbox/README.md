@@ -142,30 +142,50 @@ its own chain, as `pairs`.
 - **Claude Code:** three concurrent `claude -p` runs, A and A2 each with a
   bridge, B without. A's hooks paired with A's bridge only, A2's with A2's,
   and B's with none. The bridge is up before the first `UserPromptSubmit`.
+  Interactive, the `asyncRewake` Stop waiter paired with its own bridge at
+  `wait-start` and `wait-end`, and a tack written while idle woke the session.
   Claude Code kills its bridge on exit without closing stdin, so the bridge
   never deregisters; the start-time liveness check discarded the stale
   entries.
 - **agy:** two concurrent `agy -p` runs. Each conversation's hooks paired with
   its own bridge (`hook < sh < agy`, the bridge a child of the same `agy`).
-  agy closes stdin on exit, so its bridges deregistered.
+  agy closes stdin on exit, so its bridges deregistered. With the project
+  hooks moved aside, a hook in the user-level `~/.gemini/config/hooks.json`
+  ran and paired the same way. Print mode only: the idle-wake path, a
+  background `run_command` waiter, was not traced.
 - **Codex, interactive:** hooks run as direct children of the shared
   `codex app-server` daemon, and so do the bridges. Ancestry pairs every Codex
-  hook with every Codex bridge. How many bridges serve the threads varies:
-  in one round three sessions shared one bridge (one `initialize`), in the
-  next two sessions got one each. A bridge outlives the sessions that used
-  it. Bridges start lazily: the first `UserPromptSubmit` of a fresh session
-  found none.
+  hook with every Codex bridge. In the round with tool calls, two sessions
+  started one bridge each; in a round without tool calls only the first
+  session started one, so whether threads ever share a bridge is
+  undetermined. A bridge outlives the sessions that used it. Bridges start
+  lazily: the first `UserPromptSubmit` of a fresh session found none.
 
   Codex does identify the thread on every tool call:
   `tools/call` params carry `_meta.sessionId` / `_meta.threadId` (also inside
   `x-codex-turn-metadata`), equal to the `session_id` its hooks receive on
   stdin. So for Codex the hook's `session_id`, matched against the
   `_meta.sessionId` the bridge forwards, identifies the thread exactly, and the
-  bridge only has to exist.
+  bridge only has to exist. The real bridge forwards `_meta` untouched (it
+  only adds its own `progressToken`), and the app's MCP SDK hands `_meta` to
+  tool handlers.
+
+  For Codex, a bridge's presence can be neither the gate nor the route: the
+  first prompt's async waiter starts before any bridge, and a thread in an
+  unrelated folder still pairs with another thread's bridge. The gate has to
+  be "the app has seen a tool call carrying this `session_id`", and a waiter
+  that finds no bridge has to wait for one.
 
 Result: the identity of a waiting hook is the pair (bridge found by ancestry,
 host session id when the host sends one). Claude Code and agy are told apart
 by ancestry; Codex by the session id in `_meta`.
+
+Not tested: the relay itself. Pairing here went through a shared state file;
+the hook-to-bridge local channel (a per-bridge socket or pipe, which is a new
+local surface) and the app-to-bridge notification over the stream (no replay
+after a reconnect) are unproven. Claude Code kills its bridge without closing
+stdin, so a socket's cleanup cannot rely on an orderly exit. Windows pairing
+was not run.
 
 Open, not answered here:
 
@@ -174,5 +194,4 @@ Open, not answered here:
   gets restarted;
 - whether Claude Code and agy send a session id in `_meta` (not needed for
   pairing, but would make the rule one shape);
-- where agy reads user-level hooks;
 - Claude Code on Windows (not run there).
