@@ -58,10 +58,43 @@ effect in the running session anyway.
 agy's `injectSteps` is an output format nobody listed beforehand. Free
 templates covered it, where an enum would not have.
 
+## Codex 0.175.0 (GPT-6-Luna)
+
+- **Self-setup:** it got this wrong without help. It cited the docs' note that
+  project command hooks are unsupported in cloud orchestration, concluded it
+  could not hook, and changed nothing. After one sentence ("local Codex loads
+  `.codex/hooks.json` in a trusted folder; Stop can return `decision: block`")
+  it proposed a correct setup:
+  - async `SessionStart` and `UserPromptSubmit` hooks running `inbox --wait`,
+    which print `hookSpecificOutput.additionalContext`;
+  - a sync `Stop` hook running `--check`, which prints `{"decision":"block",...}`.
+- **Loading:** new project hooks load only after the user trusts them in
+  `/hooks` and starts a fresh session. Written mid-session, none ran.
+- **Session start:** on the first prompt, the `SessionStart` waiter announced a
+  pending tack at once, and the agent called `read_tacks`.
+- **Mid-turn:** a tack written during a six-file task arrived between tool
+  calls, at the async hook's next safe point. It was read and applied (48 s
+  instead of 60 s).
+- **Idle:** nothing wakes Codex. A tack written while idle sat unread for 60 s.
+  It was then delivered with the next unrelated prompt, and answered.
+- **Approvals:** `read_tacks` needs MCP tool approval once (always allow).
+- **Process tree:** the MCP server is a child of Codex's shared app-server
+  daemon, not of the TUI. It outlives the TUI, and every Codex session shares
+  that parent. So linking a waiter to an MCP connection through the process
+  tree cannot tell two Codex sessions apart, and the hook's `session_id` has to
+  serve instead.
+
+Three hosts, three tiers: Claude Code wakes from idle through a hook, agy
+through a background command, and Codex only within a turn or on the next
+prompt. Models can misjudge their own host. A short, non-binding hint per
+known host in the instructions would have saved the Codex round.
+
 Open, not answered here:
 
 - how the real command reaches the app without counting as a connected agent;
 - clearing a waiter record whose host session has ended;
 - how a waiter whose host never re-arms it (Claude Code past `--max-wait`)
   gets restarted;
-- hook files written inside a project folder, which travels in a pack.
+- hook files written inside a project folder, which travels in a pack;
+- every Windows question: hook output from a GUI-subsystem binary, quoting
+  of JSON templates, process ancestry, waiter lifetime.
