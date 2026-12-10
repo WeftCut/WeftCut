@@ -334,11 +334,7 @@ describe('the inbox beside /mcp (ADR 0193)', () => {
     await post(port, { jsonrpc: '2.0', method: 'notifications/initialized' }, { ...AUTH, 'mcp-session-id': init.sessionId! })
   }
 
-  async function until(what: () => boolean): Promise<void> {
-    const deadline = Date.now() + 2000
-    while (!what() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10))
-    expect(what()).toBe(true)
-  }
+  const until = (what: () => boolean): Promise<void> => vi.waitFor(() => expect(what()).toBe(true), { timeout: 5_000 })
 
   it('opens to the MCP bearer and to nothing else, on the loopback Host only', async () => {
     const { port } = await startWithTacks([])

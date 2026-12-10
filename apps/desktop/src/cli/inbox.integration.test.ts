@@ -76,11 +76,8 @@ async function startApp(written = 0): Promise<App> {
   }
 }
 
-async function until(what: string, test: () => boolean): Promise<void> {
-  const deadline = Date.now() + WITNESS_MS
-  while (!test() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10))
-  if (!test()) throw new Error(`never happened within ${WITNESS_MS} ms: ${what}`)
-}
+const until = (what: string, test: () => boolean): Promise<void> =>
+  vi.waitFor(() => expect(test(), what).toBe(true), { timeout: WITNESS_MS })
 
 /// This process starts the stdio server, as a host does for its MCP config.
 async function connect(app: App): Promise<void> {
