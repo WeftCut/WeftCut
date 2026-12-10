@@ -1323,6 +1323,7 @@ const zhCN: Resources = {
   "service_offline": "MCP 服务已关闭",
   "connection_settings": "代理连接设置",
   "last_activity": "最近请求 · {{time}}",
+  "listening": "会收到新批注提醒",
   "no_connections": "暂无已登记客户端",
   "connection_note": "会话登记不代表客户端目前仍然在线。",
   "running_count": "{{count}} 项操作正在执行",

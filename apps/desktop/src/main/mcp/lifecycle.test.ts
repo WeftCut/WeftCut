@@ -299,3 +299,105 @@ describe('a session whose client is gone is closed by the host', () => {
     expect((await s.goneAfter(WINDOW_MS)).details).toMatchObject({ session_id: s.sessionId, reason: 'stream_closed' })
   })
 })
+
+describe('the inbox beside /mcp (ADR 0193)', () => {
+  const AUTH = { authorization: 'Bearer test-token' }
+
+  /** A host whose tacks hold the user's messages `written`, each for every agent. */
+  async function startWithTacks(written: number[]): Promise<{ host: McpHost; port: number }> {
+    const tsHost = { agent: { tacks: { userMessages: () => written }, end: () => {} }, actor: { subscribe: () => () => {} } }
+    const host = await startMcpHost({} as Backend, { log: collector().deps, getTsHost: () => tsHost as never })
+    hosts.push(host)
+    const bind = host.getInfo().bind
+    return { host, port: Number(bind.slice(bind.lastIndexOf(':') + 1)) }
+  }
+
+  /** One POST to /inbox. Resolves with the answer, or never while a wait is held. */
+  function ask(port: number, body: unknown, headers: Record<string, string> = AUTH): Promise<{ status: number; body: Record<string, unknown> }> {
+    return new Promise((resolve, reject) => {
+      const payload = JSON.stringify(body)
+      const req = http.request({ host: '127.0.0.1', port, path: '/inbox', method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload), ...headers } }, (res) => {
+        let text = ''
+        res.on('data', (c) => { text += c })
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: text ? JSON.parse(text) : {} }))
+      })
+      sockets.push(req)
+      req.on('error', reject)
+      req.end(payload)
+    })
+  }
+
+  /** A stdio server started by `hostProcess` connects and finishes its handshake. */
+  async function connect(port: number, hostProcess: string): Promise<void> {
+    const init = await post(port, INITIALIZE, { ...AUTH, 'x-weftcut-host-process': hostProcess })
+    await post(port, { jsonrpc: '2.0', method: 'notifications/initialized' }, { ...AUTH, 'mcp-session-id': init.sessionId! })
+  }
+
+  const until = (what: () => boolean): Promise<void> => vi.waitFor(() => expect(what()).toBe(true), { timeout: 5_000 })
+
+  it('opens to the MCP bearer and to nothing else, on the loopback Host only', async () => {
+    const { port } = await startWithTacks([])
+    expect((await ask(port, { op: 'check' }, {})).status).toBe(401)
+    expect((await ask(port, { op: 'check' }, { authorization: 'Bearer wrong' })).status).toBe(401)
+    expect((await ask(port, { op: 'check' }, { ...AUTH, host: 'rebind.example' })).status).toBe(403)
+    expect((await ask(port, { op: 'read' })).status).toBe(400)
+    expect((await ask(port, { op: 'check' })).status).toBe(200)
+  })
+
+  it('tells the hook of the host that started a connection, and no other, then not again', async () => {
+    const { port } = await startWithTacks([1])
+    await connect(port, 'host:1')
+    const mine = { op: 'check', session: 's', chain: ['hook:1', 'host:1'] }
+    expect((await ask(port, { op: 'check', session: 't', chain: ['hook:2', 'host:2'] })).body).toMatchObject({ new: 0 })
+    const told = (await ask(port, mine)).body
+    expect(told).toMatchObject({ new: 1, kind: 'tack' })
+    expect((await ask(port, { op: 'ack', listener: told.listener, top: told.top })).status).toBe(200)
+    expect((await ask(port, mine)).body).toMatchObject({ new: 0 })
+  })
+
+  it('holds a wait until the tacks change', async () => {
+    const written: number[] = []
+    const { host, port } = await startWithTacks(written)
+    await connect(port, 'host:1')
+    const wait = ask(port, { op: 'wait', session: 's', chain: ['hook:1', 'host:1'] })
+    await until(() => host.inboxListening().length === 1)
+    // The panel's view of it: that connection hears new tacks while the wait is open.
+    expect(host.connectionSnapshot().connections.map((c) => c.listening)).toEqual([true])
+    written.push(1)
+    host.tacksChanged()
+    expect((await wait).body).toMatchObject({ new: 1 })
+    expect(host.inboxListening()).toEqual([])
+    expect(host.connectionSnapshot().connections.map((c) => c.listening)).toEqual([false])
+  })
+
+  it('sees a listener stop listening when its command is killed', async () => {
+    const { host, port } = await startWithTacks([])
+    await connect(port, 'host:1')
+    void ask(port, { op: 'wait', session: 's', chain: ['hook:1', 'host:1'] }).catch(() => {})
+    await until(() => host.inboxListening().length === 1)
+    sockets.at(-1)!.destroy()
+    await until(() => host.inboxListening().length === 0)
+  })
+
+  it('matches a hook by the host session a tool call named, with no process to go by', async () => {
+    const { port } = await startWithTacks([1])
+    // A connection made by URL: no stdio server, so no host process.
+    const init = await post(port, INITIALIZE, AUTH)
+    const session = { ...AUTH, 'mcp-session-id': init.sessionId! }
+    await post(port, { jsonrpc: '2.0', method: 'notifications/initialized' }, session)
+    const hook = { op: 'check', session: 'thread-1', chain: ['hook:1', 'host:1'] }
+    expect((await ask(port, hook)).body).toMatchObject({ new: 0 })
+    await post(port, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'read_project', arguments: {}, _meta: { sessionId: 'thread-1' } } }, session)
+    expect((await ask(port, hook)).body).toMatchObject({ new: 1, listener: 'session:thread-1' })
+  })
+
+  it('says a connection is open until it closes', async () => {
+    const { host, port } = await startWithTacks([])
+    const init = await post(port, INITIALIZE, AUTH)
+    await post(port, { jsonrpc: '2.0', method: 'notifications/initialized' }, { ...AUTH, 'mcp-session-id': init.sessionId! })
+    await until(() => host.connected(init.sessionId!))
+    await host.close()
+    expect(host.connected(init.sessionId!)).toBe(false)
+  })
+})

@@ -158,11 +158,55 @@ yours that an edit's `affected_tacks` or `end_agent_session`'s
 resolve it if your edit settled it, else delete it and tack the new content.
 
 The user tacks too, on a range they want changed, and replies on any tack.
-Nothing tells you: when they ask you to check their tacks, read
-`read_project { view: "tacks" }`. Each open tack with `awaiting: "agent"`
-waits on you, and a message with `seen_at: null` is new. Answer every one with
-`reply_tack`: what you changed, or what you need to know. Leave the user's
-tacks for them to resolve; `update_tack` and `delete_tacks` refuse them.
+Read `read_project { view: "tacks" }` when they ask you to check their tacks,
+or when a nudge says something is new (next section). Each open tack with
+`awaiting: "agent"` and `for_you: true` waits on you, and a message with
+`seen_at: null` is new. A tack with `for_you: false` is another agent's
+conversation: leave it. Answer every one of yours with `reply_tack`: what you
+changed, or what you need to know. Leave the user's tacks for them to resolve;
+`update_tack` and `delete_tacks` refuse them.
+
+## Hearing about new tacks
+
+The user may write while you are idle or busy, and nothing reaches you unless
+your host tells you. If your host runs a command on a hook (when a turn
+starts or ends), or tells you when a background command finishes, it can run
+WeftCut's inbox command, which says when the user wrote something for this
+session. Set it up only when the user asks, or agrees after you offer.
+
+The command is the binary your MCP config runs for WeftCut. Use the full
+path the config names, not the bare name:
+
+```
+weftcut inbox --check | --wait [--hook-stdin] [--key K]
+    [--unread-exit N] [--unread-stdout T] [--unread-stderr T]
+    [--none-exit N]   [--none-stdout T]   [--none-stderr T]
+    [--max-wait DURATION]
+weftcut inbox test
+```
+
+- `--check` answers at once: for a hook at a turn's start or end. `--wait`
+  blocks until something is new: for a hook or a background command your host
+  wakes you on. One wait per session; a newer one replaces the older.
+- You choose what your host sees in each case: the exit code, stdout and
+  stderr when something is new (`--unread-*`) and when nothing is
+  (`--none-*`). A template may hold `{text}`, `{text_json}` (escaped for a
+  JSON string, without the quotes) and `{count}`. Put a template that holds
+  JSON or quotes in a file and pass `@path`: hosts run hooks through
+  different shells.
+- `--hook-stdin` reads your host's hook JSON from stdin for the session id.
+  Use it whenever the hook is given one. Without one, `--key` names the
+  listener; give each session its own.
+- The nudge never carries a message: read the tacks. Each message is
+  announced once, so a hook that blocks the end of a turn does not loop. A
+  user-level hook also runs in sessions that never touched WeftCut, where the
+  command gives the `--none-*` outcome: keep that outcome silent.
+
+Write the hook into your host's user-level configuration, never into the
+project folder, and tell the user exactly what you will change first. Then
+run `weftcut inbox test` and end your turn: a hook that works announces the
+test nudge. If your host has neither kind of hook, do nothing: the user will
+ask you to check.
 
 ## Motifs (animated overlays)
 

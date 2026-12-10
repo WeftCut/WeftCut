@@ -9,6 +9,7 @@ import { buildMcpServer, type McpServerOptions } from './server.js'
 import { loadOrInitAuth, saveAuth, rotateToken, type McpAuth } from './auth.js'
 import { listenLoopback, loopbackHosts } from './bind.js'
 import { NO_MCP_LOG, type McpLogEntryInput } from './withLog.js'
+import { HOST_PROCESS_HEADER, Inbox, parseInboxRequest, type InboxListener } from './inbox.js'
 import type { AgentConnection, AgentConnectionSnapshot } from '../../shared/agent-activity.js'
 import type { CompanionRouteDeps } from '../companion/routes.js'
 
@@ -24,6 +25,12 @@ export interface McpHost {
   getInfo(): McpInfoView
   connectionSnapshot(): AgentConnectionSnapshot
   resetToken(): string
+  /** Whether that MCP connection is open. */
+  connected(connectionId: string): boolean
+  /** The tacks changed: the inbox's open waits look again (ADR 0193). */
+  tacksChanged(): void
+  /** The inbox's listeners with an open wait. */
+  inboxListening(): InboxListener[]
   /** notifications/resources/list_changed to every session. */
   notifyResourceListChanged(): void
   close(): Promise<void>
@@ -74,6 +81,15 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
   const transports = new Map<string, StreamableHTTPServerTransport>()
   const servers = new Set<Server>()
   const connections = new Map<string, AgentConnection>()
+  /** Per connection, what the inbox matches a hook by: the process that
+   *  started its stdio server, and the host sessions its calls have named. */
+  const hosts = new Map<string, { hostProcess: string | null; sessions: Set<string> }>()
+  const inbox = new Inbox({
+    connections: () => [...connections.values()].map((c) => ({
+      id: c.id, client: c.client, hostProcess: hosts.get(c.id)?.hostProcess ?? null, sessions: hosts.get(c.id)?.sessions ?? new Set(),
+    })),
+    userMessages: (readers) => opts.getTsHost?.()?.agent?.tacks.userMessages(readers) ?? [],
+  })
   /** Per session: whether its standalone SSE stream is open, when that last
    *  changed, and when the last request arrived — the liveness the reaper below
    *  reads. `never` = the client has not opened a stream (yet). Kept here rather
@@ -109,6 +125,7 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
   // `/mcp` only: the companion routes parse their own small bodies, and only
   // past their key check (`companion/routes.ts`).
   appExpress.use('/mcp', express.json({ limit: '50mb' }))
+  appExpress.use('/inbox', express.json({ limit: '64kb' }))
 
   // Constant-time compare: a plain `!==` leaks timing. Not a real attack surface
   // for a 256-bit localhost token, but timingSafeEqual is the correct form.
@@ -118,7 +135,9 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
     const want = Buffer.from(`Bearer ${auth.token}`)
     return got.length === want.length && timingSafeEqual(got, want)
   }
-  appExpress.use('/mcp', (req, res, next) => {
+  // One gate for `/mcp` and the inbox beside it: what may reach one may ask
+  // the other, with the same credential (ADR 0193).
+  appExpress.use(['/mcp', '/inbox'], (req, res, next) => {
     if (!bearerOk(req.headers.authorization)) {
       // The highest-value row this producer writes: a loopback port probed by
       // another local process, or by a page the user visited, is otherwise
@@ -140,6 +159,24 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
   // opens nothing under `/mcp`, and the bearer above opens none of its data.
   opts.companion?.mount(appExpress, {
     rejected: (details) => emitLifecycle('warn', { kind: 'System' }, 'Companion request rejected', details),
+  })
+
+  appExpress.post('/inbox', (req, res) => {
+    // The same DNS-rebinding defence the MCP transport applies to `/mcp`.
+    if (!loopbackHosts(port).includes(req.headers.host ?? '')) {
+      emitLifecycle('warn', { kind: 'System' }, 'Inbox request rejected: host not allowed', { host: req.headers.host ?? null })
+      res.status(403).json({ error: 'host not allowed' })
+      return
+    }
+    const ask = parseInboxRequest(req.body)
+    if (ask === null) { res.status(400).json({ error: 'not an inbox request' }); return }
+    if (ask.op === 'ack') { inbox.ack(ask); res.json({}); return }
+    if (ask.op === 'test') { inbox.test(ask); res.json({}); return }
+    if (ask.op === 'check') { res.json(inbox.check(ask)); return }
+    // A wait whose asker went away ends with its socket: that close is how a
+    // listener is seen to have stopped listening.
+    const gone = new Promise<void>((resolve) => res.on('close', () => { if (!res.writableEnded) resolve() }))
+    void inbox.wait(ask, gone).then((answer) => { if (!res.destroyed) res.json(answer) })
   })
 
   appExpress.all('/mcp', async (req, res) => {
@@ -197,6 +234,8 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
         if (sessionId) { transports.delete(sessionId); streams.delete(sessionId) }
         if (newServer) servers.delete(newServer)
         connections.delete(connectionId)
+        hosts.delete(connectionId)
+        inbox.changed()
         opts.getTsHost?.()?.agent?.end('disconnected', connectionId)
         // `Debug`, not `Info`: a client reconnecting is routine, and at `Info` it
         // would flood the console's default filter.
@@ -228,7 +267,15 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
         // of those. `Warn`, not `Error`: the request failed, the app did not.
         emitLifecycle('warn', { kind: 'System' }, 'MCP transport error', { error: detail })
       }
-      newServer = buildMcpServer(backend, { ...opts, connectionId, version, ...(companionLink === null ? {} : { companionLink }) })
+      const hostProcess = req.headers[HOST_PROCESS_HEADER]
+      const host = { hostProcess: typeof hostProcess === 'string' && hostProcess !== '' ? hostProcess : null, sessions: new Set<string>() }
+      hosts.set(connectionId, host)
+      const onHostSession = (session: string): void => {
+        if (host.sessions.has(session)) return
+        host.sessions.add(session)
+        inbox.changed()
+      }
+      newServer = buildMcpServer(backend, { ...opts, connectionId, version, onHostSession, ...(companionLink === null ? {} : { companionLink }) })
       servers.add(newServer)
       // `getClientVersion()` is populated while the `initialize` REQUEST is
       // handled, which precedes the `notifications/initialized` that fires this
@@ -237,6 +284,7 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
         const client = newServer!.getClientVersion()
         const now = new Date().toISOString()
         connections.set(connectionId, { id: connectionId, client: client?.name ?? 'MCP', version: client?.version ?? '', connected_at: now, last_activity_at: now })
+        inbox.changed()
         const who = client ? `${client.name}/${client.version ?? '?'}` : 'unknown'
         emitLifecycle('info', { kind: 'System' }, `MCP client connected: ${who}`, {
           ...(client ? { client_info: client } : {}),
@@ -309,7 +357,8 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
 
   return {
     connectionSnapshot(): AgentConnectionSnapshot {
-      return { available, url, connections: [...connections.values()] }
+      const heard = new Set(inbox.listening().flatMap((l) => l.connections))
+      return { available, url, connections: [...connections.values()].map((c) => ({ ...c, listening: heard.has(c.id) })) }
     },
     getInfo(): McpInfoView {
       return { bind: `127.0.0.1:${port}`, url, bearer_token: auth.token }
@@ -321,12 +370,16 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
       emitLifecycle('info', { kind: 'User' }, 'MCP bearer token rotated')
       return auth.token
     },
+    connected: (connectionId) => connections.has(connectionId),
+    tacksChanged: () => inbox.changed(),
+    inboxListening: () => inbox.listening(),
     notifyResourceListChanged(): void {
       for (const server of servers) server.sendResourceListChanged().catch(() => { /* session may have closed */ })
     },
     async close(): Promise<void> {
       available = false
       clearInterval(sweeper)
+      inbox.close()
       for (const t of transports.values()) await t.close().catch(() => {})
       http.close()
     },

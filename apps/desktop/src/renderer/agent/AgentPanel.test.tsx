@@ -52,6 +52,19 @@ describe('AgentPanel', () => {
     expect(screen.getByText('http://127.0.0.1:1234/mcp')).toBeTruthy()
   })
 
+  it('says which connection hears new tacks, and says nothing of one that does not', async () => {
+    const at = '2026-01-01T00:00:00.000Z'
+    mocks.invoke.mockResolvedValue({ available: true, url: '', connections: [
+      { id: 'a', client: 'listener', version: '1', connected_at: at, last_activity_at: at, listening: true },
+      { id: 'b', client: 'silent', version: '1', connected_at: at, last_activity_at: at, listening: false },
+    ] })
+    render(<AgentPanel />)
+    fireEvent.click(await screen.findByRole('button', { name: 'MCP service ready' }))
+    const row = (client: string) => screen.getByText(`${client} 1`).parentElement!.textContent
+    expect(row('listener')).toContain('hears new tacks')
+    expect(row('silent')).not.toContain('hears new tacks')
+  })
+
   it('shows a cancelled call as Cancelled, never as a failure', () => {
     seed([activity({ state: 'cancelled', error: null })])
     const { container } = render(<AgentPanel />)

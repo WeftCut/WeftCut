@@ -56,6 +56,7 @@ import { MOTIF_TOOL_DEFS, MOTIF_RESOURCE_DEFS } from './motifToolDefs.js'
 import { HOST_RESOURCE_DEFS, HOST_RESOURCE_TEMPLATES, mediaResourceDefs } from './hostResources.js'
 import { isSkillUri, readSkillResource, readSkillView, skillResourceDefs } from './skillResources.js'
 import { mcpInstructions } from './instructions.js'
+import { hostSessionOf } from './inbox.js'
 import { AgentServiceError } from '../agent/activity.js'
 import { effectsCatalogView } from '../../shared/effects/catalogView.js'
 import { withLog, NO_MCP_LOG, type McpCommitWindow, type McpLogDeps, type McpRowSummary } from './withLog.js'
@@ -1122,6 +1123,9 @@ function activityPhase(getTsHost: () => TsActorHost | null): ComputeCaller['onPh
  *  omitted seam must keep the behaviour it had before it existed. */
 export interface McpServerOptions {
   connectionId?: string
+  /** A call of this session named the host session it runs in (`_meta`): what
+   *  the inbox matches that host's hooks by (ADR 0193). */
+  onHostSession?: (session: string) => void
   /** What `initialize` reports as the server version. `startMcpHost` injects
    *  `app.getVersion()`, which is package.json's — this file stays
    *  Electron-free so Vitest can load it, so the real value can only arrive as
@@ -1210,8 +1214,11 @@ export function buildMcpServer(backend: Backend, opts: McpServerOptions = {}): S
       : undefined
     return handleCallTool(backend, getTsHost, name, (req.params.arguments ?? {}) as Record<string, unknown>, getSpeech, getVlm, peaksPathFor, client, compute, captureMotifPng, opts.companionLink ?? null, getVoiceover)
   }, log, clientInfo)
-  server.setRequestHandler(CallToolRequestSchema, (req: CallToolRequest, extra: unknown) =>
-    callTool(req, extra))
+  server.setRequestHandler(CallToolRequestSchema, (req: CallToolRequest, extra: unknown) => {
+    const session = hostSessionOf(req.params._meta)
+    if (session !== null) opts.onHostSession?.(session)
+    return callTool(req, extra)
+  })
   server.setRequestHandler(ListResourcesRequestSchema, track('resources/list', async () => {
     const cat = await rustCatalog(backend)
     const tsHost = getTsHost()
