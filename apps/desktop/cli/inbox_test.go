@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -234,5 +235,27 @@ func TestThisProcessIsFirstInItsOwnAncestry(t *testing.T) {
 	}
 	if again := ancestry(); again[1] != chain[1] {
 		t.Errorf("the parent read twice differs: %q, %q", chain[1], again[1])
+	}
+}
+
+func TestOnlyTheInitializeRequestSaysWhichProcessTheSessionServes(t *testing.T) {
+	if hostProcess() == "" {
+		t.Skip("this OS gives no ancestry")
+	}
+	s := &appSession{endpoint: "http://127.0.0.1:1/mcp", token: "secret"}
+	first, err := s.request(context.Background(), http.MethodPost, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := first.Header.Get(hostProcessHeader); got != hostProcess() {
+		t.Errorf("the initialize request named %q, want this process's parent %q", got, hostProcess())
+	}
+	s.id, s.protocol = "session", latestProtocol
+	later, err := s.request(context.Background(), http.MethodPost, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := later.Header.Get(hostProcessHeader); got != "" {
+		t.Errorf("a later request repeated the host process: %q", got)
 	}
 }

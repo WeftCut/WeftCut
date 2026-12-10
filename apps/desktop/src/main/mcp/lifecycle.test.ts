@@ -381,6 +381,18 @@ describe('the inbox beside /mcp (ADR 0193)', () => {
     await until(() => host.inboxListening().length === 0)
   })
 
+  it('matches a hook by the host session a tool call named, with no process to go by', async () => {
+    const { port } = await startWithTacks([1])
+    // A connection made by URL: no stdio server, so no host process.
+    const init = await post(port, INITIALIZE, AUTH)
+    const session = { ...AUTH, 'mcp-session-id': init.sessionId! }
+    await post(port, { jsonrpc: '2.0', method: 'notifications/initialized' }, session)
+    const hook = { op: 'check', session: 'thread-1', chain: ['hook:1', 'host:1'] }
+    expect((await ask(port, hook)).body).toMatchObject({ new: 0 })
+    await post(port, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'read_project', arguments: {}, _meta: { sessionId: 'thread-1' } } }, session)
+    expect((await ask(port, hook)).body).toMatchObject({ new: 1, listener: 'session:thread-1' })
+  })
+
   it('says a connection is open until it closes', async () => {
     const { host, port } = await startWithTacks([])
     const init = await post(port, INITIALIZE, AUTH)

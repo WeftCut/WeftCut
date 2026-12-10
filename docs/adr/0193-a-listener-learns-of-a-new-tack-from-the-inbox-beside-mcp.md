@@ -40,19 +40,24 @@ MCP connection: it is another process, started by the host.
   host's hook without WeftCut knowing the host. A script of the user's own
   listens the same way (`--all`: every new tack, no agent session) and
   triggers what it likes.
-- **An agent sets up its own host.** The initialize instructions describe the
-  command, with at most a one-line hint for a host known to misjudge itself.
+- **An agent sets up its own host.** The skill describes the command; the
+  `initialize` instructions are capped at ten lines and point at the skill.
   The agent writes the hook into its host's user-level configuration after the
   user agrees, never into the project folder, which travels (ADR 0178).
   `weftcut inbox test` sends a nudge that proves the hook.
 - **The app matches a hook to an MCP connection by the host's session id**,
-  which the connection's tool calls carry in `_meta` (Codex, agy). On the
-  app's machine a host that sends none (Claude Code) is matched by process:
-  the bridge's parent is an ancestor of the hook. An unmatched hook stays
-  silent: a user-level hook also runs in sessions that never touched WeftCut.
+  which the connection's tool calls carry in `_meta` (Codex, agy). Until a
+  call has named it, and for a host that sends none (Claude Code), the match
+  is by process on the app's machine: the bridge's parent is an ancestor of
+  the hook, among the connections no other session has claimed. An unmatched
+  hook stays silent: a user-level hook also runs in sessions that never
+  touched WeftCut.
 - **A message is for one connection once it can be.** The user's reply is for
   the connection whose tack it answers; a tack the user opened is for every
-  connection until one replies.
+  connection until one replies. A connection that closed hands its tacks to
+  its client's other connections. A read shows every tack and says which are
+  the reader's (`for_you`): a match by process can nudge more than one
+  session, and the read is where each tells its own.
 - **A nudge is handed out once.** The app holds what each listener was told
   and hands an unacknowledged nudge out again. One wait per listener, the
   newest; an open wait is what the panel shows as listening.
