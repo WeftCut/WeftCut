@@ -1,0 +1,15 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; }
+/* The whole bar drags the window; the button is the one thing that clicks. */
+body { display: flex; align-items: center; gap: calc(8 * var(--ui-px)); padding: 0 calc(8 * var(--ui-px)) 0 calc(12 * var(--ui-px));
+  border: 1px solid #3f3f46; background: #18181b; color: #fafafa; font: var(--font-size-body) system-ui; font-variant-numeric: tabular-nums;
+  -webkit-app-region: drag; }
+#dot { width: calc(8 * var(--ui-px)); height: calc(8 * var(--ui-px)); border-radius: 50%; background: #ef4444; }
+#elapsed { flex: 1 1 auto; }
+#stop { display: flex; align-items: center; justify-content: center; width: calc(24 * var(--ui-px)); height: calc(24 * var(--ui-px));
+  padding: 0; border: 1px solid #3f3f46; border-radius: 4px; background: #27272a; color: inherit; cursor: pointer;
+  -webkit-app-region: no-drag; }
+#stop:hover:not(:disabled) { background: #3f3f46; }
+#stop:disabled { opacity: 0.5; cursor: default; }
+#stop:focus-visible { outline: 2px solid #60a5fa; outline-offset: 1px; }
+#stop-mark { width: calc(8 * var(--ui-px)); height: calc(8 * var(--ui-px)); border-radius: 1px; background: currentColor; }

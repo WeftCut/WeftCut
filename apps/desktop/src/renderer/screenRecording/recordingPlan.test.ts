@@ -69,9 +69,9 @@ describe("recordingEncode", () => {
 
 describe("captureConstraints", () => {
   it("caps the height at the chosen size and leaves the source size uncapped", () => {
-    expect(captureConstraints({ fps: 60, size: "720p", quality: "low", minimize: true }))
+    expect(captureConstraints({ fps: 60, size: "720p", quality: "low", minimize: true, float_control: true }))
       .toEqual({ frameRate: 60, height: { max: SCREEN_RECORDING_MAX_HEIGHT["720p"] } });
-    expect(captureConstraints({ fps: 30, size: "source", quality: "low", minimize: true }))
+    expect(captureConstraints({ fps: 30, size: "source", quality: "low", minimize: true, float_control: true }))
       .toEqual({ frameRate: 30 });
   });
 });

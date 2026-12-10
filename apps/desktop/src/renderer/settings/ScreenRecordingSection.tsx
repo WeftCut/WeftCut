@@ -9,7 +9,7 @@ import {
   SCREEN_RECORDING_STOP_SHORTCUT,
   type ScreenRecordingSettings,
 } from "../../shared/screenRecording";
-import { stopShortcutLabel } from "../screenRecording/labels";
+import { floatControlAvailable, stopShortcutLabel } from "../screenRecording/labels";
 import { setAppSettings, useScreenRecordingSettings } from "./appSettingsStore";
 
 /// Settings → Recording: how every screen recording is made. What is recorded
@@ -65,6 +65,15 @@ export function ScreenRecordingSection({ onError }: { onError: (msg: string) => 
           <span className="settings-toggle-hint">{t("screen_recording.minimize_hint")}</span>
         </span>
       </label>
+      {floatControlAvailable && (
+        <label className="settings-toggle-row">
+          <AppSwitch checked={settings.float_control} onCheckedChange={(float_control) => change({ float_control })} />
+          <span>
+            <span className="settings-toggle-label">{t("screen_recording.float_control")}</span>
+            <span className="settings-toggle-hint">{t("screen_recording.float_control_hint")}</span>
+          </span>
+        </label>
+      )}
       <div className="settings-control-row">
         <span className="settings-toggle-label">{t("screen_recording.stop_shortcut")}</span>
         <kbd className="screen-recording-key">{stopShortcutLabel(SCREEN_RECORDING_STOP_SHORTCUT)}</kbd>

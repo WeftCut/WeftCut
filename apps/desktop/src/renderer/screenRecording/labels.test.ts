@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { elapsedLabel, stopShortcutLabel } from "./labels";
+import { elapsedLabel } from "./elapsed";
+import { stopShortcutLabel } from "./labels";
 
 describe("recording labels", () => {
   it("prints the stop shortcut with each platform's own key names", () => {

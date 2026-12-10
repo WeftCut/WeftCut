@@ -3349,6 +3349,8 @@ const zhCN: Resources = {
     quality_high: "高",
     minimize: "开始录制显示器时最小化 WeftCut",
     minimize_hint: "用快捷键停止时会恢复窗口。",
+    float_control: "录制时显示浮动停止按钮",
+    float_control_hint: "按钮浮在其他应用之上，不会被录进画面。",
     stop_shortcut: "停止快捷键",
     stop_shortcut_hint: "在任何应用中停止录制。",
     failure_permission: "系统未允许录屏。请在系统的屏幕录制隐私设置中允许 WeftCut，然后重启 WeftCut。",

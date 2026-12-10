@@ -62,8 +62,33 @@ everywhere.
 - **The fragmented file imports without a frame count** (`nb_frames` absent);
   the remuxed file reports it.
 
+## The app's own windows in the picture
+
+A second probe, same day and hosts: what a recording shows of a small
+always-on-top window of the recording app, and whether a global shortcut
+reaches the app while another application is in front.
+
+| Case | Windows 11 | macOS 26.5 | Linux X11 |
+|---|---|---|---|
+| Display recording, plain always-on-top window | in the picture | in the picture | in the picture |
+| Display recording, `setContentProtection(true)` | absent, background intact | absent, background intact | in the picture (`isContentProtected()` false) |
+| Window recording, another window overlapping it | absent | absent | absent |
+| Global shortcut, another application focused | fires | fires (see below) | fires |
+
+- **Content protection is the only thing that keeps an own window out of a
+  display recording**, and Electron implements it on Windows and macOS only.
+  The excluded window leaves no hole: the capture shows what is behind it.
+- **A window source is the window alone**, whatever overlaps it on screen.
+- **A function-key chord is a poor global shortcut on a Mac.** ⌘⇧F9 pressed
+  through a remote desktop never arrived; ⌘⌥⇧R pressed the same way fired.
+  Function keys are media keys there unless Fn is held, and remote desktops
+  drop them.
+- On Linux X11 the shortcut fired for a synthesized key press only when sent
+  as raw key codes; a tool that adds modifiers of its own did not match.
+
 ## Not covered
 
-Wayland (the portal picks the source), multi-display hosts, HDR displays, a
+Wayland (the portal picks the source; no always-on-top or window positioning,
+global shortcuts go through a portal), multi-display hosts, HDR displays, a
 real 4K display, and a hardware encoder that fails after `isConfigSupported`
 accepted it.

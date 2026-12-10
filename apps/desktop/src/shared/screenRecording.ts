@@ -13,6 +13,8 @@ export interface ScreenRecordingSettings {
   quality: ScreenRecordingQuality;
   /** Minimize the editor window when a display recording starts. */
   minimize: boolean;
+  /** Show the floating control while recording, where it can be kept out of the picture. */
+  float_control: boolean;
 }
 
 export const SCREEN_RECORDING_FPS: readonly ScreenRecordingFps[] = [30, 60];
@@ -25,6 +27,7 @@ export const DEFAULT_SCREEN_RECORDING_SETTINGS: ScreenRecordingSettings = {
   quality: 'medium',
   // Off: the editor stays usable while it records.
   minimize: false,
+  float_control: true,
 };
 
 /** Stored or patched settings with every unknown value replaced by its default. */
@@ -39,6 +42,7 @@ export function readScreenRecordingSettings(raw: unknown): ScreenRecordingSettin
     size: among(SCREEN_RECORDING_SIZES, stored.size, d.size),
     quality: among(SCREEN_RECORDING_QUALITIES, stored.quality, d.quality),
     minimize: typeof stored.minimize === 'boolean' ? stored.minimize : d.minimize,
+    float_control: typeof stored.float_control === 'boolean' ? stored.float_control : d.float_control,
   };
 }
 
@@ -78,6 +82,23 @@ export interface ScreenRecordingBegin {
   /** Null where the system picks. */
   sourceId: string | null;
   minimize: boolean;
+  /** Ask for the floating control, with its button's name in the UI language; main shows it only where supported. */
+  control: { stopLabel: string } | null;
+}
+
+/** What the floating control window reads once it has loaded. */
+export interface ScreenRecordingControlState {
+  /** `Date.now()` at the first recorded picture; null until then. */
+  startedAt: number | null;
+  stopLabel: string;
+  layoutTheme: string;
+}
+
+/** The floating control's whole bridge: read its state, ask to stop. */
+export interface ScreenRecordingControlApi {
+  state(): Promise<ScreenRecordingControlState | null>;
+  onStarted(callback: (startedAt: number) => void): void;
+  stop(): void;
 }
 
 export type ScreenRecordingBeginReply =

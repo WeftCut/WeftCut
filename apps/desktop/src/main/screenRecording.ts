@@ -6,14 +6,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, systemPreferences } from 'electron';
-import type { IpcMainInvokeEvent, Session, WebContents } from 'electron';
-import { userFacingWindows } from './windows';
+import type { IpcMainEvent, IpcMainInvokeEvent, Session, WebContents } from 'electron';
+import { hardenWindow, markInternalWindow, userFacingWindows } from './windows';
 import { foldCase, MEDIA, portableFileName } from '../shared/projectPath';
 import { toNative } from './state/projectPathNative';
+import { LAYOUT_THEMES, readLayoutTheme } from '../shared/layout-theme';
 import {
   SCREEN_RECORDING_STOP_SHORTCUT,
   type ScreenRecordingBegin,
   type ScreenRecordingBeginReply,
+  type ScreenRecordingControlState,
   type ScreenRecordingError,
   type ScreenRecordingFinishReply,
   type ScreenRecordingSource,
@@ -32,6 +34,8 @@ export interface ScreenRecordingDependencies {
   release(pid: number): void;
   log(line: string): void;
   now(): Date;
+  /** The UI scale the floating control is drawn at. */
+  layoutTheme(): string;
 }
 
 interface Recording {
@@ -46,12 +50,31 @@ interface Recording {
   file: fs.promises.FileHandle;
   minimized: boolean;
   finishing: boolean;
+  control: Control | null;
+}
+
+/** The floating control of one recording: a small window with the running time and Stop. */
+interface Control {
+  win: BrowserWindow;
+  stopLabel: string;
+  /** `Date.now()` at the first recorded picture; null until then. */
+  startedAt: number | null;
 }
 
 /** Thumbnails in the source list; the picture itself is never read here. */
 const THUMBNAIL = { width: 320, height: 180 };
 /** macOS answers a source request only after the user decides its permission prompt. */
 const SOURCES_TIMEOUT_MS = 8000;
+/** The floating control at UI scale 1, and its gap to the bottom of the work area. */
+const CONTROL = { width: 132, height: 36, margin: 24 };
+
+// A display recording includes the app's own windows, always-on-top ones too.
+// Content protection takes a window out of the picture on Windows and macOS
+// only; on Linux it does nothing, so the floating control does not exist there
+// (docs/notes/screen-recording-capture-2026-12-10.md).
+function controlSupported(): boolean {
+  return process.platform === 'win32' || process.platform === 'darwin';
+}
 
 function wayland(): boolean {
   if (process.platform !== 'linux') return false;
@@ -74,6 +97,8 @@ export function finishArguments(staging: string, output: string): string[] {
 
 export function registerScreenRecording(deps: ScreenRecordingDependencies): void {
   let current: Recording | null = null;
+  /** The display behind each display source of the last source list. */
+  const displayOfSource = new Map<string, number>();
 
   const owned = (e: IpcMainInvokeEvent): BrowserWindow | null => {
     const owner = BrowserWindow.fromWebContents(e.sender);
@@ -117,23 +142,75 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     })();
   });
 
+  /** Asks the page to stop: what the shortcut and the floating control both do. */
+  const requestStop = (recording: Recording): void => {
+    if (current !== recording || recording.sender.isDestroyed()) return;
+    if (recording.minimized && !recording.owner.isDestroyed()) recording.owner.restore();
+    recording.sender.send('screenRecording:stop-requested', recording.id);
+  };
+
   const stopShortcut = (recording: Recording): string | null => {
     try {
-      const ok = globalShortcut.register(SCREEN_RECORDING_STOP_SHORTCUT, () => {
-        if (current === recording && !recording.sender.isDestroyed()) {
-          if (recording.minimized && !recording.owner.isDestroyed()) recording.owner.restore();
-          recording.sender.send('screenRecording:stop-requested', recording.id);
-        }
-      });
+      const ok = globalShortcut.register(SCREEN_RECORDING_STOP_SHORTCUT, () => requestStop(recording));
       return ok ? SCREEN_RECORDING_STOP_SHORTCUT : null;
     } catch {
       return null;
     }
   };
 
+  /** Bottom centre of the recorded display, or of the editor's display for a window recording. */
+  const controlBounds = (owner: BrowserWindow, sourceId: string | null): Electron.Rectangle => {
+    const scale = LAYOUT_THEMES[readLayoutTheme(deps.layoutTheme())].fontScale;
+    const width = Math.round(CONTROL.width * scale);
+    const height = Math.round(CONTROL.height * scale);
+    const recorded = sourceId === null ? undefined : displayOfSource.get(sourceId);
+    const display = screen.getAllDisplays().find(d => d.id === recorded) ?? screen.getDisplayMatching(owner.getBounds());
+    const area = display.workArea;
+    return {
+      x: Math.round(area.x + (area.width - width) / 2),
+      y: Math.round(area.y + area.height - height - CONTROL.margin * scale),
+      width, height,
+    };
+  };
+
+  /** Builds the floating control hidden; `screenRecording:started` shows it. */
+  const openControl = (owner: BrowserWindow, sourceId: string | null, stopLabel: string): Control => {
+    const win = new BrowserWindow({ ...controlBounds(owner, sourceId), show: false, frame: false,
+      thickFrame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+      // Never takes focus: a click on it leaves the recorded app in front.
+      focusable: false, acceptFirstMouse: true, skipTaskbar: true, backgroundColor: '#18181b',
+      webPreferences: { preload: path.join(import.meta.dirname, '../preload/screenRecordingControl.js'),
+        contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
+        backgroundThrottling: false },
+    });
+    markInternalWindow(win); // must happen before the window loads anything
+    hardenWindow(win, { allowExternalOpen: false });
+    win.setMenu(null);
+    // Before the window is ever shown: no recorded picture may contain it.
+    win.setContentProtection(true);
+    if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.setAlwaysOnTop(true, 'screen-saver');
+    const dev = process.env.ELECTRON_RENDERER_URL;
+    const load = dev ? win.loadURL(new URL('/screen-recording-control.html', dev).href)
+      : win.loadFile(path.join(import.meta.dirname, '../renderer/screen-recording-control.html'));
+    // The recording goes on without its control: the shortcut and the editor still stop it.
+    load.catch(error => {
+      deps.log(`[screen-recording] floating control failed to load: ${String(error).slice(0, 256)}`);
+      if (!win.isDestroyed()) win.destroy();
+    });
+    win.webContents.once('render-process-gone', () => { if (!win.isDestroyed()) win.destroy(); });
+    return { win, stopLabel, startedAt: null };
+  };
+  const controlOf = (e: IpcMainInvokeEvent | IpcMainEvent): Recording | null => {
+    const win = current?.control?.win;
+    return current && win && !win.isDestroyed() && e.sender === win.webContents && e.senderFrame === e.sender.mainFrame ? current : null;
+  };
+
   /** Ends `recording` on main's side; the staging file stays for the caller to keep or remove. */
   const release = async (recording: Recording): Promise<void> => {
     if (current === recording) current = null;
+    if (recording.control && !recording.control.win.isDestroyed()) recording.control.win.destroy();
+    recording.control = null;
     if (globalShortcut.isRegistered(SCREEN_RECORDING_STOP_SHORTCUT)) globalShortcut.unregister(SCREEN_RECORDING_STOP_SHORTCUT);
     await recording.file.close().catch(() => {});
   };
@@ -159,10 +236,12 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     const displays = screen.getAllDisplays();
     const here = screen.getDisplayMatching(owner.getBounds()).id;
     const sources: ScreenRecordingSource[] = [];
+    displayOfSource.clear();
     for (const source of listed) {
       const thumbnail = source.thumbnail.isEmpty() ? '' : source.thumbnail.toDataURL();
       if (source.id.startsWith('screen:')) {
         const display = displays.find(d => String(d.id) === source.display_id) ?? (displays.length === 1 ? displays[0] : undefined);
+        if (display) displayOfSource.set(source.id, display.id);
         sources.push({
           id: source.id, kind: 'display', name: source.name, thumbnail,
           ...(display ? {
@@ -183,7 +262,8 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
   ipcMain.handle('screenRecording:begin', async (e, request: ScreenRecordingBegin): Promise<ScreenRecordingBeginReply> => {
     const owner = owned(e);
     if (!owner || !request || typeof request.id !== 'string' || !request.id || request.id.length > 100 ||
-      !(request.sourceId === null || (typeof request.sourceId === 'string' && request.sourceId.length <= 200))) {
+      !(request.sourceId === null || (typeof request.sourceId === 'string' && request.sourceId.length <= 200)) ||
+      !(request.control == null || (typeof request.control.stopLabel === 'string' && request.control.stopLabel.length <= 100))) {
       return { kind: 'error', reason: 'capture' };
     }
     if (current) return { kind: 'error', reason: 'busy' };
@@ -205,6 +285,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
       id: request.id, owner, sender: e.sender, grant: { sourceId: request.sourceId }, projectDir, staging, file,
       minimized: request.minimize === true && request.sourceId !== null && request.sourceId.startsWith('screen:'),
       finishing: false,
+      control: request.control && controlSupported() ? openControl(owner, request.sourceId, request.control.stopLabel) : null,
     };
     current = recording;
     const gone = (): void => { if (current === recording && !recording.finishing) void discard(recording); };
@@ -217,7 +298,23 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
   // take the dialog away before the capture is known to work.
   ipcMain.handle('screenRecording:started', (e, id: unknown): void => {
     const recording = mine(e, id);
-    if (recording?.minimized && !recording.owner.isDestroyed()) recording.owner.minimize();
+    if (!recording) return;
+    if (recording.minimized && !recording.owner.isDestroyed()) recording.owner.minimize();
+    const control = recording.control;
+    if (control && !control.win.isDestroyed() && control.startedAt === null) {
+      control.startedAt = Date.now();
+      control.win.showInactive();
+      control.win.webContents.send('screenRecordingControl:started', control.startedAt);
+    }
+  });
+
+  ipcMain.handle('screenRecordingControl:state', (e): ScreenRecordingControlState | null => {
+    const control = controlOf(e)?.control;
+    return control ? { startedAt: control.startedAt, stopLabel: control.stopLabel, layoutTheme: deps.layoutTheme() } : null;
+  });
+  ipcMain.on('screenRecordingControl:stop', e => {
+    const recording = controlOf(e);
+    if (recording) requestStop(recording);
   });
 
   ipcMain.handle('screenRecording:append', async (e, id: unknown, data: Uint8Array): Promise<void> => {

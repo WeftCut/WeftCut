@@ -22,7 +22,7 @@ import { cancelPackJob, packBytes, packPercent } from "../pack/packJobs";
 import { listenForPackJobs, usePackJobStore } from "../pack/packJobStore";
 import type { PackJobProgress } from "../../shared/projectPack";
 import { workView, type MediaWork, type WorkView } from "./workView";
-import { elapsedLabel } from "../screenRecording/labels";
+import { elapsedLabel } from "../screenRecording/elapsed";
 import { stopScreenRecording, useScreenRecordingStore, type ScreenRecordingPhase } from "../screenRecording/screenRecordingStore";
 
 /// What is running, as one pill: a screen recording, a background export

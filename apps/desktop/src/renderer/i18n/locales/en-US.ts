@@ -3718,6 +3718,8 @@ const enUS = {
     quality_high: "High",
     minimize: "Minimize WeftCut when a display recording starts",
     minimize_hint: "Stopping with the shortcut brings the window back.",
+    float_control: "Show a floating stop button while recording",
+    float_control_hint: "It stays on top of other applications and out of the recording.",
     stop_shortcut: "Stop shortcut",
     stop_shortcut_hint: "Stops the recording from any application.",
     failure_permission:

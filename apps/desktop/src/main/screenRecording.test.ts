@@ -7,6 +7,12 @@ import type { ScreenRecordingBeginReply, ScreenRecordingFinishReply, ScreenRecor
 const mock = vi.hoisted(() => ({
   handlers: new Map<string, (...args: any[]) => any>(),
   windows: [] as any[],
+  internal: new Set<any>(),
+  listeners: new Map<string, (...args: any[]) => any>(),
+  displays: [
+    { id: 1, size: { width: 1000, height: 700 }, scaleFactor: 2, workArea: { x: 0, y: 0, width: 1000, height: 660 } },
+    { id: 2, size: { width: 800, height: 600 }, scaleFactor: 1, workArea: { x: 1000, y: 30, width: 800, height: 570 } },
+  ],
   sources: vi.fn(),
   shortcuts: new Map<string, () => void>(),
   access: 'granted',
@@ -19,11 +25,18 @@ vi.mock('electron', async () => {
   }
   class Window extends EventEmitter {
     webContents = new Contents();
-    minimize = vi.fn(); restore = vi.fn();
-    constructor() { super(); mock.windows.push(this); }
+    minimize = vi.fn(); restore = vi.fn(); setMenu = vi.fn(); setAlwaysOnTop = vi.fn(); setVisibleOnAllWorkspaces = vi.fn();
+    loadFile = vi.fn(async () => {}); loadURL = vi.fn(async () => {});
+    /** What was done to the window, in order. */
+    calls: string[] = [];
+    destroyed = false;
+    constructor(public options: any = {}) { super(); mock.windows.push(this); }
     static fromWebContents(wc: any) { return mock.windows.find(w => w.webContents === wc) ?? null; }
-    isDestroyed() { return false; }
+    isDestroyed() { return this.destroyed; }
     getBounds() { return { x: 0, y: 0, width: 800, height: 600 }; }
+    setContentProtection(on: boolean) { this.calls.push(`protect:${on}`); }
+    showInactive() { this.calls.push('show'); }
+    destroy() { this.destroyed = true; this.emit('closed'); }
   }
   return {
     BrowserWindow: Window,
@@ -34,18 +47,22 @@ vi.mock('electron', async () => {
       unregister: (key: string) => { mock.shortcuts.delete(key); },
       isRegistered: (key: string) => mock.shortcuts.has(key),
     },
-    ipcMain: { handle: (channel: string, fn: any) => mock.handlers.set(channel, fn) },
+    ipcMain: {
+      handle: (channel: string, fn: any) => mock.handlers.set(channel, fn),
+      on: (channel: string, fn: any) => mock.listeners.set(channel, fn),
+    },
     screen: {
-      getAllDisplays: () => [
-        { id: 1, size: { width: 1000, height: 700 }, scaleFactor: 2 },
-        { id: 2, size: { width: 800, height: 600 }, scaleFactor: 1 },
-      ],
-      getDisplayMatching: () => ({ id: 2 }),
+      getAllDisplays: () => mock.displays,
+      getDisplayMatching: () => mock.displays[1],
     },
     systemPreferences: { getMediaAccessStatus: () => mock.access },
   };
 });
-vi.mock('./windows', () => ({ userFacingWindows: () => mock.windows }));
+vi.mock('./windows', () => ({
+  userFacingWindows: () => mock.windows.filter(w => !mock.internal.has(w)),
+  markInternalWindow: (w: unknown) => mock.internal.add(w),
+  hardenWindow: () => {},
+}));
 import { app, BrowserWindow } from 'electron';
 import { finishArguments, registerScreenRecording, screenRecordingFileName } from './screenRecording';
 
@@ -63,13 +80,17 @@ let owner: BrowserWindow;
 let projectDir: string | null;
 let ffmpeg: string;
 let capture: (request: { frame: unknown }, callback: (streams: { video?: { id: string } }) => void) => void;
-const begin = (id: string, sourceId: string | null = 'screen:2:0', minimize = false): Promise<ScreenRecordingBeginReply> =>
-  invoke('screenRecording:begin', owner, { id, sourceId, minimize });
+const begin = (id: string, sourceId: string | null = 'screen:2:0', minimize = false, control = false): Promise<ScreenRecordingBeginReply> =>
+  invoke('screenRecording:begin', owner, { id, sourceId, minimize, control: control ? { stopLabel: 'Stop recording' } : null });
+/** The floating control's window, if one was made. */
+const controlWindow = (): any => mock.windows.find(w => mock.internal.has(w));
+const realPlatform = process.platform;
+const onPlatform = (platform: NodeJS.Platform): void => { Object.defineProperty(process, 'platform', { value: platform, configurable: true }); };
 /** What a capture request made from `frame` is handed. */
 const request = (frame: unknown): Promise<{ video?: { id: string } }> => new Promise(resolve => capture({ frame }, resolve));
 
 beforeEach(() => {
-  mock.windows.length = 0; mock.handlers.clear(); mock.shortcuts.clear(); mock.access = 'granted';
+  mock.windows.length = 0; mock.internal.clear(); mock.handlers.clear(); mock.listeners.clear(); mock.shortcuts.clear(); mock.access = 'granted';
   mock.sources.mockReset().mockResolvedValue(listed());
   app.removeAllListeners();
   owner = new BrowserWindow();
@@ -81,10 +102,12 @@ beforeEach(() => {
     ffmpeg: () => ffmpeg,
     guard: () => true, release: () => {}, log: () => {},
     now: () => new Date(2026, 0, 2, 15, 4, 5),
+    layoutTheme: () => '1080p-standard',
   });
 });
 const stagingFiles = (): string[] => fs.readdirSync(os.tmpdir()).filter(name => name.startsWith('weftcut-recording-'));
 afterEach(async () => {
+  onPlatform(realPlatform);
   app.emit('before-quit', {});
   // The quit discards without being awaited; the next test must not open a file it is about to remove.
   await vi.waitFor(() => expect(stagingFiles()).toEqual([]));
@@ -202,5 +225,86 @@ describe('a recording', () => {
     expect([...fs.readFileSync(staging('one'))]).toEqual([1, 2, 3]);
     expect(fs.existsSync(path.join(projectDir!, 'Media'))).toBe(false);
     fs.rmSync(staging('one'));
+  });
+});
+
+describe('the floating control', () => {
+  beforeEach(() => onPlatform('win32'));
+
+  it('is kept out of the picture before it is ever shown, and shown once the page has a picture', async () => {
+    await begin('a', 'screen:2:0', false, true);
+    const win = controlWindow();
+    expect(win.options.show).toBe(false);
+    expect(win.calls).toEqual(['protect:true']);
+    await invoke('screenRecording:started', owner, 'a');
+    expect(win.calls).toEqual(['protect:true', 'show']);
+  });
+  it('never takes focus from the recorded application', async () => {
+    await begin('a', 'screen:2:0', false, true);
+    expect(controlWindow().options.focusable).toBe(false);
+  });
+  it('sits at the bottom centre of the recorded display\'s work area', async () => {
+    await invoke('screenRecording:sources', owner);
+    await begin('a', 'screen:1:0', false, true);
+    const { x, y, width, height } = controlWindow().options;
+    const area = mock.displays[0]!.workArea;
+    expect(x + width / 2).toBe(area.x + area.width / 2);
+    expect(y + height).toBeLessThan(area.y + area.height);
+    expect(y).toBeGreaterThan(area.y + area.height / 2);
+  });
+  it('sits on the editor\'s display for a window recording', async () => {
+    await invoke('screenRecording:sources', owner);
+    await begin('a', 'window:7:0', false, true);
+    const { x, width } = controlWindow().options;
+    const area = mock.displays[1]!.workArea;
+    expect(x + width / 2).toBe(area.x + area.width / 2);
+  });
+  it('tells its own page the state, and no other window', async () => {
+    await begin('a', 'screen:2:0', false, true);
+    const win = controlWindow();
+    expect(await invoke('screenRecordingControl:state', win)).toEqual({ startedAt: null, stopLabel: 'Stop recording', layoutTheme: '1080p-standard' });
+    expect(await invoke('screenRecordingControl:state', owner)).toBeNull();
+    expect(await mock.handlers.get('screenRecordingControl:state')!({ sender: win.webContents, senderFrame: {} })).toBeNull();
+    await invoke('screenRecording:started', owner, 'a');
+    const state = await invoke('screenRecordingControl:state', win);
+    expect(win.webContents.send).toHaveBeenCalledWith('screenRecordingControl:started', state.startedAt);
+  });
+  it('asks the page to stop, as the shortcut does, and only from its own page', async () => {
+    await begin('a', 'screen:2:0', true, true);
+    await invoke('screenRecording:started', owner, 'a');
+    const stop = mock.listeners.get('screenRecordingControl:stop')!;
+    stop(event(owner));
+    expect(owner.webContents.send).not.toHaveBeenCalled();
+    stop(event(controlWindow()));
+    expect(owner.restore).toHaveBeenCalledTimes(1);
+    expect(owner.webContents.send).toHaveBeenCalledWith('screenRecording:stop-requested', 'a');
+  });
+  it('cannot start or own a recording', async () => {
+    await begin('a', 'screen:2:0', false, true);
+    const reply = await invoke('screenRecording:begin', controlWindow(), { id: 'b', sourceId: 'screen:2:0', minimize: false, control: null });
+    expect(reply).toEqual({ kind: 'error', reason: 'capture' });
+  });
+  it('goes away with its recording', async () => {
+    await begin('a', 'screen:2:0', false, true);
+    const win = controlWindow();
+    await invoke('screenRecording:cancel', owner, 'a');
+    expect(win.isDestroyed()).toBe(true);
+  });
+  it('is not made when the recording does not ask for it', async () => {
+    await begin('a');
+    expect(controlWindow()).toBeUndefined();
+  });
+  // Nothing keeps a window out of a Linux recording, so it would be in the picture.
+  it('is not made on Linux', async () => {
+    onPlatform('linux');
+    await begin('a', 'screen:2:0', false, true);
+    expect(controlWindow()).toBeUndefined();
+  });
+  it('leaves the recording running when its window is lost', async () => {
+    await begin('a', 'screen:2:0', false, true);
+    controlWindow().webContents.emit('render-process-gone');
+    expect(controlWindow().isDestroyed()).toBe(true);
+    await invoke('screenRecording:append', owner, 'a', new Uint8Array([1]));
+    expect(fs.readFileSync(staging('a'))).toEqual(Buffer.from([1]));
   });
 });

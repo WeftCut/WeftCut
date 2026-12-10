@@ -41,6 +41,12 @@ at any time, gets nothing. The page names a source id; main looks the source
 up again and never takes a stream description from the page. Recorded bytes
 go to one temp file main opened and then into the project's `Media/`.
 
+The floating stop bar of a recording is its own sandboxed window with its own
+preload (`preload/screenRecordingControl.ts`), not the editor's `window.api`.
+It can read the recording's start time and ask for a stop; main answers only
+the current recording's bar, from its main frame. The window is an internal
+one: it cannot start a recording or reach any editor command.
+
 ## Motif documents
 
 A Motif is untrusted, user- or agent-authored web content that the app runs to

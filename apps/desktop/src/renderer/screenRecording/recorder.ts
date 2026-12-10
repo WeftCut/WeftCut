@@ -1,6 +1,7 @@
 // One screen recording, from the editor page's side: asks main to arm the
 // capture, hands the pictures to the Worker, writes its slices through main,
 // and imports the finished file. The Worker owns frame timing and encoding.
+import i18n from "../i18n";
 import { importMedia } from "../ipc";
 import type {
   ScreenRecordingError,
@@ -80,7 +81,10 @@ export function startScreenRecording(
     ({ kind: "failed", reason, detail, kept });
 
   const outcome = (async (): Promise<ScreenRecordingOutcome> => {
-    const armed = await api.begin({ id, sourceId, minimize: settings.minimize });
+    const armed = await api.begin({
+      id, sourceId, minimize: settings.minimize,
+      control: settings.float_control ? { stopLabel: i18n.t("screen_recording.stop") } : null,
+    });
     if (armed.kind === "error") return failed(armed.reason, "");
     hooks.onArmed(armed.stopShortcut);
 

@@ -14,7 +14,7 @@ vi.mock("./recorder", () => ({ startScreenRecording: mock.start }));
 vi.mock("../ipc", () => ({ logEmit: mock.log }));
 vi.mock("../commands/registry", () => ({ notifyCommandRegistry: mock.notify }));
 vi.mock("../settings/appSettingsStore", () => ({
-  useAppSettingsStore: { getState: () => ({ settings: { screen_recording: { fps: 60, size: "720p", quality: "low", minimize: false } } }) },
+  useAppSettingsStore: { getState: () => ({ settings: { screen_recording: { fps: 60, size: "720p", quality: "low", minimize: false, float_control: true } } }) },
 }));
 
 import {
@@ -57,7 +57,7 @@ describe("the screen recording trigger", () => {
     toggleScreenRecording();
     beginScreenRecording("screen:1:0");
     expect(phase()).toBe("starting");
-    expect(mock.start).toHaveBeenCalledWith("screen:1:0", { fps: 60, size: "720p", quality: "low", minimize: false }, expect.anything());
+    expect(mock.start).toHaveBeenCalledWith("screen:1:0", { fps: 60, size: "720p", quality: "low", minimize: false, float_control: true }, expect.anything());
   });
 
   it("stops the running recording when triggered again, and can do nothing while it starts or finishes", async () => {

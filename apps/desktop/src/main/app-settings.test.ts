@@ -96,7 +96,7 @@ describe('app-settings store', () => {
     const deps = { fs, path: PATH, dir: DIR };
     expect(createAppSettingsStore(deps).get().screen_recording).toEqual(DEFAULT_SCREEN_RECORDING_SETTINGS);
     createAppSettingsStore(deps).apply({ screen_recording: { fps: 60, quality: 'high' } });
-    createAppSettingsStore(deps).apply({ screen_recording: { size: '4k' as never, minimize: true } });
+    createAppSettingsStore(deps).apply({ screen_recording: { size: '4k' as never, minimize: true, float_control: 'yes' as never } });
     expect(createAppSettingsStore(deps).get().screen_recording).toEqual({
       ...DEFAULT_SCREEN_RECORDING_SETTINGS, fps: 60, quality: 'high', minimize: true,
     });

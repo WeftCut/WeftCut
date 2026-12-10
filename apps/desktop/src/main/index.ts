@@ -2372,6 +2372,7 @@ void app.whenReady().then(async () => {
     release: releaseProcess,
     log: line => console.warn(line),
     now: () => new Date(),
+    layoutTheme: () => layoutTheme,
   })
   // Explicit focus requests act on the caller's own window.
   ipcMain.handle('window:focus', (e) => ctlWin(e)?.focus())
