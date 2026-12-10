@@ -1333,7 +1333,7 @@ unless Fn is held.
 **Pause** stops the recorded time; **Resume** continues it. The paused time is
 not in the file: the frame after a pause follows the one before it at the same
 rate, starts a new group of pictures and shows the screen as it is at Resume.
-While paused the dot is dimmed and still and the time stands still. The capture
+While paused the dot is a grey pause mark and the time stands still. The capture
 stays open, so the system's own recording indicator stays on. Pause has no
 shortcut.
 

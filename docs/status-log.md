@@ -216,8 +216,8 @@ already says what it is has no title.
   shows once it has run 250 ms, so an agent's quick reads never flash; the
   recording, the export and a pack, started by the user, show at once. The
   label: a screen recording leads with a red dot and its recorded time
-  ("1:05 · 2 more"; the dot breathes while it records and is dimmed and
-  still with "Paused · 1:05" while paused), and its row names the recorded display
+  ("1:05 · 2 more"; the dot breathes while it records and is a grey pause
+  mark with "Paused · 1:05" while paused), and its row names the recorded display
   or window and holds Pause or Resume and Stop; without one, a running
   export leads with a progress ring and its percent, the rest counted after it
   ("Export 42% · 3 more"), and a pack leads the same way when no export runs

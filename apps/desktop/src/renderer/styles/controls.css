@@ -580,8 +580,9 @@
   gap: calc(8 * var(--ui-px));
 }
 
-/* The recording light: breathes while recording, dimmed and still while paused,
-   solid while starting or saving. The floating control draws the same looks. */
+/* The recording light: breathes while recording, solid while starting or
+   saving. Paused, it is a grey pause mark instead: a different shape, not a
+   dimmer light. The floating control draws the same looks. */
 .screen-recording-dot {
   flex: none;
   width: calc(8 * var(--ui-px));
@@ -595,7 +596,8 @@
 }
 
 .screen-recording-dot[data-state="paused"] {
-  opacity: 0.35;
+  border-radius: 0;
+  background: linear-gradient(90deg, var(--muted-foreground) 0 37.5%, transparent 37.5% 62.5%, var(--muted-foreground) 62.5% 100%);
 }
 
 @keyframes screen-recording-breathe {
