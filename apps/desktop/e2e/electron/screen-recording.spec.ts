@@ -44,8 +44,8 @@ test('a display recording lands in Media/ at exactly the chosen frame rate', asy
     // Displays lead the list, so the first tile is one.
     await expect(dialog.locator('.screen-recording-source').first()).toBeVisible({ timeout: 20_000 })
     await dialog.locator('.screen-recording-source').first().click()
-    // The picked source is the one previewed.
-    await expect(dialog.locator('.screen-recording-preview img')).toBeVisible()
+    // The picked source is the one previewed: its own capture, showing a picture.
+    await expect.poll(() => dialog.locator('.screen-recording-preview video').evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 15_000 }).toBeGreaterThan(0)
     // A name the file system refuses in part: the file keeps what it can.
     await dialog.getByRole('textbox', { name: 'Name' }).fill('Login flow: take 1')
     const beforeStart = Date.now()

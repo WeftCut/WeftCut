@@ -67,11 +67,10 @@ vi.mock('./windows', () => ({
 import { app, BrowserWindow } from 'electron';
 import { finishArguments, namedRecordingFileName, registerScreenRecording, screenRecordingFileName } from './screenRecording';
 
-const thumbnail = { isEmpty: () => false, toJPEG: () => Buffer.from([0xff, 0xd8]) };
 const listed = () => [
-  { id: 'window:7:0', name: 'Notes', display_id: '', thumbnail },
-  { id: 'screen:1:0', name: 'Screen 1', display_id: '1', thumbnail },
-  { id: 'screen:2:0', name: 'Screen 2', display_id: '2', thumbnail },
+  { id: 'window:7:0', name: 'Notes', display_id: '' },
+  { id: 'screen:1:0', name: 'Screen 1', display_id: '1' },
+  { id: 'screen:2:0', name: 'Screen 2', display_id: '2' },
 ];
 const event = (win: BrowserWindow) => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
 const invoke = (channel: string, win: BrowserWindow, ...data: unknown[]) => mock.handlers.get(channel)!(event(win), ...data);
@@ -144,6 +143,11 @@ describe('the source list', () => {
     expect(reply.sources[1]).toMatchObject({ kind: 'display', width: 2000, height: 1400 });
     expect(reply.sources[2]).toMatchObject({ kind: 'window', name: 'Notes' });
   });
+  // A thumbnail request captures every window, and one that cannot be captured holds the whole list.
+  it('asks for names only: no source is captured to be listed', async () => {
+    await invoke('screenRecording:sources', owner);
+    expect(mock.sources).toHaveBeenCalledWith({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } });
+  });
   // macOS says "denied" before it was ever asked; only the request brings its prompt.
   it('is asked for on macOS even while access reads as denied, and a refusal names the permission', async () => {
     onPlatform('darwin');
@@ -178,6 +182,36 @@ describe('the display-capture grant', () => {
   });
   it('gives nothing when the armed source is gone', async () => {
     await begin('one', 'window:99:0');
+    expect(await request(owner.webContents.mainFrame)).toEqual({});
+  });
+  it('gives the prompt\'s preview its one listed source, once', async () => {
+    await invoke('screenRecording:sources', owner);
+    expect(await invoke('screenRecording:preview', owner, 'window:7:0')).toBe(true);
+    expect(await request({})).toEqual({});
+    expect((await request(owner.webContents.mainFrame)).video?.id).toBe('window:7:0');
+    expect(await request(owner.webContents.mainFrame)).toEqual({});
+  });
+  it('previews only a source of the list the window was given', async () => {
+    // Nothing was listed yet.
+    expect(await invoke('screenRecording:preview', owner, 'window:7:0')).toBe(false);
+    await invoke('screenRecording:sources', owner);
+    expect(await invoke('screenRecording:preview', owner, 'window:99:0')).toBe(false);
+    expect(await invoke('screenRecording:preview', owner, 7)).toBe(false);
+    expect(await request(owner.webContents.mainFrame)).toEqual({});
+  });
+  it('previews for no window but the user\'s own, and not while a recording runs', async () => {
+    await invoke('screenRecording:sources', owner);
+    const other = new BrowserWindow();
+    mock.windows.splice(mock.windows.indexOf(other), 1);
+    expect(await mock.handlers.get('screenRecording:preview')!(event(other), 'window:7:0')).toBe(false);
+    await begin('one');
+    expect(await invoke('screenRecording:preview', owner, 'window:7:0')).toBe(false);
+  });
+  it('drops an unused preview when a recording is armed: the next request is the recording\'s', async () => {
+    await invoke('screenRecording:sources', owner);
+    await invoke('screenRecording:preview', owner, 'window:7:0');
+    await begin('one', 'screen:2:0');
+    expect((await request(owner.webContents.mainFrame)).video?.id).toBe('screen:2:0');
     expect(await request(owner.webContents.mainFrame)).toEqual({});
   });
 });

@@ -67,6 +67,18 @@ everywhere.
   Electron with access granted read `denied` when started from an ssh session
   and listed its sources when started through LaunchServices (`open -a`). A
   test on a Mac has to start the app that way.
+- **On Windows one uncapturable window spoils every thumbnail.**
+  `desktopCapturer.getSources` with a thumbnail size captures each window
+  before it answers. With a 1×1 window on the desktop whose display affinity
+  is `WDA_EXCLUDEFROMCAPTURE` (a remote-desktop tool keeps one while a session
+  is connected), the call took 5.5 s instead of 0.6 s and every other
+  application's window came back with an empty thumbnail; Chromium logged
+  "Both PrintWindow() and BitBlt() failed" and "Timed out after waiting 5000
+  ms for the first frame". The same call with a zero thumbnail size took
+  0.4 s, and a capture of any one of those windows still worked. So the
+  prompt lists names only and previews the picked source with a capture of
+  its own. On macOS the listing took under 0.1 s either way, and without
+  access it was rejected the same with and without thumbnails.
 - **The fragmented file imports without a frame count** (`nb_frames` absent);
   the remuxed file reports it.
 

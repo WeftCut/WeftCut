@@ -119,6 +119,7 @@ const api: WeftcutApi = {
   },
   screenRecording: {
     sources: () => ipcRenderer.invoke('screenRecording:sources'),
+    preview: sourceId => ipcRenderer.invoke('screenRecording:preview', sourceId),
     begin: request => ipcRenderer.invoke('screenRecording:begin', request),
     started: id => ipcRenderer.invoke('screenRecording:started', id),
     append: (id, data) => ipcRenderer.invoke('screenRecording:append', id, data),

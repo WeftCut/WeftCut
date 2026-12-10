@@ -50,8 +50,6 @@ export interface ScreenRecordingSource {
   id: string;
   kind: 'display' | 'window';
   name: string;
-  /** The prompt's preview as a JPEG data URL, empty when the system gave none. */
-  thumbnail: string;
   /** Device pixels; displays only. */
   width?: number;
   height?: number;
@@ -149,7 +147,10 @@ export type ScreenRecordingFinishReply =
   | { kind: 'error'; reason: ScreenRecordingError; detail: string; kept: string | null };
 
 export interface ScreenRecordingApi {
+  /** Names only; the prompt previews the picked source through `preview`. */
   sources(): Promise<ScreenRecordingSourcesReply>;
+  /** Allows this window's next display capture request, for `sourceId` of the last list only: the prompt's preview. False when refused. */
+  preview(sourceId: string): Promise<boolean>;
   /** Opens the staging file and allows this window's next display capture request, for `sourceId` only. */
   begin(request: ScreenRecordingBegin): Promise<ScreenRecordingBeginReply>;
   /** The capture delivered its first picture; main minimizes the window if asked to. */

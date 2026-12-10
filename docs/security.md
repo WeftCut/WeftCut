@@ -36,8 +36,9 @@ owning WebContents and main frame. Captures are never persisted.
 The editor's session answers display-capture requests itself
 (`main/screenRecording.ts`): a request gets a source only while main holds an
 armed screen recording, only from that window's top frame, only once, and only
-the source the user chose in the dialog. Every other request, from any frame
-at any time, gets nothing. The page names a source id; main looks the source
+the source the user chose in the dialog. The dialog's preview is armed the
+same way, for one source of the list main last gave that window, once per
+pick. Every other request, from any frame at any time, gets nothing. The page names a source id; main looks the source
 up again and never takes a stream description from the page. Recorded bytes
 go to one temp file main opened and then into the project's `Media/`.
 

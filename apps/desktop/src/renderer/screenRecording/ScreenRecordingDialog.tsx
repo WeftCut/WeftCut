@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
@@ -14,6 +14,7 @@ import {
   type ScreenRecordingSourcesReply,
 } from "../../shared/screenRecording";
 import { stopShortcutLabel } from "./labels";
+import { SourcePreview } from "./SourcePreview";
 import {
   beginScreenRecording,
   closeScreenRecordingPrompt,
@@ -35,13 +36,16 @@ export function ScreenRecordingDialog() {
 
 /// The source list is read at each opening: windows come and go, and it is
 /// where a missing permission shows. Sources are a list of names with one
-/// preview, the picked one's, so a desktop full of windows stays readable.
+/// preview, the picked one's, so a desktop full of windows stays readable and
+/// only the picked source is captured.
 function Choose() {
   const { t } = useTranslation();
   const settings = useScreenRecordingSettings();
   const [reply, setReply] = useState<ScreenRecordingSourcesReply | null>(null);
   const [picked, setPicked] = useState("");
   const [name, setName] = useState("");
+  const [starting, setStarting] = useState(false);
+  const previewGate = useRef(Promise.resolve());
 
   useEffect(() => {
     let live = true;
@@ -61,8 +65,11 @@ function Choose() {
   const source = sources.find((candidate) => candidate.id === picked);
   const canStart = reply?.kind === "system-picker" || (reply?.kind === "sources" && source !== undefined);
   const start = (): void => {
-    if (!canStart) return;
-    beginScreenRecording({ sourceId: source?.id ?? null, sourceName: source?.name ?? null, name });
+    if (!canStart || starting) return;
+    const choice = { sourceId: source?.id ?? null, sourceName: source?.name ?? null, name };
+    // The preview closes first: its capture request must be answered before the recording makes its own.
+    setStarting(true);
+    void previewGate.current.then(() => beginScreenRecording(choice));
   };
   const openSettings = (): void => {
     closeScreenRecordingPrompt();
@@ -112,9 +119,7 @@ function Choose() {
             {group("window")}
           </RadioGroup>
           <div className="screen-recording-preview">
-            {source && source.thumbnail !== ""
-              ? <img src={source.thumbnail} alt="" draggable={false} />
-              : <span>{t("screen_recording.preview_none")}</span>}
+            {source && !starting && <SourcePreview key={source.id} sourceId={source.id} gate={previewGate} />}
           </div>
         </div>
       )}
@@ -152,7 +157,7 @@ function Choose() {
         <Button size="lg" onClick={closeScreenRecordingPrompt}>
           {t("screen_recording.cancel")}
         </Button>
-        <Button variant="default" size="lg" disabled={!canStart} onClick={start}>
+        <Button variant="default" size="lg" disabled={!canStart || starting} onClick={start}>
           {t("screen_recording.start")}
         </Button>
       </footer>

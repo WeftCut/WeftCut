@@ -1,0 +1,69 @@
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { useTranslation } from "react-i18next";
+
+// Small and slow: the preview fills a corner of the prompt.
+const PREVIEW_CONSTRAINTS: MediaTrackConstraints = { height: { max: 360 }, frameRate: { max: 10 } };
+/// Arrow keys run through the list; only the source they rest on is captured.
+const SETTLE_MS = 150;
+/// A source that has shown nothing by now (a minimized window) is said to have no preview.
+const FIRST_PICTURE_MS = 3000;
+
+/// The picked source, live: a capture of that one source, opened when it is
+/// picked and closed when another is. Mounted per source (`key`), so each
+/// mount opens one capture. `gate` puts the captures of one prompt in a row:
+/// main answers one capture request per window at a time.
+export function SourcePreview({ sourceId, gate }: { sourceId: string; gate: RefObject<Promise<void>> }) {
+  const { t } = useTranslation();
+  const video = useRef<HTMLVideoElement>(null);
+  const [shown, setShown] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    const element = video.current;
+    let live = true;
+    let stream: MediaStream | null = null;
+    const open = async (): Promise<void> => {
+      if (!live) return;
+      try {
+        if (!(await window.api.screenRecording.preview(sourceId))) throw new Error("preview refused");
+        // Asked even if another source was picked meanwhile: the request uses up what main just allowed.
+        const opened = await navigator.mediaDevices.getDisplayMedia({ video: PREVIEW_CONSTRAINTS, audio: false });
+        if (!live) {
+          for (const track of opened.getTracks()) track.stop();
+          return;
+        }
+        stream = opened;
+        if (element) element.srcObject = opened;
+      } catch {
+        if (live) setShown(false);
+      }
+    };
+    const settle = window.setTimeout(() => {
+      gate.current = gate.current.then(open);
+    }, SETTLE_MS);
+    const late = window.setTimeout(() => setShown((now) => now ?? false), SETTLE_MS + FIRST_PICTURE_MS);
+    return () => {
+      live = false;
+      window.clearTimeout(settle);
+      window.clearTimeout(late);
+      if (stream) for (const track of stream.getTracks()) track.stop();
+      if (element) element.srcObject = null;
+    };
+  }, [sourceId, gate]);
+
+  return (
+    <>
+      <video
+        ref={video}
+        muted
+        autoPlay
+        playsInline
+        disablePictureInPicture
+        tabIndex={-1}
+        aria-hidden="true"
+        hidden={shown === false}
+        onPlaying={() => setShown(true)}
+      />
+      {shown === false && <span>{t("screen_recording.preview_none")}</span>}
+    </>
+  );
+}

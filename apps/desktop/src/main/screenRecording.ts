@@ -69,8 +69,6 @@ interface Control {
   clock: ScreenRecordingClock | null;
 }
 
-/** The prompt's preview of each source, at twice its drawn size for dense displays. */
-const PREVIEW = { width: 640, height: 360 };
 /** macOS answers a source request only after the user decides its permission prompt. */
 const SOURCES_TIMEOUT_MS = 8000;
 /** The floating control at UI scale 1 (wider when it names its source), and its gap to the bottom of the work area. */
@@ -117,6 +115,8 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
   let current: Recording | null = null;
   /** The last source list: each source's name, and the display behind a display source. */
   const listedSources = new Map<string, { name: string; display: number | null }>();
+  /** The prompt's preview: the one source the page's next capture request may have. */
+  let preview: { sender: WebContents; sourceId: string } | null = null;
 
   const owned = (e: IpcMainInvokeEvent): BrowserWindow | null => {
     const owner = BrowserWindow.fromWebContents(e.sender);
@@ -125,11 +125,16 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
   const mine = (e: IpcMainInvokeEvent, id: unknown): Recording | null =>
     current && current.id === id && current.sender === e.sender && e.senderFrame === e.sender.mainFrame ? current : null;
 
-  const listSources = async (types: Array<'screen' | 'window'>, thumbnails: boolean): Promise<Electron.DesktopCapturerSource[]> => {
+  // Names only. For thumbnails Chromium captures every window before it
+  // answers, and on Windows one window excluded from capture holds that answer
+  // 5 s and leaves every other window without a picture
+  // (docs/notes/screen-recording-capture-2026-12-10.md). The prompt previews
+  // the picked source through a capture of its own instead.
+  const listSources = async (): Promise<Electron.DesktopCapturerSource[]> => {
     let timer: NodeJS.Timeout | undefined;
     try {
       return await Promise.race([
-        desktopCapturer.getSources({ types, thumbnailSize: thumbnails ? PREVIEW : { width: 0, height: 0 } }),
+        desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } }),
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('source list timed out')), SOURCES_TIMEOUT_MS); }),
       ]);
     } finally {
@@ -137,21 +142,29 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     }
   };
 
-  // The editor's session grants display capture to nothing but the recording
-  // main has armed: the armed window's top frame, once, for the armed source.
+  // The editor's session grants display capture to nothing but what main has
+  // armed: the armed window's top frame, once, for the armed source. That is a
+  // recording, or the prompt's preview of one listed source.
   deps.session().setDisplayMediaRequestHandler((request, callback) => {
     const recording = current;
-    const grant = recording?.grant;
-    if (!recording || !grant || recording.sender.isDestroyed() || request.frame !== recording.sender.mainFrame) {
+    let grant: { sourceId: string | null } | null = null;
+    if (recording?.grant && !recording.sender.isDestroyed() && request.frame === recording.sender.mainFrame) {
+      grant = recording.grant;
+      recording.grant = null;
+    } else if (preview && !preview.sender.isDestroyed() && request.frame === preview.sender.mainFrame) {
+      grant = { sourceId: preview.sourceId };
+      preview = null;
+    }
+    if (!grant) {
       callback({});
       return;
     }
-    recording.grant = null;
+    const granted = grant;
     void (async () => {
       try {
-        const sources = await listSources(['screen', 'window'], false);
+        const sources = await listSources();
         // Under Wayland the system dialog has already picked: one source comes back.
-        const source = grant.sourceId === null ? sources[0] : sources.find(s => s.id === grant.sourceId);
+        const source = granted.sourceId === null ? sources[0] : sources.find(s => s.id === granted.sourceId);
         callback(source ? { video: source } : {});
       } catch (error) {
         deps.log(`[screen-recording] capture request failed: ${String(error).slice(0, 256)}`);
@@ -248,7 +261,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
       // Asked even when macOS reports the access denied: it reports that before
       // it was ever asked too, and only a request makes it show its prompt and
       // list the app in its privacy settings.
-      listed = await listSources(['screen', 'window'], true);
+      listed = await listSources();
     } catch {
       // Without access macOS refuses the request, or holds it while its prompt is open.
       const denied = process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') !== 'granted';
@@ -258,14 +271,13 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     const here = screen.getDisplayMatching(owner.getBounds()).id;
     const sources: ScreenRecordingSource[] = [];
     listedSources.clear();
+    preview = null;
     for (const source of listed) {
-      // JPEG: a list of thirty windows as PNG is tens of megabytes across the bridge.
-      const thumbnail = source.thumbnail.isEmpty() ? '' : `data:image/jpeg;base64,${source.thumbnail.toJPEG(80).toString('base64')}`;
       if (source.id.startsWith('screen:')) {
         const display = displays.find(d => String(d.id) === source.display_id) ?? (displays.length === 1 ? displays[0] : undefined);
         listedSources.set(source.id, { name: source.name, display: display?.id ?? null });
         sources.push({
-          id: source.id, kind: 'display', name: source.name, thumbnail,
+          id: source.id, kind: 'display', name: source.name,
           ...(display ? {
             width: Math.round(display.size.width * display.scaleFactor),
             height: Math.round(display.size.height * display.scaleFactor),
@@ -274,12 +286,20 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
         });
       } else {
         listedSources.set(source.id, { name: source.name, display: null });
-        sources.push({ id: source.id, kind: 'window', name: source.name, thumbnail });
+        sources.push({ id: source.id, kind: 'window', name: source.name });
       }
     }
     // The display the editor is on leads; windows follow the displays.
     sources.sort((a, b) => Number(b.kind === 'display') - Number(a.kind === 'display') || Number(!!b.current) - Number(!!a.current));
     return { kind: 'sources', sources };
+  });
+
+  // Arms the prompt's preview: this window's next capture request gets
+  // `sourceId`, a source of the list it was just given, and nothing else.
+  ipcMain.handle('screenRecording:preview', (e, sourceId: unknown): boolean => {
+    if (!owned(e) || current || typeof sourceId !== 'string' || !listedSources.has(sourceId)) return false;
+    preview = { sender: e.sender, sourceId };
+    return true;
   });
 
   ipcMain.handle('screenRecording:begin', async (e, request: ScreenRecordingBegin): Promise<ScreenRecordingBeginReply> => {
@@ -315,6 +335,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
         : null,
     };
     current = recording;
+    preview = null;
     const gone = (): void => { if (current === recording && !recording.finishing) void discard(recording); };
     owner.once('closed', gone);
     e.sender.once('render-process-gone', gone);
