@@ -33,6 +33,14 @@ needs inline, eval and websockets.
 session's frozen screenshot and reports ready/hover/finish; main validates the
 owning WebContents and main frame. Captures are never persisted.
 
+The editor's session answers display-capture requests itself
+(`main/screenRecording.ts`): a request gets a source only while main holds an
+armed screen recording, only from that window's top frame, only once, and only
+the source the user chose in the dialog. Every other request, from any frame
+at any time, gets nothing. The page names a source id; main looks the source
+up again and never takes a stream description from the page. Recorded bytes
+go to one temp file main opened and then into the project's `Media/`.
+
 ## Motif documents
 
 A Motif is untrusted, user- or agent-authored web content that the app runs to

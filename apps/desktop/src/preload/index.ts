@@ -117,6 +117,19 @@ const api: WeftcutApi = {
       return () => ipcRenderer.removeListener('colorpick:hover', listener)
     },
   },
+  screenRecording: {
+    sources: () => ipcRenderer.invoke('screenRecording:sources'),
+    begin: request => ipcRenderer.invoke('screenRecording:begin', request),
+    started: id => ipcRenderer.invoke('screenRecording:started', id),
+    append: (id, data) => ipcRenderer.invoke('screenRecording:append', id, data),
+    finish: id => ipcRenderer.invoke('screenRecording:finish', id),
+    cancel: id => ipcRenderer.invoke('screenRecording:cancel', id),
+    onStopRequested: callback => {
+      const listener = (_e: Electron.IpcRendererEvent, id: string): void => callback(id)
+      ipcRenderer.on('screenRecording:stop-requested', listener)
+      return () => ipcRenderer.removeListener('screenRecording:stop-requested', listener)
+    },
+  },
   backend: {
     invoke(channel: string, args?: unknown): Promise<unknown> {
       return ipcRenderer.invoke('backend:invoke', { channel, args })

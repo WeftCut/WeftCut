@@ -846,6 +846,14 @@ A saved experimental workload recommendation with its provenance. Saving does
 not apply it. See [performance-settings.md](docs/performance-settings.md).
 _Avoid_: hardware capacity, optimal configuration, certification
 
+## Screen recording
+
+**Screen recording**:
+A video the app records from one display or one window and adds to the open
+project as media. It is ordinary media afterwards: nothing marks it as
+recorded. UI word: Record Screen / 录屏. See [ADR 0194](docs/adr/0194-a-screen-recording-is-constant-frame-rate-by-construction.md).
+_Avoid_: capture, screen capture (capture is a Motif's frames being rendered)
+
 ## Layout themes
 
 **Layout theme**:

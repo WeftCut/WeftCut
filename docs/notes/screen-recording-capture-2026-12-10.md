@@ -1,0 +1,69 @@
+# Screen capture into WebCodecs: what the capturer delivers and what a slot pump makes of it
+
+Probe, 2026-12-10. Question: can `getDisplayMedia` + WebCodecs + mediabunny
+produce a constant-frame-rate MP4 on every platform, including while the
+recording window is minimized? **Answer:** yes, when frame times come from a
+slot clock and not from the capturer. Passing capture timestamps through fails
+everywhere.
+
+## Probe and environment
+
+- Electron 44.11.3 (Chromium 152), mediabunny 1.65.2, ffmpeg 8.1. A standalone
+  Electron app: `desktopCapturer` source → `getDisplayMedia` →
+  `MediaStreamTrackProcessor` read in a Worker → H.264 High `VideoEncoder` →
+  fragmented MP4 → `ffmpeg -c copy +faststart`.
+- Two pumps. **Slot:** a picture takes the nearest slot of the chosen rate, an
+  empty slot repeats the previous picture, a Worker `setInterval` settles
+  overdue slots. **Passthrough:** each picture is encoded at its capture time.
+- Every file was checked with ffprobe before and after the remux: frame count
+  against `duration × rate` (±1), distinct packet spacings, `r_frame_rate`
+  against `avg_frame_rate`, three seeks.
+- Hosts: Windows 11 (i5-13400, RTX 3050, 1920×1080 at 110 %), macOS (M1, 8 GB,
+  2560×1600), Linux X11 (2 cores, no GPU encoder, 1920×1080). "Motion" is a
+  full-window animation; "4K" is a canvas stream, since no host has a 4K
+  display.
+
+## Result
+
+| Case | Windows | macOS | Linux |
+|---|---|---|---|
+| Display, 30 fps, idle, 10–60 s | CFR | CFR | CFR |
+| Display, 60 fps, motion, 60 s | CFR | CFR | CFR |
+| Display, 30 fps, window minimized, 400 s | CFR, 12 000 frames | CFR, 12 000 frames | CFR, 12 001 frames |
+| Window source, 30 fps | CFR | CFR | CFR |
+| Window resized while recording | CFR; frames change size | CFR; frames change size | not run |
+| Display scaled to 720p, 60 fps | CFR | CFR | CFR |
+| 4K, 30 fps | CFR, hardware and software | CFR | not run |
+| 4K, 60 fps | CFR; about 5 % of pictures skipped (software) | CFR; 521 of 615 pictures skipped | not run |
+| Passthrough, 30 fps | `355/12`, 275 spacings | `117/4`, 51 spacings | `60000/1001`, 175 spacings |
+
+"CFR" means every check passed: one packet spacing and `r_frame_rate` =
+`avg_frame_rate` = the chosen rate.
+
+## Facts worth keeping
+
+- **The capturer is change-driven.** An idle display gave 39 pictures in 10 s
+  on Windows and about one a second on macOS (430 in 400 s); Linux X11
+  delivers near the requested rate. `frameRate` in the constraints is a
+  ceiling, not a clock.
+- **A Worker timer is not throttled when the window is minimized or hidden.**
+  The longest gap between ticks in the 400 s runs was 44–60 ms across the
+  three hosts (`backgroundThrottling` left on).
+- **Hardware H.264 has size limits `isConfigSupported` reports.** The Windows
+  host accepts hardware at 4K30 and refuses it at 1440p60 and 4K60; encoding
+  on a refused configuration closes the codec.
+- **A resized window changes the frame size mid-stream.** The encoder scales
+  such a frame to the configured size, which stretches it; fit it first.
+- **Colour tags differ by source.** Display captures on Windows and Linux are
+  I420 tagged BT.601 limited; window captures and every macOS capture are
+  BT.709 limited. The tags reach the file unchanged.
+- **With Screen Recording access denied, `desktopCapturer.getSources` did not
+  return on macOS**; it answered once access was granted.
+- **The fragmented file imports without a frame count** (`nb_frames` absent);
+  the remuxed file reports it.
+
+## Not covered
+
+Wayland (the portal picks the source), multi-display hosts, HDR displays, a
+real 4K display, and a hardware encoder that fails after `isConfigSupported`
+accepted it.

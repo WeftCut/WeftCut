@@ -1,0 +1,129 @@
+// Screen recording contract between the editor window and main. One recording
+// at a time; main owns the source list, the one capture grant and the file.
+
+export type ScreenRecordingFps = 30 | 60;
+/** Tallest output; a smaller source keeps its size. */
+export type ScreenRecordingSize = 'source' | '1080p' | '720p';
+export type ScreenRecordingQuality = 'low' | 'medium' | 'high';
+
+export interface ScreenRecordingSettings {
+  fps: ScreenRecordingFps;
+  size: ScreenRecordingSize;
+  quality: ScreenRecordingQuality;
+  /** Minimize the editor window while a display is recorded. */
+  minimize: boolean;
+}
+
+export const DEFAULT_SCREEN_RECORDING_SETTINGS: ScreenRecordingSettings = {
+  fps: 30,
+  size: 'source',
+  quality: 'medium',
+  minimize: true,
+};
+
+export interface ScreenRecordingSource {
+  id: string;
+  kind: 'display' | 'window';
+  name: string;
+  /** PNG data URL, empty when the system gave none. */
+  thumbnail: string;
+  /** Device pixels; displays only. */
+  width?: number;
+  height?: number;
+  /** The display the editor window is on. */
+  current?: boolean;
+}
+
+export type ScreenRecordingError =
+  /** The system refuses screen capture until the user allows it. */
+  | 'permission'
+  /** The source list or the capture could not be read. */
+  | 'capture'
+  /** No project folder to keep the file in. */
+  | 'no-project'
+  /** Another recording is running. */
+  | 'busy'
+  /** The staging file could not be written or finished. */
+  | 'file';
+
+export type ScreenRecordingSourcesReply =
+  | { kind: 'sources'; sources: ScreenRecordingSource[] }
+  /** The system's own dialog picks the source when recording starts (Wayland). */
+  | { kind: 'system-picker' }
+  | { kind: 'error'; reason: ScreenRecordingError };
+
+export interface ScreenRecordingBegin {
+  id: string;
+  /** Null where the system picks. */
+  sourceId: string | null;
+  minimize: boolean;
+}
+
+export type ScreenRecordingBeginReply =
+  | { kind: 'armed'; stopShortcut: string | null }
+  | { kind: 'error'; reason: ScreenRecordingError };
+
+export type ScreenRecordingFinishReply =
+  /** The finished file, inside the project's Media/ folder. */
+  | { kind: 'file'; path: string }
+  | { kind: 'error'; reason: ScreenRecordingError; detail: string; kept: string | null };
+
+export interface ScreenRecordingApi {
+  sources(): Promise<ScreenRecordingSourcesReply>;
+  /** Opens the staging file and allows this window's next display capture request, for `sourceId` only. */
+  begin(request: ScreenRecordingBegin): Promise<ScreenRecordingBeginReply>;
+  /** The capture delivered its first picture; main minimizes the window if asked to. */
+  started(id: string): Promise<void>;
+  /** Appends the next slice of the recording; resolves once it is on disk. */
+  append(id: string, data: Uint8Array): Promise<void>;
+  /** Turns the staging file into a seekable MP4 in Media/. */
+  finish(id: string): Promise<ScreenRecordingFinishReply>;
+  /** Drops the recording and its staging file. */
+  cancel(id: string): Promise<void>;
+  /** The stop shortcut was pressed while recording `id`. */
+  onStopRequested(callback: (id: string) => void): () => void;
+}
+
+/** Stops a recording from any application while one runs. */
+export const SCREEN_RECORDING_STOP_SHORTCUT = 'CommandOrControl+Shift+F9';
+
+/** Bits per pixel per frame for each quality. */
+export const SCREEN_RECORDING_BITS_PER_PIXEL: Record<ScreenRecordingQuality, number> = {
+  low: 0.05,
+  medium: 0.1,
+  high: 0.15,
+};
+
+export const SCREEN_RECORDING_MAX_HEIGHT: Record<ScreenRecordingSize, number | null> = {
+  source: null,
+  '1080p': 1080,
+  '720p': 720,
+};
+
+/** Frames the encoder may hold unencoded before new pictures are skipped. */
+export const SCREEN_RECORDING_MAX_ENCODE_QUEUE = 8;
+
+/** A recording seeks to within this many seconds without decoding from its start. */
+export const SCREEN_RECORDING_KEYFRAME_SECONDS = 2;
+
+/** What a finished recording reports about itself (status log, ADR 0156). */
+export interface ScreenRecordingStats {
+  width: number;
+  height: number;
+  fps: ScreenRecordingFps;
+  codec: string;
+  /** The encoder kind asked for; Chromium names no encoder. */
+  encoder: 'hardware' | 'software';
+  /** Frames in the file. */
+  frames: number;
+  /** Frames that show a newly captured picture. */
+  pictures: number;
+  /** Frames that repeat the picture before them: the screen did not change, or a picture was skipped. */
+  repeated: number;
+  /** Pictures skipped because the encoder was behind. */
+  skipped: number;
+  /** Pictures that arrived inside a slot another already held. */
+  merged: number;
+  /** Pictures of another size than the first, fitted into the frame. */
+  fitted: number;
+}

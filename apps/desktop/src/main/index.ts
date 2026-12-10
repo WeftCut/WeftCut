@@ -20,7 +20,7 @@ import { createMacDecodeProbe } from './macDecodeProbe.js'
 import { Readable } from 'node:stream'
 import { createRequire } from 'node:module'
 import { execFile } from 'node:child_process'
-import { app, autoUpdater, BrowserWindow, dialog, ipcMain, MessageChannelMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, screen, shell, utilityProcess } from 'electron'
+import { app, autoUpdater, BrowserWindow, dialog, ipcMain, MessageChannelMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, screen, session, shell, utilityProcess } from 'electron'
 import { createHash } from 'node:crypto'
 import { MotifCovers } from './motif/covers.js'
 import { BITMAP_CANVAS_RUNTIME_SOURCE } from './motif/bitmapCanvasRuntime.js'
@@ -67,6 +67,7 @@ import { builtinAssetDir } from './motif/builtinAssets.js'
 import { createSecondary, actOnSecondary, secondaryExists, hardenWindow, restoreGeometry, rememberGeometry, quitWithEditor } from './windows.js'
 import { QUIT_SAVE_CHOICES, quitSaveDialog, settleQuitSave } from './quitSave.js'
 import { registerScreenPick } from './screenPick.js'
+import { registerScreenRecording } from './screenRecording.js'
 import type { SecondaryWinOpts } from './windowConfig.js'
 import { taskbarProgressArgs } from './taskbarProgress.js'
 import { shouldClearApplicationMenu } from './inputPolicy.js'
@@ -2363,6 +2364,15 @@ void app.whenReady().then(async () => {
     return img.toPNG()
   })
   registerScreenPick(() => layoutTheme)
+  registerScreenRecording({
+    session: () => session.defaultSession,
+    projectDir: async () => JSON.parse(await backend!.invoke('workspace_dir', '{}')) as string | null,
+    ffmpeg: () => (fs.existsSync(ffmpegBin) ? ffmpegBin : 'ffmpeg'),
+    guard: guardProcess,
+    release: releaseProcess,
+    log: line => console.warn(line),
+    now: () => new Date(),
+  })
   // Explicit focus requests act on the caller's own window.
   ipcMain.handle('window:focus', (e) => ctlWin(e)?.focus())
   ipcMain.handle('path:documentDir', () => app.getPath('documents'))

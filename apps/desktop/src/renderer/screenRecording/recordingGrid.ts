@@ -1,0 +1,55 @@
+// Slot assignment for a screen recording: frames arrive when the screen
+// changes, the file holds exactly one frame per slot of its frame rate. The
+// recorder Worker encodes what this decides; frame times come from `frames.ts`.
+
+/** Slots `first..last`, both included. */
+export type SlotRange = readonly [first: number, last: number];
+
+export interface GridArrival {
+  /** Slots before this frame's that show the frame before it; null when none. */
+  repeat: SlotRange | null;
+  /** This frame's slot; null when a frame already holds the slot nearest its arrival. */
+  slot: number | null;
+}
+
+export class RecordingGrid {
+  private readonly periodMs: number;
+  private startMs: number | null = null;
+  private last = -1;
+
+  constructor(fpsNum: number, fpsDen: number) {
+    this.periodMs = (1000 * fpsDen) / fpsNum;
+  }
+
+  /** Slots claimed so far: the recording's frame count. */
+  get slots(): number {
+    return this.last + 1;
+  }
+
+  /** A frame arrived at `tMs`. The first arrival is slot 0. */
+  arrive(tMs: number): GridArrival {
+    this.startMs ??= tMs;
+    const slot = Math.round((tMs - this.startMs) / this.periodMs);
+    if (slot <= this.last) return { repeat: null, slot: null };
+    const repeat = this.claimThrough(slot - 1);
+    this.last = slot;
+    return { repeat, slot };
+  }
+
+  /**
+   * No frame arrived by `tMs`: the slots that now show the last frame. Stops
+   * short of any slot a frame arriving at `tMs` or later would still take, so
+   * a late tick never costs a picture its slot.
+   */
+  settle(tMs: number): SlotRange | null {
+    if (this.startMs === null) return null;
+    return this.claimThrough(Math.ceil((tMs - this.startMs) / this.periodMs - 0.5) - 1);
+  }
+
+  private claimThrough(slot: number): SlotRange | null {
+    if (slot <= this.last) return null;
+    const range: SlotRange = [this.last + 1, slot];
+    this.last = slot;
+    return range;
+  }
+}
