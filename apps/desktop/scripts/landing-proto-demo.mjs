@@ -1,4 +1,4 @@
-// PROTOTYPE — throwaway, see `src/renderer/agent/landingProto.ts`.
+// PROTOTYPE — throwaway, see `src/renderer/agent/landingStore.ts`.
 //
 // Plays the agent for the landing-signal prototype: connects to a running app
 // (started with --remote-debugging-port) as an MCP client named "Claude Code"

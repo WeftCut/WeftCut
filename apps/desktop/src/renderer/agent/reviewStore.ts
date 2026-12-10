@@ -22,7 +22,7 @@ import { useAgentActivity } from './activityStore'
 import type { AgentActivity } from '../../shared/agent-activity'
 import { changeWordsContext, type ChangeFrame, type ChangeWordsContext, type Translate } from './changeWords'
 import { rangeLine } from './rangeWords'
-import { wireLanding } from './landingProto'
+import { wireLanding } from './landingStore'
 import { buildReviewHighlight, changeWeights, EMPTY_HIGHLIGHT, rangeMarks, type ReviewClipMark, type ReviewWeight, type ReviewCut, type ReviewGhost, type ReviewMarkerGhost, type ReviewHighlight, type ReviewRangeMark } from './reviewHighlight'
 
 /** One activity row's own changes (spec Part B, per-activity highlight):

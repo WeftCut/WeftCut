@@ -7,7 +7,7 @@ import type { ReviewRangeMark } from "../agent/reviewHighlight";
 import { useReviewLaneExists } from "../agent/tackModel";
 import { uiScaled, useUiScale } from "../settings/layoutTheme";
 import { parseEntityKey, rangeSync } from "../../shared/review";
-import { useLanding } from "../agent/landingProto";
+import { useLanding } from "../agent/landingStore";
 
 /// The narrowest desync range, in baseline px, that still holds its ⇄ beside
 /// the onset tick; a narrower one keeps the tick alone.

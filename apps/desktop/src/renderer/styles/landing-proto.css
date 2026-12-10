@@ -1,4 +1,4 @@
-/* PROTOTYPE — throwaway, see `agent/landingProto.ts`. The entrance a review
+/* PROTOTYPE — throwaway, see `agent/landingStore.ts`. The entrance a review
    clip mark plays when an agent's edit lands on its clip, in three variants,
    the ruler-edge chip, and the prototype's own bar. Every entrance ends on
    the mark's resting look, so dropping `data-landed` changes nothing. */

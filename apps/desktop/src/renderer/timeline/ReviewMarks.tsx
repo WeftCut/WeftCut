@@ -14,7 +14,7 @@ import {
   useTrackReviewGhosts,
 } from "../agent/reviewStore";
 import type { ReviewCut } from "../agent/reviewHighlight";
-import { useLanding, useLayerLanded } from "../agent/landingProto";
+import { useLanding, useLayerLanded } from "../agent/landingStore";
 import {
   useCompositionFocusWashes,
   useGhostFocus,

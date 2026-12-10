@@ -1,4 +1,4 @@
-// PROTOTYPE — throwaway, see `landingProto.ts`. The ruler-edge chip and the
+// PROTOTYPE — throwaway, see `landingStore.ts`. The ruler-edge chip and the
 // bar that switches variants; the bar is not part of the design under review.
 import { useEffect } from "react";
 
@@ -9,7 +9,7 @@ import type { EntityKey } from "../../shared/review";
 import { useAgentActivity } from "./activityStore";
 import {
   land, LANDING_VARIANT_NAMES, LANDING_VARIANTS, markSeen, setChipMode, setLandingVariant, useLanding,
-} from "./landingProto";
+} from "./landingStore";
 import { selectRange } from "./reviewFocus";
 import type { ReviewRangeMark } from "./reviewHighlight";
 import { selectHighlight, useCompositionChangeRanges, useRangeMarkLabel, useReview } from "./reviewStore";
