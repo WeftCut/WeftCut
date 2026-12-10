@@ -41,6 +41,7 @@ function commandIds(): Set<string> {
       toggleMarkersVisible: () => {},
       applyDefaultTransition: () => {},
       openVoiceoverDialog: () => {},
+      recordScreen: () => {},
       checkPortability: () => {},
       projectTrust: () => {},
       packProject: () => {},

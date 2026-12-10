@@ -42,6 +42,7 @@ const menu = {
   toggleMarkersVisible: () => {},
   applyDefaultTransition: () => {},
   openVoiceoverDialog: () => {},
+  recordScreen: () => {},
   checkPortability: () => {},
   projectTrust: () => {},
   packProject: () => {},

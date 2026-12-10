@@ -505,3 +505,91 @@
   font-size: var(--font-size-caption);
   white-space: nowrap;
 }
+
+/* --- Record Screen dialog --- */
+
+.screen-recording-panel {
+  width: min(var(--dialog-width-standard), calc(100vw - calc(32 * var(--ui-px))));
+}
+
+.screen-recording-sources {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(8 * var(--ui-px));
+  max-height: calc(300 * var(--ui-px));
+  overflow-y: auto;
+}
+
+.screen-recording-source {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--ui-px));
+  min-width: 0;
+  padding: calc(6 * var(--ui-px));
+  background: var(--popover);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-control);
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+}
+
+.screen-recording-source[data-checked] {
+  border-color: var(--ring);
+}
+
+.screen-recording-source:focus-visible {
+  outline: none;
+  border-color: var(--ring);
+  box-shadow: var(--focus-ring);
+}
+
+.screen-recording-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  background: var(--background);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+
+.screen-recording-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.screen-recording-source-name {
+  font-size: var(--font-size-label);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.screen-recording-source-kind {
+  font-size: var(--font-size-label);
+  color: var(--muted-foreground);
+}
+
+.screen-recording-settings {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(8 * var(--ui-px));
+}
+
+.screen-recording-status {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--ui-px));
+  margin: 0;
+  font-size: var(--font-size-title);
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.screen-recording-dot {
+  width: calc(10 * var(--ui-px));
+  height: calc(10 * var(--ui-px));
+  border-radius: 50%;
+  background: var(--destructive);
+}

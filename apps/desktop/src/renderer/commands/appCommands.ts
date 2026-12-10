@@ -147,6 +147,9 @@ export const MENU_ONLY_COMMAND_IDS = [
   // rebindable row for a key that acts on no object (`shortcuts/defs.ts` states
   // the same rule for the self-contained block below).
   "openVoiceoverDialog",
+  // Record Screen brings media in, like Import: no selection to act on, so it
+  // is menu-only for the same reason Voiceover is.
+  "recordScreen",
   // A read of the whole project, with no object to act on and no reflex
   // behind it: the File menu and the palette are its homes.
   "checkPortability",
@@ -177,6 +180,7 @@ const MENU_ONLY_LABEL_KEYS: Record<MenuOnlyCommandId, string> = {
   toggleMarkersVisible: "actions.toggle_markers_visible",
   applyDefaultTransition: "actions.apply_default_transition",
   openVoiceoverDialog: "actions.open_voiceover",
+  recordScreen: "actions.record_screen",
   checkPortability: "actions.check_portability",
   // The untrusted label; a trusted project's is `projectTrustLabelKey`'s.
   projectTrust: "actions.project_trust",

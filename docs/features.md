@@ -1306,6 +1306,41 @@ are unverified. Native Wayland has no global overlays (reported; in-app picking
 remains). Preview picks are 8-bit in the working space (no HDR/10-bit recovery)
 and cannot recover detail lost to a Quick proxy.
 
+## Screen recording
+
+**File → Record Screen…** records one display or one window into the open
+project ([ADR 0194](adr/0194-a-screen-recording-is-constant-frame-rate-by-construction.md)).
+The dialog lists displays first (the editor's own leading), then windows, each
+with a thumbnail, and three settings: Size (source size, or scaled down to
+1080p or 720p; never up), Frame rate (30 or 60) and Quality (three bitrates
+scaled to the picture size and rate). It needs an open project.
+
+Recording starts at the first captured picture. For a display source the
+editor minimizes first when *Minimize WeftCut while recording a display* is on.
+Stop from the dialog or with Ctrl/Cmd+Shift+F9 from any app; the shortcut also
+brings a minimized editor back. Discard removes what was recorded.
+
+The result is `Media/Screen Recording <date> <time>.mp4`: H.264, video only,
+at exactly the chosen rate, imported like any file. No clip is added. The
+status log row names it and carries the encoder kind and the repeated,
+skipped and fitted counts; skipped pictures make the row a warning.
+
+- A window resized during the recording is fitted into the first picture's
+  frame with black bars, not stretched.
+- A source that ends on its own (a closed window, an unplugged display) ends
+  the recording and keeps what was recorded.
+- A failure after recording keeps the staging file and names its path.
+- While it records, the dialog holds the editor: there is no editing during a
+  recording.
+
+**Limits:** no audio; one display or window per recording, never a stitched
+desktop. On Wayland the system dialog picks the source when the recording
+starts. The stop shortcut is offered only when the system let the app register
+it. Colour tags are whatever
+the capturer supplies (BT.601 for display captures on Windows and Linux).
+Verified end to end on Linux X11 only; the Windows and macOS paths ran in the
+probe build ([note](notes/screen-recording-capture-2026-12-10.md)).
+
 ## On-canvas transform (gizmo)
 
 The primary selected layer shows its footprint as a box over the preview: drag
