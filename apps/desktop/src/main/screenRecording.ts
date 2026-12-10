@@ -231,15 +231,16 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     const owner = owned(e);
     if (!owner) return { kind: 'error', reason: 'capture' };
     if (wayland()) return { kind: 'system-picker' };
-    if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') === 'denied') {
-      return { kind: 'error', reason: 'permission' };
-    }
     let listed: Electron.DesktopCapturerSource[];
     try {
+      // Asked even when macOS reports the access denied: it reports that before
+      // it was ever asked too, and only a request makes it show its prompt and
+      // list the app in its privacy settings.
       listed = await listSources(['screen', 'window'], true);
     } catch {
-      // macOS holds the answer while its permission prompt is open.
-      return { kind: 'error', reason: process.platform === 'darwin' ? 'permission' : 'capture' };
+      // Without access macOS refuses the request, or holds it while its prompt is open.
+      const denied = process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') !== 'granted';
+      return { kind: 'error', reason: denied ? 'permission' : 'capture' };
     }
     const displays = screen.getAllDisplays();
     const here = screen.getDisplayMatching(owner.getBounds()).id;

@@ -57,8 +57,12 @@ everywhere.
 - **Colour tags differ by source.** Display captures on Windows and Linux are
   I420 tagged BT.601 limited; window captures and every macOS capture are
   BT.709 limited. The tags reach the file unchanged.
-- **With Screen Recording access denied, `desktopCapturer.getSources` did not
-  return on macOS**; it answered once access was granted.
+- **Without Screen Recording access, `desktopCapturer.getSources` fails on
+  macOS in one of two ways.** While the system's prompt was open it did not
+  return, and answered once access was granted; with no prompt open it
+  rejected within milliseconds ("Failed to get sources."). In both states
+  `getMediaAccessStatus('screen')` read `denied`, so that value alone does not
+  say whether macOS was ever asked.
 - **The fragmented file imports without a frame count** (`nb_frames` absent);
   the remuxed file reports it.
 

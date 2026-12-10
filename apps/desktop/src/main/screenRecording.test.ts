@@ -137,6 +137,17 @@ describe('the source list', () => {
     expect(reply.sources[1]).toMatchObject({ kind: 'display', width: 2000, height: 1400 });
     expect(reply.sources[2]).toMatchObject({ kind: 'window', name: 'Notes' });
   });
+  // macOS says "denied" before it was ever asked; only the request brings its prompt.
+  it('is asked for on macOS even while access reads as denied, and a refusal names the permission', async () => {
+    onPlatform('darwin');
+    mock.access = 'denied';
+    mock.sources.mockRejectedValue(new Error('Failed to get sources.'));
+    expect(await invoke('screenRecording:sources', owner)).toEqual({ kind: 'error', reason: 'permission' });
+    expect(mock.sources).toHaveBeenCalled();
+    // The same failure with access granted is not a permission problem.
+    mock.access = 'granted';
+    expect(await invoke('screenRecording:sources', owner)).toEqual({ kind: 'error', reason: 'capture' });
+  });
   it('is refused to a window the user does not own', async () => {
     const other = new BrowserWindow();
     mock.windows.splice(mock.windows.indexOf(other), 1);
