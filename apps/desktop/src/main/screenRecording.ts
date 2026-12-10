@@ -40,6 +40,8 @@ export interface ScreenRecordingDependencies {
   now(): Date;
   /** The UI scale the floating control is drawn at. */
   layoutTheme(): string;
+  /** Windows: for each window handle, whether the window keeps itself out of captures. */
+  excludedFromCapture(handles: number[]): boolean[];
 }
 
 interface Recording {
@@ -266,6 +268,15 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
       // Without access macOS refuses the request, or holds it while its prompt is open.
       const denied = process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') !== 'granted';
       return { kind: 'error', reason: denied ? 'permission' : 'capture' };
+    }
+    // A window that keeps itself out of captures is no source: it records as
+    // nothing, and Chromium waits 5 s on its first picture and holds the next
+    // capture meanwhile (docs/notes/screen-recording-capture-2026-12-10.md).
+    if (process.platform === 'win32') {
+      const windows = listed.filter(source => source.id.startsWith('window:'));
+      const excluded = deps.excludedFromCapture(windows.map(source => Number(source.id.split(':')[1])));
+      const hidden = new Set(windows.filter((_source, i) => excluded[i]));
+      listed = listed.filter(source => !hidden.has(source));
     }
     const displays = screen.getAllDisplays();
     const here = screen.getDisplayMatching(owner.getBounds()).id;

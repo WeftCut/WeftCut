@@ -79,6 +79,14 @@ everywhere.
   prompt lists names only and previews the picked source with a capture of
   its own. On macOS the listing took under 0.1 s either way, and without
   access it was rejected the same with and without thumbnails.
+- **A capture of such a window holds the captures after it.** Captured by
+  itself, the excluded window gave its first picture after 5.3 s where every
+  other window took 0.3 s. Closing that capture, during the wait or after it,
+  made the next window's capture answer after 10 s or show no picture for as
+  long; a capture opened while the first was still open was not delayed. The
+  window cannot be recorded in any case, so on Windows the source list leaves
+  out every window whose display affinity is not `WDA_NONE`
+  (`native/src/window_capture.rs`).
 - **The fragmented file imports without a frame count** (`nb_frames` absent);
   the remuxed file reports it.
 

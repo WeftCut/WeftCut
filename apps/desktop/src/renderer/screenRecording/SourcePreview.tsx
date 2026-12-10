@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 const PREVIEW_CONSTRAINTS: MediaTrackConstraints = { height: { max: 360 }, frameRate: { max: 10 } };
 /// Arrow keys run through the list; only the source they rest on is captured.
 const SETTLE_MS = 150;
-/// A source that has shown nothing by now (a minimized window) is said to have no preview.
+/// A capture that has shown nothing this long after it opened is said to have no preview.
 const FIRST_PICTURE_MS = 3000;
 
 /// The picked source, live: a capture of that one source, opened when it is
@@ -21,6 +21,7 @@ export function SourcePreview({ sourceId, gate }: { sourceId: string; gate: RefO
     const element = video.current;
     let live = true;
     let stream: MediaStream | null = null;
+    let late: number | undefined;
     const open = async (): Promise<void> => {
       if (!live) return;
       try {
@@ -33,6 +34,7 @@ export function SourcePreview({ sourceId, gate }: { sourceId: string; gate: RefO
         }
         stream = opened;
         if (element) element.srcObject = opened;
+        late = window.setTimeout(() => setShown((now) => now ?? false), FIRST_PICTURE_MS);
       } catch {
         if (live) setShown(false);
       }
@@ -40,7 +42,6 @@ export function SourcePreview({ sourceId, gate }: { sourceId: string; gate: RefO
     const settle = window.setTimeout(() => {
       gate.current = gate.current.then(open);
     }, SETTLE_MS);
-    const late = window.setTimeout(() => setShown((now) => now ?? false), SETTLE_MS + FIRST_PICTURE_MS);
     return () => {
       live = false;
       window.clearTimeout(settle);

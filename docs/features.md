@@ -1317,7 +1317,8 @@ The prompt asks what to record and, optionally, what to call it. Sources are
 a list of names, displays first (the editor's own leading), then windows; the
 picked one shows live beside the list, so a desktop full of windows stays a
 short scrolling list. Only the picked source is captured: the list itself
-asks for names, never for pictures (`screenRecording/SourcePreview.tsx`). **Name** is optional: a typed name becomes the
+asks for names, never for pictures (`screenRecording/SourcePreview.tsx`). On
+Windows a window that keeps itself out of captures is not listed. **Name** is optional: a typed name becomes the
 file's name, with characters a project path refuses rewritten and a taken name
 numbered; left empty, the file is named by date and time.
 

@@ -2373,6 +2373,10 @@ void app.whenReady().then(async () => {
     log: line => console.warn(line),
     now: () => new Date(),
     layoutTheme: () => layoutTheme,
+    excludedFromCapture: handles => {
+      const read = (require_('@weftcut/core') as { windowsExcludedFromCapture?: (handles: number[]) => boolean[] }).windowsExcludedFromCapture
+      return read?.(handles) ?? handles.map(() => false)
+    },
   })
   // Explicit focus requests act on the caller's own window.
   ipcMain.handle('window:focus', (e) => ctlWin(e)?.focus())

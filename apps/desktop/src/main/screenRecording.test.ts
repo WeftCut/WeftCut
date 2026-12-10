@@ -77,6 +77,8 @@ const invoke = (channel: string, win: BrowserWindow, ...data: unknown[]) => mock
 const staging = (id: string) => path.join(os.tmpdir(), `weftcut-recording-${id}.mp4`);
 
 let owner: BrowserWindow;
+/** Window handles the system reports as kept out of captures. */
+const excludedWindows = new Set<number>();
 let projectDir: string | null;
 let ffmpeg: string;
 let capture: (request: { frame: unknown }, callback: (streams: { video?: { id: string } }) => void) => void;
@@ -93,6 +95,7 @@ const request = (frame: unknown): Promise<{ video?: { id: string } }> => new Pro
 beforeEach(() => {
   mock.windows.length = 0; mock.internal.clear(); mock.handlers.clear(); mock.listeners.clear(); mock.shortcuts.clear(); mock.access = 'granted';
   mock.sources.mockReset().mockResolvedValue(listed());
+  excludedWindows.clear();
   app.removeAllListeners();
   owner = new BrowserWindow();
   projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'recording-project-'));
@@ -104,6 +107,7 @@ beforeEach(() => {
     guard: () => true, release: () => {}, log: () => {},
     now: () => new Date(2026, 0, 2, 15, 4, 5),
     layoutTheme: () => '1080p-standard',
+    excludedFromCapture: handles => handles.map(handle => excludedWindows.has(handle)),
   });
 });
 const stagingFiles = (): string[] => fs.readdirSync(os.tmpdir()).filter(name => name.startsWith('weftcut-recording-'));
@@ -147,6 +151,13 @@ describe('the source list', () => {
   it('asks for names only: no source is captured to be listed', async () => {
     await invoke('screenRecording:sources', owner);
     expect(mock.sources).toHaveBeenCalledWith({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } });
+  });
+  it('leaves out a window that keeps itself out of captures, so it can be neither previewed nor picked', async () => {
+    onPlatform('win32');
+    excludedWindows.add(7);
+    const reply: ScreenRecordingSourcesReply = await invoke('screenRecording:sources', owner);
+    expect(reply.kind === 'sources' && reply.sources.map(s => s.id)).toEqual(['screen:2:0', 'screen:1:0']);
+    expect(await invoke('screenRecording:preview', owner, 'window:7:0')).toBe(false);
   });
   // macOS says "denied" before it was ever asked; only the request brings its prompt.
   it('is asked for on macOS even while access reads as denied, and a refusal names the permission', async () => {
