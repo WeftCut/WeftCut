@@ -2508,7 +2508,7 @@ export const MCP_TOOL_DEFS: ReadonlyArray<McpToolDef> = [
     }, required: ['tack_id', 'patch'] },
     parseDedicated: (a) => ({ tack_id: parseUuid(a.tack_id, 'tack_id'), patch: parseTackPatch(a.patch) }) },
   { name: 'reply_tack', exec: 'dedicated', annotations: ANN_WRITE,
-    description: "Add a message to a tack's conversation. The user opens tacks on the timeline to ask for a change and replies to yours; an open tack whose `awaiting` is \"agent\" waits on you, and a user message with `seen_at: null` is one no agent had read before this read. Answer each: say what you changed, or ask what you need. Appends one message (`replies`); returns the tack as project://tacks reads it. Leave the user's tacks for them to close. `ReplyLimit` past 100. Unrecorded; works while history is locked.",
+    description: "Add a message to a tack's conversation. The user opens tacks on the timeline to ask for a change and replies to yours; an open tack whose `awaiting` is \"agent\" and `for_you` is true waits on you, and a user message with `seen_at: null` is new. Answer each: say what you changed, or ask what you need. Appends one message (`replies`); returns the tack as project://tacks reads it. Leave the user's tacks for them to close. `ReplyLimit` past 100. Unrecorded; works while history is locked.",
     inputSchema: { type: 'object', properties: {
       tack_id: ID_SCHEMA('Tack'),
       body: { type: 'string', maxLength: TACK_BODY_LIMIT, description: 'Plain text: what you did or what you need to know.' },

@@ -32,7 +32,10 @@ function host(tackCapacity?: number) {
   const backend = { mcpCallTool: async () => { throw new Error('rust must not be called') }, mcpReadResource: async () => { throw new Error('rust must not be read') }, mcpCatalog: async () => RUST_CATALOG } as any
   const call = (name: string, args: Record<string, unknown> = {}, connection = 'one') =>
     agent.run(connection, `client-${connection}`, name, args, false, () => handleCallTool(backend, () => ts, name, args)) as Promise<Res>
-  const read = async (uri: string) => JSON.parse(((await handleReadResource(backend, () => ts, uri)) as any).contents[0].text)
+  // Inside the connection's call, as the server runs every read: who reads
+  // decides which messages the read stamps seen and what `for_you` says.
+  const read = async (uri: string, connection = 'one') => JSON.parse(((await agent.run(connection, `client-${connection}`, 'resources/read', { uri }, true,
+    () => handleReadResource(backend, () => ts, uri))) as any).contents[0].text)
   return { actor, agent, clip, call, read, backend, ts, rootId: p.root_id }
 }
 type Res = { isError?: boolean; content: Array<{ text: string }>; structuredContent?: Record<string, any> }

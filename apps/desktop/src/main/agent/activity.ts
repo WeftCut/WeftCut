@@ -72,6 +72,12 @@ export class AgentServiceError extends Error {
   }
 }
 
+/** What the activity service asks of the MCP host. */
+export interface AgentMcpHost {
+  connected: (connectionId: string) => boolean
+  tacksChanged: () => void
+}
+
 /** One project-open instance. AsyncLocalStorage preserves attribution through
  * native-compute awaits without observing another request's commits. */
 export class AgentActivityService {
@@ -103,9 +109,17 @@ export class AgentActivityService {
         for (const id of dirty) this.dirtyTacks.add(id)
         for (const id of removed) { this.dirtyTacks.delete(id); this.removedTacks.push(id) }
         this.publish()
+        this.mcp?.tacksChanged()
       },
+      connected: (id) => this.mcp?.connected(id) ?? false,
     })
   }
+
+  /** The MCP host, once it is listening: which connections are open, and
+   *  where a change to the tacks is announced (ADR 0193). The service is built
+   *  before the host, so the host is handed in. */
+  private mcp: AgentMcpHost | null = null
+  attachMcpHost(host: AgentMcpHost): void { this.mcp = host }
 
   /** The MCP call running in this async context: its activity, connection and
    *  work session. Null outside a call, and inside one that began in an earlier

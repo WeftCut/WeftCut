@@ -1520,6 +1520,7 @@ void app.whenReady().then(async () => {
     },
   })
   mcpHostRef = mcpHost
+  tsHost?.agent.attachMcpHost({ connected: (id) => mcpHost.connected(id), tacksChanged: () => mcpHost.tacksChanged() })
 
   // Refresh <userData>/cli/: the `weftcut` binary a client config names, and
   // the record of how to start this app again (ADR 0165, docs/mcp.md).

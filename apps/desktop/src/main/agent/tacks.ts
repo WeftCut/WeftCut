@@ -23,11 +23,19 @@ import { snapMarkerTimes } from '../state/mutations/markers'
 import { recordPlayback, replay, type Playback } from './rangePlayback'
 import {
   TACK_BODY_LIMIT, TACK_CAPACITY, TACK_REPLY_LIMIT, USER_TACK_LABEL_LENGTH, type AffectedTack, type Tack,
-  type TackAuthor, type TackKind, type TackRange, type TackStatus, type TackToReview, type TackView, type UserTackInput,
+  type TackAuthor, type TackKind, type TackReply, type TackRange, type TackStatus, type TackToReview, type TackView, type UserTackInput,
 } from '../../shared/agent-activity'
 
 /** Who created a tack: the MCP call running when `create` was entered. */
 export interface TackAttribution { session_id: string | null; connection_id: string; client: string; activity_id: string }
+
+/** An MCP connection as a reader of the user's messages. */
+export type TackReader = Pick<TackAttribution, 'connection_id' | 'client'>
+
+/** The order the user's messages were written in, across project openings of
+ *  one app run: the inbox remembers how far each listener was told, and a new
+ *  opening's messages must still count as later (ADR 0193). */
+let written = 0
 
 /** One tack as `create_tacks` receives it, already type-checked by its parser.
  *  `t_us` / `end_t_us` are times on the composition's timeline. */
@@ -60,6 +68,9 @@ export interface TackStoreDeps {
   caller: () => TackAttribution | null
   /** Records or placements changed (`dirty`) or went away (`removed`). */
   changed: (dirty: readonly string[], removed: readonly string[]) => void
+  /** Whether that MCP connection is open. Without it none is, and a message
+   *  is for every connection of its owner's client. */
+  connected?: (connectionId: string) => boolean
   capacity?: number
   now?: () => string
   newId?: () => string
@@ -115,6 +126,11 @@ export class TackStore {
   /** What played in each tack's range at creation. Kept off the record:
    *  views are copies, and a layer is no part of the wire. */
   private playbacks = new Map<string, Playback>()
+  /** Each of the user's messages (a user tack's opening is the tack itself)
+   *  to its place in `written`. Off the record for the same reason. */
+  private order = new WeakMap<Tack | TackReply, number>()
+  /** A user tack to the first connection that answered it. */
+  private answered = new Map<string, TackReader>()
   private placedFor: Project | null = null
   private readonly capacity: number
   private readonly now: () => string
@@ -245,10 +261,12 @@ export class TackStore {
     const p = this.placedFor!
     const { range, playback } = this.range(p, input, 'tack')
     const id = this.newId()
-    this.records.set(id, {
+    const tack: Tack = {
       id, author: 'user', session_id: null, connection_id: null, client: null, activity_id: null,
       kind: null, label, body, status: 'open', range, created_at: this.now(), seen_at: null, replies: [],
-    })
+    }
+    this.records.set(id, tack)
+    this.order.set(tack, ++written)
     this.playbacks.set(id, playback)
     this.placed.set(id, place(p, playback))
     this.deps.changed([id], [])
@@ -262,30 +280,73 @@ export class TackStore {
     const t = this.records.get(id)
     if (!t) throw this.notFound(id)
     const text = messageText(body, 'body')
-    let client: string | null = null
+    let who: TackAttribution | null = null
     if (author === 'agent') {
-      const who = this.deps.caller()
+      who = this.deps.caller()
       if (who === null) throw new TackError('NoCurrentCall', 'reply_tack ran outside a current MCP call of this project opening (the project was replaced while it ran); nothing was added')
-      client = who.client
     }
     if (t.replies.length >= TACK_REPLY_LIMIT)
       throw new TackError('ReplyLimit', `tack ${id} holds ${TACK_REPLY_LIMIT} replies already; open a new tack to go on`, 'tack_id')
-    t.replies.push({ author, body: text, at: this.now(), client, seen_at: null })
-    if (author === 'user') t.status = 'open'
+    const message: TackReply = { author, body: text, at: this.now(), client: who?.client ?? null, seen_at: null }
+    t.replies.push(message)
+    if (author === 'user') { t.status = 'open'; this.order.set(message, ++written) }
+    else if (t.author === 'user' && !this.answered.has(id)) this.answered.set(id, { connection_id: who!.connection_id, client: who!.client })
     this.refresh()
     this.deps.changed([id], [])
     return this.viewsOf(new Set([id]))[0]!
   }
 
-  /** Stamp the user's messages in `ids` that no agent has read yet as read
-   *  now. Called after an agent's read was answered, so that answer still
-   *  shows them unread. */
+  /** The connection a tack's conversation is with: the one that opened it,
+   *  or the first to answer the user's. Null while the user's has no answer:
+   *  it is for every agent. */
+  private owner(t: Tack): TackReader | null {
+    if (t.author === 'agent') return { connection_id: t.connection_id!, client: t.client! }
+    return this.answered.get(t.id) ?? null
+  }
+
+  /** Whether the user's messages in `t` are for `reader`. A connection that
+   *  closed hands its tacks to its client's other connections: an agent that
+   *  reconnects is still the one that left them. */
+  private isFor(t: Tack, reader: TackReader): boolean {
+    const owner = this.owner(t)
+    if (owner === null || owner.connection_id === reader.connection_id) return true
+    if (this.deps.connected?.(owner.connection_id)) return false
+    return owner.client === reader.client
+  }
+
+  /** Whether tack `id`'s conversation is with the current call's connection. */
+  forCaller(id: string): boolean {
+    const t = this.records.get(id)
+    const who = this.deps.caller()
+    return t !== undefined && who !== null && this.isFor(t, who)
+  }
+
+  /** The order numbers of the user's messages nobody they are for has read,
+   *  among those for any of `readers`; of every message of the user's when
+   *  `readers` is null. */
+  userMessages(readers: readonly TackReader[] | null): number[] {
+    const out: number[] = []
+    for (const t of this.records.values()) {
+      if (readers !== null && !readers.some((r) => this.isFor(t, r))) continue
+      for (const m of [t, ...t.replies]) {
+        const n = this.order.get(m)
+        if (n !== undefined && (readers === null || m.seen_at === null)) out.push(n)
+      }
+    }
+    return out
+  }
+
+  /** Stamp the user's messages in `ids` that are for the current call's
+   *  connection, and that no agent has read yet, as read now. Called after an
+   *  agent's read was answered, so that answer still shows them unread. */
   markSeen(ids: Iterable<string>): void {
+    const reader = this.deps.caller()
+    if (reader === null) return
     const at = this.now()
     const dirty: string[] = []
     for (const id of ids) {
       const t = this.records.get(id)
-      if (!t) continue
+      if (!t || !this.isFor(t, reader)) continue
       let changed = false
       if (t.author === 'user' && t.seen_at === null) { t.seen_at = at; changed = true }
       for (const r of t.replies) if (r.author === 'user' && r.seen_at === null) { r.seen_at = at; changed = true }
@@ -327,7 +388,7 @@ export class TackStore {
     } else {
       ids = [...this.records.values()].filter((t) => t.session_id === selector.session_id).map((t) => t.id)
     }
-    for (const id of ids) { this.records.delete(id); this.placed.delete(id); this.playbacks.delete(id) }
+    for (const id of ids) { this.records.delete(id); this.placed.delete(id); this.playbacks.delete(id); this.answered.delete(id) }
     if (ids.length) this.deps.changed([], ids)
     return ids
   }
@@ -337,6 +398,7 @@ export class TackStore {
     this.records.clear()
     this.placed.clear()
     this.playbacks.clear()
+    this.answered.clear()
     this.placedFor = null
   }
 

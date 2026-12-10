@@ -169,7 +169,7 @@ export function AgentPanel({ editor = false, onScreen = true }: { editor?: boole
   const live = session ? session.reason : running ? t('agent_panel.running_count', { count: running }) : t('agent_panel.no_running')
   const dot = <span className={`agent-service-dot ${connections?.available ? 'available' : ''}`} />
   const facts = <><code>{connections?.url ?? '—'}</code>
-    {connections?.connections.length ? connections.connections.map(c => <div key={c.id}><strong>{c.client} {c.version}</strong><small>{t('agent_panel.last_activity', { time: formatClock(c.last_activity_at) })}</small></div>) : <p>{t('agent_panel.no_connections')}</p>}
+    {connections?.connections.length ? connections.connections.map(c => <div key={c.id}><strong>{c.client} {c.version}</strong><small>{t('agent_panel.last_activity', { time: formatClock(c.last_activity_at) })}{c.listening ? ` · ${t('agent_panel.listening')}` : ''}</small></div>) : <p>{t('agent_panel.no_connections')}</p>}
     <small>{t('agent_panel.connection_note')}</small></>
   const end = session && <button type="button" className="agent-session-end" disabled={busy !== null} aria-label={t('agent_panel.end_session')} title={t('agent_panel.end_hint')} aria-description={t('agent_panel.end_hint')}
     onClick={() => void action('agent_session_end', agentSessionEnd)}>{t('agent_panel.end_short')}</button>

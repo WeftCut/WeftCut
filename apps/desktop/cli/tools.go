@@ -294,6 +294,7 @@ usage:
   weftcut info            print endpoint, token, and whether the app is running
   weftcut print-config    print the mcpServers config fragment for MCP clients
   weftcut list-tools      connect to the running app and list its MCP tools
+  weftcut inbox           ask whether a tack is new (for hooks; see weftcut inbox --help)
   weftcut help            this text
   weftcut --version       print the app version this binary was built for
 

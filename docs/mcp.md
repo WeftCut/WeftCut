@@ -56,8 +56,9 @@ the agent-facing UX. Agent guidance ships as one skill (ADR 0046).
   away, so one session upgrades when the app starts and degrades when it
   closes. While the app is up, what it sends (notifications, and requests to
   the client) is forwarded verbatim. Subcommands beside `mcp`: `info` (exit 3
-  when the app is down), `print-config`, `list-tools`, `help`, `--version`;
-  with no argument it prints its help and serves nothing.
+  when the app is down), `print-config`, `list-tools`, `inbox`
+  ([§ The inbox](#the-inbox)), `help`, `--version`; with no argument it
+  prints its help and serves nothing.
 - **A packaged app does not run as Node.** Electron's RunAsNode fuse is off
   (`electron-builder.yml` `electronFuses`), so `ELECTRON_RUN_AS_NODE` is
   ignored; `scripts/check-packaged-cli.mjs` reads the fuse back from the
@@ -1257,17 +1258,25 @@ a project clears them. It comments on **what plays in its range** on every
 track and is either current or `outdated`, derived on read; the range moves
 with its content (ADR 0117). A read gives the stored record (keyed
 `tack_id`) plus `composition_id`, `t_us`, `t_end_us` (null only when its composition is gone),
-`outdated`, `follows` (the layer the range moves with now, or null) and
-`awaiting` (whose move: the side that did not write last, null once closed).
+`outdated`, `follows` (the layer the range moves with now, or null),
+`awaiting` (whose move: the side that did not write last, null once closed)
+and `for_you` (whether the conversation is with the reading connection).
 
 Either side opens a tack and either replies (ADR 0185). The user's own has
 `author: "user"`, no session, client or kind, and asks for a change; agents
 reply to it and never update or delete it (`UserTack`). `replies` lists the
-messages after the opening, oldest first. Delivery is pull only: an agent
-reads the tacks when the user asks it to check them. A read answers first,
-then stamps the user's messages in it `seen_at`, so a message with
-`seen_at: null` is one no agent had read before this read; the panel shows the
-user that an agent has read it.
+messages after the opening, oldest first.
+
+The user's messages on a tack are for one connection once they can be
+(ADR 0193): the one that opened the tack, or the first to answer the user's;
+a user tack nobody answered is for every agent. A connection that closed
+hands its tacks to its client's other connections. Every read shows every
+tack, with `for_you` saying which are the reader's. A read answers first, then
+stamps `seen_at` on the user's messages that are for the reader, so a message
+with `seen_at: null` is one its agent had not read before this read; the panel
+shows the user that an agent has read it. A tack's text reaches an agent only
+by a read; what says there is something to read is the user, or the
+[inbox](#the-inbox).
 
 - `create_tacks` — a validated batch (all or none; refusals name the index);
   `label` ≤ 200 chars, `body` ≤ 4000, `kind` `note`/`issue`/`question`; times
@@ -1285,6 +1294,41 @@ After a committing call, the caller's own open tacks it moved or outdated ride
 on the result as `affected_tacks: [{ tack_id, label, change }]` (`moved` |
 `outdated`); a non-JSON result gets a trailing text block.
 `end_agent_session` adds `tacks_to_review` (the client's open outdated tacks).
+
+### The inbox
+
+Not MCP: an interface beside it that tells a listener a message of the
+user's is new for it, never what it says (ADR 0193; measurements in
+`docs/notes/tack-inbox-probe-2026-12-10.md`). `POST /inbox` on the MCP
+listener, behind the same bearer and `Host` check (`main/mcp/inbox.ts`).
+`weftcut inbox` (`cli/inbox.go`) is what asks, from an agent host's hook or a
+script of the user's own; its flags are the contract, and the request it
+sends is not. The skill tells an agent how to set its host up.
+
+- `--check` answers at once; `--wait` holds until something is new, the app
+  comes back, or `--max-wait` (50 min) passes. The caller writes the exit
+  code, stdout and stderr of both outcomes as templates (`{text}`,
+  `{text_json}`, `{count}`, `@file`); a usage error exits 64, never 2, which
+  Claude Code reads as "block".
+- **Who is asking.** The stdio server names its parent process on
+  `initialize` (`X-WeftCut-Host-Process`, a `pid:start` pair); a tool call's
+  `_meta` may name the host session (`sessionId`,
+  `antigravity.google/conversation_id`). The command sends the session id its
+  hook was given (`--hook-stdin`) and its own ancestors. A session id some
+  connection named is the match; else the connections started by one of the
+  asker's ancestors, leaving out those another session named when the asker
+  names one. No match is silence. `--all` asks as the user: every message,
+  no connection.
+- **Told once.** One listener per `--key`, else per session id, else per
+  matched connections. A nudge handed out is leased for 5 s and settled by
+  the command's acknowledgement after it printed; unacknowledged, it is
+  handed out again. One wait per listener: a newer one answers the older
+  `replaced`. At most 500 listeners; the one that asked longest ago and is
+  not waiting is forgotten first.
+- **Listening** is an open wait. Its socket closing is how the app sees a
+  listener stop.
+- `weftcut inbox test` sends a nudge with no message behind it to the
+  sender's own connections, or to every listener when it has none.
 
 ### Audit
 

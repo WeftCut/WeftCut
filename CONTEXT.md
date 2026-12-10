@@ -929,6 +929,18 @@ user's own, 已改动). Runtime-only, never in the project. UI word: Tack / 批�
 See ADR 0115, ADR 0117, ADR 0185.
 _Avoid_: annotation, agent marker, review marker, comment; 标注, 备注; stale or hibernating tack
 
+**Inbox**:
+What a listener asks to learn that a tack or reply is new for it. Answers
+whether and how many, never the text; a read gives that. Beside MCP, not a
+tool. A listener is an agent host's hook or a script of the user's own.
+See ADR 0193.
+_Avoid_: mailbox, notification channel, push, subscription
+
+**Nudge**:
+The inbox's answer that something is new: no content, handed to a listener
+once. An agent that gets one reads the tacks.
+_Avoid_: notification, wake-up, message, alert
+
 **Review lane**:
 The row below the marker lane that shows tacks; ruler family, not a scrub
 surface. UI word: Tacks / 批注 (header), review lane / 审阅行.

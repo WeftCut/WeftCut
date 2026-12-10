@@ -1518,6 +1518,7 @@ const enUS = {
   "service_offline": "MCP service offline",
   "connection_settings": "Agent connection settings",
   "last_activity": "Last request · {{time}}",
+  "listening": "hears new tacks",
   "no_connections": "No registered clients",
   "connection_note": "Registered sessions do not guarantee that a client is still online.",
   "running_count": "{{count}} operations running",

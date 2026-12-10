@@ -37,6 +37,8 @@ func run(args []string, h host) int {
 		return printConfig()
 	case "list-tools":
 		return listTools(h)
+	case "inbox":
+		return inboxCmd(args[1:], processInboxEnv(h))
 	case "help", "--help", "-h":
 		fmt.Print(helpText)
 		return 0
