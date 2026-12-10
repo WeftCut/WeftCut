@@ -82,9 +82,12 @@ everywhere.
 - **A capture of such a window holds the captures after it.** Captured by
   itself, the excluded window gave its first picture after 5.3 s where every
   other window took 0.3 s. Closing that capture, during the wait or after it,
-  made the next window's capture answer after 10 s or show no picture for as
-  long; a capture opened while the first was still open was not delayed. The
-  window cannot be recorded in any case, so on Windows the source list leaves
+  made the next window's capture answer after 9 to 10 s or show no picture for
+  as long, and a window capture that was already running got no picture for
+  9.1 s from the moment of the close. While the slow capture stayed open
+  nothing else was delayed, and the source list answered in 0.2 s throughout:
+  the wait is in Chromium's capture, at the close, not in listing. The window
+  cannot be recorded in any case, so on Windows the source list leaves
   out every window whose display affinity is not `WDA_NONE`
   (`native/src/window_capture.rs`).
 - **The fragmented file imports without a frame count** (`nb_frames` absent);
