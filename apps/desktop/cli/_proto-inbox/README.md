@@ -11,21 +11,24 @@ WeftCut?
 ## What is here
 
 `main.go` is a stand-alone Go program (stdlib only; Linux, macOS, Windows).
-It is the third shape of this prototype: the app writes one small signal file,
-and the hook command only reads files. The sections below up to "Pairing" ran
-on the earlier shapes (one shared state file; `test_wake` as an MCP tool).
+It is the fourth shape of this prototype: the command asks the app over a
+private inbox channel. The sections below up to "Signal file" ran on earlier
+shapes (one shared state file with `test_wake` as an MCP tool; then a signal
+file the app wrote and the command polled).
 
-- `app`: the app stand-in. It is the only writer of `signal.json`: who is
-  connected (bridge, its host process, the host session ids seen in tool-call
-  `_meta`) and what each has unread, as counters. No tack text.
+- `app`: the app stand-in. One loopback listener with two paths: `/` stands
+  for `/mcp` (the bridge's way in), `/inbox` is the private channel. The app
+  keeps all state: connections, what each key was told, who is waiting.
 - `mcp`: the bridge stand-in, a stdio MCP server with `read_tacks`. It tells
   the app its host process when it connects and forwards a call's session id.
 - `say [--to ID] <text>`: the user writes a tack.
-- `inbox --check | --wait`: the hook primitive. It talks to nobody: it reads
-  `signal.json` and its own `inbox/<key>.json`. The exit code, stdout and
-  stderr are free templates (`{text}`, `{text_json}`, `{count}`; `@file` reads
-  one from a file). One announcement per key, one live waiter per key.
-- `inbox test`: a test nudge, written and read by the command alone.
+- `inbox --check | --wait`: the hook primitive. It keeps nothing itself: it
+  sends the hook's session id and its process ancestry to `/inbox`. The exit
+  code, stdout and stderr are free templates (`{text}`, `{text_json}`,
+  `{count}`; `@file` reads one from a file). One announcement per key, one
+  open wait per key.
+- `inbox test`: a test nudge through the app.
+- `status`: what the app's panel would show.
 
 Run it with `go build -o /some/dir/weftcut-proto .`, then `weftcut-proto app`.
 
@@ -263,3 +266,55 @@ Open, not answered here:
 - clearing a key file whose host session has ended;
 - how a waiter whose host never re-arms it (Claude Code past `--max-wait`)
   gets restarted.
+
+## Private inbox channel (the shape proposed for the real thing)
+
+Listening for mail is not a tool call, so it is not an MCP method. The command
+and the app share a private path on the listener the bridge already uses:
+same port, same token, same rendezvous file, read at every call. Agents and
+models see only the command. A process that can reach `/inbox` could already
+reach `/mcp`, and `/inbox` answers with counts, never with tack text.
+
+What moved into the app, compared with the signal file:
+
+- **who is asking:** the same rule (session id when a connection reported it,
+  else ancestry), now applied by the app to what the command sends;
+- **told once:** a nudge handed out is leased for 5 s and settled by an
+  acknowledgement the command sends after printing. Unacknowledged, it is
+  handed out again; within the lease a second asker of the same key gets
+  nothing, so a waiter and a turn-start hook do not both announce it;
+- **one wait per key:** a newer wait makes the app answer the older one
+  "replaced";
+- **who is listening:** an open wait. The app sees it close when the host
+  kills the command.
+
+**Results.**
+
+- **Fake hosts on Linux, macOS and Windows:** each host nudged once for its own
+  connection, an outsider silent; a newer wait replaced the older; the app
+  showed one watcher while a wait was open and none one second after the
+  waiter was killed; `inbox test` run by one host reached that host's waiter
+  and not another's; an unacknowledged nudge was silent within the lease and
+  handed out again after it.
+- **Wake latency:** about 10 ms (Linux), 22 ms (Windows), 30 ms (macOS), and
+  10 ms into an idle interactive Claude Code session, against 80–165 ms for
+  the polled file.
+- **App killed hard mid-wait, back on another port:** a check was silent; the
+  waiter retried once a second, found the new port through the rendezvous
+  file, and woke on the next tack. All three systems.
+- **Claude Code:** three concurrent `-p` runs, A and A2 paired by ancestry and
+  nudged, B silent. Interactive: woken, read the tack, re-armed; the app's
+  watcher count went 1 → 0 when the session closed.
+- **Codex, interactive:** before any tool call both sessions paired by
+  ancestry; after X called `read_tacks`, a new tack nudged X by session id and
+  left Y silent.
+- **agy:** ancestry before its first tool call, session id after.
+
+Gone with the file: the Windows rename-while-open handling, the stale file
+after a crash, the per-poll `ps` run on macOS, and both CLI-owned state files.
+Unchanged: Claude Code is still told apart by ancestry, and a Codex bridge
+with no tool call yet still pairs with every Codex thread on the machine.
+
+Not run: Claude Code on Windows and macOS; agy and Codex bridges on Windows;
+agy's background `run_command` waiter on this shape; the real app's listener
+(this stand-in is Go, the app is Node).
