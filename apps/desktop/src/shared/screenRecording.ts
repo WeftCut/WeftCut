@@ -91,6 +91,8 @@ export interface ScreenRecordingControlState {
   /** `Date.now()` at the first recorded picture; null until then. */
   startedAt: number | null;
   stopLabel: string;
+  /** The recorded display's or window's name as the prompt listed it; null when it was not listed. */
+  sourceName: string | null;
   layoutTheme: string;
 }
 

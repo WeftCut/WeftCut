@@ -1329,7 +1329,8 @@ any application; the shortcut also brings a minimized editor back. The chord
 has no function key: on a Mac laptop those are media keys unless Fn is held.
 
 On Windows and macOS a small floating bar also shows while recording: a red
-dot, the running time and a stop button. It stays above other applications,
+dot, the running time, the recorded display's or window's name as the prompt
+listed it, and a stop button. It stays above other applications,
 never takes focus, can be dragged, and starts at the bottom centre of the
 recorded display (of the editor's display for a window recording). It is not
 in the recording: the system is told to leave that window out of every

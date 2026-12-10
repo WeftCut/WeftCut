@@ -5,7 +5,9 @@ body { display: flex; align-items: center; gap: calc(8 * var(--ui-px)); padding:
   border: 1px solid #3f3f46; background: #18181b; color: #fafafa; font: var(--font-size-body) system-ui; font-variant-numeric: tabular-nums;
   -webkit-app-region: drag; }
 #dot { width: calc(8 * var(--ui-px)); height: calc(8 * var(--ui-px)); border-radius: 50%; background: #ef4444; }
-#elapsed { flex: 1 1 auto; }
+#elapsed { flex: 0 0 auto; }
+/* What is being recorded; a long window title is cut, its full text is the tooltip. */
+#source { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #a1a1aa; }
 #stop { display: flex; align-items: center; justify-content: center; width: calc(24 * var(--ui-px)); height: calc(24 * var(--ui-px));
   padding: 0; border: 1px solid #3f3f46; border-radius: 4px; background: #27272a; color: inherit; cursor: pointer;
   -webkit-app-region: no-drag; }

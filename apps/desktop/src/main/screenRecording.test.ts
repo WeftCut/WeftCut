@@ -259,10 +259,15 @@ describe('the floating control', () => {
     const area = mock.displays[1]!.workArea;
     expect(x + width / 2).toBe(area.x + area.width / 2);
   });
+  it('names the source as the prompt listed it', async () => {
+    await invoke('screenRecording:sources', owner);
+    await begin('a', 'window:7:0', false, true);
+    expect((await invoke('screenRecordingControl:state', controlWindow())).sourceName).toBe('Notes');
+  });
   it('tells its own page the state, and no other window', async () => {
     await begin('a', 'screen:2:0', false, true);
     const win = controlWindow();
-    expect(await invoke('screenRecordingControl:state', win)).toEqual({ startedAt: null, stopLabel: 'Stop recording', layoutTheme: '1080p-standard' });
+    expect(await invoke('screenRecordingControl:state', win)).toEqual({ startedAt: null, stopLabel: 'Stop recording', sourceName: null, layoutTheme: '1080p-standard' });
     expect(await invoke('screenRecordingControl:state', owner)).toBeNull();
     expect(await mock.handlers.get('screenRecordingControl:state')!({ sender: win.webContents, senderFrame: {} })).toBeNull();
     await invoke('screenRecording:started', owner, 'a');

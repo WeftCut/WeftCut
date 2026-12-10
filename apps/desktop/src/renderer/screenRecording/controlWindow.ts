@@ -16,6 +16,9 @@ async function mount(): Promise<void> {
   if (!state) return;
   document.documentElement.style.setProperty('--layout-font-scale', String(LAYOUT_THEMES[readLayoutTheme(state.layoutTheme)].fontScale));
   const elapsed = document.querySelector<HTMLSpanElement>('#elapsed')!;
+  const source = document.querySelector<HTMLSpanElement>('#source')!;
+  source.textContent = state.sourceName ?? '';
+  source.title = state.sourceName ?? '';
   const stop = document.querySelector<HTMLButtonElement>('#stop')!;
   stop.title = state.stopLabel;
   stop.setAttribute('aria-label', state.stopLabel);

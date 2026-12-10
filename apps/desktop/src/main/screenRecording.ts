@@ -57,6 +57,8 @@ interface Recording {
 interface Control {
   win: BrowserWindow;
   stopLabel: string;
+  /** The source's name in the last source list; null for a source that was not in it. */
+  sourceName: string | null;
   /** `Date.now()` at the first recorded picture; null until then. */
   startedAt: number | null;
 }
@@ -65,8 +67,8 @@ interface Control {
 const THUMBNAIL = { width: 320, height: 180 };
 /** macOS answers a source request only after the user decides its permission prompt. */
 const SOURCES_TIMEOUT_MS = 8000;
-/** The floating control at UI scale 1, and its gap to the bottom of the work area. */
-const CONTROL = { width: 132, height: 36, margin: 24 };
+/** The floating control at UI scale 1 (wider when it names its source), and its gap to the bottom of the work area. */
+const CONTROL = { width: 132, namedWidth: 264, height: 36, margin: 24 };
 
 // A display recording includes the app's own windows, always-on-top ones too.
 // Content protection takes a window out of the picture on Windows and macOS
@@ -97,8 +99,8 @@ export function finishArguments(staging: string, output: string): string[] {
 
 export function registerScreenRecording(deps: ScreenRecordingDependencies): void {
   let current: Recording | null = null;
-  /** The display behind each display source of the last source list. */
-  const displayOfSource = new Map<string, number>();
+  /** The last source list: each source's name, and the display behind a display source. */
+  const listedSources = new Map<string, { name: string; display: number | null }>();
 
   const owned = (e: IpcMainInvokeEvent): BrowserWindow | null => {
     const owner = BrowserWindow.fromWebContents(e.sender);
@@ -159,12 +161,11 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
   };
 
   /** Bottom centre of the recorded display, or of the editor's display for a window recording. */
-  const controlBounds = (owner: BrowserWindow, sourceId: string | null): Electron.Rectangle => {
+  const controlBounds = (owner: BrowserWindow, source: { display: number | null } | undefined): Electron.Rectangle => {
     const scale = LAYOUT_THEMES[readLayoutTheme(deps.layoutTheme())].fontScale;
-    const width = Math.round(CONTROL.width * scale);
+    const width = Math.round((source ? CONTROL.namedWidth : CONTROL.width) * scale);
     const height = Math.round(CONTROL.height * scale);
-    const recorded = sourceId === null ? undefined : displayOfSource.get(sourceId);
-    const display = screen.getAllDisplays().find(d => d.id === recorded) ?? screen.getDisplayMatching(owner.getBounds());
+    const display = screen.getAllDisplays().find(d => d.id === source?.display) ?? screen.getDisplayMatching(owner.getBounds());
     const area = display.workArea;
     return {
       x: Math.round(area.x + (area.width - width) / 2),
@@ -175,7 +176,8 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
 
   /** Builds the floating control hidden; `screenRecording:started` shows it. */
   const openControl = (owner: BrowserWindow, sourceId: string | null, stopLabel: string): Control => {
-    const win = new BrowserWindow({ ...controlBounds(owner, sourceId), show: false, frame: false,
+    const source = sourceId === null ? undefined : listedSources.get(sourceId);
+    const win = new BrowserWindow({ ...controlBounds(owner, source), show: false, frame: false,
       thickFrame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
       // Never takes focus: a click on it leaves the recorded app in front.
       focusable: false, acceptFirstMouse: true, skipTaskbar: true, backgroundColor: '#18181b',
@@ -199,7 +201,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
       if (!win.isDestroyed()) win.destroy();
     });
     win.webContents.once('render-process-gone', () => { if (!win.isDestroyed()) win.destroy(); });
-    return { win, stopLabel, startedAt: null };
+    return { win, stopLabel, sourceName: source?.name ?? null, startedAt: null };
   };
   const controlOf = (e: IpcMainInvokeEvent | IpcMainEvent): Recording | null => {
     const win = current?.control?.win;
@@ -236,12 +238,12 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     const displays = screen.getAllDisplays();
     const here = screen.getDisplayMatching(owner.getBounds()).id;
     const sources: ScreenRecordingSource[] = [];
-    displayOfSource.clear();
+    listedSources.clear();
     for (const source of listed) {
       const thumbnail = source.thumbnail.isEmpty() ? '' : source.thumbnail.toDataURL();
       if (source.id.startsWith('screen:')) {
         const display = displays.find(d => String(d.id) === source.display_id) ?? (displays.length === 1 ? displays[0] : undefined);
-        if (display) displayOfSource.set(source.id, display.id);
+        listedSources.set(source.id, { name: source.name, display: display?.id ?? null });
         sources.push({
           id: source.id, kind: 'display', name: source.name, thumbnail,
           ...(display ? {
@@ -251,6 +253,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
           } : {}),
         });
       } else {
+        listedSources.set(source.id, { name: source.name, display: null });
         sources.push({ id: source.id, kind: 'window', name: source.name, thumbnail });
       }
     }
@@ -310,7 +313,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
 
   ipcMain.handle('screenRecordingControl:state', (e): ScreenRecordingControlState | null => {
     const control = controlOf(e)?.control;
-    return control ? { startedAt: control.startedAt, stopLabel: control.stopLabel, layoutTheme: deps.layoutTheme() } : null;
+    return control ? { startedAt: control.startedAt, stopLabel: control.stopLabel, sourceName: control.sourceName, layoutTheme: deps.layoutTheme() } : null;
   });
   ipcMain.on('screenRecordingControl:stop', e => {
     const recording = controlOf(e);
