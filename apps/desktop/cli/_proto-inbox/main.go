@@ -1,7 +1,7 @@
 // PROTOTYPE — throwaway, never merge. See README.md.
 //
-// Question: is a private inbox channel between the weftcut command and the
-// app (not MCP, not shown to agents) simple and reliable under every host?
+// Question: is an inbox beside MCP, asked through the weftcut command (not
+// shown to agents as a tool), simple and reliable under every host?
 //
 //	weftcut-proto app                      the app stand-in: /  (stands for /mcp) and /inbox
 //	weftcut-proto mcp                      the bridge stand-in (stdio MCP)
@@ -166,6 +166,7 @@ type inboxReq struct {
 	Key     string   `json:"key"`
 	Session string   `json:"session,omitempty"`
 	Chain   []string `json:"chain,omitempty"`
+	All     bool     `json:"all,omitempty"` // listen as the user: every new tack, no agent session
 	MaxWait int64    `json:"max_wait_ms,omitempty"`
 	Top     int      `json:"top,omitempty"`
 	Test    int64    `json:"test,omitempty"`
@@ -271,6 +272,21 @@ func (a *appState) key(k string) *keyRec {
 // look answers one asker now, and leases what it hands out. Lock held.
 func (a *appState) look(r inboxReq) inboxRes {
 	k := a.key(r.Key)
+	if r.All {
+		// The user's own listener is no agent: it hears every tack written,
+		// reads nothing, and is told each one once.
+		k.Gate = "user"
+		res := inboxRes{Gate: "user"}
+		told := k.Announced
+		if time.Now().Before(k.PendUntil) && k.PendTop > told {
+			told = k.PendTop
+		}
+		if a.seq > told {
+			res.New, res.Kind, res.Top = a.seq-told, "tack", a.seq
+			k.PendTop, k.PendUntil = a.seq, time.Now().Add(5*time.Second)
+		}
+		return res
+	}
 	gate, ident := a.resolve(r.Session, r.Chain)
 	k.Gate = gate
 	res := inboxRes{Gate: gate, Ident: ident}
@@ -504,6 +520,7 @@ func inbox(args []string) int {
 	key := fs.String("key", "", "who is asking; one announcement and one waiter per key")
 	hookStdin := fs.Bool("hook-stdin", false, "read the host's hook JSON on stdin; take the session id (and the key) from it")
 	maxWait := fs.Duration("max-wait", 50*time.Minute, "--wait gives up after this and answers 'none'")
+	all := fs.Bool("all", false, "listen as the user, not as an agent session: every new tack")
 	var unread, none outcome
 	fs.IntVar(&unread.exit, "unread-exit", 0, "exit code when there is something new")
 	fs.StringVar(&unread.stdout, "unread-stdout", "", "stdout template when there is something new")
@@ -537,7 +554,7 @@ func inbox(args []string) int {
 		fmt.Fprintln(os.Stderr, "need --check, --wait or test")
 		return 64
 	}
-	req := inboxReq{Key: *key, Session: session, Chain: myChain}
+	req := inboxReq{Key: *key, Session: session, Chain: myChain, All: *all}
 
 	// deliver prints the nudge, then tells the app it was handed over. Until
 	// that acknowledgement the app would hand the same nudge out again.

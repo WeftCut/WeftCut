@@ -11,13 +11,13 @@ WeftCut?
 ## What is here
 
 `main.go` is a stand-alone Go program (stdlib only; Linux, macOS, Windows).
-It is the fourth shape of this prototype: the command asks the app over a
-private inbox channel. The sections below up to "Signal file" ran on earlier
+It is the fourth shape of this prototype: the command asks the app's inbox,
+an interface beside MCP. The sections below up to "Signal file" ran on earlier
 shapes (one shared state file with `test_wake` as an MCP tool; then a signal
 file the app wrote and the command polled).
 
 - `app`: the app stand-in. One loopback listener with two paths: `/` stands
-  for `/mcp` (the bridge's way in), `/inbox` is the private channel. The app
+  for `/mcp` (the bridge's way in), `/inbox` is the inbox. The app
   keeps all state: connections, what each key was told, who is waiting.
 - `mcp`: the bridge stand-in, a stdio MCP server with `read_tacks`. It tells
   the app its host process when it connects and forwards a call's session id.
@@ -26,7 +26,8 @@ file the app wrote and the command polled).
   sends the hook's session id and its process ancestry to `/inbox`. The exit
   code, stdout and stderr are free templates (`{text}`, `{text_json}`,
   `{count}`; `@file` reads one from a file). One announcement per key, one
-  open wait per key.
+  open wait per key. With `--all` it listens as the user, not as an agent
+  session: every new tack, for a script of the user's own.
 - `inbox test`: a test nudge through the app.
 - `status`: what the app's panel would show.
 
@@ -267,13 +268,15 @@ Open, not answered here:
 - how a waiter whose host never re-arms it (Claude Code past `--max-wait`)
   gets restarted.
 
-## Private inbox channel (the shape proposed for the real thing)
+## An inbox beside MCP (the shape proposed for the real thing)
 
-Listening for mail is not a tool call, so it is not an MCP method. The command
-and the app share a private path on the listener the bridge already uses:
-same port, same token, same rendezvous file, read at every call. Agents and
-models see only the command. A process that can reach `/inbox` could already
-reach `/mcp`, and `/inbox` answers with counts, never with tack text.
+Listening for mail is not a tool call, so it is not an MCP method. The app
+offers an inbox on the listener the bridge already uses: same port, same
+token, same rendezvous file, read at every call. The command is the supported
+way to ask it, and the interface is open: an agent's hook listens through the
+command, and so can a script of the user's own that triggers something else.
+A process that can reach `/inbox` could already reach `/mcp`, and `/inbox`
+answers with counts, never with tack text.
 
 What moved into the app, compared with the signal file:
 
@@ -309,6 +312,9 @@ What moved into the app, compared with the signal file:
   ancestry; after X called `read_tacks`, a new tack nudged X by session id and
   left Y silent.
 - **agy:** ancestry before its first tool call, session id after.
+- **The user's own listener** (`--all`, no bridge, no agent session): silent
+  without the flag; with it, a `--wait` returned on the first tack and the
+  script's own action ran; each later tack was told once.
 
 Gone with the file: the Windows rename-while-open handling, the stale file
 after a crash, the per-poll `ps` run on macOS, and both CLI-owned state files.
