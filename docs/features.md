@@ -1323,19 +1323,29 @@ back and links to that pane. A change applies to the next recording.
 
 Start closes the prompt and the recording runs beside the editor, which stays
 fully usable. It leads the status bar's work pill with a red dot and its
-running time ([status-log.md](status-log.md#bar)). It is stopped from that
-pill's row, from the command, or with Ctrl+Alt+R (⌥⌘R on macOS) from
-any application; the shortcut also brings a minimized editor back. The chord
-has no function key: on a Mac laptop those are media keys unless Fn is held.
+recorded time ([status-log.md](status-log.md#bar)); the dot breathes while it
+records. The pill's row names the recorded display or window and holds Pause
+and Stop. It is also stopped from the command, or with Ctrl+Alt+R (⌥⌘R on
+macOS) from any application; the shortcut also brings a minimized editor
+back. The chord has no function key: on a Mac laptop those are media keys
+unless Fn is held.
 
-On Windows and macOS a small floating bar also shows while recording: a red
-dot, the running time, the recorded display's or window's name as the prompt
-listed it, and a stop button. It stays above other applications,
+**Pause** stops the recorded time; **Resume** continues it. The paused time is
+not in the file: the frame after a pause follows the one before it at the same
+rate, starts a new group of pictures and shows the screen as it is at Resume.
+While paused the dot is a still ring and the time stands still. The capture
+stays open, so the system's own recording indicator stays on. Pause has no
+shortcut.
+
+On Windows and macOS a small floating bar also shows while recording: the
+dot, the recorded time, the recorded display's or window's name as the prompt
+listed it, and Pause and Stop buttons. It stays above other applications,
 never takes focus, can be dragged, and starts at the bottom centre of the
 recorded display (of the editor's display for a window recording). It is not
 in the recording: the system is told to leave that window out of every
 capture. Linux has no such exclusion, so the bar and its setting do not exist
-there; the shortcut, the work pill and the command stop a recording.
+there; the work pill pauses and stops a recording, the shortcut and the
+command stop it.
 
 The result is `Media/Screen Recording <date> <time>.mp4`: H.264, video only,
 at exactly the chosen rate, imported like any file. No clip is added. The

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordedMs } from '../shared/screenRecording';
 import type { ScreenRecordingBeginReply, ScreenRecordingFinishReply, ScreenRecordingSourcesReply } from '../shared/screenRecording';
 
 const mock = vi.hoisted(() => ({
@@ -81,7 +82,8 @@ let projectDir: string | null;
 let ffmpeg: string;
 let capture: (request: { frame: unknown }, callback: (streams: { video?: { id: string } }) => void) => void;
 const begin = (id: string, sourceId: string | null = 'screen:2:0', minimize = false, control = false): Promise<ScreenRecordingBeginReply> =>
-  invoke('screenRecording:begin', owner, { id, sourceId, minimize, control: control ? { stopLabel: 'Stop recording' } : null });
+  invoke('screenRecording:begin', owner, { id, sourceId, minimize, control: control ? LABELS : null });
+const LABELS = { stop: 'Stop recording', pause: 'Pause recording', resume: 'Resume recording' };
 /** The floating control's window, if one was made. */
 const controlWindow = (): any => mock.windows.find(w => mock.internal.has(w));
 const realPlatform = process.platform;
@@ -267,12 +269,45 @@ describe('the floating control', () => {
   it('tells its own page the state, and no other window', async () => {
     await begin('a', 'screen:2:0', false, true);
     const win = controlWindow();
-    expect(await invoke('screenRecordingControl:state', win)).toEqual({ startedAt: null, stopLabel: 'Stop recording', sourceName: null, layoutTheme: '1080p-standard' });
+    expect(await invoke('screenRecordingControl:state', win)).toEqual({ clock: null, labels: LABELS, sourceName: null, layoutTheme: '1080p-standard' });
     expect(await invoke('screenRecordingControl:state', owner)).toBeNull();
     expect(await mock.handlers.get('screenRecordingControl:state')!({ sender: win.webContents, senderFrame: {} })).toBeNull();
     await invoke('screenRecording:started', owner, 'a');
     const state = await invoke('screenRecordingControl:state', win);
-    expect(win.webContents.send).toHaveBeenCalledWith('screenRecordingControl:started', state.startedAt);
+    expect(state.clock.pausedAt).toBeNull();
+    expect(win.webContents.send).toHaveBeenCalledWith('screenRecordingControl:clock', state.clock);
+  });
+  it('asks the page to pause or resume, leaving a minimized editor where it is', async () => {
+    await begin('a', 'screen:2:0', true, true);
+    await invoke('screenRecording:started', owner, 'a');
+    const pause = mock.listeners.get('screenRecordingControl:pause')!;
+    pause(event(owner));
+    expect(owner.webContents.send).not.toHaveBeenCalled();
+    pause(event(controlWindow()));
+    expect(owner.webContents.send).toHaveBeenCalledWith('screenRecording:pause-requested', 'a');
+    expect(owner.restore).not.toHaveBeenCalled();
+  });
+  it('follows the page\'s pause and resume, and keeps the paused time out of its clock', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await begin('a', 'screen:2:0', false, true);
+      const win = controlWindow();
+      await invoke('screenRecording:started', owner, 'a');
+      const clock = async () => (await invoke('screenRecordingControl:state', win)).clock;
+      vi.advanceTimersByTime(5_000);
+      await invoke('screenRecording:paused', owner, 'a', true);
+      vi.advanceTimersByTime(60_000);
+      expect(recordedMs(await clock(), Date.now())).toBe(5_000);
+      expect(win.webContents.send).toHaveBeenLastCalledWith('screenRecordingControl:clock', await clock());
+      await invoke('screenRecording:paused', owner, 'a', false);
+      vi.advanceTimersByTime(2_000);
+      expect(recordedMs(await clock(), Date.now())).toBe(7_000);
+      // Another recording's id changes nothing.
+      await invoke('screenRecording:paused', owner, 'b', true);
+      expect((await clock()).pausedAt).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('asks the page to stop, as the shortcut does, and only from its own page', async () => {
     await begin('a', 'screen:2:0', true, true);

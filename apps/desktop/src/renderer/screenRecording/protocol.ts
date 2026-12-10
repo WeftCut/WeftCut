@@ -14,6 +14,8 @@ export type RecorderFailure =
 export type RecorderRequest =
   | { type: "start"; pictures: ReadableStream<VideoFrame>; settings: Pick<ScreenRecordingSettings, "fps" | "quality"> }
   | { type: "chunk-ack" }
+  /** Stops or restarts the slot clock; the capture keeps running either way. */
+  | { type: "pause"; paused: boolean }
   | { type: "stop" };
 
 export type RecorderEvent =

@@ -14,7 +14,11 @@ import { LAYOUT_THEMES, readLayoutTheme } from '../shared/layout-theme';
 import {
   SCREEN_RECORDING_STOP_SHORTCUT,
   type ScreenRecordingBegin,
+  setRecordingClockPaused,
+  startRecordingClock,
   type ScreenRecordingBeginReply,
+  type ScreenRecordingClock,
+  type ScreenRecordingControlLabels,
   type ScreenRecordingControlState,
   type ScreenRecordingError,
   type ScreenRecordingFinishReply,
@@ -53,14 +57,14 @@ interface Recording {
   control: Control | null;
 }
 
-/** The floating control of one recording: a small window with the running time and Stop. */
+/** The floating control of one recording: a small window with the recorded time, Pause and Stop. */
 interface Control {
   win: BrowserWindow;
-  stopLabel: string;
+  labels: ScreenRecordingControlLabels;
   /** The source's name in the last source list; null for a source that was not in it. */
   sourceName: string | null;
-  /** `Date.now()` at the first recorded picture; null until then. */
-  startedAt: number | null;
+  /** Null until the first recorded picture. */
+  clock: ScreenRecordingClock | null;
 }
 
 /** Thumbnails in the source list; the picture itself is never read here. */
@@ -68,7 +72,7 @@ const THUMBNAIL = { width: 320, height: 180 };
 /** macOS answers a source request only after the user decides its permission prompt. */
 const SOURCES_TIMEOUT_MS = 8000;
 /** The floating control at UI scale 1 (wider when it names its source), and its gap to the bottom of the work area. */
-const CONTROL = { width: 132, namedWidth: 264, height: 36, margin: 24 };
+const CONTROL = { width: 152, namedWidth: 296, height: 36, margin: 24 };
 
 // A display recording includes the app's own windows, always-on-top ones too.
 // Content protection takes a window out of the picture on Windows and macOS
@@ -144,6 +148,8 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     })();
   });
 
+  const label = (value: unknown): value is string => typeof value === 'string' && value.length <= 100;
+
   /** Asks the page to stop: what the shortcut and the floating control both do. */
   const requestStop = (recording: Recording): void => {
     if (current !== recording || recording.sender.isDestroyed()) return;
@@ -175,7 +181,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
   };
 
   /** Builds the floating control hidden; `screenRecording:started` shows it. */
-  const openControl = (owner: BrowserWindow, sourceId: string | null, stopLabel: string): Control => {
+  const openControl = (owner: BrowserWindow, sourceId: string | null, labels: ScreenRecordingControlLabels): Control => {
     const source = sourceId === null ? undefined : listedSources.get(sourceId);
     const win = new BrowserWindow({ ...controlBounds(owner, source), show: false, frame: false,
       thickFrame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
@@ -201,7 +207,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
       if (!win.isDestroyed()) win.destroy();
     });
     win.webContents.once('render-process-gone', () => { if (!win.isDestroyed()) win.destroy(); });
-    return { win, stopLabel, sourceName: source?.name ?? null, startedAt: null };
+    return { win, labels, sourceName: source?.name ?? null, clock: null };
   };
   const controlOf = (e: IpcMainInvokeEvent | IpcMainEvent): Recording | null => {
     const win = current?.control?.win;
@@ -266,7 +272,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     const owner = owned(e);
     if (!owner || !request || typeof request.id !== 'string' || !request.id || request.id.length > 100 ||
       !(request.sourceId === null || (typeof request.sourceId === 'string' && request.sourceId.length <= 200)) ||
-      !(request.control == null || (typeof request.control.stopLabel === 'string' && request.control.stopLabel.length <= 100))) {
+      !(request.control == null || (label(request.control.stop) && label(request.control.pause) && label(request.control.resume)))) {
       return { kind: 'error', reason: 'capture' };
     }
     if (current) return { kind: 'error', reason: 'busy' };
@@ -288,7 +294,9 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
       id: request.id, owner, sender: e.sender, grant: { sourceId: request.sourceId }, projectDir, staging, file,
       minimized: request.minimize === true && request.sourceId !== null && request.sourceId.startsWith('screen:'),
       finishing: false,
-      control: request.control && controlSupported() ? openControl(owner, request.sourceId, request.control.stopLabel) : null,
+      control: request.control && controlSupported()
+        ? openControl(owner, request.sourceId, { stop: request.control.stop, pause: request.control.pause, resume: request.control.resume })
+        : null,
     };
     current = recording;
     const gone = (): void => { if (current === recording && !recording.finishing) void discard(recording); };
@@ -304,20 +312,32 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     if (!recording) return;
     if (recording.minimized && !recording.owner.isDestroyed()) recording.owner.minimize();
     const control = recording.control;
-    if (control && !control.win.isDestroyed() && control.startedAt === null) {
-      control.startedAt = Date.now();
+    if (control && !control.win.isDestroyed() && control.clock === null) {
+      control.clock = startRecordingClock(Date.now());
       control.win.showInactive();
-      control.win.webContents.send('screenRecordingControl:started', control.startedAt);
+      control.win.webContents.send('screenRecordingControl:clock', control.clock);
     }
+  });
+
+  // The page pauses and resumes; main only keeps the floating control's time in step.
+  ipcMain.handle('screenRecording:paused', (e, id: unknown, paused: unknown): void => {
+    const control = mine(e, id)?.control;
+    if (!control?.clock || control.win.isDestroyed()) return;
+    control.clock = setRecordingClockPaused(control.clock, paused === true, Date.now());
+    control.win.webContents.send('screenRecordingControl:clock', control.clock);
   });
 
   ipcMain.handle('screenRecordingControl:state', (e): ScreenRecordingControlState | null => {
     const control = controlOf(e)?.control;
-    return control ? { startedAt: control.startedAt, stopLabel: control.stopLabel, sourceName: control.sourceName, layoutTheme: deps.layoutTheme() } : null;
+    return control ? { clock: control.clock, labels: control.labels, sourceName: control.sourceName, layoutTheme: deps.layoutTheme() } : null;
   });
   ipcMain.on('screenRecordingControl:stop', e => {
     const recording = controlOf(e);
     if (recording) requestStop(recording);
+  });
+  ipcMain.on('screenRecordingControl:pause', e => {
+    const recording = controlOf(e);
+    if (recording && !recording.sender.isDestroyed()) recording.sender.send('screenRecording:pause-requested', recording.id);
   });
 
   ipcMain.handle('screenRecording:append', async (e, id: unknown, data: Uint8Array): Promise<void> => {

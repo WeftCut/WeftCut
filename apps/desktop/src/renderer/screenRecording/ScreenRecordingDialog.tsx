@@ -116,7 +116,10 @@ function Choose() {
           variant="default"
           size="lg"
           disabled={!canStart}
-          onClick={() => beginScreenRecording(reply?.kind === "system-picker" ? null : picked)}
+          onClick={() => {
+            if (reply?.kind === "system-picker") beginScreenRecording(null);
+            else beginScreenRecording(picked, sources.find((source) => source.id === picked)?.name ?? null);
+          }}
         >
           {t("screen_recording.start")}
         </Button>

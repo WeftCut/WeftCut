@@ -3249,7 +3249,11 @@ const enUS = {
       // A running screen recording leads the pill; its time stands in the label's place.
       recording: "Recording",
       group_recording: "Screen recording",
-      recording_detail: "Recording into the media pool",
+      recording_detail: "Saves to the media pool",
+      // A paused recording's time, standing still.
+      recording_paused: "Paused · {{time}}",
+      recording_pause: "Pause",
+      recording_resume: "Resume",
       recording_stop: "Stop",
       many: "{{count}} in progress",
       waiting: "{{count}} waiting",
@@ -3701,6 +3705,8 @@ const enUS = {
     start: "Start Recording",
     cancel: "Cancel",
     stop: "Stop recording",
+    pause: "Pause recording",
+    resume: "Resume recording",
     starting: "Starting recording…",
     finishing: "Saving recording…",
     settings_heading: "Screen recording",

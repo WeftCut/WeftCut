@@ -1,11 +1,17 @@
 // The one screen recording the editor runs, and the source prompt that starts
 // it. The prompt closes at Start; the recording then runs beside the editor and
-// is stopped from the status bar, the menu or the global shortcut.
+// is paused and stopped from the status bar or the floating control, and
+// stopped from the menu or the global shortcut.
 import { create } from "zustand";
 import { notifyCommandRegistry } from "../commands/registry";
 import { logEmit } from "../ipc";
 import { useAppSettingsStore } from "../settings/appSettingsStore";
-import type { ScreenRecordingStats } from "../../shared/screenRecording";
+import {
+  setRecordingClockPaused,
+  startRecordingClock,
+  type ScreenRecordingClock,
+  type ScreenRecordingStats,
+} from "../../shared/screenRecording";
 import {
   startScreenRecording,
   type ScreenRecordingFailure,
@@ -17,16 +23,18 @@ export type ScreenRecordingPhase = "idle" | "choosing" | "starting" | "recording
 
 interface ScreenRecordingState {
   phase: ScreenRecordingPhase;
-  /** `Date.now()` at the first recorded picture. */
-  startedAt: number | null;
+  /** The recorded time, and whether it is paused; null before the first recorded picture. */
+  clock: ScreenRecordingClock | null;
+  /** The recorded display's or window's name as the prompt listed it; null when the system picked. */
+  sourceName: string | null;
   /** The accelerator that stops from any application; null when the system refused it. */
   stopShortcut: string | null;
 }
 
+const IDLE: ScreenRecordingState = { phase: "idle", clock: null, sourceName: null, stopShortcut: null };
+
 export const useScreenRecordingStore = create<ScreenRecordingState>(() => ({
-  phase: "idle",
-  startedAt: null,
-  stopShortcut: null,
+  ...IDLE,
 }));
 
 let session: ScreenRecordingSession | null = null;
@@ -58,12 +66,13 @@ export function closeScreenRecordingPrompt(): void {
 }
 
 /** Starts recording `sourceId` with the app's recording settings and closes the prompt. */
-export function beginScreenRecording(sourceId: string | null): void {
+export function beginScreenRecording(sourceId: string | null, sourceName: string | null = null): void {
   if (phase() !== "choosing") return;
-  set({ phase: "starting", startedAt: null, stopShortcut: null });
+  set({ ...IDLE, phase: "starting", sourceName });
   const started = startScreenRecording(sourceId, useAppSettingsStore.getState().settings.screen_recording, {
     onArmed: (stopShortcut) => set({ stopShortcut }),
-    onStarted: () => set({ phase: "recording", startedAt: Date.now() }),
+    onStarted: () => set({ phase: "recording", clock: startRecordingClock(Date.now()) }),
+    onPauseRequested: toggleScreenRecordingPause,
   });
   session = started;
   void started.outcome
@@ -73,9 +82,18 @@ export function beginScreenRecording(sourceId: string | null): void {
     .then((outcome) => {
       if (session !== started) return;
       session = null;
-      set({ phase: "idle", startedAt: null, stopShortcut: null });
+      set(IDLE);
       report(outcome);
     });
+}
+
+/** Pauses a running recording, resumes a paused one. Paused time is not in the file. */
+export function toggleScreenRecordingPause(): void {
+  const { clock } = useScreenRecordingStore.getState();
+  if (phase() !== "recording" || !clock) return;
+  const paused = clock.pausedAt === null;
+  session?.setPaused(paused);
+  set({ clock: setRecordingClockPaused(clock, paused, Date.now()) });
 }
 
 /** Ends the recording and adds it to the media pool. */
@@ -90,7 +108,7 @@ export function discardScreenRecording(): void {
   const running = session;
   session = null;
   running?.cancel();
-  if (phase() !== "idle") set({ phase: "idle", startedAt: null, stopShortcut: null });
+  if (phase() !== "idle") set(IDLE);
 }
 
 function report(outcome: ScreenRecordingOutcome): void {

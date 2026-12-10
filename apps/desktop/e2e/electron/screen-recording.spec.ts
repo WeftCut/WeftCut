@@ -1,7 +1,7 @@
 // Screen recording closed loop on a real display capture: File → Record
-// Screen… → Start closes the prompt, the work pill stops the recording, and a
-// constant-frame-rate MP4 lands in the project's Media/ folder and in the media
-// pool (ADR 0194).
+// Screen… → Start closes the prompt, the work pill pauses, resumes and stops
+// the recording, and a constant-frame-rate MP4 without the paused time lands
+// in the project's Media/ folder and in the media pool (ADR 0194).
 import { test, expect } from '@playwright/test'
 import { launchApp, newProject, invokeCmd, tmpDir } from './helpers/driver'
 import { spawnSync } from 'node:child_process'
@@ -44,6 +44,7 @@ test('a display recording lands in Media/ at exactly the chosen frame rate', asy
     // Displays lead the list, so the first tile is one.
     await expect(dialog.locator('.screen-recording-source').first()).toBeVisible({ timeout: 20_000 })
     await dialog.locator('.screen-recording-source').first().click()
+    const beforeStart = Date.now()
     await dialog.getByRole('button', { name: 'Start Recording', exact: true }).click()
 
     // The prompt closes at Start: the editor stays usable and the work pill holds the recording.
@@ -53,9 +54,21 @@ test('a display recording lands in Media/ at exactly the chosen frame rate', asy
     await page.getByRole('menuitem', { name: 'File', exact: true }).click()
     await expect(page.getByRole('menuitem', { name: 'Stop Recording', exact: true })).toBeVisible()
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(2000)
+    await page.waitForTimeout(1000)
     await pill.click()
-    await page.locator('[data-work="screen-recording"]').getByRole('button', { name: 'Stop recording' }).click()
+    const recordingRow = page.locator('[data-work="screen-recording"]')
+    await recordingRow.getByRole('button', { name: 'Pause recording' }).click()
+    // Paused: the light stands still and the row offers Resume.
+    await expect(recordingRow.getByRole('button', { name: 'Resume recording' })).toBeVisible()
+    await expect(pill.locator('.screen-recording-dot')).toHaveAttribute('data-state', 'paused')
+    const pausedFrom = Date.now()
+    await page.waitForTimeout(3000)
+    const pausedFor = Date.now() - pausedFrom
+    await recordingRow.getByRole('button', { name: 'Resume recording' }).click()
+    await expect(pill.locator('.screen-recording-dot')).toHaveAttribute('data-state', 'recording')
+    await page.waitForTimeout(1000)
+    await recordingRow.getByRole('button', { name: 'Stop recording' }).click()
+    const afterStop = Date.now()
     await expect(page.locator('.screen-recording-dot')).toBeHidden({ timeout: 30_000 })
 
     const row = (await invokeCmd<any[]>(page, 'log_list'))
@@ -75,7 +88,10 @@ test('a display recording lands in Media/ at exactly the chosen frame rate', asy
     expect(stream.r_frame_rate, 'the rate the import reads').toBe('30/1')
     expect(stream.avg_frame_rate, 'the same rate on average: no frame is missing or doubled').toBe('30/1')
     expect(Number(stream.nb_frames), 'every frame the recorder counted is in the file').toBe(stats.frames)
-    expect(packetSpacings(file).size, 'one spacing between packets').toBe(1)
+    expect(packetSpacings(file).size, 'one spacing between packets, across the pause too').toBe(1)
+    // The file cannot hold more time than passed outside the pause.
+    expect(stats.frames / 30, 'the paused time is not in the file')
+      .toBeLessThanOrEqual((afterStop - beforeStart - pausedFor) / 1000 + 1 / 30)
 
     await expect(page.locator('.media-item', { hasText: 'Screen Recording' }), 'the pool shows it').toBeVisible()
   } finally {

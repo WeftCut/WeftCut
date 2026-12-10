@@ -24,6 +24,7 @@ const post = (event: RecorderEvent, transfer: Transferable[] = []): void => {
 let chunkAck: (() => void) | null = null;
 let stop: (() => void) | null = null;
 let stopRequested = false;
+let setPaused: ((paused: boolean) => void) | null = null;
 
 self.onmessage = (e: MessageEvent<RecorderRequest>) => {
   const req = e.data;
@@ -35,6 +36,8 @@ self.onmessage = (e: MessageEvent<RecorderRequest>) => {
     const ack = chunkAck;
     chunkAck = null;
     ack?.();
+  } else if (req.type === "pause") {
+    setPaused?.(req.paused);
   } else {
     stopRequested = true;
     stop?.();
@@ -111,6 +114,9 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
   };
   const grid = new RecordingGrid(fps, 1);
   const keyEvery = Math.round(fps * SCREEN_RECORDING_KEYFRAME_SECONDS);
+  let paused = false;
+  /// The next encoded frame starts a group: the first one after a pause, so the join is a clean cut point.
+  let keyNext = false;
   let canvas: OffscreenCanvas | null = null;
   /// The picture the next repeated slot shows, already at the frame size.
   let latest: VideoFrame | null = null;
@@ -140,7 +146,8 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
   const encodeAt = (slot: number, picture: VideoFrame): void => {
     const timestamp = frameTimeUs(0, slot, fps, 1);
     const frame = new VideoFrame(picture, { timestamp, duration: frameTimeUs(0, slot + 1, fps, 1) - timestamp });
-    sink.encodeFrame(frame, slot % keyEvery === 0);
+    sink.encodeFrame(frame, keyNext || slot % keyEvery === 0);
+    keyNext = false;
     stats.frames += 1;
   };
   const repeat = (range: SlotRange | null): void => {
@@ -152,6 +159,13 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
   };
   const arrived = (picture: VideoFrame): void => {
     if (failure) return picture.close();
+    if (paused) {
+      // Not recorded, but kept: the capturer sends a picture only when the
+      // screen changes, so this is what the screen shows when recording resumes.
+      latest?.close();
+      latest = sized(picture);
+      return;
+    }
     // Encoder behind: skip this picture. Its slot repeats the one before,
     // which costs the encoder little, so the queue drains.
     if (latest && sink.queueSize > SCREEN_RECORDING_MAX_ENCODE_QUEUE) {
@@ -178,6 +192,18 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
   if (stopRequested) stop!();
   const timer = setInterval(() => repeat(grid.settle(performance.now())), 1000 / fps);
   let ended = false;
+  setPaused = (next) => {
+    if (next === paused || ended) return;
+    const now = performance.now();
+    if (next) {
+      repeat(grid.settle(now));
+      grid.pause(now);
+    } else {
+      grid.resume(now);
+      keyNext = true;
+    }
+    paused = next;
+  };
   const pump = (async () => {
     for (;;) {
       const { value, done } = await reader.read();

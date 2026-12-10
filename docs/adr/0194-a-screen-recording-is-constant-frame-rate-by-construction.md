@@ -56,6 +56,10 @@ picture when the screen changes, not on a clock
   dedupe is done.
 - A picture is shown up to half a frame from its capture time. Audio, when it
   is added, must be laid on the same slot clock.
+- A pause is the slot clock stopped, not a gap in the file: no slot is claimed
+  while paused, the next slot follows the last, and its frame is a keyframe
+  showing the newest picture the still-open capture delivered. Audio must stop
+  on the same clock.
 - A crash loses nothing already appended: the staging file plays as it is.
 - The status log row carries the encoder kind and the repeated, skipped and
   fitted counts, so a recording that looks choppy explains itself.

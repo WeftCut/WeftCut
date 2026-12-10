@@ -37,6 +37,8 @@ export type ScreenRecordingOutcome =
   | { kind: "cancelled" };
 
 export interface ScreenRecordingSession {
+  /** Stops or restarts the recorded time; the capture stays open while paused. */
+  setPaused(paused: boolean): void;
   /** Ends the recording and keeps it. */
   stop(): void;
   /** Ends the recording and drops it. */
@@ -49,6 +51,8 @@ export interface ScreenRecordingHooks {
   onArmed(stopShortcut: string | null): void;
   /** The first picture is in the file. */
   onStarted(stats: Pick<ScreenRecordingStats, "width" | "height" | "fps" | "codec" | "encoder">): void;
+  /** The floating control asked to pause or resume. */
+  onPauseRequested(): void;
 }
 
 type End =
@@ -83,7 +87,9 @@ export function startScreenRecording(
   const outcome = (async (): Promise<ScreenRecordingOutcome> => {
     const armed = await api.begin({
       id, sourceId, minimize: settings.minimize,
-      control: settings.float_control ? { stopLabel: i18n.t("screen_recording.stop") } : null,
+      control: settings.float_control
+        ? { stop: i18n.t("screen_recording.stop"), pause: i18n.t("screen_recording.pause"), resume: i18n.t("screen_recording.resume") }
+        : null,
     });
     if (armed.kind === "error") return failed(armed.reason, "");
     hooks.onArmed(armed.stopShortcut);
@@ -106,7 +112,8 @@ export function startScreenRecording(
 
     const processor = new MediaStreamTrackProcessor({ track });
     worker = new Worker(new URL("./recorder.worker.ts", import.meta.url), { type: "module" });
-    const unsubscribe = api.onStopRequested((requested) => { if (requested === id) stop(); });
+    const unsubscribeStop = api.onStopRequested((requested) => { if (requested === id) stop(); });
+    const unsubscribePause = api.onPauseRequested((requested) => { if (requested === id) hooks.onPauseRequested(); });
     let writeError: unknown = null;
     worker.onmessage = (e: MessageEvent<RecorderEvent>) => {
       const event = e.data;
@@ -129,7 +136,8 @@ export function startScreenRecording(
     ]);
 
     const result = await ended;
-    unsubscribe();
+    unsubscribeStop();
+    unsubscribePause();
     track.stop();
     worker.terminate();
     worker = null;
@@ -163,6 +171,11 @@ export function startScreenRecording(
   })();
 
   return {
+    setPaused: (paused) => {
+      if (stopSent || !worker) return;
+      send({ type: "pause", paused });
+      void api.paused(id, paused);
+    },
     stop,
     cancel: () => {
       cancelled = true;

@@ -535,6 +535,13 @@
 /* Cancel in the work popover, the export's and every clip job's alike: a small
    secondary button, not the flat control the Activity rows use, so the one
    action in a row reads as one and shows where focus is. */
+/* A row with more than one action keeps them together at the row's end. */
+.work-row-actions {
+  display: flex;
+  gap: calc(6 * var(--ui-px));
+  margin-left: auto;
+}
+
 .work-row .compute-job-cancel {
   margin-left: auto;
   height: calc(22 * var(--ui-px));

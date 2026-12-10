@@ -580,11 +580,34 @@
   gap: calc(8 * var(--ui-px));
 }
 
+/* The recording light: breathes while recording, a still ring while paused,
+   solid while starting or saving. The floating control draws the same looks. */
 .screen-recording-dot {
+  flex: none;
   width: calc(8 * var(--ui-px));
   height: calc(8 * var(--ui-px));
   border-radius: 50%;
   background: var(--destructive);
+}
+
+.screen-recording-dot[data-state="recording"] {
+  animation: screen-recording-breathe 2s ease-in-out infinite;
+}
+
+.screen-recording-dot[data-state="paused"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 calc(1.5 * var(--ui-px)) var(--destructive);
+}
+
+@keyframes screen-recording-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen-recording-dot[data-state="recording"] {
+    animation: none;
+  }
 }
 
 /* The stop shortcut as read-only key caps (Settings → Recording). */

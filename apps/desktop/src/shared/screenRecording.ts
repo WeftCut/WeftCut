@@ -82,24 +82,58 @@ export interface ScreenRecordingBegin {
   /** Null where the system picks. */
   sourceId: string | null;
   minimize: boolean;
-  /** Ask for the floating control, with its button's name in the UI language; main shows it only where supported. */
-  control: { stopLabel: string } | null;
+  /** Ask for the floating control, with its buttons' names in the UI language; main shows it only where supported. */
+  control: ScreenRecordingControlLabels | null;
+}
+
+export interface ScreenRecordingControlLabels {
+  stop: string;
+  pause: string;
+  resume: string;
+}
+
+/**
+ * How long a recording has recorded. `startedAt` is `Date.now()` at the first
+ * picture, moved forward by the length of every finished pause, so the
+ * recorded time is `now - startedAt`, or `pausedAt - startedAt` while paused.
+ */
+export interface ScreenRecordingClock {
+  startedAt: number;
+  /** `Date.now()` when the running pause began; null while recording. */
+  pausedAt: number | null;
+}
+
+export function startRecordingClock(now: number): ScreenRecordingClock {
+  return { startedAt: now, pausedAt: null };
+}
+
+/** `clock` after pausing or resuming at `now`; unchanged when it is already in that state. */
+export function setRecordingClockPaused(clock: ScreenRecordingClock, paused: boolean, now: number): ScreenRecordingClock {
+  if (paused === (clock.pausedAt !== null)) return clock;
+  return paused ? { startedAt: clock.startedAt, pausedAt: now } : { startedAt: clock.startedAt + (now - clock.pausedAt!), pausedAt: null };
+}
+
+export function recordedMs(clock: ScreenRecordingClock, now: number): number {
+  return Math.max(0, (clock.pausedAt ?? now) - clock.startedAt);
 }
 
 /** What the floating control window reads once it has loaded. */
 export interface ScreenRecordingControlState {
-  /** `Date.now()` at the first recorded picture; null until then. */
-  startedAt: number | null;
-  stopLabel: string;
+  /** Null until the first recorded picture. */
+  clock: ScreenRecordingClock | null;
+  labels: ScreenRecordingControlLabels;
   /** The recorded display's or window's name as the prompt listed it; null when it was not listed. */
   sourceName: string | null;
   layoutTheme: string;
 }
 
-/** The floating control's whole bridge: read its state, ask to stop. */
+/** The floating control's whole bridge: read its state, ask to pause, resume or stop. */
 export interface ScreenRecordingControlApi {
   state(): Promise<ScreenRecordingControlState | null>;
-  onStarted(callback: (startedAt: number) => void): void;
+  /** The recording started, paused or resumed. */
+  onClock(callback: (clock: ScreenRecordingClock) => void): void;
+  /** Pauses a running recording, resumes a paused one. */
+  togglePause(): void;
   stop(): void;
 }
 
@@ -124,8 +158,12 @@ export interface ScreenRecordingApi {
   finish(id: string): Promise<ScreenRecordingFinishReply>;
   /** Drops the recording and its staging file. */
   cancel(id: string): Promise<void>;
-  /** The stop shortcut was pressed while recording `id`. */
+  /** The recording paused or resumed: the floating control follows. */
+  paused(id: string, paused: boolean): Promise<void>;
+  /** The stop shortcut or the floating control asked to stop recording `id`. */
   onStopRequested(callback: (id: string) => void): () => void;
+  /** The floating control asked to pause or resume recording `id`. */
+  onPauseRequested(callback: (id: string) => void): () => void;
 }
 
 /**

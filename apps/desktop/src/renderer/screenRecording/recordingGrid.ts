@@ -15,6 +15,7 @@ export interface GridArrival {
 export class RecordingGrid {
   private readonly periodMs: number;
   private startMs: number | null = null;
+  private pausedMs: number | null = null;
   private last = -1;
 
   constructor(fpsNum: number, fpsDen: number) {
@@ -26,8 +27,24 @@ export class RecordingGrid {
     return this.last + 1;
   }
 
+  /**
+   * Stops the slot clock at `tMs`: until `resume` no slot is claimed, so the
+   * paused time is not in the file and the slots stay consecutive across it.
+   */
+  pause(tMs: number): void {
+    this.pausedMs ??= tMs;
+  }
+
+  /** Restarts the slot clock at `tMs`, where `pause` stopped it. */
+  resume(tMs: number): void {
+    if (this.pausedMs === null) return;
+    if (this.startMs !== null) this.startMs += tMs - this.pausedMs;
+    this.pausedMs = null;
+  }
+
   /** A frame arrived at `tMs`. The first arrival is slot 0. */
   arrive(tMs: number): GridArrival {
+    if (this.pausedMs !== null) return { repeat: null, slot: null };
     this.startMs ??= tMs;
     const slot = Math.round((tMs - this.startMs) / this.periodMs);
     if (slot <= this.last) return { repeat: null, slot: null };
@@ -42,7 +59,7 @@ export class RecordingGrid {
    * a late tick never costs a picture its slot.
    */
   settle(tMs: number): SlotRange | null {
-    if (this.startMs === null) return null;
+    if (this.startMs === null || this.pausedMs !== null) return null;
     return this.claimThrough(Math.ceil((tMs - this.startMs) / this.periodMs - 0.5) - 1);
   }
 

@@ -350,7 +350,7 @@ describe("background export in the work pill", () => {
 
   it("leads with a running screen recording and stops it from its row", async () => {
     const { useScreenRecordingStore } = await import("../screenRecording/screenRecordingStore");
-    act(() => useScreenRecordingStore.setState({ phase: "recording", startedAt: Date.now() - 65_000 }));
+    act(() => useScreenRecordingStore.setState({ phase: "recording", clock: { startedAt: Date.now() - 65_000, pausedAt: null }, sourceName: "Notes" }));
     try {
       await publish([jobFixture("a", { kind: "inferring", done: 30, total: 100 })]);
       const { container } = render(<WorkPill />);
@@ -361,14 +361,40 @@ describe("background export in the work pill", () => {
 
       fireEvent.click(trigger);
       const row = container.querySelector('[data-work="screen-recording"]')!;
-      const stop = row.querySelector("button")!;
-      expect(stop.textContent).toBe(i18n.t("status_bar.work.recording_stop"));
+      // The row names what is recorded.
+      expect(row.querySelector(".work-row-name")!.textContent).toBe("Notes");
+      expect([...row.querySelectorAll("button")].map((b) => b.textContent))
+        .toEqual([i18n.t("status_bar.work.recording_pause"), i18n.t("status_bar.work.recording_stop")]);
       // Finishing has nothing left to stop.
       act(() => useScreenRecordingStore.setState({ phase: "finishing" }));
       expect(container.querySelector('[data-work="screen-recording"] button')).toBeNull();
       expect(pill(container)!.textContent).toContain(i18n.t("screen_recording.finishing"));
     } finally {
-      act(() => useScreenRecordingStore.setState({ phase: "idle", startedAt: null }));
+      act(() => useScreenRecordingStore.setState({ phase: "idle", clock: null, sourceName: null }));
+    }
+  });
+
+  it("shows a paused recording standing still, with a still light and Resume", async () => {
+    const { useScreenRecordingStore } = await import("../screenRecording/screenRecordingStore");
+    vi.useFakeTimers();
+    const now = Date.now();
+    // Recorded 65 s, then paused.
+    act(() => useScreenRecordingStore.setState({ phase: "recording", clock: { startedAt: now - 65_000, pausedAt: now }, sourceName: null }));
+    try {
+      const { container } = render(<WorkPill />);
+      const paused = i18n.t("status_bar.work.recording_paused", { time: "1:05" });
+      expect(pill(container)!.textContent).toBe(paused);
+      expect(pill(container)!.querySelector(".screen-recording-dot")!.getAttribute("data-state")).toBe("paused");
+      // Time passing while paused is not recorded time.
+      act(() => { vi.advanceTimersByTime(30_000); });
+      expect(pill(container)!.textContent).toBe(paused);
+
+      fireEvent.click(pill(container)!);
+      const first = container.querySelector('[data-work="screen-recording"] button')!;
+      expect(first.textContent).toBe(i18n.t("status_bar.work.recording_resume"));
+    } finally {
+      act(() => useScreenRecordingStore.setState({ phase: "idle", clock: null, sourceName: null }));
+      vi.useRealTimers();
     }
   });
 });

@@ -106,4 +106,31 @@ describe("RecordingGrid", () => {
       expect(Math.abs(grid.slots - t / period)).toBeLessThanOrEqual(1);
     }
   });
+
+  it("leaves the paused time out: slots stay consecutive and none is claimed while paused", () => {
+    const period = 1000 / 30;
+    const grid = new RecordingGrid(30, 1);
+    const before = record(grid, [["arrive", 0], ["arrive", period], ["settle", 10 * period]]);
+    const atPause = grid.slots;
+    grid.pause(10 * period);
+    // A minute of pictures and timer ticks while paused.
+    const during = record(grid, [["arrive", 20_000], ["settle", 40_000], ["arrive", 60_000]]);
+    expect(during.slots).toEqual([]);
+    expect(grid.slots).toBe(atPause);
+    grid.resume(60_000 + 10 * period);
+    const after = record(grid, [["settle", 60_000 + 12 * period], ["arrive", 60_000 + 20 * period]]);
+    // The first slot after the pause follows the last one before it.
+    expect([...before.slots, ...after.slots]).toEqual(Array.from({ length: grid.slots }, (_, i) => i));
+    // 20 periods were recorded on either side of the pause, however long it lasted.
+    expect(Math.abs(grid.slots - 20)).toBeLessThanOrEqual(1);
+  });
+
+  it("ends without new slots when stopped while paused", () => {
+    const grid = new RecordingGrid(30, 1);
+    record(grid, [["arrive", 0], ["settle", 500]]);
+    const atPause = grid.slots;
+    grid.pause(500);
+    expect(grid.settle(90_000)).toBeNull();
+    expect(grid.slots).toBe(atPause);
+  });
 });

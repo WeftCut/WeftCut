@@ -1,9 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { ScreenRecordingControlApi } from '../shared/screenRecording';
+import type { ScreenRecordingClock, ScreenRecordingControlApi } from '../shared/screenRecording';
 
 const api: ScreenRecordingControlApi = {
   state: () => ipcRenderer.invoke('screenRecordingControl:state'),
-  onStarted: callback => { ipcRenderer.on('screenRecordingControl:started', (_e, startedAt: number) => callback(startedAt)); },
+  onClock: callback => { ipcRenderer.on('screenRecordingControl:clock', (_e, clock: ScreenRecordingClock) => callback(clock)); },
+  togglePause: () => ipcRenderer.send('screenRecordingControl:pause'),
   stop: () => ipcRenderer.send('screenRecordingControl:stop'),
 };
 contextBridge.exposeInMainWorld('recordingControl', api);

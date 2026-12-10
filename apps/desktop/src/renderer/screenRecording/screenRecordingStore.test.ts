@@ -6,6 +6,7 @@ const mock = vi.hoisted(() => ({
   settle: (_outcome: ScreenRecordingOutcome): void => {},
   stop: vi.fn(),
   cancel: vi.fn(),
+  setPaused: vi.fn(),
   start: vi.fn(),
   log: vi.fn(async (_row: { i18n_key: string; level: string }) => {}),
   notify: vi.fn(),
@@ -17,7 +18,9 @@ vi.mock("../settings/appSettingsStore", () => ({
   useAppSettingsStore: { getState: () => ({ settings: { screen_recording: { fps: 60, size: "720p", quality: "low", minimize: false, float_control: true } } }) },
 }));
 
+import { recordedMs } from "../../shared/screenRecording";
 import {
+  toggleScreenRecordingPause,
   beginScreenRecording,
   closeScreenRecordingPrompt,
   discardScreenRecording,
@@ -40,7 +43,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mock.start.mockImplementation((_source: string | null, _settings: unknown, hooks: ScreenRecordingHooks) => {
     mock.hooks = hooks;
-    return { stop: mock.stop, cancel: mock.cancel, outcome: new Promise<ScreenRecordingOutcome>((resolve) => { mock.settle = resolve; }) };
+    return { stop: mock.stop, cancel: mock.cancel, setPaused: mock.setPaused, outcome: new Promise<ScreenRecordingOutcome>((resolve) => { mock.settle = resolve; }) };
   });
 });
 
@@ -81,6 +84,47 @@ describe("the screen recording trigger", () => {
     await settled(recorded);
     expect(mock.log.mock.calls[0]![0]).toMatchObject({ level: "info", i18n_key: "log.screen_recording_done" });
     expect(useScreenRecordingStore.getState().stopShortcut).toBeNull();
+  });
+
+  it("pauses and resumes a running recording, and the paused time is not recorded time", () => {
+    vi.useFakeTimers();
+    try {
+      toggleScreenRecording();
+      beginScreenRecording("screen:1:0", "Screen 1");
+      // Nothing to pause before the first picture.
+      toggleScreenRecordingPause();
+      expect(mock.setPaused).not.toHaveBeenCalled();
+
+      mock.hooks!.onStarted({ width: 2, height: 2, fps: 60, codec: "avc1", encoder: "software" });
+      const recordedNow = () => recordedMs(useScreenRecordingStore.getState().clock!, Date.now());
+      vi.advanceTimersByTime(4_000);
+      toggleScreenRecordingPause();
+      expect(mock.setPaused).toHaveBeenLastCalledWith(true);
+      vi.advanceTimersByTime(60_000);
+      expect(recordedNow()).toBe(4_000);
+
+      // The floating control asks through the recorder; it toggles the same way.
+      mock.hooks!.onPauseRequested();
+      expect(mock.setPaused).toHaveBeenLastCalledWith(false);
+      vi.advanceTimersByTime(3_000);
+      expect(recordedNow()).toBe(7_000);
+      expect(phase()).toBe("recording");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops a paused recording like a running one", () => {
+    toggleScreenRecording();
+    beginScreenRecording("screen:1:0");
+    mock.hooks!.onStarted({ width: 2, height: 2, fps: 60, codec: "avc1", encoder: "software" });
+    toggleScreenRecordingPause();
+    toggleScreenRecording();
+    expect(mock.stop).toHaveBeenCalledOnce();
+    expect(phase()).toBe("finishing");
+    // Finishing can no longer be paused or resumed.
+    toggleScreenRecordingPause();
+    expect(mock.setPaused).toHaveBeenCalledTimes(1);
   });
 
   it("tells the command registry whenever the phase changes", () => {

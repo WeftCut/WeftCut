@@ -124,10 +124,16 @@ const api: WeftcutApi = {
     append: (id, data) => ipcRenderer.invoke('screenRecording:append', id, data),
     finish: id => ipcRenderer.invoke('screenRecording:finish', id),
     cancel: id => ipcRenderer.invoke('screenRecording:cancel', id),
+    paused: (id, paused) => ipcRenderer.invoke('screenRecording:paused', id, paused),
     onStopRequested: callback => {
       const listener = (_e: Electron.IpcRendererEvent, id: string): void => callback(id)
       ipcRenderer.on('screenRecording:stop-requested', listener)
       return () => ipcRenderer.removeListener('screenRecording:stop-requested', listener)
+    },
+    onPauseRequested: callback => {
+      const listener = (_e: Electron.IpcRendererEvent, id: string): void => callback(id)
+      ipcRenderer.on('screenRecording:pause-requested', listener)
+      return () => ipcRenderer.removeListener('screenRecording:pause-requested', listener)
     },
   },
   backend: {
