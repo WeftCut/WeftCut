@@ -63,6 +63,10 @@ everywhere.
   rejected within milliseconds ("Failed to get sources."). In both states
   `getMediaAccessStatus('screen')` read `denied`, so that value alone does not
   say whether macOS was ever asked.
+- **macOS attributes screen access to whatever started the process.** The same
+  Electron with access granted read `denied` when started from an ssh session
+  and listed its sources when started through LaunchServices (`open -a`). A
+  test on a Mac has to start the app that way.
 - **The fragmented file imports without a frame count** (`nb_frames` absent);
   the remuxed file reports it.
 

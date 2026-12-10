@@ -1365,8 +1365,11 @@ is a status log error with a sentence for each cause the user can act on.
 desktop. The stop shortcut is fixed. On Wayland the system dialog picks the
 source when the recording starts. Colour tags are whatever the capturer
 supplies (BT.601 for display captures on Windows and Linux). Verified end to
-end on Linux X11 only; the Windows and macOS paths, the floating bar's
-exclusion included, ran in the probe build
+end by the E2E spec on Linux X11. On Windows 11 and macOS 26 the built app
+was driven through one recording with the floating bar, a pause and a stop:
+exact rate, a keyframe at the resume frame, and no trace of the bar in its
+region of the picture. Real pointer input on the bar and a real press of the
+stop chord there are not covered by that run
 ([note](notes/screen-recording-capture-2026-12-10.md)).
 
 ## On-canvas transform (gizmo)
