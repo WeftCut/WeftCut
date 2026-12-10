@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -35,12 +34,17 @@ type message struct {
 }
 
 type check struct {
-	At     string `json:"at"`
-	Mode   string `json:"mode"`
-	Key    string `json:"key"`
-	Cwd    string `json:"cwd"`
-	Result string `json:"result"`
+	At     string   `json:"at"`
+	Mode   string   `json:"mode"`
+	Key    string   `json:"key"`
+	Cwd    string   `json:"cwd"`
+	Result string   `json:"result"`
+	Chain  []string `json:"chain,omitempty"`
 }
+
+var myChain []string
+
+func mk(mode, key, cwd, result string) check { return check{now(), mode, key, cwd, result, myChain} }
 
 type state struct {
 	Seq      int            `json:"seq"`
@@ -68,7 +72,7 @@ func withState(f func(s *state)) {
 		panic(err)
 	}
 	defer lock.Close()
-	_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+	lockFile(lock)
 	path := filepath.Join(dir, "PROTOTYPE-wipe-me-state.json")
 	var s state
 	if b, err := os.ReadFile(path); err == nil {
@@ -91,13 +95,15 @@ func withState(f func(s *state)) {
 func now() string { return time.Now().Format("15:04:05") }
 
 func main() {
+	attachConsole()
+	myChain = ancestry()
 	if len(os.Args) < 2 {
 		fmt.Println("usage: weftcut-proto say <text> | status | inbox [flags] | mcp")
 		os.Exit(1)
 	}
 	switch os.Args[1] {
 	case "say":
-		text := strings.Join(os.Args[2:], " ")
+		text := template(strings.Join(os.Args[2:], " "))
 		withState(func(s *state) {
 			s.Seq++
 			s.Messages = append(s.Messages, message{Seq: s.Seq, Text: text, At: now()})
@@ -176,10 +182,12 @@ func inbox(args []string) int {
 			// Newest waiter wins: a host that starts one per turn end must not
 			// stack them (each would wake the session once).
 			if old, ok := s.Waiters[*key]; ok && old != me {
-				_ = syscall.Kill(old, syscall.SIGTERM)
+				if p, err := os.FindProcess(old); err == nil {
+					_ = p.Kill()
+				}
 			}
 			s.Waiters[*key] = me
-			s.Checks = append(s.Checks, check{now(), "wait-start", *key, cwd, ""})
+			s.Checks = append(s.Checks, mk("wait-start", *key, cwd, ""))
 		})
 		deadline := time.Now().Add(*maxWait)
 		for {
@@ -194,7 +202,7 @@ func inbox(args []string) int {
 				n, text = announce(s, *key)
 				if n > 0 || time.Now().After(deadline) {
 					delete(s.Waiters, *key)
-					s.Checks = append(s.Checks, check{now(), "wait-end", *key, cwd, strconv.Itoa(n) + " new"})
+					s.Checks = append(s.Checks, mk("wait-end", *key, cwd, strconv.Itoa(n)+" new"))
 				}
 			})
 			if replaced {
@@ -214,7 +222,7 @@ func inbox(args []string) int {
 	var text string
 	withState(func(s *state) {
 		n, text = announce(s, *key)
-		s.Checks = append(s.Checks, check{now(), "check", *key, cwd, strconv.Itoa(n) + " new"})
+		s.Checks = append(s.Checks, mk("check", *key, cwd, strconv.Itoa(n)+" new"))
 	})
 	if n > 0 {
 		return emit(unread, n, text, *asJSON)
@@ -250,13 +258,26 @@ func emit(o outcome, n int, text string, asJSON bool) int {
 	}
 	quoted, _ := json.Marshal(text)
 	r := strings.NewReplacer("{text}", text, "{text_json}", string(quoted[1:len(quoted)-1]), "{count}", strconv.Itoa(n))
-	if o.stdout != "" {
-		fmt.Println(r.Replace(o.stdout))
+	if t := template(o.stdout); t != "" {
+		fmt.Println(r.Replace(t))
 	}
-	if o.stderr != "" {
-		fmt.Fprintln(os.Stderr, r.Replace(o.stderr))
+	if t := template(o.stderr); t != "" {
+		fmt.Fprintln(os.Stderr, r.Replace(t))
 	}
 	return o.exit
+}
+
+// template is t, or the contents of file f when t is "@f": a hook command
+// line then carries no JSON, whatever shell the host quotes it through.
+func template(t string) string {
+	if !strings.HasPrefix(t, "@") {
+		return t
+	}
+	b, err := os.ReadFile(t[1:])
+	if err != nil {
+		return ""
+	}
+	return strings.TrimRight(string(b), "\r\n")
 }
 
 // --- MCP server (stdio, just enough JSON-RPC) ---
@@ -301,7 +322,7 @@ func serveMCP() {
 			}
 			_ = json.Unmarshal(req.Params, &p)
 			withState(func(s *state) {
-				s.Clients = append(s.Clients, now()+" "+p.ClientInfo.Name+" "+p.ClientInfo.Version)
+				s.Clients = append(s.Clients, now()+" "+p.ClientInfo.Name+" "+p.ClientInfo.Version+" chain="+strings.Join(myChain, " < "))
 			})
 			pv := p.ProtocolVersion
 			if pv == "" || pv > "2025-11-25" {
