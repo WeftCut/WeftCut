@@ -65,11 +65,22 @@ export function closeScreenRecordingPrompt(): void {
   if (phase() === "choosing") set({ phase: "idle" });
 }
 
-/** Starts recording `sourceId` with the app's recording settings and closes the prompt. */
-export function beginScreenRecording(sourceId: string | null, sourceName: string | null = null): void {
+/** What the prompt hands over at Start. */
+export interface ScreenRecordingChoice {
+  /** Null where the system's own dialog picks the source. */
+  sourceId: string | null;
+  /** The source's name in the prompt's list, shown while recording. */
+  sourceName: string | null;
+  /** What the user typed as the recording's name; blank names it by date and time. */
+  name: string;
+}
+
+/** Starts the chosen recording with the app's recording settings and closes the prompt. */
+export function beginScreenRecording({ sourceId, sourceName, name }: ScreenRecordingChoice): void {
   if (phase() !== "choosing") return;
   set({ ...IDLE, phase: "starting", sourceName });
-  const started = startScreenRecording(sourceId, useAppSettingsStore.getState().settings.screen_recording, {
+  const target = { sourceId, name: name.trim() === "" ? null : name.trim() };
+  const started = startScreenRecording(target, useAppSettingsStore.getState().settings.screen_recording, {
     onArmed: (stopShortcut) => set({ stopShortcut }),
     onStarted: () => set({ phase: "recording", clock: startRecordingClock(Date.now()) }),
     onPauseRequested: toggleScreenRecordingPause,

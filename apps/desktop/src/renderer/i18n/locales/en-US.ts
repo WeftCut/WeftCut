@@ -3695,8 +3695,13 @@ const enUS = {
     source: "Source",
     loading: "Reading displays and windows…",
     system_picker: "Your system asks what to record when the recording starts.",
-    kind_display: "Display",
-    kind_window: "Window",
+    // Headings of the two groups in the source list.
+    kind_displays: "Displays",
+    kind_windows: "Windows",
+    preview_none: "No preview",
+    name: "Name",
+    // What an empty name becomes.
+    name_placeholder: "Screen Recording with date and time",
     display_size: "{{width}}×{{height}}",
     // The settings the recording will use, read back beside the Start button.
     summary: "{{size}} · {{fps}} fps · {{quality}} quality",
@@ -3726,8 +3731,7 @@ const enUS = {
     minimize_hint: "Stopping with the shortcut brings the window back.",
     float_control: "Show a floating stop button while recording",
     float_control_hint: "It stays on top of other applications and out of the recording.",
-    stop_shortcut: "Stop shortcut",
-    stop_shortcut_hint: "Stops the recording from any application.",
+    stop_shortcut_note: "Press {{keys}} in any application to stop a recording. This shortcut is fixed.",
     failure_permission:
       "Screen recording is not allowed. Allow WeftCut in the system's screen recording privacy settings, then restart WeftCut.",
     failure_capture: "The displays and windows could not be read.",

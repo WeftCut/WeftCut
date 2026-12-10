@@ -50,7 +50,7 @@ export interface ScreenRecordingSource {
   id: string;
   kind: 'display' | 'window';
   name: string;
-  /** PNG data URL, empty when the system gave none. */
+  /** The prompt's preview as a JPEG data URL, empty when the system gave none. */
   thumbnail: string;
   /** Device pixels; displays only. */
   width?: number;
@@ -81,6 +81,8 @@ export interface ScreenRecordingBegin {
   id: string;
   /** Null where the system picks. */
   sourceId: string | null;
+  /** What the user named the recording; null names it by date and time. */
+  name: string | null;
   minimize: boolean;
   /** Ask for the floating control, with its buttons' names in the UI language; main shows it only where supported. */
   control: ScreenRecordingControlLabels | null;

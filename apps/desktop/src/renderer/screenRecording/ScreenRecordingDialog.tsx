@@ -5,6 +5,7 @@ import { RadioGroup } from "@base-ui/react/radio-group";
 
 import { Button } from "@/components/ui/button";
 import { AppDialog } from "../components/AppDialog";
+import { AppInput } from "../components/AppInput";
 import { requestSettings } from "../settings/settingsRequest";
 import { useScreenRecordingSettings } from "../settings/appSettingsStore";
 import {
@@ -20,9 +21,10 @@ import {
   useScreenRecordingStore,
 } from "./screenRecordingStore";
 
-/// Record Screen: pick a display or a window and start. The dialog closes at
-/// Start; how the recording is made is set in Settings → Recording. Rendered
-/// by App, so a recording ends with the editor it was started in.
+/// Record Screen: pick a display or a window, name the recording if wanted,
+/// and start. The dialog closes at Start; how the recording is made is set in
+/// Settings → Recording. Rendered by App, so a recording ends with the editor
+/// it was started in.
 export function ScreenRecordingDialog() {
   const choosing = useScreenRecordingStore((s) => s.phase === "choosing");
   // The editor unmounts when its project closes or is replaced.
@@ -32,12 +34,14 @@ export function ScreenRecordingDialog() {
 }
 
 /// The source list is read at each opening: windows come and go, and it is
-/// where a missing permission shows.
+/// where a missing permission shows. Sources are a list of names with one
+/// preview, the picked one's, so a desktop full of windows stays readable.
 function Choose() {
   const { t } = useTranslation();
   const settings = useScreenRecordingSettings();
   const [reply, setReply] = useState<ScreenRecordingSourcesReply | null>(null);
   const [picked, setPicked] = useState("");
+  const [name, setName] = useState("");
 
   useEffect(() => {
     let live = true;
@@ -54,14 +58,35 @@ function Choose() {
   }, []);
 
   const sources = reply?.kind === "sources" ? reply.sources : [];
-  const canStart = reply?.kind === "system-picker" || (reply?.kind === "sources" && picked !== "");
-  const kindLabel = (source: ScreenRecordingSource): string =>
-    source.kind === "display" && source.width && source.height
-      ? t("screen_recording.display_size", { width: source.width, height: source.height })
-      : t(`screen_recording.kind_${source.kind}`);
+  const source = sources.find((candidate) => candidate.id === picked);
+  const canStart = reply?.kind === "system-picker" || (reply?.kind === "sources" && source !== undefined);
+  const start = (): void => {
+    if (!canStart) return;
+    beginScreenRecording({ sourceId: source?.id ?? null, sourceName: source?.name ?? null, name });
+  };
   const openSettings = (): void => {
     closeScreenRecordingPrompt();
     requestSettings("recording");
+  };
+  const row = (item: ScreenRecordingSource) => (
+    <Radio.Root key={item.id} value={item.id} className="screen-recording-source" title={item.name}>
+      <span className="screen-recording-source-name">{item.name}</span>
+      {item.width && item.height && (
+        <span className="screen-recording-source-size">
+          {t("screen_recording.display_size", { width: item.width, height: item.height })}
+        </span>
+      )}
+    </Radio.Root>
+  );
+  const group = (kind: ScreenRecordingSource["kind"]) => {
+    const items = sources.filter((item) => item.kind === kind);
+    if (items.length === 0) return null;
+    return (
+      <>
+        <span className="screen-recording-list-heading" aria-hidden="true">{t(`screen_recording.kind_${kind}s`)}</span>
+        {items.map(row)}
+      </>
+    );
   };
 
   return (
@@ -76,24 +101,41 @@ function Choose() {
         <p className="new-project-error">{t(`screen_recording.failure_${reply.reason.replace(/-/g, "_")}`)}</p>
       )}
       {sources.length > 0 && (
-        <RadioGroup
-          className="screen-recording-sources"
-          value={picked}
-          aria-label={t("screen_recording.source")}
-          onValueChange={(next) => setPicked(next as string)}
-        >
-          {sources.map((source) => (
-            <Radio.Root key={source.id} value={source.id} className="screen-recording-source" title={source.name}>
-              <span className="screen-recording-thumb">
-                {source.thumbnail !== "" && <img src={source.thumbnail} alt="" draggable={false} />}
-              </span>
-              <span className="screen-recording-source-name">{source.name}</span>
-              <span className="screen-recording-source-kind">{kindLabel(source)}</span>
-            </Radio.Root>
-          ))}
-        </RadioGroup>
+        <div className="screen-recording-picker">
+          <RadioGroup
+            className="screen-recording-list"
+            value={picked}
+            aria-label={t("screen_recording.source")}
+            onValueChange={(next) => setPicked(next as string)}
+          >
+            {group("display")}
+            {group("window")}
+          </RadioGroup>
+          <div className="screen-recording-preview">
+            {source && source.thumbnail !== ""
+              ? <img src={source.thumbnail} alt="" draggable={false} />
+              : <span>{t("screen_recording.preview_none")}</span>}
+          </div>
+        </div>
       )}
-      <p className="settings-toggle-hint screen-recording-summary">
+      <label className="new-project-row">
+        <span>{t("screen_recording.name")}</span>
+        <AppInput
+          value={name}
+          placeholder={t("screen_recording.name_placeholder")}
+          ariaLabel={t("screen_recording.name")}
+          onValueChange={setName}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              start();
+            }
+          }}
+          spellCheck={false}
+          maxLength={120}
+        />
+      </label>
+      <p className="settings-toggle-hint screen-recording-notes">
         <span>
           {t("screen_recording.summary", {
             size: t(`screen_recording.size_${settings.size}`),
@@ -101,26 +143,16 @@ function Choose() {
             quality: t(`screen_recording.quality_${settings.quality}`),
           })}
         </span>
-        <Button size="xs" onClick={openSettings}>
-          {t("screen_recording.open_settings")}
-        </Button>
-      </p>
-      <p className="settings-toggle-hint">
-        {t("screen_recording.stop_hint", { keys: stopShortcutLabel(SCREEN_RECORDING_STOP_SHORTCUT) })}
+        <span>{t("screen_recording.stop_hint", { keys: stopShortcutLabel(SCREEN_RECORDING_STOP_SHORTCUT) })}</span>
       </p>
       <footer className="new-project-actions">
+        <Button variant="ghost" size="lg" className="screen-recording-settings-link" onClick={openSettings}>
+          {t("screen_recording.open_settings")}
+        </Button>
         <Button size="lg" onClick={closeScreenRecordingPrompt}>
           {t("screen_recording.cancel")}
         </Button>
-        <Button
-          variant="default"
-          size="lg"
-          disabled={!canStart}
-          onClick={() => {
-            if (reply?.kind === "system-picker") beginScreenRecording(null);
-            else beginScreenRecording(picked, sources.find((source) => source.id === picked)?.name ?? null);
-          }}
-        >
+        <Button variant="default" size="lg" disabled={!canStart} onClick={start}>
           {t("screen_recording.start")}
         </Button>
       </footer>

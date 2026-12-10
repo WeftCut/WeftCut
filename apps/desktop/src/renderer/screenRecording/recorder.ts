@@ -62,8 +62,16 @@ type End =
 
 const text = (error: unknown): string => String(error instanceof Error ? error.message : error).slice(0, 500);
 
+/** What to record, and what to call it. */
+export interface ScreenRecordingTarget {
+  /** Null where the system's own dialog picks the source. */
+  sourceId: string | null;
+  /** Null names the file by date and time. */
+  name: string | null;
+}
+
 export function startScreenRecording(
-  sourceId: string | null,
+  { sourceId, name }: ScreenRecordingTarget,
   settings: ScreenRecordingSettings,
   hooks: ScreenRecordingHooks,
 ): ScreenRecordingSession {
@@ -86,7 +94,7 @@ export function startScreenRecording(
 
   const outcome = (async (): Promise<ScreenRecordingOutcome> => {
     const armed = await api.begin({
-      id, sourceId, minimize: settings.minimize,
+      id, sourceId, name, minimize: settings.minimize,
       control: settings.float_control
         ? { stop: i18n.t("screen_recording.stop"), pause: i18n.t("screen_recording.pause"), resume: i18n.t("screen_recording.resume") }
         : null,

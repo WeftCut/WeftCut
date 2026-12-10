@@ -44,6 +44,10 @@ test('a display recording lands in Media/ at exactly the chosen frame rate', asy
     // Displays lead the list, so the first tile is one.
     await expect(dialog.locator('.screen-recording-source').first()).toBeVisible({ timeout: 20_000 })
     await dialog.locator('.screen-recording-source').first().click()
+    // The picked source is the one previewed.
+    await expect(dialog.locator('.screen-recording-preview img')).toBeVisible()
+    // A name the file system refuses in part: the file keeps what it can.
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('Login flow: take 1')
     const beforeStart = Date.now()
     await dialog.getByRole('button', { name: 'Start Recording', exact: true }).click()
 
@@ -79,6 +83,7 @@ test('a display recording lands in Media/ at exactly the chosen frame rate', asy
 
     const mediaDir = path.join(parentFolder, 'recording', 'Media')
     const file = path.join(mediaDir, stats.name)
+    expect(stats.name, 'the file carries the name typed in the prompt, made portable').toBe('Login flow_ take 1.mp4')
     expect(existsSync(file), 'the file is in the project Media/ folder').toBe(true)
     expect(readdirSync(mediaDir), 'nothing but the finished file is left there').toEqual([stats.name])
 
@@ -93,7 +98,7 @@ test('a display recording lands in Media/ at exactly the chosen frame rate', asy
     expect(stats.frames / 30, 'the paused time is not in the file')
       .toBeLessThanOrEqual((afterStop - beforeStart - pausedFor) / 1000 + 1 / 30)
 
-    await expect(page.locator('.media-item', { hasText: 'Screen Recording' }), 'the pool shows it').toBeVisible()
+    await expect(page.locator('.media-item', { hasText: 'Login flow_ take 1' }), 'the pool shows it').toBeVisible()
   } finally {
     await app.close()
   }

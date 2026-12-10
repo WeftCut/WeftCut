@@ -50,6 +50,8 @@ interface Recording {
   grant: { sourceId: string | null } | null;
   /** The project the recording was started in; it goes there or nowhere. */
   projectDir: string;
+  /** The file name the user asked for; null names the file by its finish time. */
+  fileName: string | null;
   staging: string;
   file: fs.promises.FileHandle;
   minimized: boolean;
@@ -67,8 +69,8 @@ interface Control {
   clock: ScreenRecordingClock | null;
 }
 
-/** Thumbnails in the source list; the picture itself is never read here. */
-const THUMBNAIL = { width: 320, height: 180 };
+/** The prompt's preview of each source, at twice its drawn size for dense displays. */
+const PREVIEW = { width: 640, height: 360 };
 /** macOS answers a source request only after the user decides its permission prompt. */
 const SOURCES_TIMEOUT_MS = 8000;
 /** The floating control at UI scale 1 (wider when it names its source), and its gap to the bottom of the work area. */
@@ -95,6 +97,16 @@ export function screenRecordingFileName(at: Date): string {
     `${two(at.getHours())}.${two(at.getMinutes())}.${two(at.getSeconds())}.mp4`;
 }
 
+/**
+ * The file name for a recording the user named, or null when the name holds
+ * nothing to keep. Leading dots go (a dot file is hidden on macOS and Linux);
+ * `portableFileName` rewrites the rest when the file is placed.
+ */
+export function namedRecordingFileName(name: string): string | null {
+  const title = name.trim().replace(/\.mp4$/i, '').replace(/^[. ]+/, '').trim();
+  return title === '' ? null : `${title}.mp4`;
+}
+
 /** Stream copy into a plain MP4 with its index first; must stay the remux of `quick_proxy.rs` `run_remux`. */
 export function finishArguments(staging: string, output: string): string[] {
   return ['-y', '-hide_banner', '-nostats', '-loglevel', 'error', '-i', staging,
@@ -117,7 +129,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     let timer: NodeJS.Timeout | undefined;
     try {
       return await Promise.race([
-        desktopCapturer.getSources({ types, thumbnailSize: thumbnails ? THUMBNAIL : { width: 0, height: 0 } }),
+        desktopCapturer.getSources({ types, thumbnailSize: thumbnails ? PREVIEW : { width: 0, height: 0 } }),
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('source list timed out')), SOURCES_TIMEOUT_MS); }),
       ]);
     } finally {
@@ -247,7 +259,8 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     const sources: ScreenRecordingSource[] = [];
     listedSources.clear();
     for (const source of listed) {
-      const thumbnail = source.thumbnail.isEmpty() ? '' : source.thumbnail.toDataURL();
+      // JPEG: a list of thirty windows as PNG is tens of megabytes across the bridge.
+      const thumbnail = source.thumbnail.isEmpty() ? '' : `data:image/jpeg;base64,${source.thumbnail.toJPEG(80).toString('base64')}`;
       if (source.id.startsWith('screen:')) {
         const display = displays.find(d => String(d.id) === source.display_id) ?? (displays.length === 1 ? displays[0] : undefined);
         listedSources.set(source.id, { name: source.name, display: display?.id ?? null });
@@ -273,6 +286,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     const owner = owned(e);
     if (!owner || !request || typeof request.id !== 'string' || !request.id || request.id.length > 100 ||
       !(request.sourceId === null || (typeof request.sourceId === 'string' && request.sourceId.length <= 200)) ||
+      !(request.name == null || (typeof request.name === 'string' && request.name.length <= 200)) ||
       !(request.control == null || (label(request.control.stop) && label(request.control.pause) && label(request.control.resume)))) {
       return { kind: 'error', reason: 'capture' };
     }
@@ -293,6 +307,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     }
     const recording: Recording = {
       id: request.id, owner, sender: e.sender, grant: { sourceId: request.sourceId }, projectDir, staging, file,
+      fileName: request.name == null ? null : namedRecordingFileName(request.name),
       minimized: request.minimize === true && request.sourceId !== null && request.sourceId.startsWith('screen:'),
       finishing: false,
       control: request.control && controlSupported()
@@ -369,7 +384,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
       await runFfmpeg(deps, finishArguments(recording.staging, finished));
       await fs.promises.mkdir(mediaDir, { recursive: true });
       const taken = new Set((await fs.promises.readdir(mediaDir)).map(foldCase));
-      const target = path.join(mediaDir, portableFileName(screenRecordingFileName(deps.now()), folded => taken.has(folded)));
+      const target = path.join(mediaDir, portableFileName(recording.fileName ?? screenRecordingFileName(deps.now()), folded => taken.has(folded)));
       await moveInto(finished, target);
       await fs.promises.rm(recording.staging, { force: true }).catch(() => {});
       return { kind: 'file', path: target };

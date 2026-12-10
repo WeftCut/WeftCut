@@ -1310,16 +1310,24 @@ and cannot recover detail lost to a Quick proxy.
 
 **File → Record Screen…** records one display or one window into the open
 project ([ADR 0194](adr/0194-a-screen-recording-is-constant-frame-rate-by-construction.md)).
-The command is one trigger: idle, it opens a prompt that only picks the source
-(displays first, the editor's own leading, then windows, each with a
-thumbnail); while a recording runs it reads **Stop Recording** and stops it.
+The command is one trigger: idle, it opens a prompt; while a recording runs
+it reads **Stop Recording** and stops it.
+
+The prompt asks what to record and, optionally, what to call it. Sources are
+a list of names, displays first (the editor's own leading), then windows; the
+picked one shows its preview beside the list, so a desktop full of windows
+stays a short scrolling list. **Name** is optional: a typed name becomes the
+file's name, with characters a project path refuses rewritten and a taken name
+numbered; left empty, the file is named by date and time.
 
 How a recording is made lives in **Settings → Recording**, not in the prompt:
 Size (source size, or scaled down to 1080p or 720p; never up), Frame rate (30
 or 60), Quality (three bitrates scaled to the picture size and rate), whether
 the editor minimizes when a display recording starts, and whether the floating
 stop button shows (Windows and macOS). The prompt reads the current values
-back and links to that pane. A change applies to the next recording.
+back and its footer links to that pane. A change applies to the next
+recording. The pane states the stop shortcut as plain text: it is fixed, not a
+setting.
 
 Start closes the prompt and the recording runs beside the editor, which stays
 fully usable. It leads the status bar's work pill with a red dot and its
@@ -1347,7 +1355,8 @@ capture. Linux has no such exclusion, so the bar and its setting do not exist
 there; the work pill pauses and stops a recording, the shortcut and the
 command stop it.
 
-The result is `Media/Screen Recording <date> <time>.mp4`: H.264, video only,
+The result is `Media/<name>.mp4`, or `Media/Screen Recording <date> <time>.mp4`
+without a name: H.264, video only,
 at exactly the chosen rate, imported like any file. No clip is added. The
 status log row names it and carries the encoder kind and the repeated,
 skipped and fitted counts; skipped pictures make the row a warning. A failure

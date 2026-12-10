@@ -65,9 +65,9 @@ vi.mock('./windows', () => ({
   hardenWindow: () => {},
 }));
 import { app, BrowserWindow } from 'electron';
-import { finishArguments, registerScreenRecording, screenRecordingFileName } from './screenRecording';
+import { finishArguments, namedRecordingFileName, registerScreenRecording, screenRecordingFileName } from './screenRecording';
 
-const thumbnail = { isEmpty: () => false, toDataURL: () => 'data:image/png;base64,AA==' };
+const thumbnail = { isEmpty: () => false, toJPEG: () => Buffer.from([0xff, 0xd8]) };
 const listed = () => [
   { id: 'window:7:0', name: 'Notes', display_id: '', thumbnail },
   { id: 'screen:1:0', name: 'Screen 1', display_id: '1', thumbnail },
@@ -118,6 +118,13 @@ afterEach(async () => {
 describe('the recording file', () => {
   it('is named by local time with characters every file system takes', () => {
     expect(screenRecordingFileName(new Date(2026, 0, 2, 15, 4, 5))).toBe('Screen Recording 2026-01-02 15.04.05.mp4');
+  });
+  it('takes the user\'s name when it holds one, never as a hidden dot file', () => {
+    expect(namedRecordingFileName('  Login flow  ')).toBe('Login flow.mp4');
+    // A typed extension is not doubled.
+    expect(namedRecordingFileName('take 2.MP4')).toBe('take 2.mp4');
+    expect(namedRecordingFileName('...notes')).toBe('notes.mp4');
+    for (const blank of ['', '   ', '.', '. .', '.mp4']) expect(namedRecordingFileName(blank)).toBeNull();
   });
   it('is finished by copying the encoded video, with the index moved to the front', () => {
     const args = finishArguments('/home/u/in.mp4', '/home/u/out.mp4');

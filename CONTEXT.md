@@ -851,7 +851,8 @@ _Avoid_: hardware capacity, optimal configuration, certification
 **Screen recording**:
 A video the app records from one display or one window and adds to the open
 project as media. It is ordinary media afterwards: nothing marks it as
-recorded. UI word: Record Screen / 录屏. See [ADR 0194](docs/adr/0194-a-screen-recording-is-constant-frame-rate-by-construction.md).
+recorded. UI word: Record Screen / 录屏 for the command; the settings pane is
+Recording / 屏幕录制. See [ADR 0194](docs/adr/0194-a-screen-recording-is-constant-frame-rate-by-construction.md).
 Pausing a recording (Pause recording / 暂停录制) stops its recorded time; it is
 not a **Pause** (停顿), which is a silence in speech.
 _Avoid_: capture, screen capture (capture is a Motif's frames being rendered)

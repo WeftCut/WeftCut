@@ -74,11 +74,10 @@ export function ScreenRecordingSection({ onError }: { onError: (msg: string) => 
           </span>
         </label>
       )}
-      <div className="settings-control-row">
-        <span className="settings-toggle-label">{t("screen_recording.stop_shortcut")}</span>
-        <kbd className="screen-recording-key">{stopShortcutLabel(SCREEN_RECORDING_STOP_SHORTCUT)}</kbd>
-      </div>
-      <p className="settings-toggle-hint">{t("screen_recording.stop_shortcut_hint")}</p>
+      {/* A fact, not a setting: plain text, so it does not read as something to change here. */}
+      <p className="settings-toggle-hint">
+        {t("screen_recording.stop_shortcut_note", { keys: stopShortcutLabel(SCREEN_RECORDING_STOP_SHORTCUT) })}
+      </p>
     </section>
   );
 }

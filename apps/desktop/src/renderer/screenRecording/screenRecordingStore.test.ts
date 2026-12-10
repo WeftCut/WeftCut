@@ -41,7 +41,7 @@ const settled = async (outcome: ScreenRecordingOutcome): Promise<void> => {
 beforeEach(() => {
   discardScreenRecording();
   vi.clearAllMocks();
-  mock.start.mockImplementation((_source: string | null, _settings: unknown, hooks: ScreenRecordingHooks) => {
+  mock.start.mockImplementation((_target: unknown, _settings: unknown, hooks: ScreenRecordingHooks) => {
     mock.hooks = hooks;
     return { stop: mock.stop, cancel: mock.cancel, setPaused: mock.setPaused, outcome: new Promise<ScreenRecordingOutcome>((resolve) => { mock.settle = resolve; }) };
   });
@@ -58,14 +58,28 @@ describe("the screen recording trigger", () => {
 
   it("starts with the app's recording settings and closes the prompt at once", () => {
     toggleScreenRecording();
-    beginScreenRecording("screen:1:0");
+    beginScreenRecording({ sourceId: "screen:1:0", sourceName: null, name: "" });
     expect(phase()).toBe("starting");
-    expect(mock.start).toHaveBeenCalledWith("screen:1:0", { fps: 60, size: "720p", quality: "low", minimize: false, float_control: true }, expect.anything());
+    expect(mock.start).toHaveBeenCalledWith(
+      { sourceId: "screen:1:0", name: null },
+      { fps: 60, size: "720p", quality: "low", minimize: false, float_control: true },
+      expect.anything(),
+    );
+  });
+
+  it("passes on a typed name without its surrounding spaces, and a blank one as no name", () => {
+    toggleScreenRecording();
+    beginScreenRecording({ sourceId: "screen:1:0", sourceName: null, name: "  Login flow  " });
+    expect(mock.start.mock.calls[0]![0]).toEqual({ sourceId: "screen:1:0", name: "Login flow" });
+    discardScreenRecording();
+    toggleScreenRecording();
+    beginScreenRecording({ sourceId: "screen:1:0", sourceName: null, name: "   " });
+    expect(mock.start.mock.calls[1]![0]).toEqual({ sourceId: "screen:1:0", name: null });
   });
 
   it("stops the running recording when triggered again, and can do nothing while it starts or finishes", async () => {
     toggleScreenRecording();
-    beginScreenRecording("screen:1:0");
+    beginScreenRecording({ sourceId: "screen:1:0", sourceName: null, name: "" });
     expect(screenRecordingToggleEnabled()).toBe(false);
     toggleScreenRecording();
     expect(mock.stop).not.toHaveBeenCalled();
@@ -90,7 +104,7 @@ describe("the screen recording trigger", () => {
     vi.useFakeTimers();
     try {
       toggleScreenRecording();
-      beginScreenRecording("screen:1:0", "Screen 1");
+      beginScreenRecording({ sourceId: "screen:1:0", sourceName: "Screen 1", name: "" });
       // Nothing to pause before the first picture.
       toggleScreenRecordingPause();
       expect(mock.setPaused).not.toHaveBeenCalled();
@@ -116,7 +130,7 @@ describe("the screen recording trigger", () => {
 
   it("stops a paused recording like a running one", () => {
     toggleScreenRecording();
-    beginScreenRecording("screen:1:0");
+    beginScreenRecording({ sourceId: "screen:1:0", sourceName: null, name: "" });
     mock.hooks!.onStarted({ width: 2, height: 2, fps: 60, codec: "avc1", encoder: "software" });
     toggleScreenRecordingPause();
     toggleScreenRecording();
@@ -129,7 +143,7 @@ describe("the screen recording trigger", () => {
 
   it("tells the command registry whenever the phase changes", () => {
     toggleScreenRecording();
-    beginScreenRecording(null);
+    beginScreenRecording({ sourceId: null, sourceName: null, name: "" });
     expect(mock.notify).toHaveBeenCalledTimes(2);
   });
 });
@@ -137,7 +151,7 @@ describe("the screen recording trigger", () => {
 describe("a screen recording's outcome", () => {
   const run = async (outcome: ScreenRecordingOutcome) => {
     toggleScreenRecording();
-    beginScreenRecording("screen:1:0");
+    beginScreenRecording({ sourceId: "screen:1:0", sourceName: null, name: "" });
     await settled(outcome);
     return mock.log.mock.calls[0]?.[0];
   };
@@ -159,7 +173,7 @@ describe("a screen recording's outcome", () => {
 
   it("is dropped without a log row when its project goes away", async () => {
     toggleScreenRecording();
-    beginScreenRecording("screen:1:0");
+    beginScreenRecording({ sourceId: "screen:1:0", sourceName: null, name: "" });
     mock.hooks!.onStarted({ width: 2, height: 2, fps: 60, codec: "avc1", encoder: "software" });
     discardScreenRecording();
     expect(mock.cancel).toHaveBeenCalledOnce();
