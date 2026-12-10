@@ -67,7 +67,7 @@ describe("the screen recording trigger", () => {
     toggleScreenRecording();
     expect(mock.stop).not.toHaveBeenCalled();
 
-    mock.hooks!.onArmed("CommandOrControl+Alt+Shift+R");
+    mock.hooks!.onArmed("CommandOrControl+Alt+R");
     mock.hooks!.onStarted({ width: 2, height: 2, fps: 60, codec: "avc1", encoder: "software" });
     expect(phase()).toBe("recording");
     expect(screenRecordingLabelKey()).toBe("actions.stop_screen_recording");

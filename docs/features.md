@@ -1324,7 +1324,7 @@ back and links to that pane. A change applies to the next recording.
 Start closes the prompt and the recording runs beside the editor, which stays
 fully usable. It leads the status bar's work pill with a red dot and its
 running time ([status-log.md](status-log.md#bar)). It is stopped from that
-pill's row, from the command, or with Ctrl+Alt+Shift+R (⌥⇧⌘R on macOS) from
+pill's row, from the command, or with Ctrl+Alt+R (⌥⌘R on macOS) from
 any application; the shortcut also brings a minimized editor back. The chord
 has no function key: on a Mac laptop those are media keys unless Fn is held.
 

@@ -11,7 +11,7 @@ const MAC_KEYS: Record<string, string> = { Control: "⌃", Alt: "⌥", Shift: "�
 /** The order macOS prints modifiers in. */
 const MAC_ORDER = ["⌃", "⌥", "⇧", "⌘"];
 
-/** An Electron accelerator such as `CommandOrControl+Alt+Shift+R` as the keys this platform prints. */
+/** An Electron accelerator such as `CommandOrControl+Alt+R` as the keys this platform prints. */
 export function stopShortcutLabel(accelerator: string, mac: boolean = isMac): string {
   const parts = accelerator.split("+");
   if (!mac) return parts.map((part) => (part === "CommandOrControl" ? "Ctrl" : part)).join("+");
