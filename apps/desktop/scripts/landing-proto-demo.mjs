@@ -78,15 +78,18 @@ if (command === 'scene') {
   const view = await read('project://tracks')
   const tracks = view?.tracks ?? view
   const aRoll = tracks.find(t => t.role === 'ARoll') ?? tracks[0]
-  const hues = [[70, 110, 170], [170, 110, 70], [80, 150, 100], [150, 90, 150], [160, 150, 70]]
+  // Twenty colours no two alike: clips of one colour play the same, and the
+  // review would match a displaced one with its twin.
+  const colour = (i) => {
+    const h = (i * 18) / 60, x = Math.round(150 * (1 - Math.abs((h % 2) - 1)))
+    const [r, g, b] = [[150, x, 0], [x, 150, 0], [0, 150, x], [0, x, 150], [x, 0, 150], [150, 0, x]][Math.floor(h) % 6]
+    return { r: r + 50, g: g + 50, b: b + 50, a: 255 }
+  }
   await call('add_layers', {
-    layers: Array.from({ length: 20 }, (_, i) => {
-      const [r, g, b] = hues[i % hues.length]
-      return {
-        ...(aRoll?.track_id ? { track_id: aRoll.track_id } : {}),
-        t_start_us: i * 6 * S, t_end_us: (i + 1) * 6 * S, label: `Shot ${i + 1}`, content: { kind: 'color', color: { r, g, b, a: 255 } },
-      }
-    }),
+    layers: Array.from({ length: 20 }, (_, i) => ({
+      ...(aRoll?.track_id ? { track_id: aRoll.track_id } : {}),
+      t_start_us: i * 6 * S, t_end_us: (i + 1) * 6 * S, label: `Shot ${i + 1}`, content: { kind: 'color', color: colour(i) },
+    })),
   })
   // Leave and come back: the review baseline becomes what is on disk, so the
   // scene itself wears no marks.
