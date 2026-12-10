@@ -52,6 +52,9 @@ export interface AgentConnection {
   version: string
   connected_at: string
   last_activity_at: string
+  /** A hook of this connection's host waits on the inbox right now: a new
+   *  tack message reaches the agent without the user asking (ADR 0193). */
+  listening?: boolean
 }
 /** A Tack: a comment on what plays in a time range, opened by an agent for the
  *  user to review or by the user for an agent to act on, and answered by

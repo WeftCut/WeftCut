@@ -74,8 +74,9 @@ export interface InboxAnswer {
 /** How an asker was matched to connections. */
 export type InboxMatch = 'session' | 'process' | 'user' | 'none'
 
-/** One listener as the panel shows it. */
-export interface InboxListener { id: string; match: InboxMatch; waiting_since: string | null }
+/** One listener with an open wait, and the connections it was matched to
+ *  when it last looked. */
+export interface InboxListener { id: string; match: InboxMatch; connections: string[]; waiting_since: string }
 
 export interface InboxDeps {
   connections: () => InboxConnection[]
@@ -94,6 +95,7 @@ interface Listener {
   leasedTest: number
   leaseEnds: number
   match: InboxMatch
+  connections: string[]
   asked: number
   wait: {
     since: number
@@ -136,7 +138,7 @@ export class Inbox {
     let l = this.listeners.get(id)
     if (!l) {
       if (this.listeners.size >= LISTENER_CAPACITY) this.evict()
-      l = { told: 0, toldTest: 0, leased: 0, leasedTest: 0, leaseEnds: 0, match: 'none', asked: 0, wait: null }
+      l = { told: 0, toldTest: 0, leased: 0, leasedTest: 0, leaseEnds: 0, match: 'none', connections: [], asked: 0, wait: null }
       this.listeners.set(id, l)
     }
     l.asked = this.now()
@@ -166,6 +168,7 @@ export class Inbox {
             : `process:${req.chain?.[1] ?? ''}`
     const l = this.listener(id)
     l.match = match
+    l.connections = connections.map((c) => c.id)
     const answer: InboxAnswer = { ...NOTHING, listener: id }
     if (match === 'none') return answer
     const leased = this.now() < l.leaseEnds
@@ -240,7 +243,7 @@ export class Inbox {
   /** Who listens: the listeners with an open wait. */
   listening(): InboxListener[] {
     const out: InboxListener[] = []
-    for (const [id, l] of this.listeners) if (l.wait) out.push({ id, match: l.match, waiting_since: new Date(l.wait.since).toISOString() })
+    for (const [id, l] of this.listeners) if (l.wait) out.push({ id, match: l.match, connections: l.connections, waiting_since: new Date(l.wait.since).toISOString() })
     return out
   }
 

@@ -357,7 +357,8 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
 
   return {
     connectionSnapshot(): AgentConnectionSnapshot {
-      return { available, url, connections: [...connections.values()] }
+      const heard = new Set(inbox.listening().flatMap((l) => l.connections))
+      return { available, url, connections: [...connections.values()].map((c) => ({ ...c, listening: heard.has(c.id) })) }
     },
     getInfo(): McpInfoView {
       return { bind: `127.0.0.1:${port}`, url, bearer_token: auth.token }

@@ -366,10 +366,13 @@ describe('the inbox beside /mcp (ADR 0193)', () => {
     await connect(port, 'host:1')
     const wait = ask(port, { op: 'wait', session: 's', chain: ['hook:1', 'host:1'] })
     await until(() => host.inboxListening().length === 1)
+    // The panel's view of it: that connection hears new tacks while the wait is open.
+    expect(host.connectionSnapshot().connections.map((c) => c.listening)).toEqual([true])
     written.push(1)
     host.tacksChanged()
     expect((await wait).body).toMatchObject({ new: 1 })
     expect(host.inboxListening()).toEqual([])
+    expect(host.connectionSnapshot().connections.map((c) => c.listening)).toEqual([false])
   })
 
   it('sees a listener stop listening when its command is killed', async () => {

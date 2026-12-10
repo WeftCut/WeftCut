@@ -163,7 +163,7 @@ describe('waiting', () => {
     s.connect('b', 'claude:2')
     let answered = false
     const wait = s.inbox.wait({ op: 'wait', session: 'sa', chain: under('claude:1') }, never).then((a) => { answered = true; return a })
-    expect(s.inbox.listening()).toMatchObject([{ id: 'session:sa', match: 'process' }])
+    expect(s.inbox.listening()).toMatchObject([{ id: 'session:sa', match: 'process', connections: ['a'] }])
     s.write(['b'])
     await Promise.resolve()
     expect(answered).toBe(false)
