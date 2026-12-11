@@ -36,6 +36,7 @@
         "src/renderer/main.tsx",
         "src/renderer/calibration/host.ts",
         "src/renderer/colorpick/desktopOverlay.ts",
+        "src/renderer/screenRecording/controlWindow.ts",
         "src/renderer/public/render-play.html",
         "src/main/mcp/**/*.ts",
         "src/shared/motifs/builtin/**/*.{ts,html}",
