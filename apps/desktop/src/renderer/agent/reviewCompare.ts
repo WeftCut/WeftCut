@@ -15,6 +15,7 @@ import { rootUsOf } from '../state/playheadProjection'
 import { setPreviewOverride } from '../state/previewProjectOverride'
 import { PLAY_CUT_SIDE_US, PLAY_LEAD_IN_US, PLAY_TAIL_US, rangePlaySpan } from './rangeWalk'
 import { rangeKey } from './reviewFocus'
+import { liveCompareRunning, toggleLiveCompare, useCompareLive } from './reviewCompareLive'
 
 interface CompareState {
   /** The range whose baseline is on the preview, by `rangeKey`. */
@@ -38,8 +39,15 @@ export function beforePlaySpan(r: ChangedRange): { fromUs: number; stopUs: numbe
 
 let release: (() => void) | null = null
 
-/** Play `range` as the baseline had it; a second press while it plays stops. */
+/** Play `range` as the baseline had it; a second press while it plays stops.
+ *  With a live compare mode chosen (CompareControls), both sides play at once
+ *  instead (reviewCompareLive.ts). */
 export async function playRangeBefore(range: ChangedRange): Promise<void> {
+  if (liveCompareRunning() || useCompareLive.getState().mode !== 'sequential') return toggleLiveCompare(range)
+  return playRangeBeforeSequential(range)
+}
+
+export async function playRangeBeforeSequential(range: ChangedRange): Promise<void> {
   if (release !== null) { endCompare(); return }
   if (useReviewCompare.getState().loading) return
   useReviewCompare.setState({ loading: true, refused: null })

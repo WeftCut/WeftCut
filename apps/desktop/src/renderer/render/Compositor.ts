@@ -51,6 +51,7 @@ import type { FontIndex } from "../../shared/fonts/types";
 import { installCjkLineBreaking } from "./fonts/lineBreak";
 import type { TextFit } from "./textBox";
 import { STAGE, stageAdd, stageRecord } from "./perf/stageTimers";
+import { CompareScene, type CompareSceneInit } from "./CompareScene";
 import type { ImageLoadFailure } from "./exportMediaFaults";
 import {
   UnderrunTracker,
@@ -328,6 +329,9 @@ export class Compositor {
   private sweepCapacityBlocked = false;
   private capacityBlocked = false;
   private readonly onCapacityBlocked: CompositorInit['onCapacityBlocked'];
+  /// PROTOTYPE (proto/review-compare-live): the review baseline drawn beside
+  /// the live node (CompareScene.ts). Null outside a live compare.
+  private compare: CompareScene | null = null;
 
   constructor(init: CompositorInit) {
     this.app = init.app;
@@ -354,7 +358,7 @@ export class Compositor {
       mode: this.mode,
       fpsNum: () => this.fpsNum,
       fpsDen: () => this.fpsDen,
-      playing: () => this.playing,
+      playing: () => this.playing || (this.compare?.playing() ?? false),
       scrubbing: () => this.scrubbing,
       resolveSource: (id) => this.resolveSource(id),
       proxyAssetUrl: (id) => this.proxyAssetUrl(id),
@@ -445,6 +449,29 @@ export class Compositor {
       this.renderFontIndex = init.fontIndex ?? NO_FONTS;
     }
   }
+
+  /// PROTOTYPE (proto/review-compare-live): start, or with null end, a live
+  /// compare: the baseline's composition drawn as a second scene beside the
+  /// open one, from the same pool and in the same render pass.
+  setCompare(init: Omit<CompareSceneInit, "app" | "liveStage" | "host" | "width" | "height"> | null): CompareScene | null {
+    this.compare?.dispose();
+    this.compare = null;
+    this.decodePriorityPlanCache = null;
+    if (init !== null && this.mode === "preview") {
+      this.compare = new CompareScene({
+        ...init,
+        app: this.app,
+        liveStage: this.stage,
+        host: this.host,
+        width: this.compositionWidth,
+        height: this.compositionHeight,
+      });
+    }
+    this.scheduleRepaint();
+    return this.compare;
+  }
+
+  compareScene(): CompareScene | null { return this.compare; }
 
   /// The open composition's node, lent to it: `stage` is its container. Root
   /// in root time — offset 0, no window — whatever composition is open, so an
@@ -611,6 +638,7 @@ export class Compositor {
     this.suspended = s;
     if (s) {
       this.root.suspend();
+      this.compare?.node.suspend();
       this.tenBitIngest?.dispose();
       this.tenBitIngest = null;
       this.nv12Ingest?.dispose();
@@ -781,6 +809,7 @@ export class Compositor {
     this.sync.begin(tUsSnapped);
 
     this.root.compositeVisual(tUsSnapped, effectInput ? { previewEffectsEnabled, effectInput } : { previewEffectsEnabled });
+    this.compare?.composite(this.fpsNum, this.fpsDen, previewEffectsEnabled);
 
     // Fire `onUnsupported` ONLY on membership change — size first (cheap),
     // then an early-exit membership scan. An unconditional fire would drive
@@ -881,6 +910,7 @@ export class Compositor {
     this.updateDecodePriorities(tUsSnapped);
     if (this.mode === "preview") {
       this.preparePreviewDecode(tUsSnapped);
+      this.compare?.prepare(this.fpsNum, this.fpsDen);
     } else this.root.anchor(tUsSnapped);
   }
 
@@ -892,6 +922,7 @@ export class Compositor {
   getPerfSnapshot(): CompositorPerfSnapshot {
     const clips: ClipPerfRow[] = [];
     this.root.clipPerfRows(clips);
+    this.compare?.clipPerfRows(clips);
     const motifs: MotifPerfRow[] = [];
     this.root.motifPerfRows(motifs);
     return {
@@ -975,6 +1006,8 @@ export class Compositor {
     // `setMotifFrames`, which clears without closing — so we clear (no
     // `.close()`) to avoid double-freeing the caller's bitmaps.
     this.motifFrames.clear();
+    this.compare?.dispose();
+    this.compare = null;
     this.tenBitIngest?.dispose();
     this.tenBitIngest = null;
     this.nv12Ingest?.dispose();
@@ -1103,7 +1136,7 @@ export class Compositor {
   private updateDecodePriorities(tUs: number): PreviewDecodePriorityPlan | null {
     if (this.mode !== "preview" || !this.projectSummary) return null;
     const cached = this.decodePriorityPlanCache;
-    if (cached && cached.summary === this.projectSummary && cached.tUs === tUs) {
+    if (cached && cached.summary === this.projectSummary && cached.tUs === tUs && this.compare === null) {
       return cached.plan;
     }
     const plan = planPreviewDecodePriority(
@@ -1117,7 +1150,10 @@ export class Compositor {
       tUs,
       plan,
     };
-    const result = this.pool.setPriorityKeys?.(plan.poolKeys);
+    // A live compare's baseline sessions are peers of the live ones: neither
+    // side may be reclaimed for the other's prewarm.
+    const keys = this.compare ? [...plan.poolKeys, ...this.compare.planKeys(this.fpsNum, this.fpsDen)] : plan.poolKeys;
+    const result = this.pool.setPriorityKeys?.(keys);
     if (typeof result === "boolean") {
       if (result) this.scheduleRepaint();
     } else if (result) {
