@@ -14,6 +14,7 @@ import { changeStats } from './changeStats'
 import { ChangeStatsBar } from './ChangeStatsBar'
 import { rangeKey, releaseFocus, selectRange, selectTack, setReviewFocus, setReviewHover, stepRangeTo, useReviewFocus } from './reviewFocus'
 import { ActionButton, BeforeButton, RangeBar } from './RangeBar'
+import { CompareControls } from './CompareControls'
 import { useShownTimelineId } from '../state/compositionAnchorStore'
 import { formatTimecode } from '../frames'
 import type { Translate } from './changeWords'
@@ -200,6 +201,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
           <button type="button" className="agent-range-bar-play" onClick={() => playSpot(r)}>
             <AppIcon icon={Play} size="body" /><span>{t('changes.range_bar.play')}</span></button>
           <BeforeButton range={r} />
+          <CompareControls />
           <button type="button" className="agent-range-bar-play" title={t('changes.spot.tack_hint')}
             onClick={() => openTackComposeFromRange(r)}>
             <AppIcon icon={MessageSquarePlus} size="body" /><span>{t('changes.spot.tack')}</span></button>
