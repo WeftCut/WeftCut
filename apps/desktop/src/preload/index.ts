@@ -33,6 +33,7 @@ import type {
 } from '../shared/data-root'
 import type { MenuProjection } from '../shared/menu'
 import type { UpdateDownloadResult, UpdateRestartResult, UpdateResume, UpdateStatus } from '../shared/updates'
+import type { ScreenRecordingStopRequest } from '../shared/screenRecording'
 import type { DecodeWireMsg, ExportDecodeOpenInfo, PreviewDecodeOpenInfo } from '../shared/frameCarrier/wire'
 
 type Listener = (payload: unknown) => void
@@ -127,7 +128,7 @@ const api: WeftcutApi = {
     cancel: id => ipcRenderer.invoke('screenRecording:cancel', id),
     paused: (id, paused) => ipcRenderer.invoke('screenRecording:paused', id, paused),
     onStopRequested: callback => {
-      const listener = (_e: Electron.IpcRendererEvent, id: string): void => callback(id)
+      const listener = (_e: Electron.IpcRendererEvent, id: string, by: ScreenRecordingStopRequest): void => callback(id, by)
       ipcRenderer.on('screenRecording:stop-requested', listener)
       return () => ipcRenderer.removeListener('screenRecording:stop-requested', listener)
     },

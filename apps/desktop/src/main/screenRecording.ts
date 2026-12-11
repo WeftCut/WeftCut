@@ -24,6 +24,7 @@ import {
   type ScreenRecordingFinishReply,
   type ScreenRecordingSource,
   type ScreenRecordingSourcesReply,
+  type ScreenRecordingStopRequest,
 } from '../shared/screenRecording';
 
 export interface ScreenRecordingDependencies {
@@ -212,15 +213,15 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
   const label = (value: unknown): value is string => typeof value === 'string' && value.length <= 100;
 
   /** Asks the page to stop: what the shortcut and the floating control both do. */
-  const requestStop = (recording: Recording): void => {
+  const requestStop = (recording: Recording, by: ScreenRecordingStopRequest): void => {
     if (current !== recording || recording.sender.isDestroyed()) return;
     if (recording.minimized && !recording.owner.isDestroyed()) recording.owner.restore();
-    recording.sender.send('screenRecording:stop-requested', recording.id);
+    recording.sender.send('screenRecording:stop-requested', recording.id, by);
   };
 
   const stopShortcut = (recording: Recording): string | null => {
     try {
-      const ok = globalShortcut.register(SCREEN_RECORDING_STOP_SHORTCUT, () => requestStop(recording));
+      const ok = globalShortcut.register(SCREEN_RECORDING_STOP_SHORTCUT, () => requestStop(recording, 'shortcut'));
       return ok ? SCREEN_RECORDING_STOP_SHORTCUT : null;
     } catch {
       return null;
@@ -424,7 +425,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
   });
   ipcMain.on('screenRecordingControl:stop', e => {
     const recording = controlOf(e);
-    if (recording) requestStop(recording);
+    if (recording) requestStop(recording, 'control');
   });
   ipcMain.on('screenRecordingControl:pause', e => {
     const recording = controlOf(e);

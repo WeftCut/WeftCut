@@ -188,7 +188,7 @@ function RecordingRow({ phase }: { phase: ScreenRecordingPhase }) {
             >
               {t(paused ? "status_bar.work.recording_resume" : "status_bar.work.recording_pause")}
             </button>
-            <button type="button" className="compute-job-cancel" onClick={stopScreenRecording} aria-label={t("screen_recording.stop")}>
+            <button type="button" className="compute-job-cancel" onClick={() => stopScreenRecording("work-pill")} aria-label={t("screen_recording.stop")}>
               {t("status_bar.work.recording_stop")}
             </button>
           </span>
