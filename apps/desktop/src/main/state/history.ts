@@ -180,7 +180,7 @@ export class History {
   private review: MutableBaseline | null = null
   private reviewRev = 0
   private reviewMemo: { rev: number; base: Project; current: Project; ranges: ChangedRange[]; seen: number; state: ReviewState } | null = null
-  /** The ranges the user marked watched (ADR 0195), against this baseline. */
+  /** The ranges the user marked confirmed (ADR 0195), against this baseline. */
   private readonly seen = new ReviewSeen()
   private reviewContent = 0
   private reviewContentWithUser = 0
@@ -406,7 +406,7 @@ export class History {
   }
 
   /** The baseline against the current state, memoized on (baseline revision,
-   *  base and current snapshot identity, the watched marks) — computed only
+   *  base and current snapshot identity, the confirmed marks) — computed only
    *  when asked. */
   reviewState(): ReviewState {
     const review = this.review
@@ -435,7 +435,7 @@ export class History {
     return { unreviewed, user, decorations: groupDecorations(changes, current), ranges }
   }
 
-  /** Mark the changed range of the current state at `r`'s place watched, or
+  /** Mark the changed range of the current state at `r`'s place confirmed, or
    *  not (`ReviewSeen`). False, and nothing marked, when no range of the
    *  current review state stands there. */
   markReviewSeen(r: Pick<ChangedRange, 'composition_id' | 't_start_us' | 't_end_us'>, seen: boolean): boolean {

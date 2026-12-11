@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowUpRight, ChevronLeft, ChevronRight, Play, type LucideIcon } from 'lucide-react'
+import { AppTooltip } from '@/components/AppTooltip'
 import { AppIcon } from '@/components/AppIcon'
 import { ACTION_DEFS, type ActionId } from '../shortcuts/defs'
 import { useEffectiveBindings } from '../shortcuts/bindings-context'
@@ -30,8 +31,8 @@ const byTime = (a: ReviewRangeMark, b: ReviewRangeMark) => a.tStartUs - b.tStart
  *  every Group shows.
  *
  *  In the Changes tab it stays so, and says how many of them the user has
- *  watched (ADR 0195): there the focused range is the list's open row, which
- *  holds its own controls.
+ *  confirmed (ADR 0195), and plays the open range: the range's own group
+ *  holds its tacks and its mark.
  *
  *  In the Activity tab, with one focused it is that range: play, what it is,
  *  and which of the timeline's ranges it is between the way to its
@@ -89,8 +90,8 @@ export function RangeBar({ source }: { source: ChangeSource }) {
   return <div className="agent-range-bar" role="group" aria-label={t('changes.range_bar.label')}>
     {order.length > 0 && <PlayButton label={t('changes.range_bar.review')} />}
     <span className="agent-range-bar-line" title={order.length > 0 ? total.full : line}>{line}</span>
-    {source === 'review' && order.length > 0 && <span className="agent-range-bar-seen" title={t('changes.range_bar.seen_hint')}>
-      {t('changes.range_bar.seen', { seen, count: order.length })}</span>}
+    {source === 'review' && order.length > 0 && <AppTooltip label={t('changes.range_bar.seen_hint')}
+      render={<span className="agent-range-bar-seen" tabIndex={0} />}>{t('changes.range_bar.seen', { seen, count: order.length })}</AppTooltip>}
     {inGroup && film.length > 0 && rootId !== null && <button type="button" className="agent-range-bar-film"
       title={t('changes.range_bar.film_hint')} onClick={() => openComposition(rootId, null)}>
       <span>{t('changes.range_bar.film', { count: film.length })}</span><AppIcon icon={ArrowUpRight} size="body" /></button>}

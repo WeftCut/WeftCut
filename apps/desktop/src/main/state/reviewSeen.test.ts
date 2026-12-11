@@ -1,5 +1,5 @@
 // apps/desktop/src/main/state/reviewSeen.test.ts
-// Watched marks on changed ranges (ADR 0195): a mark holds while its range
+// Confirmed marks on changed ranges (ADR 0195): a mark holds while its range
 // plays as it did when marked, follows undo, and goes with the baseline.
 import { describe, it, expect } from 'vitest'
 import { createActor, type ActorHandle } from './actor'
@@ -39,7 +39,7 @@ const ranges = (a: ActorHandle) => a.reviewState().ranges
 const at = (a: ActorHandle, t: number) => ranges(a).find(r => r.t_start_us === t * S)!
 const seen = (a: ActorHandle) => ranges(a).filter(r => r.seen).map(r => [r.t_start_us / S, r.t_end_us / S])
 
-describe('watched marks', () => {
+describe('confirmed marks', () => {
   it('marks one range, and moves the content revision so a reader holding the lists reads them again', () => {
     const { a } = setup()
     expect(ranges(a).map(r => [r.class, r.t_start_us / S, r.t_end_us / S])).toEqual([['removed', 2, 2], ['modified', 3, 4]])

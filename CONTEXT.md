@@ -982,11 +982,12 @@ film plays the same there). Soft and quiet draw alike and differ in their
 words. Not a class and not a stat. See ADR 0169.
 _Avoid_: moved only, shifted
 
-**Watched**:
+**Confirmed range**:
 A changed range the user marked, or played to its end, and that still plays
-as it did then; any later change in it makes it unwatched again. Runtime
-state of the review baseline. UI word: Watched / 已看. See ADR 0195.
-_Avoid_: reviewed, seen (an inbox message's `seen_at`), approved
+as it did then; any later change in it makes it unconfirmed again. Runtime
+state of the review baseline; it settles nothing (Approve all does). UI word:
+Confirmed / 已确认. See ADR 0195.
+_Avoid_: watched, reviewed, seen (an inbox message's `seen_at`), approved
 
 **Cut point**:
 A changed range removed with no width now: baseline content stopped there and

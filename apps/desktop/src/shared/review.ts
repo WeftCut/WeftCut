@@ -106,7 +106,7 @@ export interface ChangedRange {
    *  about them is elsewhere (the left half of a clip split further on).
    *  Absent when none. `rangeCauses` leaves them out. */
   same_ids?: EntityKey[]
-  /** The user marked the range watched and it still plays as it did then
+  /** The user marked the range confirmed and it still plays as it did then
    *  (`main/state/reviewSeen.ts`). Absent otherwise, and on a call's ranges. */
   seen?: true
   /** Only the audio, or only the picture, plays differently — or (`sync`)
@@ -249,7 +249,7 @@ export interface ReviewViewUnchanged {
 export interface ReviewActionArgs extends ReviewViewArgs { version: ReviewVersion }
 
 /** `review_mark_seen` arguments: the changed range at this place in the view
- *  held, marked watched or not (ADR 0195). */
+ *  held, marked confirmed or not (ADR 0195). */
 export interface ReviewSeenArgs extends ReviewViewArgs {
   composition_id: string
   t_start_us: number

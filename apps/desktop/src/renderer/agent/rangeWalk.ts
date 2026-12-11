@@ -8,7 +8,7 @@
 // playhead on the range and focuses it. A play runs the range with a little
 // of the film either side and stops, by the transport's own bound
 // (`playRootSpan`), which any later transport action drops. A play of a
-// Review range that runs to that bound marks it watched (ADR 0195); a pause
+// Review range that runs to that bound marks it confirmed (ADR 0195); a pause
 // or a seek on the way leaves it as it was.
 import type { ChangedRange } from '../../shared/review'
 import { displayedFrameStartUs } from '../frames'
@@ -147,10 +147,10 @@ export function playChangedRange(): void {
 
 let watching: (() => void) | null = null
 
-/** Mark `r` watched when the play just started stops at its bound
+/** Mark `r` confirmed when the play just started stops at its bound
  *  `stopRootUs` — not short of it (a pause), nor anywhere else (a seek drops
  *  the bound, and the play then stops wherever it is stopped). One play is
- *  watched at a time: a new one replaces it. */
+ *  confirmed at a time: a new one replaces it. */
 function markWhenPlayedThrough(r: ChangedRange, stopRootUs: number): void {
   watching?.()
   const off = usePlaybackStore.subscribe((s, prev) => {

@@ -21,7 +21,7 @@ Three more gaps showed when the ranges were made the list's rows:
   borrowed"). The left half of a clip split at a later cut plays the same in
   every range it crosses, yet was listed by each, so four ranges each named it
   and one cause read as four.
-- Nothing said which ranges the user had watched.
+- Nothing said which ranges the user had already looked at.
 - A tack about an edit carried only a time range. The agent reading it later
   could not tell which of its edits the user meant, least of all after more
   edits moved or undid them.
@@ -32,7 +32,7 @@ Three more gaps showed when the ranges were made the list's rows:
   group is in the Tacks tab: a heading with the open/closed chevron that says
   what the range is (its line), where, how many changes make it and the first
   of them by name, then its actions as icons at the heading's end — its open
-  tacks, a new tack, watched (an empty ring unwatched, a ticked ring watched:
+  tacks, a new tack, confirmed (an empty ring unconfirmed, a ticked ring confirmed:
   two shapes, so the state reads without comparing shades). The ranges of the
   timeline on screen are listed in time order, unnumbered (the ruler and the
   bar place them). One is open at a time: the focused one (ADR 0169's range
@@ -48,26 +48,28 @@ Three more gaps showed when the ranges were made the list's rows:
   are the range's own changes less those (`rangeCauses`); they are its rows,
   what a step walks and what the range outlines. A range keeps its own
   changes when every one plays the same (a range made by a shared kind alone).
-  The rest are counted under the open group ("2 more play through here
-  unchanged"). A change that is a cause of several ranges is listed in full
-  under each and names the others by where they start, as badges on a line of
-  their own under its row ("Also at 00:00:10:30"), which open it there; beside
-  the row's text they would take its width.
+  The rest are named under the open group with the reason ("Not listed:
+  Interview A. It changed too, but not what plays here"), since a clip the
+  user sees running through the range and knows was edited is otherwise
+  missing without a word. A change that is a cause of several ranges is
+  listed in full under each and names the others by where they start, as
+  badges on a line of their own inside its row ("Also affects 00:00:10:30"),
+  which open it there; beside the row's text they would take its width.
 - **The rest of the list closes it.** The shared kinds (a role's gain, a
   composition's track order, a Motif's files) have one section above the
   ranges, since they make every range they play in differ. After the ranges
   come this timeline's changes that are a cause of no range ("No change in
   playback": names, markers, the media pool, a clip only displaced), then
   other timelines' changes by composition, then the user's own note. The bar
-  above stays on the totals and counts the watched ranges.
-- **Watched is a mark main holds, derived on read.** The ring on a range's
+  above stays on the totals and counts the confirmed ranges.
+- **Confirmed is a mark main holds, derived on read.** The ring on a range's
   heading marks it, and a play of a Review range that stops at its own bound marks it
   too (a pause short of it, or a seek that drops the bound, does not). The
   mark records what plays in the range as a tack records its range (ADR 0117),
   and where the range stood in the baseline. It holds while a range stands
   exactly there and plays the same: an edit inside, a change that widens it, a
-  cut that takes more of the baseline makes it unwatched, and an undo of that
-  edit makes it watched again. Marks are runtime state of the Review baseline:
+  cut that takes more of the baseline makes it unconfirmed, and an undo of that
+  edit makes it confirmed again. Marks are runtime state of the Review baseline:
   not in the project, not recorded, allowed under the history lock, and a new
   baseline (approve all, a re-pin, a reset) drops them all. A mark moves the
   view's content revision but not its version, so a reader takes a view of the
@@ -93,7 +95,7 @@ Three more gaps showed when the ranges were made the list's rows:
 - `same_ids` costs a second comparison over each range's pieces after the
   alignment. Ranges are few and short next to the timeline, and the slices
   are the alignment's own.
-- A watched mark is replayed against every review view read, one replay per
+- A confirmed mark is replayed against every review view read, one replay per
   mark whose baseline span matches a range; replays are cached per timeline
   like a tack's.
 - Not in this decision: playing a range as the baseline had it, alone or
@@ -103,7 +105,7 @@ Rejected: a reference to a change in another range drawn faint (read as a
 passive change, though that range does play it differently); @-mentions of
 changes and clips in a tack's text (the range already names what the tack is
 about, and mentioning anything would ask for mentions of media next); a
-watched list kept by the renderer, matching ranges by their spans and change
+confirmed list kept by the renderer, matching ranges by their spans and change
 ids (an edit of a value inside the same clips kept the mark); a link from a
 tack to the range it came from, resolved again on each read (the range is
 recomputed on every commit, and the user meant the edit as it was).

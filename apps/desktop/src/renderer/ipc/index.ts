@@ -1204,7 +1204,7 @@ export async function reviewRevertAll(args: ReviewActionArgs): Promise<ReviewAct
   return invoke<ReviewActionResult>("review_revert_all", { ...args });
 }
 
-/// Mark the changed range at this place watched, or not (ADR 0195). Records
+/// Mark the changed range at this place confirmed, or not (ADR 0195). Records
 /// nothing and is allowed under the history lock; answers with whether a
 /// range stood there, and the fresh view.
 export async function reviewMarkSeen(args: ReviewSeenArgs): Promise<ReviewActionResult> {

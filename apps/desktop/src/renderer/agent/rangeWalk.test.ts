@@ -123,7 +123,7 @@ describe('walking and playing on the open timeline', () => {
     expect(useRangeStore.getState()).toMatchObject({ inUs: S, outUs: 9 * S })
   })
 
-  it('marks a Review range watched when its play stops at its bound, and not when paused short of it', async () => {
+  it('marks a Review range confirmed when its play stops at its bound, and not when paused short of it', async () => {
     markSeen.mockReset()
     markSeen.mockImplementation(async () => ({ applied: true, view: { ...view, content_revision: 2 } }))
     const run = (stopAt: (span: { fromUs: number; stopUs: number }) => number) => {

@@ -14,6 +14,7 @@ import { changeStats } from './changeStats'
 import { ChangeStatsBar } from './ChangeStatsBar'
 import { rangeKey, releaseFocus, selectRange, selectTack, setReviewFocus, setReviewHover, stepRangeTo, useReviewFocus } from './reviewFocus'
 import { RangeBar } from './RangeBar'
+import { AppTooltip, AppTooltipGroup } from '@/components/AppTooltip'
 import { useShownTimelineId } from '../state/compositionAnchorStore'
 import { formatTimecode } from '../frames'
 import type { Translate } from './changeWords'
@@ -31,7 +32,7 @@ import { openTackComposeFromRange } from './tackCompose'
  *  ruler opens its row and an open row washes its band. A range is a card as
  *  a tack is in the Tacks tab: what it is, where, how many changes make it,
  *  then its actions — its open tacks, a new tack about it (which carries its
- *  changes to the agent) and whether the user has watched it (main's mark,
+ *  changes to the agent) and whether the user has confirmed it (main's mark,
  *  `reviewSeen.ts`). Playing it and its neighbours are the bar's, above.
  *  Open, it lists the rows of its causes; a change that plays
  *  differently in other ranges too is listed in full there as well and names
@@ -155,15 +156,19 @@ export function ChangesTab({ editor }: { editor: boolean }) {
         {editor ? <button type="button" aria-label={t('changes.locate')} title={t('changes.locate')} disabled={!locatable}
           onClick={() => locate({ kind: 'change', change: c })}><AppIcon icon={SquareArrowOutUpRight} size="body" /></button>
           : <JumpButton item={{ kind: 'change', change: c }} onJump={() => setReviewFocus({ kind: 'change', source: 'review', id: c.id })} />}
+        {/* The other ranges it makes differ: a line of their own inside the
+            row, under its text, so the text keeps its width. */}
+        {others.length > 0 && <div className="agent-change-also" role="group" aria-label={t('changes.spot.also_label')}>{others.map(o =>
+          <AppTooltip key={o.index} label={t('changes.spot.also_hint', { at: o.at })}>
+            <button type="button" onClick={() => selectRange(o.range, c.id)}>{t('changes.spot.also', { at: o.at })}</button></AppTooltip>)}</div>}
       </div>
-      {/* The other ranges it makes differ: a line of their own under the row,
-          so the row's text keeps its width. */}
-      {others.length > 0 && <div className="agent-change-also" aria-label={t('changes.spot.also_label')}>{others.map(o =>
-        <button key={o.index} type="button" title={t('changes.spot.also_hint', { at: o.at })}
-          onClick={() => selectRange(o.range, c.id)}>{t('changes.spot.also', { at: o.at })}</button>)}</div>}
     </article>
   }
 
+  const namesOf = (list: readonly ChangeRow[]): string => {
+    const names = list.slice(0, 3).map(x => changeTitle(x.change, words))
+    return names.join(t('changes.detail.list_separator')) + (list.length > names.length ? t('changes.spot.more', { count: list.length - names.length }) : '')
+  }
   const spotView = (spot: RangeSpot) => {
     const r = spot.range
     const key = rangeKey(r)
@@ -186,19 +191,22 @@ export function ChangesTab({ editor }: { editor: boolean }) {
           <span><strong>{line}</strong>
             <small>{[at, t('changes.spot.count', { count: spot.rows.length }), open ? null : gist].filter(Boolean).join(' · ')}</small></span>
         </button>
-        {over.length > 0 && <button type="button" className="agent-range-spot-tacks"
-          aria-label={t('changes.spot.tacks', { count: over.length })}
-          title={[t('changes.spot.tacks', { count: over.length }), ...over.map(x => x.label)].join('\n')}
-          onClick={() => selectTack(over[0]!.id)}><AppIcon icon={MessageSquare} size="body" />{over.length}</button>}
-        <button type="button" aria-label={t('changes.spot.tack')} title={t('changes.spot.tack_hint')}
-          onClick={() => openTackComposeFromRange(r)}><AppIcon icon={MessageSquarePlus} size="body" /></button>
-        {/* Two shapes, not two shades: an empty ring unwatched, a ticked one watched. */}
-        <button type="button" className="agent-range-spot-seen" aria-pressed={seen}
-          aria-label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')} title={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')}
-          onClick={() => void markRangeSeen(r, !seen)}><AppIcon icon={seen ? CircleCheck : Circle} size="body" /></button>
+        {over.length > 0 && <AppTooltip multiline label={[t('changes.spot.tacks', { count: over.length }), ...over.map(x => x.label)].join('\n')}>
+          <button type="button" className="agent-range-spot-tacks" aria-label={t('changes.spot.tacks', { count: over.length })}
+            onClick={() => selectTack(over[0]!.id)}><AppIcon icon={MessageSquare} size="body" />{over.length}</button></AppTooltip>}
+        <AppTooltip label={t('changes.spot.tack_hint')}>
+          <button type="button" aria-label={t('changes.spot.tack_hint')}
+            onClick={() => openTackComposeFromRange(r)}><AppIcon icon={MessageSquarePlus} size="body" /></button></AppTooltip>
+        {/* Two shapes, not two shades: an empty ring unconfirmed, a ticked one confirmed. */}
+        <AppTooltip label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')}>
+          <button type="button" className="agent-range-spot-seen" aria-pressed={seen}
+            aria-label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')}
+            onClick={() => void markRangeSeen(r, !seen)}><AppIcon icon={seen ? CircleCheck : Circle} size="body" /></button></AppTooltip>
       </div>
       {open && spot.rows.map(x => row(x, spot))}
-      {open && spot.same > 0 && <p className="agent-range-spot-same" title={t('changes.spot.same_hint')}>{t('changes.spot.same', { count: spot.same })}</p>}
+      {/* Why a clip that runs through here and changed is not a row: named,
+          with the reason, so the user need not look for it. */}
+      {open && spot.same.length > 0 && <p className="agent-range-spot-same">{t('changes.spot.same', { count: spot.same.length, names: namesOf(spot.same) })}</p>}
     </section>
   }
 
@@ -235,7 +243,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
       </span>}
     </div>}
     <RangeBar source="review" />
-    <div className="agent-activity-list" ref={list}>
+    <AppTooltipGroup><div className="agent-activity-list" ref={list}>
       {!anything && (view
         ? <div className="agent-empty"><p>{t(empty)}</p>{userNote}<p className="agent-empty-subtitle">{t('changes.retention')}</p></div>
         : <p className="agent-empty">{t(empty)}</p>)}
@@ -245,6 +253,6 @@ export function ChangesTab({ editor }: { editor: boolean }) {
       {layout.elsewhere.map(g => section(`in-${g.compositionId ?? 'project'}`, heading(g.compositionId), g.rows))}
       {anything && userNote}
       {anything && <p className="agent-retention-note agent-list-footnote">{t('changes.retention')}</p>}
-    </div>
+    </div></AppTooltipGroup>
   </div>
 }

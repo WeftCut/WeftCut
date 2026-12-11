@@ -1,11 +1,11 @@
 // apps/desktop/src/main/state/reviewSeen.ts
-// The changed ranges the user marked watched in the Changes tab (ADR 0195).
+// The changed ranges the user marked confirmed in the Changes tab (ADR 0195).
 //
 // A mark records what plays in the range when it is made, the way a tack
 // records its range (`agent/rangePlayback.ts`), and holds while the range is
 // still there and still plays that: an edit inside it, a change that widens
-// it or a cut that takes more makes it unwatched again, and an undo of that
-// edit makes it watched again. Derived from the marks and the project alone,
+// it or a cut that takes more makes it unconfirmed again, and an undo of that
+// edit makes it confirmed again. Derived from the marks and the project alone,
 // never latched.
 //
 // Runtime state of one project opening, owned with the Review baseline: a
@@ -37,7 +37,7 @@ export class ReviewSeen {
    *  to flag again. */
   revision = 0
 
-  /** Mark range `r` of project `p` watched, or not. `base` is the baseline
+  /** Mark range `r` of project `p` confirmed, or not. `base` is the baseline
    *  `r` was computed against. */
   set(base: Project, p: Project, r: ChangedRange, seen: boolean): void {
     this.hold(base)

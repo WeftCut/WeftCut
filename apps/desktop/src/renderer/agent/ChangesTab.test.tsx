@@ -397,10 +397,10 @@ describe('AgentPanel Changes tab', () => {
         expect(toggle(0).getAttribute('aria-expanded')).toBe('false')
         expect(toggle(0).textContent).toBe('Modified · 2.0 s00:00:01:00 · 2 changes · Early clip, Late clip')
         expect(inRange()).toEqual([])
-        // Its actions are the card's, as a tack's are: a new tack and watched.
+        // Its actions are the heading's, as a session group's are: a new tack and confirmed.
         const head = spots()[0]!.querySelector<HTMLElement>('.agent-tack-group-heading')!
-        expect([...head.querySelectorAll(':scope > button:not(.agent-work-heading)')].map(b => b.getAttribute('aria-label')))
-          .toEqual(['Tack', 'Mark as watched (playing the range to its end marks it too)'])
+        expect([...head.querySelectorAll('button:not(.agent-work-heading)')].map(b => b.getAttribute('aria-label')))
+          .toEqual(['Add a tack about the change here', 'Mark as confirmed. Playing it through confirms it too'])
         fireEvent.click(toggle(0))
         expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', step: null })
         expect(toggle(0).getAttribute('aria-expanded')).toBe('true')
@@ -429,30 +429,43 @@ describe('AgentPanel Changes tab', () => {
       await flush()
       fireEvent.click(toggle(0))
       const late = rows().find(r => r.dataset.changeId === 'Layer:late')!
-      // On a line of its own under the row, named by where that range starts.
-      const also = late.querySelector<HTMLElement>(':scope > .agent-change-also')!
-      fireEvent.click(within(also).getByRole('button', { name: 'Also at 00:00:08:00' }))
+      // A line of its own inside the row, named by where that range starts.
+      const also = within(late).getByRole('group', { name: 'This change also affects' })
+      expect(also.closest('.agent-tack-row')).not.toBeNull()
+      fireEvent.click(within(also).getByRole('button', { name: 'Also affects 00:00:08:00' }))
       expect(useReviewFocus.getState()).toMatchObject({ focus: { kind: 'range', step: 'Layer:late' }, range: { t_start_us: 8 * S } })
       expect(toggle(1).getAttribute('aria-expanded')).toBe('true')
     })
 
-    it('marks a range watched from its head, a different icon each way, and the bar counts the watched', async () => {
+    it('names the changes that run through a range but play the same there, and why they are not rows', async () => {
+      // Early changed, but plays the same through the second range: a row in
+      // the first, named under the second.
+      serve([pair, { ...next, change_ids: ['Layer:late', 'Layer:early'], same_ids: ['Layer:early'] }])
+      render(<AgentPanel editor />)
+      await flush()
+      fireEvent.click(toggle(1))
+      expect(inRange()).toEqual(['Layer:late'])
+      expect(spots()[1]!.querySelector('.agent-range-spot-same')!.textContent)
+        .toBe('Not listed: Early clip. It changed too, but not what plays here')
+    })
+
+    it('marks a range confirmed from its head, a different icon each way, and the bar counts the confirmed', async () => {
       serve([pair, next], { ...view(1), content_revision: 2, ranges: [{ ...pair, seen: true }, next] })
       render(<AgentPanel editor />)
       await flush()
       const bar = () => document.querySelector<HTMLElement>('.agent-range-bar-seen')!
-      expect(bar().textContent).toBe('0 of 2 watched')
+      expect(bar().textContent).toBe('0 of 2 confirmed')
       const check = spots()[0]!.querySelector<HTMLButtonElement>('.agent-range-spot-seen')!
       const icon = () => spots()[0]!.querySelector('.agent-range-spot-seen svg')!.getAttribute('class')
       expect(check.getAttribute('aria-pressed')).toBe('false')
-      const unwatched = icon()
+      const unconfirmed = icon()
       fireEvent.click(check)
       await flush()
       expect(calls('review_mark_seen')).toEqual([{ composition_id: ROOT_ID, t_start_us: S, t_end_us: 3 * S, seen: true, include_user: false }])
       expect(spots()[0]!.querySelector('.agent-range-spot-seen')!.getAttribute('aria-pressed')).toBe('true')
       // A shape of its own, not a shade of the same one.
-      expect(icon()).not.toBe(unwatched)
-      expect(bar().textContent).toBe('1 of 2 watched')
+      expect(icon()).not.toBe(unconfirmed)
+      expect(bar().textContent).toBe('1 of 2 confirmed')
     })
 
     it('shows the open tacks over a range, and opens a tack from it that keeps its span', async () => {
@@ -467,7 +480,7 @@ describe('AgentPanel Changes tab', () => {
       const tacks = spots()[0]!.querySelector<HTMLButtonElement>('.agent-range-spot-tacks')!
       expect([tacks.textContent, tacks.getAttribute('aria-label')]).toEqual(['1', '1 open tack here'])
       expect(spots()[1]!.querySelector('.agent-range-spot-tacks')).toBeNull()
-      fireEvent.click(within(spots()[0]!).getByRole('button', { name: 'Tack' }))
+      fireEvent.click(within(spots()[0]!).getByRole('button', { name: 'Add a tack about the change here' }))
       expect(useTackComposeStore.getState()).toMatchObject({
         place: { compositionId: ROOT_ID, tUs: S, endTUs: 3 * S }, fromRange: { t_start_us: S, t_end_us: 3 * S } })
       act(() => closeTackCompose())

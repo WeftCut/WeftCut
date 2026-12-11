@@ -68,7 +68,7 @@ interface ReviewState {
   activity: ActivityHighlight | null
   /** Take `next` unless it is older than the held view — or, at the same
    *  version, unless it adds nothing (`listsUser` where the held view had no
-   *  user list, or a later content revision read the same way: a watched
+   *  user list, or a later content revision read the same way: a confirmed
    *  mark). True when applied. */
   apply: (next: ReviewView, listsUser?: boolean) => boolean
   /** Take a newer version of the held lists (`ReviewViewUnchanged`): the
@@ -113,7 +113,7 @@ export const useReview = create<ReviewState>((set, get) => ({
     const held = get()
     const same = held.view !== null && sameVersion(next.version, held.view.version)
     const fillsUser = same && listsUser && !held.viewListsUser
-    // A watched mark moves the lists without a new version: read the same
+    // A confirmed mark moves the lists without a new version: read the same
     // way, a later content revision is the newer view.
     const marked = same && listsUser === held.viewListsUser && next.content_revision > held.view!.content_revision
     if (!fillsUser && !marked && !isNewerReviewView(next.version, held.view?.version ?? null)) return false
@@ -416,7 +416,7 @@ export function approveAllChanges(): Promise<boolean> {
   return act('approve', (version, include_user) => reviewApproveAll({ version, include_user }), 'review_approve_all')
 }
 
-/** Mark changed range `r` of the held view watched, or not (ADR 0195). The
+/** Mark changed range `r` of the held view confirmed, or not (ADR 0195). The
  *  reply's view lands straight away; false when the range had gone. */
 export async function markRangeSeen(r: Pick<ChangedRange, 'composition_id' | 't_start_us' | 't_end_us'>, seen: boolean): Promise<boolean> {
   let applied = false

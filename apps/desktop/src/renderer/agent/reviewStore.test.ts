@@ -75,7 +75,7 @@ describe('review view versions', () => {
     release()
   })
 
-  it('takes a watched mark at the same version, and no older read of it after', async () => {
+  it('takes a confirmed mark at the same version, and no older read of it after', async () => {
     const r: ChangedRange = { composition_id: 'root', class: 'added', t_start_us: 0, t_end_us: 1_000_000, before_start_us: 0, before_end_us: 0, source: 'review', change_ids: ['Layer:a'] }
     const plain = { ...view(1, 1), ranges: [r] }
     const marked = { ...plain, content_revision: 2, ranges: [{ ...r, seen: true as const }] }

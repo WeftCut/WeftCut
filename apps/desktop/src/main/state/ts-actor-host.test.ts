@@ -1125,7 +1125,7 @@ describe('createTsActorHost — persistence-route integration', () => {
     } finally { host.stop() }
   })
 
-  it('review_mark_seen marks a range watched, recording nothing; a tack opened from a range keeps its changes', async () => {
+  it('review_mark_seen marks a range confirmed, recording nothing; a tack opened from a range keeps its changes', async () => {
     const { deps } = makeInMemoryDeps()
     const host = createTsActorHost(deps)
     host.start()
