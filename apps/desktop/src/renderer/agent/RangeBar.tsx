@@ -17,6 +17,7 @@ import { listedOrder, rangeKey, rangeStepsIn, releaseFocus, useReviewFocus, type
 import type { ReviewRangeMark } from './reviewHighlight'
 import { useCompositionChangeRanges, useReview } from './reviewStore'
 import { playRangeBefore, useReviewCompare } from './reviewCompare'
+import { CompareControls } from './CompareControls'
 
 const byTime = (a: ReviewRangeMark, b: ReviewRangeMark) => a.tStartUs - b.tStartUs || a.tEndUs - b.tEndUs
 
@@ -66,6 +67,7 @@ export function RangeBar({ source }: { source: ChangeSource }) {
     return <div className="agent-range-bar" role="group" aria-label={t('changes.range_bar.label')}>
       <PlayButton label={t('changes.range_bar.play')} />
       {source === 'review' && <BeforeButton range={range} />}
+      {source === 'review' && <CompareControls />}
       <span className="agent-range-bar-line" title={line}>{line}</span>
       <span className="agent-range-bar-spots">
         {spot >= 0 && <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" disabled={spot === 0} onClick={() => walkChangedRange(-1)} />}

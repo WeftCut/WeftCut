@@ -24,6 +24,7 @@ import { AccessibilitySystem, GlobalResourceRegistry, Rectangle, type Applicatio
 import type { PlaybackResolution } from "../../shared/app-settings";
 
 import { previewAudioEngine } from "./audio/previewAudioSession";
+import { setComparePreviewCompositor } from "./CompareScene";
 import { compositionOrRoot } from "../state/projectStore";
 import { previewMedia, previewSummary, usePreviewMediaById, usePreviewSummary } from "../state/previewProjectOverride";
 import {
@@ -505,6 +506,7 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
       const resourceGeneration = ++previewResourceSequence;
       compositorRef.current = compositor;
       engineRef.current = engine;
+      setComparePreviewCompositor(compositor);
 
       // Session-end underrun summary → status log. FCP-style "warn after
       // playback": the transport indicator shows the counts live; this row
@@ -930,6 +932,7 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
       unsubTransformOverridesRef.current = null;
       unsubCropRef.current?.();
       unsubCropRef.current = null;
+      setComparePreviewCompositor(null);
       engineRef.current?.dispose();
       compositorRef.current?.dispose();
       compositorRef.current = null;
