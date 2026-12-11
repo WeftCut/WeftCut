@@ -283,6 +283,6 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 /* The other ranges a change makes differ: a line of badges inside its row,
    under its text (the badge column's width plus the row's gap). */
 .agent-tack-row:has(> .agent-change-also) { flex-wrap: wrap; }
-.agent-change-also { order: 1; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: calc(4 * var(--ui-px)); padding: 0 0 calc(6 * var(--ui-px)) calc(78 * var(--ui-px)); }
+.agent-change-also { order: 1; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: calc(4 * var(--ui-px)); padding: 0 0 calc(6 * var(--ui-px)) calc(70 * var(--ui-px)); }
 .agent-activity-panel .agent-change-also button { padding: calc(1 * var(--ui-px)) calc(6 * var(--ui-px)); border-radius: var(--radius-control); border: 1px solid var(--border); font-size: var(--font-size-micro); color: var(--muted-foreground); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .agent-activity-panel .agent-change-also button:hover { color: var(--foreground); }
