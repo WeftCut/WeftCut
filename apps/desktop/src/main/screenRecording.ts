@@ -164,11 +164,11 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
   // 5 s and leaves every other window without a picture
   // (docs/notes/screen-recording-capture-2026-12-10.md). The prompt previews
   // the picked source through a capture of its own instead.
-  const listSources = async (): Promise<Electron.DesktopCapturerSource[]> => {
+  const listSources = async (types: Array<'screen' | 'window'>): Promise<Electron.DesktopCapturerSource[]> => {
     let timer: NodeJS.Timeout | undefined;
     try {
       return await Promise.race([
-        desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } }),
+        desktopCapturer.getSources({ types, thumbnailSize: { width: 0, height: 0 } }),
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('source list timed out')), SOURCES_TIMEOUT_MS); }),
       ]);
     } finally {
@@ -196,7 +196,9 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     const granted = grant;
     void (async () => {
       try {
-        const sources = await listSources();
+        // Only the picked source's kind; null is the Wayland system dialog, which offers both.
+        const kind = granted.sourceId?.startsWith('screen:') ? 'screen' : granted.sourceId?.startsWith('window:') ? 'window' : null;
+        const sources = await listSources(kind ? [kind] : ['screen', 'window']);
         // Under Wayland the system dialog has already picked: one source comes back.
         const source = granted.sourceId === null ? sources[0] : sources.find(s => s.id === granted.sourceId);
         callback(source ? { video: source } : {});
@@ -297,7 +299,10 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
       // Asked even when macOS reports the access denied: it reports that before
       // it was ever asked too, and only a request makes it show its prompt and
       // list the app in its privacy settings.
-      listed = await listSources();
+      // Two calls, never one for both kinds: on X11 with no window to list
+      // (no window manager), Electron's combined call now and then answers
+      // with no source at all, displays included.
+      listed = (await Promise.all([listSources(['screen']), listSources(['window'])])).flat();
     } catch {
       // Without access macOS refuses the request, or holds it while its prompt is open.
       const denied = process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') !== 'granted';

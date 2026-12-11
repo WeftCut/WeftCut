@@ -96,7 +96,7 @@ const request = (frame: unknown): Promise<{ video?: { id: string } }> => new Pro
 
 beforeEach(() => {
   mock.windows.length = 0; mock.internal.clear(); mock.handlers.clear(); mock.listeners.clear(); mock.shortcuts.clear(); mock.access = 'granted';
-  mock.sources.mockReset().mockResolvedValue(listed());
+  mock.sources.mockReset().mockImplementation(async ({ types }: { types: string[] }) => listed().filter(s => types.includes(s.id.split(':')[0]!)));
   excludedWindows.clear();
   app.removeAllListeners();
   owner = new BrowserWindow();
@@ -164,7 +164,8 @@ describe('the source list', () => {
   // A thumbnail request captures every window, and one that cannot be captured holds the whole list.
   it('asks for names only: no source is captured to be listed', async () => {
     await invoke('screenRecording:sources', owner);
-    expect(mock.sources).toHaveBeenCalledWith({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } });
+    expect(mock.sources).toHaveBeenCalledWith({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+    expect(mock.sources).toHaveBeenCalledWith({ types: ['window'], thumbnailSize: { width: 0, height: 0 } });
   });
   it('leaves out a window that keeps itself out of captures, so it can be neither previewed nor picked', async () => {
     onPlatform('win32');
@@ -244,6 +245,16 @@ describe('the display-capture grant', () => {
     expect(await request({})).toEqual({});
     expect((await request(owner.webContents.mainFrame)).video?.id).toBe('window:7:0');
     expect(await request(owner.webContents.mainFrame)).toEqual({});
+  });
+  // A list asked for both kinds can come back with nothing at all (X11 with no window to list).
+  it('finds a granted display among displays alone, whatever the window list holds', async () => {
+    await invoke('screenRecording:sources', owner);
+    expect(await invoke('screenRecording:preview', owner, 'screen:1:0')).toBe(true);
+    mock.sources.mockClear().mockImplementation(async ({ types }: { types: string[] }) =>
+      types.includes('window') ? [] : listed().filter(s => s.id.startsWith('screen:')));
+    expect((await request(owner.webContents.mainFrame)).video?.id).toBe('screen:1:0');
+    expect(mock.sources).toHaveBeenCalledWith({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+    expect(mock.sources).not.toHaveBeenCalledWith(expect.objectContaining({ types: expect.arrayContaining(['window']) }));
   });
   it('previews only a source of the list the window was given', async () => {
     // Nothing was listed yet.
