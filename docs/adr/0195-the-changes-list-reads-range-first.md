@@ -1,0 +1,101 @@
+---
+status: accepted
+---
+
+# The Changes list reads range first
+
+Date: 2026-12-11
+
+## Context
+
+Review had two lists of one diff. The Changes tab listed entity changes
+(ADR 0116) grouped by composition, and the changed ranges (ADR 0169) lived on
+the ruler, the mini timeline and one bar above the list. Reviewing means
+watching: "where does the film play differently, and have I seen each of
+them". The list answered "which entities changed", and a range's changes were
+framed only while it was focused, among rows of every other range.
+
+Three more gaps showed when the ranges were made the list's rows:
+
+- A range listed every entity playing in it (ADR 0169, "attribution is
+  borrowed"). The left half of a clip split at a later cut plays the same in
+  every range it crosses, yet was listed by each, so four ranges each named it
+  and one cause read as four.
+- Nothing said which ranges the user had watched.
+- A tack about an edit carried only a time range. The agent reading it later
+  could not tell which of its edits the user meant, least of all after more
+  edits moved or undid them.
+
+## Decision
+
+- **A changed range is a row of the Changes list.** The ranges of the timeline
+  on screen are listed in time order, numbered. One is open at a time: the
+  focused one (ADR 0169's range focus), so a band pressed on the ruler opens
+  its row and an open row washes its band. A closed row says what the range is
+  (its line), where, how many changes make it, and the first of them by name.
+  The open row holds Play, Tack and the way to its neighbours, then the rows of
+  its changes; a press on one steps to it, Esc steps back and then lets go.
+- **A row lists the range's causes, not every entity playing in it.** Main
+  marks, per range, the listed layers that play in it the same on both sides
+  (`ChangedRange.same_ids`), compared piece by piece with the comparison the
+  alignment uses, aligned from the range's start or from its end. The causes
+  are the range's own changes less those (`rangeCauses`); they are its rows,
+  what a step walks and what the range outlines. A range keeps its own
+  changes when every one plays the same (a range made by a shared kind alone).
+  The rest are counted under the open row ("2 more play through here
+  unchanged"). A change that is a cause of several ranges is listed in full
+  under each and names the others ("Also #3"), which open it there.
+- **The rest of the list closes it.** The shared kinds (a role's gain, a
+  composition's track order, a Motif's files) have one section above the
+  ranges, since they make every range they play in differ. After the ranges
+  come this timeline's changes that are a cause of no range ("No change in
+  playback": names, markers, the media pool, a clip only displaced), then
+  other timelines' changes by composition, then the user's own note. The bar
+  above stays on the totals and counts the watched ranges.
+- **Watched is a mark main holds, derived on read.** The ✓ on a range's head
+  marks it, and a play of a Review range that stops at its own bound marks it
+  too (a pause short of it, or a seek that drops the bound, does not). The
+  mark records what plays in the range as a tack records its range (ADR 0117),
+  and where the range stood in the baseline. It holds while a range stands
+  exactly there and plays the same: an edit inside, a change that widens it, a
+  cut that takes more of the baseline makes it unwatched, and an undo of that
+  edit makes it watched again. Marks are runtime state of the Review baseline:
+  not in the project, not recorded, allowed under the history lock, and a new
+  baseline (approve all, a re-pin, a reset) drops them all. A mark moves the
+  view's content revision but not its version, so a reader takes a view of the
+  same version whose content revision is later.
+- **A tack opened from a range keeps the range's changes.** Tack in the open
+  row opens the new-tack card over the range (a cut point: the cut). The tack
+  it becomes keeps that range as it was then, and its causes as facts (entity
+  key, class, details, a removed one's name, and whether only the user made
+  it), on `project://tacks` as `review`. Main reads them from its own Review
+  state at creation, by the range's span; a range that changed meanwhile adds
+  nothing and the tack is a plain one. The record never changes after: it is
+  what the user meant, whatever happened since. A range's head counts the
+  open tacks placed over it, whoever opened them and however.
+
+## Consequences
+
+- An agent reading a user's tack about an edit gets the edit itself, and the
+  user writes about what they watched without naming it.
+- The Changes list is read the way review is done: watch a range, look at
+  what made it, mark it, write about it, go to the next.
+- ADR 0169's "attribution is borrowed, never computed" holds for which
+  changes a range lists; which of them are causes is computed.
+- `same_ids` costs a second comparison over each range's pieces after the
+  alignment. Ranges are few and short next to the timeline, and the slices
+  are the alignment's own.
+- A watched mark is replayed against every review view read, one replay per
+  mark whose baseline span matches a range; replays are cached per timeline
+  like a tack's.
+- Not in this decision: playing a range as the baseline had it, alone or
+  beside the current one. A range row is where that control will go.
+
+Rejected: a reference to a change in another range drawn faint (read as a
+passive change, though that range does play it differently); @-mentions of
+changes and clips in a tack's text (the range already names what the tack is
+about, and mentioning anything would ask for mentions of media next); a
+watched list kept by the renderer, matching ranges by their spans and change
+ids (an edit of a value inside the same clips kept the mark); a link from a
+tack to the range it came from, resolved again on each read (the range is
+recomputed on every commit, and the user meant the edit as it was).

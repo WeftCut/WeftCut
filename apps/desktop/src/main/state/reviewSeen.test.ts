@@ -1,0 +1,98 @@
+// apps/desktop/src/main/state/reviewSeen.test.ts
+// Watched marks on changed ranges (ADR 0195): a mark holds while its range
+// plays as it did when marked, follows undo, and goes with the baseline.
+import { describe, it, expect } from 'vitest'
+import { createActor, type ActorHandle } from './actor'
+import type { Actor } from './history'
+import { seededGen } from './ids'
+import { blankProject, type Uuid } from './model'
+import { root } from './__tests__/fixtures/project'
+import { ReviewSeen } from './reviewSeen'
+import type { ChangedRange } from '../../shared/review'
+
+const S = 1_000_000
+const AGENT: Actor = { kind: 'Agent', client: 'claude' }
+
+function ok(r: ReturnType<ActorHandle['dispatch']>): unknown { if (!r.ok) throw new Error(JSON.stringify(r.error)); return r.value }
+/** A colour layer, `alpha` telling it apart from the others. */
+const color = (a: ActorHandle, track: Uuid, s: number, e: number, by?: Actor, alpha = 255) => {
+  const id = ok(a.dispatch('add_layer', { track, kind: 'color', t_start_us: s, t_end_us: e }, by)) as Uuid
+  if (alpha !== 255) ok(a.dispatch('update_layer_params', { layer: id, patch: { kind: 'Color', color: { r: 255, g: 0, b: 0, a: alpha } } }, by))
+  return id
+}
+
+/** Picture A B C at [0,2) [2,4) [4,6) s, the user's; then an agent ripple
+ *  deletes B (a cut point at 2 s) and lays X over C's tail at [3,4) s on
+ *  the other track (a modified range). */
+function setup() {
+  const gen = seededGen()
+  const a = createActor({ initial: blankProject(gen, 'seen'), idGen: gen, clock: () => '<TS>' })
+  const [tA, tB] = root(a.snapshot()).tracks.map((t) => t.id)
+  color(a, tA!, 0, 2 * S, undefined, 100)
+  const b = color(a, tA!, 2 * S, 4 * S, undefined, 150)
+  color(a, tA!, 4 * S, 6 * S, undefined, 200)
+  ok(a.dispatch('ripple_delete_layers', { layers: [b] }, AGENT))
+  const x = color(a, tB!, 3 * S, 4 * S, AGENT)
+  return { a, tA: tA!, tB: tB!, x }
+}
+const ranges = (a: ActorHandle) => a.reviewState().ranges
+const at = (a: ActorHandle, t: number) => ranges(a).find(r => r.t_start_us === t * S)!
+const seen = (a: ActorHandle) => ranges(a).filter(r => r.seen).map(r => [r.t_start_us / S, r.t_end_us / S])
+
+describe('watched marks', () => {
+  it('marks one range, and moves the content revision so a reader holding the lists reads them again', () => {
+    const { a } = setup()
+    expect(ranges(a).map(r => [r.class, r.t_start_us / S, r.t_end_us / S])).toEqual([['removed', 2, 2], ['modified', 3, 4]])
+    const before = a.reviewState().content_revision
+    expect(a.markReviewSeen(at(a, 2), true)).toBe(true)
+    expect(seen(a)).toEqual([[2, 2]])
+    expect(a.reviewState().content_revision).toBeGreaterThan(before)
+    expect(a.markReviewSeen(at(a, 2), false)).toBe(true)
+    expect(seen(a)).toEqual([])
+  })
+
+  it('goes when what plays in the range changes, and comes back when that is undone', () => {
+    const { a, x } = setup()
+    a.markReviewSeen(at(a, 3), true)
+    const before = seen(a)
+    ok(a.dispatch('update_layer_params', { layer: x, patch: { kind: 'Color', color: { r: 0, g: 0, b: 255, a: 255 } } }, AGENT))
+    expect(before).toEqual([[3, 4]])
+    expect(seen(a)).toEqual([])
+    ok(a.dispatch('undo', {}))
+    expect(seen(a)).toEqual([[3, 4]])
+  })
+
+  it('goes when a cut takes more of the baseline, though the cut stays where it was', () => {
+    const { a, tA } = setup()
+    a.markReviewSeen(at(a, 2), true)
+    const first = root(a.snapshot()).tracks.find(t => t.id === tA)!.layers.find(l => l.t_start_us === 0)!
+    ok(a.dispatch('trim_layer', { layer: first.id, edge: 'out', new_t_us: S }, AGENT))
+    expect(ranges(a).some(r => r.seen)).toBe(false)
+  })
+
+  it('stays on a range edited around but not in', () => {
+    const { a, tB } = setup()
+    a.markReviewSeen(at(a, 2), true)
+    color(a, tB, 5 * S, 6 * S, AGENT)
+    expect(seen(a)).toEqual([[2, 2]])
+  })
+
+  it('marks nothing where no range stands', () => {
+    const { a } = setup()
+    const r = at(a, 3)
+    expect(a.markReviewSeen({ ...r, t_start_us: r.t_start_us + 1 }, true)).toBe(false)
+    expect(seen(a)).toEqual([])
+  })
+
+  it('drops every mark with a new baseline', () => {
+    const { a } = setup()
+    const base = a.snapshot()
+    const r: ChangedRange = at(a, 3)
+    const marks = new ReviewSeen()
+    marks.set(base, a.snapshot(), r, true)
+    expect(marks.flag(base, a.snapshot(), [r])[0]!.seen).toBe(true)
+    // Another baseline object, however alike: the marks were made against the first.
+    expect(marks.flag({ ...base }, a.snapshot(), [r])[0]!.seen).toBeUndefined()
+    expect(marks.flag(base, a.snapshot(), [r])[0]!.seen).toBeUndefined()
+  })
+})

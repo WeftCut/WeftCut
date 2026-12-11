@@ -1265,7 +1265,13 @@ and `for_you` (whether the conversation is with the reading connection).
 Either side opens a tack and either replies (ADR 0185). The user's own has
 `author: "user"`, no session, client or kind, and asks for a change; agents
 reply to it and never update or delete it (`UserTack`). `replies` lists the
-messages after the opening, oldest first.
+messages after the opening, oldest first. A user tack opened from a changed
+range of Review carries `review` (ADR 0195): that range as it was then
+(`class`, `t_start_us`/`t_end_us`, and `t_before_start_us`/`t_before_end_us`
+where it was in the review baseline) and its `changes` — what made it play differently, each
+`{ id, class, source, details, before_name? }` with `id` an entity key such as
+`Layer:<id>`. It is frozen at creation: it names the edit the user meant even
+after later edits move or undo it.
 
 The user's messages on a tack are for one connection once they can be
 (ADR 0193): the one that opened the tack, or the first to answer the user's;
@@ -1519,7 +1525,10 @@ Agent-sourced commit touched the entity since the baseline. The list is settled
 as a whole — *Approve all* (moves the baseline, records nothing) or *Revert
 all* (a recorded restore to the baseline, under the history lock) — and both
 refuse when the view has moved on. Removed entities are drawn at their
-baseline place, labelled as such. Tacks paint in their own Review lane under
+baseline place, labelled as such. The Changes tab reads range first: each
+changed range of the timeline on screen is a row holding the changes that
+make it play differently, which the user marks watched, plays, and opens a
+tack from (the tack keeps them as `review`; ADR 0195). Tacks paint in their own Review lane under
 the marker lane while the Review overlay (*Tacks & changes*) is on and the
 opening has had a session or a tack; overlapping chips collapse into a group
 chip.

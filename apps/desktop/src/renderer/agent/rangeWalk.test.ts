@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChangedRange, EntityKey, ReviewView } from '../../shared/review'
-import { registerTransport, releaseTransport, type TransportHandle } from '../state/playbackStore'
+import { registerTransport, releaseTransport, setTransportSnapshot, type TransportHandle } from '../state/playbackStore'
 import { playheadTimeUs, setPlayheadTimeUs } from '../state/playheadStore'
 import { useProjectStore } from '../state/projectStore'
 import { setRangeIn, setRangeOut, useRangeStore } from '../state/rangeStore'
@@ -12,6 +12,9 @@ import { resetReviewForTests, useReview } from './reviewStore'
 import {
   PLAY_CUT_SIDE_US, PLAY_LEAD_IN_US, PLAY_TAIL_US, nextRange, playChangedRange, rangeAtOrAfter, rangePlaySpan, walkChangedRange,
 } from './rangeWalk'
+
+const markSeen = vi.hoisted(() => vi.fn())
+vi.mock('../ipc', async (actual) => ({ ...(await actual<typeof import('../ipc')>()), reviewMarkSeen: markSeen }))
 
 const S = 1_000_000
 const R = (start: number, end: number, ids: EntityKey[] = ['Layer:x']): ChangedRange => ({
@@ -118,6 +121,24 @@ describe('walking and playing on the open timeline', () => {
     const span = rangePlaySpan(a)
     expect(log).toEqual([`seek:${span.fromUs}`, `play:${span.stopUs}`])
     expect(useRangeStore.getState()).toMatchObject({ inUs: S, outUs: 9 * S })
+  })
+
+  it('marks a Review range watched when its play stops at its bound, and not when paused short of it', async () => {
+    markSeen.mockReset()
+    markSeen.mockImplementation(async () => ({ applied: true, view: { ...view, content_revision: 2 } }))
+    const run = (stopAt: (span: { fromUs: number; stopUs: number }) => number) => {
+      selectRange(a)
+      playChangedRange()
+      setTransportSnapshot({ phase: 'playing', requestedPlaying: true, error: null })
+      setPlayheadTimeUs(stopAt(rangePlaySpan(a)))
+      setTransportSnapshot({ phase: 'paused', requestedPlaying: false, error: null })
+    }
+    run(span => span.fromUs + S)
+    run(span => span.stopUs + 2 * S) // a seek past it dropped the bound
+    expect(markSeen).not.toHaveBeenCalled()
+    run(span => span.stopUs - 33_333) // parked on the last frame before it
+    await vi.waitFor(() => expect(markSeen).toHaveBeenCalledWith(expect.objectContaining({ t_start_us: a.t_start_us, t_end_us: a.t_end_us, seen: true })))
+    expect(markSeen).toHaveBeenCalledTimes(1)
   })
 
   it('without a focus, plays the range under or after the playhead', () => {

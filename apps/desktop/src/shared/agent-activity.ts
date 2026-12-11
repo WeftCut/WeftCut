@@ -1,6 +1,7 @@
 /** Runtime-only agent activity. Independent of the diagnostic log and edit stack. */
 import type { ExactTime } from './timeMapping'
 import type { ComputePhase } from './compute-jobs'
+import type { ChangeClass, ChangeDetail, EntityKey } from './review'
 export type AgentEntityRef = { kind: 'Layer' | 'Track' | 'Marker' | 'Media' | 'Transition' | 'Composition'; id: string }
 export type AgentEntityLabel = { text: string } | { label_key: string; label_args?: Record<string, string | number> }
 export interface AgentWorkSession {
@@ -106,6 +107,34 @@ export interface Tack {
   /** A user tack's opening, as `TackReply.seen_at`; null on an agent's. */
   seen_at: string | null
   replies: TackReply[]
+  /** The changed range of Review the user opened it from, as it was then;
+   *  absent on any other tack (ADR 0195). */
+  review?: TackReview
+}
+/** A changed range (ADR 0169) as a tack opened from it keeps it: what it was
+ *  when the tack was opened, never updated. Where the tack sits now is the
+ *  tack's own placement. */
+export interface TackReview {
+  class: ChangeClass
+  /** Where it was on its timeline then, and where it had been on that
+   *  timeline in the Review baseline; a cut point has equal ends now. */
+  t_start_us: number
+  t_end_us: number
+  t_before_start_us: number
+  t_before_end_us: number
+  /** What made it play differently (`rangeCauses`), unreviewed first. */
+  changes: TackReviewChange[]
+}
+/** One change a tack's review range held: the entity it describes, its class,
+ *  what it did as facts, and whether only the user made it (`user`) or an
+ *  agent took part (`agent`). */
+export interface TackReviewChange {
+  id: EntityKey
+  class: ChangeClass
+  source: 'agent' | 'user'
+  details: ChangeDetail[]
+  /** A removed entity's own name in the baseline, when it had one. */
+  before_name?: string
 }
 /** What a tack's icon and chip wear: an agent tack's kind, or `user`. */
 export type TackMark = TackKind | 'user'
@@ -153,8 +182,16 @@ export type TackDeleteSelector =
   | { tack_ids: string[] }
   | { session_id: string | null }
   | { statuses: TackStatus[] }
-/** A user tack as the panel creates it: times on `composition_id`'s timeline. */
-export interface UserTackInput { composition_id: string; t_us: number; end_t_us: number | null; text: string }
+/** A user tack as the panel creates it: times on `composition_id`'s timeline.
+ *  `from_range`: the span there of the changed range it is opened from in the
+ *  Changes tab, whose changes main keeps on the tack (`Tack.review`). */
+export interface UserTackInput {
+  composition_id: string
+  t_us: number
+  end_t_us: number | null
+  text: string
+  from_range?: { t_start_us: number; t_end_us: number }
+}
 export const TACK_SET_STATUS_CHANNEL = 'agent_tacks_set_status'
 export const TACK_DELETE_CHANNEL = 'agent_tacks_delete'
 export const TACK_CREATE_CHANNEL = 'agent_tacks_create'

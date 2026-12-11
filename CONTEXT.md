@@ -969,8 +969,10 @@ stretches that play the same are matched wherever each side has them, so
 content only displaced is in none. Added, removed or modified by what each side
 holds there; borrows its list from the unreviewed changes playing in it. A
 modified range whose layers moved apart states the offset; it is *out of
-sync* (不同步) when nothing else plays differently there. UI word: Changed
-range / 变化区间. See ADR 0169.
+sync* (不同步) when nothing else plays differently there. Its *causes* are
+the changes it lists less the layers that play the same in it; they are its
+rows in the Changes list, which reads range first. UI word: Changed range /
+变化区间. See ADR 0169, ADR 0195.
 _Avoid_: diff hunk, region, shifted range; desync as a class
 
 **Review weight**:
@@ -979,6 +981,12 @@ only by loose out-of-sync ranges) or quiet (listed by no changed range, so the
 film plays the same there). Soft and quiet draw alike and differ in their
 words. Not a class and not a stat. See ADR 0169.
 _Avoid_: moved only, shifted
+
+**Watched**:
+A changed range the user marked, or played to its end, and that still plays
+as it did then; any later change in it makes it unwatched again. Runtime
+state of the review baseline. UI word: Watched / 已看. See ADR 0195.
+_Avoid_: reviewed, seen (an inbox message's `seen_at`), approved
 
 **Cut point**:
 A changed range removed with no width now: baseline content stopped there and

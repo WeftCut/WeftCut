@@ -39,7 +39,7 @@ const ALL_CHANNELS: readonly string[] = [
   'project_new_workspace', 'project_save', 'project_close', 'project_save_status', 'agent_session_end', 'agent_session_begin',
   'project_portability', 'project_trash_motif_folder',
   'project_pack_plan', 'project_pack', 'project_pack_cancel', 'project_unpack_inspect', 'project_unpack',
-  'review_view', 'review_activity_view', 'review_approve_all', 'review_revert_all',
+  'review_view', 'review_activity_view', 'review_approve_all', 'review_revert_all', 'review_mark_seen',
   'agent_tacks_set_status', 'agent_tacks_delete', 'agent_tacks_create', 'agent_tacks_reply',
   // motif route (TS authoring + read + install + project copy update)
   'list_motifs', 'read_motif', 'create_motif', 'update_motif_files', 'export_motif', 'delete_motif',
@@ -224,7 +224,7 @@ describe('routeChannel', () => {
       expect(routeChannel(ch), ch).toEqual({ kind: 'command' })
   })
   it('routes the review reads, approve all and revert all to their own kind, never command', () => {
-    for (const ch of ['review_view', 'review_activity_view', 'review_approve_all', 'review_revert_all']) {
+    for (const ch of ['review_view', 'review_activity_view', 'review_approve_all', 'review_revert_all', 'review_mark_seen']) {
       expect(routeChannel(ch)).toEqual({ kind: 'review' })
       expect(PRODUCTION_OPS.has(ch)).toBe(false)
     }

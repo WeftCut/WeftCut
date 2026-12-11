@@ -26,7 +26,7 @@
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import type { TackView } from '../../shared/agent-activity'
-import { parseEntityKey, type Change, type ChangedRange, type EntityKey, type EntityKind, type ReviewView } from '../../shared/review'
+import { rangeCauses, rangeOwnChanges, type Change, type ChangedRange, type EntityKey, type ReviewView } from '../../shared/review'
 import { useProjectStore } from '../state/projectStore'
 import { shownTimelineId, useCompositionAnchorStore } from '../state/compositionAnchorStore'
 import { useAgentActivity } from './activityStore'
@@ -78,19 +78,6 @@ const sameItem = (a: ReviewItem | null, b: ReviewItem | null) =>
  *  the range among one list's; never an identity across commits. */
 export const rangeKey = (r: ChangedRange): string =>
   `${r.composition_id}@${r.t_start_us}-${r.t_end_us}<${r.before_start_us}-${r.before_end_us}`
-
-/** Kinds a range lists for attribution though they tell it from no other: a
- *  composition's track order, a role's gain and a Motif's files are listed by
- *  every range they play in (ADR 0169). */
-const SHARED_KINDS: ReadonlySet<EntityKind> = new Set(['Composition', 'AudioRole', 'Motif'])
-
-/** Range `r`'s own changes — its layers and transitions, what tells it from
- *  the ranges beside it. What it is found again by, what its rows frame and
- *  what a step walks. A range of nothing else keeps all it lists. */
-export function rangeOwnChanges(r: ChangedRange): readonly EntityKey[] {
-  const own = r.change_ids.filter(id => !SHARED_KINDS.has(parseEntityKey(id).kind))
-  return own.length > 0 ? own : r.change_ids
-}
 
 /** `seen` found again among `ranges` after a recompute: in its composition,
  *  the range sharing the most of its own changes, the nearest span on a tie.
@@ -227,12 +214,12 @@ export function listedOrder(view: ReviewView | null, showUser: boolean, rootId: 
   return groupChanges(view.unreviewed, showUser ? view.user : [], rootId).flatMap(g => g.rows.map(row => row.change.id))
 }
 
-/** A range's own changes (`rangeOwnChanges`) in stepping order: for a range
+/** A range's causes (`rangeCauses`) in stepping order: for a range
  *  of the Review view, those with a row, in the Changes tab's row order
  *  (`listed`) — a change it does not list, as the user's own with the switch
  *  off, is no step; a call's changes have no rows, so the range's order. */
 export function rangeStepsIn(range: ChangedRange, source: ChangeSource, listed: readonly string[]): EntityKey[] {
-  const own = rangeOwnChanges(range)
+  const own = rangeCauses(range)
   if (source === 'activity') return [...own]
   const rows = new Set(listed)
   const shown = own.filter(id => rows.has(id))
@@ -341,7 +328,7 @@ function tackWash(t: TackView): FocusWash | null {
  *  washes its baseline footprint as historical. Historical footprints of a
  *  modified entity are shown as separate baseline frames. A changed range
  *  (`range`, where the focused one is now) washes its own span and outlines
- *  its own changes (`rangeOwnChanges`); stepped to one of them, it paints that change as a
+ *  its causes (`rangeCauses`); stepped to one of them, it paints that change as a
  *  focused change does over a fainter wash of the range. Other entities are
  *  never selected through spatial or causal relationships. */
 export function buildFocusPaint(
@@ -400,7 +387,7 @@ export function buildFocusPaint(
       focusChange(stepped)
     } else {
       washes.push(span)
-      for (const id of rangeOwnChanges(range)) {
+      for (const id of rangeCauses(range)) {
         spotlit.add(id)
         const c = changeOf({ kind: 'change', source: focus.source, id })
         if (c) outline(c, 'change')

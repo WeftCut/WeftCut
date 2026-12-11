@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listeners: new Map<string, (e
 vi.mock('@/bridge/ipc', () => ({ invoke: mocks.invoke }))
 vi.mock('@/bridge/events', () => ({ listen: vi.fn(async (name: string, fn: (e: { payload: unknown }) => void) => { mocks.listeners.set(name, fn); return () => { mocks.listeners.delete(name) } }) }))
 import { act, renderHook } from '@testing-library/react'
-import { acquireReview, approveAllChanges, clearActivityChanges, isNewerReviewView, refreshReview, resetReviewForTests, revertAllChanges, selectHighlight, setShowUser, showActivityChanges, useCompositionChangeRanges, useLayerReviewMark, useReview } from './reviewStore'
+import { acquireReview, approveAllChanges, clearActivityChanges, markRangeSeen, isNewerReviewView, refreshReview, resetReviewForTests, revertAllChanges, selectHighlight, setShowUser, showActivityChanges, useCompositionChangeRanges, useLayerReviewMark, useReview } from './reviewStore'
 import { useAgentActivity } from './activityStore'
 import type { AgentActivity, AgentActivitySnapshot } from '../../shared/agent-activity'
 import { buildReviewHighlight, changeWeight, changeWeights } from './reviewHighlight'
@@ -72,6 +72,22 @@ describe('review view versions', () => {
     await flush()
     expect(reads).toBe(3)
     expect(useReview.getState().view).toMatchObject({ version: { revision: 4 }, content_revision: 4, unreviewed: [] })
+    release()
+  })
+
+  it('takes a watched mark at the same version, and no older read of it after', async () => {
+    const r: ChangedRange = { composition_id: 'root', class: 'added', t_start_us: 0, t_end_us: 1_000_000, before_start_us: 0, before_end_us: 0, source: 'review', change_ids: ['Layer:a'] }
+    const plain = { ...view(1, 1), ranges: [r] }
+    const marked = { ...plain, content_revision: 2, ranges: [{ ...r, seen: true as const }] }
+    mocks.invoke.mockImplementation(async (channel: string) => (channel === 'review_mark_seen' ? approved(marked) : plain))
+    const release = acquireReview()
+    await flush()
+    expect(await markRangeSeen(r, true)).toBe(true)
+    expect(mocks.invoke).toHaveBeenLastCalledWith('review_mark_seen', { composition_id: 'root', t_start_us: 0, t_end_us: 1_000_000, seen: true, include_user: false })
+    expect(useReview.getState().view?.ranges[0]?.seen).toBe(true)
+    // A read computed before the mark, at the same version, must not undo it.
+    expect(useReview.getState().apply(plain)).toBe(false)
+    expect(useReview.getState().view?.ranges[0]?.seen).toBe(true)
     release()
   })
 

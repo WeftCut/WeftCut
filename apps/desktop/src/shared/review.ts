@@ -101,6 +101,14 @@ export interface ChangedRange {
   change_ids: EntityKey[]
   /** A range to review that also holds the user's own changes. */
   includes_user?: true
+  /** Of `change_ids`, the layers that play in the range on both sides and
+   *  play the same there: listed because they play here, while what changed
+   *  about them is elsewhere (the left half of a clip split further on).
+   *  Absent when none. `rangeCauses` leaves them out. */
+  same_ids?: EntityKey[]
+  /** The user marked the range watched and it still plays as it did then
+   *  (`main/state/reviewSeen.ts`). Absent otherwise, and on a call's ranges. */
+  seen?: true
   /** Only the audio, or only the picture, plays differently — or (`sync`)
    *  nothing plays differently on its own: every layer playing on either side
    *  is the same layer playing the same content with the same values, only
@@ -135,6 +143,34 @@ export function rangeSync(r: ChangedRange): RangeSync | undefined {
   if (r.sync_offset_us === undefined) return undefined
   if (r.sync_bound) return 'bound'
   return r.only === 'sync' ? 'loose' : 'mixed'
+}
+
+/** Kinds a range lists for attribution though they tell it from no other: a
+ *  composition's track order, a role's gain and a Motif's files are listed by
+ *  every range they play in (ADR 0169). */
+const SHARED_KINDS: ReadonlySet<EntityKind> = new Set(['Composition', 'AudioRole', 'Motif'])
+
+/** Whether change `id` is of a kind every range it plays in lists. */
+export const isSharedChange = (id: EntityKey): boolean => SHARED_KINDS.has(parseEntityKey(id).kind)
+
+/** Range `r`'s own changes — its layers and transitions, what tells it from
+ *  the ranges beside it, and what it is found again by after a recompute. A
+ *  range of nothing else keeps all it lists. */
+export function rangeOwnChanges(r: Pick<ChangedRange, 'change_ids'>): readonly EntityKey[] {
+  const own = r.change_ids.filter(id => !isSharedChange(id))
+  return own.length > 0 ? own : r.change_ids
+}
+
+/** What makes range `r` play differently: its own changes but those that play
+ *  the same in it (`same_ids`). The rows a range shows, the steps it walks,
+ *  what it outlines and what a tack opened from it carries. Its own changes
+ *  when every one plays the same (a range kept by a shared kind alone). */
+export function rangeCauses(r: Pick<ChangedRange, 'change_ids' | 'same_ids'>): readonly EntityKey[] {
+  const own = rangeOwnChanges(r)
+  if (r.same_ids === undefined) return own
+  const same = new Set<string>(r.same_ids)
+  const causes = own.filter(id => !same.has(id))
+  return causes.length > 0 ? causes : own
 }
 
 /** The kind of entity a change describes. */
@@ -212,9 +248,19 @@ export interface ReviewViewUnchanged {
  *  approved or reverted unseen. */
 export interface ReviewActionArgs extends ReviewViewArgs { version: ReviewVersion }
 
+/** `review_mark_seen` arguments: the changed range at this place in the view
+ *  held, marked watched or not (ADR 0195). */
+export interface ReviewSeenArgs extends ReviewViewArgs {
+  composition_id: string
+  t_start_us: number
+  t_end_us: number
+  seen: boolean
+}
+
 /** What a review action answers: whether it was applied — false when
- *  `version` is no longer the current view, and then nothing happened — and
- *  the fresh view either way. */
+ *  `version` is no longer the current view (a mark: when no range stands at
+ *  its place any more), and then nothing happened — and the fresh view either
+ *  way. */
 export interface ReviewActionResult { applied: boolean; view: ReviewView }
 
 /** `review_activity_view` arguments: the history op ids of one activity row

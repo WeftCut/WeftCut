@@ -18,13 +18,14 @@ import { currentEditTrace, editTraceId, EDIT_TRACE_ARG, runEditTrace } from '../
 import { describeGridRepairs, type GridRepair } from './serialize'
 import { AgentActivityService } from '../agent/activity'
 import { runTackIpc } from '../agent/tackIpc'
+import { tackReviewAt } from '../agent/tackReview'
 import { mcpActor } from './mcp-actor'
 import { AGENT_VIEW_EVENT } from '../../shared/agent-activity'
 import { PROJECT_OPENED_EVENT, type ProjectOpenOutcome, type ProjectOpenedPayload } from '../../shared/project-events'
 import { SAVE_STATUS_EVENT, type SaveStatus } from '../../shared/save-status'
 import { PUBLICATION_BASE_ARG, type ProjectVersion, type ProjectPublication, type PublishedResult } from '../../shared/projectPublication'
 import { createPublicationAnswers } from './publicationAnswers'
-import { REVIEW_CHANGED_EVENT, type ReviewActivityArgs, type ReviewActivityView, type ReviewActionArgs, type ReviewActionResult, type ReviewChangedPayload, type ReviewVersion, type ReviewView, type ReviewViewArgs, type ReviewViewUnchanged } from '../../shared/review'
+import { REVIEW_CHANGED_EVENT, type ReviewActivityArgs, type ReviewActivityView, type ReviewActionArgs, type ReviewActionResult, type ReviewChangedPayload, type ReviewSeenArgs, type ReviewVersion, type ReviewView, type ReviewViewArgs, type ReviewViewUnchanged } from '../../shared/review'
 import { rangesToReview } from './reviewRanges'
 import { runHybrid, type ComputeNapi, type HybridDeps } from './hybrids'
 import { recoverInterruptedImports } from './importRecovery'
@@ -1297,6 +1298,14 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
         if (channel === 'review_activity_view') return reviewActivityView((args as Partial<ReviewActivityArgs>).history_ids)
         const includeUser = (args as ReviewViewArgs).include_user === true
         if (channel === 'review_view') return reviewViewSince(includeUser, (args as ReviewViewArgs).held_content)
+        if (channel === 'review_mark_seen') {
+          const a = args as Partial<ReviewSeenArgs>
+          // A mark of the baseline's, like approval: nothing recorded, no
+          // project change, not under the history lock.
+          const marked = publishedDir !== null && typeof a.composition_id === 'string' && Number.isInteger(a.t_start_us) && Number.isInteger(a.t_end_us)
+            && actor.markReviewSeen({ composition_id: a.composition_id, t_start_us: a.t_start_us!, t_end_us: a.t_end_us! }, a.seen === true)
+          return { applied: marked, view: reviewView(includeUser) } satisfies ReviewActionResult
+        }
         // Approve all and revert all apply only to the view the user acted
         // on; a stale one does nothing. Either way it answers with the fresh
         // view: the surface that acted is the one reading it, so the
@@ -1334,7 +1343,8 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
       case 'newWorkspace': return persistence.newWorkspace(args as never)
       case 'save': return persistence.save()
       case 'close': return persistence.close()
-      case 'tacks': return runTackIpc(agent.tacks, channel, args)
+      case 'tacks': return runTackIpc(agent.tacks, channel, args, (compositionId, span) =>
+        (publishedDir === null ? null : tackReviewAt(actor.reviewState(), compositionId, span)))
       case 'agentSessionEnd': agent.end('user'); return null
       // Compatibility for the old local channel: it now requests a view only.
       case 'agentSessionBegin': deps.send(AGENT_VIEW_EVENT, { workspace_id: agent.snapshot().workspace_id }); return null

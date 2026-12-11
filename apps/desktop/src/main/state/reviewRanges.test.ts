@@ -534,3 +534,21 @@ describe('placeRanges', () => {
     expect(placeRanges(ranges(s.p, then), then, now).map(r => [r.t_start_us / S, r.t_end_us / S])).toEqual([[4, 6]])
   })
 })
+
+describe('diffRanges same_ids', () => {
+  it('names the layers that play the same in a range, apart from its causes', () => {
+    const s = setup()
+    const after = produce(s.p, d => {
+      const bed = layer(d, s.bed); bed.t_start_us = 1 * S; (bed.params as AudioParams).src_in_us = 1 * S
+      remove(d, s.c)
+    })
+    const out = ranges(s.p, after)
+    const at = (t: number) => out.find(r => r.t_start_us === t)!
+    // [0,1): the bed's head is gone; A plays there as it did.
+    expect(at(0).change_ids).toEqual(expect.arrayContaining([`Layer:${s.bed}`]))
+    expect(at(0).same_ids ?? []).not.toContain(`Layer:${s.bed}`)
+    // [4,6): C is lifted; the bed, trimmed at its head, plays the same here.
+    expect(at(4 * S).change_ids).toEqual(expect.arrayContaining([`Layer:${s.c}`, `Layer:${s.bed}`]))
+    expect(at(4 * S).same_ids).toEqual([`Layer:${s.bed}`])
+  })
+})

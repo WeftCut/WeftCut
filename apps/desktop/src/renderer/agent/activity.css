@@ -270,9 +270,8 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-activity-panel .agent-range-bar button[aria-disabled="true"] { opacity: .4; cursor: default; background: none; }
 .agent-activity-panel .agent-range-bar .agent-range-bar-play { padding-inline: calc(6 * var(--ui-px)); color: var(--foreground); }
 .agent-activity-panel .agent-range-bar .agent-range-bar-film { padding-inline: calc(6 * var(--ui-px)); font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* Its changes' rows framed as one group — one neutral ground, joined where
-   they follow each other — and the rest stepped back. */
-.agent-changes[data-range-focus] .agent-change:not([data-in-range]) { opacity: .5; }
+/* An open range's rows framed as one group: one neutral ground, joined where
+   they follow each other. */
 .agent-change[data-in-range] > .agent-tack-row { background: color-mix(in srgb, var(--hover-neutral) 60%, transparent); }
 .agent-change[data-in-range] > .agent-tack-row:hover { background: var(--hover-neutral); }
 .agent-change[data-in-range][data-selected="true"] > .agent-tack-row { background: var(--selection-bg); }
@@ -280,3 +279,24 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-change[data-in-range]:has(+ .agent-change[data-in-range]) > .agent-tack-row { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .agent-change[data-in-range] + .agent-change[data-in-range] { padding-top: 0; }
 .agent-change[data-in-range] + .agent-change[data-in-range] > .agent-tack-row { border-top-left-radius: 0; border-top-right-radius: 0; }
+/* The Changes list read range first (ADR 0195): a changed range per row, one
+   open at a time (the focused one). Flat: the open range is a neutral ground,
+   no coloured edge. */
+.agent-range-spots { display: flex; flex-direction: column; gap: calc(2 * var(--ui-px)); padding: 0 calc(4 * var(--ui-px)); }
+.agent-range-spot { border-radius: var(--radius-control); }
+.agent-range-spot[data-spot-open] { background: color-mix(in srgb, var(--hover-neutral) 45%, transparent); padding-bottom: calc(4 * var(--ui-px)); }
+.agent-range-spot-head { display: flex; align-items: center; gap: calc(2 * var(--ui-px)); }
+.agent-activity-panel .agent-range-spot-head button { flex: none; display: inline-flex; align-items: center; gap: calc(4 * var(--ui-px)); padding: calc(4 * var(--ui-px)); border-radius: var(--radius-control); color: var(--muted-foreground); }
+.agent-activity-panel .agent-range-spot-head button:hover { color: var(--foreground); background: var(--hover-neutral); }
+.agent-activity-panel .agent-range-spot-head .agent-range-spot-toggle { flex: 1; min-width: 0; text-align: left; color: var(--foreground); }
+.agent-range-spot-toggle .agent-activity-copy { min-width: 0; }
+.agent-range-spot-toggle .agent-activity-copy > span, .agent-range-spot-toggle small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-range-spot-toggle small { color: var(--muted-foreground); font-size: var(--font-size-caption); }
+.agent-range-spot-index { flex: none; min-width: calc(12 * var(--ui-px)); text-align: right; font-variant-numeric: tabular-nums; color: var(--muted-foreground); font-size: var(--font-size-caption); }
+.agent-activity-panel .agent-range-spot-head .agent-range-spot-seen[aria-pressed="true"] { color: var(--foreground); }
+.agent-range-spot[data-seen] .agent-range-spot-toggle .agent-activity-copy > span { color: var(--muted-foreground); }
+.agent-range-spot .agent-range-spot-bar { margin: 0 calc(4 * var(--ui-px)) calc(4 * var(--ui-px)); }
+.agent-range-spot-same { margin: calc(2 * var(--ui-px)) calc(10 * var(--ui-px)) 0; color: var(--muted-foreground); font-size: var(--font-size-caption); }
+.agent-range-bar-seen { flex: none; padding-inline: calc(4 * var(--ui-px)); color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agent-change-also { display: inline-flex; gap: calc(2 * var(--ui-px)); flex: none; }
+.agent-activity-panel .agent-change-also button { padding: calc(1 * var(--ui-px)) calc(5 * var(--ui-px)); border-radius: var(--radius-control); border: 1px solid var(--border); font-size: var(--font-size-micro); color: var(--foreground); white-space: nowrap; }

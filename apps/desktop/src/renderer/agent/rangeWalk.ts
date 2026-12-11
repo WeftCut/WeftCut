@@ -7,14 +7,18 @@
 // A walk is an explicit move, so unlike a focus it seeks: it parks the
 // playhead on the range and focuses it. A play runs the range with a little
 // of the film either side and stops, by the transport's own bound
-// (`playRootSpan`), which any later transport action drops.
+// (`playRootSpan`), which any later transport action drops. A play of a
+// Review range that runs to that bound marks it watched (ADR 0195); a pause
+// or a seek on the way leaves it as it was.
 import type { ChangedRange } from '../../shared/review'
 import { displayedFrameStartUs } from '../frames'
 import { shownTimelineId } from '../state/compositionAnchorStore'
 import { playheadClockUs, rootUsOf } from '../state/playheadProjection'
 import { useProjectStore } from '../state/projectStore'
 import { playRootSpan, seekToClamped } from '../state/navigation'
-import { compositionChangeRanges, rangesShowUser, selectHighlight, useReview } from './reviewStore'
+import { usePlaybackStore } from '../state/playbackStore'
+import { playheadTimeUs } from '../state/playheadStore'
+import { compositionChangeRanges, markRangeSeen, rangesShowUser, selectHighlight, useReview } from './reviewStore'
 import { rangeKey, selectRange, useReviewFocus } from './reviewFocus'
 import i18n from '../i18n'
 import type { CommandOutcome } from '../shortcuts/useShortcuts'
@@ -136,4 +140,30 @@ export function playChangedRange(): void {
   const stop = rootUsOf(target.composition_id, span.stopUs)
   if (from === null || stop === null) return
   playRootSpan(from, stop)
+  // A play of the Review view's range, the one now focused either way.
+  const now = useReviewFocus.getState().focus
+  if (now?.kind === 'range' && now.source === 'review') markWhenPlayedThrough(target, stop)
 }
+
+let watching: (() => void) | null = null
+
+/** Mark `r` watched when the play just started stops at its bound
+ *  `stopRootUs` — not short of it (a pause), nor anywhere else (a seek drops
+ *  the bound, and the play then stops wherever it is stopped). One play is
+ *  watched at a time: a new one replaces it. */
+function markWhenPlayedThrough(r: ChangedRange, stopRootUs: number): void {
+  watching?.()
+  const off = usePlaybackStore.subscribe((s, prev) => {
+    if (s.requestedPlaying || !prev.requestedPlaying) return
+    off()
+    if (watching === off) watching = null
+    // The transport parks on the last frame before its bound.
+    const at = playheadTimeUs()
+    if (at <= stopRootUs && at >= stopRootUs - PLAYED_THROUGH_SLACK_US && r.seen === undefined) void markRangeSeen(r, true)
+  })
+  watching = off
+}
+
+/** How far short of its bound a play that stopped there may park: more than
+ *  a frame at any project rate. */
+const PLAYED_THROUGH_SLACK_US = 100_000

@@ -12,7 +12,7 @@ import { useProjectStore } from '../state/projectStore'
 import type { Translate } from './changeWords'
 import { rangeLine, rangesTotal } from './rangeWords'
 import { nextRange, playChangedRange, walkChangedRange } from './rangeWalk'
-import { listedOrder, rangeKey, rangeStepsIn, releaseFocus, useReviewFocus, type ChangeSource } from './reviewFocus'
+import { rangeKey, rangeStepsIn, releaseFocus, useReviewFocus, type ChangeSource } from './reviewFocus'
 import type { ReviewRangeMark } from './reviewHighlight'
 import { useCompositionChangeRanges, useReview } from './reviewStore'
 
@@ -29,24 +29,26 @@ const byTime = (a: ReviewRangeMark, b: ReviewRangeMark) => a.tStartUs - b.tStart
  *  timeline it names the Group's own and offers the film's, which hold what
  *  every Group shows.
  *
- *  With one focused it is that range: play, what it is, and which of the
- *  timeline's ranges it is between the way to its neighbours; a press on
- *  that count goes back to all of them, as Esc does. Its
- *  changes are the framed rows below; a press on one points at it, and only
- *  then does the line say which of them it is (`· 2 / 3`). The neighbours
- *  are the same walk as Alt+↑/↓, so they seek. */
+ *  In the Changes tab it stays so, and says how many of them the user has
+ *  watched (ADR 0195): there the focused range is the list's open row, which
+ *  holds its own controls.
+ *
+ *  In the Activity tab, with one focused it is that range: play, what it is,
+ *  and which of the timeline's ranges it is between the way to its
+ *  neighbours; a press on that count goes back to all of them, as Esc does.
+ *  Its changes are the framed rows below; a press on one points at it, and
+ *  only then does the line say which of them it is (`· 2 / 3`). The
+ *  neighbours are the same walk as Alt+↑/↓, so they seek. */
 export function RangeBar({ source }: { source: ChangeSource }) {
   const { t } = useTranslation()
   const focus = useReviewFocus(s => s.focus)
   const range = useReviewFocus(s => s.range)
-  const view = useReview(s => s.view)
-  const showUser = useReview(s => s.showUser)
   const highlighted = useReview(s => s.activity?.status === 'ready')
   const rootId = useProjectStore(s => s.summary?.root_id ?? null)
   const shownId = useShownTimelineId()
-  const listed = useMemo(() => (source === 'review' ? listedOrder(view, showUser, rootId) : []), [source, view, showUser, rootId])
-  const steps = useMemo(() => (range === null ? [] : rangeStepsIn(range, source, listed)), [range, source, listed])
-  const focused = focus?.kind === 'range' && focus.source === source && range !== null
+  const focused = source === 'activity' && focus?.kind === 'range' && focus.source === source && range !== null
+  // A call's changes have no rows: its range steps in its own order.
+  const steps = useMemo(() => (focused ? rangeStepsIn(range, source, []) : []), [focused, range, source])
   const spots = useCompositionChangeRanges(focused ? range.composition_id : shownId)
   const film = useCompositionChangeRanges(rootId)
   const order = useMemo(() => [...spots].sort(byTime), [spots])
@@ -83,9 +85,12 @@ export function RangeBar({ source }: { source: ChangeSource }) {
   const line = order.length === 0 ? t('changes.range_bar.group_none')
     : inGroup ? t('changes.range_bar.group_total', { total: total.short }) : total.short
   const ranges = order.map(m => m.range)
+  const seen = source === 'review' ? ranges.filter(r => r.seen).length : 0
   return <div className="agent-range-bar" role="group" aria-label={t('changes.range_bar.label')}>
     {order.length > 0 && <PlayButton label={t('changes.range_bar.review')} />}
     <span className="agent-range-bar-line" title={order.length > 0 ? total.full : line}>{line}</span>
+    {source === 'review' && order.length > 0 && <span className="agent-range-bar-seen" title={t('changes.range_bar.seen_hint')}>
+      {t('changes.range_bar.seen', { seen, count: order.length })}</span>}
     {inGroup && film.length > 0 && rootId !== null && <button type="button" className="agent-range-bar-film"
       title={t('changes.range_bar.film_hint')} onClick={() => openComposition(rootId, null)}>
       <span>{t('changes.range_bar.film', { count: film.length })}</span><AppIcon icon={ArrowUpRight} size="body" /></button>}
@@ -113,7 +118,7 @@ function useActionTitle(action: ActionId): string {
  *  name. Buttons stay focusable at an end (`aria-disabled`), so a keyboard
  *  walk through them never drops focus out of the panel, where Esc steps
  *  back and then lets go. */
-function ActionButton({ icon, action, disabled, onClick }: { icon: LucideIcon; action: ActionId; disabled?: boolean; onClick: () => void }) {
+export function ActionButton({ icon, action, disabled, onClick }: { icon: LucideIcon; action: ActionId; disabled?: boolean; onClick: () => void }) {
   return <BarButton icon={icon} label={useActionTitle(action)} disabled={disabled ?? false} onClick={onClick} />
 }
 

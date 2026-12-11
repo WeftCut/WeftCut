@@ -4,6 +4,7 @@ import { HISTORY_SUMMARY, createLayerFlattener, resolveEntityLabels, restoredChe
 import { diffProjects, groupDecorations, locateChanges } from './reviewDiff'
 import { diffRanges, placeRanges, rangesToReview } from './reviewRanges'
 import { jsonEqual, touchedEntityKeys } from './reviewEntities'
+import { ReviewSeen } from './reviewSeen'
 import type { Change, ChangedRange, EntityKey, GroupDecoration } from '../../shared/review'
 
 export type Actor = { kind: 'User' } | { kind: 'Agent'; client: string }
@@ -178,7 +179,9 @@ export class History {
   // cached view can never be mistaken for a fresh one.
   private review: MutableBaseline | null = null
   private reviewRev = 0
-  private reviewMemo: { rev: number; base: Project; current: Project; state: ReviewState } | null = null
+  private reviewMemo: { rev: number; base: Project; current: Project; ranges: ChangedRange[]; seen: number; state: ReviewState } | null = null
+  /** The ranges the user marked watched (ADR 0195), against this baseline. */
+  private readonly seen = new ReviewSeen()
   private reviewContent = 0
   private reviewContentWithUser = 0
   /** The last state handed out, for the content comparison. */
@@ -403,7 +406,8 @@ export class History {
   }
 
   /** The baseline against the current state, memoized on (baseline revision,
-   *  base and current snapshot identity) — computed only when asked. */
+   *  base and current snapshot identity, the watched marks) — computed only
+   *  when asked. */
   reviewState(): ReviewState {
     const review = this.review
     const current = this.current()
@@ -412,14 +416,35 @@ export class History {
       return this.stamped({ baseline_revision: this.reviewRev, has_baseline: false, unreviewed: [], user: [], decorations: [], ranges: [] })
     }
     const m = this.reviewMemo
-    if (m && m.rev === this.reviewRev && m.base === review.base && m.current === current) return m.state
+    const held = m !== null && m.rev === this.reviewRev && m.base === review.base && m.current === current
+    if (held && m.seen === this.seen.revision) return m.state
+    // A mark alone re-flags the ranges the diff already holds.
+    const diff = held ? { ...m.state, ranges: m.ranges } : this.reviewDiff(review)
+    const flagged = this.seen.flag(review.base, current, diff.ranges)
+    const state = this.stamped({ baseline_revision: this.reviewRev, has_baseline: true, unreviewed: diff.unreviewed, user: diff.user, decorations: diff.decorations, ranges: [...flagged] })
+    this.reviewMemo = { rev: this.reviewRev, base: review.base, current, ranges: diff.ranges, seen: this.seen.revision, state }
+    return state
+  }
+
+  private reviewDiff(review: MutableBaseline): Pick<ReviewState, 'unreviewed' | 'user' | 'decorations' | 'ranges'> {
+    const current = this.current()
     const changes = diffProjects(review.base, current)
     const unreviewed: Change[] = [], user: Change[] = []
     for (const c of changes) (review.agentTouched.has(c.id) ? unreviewed : user).push(c)
     const ranges = diffRanges(review.base, current, { unreviewed, user })
-    const state = this.stamped({ baseline_revision: this.reviewRev, has_baseline: true, unreviewed, user, decorations: groupDecorations(changes, current), ranges })
-    this.reviewMemo = { rev: this.reviewRev, base: review.base, current, state }
-    return state
+    return { unreviewed, user, decorations: groupDecorations(changes, current), ranges }
+  }
+
+  /** Mark the changed range of the current state at `r`'s place watched, or
+   *  not (`ReviewSeen`). False, and nothing marked, when no range of the
+   *  current review state stands there. */
+  markReviewSeen(r: Pick<ChangedRange, 'composition_id' | 't_start_us' | 't_end_us'>, seen: boolean): boolean {
+    const review = this.review
+    if (review === null) return false
+    const range = this.reviewState().ranges.find(x => x.composition_id === r.composition_id && x.t_start_us === r.t_start_us && x.t_end_us === r.t_end_us)
+    if (range === undefined) return false
+    this.seen.set(review.base, this.current(), range, seen)
+    return true
   }
 
   /** The baseline revision alone, without computing the state. */

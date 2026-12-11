@@ -207,7 +207,8 @@ export function routeChannel(channel: string): Route {
     case 'review_view':
     case 'review_activity_view':
     case 'review_approve_all':
-    case 'review_revert_all': return { kind: 'review' }
+    case 'review_revert_all':
+    case 'review_mark_seen': return { kind: 'review' }
     // The user's tack actions (open / reply / resolve / dismiss / reopen /
     // clear). Served by the TackStore beside agent activity, like the MCP tack
     // verbs: not project content, so not a command, never recorded, not under

@@ -232,12 +232,19 @@ test('changes: an agent edit is listed, highlighted and counted until reverted o
     await expect(page.getByTestId('attention-center')).toHaveCount(0)
     await expect(dockPanel(page, 'agent')).toHaveCount(1)
     await expect(page.getByRole('tab', { name: /Changes/ })).toHaveAttribute('aria-selected', 'true')
-    await expect(page.locator('.agent-change')).toHaveCount(1)
-    await expect(page.locator('.agent-change')).toContainText('Added')
+    // Read range first: one changed range, closed until it is opened.
+    const spot = page.locator('.agent-range-spot')
+    await expect(spot).toHaveCount(1)
+    await expect(spot).toContainText('Added')
+    await expect(page.locator('.agent-change')).toHaveCount(0)
     // The list is on screen now, so the bell no longer points at it.
     await bellReviewRows(0)
 
-    // A row click focuses the change: its clip is ringed and its range washed.
+    // Opened, it lists the change; a press on its row steps to it: its clip is
+    // ringed and its range washed.
+    await spot.locator('.agent-range-spot-toggle').click()
+    await expect(page.locator('.agent-change')).toHaveCount(1)
+    await expect(page.locator('.agent-change')).toContainText('Added')
     await page.locator('.agent-change .agent-change-main').click()
     await expect(page.locator('.agent-change')).toHaveAttribute('data-selected', 'true')
     const ring = page.locator('[data-layer-id] [data-testid="review-focus-outline"][data-focus="change"]')
@@ -247,18 +254,18 @@ test('changes: an agent edit is listed, highlighted and counted until reverted o
     // Revert all: the clip leaves the project in one undoable step, and the
     // list, the mark and the count with it.
     await page.getByRole('button', { name: 'Revert all' }).click()
-    await expect(page.locator('.agent-change')).toHaveCount(0)
+    await expect(spot).toHaveCount(0)
     await expect(page.getByTestId('review-clip-mark')).toHaveCount(0)
     await expectReviewRows(0)
     // Undo brings the clip back, unreviewed as before.
     await invokeCmd(page, 'project_undo', {})
-    await expect(page.locator('.agent-change')).toHaveCount(1)
+    await expect(spot).toHaveCount(1)
     await expect(page.locator('[data-testid="review-clip-mark"][data-review-mark="added"]')).toHaveCount(1)
     await expectReviewRows(1)
 
     // Approve all: the list, the highlight and the count go together.
     await page.getByRole('button', { name: 'Approve all' }).click()
-    await expect(page.locator('.agent-change')).toHaveCount(0)
+    await expect(spot).toHaveCount(0)
     await expect(page.getByTestId('review-clip-mark')).toHaveCount(0)
     await expectReviewRows(0)
   } finally {

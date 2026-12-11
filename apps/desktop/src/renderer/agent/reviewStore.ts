@@ -14,8 +14,8 @@ import { useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { create } from 'zustand'
 import { listen, type UnlistenFn } from '@/bridge/events'
-import { REVIEW_CHANGED_EVENT, reviewActivityView, reviewApproveAll, reviewRevertAll, reviewView } from '../ipc'
-import type { Change, ReviewActionResult, ReviewVersion, ReviewView, ReviewViewUnchanged } from '../../shared/review'
+import { REVIEW_CHANGED_EVENT, reviewActivityView, reviewApproveAll, reviewMarkSeen, reviewRevertAll, reviewView } from '../ipc'
+import type { Change, ChangedRange, ReviewActionResult, ReviewVersion, ReviewView, ReviewViewUnchanged } from '../../shared/review'
 import { tryMutate } from '../errors/tryMutate'
 import { useProjectStore } from '../state/projectStore'
 import { useAgentActivity } from './activityStore'
@@ -68,7 +68,8 @@ interface ReviewState {
   activity: ActivityHighlight | null
   /** Take `next` unless it is older than the held view — or, at the same
    *  version, unless it adds nothing (`listsUser` where the held view had no
-   *  user list). True when applied. */
+   *  user list, or a later content revision read the same way: a watched
+   *  mark). True when applied. */
   apply: (next: ReviewView, listsUser?: boolean) => boolean
   /** Take a newer version of the held lists (`ReviewViewUnchanged`): the
    *  view's version and counts move, its lists and highlight stay. False —
@@ -110,8 +111,12 @@ export const useReview = create<ReviewState>((set, get) => ({
   activity: null,
   apply: (next, listsUser = false) => {
     const held = get()
-    const fillsUser = listsUser && !held.viewListsUser && held.view !== null && sameVersion(next.version, held.view.version)
-    if (!fillsUser && !isNewerReviewView(next.version, held.view?.version ?? null)) return false
+    const same = held.view !== null && sameVersion(next.version, held.view.version)
+    const fillsUser = same && listsUser && !held.viewListsUser
+    // A watched mark moves the lists without a new version: read the same
+    // way, a later content revision is the newer view.
+    const marked = same && listsUser === held.viewListsUser && next.content_revision > held.view!.content_revision
+    if (!fillsUser && !marked && !isNewerReviewView(next.version, held.view?.version ?? null)) return false
     // Filling in the user's list keeps the clip marks and their weights (they
     // show the unreviewed changes alone, which the same ranges list either
     // way) but takes the ranges, which now hold theirs.
@@ -409,6 +414,19 @@ async function act(action: ReviewAction,
 /** Approve the held view: the baseline becomes the current state. */
 export function approveAllChanges(): Promise<boolean> {
   return act('approve', (version, include_user) => reviewApproveAll({ version, include_user }), 'review_approve_all')
+}
+
+/** Mark changed range `r` of the held view watched, or not (ADR 0195). The
+ *  reply's view lands straight away; false when the range had gone. */
+export async function markRangeSeen(r: Pick<ChangedRange, 'composition_id' | 't_start_us' | 't_end_us'>, seen: boolean): Promise<boolean> {
+  let applied = false
+  await tryMutate(async () => {
+    const { showUser } = useReview.getState()
+    const reply = await reviewMarkSeen({ composition_id: r.composition_id, t_start_us: r.t_start_us, t_end_us: r.t_end_us, seen, include_user: showUser })
+    useReview.getState().apply(reply.view, showUser)
+    applied = reply.applied
+  }, 'review_mark_seen')
+  return applied
 }
 
 /** Revert the held view: the baseline is restored, undoably. */

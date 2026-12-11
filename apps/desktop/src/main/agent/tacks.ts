@@ -23,7 +23,7 @@ import { snapMarkerTimes } from '../state/mutations/markers'
 import { recordPlayback, replay, type Playback } from './rangePlayback'
 import {
   TACK_BODY_LIMIT, TACK_CAPACITY, TACK_REPLY_LIMIT, USER_TACK_LABEL_LENGTH, type AffectedTack, type Tack,
-  type TackAuthor, type TackKind, type TackReply, type TackRange, type TackStatus, type TackToReview, type TackView, type UserTackInput,
+  type TackAuthor, type TackKind, type TackReply, type TackRange, type TackReview, type TackStatus, type TackToReview, type TackView, type UserTackInput,
 } from '../../shared/agent-activity'
 
 /** Who created a tack: the MCP call running when `create` was entered. */
@@ -252,8 +252,9 @@ export class TackStore {
   }
 
   /** A tack the user opened from the panel: no session, no client, no kind —
-   *  it asks the agents for a change. Returns its id. */
-  createByUser(input: UserTackInput): string {
+   *  it asks the agents for a change. `review`: the changed range it was
+   *  opened from, kept as it is now (`tackReview.ts`). Returns its id. */
+  createByUser(input: Omit<UserTackInput, 'from_range'>, review: TackReview | null = null): string {
     if (this.records.size + 1 > this.capacity)
       throw new TackError('TackLimit', `this project opening holds ${this.capacity} tacks already; clear the closed ones first`)
     const { label, body } = userTackText(messageText(input.text, 'text'))
@@ -264,6 +265,7 @@ export class TackStore {
     const tack: Tack = {
       id, author: 'user', session_id: null, connection_id: null, client: null, activity_id: null,
       kind: null, label, body, status: 'open', range, created_at: this.now(), seen_at: null, replies: [],
+      ...(review !== null ? { review } : {}),
     }
     this.records.set(id, tack)
     this.order.set(tack, ++written)

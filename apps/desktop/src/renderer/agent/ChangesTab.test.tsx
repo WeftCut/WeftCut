@@ -20,6 +20,7 @@ import { ROOT_ID, compositionFixture, summaryFixture } from '../testing/summaryF
 import { selectChange, selectRange, useReviewFocus } from './reviewFocus'
 import { openComposition, useCompositionAnchorStore } from '../state/compositionAnchorStore'
 import { setPlayheadTimeUs } from '../state/playheadStore'
+import { closeTackCompose, useTackComposeStore } from './tackCompose'
 
 const S = 1_000_000
 const clip = (id: string, label: string, s: number, e: number): LayerSummary => ({
@@ -74,7 +75,7 @@ const toolbarControls = () => [...document.querySelector('.agent-changes .agent-
   .filter(e => !e.classList.contains('agent-changes-stats')).map(e => e.textContent).join('')
 
 describe('AgentPanel Changes tab', () => {
-  it('is the third tab with an unreviewed badge; groups by composition, root first, in timeline order', async () => {
+  it('is the third tab with an unreviewed badge; this timeline\'s rows first, in timeline order, then other timelines\'', async () => {
     render(<AgentPanel editor />)
     await flush()
     expect(screen.getAllByRole('tab').map(t => t.textContent)).toEqual(['Activity', 'Tacks', 'Changes4'])
@@ -88,8 +89,9 @@ describe('AgentPanel Changes tab', () => {
     expect(note.nextElementSibling!.classList.contains('agent-list-footnote')).toBe(true)
     expect(screen.queryByText('What agents changed since you last approved')).toBeNull()
     expect(screen.getByRole('tab', { name: /Changes/ }).title).toBe('What agents changed since you last approved')
+    // No changed range here: the timeline's rows change no playback, then the Group's.
     const groups = [...document.querySelectorAll('.agent-change-group-heading > span')].map(e => e.textContent)
-    expect(groups).toEqual(['Main timeline', 'Intro'])
+    expect(groups).toEqual(['No change in playback', 'Intro'])
     expect(rows().map(r => r.dataset.changeId)).toEqual(['Layer:early', 'Layer:a', 'Layer:late', 'Layer:inner'])
     const [early, shift, late, inner] = rows()
     expect(within(early!).getByText('Added')).toBeTruthy()
@@ -255,6 +257,7 @@ describe('AgentPanel Changes tab', () => {
     mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? { ...view(1, list, []), ranges: [plays] } : { available: true, url: '', connections: [] })
     render(<AgentPanel editor />)
     await flush()
+    act(() => selectRange(plays))
     const row = (id: string) => document.querySelector<HTMLElement>(`[data-change-id="${id}"]`)!
     const title = (id: string) => row(id).querySelector('.agent-change-copy > span')!.textContent
     expect(title('Layer:gone')).toBe('Interview take 3')
@@ -318,20 +321,22 @@ describe('AgentPanel Changes tab', () => {
   })
 
 
-  it('a row the film shows less loudly says so after its line, in the entity diff\'s order', async () => {
-    const changed = (ids: string[], only?: 'sync'): ChangedRange => ({ composition_id: ROOT_ID, class: 'modified', t_start_us: 0, t_end_us: 9 * S,
-      before_start_us: 0, before_end_us: 9 * S, source: 'review', change_ids: ids as ChangedRange['change_ids'], ...(only ? { only, sync_offset_us: 2 * S } : {}) })
+  it('a row the film shows less loudly says so after its line', async () => {
+    const changed = (s0: number, e0: number, ids: string[], only?: 'sync'): ChangedRange => ({ composition_id: ROOT_ID, class: 'modified', t_start_us: s0, t_end_us: e0,
+      before_start_us: s0, before_end_us: e0, source: 'review', change_ids: ids as ChangedRange['change_ids'], ...(only ? { only, sync_offset_us: 2 * S } : {}) })
+    const loud = changed(0, 5 * S, ['Layer:early', 'Layer:inner']), sync = changed(5 * S, 9 * S, ['Layer:late'], 'sync')
     mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view'
-      ? { ...view(1, unreviewed, []), ranges: [changed(['Layer:early', 'Layer:inner']), changed(['Layer:late'], 'sync')] }
+      ? { ...view(1, unreviewed, []), ranges: [loud, sync] }
       : { available: true, url: '', connections: [] })
     render(<AgentPanel editor />)
     await flush()
-    expect(rows().map(r => r.dataset.changeId)).toEqual(['Layer:early', 'Layer:a', 'Layer:late', 'Layer:inner'])
-    const notes = Object.fromEntries(rows().map(r => [r.dataset.changeId, [r.dataset.reviewWeight, r.querySelector('.agent-change-weight')?.textContent ?? null]]))
-    expect(notes).toEqual({
-      'Layer:early': ['full', null], 'Layer:inner': ['full', null],
-      'Layer:a': ['quiet', ' · plays the same'], 'Layer:late': ['soft', ' · out of sync only'],
-    })
+    const notes = () => Object.fromEntries(rows().map(r => [r.dataset.changeId, [r.dataset.reviewWeight, r.querySelector('.agent-change-weight')?.textContent ?? null]]))
+    // Closed ranges show no rows: only the one no range lists, which plays the same.
+    expect(notes()).toEqual({ 'Layer:a': ['quiet', ' · plays the same'] })
+    act(() => selectRange(loud))
+    expect(notes()).toMatchObject({ 'Layer:early': ['full', null], 'Layer:inner': ['full', null] })
+    act(() => selectRange(sync))
+    expect(notes()).toMatchObject({ 'Layer:late': ['soft', ' · out of sync only'] })
   })
 
   it('an agent row names the work session that last edited it; a user row does not', async () => {
@@ -368,54 +373,96 @@ describe('AgentPanel Changes tab', () => {
     } finally { delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView }
   })
 
-  it('a focused range frames its rows under a bar that names it; a framed row steps to it, Esc steps back, then lets go', async () => {
-    const pair: ChangedRange = { composition_id: ROOT_ID, class: 'modified', t_start_us: S, t_end_us: 9 * S, before_start_us: S, before_end_us: 9 * S,
+  describe('a changed range as a row', () => {
+    const pair: ChangedRange = { composition_id: ROOT_ID, class: 'modified', t_start_us: S, t_end_us: 3 * S, before_start_us: S, before_end_us: 3 * S,
       source: 'review', change_ids: ['Layer:late', 'Layer:early'] }
-    mocks.invoke.mockImplementation(async (channel: string, args?: { include_user?: boolean }) =>
-      channel === 'review_view' ? served({ ...view(1), ranges: [pair] }, args) : { available: true, url: '', connections: [] })
-    const scrolled: string[] = []
-    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push(this.dataset.changeId ?? '') }
-    try {
+    const next: ChangedRange = { composition_id: ROOT_ID, class: 'modified', t_start_us: 8 * S, t_end_us: 9 * S, before_start_us: 8 * S, before_end_us: 9 * S,
+      source: 'review', change_ids: ['Layer:late'] }
+    const serve = (ranges: ChangedRange[], marked?: ReviewView) => mocks.invoke.mockImplementation(async (channel: string, args?: { include_user?: boolean }) =>
+      channel === 'review_view' ? served({ ...view(1), ranges }, args)
+        : channel === 'review_mark_seen' ? { applied: true, view: served(marked!, args) } : { available: true, url: '', connections: [] })
+    const spots = () => [...document.querySelectorAll<HTMLElement>('.agent-range-spot')]
+    const toggle = (i: number) => spots()[i]!.querySelector<HTMLButtonElement>('.agent-range-spot-toggle')!
+    const inRange = () => rows().filter(r => r.dataset.inRange).map(r => r.dataset.changeId)
+
+    it('is closed until focused; open, it holds play, a tack and its neighbours over the rows of its causes', async () => {
+      serve([pair, next])
+      const scrolled: string[] = []
+      HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push(this.dataset.changeId ?? (this.hasAttribute('data-spot-open') ? 'spot' : '')) }
+      try {
+        render(<AgentPanel editor />)
+        await flush()
+        expect(spots().map(e => e.querySelector('.agent-range-spot-index')!.textContent)).toEqual(['1', '2'])
+        // Closed: what it is and, in short, what made it.
+        expect(toggle(0).getAttribute('aria-expanded')).toBe('false')
+        expect(toggle(0).textContent).toContain('Early clip, Late clip')
+        expect(inRange()).toEqual([])
+        fireEvent.click(toggle(0))
+        expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', step: null })
+        expect(toggle(0).getAttribute('aria-expanded')).toBe('true')
+        expect(scrolled.at(-1)).toBe('spot')
+        expect(inRange()).toEqual(['Layer:early', 'Layer:late'])
+        const bar = within(spots()[0]!).getByRole('group', { name: 'Changed range' })
+        expect(within(bar).getAllByRole('button').map(b => b.textContent || b.getAttribute('aria-label'))).toEqual([
+          'Play', 'Tack', 'Go to previous changed range (Alt+↑)', 'Go to next changed range (Alt+↓)'])
+        // A row's press steps to it, keeping the range; Esc steps back, then lets go.
+        const late = rows().find(r => r.dataset.changeId === 'Layer:late')!
+        const button = within(late).getByRole('button', { name: /Late clip/ })
+        fireEvent.click(button)
+        expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', step: 'Layer:late' })
+        expect(late.dataset.selected).toBe('true')
+        fireEvent.keyDown(button, { key: 'Escape' })
+        expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', step: null })
+        fireEvent.keyDown(button, { key: 'Escape' })
+        expect(useReviewFocus.getState().focus).toBeNull()
+        expect(inRange()).toEqual([])
+      } finally { delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView }
+    })
+
+    it('names the other ranges a change makes differ, and goes to one', async () => {
+      serve([pair, next])
       render(<AgentPanel editor />)
       await flush()
-      act(() => selectRange(pair))
-      const framed = () => rows().filter(r => r.dataset.inRange).map(r => r.dataset.changeId)
-      expect(framed()).toEqual(['Layer:early', 'Layer:late'])
-      expect(scrolled.at(-1)).toBe('Layer:early')
-      const bar = screen.getByRole('group', { name: 'Changed range' })
-      // Which of the timeline's ranges it is; which change only once one is pointed at.
-      expect(bar.textContent).toContain('1 of 1')
-      expect(bar.textContent).not.toContain('change 2 of 2')
-      // A framed row's click steps to it, keeping the range; the line says which, in row order.
-      fireEvent.click(within(rows().find(r => r.dataset.changeId === 'Layer:late')!).getByRole('button', { name: /Late clip/ }))
-      expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', step: 'Layer:late' })
-      expect(rows().find(r => r.dataset.changeId === 'Layer:late')!.dataset.selected).toBe('true')
-      expect(bar.textContent).toContain('change 2 of 2')
-      const count = within(bar).getByRole('button', { name: '1 of 1' })
-      fireEvent.keyDown(count, { key: 'Escape' })
-      expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', step: null })
-      fireEvent.keyDown(count, { key: 'Escape' })
-      expect(useReviewFocus.getState().focus).toBeNull()
-      // Let go, the bar is the ranges' total again.
-      const total = screen.getByRole('group', { name: 'Changed range' })
-      expect(total.textContent).toContain('1 spot · 8.0 s')
-      expect(framed()).toEqual([])
-    } finally { delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView }
-  })
+      fireEvent.click(toggle(0))
+      const late = rows().find(r => r.dataset.changeId === 'Layer:late')!
+      fireEvent.click(within(late).getByRole('button', { name: 'Also #2' }))
+      expect(useReviewFocus.getState()).toMatchObject({ focus: { kind: 'range', step: 'Layer:late' }, range: { t_start_us: 8 * S } })
+      expect(toggle(1).getAttribute('aria-expanded')).toBe('true')
+    })
 
-  it('a press on the focused range\'s count goes back to all the ranges', async () => {
-    const pair: ChangedRange = { composition_id: ROOT_ID, class: 'modified', t_start_us: S, t_end_us: 9 * S, before_start_us: S, before_end_us: 9 * S,
-      source: 'review', change_ids: ['Layer:late', 'Layer:early'] }
-    mocks.invoke.mockImplementation(async (channel: string, args?: { include_user?: boolean }) =>
-      channel === 'review_view' ? served({ ...view(1), ranges: [pair] }, args) : { available: true, url: '', connections: [] })
-    render(<AgentPanel editor />)
-    await flush()
-    act(() => selectRange(pair))
-    const count = within(screen.getByRole('group', { name: 'Changed range' })).getByRole('button', { name: '1 of 1' })
-    expect(count.getAttribute('title')).toBe('Back to all 1 (Esc)')
-    fireEvent.click(count)
-    expect(useReviewFocus.getState().focus).toBeNull()
-    expect(screen.getByRole('group', { name: 'Changed range' }).textContent).toContain('1 spot · 8.0 s')
+    it('marks a range watched from its head, and the bar counts the watched', async () => {
+      serve([pair, next], { ...view(1), content_revision: 2, ranges: [{ ...pair, seen: true }, next] })
+      render(<AgentPanel editor />)
+      await flush()
+      const bar = () => document.querySelector<HTMLElement>('.agent-range-bar-seen')!
+      expect(bar().textContent).toBe('0 of 2 watched')
+      const check = spots()[0]!.querySelector<HTMLButtonElement>('.agent-range-spot-seen')!
+      expect(check.getAttribute('aria-pressed')).toBe('false')
+      fireEvent.click(check)
+      await flush()
+      expect(calls('review_mark_seen')).toEqual([{ composition_id: ROOT_ID, t_start_us: S, t_end_us: 3 * S, seen: true, include_user: false }])
+      expect(spots()[0]!.querySelector('.agent-range-spot-seen')!.getAttribute('aria-pressed')).toBe('true')
+      expect(bar().textContent).toBe('1 of 2 watched')
+    })
+
+    it('shows the open tacks over a range, and opens a tack from it that keeps its span', async () => {
+      serve([pair, next])
+      const tack = (id: string, t: number, status = 'open') => ({ id, label: `Tack ${id}`, status, composition_id: ROOT_ID, t_us: t, end_t_us: t + S })
+      act(() => useAgentActivity.setState({ snapshot: {
+        workspace_id: 'w', revision: 1, session: null, sessions: [], activities: [], evicted: 0, lock_reason: null, checkpoints: [],
+        tacks: [tack('in', 2 * S), tack('closed', 2 * S, 'resolved'), tack('away', 5 * S)],
+      } as unknown as AgentActivitySnapshot }))
+      render(<AgentPanel editor />)
+      await flush()
+      const tacks = spots()[0]!.querySelector<HTMLButtonElement>('.agent-range-spot-tacks')!
+      expect([tacks.textContent, tacks.getAttribute('aria-label')]).toEqual(['1', '1 open tack here'])
+      expect(spots()[1]!.querySelector('.agent-range-spot-tacks')).toBeNull()
+      fireEvent.click(toggle(0))
+      fireEvent.click(within(spots()[0]!).getByRole('button', { name: 'Tack' }))
+      expect(useTackComposeStore.getState()).toMatchObject({
+        place: { compositionId: ROOT_ID, tUs: S, endTUs: 3 * S }, fromRange: { t_start_us: S, t_end_us: 3 * S } })
+      act(() => closeTackCompose())
+    })
   })
 
   describe('the range bar with no range focused', () => {

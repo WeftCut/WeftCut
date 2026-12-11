@@ -62,7 +62,10 @@ relative timing.
   unreviewed, the user's own when all are (ADR 0115). A reader of the
   unreviewed list alone gets ranges naming unreviewed changes only, so a user
   edit elsewhere is nothing new to it. A range with no entity change is a bug
-  in one of the two comparisons and is logged, never skipped.
+  in one of the two comparisons and is logged, never skipped. Which of those
+  changes make the range play differently is computed (ADR 0195): a listed
+  layer that plays the same in it on both sides (`same_ids`) is no cause of
+  it.
 - **The range diff replaces the entity band** on the mini timeline and is drawn
   on the editor's ruler: a range is a stretch of the film's clock, and the
   Review lane stays the agent's tacks. A loose desync (out of sync only, no
@@ -78,7 +81,9 @@ relative timing.
   a role's gain, which every range they play in lists; most shared, then
   nearest span) and goes when none is left. It is the film's, not a row's: it
   stays while the bands of the timeline on screen paint it, whichever tab the
-  panel shows, and goes with another timeline. The panel heads
+  panel shows, and goes with another timeline. In the Changes tab the focused
+  range is the list's open row, which holds its controls (ADR 0195). In the
+  Activity tab the panel heads
   its framed rows with one flat bar: play, the range's line, which of the
   timeline's ranges it is between the way to its neighbours; a press on that
   count (or Esc) goes back to all of them. With no
