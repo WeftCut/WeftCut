@@ -159,7 +159,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
         {/* The other ranges it makes differ: a line of their own inside the
             row, under its text, so the text keeps its width. */}
         {others.length > 0 && <div className="agent-change-also" role="group" aria-label={t('changes.spot.also_label')}>{others.map(o =>
-          <AppTooltip key={o.index} label={t('changes.spot.also_hint', { at: o.at })}>
+          <AppTooltip key={o.index} side="bottom" label={t('changes.spot.also_hint', { at: o.at })}>
             <button type="button" aria-label={t('changes.spot.also_hint', { at: o.at })} onClick={() => selectRange(o.range, c.id)}>
               <AppIcon icon={ArrowUpRight} size="caption" />{o.at}</button></AppTooltip>)}</div>}
       </div>
