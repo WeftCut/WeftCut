@@ -176,10 +176,15 @@ export interface ScreenRecordingApi {
   /** The recording paused or resumed: the floating control follows. */
   paused(id: string, paused: boolean): Promise<void>;
   /** The stop shortcut or the floating control asked to stop recording `id`. */
-  onStopRequested(callback: (id: string) => void): () => void;
+  onStopRequested(callback: (id: string, by: ScreenRecordingStopRequest) => void): () => void;
   /** The floating control asked to pause or resume recording `id`. */
   onPauseRequested(callback: (id: string) => void): () => void;
 }
+
+/** What main asks a stop for: the stop shortcut, or the floating control. */
+export type ScreenRecordingStopRequest = "shortcut" | "control";
+/** What stopped a recording: main's two, the File menu or palette command, or the work pill's Stop. */
+export type ScreenRecordingStopSource = ScreenRecordingStopRequest | "command" | "work-pill";
 
 /**
  * Stops the recording from any application. No function key: on a Mac laptop

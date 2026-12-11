@@ -91,7 +91,8 @@ test('a display recording lands in Media/ at exactly the chosen frame rate', asy
     const row = (await invokeCmd<any[]>(page, 'log_list'))
       .find(e => !logsBefore.has(e.id) && String(e.i18n_key ?? '').startsWith('log.screen_recording_'))
     expect(row?.i18n_key, 'the recording reports its outcome in the status log').toMatch(/^log\.screen_recording_done/)
-    const stats = row.i18n_args as { name: string; frames: number; fps: number; encoder: string }
+    const stats = row.i18n_args as { name: string; frames: number; fps: number; encoder: string; stopped_by: string }
+    expect(stats.stopped_by, 'the row names what stopped the recording').toBe('work-pill')
     console.log('[e2e] screen recording:', JSON.stringify(row.i18n_args))
 
     const mediaDir = path.join(parentFolder, 'recording', 'Media')

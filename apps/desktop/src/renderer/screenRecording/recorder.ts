@@ -7,6 +7,7 @@ import type {
   ScreenRecordingError,
   ScreenRecordingSettings,
   ScreenRecordingStats,
+  ScreenRecordingStopRequest,
 } from "../../shared/screenRecording";
 import type { RecorderEvent, RecorderFailure, RecorderRequest } from "./protocol";
 import { captureConstraints } from "./recordingPlan";
@@ -53,6 +54,8 @@ export interface ScreenRecordingHooks {
   onStarted(stats: Pick<ScreenRecordingStats, "width" | "height" | "fps" | "codec" | "encoder">): void;
   /** The floating control asked to pause or resume. */
   onPauseRequested(): void;
+  /** The stop shortcut or the floating control asked to stop. */
+  onStopRequested(by: ScreenRecordingStopRequest): void;
 }
 
 type End =
@@ -125,7 +128,7 @@ export function startScreenRecording(
 
     const processor = new MediaStreamTrackProcessor({ track });
     worker = new Worker(new URL("./recorder.worker.ts", import.meta.url), { type: "module" });
-    const unsubscribeStop = api.onStopRequested((requested) => { if (requested === id) stop(); });
+    const unsubscribeStop = api.onStopRequested((requested, by) => { if (requested === id) hooks.onStopRequested(by); });
     const unsubscribePause = api.onPauseRequested((requested) => { if (requested === id) hooks.onPauseRequested(); });
     let writeError: unknown = null;
     worker.onmessage = (e: MessageEvent<RecorderEvent>) => {

@@ -323,7 +323,7 @@ describe('a recording', () => {
     if (reply.kind !== 'armed' || !reply.stopShortcut) throw new Error('no stop shortcut');
     mock.shortcuts.get(reply.stopShortcut)!();
     expect(owner.restore).toHaveBeenCalledOnce();
-    expect(owner.webContents.send).toHaveBeenCalledWith('screenRecording:stop-requested', 'one');
+    expect(owner.webContents.send).toHaveBeenCalledWith('screenRecording:stop-requested', 'one', 'shortcut');
   });
   it('never lands in another project than the one it started in', async () => {
     await begin('one');
@@ -444,7 +444,7 @@ describe('the floating control', () => {
     expect(owner.webContents.send).not.toHaveBeenCalled();
     stop(event(controlWindow()));
     expect(owner.restore).toHaveBeenCalledTimes(1);
-    expect(owner.webContents.send).toHaveBeenCalledWith('screenRecording:stop-requested', 'a');
+    expect(owner.webContents.send).toHaveBeenCalledWith('screenRecording:stop-requested', 'a', 'control');
   });
   it('cannot start or own a recording', async () => {
     await begin('a', 'screen:2:0', false, true);

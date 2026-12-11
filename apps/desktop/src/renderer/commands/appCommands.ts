@@ -21,7 +21,7 @@ import {
 } from "../preview/centerInFrame";
 import { getGizmoProbe } from "../preview/gizmoProbeRegistry";
 import { resolveAnimated } from "../render/animated";
-import type { HandlerMap } from "../shortcuts/useShortcuts";
+import type { Handler, HandlerMap } from "../shortcuts/useShortcuts";
 import { ACTION_DEFS, type ActionId } from "../shortcuts/defs";
 import { hasChangedRanges } from "../agent/rangeWalk";
 import {
@@ -166,10 +166,7 @@ export const MENU_ONLY_COMMAND_IDS = [
 
 export type MenuOnlyCommandId = (typeof MENU_ONLY_COMMAND_IDS)[number];
 
-export type MenuCommandDeps = Record<
-  MenuOnlyCommandId,
-  () => void | Promise<void>
->;
+export type MenuCommandDeps = Record<MenuOnlyCommandId, Handler>;
 
 const MENU_ONLY_LABEL_KEYS: Record<MenuOnlyCommandId, string> = {
   addColorLayer: "actions.add_color_layer",

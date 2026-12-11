@@ -11,7 +11,9 @@ import {
   startRecordingClock,
   type ScreenRecordingClock,
   type ScreenRecordingStats,
+  type ScreenRecordingStopSource,
 } from "../../shared/screenRecording";
+import type { CommandOutcome } from "../shortcuts/useShortcuts";
 import {
   startScreenRecording,
   type ScreenRecordingFailure,
@@ -38,6 +40,8 @@ export const useScreenRecordingStore = create<ScreenRecordingState>(() => ({
 }));
 
 let session: ScreenRecordingSession | null = null;
+/** What stopped the running recording; null until something did. */
+let stoppedBy: ScreenRecordingStopSource | null = null;
 const set = useScreenRecordingStore.setState;
 const phase = (): ScreenRecordingPhase => useScreenRecordingStore.getState().phase;
 
@@ -46,10 +50,18 @@ useScreenRecordingStore.subscribe((next, previous) => {
   if (next.phase !== previous.phase) notifyCommandRegistry();
 });
 
-/** The one trigger: asks for a source when idle, stops a running recording. */
-export function toggleScreenRecording(): void {
-  if (phase() === "idle") set({ phase: "choosing" });
-  else stopScreenRecording();
+/**
+ * The one trigger: asks for a source when idle, stops a running recording. Its
+ * log row says which it did: the command id alone reads the same for both.
+ */
+export function toggleScreenRecording(): CommandOutcome | void {
+  if (phase() === "idle") {
+    set({ phase: "choosing" });
+    return { message: "Shortcut: recordScreen: open the prompt", i18n_key: "log.shortcut_ok" };
+  }
+  if (phase() !== "recording") return;
+  stopScreenRecording("command");
+  return { message: "Shortcut: recordScreen: stop the recording", i18n_key: "log.shortcut_ok" };
 }
 
 /** False while a recording is starting or being finished: neither can be acted on. */
@@ -79,11 +91,13 @@ export interface ScreenRecordingChoice {
 export function beginScreenRecording({ sourceId, sourceName, name }: ScreenRecordingChoice): void {
   if (phase() !== "choosing") return;
   set({ ...IDLE, phase: "starting", sourceName });
+  stoppedBy = null;
   const target = { sourceId, sourceName, name: name.trim() === "" ? null : name.trim() };
   const started = startScreenRecording(target, useAppSettingsStore.getState().settings.screen_recording, {
     onArmed: (stopShortcut) => set({ stopShortcut }),
     onStarted: () => set({ phase: "recording", clock: startRecordingClock(Date.now()) }),
     onPauseRequested: toggleScreenRecordingPause,
+    onStopRequested: stopScreenRecording,
   });
   session = started;
   void started.outcome
@@ -94,7 +108,7 @@ export function beginScreenRecording({ sourceId, sourceName, name }: ScreenRecor
       if (session !== started) return;
       session = null;
       set(IDLE);
-      report(outcome);
+      report(outcome, stoppedBy);
     });
 }
 
@@ -107,9 +121,10 @@ export function toggleScreenRecordingPause(): void {
   set({ clock: setRecordingClockPaused(clock, paused, Date.now()) });
 }
 
-/** Ends the recording and adds it to the media pool. */
-export function stopScreenRecording(): void {
+/** Ends the recording and adds it to the media pool; `by` goes into the finished recording's log row. */
+export function stopScreenRecording(by: ScreenRecordingStopSource): void {
   if (phase() !== "recording") return;
+  stoppedBy = by;
   set({ phase: "finishing" });
   session?.stop();
 }
@@ -122,27 +137,30 @@ export function discardScreenRecording(): void {
   if (phase() !== "idle") set(IDLE);
 }
 
-function report(outcome: ScreenRecordingOutcome): void {
+function report(outcome: ScreenRecordingOutcome, by: ScreenRecordingStopSource | null): void {
   if (outcome.kind === "cancelled") return;
+  // Which control ended it, for every row a stop leads to; a recording that ended on its own has none.
+  const stop = by ? { stopped_by: by } : {};
+  const stopNote = by ? ` (stopped by ${by})` : "";
   if (outcome.kind === "failed") {
-    emit("error", failureKey(outcome.reason, outcome.kept), `Screen recording failed: ${outcome.reason}`, {
-      reason: outcome.reason, detail: outcome.detail, kept: outcome.kept,
+    emit("error", failureKey(outcome.reason, outcome.kept), `Screen recording failed: ${outcome.reason}${stopNote}`, {
+      reason: outcome.reason, detail: outcome.detail, kept: outcome.kept, ...stop,
     });
     return;
   }
   const name = outcome.path.split(/[\\/]/).pop() ?? outcome.path;
   const stats = outcome.stats;
   if (outcome.endedEarly) {
-    emit("warn", "log.screen_recording_ended_early", `Screen recording stopped early (${outcome.endedEarly.reason}); ${name} holds what was recorded`, {
-      name, reason: outcome.endedEarly.reason, detail: outcome.endedEarly.detail, media_id: outcome.mediaId, ...statsDetails(stats),
+    emit("warn", "log.screen_recording_ended_early", `Screen recording stopped early (${outcome.endedEarly.reason}); ${name} holds what was recorded${stopNote}`, {
+      name, reason: outcome.endedEarly.reason, detail: outcome.endedEarly.detail, media_id: outcome.mediaId, ...statsDetails(stats), ...stop,
     });
   } else if (stats && stats.skipped > 0) {
-    emit("warn", "log.screen_recording_done_skipped", `Screen recording added: ${name}; ${stats.skipped} pictures skipped, the encoder fell behind`, {
-      name, skipped: stats.skipped, media_id: outcome.mediaId, ...statsDetails(stats),
+    emit("warn", "log.screen_recording_done_skipped", `Screen recording added: ${name}; ${stats.skipped} pictures skipped, the encoder fell behind${stopNote}`, {
+      name, skipped: stats.skipped, media_id: outcome.mediaId, ...statsDetails(stats), ...stop,
     });
   } else {
-    emit("info", "log.screen_recording_done", `Screen recording added: ${name}`, {
-      name, media_id: outcome.mediaId, ...statsDetails(stats),
+    emit("info", "log.screen_recording_done", `Screen recording added: ${name}${stopNote}`, {
+      name, media_id: outcome.mediaId, ...statsDetails(stats), ...stop,
     });
   }
 }

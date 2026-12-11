@@ -141,6 +141,40 @@ describe("the screen recording trigger", () => {
     expect(mock.setPaused).toHaveBeenCalledTimes(1);
   });
 
+  // One command id serves both: without its own text the row could not tell an opened prompt from a stop.
+  it("logs which of its two jobs the trigger did", () => {
+    expect(toggleScreenRecording()).toMatchObject({ message: "Shortcut: recordScreen: open the prompt" });
+    beginScreenRecording({ sourceId: "screen:1:0", sourceName: null, name: "" });
+    mock.hooks!.onStarted({ width: 2, height: 2, fps: 60, codec: "avc1", encoder: "software" });
+    expect(toggleScreenRecording()).toMatchObject({ message: "Shortcut: recordScreen: stop the recording" });
+    // Finishing: the trigger does nothing, so its row claims nothing either.
+    expect(toggleScreenRecording()).toBeUndefined();
+  });
+
+  it("stops through the same path whatever asked, and its row names what did", async () => {
+    for (const by of ["shortcut", "control"] as const) {
+      mock.log.mockClear();
+      toggleScreenRecording();
+      beginScreenRecording({ sourceId: "screen:1:0", sourceName: null, name: "" });
+      mock.hooks!.onStarted({ width: 2, height: 2, fps: 60, codec: "avc1", encoder: "software" });
+      mock.hooks!.onStopRequested(by);
+      expect(phase()).toBe("finishing");
+      await settled(recorded);
+      expect(mock.log.mock.calls[0]![0]).toMatchObject({
+        i18n_key: "log.screen_recording_done", message: `Screen recording added: Screen Recording.mp4 (stopped by ${by})`,
+        details: { stopped_by: by },
+      });
+    }
+    expect(mock.stop).toHaveBeenCalledTimes(2);
+  });
+
+  it("names no stop on a recording that ended on its own", async () => {
+    toggleScreenRecording();
+    beginScreenRecording({ sourceId: "screen:1:0", sourceName: null, name: "" });
+    await settled({ kind: "failed", reason: "no-picture", detail: "", kept: null });
+    expect(mock.log.mock.calls[0]![0]).not.toHaveProperty("details.stopped_by");
+  });
+
   it("tells the command registry whenever the phase changes", () => {
     toggleScreenRecording();
     beginScreenRecording({ sourceId: null, sourceName: null, name: "" });
