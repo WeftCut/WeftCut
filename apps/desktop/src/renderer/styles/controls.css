@@ -577,10 +577,9 @@
   white-space: nowrap;
 }
 
-.screen-recording-source-size {
+.screen-recording-source-detail {
   flex: none;
   font-size: var(--font-size-caption);
-  font-variant-numeric: tabular-nums;
   opacity: 0.7;
 }
 

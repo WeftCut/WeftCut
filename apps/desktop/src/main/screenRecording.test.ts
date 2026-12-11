@@ -141,12 +141,14 @@ describe('the recording file', () => {
 });
 
 describe('the source list', () => {
-  it('puts displays before windows, the editor\'s display first, each with its pixel size', async () => {
+  it('puts displays before windows, the editor\'s display first', async () => {
     const reply: ScreenRecordingSourcesReply = await invoke('screenRecording:sources', owner);
     expect(reply.kind).toBe('sources');
     if (reply.kind !== 'sources') return;
     expect(reply.sources.map(s => s.id)).toEqual(['screen:2:0', 'screen:1:0', 'window:7:0']);
-    expect(reply.sources[1]).toMatchObject({ kind: 'display', width: 2000, height: 1400 });
+    expect(reply.sources[1]).toMatchObject({ kind: 'display' });
+    // No pixel size: a scaled desktop rounds it (1920 at 110 % reads 1921), and Settings → Recording owns the size.
+    expect(reply.sources[1]).not.toHaveProperty('width');
     expect(reply.sources[2]).toMatchObject({ kind: 'window', name: 'Notes' });
   });
   it('numbers each display by where its monitor stands, with the monitor\'s own name where it has one', async () => {

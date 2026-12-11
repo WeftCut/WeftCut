@@ -328,8 +328,6 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
           ...(allMonitors ? { allMonitors } : {}),
           ...(display ? {
             ...(display.label?.trim() ? { label: display.label.trim().slice(0, 100) } : {}),
-            width: Math.round(display.size.width * display.scaleFactor),
-            height: Math.round(display.size.height * display.scaleFactor),
             current: display.id === here,
           } : {}),
         });

@@ -77,14 +77,10 @@ function Choose() {
   };
   const row = (item: ScreenRecordingSource) => {
     const label = sourceLabel(item, t);
-    // The monitor's own name, where the system has one, tells two of the same size apart.
-    const detail = [item.label, item.width && item.height ? t("screen_recording.display_size", { width: item.width, height: item.height }) : null]
-      .filter(Boolean)
-      .join(" · ");
     return (
       <Radio.Root key={item.id} value={item.id} className="screen-recording-source" title={item.label ? `${label} · ${item.label}` : label}>
         <span className="screen-recording-source-name">{label}</span>
-        {detail && <span className="screen-recording-source-size">{detail}</span>}
+        {item.label && <span className="screen-recording-source-detail">{item.label}</span>}
       </Radio.Root>
     );
   };

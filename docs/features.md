@@ -1319,7 +1319,9 @@ picked one shows live beside the list, so a desktop full of windows stays a
 short scrolling list. A display is listed as **Monitor 1**, **Monitor 2**, …,
 numbered left to right and then top to bottom as the monitors stand, with the
 monitor's own name where the system reports one (its model, on Windows and
-macOS) and its pixel size; the capturer's own names ("Entire screen",
+macOS). No pixel size is shown: the size a recording comes out at is
+Settings → Recording's, and on a scaled desktop the system reports a rounded
+one (1921 for a 1920-pixel monitor at 110 %). The capturer's own names ("Entire screen",
 "Screen 1") say nothing of which monitor is which. Where a display source
 cannot be matched to a monitor, the numbers follow the capturer's order, and a
 capturer that offers one picture of every monitor instead of one per monitor

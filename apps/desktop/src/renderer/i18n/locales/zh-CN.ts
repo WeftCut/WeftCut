@@ -3332,7 +3332,6 @@ const zhCN: Resources = {
     preview_none: "无预览",
     name: "名称",
     name_placeholder: "未命名将使用默认名称",
-    display_size: "{{width}}×{{height}}",
     display_monitor: "显示器 {{number}}",
     display_all_monitors: "所有显示器",
     summary: "{{size}} · {{fps}} fps · 画质{{quality}}",

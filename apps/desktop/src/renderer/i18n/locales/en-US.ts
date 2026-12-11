@@ -3703,7 +3703,6 @@ const enUS = {
     name: "Name",
     // What an empty name becomes.
     name_placeholder: "Leave empty for the default name",
-    display_size: "{{width}}×{{height}}",
     // A display in the source list, numbered left to right as the monitors stand.
     display_monitor: "Monitor {{number}}",
     // The one display source some systems offer instead of one per monitor.

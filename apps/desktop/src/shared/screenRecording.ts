@@ -63,9 +63,6 @@ export interface ScreenRecordingSource {
   label?: string;
   /** Displays only: one source showing every monitor, where the capturer offers no single one. */
   allMonitors?: boolean;
-  /** Device pixels; displays only. */
-  width?: number;
-  height?: number;
   /** The display the editor window is on. */
   current?: boolean;
 }
