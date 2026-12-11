@@ -515,13 +515,18 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
       if (ca && lenB > 0) entitiesIn(A, ca, b, b1, keys)
       if (lenC > 0) { entitiesIn(B, cb, c, c1, keys); keys.add(entityKey('Composition', cb.id)) }
       const review: EntityKey[] = [], user: EntityKey[] = []
-      const classes = new Set<ChangeClass>()
       for (const k of keys) {
         const at = index.get(k)
         if (!at) continue
         ;(at.source === 'review' ? review : user).push(k)
-        classes.add(at.cls)
       }
+      // A layer that plays the same through here makes nothing of it differ:
+      // the range reads as its causes do — a title laid over a clip trimmed
+      // elsewhere is an addition. Every change counts when none is a cause.
+      const same = lenB > 0 && lenC > 0 ? sameHere(A, tla, b, b1, B, tlb, c, c1) : null
+      const sameIds = same === null ? [] : [...review, ...user].filter(k => same.has(k))
+      const causes = [...review, ...user].filter(k => !sameIds.includes(k))
+      const classes = new Set<ChangeClass>((causes.length > 0 ? causes : [...review, ...user]).map(k => index.get(k)!.cls))
       const r = classify(tla, b, b1, tlb, c, c1, classes)
       if (r === null) return null
       if (review.length === 0 && user.length === 0 && !unattributedWarned) {
@@ -536,11 +541,7 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
         ...(r.gap ? { gap: true as const } : {}),
       }
       if (review.length > 0 && user.length > 0) range.includes_user = true
-      if (lenB > 0 && lenC > 0) {
-        const same = sameHere(A, tla, b, b1, B, tlb, c, c1)
-        const ids = range.change_ids.filter(k => same.has(k))
-        if (ids.length > 0) range.same_ids = ids
-      }
+      if (sameIds.length > 0) range.same_ids = sameIds
       if (r.cls === 'modified' && ca) {
         const f = syncFacts(A, ca, b, b1, B, cb, c, c1, entities)
         if (f.offset !== undefined) {

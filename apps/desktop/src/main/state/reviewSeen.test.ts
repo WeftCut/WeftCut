@@ -23,7 +23,7 @@ const color = (a: ActorHandle, track: Uuid, s: number, e: number, by?: Actor, al
 
 /** Picture A B C at [0,2) [2,4) [4,6) s, the user's; then an agent ripple
  *  deletes B (a cut point at 2 s) and lays X over C's tail at [3,4) s on
- *  the other track (a modified range). */
+ *  the other track (an added range: C, moved, plays the same there). */
 function setup() {
   const gen = seededGen()
   const a = createActor({ initial: blankProject(gen, 'seen'), idGen: gen, clock: () => '<TS>' })
@@ -42,7 +42,7 @@ const seen = (a: ActorHandle) => ranges(a).filter(r => r.seen).map(r => [r.t_sta
 describe('confirmed marks', () => {
   it('marks one range, and moves the content revision so a reader holding the lists reads them again', () => {
     const { a } = setup()
-    expect(ranges(a).map(r => [r.class, r.t_start_us / S, r.t_end_us / S])).toEqual([['removed', 2, 2], ['modified', 3, 4]])
+    expect(ranges(a).map(r => [r.class, r.t_start_us / S, r.t_end_us / S])).toEqual([['removed', 2, 2], ['added', 3, 4]])
     const before = a.reviewState().content_revision
     expect(a.markReviewSeen(at(a, 2), true)).toBe(true)
     expect(seen(a)).toEqual([[2, 2]])

@@ -551,4 +551,17 @@ describe('diffRanges same_ids', () => {
     expect(at(4 * S).change_ids).toEqual(expect.arrayContaining([`Layer:${s.c}`, `Layer:${s.bed}`]))
     expect(at(4 * S).same_ids).toEqual([`Layer:${s.bed}`])
   })
+
+  it('reads a range by its causes: an addition over a modified clip that plays the same there is an addition', () => {
+    const s = setup()
+    const titles = applyAddTrack(s.p, s.ids, 'Titles')
+    const after = produce(s.p, d => {
+      const bed = layer(d, s.bed); bed.t_start_us = 1 * S; (bed.params as AudioParams).src_in_us = 1 * S
+      const track = rootComposition(d).tracks.find(t => t.id === titles)!
+      track.layers.push({ ...layer(d, s.a), id: 'title', t_start_us: 4 * S, t_end_us: 5 * S, params: colorParams({ r: 1, g: 2, b: 3, a: 255 }, 64, 64) })
+    })
+    const at4 = ranges(s.p, after).find(r => r.t_start_us === 4 * S)!
+    expect(at4.same_ids).toEqual([`Layer:${s.bed}`])
+    expect(at4.class).toBe('added')
+  })
 })
