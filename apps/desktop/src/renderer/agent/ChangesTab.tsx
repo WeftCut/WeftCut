@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, CheckCheck, MessageSquare, MessageSquarePlus, SquareArrowOutUpRight, Undo2 } from 'lucide-react'
+import { CheckCheck, ChevronDown, ChevronRight, Circle, CircleCheck, MessageSquare, MessageSquarePlus, SquareArrowOutUpRight, Undo2 } from 'lucide-react'
 import { useProjectStore } from '../state/projectStore'
 import { AppIcon } from '@/components/AppIcon'
 import { approveAllChanges, markRangeSeen, revertAllChanges, setShowUser, useChangeWeights, useChangeWords, useReview, useReviewView } from './reviewStore'
@@ -125,6 +125,8 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   const heading = (id: string | null): string =>
     id === null ? t('changes.group_project') : words.compositionName(id) ?? t('changes.group_gone')
 
+  const tr = t as unknown as Translate
+  const fps = shownId === null ? null : words.fps(shownId)
   const row = (r: ChangeRow, spot: RangeSpot | null) => {
     const { change: c, source } = r
     const when = changePlace(c, words)
@@ -135,6 +137,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     const note = weight === 'soft' || weight === 'quiet' ? t(`changes.weight_${weight}`) : null
     const also = spot?.also.get(c.id) ?? []
     const others = layout.spots.filter(s => also.includes(s.index))
+      .map(s => ({ index: s.index, range: s.range, at: fps ? formatTimecode(s.range.t_start_us, fps.num, fps.den) : rangeLine(s.range, tr) }))
     return <article key={`${spot?.index ?? 'x'}-${source}-${c.id}`} data-change-id={c.id} data-source={source} data-selected={focused ? 'true' : undefined}
       data-review-weight={weight ?? undefined} data-in-range={spot !== null || undefined}
       className={`agent-change class-${c.class} source-${source}`}
@@ -148,19 +151,19 @@ export function ChangesTab({ editor }: { editor: boolean }) {
               {note && <span className="agent-change-weight">{' · '}{note}</span>}</small>
             {reason && <small className="agent-change-from">{t('changes.from_session', { reason })}</small>}</span>
         </button>
-        {others.length > 0 && <span className="agent-change-also">{others.map(o =>
-          <button key={o.index} type="button" title={t('changes.spot.also_hint', { index: o.index })}
-            onClick={() => selectRange(o.range, c.id)}>{t('changes.spot.also', { index: o.index })}</button>)}</span>}
         {source === 'user' && <span className="agent-change-mine" title={t('changes.mine_hint')}>{t('changes.mine')}</span>}
         {editor ? <button type="button" aria-label={t('changes.locate')} title={t('changes.locate')} disabled={!locatable}
           onClick={() => locate({ kind: 'change', change: c })}><AppIcon icon={SquareArrowOutUpRight} size="body" /></button>
           : <JumpButton item={{ kind: 'change', change: c }} onJump={() => setReviewFocus({ kind: 'change', source: 'review', id: c.id })} />}
       </div>
+      {/* The other ranges it makes differ: a line of their own under the row,
+          so the row's text keeps its width. */}
+      {others.length > 0 && <div className="agent-change-also" aria-label={t('changes.spot.also_label')}>{others.map(o =>
+        <button key={o.index} type="button" title={t('changes.spot.also_hint', { at: o.at })}
+          onClick={() => selectRange(o.range, c.id)}>{t('changes.spot.also', { at: o.at })}</button>)}</div>}
     </article>
   }
 
-  const tr = t as unknown as Translate
-  const fps = shownId === null ? null : words.fps(shownId)
   const spotView = (spot: RangeSpot) => {
     const r = spot.range
     const key = rangeKey(r)
@@ -172,14 +175,15 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     const names = spot.rows.slice(0, 2).map(x => changeTitle(x.change, words))
     const more = spot.rows.length - names.length
     const gist = names.join(t('changes.detail.list_separator')) + (more > 0 ? t('changes.spot.more', { count: more }) : '')
-    // A card as a tack is in the Tacks tab: its actions at the end of its
-    // row, the open one filled as selected, its changes under it.
-    return <article key={key} className={`agent-tack agent-range-spot class-${r.class}`}
+    // A range is a group as a session is in the Tacks tab: a heading that
+    // opens it, its actions at the end, its changes as the group's rows.
+    return <section key={key} className={`agent-work-group agent-tack-group agent-range-spot class-${r.class}`}
       data-selected={open ? 'true' : undefined} data-seen={seen || undefined}>
-      <div className="agent-tack-row">
-        <button type="button" className="agent-tack-main agent-range-spot-toggle" aria-expanded={open}
+      <div className="agent-tack-group-heading">
+        <button type="button" className="agent-work-heading agent-range-spot-toggle" aria-expanded={open}
           onClick={() => (open ? releaseFocus() : selectRange(r))}>
-          <span className="agent-activity-copy"><span>{line}</span>
+          <AppIcon icon={open ? ChevronDown : ChevronRight} size="title" />
+          <span><strong>{line}</strong>
             <small>{[at, t('changes.spot.count', { count: spot.rows.length }), open ? null : gist].filter(Boolean).join(' · ')}</small></span>
         </button>
         {over.length > 0 && <button type="button" className="agent-range-spot-tacks"
@@ -188,15 +192,14 @@ export function ChangesTab({ editor }: { editor: boolean }) {
           onClick={() => selectTack(over[0]!.id)}><AppIcon icon={MessageSquare} size="body" />{over.length}</button>}
         <button type="button" aria-label={t('changes.spot.tack')} title={t('changes.spot.tack_hint')}
           onClick={() => openTackComposeFromRange(r)}><AppIcon icon={MessageSquarePlus} size="body" /></button>
+        {/* Two shapes, not two shades: an empty ring unwatched, a ticked one watched. */}
         <button type="button" className="agent-range-spot-seen" aria-pressed={seen}
           aria-label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')} title={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')}
-          onClick={() => void markRangeSeen(r, !seen)}><AppIcon icon={Check} size="body" /></button>
+          onClick={() => void markRangeSeen(r, !seen)}><AppIcon icon={seen ? CircleCheck : Circle} size="body" /></button>
       </div>
-      {open && <div className="agent-range-spot-changes">
-        {spot.rows.map(x => row(x, spot))}
-        {spot.same > 0 && <p className="agent-range-spot-same" title={t('changes.spot.same_hint')}>{t('changes.spot.same', { count: spot.same })}</p>}
-      </div>}
-    </article>
+      {open && spot.rows.map(x => row(x, spot))}
+      {open && spot.same > 0 && <p className="agent-range-spot-same" title={t('changes.spot.same_hint')}>{t('changes.spot.same', { count: spot.same })}</p>}
+    </section>
   }
 
   const userCount = view?.user_count ?? 0
@@ -237,7 +240,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
         ? <div className="agent-empty"><p>{t(empty)}</p>{userNote}<p className="agent-empty-subtitle">{t('changes.retention')}</p></div>
         : <p className="agent-empty">{t(empty)}</p>)}
       {section('wide', t('changes.spot.wide_title'), layout.wide, t('changes.spot.wide_hint'))}
-      {layout.spots.length > 0 && <section className="agent-work-group agent-range-spots">{layout.spots.map(spotView)}</section>}
+      {layout.spots.map(spotView)}
       {section('still', t('changes.spot.still_title'), layout.still, t('changes.spot.still_hint'))}
       {layout.elsewhere.map(g => section(`in-${g.compositionId ?? 'project'}`, heading(g.compositionId), g.rows))}
       {anything && userNote}

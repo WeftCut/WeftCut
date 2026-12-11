@@ -385,7 +385,7 @@ describe('AgentPanel Changes tab', () => {
     const toggle = (i: number) => spots()[i]!.querySelector<HTMLButtonElement>('.agent-range-spot-toggle')!
     const inRange = () => rows().filter(r => r.dataset.inRange).map(r => r.dataset.changeId)
 
-    it('is a card closed until focused, its actions in its row; open, it lists its causes', async () => {
+    it('is a group closed until focused, its actions at its heading; open, it lists its causes', async () => {
       serve([pair, next])
       const scrolled: string[] = []
       HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push(this.dataset.changeId ?? (this.classList.contains('agent-range-spot') ? 'spot' : '')) }
@@ -398,8 +398,8 @@ describe('AgentPanel Changes tab', () => {
         expect(toggle(0).textContent).toBe('Modified · 2.0 s00:00:01:00 · 2 changes · Early clip, Late clip')
         expect(inRange()).toEqual([])
         // Its actions are the card's, as a tack's are: a new tack and watched.
-        const row = spots()[0]!.querySelector<HTMLElement>('.agent-tack-row')!
-        expect([...row.querySelectorAll(':scope > button:not(.agent-tack-main)')].map(b => b.getAttribute('aria-label')))
+        const head = spots()[0]!.querySelector<HTMLElement>('.agent-tack-group-heading')!
+        expect([...head.querySelectorAll(':scope > button:not(.agent-work-heading)')].map(b => b.getAttribute('aria-label')))
           .toEqual(['Tack', 'Mark as watched (playing the range to its end marks it too)'])
         fireEvent.click(toggle(0))
         expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', step: null })
@@ -429,23 +429,29 @@ describe('AgentPanel Changes tab', () => {
       await flush()
       fireEvent.click(toggle(0))
       const late = rows().find(r => r.dataset.changeId === 'Layer:late')!
-      fireEvent.click(within(late).getByRole('button', { name: 'Also #2' }))
+      // On a line of its own under the row, named by where that range starts.
+      const also = late.querySelector<HTMLElement>(':scope > .agent-change-also')!
+      fireEvent.click(within(also).getByRole('button', { name: 'Also at 00:00:08:00' }))
       expect(useReviewFocus.getState()).toMatchObject({ focus: { kind: 'range', step: 'Layer:late' }, range: { t_start_us: 8 * S } })
       expect(toggle(1).getAttribute('aria-expanded')).toBe('true')
     })
 
-    it('marks a range watched from its head, and the bar counts the watched', async () => {
+    it('marks a range watched from its head, a different icon each way, and the bar counts the watched', async () => {
       serve([pair, next], { ...view(1), content_revision: 2, ranges: [{ ...pair, seen: true }, next] })
       render(<AgentPanel editor />)
       await flush()
       const bar = () => document.querySelector<HTMLElement>('.agent-range-bar-seen')!
       expect(bar().textContent).toBe('0 of 2 watched')
       const check = spots()[0]!.querySelector<HTMLButtonElement>('.agent-range-spot-seen')!
+      const icon = () => spots()[0]!.querySelector('.agent-range-spot-seen svg')!.getAttribute('class')
       expect(check.getAttribute('aria-pressed')).toBe('false')
+      const unwatched = icon()
       fireEvent.click(check)
       await flush()
       expect(calls('review_mark_seen')).toEqual([{ composition_id: ROOT_ID, t_start_us: S, t_end_us: 3 * S, seen: true, include_user: false }])
       expect(spots()[0]!.querySelector('.agent-range-spot-seen')!.getAttribute('aria-pressed')).toBe('true')
+      // A shape of its own, not a shade of the same one.
+      expect(icon()).not.toBe(unwatched)
       expect(bar().textContent).toBe('1 of 2 watched')
     })
 

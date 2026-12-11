@@ -28,17 +28,19 @@ Three more gaps showed when the ranges were made the list's rows:
 
 ## Decision
 
-- **A changed range is a card of the Changes list,** built as a tack's card is
-  in the Tacks tab: what the range is (its line), where, how many changes make
-  it and the first of them by name, then its actions at the end of the row —
-  its open tacks, a new tack, watched. The ranges of the timeline on screen
-  are listed in time order, unnumbered (the ruler and the bar place them). One
-  is open at a time: the focused one (ADR 0169's range focus), filled as
-  selected, so a band pressed on the ruler opens its card and an open card
-  washes its band. Open, it lists the rows of its changes; a press on one
-  steps to it, Esc steps back and then lets go. Play and the way to the
-  neighbours stay the bar's above the list, which plays the open range: one
-  control for one action.
+- **A changed range is a group of the Changes list,** built as a session's
+  group is in the Tacks tab: a heading with the open/closed chevron that says
+  what the range is (its line), where, how many changes make it and the first
+  of them by name, then its actions as icons at the heading's end — its open
+  tacks, a new tack, watched (an empty ring unwatched, a ticked ring watched:
+  two shapes, so the state reads without comparing shades). The ranges of the
+  timeline on screen are listed in time order, unnumbered (the ruler and the
+  bar place them). One is open at a time: the focused one (ADR 0169's range
+  focus), so a band pressed on the ruler opens its group and an open group
+  washes its band. Open, its changes are the group's rows, at the list's own
+  inset; a press on one steps to it, Esc steps back and then lets go. Play and
+  the way to the neighbours stay the bar's above the list, which plays the
+  open range: one control for one action.
 - **A row lists the range's causes, not every entity playing in it.** Main
   marks, per range, the listed layers that play in it the same on both sides
   (`ChangedRange.same_ids`), compared piece by piece with the comparison the
@@ -46,9 +48,11 @@ Three more gaps showed when the ranges were made the list's rows:
   are the range's own changes less those (`rangeCauses`); they are its rows,
   what a step walks and what the range outlines. A range keeps its own
   changes when every one plays the same (a range made by a shared kind alone).
-  The rest are counted under the open card ("2 more play through here
+  The rest are counted under the open group ("2 more play through here
   unchanged"). A change that is a cause of several ranges is listed in full
-  under each and names the others ("Also #3"), which open it there.
+  under each and names the others by where they start, as badges on a line of
+  their own under its row ("Also at 00:00:10:30"), which open it there; beside
+  the row's text they would take its width.
 - **The rest of the list closes it.** The shared kinds (a role's gain, a
   composition's track order, a Motif's files) have one section above the
   ranges, since they make every range they play in differ. After the ranges
@@ -56,8 +60,8 @@ Three more gaps showed when the ranges were made the list's rows:
   playback": names, markers, the media pool, a clip only displaced), then
   other timelines' changes by composition, then the user's own note. The bar
   above stays on the totals and counts the watched ranges.
-- **Watched is a mark main holds, derived on read.** The ✓ on a range's head
-  marks it, and a play of a Review range that stops at its own bound marks it
+- **Watched is a mark main holds, derived on read.** The ring on a range's
+  heading marks it, and a play of a Review range that stops at its own bound marks it
   too (a pause short of it, or a seek that drops the bound, does not). The
   mark records what plays in the range as a tack records its range (ADR 0117),
   and where the range stood in the baseline. It holds while a range stands
@@ -69,7 +73,7 @@ Three more gaps showed when the ranges were made the list's rows:
   view's content revision but not its version, so a reader takes a view of the
   same version whose content revision is later.
 - **A tack opened from a range keeps the range's changes.** Tack on a range's
-  card opens the new-tack card over the range (a cut point: the cut). The tack
+  heading opens the new-tack card over the range (a cut point: the cut). The tack
   it becomes keeps that range as it was then, and its causes as facts (entity
   key, class, details, a removed one's name, and whether only the user made
   it), on `project://tacks` as `review`. Main reads them from its own Review

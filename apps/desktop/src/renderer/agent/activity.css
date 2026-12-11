@@ -270,23 +270,15 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-activity-panel .agent-range-bar button[aria-disabled="true"] { opacity: .4; cursor: default; background: none; }
 .agent-activity-panel .agent-range-bar .agent-range-bar-play { padding-inline: calc(6 * var(--ui-px)); color: var(--foreground); }
 .agent-activity-panel .agent-range-bar .agent-range-bar-film { padding-inline: calc(6 * var(--ui-px)); font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* An open range's rows framed as one group: one neutral ground, joined where
-   they follow each other. */
-.agent-change[data-in-range] > .agent-tack-row { background: color-mix(in srgb, var(--hover-neutral) 60%, transparent); }
-.agent-change[data-in-range] > .agent-tack-row:hover { background: var(--hover-neutral); }
-.agent-change[data-in-range][data-selected="true"] > .agent-tack-row { background: var(--selection-bg); }
-.agent-change[data-in-range]:has(+ .agent-change[data-in-range]) { padding-bottom: 0; }
-.agent-change[data-in-range]:has(+ .agent-change[data-in-range]) > .agent-tack-row { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-.agent-change[data-in-range] + .agent-change[data-in-range] { padding-top: 0; }
-.agent-change[data-in-range] + .agent-change[data-in-range] > .agent-tack-row { border-top-left-radius: 0; border-top-right-radius: 0; }
-/* The Changes list read range first (ADR 0195): a changed range per card, as
-   a tack is in the Tacks tab, one open at a time (the focused one, filled as
-   selected), its changes listed under it. */
-.agent-range-spot .agent-tack-row > .agent-range-spot-tacks { display: inline-flex; align-items: center; gap: calc(3 * var(--ui-px)); font-variant-numeric: tabular-nums; }
-.agent-range-spot .agent-tack-row > .agent-range-spot-seen[aria-pressed="true"] { color: var(--foreground); }
-.agent-range-spot[data-seen]:not([data-selected]) .agent-activity-copy > span { color: var(--muted-foreground); }
-.agent-range-spot-changes { padding: calc(2 * var(--ui-px)) 0 0 calc(12 * var(--ui-px)); }
-.agent-range-spot-same { margin: calc(2 * var(--ui-px)) calc(10 * var(--ui-px)) 0; color: var(--muted-foreground); font-size: var(--font-size-caption); }
+/* The Changes list read range first (ADR 0195): a changed range per group,
+   as a session is in the Tacks tab, one open at a time (the focused one), its
+   changes as the group's rows. Its actions are icons at the heading's end. */
+.agent-range-spot .agent-tack-group-heading > button:not(.agent-work-heading) { flex: none; padding: calc(5 * var(--ui-px)); color: var(--muted-foreground); }
+.agent-range-spot .agent-tack-group-heading > .agent-range-spot-tacks { display: inline-flex; align-items: center; gap: calc(3 * var(--ui-px)); font-variant-numeric: tabular-nums; }
+.agent-range-spot .agent-tack-group-heading > .agent-range-spot-seen[aria-pressed="true"] { color: var(--review-added); }
+.agent-range-spot[data-seen]:not([data-selected]) .agent-work-heading strong { color: var(--muted-foreground); }
+.agent-range-spot-same { margin: calc(4 * var(--ui-px)) calc(8 * var(--ui-px)) 0; color: var(--muted-foreground); font-size: var(--font-size-caption); }
 .agent-range-bar-seen { flex: none; padding-inline: calc(4 * var(--ui-px)); color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.agent-change-also { display: inline-flex; gap: calc(2 * var(--ui-px)); flex: none; }
-.agent-activity-panel .agent-change-also button { padding: calc(1 * var(--ui-px)) calc(5 * var(--ui-px)); border-radius: var(--radius-control); border: 1px solid var(--border); font-size: var(--font-size-micro); color: var(--foreground); white-space: nowrap; }
+.agent-change-also { display: flex; flex-wrap: wrap; gap: calc(4 * var(--ui-px)); padding: calc(2 * var(--ui-px)) calc(8 * var(--ui-px)) calc(4 * var(--ui-px)) calc(72 * var(--ui-px)); }
+.agent-activity-panel .agent-change-also button { padding: calc(1 * var(--ui-px)) calc(6 * var(--ui-px)); border-radius: var(--radius-control); border: 1px solid var(--border); font-size: var(--font-size-micro); color: var(--muted-foreground); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.agent-activity-panel .agent-change-also button:hover { color: var(--foreground); }
