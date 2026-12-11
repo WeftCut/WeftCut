@@ -1571,6 +1571,8 @@ const zhCN: Resources = {
       film_one: "全片 {{count}} 处",
       film_other: "全片 {{count}} 处",
       film_hint: "打开主时间线，复看全片的变化区间",
+      before: "原样",
+      before_hint: "播放此区间改动前的样子（原型）",
       play: "播放",
       spot: "第 {{index}}/{{count}} 处",
       step: "第 {{index}}/{{count}} 项",

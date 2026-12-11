@@ -206,6 +206,7 @@ export function routeChannel(channel: string): Route {
     // under the lock like restore_checkpoint (ADR 0115).
     case 'review_view':
     case 'review_activity_view':
+    case 'review_baseline_summary':
     case 'review_approve_all':
     case 'review_revert_all': return { kind: 'review' }
     // The user's tack actions (open / reply / resolve / dismiss / reopen /

@@ -280,3 +280,5 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-change[data-in-range]:has(+ .agent-change[data-in-range]) > .agent-tack-row { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .agent-change[data-in-range] + .agent-change[data-in-range] { padding-top: 0; }
 .agent-change[data-in-range] + .agent-change[data-in-range] > .agent-tack-row { border-top-left-radius: 0; border-top-right-radius: 0; }
+/* PROTOTYPE (proto/review-compare): the Before button while the baseline plays. */
+.agent-activity-panel .agent-range-bar .agent-range-bar-play[data-review-compare] { background: var(--selection-bg); }

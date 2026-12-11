@@ -2126,7 +2126,8 @@ void app.whenReady().then(async () => {
     // there is nowhere else it could be answered from.
     if (channel === 'prepare_retimed_audio') {
       if (!tsHost || !audioFxBaker) throw new Error('Audio preparation is unavailable');
-      let project = tsHost.actor.snapshot();
+      // PROTOTYPE (proto/review-compare): `baseline` prepares the review baseline's stems.
+      let project = ((args as { baseline?: boolean })?.baseline ? tsHost.actor.reviewBaselineProject() : null) ?? tsHost.actor.snapshot();
       const requestedLayer = (args as { layerId?: string })?.layerId;
       if (requestedLayer) {
         const comp = Object.values(project.compositions).find(c => c.tracks.some(t => t.layers.some(l => l.id === requestedLayer)));

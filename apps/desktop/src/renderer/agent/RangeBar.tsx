@@ -1,7 +1,8 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowUpRight, ChevronLeft, ChevronRight, Play, type LucideIcon } from 'lucide-react'
+import { ArrowLeftRight, ArrowUpRight, ChevronLeft, ChevronRight, Play, type LucideIcon } from 'lucide-react'
 import { AppIcon } from '@/components/AppIcon'
+import type { ChangedRange } from '../../shared/review'
 import { ACTION_DEFS, type ActionId } from '../shortcuts/defs'
 import { useEffectiveBindings } from '../shortcuts/bindings-context'
 import { resolveAccelerator } from '../shortcuts/match'
@@ -15,6 +16,7 @@ import { nextRange, playChangedRange, walkChangedRange } from './rangeWalk'
 import { listedOrder, rangeKey, rangeStepsIn, releaseFocus, useReviewFocus, type ChangeSource } from './reviewFocus'
 import type { ReviewRangeMark } from './reviewHighlight'
 import { useCompositionChangeRanges, useReview } from './reviewStore'
+import { playRangeBefore, useReviewCompare } from './reviewCompare'
 
 const byTime = (a: ReviewRangeMark, b: ReviewRangeMark) => a.tStartUs - b.tStartUs || a.tEndUs - b.tEndUs
 
@@ -63,6 +65,7 @@ export function RangeBar({ source }: { source: ChangeSource }) {
       + (step > 0 ? ` · ${t('changes.range_bar.step', { index: step, count: steps.length })}` : '')
     return <div className="agent-range-bar" role="group" aria-label={t('changes.range_bar.label')}>
       <PlayButton label={t('changes.range_bar.play')} />
+      {source === 'review' && <BeforeButton range={range} />}
       <span className="agent-range-bar-line" title={line}>{line}</span>
       <span className="agent-range-bar-spots">
         {spot >= 0 && <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" disabled={spot === 0} onClick={() => walkChangedRange(-1)} />}
@@ -121,5 +124,21 @@ function ActionButton({ icon, action, disabled, onClick }: { icon: LucideIcon; a
 function PlayButton({ label }: { label: string }) {
   return <button type="button" className="agent-range-bar-play" title={useActionTitle('playChangedRange')} onClick={playChangedRange}>
     <AppIcon icon={Play} size="body" /><span>{label}</span>
+  </button>
+}
+
+/** PROTOTYPE (proto/review-compare): play this range as the review baseline
+ *  had it. Pressed while it plays, it stops and hands the preview back. */
+function BeforeButton({ range }: { range: ChangedRange }) {
+  const { t } = useTranslation()
+  // Any compare: an edit landing mid-compare re-forms the focused range under a new key.
+  const showing = useReviewCompare(s => s.showing !== null)
+  const loading = useReviewCompare(s => s.loading)
+  const refused = useReviewCompare(s => s.refused)
+  return <button type="button" className="agent-range-bar-play" aria-pressed={showing}
+    data-review-compare={showing ? 'before' : undefined}
+    title={refused ?? t('changes.range_bar.before_hint')} disabled={loading}
+    onClick={() => { void playRangeBefore(range) }}>
+    <AppIcon icon={ArrowLeftRight} size="body" /><span>{t('changes.range_bar.before')}</span>
   </button>
 }

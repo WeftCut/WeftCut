@@ -1294,6 +1294,8 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
           trash: deps.trash ?? (async () => { throw new Error('No system trash is available') }),
         }, args.name)
       case 'review': {
+        // PROTOTYPE (proto/review-compare): the baseline as the preview reads a project.
+        if (channel === 'review_baseline_summary') { const b = actor.reviewBaselineProject(); return b ? summaryOf(b, actor.historyStatus()) : null }
         if (channel === 'review_activity_view') return reviewActivityView((args as Partial<ReviewActivityArgs>).history_ids)
         const includeUser = (args as ReviewViewArgs).include_user === true
         if (channel === 'review_view') return reviewViewSince(includeUser, (args as ReviewViewArgs).held_content)

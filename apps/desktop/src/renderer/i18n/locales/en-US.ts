@@ -1767,6 +1767,8 @@ const enUS = {
       film_one: "Film: {{count}}",
       film_other: "Film: {{count}}",
       film_hint: "Open the main timeline to review the whole film's ranges",
+      before: "Before",
+      before_hint: "Play this range as it was before the changes (prototype)",
       play: "Play",
       spot: "{{index}} of {{count}}",
       step: "change {{index}} of {{count}}",

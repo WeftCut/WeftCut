@@ -4,6 +4,7 @@ import { convertFileSrc } from "@/bridge/ipc";
 import { AudioGraph } from "./AudioGraph";
 import { PreviewAudioEngine } from "./PreviewAudioEngine";
 import { useProjectStore } from "../../state/projectStore";
+import { previewMedia, previewSummary, usePreviewOverride } from "../../state/previewProjectOverride";
 import { previewRenderTargetId, useCompositionAnchorStore } from "../../state/compositionAnchorStore";
 import { previewLocalUs, setPlayheadFromPreview } from "../../state/playheadProjection";
 import { playheadTimeUs } from "../../state/playheadStore";
@@ -21,12 +22,12 @@ export function previewAudioEngine(): PreviewAudioEngine {
   // Pixi's asynchronous init may finish before App's passive mount effect.
   // Creation is lazy, but disposal belongs exclusively to the App session.
   current ??= new PreviewAudioEngine(new AudioGraph(), (layerId, mediaId) => {
-    const path = readyAudioPath(layerFxState(layerId)) ?? useProjectStore.getState().mediaById.get(mediaId)?.conform_path;
+    const path = readyAudioPath(layerFxState(layerId)) ?? previewMedia(mediaId)?.conform_path;
     return path ? convertFileSrc(path) : null;
   }, async (compositionId, signal) => {
     while (true) {
       signal.throwIfAborted();
-      const result = await prepareRetimedAudio(compositionId);
+      const result = await prepareRetimedAudio(compositionId, undefined, usePreviewOverride.getState().summary !== null);
       signal.throwIfAborted();
       if (!result.waiting) return result.stems.map(s => ({ ...s, url: convertFileSrc(s.path) }));
       await new Promise<void>(resolve => setTimeout(resolve, 100));
@@ -44,7 +45,7 @@ export function startPreviewAudioSession(): () => void {
   let meterTimer: ReturnType<typeof setInterval> | null = null;
   const sync = (): void => {
     if (stopped) return;
-    const summary = useProjectStore.getState().summary;
+    const summary = previewSummary();
     const nextTarget = previewRenderTargetId();
     const nextProjectId = summary?.project_id ?? null;
     const retarget = target !== nextTarget || projectId !== nextProjectId;
@@ -70,6 +71,7 @@ export function startPreviewAudioSession(): () => void {
     engine.onTimeUpdate((tUs) => { if (!syncing) setPlayheadFromPreview(tUs); }),
     engine.onStateChange((state) => { setTransportSnapshot(state); syncMeters(); }),
     useProjectStore.subscribe(sync),
+    usePreviewOverride.subscribe(sync),
     useCompositionAnchorStore.subscribe(() => {
       // Orphan moment writes also notify this store. Only a target change
       // retargets playback; otherwise an emitted moment would seek itself.

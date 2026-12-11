@@ -1184,6 +1184,12 @@ export async function reviewView(args: ReviewViewArgs = {}): Promise<ReviewView 
 /// against its predecessor snapshot (adjacent ops folded). Independent of the
 /// Review baseline and the undo cursor. `available: false` (no changes) once
 /// any op has left the history window.
+/// PROTOTYPE (proto/review-compare): the review baseline as a project summary,
+/// for the preview to composite read-only. Null without a baseline.
+export async function reviewBaselineSummary(): Promise<ProjectSummary | null> {
+  return invoke<ProjectSummary | null>("review_baseline_summary");
+}
+
 export async function reviewActivityView(historyIds: readonly string[]): Promise<ReviewActivityView> {
   return invoke<ReviewActivityView>("review_activity_view", { history_ids: [...historyIds] });
 }
@@ -3562,6 +3568,6 @@ export function setPreservePitch(layerIds: string[], preservePitch: boolean): Pr
   return invoke('set_preserve_pitch', { layerIds, preservePitch });
 }
 
-export function prepareRetimedAudio(compositionId: string, layerId?: string): Promise<{ waiting: boolean; stems: Array<{ role: AudioRole; path: string; duration_us: number }> }> {
-  return invoke('prepare_retimed_audio', { compositionId, ...(layerId ? { layerId } : {}) });
+export function prepareRetimedAudio(compositionId: string, layerId?: string, baseline = false): Promise<{ waiting: boolean; stems: Array<{ role: AudioRole; path: string; duration_us: number }> }> {
+  return invoke('prepare_retimed_audio', { compositionId, ...(layerId ? { layerId } : {}), ...(baseline ? { baseline } : {}) });
 }

@@ -220,6 +220,8 @@ export interface ActorHandle {
   /** Review (ADR 0115). The baseline compared against the current state —
    *  memoized, computed only when asked. */
   reviewState(): ReviewState
+  /** PROTOTYPE (proto/review-compare): the review baseline's project, read-only. */
+  reviewBaselineProject(): Project | null
   /** The baseline revision, without computing the state. */
   reviewRevision(): number
   /** Work session begin: pin the Review baseline to the session's `Pre-agent`
@@ -2504,6 +2506,7 @@ export function createActor(opts: ActorOptions): ActorHandle {
     deleteCheckpoint,
     listCheckpoints,
     reviewState: () => history.reviewState(),
+    reviewBaselineProject: () => history.reviewBaseline()?.base ?? null,
     reviewRevision: () => history.reviewRevision(),
     pinReviewBaseline: (checkpointId) => history.pinReviewBaseline(checkpointId),
     approveReviewAll: () => history.approveAll(),

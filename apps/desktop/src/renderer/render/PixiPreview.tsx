@@ -24,7 +24,8 @@ import { AccessibilitySystem, GlobalResourceRegistry, Rectangle, type Applicatio
 import type { PlaybackResolution } from "../../shared/app-settings";
 
 import { previewAudioEngine } from "./audio/previewAudioSession";
-import { compositionOrRoot, useProjectStore } from "../state/projectStore";
+import { compositionOrRoot } from "../state/projectStore";
+import { previewMedia, previewSummary, usePreviewMediaById, usePreviewSummary } from "../state/previewProjectOverride";
 import {
   previewRenderTargetId,
   usePreviewRenderTargetId,
@@ -284,7 +285,7 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
         if (!compositor) return;
         const t = engine?.positionUs() ?? 0;
         compositor.setProject(
-          useProjectStore.getState().summary,
+          previewSummary(),
           previewRenderTargetId(),
         );
         compositor.setAnchorTime(t);
@@ -293,8 +294,8 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
     }),
     [],
   );
-  const summary = useProjectStore((s) => s.summary);
-  const mediaById = useProjectStore((s) => s.mediaById);
+  const summary = usePreviewSummary();
+  const mediaById = usePreviewMediaById();
   // The preview draws its RENDER TARGET (ADR 0053 decision 3;
   // compositionAnchorStore.ts) — the composition it is locked to, or the
   // editing target while it follows focus. Size and fps here must describe what
@@ -432,23 +433,23 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
       // (HW/SW) selection is NOT gathered here — `FfmpegSource` owns it (via
       // `pickInitialLane`/`ffmpegCapability`); the pool acquires by `engine`.
       const resolveSource = (mediaId: string): ResolvedRendererSource | null => {
-        const m = useProjectStore.getState().mediaById.get(mediaId);
+        const m = previewMedia(mediaId);
         if (!m) return null;
         const r = resolvePreviewSource(m, previewDecodableOf?.(mediaId) ?? false);
         noteResolution(mediaId, r);
         return r;
       };
       const originalAssetUrl = (mediaId: string): string | null => {
-        const m = useProjectStore.getState().mediaById.get(mediaId);
+        const m = previewMedia(mediaId);
         if (!m) return null;
         return convertFileSrc(m.path);
       };
       const sourceColor = (mediaId: string): SourceColor | undefined => {
-        const m = useProjectStore.getState().mediaById.get(mediaId);
+        const m = previewMedia(mediaId);
         return m ? resolveSourceColor(m) : undefined;
       };
       const lookupMedia = (mediaId: string): MediaSummary | undefined =>
-        useProjectStore.getState().mediaById.get(mediaId);
+        previewMedia(mediaId);
       const audio = previewAudioEngine();
 
       const compositor = new Compositor({
@@ -493,7 +494,7 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
       // Shared initialization above installs the timed present even when this
       // visibility call early-returns for the already-visible initial state.
       setPixiPresentationVisible(app, visibleRef.current);
-      const initialSummary = useProjectStore.getState().summary;
+      const initialSummary = previewSummary();
       // Read imperatively: Application init is async, so the target at mount
       // time is whatever the store holds NOW, not what the render that started
       // the init closed over. The effect below re-targets on every later change.
