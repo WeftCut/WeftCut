@@ -1316,15 +1316,22 @@ it reads **Stop Recording** and stops it.
 The prompt asks what to record and, optionally, what to call it. Sources are
 a list of names, displays first (the editor's own leading), then windows; the
 picked one shows live beside the list, so a desktop full of windows stays a
-short scrolling list. Only the picked source is captured: the list itself
+short scrolling list. A display is listed as **Monitor 1**, **Monitor 2**, …,
+numbered left to right and then top to bottom as the monitors stand, with the
+monitor's own name where the system reports one (its model, on Windows and
+macOS) and its pixel size; the capturer's own names ("Entire screen",
+"Screen 1") say nothing of which monitor is which. Where a display source
+cannot be matched to a monitor, the numbers follow the capturer's order, and a
+capturer that offers one picture of every monitor instead of one per monitor
+gets a single **All monitors** row. Only the picked source is captured: the list itself
 asks for names, never for pictures (`screenRecording/SourcePreview.tsx`). On
 Windows a window that keeps itself out of captures is not listed. **Name** is optional: a typed name becomes the
 file's name, with characters a project path refuses rewritten and a taken name
 numbered; left empty, the file is named by date and time.
 
 How a recording is made lives in **Settings → Recording**, not in the prompt:
-Size (source size, or scaled down to 1080p or 720p; never up), Frame rate (30
-or 60), Quality (three bitrates scaled to the picture size and rate), whether
+Size (source size, or scaled down to 1080p or 720p; never up), Frame rate (60
+by default, or 30), Quality (three bitrates scaled to the picture size and rate), whether
 the editor minimizes when a display recording starts, and whether the floating
 stop button shows (Windows and macOS). The prompt reads the current values
 back and its footer links to that pane. A change applies to the next
@@ -1372,8 +1379,10 @@ is a status log error with a sentence for each cause the user can act on.
   the recording and keeps what was recorded.
 - A failure after Stop keeps the staging file and names its path.
 
-**Limits:** no audio; one display or window per recording, never a stitched
-desktop. The stop shortcut is fixed. On Wayland the system dialog picks the
+**Limits:** no audio; one display or window per recording, never a desktop
+stitched by WeftCut (an **All monitors** row is the capturer's own picture of
+the whole desktop). The pointer is always in the picture: Chromium does not
+yet honour the `cursor` constraint of `getDisplayMedia`. The stop shortcut is fixed. On Wayland the system dialog picks the
 source when the recording starts. Colour tags are whatever the capturer
 supplies (BT.601 for display captures on Windows and Linux). Verified end to
 end by the E2E spec on Linux X11. On Windows 11 and macOS 26 the built app
