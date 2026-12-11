@@ -90,6 +90,38 @@ function wayland(): boolean {
   return ozone === 'wayland' || (ozone !== 'x11' && (!!process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland'));
 }
 
+type DisplayLike = Pick<Electron.Display, 'id' | 'bounds'> & Partial<Pick<Electron.Display, 'label'>>;
+type ScreenSourceLike = Pick<Electron.DesktopCapturerSource, 'id' | 'display_id'>;
+
+/**
+ * Each display source's monitor, and its number as the prompt shows it.
+ *
+ * The capturer names displays "Entire screen" or "Screen 1", "Screen 2", in an
+ * order of its own that says nothing of where each one is. Where every display
+ * source is matched to a monitor, monitors are numbered by position: left to
+ * right, then top to bottom. Otherwise the capturer's order is all there is.
+ * One unmatched source while the system has several monitors is the capturer's
+ * whole desktop, every monitor in one picture: it gets no number.
+ */
+export function numberMonitors<D extends DisplayLike>(
+  screens: readonly ScreenSourceLike[],
+  displays: readonly D[],
+): Map<string, { display: D | undefined; monitor: number | null; allMonitors: boolean }> {
+  const matched = screens.map(source =>
+    displays.find(d => String(d.id) === source.display_id) ?? (displays.length === 1 ? displays[0] : undefined));
+  const result = new Map<string, { display: D | undefined; monitor: number | null; allMonitors: boolean }>();
+  if (screens.length === 1 && !matched[0] && displays.length > 1) {
+    result.set(screens[0]!.id, { display: undefined, monitor: null, allMonitors: true });
+    return result;
+  }
+  const order = screens.map((_source, i) => i);
+  if (matched.every(display => display !== undefined)) {
+    order.sort((a, b) => matched[a]!.bounds.x - matched[b]!.bounds.x || matched[a]!.bounds.y - matched[b]!.bounds.y);
+  }
+  order.forEach((i, n) => result.set(screens[i]!.id, { display: matched[i], monitor: n + 1, allMonitors: false }));
+  return result;
+}
+
 /** `Screen Recording 2026-01-02 15.04.05.mp4`: sorts by time and is portable on every file system. */
 export function screenRecordingFileName(at: Date): string {
   const two = (n: number): string => String(n).padStart(2, '0');
@@ -208,7 +240,9 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
   };
 
   /** Builds the floating control hidden; `screenRecording:started` shows it. */
-  const openControl = (owner: BrowserWindow, sourceId: string | null, labels: ScreenRecordingControlLabels): Control => {
+  /** `sourceName` is the source as the prompt showed it; null falls back to the capturer's name. */
+  const openControl = (owner: BrowserWindow, sourceId: string | null, labels: ScreenRecordingControlLabels,
+    sourceName: string | null): Control => {
     const source = sourceId === null ? undefined : listedSources.get(sourceId);
     const win = new BrowserWindow({ ...controlBounds(owner, source), show: false, frame: false,
       thickFrame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
@@ -234,7 +268,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
       if (!win.isDestroyed()) win.destroy();
     });
     win.webContents.once('render-process-gone', () => { if (!win.isDestroyed()) win.destroy(); });
-    return { win, labels, sourceName: source?.name ?? null, clock: null };
+    return { win, labels, sourceName: source ? (sourceName ?? source.name) : null, clock: null };
   };
   const controlOf = (e: IpcMainInvokeEvent | IpcMainEvent): Recording | null => {
     const win = current?.control?.win;
@@ -280,16 +314,20 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     }
     const displays = screen.getAllDisplays();
     const here = screen.getDisplayMatching(owner.getBounds()).id;
+    const monitors = numberMonitors(listed.filter(source => source.id.startsWith('screen:')), displays);
     const sources: ScreenRecordingSource[] = [];
     listedSources.clear();
     preview = null;
     for (const source of listed) {
       if (source.id.startsWith('screen:')) {
-        const display = displays.find(d => String(d.id) === source.display_id) ?? (displays.length === 1 ? displays[0] : undefined);
+        const { display, monitor, allMonitors } = monitors.get(source.id)!;
         listedSources.set(source.id, { name: source.name, display: display?.id ?? null });
         sources.push({
           id: source.id, kind: 'display', name: source.name,
+          ...(monitor !== null ? { monitor } : {}),
+          ...(allMonitors ? { allMonitors } : {}),
           ...(display ? {
+            ...(display.label?.trim() ? { label: display.label.trim().slice(0, 100) } : {}),
             width: Math.round(display.size.width * display.scaleFactor),
             height: Math.round(display.size.height * display.scaleFactor),
             current: display.id === here,
@@ -318,7 +356,8 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     if (!owner || !request || typeof request.id !== 'string' || !request.id || request.id.length > 100 ||
       !(request.sourceId === null || (typeof request.sourceId === 'string' && request.sourceId.length <= 200)) ||
       !(request.name == null || (typeof request.name === 'string' && request.name.length <= 200)) ||
-      !(request.control == null || (label(request.control.stop) && label(request.control.pause) && label(request.control.resume)))) {
+      !(request.control == null || (label(request.control.stop) && label(request.control.pause) && label(request.control.resume) &&
+        (request.control.source == null || label(request.control.source))))) {
       return { kind: 'error', reason: 'capture' };
     }
     if (current) return { kind: 'error', reason: 'busy' };
@@ -342,7 +381,8 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
       minimized: request.minimize === true && request.sourceId !== null && request.sourceId.startsWith('screen:'),
       finishing: false,
       control: request.control && controlSupported()
-        ? openControl(owner, request.sourceId, { stop: request.control.stop, pause: request.control.pause, resume: request.control.resume })
+        ? openControl(owner, request.sourceId, { stop: request.control.stop, pause: request.control.pause, resume: request.control.resume },
+          request.control.source ?? null)
         : null,
     };
     current = recording;

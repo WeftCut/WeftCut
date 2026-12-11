@@ -3704,6 +3704,10 @@ const enUS = {
     // What an empty name becomes.
     name_placeholder: "Leave empty for the default name",
     display_size: "{{width}}×{{height}}",
+    // A display in the source list, numbered left to right as the monitors stand.
+    display_monitor: "Monitor {{number}}",
+    // The one display source some systems offer instead of one per monitor.
+    display_all_monitors: "All monitors",
     // The settings the recording will use, read back beside the Start button.
     summary: "{{size}} · {{fps}} fps · {{quality}} quality",
     open_settings: "Recording Settings…",

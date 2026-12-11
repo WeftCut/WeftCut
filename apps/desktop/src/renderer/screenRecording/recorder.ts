@@ -66,12 +66,14 @@ const text = (error: unknown): string => String(error instanceof Error ? error.m
 export interface ScreenRecordingTarget {
   /** Null where the system's own dialog picks the source. */
   sourceId: string | null;
+  /** The source as the prompt named it, for the floating control; null leaves the capturer's name. */
+  sourceName: string | null;
   /** Null names the file by date and time. */
   name: string | null;
 }
 
 export function startScreenRecording(
-  { sourceId, name }: ScreenRecordingTarget,
+  { sourceId, sourceName, name }: ScreenRecordingTarget,
   settings: ScreenRecordingSettings,
   hooks: ScreenRecordingHooks,
 ): ScreenRecordingSession {
@@ -96,7 +98,10 @@ export function startScreenRecording(
     const armed = await api.begin({
       id, sourceId, name, minimize: settings.minimize,
       control: settings.float_control
-        ? { stop: i18n.t("screen_recording.stop"), pause: i18n.t("screen_recording.pause"), resume: i18n.t("screen_recording.resume") }
+        ? {
+            stop: i18n.t("screen_recording.stop"), pause: i18n.t("screen_recording.pause"), resume: i18n.t("screen_recording.resume"),
+            source: sourceName,
+          }
         : null,
     });
     if (armed.kind === "error") return failed(armed.reason, "");

@@ -13,7 +13,7 @@ import {
   type ScreenRecordingSource,
   type ScreenRecordingSourcesReply,
 } from "../../shared/screenRecording";
-import { stopShortcutLabel } from "./labels";
+import { sourceLabel, stopShortcutLabel } from "./labels";
 import { SourcePreview } from "./SourcePreview";
 import {
   beginScreenRecording,
@@ -66,7 +66,7 @@ function Choose() {
   const canStart = reply?.kind === "system-picker" || (reply?.kind === "sources" && source !== undefined);
   const start = (): void => {
     if (!canStart || starting) return;
-    const choice = { sourceId: source?.id ?? null, sourceName: source?.name ?? null, name };
+    const choice = { sourceId: source?.id ?? null, sourceName: source ? sourceLabel(source, t) : null, name };
     // The preview closes first: its capture request must be answered before the recording makes its own.
     setStarting(true);
     void previewGate.current.then(() => beginScreenRecording(choice));
@@ -75,16 +75,19 @@ function Choose() {
     closeScreenRecordingPrompt();
     requestSettings("recording");
   };
-  const row = (item: ScreenRecordingSource) => (
-    <Radio.Root key={item.id} value={item.id} className="screen-recording-source" title={item.name}>
-      <span className="screen-recording-source-name">{item.name}</span>
-      {item.width && item.height && (
-        <span className="screen-recording-source-size">
-          {t("screen_recording.display_size", { width: item.width, height: item.height })}
-        </span>
-      )}
-    </Radio.Root>
-  );
+  const row = (item: ScreenRecordingSource) => {
+    const label = sourceLabel(item, t);
+    // The monitor's own name, where the system has one, tells two of the same size apart.
+    const detail = [item.label, item.width && item.height ? t("screen_recording.display_size", { width: item.width, height: item.height }) : null]
+      .filter(Boolean)
+      .join(" · ");
+    return (
+      <Radio.Root key={item.id} value={item.id} className="screen-recording-source" title={item.label ? `${label} · ${item.label}` : label}>
+        <span className="screen-recording-source-name">{label}</span>
+        {detail && <span className="screen-recording-source-size">{detail}</span>}
+      </Radio.Root>
+    );
+  };
   const group = (kind: ScreenRecordingSource["kind"]) => {
     const items = sources.filter((item) => item.kind === kind);
     if (items.length === 0) return null;

@@ -61,7 +61,7 @@ describe("the screen recording trigger", () => {
     beginScreenRecording({ sourceId: "screen:1:0", sourceName: null, name: "" });
     expect(phase()).toBe("starting");
     expect(mock.start).toHaveBeenCalledWith(
-      { sourceId: "screen:1:0", name: null },
+      { sourceId: "screen:1:0", sourceName: null, name: null },
       { fps: 60, size: "720p", quality: "low", minimize: false, float_control: true },
       expect.anything(),
     );
@@ -70,11 +70,11 @@ describe("the screen recording trigger", () => {
   it("passes on a typed name without its surrounding spaces, and a blank one as no name", () => {
     toggleScreenRecording();
     beginScreenRecording({ sourceId: "screen:1:0", sourceName: null, name: "  Login flow  " });
-    expect(mock.start.mock.calls[0]![0]).toEqual({ sourceId: "screen:1:0", name: "Login flow" });
+    expect(mock.start.mock.calls[0]![0]).toEqual({ sourceId: "screen:1:0", sourceName: null, name: "Login flow" });
     discardScreenRecording();
     toggleScreenRecording();
     beginScreenRecording({ sourceId: "screen:1:0", sourceName: null, name: "   " });
-    expect(mock.start.mock.calls[1]![0]).toEqual({ sourceId: "screen:1:0", name: null });
+    expect(mock.start.mock.calls[1]![0]).toEqual({ sourceId: "screen:1:0", sourceName: null, name: null });
   });
 
   it("stops the running recording when triggered again, and can do nothing while it starts or finishes", async () => {

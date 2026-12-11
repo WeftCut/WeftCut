@@ -79,7 +79,7 @@ export interface ScreenRecordingChoice {
 export function beginScreenRecording({ sourceId, sourceName, name }: ScreenRecordingChoice): void {
   if (phase() !== "choosing") return;
   set({ ...IDLE, phase: "starting", sourceName });
-  const target = { sourceId, name: name.trim() === "" ? null : name.trim() };
+  const target = { sourceId, sourceName, name: name.trim() === "" ? null : name.trim() };
   const started = startScreenRecording(target, useAppSettingsStore.getState().settings.screen_recording, {
     onArmed: (stopShortcut) => set({ stopShortcut }),
     onStarted: () => set({ phase: "recording", clock: startRecordingClock(Date.now()) }),

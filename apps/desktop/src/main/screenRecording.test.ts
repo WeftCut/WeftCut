@@ -11,8 +11,10 @@ const mock = vi.hoisted(() => ({
   internal: new Set<any>(),
   listeners: new Map<string, (...args: any[]) => any>(),
   displays: [
-    { id: 1, size: { width: 1000, height: 700 }, scaleFactor: 2, workArea: { x: 0, y: 0, width: 1000, height: 660 } },
-    { id: 2, size: { width: 800, height: 600 }, scaleFactor: 1, workArea: { x: 1000, y: 30, width: 800, height: 570 } },
+    { id: 1, label: 'Left Panel', size: { width: 1000, height: 700 }, scaleFactor: 2, bounds: { x: 0, y: 0, width: 1000, height: 700 },
+      workArea: { x: 0, y: 0, width: 1000, height: 660 } },
+    { id: 2, label: '', size: { width: 800, height: 600 }, scaleFactor: 1, bounds: { x: 1000, y: 0, width: 800, height: 600 },
+      workArea: { x: 1000, y: 30, width: 800, height: 570 } },
   ],
   sources: vi.fn(),
   shortcuts: new Map<string, () => void>(),
@@ -65,7 +67,7 @@ vi.mock('./windows', () => ({
   hardenWindow: () => {},
 }));
 import { app, BrowserWindow } from 'electron';
-import { finishArguments, namedRecordingFileName, registerScreenRecording, screenRecordingFileName } from './screenRecording';
+import { finishArguments, namedRecordingFileName, numberMonitors, registerScreenRecording, screenRecordingFileName } from './screenRecording';
 
 const listed = () => [
   { id: 'window:7:0', name: 'Notes', display_id: '' },
@@ -147,6 +149,16 @@ describe('the source list', () => {
     expect(reply.sources[1]).toMatchObject({ kind: 'display', width: 2000, height: 1400 });
     expect(reply.sources[2]).toMatchObject({ kind: 'window', name: 'Notes' });
   });
+  it('numbers each display by where its monitor stands, with the monitor\'s own name where it has one', async () => {
+    const reply: ScreenRecordingSourcesReply = await invoke('screenRecording:sources', owner);
+    if (reply.kind !== 'sources') throw new Error(reply.kind);
+    const display = (id: string) => reply.sources.find(s => s.id === id)!;
+    expect(display('screen:1:0')).toMatchObject({ monitor: 1, label: 'Left Panel' });
+    expect(display('screen:2:0')).toMatchObject({ monitor: 2 });
+    // An empty system name is no name.
+    expect(display('screen:2:0').label).toBeUndefined();
+    expect(display('window:7:0').monitor).toBeUndefined();
+  });
   // A thumbnail request captures every window, and one that cannot be captured holds the whole list.
   it('asks for names only: no source is captured to be listed', async () => {
     await invoke('screenRecording:sources', owner);
@@ -178,6 +190,35 @@ describe('the source list', () => {
   it('is refused to a frame inside the editor window', async () => {
     expect(await mock.handlers.get('screenRecording:sources')!({ sender: owner.webContents, senderFrame: {} }))
       .toEqual({ kind: 'error', reason: 'capture' });
+  });
+});
+
+describe('monitor numbers', () => {
+  const displays = [
+    { id: 10, bounds: { x: 1920, y: 0, width: 1920, height: 1080 } },
+    { id: 11, bounds: { x: 0, y: 0, width: 1920, height: 1080 } },
+    { id: 12, bounds: { x: 0, y: 1080, width: 1920, height: 1080 } },
+  ];
+  it('run left to right, then top to bottom, whatever order the capturer lists them in', () => {
+    const numbers = numberMonitors([
+      { id: 'screen:a', display_id: '10' }, { id: 'screen:b', display_id: '12' }, { id: 'screen:c', display_id: '11' },
+    ], displays);
+    expect([...numbers].map(([id, { monitor }]) => [id, monitor])).toEqual(
+      expect.arrayContaining([['screen:c', 1], ['screen:b', 2], ['screen:a', 3]]));
+    expect(numbers.get('screen:a')!.display?.id).toBe(10);
+  });
+  it('follow the capturer\'s order when a display source matches no monitor', () => {
+    const numbers = numberMonitors([{ id: 'screen:a', display_id: '10' }, { id: 'screen:b', display_id: '' }], displays);
+    expect(numbers.get('screen:a')).toMatchObject({ monitor: 1, allMonitors: false });
+    expect(numbers.get('screen:b')).toMatchObject({ monitor: 2, display: undefined });
+  });
+  it('are not given to a lone source that shows every monitor of a several-monitor desktop', () => {
+    expect(numberMonitors([{ id: 'screen:-1', display_id: '' }], displays).get('screen:-1'))
+      .toEqual({ display: undefined, monitor: null, allMonitors: true });
+  });
+  it('give a one-monitor system its Monitor 1, matched or not', () => {
+    expect(numberMonitors([{ id: 'screen:0', display_id: '' }], [displays[0]!]).get('screen:0'))
+      .toEqual({ display: displays[0], monitor: 1, allMonitors: false });
   });
 });
 
@@ -328,6 +369,16 @@ describe('the floating control', () => {
     await invoke('screenRecording:sources', owner);
     await begin('a', 'window:7:0', false, true);
     expect((await invoke('screenRecordingControl:state', controlWindow())).sourceName).toBe('Notes');
+  });
+  it('names a display as the prompt showed it, not by the capturer\'s name', async () => {
+    await invoke('screenRecording:sources', owner);
+    await invoke('screenRecording:begin', owner, { id: 'a', sourceId: 'screen:1:0', minimize: false, control: { ...LABELS, source: 'Monitor 1' } });
+    expect((await invoke('screenRecordingControl:state', controlWindow())).sourceName).toBe('Monitor 1');
+  });
+  it('refuses a source name too long for a label', async () => {
+    await invoke('screenRecording:sources', owner);
+    const reply = await invoke('screenRecording:begin', owner, { id: 'a', sourceId: 'screen:1:0', minimize: false, control: { ...LABELS, source: 'x'.repeat(101) } });
+    expect(reply).toEqual({ kind: 'error', reason: 'capture' });
   });
   it('tells its own page the state, and no other window', async () => {
     await begin('a', 'screen:2:0', false, true);
