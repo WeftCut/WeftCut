@@ -18,10 +18,6 @@ export interface RangeSpot {
   rows: ChangeRow[]
   /** A row's change → the other spots (1-based) it is a cause of too. */
   also: ReadonlyMap<string, readonly number[]>
-  /** Listed changes that play through it the same on both sides
-   *  (`same_ids`): what changed about them is in another range or plays
-   *  nowhere. Named under its rows, not listed as rows. */
-  same: ChangeRow[]
 }
 
 export interface RangeLayout {
@@ -57,9 +53,7 @@ export function layoutRanges(ranges: readonly ChangedRange[], rows: readonly Cha
       const others = spotsOf.get(id)!.filter(n => n !== i + 1)
       if (others.length > 0) also.set(id, others)
     }
-    const same = (range.same_ids ?? []).filter(id => rowOf.has(id) && !mine.includes(id))
-      .sort((a, b) => order.get(a)! - order.get(b)!).map(id => rowOf.get(id)!)
-    return { range, index: i + 1, rows: mine.map(id => rowOf.get(id)!), also, same }
+    return { range, index: i + 1, rows: mine.map(id => rowOf.get(id)!), also }
   })
   for (const id of wideIds) placed.add(id)
   const wide = rows.filter(r => wideIds.has(r.change.id))

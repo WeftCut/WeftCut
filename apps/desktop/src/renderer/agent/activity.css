@@ -278,7 +278,6 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-range-spot .agent-tack-group-heading .agent-range-spot-tacks { display: inline-flex; align-items: center; gap: calc(3 * var(--ui-px)); font-variant-numeric: tabular-nums; }
 .agent-range-spot .agent-tack-group-heading .agent-range-spot-seen[aria-pressed="true"] { color: var(--review-added); }
 .agent-range-spot[data-seen]:not([data-selected]) .agent-work-heading strong { color: var(--muted-foreground); }
-.agent-range-spot-same { margin: calc(4 * var(--ui-px)) calc(8 * var(--ui-px)) 0; color: var(--muted-foreground); font-size: var(--font-size-caption); }
 .agent-range-bar-seen { flex: none; padding-inline: calc(4 * var(--ui-px)); color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* The other ranges a change makes differ: a line of badges inside its row,
    under its text (the badge column's width plus the row's gap). */

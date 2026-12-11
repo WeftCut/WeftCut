@@ -437,18 +437,6 @@ describe('AgentPanel Changes tab', () => {
       expect(toggle(1).getAttribute('aria-expanded')).toBe('true')
     })
 
-    it('names the changes that run through a range but play the same there, and why they are not rows', async () => {
-      // Early changed, but plays the same through the second range: a row in
-      // the first, named under the second.
-      serve([pair, { ...next, change_ids: ['Layer:late', 'Layer:early'], same_ids: ['Layer:early'] }])
-      render(<AgentPanel editor />)
-      await flush()
-      fireEvent.click(toggle(1))
-      expect(inRange()).toEqual(['Layer:late'])
-      expect(spots()[1]!.querySelector('.agent-range-spot-same')!.textContent)
-        .toBe('Not listed: Early clip. It changed too, but not what plays here')
-    })
-
     it('marks a range confirmed from its head, a different icon each way, and the bar counts the confirmed', async () => {
       serve([pair, next], { ...view(1), content_revision: 2, ranges: [{ ...pair, seen: true }, next] })
       render(<AgentPanel editor />)

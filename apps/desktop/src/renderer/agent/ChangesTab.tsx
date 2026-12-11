@@ -165,10 +165,6 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     </article>
   }
 
-  const namesOf = (list: readonly ChangeRow[]): string => {
-    const names = list.slice(0, 3).map(x => changeTitle(x.change, words))
-    return names.join(t('changes.detail.list_separator')) + (list.length > names.length ? t('changes.spot.more', { count: list.length - names.length }) : '')
-  }
   const spotView = (spot: RangeSpot) => {
     const r = spot.range
     const key = rangeKey(r)
@@ -204,9 +200,6 @@ export function ChangesTab({ editor }: { editor: boolean }) {
             onClick={() => void markRangeSeen(r, !seen)}><AppIcon icon={seen ? CircleCheck : Circle} size="body" /></button></AppTooltip>
       </div>
       {open && spot.rows.map(x => row(x, spot))}
-      {/* Why a clip that runs through here and changed is not a row: named,
-          with the reason, so the user need not look for it. */}
-      {open && spot.same.length > 0 && <p className="agent-range-spot-same">{t('changes.spot.same', { count: spot.same.length, names: namesOf(spot.same) })}</p>}
     </section>
   }
 

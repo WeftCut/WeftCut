@@ -48,11 +48,11 @@ Three more gaps showed when the ranges were made the list's rows:
   are the range's own changes less those (`rangeCauses`); they are its rows,
   what a step walks and what the range outlines. A range keeps its own
   changes when every one plays the same (a range made by a shared kind alone).
-  The rest are named under the open group with the reason ("Not listed:
-  Interview A. It changed too, but not what plays here"), since a clip the
-  user sees running through the range and knows was edited is otherwise
-  missing without a word. A change that is a cause of several ranges is
-  listed in full under each and names the others by where they start, as
+  The rest go unmentioned there: each is listed where it does make playback
+  differ (or under "No change in playback"), and the range outlines only its
+  causes, so nothing on screen points at them. A change that is a cause of
+  several ranges is listed in full under each and names the others by where
+  they start, as
   badges on a line of their own inside its row ("Also affects 00:00:10:30"),
   which open it there; beside the row's text they would take its width.
 - **The rest of the list closes it.** The shared kinds (a role's gain, a

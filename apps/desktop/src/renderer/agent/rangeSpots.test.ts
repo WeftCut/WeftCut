@@ -48,14 +48,13 @@ describe('layoutRanges', () => {
 })
 
 describe('layoutRanges same_ids', () => {
-  it('lists a change only under the ranges it makes differ, and names it where it plays the same', () => {
+  it('lists a change only under the ranges it makes differ, and not where it plays the same', () => {
     const rows = [change('Layer:bed'), change('Layer:c')]
     const head = { ...range(0, 1, ['Layer:bed']) }
     const lift = { ...range(4, 6, ['Layer:c', 'Layer:bed']), same_ids: ['Layer:bed' as EntityKey] }
     const out = layoutRanges([head, lift], rows, 'root')
     expect(out.spots.map(s => s.rows.map(r => r.change.id))).toEqual([['Layer:bed'], ['Layer:c']])
     expect(out.spots[0]!.also.size).toBe(0)
-    expect(out.spots[1]!.same.map(r => r.change.id)).toEqual(['Layer:bed'])
   })
 })
 

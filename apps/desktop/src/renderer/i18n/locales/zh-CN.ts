@@ -1596,8 +1596,6 @@ const zhCN: Resources = {
       tack_hint: "针对此处修改添加批注",
       tacks_one: "这一处有 {{count}} 条未关闭的批注",
       tacks_other: "这一处有 {{count}} 条未关闭的批注",
-      same_one: "未列出 {{names}}：它也有修改，但没有改变这里的播放",
-      same_other: "未列出 {{names}}：它们也有修改，但没有改变这里的播放",
       wide_title: "影响多处",
       wide_hint: "混音、轨道顺序和 Motif 的变更，在它们出现的每一处都会让播放不同",
       still_title: "不影响播放",

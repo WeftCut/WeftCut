@@ -1792,8 +1792,6 @@ const enUS = {
       tack_hint: "Add a tack about the change here",
       tacks_one: "{{count}} open tack here",
       tacks_other: "{{count}} open tacks here",
-      same_one: "Not listed: {{names}}. It changed too, but not what plays here",
-      same_other: "Not listed: {{names}}. They changed too, but not what plays here",
       wide_title: "Across ranges",
       wide_hint: "Mix, track order and Motif changes play differently wherever they play",
       still_title: "No change in playback",
