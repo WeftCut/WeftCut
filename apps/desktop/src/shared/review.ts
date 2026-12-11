@@ -101,6 +101,11 @@ export interface ChangedRange {
   change_ids: EntityKey[]
   /** A range to review that also holds the user's own changes. */
   includes_user?: true
+  /** PROTOTYPE (proto/review-ranges): of `change_ids`, the layers that play
+   *  in the range on both sides and play the same there — what is listed
+   *  because it plays here, while what changed about it is elsewhere (the
+   *  left half of a clip split further on). Absent when none. */
+  same_ids?: EntityKey[]
   /** Only the audio, or only the picture, plays differently — or (`sync`)
    *  nothing plays differently on its own: every layer playing on either side
    *  is the same layer playing the same content with the same values, only

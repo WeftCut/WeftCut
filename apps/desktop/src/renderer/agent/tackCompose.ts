@@ -8,6 +8,7 @@ import { displayedFrameStartUs } from '../frames'
 import { focusedPlayheadUs } from '../state/playheadProjection'
 import { currentOpenComposition, useProjectStore } from '../state/projectStore'
 import { rangeInUs, rangeOutUs, resolveMarkedRange } from '../state/rangeStore'
+import type { ChangedRange } from '../../shared/review'
 
 export interface TackPlace { compositionId: string; tUs: number; endTUs: number | null }
 
@@ -38,9 +39,12 @@ interface TackComposeState {
   /** The draft's range as a timeline draws it (`timeline/TackMarks`); the
    *  card points at it. Null while no timeline on screen shows the place. */
   anchor: Element | null
+  /** PROTOTYPE (proto/review-ranges): the changed range the draft was opened
+   *  from (✎ on a range in the Changes tab); null for any other pick. */
+  origin: ChangedRange | null
 }
 
-export const useTackComposeStore = create<TackComposeState>(() => ({ place: null, pick: 0, toWords: 0, text: '', dragArmed: false, preview: null, anchor: null }))
+export const useTackComposeStore = create<TackComposeState>(() => ({ place: null, pick: 0, toWords: 0, text: '', dragArmed: false, preview: null, anchor: null, origin: null }))
 
 export const useTackDragArmed = (): boolean => useTackComposeStore((s) => s.dragArmed)
 
@@ -67,7 +71,14 @@ export const useTackDragPreview = (compositionId: string | null): TackDragPrevie
  *  pick is always a new tack. Only a finished pick drops it: an `N` given up
  *  with Escape leaves the open draft as it was. */
 export function openTackComposeAt(place: TackPlace): void {
-  useTackComposeStore.setState((s) => ({ place, pick: s.pick + 1, text: '', dragArmed: false, preview: null }))
+  useTackComposeStore.setState((s) => ({ place, pick: s.pick + 1, text: '', dragArmed: false, preview: null, origin: null }))
+}
+
+/** PROTOTYPE (proto/review-ranges): a new draft over changed range `r`, its
+ *  range the range's span (a cut point: the cut), remembered as its origin. */
+export function openTackComposeFromRange(r: ChangedRange): void {
+  const place = { compositionId: r.composition_id, tUs: r.t_start_us, endTUs: r.t_end_us > r.t_start_us ? r.t_end_us : null }
+  useTackComposeStore.setState((s) => ({ place, pick: s.pick + 1, text: '', dragArmed: false, preview: null, origin: r }))
 }
 
 /** The draft's range with its ends at `aUs` and `bUs`, in either order; one
@@ -114,7 +125,7 @@ export function newTackPlace(): TackPlace | null {
 
 export function openTackCompose(): void {
   const place = newTackPlace()
-  if (place) useTackComposeStore.setState((s) => ({ place, pick: s.pick + 1, text: '' }))
+  if (place) useTackComposeStore.setState((s) => ({ place, pick: s.pick + 1, text: '', origin: null }))
 }
 
 export function setTackComposeText(text: string): void {
@@ -123,7 +134,7 @@ export function setTackComposeText(text: string): void {
 
 /** Drops the draft, words included. */
 export function closeTackCompose(): void {
-  useTackComposeStore.setState({ place: null, text: '' })
+  useTackComposeStore.setState({ place: null, text: '', origin: null })
 }
 
 // The draft belongs to its composition in this opening: closing the project or

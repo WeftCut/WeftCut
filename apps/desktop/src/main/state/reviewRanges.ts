@@ -224,6 +224,48 @@ function entitiesIn(S: Side, c: Composition, t0: number, t1: number, out: Set<En
   }
 }
 
+/** PROTOTYPE (proto/review-ranges): the layers playing in a range that play
+ *  the same there on both sides — aligned from the range's start or from its
+ *  end, piece by piece, by the same comparison the alignment uses. A layer
+ *  that differs in any piece, or plays where the other side has no aligned
+ *  time, is a cause of the range; the rest only play through it. */
+function sameHere(A: Side, tla: Timeline, b: number, b1: number, B: Side, tlb: Timeline, c: number, c1: number): Set<EntityKey> {
+  const shifts = [...new Set([c - b, c1 - b1])]
+  const seen = new Set<string>(), cause = new Set<string>()
+  // Whether `x` (on `X`, over [t0, t1) inside one slice) has a twin on the
+  // other side `Y` at some aligned time. `fwd`: X is the baseline.
+  const twinned = (X: Side, x: Item, t0: number, t1: number, Y: Side, tly: Timeline, y0: number, y1: number, fwd: boolean) => shifts.some(s0 => {
+    const s = fwd ? s0 : -s0
+    if (t0 + s < y0 || t1 + s > y1) return false
+    for (let i = firstEndingAfter(tly, t0 + s); i < tly.slices.length && tly.slices[i]!.start < t1 + s; i++) {
+      const sl = tly.slices[i]!
+      const p0 = Math.max(t0 + s, sl.start), p1 = Math.min(t1 + s, sl.end)
+      if (p1 <= p0) continue
+      const ok = sl.items.some(y => fwd
+        ? sameStart(X, x, p0 - s, Y, y, p0) && sameRest(X, x, p0 - s, Y, y, p0, p1 - p0, 0)
+        : sameStart(Y, y, p0, X, x, p0 - s) && sameRest(Y, y, p0, X, x, p0 - s, p1 - p0, 0))
+      if (!ok) return false
+    }
+    return true
+  })
+  const walk = (X: Side, tlx: Timeline, x0: number, x1: number, Y: Side, tly: Timeline, y0: number, y1: number, fwd: boolean) => {
+    for (let i = firstEndingAfter(tlx, x0); i < tlx.slices.length && tlx.slices[i]!.start < x1; i++) {
+      const sl = tlx.slices[i]!
+      const t0 = Math.max(x0, sl.start), t1 = Math.min(x1, sl.end)
+      if (t1 <= t0) continue
+      for (const x of sl.items) {
+        seen.add(x.layer.id)
+        if (!cause.has(x.layer.id) && !twinned(X, x, t0, t1, Y, tly, y0, y1, fwd)) cause.add(x.layer.id)
+      }
+    }
+  }
+  walk(A, tla, b, b1, B, tlb, c, c1, true)
+  walk(B, tlb, c, c1, A, tla, b, b1, false)
+  const out = new Set<EntityKey>()
+  for (const id of seen) if (!cause.has(id)) out.add(entityKey('Layer', id))
+  return out
+}
+
 // ── Sync ──────────────────────────────────────────────────────────────────────
 
 /** Layers whose content is a stretch of source time: only their displacement
@@ -492,6 +534,11 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
         ...(r.gap ? { gap: true as const } : {}),
       }
       if (review.length > 0 && user.length > 0) range.includes_user = true
+      if (lenB > 0 && lenC > 0) {
+        const same = sameHere(A, tla, b, b1, B, tlb, c, c1)
+        const ids = range.change_ids.filter(k => same.has(k))
+        if (ids.length > 0) range.same_ids = ids
+      }
       if (r.cls === 'modified' && ca) {
         const f = syncFacts(A, ca, b, b1, B, cb, c, c1, entities)
         if (f.offset !== undefined) {
@@ -521,6 +568,11 @@ function joined(a: ChangedRange, b: ChangedRange): ChangedRange {
   const out: ChangedRange = { ...a, t_end_us: b.t_end_us, before_end_us: b.before_end_us, change_ids: ids }
   if (a.includes_user || b.includes_user) out.includes_user = true
   if (a.only !== b.only) delete out.only
+  // Same only where it is the same in every part that lists it.
+  const cause = new Set([...a.change_ids.filter(k => !a.same_ids?.includes(k)), ...b.change_ids.filter(k => !b.same_ids?.includes(k))])
+  const same = ids.filter(k => !cause.has(k))
+  if (same.length > 0) out.same_ids = same
+  else delete out.same_ids
   return out
 }
 
@@ -568,7 +620,9 @@ export function rangesToReview(ranges: readonly ChangedRange[], unreviewed: read
   return ranges.filter(r => r.source === 'review').map(r => {
     if (r.includes_user === undefined) return r
     const { includes_user: _, ...rest } = r
-    return { ...rest, change_ids: r.change_ids.filter(id => ids.has(id)) }
+    const same = r.same_ids?.filter(id => ids.has(id))
+    const { same_ids: __, ...base } = rest
+    return { ...base, change_ids: r.change_ids.filter(id => ids.has(id)), ...(same && same.length > 0 ? { same_ids: same } : {}) }
   })
 }
 

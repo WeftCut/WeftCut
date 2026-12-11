@@ -84,11 +84,14 @@ export const rangeKey = (r: ChangedRange): string =>
  *  every range they play in (ADR 0169). */
 const SHARED_KINDS: ReadonlySet<EntityKind> = new Set(['Composition', 'AudioRole', 'Motif'])
 
+/** Whether change `id` is of a kind every range it plays in lists. */
+export const isSharedChange = (id: EntityKey): boolean => SHARED_KINDS.has(parseEntityKey(id).kind)
+
 /** Range `r`'s own changes — its layers and transitions, what tells it from
  *  the ranges beside it. What it is found again by, what its rows frame and
  *  what a step walks. A range of nothing else keeps all it lists. */
 export function rangeOwnChanges(r: ChangedRange): readonly EntityKey[] {
-  const own = r.change_ids.filter(id => !SHARED_KINDS.has(parseEntityKey(id).kind))
+  const own = r.change_ids.filter(id => !isSharedChange(id))
   return own.length > 0 ? own : r.change_ids
 }
 

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeftRight, ArrowUpRight, ChevronLeft, ChevronRight, Play, type LucideIcon } from 'lucide-react'
 import { AppIcon } from '@/components/AppIcon'
@@ -37,7 +37,7 @@ const byTime = (a: ReviewRangeMark, b: ReviewRangeMark) => a.tStartUs - b.tStart
  *  changes are the framed rows below; a press on one points at it, and only
  *  then does the line say which of them it is (`· 2 / 3`). The neighbours
  *  are the same walk as Alt+↑/↓, so they seek. */
-export function RangeBar({ source }: { source: ChangeSource }) {
+export function RangeBar({ source, overview = false, extra }: { source: ChangeSource; overview?: boolean; extra?: ReactNode }) {
   const { t } = useTranslation()
   const focus = useReviewFocus(s => s.focus)
   const range = useReviewFocus(s => s.range)
@@ -48,7 +48,10 @@ export function RangeBar({ source }: { source: ChangeSource }) {
   const shownId = useShownTimelineId()
   const listed = useMemo(() => (source === 'review' ? listedOrder(view, showUser, rootId) : []), [source, view, showUser, rootId])
   const steps = useMemo(() => (range === null ? [] : rangeStepsIn(range, source, listed)), [range, source, listed])
-  const focused = focus?.kind === 'range' && focus.source === source && range !== null
+  // PROTOTYPE (proto/review-ranges): `overview` keeps the bar on the totals
+  // while a range is focused: the Changes tab's focused range carries its own
+  // controls in its expanded row.
+  const focused = !overview && focus?.kind === 'range' && focus.source === source && range !== null
   const spots = useCompositionChangeRanges(focused ? range.composition_id : shownId)
   const film = useCompositionChangeRanges(rootId)
   const order = useMemo(() => [...spots].sort(byTime), [spots])
@@ -89,6 +92,7 @@ export function RangeBar({ source }: { source: ChangeSource }) {
   return <div className="agent-range-bar" role="group" aria-label={t('changes.range_bar.label')}>
     {order.length > 0 && <PlayButton label={t('changes.range_bar.review')} />}
     <span className="agent-range-bar-line" title={order.length > 0 ? total.full : line}>{line}</span>
+    {extra}
     {inGroup && film.length > 0 && rootId !== null && <button type="button" className="agent-range-bar-film"
       title={t('changes.range_bar.film_hint')} onClick={() => openComposition(rootId, null)}>
       <span>{t('changes.range_bar.film', { count: film.length })}</span><AppIcon icon={ArrowUpRight} size="body" /></button>}
@@ -116,7 +120,7 @@ function useActionTitle(action: ActionId): string {
  *  name. Buttons stay focusable at an end (`aria-disabled`), so a keyboard
  *  walk through them never drops focus out of the panel, where Esc steps
  *  back and then lets go. */
-function ActionButton({ icon, action, disabled, onClick }: { icon: LucideIcon; action: ActionId; disabled?: boolean; onClick: () => void }) {
+export function ActionButton({ icon, action, disabled, onClick }: { icon: LucideIcon; action: ActionId; disabled?: boolean; onClick: () => void }) {
   return <BarButton icon={icon} label={useActionTitle(action)} disabled={disabled ?? false} onClick={onClick} />
 }
 
@@ -129,7 +133,7 @@ function PlayButton({ label }: { label: string }) {
 
 /** PROTOTYPE (proto/review-compare): play this range as the review baseline
  *  had it. Pressed while it plays, it stops and hands the preview back. */
-function BeforeButton({ range }: { range: ChangedRange }) {
+export function BeforeButton({ range }: { range: ChangedRange }) {
   const { t } = useTranslation()
   // Any compare: an edit landing mid-compare re-forms the focused range under a new key.
   const showing = useReviewCompare(s => s.showing !== null)

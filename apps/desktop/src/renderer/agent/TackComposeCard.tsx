@@ -10,6 +10,7 @@ import { useProjectStore } from "../state/projectStore";
 import { useAgentActivity } from "./activityStore";
 import { selectTack } from "./reviewFocus";
 import { createUserTack } from "./tackActions";
+import { linkTackToRange } from "./rangeReview";
 import { closeTackCompose, setTackComposeEnd, setTackComposeText, useTackComposeStore } from "./tackCompose";
 
 /// Focus a tack once the activity snapshot lists it: the create answers
@@ -98,6 +99,8 @@ export function TackComposeCard() {
     setSaving(false);
     // The refusal is on the status bar; keep what the user wrote.
     if (id === null) return;
+    const origin = useTackComposeStore.getState().origin;
+    if (origin !== null) linkTackToRange(id, origin);
     closeTackCompose();
     selectWhenListed(id);
     void getCommand("openAgentPanel")?.run();
