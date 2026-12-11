@@ -22,7 +22,9 @@ export const SCREEN_RECORDING_SIZES: readonly ScreenRecordingSize[] = ['source',
 export const SCREEN_RECORDING_QUALITIES: readonly ScreenRecordingQuality[] = ['low', 'medium', 'high'];
 
 export const DEFAULT_SCREEN_RECORDING_SETTINGS: ScreenRecordingSettings = {
-  fps: 30,
+  // 60: pointer moves and scrolling read smoothly; an idle screen costs no more,
+  // since a slot that repeats its picture encodes to almost nothing.
+  fps: 60,
   size: 'source',
   quality: 'medium',
   // Off: the editor stays usable while it records.
@@ -49,7 +51,18 @@ export function readScreenRecordingSettings(raw: unknown): ScreenRecordingSettin
 export interface ScreenRecordingSource {
   id: string;
   kind: 'display' | 'window';
+  /** The capturer's own name; a display is shown by `monitor` instead. */
   name: string;
+  /**
+   * Displays only: 1, 2, … left to right, then top to bottom, where every
+   * display source is matched to a monitor; in the capturer's order otherwise.
+   * Absent for a source that shows every monitor at once.
+   */
+  monitor?: number;
+  /** Displays only: the monitor's own name where the system reports one, such as its model. */
+  label?: string;
+  /** Displays only: one source showing every monitor, where the capturer offers no single one. */
+  allMonitors?: boolean;
   /** Device pixels; displays only. */
   width?: number;
   height?: number;
@@ -90,6 +103,8 @@ export interface ScreenRecordingControlLabels {
   stop: string;
   pause: string;
   resume: string;
+  /** The recorded source's name as the prompt shows it; null leaves the capturer's name. */
+  source?: string | null;
 }
 
 /**
