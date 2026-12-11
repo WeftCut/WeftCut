@@ -976,6 +976,8 @@ const enUS = {
     preview_zoom_fit: "Fit preview to window",
     move_to_new_track: "Move to a new track",
     import_media: "Import media…",
+    record_screen: "Record Screen…",
+    stop_screen_recording: "Stop Recording",
     export: "Export…",
     save: "Save",
     save_as: "Save as…",
@@ -2454,6 +2456,7 @@ const enUS = {
     cat_vlm: "Video understanding",
     // The Rust refusals name this tab: "Settings → Voiceover".
     cat_voiceover: "Voiceover",
+    cat_recording: "Recording",
     cat_agent: "Agent",
     project_scope_blurb:
       "Settings on this page apply to the current project only and are saved with the project file.",
@@ -3244,6 +3247,15 @@ const enUS = {
     // named by what it does, several are counted.
     work: {
       title: "Background work",
+      // A running screen recording leads the pill; its time stands in the label's place.
+      recording: "Recording",
+      group_recording: "Screen recording",
+      recording_detail: "Saves to the media pool",
+      // A paused recording's time, standing still.
+      recording_paused: "Paused · {{time}}",
+      recording_pause: "Pause",
+      recording_resume: "Resume",
+      recording_stop: "Stop",
       many: "{{count}} in progress",
       waiting: "{{count}} waiting",
       transcribing: "Transcribing",
@@ -3438,6 +3450,24 @@ const enUS = {
     voiceover_done: "Voiceover added — {{chars}} characters, {{voice}}",
     voiceover_done_cached:
       "Voiceover added — reused cached audio, nothing billed",
+    screen_recording_done: "Screen recording added — {{name}}",
+    // The skipped count is why this row is a warning: the file plays, but
+    // holds fewer distinct pictures than the screen showed.
+    screen_recording_done_skipped:
+      "Screen recording added — {{name}}. The encoder fell behind; pictures skipped: {{skipped}}",
+    screen_recording_ended_early:
+      "Screen recording stopped early — {{name}} holds what was recorded",
+    // One sentence per reason the user can act on; the rest name their code.
+    screen_recording_failed: "Screen recording failed ({{reason}})",
+    screen_recording_failed_capture: "Screen recording failed: the source could not be captured",
+    screen_recording_failed_too_large:
+      "Screen recording failed: this size and frame rate are too large. Choose a smaller size or 30 fps in Settings → Recording",
+    screen_recording_failed_no_encoder:
+      "Screen recording failed: no H.264 encoder accepts this size and frame rate. Choose a smaller size or 30 fps in Settings → Recording",
+    screen_recording_failed_no_picture: "Screen recording failed: the source closed before the first picture",
+    screen_recording_failed_file: "Screen recording failed: the file could not be written",
+    screen_recording_failed_kept: "Screen recording could not be saved into the project. What was recorded is kept at {{kept}}",
+    screen_recording_failed_import: "Screen recording saved at {{kept}}, but it could not be added to the media pool",
     mark_pauses_started: "Marking pauses in “{{clip}}”",
     // The COUNT is the whole point of the row: the marks land in the ruler's
     // lower half, which the user may not have been looking at.
@@ -3660,6 +3690,57 @@ const enUS = {
     remedy: "You can cancel to check the source audio first. Transcription reads the original source; timeline volume and effects do not change its input.",
     cancel: "Cancel",
     continue: "Continue at original volume",
+  },
+  screen_recording: {
+    title: "Record Screen",
+    source: "Source",
+    loading: "Reading displays and windows…",
+    system_picker: "Your system asks what to record when the recording starts.",
+    // Headings of the two groups in the source list.
+    kind_displays: "Displays",
+    kind_windows: "Windows",
+    preview_none: "No preview",
+    // Read by screen readers while the picked source's live preview opens.
+    preview_loading: "Loading preview",
+    name: "Name",
+    // What an empty name becomes.
+    name_placeholder: "Leave empty for the default name",
+    // A display in the source list, numbered left to right as the monitors stand.
+    display_monitor: "Monitor {{number}}",
+    // The one display source some systems offer instead of one per monitor.
+    display_all_monitors: "All monitors",
+    // The settings the recording will use, read back beside the Start button.
+    summary: "{{size}} · {{fps}} fps · {{quality}} quality",
+    open_settings: "Recording Settings…",
+    stop_hint: "Stop shortcut: {{keys}}",
+    start: "Start Recording",
+    cancel: "Cancel",
+    stop: "Stop recording",
+    pause: "Pause recording",
+    resume: "Resume recording",
+    starting: "Starting recording…",
+    finishing: "Saving recording…",
+    settings_heading: "Screen recording",
+    size: "Size",
+    size_hint: "A source smaller than this keeps its own size.",
+    size_source: "Source size",
+    size_1080p: "1080p",
+    size_720p: "720p",
+    frame_rate: "Frame rate",
+    fps: "{{fps}} fps",
+    quality: "Quality",
+    quality_hint: "Higher quality makes larger files.",
+    quality_low: "Low",
+    quality_medium: "Medium",
+    quality_high: "High",
+    minimize: "Minimize WeftCut when a display recording starts",
+    minimize_hint: "Stopping with the shortcut brings the window back.",
+    float_control: "Show a floating stop button while recording",
+    float_control_hint: "It stays on top of other applications and out of the recording.",
+    stop_shortcut_note: "Press {{keys}} in any application to stop a recording. This shortcut is fixed.",
+    failure_permission:
+      "Screen recording is not allowed. Allow WeftCut in the system's screen recording privacy settings, then restart WeftCut.",
+    failure_capture: "The displays and windows could not be read.",
   },
   voiceover: {
     title: "Voiceover",

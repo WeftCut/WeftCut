@@ -9,6 +9,7 @@ goes where.
 
 ## Engine and platform
 - `electron-chromium-behavior.md` — verdicts on the pinned engine (Pointer Lock, foreignObject taint, encode hints, WebGPU device loss, macOS offscreen capture).
+- `screen-recording-capture-2026-12-10.md` — what display capture delivers into WebCodecs on three platforms; a slot pump gives constant frame rate, capture timestamps do not.
 - `canvas-raster-facts.md` — engine-independent rasterization and image-encode facts.
 - `napi-rs-multiplatform-testing.md` — how the napi-rs addons are tested and loaded on all three OSes.
 - `inference-path-compatibility.md` — local inference engines and non-ASCII / comma paths.

@@ -32,6 +32,7 @@ import { KeybindingPanel } from "./KeybindingPanel";
 import { LayoutThemeControl } from "./LayoutThemeControl";
 import { AgentSection } from "./AgentSection";
 import { PreviewSection } from "./PreviewSection";
+import { ScreenRecordingSection } from "./ScreenRecordingSection";
 import { GridOpacitySection } from "./GridOpacitySection";
 import { PerformanceSection } from "./PerformanceSection";
 import { ModelSection } from "./ModelSection";
@@ -91,6 +92,7 @@ export type SettingsCategory =
   | "speech"
   | "vlm"
   | "voiceover"
+  | "recording"
   | "agent";
 
 /// Sidebar order. Every pane stays mounted (toggled via `hidden`) so
@@ -105,6 +107,7 @@ const CATEGORIES: ReadonlyArray<{ id: SettingsCategory; labelKey: string }> = [
   // reads the footage, and a user looking for one will look beside the other.
   { id: "vlm", labelKey: "settings.cat_vlm" },
   { id: "voiceover", labelKey: "settings.cat_voiceover" },
+  { id: "recording", labelKey: "settings.cat_recording" },
   { id: "agent", labelKey: "settings.cat_agent" },
 ];
 
@@ -429,6 +432,16 @@ export function SettingsPanel({
             className="settings-pane"
           >
             <ModelSection family="voiceover" onError={setError} />
+          </div>
+
+          <div
+            role="tabpanel"
+            id="settings-panel-recording"
+            aria-labelledby="settings-tab-recording"
+            hidden={category !== "recording"}
+            className="settings-pane"
+          >
+            <ScreenRecordingSection onError={setError} />
           </div>
 
           <div

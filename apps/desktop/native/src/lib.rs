@@ -82,4 +82,6 @@ mod mcp;
 mod logs;
 pub mod state;
 pub mod subtitles;
+#[cfg(windows)]
+mod window_capture;
 mod workspace;

@@ -505,3 +505,174 @@
   font-size: var(--font-size-caption);
   white-space: nowrap;
 }
+
+/* --- Record Screen dialog --- */
+
+/* Two classes: `.new-project-panel` sets the prompt width and loads later. */
+.new-project-panel.screen-recording-panel {
+  width: min(var(--dialog-width-standard), calc(100vw - calc(32 * var(--ui-px))));
+}
+
+/* Names on the left, the picked source's preview on the right. The height is
+   fixed: a long list scrolls inside it and the dialog does not jump. */
+.screen-recording-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: calc(10 * var(--ui-px));
+  height: calc(196 * var(--ui-px));
+}
+
+.screen-recording-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: calc(4 * var(--ui-px));
+  overflow-y: auto;
+  background: var(--popover);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-control);
+}
+
+.screen-recording-list-heading {
+  padding: calc(6 * var(--ui-px)) calc(8 * var(--ui-px)) calc(2 * var(--ui-px));
+  font-size: var(--font-size-caption);
+  color: var(--muted-foreground);
+}
+
+.screen-recording-source {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: calc(8 * var(--ui-px));
+  min-width: 0;
+  padding: calc(5 * var(--ui-px)) calc(8 * var(--ui-px));
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--foreground);
+  font-size: var(--font-size-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.screen-recording-source:hover {
+  background: var(--accent);
+}
+
+.screen-recording-source[data-checked] {
+  background: var(--primary);
+  color: #fff;
+}
+
+.screen-recording-source:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.screen-recording-source-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.screen-recording-source-detail {
+  flex: none;
+  font-size: var(--font-size-caption);
+  opacity: 0.7;
+}
+
+.screen-recording-preview {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  background: var(--background);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--font-size-caption);
+}
+
+.screen-recording-preview video {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+/* Over the box's centre, out of the flow: the empty video beside it keeps its place. */
+.screen-recording-preview-loading {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(24 * var(--ui-px));
+  height: calc(24 * var(--ui-px));
+  margin: calc(-12 * var(--ui-px)) 0 0 calc(-12 * var(--ui-px));
+  border: 3px solid color-mix(in srgb, var(--muted-foreground) 25%, transparent);
+  border-top-color: var(--muted-foreground);
+  border-radius: 50%;
+  animation: screen-recording-spin 0.8s linear infinite;
+}
+
+@keyframes screen-recording-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Over `.new-project-row`'s column: the label sits before its input. */
+.new-project-row.screen-recording-name {
+  flex-direction: row;
+  align-items: center;
+  gap: calc(10 * var(--ui-px));
+}
+
+.screen-recording-name > span:first-child {
+  flex: none;
+}
+
+/* Over `.settings-toggle-hint`'s block layout: one fact a line. */
+.settings-toggle-hint.screen-recording-notes {
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--ui-px));
+}
+
+/* The way to the settings sits apart from the two answers, at the footer's start. */
+.screen-recording-settings-link {
+  margin-right: auto;
+}
+
+/* The recording light: breathes while recording, solid while starting or
+   saving. Paused, it is a grey pause mark instead: a different shape, not a
+   dimmer light. The floating control draws the same looks. */
+.screen-recording-dot {
+  flex: none;
+  width: calc(8 * var(--ui-px));
+  height: calc(8 * var(--ui-px));
+  border-radius: 50%;
+  background: var(--destructive);
+}
+
+.screen-recording-dot[data-state="recording"] {
+  animation: screen-recording-breathe 2s ease-in-out infinite;
+}
+
+.screen-recording-dot[data-state="paused"] {
+  border-radius: 0;
+  background: linear-gradient(90deg, var(--muted-foreground) 0 37.5%, transparent 37.5% 62.5%, var(--muted-foreground) 62.5% 100%);
+}
+
+@keyframes screen-recording-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen-recording-dot[data-state="recording"],
+  .screen-recording-preview-loading {
+    animation: none;
+  }
+}

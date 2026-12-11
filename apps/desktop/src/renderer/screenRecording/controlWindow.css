@@ -1,0 +1,28 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; }
+/* The whole bar drags the window; the buttons are the only things that click. */
+body { display: flex; align-items: center; gap: calc(8 * var(--ui-px)); padding: 0 calc(6 * var(--ui-px)) 0 calc(12 * var(--ui-px));
+  border: 1px solid #3f3f46; background: #18181b; color: #fafafa; font: var(--font-size-body) system-ui; font-variant-numeric: tabular-nums;
+  -webkit-app-region: drag; }
+/* Recording breathes; paused is a grey pause mark. The same two looks as the work pill's dot. */
+#dot { flex: none; width: calc(8 * var(--ui-px)); height: calc(8 * var(--ui-px)); border-radius: 50%; background: #ef4444; }
+body[data-state="recording"] #dot { animation: recording-breathe 2s ease-in-out infinite; }
+body[data-state="paused"] #dot { border-radius: 0; background: linear-gradient(90deg, #a1a1aa 0 37.5%, transparent 37.5% 62.5%, #a1a1aa 62.5% 100%); }
+body[data-state="paused"] #elapsed { color: #a1a1aa; }
+@keyframes recording-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { body[data-state="recording"] #dot { animation: none; } }
+#elapsed { flex: 0 0 auto; }
+/* What is being recorded; a long window title is cut, its full text is the tooltip. */
+#source { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #a1a1aa; }
+button { flex: none; display: flex; align-items: center; justify-content: center; width: calc(26 * var(--ui-px)); height: calc(26 * var(--ui-px));
+  padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer;
+  -webkit-app-region: no-drag; }
+#pause { margin-right: calc(-6 * var(--ui-px)); }
+button:hover:not(:disabled) { background: #3f3f46; }
+button:disabled { opacity: 0.5; cursor: default; }
+button:focus-visible { outline: 2px solid #60a5fa; outline-offset: -2px; }
+/* Pause: two bars. Resume: a triangle. Stop: a square. */
+#pause .mark { width: calc(8 * var(--ui-px)); height: calc(10 * var(--ui-px));
+  background: linear-gradient(90deg, currentColor 0 37.5%, transparent 37.5% 62.5%, currentColor 62.5% 100%); }
+body[data-state="paused"] #pause .mark { width: calc(9 * var(--ui-px)); background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+#stop .mark { width: calc(9 * var(--ui-px)); height: calc(9 * var(--ui-px)); border-radius: 1px; background: #ef4444; }

@@ -1306,6 +1306,94 @@ are unverified. Native Wayland has no global overlays (reported; in-app picking
 remains). Preview picks are 8-bit in the working space (no HDR/10-bit recovery)
 and cannot recover detail lost to a Quick proxy.
 
+## Screen recording
+
+**File → Record Screen…** records one display or one window into the open
+project ([ADR 0194](adr/0194-a-screen-recording-is-constant-frame-rate-by-construction.md)).
+The command is one trigger: idle, it opens a prompt; while a recording runs
+it reads **Stop Recording** and stops it.
+
+The prompt asks what to record and, optionally, what to call it. Sources are
+a list of names, displays first (the editor's own leading), then windows; the
+picked one shows live beside the list, so a desktop full of windows stays a
+short scrolling list. A display is listed as **Monitor 1**, **Monitor 2**, …,
+numbered left to right and then top to bottom as the monitors stand, with the
+monitor's own name where the system reports one (its model, on Windows and
+macOS). No pixel size is shown: the size a recording comes out at is
+Settings → Recording's, and on a scaled desktop the system reports a rounded
+one (1921 for a 1920-pixel monitor at 110 %). The capturer's own names ("Entire screen",
+"Screen 1") say nothing of which monitor is which. Where a display source
+cannot be matched to a monitor, the numbers follow the capturer's order, and a
+capturer that offers one picture of every monitor instead of one per monitor
+gets a single **All monitors** row. Only the picked source is captured: the list itself
+asks for names, never for pictures (`screenRecording/SourcePreview.tsx`). On
+Windows a window that keeps itself out of captures is not listed. **Name** is optional: a typed name becomes the
+file's name, with characters a project path refuses rewritten and a taken name
+numbered; left empty, the file is named by date and time.
+
+How a recording is made lives in **Settings → Recording**, not in the prompt:
+Size (source size, or scaled down to 1080p or 720p; never up), Frame rate (60
+by default, or 30), Quality (three bitrates scaled to the picture size and rate), whether
+the editor minimizes when a display recording starts, and whether the floating
+stop button shows (Windows and macOS). The prompt reads the current values
+back and its footer links to that pane. A change applies to the next
+recording. The pane states the stop shortcut as plain text: it is fixed, not a
+setting.
+
+Start closes the prompt and the recording runs beside the editor, which stays
+fully usable. It leads the status bar's work pill with a red dot and its
+recorded time ([status-log.md](status-log.md#bar)); the dot breathes while it
+records. The pill's row names the recorded display or window and holds Pause
+and Stop. It is also stopped from the command, or with Ctrl+Alt+R (⌥⌘R on
+macOS) from any application; the shortcut also brings a minimized editor
+back. The chord has no function key: on a Mac laptop those are media keys
+unless Fn is held.
+
+**Pause** stops the recorded time; **Resume** continues it. The paused time is
+not in the file: the frame after a pause follows the one before it at the same
+rate, starts a new group of pictures and shows the screen as it is at Resume.
+While paused the dot is a grey pause mark and the time stands still. The capture
+stays open, so the system's own recording indicator stays on. Pause has no
+shortcut.
+
+On Windows and macOS a small floating bar also shows while recording: the
+dot, the recorded time, the recorded display's or window's name as the prompt
+listed it, and Pause and Stop buttons. It stays above other applications,
+never takes focus, can be dragged, and starts at the bottom centre of the
+recorded display (of the editor's display for a window recording). It is not
+in the recording: the system is told to leave that window out of every
+capture. Linux has no such exclusion, so the bar and its setting do not exist
+there; the work pill pauses and stops a recording, the shortcut and the
+command stop it.
+
+The result is `Media/<name>.mp4`, or `Media/Screen Recording <date> <time>.mp4`
+without a name: H.264, video only,
+at exactly the chosen rate, imported like any file. No clip is added. The
+status log row names it and carries the encoder kind and the repeated,
+skipped and fitted counts; skipped pictures make the row a warning. A failure
+is a status log error with a sentence for each cause the user can act on.
+
+- A recording belongs to the project it started in. Closing or replacing that
+  project, or quitting, discards a recording that has not been stopped.
+- A window resized during the recording is fitted into the first picture's
+  frame with black bars, not stretched.
+- A source that ends on its own (a closed window, an unplugged display) ends
+  the recording and keeps what was recorded.
+- A failure after Stop keeps the staging file and names its path.
+
+**Limits:** no audio; one display or window per recording, never a desktop
+stitched by WeftCut (an **All monitors** row is the capturer's own picture of
+the whole desktop). The pointer is always in the picture: Chromium does not
+yet honour the `cursor` constraint of `getDisplayMedia`. The stop shortcut is fixed. On Wayland the system dialog picks the
+source when the recording starts. Colour tags are whatever the capturer
+supplies (BT.601 for display captures on Windows and Linux). Verified end to
+end by the E2E spec on Linux X11. On Windows 11 and macOS 26 the built app
+was driven through one recording with the floating bar, a pause and a stop:
+exact rate, a keyframe at the resume frame, and no trace of the bar in its
+region of the picture. Real pointer input on the bar and a real press of the
+stop chord there are not covered by that run
+([note](notes/screen-recording-capture-2026-12-10.md)).
+
 ## On-canvas transform (gizmo)
 
 The primary selected layer shows its footprint as a box over the preview: drag

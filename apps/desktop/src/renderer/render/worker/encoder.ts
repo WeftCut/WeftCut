@@ -27,7 +27,21 @@ export interface EncoderInit {
   /// to the write speed and the whole MP4 is never held in memory. Fragmented
   /// MP4 + AppendOnlyStreamTarget guarantee these slices are sequential.
   onChunk: (data: Uint8Array) => Promise<void>;
+  /// Bytes gathered before a slice is handed to `onChunk`. A live recording
+  /// passes a small value so little is lost if the app dies; export keeps the
+  /// default, which costs it the fewest round-trips.
+  flushBytes?: number;
+  /// Snap the track's timestamps to this rate (Hz), so the file states it
+  /// exactly. For a stream that is the finished file's timing; export's stream
+  /// is re-contained by the Rust mux and leaves it unset.
+  trackFrameRate?: number;
+  /// Told of an encoder error as it happens, for a caller that cannot wait for
+  /// `finalize` to learn of it.
+  onError?: (error: Error) => void;
 }
+
+/// Slice size when a caller names none.
+const DEFAULT_FLUSH_BYTES = 8 * 1024 * 1024;
 
 export class EncoderSink {
   private encoder: VideoEncoder;
@@ -54,7 +68,7 @@ export class EncoderSink {
     // Batch the muxer's many small box-level writes into ~8 MB slices before
     // posting to the main thread — far fewer worker→main→disk round-trips on
     // long exports (each `onChunk` is a postMessage + main-process writeFile).
-    const FLUSH_BYTES = 8 * 1024 * 1024;
+    const FLUSH_BYTES = init.flushBytes ?? DEFAULT_FLUSH_BYTES;
     let batch: Uint8Array[] = [];
     let batched = 0;
     const flushBatch = async (): Promise<void> => {
@@ -87,7 +101,10 @@ export class EncoderSink {
     this.videoSource = new EncodedVideoPacketSource(
       webCodecsToMediabunnyVideoCodec(init.config.codec),
     );
-    this.output.addVideoTrack(this.videoSource);
+    this.output.addVideoTrack(
+      this.videoSource,
+      init.trackFrameRate === undefined ? {} : { frameRate: init.trackFrameRate },
+    );
     this.addChain = this.output.start();
 
     this.yieldChannel = new MessageChannel();
@@ -102,6 +119,7 @@ export class EncoderSink {
       error: (e: unknown) => {
         // eslint-disable-next-line no-console
         console.error("[weftcut/export] encoder error:", e);
+        init.onError?.(e instanceof Error ? e : new Error(String(e)));
       },
     });
     this.encoder.configure(init.config);
@@ -111,6 +129,11 @@ export class EncoderSink {
     this.encoder.encode(frame, { keyFrame: isKey });
     this.framesEncoded += 1;
     frame.close();
+  }
+
+  /// Frames handed to the encoder and not yet taken up by it.
+  get queueSize(): number {
+    return this.encoder.encodeQueueSize;
   }
 
   /// Yield until the encoder's internal queue drains below `threshold`.
