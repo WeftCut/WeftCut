@@ -1511,7 +1511,7 @@ const enUS = {
   },
   agent_panel: {
   // The agent view's Jump: the preview's time only, never a selection.
-  "jump": "Jump the preview here",
+  "jump": "Move the playhead to its start",
   "jump_elsewhere": "Doesn't play in the film — locate it in the editor",
   "service_unknown": "MCP status unavailable",
   "service_ready": "MCP service ready",
