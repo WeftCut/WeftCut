@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CheckCheck, ChevronDown, ChevronRight, Circle, CircleCheck, MessageSquare, MessageSquarePlus, SquareArrowOutUpRight, Undo2 } from 'lucide-react'
+import { ArrowUpRight, CheckCheck, ChevronDown, ChevronRight, Circle, CircleCheck, MessageSquare, MessageSquarePlus, SquareArrowOutUpRight, Undo2 } from 'lucide-react'
 import { useProjectStore } from '../state/projectStore'
 import { AppIcon } from '@/components/AppIcon'
 import { approveAllChanges, markRangeSeen, revertAllChanges, setShowUser, useChangeWeights, useChangeWords, useReview, useReviewView } from './reviewStore'
@@ -160,7 +160,8 @@ export function ChangesTab({ editor }: { editor: boolean }) {
             row, under its text, so the text keeps its width. */}
         {others.length > 0 && <div className="agent-change-also" role="group" aria-label={t('changes.spot.also_label')}>{others.map(o =>
           <AppTooltip key={o.index} label={t('changes.spot.also_hint', { at: o.at })}>
-            <button type="button" onClick={() => selectRange(o.range, c.id)}>{t('changes.spot.also', { at: o.at })}</button></AppTooltip>)}</div>}
+            <button type="button" aria-label={t('changes.spot.also_hint', { at: o.at })} onClick={() => selectRange(o.range, c.id)}>
+              <AppIcon icon={ArrowUpRight} size="label" />{o.at}</button></AppTooltip>)}</div>}
       </div>
     </article>
   }

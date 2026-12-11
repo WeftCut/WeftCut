@@ -53,7 +53,8 @@ Three more gaps showed when the ranges were made the list's rows:
   causes, so nothing on screen points at them. A change that is a cause of
   several ranges is listed in full under each and names the others by where
   they start, as
-  badges on a line of their own inside its row ("Also affects 00:00:10:30"),
+  badges on a line of their own inside its row (an arrow and the timecode,
+  the tooltip saying "This change also affects 00:00:10:30"),
   which open it there; beside the row's text they would take its width.
 - **The rest of the list closes it.** The shared kinds (a role's gain, a
   composition's track order, a Motif's files) have one section above the

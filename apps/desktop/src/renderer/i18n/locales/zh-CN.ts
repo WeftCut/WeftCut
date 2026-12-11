@@ -1587,7 +1587,6 @@ const zhCN: Resources = {
       count_other: "{{count}} 项变更",
       more_one: " 等 {{count}} 项",
       more_other: " 等 {{count}} 项",
-      also: "也影响 {{at}}",
       also_hint: "此修改也影响了 {{at}}，点击跳转",
       also_label: "此修改也影响了这些位置",
       seen_on: "标为未确认",

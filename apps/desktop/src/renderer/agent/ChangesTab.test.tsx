@@ -432,7 +432,10 @@ describe('AgentPanel Changes tab', () => {
       // A line of its own inside the row, named by where that range starts.
       const also = within(late).getByRole('group', { name: 'This change also affects' })
       expect(also.closest('.agent-tack-row')).not.toBeNull()
-      fireEvent.click(within(also).getByRole('button', { name: 'Also affects 00:00:08:00' }))
+      const to = within(also).getByRole('button', { name: 'This change also affects 00:00:08:00. Click to go there' })
+      // Its face is where it goes; what it means is its tooltip's.
+      expect(to.textContent).toBe('00:00:08:00')
+      fireEvent.click(to)
       expect(useReviewFocus.getState()).toMatchObject({ focus: { kind: 'range', step: 'Layer:late' }, range: { t_start_us: 8 * S } })
       expect(toggle(1).getAttribute('aria-expanded')).toBe('true')
     })
