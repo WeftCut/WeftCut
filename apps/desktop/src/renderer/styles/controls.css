@@ -584,6 +584,7 @@
 }
 
 .screen-recording-preview {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -600,6 +601,24 @@
 .screen-recording-preview video {
   max-width: 100%;
   max-height: 100%;
+}
+
+/* Over the box's centre, out of the flow: the empty video beside it keeps its place. */
+.screen-recording-preview-loading {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(24 * var(--ui-px));
+  height: calc(24 * var(--ui-px));
+  margin: calc(-12 * var(--ui-px)) 0 0 calc(-12 * var(--ui-px));
+  border: 3px solid color-mix(in srgb, var(--muted-foreground) 25%, transparent);
+  border-top-color: var(--muted-foreground);
+  border-radius: 50%;
+  animation: screen-recording-spin 0.8s linear infinite;
+}
+
+@keyframes screen-recording-spin {
+  to { transform: rotate(360deg); }
 }
 
 /* Over `.new-project-row`'s column: the label sits before its input. */
@@ -652,7 +671,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .screen-recording-dot[data-state="recording"] {
+  .screen-recording-dot[data-state="recording"],
+  .screen-recording-preview-loading {
     animation: none;
   }
 }

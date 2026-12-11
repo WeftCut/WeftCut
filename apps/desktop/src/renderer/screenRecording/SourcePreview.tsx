@@ -7,6 +7,8 @@ const PREVIEW_CONSTRAINTS: MediaTrackConstraints = { height: { max: 360 }, frame
 const SETTLE_MS = 150;
 /// A capture that has shown nothing this long after it opened is said to have no preview.
 const FIRST_PICTURE_MS = 3000;
+/// A picture usually comes within this; the spinner shows only for a slower one, so a quick pick never flashes it.
+const SPINNER_DELAY_MS = 300;
 
 /// The picked source, live: a capture of that one source, opened when it is
 /// picked and closed when another is. Mounted per source (`key`), so each
@@ -16,12 +18,14 @@ export function SourcePreview({ sourceId, gate }: { sourceId: string; gate: RefO
   const { t } = useTranslation();
   const video = useRef<HTMLVideoElement>(null);
   const [shown, setShown] = useState<boolean | null>(null);
+  const [slow, setSlow] = useState(false);
 
   useEffect(() => {
     const element = video.current;
     let live = true;
     let stream: MediaStream | null = null;
     let late: number | undefined;
+    const spinner = window.setTimeout(() => setSlow(true), SPINNER_DELAY_MS);
     const open = async (): Promise<void> => {
       if (!live) return;
       try {
@@ -45,6 +49,7 @@ export function SourcePreview({ sourceId, gate }: { sourceId: string; gate: RefO
     return () => {
       live = false;
       window.clearTimeout(settle);
+      window.clearTimeout(spinner);
       window.clearTimeout(late);
       if (stream) for (const track of stream.getTracks()) track.stop();
       if (element) element.srcObject = null;
@@ -64,6 +69,9 @@ export function SourcePreview({ sourceId, gate }: { sourceId: string; gate: RefO
         hidden={shown === false}
         onPlaying={() => setShown(true)}
       />
+      {shown === null && slow && (
+        <span className="screen-recording-preview-loading" role="status" aria-label={t("screen_recording.preview_loading")} />
+      )}
       {shown === false && <span>{t("screen_recording.preview_none")}</span>}
     </>
   );

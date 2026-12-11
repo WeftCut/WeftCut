@@ -3700,6 +3700,8 @@ const enUS = {
     kind_displays: "Displays",
     kind_windows: "Windows",
     preview_none: "No preview",
+    // Read by screen readers while the picked source's live preview opens.
+    preview_loading: "Loading preview",
     name: "Name",
     // What an empty name becomes.
     name_placeholder: "Leave empty for the default name",

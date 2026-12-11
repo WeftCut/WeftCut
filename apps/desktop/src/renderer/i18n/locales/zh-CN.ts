@@ -3330,6 +3330,7 @@ const zhCN: Resources = {
     kind_displays: "显示器",
     kind_windows: "窗口",
     preview_none: "无预览",
+    preview_loading: "正在加载预览",
     name: "名称",
     name_placeholder: "未命名将使用默认名称",
     display_monitor: "显示器 {{number}}",
