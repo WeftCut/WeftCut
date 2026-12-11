@@ -385,26 +385,30 @@ describe('AgentPanel Changes tab', () => {
     const toggle = (i: number) => spots()[i]!.querySelector<HTMLButtonElement>('.agent-range-spot-toggle')!
     const inRange = () => rows().filter(r => r.dataset.inRange).map(r => r.dataset.changeId)
 
-    it('is closed until focused; open, it holds play, a tack and its neighbours over the rows of its causes', async () => {
+    it('is a card closed until focused, its actions in its row; open, it lists its causes', async () => {
       serve([pair, next])
       const scrolled: string[] = []
-      HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push(this.dataset.changeId ?? (this.hasAttribute('data-spot-open') ? 'spot' : '')) }
+      HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push(this.dataset.changeId ?? (this.classList.contains('agent-range-spot') ? 'spot' : '')) }
       try {
         render(<AgentPanel editor />)
         await flush()
-        expect(spots().map(e => e.querySelector('.agent-range-spot-index')!.textContent)).toEqual(['1', '2'])
-        // Closed: what it is and, in short, what made it.
+        expect(spots()).toHaveLength(2)
+        // Closed: what it is and, in short, what made it; no number.
         expect(toggle(0).getAttribute('aria-expanded')).toBe('false')
-        expect(toggle(0).textContent).toContain('Early clip, Late clip')
+        expect(toggle(0).textContent).toBe('Modified · 2.0 s00:00:01:00 · 2 changes · Early clip, Late clip')
         expect(inRange()).toEqual([])
+        // Its actions are the card's, as a tack's are: a new tack and watched.
+        const row = spots()[0]!.querySelector<HTMLElement>('.agent-tack-row')!
+        expect([...row.querySelectorAll(':scope > button:not(.agent-tack-main)')].map(b => b.getAttribute('aria-label')))
+          .toEqual(['Tack', 'Mark as watched (playing the range to its end marks it too)'])
         fireEvent.click(toggle(0))
         expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', step: null })
         expect(toggle(0).getAttribute('aria-expanded')).toBe('true')
+        expect(spots()[0]!.dataset.selected).toBe('true')
         expect(scrolled.at(-1)).toBe('spot')
         expect(inRange()).toEqual(['Layer:early', 'Layer:late'])
-        const bar = within(spots()[0]!).getByRole('group', { name: 'Changed range' })
-        expect(within(bar).getAllByRole('button').map(b => b.textContent || b.getAttribute('aria-label'))).toEqual([
-          'Play', 'Tack', 'Go to previous changed range (Alt+↑)', 'Go to next changed range (Alt+↓)'])
+        // Play and the neighbours are the bar's alone, above the list.
+        expect(within(spots()[0]!).queryByRole('group', { name: 'Changed range' })).toBeNull()
         // A row's press steps to it, keeping the range; Esc steps back, then lets go.
         const late = rows().find(r => r.dataset.changeId === 'Layer:late')!
         const button = within(late).getByRole('button', { name: /Late clip/ })
@@ -457,7 +461,6 @@ describe('AgentPanel Changes tab', () => {
       const tacks = spots()[0]!.querySelector<HTMLButtonElement>('.agent-range-spot-tacks')!
       expect([tacks.textContent, tacks.getAttribute('aria-label')]).toEqual(['1', '1 open tack here'])
       expect(spots()[1]!.querySelector('.agent-range-spot-tacks')).toBeNull()
-      fireEvent.click(toggle(0))
       fireEvent.click(within(spots()[0]!).getByRole('button', { name: 'Tack' }))
       expect(useTackComposeStore.getState()).toMatchObject({
         place: { compositionId: ROOT_ID, tUs: S, endTUs: 3 * S }, fromRange: { t_start_us: S, t_end_us: 3 * S } })

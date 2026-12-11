@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, MessageSquare, MessageSquarePlus, Play, SquareArrowOutUpRight, Undo2 } from 'lucide-react'
+import { Check, CheckCheck, MessageSquare, MessageSquarePlus, SquareArrowOutUpRight, Undo2 } from 'lucide-react'
 import { useProjectStore } from '../state/projectStore'
 import { AppIcon } from '@/components/AppIcon'
 import { approveAllChanges, markRangeSeen, revertAllChanges, setShowUser, useChangeWeights, useChangeWords, useReview, useReviewView } from './reviewStore'
@@ -13,12 +13,11 @@ import { useAgentActivity } from './activityStore'
 import { changeStats } from './changeStats'
 import { ChangeStatsBar } from './ChangeStatsBar'
 import { rangeKey, releaseFocus, selectRange, selectTack, setReviewFocus, setReviewHover, stepRangeTo, useReviewFocus } from './reviewFocus'
-import { ActionButton, RangeBar } from './RangeBar'
+import { RangeBar } from './RangeBar'
 import { useShownTimelineId } from '../state/compositionAnchorStore'
 import { formatTimecode } from '../frames'
 import type { Translate } from './changeWords'
 import { rangeLine } from './rangeWords'
-import { playChangedRange, walkChangedRange } from './rangeWalk'
 import { layoutRanges, tacksOver, type RangeSpot } from './rangeSpots'
 import { openTackComposeFromRange } from './tackCompose'
 
@@ -29,11 +28,12 @@ import { openTackComposeFromRange } from './tackCompose'
  *  The changed ranges of the timeline on screen (ADR 0169) are the list's
  *  rows (`rangeSpots.ts`), in time order, one open at a time: the focused
  *  one, an accordion over the single review focus, so a band pressed on the
- *  ruler opens its row and an open row washes its band. A range's head says
- *  what it is, where, how many changes make it, its open tacks and whether
- *  the user has watched it (main's mark, `reviewSeen.ts`). Open, it holds
- *  play, a tack about it (which carries its changes to the agent), the way to
- *  its neighbours, and the rows of its causes; a change that plays
+ *  ruler opens its row and an open row washes its band. A range is a card as
+ *  a tack is in the Tacks tab: what it is, where, how many changes make it,
+ *  then its actions — its open tacks, a new tack about it (which carries its
+ *  changes to the agent) and whether the user has watched it (main's mark,
+ *  `reviewSeen.ts`). Playing it and its neighbours are the bar's, above.
+ *  Open, it lists the rows of its causes; a change that plays
  *  differently in other ranges too is listed in full there as well and names
  *  them. A press on a row steps to it, keeping the range. The shared kinds (a
  *  role's gain, a composition's track order, a Motif) have one section
@@ -107,7 +107,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     const id = focus.kind === 'change' ? focus.id : focus.step
     const row = id !== null
       ? list.current?.querySelector<HTMLElement>(`[data-change-id="${CSS.escape(id)}"]`)
-      : list.current?.querySelector<HTMLElement>('[data-spot-open]')
+      : list.current?.querySelector<HTMLElement>('.agent-range-spot[data-selected]')
     row?.scrollIntoView?.({ block: 'nearest' })
   }, [focus])
   // A row unmounted under the pointer never hears it leave.
@@ -172,12 +172,13 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     const names = spot.rows.slice(0, 2).map(x => changeTitle(x.change, words))
     const more = spot.rows.length - names.length
     const gist = names.join(t('changes.detail.list_separator')) + (more > 0 ? t('changes.spot.more', { count: more }) : '')
-    return <section key={key} className={`agent-range-spot class-${r.class}`} data-spot-open={open || undefined} data-seen={seen || undefined}>
-      <div className="agent-range-spot-head">
-        <button type="button" className="agent-range-spot-toggle" aria-expanded={open}
+    // A card as a tack is in the Tacks tab: its actions at the end of its
+    // row, the open one filled as selected, its changes under it.
+    return <article key={key} className={`agent-tack agent-range-spot class-${r.class}`}
+      data-selected={open ? 'true' : undefined} data-seen={seen || undefined}>
+      <div className="agent-tack-row">
+        <button type="button" className="agent-tack-main agent-range-spot-toggle" aria-expanded={open}
           onClick={() => (open ? releaseFocus() : selectRange(r))}>
-          <AppIcon icon={open ? ChevronDown : ChevronRight} size="body" />
-          <span className="agent-range-spot-index">{spot.index}</span>
           <span className="agent-activity-copy"><span>{line}</span>
             <small>{[at, t('changes.spot.count', { count: spot.rows.length }), open ? null : gist].filter(Boolean).join(' · ')}</small></span>
         </button>
@@ -185,27 +186,17 @@ export function ChangesTab({ editor }: { editor: boolean }) {
           aria-label={t('changes.spot.tacks', { count: over.length })}
           title={[t('changes.spot.tacks', { count: over.length }), ...over.map(x => x.label)].join('\n')}
           onClick={() => selectTack(over[0]!.id)}><AppIcon icon={MessageSquare} size="body" />{over.length}</button>}
+        <button type="button" aria-label={t('changes.spot.tack')} title={t('changes.spot.tack_hint')}
+          onClick={() => openTackComposeFromRange(r)}><AppIcon icon={MessageSquarePlus} size="body" /></button>
         <button type="button" className="agent-range-spot-seen" aria-pressed={seen}
           aria-label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')} title={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')}
           onClick={() => void markRangeSeen(r, !seen)}><AppIcon icon={Check} size="body" /></button>
       </div>
-      {open && <>
-        <div className="agent-range-bar agent-range-spot-bar" role="group" aria-label={t('changes.range_bar.label')}>
-          <button type="button" className="agent-range-bar-play" onClick={() => { selectRange(r, null, false); playChangedRange() }}>
-            <AppIcon icon={Play} size="body" /><span>{t('changes.range_bar.play')}</span></button>
-          <button type="button" className="agent-range-bar-play" title={t('changes.spot.tack_hint')}
-            onClick={() => openTackComposeFromRange(r)}>
-            <AppIcon icon={MessageSquarePlus} size="body" /><span>{t('changes.spot.tack')}</span></button>
-          <span className="agent-range-bar-line" />
-          <span className="agent-range-bar-spots">
-            <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" disabled={spot.index === 1} onClick={() => walkChangedRange(-1)} />
-            <ActionButton icon={ChevronRight} action="seekNextChangedRange" disabled={spot.index === layout.spots.length} onClick={() => walkChangedRange(1)} />
-          </span>
-        </div>
+      {open && <div className="agent-range-spot-changes">
         {spot.rows.map(x => row(x, spot))}
         {spot.same > 0 && <p className="agent-range-spot-same" title={t('changes.spot.same_hint')}>{t('changes.spot.same', { count: spot.same })}</p>}
-      </>}
-    </section>
+      </div>}
+    </article>
   }
 
   const userCount = view?.user_count ?? 0
@@ -246,7 +237,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
         ? <div className="agent-empty"><p>{t(empty)}</p>{userNote}<p className="agent-empty-subtitle">{t('changes.retention')}</p></div>
         : <p className="agent-empty">{t(empty)}</p>)}
       {section('wide', t('changes.spot.wide_title'), layout.wide, t('changes.spot.wide_hint'))}
-      {layout.spots.length > 0 && <div className="agent-range-spots">{layout.spots.map(spotView)}</div>}
+      {layout.spots.length > 0 && <section className="agent-work-group agent-range-spots">{layout.spots.map(spotView)}</section>}
       {section('still', t('changes.spot.still_title'), layout.still, t('changes.spot.still_hint'))}
       {layout.elsewhere.map(g => section(`in-${g.compositionId ?? 'project'}`, heading(g.compositionId), g.rows))}
       {anything && userNote}

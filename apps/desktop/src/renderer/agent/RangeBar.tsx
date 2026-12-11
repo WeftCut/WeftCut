@@ -118,7 +118,7 @@ function useActionTitle(action: ActionId): string {
  *  name. Buttons stay focusable at an end (`aria-disabled`), so a keyboard
  *  walk through them never drops focus out of the panel, where Esc steps
  *  back and then lets go. */
-export function ActionButton({ icon, action, disabled, onClick }: { icon: LucideIcon; action: ActionId; disabled?: boolean; onClick: () => void }) {
+function ActionButton({ icon, action, disabled, onClick }: { icon: LucideIcon; action: ActionId; disabled?: boolean; onClick: () => void }) {
   return <BarButton icon={icon} label={useActionTitle(action)} disabled={disabled ?? false} onClick={onClick} />
 }
 

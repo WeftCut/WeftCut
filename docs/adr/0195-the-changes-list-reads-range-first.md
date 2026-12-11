@@ -28,13 +28,17 @@ Three more gaps showed when the ranges were made the list's rows:
 
 ## Decision
 
-- **A changed range is a row of the Changes list.** The ranges of the timeline
-  on screen are listed in time order, numbered. One is open at a time: the
-  focused one (ADR 0169's range focus), so a band pressed on the ruler opens
-  its row and an open row washes its band. A closed row says what the range is
-  (its line), where, how many changes make it, and the first of them by name.
-  The open row holds Play, Tack and the way to its neighbours, then the rows of
-  its changes; a press on one steps to it, Esc steps back and then lets go.
+- **A changed range is a card of the Changes list,** built as a tack's card is
+  in the Tacks tab: what the range is (its line), where, how many changes make
+  it and the first of them by name, then its actions at the end of the row —
+  its open tacks, a new tack, watched. The ranges of the timeline on screen
+  are listed in time order, unnumbered (the ruler and the bar place them). One
+  is open at a time: the focused one (ADR 0169's range focus), filled as
+  selected, so a band pressed on the ruler opens its card and an open card
+  washes its band. Open, it lists the rows of its changes; a press on one
+  steps to it, Esc steps back and then lets go. Play and the way to the
+  neighbours stay the bar's above the list, which plays the open range: one
+  control for one action.
 - **A row lists the range's causes, not every entity playing in it.** Main
   marks, per range, the listed layers that play in it the same on both sides
   (`ChangedRange.same_ids`), compared piece by piece with the comparison the
@@ -42,7 +46,7 @@ Three more gaps showed when the ranges were made the list's rows:
   are the range's own changes less those (`rangeCauses`); they are its rows,
   what a step walks and what the range outlines. A range keeps its own
   changes when every one plays the same (a range made by a shared kind alone).
-  The rest are counted under the open row ("2 more play through here
+  The rest are counted under the open card ("2 more play through here
   unchanged"). A change that is a cause of several ranges is listed in full
   under each and names the others ("Also #3"), which open it there.
 - **The rest of the list closes it.** The shared kinds (a role's gain, a
@@ -64,8 +68,8 @@ Three more gaps showed when the ranges were made the list's rows:
   baseline (approve all, a re-pin, a reset) drops them all. A mark moves the
   view's content revision but not its version, so a reader takes a view of the
   same version whose content revision is later.
-- **A tack opened from a range keeps the range's changes.** Tack in the open
-  row opens the new-tack card over the range (a cut point: the cut). The tack
+- **A tack opened from a range keeps the range's changes.** Tack on a range's
+  card opens the new-tack card over the range (a cut point: the cut). The tack
   it becomes keeps that range as it was then, and its causes as facts (entity
   key, class, details, a removed one's name, and whether only the user made
   it), on `project://tacks` as `review`. Main reads them from its own Review
