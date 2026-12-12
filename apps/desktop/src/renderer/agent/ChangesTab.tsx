@@ -263,17 +263,17 @@ export function ChangesTab({ editor }: { editor: boolean }) {
         : <p className="agent-empty">{t(empty)}</p>)}
       {section('wide', t('changes.spot.wide_title'), layout.wide, t('changes.spot.wide_hint'))}
       {layout.spots.map(spotView)}
-      {layout.still.length > 0 && <section className="agent-work-group agent-tack-group agent-change-still">
-        <div className="agent-tack-group-heading">
-          <AppTooltip side="bottom" label={t('changes.spot.still_hint')} render={<span className="agent-change-still-tip" />}>
-            <button type="button" className="agent-work-heading" aria-expanded={stillShown}
-              onClick={() => setStillOpen(!stillShown)}>
-              <AppIcon icon={stillShown ? ChevronDown : ChevronRight} size="title" />
-              <span><strong>{t('changes.spot.still_title')}</strong>
-                <small>{t('changes.group_count', { count: layout.still.filter(r => r.source === 'agent').length })}</small></span>
-            </button>
-          </AppTooltip>
-        </div>
+      {/* A kind of change like the sections around the ranges, not a range:
+          their heading, folded until asked for, since it holds little to review. */}
+      {layout.still.length > 0 && <section className="agent-work-group agent-change-group agent-change-still">
+        <AppTooltip side="bottom" label={t('changes.spot.still_hint')} render={<h3 className="agent-change-group-heading" />}>
+          <button type="button" className="agent-change-group-toggle" aria-expanded={stillShown}
+            onClick={() => setStillOpen(!stillShown)}>
+            <span>{t('changes.spot.still_title')}</span>
+            <small>{t('changes.group_count', { count: layout.still.filter(r => r.source === 'agent').length })}
+              <AppIcon icon={stillShown ? ChevronDown : ChevronRight} size="body" /></small>
+          </button>
+        </AppTooltip>
         {stillShown && layout.still.map(x => row(x, null))}
       </section>}
       {layout.elsewhere.map(g => section(`in-${g.compositionId ?? 'project'}`, heading(g.compositionId), g.rows))}

@@ -229,6 +229,12 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-change-group-heading { display: flex; align-items: baseline; justify-content: space-between; gap: calc(8 * var(--ui-px)); margin: 0; padding: calc(4 * var(--ui-px)) calc(7 * var(--ui-px)); font-size: var(--font-size-body); font-weight: 500; }
 .agent-change-group-heading > span { min-width: 0; overflow-wrap: anywhere; }
 .agent-change-group-heading > small { flex: none; }
+/* A section that folds ("No change in playback"): the heading itself is the
+   toggle, its chevron after the count. */
+.agent-change-group-heading > .agent-change-group-toggle { flex: 1; min-width: 0; display: flex; align-items: baseline; justify-content: space-between; gap: calc(8 * var(--ui-px)); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.agent-change-group-toggle > span { min-width: 0; overflow-wrap: anywhere; }
+.agent-change-group-toggle > small { flex: none; display: inline-flex; align-items: center; gap: calc(4 * var(--ui-px)); color: var(--muted-foreground); }
+.agent-change-group-toggle:hover > small { color: var(--foreground); }
 .agent-change { padding: calc(2 * var(--ui-px)) 0; }
 .agent-change + .agent-change { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
 .agent-change-copy { padding-block: calc(6 * var(--ui-px)); }
@@ -282,8 +288,6 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
    as a session is in the Tacks tab, one open at a time (the focused one), its
    changes as the group's rows. Its actions are icons at the heading's end. */
 .agent-range-spot .agent-tack-group-heading > .app-tooltip-trigger { flex: none; }
-.agent-change-still-tip { display: flex; flex: 1; min-width: 0; }
-.agent-change-still-tip > .agent-work-heading { flex: 1; min-width: 0; }
 .agent-range-spot .agent-tack-group-heading > .app-tooltip-trigger > button { padding: calc(5 * var(--ui-px)); color: var(--muted-foreground); }
 .agent-range-spot .agent-tack-group-heading .agent-range-spot-tacks { display: inline-flex; align-items: center; gap: calc(3 * var(--ui-px)); font-variant-numeric: tabular-nums; }
 .agent-range-spot .agent-tack-group-heading .agent-range-spot-seen[aria-pressed="true"] { color: var(--review-added); }
