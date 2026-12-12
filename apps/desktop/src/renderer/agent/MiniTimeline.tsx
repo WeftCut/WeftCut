@@ -5,7 +5,7 @@ import { formatTimecode } from "../frames";
 import type { MarkerSummary } from "../ipc";
 import type { TackView } from "../../shared/agent-activity";
 import type { ReviewRangeMark } from "./reviewHighlight";
-import { hitBand, rangeKey, type BandItem, type ReviewTarget } from "./reviewFocus";
+import { hitBand, namesRange, rangeKey, type BandItem, type ReviewTarget } from "./reviewFocus";
 import { tackCoverage } from "./tackModel";
 import { usePlayheadTimeUs } from "../state/playheadStore";
 import { usePointerGesture } from "../hooks/usePointerGesture";
@@ -246,13 +246,9 @@ export function MiniTimeline({
   const selectedSpan = tackSpan(focus);
   const hoverSpan = hover?.kind === "tack" && hover.id !== selectedSpan?.id ? tackSpan(hover) : null;
   // The focus's washes: the tack's range, the focused changed range, or
-  // each changed range the focused change plays in.
+  // each changed range the focused change makes differ.
   const marksOf = (item: ReviewTarget | null): readonly ReviewRangeMark[] =>
-    item?.kind === "range"
-      ? changes.filter((m) => rangeKey(m.range) === item.id)
-      : item?.kind === "change"
-        ? changes.filter((m) => m.range.change_ids.includes(item.id as never))
-        : [];
+    changes.filter((m) => namesRange(item, m.range));
   const focusMarks = marksOf(focus);
   const hoverMarks = marksOf(hover);
   const names = (b: ChangeBlock, marks: readonly ReviewRangeMark[]) => b.marks.some((m) => marks.includes(m));

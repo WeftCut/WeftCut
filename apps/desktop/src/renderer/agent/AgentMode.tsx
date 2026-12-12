@@ -22,7 +22,7 @@ import {
 import { MiniTimeline } from "./MiniTimeline";
 import { AgentPanel } from "./AgentPanel";
 import { useCompositionTacks } from "./tackModel";
-import { rangeKey, selectChange, selectRange, selectTack, useReviewFocus, type ReviewTarget } from "./reviewFocus";
+import { hoverRangeTarget, rangeKey, selectChange, selectRange, selectTack, useReviewFocus, type ReviewTarget } from "./reviewFocus";
 import type { ReviewRangeMark } from "./reviewHighlight";
 import { useCompositionChangeRanges, useRangeMarkLabel, useReviewConsumer } from "./reviewStore";
 import { Button } from "@/components/ui/button";
@@ -99,7 +99,8 @@ export const AgentMode = forwardRef(function AgentMode(
   const focusTarget: ReviewTarget | null = focus?.kind === "range"
     ? (focusedRange === null ? null : { kind: "range", id: focusedRange })
     : focus;
-  const hover = useReviewFocus((s) => s.hover);
+  const openRange = useReviewFocus((s) => (s.focus?.kind === "range" ? s.range : null));
+  const hover = hoverRangeTarget(useReviewFocus((s) => s.hover), openRange);
   // The mini timeline's change band is a review surface: keep the view fresh.
   useReviewConsumer();
   const changes = useCompositionChangeRanges(comp?.id ?? null);

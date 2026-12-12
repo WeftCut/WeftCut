@@ -12,7 +12,8 @@ import { JumpButton } from './JumpButton'
 import { useAgentActivity } from './activityStore'
 import { changeStats } from './changeStats'
 import { ChangeStatsBar } from './ChangeStatsBar'
-import { rangeKey, releaseFocus, selectRange, selectTack, setReviewFocus, setReviewHover, stepRangeTo, useReviewFocus } from './reviewFocus'
+import { rangeKey, releaseFocus, selectRange, selectTack, setReviewFocus, setReviewHover, stepRangeTo, useReviewFocus, type ReviewItem } from './reviewFocus'
+import type { ChangedRange, EntityKey } from '../../shared/review'
 import { RangeBar } from './RangeBar'
 import { AppTooltip, AppTooltipGroup } from '@/components/AppTooltip'
 import { useShownTimelineId } from '../state/compositionAnchorStore'
@@ -21,6 +22,11 @@ import type { Translate } from './changeWords'
 import { rangeLine } from './rangeWords'
 import { layoutRanges, tacksOver, type RangeSpot } from './rangeSpots'
 import { openTackComposeFromRange } from './tackCompose'
+
+/** A range under the pointer: its heading (`step` null), or a badge in the row
+ *  of change `step` naming it as another range that change makes differ. */
+const rangeHover = (range: ChangedRange, step: EntityKey | null): ReviewItem =>
+  ({ kind: 'range', source: 'review', id: rangeKey(range), range, step })
 
 /** The Changes tab of the shared agent panel (ADR 0115): what differs from the
  *  Review baseline because an agent touched it, read range first (ADR 0195);
@@ -59,8 +65,10 @@ import { openTackComposeFromRange } from './tackCompose'
  *  Each row describes one entity and identifies its work session. A row whose
  *  change the film shows less loudly than its class (`ReviewWeight`) says so
  *  at the end of its line, as its clip's tooltip does; a quiet one's badge
- *  steps back, in place. Hovering a row outlines its clips; nothing here
- *  seeks but play, the neighbours and Locate.
+ *  steps back, in place. A hover points at one thing: a row outlines its
+ *  clips (`hoverRangeTarget` says which bands it raises), a range's heading
+ *  raises that range's band, a badge naming another range raises that one.
+ *  Nothing here seeks but play, the neighbours and Locate.
  */
 export function ChangesTab({ editor }: { editor: boolean }) {
   const { t } = useTranslation()
@@ -118,7 +126,8 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   }, [focus])
   // A row unmounted under the pointer never hears it leave.
   useEffect(() => () => {
-    if (useReviewFocus.getState().hover?.kind === 'change') setReviewHover(null)
+    const hover = useReviewFocus.getState().hover
+    if (hover?.kind === 'change' || hover?.kind === 'range') setReviewHover(null)
   }, [])
 
   const locked = activity?.lock_reason != null
@@ -142,12 +151,13 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     const weight = changeWeight(c, weights)
     const note = weight === 'soft' || weight === 'quiet' ? t(`changes.weight_${weight}`) : null
     const also = spot?.also.get(c.id) ?? []
+    const hoverRow = () => setReviewHover({ kind: 'change', source: 'review', id: c.id })
     const others = layout.spots.filter(s => also.includes(s.index))
       .map(s => ({ index: s.index, range: s.range, at: fps ? formatTimecode(s.range.t_start_us, fps.num, fps.den) : rangeLine(s.range, tr) }))
     return <article key={`${spot?.index ?? 'x'}-${source}-${c.id}`} data-change-id={c.id} data-source={source} data-selected={focused ? 'true' : undefined}
       data-review-weight={weight ?? undefined} data-in-range={spot !== null || undefined}
       className={`agent-change class-${c.class} source-${source}`}
-      onMouseEnter={() => setReviewHover({ kind: 'change', source: 'review', id: c.id })} onMouseLeave={() => setReviewHover(null)}>
+      onMouseEnter={hoverRow} onMouseLeave={() => setReviewHover(null)}>
       <div className="agent-tack-row">
         <button type="button" className="agent-tack-main agent-change-main" aria-pressed={focused}
           onClick={() => spot !== null && rangeFocus !== null ? stepRangeTo(focused ? null : c.id) : setReviewFocus(focused ? null : { kind: 'change', source: 'review', id: c.id })}>
@@ -167,7 +177,8 @@ export function ChangesTab({ editor }: { editor: boolean }) {
             row, under its text, so the text keeps its width. */}
         {others.length > 0 && <div className="agent-change-also" role="group" aria-label={t('changes.spot.also_label')}>{others.map(o =>
           <AppTooltip key={o.index} side="bottom" label={t('changes.spot.also_hint', { at: o.at })}>
-            <button type="button" aria-label={t('changes.spot.also_hint', { at: o.at })} onClick={() => selectRange(o.range, c.id)}>
+            <button type="button" aria-label={t('changes.spot.also_hint', { at: o.at })} onClick={() => selectRange(o.range, c.id)}
+              onMouseEnter={() => setReviewHover(rangeHover(o.range, c.id))} onMouseLeave={hoverRow}>
               <AppIcon icon={ArrowUpRight} size="caption" />{o.at}</button></AppTooltip>)}</div>}
       </div>
     </article>
@@ -188,7 +199,8 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     // opens it, its actions at the end, its changes as the group's rows.
     return <section key={key} className={`agent-work-group agent-tack-group agent-range-spot class-${r.class}`}
       data-selected={open ? 'true' : undefined} data-seen={seen || undefined}>
-      <div className="agent-tack-group-heading">
+      <div className="agent-tack-group-heading"
+        onMouseEnter={() => setReviewHover(rangeHover(r, null))} onMouseLeave={() => setReviewHover(null)}>
         <button type="button" className="agent-work-heading agent-range-spot-toggle" aria-expanded={open}
           onClick={() => (open ? releaseFocus() : selectRange(r))}>
           <AppIcon icon={open ? ChevronDown : ChevronRight} size="title" />

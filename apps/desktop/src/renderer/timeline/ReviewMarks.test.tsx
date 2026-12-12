@@ -453,6 +453,37 @@ describe("Changed ranges on the ruler", () => {
     expect(useReviewFocus.getState().focus).toMatchObject({ kind: "range", id: rangeKey(ranged.ranges[1]!) });
   });
 
+  it("a change points at the ranges it makes differ, never at one it plays the same in", () => {
+    // "edited" causes the first and last; the middle one plays it the same,
+    // made by "moved".
+    const at = (start: number, patch: Partial<ChangedRange>): ChangedRange => ({
+      composition_id: ROOT_ID, class: "modified", t_start_us: start, t_end_us: start + S, before_start_us: start, before_end_us: start + S,
+      source: "review", change_ids: ["Layer:edited"], ...patch,
+    });
+    const [first, middle, last] = [at(S, {}), at(3 * S, { change_ids: ["Layer:edited", "Layer:moved"], same_ids: ["Layer:edited"] }), at(5 * S, {})];
+    useReview.getState().apply({ ...ranged, version: { ...ranged.version, revision: 4 }, content_revision: 4, ranges: [first!, middle!, last!] });
+    useAgentActivity.setState({ tab: "changes" });
+    const { container } = renderTimeline();
+    const flags = (key: "hovered" | "selected") => painted(container).map((r) => r.dataset[key] ?? null);
+
+    act(() => setReviewHover({ kind: "change", source: "review", id: "Layer:edited" }));
+    expect(flags("hovered")).toEqual(["true", null, "true"]);
+    // With its range open, a row of it raises no band: the range already
+    // washes, and its badges name the others.
+    act(() => setReviewFocus({ kind: "range", source: "review", id: rangeKey(first!), range: first!, step: null }));
+    expect(flags("hovered")).toEqual([null, null, null]);
+    // A badge raises the one range it names.
+    act(() => setReviewHover({ kind: "range", source: "review", id: rangeKey(last!), range: last!, step: "Layer:edited" }));
+    expect(flags("hovered")).toEqual([null, null, "true"]);
+
+    // Focused, it selects the same ranges, and only those show with the
+    // Changes switch off.
+    act(() => { setReviewHover(null); selectChange("Layer:edited"); });
+    expect(flags("selected")).toEqual(["true", null, "true"]);
+    act(() => useAgentActivity.setState({ changesShown: false }));
+    expect(flags("selected")).toEqual(["true", "true"]);
+  });
+
   it("marks a range out of sync by how it reads, its onset glyph only where it has room", () => {
     const sync = { class: "modified", source: "review", sync_offset_us: 2 * S, sound_lag_us: 2 * S, sound_role: "music" } as const;
     useReview.getState().apply({

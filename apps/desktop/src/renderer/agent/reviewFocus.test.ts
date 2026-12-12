@@ -6,7 +6,7 @@ import { useAgentActivity } from './activityStore'
 import type { AgentActivitySnapshot, AgentWorkSession } from '../../shared/agent-activity'
 import { resetReviewForTests, useReview } from './reviewStore'
 import {
-  EMPTY_FOCUS_PAINT, buildFocusPaint, escapeFocus, focusHiddenTrack, focusRevealScrollLeft, hitBand, orderSteps, rangeKey, rangeStepsIn, resolveRange, selectChange, selectRange, selectTack,
+  EMPTY_FOCUS_PAINT, buildFocusPaint, escapeFocus, focusHiddenTrack, focusRevealScrollLeft, hitBand, hoverRangeTarget, namesRange, orderSteps, rangeKey, rangeStepsIn, resolveRange, selectChange, selectRange, selectTack,
   setReviewFocus, setReviewHover, stepRangeTo, useFocusPaint, useReviewFocus,
   type FocusPaint,
 } from './reviewFocus'
@@ -109,6 +109,14 @@ describe('buildFocusPaint', () => {
       before_ranges: [{ composition_id: 'root', track_id: 'v1', t_start_us: 3 * S, t_end_us: 4 * S }] })
     const p = buildFocusPaint({ kind: 'change', source: 'review', id: 'Layer:m' }, null, [], of([moved]))
     expect(p.washes.some(w => w.historical)).toBe(false)
+  })
+
+  it('a hovered range outlines only the change whose badge named it', () => {
+    const r: ChangedRange = { composition_id: 'root', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, source: 'review', change_ids: ['Layer:a', 'Layer:b'] }
+    const item = (step: EntityKey | null) => ({ kind: 'range' as const, source: 'review' as const, id: rangeKey(r), range: r, step })
+    const heading = buildFocusPaint(null, item(null), [], of(changes))
+    expect([[...heading.layers], heading.washes, heading.spotlit.size]).toEqual([[], [], 0])
+    expect([...buildFocusPaint(null, item('Layer:a'), [], of(changes)).layers]).toEqual([['a', 'hover']])
   })
 
   it('focusing a removal never outlines neighbouring changed clips', () => {
@@ -454,6 +462,38 @@ describe('a changed range as the focus', () => {
     expect(focus()).toMatchObject({ kind: 'range', source: 'activity' })
     useAgentActivity.setState({ tab: 'tacks' })
     expect(focus()).toBeNull()
+  })
+})
+
+describe('the ranges an item points at', () => {
+  const R = (patch: Partial<ChangedRange> & Pick<ChangedRange, 'change_ids'>): ChangedRange => ({
+    composition_id: 'root', class: 'modified', t_start_us: S, t_end_us: 2 * S, before_start_us: S, before_end_us: 2 * S, source: 'review', ...patch,
+  })
+  // "a" is split further on: its left half plays here the same, "b" makes it differ.
+  const passed = R({ change_ids: ['Layer:a', 'Layer:b'], same_ids: ['Layer:a'] })
+  const made = R({ change_ids: ['Layer:a'], t_start_us: 4 * S, t_end_us: 5 * S })
+  const change = (id: string) => ({ kind: 'change' as const, id })
+
+  it('a change names the ranges it makes differ, never one it only plays in', () => {
+    expect([passed, made].map(r => namesRange(change('Layer:a'), r))).toEqual([false, true])
+    expect(namesRange(change('Layer:b'), passed)).toBe(true)
+  })
+  it('a shared kind names every range it plays in, as it makes each differ', () => {
+    const gain = 'AudioRole:music' as EntityKey
+    expect([R({ change_ids: ['Layer:a', gain] }), R({ change_ids: ['Layer:a'] })].map(r => namesRange(change(gain), r))).toEqual([true, false])
+  })
+  it('a range names itself by its key, a tack none', () => {
+    expect([made, passed].map(r => namesRange({ kind: 'range', id: rangeKey(made) }, r))).toEqual([true, false])
+    expect(namesRange({ kind: 'tack', id: 't' }, made)).toBe(false)
+    expect(namesRange(null, made)).toBe(false)
+  })
+  it('a hovered change of the open range points at none; any other hover stays', () => {
+    const row = { kind: 'change' as const, source: 'review' as const, id: 'Layer:a' }
+    expect(hoverRangeTarget(row, made)).toBeNull()
+    expect(hoverRangeTarget(row, passed)).toBe(row)
+    expect(hoverRangeTarget(row, null)).toBe(row)
+    const badge = { kind: 'range' as const, source: 'review' as const, id: rangeKey(made), range: made, step: 'Layer:a' as EntityKey }
+    expect(hoverRangeTarget(badge, made)).toBe(badge)
   })
 })
 

@@ -173,6 +173,14 @@ export function rangeCauses(r: Pick<ChangedRange, 'change_ids' | 'same_ids'>): r
   return causes.length > 0 ? causes : own
 }
 
+/** Whether change `id` makes range `r` play differently: a cause of it
+ *  (`rangeCauses`), or a shared kind playing in it, which makes every range it
+ *  plays in differ (ADR 0195). Not every change playing in it: the left half
+ *  of a clip split further on plays in ranges it makes no different. */
+export function rangeMadeBy(r: Pick<ChangedRange, 'change_ids' | 'same_ids'>, id: EntityKey): boolean {
+  return isSharedChange(id) ? r.change_ids.includes(id) : rangeCauses(r).includes(id)
+}
+
 /** The kind of entity a change describes. */
 export function changeKind(change: Pick<Change, 'id'>): EntityKind {
   return parseEntityKey(change.id).kind

@@ -80,6 +80,13 @@ Three more gaps showed when the ranges were made the list's rows:
   carry and which would read as a range of its own. The timeline still
   scrolls to it. A removed clip whose lane is gone keeps its footprint wash,
   having no ghost to show it.
+- **A hover points at one thing.** A change row under the pointer outlines
+  its clips and raises, on the ruler and the mini timeline, the bands of the
+  ranges it makes differ (`rangeMadeBy`: its causes, or every range a shared
+  kind plays in), never every range its clip plays across. With its range
+  open it raises none: that range already washes, and the badges name the
+  others. A badge under the pointer raises the one range it names, and a
+  range's heading its own band. A focused change selects the same ranges.
 - **A focused change shows itself in A/B Roll.** A change focused from the
   list (a row, or a step inside a range) unfolds the hidden lane its clip,
   ghost or old place sits on, as Locate's inline reveal does but selecting

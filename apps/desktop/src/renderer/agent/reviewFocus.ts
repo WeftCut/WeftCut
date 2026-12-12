@@ -26,7 +26,7 @@
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import type { TackView } from '../../shared/agent-activity'
-import { rangeCauses, rangeOwnChanges, type Change, type ChangedRange, type EntityKey, type ReviewView } from '../../shared/review'
+import { rangeCauses, rangeMadeBy, rangeOwnChanges, type Change, type ChangedRange, type EntityKey, type ReviewView } from '../../shared/review'
 import { useProjectStore } from '../state/projectStore'
 import { shownTimelineId, useCompositionAnchorStore } from '../state/compositionAnchorStore'
 import { useAgentActivity } from './activityStore'
@@ -60,7 +60,9 @@ interface ReviewFocusState {
    *  select, not per id. */
   focus: ReviewItem | null
   /** The row under the pointer: outlines its chip, mini mark and clips without
-   *  selecting anything. */
+   *  selecting anything. A range when the pointer is on a range's heading, or
+   *  on a badge naming another range a change makes differ (`step`: that
+   *  change). */
   hover: ReviewItem | null
   /** A focused range as the latest recompute has it; null for any other
    *  focus. Moves without replacing `focus`, so a commit never reads as a
@@ -156,6 +158,23 @@ export const releaseFocus = (): void => setReviewFocus(null)
 export function setReviewHover(item: ReviewItem | null): void {
   const next = item !== null && shown(item) ? item : null
   if (!sameItem(useReviewFocus.getState().hover, next)) useReviewFocus.setState({ hover: next })
+}
+
+/** Whether changed range `r` is one `item` points at on the ruler and the mini
+ *  timeline: a range by its key, a change by each range it makes play
+ *  differently (`rangeMadeBy`), never by every range it merely plays in. */
+export function namesRange(item: ReviewTarget | null, r: ChangedRange): boolean {
+  if (item?.kind === 'range') return item.id === rangeKey(r)
+  return item?.kind === 'change' && rangeMadeBy(r, item.id as EntityKey)
+}
+
+/** What the hover points at among the ranges, with `open` the focused range
+ *  (null: none). A change of the open range points at none: that range already
+ *  washes, and the row's badges name the others it makes differ, each raising
+ *  its own band under the pointer. */
+export function hoverRangeTarget(hover: ReviewItem | null, open: ChangedRange | null): ReviewTarget | null {
+  if (hover?.kind === 'change' && open !== null && rangeMadeBy(open, hover.id as EntityKey)) return null
+  return hover
 }
 
 /** Focus one tack and show it in the Tacks tab: switch to it, expand its
@@ -378,9 +397,12 @@ export function buildFocusPaint(
     const id = entityIdOf(c, 'Layer')
     if (id !== null) layers.set(id, mark)
   }
-  // The hover first, so the focus's own outline wins on a clip both name.
-  if (hover?.kind === 'change') {
-    const c = changeOf(hover)
+  // The hover first, so the focus's own outline wins on a clip both name. A
+  // hovered range outlines nothing but the change whose badge named it.
+  const hovered = hover?.kind === 'change' ? hover
+    : hover?.kind === 'range' && hover.step !== null ? { kind: 'change' as const, source: hover.source, id: hover.step } : null
+  if (hovered) {
+    const c = changeOf(hovered)
     if (c) outline(c, 'hover')
   }
   const spotlit = new Set<string>()
