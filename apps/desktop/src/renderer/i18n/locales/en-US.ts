@@ -1801,7 +1801,7 @@ const enUS = {
       still_hint: "Changes that change nothing that plays on this timeline: names, markers, the media pool, a clip moved without changing what plays",
     },
     approve_all: "Approve all",
-    approve_all_hint: "Make the project as it is now, your own changes included, the new review baseline. It clears this list and changes nothing in the project; approving can't be undone",
+    approve_all_hint: "Make the project as it is now, your own changes included, the new review baseline. It clears this list and changes nothing in the project; the list can't be brought back, but History can still take the project back",
     revert_all: "Revert all",
     revert_all_hint: "Restore the project to the review baseline, your own changes since included. Undo brings it all back.",
     revert_all_locked: "History is locked — unlock it to revert",

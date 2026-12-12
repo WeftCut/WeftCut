@@ -108,8 +108,10 @@ describe('AgentPanel Changes tab', () => {
     // No changed range here: the timeline's rows change no playback, then the Group's.
     const groups = [...document.querySelectorAll('.agent-change-group-heading > span, .agent-change-group-toggle > span')].map(e => e.textContent)
     expect(groups).toEqual(['No change in playback', 'Intro'])
-    // A section like the others, closed until asked for: it holds little to review.
-    expect(document.querySelector('.agent-change-still .agent-change-group-toggle')!.getAttribute('aria-expanded')).toBe('false')
+    // A section like the others, closed until asked for: it holds little to
+    // review, and no count, since nothing in it plays differently.
+    const still = document.querySelector('.agent-change-still .agent-change-group-toggle')!
+    expect([still.getAttribute('aria-expanded'), still.textContent]).toEqual(['false', 'No change in playback'])
     expect(rows().map(r => r.dataset.changeId)).toEqual(['Layer:inner'])
     openStill()
     expect(rows().map(r => r.dataset.changeId)).toEqual(['Layer:early', 'Layer:a', 'Layer:late', 'Layer:inner'])
@@ -367,8 +369,9 @@ describe('AgentPanel Changes tab', () => {
     await flush()
     openStill()
     const notes = () => Object.fromEntries(rows().map(r => [r.dataset.changeId, [r.dataset.reviewWeight, r.querySelector('.agent-change-weight')?.textContent ?? null]]))
-    // Closed ranges show no rows: only the one no range lists, which plays the same.
-    expect(notes()).toEqual({ 'Layer:a': ['quiet', ' · plays the same'] })
+    // Closed ranges show no rows: only the one no range lists, which plays the
+    // same — under a heading that says so, so its line does not repeat it.
+    expect(notes()).toEqual({ 'Layer:a': ['quiet', null] })
     act(() => selectRange(loud))
     expect(notes()).toMatchObject({ 'Layer:early': ['full', null], 'Layer:inner': ['full', null] })
     act(() => selectRange(sync))

@@ -64,7 +64,8 @@ const rangeHover = (range: ChangedRange, step: EntityKey | null): ReviewItem =>
  *
  *  Each row describes one entity and identifies its work session. A row whose
  *  change the film shows less loudly than its class (`ReviewWeight`) says so
- *  at the end of its line, as its clip's tooltip does; a quiet one's badge
+ *  at the end of its line, as its clip's tooltip does (a quiet one not under
+ *  "No change in playback", whose heading says it); a quiet one's badge
  *  steps back, in place. A hover points at one thing: a row outlines its
  *  clips (`hoverRangeTarget` says which bands it raises), a range's heading
  *  raises that range's band, a badge naming another range raises that one.
@@ -142,14 +143,15 @@ export function ChangesTab({ editor }: { editor: boolean }) {
 
   const tr = t as unknown as Translate
   const fps = shownId === null ? null : words.fps(shownId)
-  const row = (r: ChangeRow, spot: RangeSpot | null) => {
+  const row = (r: ChangeRow, spot: RangeSpot | null, still = false) => {
     const { change: c, source } = r
     const when = changePlace(c, words)
     const reason = source === 'agent' ? sessionReason(c, reasons) : null
     const locatable = editor && canLocate({ kind: 'change', change: c })
     const focused = selected === c.id
     const weight = changeWeight(c, weights)
-    const note = weight === 'soft' || weight === 'quiet' ? t(`changes.weight_${weight}`) : null
+    // Under "No change in playback" its heading already says a quiet one.
+    const note = weight === 'soft' || (weight === 'quiet' && !still) ? t(`changes.weight_${weight}`) : null
     const also = spot?.also.get(c.id) ?? []
     const hoverRow = () => setReviewHover({ kind: 'change', source: 'review', id: c.id })
     const others = layout.spots.filter(s => also.includes(s.index))
@@ -264,17 +266,16 @@ export function ChangesTab({ editor }: { editor: boolean }) {
       {section('wide', t('changes.spot.wide_title'), layout.wide, t('changes.spot.wide_hint'))}
       {layout.spots.map(spotView)}
       {/* A kind of change like the sections around the ranges, not a range:
-          their heading, folded until asked for, since it holds little to review. */}
+          their heading, stepped back and folded until asked for. Nothing in
+          it plays differently, so there is nothing to count for review. */}
       {layout.still.length > 0 && <section className="agent-work-group agent-change-group agent-change-still">
         <AppTooltip side="bottom" label={t('changes.spot.still_hint')} render={<h3 className="agent-change-group-heading" />}>
           <button type="button" className="agent-change-group-toggle" aria-expanded={stillShown}
             onClick={() => setStillOpen(!stillShown)}>
-            <span>{t('changes.spot.still_title')}</span>
-            <small>{t('changes.group_count', { count: layout.still.filter(r => r.source === 'agent').length })}
-              <AppIcon icon={stillShown ? ChevronDown : ChevronRight} size="body" /></small>
+            <AppIcon icon={stillShown ? ChevronDown : ChevronRight} size="body" /><span>{t('changes.spot.still_title')}</span>
           </button>
         </AppTooltip>
-        {stillShown && layout.still.map(x => row(x, null))}
+        {stillShown && layout.still.map(x => row(x, null, true))}
       </section>}
       {layout.elsewhere.map(g => section(`in-${g.compositionId ?? 'project'}`, heading(g.compositionId), g.rows))}
       {anything && userNote}
