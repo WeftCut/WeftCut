@@ -205,10 +205,10 @@ describe("Review focus on the editor timeline", () => {
     act(() => selectTack("t1"));
     // One column from the ruler down: the marker and Review rows too, not
     // only the tracks.
-    const rowOf = (w: HTMLElement) => w.closest<HTMLElement>('[data-testid="track-lane"], [data-testid="timeline-marker-lane"], [data-testid="timeline-review-lane"]')!;
+    const rowOf = (w: HTMLElement) => w.closest<HTMLElement>('[data-testid="track-lane"], [data-testid="timeline-marker-lane"], [data-testid="timeline-review-lane"], [data-testid="timeline-drop-strip"]')!;
     const name = (row: HTMLElement) => row.dataset.trackId ?? row.dataset.testid!;
     expect(washes(container).map((w) => [name(rowOf(w)), w.dataset.kind]).sort()).toEqual(
-      [["timeline-marker-lane", "tack"], ["timeline-review-lane", "tack"], ["track-1", "tack"], ["track-2", "tack"]]);
+      [["timeline-drop-strip", "tack"], ["timeline-marker-lane", "tack"], ["timeline-review-lane", "tack"], ["track-1", "tack"], ["track-2", "tack"]]);
     for (const w of washes(container).filter((x) => rowOf(x).dataset.trackId === undefined)) {
       // Under the markers and chips: first in its row, not raised.
       expect(rowOf(w).firstElementChild).toBe(w);
@@ -234,7 +234,7 @@ describe("Review focus on the editor timeline", () => {
     const { container } = renderTimeline();
     act(() => selectTack("t1"));
     // One line per row, and the ring on the clip it follows, before the switch.
-    expect(washes(container)).toHaveLength(4);
+    expect(washes(container)).toHaveLength(5);
     expect(washes(container).every((w) => w.dataset.point === "true" && w.style.width === "")).toBe(true);
     expect(outlines(container)).toEqual({ edited: "tack" });
     act(() => useAgentActivity.setState({ reviewOverlay: false }));

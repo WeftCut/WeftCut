@@ -34,6 +34,7 @@ import {
   useLayerDragForStrip,
 } from "./layerDragStore";
 import { AppIcon } from "@/components/AppIcon";
+import { ReviewFocusWash } from "./ReviewMarks";
 
 /// One ghost the strip draws for a clip whose destination is the lane this row
 /// spawns. Minted from the LIVE gesture while the pointer is here, and from the
@@ -425,6 +426,7 @@ export function DropStrip({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
+      <ReviewFocusWash compositionId={compositionId} pxPerSec={pxPerSec} under />
       {visibleDropPreview !== null && (
         <div
           data-testid="timeline-drop-strip-ghost"

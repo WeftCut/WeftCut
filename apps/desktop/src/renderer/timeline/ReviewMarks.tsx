@@ -247,10 +247,10 @@ export function ReviewGhosts({
 /// gone, its baseline footprint hatched in the removed hue — where it was, not
 /// what is there — as no ghost can show it.
 ///
-/// The marker and Review lanes draw it too (`under`), so a range reads as one
-/// column from the ruler down to the last track, not a band broken by the
-/// rows between. There it lies under the markers and chips, which stay as
-/// they are.
+/// The marker and Review lanes and the drop strip draw it too (`under`), so
+/// a range reads as one column from the ruler down to the last track, not a
+/// band broken by the rows between. There it lies under the markers, chips
+/// and drop preview, which stay as they are.
 export function ReviewFocusWash({
   compositionId,
   pxPerSec,
