@@ -16,7 +16,6 @@ import { locate } from "../agent/locate";
 import { useRulerScrollBlockPx } from "./TimelineRuler";
 import { groupLaneTacks, windowLaneTacks, type LaneTack, type LaneTackGroup } from "./rulerModel";
 import { useCloseOnAnchorMove } from "./contextMenuAnchor";
-import { ReviewFocusWash } from "./ReviewMarks";
 
 /// The Review lane (ADR 0115): the tacks agents left for the user, as chips in
 /// a row of their own between the marker lane and the drop strip.
@@ -162,7 +161,6 @@ export function ReviewLane({
         if (e.target === e.currentTarget) releaseFocus();
       }}
     >
-      <ReviewFocusWash compositionId={compositionId} pxPerSec={pxPerSec} under />
       {painted.map(({ group, title }) => {
         const style = { left: group.xPx, width: group.widthPx, top, height: REVIEW.chipHeight * scale };
         if (group.members.length === 1) {

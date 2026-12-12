@@ -41,7 +41,7 @@ import {
   mediaDropSnapAt,
   type MediaDropSnapSetup,
 } from "./mediaDrag";
-import { ReviewCuts, ReviewFocusWash, ReviewGhosts, ReviewWasFrames } from "./ReviewMarks";
+import { ReviewCuts, ReviewGhosts, ReviewWasFrames } from "./ReviewMarks";
 import { TrackHeightHandle } from "./TrackHeightHandle";
 
 export function TrackLane({
@@ -696,14 +696,8 @@ export function TrackLane({
         return blocks;
       })()}
       </div>
-      {/* The review focus's time range (ADR 0115), over the blocks: a clip
-          fills its lane but for a 4 px margin, so a wash beneath one showed
-          only as a sliver along its edges. Above a selected block (`z-[2]`,
-          earlier in the DOM), below a dragged one and the height handle
-          (`z-[3]`); paint only. */}
-      <ReviewFocusWash compositionId={compositionId} pxPerSec={pxPerSec} />
       {/* Cut marks (ADR 0115): where material was taken out, from the lane's
-          top edge — after the blocks and the wash, so one at a clip's edge is
+          top edge — after the blocks, so one at a clip's edge is
           never under the clip. They take the click alone. */}
       <ReviewCuts trackId={track.id} pxPerSec={pxPerSec} />
       <TrackHeightHandle part="lane" isResizing={isResizing} onPointerDown={onHeightDragStart} />

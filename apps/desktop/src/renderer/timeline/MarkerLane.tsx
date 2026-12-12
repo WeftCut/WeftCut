@@ -15,7 +15,6 @@ import {
 } from "../agent/reviewStore";
 import { framedWords } from "../agent/changeWords";
 import { selectChange, useReviewMarksRecede, useSpotlit, useSpotlitChanges } from "../agent/reviewFocus";
-import { ReviewFocusWash } from "./ReviewMarks";
 import { getCommand } from "../commands/registry";
 import { useMarkerDrag } from "./hooks/useMarkerDrag";
 import { MarkerContextMenu } from "./MarkerContextMenu";
@@ -545,7 +544,6 @@ export function MarkerLane({
             lane hold nothing: an empty wrapper would leave "painted
             transparently" and "not painted" indistinguishable. `inset-0` so its
             children share the lane's row coordinates. */}
-        <ReviewFocusWash compositionId={compositionId} pxPerSec={pxPerSec} under />
         <ReviewMarkerGhosts compositionId={compositionId} pxPerSec={pxPerSec} fpsNum={fpsNum} fpsDen={fpsDen} />
         {markerViews.length > 0 && (
           <div

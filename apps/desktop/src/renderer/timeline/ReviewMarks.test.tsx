@@ -18,6 +18,7 @@ import { mergeCuts } from "./ReviewMarks";
 import { uiPixels } from "../settings/layoutTheme";
 import { UI_METRICS } from "../settings/uiMetrics";
 import { rangeKey, selectChange, selectTack, setReviewFocus, setReviewHover, useReviewFocus } from "../agent/reviewFocus";
+import { DEFAULT_PX_PER_SEC, RULER_HEIGHT_PX, timeRangeBoxPx } from "./geometry";
 
 // The Review overlay's clip decorations (ADR 0115) are paint inside boxes that
 // already exist: turning them on must not move or size a clip or a lane, and
@@ -199,32 +200,20 @@ describe("Review focus on the editor timeline", () => {
   const washes = (c: HTMLElement) => q(c, '[data-testid="review-focus-wash"]');
   const outlines = (c: HTMLElement) => Object.fromEntries(q(c, '[data-testid="review-focus-outline"]').map((o) => [o.closest<HTMLElement>("[data-layer-id]")!.dataset.layerId, o.dataset.focus]));
 
-  it("a focused tack washes its range down every row, over the clips, under the marks, and rings the clip it follows", () => {
+  it("a focused tack washes its range as one column on the Time mark overlay, and rings the clip it follows", () => {
     const { container } = renderTimeline();
     const before = geometry(container);
     act(() => selectTack("t1"));
-    // One column from the ruler down: the marker and Review rows too, not
-    // only the tracks.
-    const rowOf = (w: HTMLElement) => w.closest<HTMLElement>('[data-testid="track-lane"], [data-testid="timeline-marker-lane"], [data-testid="timeline-review-lane"], [data-testid="timeline-drop-strip"]')!;
-    const name = (row: HTMLElement) => row.dataset.trackId ?? row.dataset.testid!;
-    expect(washes(container).map((w) => [name(rowOf(w)), w.dataset.kind]).sort()).toEqual(
-      [["timeline-drop-strip", "tack"], ["timeline-marker-lane", "tack"], ["timeline-review-lane", "tack"], ["track-1", "tack"], ["track-2", "tack"]]);
-    for (const w of washes(container).filter((x) => rowOf(x).dataset.trackId === undefined)) {
-      // Under the markers and chips: first in its row, not raised.
-      expect(rowOf(w).firstElementChild).toBe(w);
-      expect(w.className.split(/\s+/)).not.toContain("z-[2]");
-    }
-    const painted = washes(container).filter((w) => rowOf(w).dataset.trackId !== undefined);
-    for (const w of painted) {
-      expect(w.className.split(/\s+/)).toContain("pointer-events-none");
-      // Over the blocks: after them in its lane, raised above a selected one.
-      const lane = w.closest<HTMLElement>('[data-testid="track-lane"]')!;
-      for (const block of lane.querySelectorAll("[data-layer-id]")) {
-        expect(block.compareDocumentPosition(w) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      }
-      expect(w.className.split(/\s+/)).toContain("z-[2]");
-      expect(parseFloat(w.style.width)).toBeCloseTo(parseFloat(w.style.left));
-    }
+    // One box from the ruler's foot down, not a piece per row: the rows'
+    // pieces stepped against each other at their edges.
+    const [w, ...rest] = washes(container);
+    expect(rest).toHaveLength(0);
+    expect(w!.closest('[data-testid="timeline-time-mark-overlay"]')).not.toBeNull();
+    expect([w!.dataset.kind, w!.style.top]).toEqual(["tack", `${RULER_HEIGHT_PX}px`]);
+    expect(w!.className.split(/\s+/)).toContain("bottom-0");
+    // Placed as the Time marks are, on whole device pixels.
+    const box = timeRangeBoxPx(S, 2 * S, DEFAULT_PX_PER_SEC, window.devicePixelRatio || 1);
+    expect([parseFloat(w!.style.left), parseFloat(w!.style.width)]).toEqual([box.left, box.width]);
     expect(outlines(container)).toEqual({ edited: "tack" });
     expect(geometry(container)).toEqual(before);
   });
@@ -233,9 +222,9 @@ describe("Review focus on the editor timeline", () => {
     useAgentActivity.setState((s) => ({ snapshot: { ...s.snapshot!, tacks: [tack({ end_t_us: null })] } }));
     const { container } = renderTimeline();
     act(() => selectTack("t1"));
-    // One line per row, and the ring on the clip it follows, before the switch.
-    expect(washes(container)).toHaveLength(5);
-    expect(washes(container).every((w) => w.dataset.point === "true" && w.style.width === "")).toBe(true);
+    // One line down the timeline, and the ring on the clip it follows, before the switch.
+    expect(washes(container)).toHaveLength(1);
+    expect(washes(container)[0]!.dataset.point).toBe("true");
     expect(outlines(container)).toEqual({ edited: "tack" });
     act(() => useAgentActivity.setState({ reviewOverlay: false }));
     expect(washes(container)).toHaveLength(0);
@@ -317,15 +306,13 @@ describe("Review focus on the editor timeline", () => {
     expect(q(container, '[data-testid="review-ghost-edge"]')).toHaveLength(1);
   });
 
-  it("a removed clip's footprint washes no lane while its own lane shows its ghost; with that lane gone it washes them all", () => {
+  it("a removed clip's footprint washes nothing while its own lane shows its ghost; with that lane gone it washes the column", () => {
     const { container } = renderTimeline();
     act(() => selectChange("Layer:gone"));
-    const lanesWashed = () => q(container, '[data-testid="track-lane"]')
-      .filter((l) => l.querySelector('[data-testid="review-focus-wash"]')).map((l) => l.dataset.trackId);
-    expect(lanesWashed()).toEqual([]);
+    expect(washes(container)).toHaveLength(0);
     const gone = { ...view.unreviewed[4]!, before_ranges: [{ composition_id: ROOT_ID, track_id: "no-such-track", t_start_us: 3 * S, t_end_us: 4 * S }] };
     act(() => { useReview.getState().apply({ ...view, version: { ...view.version, revision: 3 }, unreviewed: [gone] }); });
-    expect(lanesWashed().sort()).toEqual(["track-1", "track-2"]);
+    expect(washes(container).map((w) => w.dataset.historical)).toEqual(["true"]);
   });
 
   it("under an activity's highlight a ghost says where the clip was before that call", () => {

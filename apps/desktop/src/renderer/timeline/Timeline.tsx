@@ -222,7 +222,7 @@ import {
   type TransitionUpdateArgs,
 } from "./transitions";
 import { TransitionChipMenu } from "./TransitionChipMenu";
-import { ReviewFocusExit } from "./ReviewMarks";
+import { ReviewFocusExit, ReviewFocusWash } from "./ReviewMarks";
 import { useAgentActivity } from "../agent/activityStore";
 import { useReviewConsumer } from "../agent/reviewStore";
 import { focusHiddenTrack, focusRevealScrollLeft, useFocusPaint } from "../agent/reviewFocus";
@@ -2131,9 +2131,11 @@ export const Timeline = memo(function Timeline({
             </div>
           </div>
           <TackDragOverlay compositionId={compositionId ?? rootCompositionId} headerColPx={headerColPx} {...tackPointer} />
-          {/* Paint order: a tack's range under the playhead, as a span it covers;
-              the transient marks over the playhead they may sit on. */}
+          {/* Paint order: the review focus's column and a tack's range under the
+              playhead, as spans it covers; the transient marks over the
+              playhead they may sit on. */}
           <TimeMarkOverlay>
+            <ReviewFocusWash compositionId={compositionId ?? rootCompositionId} pxPerSec={pxPerSec} />
             <TackMarks compositionId={compositionId ?? rootCompositionId} {...tackPointer} />
             <TimelinePlayhead compositionId={compositionId} anchorFrame={anchorFrame}
               pxPerSec={pxPerSec} fpsNum={fpsNum} fpsDen={fpsDen} visible={visible} />

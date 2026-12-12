@@ -29,7 +29,8 @@ import { changeLine, formatSeconds, framedWords } from "../agent/changeWords";
 import { getCommand } from "../commands/registry";
 import { uiPixels, useUiScale } from "../settings/layoutTheme";
 import { UI_METRICS } from "../settings/uiMetrics";
-import { layerSliceRect } from "./geometry";
+import { layerSliceRect, RULER_HEIGHT_PX, timeMarkBoxPx, timeRangeBoxPx } from "./geometry";
+import { useDevicePixelRatio } from "./hooks/useDprVersion";
 
 /// The Review overlay's marks on the editor timeline (ADR 0115). Each is an
 /// absolutely positioned, `pointer-events: none` paint layer inside a box that
@@ -236,31 +237,26 @@ export function ReviewGhosts({
   );
 }
 
-/// The review focus's time range, washed across one lane: a translucent band
-/// for a range, a thin line for a point. The lane renders it FIRST, so it lies
-/// over the lane's own background and under everything the lane draws — gap,
-/// ghosts, clips. Paint only: no pointer events, no box of its own in the
-/// flow, so the focus moving never reflows or re-hits anything. The tack hue
-/// for a tack, the neutral review-focus hue for a changed range (fainter as
-/// the context of a change stepped to inside it). A change washes nothing: it
+/// The review focus's time range as one column on the Time mark overlay
+/// (`TimeMarkOverlay`), from the ruler's foot down through the marker and
+/// Review rows to the last track: a translucent band for a range, a line for
+/// a point. One box on whole device pixels (`timeRangeBoxPx`), not a piece
+/// per row, so its edges never step between rows. Paint only, like every
+/// Time mark: the pointer goes through to what is under it. The tack hue for
+/// a tack, the neutral review-focus hue for a changed range (fainter as the
+/// context of a change stepped to inside it). A change washes nothing: it
 /// shows on its own clips. The one exception is a removed clip whose lane is
 /// gone, its baseline footprint hatched in the removed hue — where it was, not
 /// what is there — as no ghost can show it.
-///
-/// The marker and Review lanes and the drop strip draw it too (`under`), so
-/// a range reads as one column from the ruler down to the last track, not a
-/// band broken by the rows between. There it lies under the markers, chips
-/// and drop preview, which stay as they are.
 export function ReviewFocusWash({
   compositionId,
   pxPerSec,
-  under = false,
 }: {
   compositionId: string | null;
   pxPerSec: number;
-  under?: boolean;
 }) {
   const washes = useCompositionFocusWashes(compositionId);
+  const dpr = useDevicePixelRatio();
   if (washes.length === 0) return null;
   return (
     <>
@@ -275,10 +271,10 @@ export function ReviewFocusWash({
             data-historical={w.historical || undefined}
             data-context={w.context || undefined}
             aria-hidden="true"
-            className={`review-focus-wash pointer-events-none absolute inset-y-0 ${under ? "" : "z-[2]"}`}
+            className="review-focus-wash absolute bottom-0"
             style={{
-              left: (w.startUs / 1_000_000) * pxPerSec,
-              width: point ? undefined : ((w.endUs - w.startUs) / 1_000_000) * pxPerSec,
+              top: RULER_HEIGHT_PX,
+              ...(point ? timeMarkBoxPx(w.startUs, pxPerSec, dpr) : timeRangeBoxPx(w.startUs, w.endUs, pxPerSec, dpr)),
             }}
           />
         );

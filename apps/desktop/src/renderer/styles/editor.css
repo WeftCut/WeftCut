@@ -458,8 +458,6 @@
 }
 
 .review-focus-wash[data-point] {
-  width: 2px; /* fixed-px: time-axis line weight */
-  margin-left: -1px; /* fixed-px: centres the line on its frame */
   background: color-mix(in srgb, var(--review-focus-hue) 75%, transparent);
   box-shadow: none;
 }
