@@ -94,7 +94,9 @@ describe('AgentPanel Changes tab', () => {
     expect(groups).toEqual(['No change in playback', 'Intro'])
     expect(rows().map(r => r.dataset.changeId)).toEqual(['Layer:early', 'Layer:a', 'Layer:late', 'Layer:inner'])
     const [early, shift, late, inner] = rows()
-    expect(within(early!).getByText('Added')).toBeTruthy()
+    // The class is a sign on screen, its word kept for a screen reader.
+    expect(early!.querySelector('.agent-change-mark [aria-hidden]')!.textContent).toBe('+')
+    expect(within(early!).getByText('Added').className).toBe('sr-only')
     expect(within(early!).getByText('Early clip')).toBeTruthy()
     expect(within(shift!).getByText('Clip')).toBeTruthy()
     expect(shift!.textContent).toContain('Start 5.4 → 3.0 s')

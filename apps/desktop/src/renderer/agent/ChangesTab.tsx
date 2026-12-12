@@ -10,7 +10,7 @@ import { changePlace, changeTitle, describeChange } from './changeWords'
 import { canLocate, locate } from './locate'
 import { JumpButton } from './JumpButton'
 import { useAgentActivity } from './activityStore'
-import { changeStats } from './changeStats'
+import { CLASS_SIGN, changeStats } from './changeStats'
 import { ChangeStatsBar } from './ChangeStatsBar'
 import { rangeKey, releaseFocus, selectRange, selectTack, setReviewFocus, setReviewHover, stepRangeTo, useReviewFocus } from './reviewFocus'
 import { RangeBar } from './RangeBar'
@@ -146,7 +146,11 @@ export function ChangesTab({ editor }: { editor: boolean }) {
       <div className="agent-tack-row">
         <button type="button" className="agent-tack-main agent-change-main" aria-pressed={focused}
           onClick={() => spot !== null && rangeFocus !== null ? stepRangeTo(focused ? null : c.id) : setReviewFocus(focused ? null : { kind: 'change', source: 'review', id: c.id })}>
-          <span className={`agent-change-badge class-${c.class}`}>{t(`changes.class_${c.class}`)}</span>
+          {/* The class as the toolbar's sign, its word the tooltip's and a
+              screen reader's: a column of words took the row's width. */}
+          <AppTooltip label={t(`changes.class_${c.class}`)} render={<span className={`agent-change-mark class-${c.class}`} />}>
+            <span aria-hidden="true">{CLASS_SIGN[c.class]}</span><span className="sr-only">{t(`changes.class_${c.class}`)}</span>
+          </AppTooltip>
           <span className="agent-activity-copy agent-change-copy"><span>{changeTitle(c, words)}</span>
             <small title={when?.timecode}>{[describeChange(c, words), when?.text].filter(Boolean).join(' · ')}
               {note && <span className="agent-change-weight">{' · '}{note}</span>}</small>
