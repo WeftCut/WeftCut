@@ -24,9 +24,8 @@ import {
   Hand,
   Link,
   Link2Off,
-  Diff,
   Magnet,
-  MessageSquare,
+  MessageSquareMore,
   MousePointer2,
   Scissors,
   SquareDashed,
@@ -44,6 +43,7 @@ import type { LinkToggleState } from "../timeline/linkEligibility";
 import type { GroupState, UngroupState } from "../timeline/groupEligibility";
 import type { Tool } from "../state/toolStore";
 import { CanvasSnapIcon } from "./CanvasSnapIcon";
+import { ChangesShownIcon } from "./ChangesShownIcon";
 import { FollowPlayheadIcon } from "./FollowPlayheadIcon";
 import { ClearRangeIcon, MarkInIcon, MarkOutIcon } from "./MarkRangeIcon";
 import {
@@ -291,11 +291,12 @@ export const QUICK_ACTION_SECTIONS: readonly QuickActionSection[] = [
         // Beside the marker toggle: like it, these two say what the timeline
         // paints — the user's marks, then the review material. Here rather
         // than on the Review lane, which the Tacks switch removes, so the one
-        // place to turn it back on would be the place it took away. The glyph
-        // pairs with MessageSquarePlus (new tack) as Bookmark does with
-        // BookmarkPlus.
+        // place to turn it back on would be the place it took away. A bubble
+        // of the tacks' own family (MessageSquarePlus is a new tack), with the
+        // dots of a conversation: not the plain bubble, which the Changes
+        // list's per-range tack count already wears.
         id: "toggleTacksShown",
-        icon: MessageSquare,
+        icon: MessageSquareMore,
         active: (s) => s.tacksShown,
         hint: (s) =>
           s.tacksShown
@@ -303,9 +304,9 @@ export const QUICK_ACTION_SECTIONS: readonly QuickActionSection[] = [
             : "quick_actions.tacks_hidden_hint",
       },
       {
-        // The ± glyph says what the Changes tab's +/−/~ stats say.
+        // The ± the Changes tab's +/−/~ stats say, framed (`ChangesShownIcon`).
         id: "toggleChangesShown",
-        icon: Diff,
+        icon: ChangesShownIcon,
         active: (s) => s.changesShown,
         hint: (s) =>
           s.changesShown
