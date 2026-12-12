@@ -567,7 +567,8 @@ const enUS = {
     timeline_markers: "Timeline markers",
     safe_area_guides: "Safe-area guides",
     grid: "Grid",
-    review_overlay: "Tacks & changes",
+    tacks_shown: "Tacks",
+    changes_shown: "Changes",
     close_active_panel: "Close Active Panel",
     reset_workspace: "Reset Workspace",
     workspaces_heading: "Workspaces",
@@ -616,8 +617,14 @@ const enUS = {
     canvas_snap_off_hint: "Canvas snapping off. Click to enable.",
     grid_on_hint: "Grid on. Click to turn off.",
     grid_off_hint: "Grid off. Click to turn on.",
-    review_overlay_on_hint: "Showing agent tacks and unreviewed changes on the timeline. Click to hide.",
-    review_overlay_off_hint: "Agent tacks and unreviewed changes hidden. Click to show.",
+    tacks_shown_hint: "Showing tacks on the timeline. Click to hide.",
+    tacks_hidden_hint: "Tacks hidden. Click to show.",
+    // Both halves name the exception: a change selected in the Changes list
+    // shows whatever this switch says.
+    changes_shown_hint:
+      "Showing unreviewed changes on the timeline. Click to hide; what you select in the Changes list still shows.",
+    changes_hidden_hint:
+      "Unreviewed changes hidden. Click to show; what you select in the Changes list still shows.",
     follow_on_hint: "Timeline auto-scroll on. Click to disable.",
     follow_off_hint: "Timeline auto-scroll off. Click to enable.",
     safe_area_on_hint: "Showing safe-area guides. Click to hide.",
@@ -1023,7 +1030,8 @@ const enUS = {
     toggle_preview_grid: "Toggle grid",
     toggle_preview_snap: "Toggle canvas snapping",
     toggle_tail_snap: "Toggle clip snapping",
-    toggle_review_overlay: "Toggle tacks & changes",
+    toggle_tacks_shown: "Toggle tacks",
+    toggle_changes_shown: "Toggle changes",
     add_tack: "New tack…",
     // Prefixed, unlike the bare "Full" / "1/2" the Settings radio uses: these
     // labels also appear in the search palette, where a row reading just

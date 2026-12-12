@@ -27,7 +27,7 @@ import { useCloseOnAnchorMove } from "./contextMenuAnchor";
 ///
 /// A row in the ruler family like the marker lane: same row coordinates, same
 /// quantised scroll window, so a chip and the tick above its start are the same
-/// x. It EXISTS by `reviewLaneExists` — the overlay on and agent review
+/// x. It EXISTS by `reviewLaneExists` — the Tacks switch on and agent review
 /// material seen in this project opening — never by how many tacks are open,
 /// so an agent resolving or adding tacks mid-session cannot reflow the tracks.
 /// One row high, the marker lane's height, whatever it holds: tacks whose chips
@@ -47,10 +47,10 @@ const selectTack = (id: string) => {
   void getCommand("openAgentPanel")?.run();
 };
 
-/// The lane's sticky-header cell: what the row is. The Review overlay's switch
-/// is not here — turning it off removes this row, so it lives where it stays
+/// The lane's sticky-header cell: what the row is. The Tacks switch is not
+/// here — turning it off removes this row, so it lives where it stays
 /// reachable: the Quick Actions strip, the View menu and the palette
-/// (`toggleReviewOverlay`). Reads the same existence rule as the lane, for the same reason the marker
+/// (`toggleTacksShown`). Reads the same existence rule as the lane, for the same reason the marker
 /// lane's header does: a cell that outlived its row would slide every header
 /// below it out of line with its lane.
 export function ReviewLaneHeader() {

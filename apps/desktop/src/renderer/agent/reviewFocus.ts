@@ -485,20 +485,18 @@ useReview.subscribe((s, prev) => {
 })
 refreshFocusPaint()
 
-// ── Leaf reads (editor timeline, under the Review overlay) ────────────────────
-
-const useOverlay = () => useAgentActivity(s => s.reviewOverlay)
+// ── Leaf reads (editor timeline) ──────────────────────────────────────────────
+// Whatever the Tacks and Changes switches say: a focus was asked for, so it
+// always shows. The switches hide the standing marks only (`reviewStore.ts`).
 
 /** A clip's focus outline, or null. */
 export function useLayerFocusMark(layerId: string): FocusMark | null {
-  const overlay = useOverlay()
-  return useFocusPaint(s => (overlay ? s.layers.get(layerId) ?? null : null))
+  return useFocusPaint(s => s.layers.get(layerId) ?? null)
 }
 
 /** Whether review marks not of the focused change or range step back. */
 export function useReviewMarksRecede(): boolean {
-  const overlay = useOverlay()
-  return useFocusPaint(s => overlay && s.spotlit.size > 0)
+  return useFocusPaint(s => s.spotlit.size > 0)
 }
 
 /** The ghosts' outlines and whether the rest step back. */
@@ -510,44 +508,40 @@ export function useGhostFocus(): { ghosts: FocusPaint['ghosts']; recede: boolean
 /** The changes the focus names (`FocusPaint.spotlit`) — a mark of one of
  *  them does not step back. */
 export function useSpotlitChanges(): ReadonlySet<string> {
-  const overlay = useOverlay()
-  return useFocusPaint(s => (overlay ? s.spotlit : NO_IDS))
+  return useFocusPaint(s => s.spotlit)
 }
 
 /** Whether the focus names change `id`: one mark's read of the set above. */
 export function useSpotlit(id: string): boolean {
-  const overlay = useOverlay()
-  return useFocusPaint(s => overlay && s.spotlit.has(id))
+  return useFocusPaint(s => s.spotlit.has(id))
 }
 
 const NO_WAS: readonly FocusWas[] = []
 /** The focused move's old places on one track. */
 export function useTrackFocusWas(trackId: string): readonly FocusWas[] {
-  const overlay = useOverlay()
   const was = useFocusPaint(s => s.was)
   return useMemo(() => {
-    if (!overlay || was.length === 0) return NO_WAS
+    if (was.length === 0) return NO_WAS
     const mine = was.filter(w => w.trackId === trackId)
     return mine.length === 0 ? NO_WAS : mine
-  }, [overlay, was, trackId])
+  }, [was, trackId])
 }
 
 const NO_WASHES: readonly FocusWash[] = []
 /** The focus's washes on the lanes of a timeline. `compositionId` null names
  *  the root, as everywhere on the timeline. */
 export function useCompositionFocusWashes(compositionId: string | null): readonly FocusWash[] {
-  const overlay = useOverlay()
   const washes = useFocusPaint(s => s.washes)
   const resolved = useProjectStore(s => compositionId ?? s.summary?.root_id ?? null)
   const lanes = useProjectStore(s => (washes.some(w => w.trackId !== undefined) ? s.compositionIdByTrackId : null))
   return useMemo(() => {
-    if (!overlay || washes.length === 0 || resolved === null) return NO_WASHES
+    if (washes.length === 0 || resolved === null) return NO_WASHES
     // A removed clip whose lane survives is shown by its raised ghost there;
     // only once that lane is gone does its footprint wash every lane.
     const mine = washes.filter(w => w.compositionId === resolved &&
       (w.trackId === undefined || !lanes?.has(w.trackId)))
     return mine.length === 0 ? NO_WASHES : mine
-  }, [overlay, washes, resolved, lanes])
+  }, [washes, resolved, lanes])
 }
 
 // ── Reveal: scroll an editor timeline to the focus, never seeking ─────────────

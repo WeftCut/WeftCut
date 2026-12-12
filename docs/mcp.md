@@ -1529,7 +1529,7 @@ baseline place, labelled as such. The Changes tab reads range first: each
 changed range of the timeline on screen is a row holding the changes that
 make it play differently, which the user confirms, plays, and opens a
 tack from (the tack keeps them as `review`; ADR 0195). Tacks paint in their own Review lane under
-the marker lane while the Review overlay (*Tacks & changes*) is on and the
+the marker lane while the *Tacks* switch is on and the
 opening has had a session or a tack; overlapping chips collapse into a group
 chip.
 

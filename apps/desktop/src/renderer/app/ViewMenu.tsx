@@ -73,7 +73,8 @@ export function ViewMenu({
   const markersVisible = useMarkersVisible();
   const safeAreaGuides = useSafeAreaGuidesVisible();
   const gridEnabled = usePreviewGridEnabled();
-  const reviewOverlay = useAgentActivity((s) => s.reviewOverlay);
+  const tacksShown = useAgentActivity((s) => s.tacksShown);
+  const changesShown = useAgentActivity((s) => s.changesShown);
   // Reset is a Workspace op (restore the active profile's saved baseline) when
   // profiles are wired; before they load it falls back to the adapter's built-in
   // rebuild so recovery is never dead.
@@ -216,15 +217,21 @@ export function ViewMenu({
         label={t("view.grid", { defaultValue: "Grid" })}
         checked={gridEnabled}
       />
-      {/* The Review overlay (ADR 0115): agent review material painted on the
-          timeline — the Review lane of tack chips, unreviewed changes on the
-          clips (edges, removed-clip ghosts, Group badges). Runtime state of the agent
-          panel's store, like the material it shows; no binding. Last of the
-          display toggles: it shows agent material, not the user's project. */}
+      {/* The Tacks and Changes switches (ADR 0115): the Review lane of tack
+          chips, then the unreviewed changes' standing marks (clip edges,
+          removed-clip ghosts, cut marks, ruler ranges, Group badges, marker
+          rings). Runtime state of the agent panel's store, like the material
+          they show; no binding. Last of the display toggles: they show review
+          material, not the user's project. */}
       <CommandItem
-        commandId="toggleReviewOverlay"
-        label={t("view.review_overlay")}
-        checked={reviewOverlay}
+        commandId="toggleTacksShown"
+        label={t("view.tacks_shown")}
+        checked={tacksShown}
+      />
+      <CommandItem
+        commandId="toggleChangesShown"
+        label={t("view.changes_shown")}
+        checked={changesShown}
       />
       {/* The preview's view, with its own chrome. Fit only: the two stepping
           commands read as an errand from a menu, and the toolbar's zoom

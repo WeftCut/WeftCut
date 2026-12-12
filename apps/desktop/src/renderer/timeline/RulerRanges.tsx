@@ -4,7 +4,7 @@ import { useComposition } from "../state/projectStore";
 import { rangeKey, selectRange, useReviewFocus } from "../agent/reviewFocus";
 import { useCompositionChangeRanges, useRangeMarkLabel } from "../agent/reviewStore";
 import type { ReviewRangeMark } from "../agent/reviewHighlight";
-import { useReviewLaneExists } from "../agent/tackModel";
+import { useAgentActivity } from "../agent/activityStore";
 import { uiScaled, useUiScale } from "../settings/layoutTheme";
 import { rangeSync } from "../../shared/review";
 
@@ -19,9 +19,10 @@ const SYNC_GLYPH_MIN_PX = 14;
 /// closed up — the cut mark's shape on the track lanes below.
 ///
 /// On the ruler because a range is a stretch of the film's clock, not an item
-/// beside the tacks: the Review lane stays the agent's notes. It shows while
-/// the Review lane exists (`reviewLaneExists`), so turning the overlay off
-/// takes both.
+/// beside the tacks: the Review lane stays the agent's notes, and has its own
+/// switch. The ranges follow the Changes switch (`changesShown`) — but the
+/// focused range, or the one holding the focused change, shows with it off:
+/// it was asked for.
 ///
 /// The ruler is the sole scrub surface and stays one: a press here scrubs as
 /// it would on the bare ruler, so a range never takes the place the user
@@ -48,16 +49,17 @@ export function RulerRanges({
   onScrub: (event: React.PointerEvent) => void;
   onContextMenu: (event: React.MouseEvent) => void;
 }) {
-  const exists = useReviewLaneExists();
+  const shown = useAgentActivity((s) => s.changesShown);
   const resolvedId = useComposition(compositionId)?.id ?? null;
-  const ranges = useCompositionChangeRanges(exists ? resolvedId : null);
+  const all = useCompositionChangeRanges(resolvedId);
   const label = useRangeMarkLabel();
   const focused = useReviewFocus((s) => (s.focus?.kind === "change" ? s.focus.id : null));
   const focusedRange = useReviewFocus((s) => (s.focus?.kind === "range" && s.range !== null ? rangeKey(s.range) : null));
   const hovered = useReviewFocus((s) => (s.hover?.kind === "change" ? s.hover.id : null));
   useUiScale(); // the ⇄'s room
-  if (ranges.length === 0) return null;
   const plays = (m: ReviewRangeMark, id: string | null) => id !== null && m.range.change_ids.includes(id as never);
+  const ranges = shown ? all : all.filter((m) => rangeKey(m.range) === focusedRange || plays(m, focused));
+  if (ranges.length === 0) return null;
   return (
     <div className="pointer-events-none absolute inset-0 z-[4] overflow-hidden">
       {ranges.map((m) => {

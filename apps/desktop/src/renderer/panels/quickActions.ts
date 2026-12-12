@@ -24,9 +24,10 @@ import {
   Hand,
   Link,
   Link2Off,
+  Diff,
   Magnet,
+  MessageSquare,
   MousePointer2,
-  ScanEye,
   Scissors,
   SquareDashed,
   SquareSplitHorizontal,
@@ -89,9 +90,13 @@ export interface QuickActionState {
   /// so the strip takes no project-store subscription and the hint stays
   /// two-state.
   markersVisible: boolean;
-  /// Whether the Review overlay is on (ADR 0115): agent review material on
-  /// the timeline. Runtime state of the agent panel's store, not a setting.
-  reviewOverlay: boolean;
+  /// The Tacks switch: whether the timeline has its Review lane of tack chips.
+  /// Runtime state of the agent panel's store, not a setting; so is
+  /// `changesShown`.
+  tacksShown: boolean;
+  /// The Changes switch: whether the timeline paints the unreviewed changes'
+  /// standing marks. A focused change paints regardless, so the hint says so.
+  changesShown: boolean;
   /// Clip snapping — the magnet (`tail_snap_enabled`).
   snapEnabled: boolean;
   /// Canvas snapping (`preview_snap_enabled`): frame, layers and grid lines.
@@ -283,17 +288,29 @@ export const QUICK_ACTION_SECTIONS: readonly QuickActionSection[] = [
             : "quick_actions.markers_hidden_hint",
       },
       {
-        // Beside the marker toggle: both say what the timeline's rows above
-        // the tracks paint — the user's marks, the agent's review material.
-        // Here rather than on the Review lane, which the switch removes, so
-        // the one place to turn it back on would be the place it took away.
-        id: "toggleReviewOverlay",
-        icon: ScanEye,
-        active: (s) => s.reviewOverlay,
+        // Beside the marker toggle: like it, these two say what the timeline
+        // paints — the user's marks, then the review material. Here rather
+        // than on the Review lane, which the Tacks switch removes, so the one
+        // place to turn it back on would be the place it took away. The glyph
+        // pairs with MessageSquarePlus (new tack) as Bookmark does with
+        // BookmarkPlus.
+        id: "toggleTacksShown",
+        icon: MessageSquare,
+        active: (s) => s.tacksShown,
         hint: (s) =>
-          s.reviewOverlay
-            ? "quick_actions.review_overlay_on_hint"
-            : "quick_actions.review_overlay_off_hint",
+          s.tacksShown
+            ? "quick_actions.tacks_shown_hint"
+            : "quick_actions.tacks_hidden_hint",
+      },
+      {
+        // The ± glyph says what the Changes tab's +/−/~ stats say.
+        id: "toggleChangesShown",
+        icon: Diff,
+        active: (s) => s.changesShown,
+        hint: (s) =>
+          s.changesShown
+            ? "quick_actions.changes_shown_hint"
+            : "quick_actions.changes_hidden_hint",
       },
       {
         // Auto-scroll. A lane with the playhead standing in it, drawn in

@@ -41,7 +41,7 @@ describe('tack model', () => {
     expect(tackUnplacedReason(tack({ outdated: true }))).toBeNull()
   })
 
-  it('holds the Review lane on the overlay and any review material, never on the open count', () => {
+  it('holds the Review lane on the Tacks switch and any review material, never on the open count', () => {
     const session = { id: 's' } as AgentWorkSession
     expect(reviewLaneExists(true, null)).toBe(false)
     expect(reviewLaneExists(true, { sessions: [], tacks: [] })).toBe(false)

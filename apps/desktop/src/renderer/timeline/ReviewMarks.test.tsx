@@ -20,7 +20,7 @@ import { UI_METRICS } from "../settings/uiMetrics";
 import { rangeKey, selectChange, selectTack, setReviewFocus, setReviewHover, useReviewFocus } from "../agent/reviewFocus";
 import { DEFAULT_PX_PER_SEC, RULER_HEIGHT_PX } from "./geometry";
 
-// The Review overlay's clip decorations (ADR 0115) are paint inside boxes that
+// The changes' clip decorations (ADR 0115) are paint inside boxes that
 // already exist: turning them on must not move or size a clip or a lane, and
 // must not take a press from the clip under them.
 
@@ -71,7 +71,7 @@ function renderTimeline() {
   );
 }
 const q = (c: HTMLElement, sel: string) => [...c.querySelectorAll<HTMLElement>(sel)];
-/** Every clip block's and lane's box, as the overlay must leave them. */
+/** Every clip block's and lane's box, as the decorations must leave them. */
 const geometry = (c: HTMLElement) => ({
   blocks: q(c, "[data-layer-id]").map((b) => [b.dataset.layerId, b.style.left, b.style.top, b.style.width, b.style.height, b.className]),
   lanes: q(c, '[data-testid="track-lane"]').map((l) => [l.dataset.trackId, l.style.height, l.className]),
@@ -85,12 +85,12 @@ beforeEach(() => {
     root: { tracks: [track, other], duration_us: 10 * S },
     groups: [compositionFixture({ id: "grp", duration_us: 2 * S })],
   }));
-  useAgentActivity.setState({ reviewOverlay: true });
+  useAgentActivity.setState({ tacksShown: true, changesShown: true });
   useReview.getState().apply(view);
 });
 afterEach(() => { cleanup(); resetReviewForTests(); });
 
-describe("Review overlay clip decorations", () => {
+describe("Review clip decorations", () => {
   it("marks added and modified clips — a move or a translation is a modification — ghosts the removed one on its surviving track, badges the Group", () => {
     const { container } = renderTimeline();
     const marks = Object.fromEntries(q(container, '[data-testid="review-clip-mark"]').map((m) => [m.closest<HTMLElement>("[data-layer-id]")!.dataset.layerId, m.dataset.reviewMark]));
@@ -127,9 +127,15 @@ describe("Review overlay clip decorations", () => {
     // A ghost takes the click (it focuses its change) and nothing else — see
     // "a ghost click focuses its change".
     for (const p of paints) if (p.dataset.testid !== "review-ghost") expect(p.className.split(/\s+/)).toContain("pointer-events-none");
-    act(() => useAgentActivity.setState({ reviewOverlay: false }));
+    act(() => useAgentActivity.setState({ changesShown: false }));
     expect(q(container, '[data-testid="review-clip-mark"], [data-testid="review-ghost"], [data-testid="review-group-badge"]')).toHaveLength(0);
     expect(geometry(container)).toEqual(decorated);
+    // A change focused from the list shows anyway: asked for, not standing.
+    act(() => selectChange("Layer:edited"));
+    expect(q(container, '[data-testid="review-clip-mark"]').map((m) => m.closest<HTMLElement>("[data-layer-id]")!.dataset.layerId)).toEqual(["edited"]);
+    act(() => selectChange("Layer:gone"));
+    expect(q(container, '[data-testid="review-ghost"]').map((g) => g.dataset.changeId)).toEqual(["Layer:gone"]);
+    expect(q(container, '[data-testid="review-clip-mark"]')).toHaveLength(0);
   });
 
   it("a press on a decorated clip still selects that clip", () => {
@@ -218,7 +224,7 @@ describe("Review focus on the editor timeline", () => {
     expect(geometry(container)).toEqual(before);
   });
 
-  it("a point tack is a line; the overlay switched off takes wash and ring with it", () => {
+  it("a point tack is a line, and the switches off leave a focused one's line and ring", () => {
     useAgentActivity.setState((s) => ({ snapshot: { ...s.snapshot!, tacks: [tack({ end_t_us: null })] } }));
     const { container } = renderTimeline();
     act(() => selectTack("t1"));
@@ -226,9 +232,10 @@ describe("Review focus on the editor timeline", () => {
     expect(washes(container)).toHaveLength(1);
     expect(washes(container)[0]!.dataset.point).toBe("true");
     expect(outlines(container)).toEqual({ edited: "tack" });
-    act(() => useAgentActivity.setState({ reviewOverlay: false }));
-    expect(washes(container)).toHaveLength(0);
-    expect(q(container, '[data-testid="review-focus-outline"]')).toHaveLength(0);
+    // Both switches off: a focus was asked for, so its line and ring stay.
+    act(() => useAgentActivity.setState({ tacksShown: false, changesShown: false }));
+    expect(washes(container)).toHaveLength(1);
+    expect(outlines(container)).toEqual({ edited: "tack" });
   });
 
   it("a focused change rings its clips and washes no stretch of the clock; the other marks step back", () => {
@@ -401,7 +408,7 @@ describe("Changed ranges on the ruler", () => {
   });
   const painted = (c: HTMLElement) => q(c, '[data-testid="timeline-ruler-range"]');
 
-  it("paints on the ruler row, not in the Review lane, and goes with the overlay", () => {
+  it("paints on the ruler row, not in the Review lane, and follows the Changes switch, not the Tacks one", () => {
     const { container } = renderTimeline();
     const ranges = painted(container);
     expect(ranges.map((r) => [r.dataset.changeClass, r.dataset.cut ?? null])).toEqual([["modified", null], ["removed", "true"]]);
@@ -409,8 +416,13 @@ describe("Changed ranges on the ruler", () => {
     for (const r of ranges) expect(lane.contains(r)).toBe(false);
     const ruler = container.querySelector('[data-testid="timeline-ruler"]')!;
     expect(ranges[0]!.parentElement!.parentElement).toBe(ruler.parentElement);
-    act(() => useAgentActivity.setState({ reviewOverlay: false }));
+    act(() => useAgentActivity.setState({ tacksShown: false }));
+    expect(painted(container)).toHaveLength(2);
+    act(() => useAgentActivity.setState({ tacksShown: true, changesShown: false }));
     expect(painted(container)).toHaveLength(0);
+    // The focused range shows with it off, alone.
+    act(() => selectChange("Layer:gone"));
+    expect(painted(container).map((r) => r.dataset.changeClass)).toEqual(["removed"]);
   });
 
   it("a press on a range scrubs as the bare ruler does and focuses nothing; a double press focuses the range", () => {
@@ -492,10 +504,10 @@ describe("Pure change marks", () => {
     act(() => selectChange('Layer:gone'));
     expect(cuts()).toHaveLength(2);
     expect(cuts().every(m => m.dataset.recede === 'true')).toBe(true);
-    act(() => useAgentActivity.setState({ reviewOverlay: false }));
+    act(() => useAgentActivity.setState({ changesShown: false }));
     expect(cuts()).toHaveLength(0);
     expect(geometry(container)).toEqual(before);
-    act(() => useAgentActivity.setState({ reviewOverlay: true }));
+    act(() => useAgentActivity.setState({ changesShown: true }));
     expect(cuts()).toHaveLength(2);
     act(() => { useReview.getState().apply({ ...view, version: { ...view.version, revision: 3 }, unreviewed: [] }); });
     expect(cuts()).toHaveLength(0);

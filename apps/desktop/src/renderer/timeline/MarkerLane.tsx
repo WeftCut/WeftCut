@@ -279,10 +279,11 @@ const MarkerGlyph = memo(function MarkerGlyph({
 /// marker wears a thin ring in its class hue around its glyph, the clip
 /// edge's colour without touching the author's own; a removed one leaves a
 /// faded trace at its baseline place (`ReviewMarkerGhosts`). Both under the
-/// Review overlay switch, both stepping back while another change is focused.
+/// Changes switch unless their own change is focused, both stepping back while
+/// another change is.
 function ReviewMarkerRing({ view }: { view: LaneMarker }) {
-  const mark = useMarkerReviewMark(view.id);
   const focused = useSpotlit(entityKey('Marker', view.id));
+  const mark = useMarkerReviewMark(view.id, focused);
   const recede = useReviewMarksRecede() && !focused;
   if (mark === null) return null;
   const width = view.shape === "region" ? view.widthPx : L_WIDTH_PX;
@@ -325,8 +326,8 @@ function ReviewMarkerGhosts({
   const { t } = useTranslation();
   const scale = useUiScale();
   const ownId = useComposition(compositionId)?.id ?? null;
-  const ghosts = useCompositionMarkerGhosts(ownId);
   const spotlit = useSpotlitChanges();
+  const ghosts = useCompositionMarkerGhosts(ownId, spotlit);
   const recedeAll = useReviewMarksRecede();
   const words = useChangeWords({ active: false });
   if (ghosts.length === 0) return null;

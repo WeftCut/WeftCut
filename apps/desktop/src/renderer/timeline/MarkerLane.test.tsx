@@ -1019,7 +1019,7 @@ describe("review marks on the marker lane (ADR 0116)", () => {
 
   beforeEach(() => {
     resetReviewForTests();
-    useAgentActivity.setState({ reviewOverlay: true });
+    useAgentActivity.setState({ changesShown: true });
    
 useReviewFocus.setState({ focus: null, hover: null });
     seed([point({ label: "Intro" }), region({ id: "region-1", t_us: 3_000_000, end_t_us: 3_500_000 })]);
@@ -1054,8 +1054,12 @@ useReviewFocus.setState({ focus: null, hover: null });
     expect(ghosts(container)[0]!.dataset.recede).toBeUndefined();
     act(() => setReviewFocus({ kind: "change", source: "review", id: "Marker:point-1" }));
     expect(rings(container)[0]!.dataset.recede).toBeUndefined();
-    act(() => useAgentActivity.setState({ reviewOverlay: false }));
-    expect(rings(container)).toHaveLength(0);
+    // The Changes switch off: the focused marker keeps its ring, as asked
+    // for; the rest go, the removed one's trace too.
+    act(() => useAgentActivity.setState({ changesShown: false }));
+    expect(rings(container).map((r) => r.dataset.markerId)).toEqual(["point-1"]);
     expect(ghosts(container)).toHaveLength(0);
+    act(() => setReviewFocus(null));
+    expect(rings(container)).toHaveLength(0);
   });
 });

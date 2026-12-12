@@ -17,7 +17,7 @@ import { ReviewLane, ReviewLaneHeader } from "./ReviewLane";
 import { selectTack, setReviewHover, useReviewFocus } from "../agent/reviewFocus";
 
 // The Review lane (ADR 0115): tacks as chips in a row of their own under the
-// marker lane. It exists by the overlay and the opening's review material,
+// marker lane. It exists by the Tacks switch and the opening's review material,
 // never by the open-tack count, and its one row never follows its contents.
 
 const PX_PER_SEC = 100;
@@ -37,7 +37,7 @@ function seed(tacks: TackView[], sessions: AgentWorkSession[] = []) {
   useProjectStore.getState().apply(summaryFixture({ root: { markers: [marker], duration_us: 10_000_000 } }));
   useAgentActivity.setState({
     snapshot: { workspace_id: "w", revision: 1, session: null, sessions, activities: [], evicted: 0, lock_reason: null, checkpoints: [], tacks },
-    ready: true, tab: "activity", reviewOverlay: true, expanded: {},
+    ready: true, tab: "activity", tacksShown: true, changesShown: true, expanded: {},
   });
   useReviewFocus.setState({ focus: null, hover: null });
 }
@@ -67,7 +67,7 @@ describe("Review lane", () => {
     expect(chips(container).map((b) => b.closest('[data-testid="timeline-review-lane"]'))).toEqual([lane]);
     expect(q(container, "timeline-marker-lane")!.querySelector('[data-testid="timeline-tack"]')).toBeNull();
     expect(q(container, "timeline-marker-lane")!.compareDocumentPosition(lane) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // Neither header carries the overlay switch: it lives where it outlasts the
+    // Neither header carries the Tacks switch: it lives where it outlasts the
     // row it removes (Quick Actions, the View menu, the palette).
     for (const header of ["timeline-marker-lane-header", "timeline-review-lane-header"]) {
       expect(q(container, header)!.querySelector("button, input, [role=switch], [role=checkbox]")).toBeNull();
@@ -104,13 +104,15 @@ describe("Review lane", () => {
     }
   });
 
-  it("the overlay command turns the row off and back on", () => {
+  it("the Tacks switch turns the row off and back on; the Changes switch leaves it", () => {
     seed([tack()]);
     const { container } = renderRows();
-    act(() => useAgentActivity.setState({ reviewOverlay: false }));
+    act(() => useAgentActivity.setState({ changesShown: false }));
+    expect(chips(container)).toHaveLength(1);
+    act(() => useAgentActivity.setState({ tacksShown: false }));
     expect(q(container, "timeline-review-lane")).toBeNull();
     expect(q(container, "timeline-review-lane-header")).toBeNull();
-    act(() => useAgentActivity.setState({ reviewOverlay: true }));
+    act(() => useAgentActivity.setState({ tacksShown: true }));
     expect(chips(container)).toHaveLength(1);
   });
 

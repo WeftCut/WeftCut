@@ -217,11 +217,13 @@ const SELF_CONTAINED_COMMAND_IDS = [
   // the magnet's home in every NLE is a toolbar button, which is exactly what
   // being a no-binding command makes resolvable (`quickActions.ts`).
   "toggleTailSnap",
-  // The Review overlay (ADR 0115): the Review lane and the unreviewed-change
-  // marks on clips. Runtime state of the agent panel's store, like the material
-  // it shows. A no-binding command for the strip button and the palette — never
-  // a switch on the lane itself, which a switched-off overlay has removed.
-  "toggleReviewOverlay",
+  // The Tacks and Changes switches (ADR 0115): the Review lane of tack chips,
+  // and the unreviewed changes' standing marks on the timeline. Runtime state
+  // of the agent panel's store, like the material they show. No-binding
+  // commands for the strip buttons and the palette — never a switch on the
+  // lane itself, which a switched-off Tacks has removed.
+  "toggleTacksShown",
+  "toggleChangesShown",
   // The user's own tack (ADR 0185): a located request for the agents, at the
   // marked range or the playhead. No binding for the key-budget reason above;
   // the ruler menu, the Tacks tab and the palette are its homes.
@@ -264,7 +266,8 @@ const SELF_CONTAINED_LABEL_KEYS: Record<SelfContainedCommandId, string> = {
   centerHorizontally: "actions.center_horizontally",
   centerVertically: "actions.center_vertically",
   toggleTailSnap: "actions.toggle_tail_snap",
-  toggleReviewOverlay: "actions.toggle_review_overlay",
+  toggleTacksShown: "actions.toggle_tacks_shown",
+  toggleChangesShown: "actions.toggle_changes_shown",
   addTack: "actions.add_tack",
   setPlaybackResolutionFull: "actions.playback_resolution_full",
   setPlaybackResolutionHalf: "actions.playback_resolution_half",
@@ -628,9 +631,13 @@ export function buildAppCommands(
       run: () => void toggleTailSnap(),
       checked: () => tailSnapEnabled(),
     },
-    toggleReviewOverlay: {
-      run: () => useAgentActivity.setState((s) => ({ reviewOverlay: !s.reviewOverlay })),
-      checked: () => useAgentActivity.getState().reviewOverlay,
+    toggleTacksShown: {
+      run: () => useAgentActivity.setState((s) => ({ tacksShown: !s.tacksShown })),
+      checked: () => useAgentActivity.getState().tacksShown,
+    },
+    toggleChangesShown: {
+      run: () => useAgentActivity.setState((s) => ({ changesShown: !s.changesShown })),
+      checked: () => useAgentActivity.getState().changesShown,
     },
     addTack: {
       run: openTackCompose,

@@ -32,10 +32,10 @@ import { UI_METRICS } from "../settings/uiMetrics";
 import { layerSliceRect, RULER_HEIGHT_PX, timeMarkBoxPx, timeMarkLeftPx } from "./geometry";
 import { useDevicePixelRatio } from "./hooks/useDprVersion";
 
-/// The Review overlay's marks on the editor timeline (ADR 0115). Each is an
-/// absolutely positioned, `pointer-events: none` paint layer inside a box that
-/// already exists — the clip block or the track lane — so turning the overlay
-/// on or off moves nothing, sizes nothing and catches no press: every click,
+/// The review marks on the editor timeline (ADR 0115). Each is an absolutely
+/// positioned, `pointer-events: none` paint layer inside a box that already
+/// exists — the clip block or the track lane — so the Changes switch turning
+/// them on or off moves nothing, sizes nothing and catches no press: every click,
 /// drag, trim and context menu still lands on the clip or lane under it.
 ///
 /// What they paint comes from `reviewStore`'s highlight reads, the seam a
@@ -50,9 +50,10 @@ import { useDevicePixelRatio } from "./hooks/useDprVersion";
 /// film difference its change plays in (`ReviewWeight`, `.review-clip-mark`).
 export function ReviewClipMarkLayer({ layerId }: { layerId: string }) {
   const { t } = useTranslation();
-  const mark = useLayerReviewMark(layerId);
-  const weight = useLayerReviewWeight(layerId);
   const focus = useLayerFocusMark(layerId);
+  // Its change focused, its mark paints with the Changes switch off too.
+  const mark = useLayerReviewMark(layerId, focus === "change");
+  const weight = useLayerReviewWeight(layerId, focus === "change");
   // While a change or range is focused every clip it does not name dims
   // (`ReviewFocusExit` ends it).
   const dim = useReviewMarksRecede() && focus !== "change";
@@ -98,8 +99,9 @@ export function ReviewClipMarkLayer({ layerId }: { layerId: string }) {
 /// nothing of a publication from here.
 export function useLayerReviewTitle(layerId: string | null): string | null {
   const { t } = useTranslation();
-  const change = useLayerReviewChange(layerId);
-  const weight = useLayerReviewWeight(layerId);
+  const focused = useLayerFocusMark(layerId ?? "") === "change";
+  const change = useLayerReviewChange(layerId, focused);
+  const weight = useLayerReviewWeight(layerId, focused);
   const words = useChangeWords({ active: change !== null });
   return useMemo(() => {
     if (change === null || change.class === "removed") return null;
@@ -173,7 +175,7 @@ export function ReviewGhosts({
   fpsNum: number;
   fpsDen: number;
 }) {
-  const ghosts = useTrackReviewGhosts(trackId);
+  const ghosts = useTrackReviewGhosts(trackId, useSpotlitChanges());
   const focus = useGhostFocus();
   const words = useChangeWords({ active: false });
   if (ghosts.length === 0) return null;
@@ -394,11 +396,11 @@ export function mergeCuts(
 /// it as background.
 export function ReviewCuts({ trackId, pxPerSec }: { trackId: string; pxPerSec: number }) {
   useUiScale();
-  const cuts = useTrackReviewCuts(trackId);
+  const spotlit = useSpotlitChanges();
+  const cuts = useTrackReviewCuts(trackId, spotlit);
   const changes = useHighlightedChanges();
   const words = useChangeWords({ active: cuts.length > 0 });
   const recede = useReviewMarksRecede();
-  const spotlit = useSpotlitChanges();
   if (cuts.length === 0) return null;
   const metrics = UI_METRICS.timeline.review.cutMark;
   const [width, height] = [uiPixels(metrics.width), uiPixels(metrics.height)];

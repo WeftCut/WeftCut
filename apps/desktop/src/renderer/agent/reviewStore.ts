@@ -1,8 +1,8 @@
 // The renderer's copy of the Review view (spec `.scratch/agent-review/spec.md`
 // Part B; ADR 0115): unreviewed changes, the user's own, and the Group layers
 // containing either. Main computes it lazily, so the renderer reads it only
-// while a review surface is mounted — the Changes tab, the editor timeline under
-// the Review overlay, the agent view's mini timeline, the notification center's
+// while a review surface is mounted — the Changes tab, the editor timeline with
+// the Changes switch on, the agent view's mini timeline, the notification center's
 // review row.
 //
 // One owner: consumers `acquireReview()` (or `useReviewView()`); the first one
@@ -235,19 +235,25 @@ const NO_CUTS: readonly ReviewCut[] = []
 const NO_MARKER_GHOSTS: readonly ReviewMarkerGhost[] = []
 const NO_RANGES: readonly ReviewRangeMark[] = []
 
-/** The editor timeline paints review marks only under the Review overlay. */
-const useOverlay = () => useAgentActivity(s => s.reviewOverlay)
+/** Whether the editor timeline paints the changes' standing marks: the
+ *  Changes switch. A mark of a change the focus names paints whatever the
+ *  switch says — it was asked for — and its caller says which those are
+ *  (`focused`, `spotlit`): the focus is `reviewFocus.ts`'s, which reads this
+ *  store, so this one cannot read it back. */
+const useChangesShown = () => useAgentActivity(s => s.changesShown)
+const NO_SPOTLIT: ReadonlySet<string> = new Set()
 
-/** A clip's review mark on the editor timeline, or null. */
-export function useLayerReviewMark(layerId: string): ReviewClipMark | null {
-  const overlay = useOverlay()
-  return useReview(s => (overlay ? selectHighlight(s).layers.get(layerId) ?? null : null))
+/** A clip's review mark on the editor timeline, or null. `focused`: its
+ *  change is focused, so it paints with the Changes switch off. */
+export function useLayerReviewMark(layerId: string, focused = false): ReviewClipMark | null {
+  const shown = useChangesShown() || focused
+  return useReview(s => (shown ? selectHighlight(s).layers.get(layerId) ?? null : null))
 }
 
 /** How loud a clip's review mark is (`ReviewWeight`), or null unmarked. */
-export function useLayerReviewWeight(layerId: string | null): ReviewWeight | null {
-  const overlay = useOverlay()
-  return useReview(s => (overlay && layerId !== null ? selectHighlight(s).layerWeights.get(layerId) ?? null : null))
+export function useLayerReviewWeight(layerId: string | null, focused = false): ReviewWeight | null {
+  const shown = useChangesShown() || focused
+  return useReview(s => (shown && layerId !== null ? selectHighlight(s).layerWeights.get(layerId) ?? null : null))
 }
 
 /** Each change of the Review view by the weight its ranges give it
@@ -259,10 +265,10 @@ export function useChangeWeights(): ReadonlyMap<string, Exclude<ReviewWeight, 'q
 
 /** The change that marks a clip on the editor timeline, or null — what its
  *  tooltip words. Null `layerId` (a duplicate's in-flight clone) reads none. */
-export function useLayerReviewChange(layerId: string | null): Change | null {
-  const overlay = useOverlay()
+export function useLayerReviewChange(layerId: string | null, focused = false): Change | null {
+  const shown = useChangesShown() || focused
   return useReview(s => {
-    if (!overlay || layerId === null) return null
+    if (!shown || layerId === null) return null
     const h = selectHighlight(s)
     const id = h.layerChanges.get(layerId)
     return id === undefined ? null : h.changes.get(id) ?? null
@@ -276,8 +282,8 @@ export function useHighlightedChanges(): ReadonlyMap<string, Change> {
 
 /** How many highlighted changes a Group clip contains (0: no badge). */
 export function useGroupReviewCount(layerId: string): number {
-  const overlay = useOverlay()
-  return useReview(s => (overlay ? selectHighlight(s).groups.get(layerId) ?? 0 : 0))
+  const shown = useChangesShown()
+  return useReview(s => (shown ? selectHighlight(s).groups.get(layerId) ?? 0 : 0))
 }
 
 /** Whether the timelines show a selected activity's own changes rather than
@@ -311,14 +317,14 @@ export function useRangeMarkLabel(): (mark: ReviewRangeMark) => string {
  *  where that track is empty now (a lift). Where other material closed up
  *  over the place, the ruler's cut point and the list say it instead
  *  (ADR 0169) — a box there would name the clip now in it as removed. */
-export function useTrackReviewGhosts(trackId: string): readonly ReviewGhost[] {
-  const overlay = useOverlay()
+export function useTrackReviewGhosts(trackId: string, spotlit: ReadonlySet<string> = NO_SPOTLIT): readonly ReviewGhost[] {
+  const shown = useChangesShown()
   const ghosts = useReview(s => selectHighlight(s).ghosts)
   const mine = useMemo(() => {
-    if (!overlay || ghosts.length === 0) return NO_GHOSTS
-    const on = ghosts.filter(g => g.trackId === trackId)
+    if ((!shown && spotlit.size === 0) || ghosts.length === 0) return NO_GHOSTS
+    const on = ghosts.filter(g => g.trackId === trackId && (shown || spotlit.has(g.changeId)))
     return on.length === 0 ? NO_GHOSTS : on
-  }, [overlay, ghosts, trackId])
+  }, [shown, spotlit, ghosts, trackId])
   const layers = useProjectStore(s => (mine.length === 0 ? null : trackLayers(s.summary, trackId)))
   return useMemo(() => {
     if (mine.length === 0 || layers === null) return mine
@@ -335,31 +341,31 @@ function trackLayers(summary: ReturnType<typeof useProjectStore.getState>['summa
 }
 
 /** A marker's review mark on the editor's marker lane, or null. */
-export function useMarkerReviewMark(markerId: string): ReviewClipMark | null {
-  const overlay = useOverlay()
-  return useReview(s => (overlay ? selectHighlight(s).markers.get(markerId) ?? null : null))
+export function useMarkerReviewMark(markerId: string, focused = false): ReviewClipMark | null {
+  const shown = useChangesShown() || focused
+  return useReview(s => (shown ? selectHighlight(s).markers.get(markerId) ?? null : null))
 }
 
 /** Removed markers to leave a trace of on one composition's marker lane. */
-export function useCompositionMarkerGhosts(compositionId: string | null): readonly ReviewMarkerGhost[] {
-  const overlay = useOverlay()
+export function useCompositionMarkerGhosts(compositionId: string | null, spotlit: ReadonlySet<string> = NO_SPOTLIT): readonly ReviewMarkerGhost[] {
+  const shown = useChangesShown()
   const ghosts = useReview(s => selectHighlight(s).markerGhosts)
   return useMemo(() => {
-    if (!overlay || compositionId === null || ghosts.length === 0) return NO_MARKER_GHOSTS
-    const mine = ghosts.filter(g => g.compositionId === compositionId)
+    if ((!shown && spotlit.size === 0) || compositionId === null || ghosts.length === 0) return NO_MARKER_GHOSTS
+    const mine = ghosts.filter(g => g.compositionId === compositionId && (shown || spotlit.has(g.changeId)))
     return mine.length === 0 ? NO_MARKER_GHOSTS : mine
-  }, [overlay, ghosts, compositionId])
+  }, [shown, spotlit, ghosts, compositionId])
 }
 
 /** Trim cut marks on the clip's current lane, in time order. */
-export function useTrackReviewCuts(trackId: string): readonly ReviewCut[] {
-  const overlay = useOverlay()
+export function useTrackReviewCuts(trackId: string, spotlit: ReadonlySet<string> = NO_SPOTLIT): readonly ReviewCut[] {
+  const shown = useChangesShown()
   const cuts = useReview(s => selectHighlight(s).cuts)
   return useMemo(() => {
-    if (!overlay || cuts.length === 0) return NO_CUTS
-    const mine = cuts.filter(c => c.trackId === trackId)
+    if ((!shown && spotlit.size === 0) || cuts.length === 0) return NO_CUTS
+    const mine = cuts.filter(c => c.trackId === trackId && (shown || spotlit.has(c.changeId)))
     return mine.length === 0 ? NO_CUTS : mine.sort((a, b) => a.tUs - b.tUs)
-  }, [overlay, cuts, trackId])
+  }, [shown, spotlit, cuts, trackId])
 }
 
 /** Changed ranges on one composition as the review bands paint them: the
@@ -378,7 +384,8 @@ export const rangesShowUser = (s: Pick<ReviewState, 'showUser' | 'activity'>): b
   s.showUser || s.activity?.status === 'ready'
 
 /** Changed ranges on one composition — the review bands. Not gated by the
- *  overlay: the agent view has no overlay switch. */
+ *  Changes switch: the agent view has none, and the editor's ruler applies it
+ *  itself, past the focused range (`RulerRanges`). */
 export function useCompositionChangeRanges(compositionId: string | null): readonly ReviewRangeMark[] {
   const ranges = useReview(s => selectHighlight(s).ranges)
   const showUser = useReview(rangesShowUser)
@@ -439,8 +446,8 @@ export function revertAllChanges(): Promise<boolean> {
 // Selecting an activity row (expanding it) shows what that call did; the
 // selection follows the agent panel's state: expanding another row replaces it
 // (a row without history ops clears it), collapsing the row, switching tabs or
-// a project change clears it. The editor timeline still paints only under the
-// Review overlay; the agent view's mini timeline always does.
+// a project change clears it. The editor timeline still paints it only with the
+// Changes switch on; the agent view's mini timeline always does.
 
 /** Bumped on every selection change; a reply for an older one is dropped. */
 let activityToken = 0

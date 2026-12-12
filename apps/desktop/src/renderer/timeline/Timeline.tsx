@@ -306,11 +306,13 @@ export const Timeline = memo(function Timeline({
 }: TimelineProps) {
   const { t } = useTranslation();
   useUiScale(); // header column and row heights follow the layout theme
-  // The Review overlay's clip marks and ghosts read the Review view; a visible
-  // timeline under the overlay keeps it fresh (ADR 0115: computed only while a
-  // review surface shows). The leaves read their own slice of it.
-  const reviewOverlay = useAgentActivity((s) => s.reviewOverlay);
-  useReviewConsumer(visible && reviewOverlay);
+  // The changes' clip marks, ghosts and ruler ranges read the Review view; a
+  // visible timeline with the Changes switch on keeps it fresh (ADR 0115:
+  // computed only while a review surface shows). With it off, a focus still
+  // paints from the view the Changes tab that holds it keeps fresh. The
+  // leaves read their own slice of it.
+  const changesShown = useAgentActivity((s) => s.changesShown);
+  useReviewConsumer(visible && changesShown);
   const headerColPx = headerColumnPx();
   // Right-click context-menu state. `null` when closed; otherwise
   // anchors the menu at the cursor and stores the target layer id.

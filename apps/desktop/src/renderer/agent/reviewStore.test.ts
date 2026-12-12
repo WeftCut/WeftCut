@@ -329,7 +329,7 @@ describe('activity highlight', () => {
   })
   const seed = (activities: AgentActivity[], patch: Partial<AgentActivitySnapshot> = {}) => useAgentActivity.setState({
     snapshot: { workspace_id: 'w', revision: 1, session: null, sessions: [], activities, evicted: 0, lock_reason: null, checkpoints: [], tacks: [], ...patch },
-    expanded: {}, tab: 'activity', reviewOverlay: true,
+    expanded: {}, tab: 'activity', tacksShown: true, changesShown: true,
   })
   const mine = change({ id: 'Layer:mine', class: 'modified' })
   const mineRange = { composition_id: 'root', class: 'modified' as const, t_start_us: 0, t_end_us: 1, before_start_us: 0, before_end_us: 1, source: 'review' as const, change_ids: ['Layer:mine' as const] }
@@ -434,16 +434,18 @@ describe('activity highlight', () => {
     expect(useReview.getState().activity).toMatchObject({ status: 'ready', reverted: true })
   })
 
-  it('the editor timeline respects the Review overlay; the mini timeline band always shows it', async () => {
+  it('a clip mark follows the Changes switch unless its change is focused; the bands always read', async () => {
     answer()
     act(() => useAgentActivity.getState().toggle('a'))
     await flush()
-    useAgentActivity.setState({ reviewOverlay: false })
+    useAgentActivity.setState({ changesShown: false })
     const mark = renderHook(() => useLayerReviewMark('mine'))
+    const focused = renderHook(() => useLayerReviewMark('mine', true))
     const band = renderHook(() => useCompositionChangeRanges('root'))
-    expect(mark.result.current).toBeNull()
+    expect([mark.result.current, focused.result.current]).toEqual([null, 'modified'])
     expect(band.result.current.map(r => r.range.change_ids)).toEqual([['Layer:mine']])
-    act(() => useAgentActivity.setState({ reviewOverlay: true }))
+    // The Tacks switch has no say over a change's marks.
+    act(() => useAgentActivity.setState({ changesShown: true, tacksShown: false }))
     expect(mark.result.current).toBe('modified')
   })
 })
