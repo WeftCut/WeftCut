@@ -246,12 +246,19 @@ export function ReviewGhosts({
 /// shows on its own clips. The one exception is a removed clip whose lane is
 /// gone, its baseline footprint hatched in the removed hue — where it was, not
 /// what is there — as no ghost can show it.
+///
+/// The marker and Review lanes draw it too (`under`), so a range reads as one
+/// column from the ruler down to the last track, not a band broken by the
+/// rows between. There it lies under the markers and chips, which stay as
+/// they are.
 export function ReviewFocusWash({
   compositionId,
   pxPerSec,
+  under = false,
 }: {
   compositionId: string | null;
   pxPerSec: number;
+  under?: boolean;
 }) {
   const washes = useCompositionFocusWashes(compositionId);
   if (washes.length === 0) return null;
@@ -268,7 +275,7 @@ export function ReviewFocusWash({
             data-historical={w.historical || undefined}
             data-context={w.context || undefined}
             aria-hidden="true"
-            className="review-focus-wash pointer-events-none absolute inset-y-0 z-[2]"
+            className={`review-focus-wash pointer-events-none absolute inset-y-0 ${under ? "" : "z-[2]"}`}
             style={{
               left: (w.startUs / 1_000_000) * pxPerSec,
               width: point ? undefined : ((w.endUs - w.startUs) / 1_000_000) * pxPerSec,

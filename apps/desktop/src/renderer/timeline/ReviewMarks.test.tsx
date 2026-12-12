@@ -199,12 +199,22 @@ describe("Review focus on the editor timeline", () => {
   const washes = (c: HTMLElement) => q(c, '[data-testid="review-focus-wash"]');
   const outlines = (c: HTMLElement) => Object.fromEntries(q(c, '[data-testid="review-focus-outline"]').map((o) => [o.closest<HTMLElement>("[data-layer-id]")!.dataset.layerId, o.dataset.focus]));
 
-  it("a focused tack washes its range across every lane, over the clips, and rings the clip it follows", () => {
+  it("a focused tack washes its range down every row, over the clips, under the marks, and rings the clip it follows", () => {
     const { container } = renderTimeline();
     const before = geometry(container);
     act(() => selectTack("t1"));
-    const painted = washes(container);
-    expect(painted.map((w) => [w.closest<HTMLElement>('[data-testid="track-lane"]')!.dataset.trackId, w.dataset.kind]).sort()).toEqual([["track-1", "tack"], ["track-2", "tack"]]);
+    // One column from the ruler down: the marker and Review rows too, not
+    // only the tracks.
+    const rowOf = (w: HTMLElement) => w.closest<HTMLElement>('[data-testid="track-lane"], [data-testid="timeline-marker-lane"], [data-testid="timeline-review-lane"]')!;
+    const name = (row: HTMLElement) => row.dataset.trackId ?? row.dataset.testid!;
+    expect(washes(container).map((w) => [name(rowOf(w)), w.dataset.kind]).sort()).toEqual(
+      [["timeline-marker-lane", "tack"], ["timeline-review-lane", "tack"], ["track-1", "tack"], ["track-2", "tack"]]);
+    for (const w of washes(container).filter((x) => rowOf(x).dataset.trackId === undefined)) {
+      // Under the markers and chips: first in its row, not raised.
+      expect(rowOf(w).firstElementChild).toBe(w);
+      expect(w.className.split(/\s+/)).not.toContain("z-[2]");
+    }
+    const painted = washes(container).filter((w) => rowOf(w).dataset.trackId !== undefined);
     for (const w of painted) {
       expect(w.className.split(/\s+/)).toContain("pointer-events-none");
       // Over the blocks: after them in its lane, raised above a selected one.
@@ -223,8 +233,8 @@ describe("Review focus on the editor timeline", () => {
     useAgentActivity.setState((s) => ({ snapshot: { ...s.snapshot!, tacks: [tack({ end_t_us: null })] } }));
     const { container } = renderTimeline();
     act(() => selectTack("t1"));
-    // One line per lane, and the ring on the clip it follows, before the switch.
-    expect(washes(container)).toHaveLength(2);
+    // One line per row, and the ring on the clip it follows, before the switch.
+    expect(washes(container)).toHaveLength(4);
     expect(washes(container).every((w) => w.dataset.point === "true" && w.style.width === "")).toBe(true);
     expect(outlines(container)).toEqual({ edited: "tack" });
     act(() => useAgentActivity.setState({ reviewOverlay: false }));

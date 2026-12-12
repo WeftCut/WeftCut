@@ -67,6 +67,11 @@ Three more gaps showed when the ranges were made the list's rows:
   one of its changes is focused from the timeline, since it holds little to
   review; then other timelines' changes by composition, then the user's own note. The bar
   above stays on the totals and counts the confirmed ranges.
+- **A focused range is one column down the timeline.** Its wash runs from
+  the ruler's band through the marker and Review rows to the last track, as
+  a range is a stretch of the film's clock and every row shares that clock.
+  In those two rows it lies under the markers and chips; on the tracks it
+  stays over the clips.
 - **A focused change shows on its own clips alone.** Its outline, its ghost
   when removed, or a "before" frame where a modified clip was; no wash across
   the lanes for its stretch of the clock, which the ruler's ranges already
