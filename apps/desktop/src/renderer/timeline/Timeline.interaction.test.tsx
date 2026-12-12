@@ -4644,6 +4644,22 @@ describe("Timeline link chrome", () => {
       } finally { all.done() }
     });
 
+    it("unfolds nothing for a range as a whole, and folds a change's lane on stepping back to it", () => {
+      const range = { composition_id: "root", class: "added" as const, t_start_us: 0, t_end_us: 1_000_000, before_start_us: 0, before_end_us: 0,
+        source: "review" as const, change_ids: [`Layer:${linkedLayer.id}` as const] };
+      const whole: FocusPaint = { ...focusOn(linkedLayer.id), focus: { kind: "range", source: "review", id: "r", range, step: null } };
+      const { view, reveal, collapse, done } = setup("AbRoll");
+      try {
+        act(() => useFocusPaint.setState(whole, true));
+        expect(reveal).not.toHaveBeenCalled();
+        act(() => useFocusPaint.setState({ ...whole, focus: { kind: "range", source: "review", id: "r", range, step: `Layer:${linkedLayer.id}` } }, true));
+        expect(reveal).toHaveBeenCalledWith(hiddenTrack.id, null);
+        view.rerenderWith({ revealedTrackId: hiddenTrack.id });
+        act(() => useFocusPaint.setState({ ...whole, focus: { ...whole.focus! } }, true));
+        expect(collapse).toHaveBeenCalledTimes(1);
+      } finally { done() }
+    });
+
     it("folds the lane it unfolded when the focus is let go, and only that one", () => {
       const ours = setup("AbRoll");
       try {

@@ -418,11 +418,11 @@ export const Timeline = memo(function Timeline({
   // does not pull the view after it. A store subscription and not a read, so a
   // focus change costs this whole tree no render.
   //
-  // In A/B Roll a focus also unfolds the hidden lane it marks, as Locate
-  // does (R.7's inline reveal) but selecting nothing: a review outline on a
-  // filtered-out track would otherwise show nothing at all. Letting the focus
-  // go folds that lane again, unless something else has revealed another
-  // since.
+  // In A/B Roll a focused change also unfolds the hidden lane it marks, as
+  // Locate does (R.7's inline reveal) but selecting nothing: a review outline
+  // on a filtered-out track would otherwise show nothing at all. A focus that
+  // names no change (let go, a range as a whole) folds that lane again,
+  // unless something else has revealed another since.
   const focusRevealRef = useRef<string | null>(null);
   // Filled below, once the display mode is read; read only by the
   // subscription, after the render that fills it.
@@ -432,22 +432,20 @@ export const Timeline = memo(function Timeline({
     return useFocusPaint.subscribe((s, prev) => {
       if (s.focus === prev.focus) return;
       const state = revealStateRef.current;
-      if (state === null) return;
-      const { displayMode: mode, tracks: lanes, revealedTrackId: revealed } = state;
-      if (s.focus === null) {
-        if (focusRevealRef.current !== null && focusRevealRef.current === revealed) collapseReveal();
-        focusRevealRef.current = null;
-        return;
-      }
-      if (mode === "AbRoll") {
+      if (state !== null) {
+        const { displayMode: mode, tracks: lanes, revealedTrackId: revealed } = state;
         const { trackIdByLayerId } = useProjectStore.getState();
-        const hidden = focusHiddenTrack(
-          s,
-          (id) => trackIdByLayerId.get(id),
-          (id) => id !== revealed && lanes.some((t) => t.id === id && t.role === null),
-        );
-        if (hidden !== null && revealTrackInPlace(hidden)) focusRevealRef.current = hidden;
+        const target = mode === "AbRoll"
+          ? focusHiddenTrack(s, (id) => trackIdByLayerId.get(id), (id) => lanes.some((t) => t.id === id && t.role === null))
+          : null;
+        if (target !== null) {
+          if (target !== revealed && revealTrackInPlace(target)) focusRevealRef.current = target;
+        } else if (focusRevealRef.current !== null) {
+          if (focusRevealRef.current === revealed) collapseReveal();
+          focusRevealRef.current = null;
+        }
       }
+      if (s.focus === null) return;
       const root = rootRef.current;
       if (!root) return;
       const here = compositionId ?? useProjectStore.getState().summary?.root_id ?? null;

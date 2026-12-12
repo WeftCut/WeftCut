@@ -465,6 +465,13 @@ describe('focusHiddenTrack', () => {
     expect(focusHiddenTrack(paint({ washes: [{ kind: 'change', compositionId: 'c', startUs: 0, endUs: 1, historical: true, trackId: 'hidden-2' }] }), id => tracks[id], hidden)).toBe('hidden-2')
     expect(focusHiddenTrack(paint({ was: [{ trackId: 'hidden-3', compositionId: 'c', startUs: 0, endUs: 1 }] }), id => tracks[id], hidden)).toBe('hidden-3')
   })
+  it('names none for a range as a whole or a tack, but the change stepped to in a range', () => {
+    const range = { composition_id: 'c', class: 'modified', t_start_us: 0, t_end_us: 1, before_start_us: 0, before_end_us: 1, source: 'review', change_ids: ['Layer:b'] } as ChangedRange
+    const layers = new Map([['b', 'change' as const]])
+    expect(focusHiddenTrack(paint({ focus: { kind: 'range', source: 'review', id: 'r', range, step: null }, layers }), id => tracks[id], hidden)).toBeNull()
+    expect(focusHiddenTrack(paint({ focus: { kind: 'tack', id: 't' }, layers }), id => tracks[id], hidden)).toBeNull()
+    expect(focusHiddenTrack(paint({ focus: { kind: 'range', source: 'review', id: 'r', range, step: 'Layer:b' }, layers }), id => tracks[id], hidden)).toBe('hidden-1')
+  })
   it('names none when every mark shows, or for a hover', () => {
     expect(focusHiddenTrack(paint({ layers: new Map([['a', 'change']]) }), id => tracks[id], hidden)).toBeNull()
     expect(focusHiddenTrack(paint({ layers: new Map([['b', 'hover']]) }), id => tracks[id], hidden)).toBeNull()

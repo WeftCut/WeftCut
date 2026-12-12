@@ -67,12 +67,13 @@ Three more gaps showed when the ranges were made the list's rows:
   one of its changes is focused from the timeline, since it holds little to
   review; then other timelines' changes by composition, then the user's own note. The bar
   above stays on the totals and counts the confirmed ranges.
-- **A focus shows what it marks in A/B Roll.** A change or range focused
-  from the list (or anywhere) unfolds the hidden lane its first marked clip,
+- **A focused change shows itself in A/B Roll.** A change focused from the
+  list (a row, or a step inside a range) unfolds the hidden lane its clip,
   ghost or old place sits on, as Locate's inline reveal does but selecting
-  nothing and seeking nowhere; stepping through a range unfolds each step's.
-  Letting the focus go folds that lane again, unless another reveal has taken
-  its place. One lane at a time, as the reveal is.
+  nothing and seeking nowhere. A range as a whole unfolds nothing: it is a
+  stretch of the film, read on the ruler. Letting the focus go folds that
+  lane again, unless another reveal has taken its place. One lane at a time,
+  as the reveal is.
 - **Confirmed is a mark main holds, derived on read.** The ring on a range's
   heading marks it, and a play of a Review range that stops at its own bound marks it
   too (a pause short of it, or a seek that drops the bound, does not). The
