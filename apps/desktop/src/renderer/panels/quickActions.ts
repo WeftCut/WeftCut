@@ -95,7 +95,8 @@ export interface QuickActionState {
   /// `changesShown`.
   tacksShown: boolean;
   /// The Changes switch: whether the timeline paints the unreviewed changes'
-  /// standing marks. A focused change paints regardless, so the hint says so.
+  /// standing marks. A focused change paints regardless; the hint leaves that
+  /// unsaid, as a picked change showing needs no telling.
   changesShown: boolean;
   /// Clip snapping — the magnet (`tail_snap_enabled`).
   snapEnabled: boolean;

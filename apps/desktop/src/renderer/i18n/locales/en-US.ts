@@ -617,14 +617,10 @@ const enUS = {
     canvas_snap_off_hint: "Canvas snapping off. Click to enable.",
     grid_on_hint: "Grid on. Click to turn off.",
     grid_off_hint: "Grid off. Click to turn on.",
-    tacks_shown_hint: "Showing tacks on the timeline. Click to hide.",
+    tacks_shown_hint: "Showing tacks. Click to hide.",
     tacks_hidden_hint: "Tacks hidden. Click to show.",
-    // Both halves name the exception: a change selected in the Changes list
-    // shows whatever this switch says.
-    changes_shown_hint:
-      "Showing unreviewed changes on the timeline. Click to hide; what you select in the Changes list still shows.",
-    changes_hidden_hint:
-      "Unreviewed changes hidden. Click to show; what you select in the Changes list still shows.",
+    changes_shown_hint: "Showing all unreviewed changes. Click to hide.",
+    changes_hidden_hint: "Unreviewed changes hidden. Click to show.",
     follow_on_hint: "Timeline auto-scroll on. Click to disable.",
     follow_off_hint: "Timeline auto-scroll off. Click to enable.",
     safe_area_on_hint: "Showing safe-area guides. Click to hide.",
