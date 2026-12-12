@@ -321,6 +321,27 @@ function tackWash(t: TackView): FocusWash | null {
   return { kind: 'tack', compositionId: t.composition_id, startUs: t.t_us, endUs: end }
 }
 
+/** The lane a fresh focus unfolds in an A/B Roll timeline: the first track
+ *  it marks that the filter hides (`hidden`) — an outlined clip's, then a
+ *  removed clip's ghost's, then a moved clip's old place's. Null when every
+ *  mark already shows. A hover's outline unfolds nothing: only a select does,
+ *  as the scroll to it is per select. */
+export function focusHiddenTrack(
+  paint: FocusPaint,
+  trackOfLayer: (layerId: string) => string | undefined,
+  hidden: (trackId: string) => boolean,
+): string | null {
+  const marked: string[] = []
+  for (const [layerId, mark] of paint.layers) {
+    if (mark === 'hover') continue
+    const track = trackOfLayer(layerId)
+    if (track !== undefined) marked.push(track)
+  }
+  for (const w of paint.washes) if (w.trackId !== undefined) marked.push(w.trackId)
+  for (const w of paint.was) marked.push(w.trackId)
+  return marked.find(hidden) ?? null
+}
+
 /** Project the focus and the hover onto what the editor timeline paints. A
  *  tack outlines the clip its range follows and washes its current range; a
  *  change outlines its clips — or its ghost, removed — and washes its current

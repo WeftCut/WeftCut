@@ -165,6 +165,7 @@ import {
 } from "../state/rangeStore";
 import { setTimelineScrollLeftPx } from "../state/timelineScrollStore";
 import {
+  collapseReveal,
   registerScrollToTime,
   revealTrackInPlace,
 } from "../state/navigation";
@@ -224,7 +225,7 @@ import { TransitionChipMenu } from "./TransitionChipMenu";
 import { ReviewFocusExit } from "./ReviewMarks";
 import { useAgentActivity } from "../agent/activityStore";
 import { useReviewConsumer } from "../agent/reviewStore";
-import { focusRevealScrollLeft, useFocusPaint } from "../agent/reviewFocus";
+import { focusHiddenTrack, focusRevealScrollLeft, useFocusPaint } from "../agent/reviewFocus";
 
 interface TimelineProps {
   /// The composition this timeline renders — its Panel's own instance, never
@@ -416,11 +417,39 @@ export const Timeline = memo(function Timeline({
   // object), not per tack movement, so a range the agent's edits drag along
   // does not pull the view after it. A store subscription and not a read, so a
   // focus change costs this whole tree no render.
+  //
+  // In A/B Roll a focus also unfolds the hidden lane it marks, as Locate
+  // does (R.7's inline reveal) but selecting nothing: a review outline on a
+  // filtered-out track would otherwise show nothing at all. Letting the focus
+  // go folds that lane again, unless something else has revealed another
+  // since.
+  const focusRevealRef = useRef<string | null>(null);
+  // Filled below, once the display mode is read; read only by the
+  // subscription, after the render that fills it.
+  const revealStateRef = useRef<{ displayMode: ReturnType<typeof useDisplayMode>; tracks: TrackSummary[]; revealedTrackId: string | null } | null>(null);
   useEffect(() => {
     if (!visible) return;
     return useFocusPaint.subscribe((s, prev) => {
+      if (s.focus === prev.focus) return;
+      const state = revealStateRef.current;
+      if (state === null) return;
+      const { displayMode: mode, tracks: lanes, revealedTrackId: revealed } = state;
+      if (s.focus === null) {
+        if (focusRevealRef.current !== null && focusRevealRef.current === revealed) collapseReveal();
+        focusRevealRef.current = null;
+        return;
+      }
+      if (mode === "AbRoll") {
+        const { trackIdByLayerId } = useProjectStore.getState();
+        const hidden = focusHiddenTrack(
+          s,
+          (id) => trackIdByLayerId.get(id),
+          (id) => id !== revealed && lanes.some((t) => t.id === id && t.role === null),
+        );
+        if (hidden !== null && revealTrackInPlace(hidden)) focusRevealRef.current = hidden;
+      }
       const root = rootRef.current;
-      if (s.focus === prev.focus || s.focus === null || !root) return;
+      if (!root) return;
       const here = compositionId ?? useProjectStore.getState().summary?.root_id ?? null;
       const mine = s.reveal.filter((w) => w.compositionId === here);
       if (mine.length === 0) return;
@@ -523,6 +552,7 @@ export const Timeline = memo(function Timeline({
   // the settings struct in a single selector (feedback_zustand_composite_
   // selector).
   const displayMode = useDisplayMode();
+  revealStateRef.current = { displayMode, tracks, revealedTrackId: revealedTrackId ?? null };
   const tailSnapEnabled = useTailSnapEnabled();
   const tailSnapStrengthPx = useTailSnapStrengthPx();
 

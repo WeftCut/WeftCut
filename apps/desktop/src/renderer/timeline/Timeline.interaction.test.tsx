@@ -84,7 +84,8 @@ import { groupSelected } from "../commands/groupCommands";
 import { canGroupSelection } from "./groupEligibility";
 import { canDescribeSelection, describeTarget } from "../describe/describeEligibility";
 import { registerTransport, releaseTransport } from "../state/playbackStore";
-import { registerRevealTrack } from "../state/navigation";
+import { registerRevealCollapse, registerRevealTrack } from "../state/navigation";
+import { EMPTY_FOCUS_PAINT, useFocusPaint, type FocusPaint } from "../agent/reviewFocus";
 import { useProjectStore } from "../state/projectStore";
 import {
   setRegionFocus,
@@ -309,35 +310,40 @@ function renderTimeline(overrides: {
   fpsNum?: number;
   fpsDen?: number;
   durationUs?: number;
+  revealedTrackId?: string | null;
 }) {
   const onSeek = overrides.onSeek ?? vi.fn();
   const selectedLayerId = overrides.selectedLayerId ?? null;
   setLayerSelection(selectedLayerId, selectedLayerId ? [selectedLayerId] : []);
-  const view = render(
+  const element = (o: typeof overrides) => (
     <Timeline
-      compositionId={overrides.compositionId ?? null}
-      tracks={overrides.tracks ?? [track]}
-      links={overrides.links ?? []}
-      transitions={overrides.transitions ?? []}
-      durationUs={overrides.durationUs ?? 5_000_000}
+      compositionId={o.compositionId ?? null}
+      tracks={o.tracks ?? [track]}
+      links={o.links ?? []}
+      transitions={o.transitions ?? []}
+      durationUs={o.durationUs ?? 5_000_000}
       keybindings={{}}
-      fpsNum={overrides.fpsNum ?? 30}
-      fpsDen={overrides.fpsDen ?? 1}
-      bladeMode={overrides.bladeMode ?? false}
-      media={overrides.media ?? []}
+      fpsNum={o.fpsNum ?? 30}
+      fpsDen={o.fpsDen ?? 1}
+      bladeMode={o.bladeMode ?? false}
+      revealedTrackId={o.revealedTrackId ?? null}
+      media={o.media ?? []}
       readinessOf={() => ({ ready: true })}
       onExitBlade={vi.fn()}
       onSeek={onSeek}
-      onMutated={overrides.onMutated ?? vi.fn().mockResolvedValue(undefined)}
-    />,
+      onMutated={o.onMutated ?? vi.fn().mockResolvedValue(undefined)}
+    />
   );
+  const view = render(element(overrides));
   // jsdom has no layout. The viewport includes the sticky header; lane fixtures
   // below use x=0 as time zero and supply their own measured row bands.
   vi.spyOn(view.container.querySelector('[data-testid="timeline-track-viewport"]')!, "getBoundingClientRect").mockReturnValue({
     left: -160, right: 2000, top: 0, bottom: 2000, width: 2160, height: 2000,
     x: -160, y: 0, toJSON: () => ({}),
   });
-  return view;
+  /** The same Timeline, rendered again with `more` over the first props. */
+  const rerenderWith = (more: Partial<typeof overrides>) => view.rerender(element({ ...overrides, ...more }));
+  return Object.assign(view, { rerenderWith });
 }
 
 describe("Timeline seek/selection coupling", () => {
@@ -4595,6 +4601,66 @@ describe("Timeline link chrome", () => {
       unregister();
       useProjectStore.setState({ summary: null });
     }
+  });
+
+  describe("a review focus in A/B Roll", () => {
+    /** The paint a review focus on `layerId`'s change publishes. */
+    const focusOn = (layerId: string): FocusPaint => ({
+      ...EMPTY_FOCUS_PAINT,
+      focus: { kind: "change", source: "review", id: `Layer:${layerId}` },
+      layers: new Map([[layerId, "change"]]),
+    });
+    const setup = (mode: "AbRoll" | "AllTracks", revealedTrackId: string | null = null) => {
+      useAppSettingsStore.setState((s) => ({ settings: { ...s.settings, display_mode: mode } }));
+      useProjectStore.getState().apply(summaryFixture({ root: { tracks: [lowerTrack, hiddenTrack] } }));
+      const reveal = vi.fn();
+      const collapse = vi.fn();
+      const unregister = [registerRevealTrack(reveal), registerRevealCollapse(collapse)];
+      const view = renderTimeline({ tracks: [lowerTrack, hiddenTrack], links: [link], revealedTrackId });
+      return { view, reveal, collapse, done: () => { unregister.forEach((u) => u()); useProjectStore.setState({ summary: null }); useFocusPaint.setState(EMPTY_FOCUS_PAINT, true) } };
+    };
+
+    it("unfolds the hidden lane its clip is on, selecting nothing", () => {
+      const { reveal, done } = setup("AbRoll");
+      try {
+        setLayerSelection(layer.id, [layer.id]);
+        act(() => useFocusPaint.setState(focusOn(linkedLayer.id), true));
+        expect(reveal).toHaveBeenCalledWith(hiddenTrack.id, null);
+        expect(primaryLayerIdOf(currentSelection())).toBe(layer.id);
+      } finally { done() }
+    });
+
+    it("unfolds nothing for a clip already shown, a hover, or with every track shown", () => {
+      const ab = setup("AbRoll");
+      try {
+        act(() => useFocusPaint.setState(focusOn(layer.id), true));
+        act(() => useFocusPaint.setState({ ...focusOn(linkedLayer.id), layers: new Map([[linkedLayer.id, "hover"]]) }, true))
+        expect(ab.reveal).not.toHaveBeenCalled()
+      } finally { ab.done(); cleanup() }
+      const all = setup("AllTracks");
+      try {
+        act(() => useFocusPaint.setState(focusOn(linkedLayer.id), true));
+        expect(all.reveal).not.toHaveBeenCalled();
+      } finally { all.done() }
+    });
+
+    it("folds the lane it unfolded when the focus is let go, and only that one", () => {
+      const ours = setup("AbRoll");
+      try {
+        act(() => useFocusPaint.setState(focusOn(linkedLayer.id), true));
+        // App holds the reveal and hands it back down.
+        ours.view.rerenderWith({ revealedTrackId: hiddenTrack.id });
+        act(() => useFocusPaint.setState(EMPTY_FOCUS_PAINT, true));
+        expect(ours.collapse).toHaveBeenCalledTimes(1);
+      } finally { ours.done(); cleanup() }
+      // A lane revealed some other way stays when a focus that unfolded nothing goes.
+      const theirs = setup("AbRoll", hiddenTrack.id);
+      try {
+        act(() => useFocusPaint.setState(focusOn(layer.id), true));
+        act(() => useFocusPaint.setState(EMPTY_FOCUS_PAINT, true));
+        expect(theirs.collapse).not.toHaveBeenCalled();
+      } finally { theirs.done() }
+    });
   });
 
   it("a move drag carries the hidden-subject count on the dragged member", () => {

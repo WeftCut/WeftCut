@@ -6,8 +6,9 @@ import { useAgentActivity } from './activityStore'
 import type { AgentActivitySnapshot, AgentWorkSession } from '../../shared/agent-activity'
 import { resetReviewForTests, useReview } from './reviewStore'
 import {
-  EMPTY_FOCUS_PAINT, buildFocusPaint, escapeFocus, focusRevealScrollLeft, hitBand, orderSteps, rangeKey, rangeStepsIn, resolveRange, selectChange, selectRange, selectTack,
+  EMPTY_FOCUS_PAINT, buildFocusPaint, escapeFocus, focusHiddenTrack, focusRevealScrollLeft, hitBand, orderSteps, rangeKey, rangeStepsIn, resolveRange, selectChange, selectRange, selectTack,
   setReviewFocus, setReviewHover, stepRangeTo, useFocusPaint, useReviewFocus,
+  type FocusPaint,
 } from './reviewFocus'
 import { EMPTY_HIGHLIGHT, rangeMarks } from './reviewHighlight'
 import { useProjectStore } from '../state/projectStore'
@@ -452,5 +453,20 @@ describe('a changed range as the focus', () => {
     expect(focus()).toMatchObject({ kind: 'range', source: 'activity' })
     useAgentActivity.setState({ tab: 'tacks' })
     expect(focus()).toBeNull()
+  })
+})
+
+describe('focusHiddenTrack', () => {
+  const paint = (over: Partial<FocusPaint>): FocusPaint => ({ ...EMPTY_FOCUS_PAINT, focus: { kind: 'change', source: 'review', id: 'Layer:a' }, ...over })
+  const tracks: Record<string, string> = { a: 'shown', b: 'hidden-1' }
+  const hidden = (id: string) => id.startsWith('hidden')
+  it('names the hidden lane of a clip it outlines, a ghost it draws or an old place it marks, in that order', () => {
+    expect(focusHiddenTrack(paint({ layers: new Map([['a', 'change'], ['b', 'change']]) }), id => tracks[id], hidden)).toBe('hidden-1')
+    expect(focusHiddenTrack(paint({ washes: [{ kind: 'change', compositionId: 'c', startUs: 0, endUs: 1, historical: true, trackId: 'hidden-2' }] }), id => tracks[id], hidden)).toBe('hidden-2')
+    expect(focusHiddenTrack(paint({ was: [{ trackId: 'hidden-3', compositionId: 'c', startUs: 0, endUs: 1 }] }), id => tracks[id], hidden)).toBe('hidden-3')
+  })
+  it('names none when every mark shows, or for a hover', () => {
+    expect(focusHiddenTrack(paint({ layers: new Map([['a', 'change']]) }), id => tracks[id], hidden)).toBeNull()
+    expect(focusHiddenTrack(paint({ layers: new Map([['b', 'hover']]) }), id => tracks[id], hidden)).toBeNull()
   })
 })
