@@ -271,6 +271,7 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-range-bar { display: flex; align-items: center; gap: calc(2 * var(--ui-px)); margin: 0 calc(10 * var(--ui-px)) calc(6 * var(--ui-px)); padding: calc(2 * var(--ui-px)); background: var(--background); border-radius: var(--radius-control); font-size: var(--font-size-caption); }
 .agent-range-bar-line { flex: 1; min-width: 0; padding-inline: calc(4 * var(--ui-px)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-range-bar-spots { display: flex; align-items: center; flex: none; }
+.agent-range-bar > .app-tooltip-trigger, .agent-range-bar-spots > .app-tooltip-trigger { flex: none; }
 .agent-activity-panel .agent-range-bar .agent-range-bar-spot { padding-inline: calc(4 * var(--ui-px)); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .agent-activity-panel .agent-range-bar button { flex: none; display: inline-flex; align-items: center; gap: calc(4 * var(--ui-px)); padding: calc(3 * var(--ui-px)); border-radius: var(--radius-control); color: var(--muted-foreground); }
 .agent-activity-panel .agent-range-bar button:hover:not([aria-disabled]) { color: var(--foreground); }
