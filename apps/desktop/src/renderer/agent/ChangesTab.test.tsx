@@ -68,6 +68,16 @@ useReviewFocus.setState({ focus: null, hover: null })
 afterEach(() => { cleanup(); resetReviewForTests() })
 
 const rows = () => [...document.querySelectorAll<HTMLElement>('[data-change-id]')]
+/** The text of the app tooltip that `trigger` opens when the pointer rests on
+ *  it; the pointer leaves again after. A wrapped button's trigger is its box. */
+const tooltipOf = async (trigger: Element): Promise<string> => {
+  fireEvent.pointerEnter(trigger, { pointerType: 'mouse' }); fireEvent.mouseEnter(trigger); fireEvent.mouseMove(trigger)
+  let text = ''
+  await vi.waitFor(() => { text = document.querySelector('.app-tooltip[data-open]')?.textContent ?? ''; expect(text).not.toBe('') })
+  fireEvent.pointerLeave(trigger, { pointerType: 'mouse' }); fireEvent.mouseLeave(trigger)
+  await vi.waitFor(() => expect(document.querySelector('.app-tooltip[data-open]')).toBeNull())
+  return text
+}
 /** Open "No change in playback", closed by default; with no range in a
  *  fixture, every row of the timeline is there. */
 const openStill = () => {
@@ -141,12 +151,13 @@ describe('AgentPanel Changes tab', () => {
     render(<AgentPanel editor />)
     await flush()
     const revert = screen.getByRole('button', { name: 'Revert all' })
-    expect(revert.title).toBe('Restore the project to the review baseline, your own changes since included. Undo brings it all back.')
+    expect(await tooltipOf(revert.parentElement!)).toBe('Restore the project to the review baseline, your own changes since included. Undo brings it all back.')
     act(() => useAgentActivity.setState({ snapshot: {
       workspace_id: 'w', revision: 1, session: null, sessions: [], activities: [], evicted: 0, lock_reason: 'agent at work', checkpoints: [], tacks: [],
     } as AgentActivitySnapshot }))
     expect(revert).toHaveProperty('disabled', true)
-    expect(revert.title).toBe('History is locked — unlock it to revert')
+    // A disabled button has no pointer events: its box still says why.
+    expect(await tooltipOf(revert.parentElement!)).toBe('History is locked — unlock it to revert')
     act(() => useAgentActivity.setState({ snapshot: { ...useAgentActivity.getState().snapshot!, lock_reason: null } }))
     expect(revert).toHaveProperty('disabled', false)
     fireEvent.click(revert)
@@ -175,18 +186,22 @@ describe('AgentPanel Changes tab', () => {
   })
 
   it('heads the list with a diff stat of the unreviewed changes alone, gone once nothing awaits review', async () => {
-    const stat = () => [...document.querySelectorAll<HTMLElement>('.agent-changes-stats .agent-changes-stat')]
-      .map(s => [s.querySelector('[aria-hidden="true"]')!.textContent, s.title])
+    const stat = async () => {
+      const out: string[][] = []
+      for (const s of document.querySelectorAll<HTMLElement>('.agent-changes-stats .agent-changes-stat'))
+        out.push([s.querySelector('[aria-hidden="true"]')!.textContent!, await tooltipOf(s)])
+      return out
+    }
     render(<AgentPanel editor />)
     await flush()
     openStill()
     const expected = [['+1', '1 added'], ['−1', '1 removed'], ['~2', '2 modified']]
-    expect(stat()).toEqual(expected)
+    expect(await stat()).toEqual(expected)
     // The user's own change is listed under the filter but needs no review, so it is not counted.
     fireEvent.click(userSwitch())
     await flush()
     expect(document.querySelector('[data-source="user"]')).not.toBeNull()
-    expect(stat()).toEqual(expected)
+    expect(await stat()).toEqual(expected)
     fireEvent.click(screen.getByRole('button', { name: 'Approve all' }))
     await flush()
     expect(document.querySelector('.agent-changes-stats')).toBeNull()
@@ -217,7 +232,7 @@ describe('AgentPanel Changes tab', () => {
     expect(rows()).toHaveLength(5)
     const note = screen.getByText('Nothing approved: the list changed')
     expect(note.getAttribute('role')).toBe('status')
-    expect(note.title).toBe('The changes were updated — review again. Nothing was approved.')
+    expect(await tooltipOf(note)).toBe('The changes were updated — review again. Nothing was approved.')
     expect(note.parentElement!.classList.contains('agent-activity-toolbar')).toBe(true)
     expect(note.nextElementSibling?.textContent).toBe('Revert allApprove all')
     // An approval that applies clears it.
@@ -251,7 +266,7 @@ describe('AgentPanel Changes tab', () => {
     openStill()
     const line = rows()[0]!.querySelector<HTMLElement>('.agent-change-copy > small')!
     expect(line.textContent).toContain('Baseline position 4.0 – 5.0 s')
-    expect(line.title).toBe('00:00:04:00 – 00:00:05:00')
+    expect(await tooltipOf(line)).toBe('00:00:04:00 – 00:00:05:00')
     fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Locate on the timeline' }))
     expect(mocks.jump).toHaveBeenCalledWith(4 * S)
     expect(mocks.reveal).not.toHaveBeenCalled()
@@ -285,7 +300,7 @@ describe('AgentPanel Changes tab', () => {
     // One edge told: the place in the same seconds, the timecode only as the tooltip.
     const trimmed = row('Layer:trimmed').querySelector<HTMLElement>('.agent-change-copy > small')!
     expect(trimmed.textContent).toBe('Cut 0.5 s from the start · Now 2.5 – 4.0 s')
-    expect(trimmed.title).toBe('00:00:02:15 – 00:00:04:00')
+    expect(await tooltipOf(trimmed)).toBe('00:00:02:15 – 00:00:04:00')
   })
 
   it('a row click focuses its change without seeking; a second click lets it go; hover names it', async () => {

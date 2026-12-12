@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { AppTooltip } from '@/components/AppTooltip'
 import type { TFunction } from 'i18next'
 import type { ChangeClass } from '../../shared/review'
 import { changeStatKey, type ChangeStat } from './changeStats'
@@ -6,7 +7,7 @@ import { changeStatKey, type ChangeStat } from './changeStats'
 /** The sign each class figure is shown with, as in a diff stat. */
 const CLASS_SIGN: Record<ChangeClass, string> = { added: '+', removed: '−', modified: '~' }
 
-/** How one figure reads: `short` on screen, `full` for its title and for
+/** How one figure reads: `short` on screen, `full` for its tooltip and for
  *  screen readers, `tone` its colour. */
 function figure(stat: ChangeStat, t: TFunction): { short: string; full: string; tone: string } {
   switch (stat.kind) {
@@ -27,9 +28,9 @@ export function ChangeStatsBar({ stats }: { stats: readonly ChangeStat[] }) {
     <span className="sr-only">{t('changes.stats.label')}</span>
     {stats.map(stat => {
       const f = figure(stat, t)
-      return <span key={changeStatKey(stat)} className={`agent-changes-stat ${f.tone}`} title={f.full}>
+      return <AppTooltip key={changeStatKey(stat)} label={f.full} render={<span className={`agent-changes-stat ${f.tone}`} />}>
         <span aria-hidden="true">{f.short}</span><span className="sr-only">{f.full}</span>
-      </span>
+      </AppTooltip>
     })}
   </p>
 }

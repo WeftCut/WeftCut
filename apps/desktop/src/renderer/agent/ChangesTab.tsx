@@ -155,13 +155,13 @@ export function ChangesTab({ editor }: { editor: boolean }) {
               a column of its own took the width of every line under it. */}
           <span className="agent-activity-copy agent-change-copy"><span>
             <span className={`agent-change-badge class-${c.class}`}>{t(`changes.class_${c.class}`)}</span><span className="agent-change-title">{changeTitle(c, words)}</span></span>
-            <small title={when?.timecode}>{[describeChange(c, words), when?.text].filter(Boolean).join(' · ')}
-              {note && <span className="agent-change-weight">{' · '}{note}</span>}</small>
+            <AppTooltip label={when?.timecode ?? null} render={<small />}>{[describeChange(c, words), when?.text].filter(Boolean).join(' · ')}
+              {note && <span className="agent-change-weight">{' · '}{note}</span>}</AppTooltip>
             {reason && <small className="agent-change-from">{t('changes.from_session', { reason })}</small>}</span>
         </button>
-        {source === 'user' && <span className="agent-change-mine" title={t('changes.mine_hint')}>{t('changes.mine')}</span>}
-        {editor ? <button type="button" aria-label={t('changes.locate')} title={t('changes.locate')} disabled={!locatable}
-          onClick={() => locate({ kind: 'change', change: c })}><AppIcon icon={SquareArrowOutUpRight} size="body" /></button>
+        {source === 'user' && <AppTooltip label={t('changes.mine_hint')} render={<span className="agent-change-mine" />}>{t('changes.mine')}</AppTooltip>}
+        {editor ? <AppTooltip label={t('changes.locate')}><button type="button" aria-label={t('changes.locate')} disabled={!locatable}
+          onClick={() => locate({ kind: 'change', change: c })}><AppIcon icon={SquareArrowOutUpRight} size="body" /></button></AppTooltip>
           : <JumpButton item={{ kind: 'change', change: c }} onJump={() => setReviewFocus({ kind: 'change', source: 'review', id: c.id })} />}
         {/* The other ranges it makes differ: a line of their own inside the
             row, under its text, so the text keeps its width. */}
@@ -219,32 +219,33 @@ export function ChangesTab({ editor }: { editor: boolean }) {
    *  lists them. Last, since they need no review. */
   const userNote = userCount > 0 && <p className="agent-changes-user-note">
     <span>{t('changes.user_note', { count: userCount })}</span>{' · '}
-    <button type="button" aria-pressed={showUser} title={t('changes.show_mine_hint')}
-      onClick={() => setShowUser(!showUser)}>{t(showUser ? 'changes.hide_user' : 'changes.show_user')}</button>
+    <AppTooltip label={t('changes.show_mine_hint')} render={<button type="button" aria-pressed={showUser}
+      onClick={() => setShowUser(!showUser)} />}>{t(showUser ? 'changes.hide_user' : 'changes.show_user')}</AppTooltip>
   </p>
   const section = (key: string, title: string, list: ChangeRow[], hint?: string) => list.length > 0 &&
     <section key={key} className="agent-work-group agent-change-group">
-      <h3 className="agent-change-group-heading" title={hint}><span>{title}</span>
-        <small>{t('changes.group_count', { count: list.filter(r => r.source === 'agent').length })}</small></h3>
+      <AppTooltip label={hint ?? null} render={<h3 className="agent-change-group-heading" />}><span>{title}</span>
+        <small>{t('changes.group_count', { count: list.filter(r => r.source === 'agent').length })}</small></AppTooltip>
       {list.map(x => row(x, null))}
     </section>
-  return <div className="agent-tacks agent-changes" role="tabpanel" aria-label={t('agent_panel.tab_changes')}>
+  return <AppTooltipGroup><div className="agent-tacks agent-changes" role="tabpanel" aria-label={t('agent_panel.tab_changes')}>
     {/* The unreviewed count is the tab's badge; the subtitle, its title. The
         toolbar holds what the list amounts to (+ − ~) and what can act on it,
         while something awaits review. */}
     {toolbar && <div className="agent-activity-toolbar">
       {unreviewed.length > 0 && <ChangeStatsBar stats={stats} />}
-      {stale && <span className="agent-changes-stale" role="status" title={t(`changes.${stale}_stale`)}>{t(`changes.${stale}_stale_short`)}</span>}
+      {stale && <AppTooltip label={t(`changes.${stale}_stale`)} render={<span className="agent-changes-stale" role="status" />}>{t(`changes.${stale}_stale_short`)}</AppTooltip>}
       {unreviewed.length > 0 && <span className="agent-changes-actions">
-        <button type="button" className="agent-changes-revert-all" disabled={busy || locked}
-          title={locked ? t('changes.revert_all_locked') : t('changes.revert_all_hint')}
-          onClick={() => void settle(revertAllChanges)}><AppIcon icon={Undo2} size="body" />{t('changes.revert_all')}</button>
-        <button type="button" className="agent-changes-approve-all" disabled={busy} title={t('changes.approve_all_hint')}
-          onClick={() => void settle(approveAllChanges)}><AppIcon icon={CheckCheck} size="body" />{t('changes.approve_all')}</button>
+        <AppTooltip label={locked ? t('changes.revert_all_locked') : t('changes.revert_all_hint')}>
+          <button type="button" className="agent-changes-revert-all" disabled={busy || locked}
+            onClick={() => void settle(revertAllChanges)}><AppIcon icon={Undo2} size="body" />{t('changes.revert_all')}</button></AppTooltip>
+        <AppTooltip label={t('changes.approve_all_hint')}>
+          <button type="button" className="agent-changes-approve-all" disabled={busy}
+            onClick={() => void settle(approveAllChanges)}><AppIcon icon={CheckCheck} size="body" />{t('changes.approve_all')}</button></AppTooltip>
       </span>}
     </div>}
     <RangeBar source="review" />
-    <AppTooltipGroup><div className="agent-activity-list" ref={list}>
+    <div className="agent-activity-list" ref={list}>
       {!anything && (view
         ? <div className="agent-empty"><p>{t(empty)}</p>{userNote}<p className="agent-empty-subtitle">{t('changes.retention')}</p></div>
         : <p className="agent-empty">{t(empty)}</p>)}
@@ -266,6 +267,6 @@ export function ChangesTab({ editor }: { editor: boolean }) {
       {layout.elsewhere.map(g => section(`in-${g.compositionId ?? 'project'}`, heading(g.compositionId), g.rows))}
       {anything && userNote}
       {anything && <p className="agent-retention-note agent-list-footnote">{t('changes.retention')}</p>}
-    </div></AppTooltipGroup>
-  </div>
+    </div>
+  </div></AppTooltipGroup>
 }
