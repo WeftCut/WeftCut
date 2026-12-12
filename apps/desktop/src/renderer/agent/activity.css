@@ -231,9 +231,13 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-change-group-heading > small { flex: none; }
 .agent-change { padding: calc(2 * var(--ui-px)) 0; }
 .agent-change + .agent-change { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
-.agent-change-copy { padding-block: calc(4 * var(--ui-px)); }
+.agent-change-copy { padding-block: calc(6 * var(--ui-px)); }
+/* The title's line holds the class badge: tall enough that the badge has
+   room above and below, the lines under it spaced to match. */
+.agent-change-copy > span:first-child { display: block; line-height: calc(20 * var(--ui-px)); }
+.agent-change-copy small { margin-top: calc(4 * var(--ui-px)); }
 /* A row's class: a compact badge leading its title's line. */
-.agent-change-badge { display: inline-block; margin-right: calc(6 * var(--ui-px)); padding: 0 calc(4 * var(--ui-px)); border-radius: var(--radius-control); border: 1px solid currentColor; font-size: var(--font-size-micro); line-height: calc(15 * var(--ui-px)); vertical-align: calc(1 * var(--ui-px)); }
+.agent-change-badge { display: inline-block; margin-right: calc(8 * var(--ui-px)); padding: 0 calc(4 * var(--ui-px)); border-radius: var(--radius-control); border: 1px solid currentColor; font-size: var(--font-size-micro); line-height: calc(15 * var(--ui-px)); vertical-align: calc(1 * var(--ui-px)); }
 .agent-change-badge.class-added { color: var(--review-added); background: color-mix(in srgb, var(--review-added) 12%, transparent); }
 .agent-change-badge.class-modified { color: var(--review-modified); background: color-mix(in srgb, var(--review-modified) 12%, transparent); }
 .agent-change-badge.class-removed { color: var(--review-removed); background: color-mix(in srgb, var(--review-removed) 12%, transparent); }
@@ -249,7 +253,7 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 /* The review focus (shared with the timelines): a change row selects as a tack
    row does. Its main button carries badge and copy; pressed, it is the row's
    fill that shows it, not the toolbar's pressed fill. */
-.agent-change-main { align-items: center !important; }
+.agent-change-main { align-items: center !important; padding-inline: calc(10 * var(--ui-px)) !important; }
 .agent-tack-row > .agent-change-main[aria-pressed="true"] { color: inherit; background: none; }
 /* Tack states (ADR 0117): an open tack whose range plays differently from
    when it was written carries a quiet badge; one whose composition is gone
@@ -284,6 +288,6 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 /* The other ranges a change makes differ: a line of badges inside its row,
    under its text, at its inset. */
 .agent-tack-row:has(> .agent-change-also) { flex-wrap: wrap; }
-.agent-change-also { order: 1; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: calc(4 * var(--ui-px)); padding: 0 0 calc(6 * var(--ui-px)) calc(7 * var(--ui-px)); }
+.agent-change-also { order: 1; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: calc(4 * var(--ui-px)); padding: calc(2 * var(--ui-px)) 0 calc(8 * var(--ui-px)) calc(10 * var(--ui-px)); }
 .agent-activity-panel .agent-change-also button { display: inline-flex; align-items: center; gap: calc(2 * var(--ui-px)); padding: calc(1 * var(--ui-px)) calc(6 * var(--ui-px)) calc(1 * var(--ui-px)) calc(4 * var(--ui-px)); border-radius: var(--radius-control); border: 1px solid var(--border); font-size: var(--font-size-micro); color: var(--muted-foreground); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .agent-activity-panel .agent-change-also button:hover { color: var(--foreground); }
