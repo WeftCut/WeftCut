@@ -27,9 +27,8 @@ edit in peace should not hide the tacks, and the reverse holds too.
 - **Two switches.** The Tacks switch (`tacksShown`, command `toggleTacksShown`,
   icon `MessageSquareMore`) holds the Review lane. The Changes switch
   (`changesShown`, `toggleChangesShown`, icon `ChangesShownIcon`, a framed ±)
-  holds the changes'
-  standing marks. Both sit beside the marker toggle in the Quick Actions strip
-  and in the View menu. Like the old one, both are runtime state that is not
+  holds the changes' standing marks. Both sit beside the marker toggle in the
+  Quick Actions strip and in the View menu. Like the old one, both are runtime state that is not
   saved and has no binding. The old command is gone with no alias. It had no
   default binding, so the only loss is a binding a user set for it.
 - **A focus shows through both.** A change, range or tack picked in a list,
