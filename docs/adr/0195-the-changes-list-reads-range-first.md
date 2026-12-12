@@ -67,6 +67,12 @@ Three more gaps showed when the ranges were made the list's rows:
   one of its changes is focused from the timeline, since it holds little to
   review; then other timelines' changes by composition, then the user's own note. The bar
   above stays on the totals and counts the confirmed ranges.
+- **A focused change shows on its own clips alone.** Its outline, its ghost
+  when removed, or a "before" frame where a modified clip was; no wash across
+  the lanes for its stretch of the clock, which the ruler's ranges already
+  carry and which would read as a range of its own. The timeline still
+  scrolls to it. A removed clip whose lane is gone keeps its footprint wash,
+  having no ghost to show it.
 - **A focused change shows itself in A/B Roll.** A change focused from the
   list (a row, or a step inside a range) unfolds the hidden lane its clip,
   ghost or old place sits on, as Locate's inline reveal does but selecting

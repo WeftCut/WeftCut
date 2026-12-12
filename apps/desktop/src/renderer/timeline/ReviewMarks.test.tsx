@@ -232,13 +232,13 @@ describe("Review focus on the editor timeline", () => {
     expect(q(container, '[data-testid="review-focus-outline"]')).toHaveLength(0);
   });
 
-  it("a focused change rings its clips and washes its range; the other marks step back", () => {
+  it("a focused change rings its clips and washes no stretch of the clock; the other marks step back", () => {
     useReview.getState().apply({ ...view, version: { ...view.version, revision: 2 },
       unreviewed: view.unreviewed.map((c) => (c.id === "Layer:edited" ? { ...c, ranges: [{ composition_id: ROOT_ID, track_id: null, t_start_us: S, t_end_us: 2 * S }] } : c)) });
     const { container } = renderTimeline();
     act(() => selectChange("Layer:edited"));
     expect(outlines(container)).toEqual({ edited: "change" });
-    expect(washes(container).map((w) => w.dataset.kind)).toEqual(["change", "change"]);
+    expect(washes(container)).toHaveLength(0);
     const recede = Object.fromEntries(q(container, '[data-testid="review-clip-mark"]').map((m) => [m.closest<HTMLElement>("[data-layer-id]")!.dataset.layerId, m.dataset.recede ?? null]));
     expect(recede).toEqual({ added: "true", edited: null, moved: "true", shifted: "true" });
     expect(q(container, '[data-testid="review-ghost"]')[0]!.dataset.recede).toBe("true");

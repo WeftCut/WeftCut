@@ -55,12 +55,13 @@ describe('buildFocusPaint', () => {
     expect([p.washes, [...p.layers]]).toEqual([[], []])
   })
 
-  it('a change washes every range it has, outlines its clips, and makes the rest recede', () => {
+  it('a change outlines its clips and makes the rest recede, washing nothing but scrolling to every range it has', () => {
     const p = buildFocusPaint({ kind: 'change', source: 'review', id: 'Layer:b' }, null, [], of(changes))
     expect([...p.layers]).toEqual([['b', 'change']])
-    expect(p.washes).toEqual([{ kind: 'change', compositionId: 'root', startUs: 7 * S, endUs: 9 * S }])
+    expect(p.washes).toEqual([])
+    expect(p.reveal).toEqual([{ kind: 'change', compositionId: 'root', startUs: 7 * S, endUs: 9 * S }])
     expect([...p.spotlit]).toEqual(['Layer:b'])
-    expect(buildFocusPaint({ kind: 'change', source: 'review', id: 'Layer:a' }, null, [], of(changes)).washes.map(w => w.compositionId)).toEqual(['root', 'grp'])
+    expect(buildFocusPaint({ kind: 'change', source: 'review', id: 'Layer:a' }, null, [], of(changes)).reveal.map(w => w.compositionId)).toEqual(['root', 'grp'])
   })
 
   it('a removed change outlines its ghost, not a clip', () => {
@@ -87,7 +88,7 @@ describe('buildFocusPaint', () => {
     expect(buildFocusPaint({ kind: 'change', source: 'review', id: 'Layer:a' }, null, [], of(list)).was).toEqual([])
   })
 
-  it('a focused removal washes its baseline footprint as historical — a marker\'s too, which has no ghost', () => {
+  it('a focused removed clip holds its baseline footprint to its lane; a marker\'s, shown by its ghost, only scrolls', () => {
     const gone = change({ id: 'Layer:ripple', class: 'removed', ranges: [],
       before_ranges: [{ composition_id: 'root', track_id: 'v1', t_start_us: 2 * S, t_end_us: 3 * S }] })
     const mark = change({ id: 'Marker:m', class: 'removed', ranges: [],
@@ -98,12 +99,12 @@ describe('buildFocusPaint', () => {
     expect(p.reveal).toEqual(p.washes)
     expect(p.was).toEqual([])
     const m = buildFocusPaint({ kind: 'change', source: 'review', id: 'Marker:m' }, null, [], of([gone, mark]))
-    expect([m.washes, [...m.ghosts]]).toEqual([[{ kind: 'change', compositionId: 'root', startUs: 6 * S, endUs: 6 * S, historical: true }], [['Marker:m', 'change']]])
+    expect([m.washes, m.reveal, [...m.ghosts]]).toEqual([[], [{ kind: 'change', compositionId: 'root', startUs: 6 * S, endUs: 6 * S, historical: true }], [['Marker:m', 'change']]])
     // Hovering a removal's row outlines its ghost only; it washes nothing.
     expect(buildFocusPaint(null, { kind: 'change', source: 'review', id: 'Layer:ripple' }, [], of([gone])).washes).toEqual([])
   })
 
-  it('a modified change washes its current range only; its baseline place is a frame, never a historical wash', () => {
+  it('a modified change\'s baseline place is a frame, never a historical wash', () => {
     const moved = change({ id: 'Layer:m', ranges: [{ composition_id: 'root', track_id: null, t_start_us: 0, t_end_us: S }],
       before_ranges: [{ composition_id: 'root', track_id: 'v1', t_start_us: 3 * S, t_end_us: 4 * S }] })
     const p = buildFocusPaint({ kind: 'change', source: 'review', id: 'Layer:m' }, null, [], of([moved]))

@@ -277,10 +277,11 @@ useCompositionAnchorStore.subscribe((s, prev) => { if (s.focusedId !== prev.focu
  *  focused change or range covers it, or the hovered change row does. */
 export type FocusMark = 'tack' | 'change' | 'hover'
 
-/** A stretch of a composition's clock the focused item covers, washed across
- *  the editor timeline's lanes. `endUs === startUs` for a point. `historical`:
- *  a removed entity's baseline footprint, which no current content has to be
- *  under — washed in the removed hue, apart from a current range. `trackId`:
+/** A stretch of a composition's clock the focused item covers: washed across
+ *  the editor timeline's lanes for a tack or a range, a scroll target alone
+ *  for a change, which shows on its own clips. `endUs === startUs` for a
+ *  point. `historical`: a removed entity's baseline footprint, which no
+ *  current content has to be under — washed in the removed hue. `trackId`:
  *  the lane a removed clip's footprint was on — while that lane exists its
  *  raised ghost shows the footprint and nothing washes; once it is gone the
  *  footprint washes every lane, the one place left to show it. */
@@ -347,10 +348,11 @@ export function focusHiddenTrack(
 
 /** Project the focus and the hover onto what the editor timeline paints. A
  *  tack outlines the clip its range follows and washes its current range; a
- *  change outlines its clips — or its ghost, removed — and washes its current
- *  range; a removed one, having none,
- *  washes its baseline footprint as historical. Historical footprints of a
- *  modified entity are shown as separate baseline frames. A changed range
+ *  change shows on its own clips alone — outlined, or its ghost, removed, or
+ *  a "before" frame where a modified clip was — washing no stretch of the
+ *  clock: the ruler's changed ranges are where the film's time is read. A
+ *  removed clip whose lane is gone, with no ghost to draw, washes its
+ *  baseline footprint as historical. A changed range
  *  (`range`, where the focused one is now) washes its own span and outlines
  *  its causes (`rangeCauses`); stepped to one of them, it paints that change as a
  *  focused change does over a fainter wash of the range. Other entities are
@@ -366,6 +368,9 @@ export function buildFocusPaint(
   const layers = new Map<string, FocusMark>()
   const ghosts = new Map<string, Exclude<FocusMark, 'tack'>>()
   const washes: FocusWash[] = []
+  // Where the focus is, to scroll to: what washes, and a change's own spans,
+  // which it shows on its clips alone.
+  const spans: FocusWash[] = []
   const historical: FocusWash[] = []
   const was: FocusWas[] = []
   const outline = (c: Change, mark: Exclude<FocusMark, 'tack'>) => {
@@ -382,11 +387,13 @@ export function buildFocusPaint(
   const focusChange = (c: Change) => {
     spotlit.add(c.id)
     outline(c, 'change')
-    for (const r of c.ranges) washes.push({ kind: 'change', compositionId: r.composition_id, startUs: r.t_start_us, endUs: Math.max(r.t_start_us, r.t_end_us) })
+    for (const r of c.ranges) spans.push({ kind: 'change', compositionId: r.composition_id, startUs: r.t_start_us, endUs: Math.max(r.t_start_us, r.t_end_us) })
     for (const r of c.before_ranges ?? []) {
       const wash: FocusWash = { kind: 'change', compositionId: r.composition_id, startUs: r.t_start_us, endUs: Math.max(r.t_start_us, r.t_end_us), historical: true }
-      if (c.class === 'removed') washes.push(r.track_id === null ? wash : { ...wash, trackId: r.track_id })
-      else historical.push(wash)
+      if (c.class !== 'removed') historical.push(wash)
+      // A removed marker's ghost on the marker lane shows it.
+      else if (r.track_id === null) spans.push(wash)
+      else { const clip = { ...wash, trackId: r.track_id }; washes.push(clip); spans.push(clip) }
     }
     for (const r of c.class === 'modified' ? c.before_ranges ?? [] : []) {
       if (c.ranges.some(now => now.composition_id === r.composition_id && now.track_id === r.track_id && now.t_start_us === r.t_start_us && now.t_end_us === r.t_end_us)) continue
@@ -397,7 +404,7 @@ export function buildFocusPaint(
     const t = tacks.find(x => x.id === focus.id)
     if (t) {
       const wash = tackWash(t)
-      if (wash) washes.push(wash)
+      if (wash) { washes.push(wash); spans.push(wash) }
       if (t.follows) layers.set(t.follows.layer_id, 'tack')
     }
   } else if (focus?.kind === 'change') {
@@ -407,10 +414,11 @@ export function buildFocusPaint(
     const span = { kind: 'change' as const, compositionId: range.composition_id, startUs: range.t_start_us, endUs: Math.max(range.t_start_us, range.t_end_us) }
     const stepped = focus.step === null ? undefined : changeOf({ kind: 'change', source: focus.source, id: focus.step })
     if (stepped) {
-      washes.push({ ...span, context: true })
+      const context = { ...span, context: true as const }
+      washes.push(context); spans.push(context)
       focusChange(stepped)
     } else {
-      washes.push(span)
+      washes.push(span); spans.push(span)
       for (const id of rangeCauses(range)) {
         spotlit.add(id)
         const c = changeOf({ kind: 'change', source: focus.source, id })
@@ -418,7 +426,7 @@ export function buildFocusPaint(
       }
     }
   }
-  const reveal = [...washes, ...historical.filter(r => !washes.some(w => w.compositionId === r.compositionId))]
+  const reveal = [...spans, ...historical.filter(r => !spans.some(w => w.compositionId === r.compositionId))]
   return { focus, layers, ghosts, washes, reveal, was, spotlit: spotlit.size === 0 ? NO_IDS : spotlit }
 }
 

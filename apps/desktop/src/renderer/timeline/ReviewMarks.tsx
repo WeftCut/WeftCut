@@ -241,11 +241,11 @@ export function ReviewGhosts({
 /// over the lane's own background and under everything the lane draws — gap,
 /// ghosts, clips. Paint only: no pointer events, no box of its own in the
 /// flow, so the focus moving never reflows or re-hits anything. The tack hue
-/// for a tack, the neutral review-focus hue for a change or a changed range
-/// (fainter as the context of a change stepped to inside it); a removal's
-/// baseline footprint hatched in the removed hue — where it was, not what is
-/// there — unless it is a clip whose lane survives, which its raised ghost
-/// shows.
+/// for a tack, the neutral review-focus hue for a changed range (fainter as
+/// the context of a change stepped to inside it). A change washes nothing: it
+/// shows on its own clips. The one exception is a removed clip whose lane is
+/// gone, its baseline footprint hatched in the removed hue — where it was, not
+/// what is there — as no ghost can show it.
 export function ReviewFocusWash({
   compositionId,
   pxPerSec,
