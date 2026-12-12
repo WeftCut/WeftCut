@@ -229,11 +229,18 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-change-group-heading { display: flex; align-items: baseline; justify-content: space-between; gap: calc(8 * var(--ui-px)); margin: 0; padding: calc(4 * var(--ui-px)) calc(7 * var(--ui-px)); font-size: var(--font-size-body); font-weight: 500; }
 .agent-change-group-heading > span { min-width: 0; overflow-wrap: anywhere; }
 .agent-change-group-heading > small { flex: none; }
-/* A section that folds ("No change in playback"): the heading is the
-   toggle, chevron first, stepped back since nothing in it plays differently. */
-.agent-change-group-heading > .agent-change-group-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: calc(4 * var(--ui-px)); padding: 0; border: 0; background: none; color: var(--muted-foreground); font: inherit; text-align: start; cursor: pointer; }
+/* "No change in playback" is what the ranges leave, not one more of them: a
+   sunken tray instead of a separator, its whole heading row the toggle, its
+   words stepped back since nothing in it plays differently. */
+.agent-work-group.agent-change-still { margin-top: calc(10 * var(--ui-px)); padding: 0; border-top: 0; border-radius: var(--radius-control); background: var(--surface-sunken); }
+.agent-change-still + .agent-work-group { margin-top: calc(10 * var(--ui-px)); }
+.agent-change-still > .agent-change-group-heading { padding: 0; }
+.agent-change-group-heading > .agent-change-group-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: calc(6 * var(--ui-px)); min-height: calc(32 * var(--ui-px)); padding: calc(6 * var(--ui-px)) calc(8 * var(--ui-px)); border: 0; border-radius: var(--radius-control); background: none; color: var(--muted-foreground); font: inherit; text-align: start; cursor: pointer; }
 .agent-change-group-toggle > span { min-width: 0; overflow-wrap: anywhere; }
-.agent-change-group-toggle:hover, .agent-change-group-toggle[aria-expanded="true"] { color: var(--foreground); }
+.agent-change-group-toggle:hover { background: var(--hover-neutral); color: var(--foreground); }
+.agent-change-group-toggle[aria-expanded="true"] { color: var(--foreground); }
+.agent-change-still > .agent-change { padding-inline: calc(4 * var(--ui-px)); }
+.agent-change-still > .agent-change:last-child { padding-bottom: calc(4 * var(--ui-px)); }
 .agent-change { padding: calc(2 * var(--ui-px)) 0; }
 .agent-change + .agent-change { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
 .agent-change-copy { padding-block: calc(6 * var(--ui-px)); }
