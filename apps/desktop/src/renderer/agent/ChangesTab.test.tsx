@@ -153,7 +153,7 @@ describe('AgentPanel Changes tab', () => {
     render(<AgentPanel editor />)
     await flush()
     const revert = screen.getByRole('button', { name: 'Revert all' })
-    expect(await tooltipOf(revert.parentElement!)).toBe('Restore the project to the review baseline, your own changes since included. Undo brings it all back.')
+    expect(await tooltipOf(revert.parentElement!)).toBe("Go back to before the agent's work (or the last Approve all). Your own changes since go too. Undo brings them back.")
     act(() => useAgentActivity.setState({ snapshot: {
       workspace_id: 'w', revision: 1, session: null, sessions: [], activities: [], evicted: 0, lock_reason: 'agent at work', checkpoints: [], tacks: [],
     } as AgentActivitySnapshot }))
@@ -442,7 +442,7 @@ describe('AgentPanel Changes tab', () => {
         // Its actions are the heading's, as a session group's are: a new tack and confirmed.
         const head = spots()[0]!.querySelector<HTMLElement>('.agent-tack-group-heading')!
         expect([...head.querySelectorAll('button:not(.agent-work-heading)')].map(b => b.getAttribute('aria-label')))
-          .toEqual(['Add a tack about the change here', 'Mark as confirmed. Playing it through confirms it too'])
+          .toEqual(['Add a tack', 'Mark as confirmed. Playing it through confirms it too'])
         fireEvent.click(toggle(0))
         expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', step: null })
         expect(toggle(0).getAttribute('aria-expanded')).toBe('true')
@@ -501,6 +501,13 @@ describe('AgentPanel Changes tab', () => {
       expect(bar().textContent).toBe('1 of 2 confirmed')
     })
 
+    it('names both of two changes in its closed heading; past two, one and how many more', async () => {
+      serve([{ ...pair, change_ids: ['Layer:late', 'Layer:early', 'Layer:a'] }])
+      render(<AgentPanel editor />)
+      await flush()
+      expect(toggle(0).textContent).toMatch(/· 3 changes · Early clip and 2 more$/)
+    })
+
     it('shows the open tacks over a range, and opens a tack from it that keeps its span', async () => {
       serve([pair, next])
       const tack = (id: string, t: number, status = 'open') => ({ id, label: `Tack ${id}`, status, composition_id: ROOT_ID, t_us: t, end_t_us: t + S })
@@ -513,7 +520,7 @@ describe('AgentPanel Changes tab', () => {
       const tacks = spots()[0]!.querySelector<HTMLButtonElement>('.agent-range-spot-tacks')!
       expect([tacks.textContent, tacks.getAttribute('aria-label')]).toEqual(['1', '1 open tack here'])
       expect(spots()[1]!.querySelector('.agent-range-spot-tacks')).toBeNull()
-      fireEvent.click(within(spots()[0]!).getByRole('button', { name: 'Add a tack about the change here' }))
+      fireEvent.click(within(spots()[0]!).getByRole('button', { name: 'Add a tack' }))
       expect(useTackComposeStore.getState()).toMatchObject({
         place: { compositionId: ROOT_ID, tUs: S, endTUs: 3 * S }, fromRange: { t_start_us: S, t_end_us: 3 * S } })
       act(() => closeTackCompose())
@@ -532,8 +539,12 @@ describe('AgentPanel Changes tab', () => {
       serve([at(S, 3 * S), at(5 * S, 5 * S)])
       render(<AgentPanel editor />)
       await flush()
-      expect(bar()!.textContent).toContain('2 spots · 2.0 s')
+      expect(bar()!.textContent).toContain('2 spots, 2.0 s in all')
       expect(document.querySelector('.agent-changes-stats')!.textContent).not.toContain('spot')
+      // The arrows are named in the bar's words, each with its key.
+      const [prev, next] = [...bar()!.querySelectorAll('.agent-range-bar-spots button')]
+      expect(await tooltipOf(prev!.parentElement!)).toMatch(/^Previous range.*Alt/)
+      expect(await tooltipOf(next!.parentElement!)).toMatch(/^Next range.*Alt/)
     })
 
     it('with nothing but cut points, has no length to tell', async () => {

@@ -12,14 +12,14 @@ const at = (s: number, e: number): ChangedRange => ({
 
 describe('rangesTotal', () => {
   it('counts every range and sums how long they run; a cut point adds no time', () => {
-    expect(rangesTotal([at(0, 2 * S), at(5 * S, 5 * S)], t).short).toBe('changes.range_bar.total{"count":2,"duration":"changes.range.seconds{\\"value\\":\\"2.0\\"}"}')
+    expect(rangesTotal([at(0, 2 * S), at(5 * S, 5 * S)], t)).toBe('changes.range_bar.total{"count":2,"duration":"changes.range.seconds{\\"value\\":\\"2.0\\"}"}')
   })
 
   it('tells a minute or more as m:ss, where a decimal stops being read', () => {
-    expect(rangesTotal([at(0, 65 * S)], t).short).toContain('"duration":"1:05"')
+    expect(rangesTotal([at(0, 65 * S)], t)).toContain('"duration":"1:05"')
   })
 
   it('with nothing but cut points, names them and no length', () => {
-    expect(rangesTotal([at(5 * S, 5 * S)], t)).toEqual({ short: 'changes.range_bar.total_cuts{"count":1}', full: 'changes.range_bar.total_cuts{"count":1}' })
+    expect(rangesTotal([at(5 * S, 5 * S)], t)).toBe('changes.range_bar.total_cuts{"count":1}')
   })
 })

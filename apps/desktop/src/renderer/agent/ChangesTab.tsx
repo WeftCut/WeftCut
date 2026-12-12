@@ -194,7 +194,9 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     const over = tacksOver(r, tacks ?? [])
     const line = rangeLine(r, tr)
     const at = fps ? formatTimecode(r.t_start_us, fps.num, fps.den) : null
-    const names = spot.rows.slice(0, 2).map(x => changeTitle(x.change, words))
+    // Two changes are named both; past two, one is named and the rest
+    // counted, so "and 1 more" never stands in for a name that would fit.
+    const names = spot.rows.slice(0, spot.rows.length > 2 ? 1 : 2).map(x => changeTitle(x.change, words))
     const more = spot.rows.length - names.length
     const gist = names.join(t('changes.detail.list_separator')) + (more > 0 ? t('changes.spot.more', { count: more }) : '')
     // A range is a group as a session is in the Tacks tab: a heading that

@@ -68,13 +68,13 @@ export function RangeBar({ source }: { source: ChangeSource }) {
       <PlayButton label={t('changes.range_bar.play')} />
       <AppTooltip label={line} render={<span className="agent-range-bar-line" />}>{line}</AppTooltip>
       <span className="agent-range-bar-spots">
-        {spot >= 0 && <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" disabled={spot === 0} onClick={() => walkChangedRange(-1)} />}
+        {spot >= 0 && <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" label={t('changes.range_bar.prev')} disabled={spot === 0} onClick={() => walkChangedRange(-1)} />}
         {/* Which of the ranges this is, and the way back to all of them:
             the overview's count, narrowed. Not a close: the bar stays. */}
         <AppTooltip label={t('changes.range_bar.back', { count: order.length })}>
           <button type="button" className="agent-range-bar-spot" aria-live="polite"
             onClick={releaseFocus}>{spot >= 0 ? t('changes.range_bar.spot', { index: spot + 1, count: order.length }) : t('changes.range_bar.all', { count: order.length })}</button></AppTooltip>
-        {spot >= 0 && <ActionButton icon={ChevronRight} action="seekNextChangedRange" disabled={spot === order.length - 1} onClick={() => walkChangedRange(1)} />}
+        {spot >= 0 && <ActionButton icon={ChevronRight} action="seekNextChangedRange" label={t('changes.range_bar.next')} disabled={spot === order.length - 1} onClick={() => walkChangedRange(1)} />}
       </span>
     </div></AppTooltipGroup>
   }
@@ -85,20 +85,19 @@ export function RangeBar({ source }: { source: ChangeSource }) {
   if (order.length === 0 && !(inGroup && film.length > 0)) return null
   const total = rangesTotal(order.map(m => m.range), t as unknown as Translate)
   const line = order.length === 0 ? t('changes.range_bar.group_none')
-    : inGroup ? t('changes.range_bar.group_total', { total: total.short }) : total.short
+    : inGroup ? t('changes.range_bar.group_total', { total }) : total
   const ranges = order.map(m => m.range)
   const seen = source === 'review' ? ranges.filter(r => r.seen).length : 0
   return <AppTooltipGroup><div className="agent-range-bar" role="group" aria-label={t('changes.range_bar.label')}>
     {order.length > 0 && <PlayButton label={t('changes.range_bar.review')} />}
-    <AppTooltip label={order.length > 0 ? total.full : line} render={<span className="agent-range-bar-line" />}>{line}</AppTooltip>
-    {source === 'review' && order.length > 0 && <AppTooltip label={t('changes.range_bar.seen_hint')}
-      render={<span className="agent-range-bar-seen" tabIndex={0} />}>{t('changes.range_bar.seen', { seen, count: order.length })}</AppTooltip>}
+    <span className="agent-range-bar-line">{line}</span>
+    {source === 'review' && order.length > 0 && <span className="agent-range-bar-seen">{t('changes.range_bar.seen', { seen, count: order.length })}</span>}
     {inGroup && film.length > 0 && rootId !== null && <AppTooltip label={t('changes.range_bar.film_hint')}>
       <button type="button" className="agent-range-bar-film" onClick={() => openComposition(rootId, null)}>
         <span>{t('changes.range_bar.film', { count: film.length })}</span><AppIcon icon={ArrowUpRight} size="body" /></button></AppTooltip>}
     {order.length > 0 && <span className="agent-range-bar-spots">
-      <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" disabled={nextRange(ranges, { playheadUs }, -1, frameOf) === null} onClick={() => walkChangedRange(-1)} />
-      <ActionButton icon={ChevronRight} action="seekNextChangedRange" disabled={nextRange(ranges, { playheadUs }, 1, frameOf) === null} onClick={() => walkChangedRange(1)} />
+      <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" label={t('changes.range_bar.prev')} disabled={nextRange(ranges, { playheadUs }, -1, frameOf) === null} onClick={() => walkChangedRange(-1)} />
+      <ActionButton icon={ChevronRight} action="seekNextChangedRange" label={t('changes.range_bar.next')} disabled={nextRange(ranges, { playheadUs }, 1, frameOf) === null} onClick={() => walkChangedRange(1)} />
     </span>}
   </div></AppTooltipGroup>
 }
@@ -120,10 +119,11 @@ function useActionTip(action: ActionId): { label: string; keyCap: string | undef
   return { label: t(ACTION_DEFS[action].labelKey), keyCap: binding ? resolveAccelerator(binding) : undefined }
 }
 
-/** A bar button that is also a key: named by the action, its key beside the name. */
-function ActionButton({ icon, action, disabled, onClick }: { icon: LucideIcon; action: ActionId; disabled?: boolean; onClick: () => void }) {
+/** A bar button that is also a key: named in the bar's words, the action's
+ *  key beside the name. */
+function ActionButton({ icon, action, label, disabled, onClick }: { icon: LucideIcon; action: ActionId; label: string; disabled?: boolean; onClick: () => void }) {
   const tip = useActionTip(action)
-  return <BarButton icon={icon} label={tip.label} keyCap={tip.keyCap} disabled={disabled ?? false} onClick={onClick} />
+  return <BarButton icon={icon} label={label} keyCap={tip.keyCap} disabled={disabled ?? false} onClick={onClick} />
 }
 
 /** Play, named in words: the one action of the row. */

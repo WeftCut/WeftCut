@@ -45,16 +45,12 @@ function watchLength(us: number, t: Translate): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-/** How many `ranges` there are and how long they run now: `short` for the
- *  range bar, `full` for its title. A cut point counts and adds no time;
- *  with nothing but cut points there is no length to tell. */
-export function rangesTotal(ranges: readonly ChangedRange[], t: Translate): { short: string; full: string } {
+/** How many `ranges` there are and how long they run now, for the range
+ *  bar. A cut point counts and adds no time; with nothing but cut points
+ *  there is no length to tell. */
+export function rangesTotal(ranges: readonly ChangedRange[], t: Translate): string {
   const count = ranges.length
   const us = ranges.reduce((sum, r) => sum + Math.max(0, r.t_end_us - r.t_start_us), 0)
-  if (us === 0) {
-    const cuts = t('changes.range_bar.total_cuts', { count })
-    return { short: cuts, full: cuts }
-  }
-  const duration = watchLength(us, t)
-  return { short: t('changes.range_bar.total', { count, duration }), full: t('changes.range_bar.total_full', { count, duration }) }
+  if (us === 0) return t('changes.range_bar.total_cuts', { count })
+  return t('changes.range_bar.total', { count, duration: watchLength(us, t) })
 }
