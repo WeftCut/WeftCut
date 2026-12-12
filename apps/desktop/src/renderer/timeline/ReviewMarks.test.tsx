@@ -18,7 +18,7 @@ import { mergeCuts } from "./ReviewMarks";
 import { uiPixels } from "../settings/layoutTheme";
 import { UI_METRICS } from "../settings/uiMetrics";
 import { rangeKey, selectChange, selectTack, setReviewFocus, setReviewHover, useReviewFocus } from "../agent/reviewFocus";
-import { DEFAULT_PX_PER_SEC, RULER_HEIGHT_PX, timeRangeBoxPx } from "./geometry";
+import { DEFAULT_PX_PER_SEC, RULER_HEIGHT_PX } from "./geometry";
 
 // The Review overlay's clip decorations (ADR 0115) are paint inside boxes that
 // already exist: turning them on must not move or size a clip or a lane, and
@@ -211,9 +211,9 @@ describe("Review focus on the editor timeline", () => {
     expect(w!.closest('[data-testid="timeline-time-mark-overlay"]')).not.toBeNull();
     expect([w!.dataset.kind, w!.style.top]).toEqual(["tack", `${RULER_HEIGHT_PX}px`]);
     expect(w!.className.split(/\s+/)).toContain("bottom-0");
-    // Placed as the Time marks are, on whole device pixels.
-    const box = timeRangeBoxPx(S, 2 * S, DEFAULT_PX_PER_SEC, window.devicePixelRatio || 1);
-    expect([parseFloat(w!.style.left), parseFloat(w!.style.width)]).toEqual([box.left, box.width]);
+    // Exactly its span, as the ruler's band and the clips sit: no end mark's
+    // width past it.
+    expect([parseFloat(w!.style.left), parseFloat(w!.style.width)]).toEqual([DEFAULT_PX_PER_SEC, DEFAULT_PX_PER_SEC]);
     expect(outlines(container)).toEqual({ edited: "tack" });
     expect(geometry(container)).toEqual(before);
   });

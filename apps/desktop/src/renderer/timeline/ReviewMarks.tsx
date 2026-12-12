@@ -29,7 +29,7 @@ import { changeLine, formatSeconds, framedWords } from "../agent/changeWords";
 import { getCommand } from "../commands/registry";
 import { uiPixels, useUiScale } from "../settings/layoutTheme";
 import { UI_METRICS } from "../settings/uiMetrics";
-import { layerSliceRect, RULER_HEIGHT_PX, timeMarkBoxPx, timeRangeBoxPx } from "./geometry";
+import { layerSliceRect, RULER_HEIGHT_PX, timeMarkBoxPx, timeMarkLeftPx } from "./geometry";
 import { useDevicePixelRatio } from "./hooks/useDprVersion";
 
 /// The Review overlay's marks on the editor timeline (ADR 0115). Each is an
@@ -240,8 +240,12 @@ export function ReviewGhosts({
 /// The review focus's time range as one column on the Time mark overlay
 /// (`TimeMarkOverlay`), from the ruler's foot down through the marker and
 /// Review rows to the last track: a translucent band for a range, a line for
-/// a point. One box on whole device pixels (`timeRangeBoxPx`), not a piece
-/// per row, so its edges never step between rows. Paint only, like every
+/// a point. One box, not a piece per row, so its edges never step between
+/// rows. A span sits on the clock exactly as the ruler's range band and the
+/// clips do, `[start, end)` at `t × pxPerSec`, so the three share edges: not
+/// `timeRangeBoxPx`, whose box runs on past its end mark's width, as a range
+/// between two Time marks does. A point is a Time mark (`timeMarkBoxPx`), as
+/// the playhead is. Paint only, like every
 /// Time mark: the pointer goes through to what is under it. The tack hue for
 /// a tack, the neutral review-focus hue for a changed range (fainter as the
 /// context of a change stepped to inside it). A change washes nothing: it
@@ -274,7 +278,9 @@ export function ReviewFocusWash({
             className="review-focus-wash absolute bottom-0"
             style={{
               top: RULER_HEIGHT_PX,
-              ...(point ? timeMarkBoxPx(w.startUs, pxPerSec, dpr) : timeRangeBoxPx(w.startUs, w.endUs, pxPerSec, dpr)),
+              ...(point
+                ? timeMarkBoxPx(w.startUs, pxPerSec, dpr)
+                : { left: timeMarkLeftPx(w.startUs, pxPerSec), width: timeMarkLeftPx(w.endUs, pxPerSec) - timeMarkLeftPx(w.startUs, pxPerSec) }),
             }}
           />
         );
