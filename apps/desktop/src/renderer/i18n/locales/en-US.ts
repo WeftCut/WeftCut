@@ -1752,7 +1752,7 @@ const enUS = {
     retention: "Tacks last for this project opening only. They are never saved or exported.",
   },
   changes: {
-    subtitle: "What agents changed since you last approved",
+    subtitle: "What agents changed that you haven't approved yet",
     // The bar over the list: with no range focused, how many there are and
     // how long, and the way into them (review, a Group's way out to the
     // film); with one focused, its line, a stepper through its changes,
@@ -1779,7 +1779,7 @@ const enUS = {
       back_one: "Back to all {{count}} (Esc)",
       back_other: "Back to all {{count}} (Esc)",
       seen: "{{seen}} of {{count}} confirmed",
-      seen_hint: "Confirm a range with its ○ or by playing it through. It goes back to unconfirmed if what plays there changes again",
+      seen_hint: "Play a range through, or press its ○, to confirm it. Confirming only tracks what you've watched; it approves nothing",
     },
     // A changed range as a row of the Changes list (ADR 0195).
     spot: {
@@ -1798,10 +1798,10 @@ const enUS = {
       wide_title: "Across ranges",
       wide_hint: "Mix, track order and Motif changes play differently wherever they play",
       still_title: "No change in playback",
-      still_hint: "Changes that change nothing that plays on this timeline: names, markers, the media pool",
+      still_hint: "Changes that change nothing that plays on this timeline: names, markers, the media pool, a clip moved without changing what plays",
     },
     approve_all: "Approve all",
-    approve_all_hint: "Make the project as it is now the new review baseline — your own changes included",
+    approve_all_hint: "Make the project as it is now, your own changes included, the new review baseline. It clears this list and changes nothing in the project; approving can't be undone",
     revert_all: "Revert all",
     revert_all_hint: "Restore the project to the review baseline, your own changes since included. Undo brings it all back.",
     revert_all_locked: "History is locked — unlock it to revert",
@@ -1810,8 +1810,8 @@ const enUS = {
     approve_stale_short: "Nothing approved: the list changed",
     revert_stale: "The changes were updated — review again. Nothing was reverted.",
     revert_stale_short: "Nothing reverted: the list changed",
-    user_note_one: "Plus {{count}} user change",
-    user_note_other: "Plus {{count}} user changes",
+    user_note_one: "Plus {{count}} change of your own",
+    user_note_other: "Plus {{count}} changes of your own",
     show_user: "Show",
     hide_user: "Hide",
     show_mine_hint: "Also list the changes only you made. They need no approval.",
@@ -1821,7 +1821,7 @@ const enUS = {
     loading: "Loading changes…",
     empty: "Nothing to review.",
     no_baseline: "Changes an agent makes will appear here for review.",
-    retention: "Approving records nothing in history; reverting is one step you can undo. To drop a single change, undo it or edit it back.",
+    retention: "The review baseline and confirmations last until the project closes. To drop the change at one place, tack it for the agent or edit it back; to go back to before an agent's work, restore the checkpoint it made in History.",
     group_root: "Main timeline",
     group_project: "Project",
     group_gone: "Removed group",

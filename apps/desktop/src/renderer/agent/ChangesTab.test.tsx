@@ -81,7 +81,7 @@ const tooltipOf = async (trigger: Element): Promise<string> => {
 /** Open "No change in playback", closed by default; with no range in a
  *  fixture, every row of the timeline is there. */
 const openStill = () => {
-  const toggle = document.querySelector<HTMLButtonElement>('.agent-change-still .agent-work-heading')
+  const toggle = document.querySelector<HTMLButtonElement>('.agent-change-still .agent-change-group-toggle')
   if (toggle?.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle)
 }
 /** The switch in the note under the list that lists the user's own changes. */
@@ -101,15 +101,15 @@ describe('AgentPanel Changes tab', () => {
     expect(toolbarControls()).toBe('Revert allApprove all')
     // The user's own changes are a note after the list, before its footnote: they need no review.
     const note = document.querySelector<HTMLElement>('.agent-changes-user-note')!
-    expect(note.textContent).toBe('Plus 1 user change · Show')
+    expect(note.textContent).toBe(`${i18n.t('changes.user_note', { count: 1 })} · Show`)
     expect(note.nextElementSibling!.classList.contains('agent-list-footnote')).toBe(true)
-    expect(screen.queryByText('What agents changed since you last approved')).toBeNull()
-    expect(screen.getByRole('tab', { name: /Changes/ }).title).toBe('What agents changed since you last approved')
+    expect(screen.queryByText(i18n.t('changes.subtitle'))).toBeNull()
+    expect(screen.getByRole('tab', { name: /Changes/ }).title).toBe(i18n.t('changes.subtitle'))
     // No changed range here: the timeline's rows change no playback, then the Group's.
-    const groups = [...document.querySelectorAll('.agent-change-still strong, .agent-change-group-heading > span')].map(e => e.textContent)
+    const groups = [...document.querySelectorAll('.agent-change-group-heading > span, .agent-change-group-toggle > span')].map(e => e.textContent)
     expect(groups).toEqual(['No change in playback', 'Intro'])
-    // Closed until asked for: it holds little to review.
-    expect(document.querySelector('.agent-change-still .agent-work-heading')!.getAttribute('aria-expanded')).toBe('false')
+    // A section like the others, closed until asked for: it holds little to review.
+    expect(document.querySelector('.agent-change-still .agent-change-group-toggle')!.getAttribute('aria-expanded')).toBe('false')
     expect(rows().map(r => r.dataset.changeId)).toEqual(['Layer:inner'])
     openStill()
     expect(rows().map(r => r.dataset.changeId)).toEqual(['Layer:early', 'Layer:a', 'Layer:late', 'Layer:inner'])
@@ -137,12 +137,12 @@ describe('AgentPanel Changes tab', () => {
     const empty = document.querySelector<HTMLElement>('.agent-changes .agent-empty')!
     expect(within(empty).getByText('Nothing to review.')).toBeTruthy()
     // Empty, the list is one block: the message, then the retention note — no footnote below it.
-    expect(within(empty).getByText('Approving records nothing in history; reverting is one step you can undo. To drop a single change, undo it or edit it back.')).toBeTruthy()
-    expect(within(empty).queryByText('What agents changed since you last approved')).toBeNull()
+    expect(within(empty).getByText(i18n.t('changes.retention'))).toBeTruthy()
+    expect(within(empty).queryByText(i18n.t('changes.subtitle'))).toBeNull()
     expect(document.querySelector('.agent-changes .agent-list-footnote')).toBeNull()
     // Nothing awaits review: the toolbar leaves; the user's note stays under the message while they have changes.
     expect(document.querySelector('.agent-changes .agent-activity-toolbar')).toBeNull()
-    expect(within(empty).getByText('Plus 1 user change')).toBeTruthy()
+    expect(within(empty).getByText(i18n.t('changes.user_note', { count: 1 }))).toBeTruthy()
     act(() => { useReview.getState().apply(view(5, [], [])) })
     expect(document.querySelector('.agent-changes-user-note')).toBeNull()
   })
@@ -408,7 +408,7 @@ describe('AgentPanel Changes tab', () => {
       expect(screen.getByRole('tab', { name: /Changes/ }).getAttribute('aria-selected')).toBe('true')
       expect(scrolled).toContain('Layer:late')
       // Its row was under "No change in playback", closed: focused, it opens.
-      expect(document.querySelector('.agent-change-still .agent-work-heading')!.getAttribute('aria-expanded')).toBe('true')
+      expect(document.querySelector('.agent-change-still .agent-change-group-toggle')!.getAttribute('aria-expanded')).toBe('true')
     } finally { delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView }
   })
 
