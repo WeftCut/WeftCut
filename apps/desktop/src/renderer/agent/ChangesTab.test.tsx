@@ -94,9 +94,8 @@ describe('AgentPanel Changes tab', () => {
     expect(groups).toEqual(['No change in playback', 'Intro'])
     expect(rows().map(r => r.dataset.changeId)).toEqual(['Layer:early', 'Layer:a', 'Layer:late', 'Layer:inner'])
     const [early, shift, late, inner] = rows()
-    // The class is a sign on screen, its word kept for a screen reader.
-    expect(early!.querySelector('.agent-change-mark [aria-hidden]')!.textContent).toBe('+')
-    expect(within(early!).getByText('Added').className).toBe('sr-only')
+    // The class leads the title's line, not a column of its own.
+    expect(within(early!).getByText('Added').parentElement!.textContent).toBe('AddedEarly clip')
     expect(within(early!).getByText('Early clip')).toBeTruthy()
     expect(within(shift!).getByText('Clip')).toBeTruthy()
     expect(shift!.textContent).toContain('Start 5.4 → 3.0 s')
@@ -261,7 +260,7 @@ describe('AgentPanel Changes tab', () => {
     await flush()
     act(() => selectRange(plays))
     const row = (id: string) => document.querySelector<HTMLElement>(`[data-change-id="${id}"]`)!
-    const title = (id: string) => row(id).querySelector('.agent-change-copy > span')!.textContent
+    const title = (id: string) => row(id).querySelector('.agent-change-title')!.textContent
     expect(title('Layer:gone')).toBe('Interview take 3')
     expect(title('Layer:nameless')).toBe('Clip')
     expect(title('Track:gt')).toBe('Track “V1”')

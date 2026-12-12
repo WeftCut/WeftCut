@@ -232,19 +232,19 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-change { padding: calc(2 * var(--ui-px)) 0; }
 .agent-change + .agent-change { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
 .agent-change-copy { padding-block: calc(4 * var(--ui-px)); }
-/* A row's class, as the toolbar's sign in the class colour, on the title's
-   line; its word is the tooltip's. */
-.agent-change-mark { flex: none; align-self: flex-start; width: calc(12 * var(--ui-px)); font-weight: 600; text-align: center; line-height: calc(18 * var(--ui-px)); }
-.agent-change-mark.class-added { color: var(--review-added); }
-.agent-change-mark.class-modified { color: var(--review-modified); }
-.agent-change-mark.class-removed { color: var(--review-removed); }
+/* A row's class: a compact badge leading its title's line. */
+.agent-change-badge { display: inline-block; margin-right: calc(6 * var(--ui-px)); padding: 0 calc(4 * var(--ui-px)); border-radius: var(--radius-control); border: 1px solid currentColor; font-size: var(--font-size-micro); line-height: calc(15 * var(--ui-px)); vertical-align: calc(1 * var(--ui-px)); }
+.agent-change-badge.class-added { color: var(--review-added); background: color-mix(in srgb, var(--review-added) 12%, transparent); }
+.agent-change-badge.class-modified { color: var(--review-modified); background: color-mix(in srgb, var(--review-modified) 12%, transparent); }
+.agent-change-badge.class-removed { color: var(--review-removed); background: color-mix(in srgb, var(--review-removed) 12%, transparent); }
+.agent-change.source-user .agent-change-badge { border-style: dashed; }
 /* The work session that made the change. */
 .agent-change-copy small.agent-change-from { color: var(--muted-foreground); font-size: var(--font-size-micro); }
 .agent-change.source-user { opacity: .7; }
 /* How little the film shows of the change (`ReviewWeight`): a note after the
    line; quiet, the badge steps back too, its order and class unchanged. */
 .agent-change-weight { color: var(--muted-foreground); }
-.agent-change[data-review-weight="quiet"] .agent-change-mark { opacity: .6; }
+.agent-change[data-review-weight="quiet"] .agent-change-badge { opacity: .6; }
 .agent-change-mine { flex: none; color: var(--muted-foreground); font-size: var(--font-size-micro); white-space: nowrap; }
 /* The review focus (shared with the timelines): a change row selects as a tack
    row does. Its main button carries badge and copy; pressed, it is the row's
@@ -282,7 +282,7 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-range-spot[data-seen]:not([data-selected]) .agent-work-heading strong { color: var(--muted-foreground); }
 .agent-range-bar-seen { flex: none; padding-inline: calc(4 * var(--ui-px)); color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* The other ranges a change makes differ: a line of badges inside its row,
-   under its text (the class sign's width plus the row's gap). */
+   under its text, at its inset. */
 .agent-tack-row:has(> .agent-change-also) { flex-wrap: wrap; }
 .agent-change-also { order: 1; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: calc(4 * var(--ui-px)); padding: 0 0 calc(6 * var(--ui-px)) calc(25 * var(--ui-px)); }
 .agent-activity-panel .agent-change-also button { display: inline-flex; align-items: center; gap: calc(2 * var(--ui-px)); padding: calc(1 * var(--ui-px)) calc(6 * var(--ui-px)) calc(1 * var(--ui-px)) calc(4 * var(--ui-px)); border-radius: var(--radius-control); border: 1px solid var(--border); font-size: var(--font-size-micro); color: var(--muted-foreground); white-space: nowrap; font-variant-numeric: tabular-nums; }

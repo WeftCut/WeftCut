@@ -12,10 +12,6 @@
 // the film play differently, and how long, is the range bar's (`RangeBar.tsx`).
 import type { Change, ChangeClass } from '../../shared/review'
 
-/** The sign a change class is shown with, as in a diff stat: on the
- *  toolbar's figures and as each row's mark. */
-export const CLASS_SIGN: Record<ChangeClass, string> = { added: '+', removed: '−', modified: '~' }
-
 /** What the figures are read from. */
 export interface ChangeStatsInput {
   unreviewed: readonly Change[]
