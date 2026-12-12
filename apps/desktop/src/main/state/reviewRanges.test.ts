@@ -11,7 +11,7 @@ import { applyGroupsCreate } from './mutations/groups'
 import { applySplitLayer } from './mutations/split'
 import { applyRippleDeletePart } from './mutations/ripple'
 import { applyLinksCreate } from './mutations/links'
-import type { Change, ChangedRange } from '../../shared/review'
+import { rangeCauses, type Change, type ChangedRange } from '../../shared/review'
 import { TEXT_ANIM_US } from '../../shared/textAnimation'
 
 const VIDEO = '00000000-0000-0000-0000-0000000000aa'
@@ -563,5 +563,15 @@ describe('diffRanges same_ids', () => {
     const at4 = ranges(s.p, after).find(r => r.t_start_us === 4 * S)!
     expect(at4.same_ids).toEqual([`Layer:${s.bed}`])
     expect(at4.class).toBe('added')
+  })
+
+  it('makes every layer playing in a cut stretch a cause: nothing plays the same where nothing plays', () => {
+    const s = setup()
+    const after = produce(s.p, d => { remove(d, s.b); shift(d, s.c, -2 * S); closeBed(d, s, 2 * S, 4 * S) })
+    const [cut] = ranges(s.p, after)
+    // B is gone, and the bed lost its stretch under B with it.
+    expect(cut!.t_end_us - cut!.t_start_us).toBe(0)
+    expect(cut!.same_ids).toBeUndefined()
+    expect(rangeCauses(cut!)).toEqual(expect.arrayContaining([`Layer:${s.b}`, `Layer:${s.bed}`]))
   })
 })

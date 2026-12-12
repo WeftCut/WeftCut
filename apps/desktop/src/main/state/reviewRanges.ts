@@ -523,6 +523,8 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
       // A layer that plays the same through here makes nothing of it differ:
       // the range reads as its causes do — a title laid over a clip trimmed
       // elsewhere is an addition. Every change counts when none is a cause.
+      // A cut point or a pure insertion has one side empty, so nothing in it
+      // plays the same: every layer there is a cause, without a comparison.
       const same = lenB > 0 && lenC > 0 ? sameHere(A, tla, b, b1, B, tlb, c, c1) : null
       const sameIds = same === null ? [] : [...review, ...user].filter(k => same.has(k))
       const causes = [...review, ...user].filter(k => !sameIds.includes(k))
