@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { FoldVertical, UnfoldVertical } from "lucide-react";
+
+import {
+  DisplayModeAbRollIcon,
+  DisplayModeAllTracksIcon,
+} from "./DisplayModeIcon";
 
 import {
   buildAppCommands,
@@ -144,16 +148,18 @@ describe("quickActions catalogue", () => {
   });
 
   // The glyph is the at-a-glance read of the display mode; the pressed border
-  // alone can't say WHICH way the rows are folded. It depicts the current
-  // state (not the click's effect) so it agrees with `aria-pressed`.
-  it("folds and unfolds the display-toggle glyph with the mode", () => {
+  // alone can't say WHICH track view is active. It depicts the current state
+  // (not the click's effect) so it agrees with `aria-pressed`.
+  it("switches the display-toggle glyph with the mode", () => {
     const item: QuickActionItem | undefined = QUICK_ACTION_SECTIONS.flatMap(
       (s) => s.items,
     ).find((i) => i.id === "toggleDisplayMode");
     if (!item) throw new Error("no strip item for toggleDisplayMode");
-    expect(resolveIcon(item, state({ displayMode: "AbRoll" }))).toBe(FoldVertical);
+    expect(resolveIcon(item, state({ displayMode: "AbRoll" }))).toBe(
+      DisplayModeAbRollIcon,
+    );
     expect(resolveIcon(item, state({ displayMode: "AllTracks" }))).toBe(
-      UnfoldVertical,
+      DisplayModeAllTracksIcon,
     );
   });
 

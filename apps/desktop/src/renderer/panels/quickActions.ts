@@ -18,7 +18,6 @@ import {
   Crop,
   BookmarkPlus,
   FoldHorizontal,
-  FoldVertical,
   Group,
   Grid3x3,
   Hand,
@@ -31,7 +30,6 @@ import {
   SquareDashed,
   SquareSplitHorizontal,
   Type,
-  UnfoldVertical,
   Ungroup,
   Unlink,
   type LucideProps,
@@ -43,6 +41,10 @@ import type { LinkToggleState } from "../timeline/linkEligibility";
 import type { GroupState, UngroupState } from "../timeline/groupEligibility";
 import type { Tool } from "../state/toolStore";
 import { CanvasSnapIcon } from "./CanvasSnapIcon";
+import {
+  DisplayModeAbRollIcon,
+  DisplayModeAllTracksIcon,
+} from "./DisplayModeIcon";
 import { FollowPlayheadIcon } from "./FollowPlayheadIcon";
 import { ClearRangeIcon, MarkInIcon, MarkOutIcon } from "./MarkRangeIcon";
 import {
@@ -252,11 +254,14 @@ export const QUICK_ACTION_SECTIONS: readonly QuickActionSection[] = [
         id: "toggleDisplayMode",
         // Fallback only; `iconFor` answers on every real render. Matches the
         // `AbRoll` default in `appSettingsStore.ts`'s FALLBACK settings.
-        icon: FoldVertical,
+        icon: DisplayModeAbRollIcon,
         // The glyph depicts the CURRENT state, not the click's effect, so it
-        // agrees with `aria-pressed` instead of contradicting it: folded rows
-        // = pressed = fold arrows. The "click to X" half is the hint's job.
-        iconFor: (s) => (s.displayMode === "AbRoll" ? FoldVertical : UnfoldVertical),
+        // agrees with `aria-pressed` instead of contradicting it: focused core
+        // lanes = pressed = A/B Roll. The "click to X" half is the hint's job.
+        iconFor: (s) =>
+          s.displayMode === "AbRoll"
+            ? DisplayModeAbRollIcon
+            : DisplayModeAllTracksIcon,
         // Pressed = filtered down to the A/B-roll rows.
         active: (s) => s.displayMode === "AbRoll",
         // The hint separates state from action: "showing X, click for Y".
@@ -389,8 +394,7 @@ export const QUICK_ACTION_SECTIONS: readonly QuickActionSection[] = [
         // ripple gets a button: plain Delete is the key every editor already
         // presses, and a strip slot spent restating it would buy nothing.
         // `FoldHorizontal` is the glyph because that is literally the edit —
-        // two sides drawn together along the timeline's own axis, where the
-        // Group pair's `FoldVertical` folds rows.
+        // two sides drawn together along the timeline's own axis.
         //
         // Gated, unlike `splitAtPlayhead` above it, and affordably so: the
         // verdict depends on the SELECTION and the mirror, not on the playhead,
