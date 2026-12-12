@@ -68,6 +68,12 @@ useReviewFocus.setState({ focus: null, hover: null })
 afterEach(() => { cleanup(); resetReviewForTests() })
 
 const rows = () => [...document.querySelectorAll<HTMLElement>('[data-change-id]')]
+/** Open "No change in playback", closed by default; with no range in a
+ *  fixture, every row of the timeline is there. */
+const openStill = () => {
+  const toggle = document.querySelector<HTMLButtonElement>('.agent-change-still .agent-work-heading')
+  if (toggle?.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle)
+}
 /** The switch in the note under the list that lists the user's own changes. */
 const userSwitch = () => document.querySelector<HTMLButtonElement>('.agent-changes-user-note button')!
 /** The toolbar's text past its diff stat: the notes and the actions. */
@@ -90,8 +96,12 @@ describe('AgentPanel Changes tab', () => {
     expect(screen.queryByText('What agents changed since you last approved')).toBeNull()
     expect(screen.getByRole('tab', { name: /Changes/ }).title).toBe('What agents changed since you last approved')
     // No changed range here: the timeline's rows change no playback, then the Group's.
-    const groups = [...document.querySelectorAll('.agent-change-group-heading > span')].map(e => e.textContent)
+    const groups = [...document.querySelectorAll('.agent-change-still strong, .agent-change-group-heading > span')].map(e => e.textContent)
     expect(groups).toEqual(['No change in playback', 'Intro'])
+    // Closed until asked for: it holds little to review.
+    expect(document.querySelector('.agent-change-still .agent-work-heading')!.getAttribute('aria-expanded')).toBe('false')
+    expect(rows().map(r => r.dataset.changeId)).toEqual(['Layer:inner'])
+    openStill()
     expect(rows().map(r => r.dataset.changeId)).toEqual(['Layer:early', 'Layer:a', 'Layer:late', 'Layer:inner'])
     const [early, shift, late, inner] = rows()
     // The class leads the title's line, not a column of its own.
@@ -148,6 +158,7 @@ describe('AgentPanel Changes tab', () => {
   it('the user-changes note lists user-only changes, marked as the user\'s', async () => {
     render(<AgentPanel editor />)
     await flush()
+    openStill()
     expect(userSwitch().getAttribute('aria-pressed')).toBe('false')
     expect(document.querySelector('[data-source="user"]')).toBeNull()
     fireEvent.click(userSwitch())
@@ -168,6 +179,7 @@ describe('AgentPanel Changes tab', () => {
       .map(s => [s.querySelector('[aria-hidden="true"]')!.textContent, s.title])
     render(<AgentPanel editor />)
     await flush()
+    openStill()
     const expected = [['+1', '1 added'], ['−1', '1 removed'], ['~2', '2 modified']]
     expect(stat()).toEqual(expected)
     // The user's own change is listed under the filter but needs no review, so it is not counted.
@@ -197,6 +209,7 @@ describe('AgentPanel Changes tab', () => {
   it('an approval made after the list changed approves nothing and says so in the toolbar', async () => {
     render(<AgentPanel editor />)
     await flush()
+    openStill()
     const fresh = { ...view(1, [...unreviewed, change({ id: 'Layer:new', ranges: range(0, S) })], []), version: { session: 1, revision: 2, baseline_revision: 1 } }
     mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_approve_all' ? { applied: false, view: fresh } : fresh)
     fireEvent.click(screen.getByRole('button', { name: 'Approve all' }))
@@ -217,11 +230,13 @@ describe('AgentPanel Changes tab', () => {
   it('locates in the editor only: reveals the clip and seeks to its footprint', async () => {
     const first = render(<AgentPanel />)
     await flush()
+    openStill()
     expect(rows()).toHaveLength(4)
     expect(screen.queryByRole('button', { name: 'Locate on the timeline' })).toBeNull()
     first.unmount()
     render(<AgentPanel editor />)
     await flush()
+    openStill()
     fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Locate on the timeline' }))
     expect(mocks.reveal).toHaveBeenCalledWith('early')
     expect(mocks.jump).toHaveBeenCalledWith(S)
@@ -233,6 +248,7 @@ describe('AgentPanel Changes tab', () => {
     mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? view(1, [removed], []) : { available: true, url: '', connections: [] })
     render(<AgentPanel editor />)
     await flush()
+    openStill()
     const line = rows()[0]!.querySelector<HTMLElement>('.agent-change-copy > small')!
     expect(line.textContent).toContain('Baseline position 4.0 – 5.0 s')
     expect(line.title).toBe('00:00:04:00 – 00:00:05:00')
@@ -258,6 +274,7 @@ describe('AgentPanel Changes tab', () => {
     mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? { ...view(1, list, []), ranges: [plays] } : { available: true, url: '', connections: [] })
     render(<AgentPanel editor />)
     await flush()
+    openStill()
     act(() => selectRange(plays))
     const row = (id: string) => document.querySelector<HTMLElement>(`[data-change-id="${id}"]`)!
     const title = (id: string) => row(id).querySelector('.agent-change-title')!.textContent
@@ -274,6 +291,7 @@ describe('AgentPanel Changes tab', () => {
   it('a row click focuses its change without seeking; a second click lets it go; hover names it', async () => {
     render(<AgentPanel editor />)
     await flush()
+    openStill()
     const early = rows()[0]!
     fireEvent.mouseEnter(early)
     expect(useReviewFocus.getState().hover).toEqual({ kind: 'change', source: 'review', id: 'Layer:early' })
@@ -317,6 +335,7 @@ describe('AgentPanel Changes tab', () => {
     mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? view(1, [...unreviewed, moved], []) : { available: true, url: '', connections: [] })
     render(<AgentPanel editor />)
     await flush()
+    openStill()
     expect(rows().map(r => r.dataset.changeId)).toContain('Layer:next')
     expect(rows().find(r => r.dataset.changeId === 'Layer:next')!.textContent).toContain('Start 4.0 → 3.0 s')
   })
@@ -331,6 +350,7 @@ describe('AgentPanel Changes tab', () => {
       : { available: true, url: '', connections: [] })
     render(<AgentPanel editor />)
     await flush()
+    openStill()
     const notes = () => Object.fromEntries(rows().map(r => [r.dataset.changeId, [r.dataset.reviewWeight, r.querySelector('.agent-change-weight')?.textContent ?? null]]))
     // Closed ranges show no rows: only the one no range lists, which plays the same.
     expect(notes()).toEqual({ 'Layer:a': ['quiet', ' · plays the same'] })
@@ -352,6 +372,7 @@ describe('AgentPanel Changes tab', () => {
     } as unknown as AgentActivitySnapshot })
     render(<AgentPanel editor />)
     await flush()
+    openStill()
     const from = (id: string) => rows().find(r => r.dataset.changeId === id)!.querySelector('.agent-change-from')?.textContent ?? null
     expect(from('Layer:early')).toBe('From: Tighten the intro')
     expect(from('Layer:late')).toBe('From: Fix the outro')
@@ -371,6 +392,8 @@ describe('AgentPanel Changes tab', () => {
       await flush()
       expect(screen.getByRole('tab', { name: /Changes/ }).getAttribute('aria-selected')).toBe('true')
       expect(scrolled).toContain('Layer:late')
+      // Its row was under "No change in playback", closed: focused, it opens.
+      expect(document.querySelector('.agent-change-still .agent-work-heading')!.getAttribute('aria-expanded')).toBe('true')
     } finally { delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView }
   })
 

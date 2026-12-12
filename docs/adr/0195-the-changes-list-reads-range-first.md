@@ -62,8 +62,10 @@ Three more gaps showed when the ranges were made the list's rows:
   composition's track order, a Motif's files) have one section above the
   ranges, since they make every range they play in differ. After the ranges
   come this timeline's changes that are a cause of no range ("No change in
-  playback": names, markers, the media pool, a clip only displaced), then
-  other timelines' changes by composition, then the user's own note. The bar
+  playback": names, markers, the media pool, a clip only displaced, the part
+  of a split clip that plays on as before), closed until the user opens it or
+  one of its changes is focused from the timeline, since it holds little to
+  review; then other timelines' changes by composition, then the user's own note. The bar
   above stays on the totals and counts the confirmed ranges.
 - **Confirmed is a mark main holds, derived on read.** The ring on a range's
   heading marks it, and a play of a Review range that stops at its own bound marks it

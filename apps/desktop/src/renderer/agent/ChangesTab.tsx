@@ -100,6 +100,11 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     return null
   }, [rangeFocus, range, focus, layout.spots])
   const selected = focus?.kind === 'change' && focus.source === 'review' ? focus.id : rangeFocus?.step ?? null
+  // What changes no playback here is closed until asked for: little to
+  // review in it. A change focused from the timeline opens it.
+  const [stillOpen, setStillOpen] = useState(false)
+  const stillFocused = focus?.kind === 'change' && focus.source === 'review' && layout.still.some(r => r.change.id === focus.id)
+  const stillShown = stillOpen || stillFocused
 
   // A ghost, a ruler range, a walk or a band focuses something; bring its
   // row into view — the open range's head, or the change stepped to.
@@ -245,7 +250,19 @@ export function ChangesTab({ editor }: { editor: boolean }) {
         : <p className="agent-empty">{t(empty)}</p>)}
       {section('wide', t('changes.spot.wide_title'), layout.wide, t('changes.spot.wide_hint'))}
       {layout.spots.map(spotView)}
-      {section('still', t('changes.spot.still_title'), layout.still, t('changes.spot.still_hint'))}
+      {layout.still.length > 0 && <section className="agent-work-group agent-tack-group agent-change-still">
+        <div className="agent-tack-group-heading">
+          <AppTooltip side="bottom" label={t('changes.spot.still_hint')} render={<span className="agent-change-still-tip" />}>
+            <button type="button" className="agent-work-heading" aria-expanded={stillShown}
+              onClick={() => setStillOpen(!stillShown)}>
+              <AppIcon icon={stillShown ? ChevronDown : ChevronRight} size="title" />
+              <span><strong>{t('changes.spot.still_title')}</strong>
+                <small>{t('changes.group_count', { count: layout.still.filter(r => r.source === 'agent').length })}</small></span>
+            </button>
+          </AppTooltip>
+        </div>
+        {stillShown && layout.still.map(x => row(x, null))}
+      </section>}
       {layout.elsewhere.map(g => section(`in-${g.compositionId ?? 'project'}`, heading(g.compositionId), g.rows))}
       {anything && userNote}
       {anything && <p className="agent-retention-note agent-list-footnote">{t('changes.retention')}</p>}
