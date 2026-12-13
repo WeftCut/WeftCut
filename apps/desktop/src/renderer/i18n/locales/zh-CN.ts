@@ -1603,6 +1603,8 @@ const zhCN: Resources = {
       other_timeline_done_other: "{{count}} 处区间已确认",
       open_group: "打开分组",
       open_film: "打开全片",
+      open_in_editor: "在编辑器中打开",
+      with_film: "随全片确认",
       all_confirmed_hidden: "本页区间已全部确认",
       show_confirmed_action: "显示已确认",
       tack_hint: "添加批注",

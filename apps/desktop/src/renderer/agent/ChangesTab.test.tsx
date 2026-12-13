@@ -64,7 +64,7 @@ beforeEach(async () => {
     root: { tracks: [track('t1', [clip('late', 'Late clip', 8 * S, 9 * S), clip('early', 'Early clip', S, 2 * S)])] },
     groups: [compositionFixture({ id: 'grp', label: 'Intro', tracks: [track('gt', [])] })],
   }))
-  useAgentActivity.setState({ snapshot: null, ready: true, tab: 'changes', expanded: {} })
+  useAgentActivity.setState({ snapshot: null, ready: true, tab: 'changes', expanded: {}, mode: 'editor' })
   openComposition(ROOT_ID, null)
   useReviewFocus.setState({ focus: null, hover: null })
 })
@@ -570,6 +570,40 @@ describe('AgentPanel Changes tab', () => {
       expect(document.querySelector('.agent-changes-stats')!.textContent).toBe('The range is confirmed')
       expect(screen.getByRole('button', { name: 'Approve all' }).classList.contains('is-ready')).toBe(true)
       expect(document.querySelector('.agent-panel-tab-count.tab-changes.is-ready')).toBeTruthy()
+    })
+
+    it('in a Group, lists a range the film covers as confirmed with the film, and counts only its own', async () => {
+      const rootWithGroup: ChangedRange = { ...pair, change_ids: ['Layer:late', 'Layer:inner'] }
+      const coveredGroup: ChangedRange = { composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, source: 'review', change_ids: ['Layer:inner'] }
+      const ownGroup: ChangedRange = { composition_id: 'grp', class: 'added', t_start_us: 2 * S, t_end_us: 3 * S, before_start_us: 2 * S, before_end_us: 2 * S, source: 'review', change_ids: ['Layer:only-here'] }
+      serve([{ ...rootWithGroup, seen: true }, coveredGroup, ownGroup])
+      render(<AgentPanel editor />)
+      await flush()
+      act(() => { openComposition('grp', null) })
+      await flush()
+      expect(spots()).toHaveLength(2)
+      const covered = spots()[0]!
+      expect(covered.querySelector('.agent-range-spot-summary')!.textContent).toContain('Confirmed with the film')
+      expect(covered.querySelector('.agent-range-spot-seen')).toBeNull()
+      expect(covered.dataset.seen).toBe('true')
+      expect(spots()[1]!.querySelector('.agent-range-spot-seen')).not.toBeNull()
+      // The stat counts the Group's own range alone; Approve all waits for it.
+      expect([...document.querySelectorAll('.agent-changes-stats .agent-changes-stat [aria-hidden="true"]')].map(e => e.textContent)).toEqual(['+1', '−0', '~0'])
+      expect(screen.getByRole('button', { name: 'Approve all' }).classList.contains('is-ready')).toBe(false)
+    })
+
+    it('in the agent view, offers the way to a Group with ranges to confirm through the editor', async () => {
+      const inGroup: ChangedRange = { composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, source: 'review', change_ids: ['Layer:inner'] }
+      serve([{ ...pair, seen: true }, inGroup])
+      useAgentActivity.setState({ mode: 'agent' })
+      render(<AgentPanel />)
+      await flush()
+      const jump = document.querySelector<HTMLButtonElement>('.agent-range-other-timeline-btn')!
+      expect(jump.textContent).toContain('1 range to confirm')
+      expect(jump.textContent).toContain('Open in the editor')
+      fireEvent.click(jump)
+      expect(useAgentActivity.getState().mode).toBe('editor')
+      expect(useCompositionAnchorStore.getState().focusedId).toBe('grp')
     })
 
     it('offers a Hide confirmed toggle once at least one range is confirmed, and recovers when all are hidden', async () => {

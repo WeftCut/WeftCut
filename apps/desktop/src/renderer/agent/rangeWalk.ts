@@ -22,6 +22,7 @@ import i18n from '../i18n'
 import type { CommandOutcome } from '../shortcuts/useShortcuts'
 import type { Translate } from './changeWords'
 import { rangeLine } from './rangeWords'
+import { reviewObligationRanges } from './rangeSpots'
 
 /** How much of the film a play shows before a range and after it: enough
  *  to hear what leads in and to see it settle. */
@@ -39,6 +40,15 @@ export function walkableRanges(): ChangedRange[] {
   const s = useReview.getState()
   const marks = compositionChangeRanges(selectHighlight(s).ranges, shownTimelineId(), rangesShowUser(s))
   return marks.map(m => m.range).sort(byTime)
+}
+
+/** Those of `ranges` the user is asked to confirm: a Group's range whose
+ *  causes all make a range of the film is confirmed there
+ *  (`reviewObligationRanges`). */
+export function rangesToConfirm(ranges: readonly ChangedRange[]): ChangedRange[] {
+  const all = useReview.getState().view?.ranges ?? []
+  const asked = new Set(reviewObligationRanges(all, useProjectStore.getState().summary?.root_id ?? null).map(rangeKey))
+  return ranges.filter(r => asked.has(rangeKey(r)))
 }
 
 /** Whether there is a range to walk to or play. */
@@ -146,7 +156,7 @@ export function playChangedRange(): void {
     return
   }
   const ranges = walkableRanges()
-  const open = ranges.filter(r => r.seen !== true)
+  const open = rangesToConfirm(ranges).filter(r => r.seen !== true)
   const pool = open.length > 0 ? open : ranges
   const id = shownTimelineId()
   const picked = rangeAtOrAfter(pool, id === null ? 0 : playheadClockUs(id)) ?? pool[0] ?? null
@@ -168,10 +178,11 @@ export function nextUnconfirmedRange(ranges: readonly ChangedRange[], current: C
   return null
 }
 
-/** Whether a range of the Review view is focused: what the confirm key acts on. */
+/** Whether a range of the Review view the user is asked to confirm is
+ *  focused: what the confirm key acts on. */
 export function hasFocusedReviewRange(): boolean {
-  const focus = useReviewFocus.getState().focus
-  return focus?.kind === 'range' && focus.source === 'review'
+  const { focus, range } = useReviewFocus.getState()
+  return focus?.kind === 'range' && focus.source === 'review' && range !== null && rangesToConfirm([range]).length > 0
 }
 
 /** Confirm the focused range of the Review view, or take its mark back
@@ -179,11 +190,11 @@ export function hasFocusedReviewRange(): boolean {
  *  timeline (or lets go when none is left) so auditing flows without extra
  *  clicks. */
 export function toggleConfirmChangedRange(): void {
-  const { focus, range } = useReviewFocus.getState()
-  if (focus?.kind !== 'range' || focus.source !== 'review' || range === null) return
+  const { range } = useReviewFocus.getState()
+  if (!hasFocusedReviewRange() || range === null) return
   const held = useReview.getState().view?.ranges.find(r => rangeKey(r) === rangeKey(range)) ?? range
   const nextSeen = held.seen === undefined
-  const after = nextSeen ? nextUnconfirmedRange(walkableRanges(), held) : null
+  const after = nextSeen ? nextUnconfirmedRange(rangesToConfirm(walkableRanges()), held) : null
   void markRangeSeen(held, nextSeen).then(applied => {
     if (!applied || !nextSeen) return
     const cur = useReviewFocus.getState()

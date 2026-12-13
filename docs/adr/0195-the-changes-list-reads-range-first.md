@@ -73,12 +73,15 @@ Three more gaps showed when the ranges were made the list's rows:
   layer's change), and a track reorder only where two tracks it reorders
   both play; a gap's cause is the changed layers at its later edge, else its
   earlier one.
-- **The rest of the list closes it.** In the editor, after the ranges, each
-  other timeline with ranges to confirm has a line counting them that opens
-  it (the film, or a Group). A Group's range asks for no confirm of its own
-  when every cause of it is a cause of a range of the film: the film's range
-  is where it plays, and confirming it there is enough
-  (`reviewObligationRanges`); the Group's ruler still shows it. Then come
+- **The rest of the list closes it.** After the ranges, each other timeline
+  with ranges to confirm has a line counting them that opens it (the film, or
+  a Group); the agent view shows only the film, so there the line leaves it
+  for the editor. A Group's range asks for no confirm of its own when every
+  cause of it is a cause of a range of the film: the film's range is where it
+  plays, and confirming it there is enough (`reviewObligationRanges`). In the
+  Group it is still listed and on the ruler, saying it is confirmed with the
+  film, with no ring; the stat, the confirm key and the walk to the next
+  range to confirm pass it. Then come
   other timelines' changes that make no range, by composition, then the
   list's end behind a
   hairline: a line counting this timeline's changes that are a cause of no

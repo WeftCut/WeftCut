@@ -1799,6 +1799,8 @@ const enUS = {
       other_timeline_done_other: "{{count}} ranges confirmed",
       open_group: "Open Group",
       open_film: "Open film",
+      open_in_editor: "Open in the editor",
+      with_film: "Confirmed with the film",
       all_confirmed_hidden: "All ranges here are confirmed",
       show_confirmed_action: "Show confirmed",
       tack_hint: "Add a tack",

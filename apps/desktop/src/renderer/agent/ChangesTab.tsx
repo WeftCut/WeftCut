@@ -87,7 +87,14 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   }, [obligations, shownId, rootId])
   const otherUnconfirmed = useMemo(() => otherTimelines.reduce((sum, g) => sum + g.unconfirmed, 0), [otherTimelines])
   const layout = useMemo(() => layoutRanges(ranges, rows, shownId), [ranges, rows, shownId])
-  const stats = useMemo(() => changeStats({ ranges, otherUnconfirmed }), [ranges, otherUnconfirmed])
+  // In a Group, a range the film covers is confirmed in the film: listed, but
+  // neither counted nor confirmed here.
+  const asked = useMemo(() => {
+    const keys = new Set(obligations.map(rangeKey))
+    return ranges.filter(r => keys.has(rangeKey(r)))
+  }, [obligations, ranges])
+  const askedKeys = useMemo(() => new Set(asked.map(rangeKey)), [asked])
+  const stats = useMemo(() => changeStats({ ranges: asked, otherUnconfirmed }), [asked, otherUnconfirmed])
   // Approve all leads once every non-duplicated review range is confirmed.
   const ready = obligations.length > 0 && obligations.every(r => r.seen === true)
   const confirmTip = useActionTip('toggleConfirmChangedRange')
@@ -229,6 +236,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     const key = rangeKey(r)
     const isSelected = selectedKey === key
     const open = expandedSpots.has(key) || stepKey === key
+    const withFilm = !askedKeys.has(key)
     const seen = r.seen === true
     const over = tacksOver(r, tacks ?? [])
     // Its head in the class hue, as the stat and the ruler band show it.
@@ -237,10 +245,11 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     // Closed, the sub-row names what made the range; open, its rows list them
     // below so the sub-row keeps the timecode beside the collapse pill.
     const count = spot.rows.length
-    const meta = [at, open ? null : spot.rows.map(x => changeTitle(x.change, words)).join(t('changes.detail.list_separator'))].filter(Boolean).join(' · ')
+    const meta = [at, withFilm ? t('changes.spot.with_film') : null,
+      open ? null : spot.rows.map(x => changeTitle(x.change, words)).join(t('changes.detail.list_separator'))].filter(Boolean).join(' · ')
     const onConfirm = () => {
       const nextSeen = !seen
-      const after = isSelected && nextSeen ? nextUnconfirmedRange(ranges, r) : null
+      const after = isSelected && nextSeen ? nextUnconfirmedRange(asked, r) : null
       void markRangeSeen(r, nextSeen).then(applied => {
         if (!applied || !isSelected || !nextSeen) return
         const cur = useReviewFocus.getState()
@@ -252,7 +261,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     // Single click focuses the range without expanding its entity rows; double
     // click plays it directly; the count pill on the sub-row expands details.
     return <section key={key} className={`agent-work-group agent-tack-group agent-range-spot class-${r.class}`}
-      data-selected={isSelected ? 'true' : undefined} data-seen={seen || undefined}>
+      data-selected={isSelected ? 'true' : undefined} data-seen={seen || withFilm || undefined}>
       <div className="agent-tack-group-heading agent-range-spot-heading"
         onMouseEnter={() => setReviewHover(rangeHover(r, null))} onMouseLeave={() => setReviewHover(null)}>
         <div className="agent-range-spot-top">
@@ -267,10 +276,10 @@ export function ChangesTab({ editor }: { editor: boolean }) {
             <button type="button" aria-label={t('changes.spot.tack_hint')}
               onClick={() => openTackComposeFromRange(r)}><AppIcon icon={MessageSquarePlus} size="body" /></button></AppTooltip>
           {/* Two shapes, not two shades: an empty ring unconfirmed, a ticked one confirmed. */}
-          <AppTooltip label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')} keyCap={isSelected ? confirmTip.keyCap : undefined}>
+          {!withFilm && <AppTooltip label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')} keyCap={isSelected ? confirmTip.keyCap : undefined}>
             <button type="button" className="agent-range-spot-seen" aria-pressed={seen}
               aria-label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')}
-              onClick={onConfirm}><AppIcon icon={seen ? CircleCheck : Circle} size="body" /></button></AppTooltip>
+              onClick={onConfirm}><AppIcon icon={seen ? CircleCheck : Circle} size="body" /></button></AppTooltip>}
         </div>
         <div className="agent-range-spot-sub">
           <button type="button" className="agent-range-spot-meta" tabIndex={-1}
@@ -334,9 +343,13 @@ export function ChangesTab({ editor }: { editor: boolean }) {
           </button>
         </p>
       )}
-      {editor && otherTimelines.map(g => (
+      {otherTimelines.map(g => (
         <section key={`tl-${g.compositionId}`} className="agent-work-group agent-range-other-timeline" data-seen={g.unconfirmed === 0 || undefined}>
-          <button type="button" className="agent-work-heading agent-range-other-timeline-btn" onClick={() => openComposition(g.compositionId, null)}>
+          {/* The agent view shows only the film: the way to a Group leaves it. */}
+          <button type="button" className="agent-work-heading agent-range-other-timeline-btn" onClick={() => {
+            if (!editor) useAgentActivity.setState({ mode: 'editor' })
+            openComposition(g.compositionId, null)
+          }}>
             <span>
               <strong>{heading(g.compositionId)}</strong>
               <small>{g.unconfirmed > 0
@@ -344,14 +357,14 @@ export function ChangesTab({ editor }: { editor: boolean }) {
                 : t('changes.spot.other_timeline_done', { count: g.total })}</small>
             </span>
             <span className="agent-range-other-timeline-open">
-              <span>{t(g.compositionId === rootId ? 'changes.spot.open_film' : 'changes.spot.open_group')}</span>
+              <span>{t(!editor ? 'changes.spot.open_in_editor' : g.compositionId === rootId ? 'changes.spot.open_film' : 'changes.spot.open_group')}</span>
               <AppIcon icon={ArrowUpRight} size="body" />
             </span>
           </button>
         </section>
       ))}
       {layout.elsewhere
-        .filter(g => !editor || g.compositionId === null || !otherTimelines.some(o => o.compositionId === g.compositionId))
+        .filter(g => g.compositionId === null || !otherTimelines.some(o => o.compositionId === g.compositionId))
         .map(g => section(`in-${g.compositionId ?? 'project'}`, heading(g.compositionId), g.rows))}
       {/* The list's end: what it leaves out, each a line rather than a group
           beside the ranges — the agent's changes that play the same (shown

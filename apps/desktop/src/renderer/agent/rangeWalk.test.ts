@@ -10,7 +10,7 @@ import { useAgentActivity } from './activityStore'
 import { rangeKey, releaseFocus, selectRange, useReviewFocus } from './reviewFocus'
 import { resetReviewForTests, useReview } from './reviewStore'
 import {
-  PLAY_CUT_SIDE_US, PLAY_LEAD_IN_US, PLAY_TAIL_US, nextRange, nextUnconfirmedRange, playChangedRange, rangeAtOrAfter, rangePlaySpan, toggleConfirmChangedRange, walkChangedRange,
+  PLAY_CUT_SIDE_US, PLAY_LEAD_IN_US, PLAY_TAIL_US, hasFocusedReviewRange, nextRange, nextUnconfirmedRange, playChangedRange, rangeAtOrAfter, rangePlaySpan, toggleConfirmChangedRange, walkChangedRange,
 } from './rangeWalk'
 
 const markSeen = vi.hoisted(() => vi.fn())
@@ -160,6 +160,19 @@ describe('walking and playing on the open timeline', () => {
     await vi.waitFor(() => expect(markSeen).toHaveBeenLastCalledWith(expect.objectContaining({ seen: false })))
     await vi.waitFor(() => expect(useReview.getState().view?.ranges.find(r => rangeKey(r) === rangeKey(a))?.seen).toBeUndefined())
     expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', id: rangeKey(a) })
+  })
+
+  it('the confirm key leaves a Group range the film covers: it is confirmed in the film', async () => {
+    markSeen.mockReset()
+    const inGroup: ChangedRange = { ...a, composition_id: 'grp' }
+    useReview.getState().apply({ ...view, content_revision: 4, ranges: [a, cut, b, inGroup] })
+    selectRange(inGroup)
+    expect(hasFocusedReviewRange()).toBe(false)
+    toggleConfirmChangedRange()
+    await Promise.resolve()
+    expect(markSeen).not.toHaveBeenCalled()
+    selectRange(a)
+    expect(hasFocusedReviewRange()).toBe(true)
   })
 
   it('the next unconfirmed range is the next in time, wrapping past the last, or none', () => {
