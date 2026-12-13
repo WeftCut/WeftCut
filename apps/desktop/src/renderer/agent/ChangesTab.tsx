@@ -194,11 +194,11 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     const over = tacksOver(r, tacks ?? [])
     const line = rangeLine(r, tr)
     const at = fps ? formatTimecode(r.t_start_us, fps.num, fps.den) : null
-    // Two changes are named both; past two, one is named and the rest
-    // counted, so "and 1 more" never stands in for a name that would fit.
-    const names = spot.rows.slice(0, spot.rows.length > 2 ? 1 : 2).map(x => changeTitle(x.change, words))
-    const more = spot.rows.length - names.length
-    const gist = names.join(t('changes.detail.list_separator')) + (more > 0 ? t('changes.spot.more', { count: more }) : '')
+    // Closed, the heading names what made the range, as many names as the
+    // width holds, and past two keeps the count at its end where no cut-off
+    // name can hide it. Open, its rows name them and it only counts.
+    const count = spot.rows.length
+    const summary = [at, open ? t('changes.spot.count', { count }) : spot.rows.map(x => changeTitle(x.change, words)).join(t('changes.detail.list_separator'))]
     // A range is a group as a session is in the Tacks tab: a heading that
     // opens it, its actions at the end, its changes as the group's rows.
     return <section key={key} className={`agent-work-group agent-tack-group agent-range-spot class-${r.class}`}
@@ -209,7 +209,8 @@ export function ChangesTab({ editor }: { editor: boolean }) {
           onClick={() => (open ? releaseFocus() : selectRange(r))}>
           <AppIcon icon={open ? ChevronDown : ChevronRight} size="title" />
           <span><strong>{line}</strong>
-            <small>{[at, t('changes.spot.count', { count: spot.rows.length }), open ? null : gist].filter(Boolean).join(' · ')}</small></span>
+            <small className="agent-range-spot-summary"><span>{summary.filter(Boolean).join(' · ')}</span>
+              {!open && count > 2 && <span className="agent-range-spot-count">{t('changes.spot.count', { count })}</span>}</small></span>
         </button>
         {over.length > 0 && <AppTooltip multiline label={[t('changes.spot.tacks', { count: over.length }), ...over.map(x => x.label)].join('\n')}>
           <button type="button" className="agent-range-spot-tacks" aria-label={t('changes.spot.tacks', { count: over.length })}

@@ -1588,8 +1588,6 @@ const zhCN: Resources = {
     spot: {
       count_one: "{{count}} 项变更",
       count_other: "{{count}} 项变更",
-      more_one: " 及另外 {{count}} 项",
-      more_other: " 及另外 {{count}} 项",
       also_hint: "此修改也影响了 {{at}}，点击跳转",
       also_label: "此修改也影响了这些位置",
       seen_on: "标为未确认",

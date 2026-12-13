@@ -437,7 +437,7 @@ describe('AgentPanel Changes tab', () => {
         expect(spots()).toHaveLength(2)
         // Closed: what it is and, in short, what made it; no number.
         expect(toggle(0).getAttribute('aria-expanded')).toBe('false')
-        expect(toggle(0).textContent).toBe('Modified · 2.0 s00:00:01:00 · 2 changes · Early clip, Late clip')
+        expect(toggle(0).textContent).toBe('Modified · 2.0 s00:00:01:00 · Early clip, Late clip')
         expect(inRange()).toEqual([])
         // Its actions are the heading's, as a session group's are: a new tack and confirmed.
         const head = spots()[0]!.querySelector<HTMLElement>('.agent-tack-group-heading')!
@@ -501,11 +501,16 @@ describe('AgentPanel Changes tab', () => {
       expect(bar().textContent).toBe('1 of 2 confirmed')
     })
 
-    it('names both of two changes in its closed heading; past two, one and how many more', async () => {
+    it('names every change in its closed heading, counting them past two; open, it only counts', async () => {
       serve([{ ...pair, change_ids: ['Layer:late', 'Layer:early', 'Layer:a'] }])
       render(<AgentPanel editor />)
       await flush()
-      expect(toggle(0).textContent).toMatch(/· 3 changes · Early clip and 2 more$/)
+      const summary = () => toggle(0).querySelector('.agent-range-spot-summary')!
+      const names = summary().firstElementChild!.textContent!
+      expect(names.split(' · ')[1]!.split(', ')).toHaveLength(3)
+      expect(summary().querySelector('.agent-range-spot-count')!.textContent).toBe('3 changes')
+      fireEvent.click(toggle(0))
+      expect(summary().textContent).toBe('00:00:01:00 · 3 changes')
     })
 
     it('shows the open tacks over a range, and opens a tack from it that keeps its span', async () => {

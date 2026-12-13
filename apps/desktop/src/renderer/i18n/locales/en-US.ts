@@ -1784,8 +1784,6 @@ const enUS = {
     spot: {
       count_one: "{{count}} change",
       count_other: "{{count}} changes",
-      more_one: " and {{count}} more",
-      more_other: " and {{count}} more",
       also_hint: "This change also affects {{at}}. Click to go there",
       also_label: "This change also affects",
       seen_on: "Mark as unconfirmed",
