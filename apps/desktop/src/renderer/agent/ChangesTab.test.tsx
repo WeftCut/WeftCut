@@ -184,6 +184,7 @@ describe('AgentPanel Changes tab', () => {
     mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? served({ ...view(2), ranges: [mixed] }) : { available: true, url: '', connections: [] })
     await act(async () => { await refreshReview() })
     act(() => selectRange(mixed))
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.agent-range-spot-expand')!)
     const user = document.querySelector<HTMLElement>('[data-source="user"]')!
     expect(user.dataset.changeId).toBe('Layer:mine')
     expect(user.dataset.inRange).toBe('true')
@@ -269,6 +270,7 @@ describe('AgentPanel Changes tab', () => {
     await flush()
     openStill()
     act(() => selectRange(plays))
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.agent-range-spot-expand')!)
     const row = (id: string) => document.querySelector<HTMLElement>(`[data-change-id="${id}"]`)!
     const title = (id: string) => row(id).querySelector('.agent-change-title')!.textContent
     expect(title('Layer:gone')).toBe('Interview take 3')
@@ -347,9 +349,10 @@ describe('AgentPanel Changes tab', () => {
     // Closed ranges show no rows: only the one no range lists, which plays the
     // same — under a heading that says so, so its line does not repeat it.
     expect(notes()).toEqual({ 'Layer:a': ['quiet', null] })
-    act(() => selectRange(loud))
+    const expands = [...document.querySelectorAll<HTMLButtonElement>('.agent-range-spot-expand')]
+    fireEvent.click(expands[0]!)
     expect(notes()).toMatchObject({ 'Layer:early': ['full', null], 'Layer:inner': ['full', null] })
-    act(() => selectRange(sync))
+    fireEvent.click(expands[1]!)
     expect(notes()).toMatchObject({ 'Layer:late': ['soft', ' · out of sync only'] })
   })
 
@@ -367,6 +370,7 @@ describe('AgentPanel Changes tab', () => {
     await flush()
     openStill()
     act(() => selectRange(mixed))
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.agent-range-spot-expand')!)
     const from = (id: string) => rows().find(r => r.dataset.changeId === id)!.querySelector('.agent-change-from')?.textContent ?? null
     expect(from('Layer:early')).toBe('From: Tighten the intro')
     expect(from('Layer:late')).toBe('From: Fix the outro')
@@ -401,9 +405,10 @@ describe('AgentPanel Changes tab', () => {
         : channel === 'review_mark_seen' ? { applied: true, view: served(marked!) } : { available: true, url: '', connections: [] })
     const spots = () => [...document.querySelectorAll<HTMLElement>('.agent-range-spot')]
     const toggle = (i: number) => spots()[i]!.querySelector<HTMLButtonElement>('.agent-range-spot-toggle')!
+    const expand = (i: number) => spots()[i]!.querySelector<HTMLButtonElement>('.agent-range-spot-expand')!
     const inRange = () => rows().filter(r => r.dataset.inRange).map(r => r.dataset.changeId)
 
-    it('is a group closed until focused, its actions at its heading; open, it lists its causes', async () => {
+    it('focuses on click without expanding details; the chevron expands its causes', async () => {
       serve([pair, next])
       const scrolled: string[] = []
       HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push(this.dataset.changeId ?? (this.classList.contains('agent-range-spot') ? 'spot' : '')) }
@@ -412,18 +417,23 @@ describe('AgentPanel Changes tab', () => {
         await flush()
         expect(spots()).toHaveLength(2)
         // Closed: what it is and, in short, what made it; no number.
-        expect(toggle(0).getAttribute('aria-expanded')).toBe('false')
+        expect(expand(0).getAttribute('aria-expanded')).toBe('false')
         expect(toggle(0).textContent).toBe('Content changed · 2.0 s00:00:01:00 · Early clip, Late clip')
         expect(inRange()).toEqual([])
-        // Its actions are the heading's, as a session group's are: a new tack and confirmed.
+        // Heading buttons: expand chevron on the left, tack and confirm on the right.
         const head = spots()[0]!.querySelector<HTMLElement>('.agent-tack-group-heading')!
         expect([...head.querySelectorAll('button:not(.agent-work-heading)')].map(b => b.getAttribute('aria-label')))
-          .toEqual(['Play this range', 'Add a tack', 'Mark as confirmed'])
+          .toEqual(['Show change details', 'Add a tack', 'Mark as confirmed'])
+        // Clicking the card focuses the range without expanding its detail rows.
         fireEvent.click(toggle(0))
         expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', step: null })
-        expect(toggle(0).getAttribute('aria-expanded')).toBe('true')
         expect(spots()[0]!.dataset.selected).toBe('true')
         expect(scrolled.at(-1)).toBe('spot')
+        expect(expand(0).getAttribute('aria-expanded')).toBe('false')
+        expect(inRange()).toEqual([])
+        // Clicking the chevron expands its causes on demand.
+        fireEvent.click(expand(0))
+        expect(expand(0).getAttribute('aria-expanded')).toBe('true')
         expect(inRange()).toEqual(['Layer:early', 'Layer:late'])
         // Play and the neighbours are the bar's alone, above the list.
         expect(within(spots()[0]!).queryByRole('group', { name: 'Changed range' })).toBeNull()
@@ -437,6 +447,9 @@ describe('AgentPanel Changes tab', () => {
         expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', step: null })
         fireEvent.keyDown(button, { key: 'Escape' })
         expect(useReviewFocus.getState().focus).toBeNull()
+        // Esc releases focus without collapsing explicitly expanded details.
+        expect(inRange()).toEqual(['Layer:early', 'Layer:late'])
+        fireEvent.click(expand(0))
         expect(inRange()).toEqual([])
       } finally { delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView }
     })
@@ -445,7 +458,7 @@ describe('AgentPanel Changes tab', () => {
       serve([pair, next])
       render(<AgentPanel editor />)
       await flush()
-      fireEvent.click(toggle(0))
+      fireEvent.click(expand(0))
       const late = rows().find(r => r.dataset.changeId === 'Layer:late')!
       // A line of its own inside the row, named by where that range starts.
       const also = within(late).getByRole('group', { name: 'This change also affects' })
@@ -455,7 +468,7 @@ describe('AgentPanel Changes tab', () => {
       expect(to.textContent).toBe('00:00:08:00')
       fireEvent.click(to)
       expect(useReviewFocus.getState()).toMatchObject({ focus: { kind: 'range', step: 'Layer:late' }, range: { t_start_us: 8 * S } })
-      expect(toggle(1).getAttribute('aria-expanded')).toBe('true')
+      expect(expand(1).getAttribute('aria-expanded')).toBe('true')
     })
 
     it('marks a range confirmed from its head, a different icon each way, and the stat takes it off', async () => {
@@ -546,7 +559,7 @@ describe('AgentPanel Changes tab', () => {
       render(<AgentPanel editor />)
       await flush()
       expect(screen.queryByText('Across ranges')).toBeNull()
-      fireEvent.click(toggle(0))
+      fireEvent.click(expand(0))
       const motifRow = rows().find(r => r.dataset.changeId === 'Motif:sticker')!
       expect(motifRow).toBeTruthy()
       expect(within(motifRow).getByText('Source')).toBeTruthy()
@@ -559,7 +572,7 @@ describe('AgentPanel Changes tab', () => {
       await flush()
       expect(spots()[0]!.classList.contains('class-removed')).toBe(true)
       expect(toggle(0).querySelector('.agent-range-spot-head')!.textContent).toBe('Cut 1.0 s')
-      fireEvent.click(toggle(0))
+      fireEvent.click(expand(0))
       const late = rows().find(r => r.dataset.changeId === 'Layer:late')!
       expect(within(late).getByText('Modified')).toBeTruthy()
     })
@@ -572,7 +585,7 @@ describe('AgentPanel Changes tab', () => {
       const names = summary().firstElementChild!.textContent!
       expect(names.split(' · ')[1]!.split(', ')).toHaveLength(3)
       expect(summary().querySelector('.agent-range-spot-count')!.textContent).toBe('3 changes')
-      fireEvent.click(toggle(0))
+      fireEvent.click(expand(0))
       expect(summary().textContent).toBe('00:00:01:00 · 3 changes')
     })
 

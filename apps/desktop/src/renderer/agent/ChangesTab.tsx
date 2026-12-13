@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowUpRight, CheckCheck, ChevronDown, ChevronRight, Circle, CircleCheck, MessageSquare, MessageSquarePlus, Play, SquareArrowOutUpRight, Undo2 } from 'lucide-react'
+import { ArrowUpRight, CheckCheck, ChevronDown, ChevronRight, Circle, CircleCheck, MessageSquare, MessageSquarePlus, SquareArrowOutUpRight, Undo2 } from 'lucide-react'
 import { useProjectStore } from '../state/projectStore'
 import { AppIcon } from '@/components/AppIcon'
 import { approveAllChanges, markRangeSeen, revertAllChanges, useChangeWeights, useChangeWords, useReview, useReviewView } from './reviewStore'
@@ -111,11 +111,12 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   // Approve all leads only once every range across every timeline is confirmed.
   const ready = allRanges.length > 0 && allRanges.every(r => r.seen === true)
   const confirmTip = useActionTip('toggleConfirmChangedRange')
-  const playTip = useActionTip('playChangedRange')
   const tacks = activity?.tacks
 
-  // The open range: the focused one, or the first holding a focused change.
-  const openKey = useMemo(() => {
+  // Selection (which range is focused for wash/playback/stepping) is separate
+  // from expansion (whether its entity detail rows are open): auditing walks
+  // and plays ranges without expanding details unless asked.
+  const selectedKey = useMemo(() => {
     if (rangeFocus !== null && range !== null) return rangeKey(range)
     if (focus?.kind === 'change' && focus.source === 'review') {
       const spot = layout.spots.find(s => s.rows.some(r => r.change.id === focus.id))
@@ -123,6 +124,27 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     }
     return null
   }, [rangeFocus, range, focus, layout.spots])
+  // Jumping directly to a child change (from a timeline mark or cross-range
+  // badge) opens its range so that row is visible.
+  const stepKey = useMemo(() => {
+    if (rangeFocus !== null && rangeFocus.step !== null && range !== null) return rangeKey(range)
+    if (focus?.kind === 'change' && focus.source === 'review') {
+      const spot = layout.spots.find(s => s.rows.some(r => r.change.id === focus.id))
+      return spot ? rangeKey(spot.range) : null
+    }
+    return null
+  }, [rangeFocus, range, focus, layout.spots])
+  const [expandedSpots, setExpandedSpots] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleExpanded = (key: string) => {
+    const currentlyOpen = expandedSpots.has(key) || stepKey === key
+    if (currentlyOpen && stepKey === key && rangeFocus?.step !== null) stepRangeTo(null)
+    setExpandedSpots(prev => {
+      const next = new Set(prev)
+      if (currentlyOpen) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
   const selected = focus?.kind === 'change' && focus.source === 'review' ? focus.id : rangeFocus?.step ?? null
   // What changes no playback here is closed until asked for: little to
   // review in it. A change focused from the timeline opens it.
@@ -178,7 +200,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
       onMouseEnter={hoverRow} onMouseLeave={() => setReviewHover(null)}>
       <div className="agent-tack-row">
         <button type="button" className="agent-tack-main agent-change-main" aria-pressed={focused}
-          onClick={() => spot !== null && rangeFocus !== null ? stepRangeTo(focused ? null : c.id) : setReviewFocus(focused ? null : { kind: 'change', source: 'review', id: c.id })}>
+          onClick={() => spot !== null ? selectRange(spot.range, focused ? null : c.id) : setReviewFocus(focused ? null : { kind: 'change', source: 'review', id: c.id })}>
           {/* The class leads the title's line, as small as its word allows:
               a column of its own took the width of every line under it. */}
           <span className="agent-activity-copy agent-change-copy"><span>
@@ -206,7 +228,8 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   const spotView = (spot: RangeSpot) => {
     const r = spot.range
     const key = rangeKey(r)
-    const open = openKey === key
+    const isSelected = selectedKey === key
+    const open = expandedSpots.has(key) || stepKey === key
     const seen = r.seen === true
     const over = tacksOver(r, tacks ?? [])
     // Its head in the class hue, as the stat and the ruler band show it.
@@ -219,24 +242,27 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     const summary = [at, open ? t('changes.spot.count', { count }) : spot.rows.map(x => changeTitle(x.change, words)).join(t('changes.detail.list_separator'))]
     const onConfirm = () => {
       const nextSeen = !seen
-      const after = open && nextSeen ? nextUnconfirmedRange(ranges, r) : null
+      const after = isSelected && nextSeen ? nextUnconfirmedRange(ranges, r) : null
       void markRangeSeen(r, nextSeen).then(applied => {
-        if (!applied || !open || !nextSeen) return
+        if (!applied || !isSelected || !nextSeen) return
         const cur = useReviewFocus.getState()
         if (cur.focus?.kind !== 'range' || cur.range === null || rangeKey(cur.range) !== key) return
         if (after !== null) selectRange(after, null, false)
         else releaseFocus()
       })
     }
-    // A range is a group as a session is in the Tacks tab: a heading that
-    // opens it, its actions at the end, its changes as the group's rows.
+    // Single click focuses the range without expanding its entity rows; double
+    // click plays it directly; the leading chevron expands details on demand.
     return <section key={key} className={`agent-work-group agent-tack-group agent-range-spot class-${r.class}`}
-      data-selected={open ? 'true' : undefined} data-seen={seen || undefined}>
+      data-selected={isSelected ? 'true' : undefined} data-seen={seen || undefined}>
       <div className="agent-tack-group-heading"
         onMouseEnter={() => setReviewHover(rangeHover(r, null))} onMouseLeave={() => setReviewHover(null)}>
-        <button type="button" className="agent-work-heading agent-range-spot-toggle" aria-expanded={open}
-          onClick={() => (open ? releaseFocus() : selectRange(r))}>
-          <AppIcon icon={open ? ChevronDown : ChevronRight} size="title" />
+        <AppTooltip label={t(open ? 'changes.spot.collapse_details' : 'changes.spot.expand_details')}>
+          <button type="button" className="agent-range-spot-expand" aria-expanded={open}
+            aria-label={t(open ? 'changes.spot.collapse_details' : 'changes.spot.expand_details')}
+            onClick={() => toggleExpanded(key)}><AppIcon icon={open ? ChevronDown : ChevronRight} size="title" /></button></AppTooltip>
+        <button type="button" className="agent-work-heading agent-range-spot-toggle" aria-pressed={isSelected}
+          onClick={() => selectRange(r)} onDoubleClick={() => playRange(r)}>
           <span><strong><span className="agent-range-spot-head">{said.head}</span>{said.notes.map(n => ` · ${n}`).join('')}</strong>
             <small className="agent-range-spot-summary"><span>{summary.filter(Boolean).join(' · ')}</span>
               {!open && count > 2 && <span className="agent-range-spot-count">{t('changes.spot.count', { count })}</span>}</small></span>
@@ -244,14 +270,11 @@ export function ChangesTab({ editor }: { editor: boolean }) {
         {over.length > 0 && <AppTooltip multiline label={[t('changes.spot.tacks', { count: over.length }), ...over.map(x => x.label)].join('\n')}>
           <button type="button" className="agent-range-spot-tacks" aria-label={t('changes.spot.tacks', { count: over.length })}
             onClick={() => selectTack(over[0]!.id)}><AppIcon icon={MessageSquare} size="body" />{over.length}</button></AppTooltip>}
-        <AppTooltip label={t('changes.spot.play_hint')} keyCap={open ? playTip.keyCap : undefined}>
-          <button type="button" className="agent-range-spot-play" aria-label={t('changes.spot.play_hint')}
-            onClick={() => playRange(r)}><AppIcon icon={Play} size="body" /></button></AppTooltip>
         <AppTooltip label={t('changes.spot.tack_hint')}>
           <button type="button" aria-label={t('changes.spot.tack_hint')}
             onClick={() => openTackComposeFromRange(r)}><AppIcon icon={MessageSquarePlus} size="body" /></button></AppTooltip>
         {/* Two shapes, not two shades: an empty ring unconfirmed, a ticked one confirmed. */}
-        <AppTooltip label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')} keyCap={open ? confirmTip.keyCap : undefined}>
+        <AppTooltip label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')} keyCap={isSelected ? confirmTip.keyCap : undefined}>
           <button type="button" className="agent-range-spot-seen" aria-pressed={seen}
             aria-label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')}
             onClick={onConfirm}><AppIcon icon={seen ? CircleCheck : Circle} size="body" /></button></AppTooltip>
