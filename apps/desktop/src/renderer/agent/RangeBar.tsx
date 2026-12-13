@@ -110,7 +110,6 @@ export function RangeBar({ source }: { source: ChangeSource }) {
         <ActionButton icon={ChevronRight} action="seekNextChangedRange" label={t('changes.range_bar.next')} disabled={nextDisabled} onClick={() => walkChangedRange(1)} />
       </span>}
     </div>
-    {reviewSpot >= 0 && range !== null && <RangeScrubber range={range} />}
   </div></AppTooltipGroup>
 }
 

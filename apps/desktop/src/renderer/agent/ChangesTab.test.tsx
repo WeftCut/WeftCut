@@ -538,12 +538,13 @@ describe('AgentPanel Changes tab', () => {
       await flush()
       setPlayheadTimeUs(0)
       // Focus the second range while playhead sits at 0: RangeBar reflects
-      // the focused range (Play, 2 of 2, prev enabled, next disabled) and opens
-      // its local range scrubber.
+      // the focused range (Play, 2 of 2, prev enabled, next disabled) and the
+      // local scrubber opens directly inside the selected range card.
       expect(screen.queryByTestId('range-scrubber')).toBeNull()
       fireEvent.click(toggle(1))
       const bar = screen.getByRole('group', { name: 'Changed range' })
-      expect(within(bar).getByTestId('range-scrubber')).toBeTruthy()
+      expect(within(bar).queryByTestId('range-scrubber')).toBeNull()
+      expect(within(spots()[1]!).getByTestId('range-scrubber')).toBeTruthy()
       expect(within(bar).getByRole('button', { name: /Play/ })).toBeTruthy()
       expect(within(bar).getByRole('button', { name: '2 of 2' })).toBeTruthy()
       expect(within(bar).getByRole('button', { name: 'Previous range' }).getAttribute('aria-disabled')).toBeNull()

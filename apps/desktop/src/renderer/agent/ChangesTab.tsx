@@ -15,6 +15,7 @@ import { ChangeStatsBar } from './ChangeStatsBar'
 import { rangeKey, releaseFocus, selectRange, selectTack, setReviewFocus, setReviewHover, stepRangeTo, useReviewFocus, type ReviewItem } from './reviewFocus'
 import { changeKind, isSharedChange, type ChangedRange, type EntityKey } from '../../shared/review'
 import { RangeBar, useActionTip } from './RangeBar'
+import { RangeScrubber } from './RangeScrubber'
 import { AppTooltip, AppTooltipGroup } from '@/components/AppTooltip'
 import { openComposition, useShownTimelineId } from '../state/compositionAnchorStore'
 import { formatTimecode } from '../frames'
@@ -286,6 +287,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
               <AppIcon icon={open ? ChevronDown : ChevronRight} size="micro" />
             </button></AppTooltip>}
         </div>
+        {isSelected && <RangeScrubber range={r} />}
       </div>
       {open && spot.rows.map(x => row(x, spot))}
     </section>

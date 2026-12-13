@@ -288,6 +288,7 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 /* Local zoomed scrubber under the focused range bar: maps lead-in, changed
    stretch (or cut point) and tail across the panel width for fine scrubbing. */
 .agent-range-scrubber { display: flex; align-items: center; gap: calc(6 * var(--ui-px)); margin-top: calc(2 * var(--ui-px)); padding: calc(4 * var(--ui-px)) calc(6 * var(--ui-px)) calc(3 * var(--ui-px)); border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.agent-range-spot-heading > .agent-range-scrubber { margin-top: calc(4 * var(--ui-px)); padding: calc(4 * var(--ui-px)) calc(2 * var(--ui-px)) calc(1 * var(--ui-px)); }
 .agent-range-scrubber-time { flex: none; font-size: var(--font-size-micro); font-variant-numeric: tabular-nums; color: var(--muted-foreground); white-space: nowrap; }
 .agent-range-scrubber-time[data-live="true"] { color: var(--foreground); }
 .agent-range-scrubber-track { position: relative; flex: 1; min-width: calc(48 * var(--ui-px)); height: calc(18 * var(--ui-px)); display: flex; align-items: center; cursor: ew-resize; touch-action: none; }
