@@ -19,7 +19,7 @@ import { AppTooltip, AppTooltipGroup } from '@/components/AppTooltip'
 import { useShownTimelineId } from '../state/compositionAnchorStore'
 import { formatTimecode } from '../frames'
 import type { Translate } from './changeWords'
-import { rangeLine } from './rangeWords'
+import { rangeLine, rangeWords } from './rangeWords'
 import { layoutRanges, tacksOver, type RangeSpot } from './rangeSpots'
 import { openTackComposeFromRange } from './tackCompose'
 
@@ -192,7 +192,8 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     const open = openKey === key
     const seen = r.seen === true
     const over = tacksOver(r, tacks ?? [])
-    const line = rangeLine(r, tr)
+    // Its head in the class hue, as the stat and the ruler band show it.
+    const said = rangeWords(r, tr)
     const at = fps ? formatTimecode(r.t_start_us, fps.num, fps.den) : null
     // Closed, the heading names what made the range, as many names as the
     // width holds, and past two keeps the count at its end where no cut-off
@@ -208,7 +209,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
         <button type="button" className="agent-work-heading agent-range-spot-toggle" aria-expanded={open}
           onClick={() => (open ? releaseFocus() : selectRange(r))}>
           <AppIcon icon={open ? ChevronDown : ChevronRight} size="title" />
-          <span><strong>{line}</strong>
+          <span><strong><span className="agent-range-spot-head">{said.head}</span>{said.notes.map(n => ` · ${n}`).join('')}</strong>
             <small className="agent-range-spot-summary"><span>{summary.filter(Boolean).join(' · ')}</span>
               {!open && count > 2 && <span className="agent-range-spot-count">{t('changes.spot.count', { count })}</span>}</small></span>
         </button>

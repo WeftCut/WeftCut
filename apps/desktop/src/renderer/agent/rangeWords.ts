@@ -1,7 +1,11 @@
 // The words of a changed range (ADR 0169) under the pointer: what plays
 // differently there and how long, in a line short enough for a tooltip. A
-// range is a fact about the film, so its words are the film's — added,
-// removed, modified, how many seconds — never which tool made it.
+// range is a fact about the film, so its words are the film's — more plays,
+// less plays, something else plays, how many seconds — never which tool made
+// it. They are not the entity's added / removed / modified: a range and the
+// changes that make it are classed by the same comparison on two units, and
+// often differ (a cut point is less film, made by trimming clips), so the
+// range speaks of playback and the change's badge of the thing.
 import type { ChangedRange } from '../../shared/review'
 import type { Translate } from './changeWords'
 
@@ -12,6 +16,13 @@ function seconds(us: number, t: Translate): string {
 
 /** One line for range `r`. */
 export function rangeLine(r: ChangedRange, t: Translate): string {
+  const { head, notes } = rangeWords(r, t)
+  return [head, ...notes].join(' · ')
+}
+
+/** Range `r`'s line in its parts: `head`, what plays differently and how
+ *  long, which a heading shows in the range's class hue; then its notes. */
+export function rangeWords(r: ChangedRange, t: Translate): { head: string; notes: string[] } {
   const now = r.t_end_us - r.t_start_us, before = r.before_end_us - r.before_start_us
   let head: string
   if (r.gap) head = t(`changes.range.gap_${r.class === 'added' ? 'added' : 'removed'}`, { duration: seconds(Math.abs(now - before), t) })
@@ -34,7 +45,7 @@ export function rangeLine(r: ChangedRange, t: Translate): string {
   else if (r.only === 'audio' || r.only === 'picture') notes.push(t(`changes.range.only_${r.only}`, {}))
   if (r.source === 'user') notes.push(t('changes.range.user', {}))
   else if (r.includes_user) notes.push(t('changes.range.includes_user', {}))
-  return [head, ...notes].join(' · ')
+  return { head, notes }
 }
 
 /** A length to watch: seconds to one decimal under a minute, `m:ss` from

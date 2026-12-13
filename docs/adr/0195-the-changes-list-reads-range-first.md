@@ -78,6 +78,15 @@ Three more gaps showed when the ranges were made the list's rows:
   badge counts every change. Once every range is confirmed the stat says so
   in words and Approve all takes the primary style: approving is what is
   left, and stays the user's press.
+- **A range speaks of playback, a change of its thing.** A range and the
+  changes that make it are classed by one comparison, baseline against now,
+  on two units, and often differ: a cut point is less film made by trimming
+  clips, a title laid over a trimmed clip is more. So they share the class
+  hues (the ruler band and the clip mark stay one colour system) but not the
+  words: a range reads "Extra 1.5 s", "Missing 3.0 s", "Cut here · 1.0 s",
+  "Changed 4.0 s" (多出、少了、此处少了、变了), and the change's badge keeps
+  Added, Removed, Modified. A heading shows its head in its class hue until
+  it is confirmed, so the coloured headings are what the stat counts.
 - **A focused range is one column down the timeline.** Its wash runs from
   the ruler's band through the marker and Review rows and the drop strip to
   the last track, as a range is a stretch of the film's clock and every row
