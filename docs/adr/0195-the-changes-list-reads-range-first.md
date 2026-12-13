@@ -60,7 +60,11 @@ Three more gaps showed when the ranges were made the list's rows:
   which open it there; beside the row's text they would take its width.
 - **The rest of the list closes it.** The shared kinds (a role's gain, a
   composition's track order, a Motif's files) have one section above the
-  ranges, since they make every range they play in differ. After the ranges
+  ranges, since they make every range they play in differ. A shared kind is a
+  cause only where a use of it plays on both sides (a new use is the new
+  layer's change), and a track reorder only where two tracks it reorders
+  both play; a gap's cause is the changed layers at its later edge, else its
+  earlier one. After the ranges
   come other timelines' changes by composition, then the list's end behind a
   hairline: a line counting this timeline's changes that are a cause of no
   range (they play the same: names, markers, the media pool, a clip only
