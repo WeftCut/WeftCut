@@ -232,17 +232,18 @@ test('changes: an agent edit is listed, highlighted and counted until reverted o
     await expect(page.getByTestId('attention-center')).toHaveCount(0)
     await expect(dockPanel(page, 'agent')).toHaveCount(1)
     await expect(page.getByRole('tab', { name: /Changes/ })).toHaveAttribute('aria-selected', 'true')
-    // Read range first: one changed range, closed until it is opened.
+    // Read range first: one changed range, closed until it is opened. A clip
+    // on an empty timeline makes the film longer: it reads as an insertion.
     const spot = page.locator('.agent-range-spot')
     await expect(spot).toHaveCount(1)
-    await expect(spot).toContainText('Added')
+    await expect(spot.locator('.agent-range-spot-head')).toHaveText('Inserted 1.0 s')
     await expect(page.locator('.agent-change')).toHaveCount(0)
     // The list is on screen now, so the bell no longer points at it.
     await bellReviewRows(0)
 
-    // Opened, it lists the change; a press on its row steps to it: its clip is
-    // ringed and its range washed.
-    await spot.locator('.agent-range-spot-toggle').click()
+    // Its count pill opens it onto the change; a press on its row steps to
+    // it: its clip is ringed and its range washed.
+    await spot.locator('.agent-range-spot-expand').click()
     await expect(page.locator('.agent-change')).toHaveCount(1)
     await expect(page.locator('.agent-change')).toContainText('Added')
     await page.locator('.agent-change .agent-change-main').click()
