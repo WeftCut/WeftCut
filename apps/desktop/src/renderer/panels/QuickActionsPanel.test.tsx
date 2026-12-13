@@ -194,15 +194,22 @@ describe("QuickActionsPanel", () => {
   // The state-bearing glyph has to survive the trip through `resolveIcon` into
   // the DOM — a catalogue-only test would still pass if the panel had kept
   // rendering the static `icon`.
-  it("renders the folded glyph pressed and the unfolded one unpressed", () => {
-    const glyphClasses = () =>
-      button("toggleDisplayMode").querySelector("svg")?.classList;
+  it("renders distinct track-display glyphs for A/B Roll and All Tracks", () => {
+    const glyphMarkup = () =>
+      button("toggleDisplayMode").querySelector("svg")?.innerHTML;
     render(<QuickActionsPanel geometry={geometry(400, 44)} />);
-    expect(glyphClasses()?.contains("lucide-fold-vertical")).toBe(true);
+    const atAbRoll = glyphMarkup();
+    expect(atAbRoll).toBeTruthy();
+    expect(
+      button("toggleDisplayMode").querySelectorAll("svg path[stroke-opacity]"),
+    ).toHaveLength(2);
     cleanup();
     settings.displayMode = "AllTracks";
     render(<QuickActionsPanel geometry={geometry(400, 44)} />);
-    expect(glyphClasses()?.contains("lucide-unfold-vertical")).toBe(true);
+    expect(glyphMarkup()).not.toBe(atAbRoll);
+    expect(
+      button("toggleDisplayMode").querySelectorAll("svg path[stroke-opacity]"),
+    ).toHaveLength(0);
   });
 
   // `canBlade` is false on an empty project. The button must grey out rather
