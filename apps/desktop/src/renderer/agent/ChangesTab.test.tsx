@@ -153,7 +153,7 @@ describe('AgentPanel Changes tab', () => {
     render(<AgentPanel editor />)
     await flush()
     const revert = screen.getByRole('button', { name: 'Revert all' })
-    expect(await tooltipOf(revert.parentElement!)).toBe("Go back to before the agent's work (or the last Approve all). Your own changes since go too. Undo brings them back.")
+    expect(await tooltipOf(revert.parentElement!)).toBe('Revert every change in the list. Your own edits since go too. Undo brings them back.')
     act(() => useAgentActivity.setState({ snapshot: {
       workspace_id: 'w', revision: 1, session: null, sessions: [], activities: [], evicted: 0, lock_reason: 'agent at work', checkpoints: [], tacks: [],
     } as AgentActivitySnapshot }))

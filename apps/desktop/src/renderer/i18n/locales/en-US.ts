@@ -1800,9 +1800,9 @@ const enUS = {
       still_hint: "Changes that change nothing that plays on this timeline: names, markers, the media pool, a clip moved without changing what plays",
     },
     approve_all: "Approve all",
-    approve_all_hint: "Approve every change now and clear the list. This can't be undone; History can still take the project back to an earlier checkpoint.",
+    approve_all_hint: "Approve every change in the list and clear it. This can't be undone; History can still take the project back to an earlier checkpoint.",
     revert_all: "Revert all",
-    revert_all_hint: "Go back to before the agent's work (or the last Approve all). Your own changes since go too. Undo brings them back.",
+    revert_all_hint: "Revert every change in the list. Your own edits since go too. Undo brings them back.",
     revert_all_locked: "History is locked — unlock it to revert",
     approve_stale: "The changes were updated — review again. Nothing was approved.",
     // In the toolbar; the full sentence is its title.

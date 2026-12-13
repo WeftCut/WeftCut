@@ -1604,9 +1604,9 @@ const zhCN: Resources = {
       still_hint: "不改变这条时间线播放内容的变更，例如名称、标记、媒体池，或换了位置但播放不变的片段",
     },
     approve_all: "全部批准",
-    approve_all_hint: "批准当前所有改动并清空列表，不可撤回。可在历史记录中退回之前的检查点。",
+    approve_all_hint: "批准列表中的所有改动并清空列表，不可撤回。可在历史记录中退回之前的检查点。",
     revert_all: "全部撤回",
-    revert_all_hint: "回退到代理开始前（或上次全部批准时）的状态，其间你的变更也会一并撤回，可撤销。",
+    revert_all_hint: "撤回列表中的所有改动，你在这期间的修改也会一并撤回，可撤销。",
     revert_all_locked: "历史记录已锁定，解锁后才能撤回",
     approve_stale: "变更已更新，请重新审阅。本次未批准任何变更。",
     // In the toolbar; the full sentence is its title.
