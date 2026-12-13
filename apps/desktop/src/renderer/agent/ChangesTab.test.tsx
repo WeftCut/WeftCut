@@ -81,10 +81,11 @@ const tooltipOf = async (trigger: Element): Promise<string> => {
   await vi.waitFor(() => expect(document.querySelector('.app-tooltip[data-open]')).toBeNull())
   return text
 }
-/** Open "No change in playback", closed by default; with no range in a
- *  fixture, every row of the timeline is there. */
+/** Show the changes that play the same, hidden by default; with no range in
+ *  a fixture, every row of the timeline is there. */
+const stillToggle = () => document.querySelector<HTMLButtonElement>('.agent-changes-end .agent-changes-still-toggle')
 const openStill = () => {
-  const toggle = document.querySelector<HTMLButtonElement>('.agent-change-still .agent-change-group-toggle')
+  const toggle = stillToggle()
   if (toggle?.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle)
 }
 /** The toolbar's text past its diff stat: the notes and the actions. */
@@ -108,17 +109,20 @@ describe('AgentPanel Changes tab', () => {
     expect(note.nextElementSibling!.classList.contains('agent-list-footnote')).toBe(true)
     expect(screen.queryByText(i18n.t('changes.subtitle'))).toBeNull()
     expect(screen.getByRole('tab', { name: /Changes/ }).title).toBe(i18n.t('changes.subtitle'))
-    // No changed range here: the timeline's rows change no playback, then the Group's.
-    const groups = [...document.querySelectorAll('.agent-change-group-heading > span, .agent-change-group-toggle > span')].map(e => e.textContent)
-    expect(groups).toEqual(['No change in playback', 'Intro'])
-    // A section like the others, closed until asked for: it holds little to
-    // review, and no count, since nothing in it plays differently.
-    const still = document.querySelector('.agent-change-still .agent-change-group-toggle')!
-    expect([still.getAttribute('aria-expanded'), still.textContent]).toEqual(['false', 'No change in playback'])
+    // No changed range here: the Group's rows are a section; this
+    // timeline's change no playback, so they are a line at the list's end,
+    // not a group beside the sections, shown on asking.
+    const groups = [...document.querySelectorAll('.agent-change-group-heading > span')].map(e => e.textContent)
+    expect(groups).toEqual(['Intro'])
+    const end = document.querySelector<HTMLElement>('.agent-changes-end')!
+    expect([...end.querySelectorAll('.agent-changes-end-note')].map(p => p.textContent))
+      .toEqual(['3 changes don\'t change playback · Show', i18n.t('changes.user_note', { count: 1 })])
+    expect(stillToggle()!.getAttribute('aria-expanded')).toBe('false')
     expect(rows().map(r => r.dataset.changeId)).toEqual(['Layer:inner'])
     openStill()
-    expect(rows().map(r => r.dataset.changeId)).toEqual(['Layer:early', 'Layer:a', 'Layer:late', 'Layer:inner'])
-    const [early, shift, late, inner] = rows()
+    expect(stillToggle()!.textContent).toBe('Hide')
+    expect(rows().map(r => r.dataset.changeId)).toEqual(['Layer:inner', 'Layer:early', 'Layer:a', 'Layer:late'])
+    const [inner, early, shift, late] = rows()
     // The class leads the title's line, not a column of its own.
     expect(within(early!).getByText('Added').parentElement!.textContent).toBe('AddedEarly clip')
     expect(within(early!).getByText('Early clip')).toBeTruthy()
@@ -235,7 +239,7 @@ describe('AgentPanel Changes tab', () => {
     render(<AgentPanel editor />)
     await flush()
     openStill()
-    fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Locate on the timeline' }))
+    fireEvent.click(within(rows().find(r => r.dataset.changeId === 'Layer:early')!).getByRole('button', { name: 'Locate on the timeline' }))
     expect(mocks.reveal).toHaveBeenCalledWith('early')
     expect(mocks.jump).toHaveBeenCalledWith(S)
   })
@@ -290,7 +294,7 @@ describe('AgentPanel Changes tab', () => {
     render(<AgentPanel editor />)
     await flush()
     openStill()
-    const early = rows()[0]!
+    const early = rows().find(r => r.dataset.changeId === 'Layer:early')!
     fireEvent.mouseEnter(early)
     expect(useReviewFocus.getState().hover).toEqual({ kind: 'change', source: 'review', id: 'Layer:early' })
     fireEvent.mouseLeave(early)
@@ -391,8 +395,8 @@ describe('AgentPanel Changes tab', () => {
       await flush()
       expect(screen.getByRole('tab', { name: /Changes/ }).getAttribute('aria-selected')).toBe('true')
       expect(scrolled).toContain('Layer:late')
-      // Its row was under "No change in playback", closed: focused, it opens.
-      expect(document.querySelector('.agent-change-still .agent-change-group-toggle')!.getAttribute('aria-expanded')).toBe('true')
+      // Its row was among the changes that play the same, hidden: focused, they show.
+      expect(stillToggle()!.getAttribute('aria-expanded')).toBe('true')
     } finally { delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView }
   })
 

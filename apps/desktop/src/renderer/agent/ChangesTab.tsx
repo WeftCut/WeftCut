@@ -64,8 +64,8 @@ const rangeHover = (range: ChangedRange, step: EntityKey | null): ReviewItem =>
  *
  *  Each row describes one entity and identifies its work session. A row whose
  *  change the film shows less loudly than its class (`ReviewWeight`) says so
- *  at the end of its line, as its clip's tooltip does (a quiet one not under
- *  "No change in playback", whose heading says it); a quiet one's badge
+ *  at the end of its line, as its clip's tooltip does (a quiet one not among
+ *  the changes that play the same, whose line says it); a quiet one's badge
  *  steps back, in place. A hover points at one thing: a row outlines its
  *  clips (`hoverRangeTarget` says which bands it raises), a range's heading
  *  raises that range's band, a badge naming another range raises that one.
@@ -147,7 +147,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     const locatable = editor && canLocate({ kind: 'change', change: c })
     const focused = selected === c.id
     const weight = changeWeight(c, weights)
-    // Under "No change in playback" its heading already says a quiet one.
+    // Among the changes that play the same, their line already says a quiet one.
     const note = weight === 'soft' || (weight === 'quiet' && !still) ? t(`changes.weight_${weight}`) : null
     const also = spot?.also.get(c.id) ?? []
     const hoverRow = () => setReviewHover({ kind: 'change', source: 'review', id: c.id })
@@ -231,7 +231,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   const anything = rows.length > 0
   /** The user's own changes need no review, so they are only counted, below
    *  the list: what Revert all would take back with the agent's. */
-  const userNote = userCount > 0 && <p className="agent-changes-user-note">{t('changes.user_note', { count: userCount })}</p>
+  const userNote = userCount > 0 && <p className="agent-changes-end-note agent-changes-user-note">{t('changes.user_note', { count: userCount })}</p>
   const section = (key: string, title: string, list: ChangeRow[], hint?: string) => list.length > 0 &&
     <section key={key} className="agent-work-group agent-change-group">
       <AppTooltip label={hint ?? null} render={<h3 className="agent-change-group-heading" />}><span>{title}</span>
@@ -261,21 +261,21 @@ export function ChangesTab({ editor }: { editor: boolean }) {
         : <p className="agent-empty">{t(empty)}</p>)}
       {section('wide', t('changes.spot.wide_title'), layout.wide, t('changes.spot.wide_hint'))}
       {layout.spots.map(spotView)}
-      {/* A kind of change like the sections around the ranges, not a range:
-          their heading, stepped back and folded until asked for. Nothing in
-          it plays differently, so there is nothing to count for review. */}
-      {layout.still.length > 0 && <section className="agent-work-group agent-change-group agent-change-still">
-        <AppTooltip side="bottom" label={t('changes.spot.still_hint')} render={<h3 className="agent-change-group-heading" />}>
-          <button type="button" className="agent-change-group-toggle" aria-expanded={stillShown}
-            onClick={() => setStillOpen(!stillShown)}>
-            <AppIcon icon={stillShown ? ChevronDown : ChevronRight} size="body" /><span>{t('changes.spot.still_title')}</span>
-          </button>
-        </AppTooltip>
-        {stillShown && layout.still.map(x => row(x, null, true))}
-      </section>}
       {layout.elsewhere.map(g => section(`in-${g.compositionId ?? 'project'}`, heading(g.compositionId), g.rows))}
-      {anything && userNote}
-      {anything && <p className="agent-retention-note agent-list-footnote">{t('changes.retention')}</p>}
+      {/* The list's end: what it leaves out, each a line rather than a group
+          beside the ranges — the agent's changes that play the same (shown
+          on asking, nothing in them to watch), the user's own (only
+          counted) — then how long the list lasts. */}
+      {anything && <div className="agent-changes-end">
+        {layout.still.length > 0 && <p className="agent-changes-end-note">
+          <span>{t('changes.still_note', { count: layout.still.length })}</span>{' · '}
+          <AppTooltip label={t('changes.spot.still_hint')} render={<button type="button" className="agent-changes-still-toggle" aria-expanded={stillShown}
+            onClick={() => setStillOpen(!stillShown)} />}>{t(stillShown ? 'changes.still_hide' : 'changes.still_show')}</AppTooltip>
+        </p>}
+        {stillShown && <div className="agent-change-still">{layout.still.map(x => row(x, null, true))}</div>}
+        {userNote}
+        <p className="agent-retention-note agent-list-footnote">{t('changes.retention')}</p>
+      </div>}
     </div>
   </div></AppTooltipGroup>
 }
