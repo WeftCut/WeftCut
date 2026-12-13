@@ -14,7 +14,7 @@ import {
   EMPTY_TIMELINE, MAX_NESTING, clockAt, contentHash, firstEndingAfter, instantAt, itemOf, placeAt, projectSide, sameRest,
   samePiece, sameStart, sliceAt, timelineOf, transitionWindow, type Item, type Slice, type Timeline,
 } from './contentSignature'
-import { jsonEqual } from './reviewEntities'
+import { jsonEqual, trackOrderEqual } from './reviewEntities'
 
 /** One side of the comparison: a project and its compositions' timelines. */
 type Side = ReturnType<typeof projectSide>
@@ -511,9 +511,18 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
     const describe = (b: number, b1: number, c: number, c1: number): ChangedRange | null => {
       const lenB = b1 - b, lenC = c1 - c
       if (lenB <= 0 && lenC <= 0) return null
+      const was = new Set<EntityKey>(), is = new Set<EntityKey>()
+      if (ca && lenB > 0) entitiesIn(A, ca, b, b1, was)
+      if (lenC > 0) entitiesIn(B, cb, c, c1, is)
+      // A layer or transition counts where either side plays it. A shared
+      // kind (a role's gain, a Motif's files) changes how a use of it plays,
+      // so it counts only where both sides use it: a new use is the new
+      // layer's change, whatever the shared one holds. A track reorder counts
+      // only where tracks it reorders both play.
       const keys = new Set<EntityKey>()
-      if (ca && lenB > 0) entitiesIn(A, ca, b, b1, keys)
-      if (lenC > 0) { entitiesIn(B, cb, c, c1, keys); keys.add(entityKey('Composition', cb.id)) }
+      for (const k of was) if (!SHARED.test(k) || is.has(k)) keys.add(k)
+      for (const k of is) if (!SHARED.test(k)) keys.add(k)
+      if (ca && lenB > 0 && lenC > 0 && reorderedHere(ca, tla, b, b1, cb, tlb, c, c1)) keys.add(entityKey('Composition', cb.id))
       const review: EntityKey[] = [], user: EntityKey[] = []
       for (const k of keys) {
         const at = index.get(k)
@@ -568,6 +577,27 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
     residual(Math.max(b, tla.end), Math.max(c, tlb.end))
   }
   return out
+}
+
+/** The shared kinds `entitiesIn` reports beside the layers. */
+const SHARED = /^(AudioRole|Motif):/
+
+/** Whether two tracks that play in the stretch, `[b0, b1)` of `ca` and
+ *  `[c0, c1)` of `cb`, stack in another order now: where a reorder makes
+ *  the picture differ. */
+function reorderedHere(ca: Composition, tla: Timeline, b0: number, b1: number, cb: Composition, tlb: Timeline, c0: number, c1: number): boolean {
+  const tracksOf = (c: Composition, tl: Timeline, t0: number, t1: number, out: Set<string>) => {
+    const trackOf = new Map<string, string>()
+    for (const t of c.tracks) for (const l of t.layers) trackOf.set(l.id, t.id)
+    for (let i = firstEndingAfter(tl, t0); i < tl.slices.length && tl.slices[i]!.start < t1; i++) {
+      for (const x of tl.slices[i]!.items) { const t = trackOf.get(x.layer.id); if (t) out.add(t) }
+    }
+  }
+  const here = new Set<string>()
+  tracksOf(ca, tla, b0, b1, here)
+  tracksOf(cb, tlb, c0, c1, here)
+  if (here.size < 2) return false
+  return !trackOrderEqual(ca.tracks.map(t => t.id).filter(id => here.has(id)), cb.tracks.map(t => t.id).filter(id => here.has(id)))
 }
 
 /** Two adjacent ranges of one class, owner and sync (`sameSync`) as one. */

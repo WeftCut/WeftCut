@@ -513,6 +513,45 @@ describe('diffRanges reads what a piece plays', () => {
     expect(ranges(p, after).map(r => [r.composition_id, r.t_start_us / S, r.t_end_us / S, r.change_ids]))
       .toEqual([[p.root_id, 0, 4, ['Motif:countdown']], [compositionId, 0, 4, ['Motif:countdown']]])
   })
+
+  it('makes a track reorder a cause only where the tracks it reorders play together', () => {
+    // A title over A's first second; the agent lays the title track under
+    // the picture and adds a card on a new track at [4, 5) s.
+    const s = setup()
+    const titles = applyAddTrack(s.p, s.ids, 'Titles')
+    applyAddLayer(s.p, s.ids, titles, colorParams({ r: 255, g: 255, b: 255, a: 255 }, 1920, 1080), 0, S)
+    const after = produce(s.p, d => {
+      const tracks = rootComposition(d).tracks
+      const [title] = tracks.splice(tracks.findIndex(t => t.id === titles), 1)
+      tracks.splice(tracks.findIndex(t => t.id === s.picture), 0, title!)
+    })
+    let card = ''
+    const carded = produce(after, d => { card = applyAddLayer(d, s.ids, applyAddTrack(d, s.ids, 'Cards'), colorParams({ r: 200, g: 0, b: 0, a: 255 }, 1920, 1080), 4 * S, 5 * S) })
+    const rs = ranges(s.p, carded)
+    expect(rs.map(r => [r.class, r.t_start_us / S, r.t_end_us / S, r.change_ids.filter(k => !k.startsWith('Track:'))])).toEqual([
+      ['modified', 0, 1, [`Composition:${s.root}`]],
+      // The card plays over no reordered pair: an addition of its own.
+      ['added', 4, 5, [`Layer:${card}`]],
+    ])
+  })
+
+  it('makes an edited Motif a cause only where it played before as well', () => {
+    const ids = seededGen()
+    const p = blankProject(ids, 'motif')
+    p.motifs.countdown = { uid: '00000000-0000-0000-0000-0000000000dd', revision: HASH, from: null }
+    const overlay = rootComposition(p).tracks[0]!.id
+    applyAddLayer(p, ids, overlay, motifLayerParams('countdown', {}), 0, 2 * S)
+    // A plate under all of it lines the two sides up between the uses.
+    applyAddLayer(p, ids, applyAddTrack(p, ids, 'Plate'), colorParams({ r: 0, g: 0, b: 0, a: 255 }, 1920, 1080), 0, 6 * S)
+    let added = ''
+    const after = produce(p, d => {
+      d.motifs.countdown!.revision = OTHER_HASH
+      added = applyAddLayer(d, ids, overlay, motifLayerParams('countdown', {}), 4 * S, 5 * S)
+    })
+    // A new use of it is the new layer, whatever the Motif's files hold.
+    expect(ranges(p, after).map(r => [r.class, r.t_start_us / S, r.t_end_us / S, r.change_ids]))
+      .toEqual([['modified', 0, 2, ['Motif:countdown']], ['added', 4, 5, [`Layer:${added}`]]])
+  })
 })
 
 describe('placeRanges', () => {
