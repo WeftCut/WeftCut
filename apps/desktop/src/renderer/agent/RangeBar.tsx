@@ -13,6 +13,7 @@ import { useProjectStore } from '../state/projectStore'
 import type { Translate } from './changeWords'
 import { rangeLine, rangesTotal } from './rangeWords'
 import { nextRange, playChangedRange, walkChangedRange } from './rangeWalk'
+import { RangeScrubber } from './RangeScrubber'
 import { rangeKey, rangeStepsIn, releaseFocus, useReviewFocus, type ChangeSource } from './reviewFocus'
 import type { ReviewRangeMark } from './reviewHighlight'
 import { useCompositionChangeRanges, useReview } from './reviewStore'
@@ -67,17 +68,20 @@ export function RangeBar({ source }: { source: ChangeSource }) {
     const line = rangeLine(range, t as unknown as Translate)
       + (step > 0 ? ` · ${t('changes.range_bar.step', { index: step, count: steps.length })}` : '')
     return <AppTooltipGroup><div className="agent-range-bar" role="group" aria-label={t('changes.range_bar.label')}>
-      <PlayButton label={t('changes.range_bar.play')} />
-      <AppTooltip label={line} render={<span className="agent-range-bar-line" />}>{line}</AppTooltip>
-      <span className="agent-range-bar-spots">
-        {spot >= 0 && <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" label={t('changes.range_bar.prev')} disabled={spot === 0} onClick={() => walkChangedRange(-1)} />}
-        {/* Which of the ranges this is, and the way back to all of them:
-            the overview's count, narrowed. Not a close: the bar stays. */}
-        <AppTooltip label={t('changes.range_bar.back', { count: order.length })}>
-          <button type="button" className="agent-range-bar-spot" aria-live="polite"
-            onClick={releaseFocus}>{spot >= 0 ? t('changes.range_bar.spot', { index: spot + 1, count: order.length }) : t('changes.range_bar.all', { count: order.length })}</button></AppTooltip>
-        {spot >= 0 && <ActionButton icon={ChevronRight} action="seekNextChangedRange" label={t('changes.range_bar.next')} disabled={spot === order.length - 1} onClick={() => walkChangedRange(1)} />}
-      </span>
+      <div className="agent-range-bar-row">
+        <PlayButton label={t('changes.range_bar.play')} />
+        <AppTooltip label={line} render={<span className="agent-range-bar-line" />}>{line}</AppTooltip>
+        <span className="agent-range-bar-spots">
+          {spot >= 0 && <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" label={t('changes.range_bar.prev')} disabled={spot === 0} onClick={() => walkChangedRange(-1)} />}
+          {/* Which of the ranges this is, and the way back to all of them:
+              the overview's count, narrowed. Not a close: the bar stays. */}
+          <AppTooltip label={t('changes.range_bar.back', { count: order.length })}>
+            <button type="button" className="agent-range-bar-spot" aria-live="polite"
+              onClick={releaseFocus}>{spot >= 0 ? t('changes.range_bar.spot', { index: spot + 1, count: order.length }) : t('changes.range_bar.all', { count: order.length })}</button></AppTooltip>
+          {spot >= 0 && <ActionButton icon={ChevronRight} action="seekNextChangedRange" label={t('changes.range_bar.next')} disabled={spot === order.length - 1} onClick={() => walkChangedRange(1)} />}
+        </span>
+      </div>
+      <RangeScrubber range={range} />
     </div></AppTooltipGroup>
   }
   // The bands paint a selected call's ranges or the Review view's: the row
@@ -92,18 +96,21 @@ export function RangeBar({ source }: { source: ChangeSource }) {
   const prevDisabled = reviewSpot >= 0 ? reviewSpot === 0 : nextRange(ranges, { playheadUs }, -1, frameOf) === null
   const nextDisabled = reviewSpot >= 0 ? reviewSpot === order.length - 1 : nextRange(ranges, { playheadUs }, 1, frameOf) === null
   return <AppTooltipGroup><div className="agent-range-bar" role="group" aria-label={t('changes.range_bar.label')}>
-    {order.length > 0 && <PlayButton label={t(reviewSpot >= 0 ? 'changes.range_bar.play' : 'changes.range_bar.review')} />}
-    <span className="agent-range-bar-line">{line}</span>
-    {inGroup && film.length > 0 && rootId !== null && <AppTooltip label={t('changes.range_bar.film_hint')}>
-      <button type="button" className="agent-range-bar-film" onClick={() => openComposition(rootId, null)}>
-        <span>{t('changes.range_bar.film', { count: film.length })}</span><AppIcon icon={ArrowUpRight} size="body" /></button></AppTooltip>}
-    {order.length > 0 && <span className="agent-range-bar-spots">
-      <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" label={t('changes.range_bar.prev')} disabled={prevDisabled} onClick={() => walkChangedRange(-1)} />
-      {reviewSpot >= 0 && <AppTooltip label={t('changes.range_bar.back', { count: order.length })}>
-        <button type="button" className="agent-range-bar-spot" aria-live="polite"
-          onClick={releaseFocus}>{t('changes.range_bar.spot', { index: reviewSpot + 1, count: order.length })}</button></AppTooltip>}
-      <ActionButton icon={ChevronRight} action="seekNextChangedRange" label={t('changes.range_bar.next')} disabled={nextDisabled} onClick={() => walkChangedRange(1)} />
-    </span>}
+    <div className="agent-range-bar-row">
+      {order.length > 0 && <PlayButton label={t(reviewSpot >= 0 ? 'changes.range_bar.play' : 'changes.range_bar.review')} />}
+      <span className="agent-range-bar-line">{line}</span>
+      {inGroup && film.length > 0 && rootId !== null && <AppTooltip label={t('changes.range_bar.film_hint')}>
+        <button type="button" className="agent-range-bar-film" onClick={() => openComposition(rootId, null)}>
+          <span>{t('changes.range_bar.film', { count: film.length })}</span><AppIcon icon={ArrowUpRight} size="body" /></button></AppTooltip>}
+      {order.length > 0 && <span className="agent-range-bar-spots">
+        <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" label={t('changes.range_bar.prev')} disabled={prevDisabled} onClick={() => walkChangedRange(-1)} />
+        {reviewSpot >= 0 && <AppTooltip label={t('changes.range_bar.back', { count: order.length })}>
+          <button type="button" className="agent-range-bar-spot" aria-live="polite"
+            onClick={releaseFocus}>{t('changes.range_bar.spot', { index: reviewSpot + 1, count: order.length })}</button></AppTooltip>}
+        <ActionButton icon={ChevronRight} action="seekNextChangedRange" label={t('changes.range_bar.next')} disabled={nextDisabled} onClick={() => walkChangedRange(1)} />
+      </span>}
+    </div>
+    {reviewSpot >= 0 && range !== null && <RangeScrubber range={range} />}
   </div></AppTooltipGroup>
 }
 

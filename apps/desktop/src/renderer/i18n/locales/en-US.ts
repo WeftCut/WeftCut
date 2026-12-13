@@ -1779,6 +1779,7 @@ const enUS = {
       back_other: "Back to all {{count}} (Esc)",
       prev: "Previous range",
       next: "Next range",
+      scrubber: "Scrub within this range",
     },
     // A changed range as a row of the Changes list (ADR 0195).
     spot: {

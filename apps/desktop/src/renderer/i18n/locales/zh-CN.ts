@@ -1583,6 +1583,7 @@ const zhCN: Resources = {
       back_other: "回到全部 {{count}} 处 (Esc)",
       prev: "上一个区间",
       next: "下一个区间",
+      scrubber: "在此区间内拖拽预览",
     },
     // 变化区间作为变更列表的一行（ADR 0195）。
     spot: {

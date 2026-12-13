@@ -274,16 +274,34 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
    to the film, and the walk around the focused range's count, which goes
    back to all of them. No hue of its own: the ruler and the
    framed rows already carry the class. */
-.agent-range-bar { display: flex; align-items: center; gap: calc(2 * var(--ui-px)); margin: 0 calc(10 * var(--ui-px)) calc(6 * var(--ui-px)); padding: calc(2 * var(--ui-px)); background: var(--background); border-radius: var(--radius-control); font-size: var(--font-size-caption); }
+.agent-range-bar { display: flex; flex-direction: column; margin: 0 calc(10 * var(--ui-px)) calc(6 * var(--ui-px)); padding: calc(2 * var(--ui-px)); background: var(--background); border-radius: var(--radius-control); font-size: var(--font-size-caption); }
+.agent-range-bar-row { display: flex; align-items: center; gap: calc(2 * var(--ui-px)); min-width: 0; }
 .agent-range-bar-line { flex: 1; min-width: 0; padding-inline: calc(4 * var(--ui-px)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-range-bar-spots { display: flex; align-items: center; flex: none; }
-.agent-range-bar > .app-tooltip-trigger, .agent-range-bar-spots > .app-tooltip-trigger { flex: none; }
+.agent-range-bar-row > .app-tooltip-trigger, .agent-range-bar-spots > .app-tooltip-trigger { flex: none; }
 .agent-activity-panel .agent-range-bar .agent-range-bar-spot { padding-inline: calc(4 * var(--ui-px)); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .agent-activity-panel .agent-range-bar button { flex: none; display: inline-flex; align-items: center; gap: calc(4 * var(--ui-px)); padding: calc(3 * var(--ui-px)); border-radius: var(--radius-control); color: var(--muted-foreground); }
 .agent-activity-panel .agent-range-bar button:hover:not([aria-disabled]) { color: var(--foreground); }
 .agent-activity-panel .agent-range-bar button[aria-disabled="true"] { opacity: .4; cursor: default; background: none; }
 .agent-activity-panel .agent-range-bar .agent-range-bar-play { padding-inline: calc(6 * var(--ui-px)); color: var(--foreground); }
 .agent-activity-panel .agent-range-bar .agent-range-bar-film { padding-inline: calc(6 * var(--ui-px)); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Local zoomed scrubber under the focused range bar: maps lead-in, changed
+   stretch (or cut point) and tail across the panel width for fine scrubbing. */
+.agent-range-scrubber { display: flex; align-items: center; gap: calc(6 * var(--ui-px)); margin-top: calc(2 * var(--ui-px)); padding: calc(4 * var(--ui-px)) calc(6 * var(--ui-px)) calc(3 * var(--ui-px)); border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.agent-range-scrubber-time { flex: none; font-size: var(--font-size-micro); font-variant-numeric: tabular-nums; color: var(--muted-foreground); white-space: nowrap; }
+.agent-range-scrubber-time[data-live="true"] { color: var(--foreground); }
+.agent-range-scrubber-track { position: relative; flex: 1; min-width: calc(48 * var(--ui-px)); height: calc(18 * var(--ui-px)); display: flex; align-items: center; cursor: ew-resize; touch-action: none; }
+.agent-range-scrubber-track:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; border-radius: var(--radius-control); }
+.agent-range-scrubber-rail { position: relative; width: 100%; height: calc(6 * var(--ui-px)); border-radius: 999px; background: color-mix(in srgb, var(--foreground) 12%, transparent); overflow: visible; pointer-events: none; }
+.agent-range-scrubber-band { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 999px; background: var(--review-modified); opacity: .75; }
+.agent-range-scrubber-band.class-added { background: var(--review-added); }
+.agent-range-scrubber-band.class-removed { background: var(--review-removed); }
+.agent-range-scrubber-cut { position: absolute; top: calc(-2 * var(--ui-px)); bottom: calc(-2 * var(--ui-px)); width: 2px; margin-left: -1px; background: var(--review-removed); }
+.agent-range-scrubber-cut::before { content: ""; position: absolute; top: calc(-3 * var(--ui-px)); left: 50%; transform: translateX(-50%); border-left: calc(3.5 * var(--ui-px)) solid transparent; border-right: calc(3.5 * var(--ui-px)) solid transparent; border-top: calc(4.5 * var(--ui-px)) solid var(--review-removed); }
+.agent-range-scrubber-needle { position: absolute; top: calc(2 * var(--ui-px)); bottom: calc(2 * var(--ui-px)); width: 2px; margin-left: -1px; border-radius: 999px; background: var(--foreground); pointer-events: none; }
+.agent-range-scrubber-needle::before { content: ""; position: absolute; top: calc(-2 * var(--ui-px)); left: 50%; width: calc(7 * var(--ui-px)); height: calc(7 * var(--ui-px)); border-radius: 50%; background: var(--foreground); transform: translateX(-50%); }
+.agent-range-scrubber[data-scrubbing] .agent-range-scrubber-needle,
+.agent-range-scrubber[data-scrubbing] .agent-range-scrubber-needle::before { background: var(--primary); }
 /* The Changes list read range first (ADR 0195): each changed range is a
    selectable review item (single click focuses, double click plays), with a
    bottom-right count pill to expand its entity detail rows on demand. */
