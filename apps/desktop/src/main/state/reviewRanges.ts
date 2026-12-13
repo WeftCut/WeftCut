@@ -532,21 +532,29 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
         }
       }
       sort(keys)
-      // Nothing plays in a gap: what changed its length is what moved its
-      // edges, the changed layers playing on either side of it.
+      // Nothing plays in a gap: what changed its length is what moved an
+      // edge — what follows it, as a gap closes or opens before the moved
+      // content; else what precedes it, trimmed into it or out of it. Each
+      // side's changed layers there, shared kinds aside.
       if (review.length === 0 && user.length === 0 && !plays(tla, b, b1) && !plays(tlb, c, c1)) {
-        const edges = new Set<EntityKey>()
-        const around = (S: Side, comp: Composition | undefined, tl: Timeline, t0: number, t1: number) => {
-          if (!comp) return
-          const i = firstEndingAfter(tl, t1)
-          const after = tl.slices[i]
-          if (after && after.start >= t1) entitiesIn(S, comp, after.start, after.end, edges)
-          const before = tl.slices[firstEndingAfter(tl, t0 - 1)]
-          if (before && before.end <= t0 && before.end > t0 - 1) entitiesIn(S, comp, before.start, before.end, edges)
+        const edge = (side: 'after' | 'before') => {
+          const out = new Set<EntityKey>()
+          const at = (S: Side, comp: Composition | undefined, tl: Timeline, t0: number, t1: number) => {
+            if (!comp) return
+            if (side === 'after') {
+              const sl = tl.slices[firstEndingAfter(tl, t1)]
+              if (sl && sl.start >= t1) entitiesIn(S, comp, sl.start, sl.end, out)
+            } else {
+              const sl = tl.slices[firstEndingAfter(tl, t0 - 1)]
+              if (sl && sl.end <= t0 && sl.end > t0 - 1) entitiesIn(S, comp, sl.start, sl.end, out)
+            }
+          }
+          at(A, ca, tla, b, b1)
+          at(B, cb, tlb, c, c1)
+          return [...out].filter(k => !SHARED.test(k) && index.has(k))
         }
-        around(A, ca, tla, b, b1)
-        around(B, cb, tlb, c, c1)
-        sort([...edges].filter(k => !SHARED.test(k)))
+        const after = edge('after')
+        sort(after.length > 0 ? after : edge('before'))
       }
       // A layer that plays the same through here makes nothing of it differ:
       // the range reads as its causes do — a title laid over a clip trimmed

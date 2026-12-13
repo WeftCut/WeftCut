@@ -540,12 +540,15 @@ describe('diffRanges reads what a piece plays', () => {
     const p = blankProject(ids, 'gap')
     p.media_pool[VIDEO] = mediaItemTemplate(VIDEO, 'Video', 60 * S)
     const track = rootComposition(p).tracks[0]!.id
-    applyAddLayer(p, ids, track, videoClipParams(VIDEO, 0, 2 * S), 0, 2 * S)
+    const clip = applyAddLayer(p, ids, track, videoClipParams(VIDEO, 0, 2 * S), 0, 2 * S)
     const card = applyAddLayer(p, ids, track, colorParams({ r: 0, g: 0, b: 0, a: 255 }, 1920, 1080), 4 * S, 6 * S)
+    const gaps = (after: Project) => ranges(p, after).filter(r => r.gap).map(r => [r.class, r.t_start_us / S, r.t_end_us / S, r.change_ids, r.only ?? null])
     // The card a second earlier: the black before it is a second shorter.
-    const rs = ranges(p, produce(p, d => shift(d, card, -S)))
-    expect(rs.map(r => [r.class, r.gap ?? false, r.t_start_us / S, r.t_end_us / S, r.change_ids, r.only ?? null]))
-      .toEqual([['removed', true, 2, 3, [`Layer:${card}`], null]])
+    expect(gaps(produce(p, d => shift(d, card, -S)))).toEqual([['removed', 2, 3, [`Layer:${card}`], null]])
+    // The clip a second later, the card where it was: black opens before
+    // the clip and closes after it, both the clip's doing.
+    expect(gaps(produce(p, d => shift(d, clip, S))))
+      .toEqual([['added', 0, 1, [`Layer:${clip}`], null], ['removed', 3, 4, [`Layer:${clip}`], null]])
   })
 
   it('makes an edited Motif a cause only where it played before as well', () => {
