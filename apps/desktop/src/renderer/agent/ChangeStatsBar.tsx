@@ -1,4 +1,6 @@
 import { useTranslation } from 'react-i18next'
+import { CircleCheck } from 'lucide-react'
+import { AppIcon } from '@/components/AppIcon'
 import { AppTooltip } from '@/components/AppTooltip'
 import type { TFunction } from 'i18next'
 import type { ChangeClass } from '../../shared/review'
@@ -16,14 +18,23 @@ function figure(stat: ChangeStat, t: TFunction): { short: string; full: string; 
       full: t(`changes.stats.${stat.class}`, { count: stat.count }),
       tone: `class-${stat.class}${stat.count === 0 ? ' is-zero' : ''}`,
     }
+    case 'confirmed': return { short: '', full: t('changes.stats.confirmed', { count: stat.count }), tone: 'confirmed' }
   }
 }
 
 /** The Changes tab's diff stat (`changeStats.ts`), at its toolbar's start:
- *  the figures in a row, each signed and coloured like its class badge. */
+ *  the figures in a row, each signed and coloured like its range headings'
+ *  class, then what they count; once every range is confirmed, that alone,
+ *  in words. */
 export function ChangeStatsBar({ stats }: { stats: readonly ChangeStat[] }) {
   const { t } = useTranslation()
   if (!stats.length) return null
+  if (stats[0]!.kind === 'confirmed') {
+    const f = figure(stats[0]!, t)
+    return <p className="agent-changes-stats" role="status">
+      <span className={`agent-changes-stat ${f.tone}`}><AppIcon icon={CircleCheck} size="body" />{f.full}</span>
+    </p>
+  }
   return <p className="agent-changes-stats">
     <span className="sr-only">{t('changes.stats.label')}</span>
     {stats.map(stat => {
@@ -32,5 +43,6 @@ export function ChangeStatsBar({ stats }: { stats: readonly ChangeStat[] }) {
         <span aria-hidden="true">{f.short}</span><span className="sr-only">{f.full}</span>
       </AppTooltip>
     })}
+    <span className="agent-changes-stats-note" aria-hidden="true">{t('changes.stats.note')}</span>
   </p>
 }

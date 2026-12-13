@@ -23,7 +23,7 @@ import { getGizmoProbe } from "../preview/gizmoProbeRegistry";
 import { resolveAnimated } from "../render/animated";
 import type { Handler, HandlerMap } from "../shortcuts/useShortcuts";
 import { ACTION_DEFS, type ActionId } from "../shortcuts/defs";
-import { hasChangedRanges } from "../agent/rangeWalk";
+import { hasChangedRanges, hasFocusedReviewRange } from "../agent/rangeWalk";
 import {
   followPlayheadEnabled,
   markersVisible,
@@ -507,6 +507,7 @@ export function buildAppCommands(
     seekPrevChangedRange: hasChangedRanges,
     seekNextChangedRange: hasChangedRanges,
     playChangedRange: hasChangedRanges,
+    toggleConfirmChangedRange: hasFocusedReviewRange,
   };
 
   // The armed modal tool, read straight from `toolStore` for the same

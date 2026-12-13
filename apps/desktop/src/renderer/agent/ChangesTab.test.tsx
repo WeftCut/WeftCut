@@ -97,9 +97,10 @@ describe('AgentPanel Changes tab', () => {
     render(<AgentPanel editor />)
     await flush()
     expect(screen.getAllByRole('tab').map(t => t.textContent)).toEqual(['Activity', 'Tacks', 'Changes4'])
-    // The badge is the count; the toolbar opens with its diff stat, then what acts. The
-    // subtitle (the tab's title) does not repeat over the list.
-    expect(document.querySelector('.agent-changes .agent-activity-toolbar')!.firstElementChild!.classList.contains('agent-changes-stats')).toBe(true)
+    // The badge is the count; the toolbar holds what acts (its stat counts
+    // ranges, and none is here). The subtitle (the tab's title) does not
+    // repeat over the list.
+    expect(document.querySelector('.agent-changes .agent-activity-toolbar')!.firstElementChild!.classList.contains('agent-changes-actions')).toBe(true)
     expect(toolbarControls()).toBe('Revert allApprove all')
     // The user's own changes are a note after the list, before its footnote:
     // they need no review, and Revert all would take them back too.
@@ -191,21 +192,11 @@ describe('AgentPanel Changes tab', () => {
     expect(screen.getByRole('tab', { name: /Changes/ }).textContent).toBe('Changes4')
   })
 
-  it('heads the list with a diff stat of the unreviewed changes alone, gone once nothing awaits review', async () => {
-    const stat = async () => {
-      const out: string[][] = []
-      for (const s of document.querySelectorAll<HTMLElement>('.agent-changes-stats .agent-changes-stat'))
-        out.push([s.querySelector('[aria-hidden="true"]')!.textContent!, await tooltipOf(s)])
-      return out
-    }
+  it('counts no figure where no range is: what plays the same has nothing to watch', async () => {
     render(<AgentPanel editor />)
     await flush()
-    openStill()
-    const expected = [['+1', '1 added'], ['−1', '1 removed'], ['~2', '2 modified']]
-    expect(await stat()).toEqual(expected)
-    fireEvent.click(screen.getByRole('button', { name: 'Approve all' }))
-    await flush()
     expect(document.querySelector('.agent-changes-stats')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Approve all' })).toBeTruthy()
   })
 
   it('an approval made after the list changed approves nothing and says so in the toolbar', async () => {
@@ -427,7 +418,7 @@ describe('AgentPanel Changes tab', () => {
         // Its actions are the heading's, as a session group's are: a new tack and confirmed.
         const head = spots()[0]!.querySelector<HTMLElement>('.agent-tack-group-heading')!
         expect([...head.querySelectorAll('button:not(.agent-work-heading)')].map(b => b.getAttribute('aria-label')))
-          .toEqual(['Add a tack', 'Mark as confirmed. Playing it through confirms it too'])
+          .toEqual(['Add a tack', 'Mark as confirmed'])
         fireEvent.click(toggle(0))
         expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', step: null })
         expect(toggle(0).getAttribute('aria-expanded')).toBe('true')
@@ -467,12 +458,12 @@ describe('AgentPanel Changes tab', () => {
       expect(toggle(1).getAttribute('aria-expanded')).toBe('true')
     })
 
-    it('marks a range confirmed from its head, a different icon each way, and the bar counts the confirmed', async () => {
+    it('marks a range confirmed from its head, a different icon each way, and the stat takes it off', async () => {
       serve([pair, next], { ...view(1), content_revision: 2, ranges: [{ ...pair, seen: true }, next] })
       render(<AgentPanel editor />)
       await flush()
-      const bar = () => document.querySelector<HTMLElement>('.agent-range-bar-seen')!
-      expect(bar().textContent).toBe('0 of 2 confirmed')
+      const stat = () => [...document.querySelectorAll('.agent-changes-stat [aria-hidden="true"]')].map(e => e.textContent)
+      expect(stat()).toEqual(['+0', '−0', '~2'])
       const check = spots()[0]!.querySelector<HTMLButtonElement>('.agent-range-spot-seen')!
       const icon = () => spots()[0]!.querySelector('.agent-range-spot-seen svg')!.getAttribute('class')
       expect(check.getAttribute('aria-pressed')).toBe('false')
@@ -483,7 +474,33 @@ describe('AgentPanel Changes tab', () => {
       expect(spots()[0]!.querySelector('.agent-range-spot-seen')!.getAttribute('aria-pressed')).toBe('true')
       // A shape of its own, not a shade of the same one.
       expect(icon()).not.toBe(unconfirmed)
-      expect(bar().textContent).toBe('1 of 2 confirmed')
+      expect(stat()).toEqual(['+0', '−0', '~1'])
+      expect(document.querySelector('.agent-range-bar')!.textContent).not.toMatch(/confirmed/)
+    })
+
+    it('heads the list with the ranges left to confirm, by class; all confirmed, it says so and Approve all leads', async () => {
+      const removed: ChangedRange = { ...next, class: 'removed' }
+      serve([pair, removed])
+      render(<AgentPanel editor />)
+      await flush()
+      const figures = async () => {
+        const out: string[][] = []
+        for (const s of document.querySelectorAll<HTMLElement>('.agent-changes-stats .agent-changes-stat'))
+          out.push([s.querySelector('[aria-hidden="true"]')!.textContent!, await tooltipOf(s)])
+        return out
+      }
+      expect(await figures()).toEqual([['+0', '0 added to confirm'], ['−1', '1 removed to confirm'], ['~1', '1 modified to confirm']])
+      expect(document.querySelector('.agent-changes-stats')!.firstElementChild!.classList.contains('sr-only')).toBe(true)
+      expect(document.querySelector('.agent-changes-stats')!.lastElementChild!.textContent).toBe('to confirm')
+      expect(screen.getByRole('button', { name: 'Approve all' }).classList.contains('is-ready')).toBe(false)
+    })
+
+    it('says so once every range is confirmed, and Approve all leads', async () => {
+      serve([{ ...pair, seen: true }, { ...next, seen: true }])
+      render(<AgentPanel editor />)
+      await flush()
+      expect(document.querySelector('.agent-changes-stats')!.textContent).toBe('All 2 confirmed')
+      expect(screen.getByRole('button', { name: 'Approve all' }).classList.contains('is-ready')).toBe(true)
     })
 
     it('names every change in its closed heading, counting them past two; open, it only counts', async () => {

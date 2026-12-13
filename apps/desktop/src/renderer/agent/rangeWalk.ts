@@ -16,8 +16,6 @@ import { shownTimelineId } from '../state/compositionAnchorStore'
 import { playheadClockUs, rootUsOf } from '../state/playheadProjection'
 import { useProjectStore } from '../state/projectStore'
 import { playRootSpan, seekToClamped } from '../state/navigation'
-import { usePlaybackStore } from '../state/playbackStore'
-import { playheadTimeUs } from '../state/playheadStore'
 import { compositionChangeRanges, markRangeSeen, rangesShowUser, selectHighlight, useReview } from './reviewStore'
 import { rangeKey, selectRange, useReviewFocus } from './reviewFocus'
 import i18n from '../i18n'
@@ -140,30 +138,20 @@ export function playChangedRange(): void {
   const stop = rootUsOf(target.composition_id, span.stopUs)
   if (from === null || stop === null) return
   playRootSpan(from, stop)
-  // A play of the Review view's range, the one now focused either way.
-  const now = useReviewFocus.getState().focus
-  if (now?.kind === 'range' && now.source === 'review') markWhenPlayedThrough(target, stop)
 }
 
-let watching: (() => void) | null = null
-
-/** Mark `r` confirmed when the play just started stops at its bound
- *  `stopRootUs` — not short of it (a pause), nor anywhere else (a seek drops
- *  the bound, and the play then stops wherever it is stopped). One play is
- *  confirmed at a time: a new one replaces it. */
-function markWhenPlayedThrough(r: ChangedRange, stopRootUs: number): void {
-  watching?.()
-  const off = usePlaybackStore.subscribe((s, prev) => {
-    if (s.requestedPlaying || !prev.requestedPlaying) return
-    off()
-    if (watching === off) watching = null
-    // The transport parks on the last frame before its bound.
-    const at = playheadTimeUs()
-    if (at <= stopRootUs && at >= stopRootUs - PLAYED_THROUGH_SLACK_US && r.seen === undefined) void markRangeSeen(r, true)
-  })
-  watching = off
+/** Whether a range of the Review view is focused: what the confirm key acts on. */
+export function hasFocusedReviewRange(): boolean {
+  const focus = useReviewFocus.getState().focus
+  return focus?.kind === 'range' && focus.source === 'review'
 }
 
-/** How far short of its bound a play that stopped there may park: more than
- *  a frame at any project rate. */
-const PLAYED_THROUGH_SLACK_US = 100_000
+/** Confirm the focused range of the Review view, or take its mark back
+ *  (ADR 0195). Only the user's word confirms a range: watching it, however
+ *  often, does not, since one play is seldom enough to judge it. */
+export function toggleConfirmChangedRange(): void {
+  const { focus, range } = useReviewFocus.getState()
+  if (focus?.kind !== 'range' || focus.source !== 'review' || range === null) return
+  const held = useReview.getState().view?.ranges.find(r => rangeKey(r) === rangeKey(range)) ?? range
+  void markRangeSeen(held, held.seen === undefined)
+}

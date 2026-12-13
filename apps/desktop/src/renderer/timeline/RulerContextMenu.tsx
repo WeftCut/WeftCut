@@ -40,10 +40,11 @@ export const RULER_MENU_COMMAND_IDS = [
 
 /// A third family, only while a changed range is focused — which a right
 /// press on a ruler range does first (`RulerRanges`), so these rows act on the
-/// range pressed: play it, walk to its neighbours. Without a focused range the
+/// range pressed: play it, confirm it, walk to its neighbours. Without a focused range the
 /// rows would name no range of their own, so they are not offered.
 export const RULER_RANGE_COMMAND_IDS = [
   "playChangedRange",
+  "toggleConfirmChangedRange",
   "seekPrevChangedRange",
   "seekNextChangedRange",
 ] as const;

@@ -87,11 +87,9 @@ export function RangeBar({ source }: { source: ChangeSource }) {
   const line = order.length === 0 ? t('changes.range_bar.group_none')
     : inGroup ? t('changes.range_bar.group_total', { total }) : total
   const ranges = order.map(m => m.range)
-  const seen = source === 'review' ? ranges.filter(r => r.seen).length : 0
   return <AppTooltipGroup><div className="agent-range-bar" role="group" aria-label={t('changes.range_bar.label')}>
     {order.length > 0 && <PlayButton label={t('changes.range_bar.review')} />}
     <span className="agent-range-bar-line">{line}</span>
-    {source === 'review' && order.length > 0 && <span className="agent-range-bar-seen">{t('changes.range_bar.seen', { seen, count: order.length })}</span>}
     {inGroup && film.length > 0 && rootId !== null && <AppTooltip label={t('changes.range_bar.film_hint')}>
       <button type="button" className="agent-range-bar-film" onClick={() => openComposition(rootId, null)}>
         <span>{t('changes.range_bar.film', { count: film.length })}</span><AppIcon icon={ArrowUpRight} size="body" /></button></AppTooltip>}
@@ -113,7 +111,7 @@ function BarButton({ icon, label, keyCap, disabled = false, onClick }: { icon: L
 }
 
 /** The name of an action and its key, as the Quick Actions strip shows them. */
-function useActionTip(action: ActionId): { label: string; keyCap: string | undefined } {
+export function useActionTip(action: ActionId): { label: string; keyCap: string | undefined } {
   const { t } = useTranslation()
   const binding = useEffectiveBindings(action)
   return { label: t(ACTION_DEFS[action].labelKey), keyCap: binding ? resolveAccelerator(binding) : undefined }

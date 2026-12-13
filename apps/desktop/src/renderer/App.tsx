@@ -75,7 +75,7 @@ import {
   seekToPrevMarker,
 } from "./state/navigation";
 import { AgentMode } from "./agent/AgentMode";
-import { playChangedRange, walkChangedRange } from "./agent/rangeWalk";
+import { playChangedRange, toggleConfirmChangedRange, walkChangedRange } from "./agent/rangeWalk";
 import {
   SettingsPanel,
   type SettingsCategory,
@@ -975,6 +975,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     seekPrevChangedRange: () => walkChangedRange(-1),
     seekNextChangedRange: () => walkChangedRange(1),
     playChangedRange,
+    toggleConfirmChangedRange,
     // The ends of the timeline the keyboard is IN, projected up: standing in a
     // Group, Home is that Group's first frame, not the film's.
     seekStart: () => {

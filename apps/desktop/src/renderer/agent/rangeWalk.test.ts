@@ -10,7 +10,7 @@ import { useAgentActivity } from './activityStore'
 import { rangeKey, releaseFocus, selectRange, useReviewFocus } from './reviewFocus'
 import { resetReviewForTests, useReview } from './reviewStore'
 import {
-  PLAY_CUT_SIDE_US, PLAY_LEAD_IN_US, PLAY_TAIL_US, nextRange, playChangedRange, rangeAtOrAfter, rangePlaySpan, walkChangedRange,
+  PLAY_CUT_SIDE_US, PLAY_LEAD_IN_US, PLAY_TAIL_US, nextRange, playChangedRange, rangeAtOrAfter, rangePlaySpan, toggleConfirmChangedRange, walkChangedRange,
 } from './rangeWalk'
 
 const markSeen = vi.hoisted(() => vi.fn())
@@ -123,22 +123,30 @@ describe('walking and playing on the open timeline', () => {
     expect(useRangeStore.getState()).toMatchObject({ inUs: S, outUs: 9 * S })
   })
 
-  it('marks a Review range confirmed when its play stops at its bound, and not when paused short of it', async () => {
+  it('a play through to its bound confirms nothing: one watch is seldom enough to judge a range', async () => {
     markSeen.mockReset()
-    markSeen.mockImplementation(async () => ({ applied: true, view: { ...view, content_revision: 2 } }))
-    const run = (stopAt: (span: { fromUs: number; stopUs: number }) => number) => {
-      selectRange(a)
-      playChangedRange()
-      setTransportSnapshot({ phase: 'playing', requestedPlaying: true, error: null })
-      setPlayheadTimeUs(stopAt(rangePlaySpan(a)))
-      setTransportSnapshot({ phase: 'paused', requestedPlaying: false, error: null })
-    }
-    run(span => span.fromUs + S)
-    run(span => span.stopUs + 2 * S) // a seek past it dropped the bound
+    selectRange(a)
+    playChangedRange()
+    setTransportSnapshot({ phase: 'playing', requestedPlaying: true, error: null })
+    setPlayheadTimeUs(rangePlaySpan(a).stopUs - 33_333)
+    setTransportSnapshot({ phase: 'paused', requestedPlaying: false, error: null })
+    await Promise.resolve()
     expect(markSeen).not.toHaveBeenCalled()
-    run(span => span.stopUs - 33_333) // parked on the last frame before it
-    await vi.waitFor(() => expect(markSeen).toHaveBeenCalledWith(expect.objectContaining({ t_start_us: a.t_start_us, t_end_us: a.t_end_us, seen: true })))
-    expect(markSeen).toHaveBeenCalledTimes(1)
+  })
+
+  it('the confirm key marks the focused Review range, takes the mark back, and needs a focus', async () => {
+    markSeen.mockReset()
+    markSeen.mockImplementation(async ({ seen }: { seen: boolean }) => ({
+      applied: true, view: { ...view, content_revision: 2, ranges: [b, seen ? { ...a, seen: true as const } : a, cut] },
+    }))
+    toggleConfirmChangedRange()
+    expect(markSeen).not.toHaveBeenCalled()
+    selectRange(a)
+    toggleConfirmChangedRange()
+    await vi.waitFor(() => expect(markSeen).toHaveBeenLastCalledWith(expect.objectContaining({ t_start_us: a.t_start_us, t_end_us: a.t_end_us, seen: true })))
+    await vi.waitFor(() => expect(useReview.getState().view?.ranges.find(r => rangeKey(r) === rangeKey(a))?.seen).toBe(true))
+    toggleConfirmChangedRange()
+    await vi.waitFor(() => expect(markSeen).toHaveBeenLastCalledWith(expect.objectContaining({ seen: false })))
   })
 
   it('without a focus, plays the range under or after the playhead', () => {

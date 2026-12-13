@@ -74,6 +74,7 @@ export type ActionId =
   | "seekPrevChangedRange"
   | "seekNextChangedRange"
   | "playChangedRange"
+  | "toggleConfirmChangedRange"
   | "clearRange"
   | "openSearchPalette"
   | "openSettings";
@@ -459,6 +460,11 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   // a focused button (the panel's range bar) would otherwise take the key.
   // Not repeatable: a held key would restart the play on every repeat.
   playChangedRange:  { defaultKeys: ["Shift+Space"],       labelKey: "actions.play_changed_range",  captureGlobal: true },
+  // Confirm the focused range, or take the mark back (ADR 0195): Enter of
+  // the Alt family that walks the ranges. A play never confirms, so this and
+  // the heading's ring are the only ways. Not in a text field, where
+  // Alt+Enter may be the platform's own.
+  toggleConfirmChangedRange: { defaultKeys: ["Alt+Enter"], labelKey: "actions.toggle_confirm_changed_range", fireWhenEditing: false },
   clearRange:        { defaultKeys: ["Alt+X"],             labelKey: "actions.clear_range" },
   // Global search palette. A chord, so it fires while a text input is
   // focused (default chord behavior) — expected for a Spotlight-style UI.

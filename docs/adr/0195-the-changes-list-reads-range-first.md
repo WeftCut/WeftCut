@@ -51,7 +51,7 @@ Three more gaps showed when the ranges were made the list's rows:
   modification). A range keeps its own
   changes when every one plays the same (a range made by a shared kind alone).
   The rest go unmentioned there: each is listed where it does make playback
-  differ (or under "No change in playback"), and the range outlines only its
+  differ (or among the changes that play the same), and the range outlines only its
   causes, so nothing on screen points at them. A change that is a cause of
   several ranges is listed in full under each and names the others by where
   they start, as
@@ -61,12 +61,23 @@ Three more gaps showed when the ranges were made the list's rows:
 - **The rest of the list closes it.** The shared kinds (a role's gain, a
   composition's track order, a Motif's files) have one section above the
   ranges, since they make every range they play in differ. After the ranges
-  come this timeline's changes that are a cause of no range ("No change in
-  playback": names, markers, the media pool, a clip only displaced, the part
-  of a split clip that plays on as before), closed until the user opens it or
-  one of its changes is focused from the timeline, since it holds little to
-  review; then other timelines' changes by composition, then the user's own note. The bar
-  above stays on the totals and counts the confirmed ranges.
+  come other timelines' changes by composition, then the list's end behind a
+  hairline: a line counting this timeline's changes that are a cause of no
+  range (they play the same: names, markers, the media pool, a clip only
+  displaced, the part of a split clip that plays on as before) with a text
+  switch that shows them under it, closed until asked for or until one of
+  them is focused from the timeline, since they hold little to review; a line
+  counting the user's own changes no range names; the retention note. Lines,
+  not a group, so none reads as one more range. The bar above stays on the
+  totals.
+- **The stat counts the ranges left to confirm.** The toolbar's `+ − ~`
+  figures count this timeline's Review ranges not yet confirmed, by the class
+  their headings show, and say what they count; a confirm takes one off, so
+  the figures are the review's progress. Changes that make no range and
+  other timelines' are not in it (nothing of theirs to watch here); the tab's
+  badge counts every change. Once every range is confirmed the stat says so
+  in words and Approve all takes the primary style: approving is what is
+  left, and stays the user's press.
 - **A focused range is one column down the timeline.** Its wash runs from
   the ruler's band through the marker and Review rows and the drop strip to
   the last track, as a range is a stretch of the film's clock and every row
@@ -95,8 +106,10 @@ Three more gaps showed when the ranges were made the list's rows:
   lane again, unless another reveal has taken its place. One lane at a time,
   as the reveal is.
 - **Confirmed is a mark main holds, derived on read.** The ring on a range's
-  heading marks it, and a play of a Review range that stops at its own bound marks it
-  too (a pause short of it, or a seek that drops the bound, does not). The
+  heading marks it, as does the confirm key (`toggleConfirmChangedRange`,
+  Alt+Enter) on the focused range; either takes the mark back. A play never
+  marks it, however far it runs: an editor watches a stretch again and again
+  for its feel, and one watch is no judgement. The
   mark records what plays in the range as a tack records its range (ADR 0117),
   and where the range stood in the baseline. It holds while a range stands
   exactly there and plays the same: an edit inside, a change that widens it, a

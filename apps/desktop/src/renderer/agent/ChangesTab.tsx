@@ -14,7 +14,7 @@ import { changeStats } from './changeStats'
 import { ChangeStatsBar } from './ChangeStatsBar'
 import { rangeKey, releaseFocus, selectRange, selectTack, setReviewFocus, setReviewHover, stepRangeTo, useReviewFocus, type ReviewItem } from './reviewFocus'
 import type { ChangedRange, EntityKey } from '../../shared/review'
-import { RangeBar } from './RangeBar'
+import { RangeBar, useActionTip } from './RangeBar'
 import { AppTooltip, AppTooltipGroup } from '@/components/AppTooltip'
 import { useShownTimelineId } from '../state/compositionAnchorStore'
 import { formatTimecode } from '../frames'
@@ -86,7 +86,6 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   const words = useChangeWords({ frame: 'review' })
   const weights = useChangeWeights()
   const unreviewed = view?.unreviewed ?? []
-  const stats = useMemo(() => changeStats({ unreviewed: view?.unreviewed ?? [] }), [view?.unreviewed])
   const shownId = useShownTimelineId()
   const rootId = summary?.root_id ?? null
   // The user's own changes come only where a range names them (main's
@@ -94,6 +93,10 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   const rows = useMemo(() => (view ? groupChanges(view.unreviewed, view.user, rootId).flatMap(g => g.rows) : []), [view, rootId])
   const ranges = useMemo(() => (view ? view.ranges.filter(r => r.composition_id === shownId) : []), [view, shownId])
   const layout = useMemo(() => layoutRanges(ranges, rows, shownId), [ranges, rows, shownId])
+  const stats = useMemo(() => changeStats({ ranges }), [ranges])
+  // Every range here confirmed: approving is what is left, so it leads.
+  const ready = stats[0]?.kind === 'confirmed'
+  const confirmTip = useActionTip('toggleConfirmChangedRange')
   const tacks = activity?.tacks
 
   // The open range: the focused one, or the first holding a focused change.
@@ -216,7 +219,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
           <button type="button" aria-label={t('changes.spot.tack_hint')}
             onClick={() => openTackComposeFromRange(r)}><AppIcon icon={MessageSquarePlus} size="body" /></button></AppTooltip>
         {/* Two shapes, not two shades: an empty ring unconfirmed, a ticked one confirmed. */}
-        <AppTooltip label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')}>
+        <AppTooltip label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')} keyCap={open ? confirmTip.keyCap : undefined}>
           <button type="button" className="agent-range-spot-seen" aria-pressed={seen}
             aria-label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')}
             onClick={() => void markRangeSeen(r, !seen)}><AppIcon icon={seen ? CircleCheck : Circle} size="body" /></button></AppTooltip>
@@ -250,7 +253,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
           <button type="button" className="agent-changes-revert-all" disabled={busy || locked}
             onClick={() => void settle(revertAllChanges)}><AppIcon icon={Undo2} size="body" />{t('changes.revert_all')}</button></AppTooltip>
         <AppTooltip label={t('changes.approve_all_hint')}>
-          <button type="button" className="agent-changes-approve-all" disabled={busy}
+          <button type="button" className={`agent-changes-approve-all${ready ? ' is-ready' : ''}`} disabled={busy}
             onClick={() => void settle(approveAllChanges)}><AppIcon icon={CheckCheck} size="body" />{t('changes.approve_all')}</button></AppTooltip>
       </span>}
     </div>}
