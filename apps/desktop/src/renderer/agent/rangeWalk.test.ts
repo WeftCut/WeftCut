@@ -10,7 +10,7 @@ import { useAgentActivity } from './activityStore'
 import { rangeKey, releaseFocus, selectRange, useReviewFocus } from './reviewFocus'
 import { resetReviewForTests, useReview } from './reviewStore'
 import {
-  PLAY_CUT_SIDE_US, PLAY_LEAD_IN_US, PLAY_TAIL_US, nextRange, playChangedRange, rangeAtOrAfter, rangePlaySpan, toggleConfirmChangedRange, walkChangedRange,
+  PLAY_CUT_SIDE_US, PLAY_LEAD_IN_US, PLAY_TAIL_US, nextRange, nextUnconfirmedRange, playChangedRange, rangeAtOrAfter, rangePlaySpan, toggleConfirmChangedRange, walkChangedRange,
 } from './rangeWalk'
 
 const markSeen = vi.hoisted(() => vi.fn())
@@ -134,7 +134,7 @@ describe('walking and playing on the open timeline', () => {
     expect(markSeen).not.toHaveBeenCalled()
   })
 
-  it('the confirm key marks the focused Review range, takes the mark back, and needs a focus', async () => {
+  it('the confirm key marks the focused Review range and moves on to the next unconfirmed one; it needs a focus', async () => {
     markSeen.mockReset()
     markSeen.mockImplementation(async ({ seen }: { seen: boolean }) => ({
       applied: true, view: { ...view, content_revision: 2, ranges: [b, seen ? { ...a, seen: true as const } : a, cut] },
@@ -145,8 +145,29 @@ describe('walking and playing on the open timeline', () => {
     toggleConfirmChangedRange()
     await vi.waitFor(() => expect(markSeen).toHaveBeenLastCalledWith(expect.objectContaining({ t_start_us: a.t_start_us, t_end_us: a.t_end_us, seen: true })))
     await vi.waitFor(() => expect(useReview.getState().view?.ranges.find(r => rangeKey(r) === rangeKey(a))?.seen).toBe(true))
+    // Confirmed, the focus walks on in time order: the cut after it.
+    await vi.waitFor(() => expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', id: rangeKey(cut) }))
+  })
+
+  it('the confirm key on a confirmed range takes the mark back and keeps the focus there', async () => {
+    markSeen.mockReset()
+    markSeen.mockImplementation(async ({ seen }: { seen: boolean }) => ({
+      applied: true, view: { ...view, content_revision: 3, ranges: [b, seen ? { ...a, seen: true as const } : a, cut] },
+    }))
+    useReview.getState().apply({ ...view, content_revision: 2, ranges: [b, { ...a, seen: true as const }, cut] })
+    selectRange({ ...a, seen: true })
     toggleConfirmChangedRange()
     await vi.waitFor(() => expect(markSeen).toHaveBeenLastCalledWith(expect.objectContaining({ seen: false })))
+    await vi.waitFor(() => expect(useReview.getState().view?.ranges.find(r => rangeKey(r) === rangeKey(a))?.seen).toBeUndefined())
+    expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', id: rangeKey(a) })
+  })
+
+  it('the next unconfirmed range is the next in time, wrapping past the last, or none', () => {
+    const seen = { seen: true as const }
+    expect(nextUnconfirmedRange([b, a, cut], a)).toBe(cut)
+    expect(nextUnconfirmedRange([b, a, { ...cut, ...seen }], a)).toBe(b)
+    expect(nextUnconfirmedRange([b, a, cut], b)).toBe(a)
+    expect(nextUnconfirmedRange([{ ...b, ...seen }, a, { ...cut, ...seen }], a)).toBeNull()
   })
 
   it('without a focus, plays the range under or after the playhead', () => {

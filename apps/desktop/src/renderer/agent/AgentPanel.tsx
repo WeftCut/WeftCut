@@ -200,7 +200,7 @@ export function AgentPanel({ editor = false, onScreen = true }: { editor?: boole
           onClick={() => useAgentActivity.setState({ tab: id })}>{t(`agent_panel.tab_${id}`)}{badge(id) > 0
             ? <span className={`agent-panel-tab-count tab-${id}`}>{badge(id)}</span>
             : id === 'changes' && changesBadge.ready
-              ? <span className="agent-panel-tab-count tab-changes is-ready" aria-label={t('changes.stats.confirmed', { count: 1 })}><AppIcon icon={Check} size="micro" aria-hidden /></span>
+              ? <span className="agent-panel-tab-count tab-changes is-ready" aria-label={t('changes.stats.confirmed', { count: changesBadge.ranges })}><AppIcon icon={Check} size="micro" aria-hidden /></span>
               : null}</button>)}
       </div>
       {editor && <span className="agent-panel-head-actions">

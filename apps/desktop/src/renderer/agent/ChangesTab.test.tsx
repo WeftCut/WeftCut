@@ -17,7 +17,7 @@ import { useAgentActivity } from './activityStore'
 import { refreshReview, resetReviewForTests, useReview } from './reviewStore'
 import { useProjectStore } from '../state/projectStore'
 import { ROOT_ID, compositionFixture, summaryFixture } from '../testing/summaryFixture'
-import { selectChange, selectRange, useReviewFocus } from './reviewFocus'
+import { rangeKey, selectChange, selectRange, useReviewFocus } from './reviewFocus'
 import { openComposition, useCompositionAnchorStore } from '../state/compositionAnchorStore'
 import { setPlayheadTimeUs } from '../state/playheadStore'
 import { closeTackCompose, useTackComposeStore } from './tackCompose'
@@ -456,6 +456,20 @@ describe('AgentPanel Changes tab', () => {
       } finally { delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView }
     })
 
+    it('closes on its pill while a change inside it holds the focus, keeping the range focused', async () => {
+      serve([pair, next])
+      render(<AgentPanel editor />)
+      await flush()
+      // A change focused from the timeline opens the range it causes.
+      act(() => selectChange('Layer:early'))
+      await flush()
+      expect(expand(0).getAttribute('aria-expanded')).toBe('true')
+      fireEvent.click(expand(0))
+      expect(expand(0).getAttribute('aria-expanded')).toBe('false')
+      expect(inRange()).toEqual([])
+      expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', id: rangeKey(pair), step: null })
+    })
+
     it('names the other ranges a change makes differ, and goes to one', async () => {
       serve([pair, next])
       render(<AgentPanel editor />)
@@ -515,7 +529,8 @@ describe('AgentPanel Changes tab', () => {
       await flush()
       expect(document.querySelector('.agent-changes-stats')!.textContent).toBe('All 2 confirmed')
       expect(screen.getByRole('button', { name: 'Approve all' }).classList.contains('is-ready')).toBe(true)
-      expect(document.querySelector('.agent-panel-tab-count.tab-changes.is-ready')).not.toBeNull()
+      // The tab's tick reads as the same count, not as one range.
+      expect(document.querySelector('.agent-panel-tab-count.tab-changes.is-ready')!.getAttribute('aria-label')).toBe('All 2 confirmed')
     })
 
     it('keeps Approve all secondary while another timeline still has unconfirmed ranges, and offers a jump card', async () => {

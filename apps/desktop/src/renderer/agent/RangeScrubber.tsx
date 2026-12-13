@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ChangedRange } from '../../shared/review'
 import { usePointerGesture } from '../hooks/usePointerGesture'
-import { seekLocalUs, subscribeLocalPlayhead, useAnchorFrame } from '../state/playheadProjection'
+import { playheadClockUs, seekLocalUs, subscribeLocalPlayhead, useAnchorFrame } from '../state/playheadProjection'
 import { useProjectStore } from '../state/projectStore'
 import { rangePlaySpan } from './rangeWalk'
 
@@ -72,7 +72,14 @@ export function RangeScrubber({ range }: { range: ChangedRange }) {
     return subscribeLocalPlayhead(range.composition_id, frame, (localUs) => {
       const needle = needleRef.current
       const time = timeRef.current
+      const track = trackRef.current
       const inside = localUs !== null && localUs >= win.fromUs && localUs <= win.stopUs
+      // The slider's value is the playhead, clamped to its window as the needle is.
+      if (track && localUs !== null) {
+        const now = Math.max(win.fromUs, Math.min(win.stopUs, localUs))
+        track.setAttribute('aria-valuenow', String(now))
+        track.setAttribute('aria-valuetext', formatScrubTime(now))
+      }
       if (needle) {
         if (localUs === null) {
           needle.style.display = 'none'
@@ -139,12 +146,14 @@ export function RangeScrubber({ range }: { range: ChangedRange }) {
 
   const onKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    // The slider owns its arrows: the window's frame step for ArrowLeft/Right
+    // would step the playhead a second time.
     e.preventDefault()
+    e.stopPropagation()
     const stepUs = fpsNum > 0 && fpsDen > 0 ? Math.round((1_000_000 * fpsDen) / fpsNum) : 100_000
     const delta = (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? stepUs * 10 : stepUs)
-    const cur = timeRef.current?.dataset.live === 'true'
-      ? Math.round(win.fromUs + (parseFloat(needleRef.current?.style.left || '0') / 100) * (win.stopUs - win.fromUs))
-      : range.t_start_us
+    const now = playheadClockUs(range.composition_id)
+    const cur = now >= win.fromUs && now <= win.stopUs ? now : range.t_start_us
     const next = Math.max(win.fromUs, Math.min(win.stopUs, cur + delta))
     seekLocalUs(range.composition_id, next)
   }, [fpsNum, fpsDen, range.composition_id, range.t_start_us, win.fromUs, win.stopUs])

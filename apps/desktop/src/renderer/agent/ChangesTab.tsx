@@ -128,9 +128,15 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     () => (hideConfirmed ? layout.spots.filter(s => s.range.seen !== true) : layout.spots),
     [hideConfirmed, layout.spots],
   )
-  const toggleExpanded = (key: string) => {
+  const toggleExpanded = (spot: RangeSpot) => {
+    const key = rangeKey(spot.range)
     const currentlyOpen = expandedSpots.has(key) || stepKey === key
-    if (currentlyOpen && stepKey === key && rangeFocus?.step !== null) stepRangeTo(null)
+    // A change focused inside it holds it open: closing hands the focus to
+    // the range itself.
+    if (currentlyOpen && stepKey === key) {
+      if (rangeFocus !== null) stepRangeTo(null)
+      else selectRange(spot.range, null, false)
+    }
     setExpandedSpots(prev => {
       const next = new Set(prev)
       if (currentlyOpen) next.delete(key)
@@ -274,7 +280,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
           {count > 0 && <AppTooltip label={t(open ? 'changes.spot.collapse_details' : 'changes.spot.expand_details')}>
             <button type="button" className="agent-range-spot-expand" aria-expanded={open}
               aria-label={t(open ? 'changes.spot.collapse_details' : 'changes.spot.expand_details')}
-              onClick={() => toggleExpanded(key)}>
+              onClick={() => toggleExpanded(spot)}>
               <span>{t('changes.spot.count', { count })}</span>
               <AppIcon icon={open ? ChevronDown : ChevronRight} size="micro" />
             </button></AppTooltip>}

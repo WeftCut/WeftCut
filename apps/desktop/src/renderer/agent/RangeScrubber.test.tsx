@@ -90,4 +90,29 @@ describe('RangeScrubber', () => {
     expect(needle.style.left).toBe('100%')
     expect(needle.dataset.clamped).toBe('after')
   })
+
+  it('steps the playhead one frame per arrow from where it is, and keeps the arrow from the window', () => {
+    const fps = useProjectStore.getState().summary!.compositions[ROOT_ID]!
+    // The playhead sits on frames: read it back as a frame number.
+    const frameOf = (us: number) => Math.round((us * fps.fps_num) / (S * fps.fps_den))
+    const at = frameOf(10.5 * S)
+    act(() => setPlayheadTimeUs(10.5 * S))
+    render(<RangeScrubber range={span(10, 12)} />)
+    const slider = screen.getByRole('slider', { name: 'Scrub within this range' })
+    expect(slider.getAttribute('aria-valuenow')).toBe(String(10.5 * S))
+    expect(slider.getAttribute('aria-valuetext')).toBe('0:10.5')
+    // The window's own frame-step shortcuts listen on window: none sees it.
+    const reached: string[] = []
+    const listen = (e: KeyboardEvent) => reached.push(e.key)
+    window.addEventListener('keydown', listen)
+    try {
+      fireEvent.keyDown(slider, { key: 'ArrowRight' })
+      expect(frameOf(playheadTimeUs())).toBe(at + 1)
+      fireEvent.keyDown(slider, { key: 'ArrowLeft', shiftKey: true })
+      expect(frameOf(playheadTimeUs())).toBe(at + 1 - 10)
+      expect(reached).toEqual([])
+    } finally {
+      window.removeEventListener('keydown', listen)
+    }
+  })
 })

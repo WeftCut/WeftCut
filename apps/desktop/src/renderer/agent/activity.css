@@ -294,13 +294,13 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-range-scrubber-rail { position: relative; width: 100%; height: calc(3 * var(--ui-px)); border-radius: calc(2 * var(--ui-px)); background: color-mix(in srgb, var(--foreground) 12%, transparent); overflow: visible; pointer-events: none; }
 .agent-range-scrubber-track:hover .agent-range-scrubber-rail,
 .agent-range-scrubber[data-scrubbing] .agent-range-scrubber-rail { background: color-mix(in srgb, var(--foreground) 18%, transparent); }
-.agent-range-scrubber-band { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: calc(2 * var(--ui-px)); background: var(--review-modified); opacity: .72; }
+.agent-range-scrubber-band { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: calc(2 * var(--ui-px)); background: var(--review-modified); opacity: .72; } /* fixed-px: a short range keeps a visible line */
 .agent-range-scrubber-band.class-added { background: var(--review-added); }
 .agent-range-scrubber-band.class-removed { background: var(--review-removed); }
-.agent-range-scrubber-cut { position: absolute; top: calc(-2.5 * var(--ui-px)); bottom: calc(-2.5 * var(--ui-px)); width: 2px; margin-left: -1px; border-radius: 1px; background: var(--review-removed); }
-/* Shares the mini-timeline playhead line weight and hue so it reads as the same playhead. */
+.agent-range-scrubber-cut { position: absolute; top: calc(-2.5 * var(--ui-px)); bottom: calc(-2.5 * var(--ui-px)); width: 2px; margin-left: -1px; border-radius: 1px; background: var(--review-removed); } /* fixed-px: cut line weight */
 .agent-range-scrubber-hover { position: absolute; top: calc(3 * var(--ui-px)); bottom: calc(3 * var(--ui-px)); width: 1px; background: color-mix(in srgb, var(--foreground) 32%, transparent); pointer-events: none; z-index: 1; }
-.agent-range-scrubber-needle { position: absolute; top: calc(2 * var(--ui-px)); bottom: calc(2 * var(--ui-px)); width: 2px; margin-left: -1px; border-radius: 1px; background: var(--color-red-500); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.55); pointer-events: none; z-index: 2; }
+/* Shares the mini-timeline playhead line weight and hue so it reads as the same playhead. */
+.agent-range-scrubber-needle { position: absolute; top: calc(2 * var(--ui-px)); bottom: calc(2 * var(--ui-px)); width: 2px; margin-left: -1px; border-radius: 1px; background: var(--color-red-500); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.55); pointer-events: none; z-index: 2; } /* fixed-px: playhead line weight */
 .agent-range-scrubber[data-scrubbing] .agent-range-scrubber-needle { top: calc(1 * var(--ui-px)); bottom: calc(1 * var(--ui-px)); }
 /* Clamped at the near edge while the real playhead sits outside this window:
    muted with a small outward notch so it never reads as being at the boundary. */

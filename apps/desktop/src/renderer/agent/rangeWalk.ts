@@ -119,14 +119,19 @@ export function rangeAtOrAfter(ranges: readonly ChangedRange[], tUs: number): Ch
   return ranges.find(r => (r.t_end_us > r.t_start_us ? r.t_end_us > tUs : r.t_start_us >= tUs)) ?? null
 }
 
-/** Focus `target` and play it with a lead-in and tail, then pause. */
-export function playRange(target: ChangedRange): void {
-  selectRange(target, null, false)
+/** Play `target` with a lead-in and tail, then pause. */
+function playSpan(target: ChangedRange): void {
   const span = rangePlaySpan(target)
   const from = rootUsOf(target.composition_id, span.fromUs)
   const stop = rootUsOf(target.composition_id, span.stopUs)
   if (from === null || stop === null) return
   playRootSpan(from, stop)
+}
+
+/** Focus `target` and play it with a lead-in and tail, then pause. */
+export function playRange(target: ChangedRange): void {
+  selectRange(target, null, false)
+  playSpan(target)
 }
 
 /** Play the focused range and pause after it. With none focused, the first
@@ -137,11 +142,7 @@ export function playChangedRange(): void {
   const { focus, range } = useReviewFocus.getState()
   const target = focus?.kind === 'range' && range !== null ? range : null
   if (target !== null) {
-    const span = rangePlaySpan(target)
-    const from = rootUsOf(target.composition_id, span.fromUs)
-    const stop = rootUsOf(target.composition_id, span.stopUs)
-    if (from === null || stop === null) return
-    playRootSpan(from, stop)
+    playSpan(target)
     return
   }
   const ranges = walkableRanges()
