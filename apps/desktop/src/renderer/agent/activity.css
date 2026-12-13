@@ -204,7 +204,7 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-tack-reply-send { margin-left: auto; }
 .agent-tack-unplaced-note { margin: calc(6 * var(--ui-px)) 0 0; font-size: var(--font-size-micro); color: var(--muted-foreground); }
 /* Changes tab (ADR 0115): rows reuse the tack row layout; the class badge
-   carries the review hue, user-only rows (the user-changes switch) are muted. */
+   carries the review hue, user rows inside a mixed range are muted. */
 .agent-panel-tab-count.tab-changes { background: color-mix(in srgb, var(--review-modified) 24%, transparent); }
 .agent-panel-tab-count.tab-changes.is-ready { background: color-mix(in srgb, var(--review-added) 22%, transparent); color: var(--review-added); display: inline-flex; align-items: center; justify-content: center; }
 .agent-changes-approve-all, .agent-changes-revert-all { border: 1px solid var(--border); font-size: var(--font-size-caption); flex: none; }
@@ -222,9 +222,6 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-changes-stat.confirmed { display: inline-flex; align-items: center; gap: calc(4 * var(--ui-px)); color: var(--muted-foreground); font-size: var(--font-size-caption); font-weight: 500; }
 .agent-changes-approve-all.is-ready { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
 .agent-changes-approve-all.is-ready:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 88%, var(--foreground)); }
-/* What there is to watch again (ADR 0169): time, not entities, so it steps
-   out of the class hues and sits apart after a dot. */
-.agent-changes-stat.ranges { color: var(--muted-foreground); font-size: var(--font-size-body); font-weight: 500; }
 /* In a narrow panel the Changes toolbar wraps whole controls to a second row
    rather than breaking a label. */
 .agent-changes .agent-activity-toolbar { flex-wrap: wrap; row-gap: calc(6 * var(--ui-px)); }

@@ -1605,7 +1605,6 @@ const zhCN: Resources = {
       open_film: "打开全片",
       all_confirmed_hidden: "本页区间已全部确认",
       show_confirmed_action: "显示已确认",
-      tack: "批注",
       tack_hint: "添加批注",
       tacks_one: "这一处有 {{count}} 条未关闭的批注",
       tacks_other: "这一处有 {{count}} 条未关闭的批注",

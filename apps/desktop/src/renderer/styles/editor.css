@@ -184,7 +184,7 @@
   border-top: calc(7 * var(--ui-px)) solid var(--review-removed);
 }
 
-/* The user's own ranges, shown with the user-changes switch: never to
+/* User-only ranges when an Activity call highlight includes them: never to
    review, so stepped back to the muted ink. */
 .mini-change-user { background: var(--muted-foreground); opacity: 0.45; }
 

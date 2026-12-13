@@ -1801,7 +1801,6 @@ const enUS = {
       open_film: "Open film",
       all_confirmed_hidden: "All ranges here are confirmed",
       show_confirmed_action: "Show confirmed",
-      tack: "Tack",
       tack_hint: "Add a tack",
       tacks_one: "{{count}} open tack here",
       tacks_other: "{{count}} open tacks here",

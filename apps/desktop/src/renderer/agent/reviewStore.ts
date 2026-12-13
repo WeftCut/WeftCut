@@ -279,7 +279,7 @@ export function useGroupReviewCount(layerId: string): number {
 
 /** Whether the timelines show a selected activity's own changes rather than
  *  the unreviewed ones — what a badge counting them calls them. */
-export function useActivityHighlightShown(): boolean {
+function useActivityHighlightShown(): boolean {
   return useReview(s => s.activity?.status === 'ready')
 }
 

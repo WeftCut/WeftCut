@@ -11,8 +11,7 @@
 //
 // The figures count what the list's range headings show, so each is one of
 // them; confirming a range takes it off. Changes that make no range (they
-// play the same) and other timelines' are not counted: there is nothing of
-// theirs to watch here. The tab's badge counts every change.
+// play the same) are not counted: there is nothing of theirs to watch here.
 import type { ChangeClass, ChangedRange } from '../../shared/review'
 
 /** What the figures are read from. */
