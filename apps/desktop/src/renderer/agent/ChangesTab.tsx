@@ -21,7 +21,7 @@ import { openComposition, useShownTimelineId } from '../state/compositionAnchorS
 import { formatTimecode } from '../frames'
 import type { Translate } from './changeWords'
 import { rangeLine, rangeWords } from './rangeWords'
-import { layoutRanges, tacksOver, type RangeSpot } from './rangeSpots'
+import { layoutRanges, reviewObligationRanges, tacksOver, type RangeSpot } from './rangeSpots'
 import { nextUnconfirmedRange, playRange } from './rangeWalk'
 import { openTackComposeFromRange } from './tackCompose'
 
@@ -72,10 +72,11 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   // listing), and the layout lists them only under such a range.
   const rows = useMemo(() => (view ? groupChanges(view.unreviewed, view.user, rootId).flatMap(g => g.rows) : []), [view, rootId])
   const allRanges = useMemo(() => view?.ranges ?? [], [view])
+  const obligations = useMemo(() => reviewObligationRanges(allRanges, rootId), [allRanges, rootId])
   const ranges = useMemo(() => allRanges.filter(r => r.composition_id === shownId), [allRanges, shownId])
   const otherTimelines = useMemo(() => {
     const byComp = new Map<string, { compositionId: string; total: number; unconfirmed: number }>()
-    for (const r of allRanges) {
+    for (const r of obligations) {
       if (r.composition_id === shownId) continue
       let g = byComp.get(r.composition_id)
       if (!g) byComp.set(r.composition_id, g = { compositionId: r.composition_id, total: 0, unconfirmed: 0 })
@@ -83,12 +84,12 @@ export function ChangesTab({ editor }: { editor: boolean }) {
       if (r.seen !== true) g.unconfirmed += 1
     }
     return [...byComp.values()].sort((a, b) => (a.compositionId === rootId ? -1 : b.compositionId === rootId ? 1 : 0))
-  }, [allRanges, shownId, rootId])
+  }, [obligations, shownId, rootId])
   const otherUnconfirmed = useMemo(() => otherTimelines.reduce((sum, g) => sum + g.unconfirmed, 0), [otherTimelines])
   const layout = useMemo(() => layoutRanges(ranges, rows, shownId), [ranges, rows, shownId])
   const stats = useMemo(() => changeStats({ ranges, otherUnconfirmed }), [ranges, otherUnconfirmed])
-  // Approve all leads only once every range across every timeline is confirmed.
-  const ready = allRanges.length > 0 && allRanges.every(r => r.seen === true)
+  // Approve all leads once every non-duplicated review range is confirmed.
+  const ready = obligations.length > 0 && obligations.every(r => r.seen === true)
   const confirmTip = useActionTip('toggleConfirmChangedRange')
   const tacks = activity?.tacks
 

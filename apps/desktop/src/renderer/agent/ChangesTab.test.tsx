@@ -536,6 +536,27 @@ describe('AgentPanel Changes tab', () => {
       expect(back.textContent).toContain('Open film')
     })
 
+    it('does not double-count or demand a Group jump when the root film already covers that Group range', async () => {
+      const rootWithGroup: ChangedRange = { ...pair, change_ids: ['Layer:late', 'Layer:inner'] }
+      const coveredGroup: ChangedRange = { composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, source: 'review', change_ids: ['Layer:inner'] }
+      serve([rootWithGroup, coveredGroup])
+      const { unmount } = render(<AgentPanel editor />)
+      await flush()
+      // Tab badge counts only the root range (1), not root + covered Group (2).
+      expect(document.querySelector('.agent-panel-tab-count.tab-changes')!.textContent).toBe('1')
+      expect(document.querySelector('.agent-range-other-timeline-btn')).toBeNull()
+      unmount()
+      resetReviewForTests()
+
+      // Confirming the root range alone makes Approve all ready even though the covered Group copy stays unseen.
+      serve([{ ...rootWithGroup, seen: true }, coveredGroup])
+      render(<AgentPanel editor />)
+      await flush()
+      expect(document.querySelector('.agent-changes-stats')!.textContent).toBe('The range is confirmed')
+      expect(screen.getByRole('button', { name: 'Approve all' }).classList.contains('is-ready')).toBe(true)
+      expect(document.querySelector('.agent-panel-tab-count.tab-changes.is-ready')).toBeTruthy()
+    })
+
     it('offers a Hide confirmed toggle once at least one range is confirmed, and recovers when all are hidden', async () => {
       // With no confirmed ranges yet, the filter toggle stays out of the way.
       serve([pair, next])

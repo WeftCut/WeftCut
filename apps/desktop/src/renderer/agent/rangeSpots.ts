@@ -63,6 +63,29 @@ export function layoutRanges(ranges: readonly ChangedRange[], rows: readonly Cha
   return { spots, elsewhere, still: rest.filter(here), structural: unplaced.length - rest.length }
 }
 
+/** Ranges the user needs to confirm across the project without double-counting:
+ *  every range of the root film (`rootId`), plus any Group range with a cause
+ *  not already covered by a root range (e.g. an unplaced Group or edits outside
+ *  the trimmed window shown in the film). A Group range already reflected in
+ *  the root film still paints on its own timeline ruler without demanding a
+ *  second confirmation. */
+export function reviewObligationRanges<T extends Pick<ChangedRange, 'composition_id' | 'change_ids' | 'same_ids'>>(
+  ranges: readonly T[],
+  rootId: string | null,
+): T[] {
+  if (rootId === null) return [...ranges]
+  const coveredByRoot = new Set<string>()
+  for (const r of ranges) {
+    if (r.composition_id !== rootId) continue
+    for (const id of rangeCauses(r)) coveredByRoot.add(id)
+  }
+  return ranges.filter(r => {
+    if (r.composition_id === rootId) return true
+    const causes = rangeCauses(r)
+    return causes.length === 0 || causes.some(id => !coveredByRoot.has(id))
+  })
+}
+
 /** The open tacks placed over range `r`: on its timeline, overlapping it. A
  *  cut point is held by a tack from its start to its end, both included; a
  *  tack at one instant, by a range from its start to before its end. Whoever

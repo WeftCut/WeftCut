@@ -22,6 +22,7 @@ import { useAgentActivity } from './activityStore'
 import type { AgentActivity } from '../../shared/agent-activity'
 import { changeWordsContext, type ChangeFrame, type ChangeWordsContext, type Translate } from './changeWords'
 import { rangeLine } from './rangeWords'
+import { reviewObligationRanges } from './rangeSpots'
 import { buildReviewHighlight, changeWeights, EMPTY_HIGHLIGHT, type ReviewClipMark, type ReviewWeight, type ReviewCut, type ReviewGhost, type ReviewMarkerGhost, type ReviewHighlight, type ReviewRangeMark } from './reviewHighlight'
 
 /** One activity row's own changes (spec Part B, per-activity highlight):
@@ -192,22 +193,24 @@ export function useUnreviewedCount(enabled = true): number {
   return useReview(s => s.view?.unreviewed.length ?? 0)
 }
 
-/** The Changes tab's badge: unconfirmed ranges across the project when any
- *  range exists (so structural splits don't inflate it and confirming ticks it
- *  down), else visible non-structural entity changes. `ready` is true once
- *  every range is confirmed and changes still await Approve all. */
+/** The Changes tab's badge: unconfirmed review obligation ranges (root ranges
+ *  plus Group ranges not already covered by root) when any range exists, else
+ *  visible non-structural entity changes. `ready` is true once every
+ *  obligation range is confirmed and changes still await Approve all. */
 export function useChangesTabBadge(enabled = true): { count: number; ready: boolean } {
   useReviewConsumer(enabled)
   const view = useReview(s => s.view)
+  const rootId = useProjectStore(s => s.summary?.root_id ?? null)
   return useMemo(() => {
     if (!view) return { count: 0, ready: false }
-    if (view.ranges.length > 0) {
-      const count = view.ranges.reduce((n, r) => n + (r.seen === true ? 0 : 1), 0)
+    const obligations = reviewObligationRanges(view.ranges, rootId)
+    if (obligations.length > 0) {
+      const count = obligations.reduce((n, r) => n + (r.seen === true ? 0 : 1), 0)
       return { count, ready: count === 0 && view.unreviewed.length > 0 }
     }
     const visible = view.unreviewed.reduce((n, c) => n + (c.structural === true ? 0 : 1), 0)
     return { count: visible, ready: false }
-  }, [view])
+  }, [view, rootId])
 }
 
 // ── Highlight reads ───────────────────────────────────────────────────────────
