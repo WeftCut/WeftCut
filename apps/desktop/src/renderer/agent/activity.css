@@ -217,8 +217,6 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-changes-stat.class-removed { color: var(--review-removed); }
 .agent-changes-stat.class-modified { color: var(--review-modified); }
 .agent-changes-stat.is-zero { color: var(--muted-foreground); font-weight: 400; }
-/* What the figures count, after them, in the toolbar's quieter voice. */
-.agent-changes-stats-note { color: var(--muted-foreground); font-size: var(--font-size-caption); font-weight: 400; }
 /* Every range confirmed: the stat says so in words, and Approve all leads. */
 .agent-changes-stat.confirmed { display: inline-flex; align-items: center; gap: calc(4 * var(--ui-px)); color: var(--muted-foreground); font-size: var(--font-size-caption); font-weight: 500; }
 .agent-changes-approve-all.is-ready { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }

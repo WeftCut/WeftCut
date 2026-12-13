@@ -72,7 +72,7 @@ Three more gaps showed when the ranges were made the list's rows:
   totals.
 - **The stat counts the ranges left to confirm.** The toolbar's `+ − ~`
   figures count this timeline's Review ranges not yet confirmed, by the class
-  their headings show, and say what they count; a confirm takes one off, so
+  their headings show, bare (their tooltips say what they count); a confirm takes one off, so
   the figures are the review's progress. Changes that make no range and
   other timelines' are not in it (nothing of theirs to watch here); the tab's
   badge counts every change. Once every range is confirmed the stat says so

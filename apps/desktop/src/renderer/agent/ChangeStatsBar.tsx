@@ -24,8 +24,8 @@ function figure(stat: ChangeStat, t: TFunction): { short: string; full: string; 
 
 /** The Changes tab's diff stat (`changeStats.ts`), at its toolbar's start:
  *  the figures in a row, each signed and coloured like its range headings'
- *  class, then what they count; once every range is confirmed, that alone,
- *  in words. */
+ *  class, what they count in their tooltips; once every range is confirmed,
+ *  that alone, in words. */
 export function ChangeStatsBar({ stats }: { stats: readonly ChangeStat[] }) {
   const { t } = useTranslation()
   if (!stats.length) return null
@@ -43,6 +43,5 @@ export function ChangeStatsBar({ stats }: { stats: readonly ChangeStat[] }) {
         <span aria-hidden="true">{f.short}</span><span className="sr-only">{f.full}</span>
       </AppTooltip>
     })}
-    <span className="agent-changes-stats-note" aria-hidden="true">{t('changes.stats.note')}</span>
   </p>
 }

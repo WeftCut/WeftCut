@@ -491,7 +491,6 @@ describe('AgentPanel Changes tab', () => {
       }
       expect(await figures()).toEqual([['+0', '0 added to confirm'], ['−1', '1 removed to confirm'], ['~1', '1 modified to confirm']])
       expect(document.querySelector('.agent-changes-stats')!.firstElementChild!.classList.contains('sr-only')).toBe(true)
-      expect(document.querySelector('.agent-changes-stats')!.lastElementChild!.textContent).toBe('to confirm')
       expect(screen.getByRole('button', { name: 'Approve all' }).classList.contains('is-ready')).toBe(false)
     })
 

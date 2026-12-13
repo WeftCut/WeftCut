@@ -1836,7 +1836,6 @@ const enUS = {
       added: "{{count}} added to confirm",
       removed: "{{count}} removed to confirm",
       modified: "{{count}} modified to confirm",
-      note: "to confirm",
       confirmed_one: "The range is confirmed",
       confirmed_other: "All {{count}} confirmed",
     },

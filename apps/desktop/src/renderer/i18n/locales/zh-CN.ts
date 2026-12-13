@@ -1639,7 +1639,6 @@ const zhCN: Resources = {
       added: "新增 {{count}} 处待确认",
       removed: "删除 {{count}} 处待确认",
       modified: "修改 {{count}} 处待确认",
-      note: "待确认",
       confirmed_one: "{{count}} 处都已确认",
       confirmed_other: "{{count}} 处都已确认",
     },
