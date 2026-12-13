@@ -13,7 +13,7 @@ import { useAgentActivity } from './activityStore'
 import { changeStats } from './changeStats'
 import { ChangeStatsBar } from './ChangeStatsBar'
 import { rangeKey, releaseFocus, selectRange, selectTack, setReviewFocus, setReviewHover, stepRangeTo, useReviewFocus, type ReviewItem } from './reviewFocus'
-import type { ChangedRange, EntityKey } from '../../shared/review'
+import { changeKind, isSharedChange, type ChangedRange, type EntityKey } from '../../shared/review'
 import { RangeBar, useActionTip } from './RangeBar'
 import { AppTooltip, AppTooltipGroup } from '@/components/AppTooltip'
 import { openComposition, useShownTimelineId } from '../state/compositionAnchorStore'
@@ -169,6 +169,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     const note = weight === 'soft' || (weight === 'quiet' && !still) ? t(`changes.weight_${weight}`) : null
     const also = spot?.also.get(c.id) ?? []
     const hoverRow = () => setReviewHover({ kind: 'change', source: 'review', id: c.id })
+    const scope = isSharedChange(c.id) ? (changeKind(c) === 'Motif' ? 'source' : 'global') : null
     const others = layout.spots.filter(s => also.includes(s.index))
       .map(s => ({ index: s.index, range: s.range, at: fps ? formatTimecode(s.range.t_start_us, fps.num, fps.den) : rangeLine(s.range, tr) }))
     return <article key={`${spot?.index ?? 'x'}-${source}-${c.id}`} data-change-id={c.id} data-source={source} data-selected={focused ? 'true' : undefined}
@@ -186,6 +187,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
               {note && <span className="agent-change-weight">{' · '}{note}</span>}</AppTooltip>
             {reason && <small className="agent-change-from">{t('changes.from_session', { reason })}</small>}</span>
         </button>
+        {scope !== null && <AppTooltip label={t(`changes.scope_${scope}_hint`)} render={<span className="agent-change-scope" />}>{t(`changes.scope_${scope}`)}</AppTooltip>}
         {source === 'user' && <AppTooltip label={t('changes.mine_hint')} render={<span className="agent-change-mine" />}>{t('changes.mine')}</AppTooltip>}
         {editor ? <AppTooltip label={t('changes.locate')}><button type="button" aria-label={t('changes.locate')} disabled={!locatable}
           onClick={() => locate({ kind: 'change', change: c })}><AppIcon icon={SquareArrowOutUpRight} size="body" /></button></AppTooltip>
@@ -292,7 +294,6 @@ export function ChangesTab({ editor }: { editor: boolean }) {
       {!anything && (view
         ? <div className="agent-empty"><p>{t(empty)}</p><p className="agent-empty-subtitle">{t('changes.retention')}</p></div>
         : <p className="agent-empty">{t(empty)}</p>)}
-      {section('wide', t('changes.spot.wide_title'), layout.wide, t('changes.spot.wide_hint'))}
       {layout.spots.map(spotView)}
       {editor && otherTimelines.map(g => (
         <section key={`tl-${g.compositionId}`} className="agent-work-group agent-range-other-timeline" data-seen={g.unconfirmed === 0 || undefined}>

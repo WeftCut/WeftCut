@@ -150,40 +150,39 @@ export function rangeSync(r: ChangedRange): RangeSync | undefined {
   return r.only === 'sync' ? 'loose' : 'mixed'
 }
 
-/** Kinds a range lists for attribution though they tell it from no other: a
- *  composition's track order, a role's gain and a Motif's files, listed by
- *  every range where they make it play differently (ADR 0169, 0195). */
+/** Kinds whose change edits a shared/source definition rather than a single
+ *  placed clip: a composition's track order, a role's gain, or a Motif's files.
+ *  Listed inside every range they make differ with a source/global scope tag. */
 const SHARED_KINDS: ReadonlySet<EntityKind> = new Set(['Composition', 'AudioRole', 'Motif'])
 
-/** Whether change `id` is of a kind every range it plays in lists. */
+/** Whether change `id` edits a shared/source definition (`Composition`,
+ *  `AudioRole` or `Motif`). */
 export const isSharedChange = (id: EntityKey): boolean => SHARED_KINDS.has(parseEntityKey(id).kind)
 
-/** Range `r`'s own changes — its layers and transitions, what tells it from
- *  the ranges beside it, and what it is found again by after a recompute. A
- *  range of nothing else keeps all it lists. */
-export function rangeOwnChanges(r: Pick<ChangedRange, 'change_ids'>): readonly EntityKey[] {
-  const own = r.change_ids.filter(id => !isSharedChange(id))
-  return own.length > 0 ? own : r.change_ids
-}
-
-/** What makes range `r` play differently: its own changes but those that play
- *  the same in it (`same_ids`). The rows a range shows, the steps it walks,
- *  what it outlines and what a tack opened from it carries. Its own changes
- *  when every one plays the same (a range kept by a shared kind alone). */
+/** What makes range `r` play differently: every listed change except layers
+ *  that play the same in it (`same_ids`). Includes shared/source changes so
+ *  mixed ranges keep full attribution. The rows a range shows, the steps it
+ *  walks, what it outlines and what a tack opened from it carries. */
 export function rangeCauses(r: Pick<ChangedRange, 'change_ids' | 'same_ids'>): readonly EntityKey[] {
-  const own = rangeOwnChanges(r)
-  if (r.same_ids === undefined) return own
+  if (r.same_ids === undefined) return r.change_ids
   const same = new Set<string>(r.same_ids)
-  const causes = own.filter(id => !same.has(id))
-  return causes.length > 0 ? causes : own
+  const causes = r.change_ids.filter(id => !same.has(id))
+  return causes.length > 0 ? causes : r.change_ids
 }
 
-/** Whether change `id` makes range `r` play differently: a cause of it
- *  (`rangeCauses`), or a shared kind playing in it, which makes every range it
- *  plays in differ (ADR 0195). Not every change playing in it: the left half
- *  of a clip split further on plays in ranges it makes no different. */
+/** Range `r`'s non-shared causes — its layers and transitions, what tells it
+ *  apart from other ranges sharing the same role gain or Motif when re-finding
+ *  a focused range after a recompute. Falls back to `rangeCauses` when only
+ *  shared causes make the range differ. */
+export function rangeOwnChanges(r: Pick<ChangedRange, 'change_ids' | 'same_ids'>): readonly EntityKey[] {
+  const causes = rangeCauses(r)
+  const own = causes.filter(id => !isSharedChange(id))
+  return own.length > 0 ? own : causes
+}
+
+/** Whether change `id` makes range `r` play differently (`rangeCauses`). */
 export function rangeMadeBy(r: Pick<ChangedRange, 'change_ids' | 'same_ids'>, id: EntityKey): boolean {
-  return isSharedChange(id) ? r.change_ids.includes(id) : rangeCauses(r).includes(id)
+  return rangeCauses(r).includes(id)
 }
 
 /** The kind of entity a change describes. */

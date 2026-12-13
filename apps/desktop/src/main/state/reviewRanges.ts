@@ -8,7 +8,7 @@
 // attribution: a range lists the entity changes playing in it and borrows
 // their list (ADR 0115).
 import type { Change, ChangeClass, ChangedRange, EntityKey } from '../../shared/review'
-import { entityKey, isSharedChange, rangeCauses } from '../../shared/review'
+import { entityKey, rangeCauses } from '../../shared/review'
 import type { AudioRole, Composition, Layer, MediaItem, Project, Transition } from './model'
 import {
   EMPTY_TIMELINE, MAX_NESTING, clockAt, contentHash, firstEndingAfter, instantAt, itemOf, placeAt, projectSide, sameRest,
@@ -739,14 +739,7 @@ const MOVES = new Set<string>(['length', 'time', 'trim', 'track', 'composition']
  *  differently. A name, a lock or an on/off switch is seen outside playback;
  *  a marker, media, a Motif or a role is never structure. */
 export function markStructure(changes: readonly Change[], ranges: readonly ChangedRange[]): Change[] {
-  // Include both a range's own causes and shared kinds playing in it
-  // (`rangeMadeBy`), so a track reorder that makes a range differ stays visible
-  // even when that range also holds layer changes.
-  const playing = new Set<string>()
-  for (const r of ranges) {
-    for (const id of rangeCauses(r)) playing.add(id)
-    for (const id of r.change_ids) if (isSharedChange(id)) playing.add(id)
-  }
+  const playing = new Set<string>(ranges.flatMap(r => rangeCauses(r)))
   return changes.map(c => {
     if (playing.has(c.id)) return c
     const kind = c.id.slice(0, c.id.indexOf(':'))

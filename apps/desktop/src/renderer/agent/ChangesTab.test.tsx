@@ -538,6 +538,20 @@ describe('AgentPanel Changes tab', () => {
       expect(useReviewFocus.getState().range).toMatchObject({ t_start_us: 8 * S })
     })
 
+    it('lists a Motif source change inside the range it affects with a Source badge, not in a separate section', async () => {
+      const motifChange = change({ id: 'Motif:sticker', class: 'modified', composition_id: null, details: [{ type: 'aspect', aspect: 'content' }] })
+      const withMotif: ChangedRange = { ...pair, change_ids: ['Layer:late', 'Motif:sticker'] }
+      mocks.invoke.mockImplementation(async (channel: string) =>
+        channel === 'review_view' ? served({ ...view(1, [...unreviewed, motifChange]), ranges: [withMotif] }) : { available: true, url: '', connections: [] })
+      render(<AgentPanel editor />)
+      await flush()
+      expect(screen.queryByText('Across ranges')).toBeNull()
+      fireEvent.click(toggle(0))
+      const motifRow = rows().find(r => r.dataset.changeId === 'Motif:sticker')!
+      expect(motifRow).toBeTruthy()
+      expect(within(motifRow).getByText('Source')).toBeTruthy()
+    })
+
     it('heads a range in playback words, its class hue on them, while its rows keep their own class', async () => {
       // Less film, made by trimming a clip: a removed range of a modified change.
       serve([{ ...pair, class: 'removed', t_end_us: S, before_end_us: 2 * S, change_ids: ['Layer:late'] }])

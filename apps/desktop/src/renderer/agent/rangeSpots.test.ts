@@ -25,13 +25,13 @@ describe('layoutRanges', () => {
     expect(out.spots[0]!.also.has('Layer:a')).toBe(false)
   })
 
-  it('tells the shared kinds once, above, and under no range that has a change of its own', () => {
+  it('lists shared/source changes inside every range they make differ, linking across them', () => {
     const rows = [change('Layer:a'), change('AudioRole:music', null)]
     const out = layoutRanges([range(0, 2, ['Layer:a', 'AudioRole:music']), range(5, 6, ['AudioRole:music'])], rows, 'root')
-    expect(out.wide.map(r => r.change.id)).toEqual(['AudioRole:music'])
-    expect(out.spots[0]!.rows.map(r => r.change.id)).toEqual(['Layer:a'])
-    // A range of nothing else keeps it as its own row, as it is found by it.
+    expect(out.spots[0]!.rows.map(r => r.change.id)).toEqual(['Layer:a', 'AudioRole:music'])
     expect(out.spots[1]!.rows.map(r => r.change.id)).toEqual(['AudioRole:music'])
+    expect(out.spots[0]!.also.get('AudioRole:music')).toEqual([2])
+    expect(out.spots[1]!.also.get('AudioRole:music')).toEqual([1])
   })
 
   it('closes with what plays the same here and with other timelines’ changes', () => {

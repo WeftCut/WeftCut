@@ -378,7 +378,7 @@ describe('a changed range as the focus', () => {
     const r = R({ change_ids: ['Layer:c', 'Composition:root', 'Layer:a', 'Layer:u'] })
     // Layer:u is the user's own, not listed with the switch off.
     expect(rangeStepsIn(r, 'review', ['Layer:a', 'Layer:b', 'Layer:c'])).toEqual(['Layer:a', 'Layer:c'])
-    expect(rangeStepsIn(r, 'activity', [])).toEqual(['Layer:c', 'Layer:a', 'Layer:u'])
+    expect(rangeStepsIn(r, 'activity', [])).toEqual(['Layer:c', 'Composition:root', 'Layer:a', 'Layer:u'])
   })
 
   it('stays focused under a walk whichever tab the panel shows, and through a tab switch', () => {

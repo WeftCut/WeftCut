@@ -26,7 +26,7 @@
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import type { TackView } from '../../shared/agent-activity'
-import { rangeCauses, rangeMadeBy, type Change, type ChangedRange, type EntityKey } from '../../shared/review'
+import { rangeCauses, rangeMadeBy, rangeOwnChanges, type Change, type ChangedRange, type EntityKey } from '../../shared/review'
 import { useProjectStore } from '../state/projectStore'
 import { shownTimelineId, useCompositionAnchorStore } from '../state/compositionAnchorStore'
 import { useAgentActivity } from './activityStore'
@@ -82,16 +82,17 @@ export const rangeKey = (r: ChangedRange): string =>
   `${r.composition_id}@${r.t_start_us}-${r.t_end_us}<${r.before_start_us}-${r.before_end_us}`
 
 /** `seen` found again among `ranges` after a recompute: in its composition,
- *  the range sharing the most of its causes (`rangeCauses`), the nearest span
- *  on a tie. Null when none shares one — its causes are gone, and so is it. */
+ *  the range sharing the most of its non-shared causes (`rangeOwnChanges`),
+ *  the nearest span on a tie. Null when none shares one — its causes are gone,
+ *  and so is it. */
 export function resolveRange(seen: ChangedRange, ranges: readonly ChangedRange[]): ChangedRange | null {
-  const ids = new Set<string>(rangeCauses(seen))
+  const ids = new Set<string>(rangeOwnChanges(seen))
   let best: ChangedRange | null = null
   let bestShared = 0
   let bestDistance = Infinity
   for (const r of ranges) {
     if (r.composition_id !== seen.composition_id) continue
-    const shared = rangeCauses(r).reduce((n, id) => n + (ids.has(id) ? 1 : 0), 0)
+    const shared = rangeOwnChanges(r).reduce((n, id) => n + (ids.has(id) ? 1 : 0), 0)
     if (shared === 0) continue
     const distance = Math.abs(r.t_start_us - seen.t_start_us) + Math.abs(r.t_end_us - seen.t_end_us)
     if (shared > bestShared || (shared === bestShared && distance < bestDistance)) { best = r; bestShared = shared; bestDistance = distance }

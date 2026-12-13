@@ -1,12 +1,11 @@
 // The Changes tab read range first (ADR 0195): the changed ranges of the
 // timeline on screen (ADR 0169) are the list's rows, and each holds the rows
-// of the changes that make it play differently (`rangeCauses`). A change
-// that does so in several ranges is listed in full under each, naming the
-// others. The kinds every range they play in lists (a role's gain, a
-// composition's track order, a Motif's files) have one section of their own;
-// other timelines' changes, and what plays differently nowhere here, close
-// the list. Pure: the tab reads it, the store feeds it.
-import { isSharedChange, rangeCauses, type ChangedRange, type EntityKey } from '../../shared/review'
+// of the changes that make it play differently (`rangeCauses`), including
+// shared/source changes (role gain, track order, Motif files). A change that
+// affects several ranges is listed under each and names the others; other
+// timelines' changes and what plays differently nowhere here close the list.
+// Pure: the tab reads it, the store feeds it.
+import { rangeCauses, type ChangedRange } from '../../shared/review'
 import type { TackView } from '../../shared/agent-activity'
 import { groupChanges, type ChangeGroup, type ChangeRow } from './changeModel'
 
@@ -22,8 +21,6 @@ export interface RangeSpot {
 
 export interface RangeLayout {
   spots: RangeSpot[]
-  /** Listed changes of the shared kinds any spot plays: told once, above. */
-  wide: ChangeRow[]
   /** The agent's changes of other timelines, by composition. */
   elsewhere: ChangeGroup[]
   /** The agent's changes of this timeline (or of the project) that no range
@@ -47,10 +44,8 @@ export function layoutRanges(ranges: readonly ChangedRange[], rows: readonly Cha
   const spotsOf = new Map<string, number[]>()
   causes.forEach((ids, i) => { for (const id of ids) spotsOf.set(id, [...(spotsOf.get(id) ?? []), i + 1]) })
   const placed = new Set<string>()
-  const wideIds = new Set<EntityKey>()
   const spots = sorted.map((range, i): RangeSpot => {
     const mine = causes[i]!
-    for (const id of range.change_ids) if (rowOf.has(id) && isSharedChange(id)) wideIds.add(id)
     const also = new Map<string, number[]>()
     for (const id of mine) {
       placed.add(id)
@@ -59,15 +54,13 @@ export function layoutRanges(ranges: readonly ChangedRange[], rows: readonly Cha
     }
     return { range, index: i + 1, rows: mine.map(id => rowOf.get(id)!), also }
   })
-  for (const id of wideIds) placed.add(id)
-  const wide = rows.filter(r => wideIds.has(r.change.id))
   // The user's own changes need no review: listed only where a range they
   // play in names them, never on their own.
   const unplaced = rows.filter(r => !placed.has(r.change.id) && r.source === 'agent')
   const rest = unplaced.filter(r => r.change.structural !== true)
   const here = (r: ChangeRow) => r.change.composition_id === null || r.change.composition_id === shownId
   const elsewhere = groupChanges(rest.filter(r => !here(r)).map(r => r.change), [], null)
-  return { spots, wide, elsewhere, still: rest.filter(here), structural: unplaced.length - rest.length }
+  return { spots, elsewhere, still: rest.filter(here), structural: unplaced.length - rest.length }
 }
 
 /** The open tacks placed over range `r`: on its timeline, overlapping it. A

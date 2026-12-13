@@ -255,6 +255,7 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-change-weight { color: var(--muted-foreground); }
 .agent-change[data-review-weight="quiet"] .agent-change-badge { opacity: .6; }
 .agent-change-mine { flex: none; color: var(--muted-foreground); font-size: var(--font-size-micro); white-space: nowrap; }
+.agent-change-scope { flex: none; padding: 0 calc(5 * var(--ui-px)); border: 1px solid var(--border); border-radius: var(--radius-control); color: var(--muted-foreground); font-size: var(--font-size-micro); line-height: calc(16 * var(--ui-px)); white-space: nowrap; }
 /* The review focus (shared with the timelines): a change row selects as a tack
    row does. Its main button carries badge and copy; pressed, it is the row's
    fill that shows it, not the toolbar's pressed fill. */
