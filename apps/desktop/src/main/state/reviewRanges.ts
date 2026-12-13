@@ -524,10 +524,29 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
       for (const k of is) if (!SHARED.test(k)) keys.add(k)
       if (ca && lenB > 0 && lenC > 0 && reorderedHere(ca, tla, b, b1, cb, tlb, c, c1)) keys.add(entityKey('Composition', cb.id))
       const review: EntityKey[] = [], user: EntityKey[] = []
-      for (const k of keys) {
-        const at = index.get(k)
-        if (!at) continue
-        ;(at.source === 'review' ? review : user).push(k)
+      const sort = (from: Iterable<EntityKey>) => {
+        for (const k of from) {
+          const at = index.get(k)
+          if (!at) continue
+          ;(at.source === 'review' ? review : user).push(k)
+        }
+      }
+      sort(keys)
+      // Nothing plays in a gap: what changed its length is what moved its
+      // edges, the changed layers playing on either side of it.
+      if (review.length === 0 && user.length === 0 && !plays(tla, b, b1) && !plays(tlb, c, c1)) {
+        const edges = new Set<EntityKey>()
+        const around = (S: Side, comp: Composition | undefined, tl: Timeline, t0: number, t1: number) => {
+          if (!comp) return
+          const i = firstEndingAfter(tl, t1)
+          const after = tl.slices[i]
+          if (after && after.start >= t1) entitiesIn(S, comp, after.start, after.end, edges)
+          const before = tl.slices[firstEndingAfter(tl, t0 - 1)]
+          if (before && before.end <= t0 && before.end > t0 - 1) entitiesIn(S, comp, before.start, before.end, edges)
+        }
+        around(A, ca, tla, b, b1)
+        around(B, cb, tlb, c, c1)
+        sort([...edges].filter(k => !SHARED.test(k)))
       }
       // A layer that plays the same through here makes nothing of it differ:
       // the range reads as its causes do — a title laid over a clip trimmed
@@ -564,7 +583,8 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
           if (f.same && goneAtOnset(f, b)) { range.only = 'sync'; facts.set(range, f) }
         }
       }
-      if (range.sync_offset_us === undefined) {
+      // A gap plays neither: only its length changed.
+      if (range.sync_offset_us === undefined && !range.gap) {
         // Read from what makes it differ: a layer playing the same through it
         // says nothing of whether picture or sound changed.
         const same = new Set<string>(range.same_ids ?? [])

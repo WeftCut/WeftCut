@@ -535,6 +535,19 @@ describe('diffRanges reads what a piece plays', () => {
     ])
   })
 
+  it('names the layers that moved a gap\'s edge as what changed its length', () => {
+    const ids = seededGen()
+    const p = blankProject(ids, 'gap')
+    p.media_pool[VIDEO] = mediaItemTemplate(VIDEO, 'Video', 60 * S)
+    const track = rootComposition(p).tracks[0]!.id
+    applyAddLayer(p, ids, track, videoClipParams(VIDEO, 0, 2 * S), 0, 2 * S)
+    const card = applyAddLayer(p, ids, track, colorParams({ r: 0, g: 0, b: 0, a: 255 }, 1920, 1080), 4 * S, 6 * S)
+    // The card a second earlier: the black before it is a second shorter.
+    const rs = ranges(p, produce(p, d => shift(d, card, -S)))
+    expect(rs.map(r => [r.class, r.gap ?? false, r.t_start_us / S, r.t_end_us / S, r.change_ids, r.only ?? null]))
+      .toEqual([['removed', true, 2, 3, [`Layer:${card}`], null]])
+  })
+
   it('makes an edited Motif a cause only where it played before as well', () => {
     const ids = seededGen()
     const p = blankProject(ids, 'motif')
