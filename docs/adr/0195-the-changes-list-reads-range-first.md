@@ -67,11 +67,16 @@ Three more gaps showed when the ranges were made the list's rows:
   earlier one. After the ranges
   come other timelines' changes by composition, then the list's end behind a
   hairline: a line counting this timeline's changes that are a cause of no
-  range (they play the same: names, markers, the media pool, a clip only
-  displaced, the part of a split clip that plays on as before) with a text
-  switch that shows them under it, closed until asked for or until one of
-  them is focused from the timeline, since they hold little to review; a line
-  counting the user's own changes no range names; the retention note. Lines,
+  range and that the user sees outside playback (names, markers, the media
+  pool, a lock or switch) with a text switch that shows them under it,
+  closed until asked for or until one of them is focused from the timeline,
+  since they hold little to review; a line counting the structure edits
+  leave, which no range has as a cause and no one reads row by row (a
+  split's pieces, a clip only displaced, links, tracks and a Group's
+  composition added or removed; main marks them `Change.structural`), so a
+  pause cleanup does not bury a rename under its pieces, and a timeline
+  with only such changes left gets no section; a line counting the user's
+  own changes no range names; the retention note. Lines,
   not a group, so none reads as one more range. The bar above stays on the
   totals.
 - **The stat counts the ranges left to confirm.** The toolbar's `+ − ~`

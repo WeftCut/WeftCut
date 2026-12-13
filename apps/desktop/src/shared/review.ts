@@ -75,6 +75,11 @@ export interface Change {
   before_ranges?: PlacedRange[]
   /** Current footprints by entity identity. Removed entities have none. */
   ranges: PlacedRange[]
+  /** Only the structure an edit leaves, playing the same everywhere (ADR
+   *  0195): a split's pieces, a clip only displaced, a link, a track or a
+   *  Group's composition added or removed. The Changes list counts these
+   *  and lists none; main decides (`markStructure`). */
+  structural?: true
 }
 
 /** A stretch of a composition that plays differently from the review baseline
@@ -146,8 +151,8 @@ export function rangeSync(r: ChangedRange): RangeSync | undefined {
 }
 
 /** Kinds a range lists for attribution though they tell it from no other: a
- *  composition's track order, a role's gain and a Motif's files are listed by
- *  every range they play in (ADR 0169). */
+ *  composition's track order, a role's gain and a Motif's files, listed by
+ *  every range where they make it play differently (ADR 0169, 0195). */
 const SHARED_KINDS: ReadonlySet<EntityKind> = new Set(['Composition', 'AudioRole', 'Motif'])
 
 /** Whether change `id` is of a kind every range it plays in lists. */

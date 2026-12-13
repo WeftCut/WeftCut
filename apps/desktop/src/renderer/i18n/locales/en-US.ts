@@ -1808,6 +1808,8 @@ const enUS = {
     revert_stale_short: "Nothing reverted: the list changed",
     still_note_one: "{{count}} change doesn't change playback",
     still_note_other: "{{count}} changes don't change playback",
+    structural_note_one: "Plus {{count}} split, link or track change, approved or reverted with the ranges",
+    structural_note_other: "Plus {{count}} splits, links and track changes, approved or reverted with the ranges",
     still_show: "Show",
     still_hide: "Hide",
     user_note_one: "Your own {{count}} edit needs no review; Revert all reverts it too",

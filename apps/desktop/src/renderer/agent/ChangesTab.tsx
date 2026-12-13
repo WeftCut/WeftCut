@@ -277,6 +277,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
             onClick={() => setStillOpen(!stillShown)} />}>{t(stillShown ? 'changes.still_hide' : 'changes.still_show')}</AppTooltip>
         </p>}
         {stillShown && <div className="agent-change-still">{layout.still.map(x => row(x, null, true))}</div>}
+        {layout.structural > 0 && <p className="agent-changes-end-note">{t('changes.structural_note', { count: layout.structural })}</p>}
         {userNote}
         <p className="agent-retention-note agent-list-footnote">{t('changes.retention')}</p>
       </div>}

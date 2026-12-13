@@ -26,7 +26,7 @@ import { SAVE_STATUS_EVENT, type SaveStatus } from '../../shared/save-status'
 import { PUBLICATION_BASE_ARG, type ProjectVersion, type ProjectPublication, type PublishedResult } from '../../shared/projectPublication'
 import { createPublicationAnswers } from './publicationAnswers'
 import { REVIEW_CHANGED_EVENT, type ReviewActivityArgs, type ReviewActivityView, type ReviewActionArgs, type ReviewActionResult, type ReviewChangedPayload, type ReviewSeenArgs, type ReviewVersion, type ReviewView, type ReviewViewArgs, type ReviewViewUnchanged } from '../../shared/review'
-import { reviewListing } from './reviewRanges'
+import { markStructure, reviewListing } from './reviewRanges'
 import { runHybrid, type ComputeNapi, type HybridDeps } from './hybrids'
 import { recoverInterruptedImports } from './importRecovery'
 import { captureImportSession, createMediaImporter, untilAborted, type MediaImporter } from './mediaImport'
@@ -1101,7 +1101,7 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
     const content_revision = s.content_revision
     if (publishedDir === null) return { version, content_revision, has_baseline: false, unreviewed: [], user: [], user_count: 0, decorations: [], ranges: [] }
     const { ranges, user } = reviewListing(s.ranges, s.user)
-    return { version, content_revision, has_baseline: s.has_baseline, unreviewed: s.unreviewed, user, user_count: s.user.length, decorations: s.decorations, ranges }
+    return { version, content_revision, has_baseline: s.has_baseline, unreviewed: markStructure(s.unreviewed, s.ranges), user, user_count: s.user.length, decorations: s.decorations, ranges }
   }
 
   /** `review_view` for a caller holding the lists of content revision

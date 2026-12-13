@@ -1612,6 +1612,8 @@ const zhCN: Resources = {
     revert_stale_short: "未撤回：变更已更新",
     still_note_one: "不影响播放的改动 {{count}} 项",
     still_note_other: "不影响播放的改动 {{count}} 项",
+    structural_note_one: "另有 {{count}} 项拆分、链接和轨道调整，随区间一起批准或撤回",
+    structural_note_other: "另有 {{count}} 项拆分、链接和轨道调整，随区间一起批准或撤回",
     still_show: "显示",
     still_hide: "隐藏",
     user_note_one: "你自己的 {{count}} 项改动无需审阅，全部撤回时会一并撤回",

@@ -41,6 +41,16 @@ describe('layoutRanges', () => {
     expect(out.elsewhere.map(g => [g.compositionId, g.rows.map(r => r.change.id)])).toEqual([['grp', ['Layer:inner']]])
   })
 
+  it('counts the changes main marks structural instead of listing them', () => {
+    const structural = (id: EntityKey, at: string | null = 'root') => ({ ...change(id, at), change: { ...change(id, at).change, structural: true as const } })
+    const rows = [change('Layer:a'), structural('Layer:piece'), structural('Link:l'), structural('Composition:grp', null), structural('Track:inner', 'grp'), change('Marker:m')]
+    const out = layoutRanges([range(0, 1, ['Layer:a'])], rows, 'root')
+    expect(out.structural).toBe(4)
+    expect(out.still.map(r => r.change.id)).toEqual(['Marker:m'])
+    // A timeline with nothing but structure left has no section.
+    expect(out.elsewhere).toEqual([])
+  })
+
   it('lists no row a range names but the list does not show', () => {
     const out = layoutRanges([range(0, 1, ['Layer:a', 'Layer:hidden'])], [change('Layer:a')], 'root')
     expect(out.spots[0]!.rows.map(r => r.change.id)).toEqual(['Layer:a'])

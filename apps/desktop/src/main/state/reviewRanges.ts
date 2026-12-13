@@ -8,7 +8,7 @@
 // attribution: a range lists the entity changes playing in it and borrows
 // their list (ADR 0115).
 import type { Change, ChangeClass, ChangedRange, EntityKey } from '../../shared/review'
-import { entityKey } from '../../shared/review'
+import { entityKey, rangeCauses } from '../../shared/review'
 import type { AudioRole, Composition, Layer, MediaItem, Project, Transition } from './model'
 import {
   EMPTY_TIMELINE, MAX_NESTING, clockAt, contentHash, firstEndingAfter, instantAt, itemOf, placeAt, projectSide, sameRest,
@@ -676,6 +676,27 @@ function onlyOf(keys: readonly EntityKey[], before: ReadonlyMap<string, Layer>, 
     else picture = true
   }
   return audio && !picture ? 'audio' : picture && !audio ? 'picture' : undefined
+}
+
+/** The details of a change that only moves or splits what plays. */
+const MOVES = new Set<string>(['length', 'time', 'trim', 'track', 'composition'])
+
+/** `changes`, each that is a cause of no range in `ranges` (every timeline's)
+ *  and only the structure an edit leaves marked `structural` (ADR 0195): a
+ *  link; a layer, track or composition whose every detail moves, splits or
+ *  sizes it — a split's pieces, a clip only displaced, a track or a Group's
+ *  composition added or removed, a track reorder that stacks nothing
+ *  differently. A name, a lock or an on/off switch is seen outside playback;
+ *  a marker, media, a Motif or a role is never structure. */
+export function markStructure(changes: readonly Change[], ranges: readonly ChangedRange[]): Change[] {
+  const playing = new Set<string>(ranges.flatMap(r => rangeCauses(r)))
+  return changes.map(c => {
+    if (playing.has(c.id)) return c
+    const kind = c.id.slice(0, c.id.indexOf(':'))
+    const only = kind === 'Link' || ((kind === 'Layer' || kind === 'Track' || kind === 'Composition')
+      && c.details.every(d => MOVES.has(d.type) || (d.type === 'aspect' && (d.aspect === 'placement' || d.aspect === 'timing'))))
+    return only ? { ...c, structural: true } : c
+  })
 }
 
 /** What the Review view lists of the user's own changes (ADR 0115): the

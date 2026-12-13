@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { produce } from 'immer'
-import { diffRanges, placeRanges, reviewListing } from './reviewRanges'
+import { diffRanges, markStructure, placeRanges, reviewListing } from './reviewRanges'
 import { diffProjects } from './reviewDiff'
 import { blankProject, rootComposition, type AudioParams, type Layer, type MediaItem, type Project } from './model'
 import { seededGen } from './ids'
@@ -567,6 +567,30 @@ describe('diffRanges reads what a piece plays', () => {
     // A new use of it is the new layer, whatever the Motif's files hold.
     expect(ranges(p, after).map(r => [r.class, r.t_start_us / S, r.t_end_us / S, r.change_ids]))
       .toEqual([['modified', 0, 2, ['Motif:countdown']], ['added', 4, 5, [`Layer:${added}`]]])
+  })
+})
+
+describe('markStructure', () => {
+  it('marks what only splits, links or adds a track, and what plays differently or is seen outside playback not', () => {
+    const s = setup()
+    let track = ''
+    const after = produce(s.p, d => {
+      // A split of B plays as before; a link and an empty track play nothing.
+      applySplitLayer(d, s.ids, s.b, 3 * S, false)
+      applyLinksCreate(d, s.ids, [s.c, s.bed], false)
+      track = applyAddTrack(d, s.ids, 'Spare')
+      // A's name is seen in the timeline; C's opacity plays.
+      layer(d, s.a).label = 'Opening'
+      ;(layer(d, s.c).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
+    })
+    const changes = diffProjects(s.p, after)
+    const marked = markStructure(changes, diffRanges(s.p, after, { unreviewed: changes, user: [] }))
+    const of = (prefix: string) => marked.filter(c => c.id.startsWith(prefix)).map(c => [c.id, c.structural ?? false])
+    expect(of('Layer:').filter(([id]) => id !== `Layer:${s.a}` && id !== `Layer:${s.c}`).every(([, st]) => st)).toBe(true)
+    expect(of(`Layer:${s.a}`)).toEqual([[`Layer:${s.a}`, false]])
+    expect(of(`Layer:${s.c}`)).toEqual([[`Layer:${s.c}`, false]])
+    expect(of('Link:').map(([, st]) => st)).toEqual([true])
+    expect(of(`Track:${track}`)).toEqual([[`Track:${track}`, true]])
   })
 })
 
