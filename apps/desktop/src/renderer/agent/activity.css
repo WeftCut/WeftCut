@@ -285,6 +285,7 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-activity-panel .agent-range-bar button[aria-disabled="true"] { opacity: .4; cursor: default; background: none; }
 .agent-activity-panel .agent-range-bar .agent-range-bar-play { padding-inline: calc(6 * var(--ui-px)); color: var(--foreground); }
 .agent-activity-panel .agent-range-bar .agent-range-bar-film { padding-inline: calc(6 * var(--ui-px)); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agent-activity-panel .agent-range-bar .agent-range-bar-filter[aria-pressed="true"] { color: var(--foreground); background: var(--active-neutral); }
 /* Local zoomed scrubber under a focused range: maps lead-in, changed stretch
    (or cut point) and tail across the card width for fine scrubbing. */
 .agent-range-scrubber { display: flex; align-items: center; gap: calc(6 * var(--ui-px)); margin-top: calc(2 * var(--ui-px)); padding: calc(4 * var(--ui-px)) calc(6 * var(--ui-px)) calc(2 * var(--ui-px)); border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
@@ -301,8 +302,16 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-range-scrubber-band.class-removed { background: var(--review-removed); }
 .agent-range-scrubber-cut { position: absolute; top: calc(-2.5 * var(--ui-px)); bottom: calc(-2.5 * var(--ui-px)); width: 2px; margin-left: -1px; border-radius: 1px; background: var(--review-removed); }
 /* Shares the mini-timeline playhead line weight and hue so it reads as the same playhead. */
+.agent-range-scrubber-hover { position: absolute; top: calc(3 * var(--ui-px)); bottom: calc(3 * var(--ui-px)); width: 1px; background: color-mix(in srgb, var(--foreground) 32%, transparent); pointer-events: none; z-index: 1; }
 .agent-range-scrubber-needle { position: absolute; top: calc(2 * var(--ui-px)); bottom: calc(2 * var(--ui-px)); width: 2px; margin-left: -1px; border-radius: 1px; background: var(--color-red-500); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.55); pointer-events: none; z-index: 2; }
 .agent-range-scrubber[data-scrubbing] .agent-range-scrubber-needle { top: calc(1 * var(--ui-px)); bottom: calc(1 * var(--ui-px)); }
+/* Clamped at the near edge while the real playhead sits outside this window:
+   muted with a small outward notch so it never reads as being at the boundary. */
+.agent-range-scrubber-needle[data-clamped] { top: calc(3 * var(--ui-px)); bottom: calc(3 * var(--ui-px)); background: color-mix(in srgb, var(--foreground) 34%, transparent); box-shadow: none; }
+.agent-range-scrubber-needle[data-clamped="before"]::after,
+.agent-range-scrubber-needle[data-clamped="after"]::after { content: ""; position: absolute; top: 50%; transform: translateY(-50%); border-top: calc(2.5 * var(--ui-px)) solid transparent; border-bottom: calc(2.5 * var(--ui-px)) solid transparent; }
+.agent-range-scrubber-needle[data-clamped="before"]::after { right: calc(100% + 1px); border-right: calc(3 * var(--ui-px)) solid color-mix(in srgb, var(--foreground) 42%, transparent); }
+.agent-range-scrubber-needle[data-clamped="after"]::after { left: calc(100% + 1px); border-left: calc(3 * var(--ui-px)) solid color-mix(in srgb, var(--foreground) 42%, transparent); }
 /* The Changes list read range first (ADR 0195): each changed range is a
    selectable review item (single click focuses, double click plays), with a
    bottom-right count pill to expand its entity detail rows on demand. */
@@ -326,6 +335,7 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-range-other-timeline[data-seen] .agent-range-other-timeline-btn strong { color: var(--muted-foreground); }
 .agent-range-other-timeline-open { display: inline-flex; align-items: center; gap: calc(3 * var(--ui-px)); flex: none; font-size: var(--font-size-caption); color: var(--muted-foreground); white-space: nowrap; }
 .agent-range-other-timeline-btn:hover .agent-range-other-timeline-open { color: var(--foreground); }
+.agent-changes-filtered-empty { padding: calc(8 * var(--ui-px)) calc(10 * var(--ui-px)); }
 .agent-range-spot[data-seen]:not([data-selected]) .agent-work-heading strong { color: var(--muted-foreground); }
 /* A heading's head in its class hue, the stat's and the ruler band's: the
    coloured headings are what the stat counts, so a confirmed one steps back

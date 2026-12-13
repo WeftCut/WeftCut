@@ -35,19 +35,13 @@ const rangeHover = (range: ChangedRange, step: EntityKey | null): ReviewItem =>
  *  locate is the editor's alone (docs/mcp.md#agent-panel-and-lifecycle).
  *
  *  The changed ranges of the timeline on screen (ADR 0169) are the list's
- *  rows (`rangeSpots.ts`), in time order, one open at a time: the focused
- *  one, an accordion over the single review focus, so a band pressed on the
- *  ruler opens its row and an open row washes its band. A range is a card as
- *  a tack is in the Tacks tab: what it is, where, how many changes make it,
- *  then its actions — its open tacks, a new tack about it (which carries its
- *  changes to the agent) and whether the user has confirmed it (main's mark,
- *  `reviewSeen.ts`). Playing it and its neighbours are the bar's, above.
- *  Open, it lists the rows of its causes; a change that plays
- *  differently in other ranges too is listed in full there as well and names
- *  them. A press on a row steps to it, keeping the range. The shared kinds (a
- *  role's gain, a composition's track order, a Motif) have one section
- *  above; what changes no playback on this timeline, then other timelines'
- *  changes, close the list.
+ *  cards (`rangeSpots.ts`), in time order. Single-clicking a card focuses it
+ *  (washing its band on the ruler and revealing a local scrubber under the
+ *  card) without expanding its entity rows; double-clicking plays it; the
+ *  bottom-right count pill expands its entity detail rows on demand. Shared
+ *  and source changes (role gain, track order, Motif files) are folded into
+ *  each range they affect with inline scope badges. Other timelines' ranges
+ *  and changes that play the same on this timeline close the list.
  *
  *  The list is settled as a whole, never row by row: Approve all makes the
  *  current state the baseline, Revert all restores the baseline as one
@@ -55,24 +49,8 @@ const rangeHover = (range: ChangedRange, step: EntityKey | null): ReviewItem =>
  *  lock). Both compare whole states, so both take the user's own differences
  *  with the agent's.
  *
- *  A note after the list counts the differences only the user made, and its
- *  switch lists them too. They need no approval — the baseline is what the
- *  user accepted, and their own edits are accepted by making them — so the
- *  note comes last and their rows are muted and marked as the user's. Main
- *  sends them only while shown.
- *
- *  Either action names the list on screen; one made after an agent changed
- *  the list does nothing and says so in the toolbar, over the fresh list.
- *
- *  Each row describes one entity and identifies its work session. A row whose
- *  change the film shows less loudly than its class (`ReviewWeight`) says so
- *  at the end of its line, as its clip's tooltip does (a quiet one not among
- *  the changes that play the same, whose line says it); a quiet one's badge
- *  steps back, in place. A hover points at one thing: a row outlines its
- *  clips (`hoverRangeTarget` says which bands it raises), a range's heading
- *  raises that range's band, a badge naming another range raises that one.
- *  Nothing here seeks but play, the neighbours and Locate.
- */
+ *  Nothing here seeks except play, the neighbour walk, local scrubbing, and
+ *  Locate. */
 export function ChangesTab({ editor }: { editor: boolean }) {
   const { t } = useTranslation()
   const view = useReviewView()
@@ -136,6 +114,19 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     return null
   }, [rangeFocus, range, focus, layout.spots])
   const [expandedSpots, setExpandedSpots] = useState<ReadonlySet<string>>(() => new Set())
+  const [hideConfirmed, setHideConfirmed] = useState(false)
+  const toggleHideConfirmed = () => {
+    const next = !hideConfirmed
+    setHideConfirmed(next)
+    if (next && rangeFocus !== null && range !== null) {
+      const held = allRanges.find(r => rangeKey(r) === rangeKey(range)) ?? range
+      if (held.seen === true) releaseFocus()
+    }
+  }
+  const visibleSpots = useMemo(
+    () => (hideConfirmed ? layout.spots.filter(s => s.range.seen !== true) : layout.spots),
+    [hideConfirmed, layout.spots],
+  )
   const toggleExpanded = (key: string) => {
     const currentlyOpen = expandedSpots.has(key) || stepKey === key
     if (currentlyOpen && stepKey === key && rangeFocus?.step !== null) stepRangeTo(null)
@@ -322,12 +313,20 @@ export function ChangesTab({ editor }: { editor: boolean }) {
             onClick={() => void settle(approveAllChanges)}><AppIcon icon={CheckCheck} size="body" />{t('changes.approve_all')}</button></AppTooltip>
       </span>}
     </div>}
-    <RangeBar source="review" />
+    <RangeBar source="review" hideConfirmed={hideConfirmed} onToggleHideConfirmed={toggleHideConfirmed} />
     <div className="agent-activity-list" ref={list}>
       {!anything && (view
         ? <div className="agent-empty"><p>{t(empty)}</p><p className="agent-empty-subtitle">{t('changes.retention')}</p></div>
         : <p className="agent-empty">{t(empty)}</p>)}
-      {layout.spots.map(spotView)}
+      {visibleSpots.map(spotView)}
+      {hideConfirmed && layout.spots.length > 0 && visibleSpots.length === 0 && (
+        <p className="agent-changes-end-note agent-changes-filtered-empty">
+          <span>{t('changes.spot.all_confirmed_hidden')}</span>{' · '}
+          <button type="button" className="agent-changes-still-toggle" onClick={() => setHideConfirmed(false)}>
+            {t('changes.spot.show_confirmed_action')}
+          </button>
+        </p>
+      )}
       {editor && otherTimelines.map(g => (
         <section key={`tl-${g.compositionId}`} className="agent-work-group agent-range-other-timeline" data-seen={g.unconfirmed === 0 || undefined}>
           <button type="button" className="agent-work-heading agent-range-other-timeline-btn" onClick={() => openComposition(g.compositionId, null)}>
@@ -338,7 +337,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
                 : t('changes.spot.other_timeline_done', { count: g.total })}</small>
             </span>
             <span className="agent-range-other-timeline-open">
-              <span>{t('changes.spot.open_timeline')}</span>
+              <span>{t(g.compositionId === rootId ? 'changes.spot.open_film' : 'changes.spot.open_group')}</span>
               <AppIcon icon={ArrowUpRight} size="body" />
             </span>
           </button>

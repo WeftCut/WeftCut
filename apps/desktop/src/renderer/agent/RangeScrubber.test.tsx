@@ -52,19 +52,31 @@ describe('scrubberWindow', () => {
 })
 
 describe('RangeScrubber', () => {
-  it('seeks within the zoomed range window on pointer drag and shows live playhead when inside', () => {
+  it('clamps off-edge when outside the window, shows hover preview, and seeks on drag', () => {
     render(<RangeScrubber range={span(10, 12)} />)
     const slider = screen.getByRole('slider', { name: 'Scrub within this range' })
-    slider.getBoundingClientRect = () => ({ left: 100, top: 0, width: 350, height: 18, right: 450, bottom: 18, x: 100, y: 0, toJSON: () => ({}) })
+    slider.getBoundingClientRect = () => ({ left: 100, top: 0, width: 350, height: 16, right: 450, bottom: 16, x: 100, y: 0, toJSON: () => ({}) })
 
-    // Playhead at 0 is outside [9s, 12.5s]: needle hidden.
+    // Playhead at 0 is before [9s, 12.5s]: clamped to the left edge without seeking.
     const needle = document.querySelector<HTMLElement>('.agent-range-scrubber-needle')!
-    expect(needle.style.display).toBe('none')
+    const hover = document.querySelector<HTMLElement>('.agent-range-scrubber-hover')!
+    expect(needle.style.display).toBe('')
+    expect(needle.style.left).toBe('0%')
+    expect(needle.dataset.clamped).toBe('before')
+
+    // Hovering previews the cursor position on the track without moving the playhead.
+    fireEvent.pointerMove(slider, { clientX: 275 })
+    expect(hover.style.display).toBe('')
+    expect(parseFloat(hover.style.left)).toBeCloseTo(50, 1)
+    expect(playheadTimeUs()).toBe(0)
+    fireEvent.pointerLeave(slider)
+    expect(hover.style.display).toBe('none')
 
     // Pointer down at 1/3.5 across the track (x = 200 -> 10.0s), then drag to x = 300 -> 11.0s.
     fireEvent.pointerDown(slider, { button: 0, pointerId: 1, clientX: 200 })
     expect(playheadTimeUs()).toBe(10 * S)
     expect(needle.style.display).toBe('')
+    expect(needle.dataset.clamped).toBeUndefined()
     expect(parseFloat(needle.style.left)).toBeCloseTo((1 / 3.5) * 100, 1)
 
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 300 })
@@ -72,8 +84,10 @@ describe('RangeScrubber', () => {
     expect(parseFloat(needle.style.left)).toBeCloseTo((2 / 3.5) * 100, 1)
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 300 })
 
-    // Moving the playhead outside the window hides the needle again.
+    // Moving the playhead past the window clamps to the right edge.
     act(() => setPlayheadTimeUs(20 * S))
-    expect(needle.style.display).toBe('none')
+    expect(needle.style.display).toBe('')
+    expect(needle.style.left).toBe('100%')
+    expect(needle.dataset.clamped).toBe('after')
   })
 })

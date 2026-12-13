@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowUpRight, ChevronLeft, ChevronRight, Play, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, ChevronLeft, ChevronRight, ListFilter, Play, type LucideIcon } from 'lucide-react'
 import { AppTooltip, AppTooltipGroup } from '@/components/AppTooltip'
 import { AppIcon } from '@/components/AppIcon'
 import { ACTION_DEFS, type ActionId } from '../shortcuts/defs'
@@ -23,25 +23,22 @@ const byTime = (a: ReviewRangeMark, b: ReviewRangeMark) => a.tStartUs - b.tStart
 /** The changed ranges (ADR 0169) of the timeline on screen, at the head of
  *  the tab whose list the bands paint — the Changes tab, or the Activity tab
  *  while a selected call's are up. The one place their count and length are
- *  told: the change stat beside it counts entities, not stretches of film.
+ *  told: the change stat beside it counts ranges by class.
  *
- *  With no range focused it says how many there are and how long they run,
- *  and starts the review: play focuses the range under or after the
- *  playhead and plays it, the arrows walk from the playhead. In a Group's
- *  timeline it names the Group's own and offers the film's, which hold what
- *  every Group shows.
+ *  In the Changes tab, it keeps the timeline's total and hosts playback,
+ *  optional hide-confirmed filtering, Group-to-film navigation, and the
+ *  neighbour walk (with `i of N` returning to all ranges when one is focused).
+ *  Each focused range card below owns its own local scrubber, tacks and
+ *  confirm mark (ADR 0195).
  *
- *  In the Changes tab it stays so, and says how many of them the user has
- *  confirmed (ADR 0195), and plays the open range: the range's own group
- *  holds its tacks and its mark.
- *
- *  In the Activity tab, with one focused it is that range: play, what it is,
- *  and which of the timeline's ranges it is between the way to its
- *  neighbours; a press on that count goes back to all of them, as Esc does.
- *  Its changes are the framed rows below; a press on one points at it, and
- *  only then does the line say which of them it is (`· 2 / 3`). The
- *  neighbours are the same walk as Alt+↑/↓, so they seek. */
-export function RangeBar({ source }: { source: ChangeSource }) {
+ *  In the Activity tab, with one focused it narrows to that range, its step
+ *  count, and its local scrubber. The neighbours are the same walk as
+ *  Alt+↑/↓, so they seek. */
+export function RangeBar({ source, hideConfirmed = false, onToggleHideConfirmed }: {
+  source: ChangeSource
+  hideConfirmed?: boolean
+  onToggleHideConfirmed?: () => void
+}) {
   const { t } = useTranslation()
   const focus = useReviewFocus(s => s.focus)
   const range = useReviewFocus(s => s.range)
@@ -93,6 +90,7 @@ export function RangeBar({ source }: { source: ChangeSource }) {
   const line = order.length === 0 ? t('changes.range_bar.group_none')
     : inGroup ? t('changes.range_bar.group_total', { total }) : total
   const ranges = order.map(m => m.range)
+  const confirmedCount = source === 'review' ? ranges.filter(r => r.seen === true).length : 0
   const prevDisabled = reviewSpot >= 0 ? reviewSpot === 0 : nextRange(ranges, { playheadUs }, -1, frameOf) === null
   const nextDisabled = reviewSpot >= 0 ? reviewSpot === order.length - 1 : nextRange(ranges, { playheadUs }, 1, frameOf) === null
   return <AppTooltipGroup><div className="agent-range-bar" role="group" aria-label={t('changes.range_bar.label')}>
@@ -102,6 +100,10 @@ export function RangeBar({ source }: { source: ChangeSource }) {
       {inGroup && film.length > 0 && rootId !== null && <AppTooltip label={t('changes.range_bar.film_hint')}>
         <button type="button" className="agent-range-bar-film" onClick={() => openComposition(rootId, null)}>
           <span>{t('changes.range_bar.film', { count: film.length })}</span><AppIcon icon={ArrowUpRight} size="body" /></button></AppTooltip>}
+      {confirmedCount > 0 && onToggleHideConfirmed && <AppTooltip label={t(hideConfirmed ? 'changes.range_bar.show_confirmed' : 'changes.range_bar.hide_confirmed')}>
+        <button type="button" className="agent-range-bar-filter" aria-pressed={hideConfirmed}
+          aria-label={t(hideConfirmed ? 'changes.range_bar.show_confirmed' : 'changes.range_bar.hide_confirmed')}
+          onClick={onToggleHideConfirmed}><AppIcon icon={ListFilter} size="body" /></button></AppTooltip>}
       {order.length > 0 && <span className="agent-range-bar-spots">
         <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" label={t('changes.range_bar.prev')} disabled={prevDisabled} onClick={() => walkChangedRange(-1)} />
         {reviewSpot >= 0 && <AppTooltip label={t('changes.range_bar.back', { count: order.length })}>

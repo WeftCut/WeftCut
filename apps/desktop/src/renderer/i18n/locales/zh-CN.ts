@@ -1584,6 +1584,8 @@ const zhCN: Resources = {
       prev: "上一个区间",
       next: "下一个区间",
       scrubber: "在此区间内拖拽预览",
+      hide_confirmed: "隐藏已确认",
+      show_confirmed: "显示已确认",
     },
     // 变化区间作为变更列表的一行（ADR 0195）。
     spot: {
@@ -1599,7 +1601,10 @@ const zhCN: Resources = {
       other_timeline_other: "{{count}} 处区间待确认",
       other_timeline_done_one: "{{count}} 处区间已确认",
       other_timeline_done_other: "{{count}} 处区间已确认",
-      open_timeline: "打开时间线",
+      open_group: "打开分组",
+      open_film: "打开全片",
+      all_confirmed_hidden: "本页区间已全部确认",
+      show_confirmed_action: "显示已确认",
       tack: "批注",
       tack_hint: "添加批注",
       tacks_one: "这一处有 {{count}} 条未关闭的批注",

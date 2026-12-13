@@ -528,8 +528,47 @@ describe('AgentPanel Changes tab', () => {
       const jump = document.querySelector<HTMLButtonElement>('.agent-range-other-timeline-btn')!
       expect(jump.textContent).toContain('Intro')
       expect(jump.textContent).toContain('1 range to confirm')
+      expect(jump.textContent).toContain('Open Group')
       fireEvent.click(jump)
       expect(useCompositionAnchorStore.getState().focusedId).toBe('grp')
+      // Inside the Group, the jump back to the root composition says Open film.
+      const back = document.querySelector<HTMLButtonElement>('.agent-range-other-timeline-btn')!
+      expect(back.textContent).toContain('Open film')
+    })
+
+    it('offers a Hide confirmed toggle once at least one range is confirmed, and recovers when all are hidden', async () => {
+      // With no confirmed ranges yet, the filter toggle stays out of the way.
+      serve([pair, next])
+      const { unmount } = render(<AgentPanel editor />)
+      await flush()
+      expect(screen.queryByRole('button', { name: 'Hide confirmed' })).toBeNull()
+      unmount()
+      resetReviewForTests()
+
+      // With one confirmed and one unconfirmed, toggling hides confirmed cards
+      // and releases focus if the focused card was confirmed.
+      serve([{ ...pair, seen: true }, next])
+      const second = render(<AgentPanel editor />)
+      await flush()
+      fireEvent.click(toggle(0))
+      expect(useReviewFocus.getState().range).toMatchObject({ t_start_us: S })
+      fireEvent.click(screen.getByRole('button', { name: 'Hide confirmed' }))
+      expect(spots()).toHaveLength(1)
+      expect(useReviewFocus.getState().focus).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Show confirmed' }))
+      expect(spots()).toHaveLength(2)
+      second.unmount()
+      resetReviewForTests()
+
+      // When every range here is confirmed and hidden, a quiet note lets the user bring them back.
+      serve([{ ...pair, seen: true }])
+      render(<AgentPanel editor />)
+      await flush()
+      fireEvent.click(screen.getByRole('button', { name: 'Hide confirmed' }))
+      expect(spots()).toHaveLength(0)
+      expect(screen.getByText('All ranges here are confirmed')).toBeTruthy()
+      fireEvent.click(document.querySelector<HTMLButtonElement>('.agent-changes-filtered-empty .agent-changes-still-toggle')!)
+      expect(spots()).toHaveLength(1)
     })
 
     it('syncs the range bar to the focused range and advances to the next unconfirmed on confirm', async () => {

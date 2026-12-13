@@ -57,12 +57,15 @@ export function RangeScrubber({ range }: { range: ChangedRange }) {
   const frame = useAnchorFrame(range.composition_id)
   const trackRef = useRef<HTMLDivElement>(null)
   const needleRef = useRef<HTMLSpanElement>(null)
+  const hoverRef = useRef<HTMLSpanElement>(null)
   const timeRef = useRef<HTMLSpanElement>(null)
   const [scrubbing, setScrubbing] = useState(false)
   const beginGesture = usePointerGesture()
 
   // Transient playhead updates: move the needle and update the left readout
   // directly on the DOM so 60fps playback never re-renders the Changes panel.
+  // When the playhead sits outside this range's window, clamp a muted edge
+  // indicator to the near end instead of moving the real playhead.
   useEffect(() => {
     const windowUs = win.stopUs - win.fromUs
     const startLabel = formatScrubTime(win.fromUs)
@@ -71,11 +74,17 @@ export function RangeScrubber({ range }: { range: ChangedRange }) {
       const time = timeRef.current
       const inside = localUs !== null && localUs >= win.fromUs && localUs <= win.stopUs
       if (needle) {
-        if (inside) {
+        if (localUs === null) {
+          needle.style.display = 'none'
+          delete needle.dataset.clamped
+        } else if (inside) {
           needle.style.display = ''
           needle.style.left = `${((localUs - win.fromUs) / windowUs) * 100}%`
+          delete needle.dataset.clamped
         } else {
-          needle.style.display = 'none'
+          needle.style.display = ''
+          needle.style.left = localUs < win.fromUs ? '0%' : '100%'
+          needle.dataset.clamped = localUs < win.fromUs ? 'before' : 'after'
         }
       }
       if (time) {
@@ -103,6 +112,7 @@ export function RangeScrubber({ range }: { range: ChangedRange }) {
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
     e.preventDefault()
+    if (hoverRef.current) hoverRef.current.style.display = 'none'
     setScrubbing(true)
     beginGesture(e.pointerId, {
       move: (ev) => seekFromClientX(ev.clientX),
@@ -111,6 +121,21 @@ export function RangeScrubber({ range }: { range: ChangedRange }) {
     })
     seekFromClientX(e.clientX)
   }, [beginGesture, seekFromClientX])
+
+  const onPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const hover = hoverRef.current
+    const el = trackRef.current
+    if (!hover || !el || scrubbing) return
+    const rect = el.getBoundingClientRect()
+    if (rect.width <= 0) return
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+    hover.style.left = `${ratio * 100}%`
+    hover.style.display = ''
+  }, [scrubbing])
+
+  const onPointerLeave = useCallback(() => {
+    if (hoverRef.current) hoverRef.current.style.display = 'none'
+  }, [])
 
   const onKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
@@ -136,6 +161,8 @@ export function RangeScrubber({ range }: { range: ChangedRange }) {
         aria-valuemax={win.stopUs}
         className="agent-range-scrubber-track"
         onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerLeave={onPointerLeave}
         onKeyDown={onKeyDown}
       >
         <span className="agent-range-scrubber-rail" aria-hidden="true">
@@ -151,6 +178,7 @@ export function RangeScrubber({ range }: { range: ChangedRange }) {
             />
           )}
         </span>
+        <span ref={hoverRef} className="agent-range-scrubber-hover" style={{ display: 'none' }} aria-hidden="true" />
         <span ref={needleRef} className="agent-range-scrubber-needle" style={{ display: 'none' }} aria-hidden="true" />
       </div>
       <span className="agent-range-scrubber-time">{formatScrubTime(win.stopUs)}</span>

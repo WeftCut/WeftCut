@@ -1780,6 +1780,8 @@ const enUS = {
       prev: "Previous range",
       next: "Next range",
       scrubber: "Scrub within this range",
+      hide_confirmed: "Hide confirmed",
+      show_confirmed: "Show confirmed",
     },
     // A changed range as a row of the Changes list (ADR 0195).
     spot: {
@@ -1795,7 +1797,10 @@ const enUS = {
       other_timeline_other: "{{count}} ranges to confirm",
       other_timeline_done_one: "{{count}} range confirmed",
       other_timeline_done_other: "{{count}} ranges confirmed",
-      open_timeline: "Open timeline",
+      open_group: "Open Group",
+      open_film: "Open film",
+      all_confirmed_hidden: "All ranges here are confirmed",
+      show_confirmed_action: "Show confirmed",
       tack: "Tack",
       tack_hint: "Add a tack",
       tacks_one: "{{count}} open tack here",
