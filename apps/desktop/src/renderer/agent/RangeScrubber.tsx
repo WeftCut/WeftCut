@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ChangedRange } from '../../shared/review'
-import { formatTimecode } from '../frames'
 import { usePointerGesture } from '../hooks/usePointerGesture'
 import { seekLocalUs, subscribeLocalPlayhead, useAnchorFrame } from '../state/playheadProjection'
 import { useProjectStore } from '../state/projectStore'
@@ -81,7 +80,7 @@ export function RangeScrubber({ range }: { range: ChangedRange }) {
       }
       if (time) {
         if (inside) {
-          time.textContent = fpsNum > 0 && fpsDen > 0 ? formatTimecode(localUs, fpsNum, fpsDen) : formatScrubTime(localUs)
+          time.textContent = formatScrubTime(localUs)
           time.dataset.live = 'true'
         } else {
           time.textContent = startLabel
@@ -89,7 +88,7 @@ export function RangeScrubber({ range }: { range: ChangedRange }) {
         }
       }
     })
-  }, [range.composition_id, frame, win.fromUs, win.stopUs, fpsNum, fpsDen])
+  }, [range.composition_id, frame, win.fromUs, win.stopUs])
 
   const seekFromClientX = useCallback((clientX: number) => {
     const el = trackRef.current
