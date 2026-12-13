@@ -235,11 +235,10 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     // Its head in the class hue, as the stat and the ruler band show it.
     const said = rangeWords(r, tr)
     const at = fps ? formatTimecode(r.t_start_us, fps.num, fps.den) : null
-    // Closed, the heading names what made the range, as many names as the
-    // width holds, and past two keeps the count at its end where no cut-off
-    // name can hide it. Open, its rows name them and it only counts.
+    // Closed, the sub-row names what made the range; open, its rows list them
+    // below so the sub-row keeps the timecode beside the collapse pill.
     const count = spot.rows.length
-    const summary = [at, open ? t('changes.spot.count', { count }) : spot.rows.map(x => changeTitle(x.change, words)).join(t('changes.detail.list_separator'))]
+    const meta = [at, open ? null : spot.rows.map(x => changeTitle(x.change, words)).join(t('changes.detail.list_separator'))].filter(Boolean).join(' · ')
     const onConfirm = () => {
       const nextSeen = !seen
       const after = isSelected && nextSeen ? nextUnconfirmedRange(ranges, r) : null
@@ -252,32 +251,41 @@ export function ChangesTab({ editor }: { editor: boolean }) {
       })
     }
     // Single click focuses the range without expanding its entity rows; double
-    // click plays it directly; the leading chevron expands details on demand.
+    // click plays it directly; the count pill on the sub-row expands details.
     return <section key={key} className={`agent-work-group agent-tack-group agent-range-spot class-${r.class}`}
       data-selected={isSelected ? 'true' : undefined} data-seen={seen || undefined}>
-      <div className="agent-tack-group-heading"
+      <div className="agent-tack-group-heading agent-range-spot-heading"
         onMouseEnter={() => setReviewHover(rangeHover(r, null))} onMouseLeave={() => setReviewHover(null)}>
-        <AppTooltip label={t(open ? 'changes.spot.collapse_details' : 'changes.spot.expand_details')}>
-          <button type="button" className="agent-range-spot-expand" aria-expanded={open}
-            aria-label={t(open ? 'changes.spot.collapse_details' : 'changes.spot.expand_details')}
-            onClick={() => toggleExpanded(key)}><AppIcon icon={open ? ChevronDown : ChevronRight} size="title" /></button></AppTooltip>
-        <button type="button" className="agent-work-heading agent-range-spot-toggle" aria-pressed={isSelected}
-          onClick={() => selectRange(r)} onDoubleClick={() => playRange(r)}>
-          <span><strong><span className="agent-range-spot-head">{said.head}</span>{said.notes.map(n => ` · ${n}`).join('')}</strong>
-            <small className="agent-range-spot-summary"><span>{summary.filter(Boolean).join(' · ')}</span>
-              {!open && count > 2 && <span className="agent-range-spot-count">{t('changes.spot.count', { count })}</span>}</small></span>
-        </button>
-        {over.length > 0 && <AppTooltip multiline label={[t('changes.spot.tacks', { count: over.length }), ...over.map(x => x.label)].join('\n')}>
-          <button type="button" className="agent-range-spot-tacks" aria-label={t('changes.spot.tacks', { count: over.length })}
-            onClick={() => selectTack(over[0]!.id)}><AppIcon icon={MessageSquare} size="body" />{over.length}</button></AppTooltip>}
-        <AppTooltip label={t('changes.spot.tack_hint')}>
-          <button type="button" aria-label={t('changes.spot.tack_hint')}
-            onClick={() => openTackComposeFromRange(r)}><AppIcon icon={MessageSquarePlus} size="body" /></button></AppTooltip>
-        {/* Two shapes, not two shades: an empty ring unconfirmed, a ticked one confirmed. */}
-        <AppTooltip label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')} keyCap={isSelected ? confirmTip.keyCap : undefined}>
-          <button type="button" className="agent-range-spot-seen" aria-pressed={seen}
-            aria-label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')}
-            onClick={onConfirm}><AppIcon icon={seen ? CircleCheck : Circle} size="body" /></button></AppTooltip>
+        <div className="agent-range-spot-top">
+          <button type="button" className="agent-work-heading agent-range-spot-toggle" aria-pressed={isSelected}
+            onClick={() => selectRange(r)} onDoubleClick={() => playRange(r)}>
+            <strong><span className="agent-range-spot-head">{said.head}</span>{said.notes.map(n => ` · ${n}`).join('')}</strong>
+          </button>
+          {over.length > 0 && <AppTooltip multiline label={[t('changes.spot.tacks', { count: over.length }), ...over.map(x => x.label)].join('\n')}>
+            <button type="button" className="agent-range-spot-tacks" aria-label={t('changes.spot.tacks', { count: over.length })}
+              onClick={() => selectTack(over[0]!.id)}><AppIcon icon={MessageSquare} size="body" />{over.length}</button></AppTooltip>}
+          <AppTooltip label={t('changes.spot.tack_hint')}>
+            <button type="button" aria-label={t('changes.spot.tack_hint')}
+              onClick={() => openTackComposeFromRange(r)}><AppIcon icon={MessageSquarePlus} size="body" /></button></AppTooltip>
+          {/* Two shapes, not two shades: an empty ring unconfirmed, a ticked one confirmed. */}
+          <AppTooltip label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')} keyCap={isSelected ? confirmTip.keyCap : undefined}>
+            <button type="button" className="agent-range-spot-seen" aria-pressed={seen}
+              aria-label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')}
+              onClick={onConfirm}><AppIcon icon={seen ? CircleCheck : Circle} size="body" /></button></AppTooltip>
+        </div>
+        <div className="agent-range-spot-sub">
+          <button type="button" className="agent-range-spot-meta" tabIndex={-1}
+            onClick={() => selectRange(r)} onDoubleClick={() => playRange(r)}>
+            <small className="agent-range-spot-summary"><span>{meta}</span></small>
+          </button>
+          {count > 0 && <AppTooltip label={t(open ? 'changes.spot.collapse_details' : 'changes.spot.expand_details')}>
+            <button type="button" className="agent-range-spot-expand" aria-expanded={open}
+              aria-label={t(open ? 'changes.spot.collapse_details' : 'changes.spot.expand_details')}
+              onClick={() => toggleExpanded(key)}>
+              <span>{t('changes.spot.count', { count })}</span>
+              <AppIcon icon={open ? ChevronDown : ChevronRight} size="micro" />
+            </button></AppTooltip>}
+        </div>
       </div>
       {open && spot.rows.map(x => row(x, spot))}
     </section>

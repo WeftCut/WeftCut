@@ -284,17 +284,25 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-activity-panel .agent-range-bar button[aria-disabled="true"] { opacity: .4; cursor: default; background: none; }
 .agent-activity-panel .agent-range-bar .agent-range-bar-play { padding-inline: calc(6 * var(--ui-px)); color: var(--foreground); }
 .agent-activity-panel .agent-range-bar .agent-range-bar-film { padding-inline: calc(6 * var(--ui-px)); font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* The Changes list read range first (ADR 0195): a changed range per group,
-   as a session is in the Tacks tab, one open at a time (the focused one), its
-   changes as the group's rows. Its actions are icons at the heading's end. */
-.agent-range-spot .agent-tack-group-heading { gap: calc(2 * var(--ui-px)); padding-left: calc(2 * var(--ui-px)); }
-.agent-range-spot[data-selected="true"] > .agent-tack-group-heading { background: var(--selection-bg); }
-.agent-range-spot .agent-range-spot-toggle { padding-left: calc(4 * var(--ui-px)) !important; }
-.agent-range-spot .agent-tack-group-heading > .app-tooltip-trigger { flex: none; }
-.agent-range-spot .agent-tack-group-heading > .app-tooltip-trigger > button { padding: calc(5 * var(--ui-px)); color: var(--muted-foreground); }
-.agent-range-spot .agent-tack-group-heading .agent-range-spot-expand:hover { color: var(--foreground); }
-.agent-range-spot .agent-tack-group-heading .agent-range-spot-tacks { display: inline-flex; align-items: center; gap: calc(3 * var(--ui-px)); font-variant-numeric: tabular-nums; }
-.agent-range-spot .agent-tack-group-heading .agent-range-spot-seen[aria-pressed="true"] { color: var(--review-added); }
+/* The Changes list read range first (ADR 0195): each changed range is a
+   selectable review item (single click focuses, double click plays), with a
+   bottom-right count pill to expand its entity detail rows on demand. */
+.agent-range-spot .agent-range-spot-heading { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: calc(4 * var(--ui-px)) calc(6 * var(--ui-px)) calc(5 * var(--ui-px)) calc(8 * var(--ui-px)); }
+.agent-range-spot[data-selected="true"] > .agent-range-spot-heading { background: var(--selection-bg); }
+.agent-range-spot-top { display: flex; align-items: center; gap: calc(2 * var(--ui-px)); min-width: 0; }
+.agent-range-spot-top > .agent-range-spot-toggle { flex: 1; min-width: 0; padding: calc(2 * var(--ui-px)) 0 !important; }
+.agent-activity-panel .agent-range-spot-top > .agent-range-spot-toggle:hover:not(:disabled),
+.agent-activity-panel .agent-range-spot-meta:hover:not(:disabled) { background: none; }
+.agent-range-spot-top > .app-tooltip-trigger { flex: none; }
+.agent-range-spot-top > .app-tooltip-trigger > button { padding: calc(4 * var(--ui-px)); color: var(--muted-foreground); }
+.agent-range-spot-top .agent-range-spot-tacks { display: inline-flex; align-items: center; gap: calc(3 * var(--ui-px)); font-variant-numeric: tabular-nums; }
+.agent-range-spot-top .agent-range-spot-seen[aria-pressed="true"] { color: var(--review-added); }
+.agent-range-spot-sub { display: flex; align-items: center; gap: calc(6 * var(--ui-px)); min-width: 0; margin-top: calc(1 * var(--ui-px)); }
+.agent-range-spot-meta { flex: 1; min-width: 0; padding: 0 !important; }
+.agent-range-spot-sub > .app-tooltip-trigger { flex: none; }
+.agent-activity-panel .agent-range-spot-expand { flex: none; gap: calc(2 * var(--ui-px)); padding: calc(1 * var(--ui-px)) calc(5 * var(--ui-px)); border-radius: var(--radius-control); font-size: var(--font-size-micro); color: var(--muted-foreground); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.agent-activity-panel .agent-range-spot-expand:hover { background: var(--active-neutral); color: var(--foreground); }
+.agent-activity-panel .agent-range-spot-expand[aria-expanded="true"] { color: var(--foreground); }
 .agent-range-other-timeline-btn { width: 100%; justify-content: space-between; }
 .agent-range-other-timeline[data-seen] .agent-range-other-timeline-btn strong { color: var(--muted-foreground); }
 .agent-range-other-timeline-open { display: inline-flex; align-items: center; gap: calc(3 * var(--ui-px)); flex: none; font-size: var(--font-size-caption); color: var(--muted-foreground); white-space: nowrap; }
@@ -307,11 +315,10 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-range-spot.class-removed .agent-range-spot-head { color: var(--review-removed); }
 .agent-range-spot.class-modified .agent-range-spot-head { color: var(--review-modified); }
 .agent-range-spot[data-seen]:not([data-selected]) .agent-range-spot-head { color: inherit; }
-/* The names run to the heading's width and end in an ellipsis; the count
-   after them never shrinks. */
-.agent-range-spot .agent-range-spot-summary { display: flex; gap: calc(8 * var(--ui-px)); }
-.agent-range-spot-summary > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-range-spot-summary > .agent-range-spot-count { flex: none; }
+/* The names run to the sub-row's width and end in an ellipsis; the expand
+   pill after them never shrinks. */
+.agent-range-spot .agent-range-spot-summary { display: flex; min-width: 0; margin-top: 0; }
+.agent-range-spot-summary > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The other ranges a change makes differ: a line of badges inside its row,
    under its text, at its inset. */
 .agent-tack-row:has(> .agent-change-also) { flex-wrap: wrap; }

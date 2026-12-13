@@ -416,14 +416,16 @@ describe('AgentPanel Changes tab', () => {
         render(<AgentPanel editor />)
         await flush()
         expect(spots()).toHaveLength(2)
-        // Closed: what it is and, in short, what made it; no number.
+        // Closed: headline on row 1, timecode + names and expand count pill on row 2.
         expect(expand(0).getAttribute('aria-expanded')).toBe('false')
-        expect(toggle(0).textContent).toBe('Content changed · 2.0 s00:00:01:00 · Early clip, Late clip')
+        expect(toggle(0).textContent).toBe('Content changed · 2.0 s')
+        expect(spots()[0]!.querySelector('.agent-range-spot-summary')!.textContent).toBe('00:00:01:00 · Early clip, Late clip')
+        expect(expand(0).textContent).toBe('2 changes')
         expect(inRange()).toEqual([])
-        // Heading buttons: expand chevron on the left, tack and confirm on the right.
-        const head = spots()[0]!.querySelector<HTMLElement>('.agent-tack-group-heading')!
-        expect([...head.querySelectorAll('button:not(.agent-work-heading)')].map(b => b.getAttribute('aria-label')))
-          .toEqual(['Show change details', 'Add a tack', 'Mark as confirmed'])
+        // Top-row actions: tack and confirm; expand pill sits on the sub-row.
+        const top = spots()[0]!.querySelector<HTMLElement>('.agent-range-spot-top')!
+        expect([...top.querySelectorAll('button:not(.agent-work-heading)')].map(b => b.getAttribute('aria-label')))
+          .toEqual(['Add a tack', 'Mark as confirmed'])
         // Clicking the card focuses the range without expanding its detail rows.
         fireEvent.click(toggle(0))
         expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', step: null })
@@ -577,16 +579,17 @@ describe('AgentPanel Changes tab', () => {
       expect(within(late).getByText('Modified')).toBeTruthy()
     })
 
-    it('names every change in its closed heading, counting them past two; open, it only counts', async () => {
+    it('names every change in its closed sub-row beside the count pill; open, keeps the timecode and count pill', async () => {
       serve([{ ...pair, change_ids: ['Layer:late', 'Layer:early', 'Layer:a'] }])
       render(<AgentPanel editor />)
       await flush()
-      const summary = () => toggle(0).querySelector('.agent-range-spot-summary')!
-      const names = summary().firstElementChild!.textContent!
+      const summary = () => spots()[0]!.querySelector('.agent-range-spot-summary')!
+      const names = summary().textContent!
       expect(names.split(' · ')[1]!.split(', ')).toHaveLength(3)
-      expect(summary().querySelector('.agent-range-spot-count')!.textContent).toBe('3 changes')
+      expect(expand(0).textContent).toBe('3 changes')
       fireEvent.click(expand(0))
-      expect(summary().textContent).toBe('00:00:01:00 · 3 changes')
+      expect(summary().textContent).toBe('00:00:01:00')
+      expect(expand(0).textContent).toBe('3 changes')
     })
 
     it('shows the open tacks over a range, and opens a tack from it that keeps its span', async () => {
