@@ -1646,9 +1646,9 @@ const zhCN: Resources = {
     weight_soft: "仅不同步",
     stats: {
       label: "待确认的区间：",
-      added: "增加 {{count}} 处待确认",
-      removed: "减少 {{count}} 处待确认",
-      modified: "更改 {{count}} 处待确认",
+      added: "新增",
+      removed: "删减",
+      modified: "更改",
       confirmed_one: "{{count}} 处都已确认",
       confirmed_other: "{{count}} 处都已确认",
       confirmed_elsewhere_one: "本时间线已确认 · 其他时间线还有 {{count}} 处",

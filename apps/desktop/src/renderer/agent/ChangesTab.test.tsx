@@ -489,7 +489,7 @@ describe('AgentPanel Changes tab', () => {
           out.push([s.querySelector('[aria-hidden="true"]')!.textContent!, await tooltipOf(s)])
         return out
       }
-      expect(await figures()).toEqual([['+0', 'More: 0 to confirm'], ['−1', 'Less: 1 to confirm'], ['~1', 'Changed: 1 to confirm']])
+      expect(await figures()).toEqual([['+0', 'Added'], ['−1', 'Removed'], ['~1', 'Modified']])
       expect(document.querySelector('.agent-changes-stats')!.firstElementChild!.classList.contains('sr-only')).toBe(true)
       expect(screen.getByRole('button', { name: 'Approve all' }).classList.contains('is-ready')).toBe(false)
     })

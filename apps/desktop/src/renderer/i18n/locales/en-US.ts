@@ -1843,9 +1843,9 @@ const enUS = {
     // The diff stat at the start of the Changes toolbar (+ − ~).
     stats: {
       label: "Ranges to confirm:",
-      added: "More: {{count}} to confirm",
-      removed: "Less: {{count}} to confirm",
-      modified: "Changed: {{count}} to confirm",
+      added: "Added",
+      removed: "Removed",
+      modified: "Modified",
       confirmed_one: "The range is confirmed",
       confirmed_other: "All {{count}} confirmed",
       confirmed_elsewhere_one: "Confirmed here · {{count}} left elsewhere",
