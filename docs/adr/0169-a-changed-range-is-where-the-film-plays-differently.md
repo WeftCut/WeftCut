@@ -101,8 +101,9 @@ relative timing.
   the range's start, a cut point on the cut. A walk names where it landed (or
   that none is left that way) in the status line and leaves the panel as it
   is. Shift+Space (and the bar's play or Review) plays the focused
-  range; with none focused it focuses and plays the one under or after the
-  playhead, past the last the first. A play runs from 1 s before the range to
+  range; with none focused it focuses and plays the one left to confirm
+  (ADR 0195) under or after the playhead, past the last the first, or with
+  all confirmed any range so found. A play runs from 1 s before the range to
   0.5 s after (a cut point 2 s either side); the transport pauses there, any
   play, pause, seek or scrub drops that stop, and in and out points are left
   alone.

@@ -29,18 +29,24 @@ Three more gaps showed when the ranges were made the list's rows:
 ## Decision
 
 - **A changed range is a group of the Changes list,** built as a session's
-  group is in the Tacks tab: a heading with the open/closed chevron that says
-  what the range is (its line), where, how many changes make it and the first
-  of them by name, then its actions as icons at the heading's end — its open
-  tacks, a new tack, confirmed (an empty ring unconfirmed, a ticked ring confirmed:
-  two shapes, so the state reads without comparing shades). The ranges of the
-  timeline on screen are listed in time order, unnumbered (the ruler and the
-  bar place them). One is open at a time: the focused one (ADR 0169's range
-  focus), so a band pressed on the ruler opens its group and an open group
-  washes its band. Open, its changes are the group's rows, at the list's own
-  inset; a press on one steps to it, Esc steps back and then lets go. Play and
-  the way to the neighbours stay the bar's above the list, which plays the
-  open range: one control for one action.
+  group is in the Tacks tab: a heading that says what the range is (its
+  line), then its actions as icons at the heading's end — its open tacks, a
+  new tack, confirmed (an empty ring unconfirmed, a ticked ring confirmed:
+  two shapes, so the state reads without comparing shades); under it a line
+  with where it starts and the names of the changes that make it, and a pill
+  counting them. The ranges of the timeline on screen are listed in time
+  order, unnumbered (the ruler and the bar place them). Focus and opening are
+  two things. A press on a heading focuses the range (ADR 0169's range
+  focus), as a band pressed on the ruler does: its band washes and a scrubber
+  opens under the heading, the range's own play span drawn across its width,
+  so a long film's few seconds can be scrubbed frame by frame; a double press
+  plays it. The pill opens the group onto its changes, as many groups as the
+  user opens; a change focused from the timeline or stepped to opens its group
+  too, and the pill closing that group hands the focus back to the range.
+  Open, its changes are the group's rows, at the list's own inset; a press on
+  one steps to it, Esc steps back and then lets go. The way to the neighbours
+  stays the bar's above the list, which also plays the focused range and can
+  hide the confirmed ones.
 - **A row lists the range's causes, not every entity playing in it.** Main
   marks, per range, the listed layers that play in it the same on both sides
   (`ChangedRange.same_ids`), compared piece by piece with the comparison the
@@ -58,14 +64,23 @@ Three more gaps showed when the ranges were made the list's rows:
   badges on a line of their own inside its row (an arrow and the timecode,
   the tooltip saying "This change also affects 00:00:10:30"),
   which open it there; beside the row's text they would take its width.
-- **The rest of the list closes it.** The shared kinds (a role's gain, a
-  composition's track order, a Motif's files) have one section above the
-  ranges, since they make every range they play in differ. A shared kind is a
+- **A shared kind is a row of each range it is a cause of.** A role's gain,
+  a composition's track order and a Motif's files make every range they play
+  in differ, so they are listed under those ranges with a badge saying how
+  far the edit reaches: Global for a gain or an order, Source for a Motif's
+  files (an edit of the package, wherever it is used). A shared kind is a
   cause only where a use of it plays on both sides (a new use is the new
   layer's change), and a track reorder only where two tracks it reorders
   both play; a gap's cause is the changed layers at its later edge, else its
-  earlier one. After the ranges
-  come other timelines' changes by composition, then the list's end behind a
+  earlier one.
+- **The rest of the list closes it.** In the editor, after the ranges, each
+  other timeline with ranges to confirm has a line counting them that opens
+  it (the film, or a Group). A Group's range asks for no confirm of its own
+  when every cause of it is a cause of a range of the film: the film's range
+  is where it plays, and confirming it there is enough
+  (`reviewObligationRanges`); the Group's ruler still shows it. Then come
+  other timelines' changes that make no range, by composition, then the
+  list's end behind a
   hairline: a line counting this timeline's changes that are a cause of no
   range and that the user sees outside playback (names, markers, the media
   pool, a lock or switch) with a text switch that shows them under it,
@@ -77,16 +92,20 @@ Three more gaps showed when the ranges were made the list's rows:
   pause cleanup does not bury a rename under its pieces, and a timeline
   with only such changes left gets no section; a line counting the user's
   own changes no range names; the retention note. Lines,
-  not a group, so none reads as one more range. The bar above stays on the
-  totals.
+  not a group, so none reads as one more range. A structural change takes no
+  focus and no cut mark and is not counted by a Group's line.
 - **The stat counts the ranges left to confirm.** The toolbar's `+ − ~`
   figures count this timeline's Review ranges not yet confirmed, by the class
-  their headings show, bare (their tooltips say what they count); a confirm takes one off, so
-  the figures are the review's progress. Changes that make no range and
-  other timelines' are not in it (nothing of theirs to watch here); the tab's
-  badge counts every change. Once every range is confirmed the stat says so
-  in words and Approve all takes the primary style: approving is what is
-  left, and stays the user's press.
+  their headings show, bare (their tooltips name the class); a confirm takes
+  one off, so the figures are the review's progress. Changes that make no
+  range are not in it (nothing of theirs to watch). Once every range here is
+  confirmed the stat says so in words, and how many are left on other
+  timelines. The tab's badge counts the ranges left to confirm across the
+  project, as the timelines' lines do (a Group range the film covers is not
+  one); with no range it counts the changes the list shows as rows. Once
+  none is left the badge is a tick and Approve all takes the primary style:
+  approving is what is left, and stays the user's press. The confirmed
+  ranges' bands fade on the ruler and the mini timeline.
 - **A range speaks of playback, a change of its thing.** A range and the
   changes that make it are classed by one comparison, baseline against now,
   on two units, and often differ: a cut point is less film made by trimming
@@ -129,14 +148,20 @@ Three more gaps showed when the ranges were made the list's rows:
   as the reveal is.
 - **Confirmed is a mark main holds, derived on read.** The ring on a range's
   heading marks it, as does the confirm key (`toggleConfirmChangedRange`,
-  Alt+Enter) on the focused range; either takes the mark back. A play never
+  Alt+Enter) on the focused range; on a confirmed range either takes the
+  mark back. Confirming the focused range moves the focus to the next one
+  left to confirm, in time order, past the last the first, or lets go when
+  none is left. A play never
   marks it, however far it runs: an editor watches a stretch again and again
   for its feel, and one watch is no judgement. The
   mark records what plays in the range as a tack records its range (ADR 0117),
   and where the range stood in the baseline. It holds while a range stands
   exactly there and plays the same: an edit inside, a change that widens it, a
   cut that takes more of the baseline makes it unconfirmed, and an undo of that
-  edit makes it confirmed again. Marks are runtime state of the Review baseline:
+  edit makes it confirmed again. A gap or a cut at the film's end plays no
+  layer to follow, so its mark holds while a range with its baseline span
+  keeps its length and still plays nothing where it now starts: an earlier
+  ripple moves it without taking the mark. Marks are runtime state of the Review baseline:
   not in the project, not recorded, allowed under the history lock, and a new
   baseline (approve all, a re-pin, a reset) drops them all. A mark moves the
   view's content revision but not its version, so a reader takes a view of the
