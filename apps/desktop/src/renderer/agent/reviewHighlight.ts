@@ -9,7 +9,7 @@
 // The input is deliberately just a change set: the Review view's unreviewed
 // list, or one activity's own changes (`review_activity_view`) — both through
 // the same function onto the same surfaces (`reviewStore.ts`).
-import { changeKind, parseEntityKey, rangeSync, type Change, type ChangeClass, type ChangedRange, type EntityKind, type GroupDecoration } from '../../shared/review'
+import { changeKind, isSharedChange, parseEntityKey, rangeCauses, rangeSync, type Change, type ChangeClass, type ChangedRange, type EntityKind, type GroupDecoration } from '../../shared/review'
 
 /** How a CURRENT clip is decorated. `removed` has no current clip: it is a ghost. */
 export type ReviewClipMark = Exclude<ChangeClass, 'removed'>
@@ -22,15 +22,17 @@ export type ReviewClipMark = Exclude<ChangeClass, 'removed'>
  *  stays whole (ADR 0116). */
 export type ReviewWeight = 'full' | 'soft' | 'quiet'
 
-/** Each listed change's weight by the ranges that list it — attribution,
- *  never time overlap. Only the ranges given count: one the surface does not
- *  hold promotes nothing. A change absent from the map is `quiet`. */
+/** Each listed change's weight by the ranges it makes play differently —
+ *  its causes (`rangeCauses`) and shared kinds playing in it, never layers
+ *  that only play the same through the range (`same_ids`). A change absent
+ *  from the map is `quiet`. */
 export function changeWeights(ranges: readonly ChangedRange[]): ReadonlyMap<string, Exclude<ReviewWeight, 'quiet'>> {
   const out = new Map<string, Exclude<ReviewWeight, 'quiet'>>()
   for (const r of ranges) {
     // Out of sync only between unbound layers: soft, worded apart from quiet.
     const w = rangeSync(r) === 'loose' ? 'soft' : 'full'
-    for (const id of r.change_ids) if (out.get(id) !== 'full') out.set(id, w)
+    for (const id of rangeCauses(r)) if (out.get(id) !== 'full') out.set(id, w)
+    for (const id of r.change_ids) if (isSharedChange(id) && out.get(id) !== 'full') out.set(id, w)
   }
   return out
 }
@@ -144,7 +146,9 @@ export function buildReviewHighlight(changes: readonly Change[], decorations: re
   const markers = new Map<string, ReviewClipMark>()
   const markerGhosts: ReviewMarkerGhost[] = []
   const cuts: ReviewCut[] = []
-  const ids = new Set<string>(changes.map(c => c.id))
+  // Structural pieces (splits, links, tracks) play the same everywhere and are
+  // counted, not listed; keep them out of Group badges and clickable cut marks.
+  const ids = new Set<string>(changes.filter(c => c.structural !== true).map(c => c.id))
   const groups = new Map<string, number>()
   for (const d of decorations) {
     const n = d.change_ids.reduce((sum, id) => sum + (ids.has(id) ? 1 : 0), 0)
@@ -165,7 +169,7 @@ export function buildReviewHighlight(changes: readonly Change[], decorations: re
       layerWeights.set(id, changeWeight(c, weights) ?? 'quiet')
       layerChanges.set(id, c.id)
       const r = c.ranges[0]
-      if (r && r.track_id !== null) for (const d of c.details) {
+      if (c.structural !== true && r && r.track_id !== null) for (const d of c.details) {
         if (d.type !== 'trim' || d.delta_us >= 0) continue
         cuts.push({ changeId: c.id, layerId: id, compositionId: r.composition_id, trackId: r.track_id,
           tUs: d.side === 'start' ? r.t_start_us : r.t_end_us, kind: 'trim' })

@@ -592,6 +592,27 @@ describe('markStructure', () => {
     expect(of('Link:').map(([, st]) => st)).toEqual([true])
     expect(of(`Track:${track}`)).toEqual([[`Track:${track}`, true]])
   })
+
+  it('keeps a Composition track reorder non-structural even when its range also holds a layer change', () => {
+    const s = setup()
+    const top = applyAddTrack(s.p, s.ids, 'Top')
+    const base = produce(s.p, d => {
+      const tr = rootComposition(d).tracks.find(t => t.id === top)!
+      tr.layers.push({ ...layer(d, s.a), id: 'over', t_start_us: 0, t_end_us: 2 * S, params: colorParams({ r: 10, g: 20, b: 30, a: 255 }, 64, 64) })
+    })
+    const after = produce(base, d => {
+      const tracks = rootComposition(d).tracks
+      const idx = tracks.findIndex(t => t.id === top)
+      const [moved] = tracks.splice(idx, 1)
+      tracks.unshift(moved!)
+      ;(layer(d, s.a).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
+    })
+    const changes = diffProjects(base, after)
+    const rs = diffRanges(base, after, { unreviewed: changes, user: [] })
+    const marked = markStructure(changes, rs)
+    const comp = marked.find(c => c.id.startsWith('Composition:'))!
+    expect(comp.structural).toBeUndefined()
+  })
 })
 
 describe('placeRanges', () => {
@@ -654,5 +675,29 @@ describe('diffRanges same_ids', () => {
     expect(cut!.t_end_us - cut!.t_start_us).toBe(0)
     expect(cut!.same_ids).toBeUndefined()
     expect(rangeCauses(cut!)).toEqual(expect.arrayContaining([`Layer:${s.b}`, `Layer:${s.bed}`]))
+  })
+
+  it('marks an unchanged inner Group layer in same_ids and classifies an inner audio edit as audio-only on root', () => {
+    const ids = seededGen()
+    const p = blankProject(ids, 'group-inner')
+    p.media_pool[VIDEO] = mediaItemTemplate(VIDEO, 'Video', 60 * S)
+    p.media_pool[MUSIC] = mediaItemTemplate(MUSIC, 'Audio', 60 * S)
+    const inner = structuredClone(rootComposition(p))
+    inner.id = 'inner'; inner.tracks.forEach((t, i) => { t.id = `inner-track-${i}` })
+    inner.tracks.forEach(t => { t.layers = [] })
+    p.compositions[inner.id] = inner
+    const innerVid = applyAddLayer(p, ids, inner.tracks[0]!.id, videoClipParams(VIDEO, 0, 6 * S), 0, 6 * S)
+    const innerAud = applyAddLayer(p, ids, inner.tracks[1]!.id, audioParams(MUSIC, 0, 2 * S), 0, 2 * S)
+    inner.duration_us = 6 * S
+    applyAddGroupLayer(p, ids, inner.id, rootComposition(p).tracks[0]!.id, 0, 6 * S)
+    const after = produce(p, d => {
+      // Split the inner video at 4 s (unchanged in [0, 2 s)) and change inner audio gain at [0, 2 s).
+      applySplitLayer(d, ids, innerVid, 4 * S, false)
+      ;(layer(d, innerAud).params as AudioParams).gain_db = { mode: 'Static', value: -6 }
+    })
+    const rootRange = ranges(p, after).find(r => r.composition_id === p.root_id && r.t_start_us === 0)!
+    expect(rootRange.same_ids).toContain(`Layer:${innerVid}`)
+    expect(rangeCauses(rootRange)).toEqual([`Layer:${innerAud}`])
+    expect(rootRange.only).toBe('audio')
   })
 })

@@ -189,6 +189,7 @@
 .mini-change-user { background: var(--muted-foreground); opacity: 0.45; }
 
 .mini-change-cut.mini-change-user { background: transparent; border-top-color: var(--muted-foreground); }
+.mini-change[data-seen]:not(.mini-change-selected):not(.mini-change-hover) { opacity: 0.28; }
 
 /* The review focus on the strip (agent/reviewFocus.ts), as the editor
    timeline draws it: the focused range washed the strip's full height
@@ -341,6 +342,10 @@
 .ruler-range-added { --range-hue: var(--review-added); }
 .ruler-range-removed { --range-hue: var(--review-removed); }
 .ruler-range[data-user] { --range-hue: var(--muted-foreground); opacity: 0.6; }
+/* Confirmed ranges step back until hovered or focused so unconfirmed stretches
+   stand out along the ruler. */
+.ruler-range[data-seen]:not([data-selected]):not([data-hovered]) { opacity: 0.32; }
+.ruler-range[data-seen]:not([data-selected]):not([data-hovered]):hover { opacity: 0.72; }
 /* Raised by its panel row under the pointer, or by the pointer itself. */
 .ruler-range[data-hovered], .ruler-range:hover { background: color-mix(in srgb, var(--range-hue) 22%, transparent); }
 .ruler-range[data-selected] { opacity: 1; background: color-mix(in srgb, var(--range-hue) 30%, transparent); }

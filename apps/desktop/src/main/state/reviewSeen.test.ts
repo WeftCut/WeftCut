@@ -95,4 +95,20 @@ describe('confirmed marks', () => {
     expect(marks.flag({ ...base }, a.snapshot(), [r])[0]!.seen).toBeUndefined()
     expect(marks.flag(base, a.snapshot(), [r])[0]!.seen).toBeUndefined()
   })
+
+  it('keeps a confirmed end-of-film cut point across an earlier ripple', () => {
+    const gen = seededGen()
+    const a = createActor({ initial: blankProject(gen, 'seen-end'), idGen: gen, clock: () => '<TS>' })
+    const [tA] = root(a.snapshot()).tracks.map((t) => t.id)
+    const first = color(a, tA!, 0, 2 * S, undefined, 100)
+    const tail = color(a, tA!, 2 * S, 6 * S, undefined, 200)
+    // Trim 2 s off the tail: creates an end-of-film cut point at 4 s.
+    ok(a.dispatch('trim_layer', { layer: tail, edge: 'out', new_t_us: 4 * S }, AGENT))
+    expect(ranges(a).map(r => [r.t_start_us / S, r.t_end_us / S])).toEqual([[4, 4]])
+    expect(a.markReviewSeen(at(a, 4), true)).toBe(true)
+    expect(seen(a)).toEqual([[4, 4]])
+    // An earlier ripple shifts the tail left by 2 s: the end cut point moves to 2 s and stays confirmed.
+    ok(a.dispatch('ripple_delete_layers', { layers: [first] }, AGENT))
+    expect(seen(a)).toEqual([[2, 2]])
+  })
 })

@@ -65,8 +65,8 @@ beforeEach(async () => {
     groups: [compositionFixture({ id: 'grp', label: 'Intro', tracks: [track('gt', [])] })],
   }))
   useAgentActivity.setState({ snapshot: null, ready: true, tab: 'changes', expanded: {} })
- 
-useReviewFocus.setState({ focus: null, hover: null })
+  openComposition(ROOT_ID, null)
+  useReviewFocus.setState({ focus: null, hover: null })
 })
 afterEach(() => { cleanup(); resetReviewForTests() })
 
@@ -188,8 +188,8 @@ describe('AgentPanel Changes tab', () => {
     expect(user.dataset.changeId).toBe('Layer:mine')
     expect(user.dataset.inRange).toBe('true')
     expect(within(user).getByText('You')).toBeTruthy()
-    // The unreviewed count is unchanged.
-    expect(screen.getByRole('tab', { name: /Changes/ }).textContent).toBe('Changes4')
+    // With one unconfirmed range, the Changes badge tracks unconfirmed ranges.
+    expect(screen.getByRole('tab', { name: /Changes/ }).textContent).toBe('Changes1')
   })
 
   it('counts no figure where no range is: what plays the same has nothing to watch', async () => {
@@ -418,7 +418,7 @@ describe('AgentPanel Changes tab', () => {
         // Its actions are the heading's, as a session group's are: a new tack and confirmed.
         const head = spots()[0]!.querySelector<HTMLElement>('.agent-tack-group-heading')!
         expect([...head.querySelectorAll('button:not(.agent-work-heading)')].map(b => b.getAttribute('aria-label')))
-          .toEqual(['Add a tack', 'Mark as confirmed'])
+          .toEqual(['Play this range', 'Add a tack', 'Mark as confirmed'])
         fireEvent.click(toggle(0))
         expect(useReviewFocus.getState().focus).toMatchObject({ kind: 'range', step: null })
         expect(toggle(0).getAttribute('aria-expanded')).toBe('true')
@@ -500,6 +500,42 @@ describe('AgentPanel Changes tab', () => {
       await flush()
       expect(document.querySelector('.agent-changes-stats')!.textContent).toBe('All 2 confirmed')
       expect(screen.getByRole('button', { name: 'Approve all' }).classList.contains('is-ready')).toBe(true)
+      expect(document.querySelector('.agent-panel-tab-count.tab-changes.is-ready')).not.toBeNull()
+    })
+
+    it('keeps Approve all secondary while another timeline still has unconfirmed ranges, and offers a jump card', async () => {
+      const inGroup: ChangedRange = { composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, source: 'review', change_ids: ['Layer:inner'] }
+      serve([{ ...pair, seen: true }, inGroup])
+      render(<AgentPanel editor />)
+      await flush()
+      expect(document.querySelector('.agent-changes-stats')!.textContent).toBe('Confirmed here · 1 left elsewhere')
+      expect(screen.getByRole('button', { name: 'Approve all' }).classList.contains('is-ready')).toBe(false)
+      const jump = document.querySelector<HTMLButtonElement>('.agent-range-other-timeline-btn')!
+      expect(jump.textContent).toContain('Intro')
+      expect(jump.textContent).toContain('1 range to confirm')
+      fireEvent.click(jump)
+      expect(useCompositionAnchorStore.getState().focusedId).toBe('grp')
+    })
+
+    it('syncs the range bar to the focused range and advances to the next unconfirmed on confirm', async () => {
+      serve([pair, next], { ...view(1), content_revision: 2, ranges: [{ ...pair, seen: true }, next] })
+      render(<AgentPanel editor />)
+      await flush()
+      setPlayheadTimeUs(0)
+      // Focus the second range while playhead sits at 0: RangeBar reflects
+      // the focused range (Play, 2 of 2, prev enabled, next disabled).
+      fireEvent.click(toggle(1))
+      const bar = screen.getByRole('group', { name: 'Changed range' })
+      expect(within(bar).getByRole('button', { name: /Play/ })).toBeTruthy()
+      expect(within(bar).getByRole('button', { name: '2 of 2' })).toBeTruthy()
+      expect(within(bar).getByRole('button', { name: 'Previous range' }).getAttribute('aria-disabled')).toBeNull()
+      expect(within(bar).getByRole('button', { name: 'Next range' }).getAttribute('aria-disabled')).toBe('true')
+      // Focus the first range and confirm it: focus advances to the second (unconfirmed).
+      fireEvent.click(toggle(0))
+      expect(useReviewFocus.getState().range).toMatchObject({ t_start_us: S })
+      fireEvent.click(spots()[0]!.querySelector<HTMLButtonElement>('.agent-range-spot-seen')!)
+      await flush()
+      expect(useReviewFocus.getState().range).toMatchObject({ t_start_us: 8 * S })
     })
 
     it('heads a range in playback words, its class hue on them, while its rows keep their own class', async () => {

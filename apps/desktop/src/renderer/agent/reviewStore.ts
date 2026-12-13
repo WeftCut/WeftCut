@@ -192,6 +192,24 @@ export function useUnreviewedCount(enabled = true): number {
   return useReview(s => s.view?.unreviewed.length ?? 0)
 }
 
+/** The Changes tab's badge: unconfirmed ranges across the project when any
+ *  range exists (so structural splits don't inflate it and confirming ticks it
+ *  down), else visible non-structural entity changes. `ready` is true once
+ *  every range is confirmed and changes still await Approve all. */
+export function useChangesTabBadge(enabled = true): { count: number; ready: boolean } {
+  useReviewConsumer(enabled)
+  const view = useReview(s => s.view)
+  return useMemo(() => {
+    if (!view) return { count: 0, ready: false }
+    if (view.ranges.length > 0) {
+      const count = view.ranges.reduce((n, r) => n + (r.seen === true ? 0 : 1), 0)
+      return { count, ready: count === 0 && view.unreviewed.length > 0 }
+    }
+    const visible = view.unreviewed.reduce((n, c) => n + (c.structural === true ? 0 : 1), 0)
+    return { count: visible, ready: false }
+  }, [view])
+}
+
 // ── Highlight reads ───────────────────────────────────────────────────────────
 //
 // Every timeline surface reads the highlight through `selectHighlight`: the one

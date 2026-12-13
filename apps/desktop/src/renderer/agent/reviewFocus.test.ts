@@ -247,6 +247,10 @@ describe('the review focus rule: an item stays while its list shows it', () => {
     expect(focus()).toBeNull()
     setReviewFocus({ kind: 'change', source: 'review', id: 'Layer:a' })
     expect(focus()).toBeNull()
+    // Structural changes are counted, not listed, and cannot be focused.
+    useReview.getState().apply(view([change({ id: 'Layer:piece', structural: true })], 3))
+    selectChange('Layer:piece')
+    expect(focus()).toBeNull()
   })
 
   it('focuses a change named on a timeline within a selected call’s highlight, keeping the tab and the highlight', () => {

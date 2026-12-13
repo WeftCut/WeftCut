@@ -107,6 +107,7 @@ interface ChangeBlock {
   cls: ReviewRangeMark["cls"];
   cut: boolean;
   user: boolean;
+  seen: boolean;
   startUs: number;
   endUs: number;
   marks: ReviewRangeMark[];
@@ -120,12 +121,13 @@ function changeBlocks(marks: readonly ReviewRangeMark[], extentUs: number, width
   const mergeUs = MINI.changeMergePx * usPerPx;
   const out: ChangeBlock[] = [];
   for (const m of [...marks].sort((a, b) => a.tStartUs - b.tStartUs)) {
+    const seen = m.range.seen === true;
     const last = out.at(-1);
-    if (last && last.cls === m.cls && last.cut === m.cut && last.user === m.user && m.tStartUs - last.endUs <= mergeUs) {
+    if (last && last.cls === m.cls && last.cut === m.cut && last.user === m.user && last.seen === seen && m.tStartUs - last.endUs <= mergeUs) {
       last.endUs = Math.max(last.endUs, m.tEndUs);
       last.marks.push(m);
     } else {
-      out.push({ key: m.key, cls: m.cls, cut: m.cut, user: m.user, startUs: m.tStartUs, endUs: m.tEndUs, marks: [m] });
+      out.push({ key: m.key, cls: m.cls, cut: m.cut, user: m.user, seen, startUs: m.tStartUs, endUs: m.tEndUs, marks: [m] });
     }
   }
   return out;
@@ -432,6 +434,7 @@ export function MiniTimeline({
               data-change-class={b.cls}
               data-cut={b.cut || undefined}
               data-user={b.user || undefined}
+              data-seen={b.seen || undefined}
               data-count={b.marks.length}
               className={`mini-change mini-change-${b.cls}${b.cut ? " mini-change-cut" : ""}${b.user ? " mini-change-user" : ""}${changeMark(b)}`}
               // A cut point at the film's start hangs from its edge, not half off it.

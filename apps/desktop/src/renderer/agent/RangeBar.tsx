@@ -48,14 +48,16 @@ export function RangeBar({ source }: { source: ChangeSource }) {
   const rootId = useProjectStore(s => s.summary?.root_id ?? null)
   const shownId = useShownTimelineId()
   const focused = source === 'activity' && focus?.kind === 'range' && focus.source === source && range !== null
+  const reviewFocused = source === 'review' && focus?.kind === 'range' && focus.source === 'review' && range !== null
   // A call's changes have no rows: its range steps in its own order.
   const steps = useMemo(() => (focused ? rangeStepsIn(range, source, []) : []), [focused, range, source])
   const spots = useCompositionChangeRanges(focused ? range.composition_id : shownId)
   const film = useCompositionChangeRanges(rootId)
   const order = useMemo(() => [...spots].sort(byTime), [spots])
+  const reviewSpot = reviewFocused ? order.findIndex(m => rangeKey(m.range) === rangeKey(range)) : -1
   // The arrows' ends from the playhead, by displayed frame as the walk
-  // decides them: only read while the arrows stand on it.
-  const playheadUs = useLocalPlayheadUsThrottled(shownId, 100, !focused && order.length > 0)
+  // decides them: only read while no range on this timeline is focused.
+  const playheadUs = useLocalPlayheadUsThrottled(shownId, 100, !focused && reviewSpot < 0 && order.length > 0)
   const comp = useProjectStore(s => (shownId === null ? undefined : s.summary?.compositions[shownId]))
   const frameOf = (us: number) => (comp === undefined ? us : displayedFrameStartUs(us, comp.fps_num, comp.fps_den))
   if (focused) {
@@ -87,15 +89,20 @@ export function RangeBar({ source }: { source: ChangeSource }) {
   const line = order.length === 0 ? t('changes.range_bar.group_none')
     : inGroup ? t('changes.range_bar.group_total', { total }) : total
   const ranges = order.map(m => m.range)
+  const prevDisabled = reviewSpot >= 0 ? reviewSpot === 0 : nextRange(ranges, { playheadUs }, -1, frameOf) === null
+  const nextDisabled = reviewSpot >= 0 ? reviewSpot === order.length - 1 : nextRange(ranges, { playheadUs }, 1, frameOf) === null
   return <AppTooltipGroup><div className="agent-range-bar" role="group" aria-label={t('changes.range_bar.label')}>
-    {order.length > 0 && <PlayButton label={t('changes.range_bar.review')} />}
+    {order.length > 0 && <PlayButton label={t(reviewSpot >= 0 ? 'changes.range_bar.play' : 'changes.range_bar.review')} />}
     <span className="agent-range-bar-line">{line}</span>
     {inGroup && film.length > 0 && rootId !== null && <AppTooltip label={t('changes.range_bar.film_hint')}>
       <button type="button" className="agent-range-bar-film" onClick={() => openComposition(rootId, null)}>
         <span>{t('changes.range_bar.film', { count: film.length })}</span><AppIcon icon={ArrowUpRight} size="body" /></button></AppTooltip>}
     {order.length > 0 && <span className="agent-range-bar-spots">
-      <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" label={t('changes.range_bar.prev')} disabled={nextRange(ranges, { playheadUs }, -1, frameOf) === null} onClick={() => walkChangedRange(-1)} />
-      <ActionButton icon={ChevronRight} action="seekNextChangedRange" label={t('changes.range_bar.next')} disabled={nextRange(ranges, { playheadUs }, 1, frameOf) === null} onClick={() => walkChangedRange(1)} />
+      <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" label={t('changes.range_bar.prev')} disabled={prevDisabled} onClick={() => walkChangedRange(-1)} />
+      {reviewSpot >= 0 && <AppTooltip label={t('changes.range_bar.back', { count: order.length })}>
+        <button type="button" className="agent-range-bar-spot" aria-live="polite"
+          onClick={releaseFocus}>{t('changes.range_bar.spot', { index: reviewSpot + 1, count: order.length })}</button></AppTooltip>}
+      <ActionButton icon={ChevronRight} action="seekNextChangedRange" label={t('changes.range_bar.next')} disabled={nextDisabled} onClick={() => walkChangedRange(1)} />
     </span>}
   </div></AppTooltipGroup>
 }

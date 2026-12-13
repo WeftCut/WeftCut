@@ -19,8 +19,9 @@ describe('changeStats', () => {
       .toEqual([['added', 1], ['removed', 0], ['modified', 0]])
   })
 
-  it('says all are confirmed once none is left, and has nothing to say without a range', () => {
+  it('says all are confirmed once none is left, and notes other timelines when they still have ranges left', () => {
     expect(changeStats({ ranges: [range('added', true), range('modified', true)] })).toEqual([{ kind: 'confirmed', count: 2 }])
+    expect(changeStats({ ranges: [range('added', true)], otherUnconfirmed: 3 })).toEqual([{ kind: 'confirmed', count: 1, otherUnconfirmed: 3 }])
     expect(changeStats({ ranges: [] })).toEqual([])
   })
 

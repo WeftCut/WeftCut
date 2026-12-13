@@ -19,14 +19,17 @@ import type { ChangeClass, ChangedRange } from '../../shared/review'
 export interface ChangeStatsInput {
   /** The Review ranges of the timeline on screen. */
   ranges: readonly Pick<ChangedRange, 'class' | 'seen'>[]
+  /** Unconfirmed ranges on other timelines: keeps the confirmed line honest
+   *  when this timeline is clear but another still awaits review. */
+  otherUnconfirmed?: number
 }
 
 /** One figure of the diff stat. */
 export type ChangeStat =
   /** How many ranges of `class` are not confirmed yet. */
   | { kind: 'class'; class: ChangeClass; count: number }
-  /** Every one of the `count` ranges is confirmed: what is left is to approve. */
-  | { kind: 'confirmed'; count: number }
+  /** Every one of the `count` ranges on this timeline is confirmed. */
+  | { kind: 'confirmed'; count: number; otherUnconfirmed?: number }
 
 /** The class figures in diff-stat order: `+` added, `−` removed, `~` modified. */
 const CLASS_ORDER: readonly ChangeClass[] = ['added', 'removed', 'modified']
@@ -37,7 +40,9 @@ const CLASS_ORDER: readonly ChangeClass[] = ['added', 'removed', 'modified']
 export function changeStats(input: ChangeStatsInput): ChangeStat[] {
   if (input.ranges.length === 0) return []
   const open = input.ranges.filter(r => r.seen === undefined)
-  if (open.length === 0) return [{ kind: 'confirmed', count: input.ranges.length }]
+  if (open.length === 0) {
+    return [{ kind: 'confirmed', count: input.ranges.length, ...(input.otherUnconfirmed ? { otherUnconfirmed: input.otherUnconfirmed } : {}) }]
+  }
   const counts = new Map<ChangeClass, number>(CLASS_ORDER.map(c => [c, 0]))
   for (const r of open) counts.set(r.class, (counts.get(r.class) ?? 0) + 1)
   return CLASS_ORDER.map(cls => ({ kind: 'class', class: cls, count: counts.get(cls) ?? 0 }))

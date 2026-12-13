@@ -26,7 +26,7 @@
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import type { TackView } from '../../shared/agent-activity'
-import { rangeCauses, rangeMadeBy, rangeOwnChanges, type Change, type ChangedRange, type EntityKey } from '../../shared/review'
+import { rangeCauses, rangeMadeBy, type Change, type ChangedRange, type EntityKey } from '../../shared/review'
 import { useProjectStore } from '../state/projectStore'
 import { shownTimelineId, useCompositionAnchorStore } from '../state/compositionAnchorStore'
 import { useAgentActivity } from './activityStore'
@@ -82,16 +82,16 @@ export const rangeKey = (r: ChangedRange): string =>
   `${r.composition_id}@${r.t_start_us}-${r.t_end_us}<${r.before_start_us}-${r.before_end_us}`
 
 /** `seen` found again among `ranges` after a recompute: in its composition,
- *  the range sharing the most of its own changes, the nearest span on a tie.
- *  Null when none shares one — its changes are gone, and so is it. */
+ *  the range sharing the most of its causes (`rangeCauses`), the nearest span
+ *  on a tie. Null when none shares one — its causes are gone, and so is it. */
 export function resolveRange(seen: ChangedRange, ranges: readonly ChangedRange[]): ChangedRange | null {
-  const ids = new Set<string>(rangeOwnChanges(seen))
+  const ids = new Set<string>(rangeCauses(seen))
   let best: ChangedRange | null = null
   let bestShared = 0
   let bestDistance = Infinity
   for (const r of ranges) {
     if (r.composition_id !== seen.composition_id) continue
-    const shared = rangeOwnChanges(r).reduce((n, id) => n + (ids.has(id) ? 1 : 0), 0)
+    const shared = rangeCauses(r).reduce((n, id) => n + (ids.has(id) ? 1 : 0), 0)
     if (shared === 0) continue
     const distance = Math.abs(r.t_start_us - seen.t_start_us) + Math.abs(r.t_end_us - seen.t_end_us)
     if (shared > bestShared || (shared === bestShared && distance < bestDistance)) { best = r; bestShared = shared; bestDistance = distance }
@@ -133,7 +133,7 @@ function shown(item: ReviewItem): boolean {
   if (item.kind === 'range') return locateRange(item, item.range) !== null
   const r = useReview.getState()
   if (item.source === 'activity') return a.tab === 'activity' && r.activity !== null && (r.activity.status !== 'ready' || r.activity.highlight.changes.has(item.id))
-  return a.tab === 'changes' && (r.view === null || listedChanges(r).some(c => c.id === item.id))
+  return a.tab === 'changes' && (r.view === null || listedChanges(r).some(c => c.id === item.id && c.structural !== true))
 }
 
 /** Focus `item` (null: none) — only while its list shows it, as ever after.
@@ -144,7 +144,7 @@ export function setReviewFocus(item: ReviewItem | null): void {
     const now = locateRange(item, item.range)
     if (now === null) { useReviewFocus.setState({ focus: null, range: null }); return }
     const range = now ?? item.range
-    const step = item.step !== null && range.change_ids.includes(item.step) ? item.step : null
+    const step = item.step !== null && rangeMadeBy(range, item.step) ? item.step : null
     useReviewFocus.setState({ focus: { ...item, range, step }, range })
     return
   }
@@ -268,8 +268,8 @@ function reconcile(tabSwitched: boolean): void {
     if (now === null) { keepFocus = null; keepRange = null }
     else if (now !== undefined) {
       keepRange = now
-      // A stepped change the range no longer holds: back to the whole range.
-      if (focus.step !== null && !now.change_ids.includes(focus.step)) keepFocus = { ...focus, range: now, step: null }
+      // A stepped change no longer a cause of the range: back to the whole range.
+      if (focus.step !== null && !rangeMadeBy(now, focus.step)) keepFocus = { ...focus, range: now, step: null }
     }
   } else if (focus !== null && !shown(focus)) keepFocus = null
   const keepHover = !tabSwitched && hover !== null && shown(hover) ? hover : null

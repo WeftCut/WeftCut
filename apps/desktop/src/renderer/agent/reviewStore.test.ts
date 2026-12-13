@@ -291,6 +291,21 @@ describe('review mark weight', () => {
     expect(changeWeight({ id: 'Layer:gone', class: 'removed' }, weights)).toBe('full')
     expect(changeWeight({ id: 'Layer:moved', class: 'modified' }, weights)).toBe('soft')
   })
+
+  it('gives quiet weight to a layer in same_ids and omits structural changes from cuts and Group badges', () => {
+    const r = { ...range(['Layer:title', 'Layer:bed']), same_ids: ['Layer:bed' as const] }
+    const weights = changeWeights([r])
+    expect(changeWeight({ id: 'Layer:title', class: 'added' }, weights)).toBe('full')
+    expect(changeWeight({ id: 'Layer:bed', class: 'modified' }, weights)).toBe('quiet')
+    const structuralTrim: Change = {
+      id: 'Layer:piece', class: 'modified', composition_id: 'root', structural: true,
+      details: [{ type: 'trim', side: 'end', delta_us: -1_000_000 }],
+      ranges: [{ composition_id: 'root', track_id: 't1', t_start_us: 0, t_end_us: 1_000_000 }],
+    }
+    const h = buildReviewHighlight([structuralTrim], [{ layer_id: 'grp', composition_id: 'root', t_start_us: 0, t_end_us: 1_000_000, change_ids: ['Layer:piece'] }], [])
+    expect(h.cuts).toEqual([])
+    expect(h.groups.size).toBe(0)
+  })
 })
 
 // Per-activity highlight (ticket 07): one call's own changes take over every

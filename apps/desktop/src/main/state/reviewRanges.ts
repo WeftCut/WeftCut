@@ -8,7 +8,7 @@
 // attribution: a range lists the entity changes playing in it and borrows
 // their list (ADR 0115).
 import type { Change, ChangeClass, ChangedRange, EntityKey } from '../../shared/review'
-import { entityKey, rangeCauses } from '../../shared/review'
+import { entityKey, isSharedChange, rangeCauses } from '../../shared/review'
 import type { AudioRole, Composition, Layer, MediaItem, Project, Transition } from './model'
 import {
   EMPTY_TIMELINE, MAX_NESTING, clockAt, contentHash, firstEndingAfter, instantAt, itemOf, placeAt, projectSide, sameRest,
@@ -226,14 +226,18 @@ function entitiesIn(S: Side, c: Composition, t0: number, t1: number, out: Set<En
 
 /** The layers playing in a range that play the same there on both sides
  *  (`ChangedRange.same_ids`): aligned from the range's start or from its end,
- *  piece by piece, by the comparison the alignment itself uses. A layer that
- *  differs in any piece, or plays where the other side has nothing aligned
- *  to it, is a cause of the range; the rest only play through it — the left
- *  half of a clip split further on is listed by every range the clip plays
- *  in, and is a cause of none but the one holding the cut. */
-function sameHere(A: Side, tla: Timeline, b: number, b1: number, B: Side, tlb: Timeline, c: number, c1: number): Set<EntityKey> {
+ *  piece by piece, by the comparison the alignment itself uses, recursing into
+ *  Groups (`CompositionRef`) that play on both sides. A layer that differs in
+ *  any piece, or plays where the other side has nothing aligned to it, is a
+ *  cause of the range; the rest only play through it — the left half of a clip
+ *  split further on is listed by every range the clip plays in, and is a cause
+ *  of none but the one holding the cut. */
+function sameHere(
+  A: Side, tla: Timeline, b: number, b1: number,
+  B: Side, tlb: Timeline, c: number, c1: number,
+  depth = 0, seen = new Set<string>(), cause = new Set<string>(),
+): Set<EntityKey> {
   const shifts = [...new Set([c - b, c1 - b1])]
-  const seen = new Set<string>(), cause = new Set<string>()
   // Whether `x` (on `X`, over [t0, t1) inside one slice) has a twin on the
   // other side `Y` at some aligned time. `fwd`: X is the baseline.
   const twinned = (X: Side, x: Item, t0: number, t1: number, Y: Side, tly: Timeline, y0: number, y1: number, fwd: boolean) => shifts.some(s0 => {
@@ -250,6 +254,24 @@ function sameHere(A: Side, tla: Timeline, b: number, b1: number, B: Side, tlb: T
     }
     return true
   })
+  // Mark every inner layer of a Group playing over [t0, t1) as a cause when
+  // no matching placement of its composition aligns on the other side.
+  const markInnerCause = (X: Side, comp: Composition, t0: number, t1: number, d: number) => {
+    const tl = timelineOf(X.p, comp)
+    for (let i = firstEndingAfter(tl, t0); i < tl.slices.length && tl.slices[i]!.start < t1; i++) {
+      const sl = tl.slices[i]!
+      const p0 = Math.max(t0, sl.start), p1 = Math.min(t1, sl.end)
+      if (p1 <= p0) continue
+      for (const it of sl.items) {
+        seen.add(it.layer.id); cause.add(it.layer.id)
+        if (it.layer.params.kind === 'CompositionRef' && d < MAX_NESTING) {
+          const inner = X.p.compositions[it.layer.params.composition]
+          const a = instantAt(it.layer, p0).src_us, e = instantAt(it.layer, p1).src_us
+          if (inner && e > a) markInnerCause(X, inner, a, e, d + 1)
+        }
+      }
+    }
+  }
   const walk = (X: Side, tlx: Timeline, x0: number, x1: number, Y: Side, tly: Timeline, y0: number, y1: number, fwd: boolean) => {
     for (let i = firstEndingAfter(tlx, x0); i < tlx.slices.length && tlx.slices[i]!.start < x1; i++) {
       const sl = tlx.slices[i]!
@@ -258,11 +280,35 @@ function sameHere(A: Side, tla: Timeline, b: number, b1: number, B: Side, tlb: T
       for (const x of sl.items) {
         seen.add(x.layer.id)
         if (!cause.has(x.layer.id) && !twinned(X, x, t0, t1, Y, tly, y0, y1, fwd)) cause.add(x.layer.id)
+        if (x.layer.params.kind !== 'CompositionRef' || depth >= MAX_NESTING) continue
+        const compId = x.layer.params.composition
+        const innerX = X.p.compositions[compId], innerY = Y.p.compositions[compId]
+        const ix0 = instantAt(x.layer, t0).src_us, ix1 = instantAt(x.layer, t1).src_us
+        if (!innerX || ix1 <= ix0) continue
+        // Pair with the same Group composition on the other side at an aligned shift.
+        let paired = false
+        if (innerY) {
+          for (const s0 of shifts) {
+            const s = fwd ? s0 : -s0
+            if (t0 + s < y0 || t1 + s > y1 || t1 + s > tly.end) continue
+            const ySlice = sliceAt(tly, t0 + s)
+            const y = ySlice?.items.find(it => it.layer.params.kind === 'CompositionRef' && it.layer.params.composition === compId && it.layer.t_end_us >= t1 + s)
+            if (!y) continue
+            const iy0 = instantAt(y.layer, t0 + s).src_us, iy1 = instantAt(y.layer, t1 + s).src_us
+            if (iy1 <= iy0) continue
+            paired = true
+            if (fwd) sameHere(X, timelineOf(X.p, innerX), ix0, ix1, Y, timelineOf(Y.p, innerY), iy0, iy1, depth + 1, seen, cause)
+            else sameHere(Y, timelineOf(Y.p, innerY), iy0, iy1, X, timelineOf(X.p, innerX), ix0, ix1, depth + 1, seen, cause)
+            break
+          }
+        }
+        if (!paired) markInnerCause(X, innerX, ix0, ix1, depth + 1)
       }
     }
   }
   walk(A, tla, b, b1, B, tlb, c, c1, true)
   walk(B, tlb, c, c1, A, tla, b, b1, false)
+  if (depth > 0) return new Set()
   const out = new Set<EntityKey>()
   for (const id of seen) if (!cause.has(id)) out.add(entityKey('Layer', id))
   return out
@@ -449,6 +495,10 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
   ;[baseline, current] = settleHashes(baseline, current)
   const A = projectSide(baseline), B = projectSide(current)
   const index = listIndex(lists)
+  // Project-wide layer lookup so `onlyOf` resolves inner Group layers too.
+  const allLayersBefore = new Map<string, Layer>(), allLayersNow = new Map<string, Layer>()
+  for (const c of Object.values(baseline.compositions)) for (const t of c.tracks) for (const l of t.layers) allLayersBefore.set(l.id, l)
+  for (const c of Object.values(current.compositions)) for (const t of c.tracks) for (const l of t.layers) allLayersNow.set(l.id, l)
   const out: ChangedRange[] = []
   for (const cb of Object.values(current.compositions)) {
     const ca = baseline.compositions[cb.id]
@@ -596,7 +646,7 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
         // Read from what makes it differ: a layer playing the same through it
         // says nothing of whether picture or sound changed.
         const same = new Set<string>(range.same_ids ?? [])
-        const only = onlyOf(range.change_ids.filter(k => !same.has(k)), layersBefore, layersNow)
+        const only = onlyOf(range.change_ids.filter(k => !same.has(k)), allLayersBefore, allLayersNow)
         if (only) range.only = only
       }
       return range
@@ -689,7 +739,14 @@ const MOVES = new Set<string>(['length', 'time', 'trim', 'track', 'composition']
  *  differently. A name, a lock or an on/off switch is seen outside playback;
  *  a marker, media, a Motif or a role is never structure. */
 export function markStructure(changes: readonly Change[], ranges: readonly ChangedRange[]): Change[] {
-  const playing = new Set<string>(ranges.flatMap(r => rangeCauses(r)))
+  // Include both a range's own causes and shared kinds playing in it
+  // (`rangeMadeBy`), so a track reorder that makes a range differ stays visible
+  // even when that range also holds layer changes.
+  const playing = new Set<string>()
+  for (const r of ranges) {
+    for (const id of rangeCauses(r)) playing.add(id)
+    for (const id of r.change_ids) if (isSharedChange(id)) playing.add(id)
+  }
   return changes.map(c => {
     if (playing.has(c.id)) return c
     const kind = c.id.slice(0, c.id.indexOf(':'))

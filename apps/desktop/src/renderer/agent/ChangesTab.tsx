@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowUpRight, CheckCheck, ChevronDown, ChevronRight, Circle, CircleCheck, MessageSquare, MessageSquarePlus, SquareArrowOutUpRight, Undo2 } from 'lucide-react'
+import { ArrowUpRight, CheckCheck, ChevronDown, ChevronRight, Circle, CircleCheck, MessageSquare, MessageSquarePlus, Play, SquareArrowOutUpRight, Undo2 } from 'lucide-react'
 import { useProjectStore } from '../state/projectStore'
 import { AppIcon } from '@/components/AppIcon'
 import { approveAllChanges, markRangeSeen, revertAllChanges, useChangeWeights, useChangeWords, useReview, useReviewView } from './reviewStore'
@@ -16,11 +16,12 @@ import { rangeKey, releaseFocus, selectRange, selectTack, setReviewFocus, setRev
 import type { ChangedRange, EntityKey } from '../../shared/review'
 import { RangeBar, useActionTip } from './RangeBar'
 import { AppTooltip, AppTooltipGroup } from '@/components/AppTooltip'
-import { useShownTimelineId } from '../state/compositionAnchorStore'
+import { openComposition, useShownTimelineId } from '../state/compositionAnchorStore'
 import { formatTimecode } from '../frames'
 import type { Translate } from './changeWords'
 import { rangeLine, rangeWords } from './rangeWords'
 import { layoutRanges, tacksOver, type RangeSpot } from './rangeSpots'
+import { nextUnconfirmedRange, playRange } from './rangeWalk'
 import { openTackComposeFromRange } from './tackCompose'
 
 /** A range under the pointer: its heading (`step` null), or a badge in the row
@@ -91,12 +92,26 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   // The user's own changes come only where a range names them (main's
   // listing), and the layout lists them only under such a range.
   const rows = useMemo(() => (view ? groupChanges(view.unreviewed, view.user, rootId).flatMap(g => g.rows) : []), [view, rootId])
-  const ranges = useMemo(() => (view ? view.ranges.filter(r => r.composition_id === shownId) : []), [view, shownId])
+  const allRanges = useMemo(() => view?.ranges ?? [], [view])
+  const ranges = useMemo(() => allRanges.filter(r => r.composition_id === shownId), [allRanges, shownId])
+  const otherTimelines = useMemo(() => {
+    const byComp = new Map<string, { compositionId: string; total: number; unconfirmed: number }>()
+    for (const r of allRanges) {
+      if (r.composition_id === shownId) continue
+      let g = byComp.get(r.composition_id)
+      if (!g) byComp.set(r.composition_id, g = { compositionId: r.composition_id, total: 0, unconfirmed: 0 })
+      g.total += 1
+      if (r.seen !== true) g.unconfirmed += 1
+    }
+    return [...byComp.values()].sort((a, b) => (a.compositionId === rootId ? -1 : b.compositionId === rootId ? 1 : 0))
+  }, [allRanges, shownId, rootId])
+  const otherUnconfirmed = useMemo(() => otherTimelines.reduce((sum, g) => sum + g.unconfirmed, 0), [otherTimelines])
   const layout = useMemo(() => layoutRanges(ranges, rows, shownId), [ranges, rows, shownId])
-  const stats = useMemo(() => changeStats({ ranges }), [ranges])
-  // Every range here confirmed: approving is what is left, so it leads.
-  const ready = stats[0]?.kind === 'confirmed'
+  const stats = useMemo(() => changeStats({ ranges, otherUnconfirmed }), [ranges, otherUnconfirmed])
+  // Approve all leads only once every range across every timeline is confirmed.
+  const ready = allRanges.length > 0 && allRanges.every(r => r.seen === true)
   const confirmTip = useActionTip('toggleConfirmChangedRange')
+  const playTip = useActionTip('playChangedRange')
   const tacks = activity?.tacks
 
   // The open range: the focused one, or the first holding a focused change.
@@ -200,6 +215,17 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     // name can hide it. Open, its rows name them and it only counts.
     const count = spot.rows.length
     const summary = [at, open ? t('changes.spot.count', { count }) : spot.rows.map(x => changeTitle(x.change, words)).join(t('changes.detail.list_separator'))]
+    const onConfirm = () => {
+      const nextSeen = !seen
+      const after = open && nextSeen ? nextUnconfirmedRange(ranges, r) : null
+      void markRangeSeen(r, nextSeen).then(applied => {
+        if (!applied || !open || !nextSeen) return
+        const cur = useReviewFocus.getState()
+        if (cur.focus?.kind !== 'range' || cur.range === null || rangeKey(cur.range) !== key) return
+        if (after !== null) selectRange(after, null, false)
+        else releaseFocus()
+      })
+    }
     // A range is a group as a session is in the Tacks tab: a heading that
     // opens it, its actions at the end, its changes as the group's rows.
     return <section key={key} className={`agent-work-group agent-tack-group agent-range-spot class-${r.class}`}
@@ -216,6 +242,9 @@ export function ChangesTab({ editor }: { editor: boolean }) {
         {over.length > 0 && <AppTooltip multiline label={[t('changes.spot.tacks', { count: over.length }), ...over.map(x => x.label)].join('\n')}>
           <button type="button" className="agent-range-spot-tacks" aria-label={t('changes.spot.tacks', { count: over.length })}
             onClick={() => selectTack(over[0]!.id)}><AppIcon icon={MessageSquare} size="body" />{over.length}</button></AppTooltip>}
+        <AppTooltip label={t('changes.spot.play_hint')} keyCap={open ? playTip.keyCap : undefined}>
+          <button type="button" className="agent-range-spot-play" aria-label={t('changes.spot.play_hint')}
+            onClick={() => playRange(r)}><AppIcon icon={Play} size="body" /></button></AppTooltip>
         <AppTooltip label={t('changes.spot.tack_hint')}>
           <button type="button" aria-label={t('changes.spot.tack_hint')}
             onClick={() => openTackComposeFromRange(r)}><AppIcon icon={MessageSquarePlus} size="body" /></button></AppTooltip>
@@ -223,7 +252,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
         <AppTooltip label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')} keyCap={open ? confirmTip.keyCap : undefined}>
           <button type="button" className="agent-range-spot-seen" aria-pressed={seen}
             aria-label={t(seen ? 'changes.spot.seen_on' : 'changes.spot.seen_off')}
-            onClick={() => void markRangeSeen(r, !seen)}><AppIcon icon={seen ? CircleCheck : Circle} size="body" /></button></AppTooltip>
+            onClick={onConfirm}><AppIcon icon={seen ? CircleCheck : Circle} size="body" /></button></AppTooltip>
       </div>
       {open && spot.rows.map(x => row(x, spot))}
     </section>
@@ -265,7 +294,25 @@ export function ChangesTab({ editor }: { editor: boolean }) {
         : <p className="agent-empty">{t(empty)}</p>)}
       {section('wide', t('changes.spot.wide_title'), layout.wide, t('changes.spot.wide_hint'))}
       {layout.spots.map(spotView)}
-      {layout.elsewhere.map(g => section(`in-${g.compositionId ?? 'project'}`, heading(g.compositionId), g.rows))}
+      {editor && otherTimelines.map(g => (
+        <section key={`tl-${g.compositionId}`} className="agent-work-group agent-range-other-timeline" data-seen={g.unconfirmed === 0 || undefined}>
+          <button type="button" className="agent-work-heading agent-range-other-timeline-btn" onClick={() => openComposition(g.compositionId, null)}>
+            <span>
+              <strong>{heading(g.compositionId)}</strong>
+              <small>{g.unconfirmed > 0
+                ? t('changes.spot.other_timeline', { count: g.unconfirmed })
+                : t('changes.spot.other_timeline_done', { count: g.total })}</small>
+            </span>
+            <span className="agent-range-other-timeline-open">
+              <span>{t('changes.spot.open_timeline')}</span>
+              <AppIcon icon={ArrowUpRight} size="body" />
+            </span>
+          </button>
+        </section>
+      ))}
+      {layout.elsewhere
+        .filter(g => !editor || g.compositionId === null || !otherTimelines.some(o => o.compositionId === g.compositionId))
+        .map(g => section(`in-${g.compositionId ?? 'project'}`, heading(g.compositionId), g.rows))}
       {/* The list's end: what it leaves out, each a line rather than a group
           beside the ranges — the agent's changes that play the same (shown
           on asking, nothing in them to watch), the user's own (only

@@ -14,6 +14,7 @@
 import type { Project } from './model'
 import type { ChangedRange } from '../../shared/review'
 import { recordPlayback, replay, type Playback } from '../agent/rangePlayback'
+import { playsAsRecorded } from './contentSignature'
 
 /** Marks kept per baseline; the oldest goes first past it. */
 export const REVIEW_SEEN_CAPACITY = 500
@@ -24,6 +25,9 @@ interface Mark {
    *  plays at the cut point but not this. */
   before_start_us: number
   before_end_us: number
+  /** Current length when marked: guards an empty stretch (gap or end-of-film
+   *  cut) whose `covered` list has no layer to anchor its displacement. */
+  duration_us: number
 }
 
 /** A range's span on the current side, as a recording names it: a point for
@@ -43,7 +47,12 @@ export class ReviewSeen {
     this.hold(base)
     this.marks = this.marks.filter(m => !this.finds(p, m, r))
     if (seen) {
-      this.marks.push({ playback: recordPlayback(p, r.composition_id, r.t_start_us, endOf(r)), before_start_us: r.before_start_us, before_end_us: r.before_end_us })
+      this.marks.push({
+        playback: recordPlayback(p, r.composition_id, r.t_start_us, endOf(r)),
+        before_start_us: r.before_start_us,
+        before_end_us: r.before_end_us,
+        duration_us: Math.max(0, r.t_end_us - r.t_start_us),
+      })
       if (this.marks.length > REVIEW_SEEN_CAPACITY) this.marks.shift()
     }
     this.revision += 1
@@ -75,6 +84,15 @@ export class ReviewSeen {
    *  baseline. */
   private finds(p: Project, m: Mark, r: ChangedRange): boolean {
     if (m.before_start_us !== r.before_start_us || m.before_end_us !== r.before_end_us) return false
+    // A gap or an end-of-film cut covers no playing layer, so `replay` cannot
+    // follow an earlier ripple. Same baseline bounds, same length, and still
+    // playing nothing at `r.t_start_us` is the same confirmed range.
+    if (m.playback.covered.length === 0) {
+      const comp = p.compositions[r.composition_id]
+      return comp !== undefined && m.playback.composition_id === r.composition_id
+        && Math.max(0, r.t_end_us - r.t_start_us) === m.duration_us
+        && playsAsRecorded(m.playback.recording, p, comp, r.t_start_us)
+    }
     const at = replay(p, m.playback)
     return at !== null && at.same && at.composition_id === r.composition_id
       && at.t_us === r.t_start_us && (at.end_t_us ?? at.t_us) === r.t_end_us

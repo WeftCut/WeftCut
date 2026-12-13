@@ -18,7 +18,13 @@ function figure(stat: ChangeStat, t: TFunction): { short: string; full: string; 
       full: t(`changes.stats.${stat.class}`, { count: stat.count }),
       tone: `class-${stat.class}${stat.count === 0 ? ' is-zero' : ''}`,
     }
-    case 'confirmed': return { short: '', full: t('changes.stats.confirmed', { count: stat.count }), tone: 'confirmed' }
+    case 'confirmed': return {
+      short: '',
+      full: (stat.otherUnconfirmed ?? 0) > 0
+        ? t('changes.stats.confirmed_elsewhere', { count: stat.otherUnconfirmed })
+        : t('changes.stats.confirmed', { count: stat.count }),
+      tone: 'confirmed',
+    }
   }
 }
 

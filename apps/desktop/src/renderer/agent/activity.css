@@ -206,6 +206,7 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 /* Changes tab (ADR 0115): rows reuse the tack row layout; the class badge
    carries the review hue, user-only rows (the user-changes switch) are muted. */
 .agent-panel-tab-count.tab-changes { background: color-mix(in srgb, var(--review-modified) 24%, transparent); }
+.agent-panel-tab-count.tab-changes.is-ready { background: color-mix(in srgb, var(--review-added) 22%, transparent); color: var(--review-added); display: inline-flex; align-items: center; justify-content: center; }
 .agent-changes-approve-all, .agent-changes-revert-all { border: 1px solid var(--border); font-size: var(--font-size-caption); flex: none; }
 /* Revert all and Approve all sit together at the toolbar's end, and wrap as one. */
 .agent-changes-actions { display: flex; flex: none; gap: calc(3 * var(--ui-px)); margin-left: auto; }
@@ -289,6 +290,11 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-range-spot .agent-tack-group-heading > .app-tooltip-trigger > button { padding: calc(5 * var(--ui-px)); color: var(--muted-foreground); }
 .agent-range-spot .agent-tack-group-heading .agent-range-spot-tacks { display: inline-flex; align-items: center; gap: calc(3 * var(--ui-px)); font-variant-numeric: tabular-nums; }
 .agent-range-spot .agent-tack-group-heading .agent-range-spot-seen[aria-pressed="true"] { color: var(--review-added); }
+.agent-range-spot .agent-tack-group-heading .agent-range-spot-play:hover { color: var(--foreground); }
+.agent-range-other-timeline-btn { width: 100%; justify-content: space-between; }
+.agent-range-other-timeline[data-seen] .agent-range-other-timeline-btn strong { color: var(--muted-foreground); }
+.agent-range-other-timeline-open { display: inline-flex; align-items: center; gap: calc(3 * var(--ui-px)); flex: none; font-size: var(--font-size-caption); color: var(--muted-foreground); white-space: nowrap; }
+.agent-range-other-timeline-btn:hover .agent-range-other-timeline-open { color: var(--foreground); }
 .agent-range-spot[data-seen]:not([data-selected]) .agent-work-heading strong { color: var(--muted-foreground); }
 /* A heading's head in its class hue, the stat's and the ruler band's: the
    coloured headings are what the stat counts, so a confirmed one steps back
