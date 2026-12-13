@@ -413,7 +413,7 @@ describe('AgentPanel Changes tab', () => {
         expect(spots()).toHaveLength(2)
         // Closed: what it is and, in short, what made it; no number.
         expect(toggle(0).getAttribute('aria-expanded')).toBe('false')
-        expect(toggle(0).textContent).toBe('Changed 2.0 s00:00:01:00 · Early clip, Late clip')
+        expect(toggle(0).textContent).toBe('Content changed · 2.0 s00:00:01:00 · Early clip, Late clip')
         expect(inRange()).toEqual([])
         // Its actions are the heading's, as a session group's are: a new tack and confirmed.
         const head = spots()[0]!.querySelector<HTMLElement>('.agent-tack-group-heading')!
@@ -489,7 +489,7 @@ describe('AgentPanel Changes tab', () => {
           out.push([s.querySelector('[aria-hidden="true"]')!.textContent!, await tooltipOf(s)])
         return out
       }
-      expect(await figures()).toEqual([['+0', 'Extra: 0 to confirm'], ['−1', 'Missing: 1 to confirm'], ['~1', 'Changed: 1 to confirm']])
+      expect(await figures()).toEqual([['+0', 'More: 0 to confirm'], ['−1', 'Less: 1 to confirm'], ['~1', 'Changed: 1 to confirm']])
       expect(document.querySelector('.agent-changes-stats')!.firstElementChild!.classList.contains('sr-only')).toBe(true)
       expect(screen.getByRole('button', { name: 'Approve all' }).classList.contains('is-ready')).toBe(false)
     })
@@ -508,7 +508,7 @@ describe('AgentPanel Changes tab', () => {
       render(<AgentPanel editor />)
       await flush()
       expect(spots()[0]!.classList.contains('class-removed')).toBe(true)
-      expect(toggle(0).querySelector('.agent-range-spot-head')!.textContent).toBe('Cut here · 1.0 s')
+      expect(toggle(0).querySelector('.agent-range-spot-head')!.textContent).toBe('Cut 1.0 s')
       fireEvent.click(toggle(0))
       const late = rows().find(r => r.dataset.changeId === 'Layer:late')!
       expect(within(late).getByText('Modified')).toBeTruthy()

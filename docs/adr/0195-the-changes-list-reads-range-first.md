@@ -83,10 +83,14 @@ Three more gaps showed when the ranges were made the list's rows:
   on two units, and often differ: a cut point is less film made by trimming
   clips, a title laid over a trimmed clip is more. So they share the class
   hues (the ruler band and the clip mark stay one colour system) but not the
-  words: a range reads "Extra 1.5 s", "Missing 3.0 s", "Cut here · 1.0 s",
-  "Changed 4.0 s" (多出、少了、此处少了、变了), and the change's badge keeps
-  Added, Removed, Modified. A heading shows its head in its class hue until
-  it is confirmed, so the coloured headings are what the stat counts.
+  words, and the change's badge keeps Added, Removed, Modified. A range that
+  changes the film's length says how much, verb first: "Cut 1.0 s",
+  "Inserted 1.5 s" (删减、插入). One in place says what plays differently,
+  picture or sound when only one does, then the stretch's length as a span:
+  "Picture added · 1.5 s", "Sound removed · 3.0 s", "Content changed ·
+  3.0 s → 4.0 s" (增加画面、移除声音、更改内容) — seconds after a verb would
+  read as an amount. A heading shows its head in its class hue until it is
+  confirmed, so the coloured headings are what the stat counts.
 - **A focused range is one column down the timeline.** Its wash runs from
   the ruler's band through the marker and Review rows and the drop strip to
   the last track, as a range is a stretch of the film's clock and every row

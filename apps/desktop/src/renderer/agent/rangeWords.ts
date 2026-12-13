@@ -1,11 +1,15 @@
 // The words of a changed range (ADR 0169) under the pointer: what plays
 // differently there and how long, in a line short enough for a tooltip. A
-// range is a fact about the film, so its words are the film's — more plays,
-// less plays, something else plays, how many seconds — never which tool made
-// it. They are not the entity's added / removed / modified: a range and the
-// changes that make it are classed by the same comparison on two units, and
-// often differ (a cut point is less film, made by trimming clips), so the
-// range speaks of playback and the change's badge of the thing.
+// range is a fact about the film, so its words are the film's, never which
+// tool made it, and not the entity's added / removed / modified either: a
+// range and the changes that make it are classed by one comparison on two
+// units and often differ (a cut is less film, made by trimming clips).
+//
+// Two kinds of range read differently. One that changes the film's length
+// says how much, verb first: "Cut 1.0 s", "Inserted 1.5 s". One in place
+// says what now plays differently, then how long the stretch is: "Picture
+// added · 1.5 s" — its seconds a span, not an amount, which a verb before
+// them would make them read as.
 import type { ChangedRange } from '../../shared/review'
 import type { Translate } from './changeWords'
 
@@ -20,19 +24,29 @@ export function rangeLine(r: ChangedRange, t: Translate): string {
   return [head, ...notes].join(' · ')
 }
 
-/** Range `r`'s line in its parts: `head`, what plays differently and how
- *  long, which a heading shows in the range's class hue; then its notes. */
+/** Range `r`'s line in its parts: `head`, what plays differently, which a
+ *  heading shows in the range's class hue; then its notes, an in-place
+ *  range's span first. */
 export function rangeWords(r: ChangedRange, t: Translate): { head: string; notes: string[] } {
   const now = r.t_end_us - r.t_start_us, before = r.before_end_us - r.before_start_us
+  // What plays differently in place: picture or sound when only one does.
+  const what = t(`changes.range.what_${r.only === 'picture' || r.only === 'audio' ? r.only : 'content'}`, {})
   let head: string
+  const notes: string[] = []
+  let named = false
   if (r.gap) head = t(`changes.range.gap_${r.class === 'added' ? 'added' : 'removed'}`, { duration: seconds(Math.abs(now - before), t) })
-  else if (r.class === 'removed') head = t(now <= 0 ? 'changes.range.cut' : 'changes.range.removed', { duration: seconds(before, t) })
-  else if (r.class === 'added') head = t('changes.range.added', { duration: seconds(now, t) })
+  else if (r.class === 'removed' && now <= 0) head = t('changes.range.cut', { duration: seconds(before, t) })
+  else if (r.class === 'added' && before <= 0) head = t('changes.range.inserted', { duration: seconds(now, t) })
   // Nothing plays differently on its own: the stretch is one fact, its sync.
   else if (r.only === 'sync') head = t('changes.range.out_of_sync', { duration: seconds(now, t) })
-  else if (before > 0 && before !== now) head = t('changes.range.modified_resized', { duration: seconds(now, t), before: seconds(before, t) })
-  else head = t('changes.range.modified', { duration: seconds(now, t) })
-  const notes: string[] = []
+  else {
+    head = t(`changes.range.${r.class}`, { what })
+    named = true
+    const span = r.class === 'removed' ? before : now
+    notes.push(r.class === 'modified' && before > 0 && before !== now
+      ? t('changes.range.resized', { before: seconds(before, t), duration: seconds(now, t) })
+      : seconds(span, t))
+  }
   if (r.sound_lag_us !== undefined) {
     const sound = r.sound_role ? t(`audio_roles.${r.sound_role}`, {}) : t('changes.range.sound', {})
     const key = r.sound_lag_us >= 0 ? 'changes.range.sound_later' : 'changes.range.sound_earlier'
@@ -42,7 +56,7 @@ export function rangeWords(r: ChangedRange, t: Translate): { head: string; notes
     const key = r.sync_between === undefined ? 'changes.range.sync' : `changes.range.sync_${r.sync_between}`
     notes.push(t(key, { offset: seconds(r.sync_offset_us, t) }))
   }
-  else if (r.only === 'audio' || r.only === 'picture') notes.push(t(`changes.range.only_${r.only}`, {}))
+  else if (!named && (r.only === 'audio' || r.only === 'picture')) notes.push(t(`changes.range.only_${r.only}`, {}))
   if (r.source === 'user') notes.push(t('changes.range.user', {}))
   else if (r.includes_user) notes.push(t('changes.range.includes_user', {}))
   return { head, notes }
