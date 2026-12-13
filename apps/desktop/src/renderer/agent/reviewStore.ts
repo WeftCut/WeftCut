@@ -22,7 +22,7 @@ import { useAgentActivity } from './activityStore'
 import type { AgentActivity } from '../../shared/agent-activity'
 import { changeWordsContext, type ChangeFrame, type ChangeWordsContext, type Translate } from './changeWords'
 import { rangeLine } from './rangeWords'
-import { buildReviewHighlight, changeWeights, EMPTY_HIGHLIGHT, rangeMarks, type ReviewClipMark, type ReviewWeight, type ReviewCut, type ReviewGhost, type ReviewMarkerGhost, type ReviewHighlight, type ReviewRangeMark } from './reviewHighlight'
+import { buildReviewHighlight, changeWeights, EMPTY_HIGHLIGHT, type ReviewClipMark, type ReviewWeight, type ReviewCut, type ReviewGhost, type ReviewMarkerGhost, type ReviewHighlight, type ReviewRangeMark } from './reviewHighlight'
 
 /** One activity row's own changes (spec Part B, per-activity highlight):
  *  what that call did, shown on the timelines in place of the unreviewed
@@ -50,14 +50,6 @@ interface ReviewState {
    *  `view`. Rebuilt only when the view is replaced, so per-clip selectors
    *  read a stable map. */
   highlight: ReviewHighlight
-  /** The Changes tab's user-changes switch: user-only differences are
-   *  listed too. Off by default; runtime only, like the review itself. Main
-   *  sends that list only while it is on (`setShowUser`). It turns itself off
-   *  when a view says the user has no changes left (an undo took them back):
-   *  the filter is offered only while there is something to show. */
-  showUser: boolean
-  /** Whether `view` was asked for with the user-only list. */
-  viewListsUser: boolean
   /** The last approve all or revert all was refused: the view it was made
    *  from had moved on (an agent committed meanwhile), so nothing happened
    *  and the fresh list is on screen. Names the refused action; cleared by
@@ -67,10 +59,9 @@ interface ReviewState {
    *  over `highlight` once ready. Null when no row is selected. */
   activity: ActivityHighlight | null
   /** Take `next` unless it is older than the held view — or, at the same
-   *  version, unless it adds nothing (`listsUser` where the held view had no
-   *  user list, or a later content revision read the same way: a confirmed
-   *  mark). True when applied. */
-  apply: (next: ReviewView, listsUser?: boolean) => boolean
+   *  version, unless its content revision is no later (a confirmed mark
+   *  moves the lists without a version). True when applied. */
+  apply: (next: ReviewView) => boolean
   /** Take a newer version of the held lists (`ReviewViewUnchanged`): the
    *  view's version and counts move, its lists and highlight stay. False —
    *  nothing taken — unless the held view has those very lists. */
@@ -88,46 +79,34 @@ export function isNewerReviewView(next: ReviewView['version'], held: ReviewView[
   return next.revision > held.revision || next.baseline_revision > held.baseline_revision
 }
 
-/** The changes the Changes tab lists: the unreviewed ones, and the user's own
- *  while the user-changes switch is on — what a review focus can name. */
-export function listedChanges(s: Pick<ReviewState, 'view' | 'showUser'>): readonly Change[] {
+/** The changes the Changes tab can list: the unreviewed ones, and the
+ *  user's own that a listed range names — what a review focus can name. */
+export function listedChanges(s: Pick<ReviewState, 'view'>): readonly Change[] {
   if (s.view === null) return []
-  return s.showUser && s.view.user.length > 0 ? [...s.view.unreviewed, ...s.view.user] : s.view.unreviewed
+  return s.view.user.length > 0 ? [...s.view.unreviewed, ...s.view.user] : s.view.unreviewed
 }
 
 const sameVersion = (a: ReviewVersion, b: ReviewVersion): boolean =>
   a.session === b.session && a.revision === b.revision && a.baseline_revision === b.baseline_revision
 
-/** A view with no user changes turns the user-changes switch off. */
-const noUserLeft = (next: { user_count: number }): Partial<ReviewState> =>
-  next.user_count === 0 ? { showUser: false } : {}
-
 export const useReview = create<ReviewState>((set, get) => ({
   view: null,
   highlight: EMPTY_HIGHLIGHT,
-  showUser: false,
-  viewListsUser: false,
   actionStale: null,
   activity: null,
-  apply: (next, listsUser = false) => {
+  apply: (next) => {
     const held = get()
-    const same = held.view !== null && sameVersion(next.version, held.view.version)
-    const fillsUser = same && listsUser && !held.viewListsUser
-    // A confirmed mark moves the lists without a new version: read the same
-    // way, a later content revision is the newer view.
-    const marked = same && listsUser === held.viewListsUser && next.content_revision > held.view!.content_revision
-    if (!fillsUser && !marked && !isNewerReviewView(next.version, held.view?.version ?? null)) return false
-    // Filling in the user's list keeps the clip marks and their weights (they
-    // show the unreviewed changes alone, which the same ranges list either
-    // way) but takes the ranges, which now hold theirs.
-    const highlight = fillsUser ? { ...held.highlight, ranges: rangeMarks(next.ranges) } : buildReviewHighlight(next.unreviewed, next.decorations, next.ranges)
-    set({ view: next, viewListsUser: listsUser, highlight, ...noUserLeft(next) })
+    // A confirmed mark moves the lists without a new version: a later
+    // content revision is the newer view.
+    const marked = held.view !== null && sameVersion(next.version, held.view.version) && next.content_revision > held.view.content_revision
+    if (!marked && !isNewerReviewView(next.version, held.view?.version ?? null)) return false
+    set({ view: next, highlight: buildReviewHighlight(next.unreviewed, next.decorations, next.ranges) })
     return true
   },
   applyUnchanged: (next) => {
     const held = get().view
     if (held === null || held.version.session !== next.version.session || held.content_revision !== next.content_revision) return false
-    if (isNewerReviewView(next.version, held.version)) set({ view: { ...held, version: next.version, has_baseline: next.has_baseline, user_count: next.user_count }, ...noUserLeft(next) })
+    if (isNewerReviewView(next.version, held.version)) set({ view: { ...held, version: next.version, has_baseline: next.has_baseline, user_count: next.user_count } })
     return true
   },
 }))
@@ -145,13 +124,11 @@ export async function refreshReview(): Promise<void> {
   if (pending) { again = true; return }
   pending = true
   try {
-    const { showUser: listsUser, view: held, viewListsUser } = useReview.getState()
-    // The lists held, when read the way this read asks: main then sends them
-    // again only if they changed.
-    const heldContent = held !== null && viewListsUser === listsUser ? { held_content: held.content_revision } : {}
-    const next = await reviewView({ include_user: listsUser, ...heldContent })
+    const held = useReview.getState().view
+    // The lists held: main then sends them again only if they changed.
+    const next = await reviewView(held !== null ? { held_content: held.content_revision } : {})
     if (consumers > 0) {
-      if (!('unchanged' in next)) useReview.getState().apply(next, listsUser)
+      if (!('unchanged' in next)) useReview.getState().apply(next)
       // The view held was replaced while this read was out: read the lists.
       else if (!useReview.getState().applyUnchanged(next)) again = true
     }
@@ -194,13 +171,6 @@ export function acquireReview(): () => void {
     consumers -= 1
     if (consumers === 0) { teardown?.(); teardown = null }
   }
-}
-
-/** Turn the user-changes switch on or off; turning it on fetches the user-only list
- *  unless the held view already has it. */
-export function setShowUser(on: boolean): void {
-  useReview.setState({ showUser: on })
-  if (on && consumers > 0 && !useReview.getState().viewListsUser) void refreshReview()
 }
 
 /** Keep the Review view fresh while the calling component is mounted (and
@@ -369,8 +339,8 @@ export function useTrackReviewCuts(trackId: string, spotlit: ReadonlySet<string>
 }
 
 /** Changed ranges on one composition as the review bands paint them: the
- *  user's own only while the user-changes switch is on, or within a selected
- *  call's. The one reading the bands and the range walk share. */
+ *  user's own only within a selected call's (the Review view lists none).
+ *  The one reading the bands and the range walk share. */
 export function compositionChangeRanges(
   ranges: readonly ReviewRangeMark[], compositionId: string | null, showUser: boolean,
 ): readonly ReviewRangeMark[] {
@@ -379,9 +349,8 @@ export function compositionChangeRanges(
   return mine.length === 0 ? NO_RANGES : mine
 }
 
-/** Whether the user's own ranges are on the bands: the switch, or a call's. */
-export const rangesShowUser = (s: Pick<ReviewState, 'showUser' | 'activity'>): boolean =>
-  s.showUser || s.activity?.status === 'ready'
+/** Whether the user's own ranges are on the bands: a selected call's are. */
+export const rangesShowUser = (s: Pick<ReviewState, 'activity'>): boolean => s.activity?.status === 'ready'
 
 /** Changed ranges on one composition — the review bands. Not gated by the
  *  Changes switch: the agent view has none, and the editor's ruler applies it
@@ -403,15 +372,15 @@ export type ReviewAction = 'approve' | 'revert'
  *  tab updates and every highlight goes in the same render. True when the
  *  action applied. */
 async function act(action: ReviewAction,
-  run: (version: ReviewVersion, includeUser: boolean) => Promise<ReviewActionResult>,
+  run: (version: ReviewVersion) => Promise<ReviewActionResult>,
   context: string,
 ): Promise<boolean> {
   let applied = false
   const ok = await tryMutate(async () => {
-    const { view, showUser } = useReview.getState()
+    const { view } = useReview.getState()
     if (view === null) return
-    const r = await run(view.version, showUser)
-    useReview.getState().apply(r.view, showUser)
+    const r = await run(view.version)
+    useReview.getState().apply(r.view)
     applied = r.applied
     useReview.setState({ actionStale: r.applied ? null : action })
   }, context)
@@ -420,7 +389,7 @@ async function act(action: ReviewAction,
 
 /** Approve the held view: the baseline becomes the current state. */
 export function approveAllChanges(): Promise<boolean> {
-  return act('approve', (version, include_user) => reviewApproveAll({ version, include_user }), 'review_approve_all')
+  return act('approve', version => reviewApproveAll({ version }), 'review_approve_all')
 }
 
 /** Mark changed range `r` of the held view confirmed, or not (ADR 0195). The
@@ -428,9 +397,8 @@ export function approveAllChanges(): Promise<boolean> {
 export async function markRangeSeen(r: Pick<ChangedRange, 'composition_id' | 't_start_us' | 't_end_us'>, seen: boolean): Promise<boolean> {
   let applied = false
   await tryMutate(async () => {
-    const { showUser } = useReview.getState()
-    const reply = await reviewMarkSeen({ composition_id: r.composition_id, t_start_us: r.t_start_us, t_end_us: r.t_end_us, seen, include_user: showUser })
-    useReview.getState().apply(reply.view, showUser)
+    const reply = await reviewMarkSeen({ composition_id: r.composition_id, t_start_us: r.t_start_us, t_end_us: r.t_end_us, seen })
+    useReview.getState().apply(reply.view)
     applied = reply.applied
   }, 'review_mark_seen')
   return applied
@@ -438,7 +406,7 @@ export async function markRangeSeen(r: Pick<ChangedRange, 'composition_id' | 't_
 
 /** Revert the held view: the baseline is restored, undoably. */
 export function revertAllChanges(): Promise<boolean> {
-  return act('revert', (version, include_user) => reviewRevertAll({ version, include_user }), 'review_revert_all')
+  return act('revert', version => reviewRevertAll({ version }), 'review_revert_all')
 }
 
 // ── Per-activity highlight ────────────────────────────────────────────────────
@@ -510,5 +478,5 @@ export function useActivityHighlightHost(): void {
 export function resetReviewForTests(): void {
   teardown?.(); teardown = null; consumers = 0; pending = false; again = false
   activityToken += 1
-  useReview.setState({ view: null, viewListsUser: false, actionStale: null, highlight: EMPTY_HIGHLIGHT, showUser: false, activity: null })
+  useReview.setState({ view: null, actionStale: null, highlight: EMPTY_HIGHLIGHT, activity: null })
 }

@@ -2,7 +2,7 @@
 import type { Layer, MediaItem, Project, ProjectSettings, RoleMixSettings, Uuid } from './model'
 import { HISTORY_SUMMARY, createLayerFlattener, resolveEntityLabels, restoredCheckpointSummary, type EntityLabel } from './history-labels'
 import { diffProjects, groupDecorations, locateChanges } from './reviewDiff'
-import { diffRanges, placeRanges, rangesToReview } from './reviewRanges'
+import { diffRanges, placeRanges, reviewListing } from './reviewRanges'
 import { jsonEqual, touchedEntityKeys } from './reviewEntities'
 import { ReviewSeen } from './reviewSeen'
 import type { Change, ChangedRange, EntityKey, GroupDecoration } from '../../shared/review'
@@ -99,13 +99,11 @@ interface MutableBaseline { base: Project; effects: ReadonlySet<Uuid>; agentTouc
  *  agent touched) and user-only ones, plus Group decorations for both. */
 export interface ReviewState {
   baseline_revision: number
-  /** Moves whenever what a reader without the user-only list reads does —
-   *  the unreviewed list, the decorations, whether there is a baseline — and
-   *  only then: a commit that changes none of it keeps it. Only ever
-   *  increases. */
+  /** Moves whenever what the Review view lists does — the unreviewed list,
+   *  the decorations, whether there is a baseline, the listed ranges and
+   *  user changes (`reviewListing`) — and only then: a commit that changes
+   *  none of it keeps it. Only ever increases. */
   content_revision: number
-  /** As `content_revision`, for a reader of the user-only list too. */
-  content_revision_with_user: number
   has_baseline: boolean
   unreviewed: Change[]
   user: Change[]
@@ -183,7 +181,6 @@ export class History {
   /** The ranges the user marked confirmed (ADR 0195), against this baseline. */
   private readonly seen = new ReviewSeen()
   private reviewContent = 0
-  private reviewContentWithUser = 0
   /** The last state handed out, for the content comparison. */
   private reviewLast: ReviewState | null = null
   private reviewListener: ((revision: number) => void) | null = null
@@ -453,14 +450,14 @@ export class History {
   /** `state` with its content revision: the last one's when it lists the
    *  same, else the next. A change the diff kept is the very same object
    *  (`diffProjects`), so comparing lists is mostly by reference. */
-  private stamped(state: Omit<ReviewState, 'content_revision' | 'content_revision_with_user'>): ReviewState {
+  private stamped(state: Omit<ReviewState, 'content_revision'>): ReviewState {
     const last = this.reviewLast
-    const sameListed = last !== null && last.has_baseline === state.has_baseline && sameChanges(last.unreviewed, state.unreviewed)
-      && jsonEqual(last.decorations, state.decorations)
-      && jsonEqual(rangesToReview(last.ranges, last.unreviewed), rangesToReview(state.ranges, state.unreviewed))
+    const listed = (s: Pick<ReviewState, 'ranges' | 'user'>) => reviewListing(s.ranges, s.user)
+    const was = last === null ? null : listed(last), now = listed(state)
+    const sameListed = was !== null && last!.has_baseline === state.has_baseline && sameChanges(last!.unreviewed, state.unreviewed)
+      && jsonEqual(last!.decorations, state.decorations) && sameChanges(was.user, now.user) && jsonEqual(was.ranges, now.ranges)
     if (!sameListed) this.reviewContent += 1
-    if (!sameListed || !sameChanges(last!.user, state.user) || !jsonEqual(last!.ranges, state.ranges)) this.reviewContentWithUser += 1
-    const out = { ...state, content_revision: this.reviewContent, content_revision_with_user: this.reviewContentWithUser }
+    const out = { ...state, content_revision: this.reviewContent }
     this.reviewLast = out
     return out
   }

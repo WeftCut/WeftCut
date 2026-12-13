@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listeners: new Map<string, (e
 vi.mock('@/bridge/ipc', () => ({ invoke: mocks.invoke }))
 vi.mock('@/bridge/events', () => ({ listen: vi.fn(async (name: string, fn: (e: { payload: unknown }) => void) => { mocks.listeners.set(name, fn); return () => { mocks.listeners.delete(name) } }) }))
 import { act, renderHook } from '@testing-library/react'
-import { acquireReview, approveAllChanges, clearActivityChanges, markRangeSeen, isNewerReviewView, refreshReview, resetReviewForTests, revertAllChanges, selectHighlight, setShowUser, showActivityChanges, useCompositionChangeRanges, useLayerReviewMark, useReview } from './reviewStore'
+import { acquireReview, approveAllChanges, clearActivityChanges, markRangeSeen, isNewerReviewView, refreshReview, resetReviewForTests, revertAllChanges, selectHighlight, showActivityChanges, useCompositionChangeRanges, useLayerReviewMark, useReview } from './reviewStore'
 import { useAgentActivity } from './activityStore'
 import type { AgentActivity, AgentActivitySnapshot } from '../../shared/agent-activity'
 import { buildReviewHighlight, changeWeight, changeWeights } from './reviewHighlight'
@@ -49,7 +49,7 @@ describe('review view versions', () => {
     await flush()
     const { highlight, view: held } = useReview.getState()
     await refreshReview()
-    expect(mocks.invoke).toHaveBeenLastCalledWith('review_view', { include_user: false, held_content: 1 })
+    expect(mocks.invoke).toHaveBeenLastCalledWith('review_view', { held_content: 1 })
     expect(useReview.getState().view).toEqual({ ...held, version: { session: 1, revision: 2, baseline_revision: 1 }, user_count: 3 })
     expect(useReview.getState().highlight).toBe(highlight)
     release()
@@ -83,7 +83,7 @@ describe('review view versions', () => {
     const release = acquireReview()
     await flush()
     expect(await markRangeSeen(r, true)).toBe(true)
-    expect(mocks.invoke).toHaveBeenLastCalledWith('review_mark_seen', { composition_id: 'root', t_start_us: 0, t_end_us: 1_000_000, seen: true, include_user: false })
+    expect(mocks.invoke).toHaveBeenLastCalledWith('review_mark_seen', { composition_id: 'root', t_start_us: 0, t_end_us: 1_000_000, seen: true })
     expect(useReview.getState().view?.ranges[0]?.seen).toBe(true)
     // A read computed before the mark, at the same version, must not undo it.
     expect(useReview.getState().apply(plain)).toBe(false)
@@ -158,7 +158,7 @@ describe('review consumers', () => {
     await flush()
     expect(await revertAllChanges()).toBe(true)
     expect(mocks.invoke).toHaveBeenCalledWith('review_revert_all', {
-      version: { session: 1, revision: 1, baseline_revision: 1 }, include_user: false,
+      version: { session: 1, revision: 1, baseline_revision: 1 },
     })
     expect(useReview.getState().view?.unreviewed).toEqual([])
     expect(useReview.getState().actionStale).toBeNull()
@@ -178,21 +178,6 @@ describe('review consumers', () => {
     release()
   })
 
-  it('asks for the user-only list only while the user-changes switch is on', async () => {
-    const mine = change({ id: 'Layer:mine' })
-    mocks.invoke.mockImplementation(async (_: string, args: { include_user?: boolean }) =>
-      ({ ...view(1, 1), user: args.include_user ? [mine] : [], user_count: 1 }))
-    const release = acquireReview()
-    await flush()
-    expect(mocks.invoke).toHaveBeenLastCalledWith('review_view', { include_user: false })
-    expect(useReview.getState().view?.user).toEqual([])
-    // Same version, now with the list: taken although it is not newer.
-    setShowUser(true)
-    await flush()
-    expect(mocks.invoke).toHaveBeenLastCalledWith('review_view', { include_user: true })
-    expect(useReview.getState().view?.user).toEqual([mine])
-    release()
-  })
 })
 
 describe('buildReviewHighlight', () => {
@@ -284,18 +269,6 @@ describe('review mark weight', () => {
   it('the loudest range listing it wins, in either order', () => {
     expect(weightOf('c', [loose(['Layer:c']), range(['Layer:c'])])).toBe('full')
     expect(weightOf('c', [range(['Layer:c']), loose(['Layer:c'])])).toBe('full')
-  })
-
-  it('the user-changes switch promotes no clip: a range it brings in lists only the user\'s changes', () => {
-    const mine = layer('mine')
-    useReview.getState().apply({ ...view(1, 1, [layer('c')]), user_count: 1, ranges: [loose(['Layer:c'])] })
-    expect(selectHighlight(useReview.getState()).layerWeights.get('c')).toBe('soft')
-    // Same version with the user's list: their modified range over the same
-    // stretch is now held, and names their change alone.
-    useReview.getState().apply({ ...view(1, 1, [layer('c')]), user: [mine], user_count: 1,
-      ranges: [loose(['Layer:c']), range(['Layer:mine'], { source: 'user' })] }, true)
-    expect(useReview.getState().viewListsUser).toBe(true)
-    expect(selectHighlight(useReview.getState()).layerWeights.get('c')).toBe('soft')
   })
 
   it('applies to an activity\'s own changes and ranges alike', () => {

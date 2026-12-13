@@ -14,7 +14,7 @@ vi.mock('../state/navigation', async (importActual) => ({
 vi.mock('../settings/AgentSection', () => ({ AgentSection: () => null }))
 import { AgentPanel } from './AgentPanel'
 import { useAgentActivity } from './activityStore'
-import { resetReviewForTests, useReview } from './reviewStore'
+import { refreshReview, resetReviewForTests, useReview } from './reviewStore'
 import { useProjectStore } from '../state/projectStore'
 import { ROOT_ID, compositionFixture, summaryFixture } from '../testing/summaryFixture'
 import { selectChange, selectRange, useReviewFocus } from './reviewFocus'
@@ -45,8 +45,11 @@ const mine: Change[] = [change({ id: 'Layer:mine', class: 'modified', ranges: ra
 const view = (baseline: number, list = unreviewed, user = mine): ReviewView => ({
   version: { session: 1, revision: 1, baseline_revision: baseline }, content_revision: 1, has_baseline: true, unreviewed: list, user, user_count: user.length, decorations: [], ranges: [],
 })
-/** Main sends the user-only list only when asked. */
-const served = (v: ReviewView, args?: { include_user?: boolean }): ReviewView => (args?.include_user ? v : { ...v, user: [] })
+/** Main lists a user change only where a listed range names it. */
+const served = (v: ReviewView): ReviewView => ({ ...v, user: v.user.filter(c => v.ranges.some(r => r.change_ids.includes(c.id))) })
+/** A range where the agent's A and the user's own change play together. */
+const mixed: ChangedRange = { composition_id: ROOT_ID, class: 'modified', t_start_us: 5 * S, t_end_us: 6 * S, before_start_us: 5 * S, before_end_us: 6 * S,
+  source: 'review', change_ids: ['Layer:a', 'Layer:mine'], includes_user: true }
 const calls = (channel: string) => mocks.invoke.mock.calls.filter(([c]) => c === channel).map(([, args]) => args)
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 0)) })
 
@@ -54,9 +57,9 @@ beforeEach(async () => {
   await i18n.changeLanguage('en-US')
   resetReviewForTests()
   mocks.listeners.clear(); mocks.jump.mockReset(); mocks.reveal.mockReset().mockReturnValue(true)
-  mocks.invoke.mockReset().mockImplementation(async (channel: string, args?: { include_user?: boolean }) =>
-    channel === 'review_view' ? served(view(1), args)
-      : channel === 'review_approve_all' || channel === 'review_revert_all' ? { applied: true, view: served(view(2, []), args) } : { available: true, url: '', connections: [] })
+  mocks.invoke.mockReset().mockImplementation(async (channel: string) =>
+    channel === 'review_view' ? served(view(1))
+      : channel === 'review_approve_all' || channel === 'review_revert_all' ? { applied: true, view: served(view(2, [])) } : { available: true, url: '', connections: [] })
   useProjectStore.getState().apply(summaryFixture({
     root: { tracks: [track('t1', [clip('late', 'Late clip', 8 * S, 9 * S), clip('early', 'Early clip', S, 2 * S)])] },
     groups: [compositionFixture({ id: 'grp', label: 'Intro', tracks: [track('gt', [])] })],
@@ -84,8 +87,6 @@ const openStill = () => {
   const toggle = document.querySelector<HTMLButtonElement>('.agent-change-still .agent-change-group-toggle')
   if (toggle?.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle)
 }
-/** The switch in the note under the list that lists the user's own changes. */
-const userSwitch = () => document.querySelector<HTMLButtonElement>('.agent-changes-user-note button')!
 /** The toolbar's text past its diff stat: the notes and the actions. */
 const toolbarControls = () => [...document.querySelector('.agent-changes .agent-activity-toolbar')!.children]
   .filter(e => !e.classList.contains('agent-changes-stats')).map(e => e.textContent).join('')
@@ -99,9 +100,11 @@ describe('AgentPanel Changes tab', () => {
     // subtitle (the tab's title) does not repeat over the list.
     expect(document.querySelector('.agent-changes .agent-activity-toolbar')!.firstElementChild!.classList.contains('agent-changes-stats')).toBe(true)
     expect(toolbarControls()).toBe('Revert allApprove all')
-    // The user's own changes are a note after the list, before its footnote: they need no review.
+    // The user's own changes are a note after the list, before its footnote:
+    // they need no review, and Revert all would take them back too.
     const note = document.querySelector<HTMLElement>('.agent-changes-user-note')!
-    expect(note.textContent).toBe(`${i18n.t('changes.user_note', { count: 1 })} · Show`)
+    expect(note.textContent).toBe(i18n.t('changes.user_note', { count: 1 }))
+    expect(note.querySelector('button')).toBeNull()
     expect(note.nextElementSibling!.classList.contains('agent-list-footnote')).toBe(true)
     expect(screen.queryByText(i18n.t('changes.subtitle'))).toBeNull()
     expect(screen.getByRole('tab', { name: /Changes/ }).title).toBe(i18n.t('changes.subtitle'))
@@ -133,7 +136,7 @@ describe('AgentPanel Changes tab', () => {
     expect(rows().every(r => within(r).queryByRole('button', { name: /Approve/ }) === null)).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Approve all' }))
     await flush()
-    expect(calls('review_approve_all')).toEqual([{ version: { session: 1, revision: 1, baseline_revision: 1 }, include_user: false }])
+    expect(calls('review_approve_all')).toEqual([{ version: { session: 1, revision: 1, baseline_revision: 1 } }])
     expect(rows()).toHaveLength(0)
     expect(useReview.getState().highlight.layers.size).toBe(0)
     const empty = document.querySelector<HTMLElement>('.agent-changes .agent-empty')!
@@ -142,10 +145,9 @@ describe('AgentPanel Changes tab', () => {
     expect(within(empty).getByText(i18n.t('changes.retention'))).toBeTruthy()
     expect(within(empty).queryByText(i18n.t('changes.subtitle'))).toBeNull()
     expect(document.querySelector('.agent-changes .agent-list-footnote')).toBeNull()
-    // Nothing awaits review: the toolbar leaves; the user's note stays under the message while they have changes.
+    // Nothing awaits review: the toolbar leaves, and with Revert all gone the
+    // note on what it would take back of the user's own goes too.
     expect(document.querySelector('.agent-changes .agent-activity-toolbar')).toBeNull()
-    expect(within(empty).getByText(i18n.t('changes.user_note', { count: 1 }))).toBeTruthy()
-    act(() => { useReview.getState().apply(view(5, [], [])) })
     expect(document.querySelector('.agent-changes-user-note')).toBeNull()
   })
 
@@ -164,26 +166,24 @@ describe('AgentPanel Changes tab', () => {
     expect(revert).toHaveProperty('disabled', false)
     fireEvent.click(revert)
     await flush()
-    expect(calls('review_revert_all')).toEqual([{ version: { session: 1, revision: 1, baseline_revision: 1 }, include_user: false }])
+    expect(calls('review_revert_all')).toEqual([{ version: { session: 1, revision: 1, baseline_revision: 1 } }])
     expect(rows()).toHaveLength(0)
   })
 
-  it('the user-changes note lists user-only changes, marked as the user\'s', async () => {
+  it('lists a user change only under a range that names it, marked as the user\'s', async () => {
     render(<AgentPanel editor />)
     await flush()
     openStill()
-    expect(userSwitch().getAttribute('aria-pressed')).toBe('false')
+    // Played on its own, it needs no review: counted under the list, not listed.
     expect(document.querySelector('[data-source="user"]')).toBeNull()
-    fireEvent.click(userSwitch())
-    await flush()
-    expect(userSwitch().getAttribute('aria-pressed')).toBe('true')
-    expect(userSwitch().textContent).toBe('Hide')
-    expect(calls('review_view').at(-1)).toEqual({ include_user: true })
+    mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? served({ ...view(2), ranges: [mixed] }) : { available: true, url: '', connections: [] })
+    await act(async () => { await refreshReview() })
+    act(() => selectRange(mixed))
     const user = document.querySelector<HTMLElement>('[data-source="user"]')!
     expect(user.dataset.changeId).toBe('Layer:mine')
+    expect(user.dataset.inRange).toBe('true')
     expect(within(user).getByText('You')).toBeTruthy()
-    // Interleaved by time within its composition; the unreviewed count is unchanged.
-    expect(rows().map(r => r.dataset.changeId).slice(0, 4)).toEqual(['Layer:early', 'Layer:a', 'Layer:mine', 'Layer:late'])
+    // The unreviewed count is unchanged.
     expect(screen.getByRole('tab', { name: /Changes/ }).textContent).toBe('Changes4')
   })
 
@@ -199,28 +199,9 @@ describe('AgentPanel Changes tab', () => {
     openStill()
     const expected = [['+1', '1 added'], ['−1', '1 removed'], ['~2', '2 modified']]
     expect(await stat()).toEqual(expected)
-    // The user's own change is listed under the filter but needs no review, so it is not counted.
-    fireEvent.click(userSwitch())
-    await flush()
-    expect(document.querySelector('[data-source="user"]')).not.toBeNull()
-    expect(await stat()).toEqual(expected)
     fireEvent.click(screen.getByRole('button', { name: 'Approve all' }))
     await flush()
     expect(document.querySelector('.agent-changes-stats')).toBeNull()
-  })
-
-  it('the user-changes switch turns itself off once an undo takes the user\'s changes back', async () => {
-    render(<AgentPanel editor />)
-    await flush()
-    fireEvent.click(userSwitch())
-    await flush()
-    expect(useReview.getState().showUser).toBe(true)
-    act(() => { useReview.getState().apply(view(5, unreviewed, []), true) })
-    expect(useReview.getState().showUser).toBe(false)
-    expect(document.querySelector('.agent-changes-user-note')).toBeNull()
-    expect(document.querySelector('[data-source="user"]')).toBeNull()
-    // Revert all and Approve all still have their row, alone.
-    expect(toolbarControls()).toBe('Revert allApprove all')
   })
 
   it('an approval made after the list changed approves nothing and says so in the toolbar', async () => {
@@ -336,14 +317,13 @@ describe('AgentPanel Changes tab', () => {
     expect(useReviewFocus.getState().focus).toBeNull()
   })
 
-  it('a user change stays focusable only while the user-changes switch lists it', async () => {
-    useReview.setState({ showUser: true })
+  it('a user change stays focusable only while a range names it', async () => {
     render(<AgentPanel editor />)
     await flush()
+    act(() => { useReview.getState().apply(served({ ...view(2), ranges: [mixed] })) })
     act(() => selectChange('Layer:mine'))
-    act(() => { useReview.getState().apply(view(2), true) })
     expect(useReviewFocus.getState().focus).toEqual({ kind: 'change', source: 'review', id: 'Layer:mine' })
-    fireEvent.click(userSwitch())
+    act(() => { useReview.getState().apply(served(view(3))) })
     expect(useReviewFocus.getState().focus).toBeNull()
   })
 
@@ -379,7 +359,7 @@ describe('AgentPanel Changes tab', () => {
   })
 
   it('an agent row names the work session that last edited it; a user row does not', async () => {
-    useReview.setState({ showUser: true })
+    mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? served({ ...view(1), ranges: [mixed] }) : { available: true, url: '', connections: [] })
     const op = (id: string, session_id: string, started_at: string, ids: string[]) => ({
       id, session_id, kind: 'operation', started_at, affected: ids.map(x => ({ kind: 'Layer', id: x })),
     })
@@ -391,6 +371,7 @@ describe('AgentPanel Changes tab', () => {
     render(<AgentPanel editor />)
     await flush()
     openStill()
+    act(() => selectRange(mixed))
     const from = (id: string) => rows().find(r => r.dataset.changeId === id)!.querySelector('.agent-change-from')?.textContent ?? null
     expect(from('Layer:early')).toBe('From: Tighten the intro')
     expect(from('Layer:late')).toBe('From: Fix the outro')
@@ -420,9 +401,9 @@ describe('AgentPanel Changes tab', () => {
       source: 'review', change_ids: ['Layer:late', 'Layer:early'] }
     const next: ChangedRange = { composition_id: ROOT_ID, class: 'modified', t_start_us: 8 * S, t_end_us: 9 * S, before_start_us: 8 * S, before_end_us: 9 * S,
       source: 'review', change_ids: ['Layer:late'] }
-    const serve = (ranges: ChangedRange[], marked?: ReviewView) => mocks.invoke.mockImplementation(async (channel: string, args?: { include_user?: boolean }) =>
-      channel === 'review_view' ? served({ ...view(1), ranges }, args)
-        : channel === 'review_mark_seen' ? { applied: true, view: served(marked!, args) } : { available: true, url: '', connections: [] })
+    const serve = (ranges: ChangedRange[], marked?: ReviewView) => mocks.invoke.mockImplementation(async (channel: string) =>
+      channel === 'review_view' ? served({ ...view(1), ranges })
+        : channel === 'review_mark_seen' ? { applied: true, view: served(marked!) } : { available: true, url: '', connections: [] })
     const spots = () => [...document.querySelectorAll<HTMLElement>('.agent-range-spot')]
     const toggle = (i: number) => spots()[i]!.querySelector<HTMLButtonElement>('.agent-range-spot-toggle')!
     const inRange = () => rows().filter(r => r.dataset.inRange).map(r => r.dataset.changeId)
@@ -494,7 +475,7 @@ describe('AgentPanel Changes tab', () => {
       const unconfirmed = icon()
       fireEvent.click(check)
       await flush()
-      expect(calls('review_mark_seen')).toEqual([{ composition_id: ROOT_ID, t_start_us: S, t_end_us: 3 * S, seen: true, include_user: false }])
+      expect(calls('review_mark_seen')).toEqual([{ composition_id: ROOT_ID, t_start_us: S, t_end_us: 3 * S, seen: true }])
       expect(spots()[0]!.querySelector('.agent-range-spot-seen')!.getAttribute('aria-pressed')).toBe('true')
       // A shape of its own, not a shade of the same one.
       expect(icon()).not.toBe(unconfirmed)
@@ -535,8 +516,8 @@ describe('AgentPanel Changes tab', () => {
   describe('the range bar with no range focused', () => {
     const at = (s: number, e: number, composition_id = ROOT_ID): ChangedRange => ({ composition_id, class: 'modified', t_start_us: s, t_end_us: e,
       before_start_us: s, before_end_us: e, source: 'review', change_ids: ['Layer:late'] })
-    const serve = (ranges: ChangedRange[]) => mocks.invoke.mockImplementation(async (channel: string, args?: { include_user?: boolean }) =>
-      channel === 'review_view' ? served({ ...view(1), ranges }, args) : { available: true, url: '', connections: [] })
+    const serve = (ranges: ChangedRange[]) => mocks.invoke.mockImplementation(async (channel: string) =>
+      channel === 'review_view' ? served({ ...view(1), ranges }) : { available: true, url: '', connections: [] })
     const bar = () => screen.queryByRole('group', { name: 'Changed range' })
 
     it('tells how many ranges there are and how long they run, apart from the entity stat', async () => {

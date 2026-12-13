@@ -620,17 +620,15 @@ function onlyOf(keys: readonly EntityKey[], before: ReadonlyMap<string, Layer>, 
   return audio && !picture ? 'audio' : picture && !audio ? 'picture' : undefined
 }
 
-/** The ranges a reader of the unreviewed list alone reads: the ones to
- *  review, naming only unreviewed changes — so a user-only edit elsewhere
- *  reads as nothing new to that reader. */
-export function rangesToReview(ranges: readonly ChangedRange[], unreviewed: readonly Change[]): ChangedRange[] {
-  const ids = new Set(unreviewed.map(c => c.id))
-  return ranges.filter(r => r.source === 'review').map(r => {
-    if (r.includes_user === undefined) return r
-    const { includes_user: _, same_ids, ...rest } = r
-    const same = same_ids?.filter(id => ids.has(id)) ?? []
-    return { ...rest, change_ids: r.change_ids.filter(id => ids.has(id)), ...(same.length > 0 ? { same_ids: same } : {}) }
-  })
+/** What the Review view lists of the user's own changes (ADR 0115): the
+ *  ranges an agent's change plays in, whole — a user's change that plays
+ *  there with it is listed there too — and of the user-only changes just
+ *  those such a range names. A range only the user's edits make, and a
+ *  user's change no listed range names, need no review; History has them. */
+export function reviewListing(ranges: readonly ChangedRange[], user: readonly Change[]): { ranges: ChangedRange[]; user: Change[] } {
+  const listed = ranges.filter(r => r.source === 'review')
+  const named = new Set<string>(listed.flatMap(r => r.change_ids))
+  return { ranges: listed, user: user.filter(c => named.has(c.id)) }
 }
 
 // ── Mapping an earlier alignment onto now ─────────────────────────────────────

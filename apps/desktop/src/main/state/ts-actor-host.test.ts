@@ -1238,7 +1238,7 @@ describe('createTsActorHost — persistence-route integration', () => {
     }
   })
 
-  it('review_view sends the user-only list only when asked, and always its count', async () => {
+  it('review_view lists no user change a listed range does not name, and always counts them', async () => {
     const { deps } = makeInMemoryDeps()
     const host = createTsActorHost(deps)
     host.start()
@@ -1247,7 +1247,6 @@ describe('createTsActorHost — persistence-route integration', () => {
       expect(host.mcpCall('add_track', '{}', 'test-agent').ok).toBe(true)
       expect(host.actor.dispatch('add_track', {}).ok).toBe(true)
       expect(await host.handleInvoke('review_view', {})).toMatchObject({ unreviewed: [{}], user: [], user_count: 1 })
-      expect(await host.handleInvoke('review_view', { include_user: true })).toMatchObject({ unreviewed: [{}], user: [{}], user_count: 1 })
     } finally { host.stop() }
   })
 

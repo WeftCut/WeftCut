@@ -26,12 +26,12 @@
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import type { TackView } from '../../shared/agent-activity'
-import { rangeCauses, rangeMadeBy, rangeOwnChanges, type Change, type ChangedRange, type EntityKey, type ReviewView } from '../../shared/review'
+import { rangeCauses, rangeMadeBy, rangeOwnChanges, type Change, type ChangedRange, type EntityKey } from '../../shared/review'
 import { useProjectStore } from '../state/projectStore'
 import { shownTimelineId, useCompositionAnchorStore } from '../state/compositionAnchorStore'
 import { useAgentActivity } from './activityStore'
 import { tackClosedKey, tackGroupKey, tackGroupOf, withOpenTackRow } from './expansion'
-import { entityIdOf, groupChanges } from './changeModel'
+import { entityIdOf } from './changeModel'
 import { listedChanges, useReview } from './reviewStore'
 
 /** Which change set a focused change belongs to: the Review view's (the
@@ -114,7 +114,7 @@ function rangeList(source: ChangeSource): readonly ChangedRange[] | null {
   }
   if (r.activity?.status === 'ready') return []
   if (r.view === null) return null
-  return r.view.ranges.filter(x => onScreen(x) && (r.showUser || x.source !== 'user'))
+  return r.view.ranges.filter(onScreen)
 }
 
 /** Where range `item`, last seen as `seen`, is now: undefined while its list
@@ -227,16 +227,10 @@ export function orderSteps(ids: readonly EntityKey[], listed: readonly string[])
   return [...ids].sort((a, b) => (at.get(a) ?? Infinity) - (at.get(b) ?? Infinity))
 }
 
-/** The Changes tab's rows, top to bottom, as change ids. */
-export function listedOrder(view: ReviewView | null, showUser: boolean, rootId: string | null): string[] {
-  if (view === null) return []
-  return groupChanges(view.unreviewed, showUser ? view.user : [], rootId).flatMap(g => g.rows.map(row => row.change.id))
-}
-
 /** A range's causes (`rangeCauses`) in stepping order: for a range
  *  of the Review view, those with a row, in the Changes tab's row order
- *  (`listed`) — a change it does not list, as the user's own with the switch
- *  off, is no step; a call's changes have no rows, so the range's order. */
+ *  (`listed`) — a change it does not list is no step; a call's changes have
+ *  no rows, so the range's order. */
 export function rangeStepsIn(range: ChangedRange, source: ChangeSource, listed: readonly string[]): EntityKey[] {
   const own = rangeCauses(range)
   if (source === 'activity') return [...own]
@@ -287,7 +281,7 @@ useAgentActivity.subscribe((s, prev) => {
   if (s.tab !== prev.tab || s.snapshot?.tacks !== prev.snapshot?.tacks) reconcile(s.tab !== prev.tab)
 })
 useReview.subscribe((s, prev) => {
-  if (s.view !== prev.view || s.showUser !== prev.showUser || s.activity !== prev.activity) reconcile(false)
+  if (s.view !== prev.view || s.activity !== prev.activity) reconcile(false)
 })
 // Another timeline on screen paints other ranges.
 useCompositionAnchorStore.subscribe((s, prev) => { if (s.focusedId !== prev.focusedId || s.filmView !== prev.filmView) reconcile(false) })
@@ -503,7 +497,7 @@ const pointing = () => { const f = useReviewFocus.getState(); return f.focus !==
 useReviewFocus.subscribe(refreshFocusPaint)
 useAgentActivity.subscribe((s, prev) => { if (pointing() && s.snapshot?.tacks !== prev.snapshot?.tacks) refreshFocusPaint() })
 useReview.subscribe((s, prev) => {
-  if (pointing() && (s.view !== prev.view || s.showUser !== prev.showUser || s.activity !== prev.activity)) refreshFocusPaint()
+  if (pointing() && (s.view !== prev.view || s.activity !== prev.activity)) refreshFocusPaint()
 })
 refreshFocusPaint()
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { produce } from 'immer'
-import { diffRanges, placeRanges, rangesToReview } from './reviewRanges'
+import { diffRanges, placeRanges, reviewListing } from './reviewRanges'
 import { diffProjects } from './reviewDiff'
 import { blankProject, rootComposition, type AudioParams, type Layer, type MediaItem, type Project } from './model'
 import { seededGen } from './ids'
@@ -344,21 +344,23 @@ describe('diffRanges', () => {
     expect(brief(ranges(s.p, after))).toEqual([['added', 7, 8, 6, 6], ['added', 9, 10, 6, 6]])
   })
 
-  it('names only unreviewed changes to a reader of the unreviewed list alone', () => {
+  it('lists the ranges an agent change plays in, with the user changes they name; the user\'s other changes it only counts', () => {
     const s = setup()
     const after = produce(s.p, d => {
       (layer(d, s.c).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
       ;(layer(d, s.bed).params as AudioParams).gain_db = { mode: 'Static', value: -6 }
+      ;(layer(d, s.a).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
     })
-    // The user's quieter music plays under all of it; only where the agent's
-    // dimmed C plays too is there something to review.
-    const all = ranges(s.p, after, c => c.id === `Layer:${s.bed}`)
-    expect(all.map(r => [r.t_start_us / S, r.t_end_us / S, r.source, r.change_ids, r.includes_user])).toEqual([
-      [0, 4, 'user', [`Layer:${s.bed}`], undefined],
-      [4, 6, 'review', [`Layer:${s.c}`, `Layer:${s.bed}`], true],
-    ])
-    const changes = diffProjects(s.p, after).filter(c => c.id !== `Layer:${s.bed}`)
-    expect(rangesToReview(all, changes).map(r => [r.change_ids, r.includes_user])).toEqual([[[`Layer:${s.c}`], undefined]])
+    // The user's quieter music plays under all of it and their dimmed A at
+    // the head; only where the agent's dimmed C plays too is there something
+    // to review, and there the music is part of it.
+    const mine = (c: Change) => c.id === `Layer:${s.bed}` || c.id === `Layer:${s.a}`
+    const all = ranges(s.p, after, mine)
+    expect(all.filter(r => r.source === 'review').map(r => [r.t_start_us / S, r.t_end_us / S, r.change_ids, r.includes_user]))
+      .toEqual([[4, 6, [`Layer:${s.c}`, `Layer:${s.bed}`], true]])
+    const listed = reviewListing(all, diffProjects(s.p, after).filter(mine))
+    expect(listed.ranges.map(r => [r.t_start_us / S, r.t_end_us / S])).toEqual([[4, 6]])
+    expect(listed.user.map(c => c.id)).toEqual([`Layer:${s.bed}`])
   })
 
   it('keeps a user lift beside an agent change a range of its own', () => {

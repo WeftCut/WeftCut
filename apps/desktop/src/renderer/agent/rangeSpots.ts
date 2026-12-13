@@ -24,10 +24,10 @@ export interface RangeLayout {
   spots: RangeSpot[]
   /** Listed changes of the shared kinds any spot plays: told once, above. */
   wide: ChangeRow[]
-  /** Listed changes of other timelines, by composition. */
+  /** The agent's changes of other timelines, by composition. */
   elsewhere: ChangeGroup[]
-  /** Listed changes of this timeline (or of the project) that no range has
-   *  as a cause: the film plays the same for them here. */
+  /** The agent's changes of this timeline (or of the project) that no range
+   *  has as a cause: the film plays the same for them here. */
   still: ChangeRow[]
 }
 
@@ -57,10 +57,11 @@ export function layoutRanges(ranges: readonly ChangedRange[], rows: readonly Cha
   })
   for (const id of wideIds) placed.add(id)
   const wide = rows.filter(r => wideIds.has(r.change.id))
-  const rest = rows.filter(r => !placed.has(r.change.id))
+  // The user's own changes need no review: listed only where a range they
+  // play in names them, never on their own.
+  const rest = rows.filter(r => !placed.has(r.change.id) && r.source === 'agent')
   const here = (r: ChangeRow) => r.change.composition_id === null || r.change.composition_id === shownId
-  const away = rest.filter(r => !here(r))
-  const elsewhere = groupChanges(away.filter(r => r.source === 'agent').map(r => r.change), away.filter(r => r.source === 'user').map(r => r.change), null)
+  const elsewhere = groupChanges(rest.filter(r => !here(r)).map(r => r.change), [], null)
   return { spots, wide, elsewhere, still: rest.filter(here) }
 }
 

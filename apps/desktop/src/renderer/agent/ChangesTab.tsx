@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { ArrowUpRight, CheckCheck, ChevronDown, ChevronRight, Circle, CircleCheck, MessageSquare, MessageSquarePlus, SquareArrowOutUpRight, Undo2 } from 'lucide-react'
 import { useProjectStore } from '../state/projectStore'
 import { AppIcon } from '@/components/AppIcon'
-import { approveAllChanges, markRangeSeen, revertAllChanges, setShowUser, useChangeWeights, useChangeWords, useReview, useReviewView } from './reviewStore'
+import { approveAllChanges, markRangeSeen, revertAllChanges, useChangeWeights, useChangeWords, useReview, useReviewView } from './reviewStore'
 import { changeWeight } from './reviewHighlight'
 import { groupChanges, sessionReason, sessionReasonIndex, type ChangeRow } from './changeModel'
 import { changePlace, changeTitle, describeChange } from './changeWords'
@@ -74,7 +74,6 @@ const rangeHover = (range: ChangedRange, step: EntityKey | null): ReviewItem =>
 export function ChangesTab({ editor }: { editor: boolean }) {
   const { t } = useTranslation()
   const view = useReviewView()
-  const showUser = useReview(s => s.showUser)
   const stale = useReview(s => s.actionStale)
   const summary = useProjectStore(s => s.summary)
   const [busy, setBusy] = useState(false)
@@ -90,12 +89,10 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   const stats = useMemo(() => changeStats({ unreviewed: view?.unreviewed ?? [] }), [view?.unreviewed])
   const shownId = useShownTimelineId()
   const rootId = summary?.root_id ?? null
-  const rows = useMemo(
-    () => (view ? groupChanges(view.unreviewed, showUser ? view.user : [], rootId).flatMap(g => g.rows) : []),
-    [view, showUser, rootId])
-  const ranges = useMemo(
-    () => (view ? view.ranges.filter(r => r.composition_id === shownId && (showUser || r.source !== 'user')) : []),
-    [view, shownId, showUser])
+  // The user's own changes come only where a range names them (main's
+  // listing), and the layout lists them only under such a range.
+  const rows = useMemo(() => (view ? groupChanges(view.unreviewed, view.user, rootId).flatMap(g => g.rows) : []), [view, rootId])
+  const ranges = useMemo(() => (view ? view.ranges.filter(r => r.composition_id === shownId) : []), [view, shownId])
   const layout = useMemo(() => layoutRanges(ranges, rows, shownId), [ranges, rows, shownId])
   const tacks = activity?.tacks
 
@@ -232,13 +229,9 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   const empty = !view ? 'changes.loading' : !view.has_baseline ? 'changes.no_baseline' : 'changes.empty'
   const toolbar = stale || unreviewed.length > 0
   const anything = rows.length > 0
-  /** The user's own changes, below the list: how many, and the switch that
-   *  lists them. Last, since they need no review. */
-  const userNote = userCount > 0 && <p className="agent-changes-user-note">
-    <span>{t('changes.user_note', { count: userCount })}</span>{' · '}
-    <AppTooltip label={t('changes.show_mine_hint')} render={<button type="button" aria-pressed={showUser}
-      onClick={() => setShowUser(!showUser)} />}>{t(showUser ? 'changes.hide_user' : 'changes.show_user')}</AppTooltip>
-  </p>
+  /** The user's own changes need no review, so they are only counted, below
+   *  the list: what Revert all would take back with the agent's. */
+  const userNote = userCount > 0 && <p className="agent-changes-user-note">{t('changes.user_note', { count: userCount })}</p>
   const section = (key: string, title: string, list: ChangeRow[], hint?: string) => list.length > 0 &&
     <section key={key} className="agent-work-group agent-change-group">
       <AppTooltip label={hint ?? null} render={<h3 className="agent-change-group-heading" />}><span>{title}</span>
@@ -264,7 +257,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     <RangeBar source="review" />
     <div className="agent-activity-list" ref={list}>
       {!anything && (view
-        ? <div className="agent-empty"><p>{t(empty)}</p>{userNote}<p className="agent-empty-subtitle">{t('changes.retention')}</p></div>
+        ? <div className="agent-empty"><p>{t(empty)}</p><p className="agent-empty-subtitle">{t('changes.retention')}</p></div>
         : <p className="agent-empty">{t(empty)}</p>)}
       {section('wide', t('changes.spot.wide_title'), layout.wide, t('changes.spot.wide_hint'))}
       {layout.spots.map(spotView)}

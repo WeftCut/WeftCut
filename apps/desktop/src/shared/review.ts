@@ -206,35 +206,33 @@ export interface GroupDecoration {
  *  attribution, reset); it never goes back, not even across a project open. */
 export interface ReviewVersion { session: number; revision: number; baseline_revision: number }
 
-/** `review_view` arguments. The user-only list is sent only when asked for
- *  (the Changes tab's user-changes switch); its count always is.
- *  `held_content`: the `content_revision` of the view the caller holds, read
- *  with the same `include_user` — when the lists are still those, the answer
- *  is a `ReviewViewUnchanged` instead of the lists again. */
-export interface ReviewViewArgs { include_user?: boolean; held_content?: number }
+/** `review_view` arguments. `held_content`: the `content_revision` of the
+ *  view the caller holds — when the lists are still those, the answer is a
+ *  `ReviewViewUnchanged` instead of the lists again. */
+export interface ReviewViewArgs { held_content?: number }
 
 /** What the review surfaces read (`review_view`). */
 export interface ReviewView {
   version: ReviewVersion
   /** Moves whenever what this view lists does — the unreviewed list, the
-   *  decorations, the user-only list when asked for — and only then; within
-   *  one session (`version.session`) and one `include_user`, equal means the
-   *  same lists. */
+   *  decorations, the ranges and the user changes they name — and only then;
+   *  within one session (`version.session`), equal means the same lists. */
   content_revision: number
   /** False until the first work session begins or an agent first edits. */
   has_baseline: boolean
   /** Differences an Agent-sourced commit touched since the baseline. */
   unreviewed: Change[]
-  /** Differences only the user caused; hidden by default, never need approval.
-   *  Empty unless the request asked for them (`include_user`). */
+  /** Differences only the user caused that a listed range names: they play
+   *  there with an agent's change. The rest never need review and are only
+   *  counted. */
   user: Change[]
   /** How many user-only differences there are, listed or not. */
   user_count: number
   /** Group layers containing changes of EITHER list; filter by `change_ids`
    *  against the list on screen. */
   decorations: GroupDecoration[]
-  /** Where the film plays differently (ADR 0169): the ranges to review, and
-   *  the user's own too when the user-only list was asked for. */
+  /** Where the film plays differently (ADR 0169) with an agent's change in
+   *  it; a range only the user's edits make is not listed. */
   ranges: ChangedRange[]
 }
 

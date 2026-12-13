@@ -59,9 +59,10 @@ relative timing.
 - **Attribution is borrowed, never computed.** A range lists the entity
   changes that play in it (layers, transitions, role gains, a composition's
   track order, and what a Group shows there); it is to review when any is
-  unreviewed, the user's own when all are (ADR 0115). A reader of the
-  unreviewed list alone gets ranges naming unreviewed changes only, so a user
-  edit elsewhere is nothing new to it. A range with no entity change is a bug
+  unreviewed, the user's own when all are (ADR 0115). The Review view lists
+  only the ranges to review, whole, and of the user's own changes those they
+  name (`reviewListing`), so a user edit elsewhere is nothing new to it. A
+  range with no entity change is a bug
   in one of the two comparisons and is logged, never skipped. Which of those
   changes make the range play differently is computed (ADR 0195): a listed
   layer that plays the same in it on both sides (`same_ids`) is no cause of
