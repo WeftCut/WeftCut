@@ -1,6 +1,6 @@
 // Internal entity comparison shared by history and diff.
-import type { AudioRole, Composition, Layer, Link, Marker, MediaItem, Project, Track, TrackRole, Transition, Uuid } from './model'
-import { entityKey, type EntityKey, type EntityKind } from '../../shared/review'
+import type { AudioRole, Composition, Layer, Link, Marker, MediaItem, Project, TrackRole, Transition, Uuid } from './model'
+import { entityKey, type EntityKey } from '../../shared/review'
 import { motifEntry } from '../../shared/motifs/projectMotifs'
 
 // ── Entities ──────────────────────────────────────────────────────────────────
@@ -136,84 +136,6 @@ export function entitiesEqual(a: EntityValue | undefined, b: EntityValue | undef
   }
 }
 
-
-// ── Touched keys between consecutive snapshots ────────────────────────────────
-
-/**
- * The keys of every entity whose compared value differs between two
- * snapshots — what an Agent commit touched (ticket 05 calls this per commit).
- * Walks by reference first: an untouched composition, track array, track or
- * layer that immer shared between the two is skipped without a deep compare.
- * Agrees with the key set of `diffProjects(before, after)`.
- */
-export function touchedEntityKeys(before: Project, after: Project): Set<EntityKey> {
-  const out = new Set<EntityKey>()
-  if (before === after) return out
-  if (before.audio_roles !== after.audio_roles) for (const id of AUDIO_ROLES)
-    if ((before.audio_roles[id]?.gain_db ?? 0) !== (after.audio_roles[id]?.gain_db ?? 0)) out.add(entityKey('AudioRole', id))
-  if (before.media_pool !== after.media_pool) for (const id of new Set([...Object.keys(before.media_pool), ...Object.keys(after.media_pool)]))
-    if ((before.media_pool[id] === undefined) !== (after.media_pool[id] === undefined)) out.add(entityKey('Media', id))
-  if (before.motifs !== after.motifs) for (const id of Object.keys(after.motifs))
-    if (motifChanged(before, after, id)) out.add(entityKey('Motif', id))
-  if (before.compositions === after.compositions) return out
-  for (const id of new Set([...Object.keys(before.compositions), ...Object.keys(after.compositions)])) {
-    const a = before.compositions[id], b = after.compositions[id]
-    if (a === b) continue
-    if (!a || !b) {
-      for (const v of compositionEntities((a ?? b)!)) out.add(keyOf(v))
-      continue
-    }
-    if (a.label !== b.label) out.add(entityKey('Composition', id))
-    if (a.tracks !== b.tracks) {
-      if (!trackOrderEqual(a.tracks.map((t) => t.id), b.tracks.map((t) => t.id))) out.add(entityKey('Composition', id))
-      touchedTracks(a.tracks, b.tracks, out)
-    }
-    if (a.markers !== b.markers) touchedList(a.markers, b.markers, 'Marker', (x, y) => jsonEqual(x, y), out)
-    if (a.transitions !== b.transitions) touchedList(a.transitions, b.transitions, 'Transition', transitionEqual, out)
-    if (a.links !== b.links) touchedList(a.links, b.links, 'Link', (x, y) => jsonEqual(x.members, y.members) && jsonEqual(linkLabel(x), linkLabel(y)), out)
-  }
-  return out
-}
-
-function touchedList<T extends { id: Uuid }>(a: readonly T[], b: readonly T[], kind: EntityKind, eq: (x: T, y: T) => boolean, out: Set<EntityKey>): void {
-  const byId = new Map(a.map((x) => [x.id, x]))
-  for (const y of b) {
-    const x = byId.get(y.id)
-    byId.delete(y.id)
-    if (x !== y && (!x || !eq(x, y))) out.add(entityKey(kind, y.id))
-  }
-  for (const id of byId.keys()) out.add(entityKey(kind, id))
-}
-
-function touchedTracks(a: readonly Track[], b: readonly Track[], out: Set<EntityKey>): void {
-  // A layer key is touched when it left a track, joined one, or changed in
-  // place; a layer that moved between two tracks of this composition is seen
-  // on both and added once (Set). Cross-composition moves are seen per side.
-  const layersBefore = new Map<Uuid, { track: Uuid; layer: Layer }>()
-  const layersAfter = new Map<Uuid, { track: Uuid; layer: Layer }>()
-  const tracksBefore = new Map(a.map((t) => [t.id, t]))
-  for (const tb of b) {
-    const ta = tracksBefore.get(tb.id)
-    tracksBefore.delete(tb.id)
-    if (ta === tb) continue
-    if (!ta) out.add(entityKey('Track', tb.id))
-    else if (ta.label !== tb.label || ta.role !== tb.role) out.add(entityKey('Track', tb.id))
-    if (ta?.layers === tb.layers) continue
-    for (const l of ta?.layers ?? []) layersBefore.set(l.id, { track: ta!.id, layer: l })
-    for (const l of tb.layers) layersAfter.set(l.id, { track: tb.id, layer: l })
-  }
-  for (const ta of tracksBefore.values()) {
-    out.add(entityKey('Track', ta.id))
-    for (const l of ta.layers) layersBefore.set(l.id, { track: ta.id, layer: l })
-  }
-  // A layer on a reference-shared track is in neither map; ids are unique, so
-  // one found on a single side truly left or arrived on this composition.
-  for (const [id, x] of layersBefore) {
-    const y = layersAfter.get(id)
-    if (!y || x.track !== y.track || (x.layer !== y.layer && !jsonEqual(x.layer, y.layer))) out.add(entityKey('Layer', id))
-  }
-  for (const id of layersAfter.keys()) if (!layersBefore.has(id)) out.add(entityKey('Layer', id))
-}
 
 /** A composition's entity keys, kept per composition object. */
 const compositionKeyMemo = new WeakMap<Composition, readonly EntityKey[]>()

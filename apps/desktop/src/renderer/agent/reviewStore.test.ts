@@ -17,7 +17,7 @@ const change = (patch: Partial<Change> = {}): Change => ({
   ranges: [{ composition_id: 'root', track_id: null, t_start_us: 0, t_end_us: 1_000_000 }], ...patch,
 })
 const view = (revision: number, baseline: number, unreviewed: Change[] = [change()], session = 1): ReviewView => ({
-  version: { session, revision, baseline_revision: baseline }, content_revision: revision, has_baseline: true, unreviewed, user: [], user_count: 0, decorations: [], ranges: [],
+  version: { session, revision, baseline_revision: baseline }, content_revision: revision, has_baseline: true, unreviewed, decorations: [], ranges: [],
 })
 const approved = (v: ReviewView, applied = true) => ({ applied, view: v })
 /** Resolve microtasks and the listen() promise. */
@@ -39,18 +39,18 @@ describe('review view versions', () => {
     expect(isNewerReviewView({ session: 2, revision: 0, baseline_revision: 0 }, { session: 1, revision: 9, baseline_revision: 9 })).toBe(true)
   })
 
-  const unchanged = (revision: number, content: number, user_count = 0) =>
-    ({ unchanged: true, version: { session: 1, revision, baseline_revision: 1 }, content_revision: content, has_baseline: true, user_count })
+  const unchanged = (revision: number, content: number) =>
+    ({ unchanged: true, version: { session: 1, revision, baseline_revision: 1 }, content_revision: content, has_baseline: true })
 
   it('sends the lists it holds, and keeps them and their highlight when main answers they are unchanged', async () => {
     let reads = 0
-    mocks.invoke.mockImplementation(async () => (++reads === 1 ? view(1, 1) : unchanged(2, 1, 3)))
+    mocks.invoke.mockImplementation(async () => (++reads === 1 ? view(1, 1) : unchanged(2, 1)))
     const release = acquireReview()
     await flush()
     const { highlight, view: held } = useReview.getState()
     await refreshReview()
     expect(mocks.invoke).toHaveBeenLastCalledWith('review_view', { held_content: 1 })
-    expect(useReview.getState().view).toEqual({ ...held, version: { session: 1, revision: 2, baseline_revision: 1 }, user_count: 3 })
+    expect(useReview.getState().view).toEqual({ ...held, version: { session: 1, revision: 2, baseline_revision: 1 } })
     expect(useReview.getState().highlight).toBe(highlight)
     release()
   })
@@ -76,7 +76,7 @@ describe('review view versions', () => {
   })
 
   it('takes a confirmed mark at the same version, and no older read of it after', async () => {
-    const r: ChangedRange = { composition_id: 'root', class: 'added', t_start_us: 0, t_end_us: 1_000_000, before_start_us: 0, before_end_us: 0, source: 'review', change_ids: ['Layer:a'] }
+    const r: ChangedRange = { composition_id: 'root', class: 'added', t_start_us: 0, t_end_us: 1_000_000, before_start_us: 0, before_end_us: 0, change_ids: ['Layer:a'] }
     const plain = { ...view(1, 1), ranges: [r] }
     const marked = { ...plain, content_revision: 2, ranges: [{ ...r, seen: true as const }] }
     mocks.invoke.mockImplementation(async (channel: string) => (channel === 'review_mark_seen' ? approved(marked) : plain))
@@ -182,12 +182,12 @@ describe('review consumers', () => {
 
 describe('buildReviewHighlight', () => {
   it('paints each changed range as a band mark, a removal with no width now as a cut point', () => {
-    const range = (cls: 'added' | 'removed', s: number, e: number, source: 'review' | 'user' = 'review') => ({
+    const range = (cls: 'added' | 'removed', s: number, e: number) => ({
       composition_id: 'root', class: cls, t_start_us: s, t_end_us: e, before_start_us: s, before_end_us: s + 2,
-      source, change_ids: ['Layer:x' as const],
+      change_ids: ['Layer:x' as const],
     })
-    const h = buildReviewHighlight([], [], [range('added', 0, 4), range('removed', 6, 6, 'user')])
-    expect(h.ranges.map(r => [r.cls, r.tStartUs, r.tEndUs, r.cut, r.user])).toEqual([['added', 0, 4, false, false], ['removed', 6, 6, true, true]])
+    const h = buildReviewHighlight([], [], [range('added', 0, 4), range('removed', 6, 6)])
+    expect(h.ranges.map(r => [r.cls, r.tStartUs, r.tEndUs, r.cut])).toEqual([['added', 0, 4, false], ['removed', 6, 6, true]])
     expect(new Set(h.ranges.map(r => r.key)).size).toBe(2)
   })
 
@@ -243,7 +243,7 @@ describe('buildReviewHighlight', () => {
 describe('review mark weight', () => {
   const range = (ids: string[], patch: Partial<ChangedRange> = {}): ChangedRange => ({
     composition_id: 'root', class: 'modified', t_start_us: 0, t_end_us: 1_000_000, before_start_us: 0, before_end_us: 1_000_000,
-    source: 'review', change_ids: ids as ChangedRange['change_ids'], ...patch,
+    change_ids: ids as ChangedRange['change_ids'], ...patch,
   })
   const loose = (ids: string[]) => range(ids, { only: 'sync', sync_offset_us: 2_000_000 })
   const bound = (ids: string[]) => range(ids, { only: 'sync', sync_offset_us: 2_000_000, sync_bound: true })
@@ -320,7 +320,7 @@ describe('activity highlight', () => {
     expanded: {}, tab: 'activity', tacksShown: true, changesShown: true,
   })
   const mine = change({ id: 'Layer:mine', class: 'modified' })
-  const mineRange = { composition_id: 'root', class: 'modified' as const, t_start_us: 0, t_end_us: 1, before_start_us: 0, before_end_us: 1, source: 'review' as const, change_ids: ['Layer:mine' as const] }
+  const mineRange = { composition_id: 'root', class: 'modified' as const, t_start_us: 0, t_end_us: 1, before_start_us: 0, before_end_us: 1, change_ids: ['Layer:mine' as const] }
   const answer = (available = true, reverted = false) => mocks.invoke.mockImplementation(async (channel: string) =>
     channel === 'review_activity_view' ? { available, reverted, changes: available ? [mine] : [], decorations: [], ranges: available ? [mineRange] : [] } : view(1, 1))
   beforeEach(() => { useReview.getState().apply(view(1, 1)); seed([op('a'), op('b'), op('read', { kind: 'read', history_ids: [], effect: null })]) })

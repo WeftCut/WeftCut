@@ -243,15 +243,12 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-change-badge.class-added { color: var(--review-added); background: color-mix(in srgb, var(--review-added) 12%, transparent); }
 .agent-change-badge.class-modified { color: var(--review-modified); background: color-mix(in srgb, var(--review-modified) 12%, transparent); }
 .agent-change-badge.class-removed { color: var(--review-removed); background: color-mix(in srgb, var(--review-removed) 12%, transparent); }
-.agent-change.source-user .agent-change-badge { border-style: dashed; }
 /* The work session that made the change. */
 .agent-change-copy small.agent-change-from { color: var(--muted-foreground); font-size: var(--font-size-micro); }
-.agent-change.source-user { opacity: .7; }
 /* How little the film shows of the change (`ReviewWeight`): a note after the
    line; quiet, the badge steps back too, its order and class unchanged. */
 .agent-change-weight { color: var(--muted-foreground); }
 .agent-change[data-review-weight="quiet"] .agent-change-badge { opacity: .6; }
-.agent-change-mine { flex: none; color: var(--muted-foreground); font-size: var(--font-size-micro); white-space: nowrap; }
 .agent-change-scope { flex: none; padding: 0 calc(5 * var(--ui-px)); border: 1px solid var(--border); border-radius: var(--radius-control); color: var(--muted-foreground); font-size: var(--font-size-micro); line-height: calc(16 * var(--ui-px)); white-space: nowrap; }
 /* The review focus (shared with the timelines): a change row selects as a tack
    row does. Its main button carries badge and copy; pressed, it is the row's

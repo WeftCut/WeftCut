@@ -1170,11 +1170,10 @@ export async function projectRestoreCheckpoint(checkpointId: string): Promise<vo
 
 // ── Review (ADR 0115): two reads + two approvals ─────────────────────────────
 
-/// The Review baseline against the current project: unreviewed (agent-touched)
-/// changes, user-only changes and Group decorations. Main computes it only
-/// when asked, memoized per baseline and project revision. Refetch on
-/// `REVIEW_CHANGED_EVENT` and on `project:changed`. User-only changes come
-/// only where a listed range names them; `user_count` counts all. With `held_content`,
+/// The Review baseline against the current project: every change since it,
+/// the Group decorations and the changed ranges. Main computes it only when
+/// asked, memoized per baseline and project revision. Refetch on
+/// `REVIEW_CHANGED_EVENT` and on `project:changed`. With `held_content`,
 /// lists still the held ones answer as `ReviewViewUnchanged`.
 export async function reviewView(args: ReviewViewArgs = {}): Promise<ReviewView | ReviewViewUnchanged> {
   return invoke<ReviewView | ReviewViewUnchanged>("review_view", { ...args });

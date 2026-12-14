@@ -14,7 +14,7 @@ vi.mock('../state/navigation', async (importActual) => ({
 vi.mock('../settings/AgentSection', () => ({ AgentSection: () => null }))
 import { AgentPanel } from './AgentPanel'
 import { useAgentActivity } from './activityStore'
-import { refreshReview, resetReviewForTests, useReview } from './reviewStore'
+import { resetReviewForTests, useReview } from './reviewStore'
 import { useProjectStore } from '../state/projectStore'
 import { ROOT_ID, compositionFixture, summaryFixture } from '../testing/summaryFixture'
 import { rangeKey, selectChange, selectRange, useReviewFocus } from './reviewFocus'
@@ -41,15 +41,12 @@ const unreviewed: Change[] = [
   change({ id: 'Layer:a', class: 'modified', ranges: range(3 * S, 7 * S),
     details: [{ type: 'time', field: 'start', from_us: 5_400_000, to_us: 3 * S }] }),
 ]
-const mine: Change[] = [change({ id: 'Layer:mine', class: 'modified', ranges: range(5 * S, 6 * S) })]
-const view = (baseline: number, list = unreviewed, user = mine): ReviewView => ({
-  version: { session: 1, revision: 1, baseline_revision: baseline }, content_revision: 1, has_baseline: true, unreviewed: list, user, user_count: user.length, decorations: [], ranges: [],
+const view = (baseline: number, list = unreviewed): ReviewView => ({
+  version: { session: 1, revision: 1, baseline_revision: baseline }, content_revision: 1, has_baseline: true, unreviewed: list, decorations: [], ranges: [],
 })
-/** Main lists a user change only where a listed range names it. */
-const served = (v: ReviewView): ReviewView => ({ ...v, user: v.user.filter(c => v.ranges.some(r => r.change_ids.includes(c.id))) })
-/** A range where the agent's A and the user's own change play together. */
-const mixed: ChangedRange = { composition_id: ROOT_ID, class: 'modified', t_start_us: 5 * S, t_end_us: 6 * S, before_start_us: 5 * S, before_end_us: 6 * S,
-  source: 'review', change_ids: ['Layer:a', 'Layer:mine'], includes_user: true }
+/** A range A plays in. */
+const overA: ChangedRange = { composition_id: ROOT_ID, class: 'modified', t_start_us: 5 * S, t_end_us: 6 * S, before_start_us: 5 * S, before_end_us: 6 * S,
+  change_ids: ['Layer:a'] }
 const calls = (channel: string) => mocks.invoke.mock.calls.filter(([c]) => c === channel).map(([, args]) => args)
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 0)) })
 
@@ -58,8 +55,8 @@ beforeEach(async () => {
   resetReviewForTests()
   mocks.listeners.clear(); mocks.jump.mockReset(); mocks.reveal.mockReset().mockReturnValue(true)
   mocks.invoke.mockReset().mockImplementation(async (channel: string) =>
-    channel === 'review_view' ? served(view(1))
-      : channel === 'review_approve_all' || channel === 'review_revert_all' ? { applied: true, view: served(view(2, [])) } : { available: true, url: '', connections: [] })
+    channel === 'review_view' ? view(1)
+      : channel === 'review_approve_all' || channel === 'review_revert_all' ? { applied: true, view: view(2, []) } : { available: true, url: '', connections: [] })
   useProjectStore.getState().apply(summaryFixture({
     root: { tracks: [track('t1', [clip('late', 'Late clip', 8 * S, 9 * S), clip('early', 'Early clip', S, 2 * S)])] },
     groups: [compositionFixture({ id: 'grp', label: 'Intro', tracks: [track('gt', [])] })],
@@ -102,12 +99,6 @@ describe('AgentPanel Changes tab', () => {
     // repeat over the list.
     expect(document.querySelector('.agent-changes .agent-activity-toolbar')!.firstElementChild!.classList.contains('agent-changes-actions')).toBe(true)
     expect(toolbarControls()).toBe('Revert allApprove all')
-    // The user's own changes are a note after the list, before its footnote:
-    // they need no review, and Revert all would take them back too.
-    const note = document.querySelector<HTMLElement>('.agent-changes-user-note')!
-    expect(note.textContent).toBe(i18n.t('changes.user_note', { count: 1 }))
-    expect(note.querySelector('button')).toBeNull()
-    expect(note.nextElementSibling!.classList.contains('agent-list-footnote')).toBe(true)
     expect(screen.queryByText(i18n.t('changes.subtitle'))).toBeNull()
     expect(screen.getByRole('tab', { name: /Changes/ }).title).toBe(i18n.t('changes.subtitle'))
     // No changed range here: the Group's rows are a section; this
@@ -117,7 +108,7 @@ describe('AgentPanel Changes tab', () => {
     expect(groups).toEqual(['Intro'])
     const end = document.querySelector<HTMLElement>('.agent-changes-end')!
     expect([...end.querySelectorAll('.agent-changes-end-note')].map(p => p.textContent))
-      .toEqual(['3 changes don\'t change playback · Show', i18n.t('changes.user_note', { count: 1 })])
+      .toEqual(['3 changes don\'t change playback · Show'])
     expect(stillToggle()!.getAttribute('aria-expanded')).toBe('false')
     expect(rows().map(r => r.dataset.changeId)).toEqual(['Layer:inner'])
     openStill()
@@ -150,17 +141,15 @@ describe('AgentPanel Changes tab', () => {
     expect(within(empty).getByText(i18n.t('changes.retention'))).toBeTruthy()
     expect(within(empty).queryByText(i18n.t('changes.subtitle'))).toBeNull()
     expect(document.querySelector('.agent-changes .agent-list-footnote')).toBeNull()
-    // Nothing awaits review: the toolbar leaves, and with Revert all gone the
-    // note on what it would take back of the user's own goes too.
+    // Nothing awaits review: the toolbar leaves.
     expect(document.querySelector('.agent-changes .agent-activity-toolbar')).toBeNull()
-    expect(document.querySelector('.agent-changes-user-note')).toBeNull()
   })
 
   it('revert all names the held view and empties the tab; it waits while history is locked', async () => {
     render(<AgentPanel editor />)
     await flush()
     const revert = screen.getByRole('button', { name: 'Revert all' })
-    expect(await tooltipOf(revert.parentElement!)).toBe('Revert every change in the list. Your own edits since go too. Undo brings them back.')
+    expect(await tooltipOf(revert.parentElement!)).toBe('Revert every change in the list. Undo brings them back.')
     act(() => useAgentActivity.setState({ snapshot: {
       workspace_id: 'w', revision: 1, session: null, sessions: [], activities: [], evicted: 0, lock_reason: 'agent at work', checkpoints: [], tacks: [],
     } as AgentActivitySnapshot }))
@@ -175,24 +164,6 @@ describe('AgentPanel Changes tab', () => {
     expect(rows()).toHaveLength(0)
   })
 
-  it('lists a user change only under a range that names it, marked as the user\'s', async () => {
-    render(<AgentPanel editor />)
-    await flush()
-    openStill()
-    // Played on its own, it needs no review: counted under the list, not listed.
-    expect(document.querySelector('[data-source="user"]')).toBeNull()
-    mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? served({ ...view(2), ranges: [mixed] }) : { available: true, url: '', connections: [] })
-    await act(async () => { await refreshReview() })
-    act(() => selectRange(mixed))
-    fireEvent.click(document.querySelector<HTMLButtonElement>('.agent-range-spot-expand')!)
-    const user = document.querySelector<HTMLElement>('[data-source="user"]')!
-    expect(user.dataset.changeId).toBe('Layer:mine')
-    expect(user.dataset.inRange).toBe('true')
-    expect(within(user).getByText('You')).toBeTruthy()
-    // With one unconfirmed range, the Changes badge tracks unconfirmed ranges.
-    expect(screen.getByRole('tab', { name: /Changes/ }).textContent).toBe('Changes1')
-  })
-
   it('counts no figure where no range is: what plays the same has nothing to watch', async () => {
     render(<AgentPanel editor />)
     await flush()
@@ -204,7 +175,7 @@ describe('AgentPanel Changes tab', () => {
     render(<AgentPanel editor />)
     await flush()
     openStill()
-    const fresh = { ...view(1, [...unreviewed, change({ id: 'Layer:new', ranges: range(0, S) })], []), version: { session: 1, revision: 2, baseline_revision: 1 } }
+    const fresh = { ...view(1, [...unreviewed, change({ id: 'Layer:new', ranges: range(0, S) })]), version: { session: 1, revision: 2, baseline_revision: 1 } }
     mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_approve_all' ? { applied: false, view: fresh } : fresh)
     fireEvent.click(screen.getByRole('button', { name: 'Approve all' }))
     await flush()
@@ -239,7 +210,7 @@ describe('AgentPanel Changes tab', () => {
   it('labels and locates a removed entity at its baseline position without claiming a current range', async () => {
     const removed = change({ id: 'Layer:gone', class: 'removed', ranges: [],
       before_ranges: [{ composition_id: ROOT_ID, track_id: 'v1', t_start_us: 4 * S, t_end_us: 5 * S }] })
-    mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? view(1, [removed], []) : { available: true, url: '', connections: [] })
+    mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? view(1, [removed]) : { available: true, url: '', connections: [] })
     render(<AgentPanel editor />)
     await flush()
     openStill()
@@ -264,8 +235,8 @@ describe('AgentPanel Changes tab', () => {
     ]
     // Both edited clips play differently: their lines carry no weight note.
     const plays: ChangedRange = { composition_id: ROOT_ID, class: 'modified', t_start_us: S, t_end_us: 4 * S, before_start_us: 2 * S, before_end_us: 4 * S,
-      source: 'review', change_ids: ['Layer:early', 'Layer:trimmed'] }
-    mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? { ...view(1, list, []), ranges: [plays] } : { available: true, url: '', connections: [] })
+      change_ids: ['Layer:early', 'Layer:trimmed'] }
+    mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? { ...view(1, list), ranges: [plays] } : { available: true, url: '', connections: [] })
     render(<AgentPanel editor />)
     await flush()
     openStill()
@@ -314,19 +285,9 @@ describe('AgentPanel Changes tab', () => {
     expect(useReviewFocus.getState().focus).toBeNull()
   })
 
-  it('a user change stays focusable only while a range names it', async () => {
-    render(<AgentPanel editor />)
-    await flush()
-    act(() => { useReview.getState().apply(served({ ...view(2), ranges: [mixed] })) })
-    act(() => selectChange('Layer:mine'))
-    expect(useReviewFocus.getState().focus).toEqual({ kind: 'change', source: 'review', id: 'Layer:mine' })
-    act(() => { useReview.getState().apply(served(view(3))) })
-    expect(useReviewFocus.getState().focus).toBeNull()
-  })
-
   it('lists each changed entity independently', async () => {
     const moved = change({ id: 'Layer:next', class: 'modified',       details: [{ type: 'time', field: 'start', from_us: 4 * S, to_us: 3 * S }], ranges: range(3 * S, 4 * S) })
-    mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? view(1, [...unreviewed, moved], []) : { available: true, url: '', connections: [] })
+    mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? view(1, [...unreviewed, moved]) : { available: true, url: '', connections: [] })
     render(<AgentPanel editor />)
     await flush()
     openStill()
@@ -337,10 +298,10 @@ describe('AgentPanel Changes tab', () => {
 
   it('a row the film shows less loudly says so after its line', async () => {
     const changed = (s0: number, e0: number, ids: string[], only?: 'sync'): ChangedRange => ({ composition_id: ROOT_ID, class: 'modified', t_start_us: s0, t_end_us: e0,
-      before_start_us: s0, before_end_us: e0, source: 'review', change_ids: ids as ChangedRange['change_ids'], ...(only ? { only, sync_offset_us: 2 * S } : {}) })
+      before_start_us: s0, before_end_us: e0, change_ids: ids as ChangedRange['change_ids'], ...(only ? { only, sync_offset_us: 2 * S } : {}) })
     const loud = changed(0, 5 * S, ['Layer:early', 'Layer:inner']), sync = changed(5 * S, 9 * S, ['Layer:late'], 'sync')
     mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view'
-      ? { ...view(1, unreviewed, []), ranges: [loud, sync] }
+      ? { ...view(1, unreviewed), ranges: [loud, sync] }
       : { available: true, url: '', connections: [] })
     render(<AgentPanel editor />)
     await flush()
@@ -356,26 +317,25 @@ describe('AgentPanel Changes tab', () => {
     expect(notes()).toMatchObject({ 'Layer:late': ['soft', ' · out of sync only'] })
   })
 
-  it('an agent row names the work session that last edited it; a user row does not', async () => {
-    mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? served({ ...view(1), ranges: [mixed] }) : { available: true, url: '', connections: [] })
+  it('a row names the work session that last edited it', async () => {
+    mocks.invoke.mockImplementation(async (channel: string) => channel === 'review_view' ? { ...view(1), ranges: [overA] } : { available: true, url: '', connections: [] })
     const op = (id: string, session_id: string, started_at: string, ids: string[]) => ({
       id, session_id, kind: 'operation', started_at, affected: ids.map(x => ({ kind: 'Layer', id: x })),
     })
     useAgentActivity.setState({ snapshot: {
       workspace_id: 'w', revision: 1, session: null, evicted: 0, lock_reason: null, checkpoints: [], tacks: [],
       sessions: [{ id: 's1', reason: 'Tighten the intro' }, { id: 's2', reason: 'Fix the outro' }],
-      activities: [op('a1', 's1', '2026-10-14T10:00:00Z', ['early', 'mine']), op('a2', 's2', '2026-10-14T11:00:00Z', ['late'])],
+      activities: [op('a1', 's1', '2026-10-14T10:00:00Z', ['early']), op('a2', 's2', '2026-10-14T11:00:00Z', ['late'])],
     } as unknown as AgentActivitySnapshot })
     render(<AgentPanel editor />)
     await flush()
     openStill()
-    act(() => selectRange(mixed))
+    act(() => selectRange(overA))
     fireEvent.click(document.querySelector<HTMLButtonElement>('.agent-range-spot-expand')!)
     const from = (id: string) => rows().find(r => r.dataset.changeId === id)!.querySelector('.agent-change-from')?.textContent ?? null
     expect(from('Layer:early')).toBe('From: Tighten the intro')
     expect(from('Layer:late')).toBe('From: Fix the outro')
     expect(from('Layer:inner')).toBeNull()
-    expect(from('Layer:mine')).toBeNull()
   })
 
   it('a change focused elsewhere (a ghost, the mini timeline) opens the tab and scrolls its row into view', async () => {
@@ -397,12 +357,12 @@ describe('AgentPanel Changes tab', () => {
 
   describe('a changed range as a row', () => {
     const pair: ChangedRange = { composition_id: ROOT_ID, class: 'modified', t_start_us: S, t_end_us: 3 * S, before_start_us: S, before_end_us: 3 * S,
-      source: 'review', change_ids: ['Layer:late', 'Layer:early'] }
+      change_ids: ['Layer:late', 'Layer:early'] }
     const next: ChangedRange = { composition_id: ROOT_ID, class: 'modified', t_start_us: 8 * S, t_end_us: 9 * S, before_start_us: 8 * S, before_end_us: 9 * S,
-      source: 'review', change_ids: ['Layer:late'] }
+      change_ids: ['Layer:late'] }
     const serve = (ranges: ChangedRange[], marked?: ReviewView) => mocks.invoke.mockImplementation(async (channel: string) =>
-      channel === 'review_view' ? served({ ...view(1), ranges })
-        : channel === 'review_mark_seen' ? { applied: true, view: served(marked!) } : { available: true, url: '', connections: [] })
+      channel === 'review_view' ? { ...view(1), ranges }
+        : channel === 'review_mark_seen' ? { applied: true, view: marked! } : { available: true, url: '', connections: [] })
     const spots = () => [...document.querySelectorAll<HTMLElement>('.agent-range-spot')]
     const toggle = (i: number) => spots()[i]!.querySelector<HTMLButtonElement>('.agent-range-spot-toggle')!
     const expand = (i: number) => spots()[i]!.querySelector<HTMLButtonElement>('.agent-range-spot-expand')!
@@ -534,7 +494,7 @@ describe('AgentPanel Changes tab', () => {
     })
 
     it('keeps Approve all secondary while another timeline still has unconfirmed ranges, and offers a jump card', async () => {
-      const inGroup: ChangedRange = { composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, source: 'review', change_ids: ['Layer:inner'] }
+      const inGroup: ChangedRange = { composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, change_ids: ['Layer:inner'] }
       serve([{ ...pair, seen: true }, inGroup])
       render(<AgentPanel editor />)
       await flush()
@@ -553,7 +513,7 @@ describe('AgentPanel Changes tab', () => {
 
     it('does not double-count or demand a Group jump when the root film already covers that Group range', async () => {
       const rootWithGroup: ChangedRange = { ...pair, change_ids: ['Layer:late', 'Layer:inner'] }
-      const coveredGroup: ChangedRange = { composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, source: 'review', change_ids: ['Layer:inner'] }
+      const coveredGroup: ChangedRange = { composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, change_ids: ['Layer:inner'] }
       serve([rootWithGroup, coveredGroup])
       const { unmount } = render(<AgentPanel editor />)
       await flush()
@@ -574,8 +534,8 @@ describe('AgentPanel Changes tab', () => {
 
     it('in a Group, lists a range the film covers as confirmed with the film, and counts only its own', async () => {
       const rootWithGroup: ChangedRange = { ...pair, change_ids: ['Layer:late', 'Layer:inner'] }
-      const coveredGroup: ChangedRange = { composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, source: 'review', change_ids: ['Layer:inner'] }
-      const ownGroup: ChangedRange = { composition_id: 'grp', class: 'added', t_start_us: 2 * S, t_end_us: 3 * S, before_start_us: 2 * S, before_end_us: 2 * S, source: 'review', change_ids: ['Layer:only-here'] }
+      const coveredGroup: ChangedRange = { composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, change_ids: ['Layer:inner'] }
+      const ownGroup: ChangedRange = { composition_id: 'grp', class: 'added', t_start_us: 2 * S, t_end_us: 3 * S, before_start_us: 2 * S, before_end_us: 2 * S, change_ids: ['Layer:only-here'] }
       serve([{ ...rootWithGroup, seen: true }, coveredGroup, ownGroup])
       render(<AgentPanel editor />)
       await flush()
@@ -593,7 +553,7 @@ describe('AgentPanel Changes tab', () => {
     })
 
     it('in the agent view, offers the way to a Group with ranges to confirm through the editor', async () => {
-      const inGroup: ChangedRange = { composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, source: 'review', change_ids: ['Layer:inner'] }
+      const inGroup: ChangedRange = { composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, change_ids: ['Layer:inner'] }
       serve([{ ...pair, seen: true }, inGroup])
       useAgentActivity.setState({ mode: 'agent' })
       render(<AgentPanel />)
@@ -670,7 +630,7 @@ describe('AgentPanel Changes tab', () => {
       const motifChange = change({ id: 'Motif:sticker', class: 'modified', composition_id: null, details: [{ type: 'aspect', aspect: 'content' }] })
       const withMotif: ChangedRange = { ...pair, change_ids: ['Layer:late', 'Motif:sticker'] }
       mocks.invoke.mockImplementation(async (channel: string) =>
-        channel === 'review_view' ? served({ ...view(1, [...unreviewed, motifChange]), ranges: [withMotif] }) : { available: true, url: '', connections: [] })
+        channel === 'review_view' ? { ...view(1, [...unreviewed, motifChange]), ranges: [withMotif] } : { available: true, url: '', connections: [] })
       render(<AgentPanel editor />)
       await flush()
       expect(screen.queryByText('Across ranges')).toBeNull()
@@ -726,9 +686,9 @@ describe('AgentPanel Changes tab', () => {
 
   describe('the range bar with no range focused', () => {
     const at = (s: number, e: number, composition_id = ROOT_ID): ChangedRange => ({ composition_id, class: 'modified', t_start_us: s, t_end_us: e,
-      before_start_us: s, before_end_us: e, source: 'review', change_ids: ['Layer:late'] })
+      before_start_us: s, before_end_us: e, change_ids: ['Layer:late'] })
     const serve = (ranges: ChangedRange[]) => mocks.invoke.mockImplementation(async (channel: string) =>
-      channel === 'review_view' ? served({ ...view(1), ranges }) : { available: true, url: '', connections: [] })
+      channel === 'review_view' ? { ...view(1), ranges } : { available: true, url: '', connections: [] })
     const bar = () => screen.queryByRole('group', { name: 'Changed range' })
 
     it('tells how many ranges there are and how long they run, apart from the entity stat', async () => {

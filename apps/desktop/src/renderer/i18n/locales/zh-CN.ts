@@ -1558,7 +1558,7 @@ const zhCN: Resources = {
     retention: "批注只保留在本次打开的项目中，不会保存或导出。",
   },
   changes: {
-    subtitle: "代理做出、尚未批准的变更",
+    subtitle: "尚未批准的变更，含你自己的修改",
     // 列表上方的条：未聚焦时是区间总数与总时长和进入复看的入口（复看、
     // 组内跳到全片）；聚焦一个区间时是它的一句话、逐项切换、播放、
     // 前后区间，以及可点回全部区间的计数。
@@ -1615,7 +1615,7 @@ const zhCN: Resources = {
     approve_all: "全部批准",
     approve_all_hint: "批准列表中的所有改动并清空列表，不可撤回。可在历史记录中退回之前的检查点。",
     revert_all: "全部撤回",
-    revert_all_hint: "撤回列表中的所有改动，你在这期间的修改也会一并撤回，可撤销。",
+    revert_all_hint: "撤回列表中的所有改动，可撤销。",
     revert_all_locked: "历史记录已锁定，解锁后才能撤回",
     approve_stale: "变更已更新，请重新审阅。本次未批准任何变更。",
     // In the toolbar; the full sentence is its title.
@@ -1628,10 +1628,6 @@ const zhCN: Resources = {
     structural_note_other: "另有 {{count}} 项拆分、链接和轨道调整，随区间一起批准或撤回",
     still_show: "显示",
     still_hide: "隐藏",
-    user_note_one: "你自己的 {{count}} 项改动无需审阅，全部撤回时会一并撤回",
-    user_note_other: "你自己的 {{count}} 项改动无需审阅，全部撤回时会一并撤回",
-    mine: "我",
-    mine_hint: "你自己的变更，无需批准",
     scope_source: "源本",
     scope_source_hint: "修改的是 Motif 源包文件，所有使用它的地方都会生效",
     scope_global: "全局",
@@ -1683,8 +1679,6 @@ const zhCN: Resources = {
       sound_later: "{{sound}}比画面晚 {{lag}}",
       sound_earlier: "{{sound}}比画面早 {{lag}}",
       sound: "声音",
-      includes_user: "含你的修改",
-      user: "你的修改",
       seconds: "{{value}} 秒",
     },
     kind_Layer: "片段",

@@ -41,8 +41,7 @@ interface MiniTimelineProps {
   /// Changed ranges on this composition (`useCompositionChangeRanges`; ADR
   /// 0169), painted as a second band along the strip's head — opposite the
   /// tack band, so the two never read as one: each range in its class hue, a
-  /// cut point (removed with no width now) as a mark hanging from the top, the
-  /// user's own ranges muted.
+  /// cut point (removed with no width now) as a mark hanging from the top.
   changes?: readonly ReviewRangeMark[];
   /// What a range says under the pointer (`useRangeMarkLabel`) — its class
   /// alone when absent.
@@ -99,14 +98,12 @@ function formatTickLabel(us: number): string {
 /// near two changed ranges paint as one block.
 const MINI = UI_METRICS.agent.miniTimeline;
 
-/// One painted block of the change band: ranges of one look (class, owner)
-/// close enough at this width to read as one, kept apart in the hover
+/// One painted block of the change band: ranges of one look close enough at this width to read as one, kept apart in the hover
 /// text.
 interface ChangeBlock {
   key: string;
   cls: ReviewRangeMark["cls"];
   cut: boolean;
-  user: boolean;
   seen: boolean;
   startUs: number;
   endUs: number;
@@ -123,11 +120,11 @@ function changeBlocks(marks: readonly ReviewRangeMark[], extentUs: number, width
   for (const m of [...marks].sort((a, b) => a.tStartUs - b.tStartUs)) {
     const seen = m.range.seen === true;
     const last = out.at(-1);
-    if (last && last.cls === m.cls && last.cut === m.cut && last.user === m.user && last.seen === seen && m.tStartUs - last.endUs <= mergeUs) {
+    if (last && last.cls === m.cls && last.cut === m.cut && last.seen === seen && m.tStartUs - last.endUs <= mergeUs) {
       last.endUs = Math.max(last.endUs, m.tEndUs);
       last.marks.push(m);
     } else {
-      out.push({ key: m.key, cls: m.cls, cut: m.cut, user: m.user, seen, startUs: m.tStartUs, endUs: m.tEndUs, marks: [m] });
+      out.push({ key: m.key, cls: m.cls, cut: m.cut, seen, startUs: m.tStartUs, endUs: m.tEndUs, marks: [m] });
     }
   }
   return out;
@@ -433,10 +430,9 @@ export function MiniTimeline({
               data-testid="mini-change"
               data-change-class={b.cls}
               data-cut={b.cut || undefined}
-              data-user={b.user || undefined}
               data-seen={b.seen || undefined}
               data-count={b.marks.length}
-              className={`mini-change mini-change-${b.cls}${b.cut ? " mini-change-cut" : ""}${b.user ? " mini-change-user" : ""}${changeMark(b)}`}
+              className={`mini-change mini-change-${b.cls}${b.cut ? " mini-change-cut" : ""}${changeMark(b)}`}
               // A cut point at the film's start hangs from its edge, not half off it.
               style={b.cut ? { left: `${left}%`, ...(b.startUs <= 0 ? { marginLeft: 0 } : {}) } : { left: `${left}%`, width: `${Math.max(0, span)}%` }}
             />

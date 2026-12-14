@@ -21,13 +21,13 @@ export interface RangeSpot {
 
 export interface RangeLayout {
   spots: RangeSpot[]
-  /** The agent's changes of other timelines, by composition. */
+  /** The changes of other timelines, by composition. */
   elsewhere: ChangeGroup[]
-  /** The agent's changes of this timeline (or of the project) that no range
+  /** The changes of this timeline (or of the project) that no range
    *  has as a cause and the user sees outside playback: the film plays the
    *  same for them here. */
   still: ChangeRow[]
-  /** How many of the agent's changes are only the structure an edit leaves
+  /** How many changes are only the structure an edit leaves
    *  (`Change.structural`): counted, not listed. */
   structural: number
 }
@@ -54,12 +54,10 @@ export function layoutRanges(ranges: readonly ChangedRange[], rows: readonly Cha
     }
     return { range, index: i + 1, rows: mine.map(id => rowOf.get(id)!), also }
   })
-  // The user's own changes need no review: listed only where a range they
-  // play in names them, never on their own.
-  const unplaced = rows.filter(r => !placed.has(r.change.id) && r.source === 'agent')
+  const unplaced = rows.filter(r => !placed.has(r.change.id))
   const rest = unplaced.filter(r => r.change.structural !== true)
   const here = (r: ChangeRow) => r.change.composition_id === null || r.change.composition_id === shownId
-  const elsewhere = groupChanges(rest.filter(r => !here(r)).map(r => r.change), [], null)
+  const elsewhere = groupChanges(rest.filter(r => !here(r)).map(r => r.change), null)
   return { spots, elsewhere, still: rest.filter(here), structural: unplaced.length - rest.length }
 }
 

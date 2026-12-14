@@ -57,8 +57,6 @@ export function rangeWords(r: ChangedRange, t: Translate): { head: string; notes
     notes.push(t(key, { offset: seconds(r.sync_offset_us, t) }))
   }
   else if (!named && (r.only === 'audio' || r.only === 'picture')) notes.push(t(`changes.range.only_${r.only}`, {}))
-  if (r.source === 'user') notes.push(t('changes.range.user', {}))
-  else if (r.includes_user) notes.push(t('changes.range.includes_user', {}))
   return { head, notes }
 }
 

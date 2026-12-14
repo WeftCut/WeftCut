@@ -1753,7 +1753,7 @@ const enUS = {
     retention: "Tacks last for this project opening only. They are never saved or exported.",
   },
   changes: {
-    subtitle: "What agents changed that you haven't approved yet",
+    subtitle: "Changes not approved yet, yours included",
     // The bar over the list: with no range focused, how many there are and
     // how long, and the way into them (review, a Group's way out to the
     // film); with one focused, its line, a stepper through its changes,
@@ -1811,7 +1811,7 @@ const enUS = {
     approve_all: "Approve all",
     approve_all_hint: "Approve every change in the list and clear it. This can't be undone; History can still take the project back to an earlier checkpoint.",
     revert_all: "Revert all",
-    revert_all_hint: "Revert every change in the list. Your own edits since go too. Undo brings them back.",
+    revert_all_hint: "Revert every change in the list. Undo brings them back.",
     revert_all_locked: "History is locked — unlock it to revert",
     approve_stale: "The changes were updated — review again. Nothing was approved.",
     // In the toolbar; the full sentence is its title.
@@ -1824,10 +1824,6 @@ const enUS = {
     structural_note_other: "Plus {{count}} splits, links and track changes, approved or reverted with the ranges",
     still_show: "Show",
     still_hide: "Hide",
-    user_note_one: "Your own {{count}} edit needs no review; Revert all reverts it too",
-    user_note_other: "Your own {{count}} edits need no review; Revert all reverts them too",
-    mine: "You",
-    mine_hint: "Your own change — it needs no approval",
     scope_source: "Source",
     scope_source_hint: "Edits the Motif package itself — applies wherever it is used",
     scope_global: "Global",
@@ -1880,8 +1876,6 @@ const enUS = {
       sound_later: "{{sound}} {{lag}} later than picture",
       sound_earlier: "{{sound}} {{lag}} earlier than picture",
       sound: "Sound",
-      includes_user: "includes your edits",
-      user: "your edit",
       seconds: "{{value}} s",
     },
     kind_Layer: "Clip",

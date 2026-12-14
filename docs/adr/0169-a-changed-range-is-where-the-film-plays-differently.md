@@ -62,12 +62,9 @@ relative timing.
   within the offset: the hole the rest closed up over. Adjacent pieces join
   only when they state the same sync. This qualifies a range the alignment
   already found; it changes neither the alignment nor the classes.
-- **Attribution is borrowed, never computed.** A range lists the entity
+- **A range's list is borrowed, never computed.** A range lists the entity
   changes that play in it (layers, transitions, role gains, a composition's
-  track order, and what a Group shows there); it is to review when any is
-  unreviewed, the user's own when all are (ADR 0115). The Review view lists
-  only the ranges to review, whole, and of the user's own changes those they
-  name (`reviewListing`), so a user edit elsewhere is nothing new to it. A
+  track order, and what a Group shows there), whoever made them (ADR 0197). A
   range with no entity change is a bug
   in one of the two comparisons and is logged, never skipped. Which of those
   changes make the range play differently is computed (ADR 0195): a listed

@@ -961,15 +961,16 @@ _Avoid_: review overlay, 叠加层 (Motifs use it), 审阅标记 / 变更标记 
 a marker)
 
 **Review baseline**:
-The project state the user last accepted, against which agent changes are
-reviewed. Owned by history; reset on open, advanced only by Approve. Not a
-listed checkpoint. UI word: review baseline / 审阅基线.
+The project state the user last accepted, against which changes are
+reviewed: the state just before the first agent commit since the last
+approval. Owned by history; reset on open, advanced only by Approve. Not a
+listed checkpoint. See ADR 0115, ADR 0197. UI word: review baseline / 审阅基线.
 _Avoid_: base checkpoint, snapshot (unqualified)
 
 **Unreviewed change**:
-One entity-level difference from the review baseline that an agent commit
-touched: added, removed or modified (新增 / 删除 / 修改). No causal inference
-between entities. UI word: Change / 变更. See ADR 0116.
+One entity-level difference from the review baseline, whoever made it:
+added, removed or modified (新增 / 删除 / 修改). No causal inference between
+entities. UI word: Change / 变更. See ADR 0116, ADR 0197.
 _Avoid_: diff entry, hunk, carried change; shifted / moved as classes
 
 **Changed range**:

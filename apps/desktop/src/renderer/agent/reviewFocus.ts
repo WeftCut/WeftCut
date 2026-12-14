@@ -102,7 +102,7 @@ export function resolveRange(seen: ChangedRange, ranges: readonly ChangedRange[]
 
 /** The ranges a range of `source` is among now: what the review bands of the
  *  timeline on screen paint — a selected call's while its highlight is up,
- *  else the Review view's (the user's own while its switch is on) — whichever
+ *  else the Review view's — whichever
  *  tab the panel shows. Null while that list is not fetched — it names
  *  nothing, so it drops nothing. */
 function rangeList(source: ChangeSource): readonly ChangedRange[] | null {

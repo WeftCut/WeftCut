@@ -272,7 +272,7 @@
     /* Ink on a solid --tack fill: a selected Review lane chip, a group chip's
        count. */
     --tack-foreground: #0b1f1c;
-    /* Review changes (ADR 0115): an unreviewed agent change on the editor
+    /* Review changes (ADR 0115): an unreviewed change on the editor
        timeline (clip edges, ghosts, the Group badge), the mini timeline's change
        band and the Changes tab's class badges. Added is green and modified amber
        as in every diff view; removed takes the error hue. Their own roles, not

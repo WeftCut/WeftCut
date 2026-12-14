@@ -122,16 +122,14 @@ export interface TackReview {
   t_end_us: number
   t_before_start_us: number
   t_before_end_us: number
-  /** What made it play differently (`rangeCauses`), unreviewed first. */
+  /** What made it play differently (`rangeCauses`). */
   changes: TackReviewChange[]
 }
-/** One change a tack's review range held: the entity it describes, its class,
- *  what it did as facts, and whether only the user made it (`user`) or an
- *  agent took part (`agent`). */
+/** One change a tack's review range held: the entity it describes, its class
+ *  and what it did as facts. */
 export interface TackReviewChange {
   id: EntityKey
   class: ChangeClass
-  source: 'agent' | 'user'
   details: ChangeDetail[]
   /** A removed entity's own name in the baseline, when it had one. */
   before_name?: string

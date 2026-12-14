@@ -19,7 +19,7 @@ vi.mock('../ipc', async (actual) => ({ ...(await actual<typeof import('../ipc')>
 const S = 1_000_000
 const R = (start: number, end: number, ids: EntityKey[] = ['Layer:x']): ChangedRange => ({
   composition_id: ROOT_ID, class: end > start ? 'modified' : 'removed', t_start_us: start, t_end_us: end,
-  before_start_us: start, before_end_us: end > start ? end : start + S, source: 'review', change_ids: ids,
+  before_start_us: start, before_end_us: end > start ? end : start + S, change_ids: ids,
 })
 // A stretch, a cut point, a stretch — in time order.
 const a = R(2 * S, 3 * S, ['Layer:a'])
@@ -71,7 +71,7 @@ describe('walking and playing on the open timeline', () => {
   }
   const view: ReviewView = {
     version: { session: 1, revision: 1, baseline_revision: 1 }, content_revision: 1, has_baseline: true,
-    unreviewed: [], user: [], user_count: 0, decorations: [], ranges: [b, a, cut],
+    unreviewed: [], decorations: [], ranges: [b, a, cut],
   }
   const focused = () => useReviewFocus.getState().focus
   beforeEach(() => {

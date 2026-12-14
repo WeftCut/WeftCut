@@ -1095,13 +1095,13 @@ describe('createTsActorHost — persistence-route integration', () => {
     host.start()
     try {
       await host.handleInvoke('project_new_workspace', publicationProject)
-      type View = { version: { session: number; revision: number; baseline_revision: number }; has_baseline: boolean; unreviewed: Array<{ id: string }>; user: Array<{ id: string }>; user_count: number }
+      type View = { version: { session: number; revision: number; baseline_revision: number }; has_baseline: boolean; unreviewed: Array<{ id: string }> }
       type Approved = { applied: boolean; view: View }
-      expect(await host.handleInvoke('review_view', {})).toMatchObject({ has_baseline: false, unreviewed: [], user: [] })
+      expect(await host.handleInvoke('review_view', {})).toMatchObject({ has_baseline: false, unreviewed: [] })
       expect(host.mcpCall('add_track', '{}', 'test-agent').ok).toBe(true)
       expect(host.mcpCall('add_track', '{}', 'test-agent').ok).toBe(true)
       await Promise.resolve()
-      // Attribution inside two commits: one coalesced notification.
+      // The first commit opens the review, the second changes nothing of the baseline: one notification.
       expect(sent.filter((s) => s.event === 'review:changed')).toHaveLength(1)
       const view = await host.handleInvoke('review_view', {}) as View
       expect(view).toMatchObject({ has_baseline: true, version: { ...host.publication().version } })
@@ -1111,7 +1111,7 @@ describe('createTsActorHost — persistence-route integration', () => {
       const historyBefore = host.actor.historyStatus()
       const { applied, view: approved } = await host.handleInvoke('review_approve_all', { version: view.version }) as Approved
       expect(applied).toBe(true)
-      expect(approved).toMatchObject({ unreviewed: [], user: [] })
+      expect(approved).toMatchObject({ unreviewed: [] })
       expect(approved.version.baseline_revision).toBeGreaterThan(view.version.baseline_revision)
       // Approval is not a project write: no publication, no history entry.
       expect(host.publication().version).toEqual(before)
@@ -1151,7 +1151,7 @@ describe('createTsActorHost — persistence-route integration', () => {
       const from_range = { t_start_us: r.t_start_us, t_end_us: r.t_end_us }
       const { tack_id } = await host.handleInvoke('agent_tacks_create', { composition_id: r.composition_id, t_us: r.t_start_us, end_t_us: r.t_end_us, text: 'Too red', from_range }) as { tack_id: string }
       const layerChange = r.change_ids.find((id) => id.startsWith('Layer:'))!
-      const kept = { class: 'added', t_start_us: r.t_start_us, t_end_us: r.t_end_us, changes: [{ id: layerChange, class: 'added', source: 'agent', details: [{ type: 'length' }] }] }
+      const kept = { class: 'added', t_start_us: r.t_start_us, t_end_us: r.t_end_us, changes: [{ id: layerChange, class: 'added', details: [{ type: 'length' }] }] }
       expect(host.agent.tacks.views().find((t) => t.id === tack_id)!.review).toMatchObject(kept)
       // Frozen: approving takes the range away, the tack still names it.
       await host.handleInvoke('review_approve_all', { version: (await host.handleInvoke('review_view', {}) as ReviewView).version })
@@ -1210,8 +1210,9 @@ describe('createTsActorHost — persistence-route integration', () => {
       // No version at all is no view the user acted on.
       expect(await host.handleInvoke('review_approve_all', {})).toMatchObject({ applied: false })
       expect(await host.handleInvoke('review_revert_all', {})).toMatchObject({ applied: false })
+      // A refused call leaves the baseline where it was.
       const fresh = await host.handleInvoke('review_view', {}) as View
-      expect(fresh.version.baseline_revision).toBe(seen.version.baseline_revision + 1)
+      expect(fresh.version.baseline_revision).toBe(seen.version.baseline_revision)
       // Against the current view it applies.
       const r = await host.handleInvoke('review_approve_all', { version: fresh.version }) as Approved
       expect(r).toMatchObject({ applied: true, view: { unreviewed: [] } })
@@ -1228,7 +1229,7 @@ describe('createTsActorHost — persistence-route integration', () => {
       type View = { version: unknown; content_revision: number; unreviewed: unknown[] }
       const held = await host.handleInvoke('review_view', {}) as View
       expect(await host.handleInvoke('review_view', { held_content: held.content_revision }))
-        .toEqual({ unchanged: true, version: held.version, content_revision: held.content_revision, has_baseline: true, user_count: 0 })
+        .toEqual({ unchanged: true, version: held.version, content_revision: held.content_revision, has_baseline: true })
       expect(host.mcpCall('add_track', '{}', 'test-agent').ok).toBe(true)
       const fresh = await host.handleInvoke('review_view', { held_content: held.content_revision }) as View
       expect(fresh.unreviewed).toHaveLength(2)
@@ -1238,7 +1239,7 @@ describe('createTsActorHost — persistence-route integration', () => {
     }
   })
 
-  it('review_view lists no user change a listed range does not name, and always counts them', async () => {
+  it('review_view lists the user\'s edit made after the agent began beside the agent\'s', async () => {
     const { deps } = makeInMemoryDeps()
     const host = createTsActorHost(deps)
     host.start()
@@ -1246,7 +1247,7 @@ describe('createTsActorHost — persistence-route integration', () => {
       await host.handleInvoke('project_new_workspace', publicationProject)
       expect(host.mcpCall('add_track', '{}', 'test-agent').ok).toBe(true)
       expect(host.actor.dispatch('add_track', {}).ok).toBe(true)
-      expect(await host.handleInvoke('review_view', {})).toMatchObject({ unreviewed: [{}], user: [], user_count: 1 })
+      expect(await host.handleInvoke('review_view', {})).toMatchObject({ unreviewed: [{}, {}] })
     } finally { host.stop() }
   })
 

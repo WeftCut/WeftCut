@@ -16,7 +16,7 @@ import { shownTimelineId } from '../state/compositionAnchorStore'
 import { playheadClockUs, rootUsOf } from '../state/playheadProjection'
 import { useProjectStore } from '../state/projectStore'
 import { playRootSpan, seekToClamped } from '../state/navigation'
-import { compositionChangeRanges, markRangeSeen, rangesShowUser, selectHighlight, useReview } from './reviewStore'
+import { compositionChangeRanges, markRangeSeen, selectHighlight, useReview } from './reviewStore'
 import { rangeKey, releaseFocus, selectRange, useReviewFocus } from './reviewFocus'
 import i18n from '../i18n'
 import type { CommandOutcome } from '../shortcuts/useShortcuts'
@@ -38,7 +38,7 @@ const byTime = (a: ChangedRange, b: ChangedRange) => a.t_start_us - b.t_start_us
  *  paint them, in time order. */
 export function walkableRanges(): ChangedRange[] {
   const s = useReview.getState()
-  const marks = compositionChangeRanges(selectHighlight(s).ranges, shownTimelineId(), rangesShowUser(s))
+  const marks = compositionChangeRanges(selectHighlight(s).ranges, shownTimelineId())
   return marks.map(m => m.range).sort(byTime)
 }
 

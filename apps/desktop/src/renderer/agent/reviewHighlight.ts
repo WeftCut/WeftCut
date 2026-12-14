@@ -94,8 +94,6 @@ export interface ReviewRangeMark {
   tEndUs: number
   /** A removal with no width now: drawn as a cut point. */
   cut: boolean
-  /** Only the user's own changes play in it. */
-  user: boolean
   range: ChangedRange
 }
 
@@ -103,7 +101,7 @@ export interface ReviewRangeMark {
 export function rangeMarks(ranges: readonly ChangedRange[]): ReviewRangeMark[] {
   return ranges.map((r, i) => ({
     key: `${r.composition_id}:${i}`, cls: r.class, compositionId: r.composition_id,
-    tStartUs: r.t_start_us, tEndUs: r.t_end_us, cut: r.t_end_us <= r.t_start_us, user: r.source === 'user', range: r,
+    tStartUs: r.t_start_us, tEndUs: r.t_end_us, cut: r.t_end_us <= r.t_start_us, range: r,
   }))
 }
 

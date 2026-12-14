@@ -1225,7 +1225,7 @@ proposal.
 ### Workflow / safety
 
 - `begin_agent_session { reason, lock?, force? }` — a batch the user agreed to:
-  one Pre-agent checkpoint, the review baseline pinned to it, one switch to the
+  one Pre-agent checkpoint, the review baseline pinned unless changes still await review, one switch to the
   agent view and, unless `lock: false`, the history lock with `reason` shown in
   place of undo. One active session per project. A repeat from the same
   connection returns it and changes the lock only when `lock` is passed, so a
@@ -1269,7 +1269,7 @@ messages after the opening, oldest first. A user tack opened from a changed
 range of Review carries `review` (ADR 0195): that range as it was then
 (`class`, `t_start_us`/`t_end_us`, and `t_before_start_us`/`t_before_end_us`
 where it was in the review baseline) and its `changes` — what made it play differently, each
-`{ id, class, source, details, before_name? }` with `id` an entity key such as
+`{ id, class, details, before_name? }` with `id` an entity key such as
 `Layer:<id>`. It is frozen at creation: it names the edit the user meant even
 after later edits move or undo it.
 
@@ -1520,8 +1520,9 @@ in its description (convention 5).
 After agent work the user reviews what differs from the state they last
 accepted (ADR 0115). The diff is pure: entities compared by identity, each its
 own added/removed/modified change, facts from the entity's own values, no
-inferred cause or carried moves (ADR 0116). A change is unreviewed when an
-Agent-sourced commit touched the entity since the baseline. The list is settled
+inferred cause or carried moves (ADR 0116). The baseline is the state just
+before the first agent commit since the last approval, and every difference
+from it is listed, the user's later edits with the agent's (ADR 0197). The list is settled
 as a whole — *Approve all* (moves the baseline, records nothing) or *Revert
 all* (a recorded restore to the baseline, under the history lock) — and both
 refuse when the view has moved on. Removed entities are drawn at their

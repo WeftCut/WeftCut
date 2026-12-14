@@ -17,7 +17,7 @@ framed only while it was focused, among rows of every other range.
 
 Three more gaps showed when the ranges were made the list's rows:
 
-- A range listed every entity playing in it (ADR 0169, "attribution is
+- A range listed every entity playing in it (ADR 0169, "a range's list is
   borrowed"). The left half of a clip split at a later cut plays the same in
   every range it crosses, yet was listed by each, so four ranges each named it
   and one cause read as four.
@@ -94,8 +94,7 @@ Three more gaps showed when the ranges were made the list's rows:
   split's pieces, a clip only displaced, links, tracks and a Group's
   composition added or removed; main marks them `Change.structural`), so a
   pause cleanup does not bury a rename under its pieces, and a timeline
-  with only such changes left gets no section; a line counting the user's
-  own changes no range names; the retention note. Lines,
+  with only such changes left gets no section; the retention note. Lines,
   not a group, so none reads as one more range. A structural change takes no
   focus and no cut mark and is not counted by a Group's line.
 - **The stat counts the ranges left to confirm.** The toolbar's `+ − ~`
@@ -173,8 +172,7 @@ Three more gaps showed when the ranges were made the list's rows:
 - **A tack opened from a range keeps the range's changes.** Tack on a range's
   heading opens the new-tack card over the range (a cut point: the cut). The tack
   it becomes keeps that range as it was then, and its causes as facts (entity
-  key, class, details, a removed one's name, and whether only the user made
-  it), on `project://tacks` as `review`. Main reads them from its own Review
+  key, class, details and a removed one's name), on `project://tacks` as `review`. Main reads them from its own Review
   state at creation, by the range's span; a range that changed meanwhile adds
   nothing and the tack is a plain one. The record never changes after: it is
   what the user meant, whatever happened since. A range's head counts the
@@ -186,7 +184,7 @@ Three more gaps showed when the ranges were made the list's rows:
   user writes about what they watched without naming it.
 - The Changes list is read the way review is done: watch a range, look at
   what made it, mark it, write about it, go to the next.
-- ADR 0169's "attribution is borrowed, never computed" holds for which
+- ADR 0169's "a range's list is borrowed, never computed" holds for which
   changes a range lists; which of them are causes is computed.
 - `same_ids` costs a second comparison over each range's pieces after the
   alignment. Ranges are few and short next to the timeline, and the slices

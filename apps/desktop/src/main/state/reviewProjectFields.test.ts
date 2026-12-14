@@ -39,7 +39,6 @@ describe('review outside compositions', () => {
     run('set_role_gain', { role: 'music', gain_db: 0 })
     run('update_role_flags', { role: 'music', patch: { muted: true, solo: true } })
     expect(actor.reviewState().unreviewed).toEqual([])
-    expect(actor.reviewState().user).toEqual([])
   })
 
   it('reports force-removed pool media as well as clips and retains their baseline names', () => {
@@ -66,6 +65,5 @@ describe('review outside compositions', () => {
     run('remove_media', { media: MEDIA, force: false })
     run('update_project_settings', { patch: { prefer_proxies: true } })
     expect(actor.reviewState().unreviewed).toEqual([])
-    expect(actor.reviewState().user).toEqual([])
   })
 })

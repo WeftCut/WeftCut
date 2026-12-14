@@ -184,11 +184,6 @@
   border-top: calc(7 * var(--ui-px)) solid var(--review-removed);
 }
 
-/* User-only ranges when an Activity call highlight includes them: never to
-   review, so stepped back to the muted ink. */
-.mini-change-user { background: var(--muted-foreground); opacity: 0.45; }
-
-.mini-change-cut.mini-change-user { background: transparent; border-top-color: var(--muted-foreground); }
 .mini-change[data-seen]:not(.mini-change-selected):not(.mini-change-hover) { opacity: 0.28; }
 
 /* The review focus on the strip (agent/reviewFocus.ts), as the editor
@@ -341,7 +336,6 @@
 }
 .ruler-range-added { --range-hue: var(--review-added); }
 .ruler-range-removed { --range-hue: var(--review-removed); }
-.ruler-range[data-user] { --range-hue: var(--muted-foreground); opacity: 0.6; }
 /* Confirmed ranges step back until hovered or focused so unconfirmed stretches
    stand out along the ruler. */
 .ruler-range[data-seen]:not([data-selected]):not([data-hovered]) { opacity: 0.32; }

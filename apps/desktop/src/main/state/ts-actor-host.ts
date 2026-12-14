@@ -26,7 +26,7 @@ import { SAVE_STATUS_EVENT, type SaveStatus } from '../../shared/save-status'
 import { PUBLICATION_BASE_ARG, type ProjectVersion, type ProjectPublication, type PublishedResult } from '../../shared/projectPublication'
 import { createPublicationAnswers } from './publicationAnswers'
 import { REVIEW_CHANGED_EVENT, type ReviewActivityArgs, type ReviewActivityView, type ReviewActionArgs, type ReviewActionResult, type ReviewChangedPayload, type ReviewSeenArgs, type ReviewVersion, type ReviewView, type ReviewViewArgs, type ReviewViewUnchanged } from '../../shared/review'
-import { markStructure, reviewListing } from './reviewRanges'
+import { markStructure } from './reviewRanges'
 import { runHybrid, type ComputeNapi, type HybridDeps } from './hybrids'
 import { recoverInterruptedImports } from './importRecovery'
 import { captureImportSession, createMediaImporter, untilAborted, type MediaImporter } from './mediaImport'
@@ -269,7 +269,7 @@ export interface TsActorHost {
   /** Full published view; reads during replacement retain the last settled view. */
   publication: () => ProjectPublication<ReturnType<typeof buildProjectSummary>>
   /** The Review view (ADR 0115) against the published project — what
-   *  `review_view` serves (`reviewListing`). Empty while no project is
+   *  `review_view` serves. Empty while no project is
    *  open. */
   reviewView: () => ReviewView
   /** Preserve the raw operation result and add a renderer-only view barrier. */
@@ -1099,18 +1099,17 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
     // Closing accepts unreviewed changes silently (ADR 0115): with no project
     // open there is nothing to review, though the actor still holds one.
     const content_revision = s.content_revision
-    if (publishedDir === null) return { version, content_revision, has_baseline: false, unreviewed: [], user: [], user_count: 0, decorations: [], ranges: [] }
-    const { ranges, user } = reviewListing(s.ranges, s.user)
-    return { version, content_revision, has_baseline: s.has_baseline, unreviewed: markStructure(s.unreviewed, s.ranges), user, user_count: s.user.length, decorations: s.decorations, ranges }
+    if (publishedDir === null) return { version, content_revision, has_baseline: false, unreviewed: [], decorations: [], ranges: [] }
+    return { version, content_revision, has_baseline: s.has_baseline, unreviewed: markStructure(s.unreviewed, s.ranges), decorations: s.decorations, ranges: s.ranges }
   }
 
   /** `review_view` for a caller holding the lists of content revision
    *  `held`: while they are still the current ones (and a project is open),
-   *  only the version and counts — the lists again otherwise. */
+   *  only the version — the lists again otherwise. */
   function reviewViewSince(held: unknown): ReviewView | ReviewViewUnchanged {
     const view = reviewView()
     if (publishedDir === null || held !== view.content_revision) return view
-    return { unchanged: true, version: view.version, content_revision: view.content_revision, has_baseline: view.has_baseline, user_count: view.user_count }
+    return { unchanged: true, version: view.version, content_revision: view.content_revision, has_baseline: view.has_baseline }
   }
 
   /** Is `held` — the version of the view the user acted on — still the
@@ -1133,7 +1132,7 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
   }
 
   // Baseline changes reach the renderer as one coalesced `review:changed` per
-  // microtask: attribution fires inside a commit and must not fan out into
+  // microtask: a review opens inside a commit and must not fan out into
   // several refetches.
   let reviewNotifyQueued = false
   let reviewRevision = 0

@@ -6,10 +6,10 @@ import { layoutRanges, tacksOver } from './rangeSpots'
 
 const S = 1_000_000
 const change = (id: EntityKey, composition_id: string | null = 'root'): ChangeRow =>
-  ({ change: { id, class: 'modified', composition_id, details: [], ranges: [] } as Change, source: 'agent' })
+  ({ change: { id, class: 'modified', composition_id, details: [], ranges: [] } as Change })
 const range = (s: number, e: number, change_ids: EntityKey[]): ChangedRange => ({
   composition_id: 'root', class: 'modified', t_start_us: s * S, t_end_us: e * S, before_start_us: s * S, before_end_us: e * S,
-  source: 'review', change_ids,
+  change_ids,
 })
 
 describe('layoutRanges', () => {

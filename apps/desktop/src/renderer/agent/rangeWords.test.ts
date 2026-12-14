@@ -8,7 +8,7 @@ const S = 1_000_000
 /** Echoes the key and its values, so a test reads what was asked for. */
 const t: Translate = (key, values) => `${key}${JSON.stringify(values)}`
 const at = (s: number, e: number): ChangedRange => ({
-  composition_id: 'root', class: 'modified', t_start_us: s, t_end_us: e, before_start_us: s, before_end_us: e, source: 'review', change_ids: [],
+  composition_id: 'root', class: 'modified', t_start_us: s, t_end_us: e, before_start_us: s, before_end_us: e, change_ids: [],
 })
 
 describe('rangesTotal', () => {

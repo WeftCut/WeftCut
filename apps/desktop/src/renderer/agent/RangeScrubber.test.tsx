@@ -12,7 +12,7 @@ import { RangeScrubber, formatScrubTime, scrubberWindow } from './RangeScrubber'
 const S = 1_000_000
 const span = (s: number, e: number, cls: ChangedRange['class'] = 'modified'): ChangedRange => ({
   composition_id: ROOT_ID, class: cls, t_start_us: s * S, t_end_us: e * S,
-  before_start_us: s * S, before_end_us: e * S, source: 'review', change_ids: ['Layer:a'],
+  before_start_us: s * S, before_end_us: e * S, change_ids: ['Layer:a'],
 })
 
 beforeEach(async () => {

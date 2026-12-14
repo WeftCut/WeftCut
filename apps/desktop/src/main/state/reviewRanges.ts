@@ -4,9 +4,8 @@
 // the changed ranges the review bands paint. Owns the in-order alignment of
 // both sides and the classification of what stays unmatched; what plays over a
 // stretch and whether two stretches play the same is the content signature's
-// (`contentSignature.ts`). Not the entity diff (`reviewDiff.ts`) and not
-// attribution: a range lists the entity changes playing in it and borrows
-// their list (ADR 0115).
+// (`contentSignature.ts`). Not the entity diff (`reviewDiff.ts`): a range
+// lists the entity changes playing in it.
 import type { Change, ChangeClass, ChangedRange, EntityKey } from '../../shared/review'
 import { entityKey, rangeCauses } from '../../shared/review'
 import type { AudioRole, Composition, Layer, MediaItem, Project, Transition } from './model'
@@ -477,18 +476,14 @@ function sameSync(a: ChangedRange, b: ChangedRange): boolean {
     && a.sync_between === b.sync_between && a.sync_bound === b.sync_bound && (a.only === 'sync') === (b.only === 'sync')
 }
 
-/** Which list each changed entity is on, and whether it plays: a
- *  composition counts only for a track reorder. */
-export interface ChangeLists { unreviewed: readonly Change[]; user: readonly Change[] }
-
-function listIndex(lists: ChangeLists): Map<EntityKey, 'review' | 'user'> {
-  const out = new Map<EntityKey, 'review' | 'user'>()
-  const add = (c: Change, source: 'review' | 'user') => {
-    if (c.id.startsWith('Composition:') && !c.details.some(d => d.type === 'aspect' && d.aspect === 'placement')) return
-    out.set(c.id, source)
+/** The changed entities a range may list: a composition counts only for a
+ *  track reorder. */
+function listable(changes: readonly Change[]): Set<EntityKey> {
+  const out = new Set<EntityKey>()
+  for (const c of changes) {
+    if (c.id.startsWith('Composition:') && !c.details.some(d => d.type === 'aspect' && d.aspect === 'placement')) continue
+    out.add(c.id)
   }
-  for (const c of lists.unreviewed) add(c, 'review')
-  for (const c of lists.user) add(c, 'user')
   return out
 }
 
@@ -512,12 +507,13 @@ function withHashesOf(p: Project, from: Project): Project {
 }
 
 /** The changed ranges of every composition of `current` against `baseline`,
- *  in composition then time order. */
-export function diffRanges(baseline: Project, current: Project, lists: ChangeLists): ChangedRange[] {
+ *  in composition then time order. `changes`: the entity diff of the same
+ *  two, whose changes the ranges list. */
+export function diffRanges(baseline: Project, current: Project, changes: readonly Change[]): ChangedRange[] {
   if (baseline === current) return []
   ;[baseline, current] = settleHashes(baseline, current)
   const A = projectSide(baseline), B = projectSide(current)
-  const index = listIndex(lists)
+  const index = listable(changes)
   // Project-wide layer lookup so `onlyOf` resolves inner Group layers too.
   const allLayersBefore = new Map<string, Layer>(), allLayersNow = new Map<string, Layer>()
   for (const c of Object.values(baseline.compositions)) for (const t of c.tracks) for (const l of t.layers) allLayersBefore.set(l.id, l)
@@ -554,8 +550,8 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
       for (const [i0, i1] of islands) emit(b, b1, i0, i1)
     }
     // A residual as long on both sides moved nothing inside it: each piece
-    // between slice edges is its own comparison, so a user's lift beside
-    // the agent's change stays the user's, and pieces alike join again.
+    // between slice edges is its own comparison, so a lift beside a recolour
+    // stays a removal, and pieces alike join again.
     const emit = (b: number, b1: number, c: number, c1: number) => {
       if (b1 - b <= 0 || b1 - b !== c1 - c) { const r = describe(b, b1, c, c1); if (r) out.push(r); return }
       const shift = c - b
@@ -567,7 +563,7 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
       for (let i = 0; i + 1 < at.length; i++) {
         const r = describe(at[i]! - shift, at[i + 1]! - shift, at[i]!, at[i + 1]!)
         if (r === null) { if (held) out.push(held); held = null; continue }
-        const adjacent = held !== null && held.class === r.class && held.source === r.source && held.gap === r.gap && held.t_end_us === r.t_start_us
+        const adjacent = held !== null && held.class === r.class && held.gap === r.gap && held.t_end_us === r.t_start_us
         // A piece judged sync-only from its own start is not, once its gone
         // content falls past the onset of the range it would join.
         const f = facts.get(r)
@@ -596,20 +592,14 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
       for (const k of was) if (!SHARED.test(k) || is.has(k)) keys.add(k)
       for (const k of is) if (!SHARED.test(k)) keys.add(k)
       if (ca && lenB > 0 && lenC > 0 && reorderedHere(ca, tla, b, b1, cb, tlb, c, c1)) keys.add(entityKey('Composition', cb.id))
-      const review: EntityKey[] = [], user: EntityKey[] = []
-      const sort = (from: Iterable<EntityKey>) => {
-        for (const k of from) {
-          const at = index.get(k)
-          if (!at) continue
-          ;(at === 'review' ? review : user).push(k)
-        }
-      }
-      sort(keys)
+      const ids: EntityKey[] = []
+      const list = (from: Iterable<EntityKey>) => { for (const k of from) if (index.has(k)) ids.push(k) }
+      list(keys)
       // Nothing plays in a gap: what changed its length is what moved an
       // edge — what follows it, as a gap closes or opens before the moved
       // content; else what precedes it, trimmed into it or out of it. Each
       // side's changed layers there, shared kinds aside.
-      if (review.length === 0 && user.length === 0 && !plays(tla, b, b1) && !plays(tlb, c, c1)) {
+      if (ids.length === 0 && !plays(tla, b, b1) && !plays(tlb, c, c1)) {
         const edge = (side: 'after' | 'before') => {
           const out = new Set<EntityKey>()
           const at = (S: Side, comp: Composition | undefined, tl: Timeline, t0: number, t1: number) => {
@@ -627,20 +617,20 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
           return [...out].filter(k => !SHARED.test(k) && index.has(k))
         }
         const after = edge('after')
-        sort(after.length > 0 ? after : edge('before'))
+        list(after.length > 0 ? after : edge('before'))
       }
       // A layer that plays the same through here makes nothing of it differ.
       // A cut point or a pure insertion has one side empty, so nothing in it
       // plays the same: every layer there is a cause, without a comparison.
       const here = lenB > 0 && lenC > 0 ? sameHere(A, tla, b, b1, B, tlb, c, c1) : null
-      const sameIds = here === null ? [] : [...review, ...user].filter(k => here.same.has(k))
+      const sameIds = here === null ? [] : ids.filter(k => here.same.has(k))
       const r = classify(tla, b, b1, tlb, c, c1)
       if (r === null) return null
       // Layers that moved apart make the stretch one fact about sync, read
       // before what each instant of it lost or gained.
       const sync = r.cls === 'modified' && ca ? syncFacts(A, ca, b, b1, B, cb, c, c1, entities) : null
       const cls = sync?.offset === undefined && here !== null && here.lost !== here.gained ? (here.lost ? 'removed' : 'added') : r.cls
-      if (review.length === 0 && user.length === 0 && !unattributedWarned) {
+      if (ids.length === 0 && !unattributedWarned) {
         // The signature and the entity diff disagree on what plays: a bug in
         // one of them, never a range the user may skip.
         unattributedWarned = true
@@ -648,10 +638,9 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
       }
       const range: ChangedRange = {
         composition_id: cb.id, class: cls, t_start_us: c, t_end_us: c1, before_start_us: b, before_end_us: b1,
-        source: review.length > 0 || user.length === 0 ? 'review' : 'user', change_ids: [...review, ...user],
+        change_ids: ids,
         ...(r.gap ? { gap: true as const } : {}),
       }
-      if (review.length > 0 && user.length > 0) range.includes_user = true
       if (sameIds.length > 0) range.same_ids = sameIds
       if (sync?.offset !== undefined) {
         range.sync_offset_us = sync.offset
@@ -698,11 +687,10 @@ function reorderedHere(ca: Composition, tla: Timeline, b0: number, b1: number, c
   return !trackOrderEqual(ca.tracks.map(t => t.id).filter(id => here.has(id)), cb.tracks.map(t => t.id).filter(id => here.has(id)))
 }
 
-/** Two adjacent ranges of one class, owner and sync (`sameSync`) as one. */
+/** Two adjacent ranges of one class and sync (`sameSync`) as one. */
 function joined(a: ChangedRange, b: ChangedRange): ChangedRange {
   const ids = [...new Set([...a.change_ids, ...b.change_ids])]
   const out: ChangedRange = { ...a, t_end_us: b.t_end_us, before_end_us: b.before_end_us, change_ids: ids }
-  if (a.includes_user || b.includes_user) out.includes_user = true
   if (a.only !== b.only) delete out.only
   // The same only where every part that lists it plays it the same.
   const cause = new Set([...a.change_ids.filter(k => !a.same_ids?.includes(k)), ...b.change_ids.filter(k => !b.same_ids?.includes(k))])
@@ -766,17 +754,6 @@ export function markStructure(changes: readonly Change[], ranges: readonly Chang
       && c.details.every(d => MOVES.has(d.type) || (d.type === 'aspect' && (d.aspect === 'placement' || d.aspect === 'timing'))))
     return only ? { ...c, structural: true } : c
   })
-}
-
-/** What the Review view lists of the user's own changes (ADR 0115): the
- *  ranges an agent's change plays in, whole — a user's change that plays
- *  there with it is listed there too — and of the user-only changes just
- *  those such a range names. A range only the user's edits make, and a
- *  user's change no listed range names, need no review; History has them. */
-export function reviewListing(ranges: readonly ChangedRange[], user: readonly Change[]): { ranges: ChangedRange[]; user: Change[] } {
-  const listed = ranges.filter(r => r.source === 'review')
-  const named = new Set<string>(listed.flatMap(r => r.change_ids))
-  return { ranges: listed, user: user.filter(c => named.has(c.id)) }
 }
 
 // ── Mapping an earlier alignment onto now ─────────────────────────────────────

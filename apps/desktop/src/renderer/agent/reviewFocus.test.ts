@@ -112,7 +112,7 @@ describe('buildFocusPaint', () => {
   })
 
   it('a hovered range outlines only the change whose badge named it', () => {
-    const r: ChangedRange = { composition_id: 'root', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, source: 'review', change_ids: ['Layer:a', 'Layer:b'] }
+    const r: ChangedRange = { composition_id: 'root', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, change_ids: ['Layer:a', 'Layer:b'] }
     const item = (step: EntityKey | null) => ({ kind: 'range' as const, source: 'review' as const, id: rangeKey(r), range: r, step })
     const heading = buildFocusPaint(null, item(null), [], of(changes))
     expect([[...heading.layers], heading.washes, heading.spotlit.size]).toEqual([[], [], 0])
@@ -135,7 +135,7 @@ describe('buildFocusPaint', () => {
 
 describe('useFocusPaint', () => {
   const view = (unreviewed: Change[], baseline = 1): ReviewView => ({
-    version: { session: 1, revision: 1, baseline_revision: baseline }, content_revision: 1, has_baseline: true, unreviewed, user: [], user_count: 0, decorations: [], ranges: [],
+    version: { session: 1, revision: 1, baseline_revision: baseline }, content_revision: 1, has_baseline: true, unreviewed, decorations: [], ranges: [],
   })
   beforeEach(() => {
     resetReviewForTests()
@@ -175,7 +175,7 @@ describe('the review focus rule: an item stays while its list shows it', () => {
     ({ workspace_id: workspace, revision, session: work, sessions: [work], activities: [], evicted: 0, lock_reason: null, checkpoints: [], tacks })
   const t = (id: string, patch: Partial<TackView> = {}) => tack({ id, session_id: 'session', ...patch })
   const view = (unreviewed: Change[], baseline = 1): ReviewView => ({
-    version: { session: 1, revision: 1, baseline_revision: baseline }, content_revision: 1, has_baseline: true, unreviewed, user: [], user_count: 0, decorations: [], ranges: [],
+    version: { session: 1, revision: 1, baseline_revision: baseline }, content_revision: 1, has_baseline: true, unreviewed, decorations: [], ranges: [],
   })
   const focus = () => useReviewFocus.getState().focus
   const hover = () => useReviewFocus.getState().hover
@@ -321,13 +321,13 @@ describe('hitBand', () => {
 
 describe('a changed range as the focus', () => {
   const R = (patch: Partial<ChangedRange> & Pick<ChangedRange, 'change_ids'>): ChangedRange => ({
-    composition_id: 'root', class: 'modified', t_start_us: S, t_end_us: 2 * S, before_start_us: S, before_end_us: 2 * S, source: 'review', ...patch,
+    composition_id: 'root', class: 'modified', t_start_us: S, t_end_us: 2 * S, before_start_us: S, before_end_us: 2 * S, ...patch,
   })
   const at = (id: EntityKey, start: number) => change({ id, ranges: [{ composition_id: 'root', track_id: 'v1', t_start_us: start, t_end_us: start + S }] })
   // Listed b, a, c by time; the range names a before b.
   const listed = [at('Layer:a', 2 * S), at('Layer:b', S), at('Layer:c', 6 * S)]
   const view = (ranges: ChangedRange[], revision: number, unreviewed: Change[] = listed): ReviewView => ({
-    version: { session: 1, revision, baseline_revision: 1 }, content_revision: revision, has_baseline: true, unreviewed, user: [], user_count: 0, decorations: [], ranges,
+    version: { session: 1, revision, baseline_revision: 1 }, content_revision: revision, has_baseline: true, unreviewed, decorations: [], ranges,
   })
   const pair = R({ change_ids: ['Layer:a', 'Layer:b'] })
   const focus = () => useReviewFocus.getState().focus
@@ -471,7 +471,7 @@ describe('a changed range as the focus', () => {
 
 describe('the ranges an item points at', () => {
   const R = (patch: Partial<ChangedRange> & Pick<ChangedRange, 'change_ids'>): ChangedRange => ({
-    composition_id: 'root', class: 'modified', t_start_us: S, t_end_us: 2 * S, before_start_us: S, before_end_us: 2 * S, source: 'review', ...patch,
+    composition_id: 'root', class: 'modified', t_start_us: S, t_end_us: 2 * S, before_start_us: S, before_end_us: 2 * S, ...patch,
   })
   // "a" is split further on: its left half plays here the same, "b" makes it differ.
   const passed = R({ change_ids: ['Layer:a', 'Layer:b'], same_ids: ['Layer:a'] })
@@ -511,7 +511,7 @@ describe('focusHiddenTrack', () => {
     expect(focusHiddenTrack(paint({ was: [{ trackId: 'hidden-3', compositionId: 'c', startUs: 0, endUs: 1 }] }), id => tracks[id], hidden)).toBe('hidden-3')
   })
   it('names none for a range as a whole or a tack, but the change stepped to in a range', () => {
-    const range = { composition_id: 'c', class: 'modified', t_start_us: 0, t_end_us: 1, before_start_us: 0, before_end_us: 1, source: 'review', change_ids: ['Layer:b'] } as ChangedRange
+    const range = { composition_id: 'c', class: 'modified', t_start_us: 0, t_end_us: 1, before_start_us: 0, before_end_us: 1, change_ids: ['Layer:b'] } as ChangedRange
     const layers = new Map([['b', 'change' as const]])
     expect(focusHiddenTrack(paint({ focus: { kind: 'range', source: 'review', id: 'r', range, step: null }, layers }), id => tracks[id], hidden)).toBeNull()
     expect(focusHiddenTrack(paint({ focus: { kind: 'tack', id: 't' }, layers }), id => tracks[id], hidden)).toBeNull()

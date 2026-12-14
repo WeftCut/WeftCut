@@ -2,10 +2,10 @@
 import type { Layer, MediaItem, Project, ProjectSettings, RoleMixSettings, Uuid } from './model'
 import { HISTORY_SUMMARY, createLayerFlattener, resolveEntityLabels, restoredCheckpointSummary, type EntityLabel } from './history-labels'
 import { diffProjects, groupDecorations, locateChanges } from './reviewDiff'
-import { diffRanges, placeRanges, reviewListing } from './reviewRanges'
-import { jsonEqual, touchedEntityKeys } from './reviewEntities'
+import { diffRanges, placeRanges } from './reviewRanges'
+import { jsonEqual } from './reviewEntities'
 import { ReviewSeen } from './reviewSeen'
-import type { Change, ChangedRange, EntityKey, GroupDecoration } from '../../shared/review'
+import type { Change, ChangedRange, GroupDecoration } from '../../shared/review'
 
 export type Actor = { kind: 'User' } | { kind: 'Agent'; client: string }
 export type EntityRef =
@@ -82,33 +82,34 @@ export interface HistoryStatus {
 
 const DEFAULT_CAP = 200
 
-/** The Review baseline (ADR 0115; spec Part B): the state the user last
- *  accepted — one whole snapshot, patched by every `*Everywhere` preference
- *  patch exactly like a checkpoint, but never listed, deleted or named.
- *  `agentTouched` holds every entity an Agent-sourced recorded commit touched
- *  since. */
+/** The Review baseline (ADR 0115, ADR 0197; spec Part B): the state the user
+ *  last accepted — one whole snapshot, patched by every `*Everywhere`
+ *  preference patch exactly like a checkpoint, but never listed, deleted or
+ *  named. `open`: an agent has committed since it was pinned. Until then
+ *  there is nothing to review and it follows the user's edits: the first
+ *  agent commit pins it at the state just before. Once open it holds, and
+ *  every difference from it is to review, whoever made it. */
 export interface ReviewBaseline {
   readonly base: Project
-  readonly agentTouched: ReadonlySet<EntityKey>
+  readonly open: boolean
 }
 /** `effects`: the op lineage `base` carries, so a revert to it reads its
  *  agent ops as reverted (effectStates), as a checkpoint restore does. */
-interface MutableBaseline { base: Project; effects: ReadonlySet<Uuid>; agentTouched: Set<EntityKey> }
+interface MutableBaseline { base: Project; effects: ReadonlySet<Uuid>; open: boolean }
 
-/** The baseline compared against `current()`: unreviewed changes (any key an
- *  agent touched) and user-only ones, plus Group decorations for both. */
+/** The baseline compared against `current()`: every entity that differs, the
+ *  Group decorations and the changed ranges. All empty until the baseline is
+ *  open. */
 export interface ReviewState {
   baseline_revision: number
   /** Moves whenever what the Review view lists does — the unreviewed list,
-   *  the decorations, whether there is a baseline, the listed ranges and
-   *  user changes (`reviewListing`) — and only then: a commit that changes
-   *  none of it keeps it. Only ever increases. */
+   *  the decorations, whether there is a baseline, the ranges — and only
+   *  then: a commit that changes none of it keeps it. Only ever increases. */
   content_revision: number
   has_baseline: boolean
   unreviewed: Change[]
-  user: Change[]
   decorations: GroupDecoration[]
-  /** Where the film plays differently (ADR 0169), both lists' ranges. */
+  /** Where the film plays differently (ADR 0169). */
   ranges: ChangedRange[]
 }
 
@@ -140,7 +141,7 @@ function runDiff(before: Project, after: Project): RunDiff {
   let run = byAfter.get(after)
   if (!run) {
     const changes = diffProjects(before, after)
-    byAfter.set(after, run = { changes, ranges: diffRanges(before, after, { unreviewed: changes, user: [] }) })
+    byAfter.set(after, run = { changes, ranges: diffRanges(before, after, changes) })
   }
   return run
 }
@@ -217,7 +218,7 @@ export class History {
   current(): Project { return this.snapshots[this.cursor].snapshot }
 
   record(entry: HistoryEntry, baseEffects = this.effectLineage.get(this.snapshots[this.cursor])): void {
-    this.attribute(this.snapshots[this.cursor].snapshot, entry)
+    this.openReview(this.snapshots[this.cursor].snapshot, entry)
     this.knownEffects.add(entry.op_id)
     if (this.knownEffects.size > 4000) this.knownEffects.delete(this.knownEffects.values().next().value!)
     const effects = new Set([...baseEffects ?? []].filter(id => this.knownEffects.has(id)))
@@ -333,21 +334,16 @@ export class History {
 
   // ── Review baseline (ADR 0115) ────────────────────────────────────────────
 
-  /** Attribution: an Agent-sourced recorded commit (a checkpoint restore an
-   *  agent performs included) adds every entity it touched to `agentTouched`,
-   *  initializing the baseline from its predecessor when there is none yet.
-   *  User commits add nothing — and remove nothing, so a user edit cannot
-   *  launder an agent change. Undo/redo record nothing and need nothing: values
-   *  are compared, so a change undone back to the baseline simply disappears. */
-  private attribute(predecessor: Project, entry: HistoryEntry): void {
-    if (entry.actor.kind !== 'Agent') return
-    let changed = false
-    if (this.review === null) { this.review = this.pinned(predecessor, this.effectLineage.get(this.snapshots[this.cursor])); changed = true }
-    const touched = this.review.agentTouched
-    for (const k of touchedEntityKeys(predecessor, entry.snapshot)) {
-      if (!touched.has(k)) { touched.add(k); changed = true }
-    }
-    if (changed) this.bumpReview()
+  /** The first Agent-sourced recorded commit since the baseline was pinned (a
+   *  checkpoint restore an agent performs included) opens the review: the
+   *  baseline is its predecessor, whatever the user edited before it, and
+   *  holds from here. Later commits, an agent's or the user's, change nothing
+   *  of it. Undo/redo record nothing and need nothing: values are compared,
+   *  so a change undone back to the baseline simply disappears. */
+  private openReview(predecessor: Project, entry: HistoryEntry): void {
+    if (entry.actor.kind !== 'Agent' || this.review?.open) return
+    this.review = { ...this.pinned(predecessor, this.effectLineage.get(this.snapshots[this.cursor])), open: true }
+    this.bumpReview()
   }
 
   private bumpReview(): void {
@@ -357,33 +353,33 @@ export class History {
   }
 
   /** One listener (the actor), told the new revision on every baseline change:
-   *  initialize, re-pin, approval, attribution, reset. Not on `*Everywhere`
+   *  initialize, re-pin, approval, opening, reset. Not on `*Everywhere`
    *  patches — those already broadcast, and the review memo keys on the
    *  patched snapshots' identity. */
   onReviewChange(cb: ((revision: number) => void) | null): void { this.reviewListener = cb }
   reviewBaseline(): ReviewBaseline | null { return this.review }
 
-  /** A fresh baseline at `base`: nothing touched since. */
+  /** A fresh baseline at `base`: no agent commit since. */
   private pinned(base: Project, effects: ReadonlySet<Uuid> | undefined): MutableBaseline {
-    return { base, effects: effects ?? new Set(), agentTouched: new Set() }
+    return { base, effects: effects ?? new Set(), open: false }
   }
 
-  /** Work session begin: initialize from the checkpoint `checkpointId` (the
-   *  session's `Pre-agent` one; the current state when absent or gone) when
-   *  there is no baseline; re-pin to it only when nothing is unreviewed,
-   *  otherwise keep accumulating. Returns whether the baseline now IS that
-   *  state. */
-  pinReviewBaseline(checkpointId?: Uuid): boolean {
-    if (this.review !== null && this.reviewState().unreviewed.length > 0) return false
-    const cp = checkpointId !== undefined ? this.checkpoints.get(checkpointId) : undefined
-    this.review = cp ? this.pinned(cp.snapshot, this.effectLineage.get(cp)) : this.pinned(this.current(), this.effectLineage.get(this.snapshots[this.cursor]))
+  /** Work session begin: the baseline is the current state, closed, unless an
+   *  open review still lists a difference, which keeps accumulating. An open
+   *  review with nothing left (all reverted or undone) closes here, so the
+   *  user's edits before the agent's next commit are not listed. Returns
+   *  whether the baseline now IS the current state. */
+  pinReviewBaseline(): boolean {
+    if (this.review?.open && this.reviewState().unreviewed.length > 0) return false
+    this.review = this.pinned(this.current(), this.effectLineage.get(this.snapshots[this.cursor]))
     this.bumpReview()
     return true
   }
 
-  /** Approve all: the baseline becomes the current state — the user's own
-   *  differences with the agent's. Records nothing and ignores the history
-   *  lock (approval changes no project state). No-op without a baseline. */
+  /** Approve all: the baseline becomes the current state and the review
+   *  closes until an agent commits again. Records nothing and ignores the
+   *  history lock (approval changes no project state). No-op without a
+   *  baseline. */
   approveAll(): void {
     if (this.review === null) return
     this.review = this.pinned(this.current(), this.effectLineage.get(this.snapshots[this.cursor]))
@@ -391,12 +387,13 @@ export class History {
   }
 
   /** Revert all: record the baseline as the current state — a checkpoint
-   *  restore to it, the user's own differences going with the agent's. The
-   *  baseline and what agents touched stay, so undoing the revert lists the
-   *  same changes again. Null (and nothing recorded) without a baseline. */
+   *  restore to it. The baseline stays and stays open, so undoing the revert
+   *  lists the same changes again. Null (and nothing recorded) unless a
+   *  review is open: a baseline no agent has committed since lists nothing
+   *  to revert. */
   revertToReviewBaseline(opId: Uuid, timestamp: string, actor: Actor): Project | null {
     const review = this.review
-    if (review === null) return null
+    if (review === null || !review.open) return null
     const s = HISTORY_SUMMARY.reviewRevert
     this.record({ op_id: opId, actor, timestamp, summary: s.text, label_key: s.key, affected: [], snapshot: review.base }, review.effects)
     return review.base
@@ -410,7 +407,11 @@ export class History {
     const current = this.current()
     if (review === null) {
       this.reviewMemo = null
-      return this.stamped({ baseline_revision: this.reviewRev, has_baseline: false, unreviewed: [], user: [], decorations: [], ranges: [] })
+      return this.stamped({ baseline_revision: this.reviewRev, has_baseline: false, unreviewed: [], decorations: [], ranges: [] })
+    }
+    if (!review.open) {
+      this.reviewMemo = null
+      return this.stamped({ baseline_revision: this.reviewRev, has_baseline: true, unreviewed: [], decorations: [], ranges: [] })
     }
     const m = this.reviewMemo
     const held = m !== null && m.rev === this.reviewRev && m.base === review.base && m.current === current
@@ -418,18 +419,15 @@ export class History {
     // A mark alone re-flags the ranges the diff already holds.
     const diff = held ? { ...m.state, ranges: m.ranges } : this.reviewDiff(review)
     const flagged = this.seen.flag(review.base, current, diff.ranges)
-    const state = this.stamped({ baseline_revision: this.reviewRev, has_baseline: true, unreviewed: diff.unreviewed, user: diff.user, decorations: diff.decorations, ranges: [...flagged] })
+    const state = this.stamped({ baseline_revision: this.reviewRev, has_baseline: true, unreviewed: diff.unreviewed, decorations: diff.decorations, ranges: [...flagged] })
     this.reviewMemo = { rev: this.reviewRev, base: review.base, current, ranges: diff.ranges, seen: this.seen.revision, state }
     return state
   }
 
-  private reviewDiff(review: MutableBaseline): Pick<ReviewState, 'unreviewed' | 'user' | 'decorations' | 'ranges'> {
+  private reviewDiff(review: MutableBaseline): Pick<ReviewState, 'unreviewed' | 'decorations' | 'ranges'> {
     const current = this.current()
-    const changes = diffProjects(review.base, current)
-    const unreviewed: Change[] = [], user: Change[] = []
-    for (const c of changes) (review.agentTouched.has(c.id) ? unreviewed : user).push(c)
-    const ranges = diffRanges(review.base, current, { unreviewed, user })
-    return { unreviewed, user, decorations: groupDecorations(changes, current), ranges }
+    const unreviewed = diffProjects(review.base, current)
+    return { unreviewed, decorations: groupDecorations(unreviewed, current), ranges: diffRanges(review.base, current, unreviewed) }
   }
 
   /** Mark the changed range of the current state at `r`'s place confirmed, or
@@ -452,10 +450,8 @@ export class History {
    *  (`diffProjects`), so comparing lists is mostly by reference. */
   private stamped(state: Omit<ReviewState, 'content_revision'>): ReviewState {
     const last = this.reviewLast
-    const listed = (s: Pick<ReviewState, 'ranges' | 'user'>) => reviewListing(s.ranges, s.user)
-    const was = last === null ? null : listed(last), now = listed(state)
-    const sameListed = was !== null && last!.has_baseline === state.has_baseline && sameChanges(last!.unreviewed, state.unreviewed)
-      && jsonEqual(last!.decorations, state.decorations) && sameChanges(was.user, now.user) && jsonEqual(was.ranges, now.ranges)
+    const sameListed = last !== null && last.has_baseline === state.has_baseline && sameChanges(last.unreviewed, state.unreviewed)
+      && jsonEqual(last.decorations, state.decorations) && jsonEqual(last.ranges, state.ranges)
     if (!sameListed) this.reviewContent += 1
     const out = { ...state, content_revision: this.reviewContent }
     this.reviewLast = out

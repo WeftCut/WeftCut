@@ -223,11 +223,9 @@ export interface ActorHandle {
   reviewState(): ReviewState
   /** The baseline revision, without computing the state. */
   reviewRevision(): number
-  /** Work session begin: pin the Review baseline to the session's `Pre-agent`
-   *  checkpoint (current state when `checkpointId` is absent or gone).
-   *  Initializes when there is none; re-pins only when nothing is unreviewed.
-   *  Returns whether the baseline was (re)pinned. */
-  pinReviewBaseline(checkpointId?: Uuid): boolean
+  /** Work session begin: pin the Review baseline at the current state unless
+   *  an open review still lists a difference. Returns whether it was pinned. */
+  pinReviewBaseline(): boolean
   /** Approval records nothing, emits no project change and ignores the
    *  history lock. */
   approveReviewAll(): void
@@ -769,7 +767,7 @@ export function createActor(opts: ActorOptions): ActorHandle {
     opts.assertWritable?.()
     const reason = revertBlockedBy()
     if (reason !== null) throw new CommandFailure({ error: 'HistoryLocked', reason }) // 0 ids
-    if (history.reviewBaseline() === null) throw new CommandFailure({ error: 'InvalidArgument', field: 'review', detail: 'no review baseline' }) // 0 ids
+    if (!history.reviewBaseline()?.open) throw new CommandFailure({ error: 'InvalidArgument', field: 'review', detail: 'no review baseline' }) // 0 ids
     const opId = idGen()
     const snap = history.revertToReviewBaseline(opId, clock(), who())!
     broadcastUnrecorded('Reverted unreviewed changes', snap, { kind: 'Coarse' }, opId, 'from_history')
@@ -2510,7 +2508,7 @@ export function createActor(opts: ActorOptions): ActorHandle {
     listCheckpoints,
     reviewState: () => history.reviewState(),
     reviewRevision: () => history.reviewRevision(),
-    pinReviewBaseline: (checkpointId) => history.pinReviewBaseline(checkpointId),
+    pinReviewBaseline: () => history.pinReviewBaseline(),
     approveReviewAll: () => history.approveAll(),
     markReviewSeen: (range, seen) => history.markReviewSeen(range, seen),
     revertReviewAll,

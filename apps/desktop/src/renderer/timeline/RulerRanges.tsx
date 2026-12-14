@@ -75,7 +75,6 @@ export function RulerRanges({
             data-testid="timeline-ruler-range"
             data-change-class={m.cls}
             data-cut={m.cut || undefined}
-            data-user={m.user || undefined}
             data-seen={m.range.seen || undefined}
             data-selected={selected || undefined}
             data-hovered={namesRange(hoverTarget, m.range) || undefined}

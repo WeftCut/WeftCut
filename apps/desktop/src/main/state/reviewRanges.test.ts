@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { produce } from 'immer'
-import { diffRanges, markStructure, placeRanges, reviewListing } from './reviewRanges'
+import { diffRanges, markStructure, placeRanges } from './reviewRanges'
 import { diffProjects } from './reviewDiff'
 import { blankProject, rootComposition, type AudioParams, type Layer, type MediaItem, type Project } from './model'
 import { seededGen } from './ids'
@@ -11,7 +11,7 @@ import { applyGroupsCreate } from './mutations/groups'
 import { applySplitLayer } from './mutations/split'
 import { applyRippleDeletePart } from './mutations/ripple'
 import { applyLinksCreate } from './mutations/links'
-import { rangeCauses, type Change, type ChangedRange } from '../../shared/review'
+import { rangeCauses, type ChangedRange } from '../../shared/review'
 import { TEXT_ANIM_US } from '../../shared/textAnimation'
 
 const VIDEO = '00000000-0000-0000-0000-0000000000aa'
@@ -60,11 +60,7 @@ const closeBed = (d: Project, s: ReturnType<typeof setup>, at: number, from: num
   rootComposition(d).tracks.find(t => t.id === s.music)!.layers.push({ ...bed, id: 'bed-tail', t_start_us: at, t_end_us: at + end - from, params: { ...params, src_in_us: from, src_out_us: end } })
 }
 
-/** Every change unreviewed, as after one agent edit. */
-const ranges = (before: Project, after: Project, user: (c: Change) => boolean = () => false): ChangedRange[] => {
-  const changes = diffProjects(before, after)
-  return diffRanges(before, after, { unreviewed: changes.filter(c => !user(c)), user: changes.filter(user) })
-}
+const ranges = (before: Project, after: Project): ChangedRange[] => diffRanges(before, after, diffProjects(before, after))
 const brief = (rs: readonly ChangedRange[]) => rs.map(r => [r.class, r.t_start_us / S, r.t_end_us / S, r.before_start_us / S, r.before_end_us / S])
 
 describe('diffRanges', () => {
@@ -320,17 +316,15 @@ describe('diffRanges', () => {
     expect(brief(ranges(s.p, after))).toEqual([['modified', 2, 3, 2, 4]])
   })
 
-  it('attributes a range to review when any unreviewed change plays in it, else to the user', () => {
+  it('names in each range the changes that play in it', () => {
     const s = setup()
     const after = produce(s.p, d => {
       (layer(d, s.a).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
       ;(layer(d, s.c).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
     })
-    const byUser = (c: Change) => c.id === `Layer:${s.c}`
-    const rs = ranges(s.p, after, byUser)
-    expect(rs.map(r => [r.t_start_us / S, r.source, r.change_ids])).toEqual([
-      [0, 'review', [`Layer:${s.a}`]],
-      [4, 'user', [`Layer:${s.c}`]],
+    expect(ranges(s.p, after).map(r => [r.t_start_us / S, r.change_ids])).toEqual([
+      [0, [`Layer:${s.a}`]],
+      [4, [`Layer:${s.c}`]],
     ])
   })
 
@@ -344,33 +338,13 @@ describe('diffRanges', () => {
     expect(brief(ranges(s.p, after))).toEqual([['added', 7, 8, 6, 6], ['added', 9, 10, 6, 6]])
   })
 
-  it('lists the ranges an agent change plays in, with the user changes they name; the user\'s other changes it only counts', () => {
-    const s = setup()
-    const after = produce(s.p, d => {
-      (layer(d, s.c).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
-      ;(layer(d, s.bed).params as AudioParams).gain_db = { mode: 'Static', value: -6 }
-      ;(layer(d, s.a).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
-    })
-    // The user's quieter music plays under all of it and their dimmed A at
-    // the head; only where the agent's dimmed C plays too is there something
-    // to review, and there the music is part of it.
-    const mine = (c: Change) => c.id === `Layer:${s.bed}` || c.id === `Layer:${s.a}`
-    const all = ranges(s.p, after, mine)
-    expect(all.filter(r => r.source === 'review').map(r => [r.t_start_us / S, r.t_end_us / S, r.change_ids, r.includes_user]))
-      .toEqual([[4, 6, [`Layer:${s.c}`, `Layer:${s.bed}`], true]])
-    const listed = reviewListing(all, diffProjects(s.p, after).filter(mine))
-    expect(listed.ranges.map(r => [r.t_start_us / S, r.t_end_us / S])).toEqual([[4, 6]])
-    expect(listed.user.map(c => c.id)).toEqual([`Layer:${s.bed}`])
-  })
-
-  it('keeps a user lift beside an agent change a range of its own', () => {
+  it('keeps a lift beside a changed stretch a range of its own', () => {
     const s = setupD()
     const after = produce(s.p, d => {
       (layer(d, s.c).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
       remove(d, s.d)
     })
-    const rs = ranges(s.p, after, c => c.id === `Layer:${s.d}`)
-    expect(rs.map(r => [r.class, r.t_start_us / S, r.t_end_us / S, r.source])).toEqual([['modified', 4, 6, 'review'], ['removed', 6, 8, 'user']])
+    expect(ranges(s.p, after).map(r => [r.class, r.t_start_us / S, r.t_end_us / S])).toEqual([['modified', 4, 6], ['removed', 6, 8]])
   })
 
   it('compares a Group by what it shows of its composition', () => {
@@ -584,7 +558,7 @@ describe('markStructure', () => {
       ;(layer(d, s.c).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
     })
     const changes = diffProjects(s.p, after)
-    const marked = markStructure(changes, diffRanges(s.p, after, { unreviewed: changes, user: [] }))
+    const marked = markStructure(changes, diffRanges(s.p, after, changes))
     const of = (prefix: string) => marked.filter(c => c.id.startsWith(prefix)).map(c => [c.id, c.structural ?? false])
     expect(of('Layer:').filter(([id]) => id !== `Layer:${s.a}` && id !== `Layer:${s.c}`).every(([, st]) => st)).toBe(true)
     expect(of(`Layer:${s.a}`)).toEqual([[`Layer:${s.a}`, false]])
@@ -608,7 +582,7 @@ describe('markStructure', () => {
       ;(layer(d, s.a).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
     })
     const changes = diffProjects(base, after)
-    const rs = diffRanges(base, after, { unreviewed: changes, user: [] })
+    const rs = diffRanges(base, after, changes)
     const marked = markStructure(changes, rs)
     const comp = marked.find(c => c.id.startsWith('Composition:'))!
     expect(comp.structural).toBeUndefined()

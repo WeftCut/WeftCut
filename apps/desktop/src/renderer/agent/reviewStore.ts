@@ -1,6 +1,6 @@
 // The renderer's copy of the Review view (spec `.scratch/agent-review/spec.md`
-// Part B; ADR 0115): unreviewed changes, the user's own, and the Group layers
-// containing either. Main computes it lazily, so the renderer reads it only
+// Part B; ADR 0115): unreviewed changes and the Group layers containing
+// them. Main computes it lazily, so the renderer reads it only
 // while a review surface is mounted — the Changes tab, the editor timeline with
 // the Changes switch on, the agent view's mini timeline, the notification center's
 // review row.
@@ -80,11 +80,10 @@ export function isNewerReviewView(next: ReviewView['version'], held: ReviewView[
   return next.revision > held.revision || next.baseline_revision > held.baseline_revision
 }
 
-/** The changes the Changes tab can list: the unreviewed ones, and the
- *  user's own that a listed range names — what a review focus can name. */
+const NO_LISTED: readonly Change[] = []
+/** The changes the Changes tab can list — what a review focus can name. */
 export function listedChanges(s: Pick<ReviewState, 'view'>): readonly Change[] {
-  if (s.view === null) return []
-  return s.view.user.length > 0 ? [...s.view.unreviewed, ...s.view.user] : s.view.unreviewed
+  return s.view?.unreviewed ?? NO_LISTED
 }
 
 const sameVersion = (a: ReviewVersion, b: ReviewVersion): boolean =>
@@ -107,7 +106,7 @@ export const useReview = create<ReviewState>((set, get) => ({
   applyUnchanged: (next) => {
     const held = get().view
     if (held === null || held.version.session !== next.version.session || held.content_revision !== next.content_revision) return false
-    if (isNewerReviewView(next.version, held.version)) set({ view: { ...held, version: next.version, has_baseline: next.has_baseline, user_count: next.user_count } })
+    if (isNewerReviewView(next.version, held.version)) set({ view: { ...held, version: next.version, has_baseline: next.has_baseline } })
     return true
   },
 }))
@@ -359,27 +358,20 @@ export function useTrackReviewCuts(trackId: string, spotlit: ReadonlySet<string>
   }, [shown, spotlit, cuts, trackId])
 }
 
-/** Changed ranges on one composition as the review bands paint them: the
- *  user's own only within a selected call's (the Review view lists none).
- *  The one reading the bands and the range walk share. */
-export function compositionChangeRanges(
-  ranges: readonly ReviewRangeMark[], compositionId: string | null, showUser: boolean,
-): readonly ReviewRangeMark[] {
+/** Changed ranges on one composition as the review bands paint them: the one
+ *  reading the bands and the range walk share. */
+export function compositionChangeRanges(ranges: readonly ReviewRangeMark[], compositionId: string | null): readonly ReviewRangeMark[] {
   if (compositionId === null || ranges.length === 0) return NO_RANGES
-  const mine = ranges.filter(r => r.compositionId === compositionId && (showUser || !r.user))
+  const mine = ranges.filter(r => r.compositionId === compositionId)
   return mine.length === 0 ? NO_RANGES : mine
 }
-
-/** Whether the user's own ranges are on the bands: a selected call's are. */
-export const rangesShowUser = (s: Pick<ReviewState, 'activity'>): boolean => s.activity?.status === 'ready'
 
 /** Changed ranges on one composition — the review bands. Not gated by the
  *  Changes switch: the agent view has none, and the editor's ruler applies it
  *  itself, past the focused range (`RulerRanges`). */
 export function useCompositionChangeRanges(compositionId: string | null): readonly ReviewRangeMark[] {
   const ranges = useReview(s => selectHighlight(s).ranges)
-  const showUser = useReview(rangesShowUser)
-  return useMemo(() => compositionChangeRanges(ranges, compositionId, showUser), [ranges, compositionId, showUser])
+  return useMemo(() => compositionChangeRanges(ranges, compositionId), [ranges, compositionId])
 }
 
 // ── Approve all / revert all ──────────────────────────────────────────────────

@@ -46,8 +46,7 @@ const rangeHover = (range: ChangedRange, step: EntityKey | null): ReviewItem =>
  *  The list is settled as a whole, never row by row: Approve all makes the
  *  current state the baseline, Revert all restores the baseline as one
  *  undoable commit (as a checkpoint restore does, so not under the history
- *  lock). Both compare whole states, so both take the user's own differences
- *  with the agent's.
+ *  lock). Both compare whole states: every listed change, whoever made it.
  *
  *  Nothing here seeks except play, the neighbour walk, local scrubbing, and
  *  Locate. */
@@ -68,9 +67,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   const unreviewed = view?.unreviewed ?? []
   const shownId = useShownTimelineId()
   const rootId = summary?.root_id ?? null
-  // The user's own changes come only where a range names them (main's
-  // listing), and the layout lists them only under such a range.
-  const rows = useMemo(() => (view ? groupChanges(view.unreviewed, view.user, rootId).flatMap(g => g.rows) : []), [view, rootId])
+  const rows = useMemo(() => (view ? groupChanges(view.unreviewed, rootId).flatMap(g => g.rows) : []), [view, rootId])
   const allRanges = useMemo(() => view?.ranges ?? [], [view])
   const obligations = useMemo(() => reviewObligationRanges(allRanges, rootId), [allRanges, rootId])
   const ranges = useMemo(() => allRanges.filter(r => r.composition_id === shownId), [allRanges, shownId])
@@ -187,9 +184,9 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   const tr = t as unknown as Translate
   const fps = shownId === null ? null : words.fps(shownId)
   const row = (r: ChangeRow, spot: RangeSpot | null, still = false) => {
-    const { change: c, source } = r
+    const c = r.change
     const when = changePlace(c, words)
-    const reason = source === 'agent' ? sessionReason(c, reasons) : null
+    const reason = sessionReason(c, reasons)
     const locatable = editor && canLocate({ kind: 'change', change: c })
     const focused = selected === c.id
     const weight = changeWeight(c, weights)
@@ -200,9 +197,9 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     const scope = isSharedChange(c.id) ? (changeKind(c) === 'Motif' ? 'source' : 'global') : null
     const others = layout.spots.filter(s => also.includes(s.index))
       .map(s => ({ index: s.index, range: s.range, at: fps ? formatTimecode(s.range.t_start_us, fps.num, fps.den) : rangeLine(s.range, tr) }))
-    return <article key={`${spot?.index ?? 'x'}-${source}-${c.id}`} data-change-id={c.id} data-source={source} data-selected={focused ? 'true' : undefined}
+    return <article key={`${spot?.index ?? 'x'}-${c.id}`} data-change-id={c.id} data-selected={focused ? 'true' : undefined}
       data-review-weight={weight ?? undefined} data-in-range={spot !== null || undefined}
-      className={`agent-change class-${c.class} source-${source}`}
+      className={`agent-change class-${c.class}`}
       onMouseEnter={hoverRow} onMouseLeave={() => setReviewHover(null)}>
       <div className="agent-tack-row">
         <button type="button" className="agent-tack-main agent-change-main" aria-pressed={focused}
@@ -216,7 +213,6 @@ export function ChangesTab({ editor }: { editor: boolean }) {
             {reason && <small className="agent-change-from">{t('changes.from_session', { reason })}</small>}</span>
         </button>
         {scope !== null && <AppTooltip label={t(`changes.scope_${scope}_hint`)} render={<span className="agent-change-scope" />}>{t(`changes.scope_${scope}`)}</AppTooltip>}
-        {source === 'user' && <AppTooltip label={t('changes.mine_hint')} render={<span className="agent-change-mine" />}>{t('changes.mine')}</AppTooltip>}
         {editor ? <AppTooltip label={t('changes.locate')}><button type="button" aria-label={t('changes.locate')} disabled={!locatable}
           onClick={() => locate({ kind: 'change', change: c })}><AppIcon icon={SquareArrowOutUpRight} size="body" /></button></AppTooltip>
           : <JumpButton item={{ kind: 'change', change: c }} onJump={() => setReviewFocus({ kind: 'change', source: 'review', id: c.id })} />}
@@ -300,17 +296,13 @@ export function ChangesTab({ editor }: { editor: boolean }) {
     </section>
   }
 
-  const userCount = view?.user_count ?? 0
   const empty = !view ? 'changes.loading' : !view.has_baseline ? 'changes.no_baseline' : 'changes.empty'
   const toolbar = stale || unreviewed.length > 0
   const anything = rows.length > 0
-  /** The user's own changes need no review, so they are only counted, below
-   *  the list: what Revert all would take back with the agent's. */
-  const userNote = userCount > 0 && <p className="agent-changes-end-note agent-changes-user-note">{t('changes.user_note', { count: userCount })}</p>
   const section = (key: string, title: string, list: ChangeRow[], hint?: string) => list.length > 0 &&
     <section key={key} className="agent-work-group agent-change-group">
       <AppTooltip label={hint ?? null} render={<h3 className="agent-change-group-heading" />}><span>{title}</span>
-        <small>{t('changes.group_count', { count: list.filter(r => r.source === 'agent').length })}</small></AppTooltip>
+        <small>{t('changes.group_count', { count: list.length })}</small></AppTooltip>
       {list.map(x => row(x, null))}
     </section>
   return <AppTooltipGroup><div className="agent-tacks agent-changes" role="tabpanel" aria-label={t('agent_panel.tab_changes')}>
@@ -367,9 +359,8 @@ export function ChangesTab({ editor }: { editor: boolean }) {
         .filter(g => g.compositionId === null || !otherTimelines.some(o => o.compositionId === g.compositionId))
         .map(g => section(`in-${g.compositionId ?? 'project'}`, heading(g.compositionId), g.rows))}
       {/* The list's end: what it leaves out, each a line rather than a group
-          beside the ranges — the agent's changes that play the same (shown
-          on asking, nothing in them to watch), the user's own (only
-          counted) — then how long the list lasts. */}
+          beside the ranges — the changes that play the same (shown on
+          asking, nothing in them to watch) — then how long the list lasts. */}
       {anything && <div className="agent-changes-end">
         {layout.still.length > 0 && <p className="agent-changes-end-note">
           <span>{t('changes.still_note', { count: layout.still.length })}</span>{' · '}
@@ -378,7 +369,6 @@ export function ChangesTab({ editor }: { editor: boolean }) {
         </p>}
         {stillShown && <div className="agent-change-still">{layout.still.map(x => row(x, null, true))}</div>}
         {layout.structural > 0 && <p className="agent-changes-end-note">{t('changes.structural_note', { count: layout.structural })}</p>}
-        {userNote}
         <p className="agent-retention-note agent-list-footnote">{t('changes.retention')}</p>
       </div>}
     </div>

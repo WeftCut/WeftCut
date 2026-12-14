@@ -50,7 +50,7 @@ const change = (patch: Partial<Change> & Pick<Change, 'id'>): Change => ({
   class: "added", details: [], composition_id: ROOT_ID, ranges: [], ...patch,
 });
 const view: ReviewView = {
-  version: { session: 1, revision: 1, baseline_revision: 1 }, content_revision: 1, has_baseline: true, user: [], user_count: 0,
+  version: { session: 1, revision: 1, baseline_revision: 1 }, content_revision: 1, has_baseline: true,
   unreviewed: [
     change({ id: "Layer:added" }),
     change({ id: "Layer:edited", class: "modified" }),
@@ -155,7 +155,7 @@ describe("Review clip decorations", () => {
   describe("a mark is as loud as the film difference it plays in", () => {
     const range = (ids: string[], patch: Partial<ChangedRange> = {}): ChangedRange => ({
       composition_id: ROOT_ID, class: "modified", t_start_us: 0, t_end_us: 5 * S, before_start_us: 0, before_end_us: 5 * S,
-      source: "review", change_ids: ids as ChangedRange["change_ids"], ...patch,
+      change_ids: ids as ChangedRange["change_ids"], ...patch,
     });
     // "shifted" slid with a ripple: the range over its stretch names others.
     const weighed: ReviewView = { ...view, version: { ...view.version, revision: 2 }, ranges: [
@@ -395,8 +395,8 @@ describe("Changed ranges on the ruler", () => {
   const ranged: ReviewView = {
     ...view, version: { ...view.version, revision: 3 }, content_revision: 3,
     ranges: [
-      { composition_id: ROOT_ID, class: "modified", t_start_us: S, t_end_us: 2 * S, before_start_us: S, before_end_us: 2 * S, source: "review", change_ids: ["Layer:edited"] },
-      { composition_id: ROOT_ID, class: "removed", t_start_us: 3 * S, t_end_us: 3 * S, before_start_us: 3 * S, before_end_us: 4 * S, source: "review", change_ids: ["Layer:gone"] },
+      { composition_id: ROOT_ID, class: "modified", t_start_us: S, t_end_us: 2 * S, before_start_us: S, before_end_us: 2 * S, change_ids: ["Layer:edited"] },
+      { composition_id: ROOT_ID, class: "removed", t_start_us: 3 * S, t_end_us: 3 * S, before_start_us: 3 * S, before_end_us: 4 * S, change_ids: ["Layer:gone"] },
     ],
   };
   beforeEach(() => {
@@ -458,7 +458,7 @@ describe("Changed ranges on the ruler", () => {
     // made by "moved".
     const at = (start: number, patch: Partial<ChangedRange>): ChangedRange => ({
       composition_id: ROOT_ID, class: "modified", t_start_us: start, t_end_us: start + S, before_start_us: start, before_end_us: start + S,
-      source: "review", change_ids: ["Layer:edited"], ...patch,
+      change_ids: ["Layer:edited"], ...patch,
     });
     const [first, middle, last] = [at(S, {}), at(3 * S, { change_ids: ["Layer:edited", "Layer:moved"], same_ids: ["Layer:edited"] }), at(5 * S, {})];
     useReview.getState().apply({ ...ranged, version: { ...ranged.version, revision: 4 }, content_revision: 4, ranges: [first!, middle!, last!] });
