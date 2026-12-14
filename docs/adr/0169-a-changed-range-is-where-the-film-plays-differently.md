@@ -38,9 +38,15 @@ relative timing.
   displacement. Times compare exactly in µs.
 - **What stays unmatched between two matches is a changed range**, classified
   by its sides: `removed` where nothing plays now (a cut point when it has no
-  width), `added` where nothing played, `added` or `removed` also where every
-  entity change playing in it is of that class (a lift over a music bed), else
-  `modified`. Silence lengthened or shortened is a `gap` range. Where nothing
+  width), `added` where nothing played. Where both sides play, each side's
+  layers are paired with what plays the same on the other, one to one and by
+  what plays, never by which layer plays it: `removed` when only the baseline
+  has layers left unpaired (a lift over a music bed, a clip's tail trimmed off
+  over one), `added` when only the current side has, else `modified`. A
+  stretch whose layers moved apart (below) stays `modified`. An entity
+  change's own class never decides: a trim is a modified clip and a removed
+  second of picture, and a razor split leaves a range's class and edges as
+  they were. Silence lengthened or shortened is a `gap` range. Where nothing
   played, each stretch that plays now is its own addition. A cut point is the
   comparison's result — where baseline content stops matching — not a seam
   inferred from neighbours, which ADR 0116 still forbids in the entity diff.

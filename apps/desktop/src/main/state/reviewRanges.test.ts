@@ -637,6 +637,73 @@ describe('placeRanges', () => {
   })
 })
 
+describe('diffRanges classes a range by what its two sides play', () => {
+  /** `setup` with a white title card over [3,5) s on a track of its own. */
+  function setupTitle() {
+    const s = setup()
+    const titles = applyAddTrack(s.p, s.ids, 'Titles')
+    const title = applyAddLayer(s.p, s.ids, titles, colorParams({ r: 255, g: 255, b: 255, a: 255 }, 64, 64), 3 * S, 5 * S)
+    return { ...s, titles, title }
+  }
+  const classes = (rs: readonly ChangedRange[]) => rs.map(r => [r.class, r.t_start_us / S, r.t_end_us / S])
+
+  it('reads a tail trimmed off over a music bed as a removal, as a lift of the whole clip is', () => {
+    const s = setup()
+    const lifted = produce(s.p, d => { remove(d, s.b) })
+    const trimmed = produce(s.p, d => { const b = layer(d, s.b); b.t_end_us = 3 * S; (b.params as { src_out_us: number }).src_out_us = 11 * S })
+    expect(classes(ranges(s.p, lifted))).toEqual([['removed', 2, 4]])
+    expect(classes(ranges(s.p, trimmed))).toEqual([['removed', 3, 4]])
+  })
+
+  it('reads a clip drawn out into a hole in the picture as an addition, as a new clip there is', () => {
+    const s = setup()
+    const holed = produce(s.p, d => { remove(d, s.b) })
+    const drawn = produce(holed, d => { const a = layer(d, s.a); a.t_end_us = 3 * S; (a.params as { src_out_us: number }).src_out_us = 3 * S })
+    expect(classes(ranges(holed, drawn))).toEqual([['added', 2, 3]])
+  })
+
+  it('reads a moved title as an addition where it plays now and a removal where it played', () => {
+    const s = setupTitle()
+    const moved = produce(s.p, d => { shift(d, s.title, -2.5 * S) })
+    expect(classes(ranges(s.p, moved))).toEqual([['added', 0.5, 2.5], ['removed', 3, 5]])
+  })
+
+  it('leaves the ranges as they were when a clip in one is razor split: the halves play what the clip did', () => {
+    const s = setupTitle()
+    const moved = produce(s.p, d => { shift(d, s.title, -2.5 * S) })
+    const split = produce(moved, d => { applySplitLayer(d, s.ids, s.title, 1.5 * S, false) })
+    expect(brief(ranges(s.p, split))).toEqual(brief(ranges(s.p, moved)))
+  })
+
+  it('makes a copy laid over its original the cause of its range, whatever is split beside it', () => {
+    const s = setupTitle()
+    let copy = ''
+    const doubled = produce(s.p, d => {
+      const over = applyAddTrack(d, s.ids, 'Titles 2')
+      copy = applyAddLayer(d, s.ids, over, structuredClone(layer(s.p, s.title).params), 3 * S, 5 * S)
+    })
+    const [r] = ranges(s.p, doubled)
+    expect(brief([r!])).toEqual([['added', 3, 5, 3, 5]])
+    expect(rangeCauses(r!)).toEqual([`Layer:${copy}`])
+    expect(r!.same_ids ?? []).not.toContain(`Layer:${copy}`)
+    // C, split under the copy, plays the same: no cause, and the range stands.
+    const split = produce(doubled, d => { applySplitLayer(d, s.ids, s.c, 5 * S, false) })
+    const [after] = ranges(s.p, split)
+    expect(brief([after!])).toEqual([['added', 3, 5, 3, 5]])
+    expect(rangeCauses(after!)).toEqual([`Layer:${copy}`])
+  })
+
+  it('keeps a stretch whose layers moved apart one modified range, though its end lost its picture', () => {
+    const s = setup()
+    // The picture closes up over A; the bed stays, so its last 2 s play alone.
+    const after = produce(s.p, d => { remove(d, s.a); shift(d, s.b, -2 * S); shift(d, s.c, -2 * S) })
+    const [r, ...rest] = ranges(s.p, after)
+    expect(rest).toEqual([])
+    expect(brief([r!])).toEqual([['modified', 0, 6, 0, 6]])
+    expect(r!.sync_offset_us).toBe(2 * S)
+  })
+})
+
 describe('diffRanges same_ids', () => {
   it('names the layers that play the same in a range, apart from its causes', () => {
     const s = setup()

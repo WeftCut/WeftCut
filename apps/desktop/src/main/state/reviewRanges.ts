@@ -224,33 +224,53 @@ function entitiesIn(S: Side, c: Composition, t0: number, t1: number, out: Set<En
   }
 }
 
-/** The layers playing in a range that play the same there on both sides
- *  (`ChangedRange.same_ids`): aligned from the range's start or from its end,
- *  piece by piece, by the comparison the alignment itself uses, recursing into
- *  Groups (`CompositionRef`) that play on both sides. A layer that differs in
- *  any piece, or plays where the other side has nothing aligned to it, is a
- *  cause of the range; the rest only play through it — the left half of a clip
- *  split further on is listed by every range the clip plays in, and is a cause
- *  of none but the one holding the cut. */
+/** What a range's two sides hold against each other, layer by layer. */
+interface Compared {
+  /** The layers playing in the range that play the same there on both sides
+   *  (`ChangedRange.same_ids`). */
+  same: Set<EntityKey>
+  /** Something the baseline plays there has no twin now. */
+  lost: boolean
+  /** Something that plays there now has no twin in the baseline. */
+  gained: boolean
+}
+
+/** A range's two sides compared (`Compared`): aligned from the range's start
+ *  or from its end, piece by piece, by the comparison the alignment itself
+ *  uses, recursing into Groups (`CompositionRef`) that play on both sides. A
+ *  layer that differs in any piece, or plays where the other side has nothing
+ *  aligned to it, is a cause of the range; the rest only play through it — the
+ *  left half of a clip split further on is listed by every range the clip
+ *  plays in, and is a cause of none but the one holding the cut. A twin is
+ *  found by what plays, never by which layer plays it, so a razor split
+ *  changes nothing here. */
 function sameHere(
   A: Side, tla: Timeline, b: number, b1: number,
   B: Side, tlb: Timeline, c: number, c1: number,
-  depth = 0, seen = new Set<string>(), cause = new Set<string>(),
-): Set<EntityKey> {
+  depth = 0, seen = new Set<string>(), cause = new Set<string>(), sides = { lost: false, gained: false },
+): Compared {
   const shifts = [...new Set([c - b, c1 - b1])]
-  // Whether `x` (on `X`, over [t0, t1) inside one slice) has a twin on the
-  // other side `Y` at some aligned time. `fwd`: X is the baseline.
-  const twinned = (X: Side, x: Item, t0: number, t1: number, Y: Side, tly: Timeline, y0: number, y1: number, fwd: boolean) => shifts.some(s0 => {
+  // Whether `x` (on `X`, over [t0, t1) of its slice `own`) has a twin on the
+  // other side `Y` at some aligned time. `fwd`: X is the baseline. Twins pair
+  // one to one: of several layers playing the same thing at once, as many
+  // have a twin as the other side plays, so a copy laid over its original is
+  // not hidden by it.
+  const twinned = (X: Side, own: Slice, x: Item, t0: number, t1: number, Y: Side, tly: Timeline, y0: number, y1: number, fwd: boolean) => shifts.some(s0 => {
     const s = fwd ? s0 : -s0
     if (t0 + s < y0 || t1 + s > y1 || t1 + s > tly.end) return false
+    const alike = own.items.filter(o => o !== x && o.key === x.key)
     for (let i = firstEndingAfter(tly, t0 + s); i < tly.slices.length && tly.slices[i]!.start < t1 + s; i++) {
       const sl = tly.slices[i]!
       const p0 = Math.max(t0 + s, sl.start), p1 = Math.min(t1 + s, sl.end)
       if (p1 <= p0) continue
-      const ok = sl.items.some(y => fwd
-        ? sameStart(X, x, p0 - s, Y, y, p0) && sameRest(X, x, p0 - s, Y, y, p0, p1 - p0, 0)
-        : sameStart(Y, y, p0, X, x, p0 - s) && sameRest(Y, y, p0, X, x, p0 - s, p1 - p0, 0))
-      if (!ok) return false
+      const d = p1 - p0
+      const twins = sl.items.filter(y => fwd
+        ? sameStart(X, x, p0 - s, Y, y, p0) && sameRest(X, x, p0 - s, Y, y, p0, d, 0)
+        : sameStart(Y, y, p0, X, x, p0 - s) && sameRest(Y, y, p0, X, x, p0 - s, d, 0)).length
+      if (twins === 0) return false
+      if (alike.length === 0) continue
+      const copies = 1 + alike.filter(o => sameStart(X, x, p0 - s, X, o, p0 - s) && sameRest(X, x, p0 - s, X, o, p0 - s, d, 0)).length
+      if (twins < copies) return false
     }
     return true
   })
@@ -279,8 +299,11 @@ function sameHere(
       if (t1 <= t0) continue
       for (const x of sl.items) {
         seen.add(x.layer.id)
-        if (!cause.has(x.layer.id) && !twinned(X, x, t0, t1, Y, tly, y0, y1, fwd)) cause.add(x.layer.id)
-        if (x.layer.params.kind !== 'CompositionRef' || depth >= MAX_NESTING) continue
+        // A side already known to differ asks no more of a layer already a cause.
+        const side = fwd ? 'lost' : 'gained'
+        const alone = (!cause.has(x.layer.id) || !sides[side]) && !twinned(X, sl, x, t0, t1, Y, tly, y0, y1, fwd)
+        if (alone) cause.add(x.layer.id)
+        if (x.layer.params.kind !== 'CompositionRef' || depth >= MAX_NESTING) { if (alone) sides[side] = true; continue }
         const compId = x.layer.params.composition
         const innerX = X.p.compositions[compId], innerY = Y.p.compositions[compId]
         const ix0 = instantAt(x.layer, t0).src_us, ix1 = instantAt(x.layer, t1).src_us
@@ -297,21 +320,22 @@ function sameHere(
             const iy0 = instantAt(y.layer, t0 + s).src_us, iy1 = instantAt(y.layer, t1 + s).src_us
             if (iy1 <= iy0) continue
             paired = true
-            if (fwd) sameHere(X, timelineOf(X.p, innerX), ix0, ix1, Y, timelineOf(Y.p, innerY), iy0, iy1, depth + 1, seen, cause)
-            else sameHere(Y, timelineOf(Y.p, innerY), iy0, iy1, X, timelineOf(X.p, innerX), ix0, ix1, depth + 1, seen, cause)
+            if (fwd) sameHere(X, timelineOf(X.p, innerX), ix0, ix1, Y, timelineOf(Y.p, innerY), iy0, iy1, depth + 1, seen, cause, sides)
+            else sameHere(Y, timelineOf(Y.p, innerY), iy0, iy1, X, timelineOf(X.p, innerX), ix0, ix1, depth + 1, seen, cause, sides)
             break
           }
         }
-        if (!paired) markInnerCause(X, innerX, ix0, ix1, depth + 1)
+        // A Group on both sides lost or gained what its inside did; one with
+        // no Group to pair with is itself what the side lost or gained.
+        if (!paired) { sides[side] = true; markInnerCause(X, innerX, ix0, ix1, depth + 1) }
       }
     }
   }
   walk(A, tla, b, b1, B, tlb, c, c1, true)
   walk(B, tlb, c, c1, A, tla, b, b1, false)
-  if (depth > 0) return new Set()
-  const out = new Set<EntityKey>()
-  for (const id of seen) if (!cause.has(id)) out.add(entityKey('Layer', id))
-  return out
+  const same = new Set<EntityKey>()
+  if (depth === 0) for (const id of seen) if (!cause.has(id)) same.add(entityKey('Layer', id))
+  return { same, ...sides }
 }
 
 // ── Sync ──────────────────────────────────────────────────────────────────────
@@ -457,12 +481,11 @@ function sameSync(a: ChangedRange, b: ChangedRange): boolean {
  *  composition counts only for a track reorder. */
 export interface ChangeLists { unreviewed: readonly Change[]; user: readonly Change[] }
 
-interface Listed { source: 'review' | 'user'; cls: ChangeClass }
-function listIndex(lists: ChangeLists): Map<EntityKey, Listed> {
-  const out = new Map<EntityKey, Listed>()
+function listIndex(lists: ChangeLists): Map<EntityKey, 'review' | 'user'> {
+  const out = new Map<EntityKey, 'review' | 'user'>()
   const add = (c: Change, source: 'review' | 'user') => {
     if (c.id.startsWith('Composition:') && !c.details.some(d => d.type === 'aspect' && d.aspect === 'placement')) return
-    out.set(c.id, { source, cls: c.class })
+    out.set(c.id, source)
   }
   for (const c of lists.unreviewed) add(c, 'review')
   for (const c of lists.user) add(c, 'user')
@@ -578,7 +601,7 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
         for (const k of from) {
           const at = index.get(k)
           if (!at) continue
-          ;(at.source === 'review' ? review : user).push(k)
+          ;(at === 'review' ? review : user).push(k)
         }
       }
       sort(keys)
@@ -606,17 +629,17 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
         const after = edge('after')
         sort(after.length > 0 ? after : edge('before'))
       }
-      // A layer that plays the same through here makes nothing of it differ:
-      // the range reads as its causes do — a title laid over a clip trimmed
-      // elsewhere is an addition. Every change counts when none is a cause.
+      // A layer that plays the same through here makes nothing of it differ.
       // A cut point or a pure insertion has one side empty, so nothing in it
       // plays the same: every layer there is a cause, without a comparison.
-      const same = lenB > 0 && lenC > 0 ? sameHere(A, tla, b, b1, B, tlb, c, c1) : null
-      const sameIds = same === null ? [] : [...review, ...user].filter(k => same.has(k))
-      const causes = [...review, ...user].filter(k => !sameIds.includes(k))
-      const classes = new Set<ChangeClass>((causes.length > 0 ? causes : [...review, ...user]).map(k => index.get(k)!.cls))
-      const r = classify(tla, b, b1, tlb, c, c1, classes)
+      const here = lenB > 0 && lenC > 0 ? sameHere(A, tla, b, b1, B, tlb, c, c1) : null
+      const sameIds = here === null ? [] : [...review, ...user].filter(k => here.same.has(k))
+      const r = classify(tla, b, b1, tlb, c, c1)
       if (r === null) return null
+      // Layers that moved apart make the stretch one fact about sync, read
+      // before what each instant of it lost or gained.
+      const sync = r.cls === 'modified' && ca ? syncFacts(A, ca, b, b1, B, cb, c, c1, entities) : null
+      const cls = sync?.offset === undefined && here !== null && here.lost !== here.gained ? (here.lost ? 'removed' : 'added') : r.cls
       if (review.length === 0 && user.length === 0 && !unattributedWarned) {
         // The signature and the entity diff disagree on what plays: a bug in
         // one of them, never a range the user may skip.
@@ -624,22 +647,19 @@ export function diffRanges(baseline: Project, current: Project, lists: ChangeLis
         console.warn('[review] a changed range has no entity change', cb.id, b, b1, c, c1)
       }
       const range: ChangedRange = {
-        composition_id: cb.id, class: r.cls, t_start_us: c, t_end_us: c1, before_start_us: b, before_end_us: b1,
+        composition_id: cb.id, class: cls, t_start_us: c, t_end_us: c1, before_start_us: b, before_end_us: b1,
         source: review.length > 0 || user.length === 0 ? 'review' : 'user', change_ids: [...review, ...user],
         ...(r.gap ? { gap: true as const } : {}),
       }
       if (review.length > 0 && user.length > 0) range.includes_user = true
       if (sameIds.length > 0) range.same_ids = sameIds
-      if (r.cls === 'modified' && ca) {
-        const f = syncFacts(A, ca, b, b1, B, cb, c, c1, entities)
-        if (f.offset !== undefined) {
-          range.sync_offset_us = f.offset
-          if (f.lag !== undefined) range.sound_lag_us = f.lag
-          if (f.role !== undefined) range.sound_role = f.role
-          if (f.between !== undefined) range.sync_between = f.between
-          if (f.bound) range.sync_bound = true
-          if (f.same && goneAtOnset(f, b)) { range.only = 'sync'; facts.set(range, f) }
-        }
+      if (sync?.offset !== undefined) {
+        range.sync_offset_us = sync.offset
+        if (sync.lag !== undefined) range.sound_lag_us = sync.lag
+        if (sync.role !== undefined) range.sound_role = sync.role
+        if (sync.between !== undefined) range.sync_between = sync.between
+        if (sync.bound) range.sync_bound = true
+        if (sync.same && goneAtOnset(sync, b)) { range.only = 'sync'; facts.set(range, sync) }
       }
       // A gap plays neither: only its length changed.
       if (range.sync_offset_us === undefined && !range.gap) {
@@ -693,11 +713,11 @@ function joined(a: ChangedRange, b: ChangedRange): ChangedRange {
 }
 
 /** A residual stretch, `[b0, b1)` on the baseline and `[c0, c1)` now, as a
- *  changed range — null when nothing about it changed (an equal gap).
- *  `classes`: the classes of the entity changes playing in it. A stretch
- *  only removals play in lost something and gained nothing, though a music
- *  bed under a lifted clip still plays there. */
-function classify(tla: Timeline, b0: number, b1: number, tlb: Timeline, c0: number, c1: number, classes: ReadonlySet<ChangeClass>): { cls: ChangeClass; gap?: true } | null {
+ *  changed range by which side plays anything — null when nothing about it
+ *  changed (an equal gap). Where both sides play, what the stretch lost or
+ *  gained decides between the classes (`Compared`): a music bed still plays
+ *  under a lifted clip, and the stretch lost its picture all the same. */
+function classify(tla: Timeline, b0: number, b1: number, tlb: Timeline, c0: number, c1: number): { cls: ChangeClass; gap?: true } | null {
   const lenB = b1 - b0, lenC = c1 - c0
   const hasB = lenB > 0 && plays(tla, b0, b1), hasC = lenC > 0 && plays(tlb, c0, c1)
   if (!hasB && !hasC) {
@@ -707,7 +727,6 @@ function classify(tla: Timeline, b0: number, b1: number, tlb: Timeline, c0: numb
   }
   if (!hasC) return { cls: 'removed' }
   if (!hasB) return { cls: 'added' }
-  if (classes.size === 1 && !classes.has('modified')) return { cls: [...classes][0]! }
   return { cls: 'modified' }
 }
 

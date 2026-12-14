@@ -52,9 +52,10 @@ Three more gaps showed when the ranges were made the list's rows:
   (`ChangedRange.same_ids`), compared piece by piece with the comparison the
   alignment uses, aligned from the range's start or from its end. The causes
   are the range's own changes less those (`rangeCauses`); they are its rows,
-  what a step walks, what the range outlines, and what its class reads (a
-  title laid over a clip trimmed elsewhere is an addition, green, not a
-  modification). A range keeps its own
+  what a step walks and what the range outlines. The same comparison classes
+  the range (ADR 0169): a title laid over a clip trimmed elsewhere is an
+  addition, green, not a modification. Twins pair one to one, so a copy laid
+  over its original is a cause of its range. A range keeps its own
   changes when every one plays the same (a range made by a shared kind alone).
   The rest go unmentioned there: each is listed where it does make playback
   differ (or among the changes that play the same), and the range outlines only its

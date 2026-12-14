@@ -111,4 +111,18 @@ describe('confirmed marks', () => {
     ok(a.dispatch('ripple_delete_layers', { layers: [first] }, AGENT))
     expect(seen(a)).toEqual([[2, 2]])
   })
+
+  it('keeps a mark when a clip in the range is razor split', () => {
+    const gen = seededGen()
+    const a = createActor({ initial: blankProject(gen, 'seen-split'), idGen: gen, clock: () => '<TS>' })
+    const [tA, tB] = root(a.snapshot()).tracks.map((t) => t.id)
+    color(a, tA!, 0, 6 * S, undefined, 100)
+    const title = color(a, tB!, 4 * S, 6 * S, undefined, 200)
+    // The agent moves the title: it plays at [1,3) s now and no more at [4,6).
+    ok(a.dispatch('move_layer', { layer: title, to_track: tB!, t_start_us: 1 * S, escape_link: false }, AGENT))
+    expect(ranges(a).map(r => [r.class, r.t_start_us / S, r.t_end_us / S])).toEqual([['added', 1, 3], ['removed', 4, 6]])
+    expect(a.markReviewSeen(at(a, 1), true)).toBe(true)
+    ok(a.dispatch('split_layer', { layer: title, at_t_us: 2 * S, escape_link: false }, AGENT))
+    expect(seen(a)).toEqual([[1, 3]])
+  })
 })
