@@ -10,7 +10,7 @@ import { root } from './__tests__/fixtures/project'
 import { PBT_RUNS, PBT_SEED } from './__tests__/pbt/harness'
 import { diffProjects, locateChanges, groupDecorations } from './reviewDiff'
 import { mediaLabel } from './summary'
-import { entityKey, touchedEntityKeys } from './reviewEntities'
+import { entityKey } from './reviewEntities'
 import { changeKind, parseEntityKey, type Change, type ChangeDetail, type EntityKey } from '../../shared/review'
 
 const S = 1_000_000
@@ -344,12 +344,10 @@ describe('diffProjects — track order', () => {
     const after = a.snapshot()
     const c = only(diffProjects(before, after))
     expect(c).toMatchObject({ class: 'modified', id: entityKey('Composition', before.root_id), details: [{ type: 'aspect', aspect: 'placement' }], ranges: [] })
-    expect([...touchedEntityKeys(before, after)]).toEqual([entityKey('Composition', before.root_id)])
     const mid = a.snapshot()
     const t = ok(a.dispatch('add_track', {})) as Uuid
     const added = diffProjects(mid, a.snapshot())
     expect(added.map((x) => [x.class, x.id])).toEqual([['added', entityKey('Track', t)]])
-    expect([...touchedEntityKeys(mid, a.snapshot())]).toEqual([entityKey('Track', t)])
   })
 })
 
@@ -364,7 +362,6 @@ describe('diffProjects — exclusions', () => {
     const after = a.snapshot()
     expect(after).not.toBe(before)
     expect(diffProjects(before, after)).toEqual([])
-    expect(touchedEntityKeys(before, after).size).toBe(0)
   })
 
   it('track height and the transient/removable bookkeeping are not compared', () => {
@@ -373,7 +370,6 @@ describe('diffProjects — exclusions', () => {
     const r = root(p)
     const q: Project = { ...p, compositions: { ...p.compositions, [r.id]: { ...r, duration_us: 99 * S, tracks: r.tracks.map((t) => ({ ...t, height_px: 200, transient: true })) } } }
     expect(diffProjects(p, q)).toEqual([])
-    expect(touchedEntityKeys(p, q).size).toBe(0)
   })
 })
 
@@ -455,18 +451,6 @@ describe('diffProjects — compositions and Groups', () => {
   })
 })
 
-describe('touchedEntityKeys', () => {
-  it('is empty for one snapshot and names exactly the edited entity', () => {
-    const { a, tA, tB } = setup()
-    const x = color(a, tA, 0, S)
-    color(a, tB, 0, S)
-    const before = a.snapshot()
-    expect(touchedEntityKeys(before, before).size).toBe(0)
-    ok(a.dispatch('update_layer', { layer: x, patch: { label: 'x' } }))
-    expect([...touchedEntityKeys(before, a.snapshot())]).toEqual([L(x)])
-  })
-})
-
 // ── Properties ───────────────────────────────────────────────────────────────
 
 type Op =
@@ -536,17 +520,13 @@ describe('diffProjects — properties', () => {
     }), { seed: PBT_SEED, numRuns: Math.min(PBT_RUNS, 100) })
   })
 
-  it('an edit followed by undo yields no changes, and touched keys agree with the diff', () => {
+  it('an edit followed by undo yields no changes', () => {
     fc.assert(fc.property(fc.array(opArb, { maxLength: 12 }), opArb, (prefix, op) => {
       const { a } = setup()
       for (const o of prefix) apply(a, o)
       const before = a.snapshot()
       const len = a.historyStatus().len
       apply(a, op)
-      const after = a.snapshot()
-      const diffKeys = new Set(diffProjects(before, after).map((c) => c.id))
-      const touched = touchedEntityKeys(before, after)
-      if (diffKeys.size !== touched.size || [...diffKeys].some((k) => !touched.has(k))) return false
       if (a.historyStatus().len > len) ok(a.dispatch('undo', {}))
       // Value equality, not identity: compare against a deep copy of the start.
       return diffProjects(structuredClone(before), a.snapshot()).length === 0

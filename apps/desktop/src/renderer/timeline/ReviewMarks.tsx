@@ -29,12 +29,13 @@ import { changeLine, formatSeconds, framedWords } from "../agent/changeWords";
 import { getCommand } from "../commands/registry";
 import { uiPixels, useUiScale } from "../settings/layoutTheme";
 import { UI_METRICS } from "../settings/uiMetrics";
-import { layerSliceRect } from "./geometry";
+import { layerSliceRect, RULER_HEIGHT_PX, timeMarkBoxPx, timeMarkLeftPx } from "./geometry";
+import { useDevicePixelRatio } from "./hooks/useDprVersion";
 
-/// The Review overlay's marks on the editor timeline (ADR 0115). Each is an
-/// absolutely positioned, `pointer-events: none` paint layer inside a box that
-/// already exists — the clip block or the track lane — so turning the overlay
-/// on or off moves nothing, sizes nothing and catches no press: every click,
+/// The review marks on the editor timeline (ADR 0115). Each is an absolutely
+/// positioned, `pointer-events: none` paint layer inside a box that already
+/// exists — the clip block or the track lane — so the Changes switch turning
+/// them on or off moves nothing, sizes nothing and catches no press: every click,
 /// drag, trim and context menu still lands on the clip or lane under it.
 ///
 /// What they paint comes from `reviewStore`'s highlight reads, the seam a
@@ -49,9 +50,10 @@ import { layerSliceRect } from "./geometry";
 /// film difference its change plays in (`ReviewWeight`, `.review-clip-mark`).
 export function ReviewClipMarkLayer({ layerId }: { layerId: string }) {
   const { t } = useTranslation();
-  const mark = useLayerReviewMark(layerId);
-  const weight = useLayerReviewWeight(layerId);
   const focus = useLayerFocusMark(layerId);
+  // Its change focused, its mark paints with the Changes switch off too.
+  const mark = useLayerReviewMark(layerId, focus === "change");
+  const weight = useLayerReviewWeight(layerId, focus === "change");
   // While a change or range is focused every clip it does not name dims
   // (`ReviewFocusExit` ends it).
   const dim = useReviewMarksRecede() && focus !== "change";
@@ -97,8 +99,9 @@ export function ReviewClipMarkLayer({ layerId }: { layerId: string }) {
 /// nothing of a publication from here.
 export function useLayerReviewTitle(layerId: string | null): string | null {
   const { t } = useTranslation();
-  const change = useLayerReviewChange(layerId);
-  const weight = useLayerReviewWeight(layerId);
+  const focused = useLayerFocusMark(layerId ?? "") === "change";
+  const change = useLayerReviewChange(layerId, focused);
+  const weight = useLayerReviewWeight(layerId, focused);
   const words = useChangeWords({ active: change !== null });
   return useMemo(() => {
     if (change === null || change.class === "removed") return null;
@@ -172,7 +175,7 @@ export function ReviewGhosts({
   fpsNum: number;
   fpsDen: number;
 }) {
-  const ghosts = useTrackReviewGhosts(trackId);
+  const ghosts = useTrackReviewGhosts(trackId, useSpotlitChanges());
   const focus = useGhostFocus();
   const words = useChangeWords({ active: false });
   if (ghosts.length === 0) return null;
@@ -236,16 +239,21 @@ export function ReviewGhosts({
   );
 }
 
-/// The review focus's time range, washed across one lane: a translucent band
-/// for a range, a thin line for a point. The lane renders it FIRST, so it lies
-/// over the lane's own background and under everything the lane draws — gap,
-/// ghosts, clips. Paint only: no pointer events, no box of its own in the
-/// flow, so the focus moving never reflows or re-hits anything. The tack hue
-/// for a tack, the neutral review-focus hue for a change or a changed range
-/// (fainter as the context of a change stepped to inside it); a removal's
-/// baseline footprint hatched in the removed hue — where it was, not what is
-/// there — unless it is a clip whose lane survives, which its raised ghost
-/// shows.
+/// The review focus's time range as one column on the Time mark overlay
+/// (`TimeMarkOverlay`), from the ruler's foot down through the marker and
+/// Review rows to the last track: a translucent band for a range, a line for
+/// a point. One box, not a piece per row, so its edges never step between
+/// rows. A span sits on the clock exactly as the ruler's range band and the
+/// clips do, `[start, end)` at `t × pxPerSec`, so the three share edges: not
+/// `timeRangeBoxPx`, whose box runs on past its end mark's width, as a range
+/// between two Time marks does. A point is a Time mark (`timeMarkBoxPx`), as
+/// the playhead is. Paint only, like every
+/// Time mark: the pointer goes through to what is under it. The tack hue for
+/// a tack, the neutral review-focus hue for a changed range (fainter as the
+/// context of a change stepped to inside it). A change washes nothing: it
+/// shows on its own clips. The one exception is a removed clip whose lane is
+/// gone, its baseline footprint hatched in the removed hue — where it was, not
+/// what is there — as no ghost can show it.
 export function ReviewFocusWash({
   compositionId,
   pxPerSec,
@@ -254,6 +262,7 @@ export function ReviewFocusWash({
   pxPerSec: number;
 }) {
   const washes = useCompositionFocusWashes(compositionId);
+  const dpr = useDevicePixelRatio();
   if (washes.length === 0) return null;
   return (
     <>
@@ -268,10 +277,12 @@ export function ReviewFocusWash({
             data-historical={w.historical || undefined}
             data-context={w.context || undefined}
             aria-hidden="true"
-            className="review-focus-wash pointer-events-none absolute inset-y-0 z-[2]"
+            className="review-focus-wash absolute bottom-0"
             style={{
-              left: (w.startUs / 1_000_000) * pxPerSec,
-              width: point ? undefined : ((w.endUs - w.startUs) / 1_000_000) * pxPerSec,
+              top: RULER_HEIGHT_PX,
+              ...(point
+                ? timeMarkBoxPx(w.startUs, pxPerSec, dpr)
+                : { left: timeMarkLeftPx(w.startUs, pxPerSec), width: timeMarkLeftPx(w.endUs, pxPerSec) - timeMarkLeftPx(w.startUs, pxPerSec) }),
             }}
           />
         );
@@ -385,11 +396,11 @@ export function mergeCuts(
 /// it as background.
 export function ReviewCuts({ trackId, pxPerSec }: { trackId: string; pxPerSec: number }) {
   useUiScale();
-  const cuts = useTrackReviewCuts(trackId);
+  const spotlit = useSpotlitChanges();
+  const cuts = useTrackReviewCuts(trackId, spotlit);
   const changes = useHighlightedChanges();
   const words = useChangeWords({ active: cuts.length > 0 });
   const recede = useReviewMarksRecede();
-  const spotlit = useSpotlitChanges();
   if (cuts.length === 0) return null;
   const metrics = UI_METRICS.timeline.review.cutMark;
   const [width, height] = [uiPixels(metrics.width), uiPixels(metrics.height)];

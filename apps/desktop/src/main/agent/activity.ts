@@ -291,7 +291,7 @@ export class AgentActivityService {
       this.close(this.active, 'forced')
     }
     const checkpoint = this.actor.checkpoint(`Pre-agent: ${reason.trim()}`, { kind: 'Agent', client: ctx.activity.client })
-    this.actor.pinReviewBaseline(checkpoint)
+    this.actor.pinReviewBaseline()
     const session: AgentWorkSession = {
       id: randomUUID(), connection_id: connection, client: ctx.activity.client, reason: reason.trim(),
       started_at: new Date().toISOString(), ended_at: null, end_reason: null, checkpoint_id: checkpoint,

@@ -1,7 +1,6 @@
 // The canvas snapping glyph: the clip snapping magnet beside it, inside two
 // frame corners. One metaphor for both snap switches; the corners say where
-// this one applies. Not a stock `Scan*` glyph: those read as scanning, and
-// `ScanEye` already wears that shape in the same strip.
+// this one applies. Not a stock `Scan*` glyph: those read as scanning.
 
 import type { SVGProps } from "react";
 

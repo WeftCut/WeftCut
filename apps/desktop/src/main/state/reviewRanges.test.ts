@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { produce } from 'immer'
-import { diffRanges, placeRanges, rangesToReview } from './reviewRanges'
+import { diffRanges, markStructure, placeRanges } from './reviewRanges'
 import { diffProjects } from './reviewDiff'
 import { blankProject, rootComposition, type AudioParams, type Layer, type MediaItem, type Project } from './model'
 import { seededGen } from './ids'
@@ -11,7 +11,7 @@ import { applyGroupsCreate } from './mutations/groups'
 import { applySplitLayer } from './mutations/split'
 import { applyRippleDeletePart } from './mutations/ripple'
 import { applyLinksCreate } from './mutations/links'
-import type { Change, ChangedRange } from '../../shared/review'
+import { rangeCauses, type ChangedRange } from '../../shared/review'
 import { TEXT_ANIM_US } from '../../shared/textAnimation'
 
 const VIDEO = '00000000-0000-0000-0000-0000000000aa'
@@ -60,11 +60,7 @@ const closeBed = (d: Project, s: ReturnType<typeof setup>, at: number, from: num
   rootComposition(d).tracks.find(t => t.id === s.music)!.layers.push({ ...bed, id: 'bed-tail', t_start_us: at, t_end_us: at + end - from, params: { ...params, src_in_us: from, src_out_us: end } })
 }
 
-/** Every change unreviewed, as after one agent edit. */
-const ranges = (before: Project, after: Project, user: (c: Change) => boolean = () => false): ChangedRange[] => {
-  const changes = diffProjects(before, after)
-  return diffRanges(before, after, { unreviewed: changes.filter(c => !user(c)), user: changes.filter(user) })
-}
+const ranges = (before: Project, after: Project): ChangedRange[] => diffRanges(before, after, diffProjects(before, after))
 const brief = (rs: readonly ChangedRange[]) => rs.map(r => [r.class, r.t_start_us / S, r.t_end_us / S, r.before_start_us / S, r.before_end_us / S])
 
 describe('diffRanges', () => {
@@ -320,17 +316,15 @@ describe('diffRanges', () => {
     expect(brief(ranges(s.p, after))).toEqual([['modified', 2, 3, 2, 4]])
   })
 
-  it('attributes a range to review when any unreviewed change plays in it, else to the user', () => {
+  it('names in each range the changes that play in it', () => {
     const s = setup()
     const after = produce(s.p, d => {
       (layer(d, s.a).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
       ;(layer(d, s.c).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
     })
-    const byUser = (c: Change) => c.id === `Layer:${s.c}`
-    const rs = ranges(s.p, after, byUser)
-    expect(rs.map(r => [r.t_start_us / S, r.source, r.change_ids])).toEqual([
-      [0, 'review', [`Layer:${s.a}`]],
-      [4, 'user', [`Layer:${s.c}`]],
+    expect(ranges(s.p, after).map(r => [r.t_start_us / S, r.change_ids])).toEqual([
+      [0, [`Layer:${s.a}`]],
+      [4, [`Layer:${s.c}`]],
     ])
   })
 
@@ -344,31 +338,13 @@ describe('diffRanges', () => {
     expect(brief(ranges(s.p, after))).toEqual([['added', 7, 8, 6, 6], ['added', 9, 10, 6, 6]])
   })
 
-  it('names only unreviewed changes to a reader of the unreviewed list alone', () => {
-    const s = setup()
-    const after = produce(s.p, d => {
-      (layer(d, s.c).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
-      ;(layer(d, s.bed).params as AudioParams).gain_db = { mode: 'Static', value: -6 }
-    })
-    // The user's quieter music plays under all of it; only where the agent's
-    // dimmed C plays too is there something to review.
-    const all = ranges(s.p, after, c => c.id === `Layer:${s.bed}`)
-    expect(all.map(r => [r.t_start_us / S, r.t_end_us / S, r.source, r.change_ids, r.includes_user])).toEqual([
-      [0, 4, 'user', [`Layer:${s.bed}`], undefined],
-      [4, 6, 'review', [`Layer:${s.c}`, `Layer:${s.bed}`], true],
-    ])
-    const changes = diffProjects(s.p, after).filter(c => c.id !== `Layer:${s.bed}`)
-    expect(rangesToReview(all, changes).map(r => [r.change_ids, r.includes_user])).toEqual([[[`Layer:${s.c}`], undefined]])
-  })
-
-  it('keeps a user lift beside an agent change a range of its own', () => {
+  it('keeps a lift beside a changed stretch a range of its own', () => {
     const s = setupD()
     const after = produce(s.p, d => {
       (layer(d, s.c).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
       remove(d, s.d)
     })
-    const rs = ranges(s.p, after, c => c.id === `Layer:${s.d}`)
-    expect(rs.map(r => [r.class, r.t_start_us / S, r.t_end_us / S, r.source])).toEqual([['modified', 4, 6, 'review'], ['removed', 6, 8, 'user']])
+    expect(ranges(s.p, after).map(r => [r.class, r.t_start_us / S, r.t_end_us / S])).toEqual([['modified', 4, 6], ['removed', 6, 8]])
   })
 
   it('compares a Group by what it shows of its composition', () => {
@@ -511,6 +487,106 @@ describe('diffRanges reads what a piece plays', () => {
     expect(ranges(p, after).map(r => [r.composition_id, r.t_start_us / S, r.t_end_us / S, r.change_ids]))
       .toEqual([[p.root_id, 0, 4, ['Motif:countdown']], [compositionId, 0, 4, ['Motif:countdown']]])
   })
+
+  it('makes a track reorder a cause only where the tracks it reorders play together', () => {
+    // A title over A's first second; the agent lays the title track under
+    // the picture and adds a card on a new track at [4, 5) s.
+    const s = setup()
+    const titles = applyAddTrack(s.p, s.ids, 'Titles')
+    applyAddLayer(s.p, s.ids, titles, colorParams({ r: 255, g: 255, b: 255, a: 255 }, 1920, 1080), 0, S)
+    const after = produce(s.p, d => {
+      const tracks = rootComposition(d).tracks
+      const [title] = tracks.splice(tracks.findIndex(t => t.id === titles), 1)
+      tracks.splice(tracks.findIndex(t => t.id === s.picture), 0, title!)
+    })
+    let card = ''
+    const carded = produce(after, d => { card = applyAddLayer(d, s.ids, applyAddTrack(d, s.ids, 'Cards'), colorParams({ r: 200, g: 0, b: 0, a: 255 }, 1920, 1080), 4 * S, 5 * S) })
+    const rs = ranges(s.p, carded)
+    expect(rs.map(r => [r.class, r.t_start_us / S, r.t_end_us / S, r.change_ids.filter(k => !k.startsWith('Track:'))])).toEqual([
+      ['modified', 0, 1, [`Composition:${s.root}`]],
+      // The card plays over no reordered pair: an addition of its own.
+      ['added', 4, 5, [`Layer:${card}`]],
+    ])
+  })
+
+  it('names the layers that moved a gap\'s edge as what changed its length', () => {
+    const ids = seededGen()
+    const p = blankProject(ids, 'gap')
+    p.media_pool[VIDEO] = mediaItemTemplate(VIDEO, 'Video', 60 * S)
+    const track = rootComposition(p).tracks[0]!.id
+    const clip = applyAddLayer(p, ids, track, videoClipParams(VIDEO, 0, 2 * S), 0, 2 * S)
+    const card = applyAddLayer(p, ids, track, colorParams({ r: 0, g: 0, b: 0, a: 255 }, 1920, 1080), 4 * S, 6 * S)
+    const gaps = (after: Project) => ranges(p, after).filter(r => r.gap).map(r => [r.class, r.t_start_us / S, r.t_end_us / S, r.change_ids, r.only ?? null])
+    // The card a second earlier: the black before it is a second shorter.
+    expect(gaps(produce(p, d => shift(d, card, -S)))).toEqual([['removed', 2, 3, [`Layer:${card}`], null]])
+    // The clip a second later, the card where it was: black opens before
+    // the clip and closes after it, both the clip's doing.
+    expect(gaps(produce(p, d => shift(d, clip, S))))
+      .toEqual([['added', 0, 1, [`Layer:${clip}`], null], ['removed', 3, 4, [`Layer:${clip}`], null]])
+  })
+
+  it('makes an edited Motif a cause only where it played before as well', () => {
+    const ids = seededGen()
+    const p = blankProject(ids, 'motif')
+    p.motifs.countdown = { uid: '00000000-0000-0000-0000-0000000000dd', revision: HASH, from: null }
+    const overlay = rootComposition(p).tracks[0]!.id
+    applyAddLayer(p, ids, overlay, motifLayerParams('countdown', {}), 0, 2 * S)
+    // A plate under all of it lines the two sides up between the uses.
+    applyAddLayer(p, ids, applyAddTrack(p, ids, 'Plate'), colorParams({ r: 0, g: 0, b: 0, a: 255 }, 1920, 1080), 0, 6 * S)
+    let added = ''
+    const after = produce(p, d => {
+      d.motifs.countdown!.revision = OTHER_HASH
+      added = applyAddLayer(d, ids, overlay, motifLayerParams('countdown', {}), 4 * S, 5 * S)
+    })
+    // A new use of it is the new layer, whatever the Motif's files hold.
+    expect(ranges(p, after).map(r => [r.class, r.t_start_us / S, r.t_end_us / S, r.change_ids]))
+      .toEqual([['modified', 0, 2, ['Motif:countdown']], ['added', 4, 5, [`Layer:${added}`]]])
+  })
+})
+
+describe('markStructure', () => {
+  it('marks what only splits, links or adds a track, and what plays differently or is seen outside playback not', () => {
+    const s = setup()
+    let track = ''
+    const after = produce(s.p, d => {
+      // A split of B plays as before; a link and an empty track play nothing.
+      applySplitLayer(d, s.ids, s.b, 3 * S, false)
+      applyLinksCreate(d, s.ids, [s.c, s.bed], false)
+      track = applyAddTrack(d, s.ids, 'Spare')
+      // A's name is seen in the timeline; C's opacity plays.
+      layer(d, s.a).label = 'Opening'
+      ;(layer(d, s.c).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
+    })
+    const changes = diffProjects(s.p, after)
+    const marked = markStructure(changes, diffRanges(s.p, after, changes))
+    const of = (prefix: string) => marked.filter(c => c.id.startsWith(prefix)).map(c => [c.id, c.structural ?? false])
+    expect(of('Layer:').filter(([id]) => id !== `Layer:${s.a}` && id !== `Layer:${s.c}`).every(([, st]) => st)).toBe(true)
+    expect(of(`Layer:${s.a}`)).toEqual([[`Layer:${s.a}`, false]])
+    expect(of(`Layer:${s.c}`)).toEqual([[`Layer:${s.c}`, false]])
+    expect(of('Link:').map(([, st]) => st)).toEqual([true])
+    expect(of(`Track:${track}`)).toEqual([[`Track:${track}`, true]])
+  })
+
+  it('keeps a Composition track reorder non-structural even when its range also holds a layer change', () => {
+    const s = setup()
+    const top = applyAddTrack(s.p, s.ids, 'Top')
+    const base = produce(s.p, d => {
+      const tr = rootComposition(d).tracks.find(t => t.id === top)!
+      tr.layers.push({ ...layer(d, s.a), id: 'over', t_start_us: 0, t_end_us: 2 * S, params: colorParams({ r: 10, g: 20, b: 30, a: 255 }, 64, 64) })
+    })
+    const after = produce(base, d => {
+      const tracks = rootComposition(d).tracks
+      const idx = tracks.findIndex(t => t.id === top)
+      const [moved] = tracks.splice(idx, 1)
+      tracks.unshift(moved!)
+      ;(layer(d, s.a).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
+    })
+    const changes = diffProjects(base, after)
+    const rs = diffRanges(base, after, changes)
+    const marked = markStructure(changes, rs)
+    const comp = marked.find(c => c.id.startsWith('Composition:'))!
+    expect(comp.structural).toBeUndefined()
+  })
 })
 
 describe('placeRanges', () => {
@@ -532,5 +608,137 @@ describe('placeRanges', () => {
     const then = produce(s.p, d => { (layer(d, s.c).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 } })
     const now = produce(then, d => { d.media_pool[VIDEO]!.file_hash_blake3 = 'a'.repeat(64) })
     expect(placeRanges(ranges(s.p, then), then, now).map(r => [r.t_start_us / S, r.t_end_us / S])).toEqual([[4, 6]])
+  })
+})
+
+describe('diffRanges classes a range by what its two sides play', () => {
+  /** `setup` with a white title card over [3,5) s on a track of its own. */
+  function setupTitle() {
+    const s = setup()
+    const titles = applyAddTrack(s.p, s.ids, 'Titles')
+    const title = applyAddLayer(s.p, s.ids, titles, colorParams({ r: 255, g: 255, b: 255, a: 255 }, 64, 64), 3 * S, 5 * S)
+    return { ...s, titles, title }
+  }
+  const classes = (rs: readonly ChangedRange[]) => rs.map(r => [r.class, r.t_start_us / S, r.t_end_us / S])
+
+  it('reads a tail trimmed off over a music bed as a removal, as a lift of the whole clip is', () => {
+    const s = setup()
+    const lifted = produce(s.p, d => { remove(d, s.b) })
+    const trimmed = produce(s.p, d => { const b = layer(d, s.b); b.t_end_us = 3 * S; (b.params as { src_out_us: number }).src_out_us = 11 * S })
+    expect(classes(ranges(s.p, lifted))).toEqual([['removed', 2, 4]])
+    expect(classes(ranges(s.p, trimmed))).toEqual([['removed', 3, 4]])
+  })
+
+  it('reads a clip drawn out into a hole in the picture as an addition, as a new clip there is', () => {
+    const s = setup()
+    const holed = produce(s.p, d => { remove(d, s.b) })
+    const drawn = produce(holed, d => { const a = layer(d, s.a); a.t_end_us = 3 * S; (a.params as { src_out_us: number }).src_out_us = 3 * S })
+    expect(classes(ranges(holed, drawn))).toEqual([['added', 2, 3]])
+  })
+
+  it('reads a moved title as an addition where it plays now and a removal where it played', () => {
+    const s = setupTitle()
+    const moved = produce(s.p, d => { shift(d, s.title, -2.5 * S) })
+    expect(classes(ranges(s.p, moved))).toEqual([['added', 0.5, 2.5], ['removed', 3, 5]])
+  })
+
+  it('leaves the ranges as they were when a clip in one is razor split: the halves play what the clip did', () => {
+    const s = setupTitle()
+    const moved = produce(s.p, d => { shift(d, s.title, -2.5 * S) })
+    const split = produce(moved, d => { applySplitLayer(d, s.ids, s.title, 1.5 * S, false) })
+    expect(brief(ranges(s.p, split))).toEqual(brief(ranges(s.p, moved)))
+  })
+
+  it('makes a copy laid over its original the cause of its range, whatever is split beside it', () => {
+    const s = setupTitle()
+    let copy = ''
+    const doubled = produce(s.p, d => {
+      const over = applyAddTrack(d, s.ids, 'Titles 2')
+      copy = applyAddLayer(d, s.ids, over, structuredClone(layer(s.p, s.title).params), 3 * S, 5 * S)
+    })
+    const [r] = ranges(s.p, doubled)
+    expect(brief([r!])).toEqual([['added', 3, 5, 3, 5]])
+    expect(rangeCauses(r!)).toEqual([`Layer:${copy}`])
+    expect(r!.same_ids ?? []).not.toContain(`Layer:${copy}`)
+    // C, split under the copy, plays the same: no cause, and the range stands.
+    const split = produce(doubled, d => { applySplitLayer(d, s.ids, s.c, 5 * S, false) })
+    const [after] = ranges(s.p, split)
+    expect(brief([after!])).toEqual([['added', 3, 5, 3, 5]])
+    expect(rangeCauses(after!)).toEqual([`Layer:${copy}`])
+  })
+
+  it('keeps a stretch whose layers moved apart one modified range, though its end lost its picture', () => {
+    const s = setup()
+    // The picture closes up over A; the bed stays, so its last 2 s play alone.
+    const after = produce(s.p, d => { remove(d, s.a); shift(d, s.b, -2 * S); shift(d, s.c, -2 * S) })
+    const [r, ...rest] = ranges(s.p, after)
+    expect(rest).toEqual([])
+    expect(brief([r!])).toEqual([['modified', 0, 6, 0, 6]])
+    expect(r!.sync_offset_us).toBe(2 * S)
+  })
+})
+
+describe('diffRanges same_ids', () => {
+  it('names the layers that play the same in a range, apart from its causes', () => {
+    const s = setup()
+    const after = produce(s.p, d => {
+      const bed = layer(d, s.bed); bed.t_start_us = 1 * S; (bed.params as AudioParams).src_in_us = 1 * S
+      remove(d, s.c)
+    })
+    const out = ranges(s.p, after)
+    const at = (t: number) => out.find(r => r.t_start_us === t)!
+    // [0,1): the bed's head is gone; A plays there as it did.
+    expect(at(0).change_ids).toEqual(expect.arrayContaining([`Layer:${s.bed}`]))
+    expect(at(0).same_ids ?? []).not.toContain(`Layer:${s.bed}`)
+    // [4,6): C is lifted; the bed, trimmed at its head, plays the same here.
+    expect(at(4 * S).change_ids).toEqual(expect.arrayContaining([`Layer:${s.c}`, `Layer:${s.bed}`]))
+    expect(at(4 * S).same_ids).toEqual([`Layer:${s.bed}`])
+  })
+
+  it('reads a range by its causes: an addition over a modified clip that plays the same there is an addition', () => {
+    const s = setup()
+    const titles = applyAddTrack(s.p, s.ids, 'Titles')
+    const after = produce(s.p, d => {
+      const bed = layer(d, s.bed); bed.t_start_us = 1 * S; (bed.params as AudioParams).src_in_us = 1 * S
+      const track = rootComposition(d).tracks.find(t => t.id === titles)!
+      track.layers.push({ ...layer(d, s.a), id: 'title', t_start_us: 4 * S, t_end_us: 5 * S, params: colorParams({ r: 1, g: 2, b: 3, a: 255 }, 64, 64) })
+    })
+    const at4 = ranges(s.p, after).find(r => r.t_start_us === 4 * S)!
+    expect(at4.same_ids).toEqual([`Layer:${s.bed}`])
+    expect(at4.class).toBe('added')
+  })
+
+  it('makes every layer playing in a cut stretch a cause: nothing plays the same where nothing plays', () => {
+    const s = setup()
+    const after = produce(s.p, d => { remove(d, s.b); shift(d, s.c, -2 * S); closeBed(d, s, 2 * S, 4 * S) })
+    const [cut] = ranges(s.p, after)
+    // B is gone, and the bed lost its stretch under B with it.
+    expect(cut!.t_end_us - cut!.t_start_us).toBe(0)
+    expect(cut!.same_ids).toBeUndefined()
+    expect(rangeCauses(cut!)).toEqual(expect.arrayContaining([`Layer:${s.b}`, `Layer:${s.bed}`]))
+  })
+
+  it('marks an unchanged inner Group layer in same_ids and classifies an inner audio edit as audio-only on root', () => {
+    const ids = seededGen()
+    const p = blankProject(ids, 'group-inner')
+    p.media_pool[VIDEO] = mediaItemTemplate(VIDEO, 'Video', 60 * S)
+    p.media_pool[MUSIC] = mediaItemTemplate(MUSIC, 'Audio', 60 * S)
+    const inner = structuredClone(rootComposition(p))
+    inner.id = 'inner'; inner.tracks.forEach((t, i) => { t.id = `inner-track-${i}` })
+    inner.tracks.forEach(t => { t.layers = [] })
+    p.compositions[inner.id] = inner
+    const innerVid = applyAddLayer(p, ids, inner.tracks[0]!.id, videoClipParams(VIDEO, 0, 6 * S), 0, 6 * S)
+    const innerAud = applyAddLayer(p, ids, inner.tracks[1]!.id, audioParams(MUSIC, 0, 2 * S), 0, 2 * S)
+    inner.duration_us = 6 * S
+    applyAddGroupLayer(p, ids, inner.id, rootComposition(p).tracks[0]!.id, 0, 6 * S)
+    const after = produce(p, d => {
+      // Split the inner video at 4 s (unchanged in [0, 2 s)) and change inner audio gain at [0, 2 s).
+      applySplitLayer(d, ids, innerVid, 4 * S, false)
+      ;(layer(d, innerAud).params as AudioParams).gain_db = { mode: 'Static', value: -6 }
+    })
+    const rootRange = ranges(p, after).find(r => r.composition_id === p.root_id && r.t_start_us === 0)!
+    expect(rootRange.same_ids).toContain(`Layer:${innerVid}`)
+    expect(rangeCauses(rootRange)).toEqual([`Layer:${innerAud}`])
+    expect(rootRange.only).toBe('audio')
   })
 })

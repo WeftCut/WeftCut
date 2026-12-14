@@ -1,7 +1,7 @@
 // apps/desktop/src/main/state/reviewBaseline.test.ts
-// The Review baseline History owns: initialize / re-pin / keep, attribution,
-// approve all, revert all, preference patches, reset (spec .scratch/agent-review/spec.md
-// Part B — Review baseline, Attribution; ADR 0115; ticket 05).
+// The Review baseline History owns: initialize / re-pin / keep, opening on an
+// agent's first commit, approve all, revert all, preference patches, reset
+// (ADR 0115, ADR 0197).
 import { describe, it, expect, vi } from 'vitest'
 import { createActor, type ActorHandle } from './actor'
 import { History, type Actor } from './history'
@@ -26,16 +26,14 @@ const color = (a: ActorHandle, track: Uuid, s: number, e: number, by?: Actor) =>
   ok(a.dispatch('add_layer', { track, kind: 'color', t_start_us: s, t_end_us: e }, by)) as Uuid
 const label = (a: ActorHandle, layer: Uuid, text: string, by?: Actor) => ok(a.dispatch('update_layer', { layer, patch: { label: text } }, by))
 const L = (id: Uuid): EntityKey => entityKey('Layer', id)
-const ids = (a: ActorHandle) => {
-  const s = a.reviewState()
-  return { unreviewed: s.unreviewed.map((c) => c.id), user: s.user.map((c) => c.id) }
-}
+const ids = (a: ActorHandle) => a.reviewState().unreviewed.map((c) => c.id)
+const idSet = (a: ActorHandle) => new Set(ids(a))
 
 describe('Review baseline — initialization', () => {
   it('there is no baseline until an agent commits; user edits alone never create one', () => {
     const { a, tA } = setup()
     color(a, tA, 0, S)
-    expect(a.reviewState()).toMatchObject({ has_baseline: false, unreviewed: [], user: [] })
+    expect(a.reviewState()).toMatchObject({ has_baseline: false, unreviewed: [] })
   })
 
   it('the first Agent commit initializes the baseline from the snapshot before it', () => {
@@ -44,79 +42,94 @@ describe('Review baseline — initialization', () => {
     const theirs = color(a, tA, 2 * S, 3 * S, AGENT)
     expect(a.reviewState().has_baseline).toBe(true)
     // The user's earlier layer is IN the baseline; only the agent's differs.
-    expect(ids(a)).toEqual({ unreviewed: [L(theirs)], user: [] })
-    expect(ids(a).unreviewed).not.toContain(L(mine))
+    expect(ids(a)).toEqual([L(theirs)])
+    expect(ids(a)).not.toContain(L(mine))
   })
 
-  it('a work session begin pins the baseline to its Pre-agent checkpoint snapshot', () => {
+  it('a work session begin lists nothing until an agent commits, and the baseline is the state just before that commit', () => {
     const { a, tA } = setup()
-    const cp = a.checkpoint('Pre-agent: tidy', AGENT)
-    const x = color(a, tA, 0, S) // after the checkpoint, before the pin
-    expect(a.pinReviewBaseline(cp)).toBe(true)
-    // Pinned to the checkpoint, not to the current state: x is a user change.
-    expect(ids(a)).toEqual({ unreviewed: [], user: [L(x)] })
+    expect(a.pinReviewBaseline()).toBe(true)
+    const x = color(a, tA, 0, S) // the user's, in the session, before any agent commit
+    expect(a.reviewState()).toMatchObject({ has_baseline: true, unreviewed: [] })
+    const g = color(a, tA, 2 * S, 3 * S, AGENT)
+    // x was there when the agent began: it is in the baseline.
+    expect(ids(a)).toEqual([L(g)])
+    expect(ids(a)).not.toContain(L(x))
   })
 
-  it('re-pins on a later session begin only when nothing is unreviewed', () => {
+  it('re-pins on a later session begin only when nothing differs', () => {
     const { a, tA } = setup()
     expect(a.pinReviewBaseline()).toBe(true)
     const u = color(a, tA, 0, S)
-    // Only a user change pending: a new session re-pins and folds it in.
+    // No agent commit yet: a new session re-pins.
     expect(a.pinReviewBaseline()).toBe(true)
-    expect(ids(a)).toEqual({ unreviewed: [], user: [] })
+    expect(ids(a)).toEqual([])
     const g = color(a, tA, 2 * S, 3 * S, AGENT)
-    // Unreviewed agent work pending: the next session keeps accumulating.
+    // Differences pending: the next session keeps accumulating.
     expect(a.pinReviewBaseline()).toBe(false)
     label(a, u, 'later')
-    expect(ids(a)).toEqual({ unreviewed: [L(g)], user: [L(u)] })
-    // An agent change undone back to the baseline is no longer unreviewed.
+    expect(idSet(a)).toEqual(new Set([L(g), L(u)]))
+    // Everything undone back to the baseline: nothing pending.
     ok(a.dispatch('undo', {})) // the label
     ok(a.dispatch('undo', {})) // the agent's layer
     expect(a.pinReviewBaseline()).toBe(true)
   })
 })
 
-describe('Review baseline — attribution', () => {
-  it('an agent edit then a user edit of the same layer stays an unreviewed change', () => {
-    const { a, tA } = setup()
+describe('Review baseline — every difference since an agent began', () => {
+  it('lists the user\'s edits made after the agent began with the agent\'s, as one list', () => {
+    const { a, tA, tB } = setup()
     const x = color(a, tA, 0, S)
     a.pinReviewBaseline()
     label(a, x, 'agent', AGENT)
     label(a, x, 'user')
-    expect(ids(a)).toEqual({ unreviewed: [L(x)], user: [] })
+    expect(ids(a)).toEqual([L(x)])
+    const mine = color(a, tB, 0, S)
+    expect(idSet(a)).toEqual(new Set([L(x), L(mine)]))
   })
 
-  it('a user-only edit is a user change, hidden from the unreviewed list', () => {
+  it('lists nothing of the user\'s edits while no agent has committed since the baseline', () => {
     const { a, tA } = setup()
     const x = color(a, tA, 0, S)
     a.pinReviewBaseline()
     label(a, x, 'user')
-    expect(ids(a)).toEqual({ unreviewed: [], user: [L(x)] })
+    expect(ids(a)).toEqual([])
   })
 
-  it('undo needs no attribution: an agent change undone back to the baseline disappears', () => {
+  it('keeps the half a user razor splits off an agent\'s clip in the list', () => {
+    const { a, tA } = setup()
+    a.pinReviewBaseline()
+    const x = color(a, tA, 0, 2 * S, AGENT)
+    const halves = ok(a.dispatch('split_layer', { layer: x, at_t_us: S, escape_link: false })) as unknown
+    void halves
+    const now = root(a.snapshot()).tracks.flatMap((t) => t.layers).map((l) => L(l.id))
+    expect(now).toHaveLength(2)
+    expect(idSet(a)).toEqual(new Set(now))
+    // One range still, over the whole clip, naming both halves.
+    expect(a.reviewState().ranges.map((r) => [r.class, r.t_start_us, r.t_end_us, new Set(r.change_ids)])).toEqual([['added', 0, 2 * S, new Set(now)]])
+  })
+
+  it('an agent change undone back to the baseline disappears', () => {
     const { a, tA } = setup()
     a.pinReviewBaseline()
     color(a, tA, 0, S, AGENT)
     ok(a.dispatch('undo', {}))
-    expect(ids(a)).toEqual({ unreviewed: [], user: [] })
+    expect(ids(a)).toEqual([])
   })
 
-  it('a checkpoint restore by an agent is attributed to the agent; by the user, to the user', () => {
+  it('a checkpoint restore by an agent opens the review; one by the user does not', () => {
     const { a, tA } = setup()
     const x = color(a, tA, 0, S)
     const cp = a.checkpoint('before')
     label(a, x, 'edited')
     a.pinReviewBaseline()
-    // Restored by the user: the label reverts, a user change.
+    // Restored by the user: the label reverts, nothing to review.
     ok(a.dispatch('restore_checkpoint', { checkpoint_id: cp }))
-    expect(ids(a)).toEqual({ unreviewed: [], user: [L(x)] })
-    a.approveReviewAll()
+    expect(ids(a)).toEqual([])
     label(a, x, 'edited again')
-    a.approveReviewAll()
-    // Restored by an agent: the same revert is unreviewed.
+    // Restored by an agent: the same revert is listed.
     ok(a.dispatch('restore_checkpoint', { checkpoint_id: cp }, AGENT))
-    expect(ids(a)).toEqual({ unreviewed: [L(x)], user: [] })
+    expect(ids(a)).toEqual([L(x)])
   })
 
   it('a track reorder by an agent is an unreviewed placement change of the composition', () => {
@@ -141,12 +154,12 @@ describe('Review baseline — approve all', () => {
     const events = vi.fn()
     a.subscribe(events)
     a.approveReviewAll()
-    expect(ids(a)).toEqual({ unreviewed: [], user: [] })
+    expect(ids(a)).toEqual([])
     expect(a.historyStatus()).toEqual(status)
     expect(events).not.toHaveBeenCalled()
-    // After approve all a later user edit is a user change, not unreviewed.
+    // After approve all the review is closed: a later user edit lists nothing.
     label(a, x, 'mine')
-    expect(ids(a)).toEqual({ unreviewed: [], user: [L(x)] })
+    expect(ids(a)).toEqual([])
   })
 
   it('takes the user\'s own differences with the agent\'s: the baseline is the whole current state', () => {
@@ -154,9 +167,9 @@ describe('Review baseline — approve all', () => {
     a.pinReviewBaseline()
     color(a, tA, 0, S, AGENT)
     color(a, tB, 0, S)
-    expect(a.reviewState().user).toHaveLength(1)
+    expect(a.reviewState().unreviewed).toHaveLength(2)
     a.approveReviewAll()
-    expect(ids(a)).toEqual({ unreviewed: [], user: [] })
+    expect(ids(a)).toEqual([])
   })
 
   it('with no baseline nothing happens', () => {
@@ -181,14 +194,13 @@ describe('Review baseline — revert all', () => {
     a.revertReviewAll()
     expect(a.historyStatus().len).toBe(len + 1)
     expect(a.historyView(1).ops[0]).toMatchObject({ actor: { kind: 'User' }, label_key: 'history.review.revert' })
-    expect(ids(a)).toEqual({ unreviewed: [], user: [] })
+    expect(ids(a)).toEqual([])
     const layers = root(a.snapshot()).tracks.flatMap((t) => t.layers)
     expect(layers.map((l) => l.id)).toEqual([kept])
     expect(layers[0].label ?? null).toBeNull()
     ok(a.dispatch('undo', {}))
     expect(ids(a)).toEqual(before)
-    expect(new Set(before.unreviewed)).toEqual(new Set([L(x), L(kept)]))
-    expect(before.user).toEqual([L(mine)])
+    expect(new Set(before)).toEqual(new Set([L(x), L(kept), L(mine)]))
   })
 
   it('reads the agent ops it took back as reverted, as a checkpoint restore does', () => {
@@ -216,6 +228,8 @@ describe('Review baseline — revert all', () => {
     const { a, tA } = setup()
     expect(() => a.revertReviewAll()).toThrow(/InvalidArgument/)
     a.pinReviewBaseline()
+    // Pinned, with no agent commit since: still nothing to revert.
+    expect(() => a.revertReviewAll()).toThrow(/InvalidArgument/)
     color(a, tA, 0, S, AGENT)
     a.lockHistory('agent at work')
     const status = a.historyStatus()
@@ -235,10 +249,11 @@ describe('Review baseline — preference patches, checkpoints, reset', () => {
     ok(a.dispatch('set_composition', { width: 1280, height: 720, background: { r: 9, g: 9, b: 9, a: 255 } }))
     ok(a.dispatch('update_project_settings', { patch: { prefer_proxies: true } }))
     ok(a.dispatch('add_media', { id: AV, kind: 'Video', duration_us: 20 * S, with_audio: false }))
-    expect(ids(a)).toEqual({ unreviewed: [], user: [] })
-    // …also as an agent's: unrecorded patches carry no attribution.
+    expect(ids(a)).toEqual([])
+    // …also as an agent's: an unrecorded patch opens no review.
     ok(a.dispatch('update_track_flags', { track: tA, patch: { muted: false } }, AGENT))
-    expect(ids(a)).toEqual({ unreviewed: [], user: [] })
+    expect(() => a.revertReviewAll()).toThrow(/InvalidArgument/)
+    expect(ids(a)).toEqual([])
   })
 
   it('the base receives every *Everywhere patch, like a checkpoint', () => {
@@ -258,15 +273,6 @@ describe('Review baseline — preference patches, checkpoints, reset', () => {
     expect(base.metadata.name).toBe('patched')
   })
 
-  it('deleting the session checkpoint does not disturb the baseline', () => {
-    const { a, tA } = setup()
-    const cp = a.checkpoint('Pre-agent: work', AGENT)
-    a.pinReviewBaseline(cp)
-    const x = color(a, tA, 0, S, AGENT)
-    a.deleteCheckpoint(cp)
-    expect(ids(a)).toEqual({ unreviewed: [L(x)], user: [] })
-  })
-
   it('opening a project (replace_state) clears it; the revision only increases', () => {
     const { a, tA } = setup()
     a.pinReviewBaseline()
@@ -274,7 +280,7 @@ describe('Review baseline — preference patches, checkpoints, reset', () => {
     const rev = a.reviewState().baseline_revision
     a.replaceState(a.snapshot())
     const after = a.reviewState()
-    expect(after).toMatchObject({ has_baseline: false, unreviewed: [], user: [] })
+    expect(after).toMatchObject({ has_baseline: false, unreviewed: [] })
     expect(after.baseline_revision).toBeGreaterThan(rev)
   })
 
@@ -287,28 +293,23 @@ describe('Review baseline — preference patches, checkpoints, reset', () => {
     // every snapshot and in the base alike.
     ok(a.dispatch('set_composition', { fps: { num: 24, den: 1 } }))
     expect(root(a.snapshot()).markers[0].t_us).not.toBe(100_000)
-    expect(ids(a)).toEqual({ unreviewed: [], user: [] })
+    expect(ids(a)).toEqual([])
   })
 })
 
 describe('Review baseline — content revision', () => {
-  it('moves only when what the state lists does', () => {
+  it('moves only when what the view lists does', () => {
     const { a, tA, tB } = setup()
     a.pinReviewBaseline()
     color(a, tA, 0, S, AGENT)
     const y = color(a, tB, 0, S)
     const first = a.reviewState().content_revision
     expect(a.reviewState().content_revision).toBe(first)
-    const withUser = a.reviewState().content_revision_with_user
     // The user's clip is still "added, 1 s long": a new state, the same lists.
     label(a, y, 'renamed')
-    expect([a.reviewState().content_revision, a.reviewState().content_revision_with_user]).toEqual([first, withUser])
-    // Moved, it is a different user change — nothing a reader of the
-    // unreviewed list alone reads.
-    ok(a.dispatch('move_layer', { layer: y, to_track: tB, t_start_us: 2 * S, escape_link: false }))
     expect(a.reviewState().content_revision).toBe(first)
-    expect(a.reviewState().content_revision_with_user).toBeGreaterThan(withUser)
-    ok(a.dispatch('update_layer', { layer: y, patch: { label: 'theirs' } }, AGENT))
+    // Moved, it plays elsewhere: the ranges differ.
+    ok(a.dispatch('move_layer', { layer: y, to_track: tB, t_start_us: 2 * S, escape_link: false }))
     expect(a.reviewState().content_revision).toBeGreaterThan(first)
   })
 })
@@ -341,13 +342,13 @@ describe('Review baseline — memo and notification', () => {
     expect(memo()).toBeNull()
   })
 
-  it('subscribers hear baseline changes (initialize, attribution, approval, reset), not user commits', () => {
+  it('subscribers hear baseline changes (opening, approval, reset), not user commits', () => {
     const { a, tA } = setup()
     const heard = vi.fn()
     a.subscribeReview(heard)
     color(a, tA, 0, S)
     expect(heard).not.toHaveBeenCalled()
-    const x = color(a, tA, 2 * S, 3 * S, AGENT) // initialize + attribute: one bump
+    const x = color(a, tA, 2 * S, 3 * S, AGENT) // the review opens: one bump
     expect(heard).toHaveBeenCalledTimes(1)
     label(a, x, 'user')
     expect(heard).toHaveBeenCalledTimes(1)

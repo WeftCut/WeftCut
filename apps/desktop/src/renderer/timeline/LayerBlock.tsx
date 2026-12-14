@@ -381,7 +381,7 @@ export function LayerBlock({
   const locked = layer.locked || trackLocked;
   const lockFeedback = useLockedClipFeedback(locked);
   const lockHint = t(trackLocked ? "timeline.clip_track_lock_hint" : "timeline.clip_lock_hint");
-  // Under the Review overlay a marked clip's tooltip says what its change did.
+  // A clip marked for review says in its tooltip what its change did.
   // A duplicate's clone carries its source's id and stays unmarked.
   const reviewTitle = useLayerReviewTitle(previewOnly ? null : layer.id);
   // A duplicate leaves its sources where they are, so a source block draws as
@@ -985,7 +985,7 @@ export function LayerBlock({
         layerHeightPx={sliceHeight}
         pxPerSec={pxPerSec}
       />
-      {/* Review overlay (ADR 0115): paint only, `pointer-events: none`, inside
+      {/* Review marks (ADR 0115): paint only, `pointer-events: none`, inside
           this box — no hit-testing or geometry of the clip changes with it. A
           duplicate ghost carries its source's id and stays unmarked. */}
       {!previewOnly && <ReviewClipMarkLayer layerId={layer.id} />}

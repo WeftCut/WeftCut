@@ -18,7 +18,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const marks = (...rs: Array<[ChangeClass, number, number, EntityKey[], Partial<ChangedRange>?]>): ReviewRangeMark[] =>
   rangeMarks(rs.map(([cls, s, e, ids, extra]) => ({
     composition_id: "root", class: cls, t_start_us: s, t_end_us: e, before_start_us: s, before_end_us: e,
-    source: "review", change_ids: ids, ...extra,
+    change_ids: ids, ...extra,
   })));
 
 it.each(["release", "cancel", "escape", "blur", "unmount"])(
@@ -101,14 +101,13 @@ it("paints changed ranges as a second band, by class, a cut point as a notch, ap
       ["added", 0, 1_000_000, ["Layer:a"]],
       ["modified", 2_000_000, 3_000_000, ["Layer:m"]],
       ["removed", 5_000_000, 5_000_000, ["Layer:r"], { before_end_us: 6_000_000 }],
-      ["modified", 6_000_000, 9_000_000, ["Layer:u"], { source: "user" }],
     )}
     onSeek={() => {}} fpsNum={30} fpsDen={1}
   />);
   const band = [...container.querySelectorAll<HTMLElement>("[data-testid='mini-change']")];
-  expect(band.map((b) => [b.dataset.changeClass, b.dataset.cut ?? null, b.dataset.user ?? null, b.style.left, b.style.width])).toEqual([
-    ["added", null, null, "0%", "10%"], ["modified", null, null, "20%", "10%"],
-    ["removed", "true", null, "50%", ""], ["modified", null, "true", "60%", "30%"],
+  expect(band.map((b) => [b.dataset.changeClass, b.dataset.cut ?? null, b.style.left, b.style.width])).toEqual([
+    ["added", null, "0%", "10%"], ["modified", null, "20%", "10%"],
+    ["removed", "true", "50%", ""],
   ]);
   expect(band.every((b) => b.classList.contains("mini-change") && !b.classList.contains("mini-tack"))).toBe(true);
   expect(container.querySelectorAll("[data-testid='mini-tack']")).toHaveLength(1);

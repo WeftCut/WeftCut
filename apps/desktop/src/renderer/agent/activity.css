@@ -85,18 +85,18 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
    list would close with — which a non-empty list keeps as its footnote. */
 .agent-empty > .agent-empty-subtitle { max-width: calc(280 * var(--ui-px)); margin: calc(6 * var(--ui-px)) auto 0; font-size: var(--font-size-caption); line-height: 1.5; }
 .agent-retention-note { margin: 0; padding: calc(7 * var(--ui-px)) calc(12 * var(--ui-px)); color: var(--muted-foreground); font-size: var(--font-size-micro); line-height: 1.5; }
-/* The closing notes (user-changes switch and retention footnote) scroll with
-   the list behind one section hairline. */
+/* The retention footnote scrolls with the list behind one section hairline. */
 .agent-retention-note.agent-list-footnote { padding: calc(8 * var(--ui-px)) calc(7 * var(--ui-px)) 0; }
-/* The user's own changes, after the list (or under its empty message): a
-   muted count and a text switch that lists them. */
-.agent-changes-user-note { margin: 0; padding: calc(8 * var(--ui-px)) calc(7 * var(--ui-px)) 0; color: var(--muted-foreground); font-size: var(--font-size-caption); }
-.agent-activity-list > .agent-changes-user-note,
 .agent-activity-list > .agent-list-footnote { margin-top: calc(6 * var(--ui-px)); border-top: 1px solid var(--border); }
-.agent-activity-list > .agent-changes-user-note + .agent-list-footnote { margin-top: 0; padding-top: calc(6 * var(--ui-px)); border-top: 0; }
-.agent-empty > .agent-changes-user-note { padding: calc(6 * var(--ui-px)) 0 0; }
-.agent-changes-user-note > button { display: inline; padding: 0; border: 0; background: none; color: var(--primary); font: inherit; cursor: pointer; }
-.agent-changes-user-note > button:hover { text-decoration: underline; }
+/* The Changes list's end, behind that hairline: a line for each thing the
+   list leaves out — the changes that play the same, with a text switch that
+   shows them below it; the user's own, only counted — then the footnote.
+   Lines, not groups, so nothing here reads as one more range. */
+.agent-changes-end { margin-top: calc(6 * var(--ui-px)); border-top: 1px solid var(--border); }
+.agent-changes-end-note { margin: 0; padding: calc(8 * var(--ui-px)) calc(7 * var(--ui-px)) 0; color: var(--muted-foreground); font-size: var(--font-size-caption); }
+.agent-changes-end-note > button { display: inline; padding: 0; border: 0; background: none; color: var(--primary); font: inherit; cursor: pointer; }
+.agent-changes-end-note > button:hover { text-decoration: underline; }
+.agent-changes-end > .agent-change-still { padding-top: calc(4 * var(--ui-px)); }
 .agent-connect-dialog { width: min(var(--dialog-width-settings), 90vw); max-height: 85vh; background: var(--card); color: var(--foreground); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .agent-connect-dialog > header { display: flex; justify-content: space-between; align-items: center; padding: calc(12 * var(--ui-px)) calc(16 * var(--ui-px)); border-bottom: 1px solid var(--border); }
 .agent-connect-dialog-body { padding: calc(16 * var(--ui-px)); max-height: calc(85vh - calc(55 * var(--ui-px))); overflow: auto; font-size: var(--font-size-body); }
@@ -151,7 +151,8 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-tack[data-selected="true"] > .agent-tack-row, .agent-change[data-selected="true"] > .agent-tack-row { background: var(--selection-bg); }
 .agent-activity-panel .agent-tack-main:hover:not(:disabled) { background: none; }
 .agent-tack-row { display: flex; align-items: center; gap: calc(2 * var(--ui-px)); padding-right: calc(4 * var(--ui-px)); border-radius: var(--radius-control); }
-.agent-tack-row > button:not(.agent-tack-main) { flex: none; padding: calc(5 * var(--ui-px)); color: var(--muted-foreground); }
+.agent-tack-row > button:not(.agent-tack-main), .agent-tack-row > .app-tooltip-trigger > button { flex: none; padding: calc(5 * var(--ui-px)); color: var(--muted-foreground); }
+.agent-tack-row > .app-tooltip-trigger { flex: none; }
 .agent-tack-main { flex: 1; min-width: 0; align-items: flex-start !important; }
 .agent-tack-main > svg { flex: none; margin-top: calc(2 * var(--ui-px)); }
 .agent-tack-kind { color: var(--tack); }
@@ -203,8 +204,9 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-tack-reply-send { margin-left: auto; }
 .agent-tack-unplaced-note { margin: calc(6 * var(--ui-px)) 0 0; font-size: var(--font-size-micro); color: var(--muted-foreground); }
 /* Changes tab (ADR 0115): rows reuse the tack row layout; the class badge
-   carries the review hue, user-only rows (the user-changes switch) are muted. */
+   carries the review hue, user rows inside a mixed range are muted. */
 .agent-panel-tab-count.tab-changes { background: color-mix(in srgb, var(--review-modified) 24%, transparent); }
+.agent-panel-tab-count.tab-changes.is-ready { background: color-mix(in srgb, var(--review-added) 22%, transparent); color: var(--review-added); display: inline-flex; align-items: center; justify-content: center; }
 .agent-changes-approve-all, .agent-changes-revert-all { border: 1px solid var(--border); font-size: var(--font-size-caption); flex: none; }
 /* Revert all and Approve all sit together at the toolbar's end, and wrap as one. */
 .agent-changes-actions { display: flex; flex: none; gap: calc(3 * var(--ui-px)); margin-left: auto; }
@@ -216,9 +218,10 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-changes-stat.class-removed { color: var(--review-removed); }
 .agent-changes-stat.class-modified { color: var(--review-modified); }
 .agent-changes-stat.is-zero { color: var(--muted-foreground); font-weight: 400; }
-/* What there is to watch again (ADR 0169): time, not entities, so it steps
-   out of the class hues and sits apart after a dot. */
-.agent-changes-stat.ranges { color: var(--muted-foreground); font-size: var(--font-size-body); font-weight: 500; }
+/* Every range confirmed: the stat says so in words, and Approve all leads. */
+.agent-changes-stat.confirmed { display: inline-flex; align-items: center; gap: calc(4 * var(--ui-px)); color: var(--muted-foreground); font-size: var(--font-size-caption); font-weight: 500; }
+.agent-changes-approve-all.is-ready { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
+.agent-changes-approve-all.is-ready:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 88%, var(--foreground)); }
 /* In a narrow panel the Changes toolbar wraps whole controls to a second row
    rather than breaking a label. */
 .agent-changes .agent-activity-toolbar { flex-wrap: wrap; row-gap: calc(6 * var(--ui-px)); }
@@ -230,24 +233,28 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-change-group-heading > small { flex: none; }
 .agent-change { padding: calc(2 * var(--ui-px)) 0; }
 .agent-change + .agent-change { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
-.agent-change-copy { padding-block: calc(4 * var(--ui-px)); }
-.agent-change-badge { flex: none; min-width: calc(58 * var(--ui-px)); padding: calc(1 * var(--ui-px)) calc(5 * var(--ui-px)); border-radius: var(--radius-control); font-size: var(--font-size-micro); text-align: center; border: 1px solid currentColor; }
+.agent-change-copy { padding-block: calc(6 * var(--ui-px)); }
+/* The title's line holds the class badge: tall enough that the badge has
+   room above and below, the lines under it spaced to match. */
+.agent-change-copy > span:first-child { display: block; line-height: calc(20 * var(--ui-px)); }
+.agent-change-copy small { margin-top: calc(4 * var(--ui-px)); }
+/* A row's class: a compact badge leading its title's line. */
+.agent-change-badge { display: inline-block; margin-right: calc(8 * var(--ui-px)); padding: 0 calc(4 * var(--ui-px)); border-radius: var(--radius-control); border: 1px solid currentColor; font-size: var(--font-size-micro); line-height: calc(15 * var(--ui-px)); vertical-align: calc(1 * var(--ui-px)); }
 .agent-change-badge.class-added { color: var(--review-added); background: color-mix(in srgb, var(--review-added) 12%, transparent); }
 .agent-change-badge.class-modified { color: var(--review-modified); background: color-mix(in srgb, var(--review-modified) 12%, transparent); }
 .agent-change-badge.class-removed { color: var(--review-removed); background: color-mix(in srgb, var(--review-removed) 12%, transparent); }
 /* The work session that made the change. */
 .agent-change-copy small.agent-change-from { color: var(--muted-foreground); font-size: var(--font-size-micro); }
-.agent-change.source-user { opacity: .7; }
 /* How little the film shows of the change (`ReviewWeight`): a note after the
    line; quiet, the badge steps back too, its order and class unchanged. */
 .agent-change-weight { color: var(--muted-foreground); }
 .agent-change[data-review-weight="quiet"] .agent-change-badge { opacity: .6; }
-.agent-change.source-user .agent-change-badge { border-style: dashed; }
-.agent-change-mine { flex: none; color: var(--muted-foreground); font-size: var(--font-size-micro); white-space: nowrap; }
+.agent-change-scope { flex: none; padding: 0 calc(5 * var(--ui-px)); border: 1px solid var(--border); border-radius: var(--radius-control); color: var(--muted-foreground); font-size: var(--font-size-micro); line-height: calc(16 * var(--ui-px)); white-space: nowrap; }
 /* The review focus (shared with the timelines): a change row selects as a tack
    row does. Its main button carries badge and copy; pressed, it is the row's
    fill that shows it, not the toolbar's pressed fill. */
-.agent-change-main { align-items: center !important; }
+.agent-change-main { align-items: center !important; padding-inline: calc(14 * var(--ui-px)) !important; }
+.agent-change > .agent-tack-row { padding-right: calc(8 * var(--ui-px)); }
 .agent-tack-row > .agent-change-main[aria-pressed="true"] { color: inherit; background: none; }
 /* Tack states (ADR 0117): an open tack whose range plays differently from
    when it was written carries a quiet badge; one whose composition is gone
@@ -261,22 +268,83 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
    to the film, and the walk around the focused range's count, which goes
    back to all of them. No hue of its own: the ruler and the
    framed rows already carry the class. */
-.agent-range-bar { display: flex; align-items: center; gap: calc(2 * var(--ui-px)); margin: 0 calc(10 * var(--ui-px)) calc(6 * var(--ui-px)); padding: calc(2 * var(--ui-px)); background: var(--background); border-radius: var(--radius-control); font-size: var(--font-size-caption); }
+.agent-range-bar { display: flex; flex-direction: column; margin: 0 calc(10 * var(--ui-px)) calc(6 * var(--ui-px)); padding: calc(2 * var(--ui-px)); background: var(--background); border-radius: var(--radius-control); font-size: var(--font-size-caption); }
+.agent-range-bar-row { display: flex; align-items: center; gap: calc(2 * var(--ui-px)); min-width: 0; }
 .agent-range-bar-line { flex: 1; min-width: 0; padding-inline: calc(4 * var(--ui-px)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-range-bar-spots { display: flex; align-items: center; flex: none; }
+.agent-range-bar-row > .app-tooltip-trigger, .agent-range-bar-spots > .app-tooltip-trigger { flex: none; }
 .agent-activity-panel .agent-range-bar .agent-range-bar-spot { padding-inline: calc(4 * var(--ui-px)); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .agent-activity-panel .agent-range-bar button { flex: none; display: inline-flex; align-items: center; gap: calc(4 * var(--ui-px)); padding: calc(3 * var(--ui-px)); border-radius: var(--radius-control); color: var(--muted-foreground); }
 .agent-activity-panel .agent-range-bar button:hover:not([aria-disabled]) { color: var(--foreground); }
 .agent-activity-panel .agent-range-bar button[aria-disabled="true"] { opacity: .4; cursor: default; background: none; }
 .agent-activity-panel .agent-range-bar .agent-range-bar-play { padding-inline: calc(6 * var(--ui-px)); color: var(--foreground); }
 .agent-activity-panel .agent-range-bar .agent-range-bar-film { padding-inline: calc(6 * var(--ui-px)); font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* Its changes' rows framed as one group — one neutral ground, joined where
-   they follow each other — and the rest stepped back. */
-.agent-changes[data-range-focus] .agent-change:not([data-in-range]) { opacity: .5; }
-.agent-change[data-in-range] > .agent-tack-row { background: color-mix(in srgb, var(--hover-neutral) 60%, transparent); }
-.agent-change[data-in-range] > .agent-tack-row:hover { background: var(--hover-neutral); }
-.agent-change[data-in-range][data-selected="true"] > .agent-tack-row { background: var(--selection-bg); }
-.agent-change[data-in-range]:has(+ .agent-change[data-in-range]) { padding-bottom: 0; }
-.agent-change[data-in-range]:has(+ .agent-change[data-in-range]) > .agent-tack-row { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-.agent-change[data-in-range] + .agent-change[data-in-range] { padding-top: 0; }
-.agent-change[data-in-range] + .agent-change[data-in-range] > .agent-tack-row { border-top-left-radius: 0; border-top-right-radius: 0; }
+.agent-activity-panel .agent-range-bar .agent-range-bar-filter[aria-pressed="true"] { color: var(--foreground); background: var(--active-neutral); }
+/* Local zoomed scrubber under a focused range: maps lead-in, changed stretch
+   (or cut point) and tail across the card width for fine scrubbing. */
+.agent-range-scrubber { display: flex; align-items: center; gap: calc(6 * var(--ui-px)); margin-top: calc(2 * var(--ui-px)); padding: calc(4 * var(--ui-px)) calc(6 * var(--ui-px)) calc(2 * var(--ui-px)); border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.agent-range-spot-heading > .agent-range-scrubber { margin-top: calc(4 * var(--ui-px)); padding: calc(2 * var(--ui-px)) 0 0; border-top: none; }
+.agent-range-scrubber-time { flex: none; font-size: var(--font-size-fine); font-variant-numeric: tabular-nums; color: var(--muted-foreground); opacity: .75; white-space: nowrap; }
+.agent-range-scrubber-time[data-live="true"] { color: var(--foreground); opacity: 1; }
+.agent-range-scrubber-track { position: relative; flex: 1; min-width: calc(48 * var(--ui-px)); height: calc(16 * var(--ui-px)); display: flex; align-items: center; cursor: ew-resize; touch-action: none; }
+.agent-range-scrubber-track:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; border-radius: var(--radius-control); }
+.agent-range-scrubber-rail { position: relative; width: 100%; height: calc(3 * var(--ui-px)); border-radius: calc(2 * var(--ui-px)); background: color-mix(in srgb, var(--foreground) 12%, transparent); overflow: visible; pointer-events: none; }
+.agent-range-scrubber-track:hover .agent-range-scrubber-rail,
+.agent-range-scrubber[data-scrubbing] .agent-range-scrubber-rail { background: color-mix(in srgb, var(--foreground) 18%, transparent); }
+.agent-range-scrubber-band { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: calc(2 * var(--ui-px)); background: var(--review-modified); opacity: .72; } /* fixed-px: a short range keeps a visible line */
+.agent-range-scrubber-band.class-added { background: var(--review-added); }
+.agent-range-scrubber-band.class-removed { background: var(--review-removed); }
+.agent-range-scrubber-cut { position: absolute; top: calc(-2.5 * var(--ui-px)); bottom: calc(-2.5 * var(--ui-px)); width: 2px; margin-left: -1px; border-radius: 1px; background: var(--review-removed); } /* fixed-px: cut line weight */
+.agent-range-scrubber-hover { position: absolute; top: calc(3 * var(--ui-px)); bottom: calc(3 * var(--ui-px)); width: 1px; background: color-mix(in srgb, var(--foreground) 32%, transparent); pointer-events: none; z-index: 1; }
+/* Shares the mini-timeline playhead line weight and hue so it reads as the same playhead. */
+.agent-range-scrubber-needle { position: absolute; top: calc(2 * var(--ui-px)); bottom: calc(2 * var(--ui-px)); width: 2px; margin-left: -1px; border-radius: 1px; background: var(--color-red-500); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.55); pointer-events: none; z-index: 2; } /* fixed-px: playhead line weight */
+.agent-range-scrubber[data-scrubbing] .agent-range-scrubber-needle { top: calc(1 * var(--ui-px)); bottom: calc(1 * var(--ui-px)); }
+/* Clamped at the near edge while the real playhead sits outside this window:
+   muted with a small outward notch so it never reads as being at the boundary. */
+.agent-range-scrubber-needle[data-clamped] { top: calc(3 * var(--ui-px)); bottom: calc(3 * var(--ui-px)); background: color-mix(in srgb, var(--foreground) 34%, transparent); box-shadow: none; }
+.agent-range-scrubber-needle[data-clamped="before"]::after,
+.agent-range-scrubber-needle[data-clamped="after"]::after { content: ""; position: absolute; top: 50%; transform: translateY(-50%); border-top: calc(2.5 * var(--ui-px)) solid transparent; border-bottom: calc(2.5 * var(--ui-px)) solid transparent; }
+.agent-range-scrubber-needle[data-clamped="before"]::after { right: calc(100% + 1px); border-right: calc(3 * var(--ui-px)) solid color-mix(in srgb, var(--foreground) 42%, transparent); }
+.agent-range-scrubber-needle[data-clamped="after"]::after { left: calc(100% + 1px); border-left: calc(3 * var(--ui-px)) solid color-mix(in srgb, var(--foreground) 42%, transparent); }
+/* The Changes list read range first (ADR 0195): each changed range is a
+   selectable review item (single click focuses, double click plays), with a
+   bottom-right count pill to expand its entity detail rows on demand. */
+.agent-range-spot .agent-range-spot-heading { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: calc(4 * var(--ui-px)) calc(6 * var(--ui-px)) calc(5 * var(--ui-px)) calc(8 * var(--ui-px)); }
+.agent-range-spot[data-selected="true"] > .agent-range-spot-heading { background: var(--selection-bg); }
+.agent-range-spot-top { display: flex; align-items: center; gap: calc(2 * var(--ui-px)); min-width: 0; }
+.agent-range-spot-top > .agent-range-spot-toggle { flex: 1; min-width: 0; padding: calc(2 * var(--ui-px)) 0 !important; }
+.agent-activity-panel .agent-range-spot-top > .agent-range-spot-toggle:hover:not(:disabled),
+.agent-activity-panel .agent-range-spot-meta:hover:not(:disabled) { background: none; }
+.agent-range-spot-top > .app-tooltip-trigger { flex: none; }
+.agent-range-spot-top > .app-tooltip-trigger > button { padding: calc(4 * var(--ui-px)); color: var(--muted-foreground); }
+.agent-range-spot-top .agent-range-spot-tacks { display: inline-flex; align-items: center; gap: calc(3 * var(--ui-px)); font-variant-numeric: tabular-nums; }
+.agent-range-spot-top .agent-range-spot-seen[aria-pressed="true"] { color: var(--review-added); }
+.agent-range-spot-sub { display: flex; align-items: center; gap: calc(6 * var(--ui-px)); min-width: 0; margin-top: calc(1 * var(--ui-px)); }
+.agent-range-spot-meta { flex: 1; min-width: 0; padding: 0 !important; }
+.agent-range-spot-sub > .app-tooltip-trigger { flex: none; }
+.agent-activity-panel .agent-range-spot-expand { flex: none; gap: calc(2 * var(--ui-px)); padding: calc(1 * var(--ui-px)) calc(5 * var(--ui-px)); border-radius: var(--radius-control); font-size: var(--font-size-micro); color: var(--muted-foreground); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.agent-activity-panel .agent-range-spot-expand:hover { background: var(--active-neutral); color: var(--foreground); }
+.agent-activity-panel .agent-range-spot-expand[aria-expanded="true"] { color: var(--foreground); }
+.agent-range-other-timeline-btn { width: 100%; justify-content: space-between; }
+.agent-range-other-timeline[data-seen] .agent-range-other-timeline-btn strong { color: var(--muted-foreground); }
+.agent-range-other-timeline-open { display: inline-flex; align-items: center; gap: calc(3 * var(--ui-px)); flex: none; font-size: var(--font-size-caption); color: var(--muted-foreground); white-space: nowrap; }
+.agent-range-other-timeline-btn:hover .agent-range-other-timeline-open { color: var(--foreground); }
+.agent-changes-filtered-empty { padding: calc(8 * var(--ui-px)) calc(10 * var(--ui-px)); }
+.agent-range-spot[data-seen]:not([data-selected]) .agent-work-heading strong { color: var(--muted-foreground); }
+/* A heading's head in its class hue, the stat's and the ruler band's: the
+   coloured headings are what the stat counts, so a confirmed one steps back
+   with the rest of its heading. */
+.agent-range-spot.class-added .agent-range-spot-head { color: var(--review-added); }
+.agent-range-spot.class-removed .agent-range-spot-head { color: var(--review-removed); }
+.agent-range-spot.class-modified .agent-range-spot-head { color: var(--review-modified); }
+.agent-range-spot[data-seen]:not([data-selected]) .agent-range-spot-head { color: inherit; }
+/* The names run to the sub-row's width and end in an ellipsis; the expand
+   pill after them never shrinks. */
+.agent-range-spot .agent-range-spot-summary { display: flex; min-width: 0; margin-top: 0; }
+.agent-range-spot-summary > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The other ranges a change makes differ: a line of badges inside its row,
+   under its text, at its inset. */
+.agent-tack-row:has(> .agent-change-also) { flex-wrap: wrap; }
+.agent-change-also { order: 1; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: calc(4 * var(--ui-px)); padding: calc(2 * var(--ui-px)) 0 calc(8 * var(--ui-px)) calc(14 * var(--ui-px)); }
+.agent-activity-panel .agent-change-also button { display: inline-flex; align-items: center; gap: calc(2 * var(--ui-px)); padding: calc(1 * var(--ui-px)) calc(6 * var(--ui-px)) calc(1 * var(--ui-px)) calc(4 * var(--ui-px)); border-radius: var(--radius-control); border: 1px solid var(--border); font-size: var(--font-size-micro); color: var(--muted-foreground); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.agent-activity-panel .agent-change-also button:hover { color: var(--foreground); }

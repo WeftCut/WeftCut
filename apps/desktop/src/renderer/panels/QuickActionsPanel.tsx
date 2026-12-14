@@ -291,7 +291,8 @@ export function QuickActionsPanel({
   // only when the range appears or disappears, not on every position change.
   const hasRange = useHasMarkedRange();
   const markersVisible = useMarkersVisible();
-  const reviewOverlay = useAgentActivity((s) => s.reviewOverlay);
+  const tacksShown = useAgentActivity((s) => s.tacksShown);
+  const changesShown = useAgentActivity((s) => s.changesShown);
   // The app-settings values the strip renders as pressed or armed: five
   // toggles and the modal playback resolution. Atomic selectors, one field
   // each — never a composite one
@@ -350,7 +351,8 @@ export function QuickActionsPanel({
     displayMode,
     hasRange,
     markersVisible,
-    reviewOverlay,
+    tacksShown,
+    changesShown,
     snapEnabled,
     previewSnapEnabled,
     gridEnabled,

@@ -4,12 +4,8 @@
 import type { AgentActivitySnapshot } from '../../shared/agent-activity'
 import { entityKey, parseEntityKey, type Change, type EntityKind } from '../../shared/review'
 
-/** Whose change a row lists: an unreviewed (agent-touched) one, or one only the
- *  user made — listed by the Changes tab's user-changes switch, never needing approval. */
-export type ChangeSource = 'agent' | 'user'
 export interface ChangeRow {
   change: Change
-  source: ChangeSource
 }
 export interface ChangeGroup {
   /** The composition the rows are listed under; null for changes of whole
@@ -28,22 +24,15 @@ function byTime(a: ChangeRow, b: ChangeRow): number {
 
 /** Changes grouped by the composition they are listed under: the root first,
  *  then the others in the order main lists them, whole-composition changes
- *  last; rows within a group in timeline order. User rows join their
- *  composition's group, interleaved by time.
- */
-export function groupChanges(unreviewed: readonly Change[], user: readonly Change[], rootId: string | null): ChangeGroup[] {
+ *  last; rows within a group in timeline order. */
+export function groupChanges(changes: readonly Change[], rootId: string | null): ChangeGroup[] {
   const groups = new Map<string | null, ChangeGroup>()
-  const addList = (list: readonly Change[], source: ChangeSource) => {
-    for (const change of list) {
-      const row: ChangeRow = { change, source }
-      const key = row.change.composition_id
-      let g = groups.get(key)
-      if (!g) groups.set(key, g = { compositionId: key, rows: [] })
-      g.rows.push(row)
-    }
+  for (const change of changes) {
+    const key = change.composition_id
+    let g = groups.get(key)
+    if (!g) groups.set(key, g = { compositionId: key, rows: [] })
+    g.rows.push({ change })
   }
-  addList(unreviewed, 'agent')
-  addList(user, 'user')
   const rank = (g: ChangeGroup) => (g.compositionId === null ? 2 : g.compositionId === rootId ? 0 : 1)
   return [...groups.values()]
     .sort((a, b) => rank(a) - rank(b))

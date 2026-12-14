@@ -94,7 +94,7 @@ import type { DecodeRoute } from "../render/decodeRoute";
 import type { RecentEntry } from "../../shared/recents";
 import type { ProjectOpenOutcome } from "../../shared/project-events";
 export type { RecentEntry } from "../../shared/recents";
-import type { ReviewActivityView, ReviewActionArgs, ReviewActionResult, ReviewView, ReviewViewArgs, ReviewViewUnchanged } from "../../shared/review";
+import type { ReviewActivityView, ReviewActionArgs, ReviewActionResult, ReviewSeenArgs, ReviewView, ReviewViewArgs, ReviewViewUnchanged } from "../../shared/review";
 export { REVIEW_CHANGED_EVENT } from "../../shared/review";
 import { SAVE_STATUS_CHANNEL, type SaveStatus } from "../../shared/save-status";
 export { SAVE_STATUS_EVENT, type SaveStatus } from "../../shared/save-status";
@@ -1170,11 +1170,10 @@ export async function projectRestoreCheckpoint(checkpointId: string): Promise<vo
 
 // ── Review (ADR 0115): two reads + two approvals ─────────────────────────────
 
-/// The Review baseline against the current project: unreviewed (agent-touched)
-/// changes, user-only changes and Group decorations. Main computes it only
-/// when asked, memoized per baseline and project revision. Refetch on
-/// `REVIEW_CHANGED_EVENT` and on `project:changed`. The user-only list comes
-/// only with `include_user`; `user_count` always does. With `held_content`,
+/// The Review baseline against the current project: every change since it,
+/// the Group decorations and the changed ranges. Main computes it only when
+/// asked, memoized per baseline and project revision. Refetch on
+/// `REVIEW_CHANGED_EVENT` and on `project:changed`. With `held_content`,
 /// lists still the held ones answer as `ReviewViewUnchanged`.
 export async function reviewView(args: ReviewViewArgs = {}): Promise<ReviewView | ReviewViewUnchanged> {
   return invoke<ReviewView | ReviewViewUnchanged>("review_view", { ...args });
@@ -1202,6 +1201,13 @@ export async function reviewApproveAll(args: ReviewActionArgs): Promise<ReviewAc
 /// answers with whether it was, and the fresh view.
 export async function reviewRevertAll(args: ReviewActionArgs): Promise<ReviewActionResult> {
   return invoke<ReviewActionResult>("review_revert_all", { ...args });
+}
+
+/// Mark the changed range at this place confirmed, or not (ADR 0195). Records
+/// nothing and is allowed under the history lock; answers with whether a
+/// range stood there, and the fresh view.
+export async function reviewMarkSeen(args: ReviewSeenArgs): Promise<ReviewActionResult> {
+  return invoke<ReviewActionResult>("review_mark_seen", { ...args });
 }
 
 // ============================================================

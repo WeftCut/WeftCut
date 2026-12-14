@@ -9,14 +9,11 @@ const change = (patch: Partial<Change> & Pick<Change, 'id'>): Change => ({
 })
 
 describe('groupChanges', () => {
-  it('keeps every entity as an independent row, in its composition and source', () => {
+  it('keeps every entity as an independent row, in its composition', () => {
     const removed = change({ id: 'Layer:gone', class: 'removed' })
     const moved = change({ id: 'Layer:moved' })
-    const mine = change({ id: 'Layer:mine' })
-    const [group] = groupChanges([removed, moved], [mine], 'root')
-    expect(group!.rows.map(r => [r.change.id, r.source])).toEqual([
-      ['Layer:gone', 'agent'], ['Layer:moved', 'agent'], ['Layer:mine', 'user'],
-    ])
+    const [group] = groupChanges([removed, moved], 'root')
+    expect(group!.rows.map(r => r.change.id)).toEqual(['Layer:gone', 'Layer:moved'])
   })
 })
 

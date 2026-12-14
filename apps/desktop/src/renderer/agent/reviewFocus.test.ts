@@ -6,8 +6,9 @@ import { useAgentActivity } from './activityStore'
 import type { AgentActivitySnapshot, AgentWorkSession } from '../../shared/agent-activity'
 import { resetReviewForTests, useReview } from './reviewStore'
 import {
-  EMPTY_FOCUS_PAINT, buildFocusPaint, escapeFocus, focusRevealScrollLeft, hitBand, orderSteps, rangeKey, rangeStepsIn, resolveRange, selectChange, selectRange, selectTack,
+  EMPTY_FOCUS_PAINT, buildFocusPaint, escapeFocus, focusHiddenTrack, focusRevealScrollLeft, hitBand, hoverRangeTarget, namesRange, orderSteps, rangeKey, rangeStepsIn, resolveRange, selectChange, selectRange, selectTack,
   setReviewFocus, setReviewHover, stepRangeTo, useFocusPaint, useReviewFocus,
+  type FocusPaint,
 } from './reviewFocus'
 import { EMPTY_HIGHLIGHT, rangeMarks } from './reviewHighlight'
 import { useProjectStore } from '../state/projectStore'
@@ -54,12 +55,13 @@ describe('buildFocusPaint', () => {
     expect([p.washes, [...p.layers]]).toEqual([[], []])
   })
 
-  it('a change washes every range it has, outlines its clips, and makes the rest recede', () => {
+  it('a change outlines its clips and makes the rest recede, washing nothing but scrolling to every range it has', () => {
     const p = buildFocusPaint({ kind: 'change', source: 'review', id: 'Layer:b' }, null, [], of(changes))
     expect([...p.layers]).toEqual([['b', 'change']])
-    expect(p.washes).toEqual([{ kind: 'change', compositionId: 'root', startUs: 7 * S, endUs: 9 * S }])
+    expect(p.washes).toEqual([])
+    expect(p.reveal).toEqual([{ kind: 'change', compositionId: 'root', startUs: 7 * S, endUs: 9 * S }])
     expect([...p.spotlit]).toEqual(['Layer:b'])
-    expect(buildFocusPaint({ kind: 'change', source: 'review', id: 'Layer:a' }, null, [], of(changes)).washes.map(w => w.compositionId)).toEqual(['root', 'grp'])
+    expect(buildFocusPaint({ kind: 'change', source: 'review', id: 'Layer:a' }, null, [], of(changes)).reveal.map(w => w.compositionId)).toEqual(['root', 'grp'])
   })
 
   it('a removed change outlines its ghost, not a clip', () => {
@@ -86,7 +88,7 @@ describe('buildFocusPaint', () => {
     expect(buildFocusPaint({ kind: 'change', source: 'review', id: 'Layer:a' }, null, [], of(list)).was).toEqual([])
   })
 
-  it('a focused removal washes its baseline footprint as historical — a marker\'s too, which has no ghost', () => {
+  it('a focused removed clip holds its baseline footprint to its lane; a marker\'s, shown by its ghost, only scrolls', () => {
     const gone = change({ id: 'Layer:ripple', class: 'removed', ranges: [],
       before_ranges: [{ composition_id: 'root', track_id: 'v1', t_start_us: 2 * S, t_end_us: 3 * S }] })
     const mark = change({ id: 'Marker:m', class: 'removed', ranges: [],
@@ -97,16 +99,24 @@ describe('buildFocusPaint', () => {
     expect(p.reveal).toEqual(p.washes)
     expect(p.was).toEqual([])
     const m = buildFocusPaint({ kind: 'change', source: 'review', id: 'Marker:m' }, null, [], of([gone, mark]))
-    expect([m.washes, [...m.ghosts]]).toEqual([[{ kind: 'change', compositionId: 'root', startUs: 6 * S, endUs: 6 * S, historical: true }], [['Marker:m', 'change']]])
+    expect([m.washes, m.reveal, [...m.ghosts]]).toEqual([[], [{ kind: 'change', compositionId: 'root', startUs: 6 * S, endUs: 6 * S, historical: true }], [['Marker:m', 'change']]])
     // Hovering a removal's row outlines its ghost only; it washes nothing.
     expect(buildFocusPaint(null, { kind: 'change', source: 'review', id: 'Layer:ripple' }, [], of([gone])).washes).toEqual([])
   })
 
-  it('a modified change washes its current range only; its baseline place is a frame, never a historical wash', () => {
+  it('a modified change\'s baseline place is a frame, never a historical wash', () => {
     const moved = change({ id: 'Layer:m', ranges: [{ composition_id: 'root', track_id: null, t_start_us: 0, t_end_us: S }],
       before_ranges: [{ composition_id: 'root', track_id: 'v1', t_start_us: 3 * S, t_end_us: 4 * S }] })
     const p = buildFocusPaint({ kind: 'change', source: 'review', id: 'Layer:m' }, null, [], of([moved]))
     expect(p.washes.some(w => w.historical)).toBe(false)
+  })
+
+  it('a hovered range outlines only the change whose badge named it', () => {
+    const r: ChangedRange = { composition_id: 'root', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, change_ids: ['Layer:a', 'Layer:b'] }
+    const item = (step: EntityKey | null) => ({ kind: 'range' as const, source: 'review' as const, id: rangeKey(r), range: r, step })
+    const heading = buildFocusPaint(null, item(null), [], of(changes))
+    expect([[...heading.layers], heading.washes, heading.spotlit.size]).toEqual([[], [], 0])
+    expect([...buildFocusPaint(null, item('Layer:a'), [], of(changes)).layers]).toEqual([['a', 'hover']])
   })
 
   it('focusing a removal never outlines neighbouring changed clips', () => {
@@ -125,7 +135,7 @@ describe('buildFocusPaint', () => {
 
 describe('useFocusPaint', () => {
   const view = (unreviewed: Change[], baseline = 1): ReviewView => ({
-    version: { session: 1, revision: 1, baseline_revision: baseline }, content_revision: 1, has_baseline: true, unreviewed, user: [], user_count: 0, decorations: [], ranges: [],
+    version: { session: 1, revision: 1, baseline_revision: baseline }, content_revision: 1, has_baseline: true, unreviewed, decorations: [], ranges: [],
   })
   beforeEach(() => {
     resetReviewForTests()
@@ -165,7 +175,7 @@ describe('the review focus rule: an item stays while its list shows it', () => {
     ({ workspace_id: workspace, revision, session: work, sessions: [work], activities: [], evicted: 0, lock_reason: null, checkpoints: [], tacks })
   const t = (id: string, patch: Partial<TackView> = {}) => tack({ id, session_id: 'session', ...patch })
   const view = (unreviewed: Change[], baseline = 1): ReviewView => ({
-    version: { session: 1, revision: 1, baseline_revision: baseline }, content_revision: 1, has_baseline: true, unreviewed, user: [], user_count: 0, decorations: [], ranges: [],
+    version: { session: 1, revision: 1, baseline_revision: baseline }, content_revision: 1, has_baseline: true, unreviewed, decorations: [], ranges: [],
   })
   const focus = () => useReviewFocus.getState().focus
   const hover = () => useReviewFocus.getState().hover
@@ -237,6 +247,10 @@ describe('the review focus rule: an item stays while its list shows it', () => {
     expect(focus()).toBeNull()
     setReviewFocus({ kind: 'change', source: 'review', id: 'Layer:a' })
     expect(focus()).toBeNull()
+    // Structural changes are counted, not listed, and cannot be focused.
+    useReview.getState().apply(view([change({ id: 'Layer:piece', structural: true })], 3))
+    selectChange('Layer:piece')
+    expect(focus()).toBeNull()
   })
 
   it('focuses a change named on a timeline within a selected call’s highlight, keeping the tab and the highlight', () => {
@@ -307,13 +321,13 @@ describe('hitBand', () => {
 
 describe('a changed range as the focus', () => {
   const R = (patch: Partial<ChangedRange> & Pick<ChangedRange, 'change_ids'>): ChangedRange => ({
-    composition_id: 'root', class: 'modified', t_start_us: S, t_end_us: 2 * S, before_start_us: S, before_end_us: 2 * S, source: 'review', ...patch,
+    composition_id: 'root', class: 'modified', t_start_us: S, t_end_us: 2 * S, before_start_us: S, before_end_us: 2 * S, ...patch,
   })
   const at = (id: EntityKey, start: number) => change({ id, ranges: [{ composition_id: 'root', track_id: 'v1', t_start_us: start, t_end_us: start + S }] })
   // Listed b, a, c by time; the range names a before b.
   const listed = [at('Layer:a', 2 * S), at('Layer:b', S), at('Layer:c', 6 * S)]
   const view = (ranges: ChangedRange[], revision: number, unreviewed: Change[] = listed): ReviewView => ({
-    version: { session: 1, revision, baseline_revision: 1 }, content_revision: revision, has_baseline: true, unreviewed, user: [], user_count: 0, decorations: [], ranges,
+    version: { session: 1, revision, baseline_revision: 1 }, content_revision: revision, has_baseline: true, unreviewed, decorations: [], ranges,
   })
   const pair = R({ change_ids: ['Layer:a', 'Layer:b'] })
   const focus = () => useReviewFocus.getState().focus
@@ -364,7 +378,7 @@ describe('a changed range as the focus', () => {
     const r = R({ change_ids: ['Layer:c', 'Composition:root', 'Layer:a', 'Layer:u'] })
     // Layer:u is the user's own, not listed with the switch off.
     expect(rangeStepsIn(r, 'review', ['Layer:a', 'Layer:b', 'Layer:c'])).toEqual(['Layer:a', 'Layer:c'])
-    expect(rangeStepsIn(r, 'activity', [])).toEqual(['Layer:c', 'Layer:a', 'Layer:u'])
+    expect(rangeStepsIn(r, 'activity', [])).toEqual(['Layer:c', 'Composition:root', 'Layer:a', 'Layer:u'])
   })
 
   it('stays focused under a walk whichever tab the panel shows, and through a tab switch', () => {
@@ -452,5 +466,59 @@ describe('a changed range as the focus', () => {
     expect(focus()).toMatchObject({ kind: 'range', source: 'activity' })
     useAgentActivity.setState({ tab: 'tacks' })
     expect(focus()).toBeNull()
+  })
+})
+
+describe('the ranges an item points at', () => {
+  const R = (patch: Partial<ChangedRange> & Pick<ChangedRange, 'change_ids'>): ChangedRange => ({
+    composition_id: 'root', class: 'modified', t_start_us: S, t_end_us: 2 * S, before_start_us: S, before_end_us: 2 * S, ...patch,
+  })
+  // "a" is split further on: its left half plays here the same, "b" makes it differ.
+  const passed = R({ change_ids: ['Layer:a', 'Layer:b'], same_ids: ['Layer:a'] })
+  const made = R({ change_ids: ['Layer:a'], t_start_us: 4 * S, t_end_us: 5 * S })
+  const change = (id: string) => ({ kind: 'change' as const, id })
+
+  it('a change names the ranges it makes differ, never one it only plays in', () => {
+    expect([passed, made].map(r => namesRange(change('Layer:a'), r))).toEqual([false, true])
+    expect(namesRange(change('Layer:b'), passed)).toBe(true)
+  })
+  it('a shared kind names every range it plays in, as it makes each differ', () => {
+    const gain = 'AudioRole:music' as EntityKey
+    expect([R({ change_ids: ['Layer:a', gain] }), R({ change_ids: ['Layer:a'] })].map(r => namesRange(change(gain), r))).toEqual([true, false])
+  })
+  it('a range names itself by its key, a tack none', () => {
+    expect([made, passed].map(r => namesRange({ kind: 'range', id: rangeKey(made) }, r))).toEqual([true, false])
+    expect(namesRange({ kind: 'tack', id: 't' }, made)).toBe(false)
+    expect(namesRange(null, made)).toBe(false)
+  })
+  it('a hovered change of the open range points at none; any other hover stays', () => {
+    const row = { kind: 'change' as const, source: 'review' as const, id: 'Layer:a' }
+    expect(hoverRangeTarget(row, made)).toBeNull()
+    expect(hoverRangeTarget(row, passed)).toBe(row)
+    expect(hoverRangeTarget(row, null)).toBe(row)
+    const badge = { kind: 'range' as const, source: 'review' as const, id: rangeKey(made), range: made, step: 'Layer:a' as EntityKey }
+    expect(hoverRangeTarget(badge, made)).toBe(badge)
+  })
+})
+
+describe('focusHiddenTrack', () => {
+  const paint = (over: Partial<FocusPaint>): FocusPaint => ({ ...EMPTY_FOCUS_PAINT, focus: { kind: 'change', source: 'review', id: 'Layer:a' }, ...over })
+  const tracks: Record<string, string> = { a: 'shown', b: 'hidden-1' }
+  const hidden = (id: string) => id.startsWith('hidden')
+  it('names the hidden lane of a clip it outlines, a ghost it draws or an old place it marks, in that order', () => {
+    expect(focusHiddenTrack(paint({ layers: new Map([['a', 'change'], ['b', 'change']]) }), id => tracks[id], hidden)).toBe('hidden-1')
+    expect(focusHiddenTrack(paint({ washes: [{ kind: 'change', compositionId: 'c', startUs: 0, endUs: 1, historical: true, trackId: 'hidden-2' }] }), id => tracks[id], hidden)).toBe('hidden-2')
+    expect(focusHiddenTrack(paint({ was: [{ trackId: 'hidden-3', compositionId: 'c', startUs: 0, endUs: 1 }] }), id => tracks[id], hidden)).toBe('hidden-3')
+  })
+  it('names none for a range as a whole or a tack, but the change stepped to in a range', () => {
+    const range = { composition_id: 'c', class: 'modified', t_start_us: 0, t_end_us: 1, before_start_us: 0, before_end_us: 1, change_ids: ['Layer:b'] } as ChangedRange
+    const layers = new Map([['b', 'change' as const]])
+    expect(focusHiddenTrack(paint({ focus: { kind: 'range', source: 'review', id: 'r', range, step: null }, layers }), id => tracks[id], hidden)).toBeNull()
+    expect(focusHiddenTrack(paint({ focus: { kind: 'tack', id: 't' }, layers }), id => tracks[id], hidden)).toBeNull()
+    expect(focusHiddenTrack(paint({ focus: { kind: 'range', source: 'review', id: 'r', range, step: 'Layer:b' }, layers }), id => tracks[id], hidden)).toBe('hidden-1')
+  })
+  it('names none when every mark shows, or for a hover', () => {
+    expect(focusHiddenTrack(paint({ layers: new Map([['a', 'change']]) }), id => tracks[id], hidden)).toBeNull()
+    expect(focusHiddenTrack(paint({ layers: new Map([['b', 'hover']]) }), id => tracks[id], hidden)).toBeNull()
   })
 })

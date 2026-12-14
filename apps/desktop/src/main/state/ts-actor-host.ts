@@ -18,14 +18,15 @@ import { currentEditTrace, editTraceId, EDIT_TRACE_ARG, runEditTrace } from '../
 import { describeGridRepairs, type GridRepair } from './serialize'
 import { AgentActivityService } from '../agent/activity'
 import { runTackIpc } from '../agent/tackIpc'
+import { tackReviewAt } from '../agent/tackReview'
 import { mcpActor } from './mcp-actor'
 import { AGENT_VIEW_EVENT } from '../../shared/agent-activity'
 import { PROJECT_OPENED_EVENT, type ProjectOpenOutcome, type ProjectOpenedPayload } from '../../shared/project-events'
 import { SAVE_STATUS_EVENT, type SaveStatus } from '../../shared/save-status'
 import { PUBLICATION_BASE_ARG, type ProjectVersion, type ProjectPublication, type PublishedResult } from '../../shared/projectPublication'
 import { createPublicationAnswers } from './publicationAnswers'
-import { REVIEW_CHANGED_EVENT, type ReviewActivityArgs, type ReviewActivityView, type ReviewActionArgs, type ReviewActionResult, type ReviewChangedPayload, type ReviewVersion, type ReviewView, type ReviewViewArgs, type ReviewViewUnchanged } from '../../shared/review'
-import { rangesToReview } from './reviewRanges'
+import { REVIEW_CHANGED_EVENT, type ReviewActivityArgs, type ReviewActivityView, type ReviewActionArgs, type ReviewActionResult, type ReviewChangedPayload, type ReviewSeenArgs, type ReviewVersion, type ReviewView, type ReviewViewArgs, type ReviewViewUnchanged } from '../../shared/review'
+import { markStructure } from './reviewRanges'
 import { runHybrid, type ComputeNapi, type HybridDeps } from './hybrids'
 import { recoverInterruptedImports } from './importRecovery'
 import { captureImportSession, createMediaImporter, untilAborted, type MediaImporter } from './mediaImport'
@@ -268,9 +269,9 @@ export interface TsActorHost {
   /** Full published view; reads during replacement retain the last settled view. */
   publication: () => ProjectPublication<ReturnType<typeof buildProjectSummary>>
   /** The Review view (ADR 0115) against the published project — what
-   *  `review_view` serves; the user-only list only when `includeUser`. Empty
-   *  while no project is open. */
-  reviewView: (includeUser?: boolean) => ReviewView
+   *  `review_view` serves. Empty while no project is
+   *  open. */
+  reviewView: () => ReviewView
   /** Preserve the raw operation result and add a renderer-only view barrier. */
   published: <T>(run: () => Promise<T>) => Promise<PublishedResult<T>>
   /** Host-level MCP call: delegates to actor.mcpCall, then emits the appropriate
@@ -1092,25 +1093,23 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
    *  the state may then be ahead of what was published — and an approval or
    *  revert is refused then (`reviewViewCurrent`), so no view of that window is ever
    *  acted on. */
-  function reviewView(includeUser = false): ReviewView {
+  function reviewView(): ReviewView {
     const s = actor.reviewState()
     const version = { ...publicationVersion, baseline_revision: s.baseline_revision }
     // Closing accepts unreviewed changes silently (ADR 0115): with no project
     // open there is nothing to review, though the actor still holds one.
-    // What this reader reads: the user-only list's changes move it only when asked for.
-    const content_revision = includeUser ? s.content_revision_with_user : s.content_revision
-    if (publishedDir === null) return { version, content_revision, has_baseline: false, unreviewed: [], user: [], user_count: 0, decorations: [], ranges: [] }
-    const ranges = includeUser ? s.ranges : rangesToReview(s.ranges, s.unreviewed)
-    return { version, content_revision, has_baseline: s.has_baseline, unreviewed: s.unreviewed, user: includeUser ? s.user : [], user_count: s.user.length, decorations: s.decorations, ranges }
+    const content_revision = s.content_revision
+    if (publishedDir === null) return { version, content_revision, has_baseline: false, unreviewed: [], decorations: [], ranges: [] }
+    return { version, content_revision, has_baseline: s.has_baseline, unreviewed: markStructure(s.unreviewed, s.ranges), decorations: s.decorations, ranges: s.ranges }
   }
 
   /** `review_view` for a caller holding the lists of content revision
    *  `held`: while they are still the current ones (and a project is open),
-   *  only the version and counts — the lists again otherwise. */
-  function reviewViewSince(includeUser: boolean, held: unknown): ReviewView | ReviewViewUnchanged {
-    const view = reviewView(includeUser)
+   *  only the version — the lists again otherwise. */
+  function reviewViewSince(held: unknown): ReviewView | ReviewViewUnchanged {
+    const view = reviewView()
     if (publishedDir === null || held !== view.content_revision) return view
-    return { unchanged: true, version: view.version, content_revision: view.content_revision, has_baseline: view.has_baseline, user_count: view.user_count }
+    return { unchanged: true, version: view.version, content_revision: view.content_revision, has_baseline: view.has_baseline }
   }
 
   /** Is `held` — the version of the view the user acted on — still the
@@ -1133,7 +1132,7 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
   }
 
   // Baseline changes reach the renderer as one coalesced `review:changed` per
-  // microtask: attribution fires inside a commit and must not fan out into
+  // microtask: a review opens inside a commit and must not fan out into
   // several refetches.
   let reviewNotifyQueued = false
   let reviewRevision = 0
@@ -1295,8 +1294,15 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
         }, args.name)
       case 'review': {
         if (channel === 'review_activity_view') return reviewActivityView((args as Partial<ReviewActivityArgs>).history_ids)
-        const includeUser = (args as ReviewViewArgs).include_user === true
-        if (channel === 'review_view') return reviewViewSince(includeUser, (args as ReviewViewArgs).held_content)
+        if (channel === 'review_view') return reviewViewSince((args as ReviewViewArgs).held_content)
+        if (channel === 'review_mark_seen') {
+          const a = args as Partial<ReviewSeenArgs>
+          // A mark of the baseline's, like approval: nothing recorded, no
+          // project change, not under the history lock.
+          const marked = publishedDir !== null && typeof a.composition_id === 'string' && Number.isInteger(a.t_start_us) && Number.isInteger(a.t_end_us)
+            && actor.markReviewSeen({ composition_id: a.composition_id, t_start_us: a.t_start_us!, t_end_us: a.t_end_us! }, a.seen === true)
+          return { applied: marked, view: reviewView() } satisfies ReviewActionResult
+        }
         // Approve all and revert all apply only to the view the user acted
         // on; a stale one does nothing. Either way it answers with the fresh
         // view: the surface that acted is the one reading it, so the
@@ -1308,7 +1314,7 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
           try { actor.revertReviewAll() }
           catch (e) { if (e instanceof CommandFailure) throw new Error(JSON.stringify(e.err)); throw e }
         }
-        return { applied, view: reviewView(includeUser) } satisfies ReviewActionResult
+        return { applied, view: reviewView() } satisfies ReviewActionResult
       }
       case 'pack': {
         if (!packer) throw new Error('Packing is not available')
@@ -1334,7 +1340,8 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
       case 'newWorkspace': return persistence.newWorkspace(args as never)
       case 'save': return persistence.save()
       case 'close': return persistence.close()
-      case 'tacks': return runTackIpc(agent.tacks, channel, args)
+      case 'tacks': return runTackIpc(agent.tacks, channel, args, (compositionId, span) =>
+        (publishedDir === null ? null : tackReviewAt(actor.reviewState(), compositionId, span)))
       case 'agentSessionEnd': agent.end('user'); return null
       // Compatibility for the old local channel: it now requests a view only.
       case 'agentSessionBegin': deps.send(AGENT_VIEW_EVENT, { workspace_id: agent.snapshot().workspace_id }); return null

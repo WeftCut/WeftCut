@@ -26,11 +26,17 @@ interface AgentPanelState {
   /** The open tab. The review focus (`reviewFocus.ts`) keeps an item only
    *  while the tab listing it is open. */
   tab: AgentPanelTab
-  /** The editor timeline's Review overlay (the Review lane of tack chips; the
-   *  Changes decorations on clips and lanes, `timeline/ReviewMarks.tsx`).
-   *  Runtime-only like the material it shows: on by default, kept across
-   *  project openings within one app run, not persisted. */
-  reviewOverlay: boolean
+  /** The Tacks switch: whether the editor timeline has its Review lane of tack
+   *  chips (`reviewLaneExists`). */
+  tacksShown: boolean
+  /** The Changes switch: whether the editor timeline paints the unreviewed
+   *  changes' standing marks — on clips, lanes, markers and the ruler's
+   *  changed ranges (`timeline/ReviewMarks.tsx`, `RulerRanges`). A focused
+   *  change, range or tack paints whatever either switch says: it was asked
+   *  for (`reviewFocus.ts`). Both runtime-only like the material they show:
+   *  on by default, kept across project openings within one app run, not
+   *  persisted. */
+  changesShown: boolean
   /** How many agent panels are on screen now (`useAgentPanelShown`): the
    *  agent view's record pane, the editor's Agent panel while its tab shows. */
   shownPanels: number
@@ -43,7 +49,7 @@ interface AgentPanelState {
 export const useAgentActivity = create<AgentPanelState>((set) => ({
   snapshot: null, ready: false, mode: 'editor', seenSession: null,
   filter: 'all', expanded: {}, tackDrafts: {}, anchor: null, following: true,
-  tab: 'activity', reviewOverlay: true, shownPanels: 0,
+  tab: 'activity', tacksShown: true, changesShown: true, shownPanels: 0,
   receive: snapshot => set(s => {
     // Revisions are monotonically increasing across project-open instances.
     if (s.snapshot && snapshot.revision <= s.snapshot.revision) return s

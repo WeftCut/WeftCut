@@ -1,8 +1,8 @@
 // The renderer's copy of the Review view (spec `.scratch/agent-review/spec.md`
-// Part B; ADR 0115): unreviewed changes, the user's own, and the Group layers
-// containing either. Main computes it lazily, so the renderer reads it only
-// while a review surface is mounted — the Changes tab, the editor timeline under
-// the Review overlay, the agent view's mini timeline, the notification center's
+// Part B; ADR 0115): unreviewed changes and the Group layers containing
+// them. Main computes it lazily, so the renderer reads it only
+// while a review surface is mounted — the Changes tab, the editor timeline with
+// the Changes switch on, the agent view's mini timeline, the notification center's
 // review row.
 //
 // One owner: consumers `acquireReview()` (or `useReviewView()`); the first one
@@ -14,15 +14,16 @@ import { useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { create } from 'zustand'
 import { listen, type UnlistenFn } from '@/bridge/events'
-import { REVIEW_CHANGED_EVENT, reviewActivityView, reviewApproveAll, reviewRevertAll, reviewView } from '../ipc'
-import type { Change, ReviewActionResult, ReviewVersion, ReviewView, ReviewViewUnchanged } from '../../shared/review'
+import { REVIEW_CHANGED_EVENT, reviewActivityView, reviewApproveAll, reviewMarkSeen, reviewRevertAll, reviewView } from '../ipc'
+import type { Change, ChangedRange, ReviewActionResult, ReviewVersion, ReviewView, ReviewViewUnchanged } from '../../shared/review'
 import { tryMutate } from '../errors/tryMutate'
 import { useProjectStore } from '../state/projectStore'
 import { useAgentActivity } from './activityStore'
 import type { AgentActivity } from '../../shared/agent-activity'
 import { changeWordsContext, type ChangeFrame, type ChangeWordsContext, type Translate } from './changeWords'
 import { rangeLine } from './rangeWords'
-import { buildReviewHighlight, changeWeights, EMPTY_HIGHLIGHT, rangeMarks, type ReviewClipMark, type ReviewWeight, type ReviewCut, type ReviewGhost, type ReviewMarkerGhost, type ReviewHighlight, type ReviewRangeMark } from './reviewHighlight'
+import { reviewObligationRanges } from './rangeSpots'
+import { buildReviewHighlight, changeWeights, EMPTY_HIGHLIGHT, type ReviewClipMark, type ReviewWeight, type ReviewCut, type ReviewGhost, type ReviewMarkerGhost, type ReviewHighlight, type ReviewRangeMark } from './reviewHighlight'
 
 /** One activity row's own changes (spec Part B, per-activity highlight):
  *  what that call did, shown on the timelines in place of the unreviewed
@@ -50,14 +51,6 @@ interface ReviewState {
    *  `view`. Rebuilt only when the view is replaced, so per-clip selectors
    *  read a stable map. */
   highlight: ReviewHighlight
-  /** The Changes tab's user-changes switch: user-only differences are
-   *  listed too. Off by default; runtime only, like the review itself. Main
-   *  sends that list only while it is on (`setShowUser`). It turns itself off
-   *  when a view says the user has no changes left (an undo took them back):
-   *  the filter is offered only while there is something to show. */
-  showUser: boolean
-  /** Whether `view` was asked for with the user-only list. */
-  viewListsUser: boolean
   /** The last approve all or revert all was refused: the view it was made
    *  from had moved on (an agent committed meanwhile), so nothing happened
    *  and the fresh list is on screen. Names the refused action; cleared by
@@ -67,9 +60,9 @@ interface ReviewState {
    *  over `highlight` once ready. Null when no row is selected. */
   activity: ActivityHighlight | null
   /** Take `next` unless it is older than the held view — or, at the same
-   *  version, unless it adds nothing (`listsUser` where the held view had no
-   *  user list). True when applied. */
-  apply: (next: ReviewView, listsUser?: boolean) => boolean
+   *  version, unless its content revision is no later (a confirmed mark
+   *  moves the lists without a version). True when applied. */
+  apply: (next: ReviewView) => boolean
   /** Take a newer version of the held lists (`ReviewViewUnchanged`): the
    *  view's version and counts move, its lists and highlight stay. False —
    *  nothing taken — unless the held view has those very lists. */
@@ -87,42 +80,33 @@ export function isNewerReviewView(next: ReviewView['version'], held: ReviewView[
   return next.revision > held.revision || next.baseline_revision > held.baseline_revision
 }
 
-/** The changes the Changes tab lists: the unreviewed ones, and the user's own
- *  while the user-changes switch is on — what a review focus can name. */
-export function listedChanges(s: Pick<ReviewState, 'view' | 'showUser'>): readonly Change[] {
-  if (s.view === null) return []
-  return s.showUser && s.view.user.length > 0 ? [...s.view.unreviewed, ...s.view.user] : s.view.unreviewed
+const NO_LISTED: readonly Change[] = []
+/** The changes the Changes tab can list — what a review focus can name. */
+export function listedChanges(s: Pick<ReviewState, 'view'>): readonly Change[] {
+  return s.view?.unreviewed ?? NO_LISTED
 }
 
 const sameVersion = (a: ReviewVersion, b: ReviewVersion): boolean =>
   a.session === b.session && a.revision === b.revision && a.baseline_revision === b.baseline_revision
 
-/** A view with no user changes turns the user-changes switch off. */
-const noUserLeft = (next: { user_count: number }): Partial<ReviewState> =>
-  next.user_count === 0 ? { showUser: false } : {}
-
 export const useReview = create<ReviewState>((set, get) => ({
   view: null,
   highlight: EMPTY_HIGHLIGHT,
-  showUser: false,
-  viewListsUser: false,
   actionStale: null,
   activity: null,
-  apply: (next, listsUser = false) => {
+  apply: (next) => {
     const held = get()
-    const fillsUser = listsUser && !held.viewListsUser && held.view !== null && sameVersion(next.version, held.view.version)
-    if (!fillsUser && !isNewerReviewView(next.version, held.view?.version ?? null)) return false
-    // Filling in the user's list keeps the clip marks and their weights (they
-    // show the unreviewed changes alone, which the same ranges list either
-    // way) but takes the ranges, which now hold theirs.
-    const highlight = fillsUser ? { ...held.highlight, ranges: rangeMarks(next.ranges) } : buildReviewHighlight(next.unreviewed, next.decorations, next.ranges)
-    set({ view: next, viewListsUser: listsUser, highlight, ...noUserLeft(next) })
+    // A confirmed mark moves the lists without a new version: a later
+    // content revision is the newer view.
+    const marked = held.view !== null && sameVersion(next.version, held.view.version) && next.content_revision > held.view.content_revision
+    if (!marked && !isNewerReviewView(next.version, held.view?.version ?? null)) return false
+    set({ view: next, highlight: buildReviewHighlight(next.unreviewed, next.decorations, next.ranges) })
     return true
   },
   applyUnchanged: (next) => {
     const held = get().view
     if (held === null || held.version.session !== next.version.session || held.content_revision !== next.content_revision) return false
-    if (isNewerReviewView(next.version, held.version)) set({ view: { ...held, version: next.version, has_baseline: next.has_baseline, user_count: next.user_count }, ...noUserLeft(next) })
+    if (isNewerReviewView(next.version, held.version)) set({ view: { ...held, version: next.version, has_baseline: next.has_baseline } })
     return true
   },
 }))
@@ -140,13 +124,11 @@ export async function refreshReview(): Promise<void> {
   if (pending) { again = true; return }
   pending = true
   try {
-    const { showUser: listsUser, view: held, viewListsUser } = useReview.getState()
-    // The lists held, when read the way this read asks: main then sends them
-    // again only if they changed.
-    const heldContent = held !== null && viewListsUser === listsUser ? { held_content: held.content_revision } : {}
-    const next = await reviewView({ include_user: listsUser, ...heldContent })
+    const held = useReview.getState().view
+    // The lists held: main then sends them again only if they changed.
+    const next = await reviewView(held !== null ? { held_content: held.content_revision } : {})
     if (consumers > 0) {
-      if (!('unchanged' in next)) useReview.getState().apply(next, listsUser)
+      if (!('unchanged' in next)) useReview.getState().apply(next)
       // The view held was replaced while this read was out: read the lists.
       else if (!useReview.getState().applyUnchanged(next)) again = true
     }
@@ -191,13 +173,6 @@ export function acquireReview(): () => void {
   }
 }
 
-/** Turn the user-changes switch on or off; turning it on fetches the user-only list
- *  unless the held view already has it. */
-export function setShowUser(on: boolean): void {
-  useReview.setState({ showUser: on })
-  if (on && consumers > 0 && !useReview.getState().viewListsUser) void refreshReview()
-}
-
 /** Keep the Review view fresh while the calling component is mounted (and
  *  `enabled`), without reading it — for a large surface whose leaves read
  *  their own slice (the editor timeline). */
@@ -217,6 +192,26 @@ export function useUnreviewedCount(enabled = true): number {
   return useReview(s => s.view?.unreviewed.length ?? 0)
 }
 
+/** The Changes tab's badge: unconfirmed review obligation ranges (root ranges
+ *  plus Group ranges not already covered by root) when any range exists, else
+ *  visible non-structural entity changes. `ready` is true once every
+ *  obligation range is confirmed and changes still await Approve all. */
+export function useChangesTabBadge(enabled = true): { count: number; ready: boolean; ranges: number } {
+  useReviewConsumer(enabled)
+  const view = useReview(s => s.view)
+  const rootId = useProjectStore(s => s.summary?.root_id ?? null)
+  return useMemo(() => {
+    if (!view) return { count: 0, ready: false, ranges: 0 }
+    const obligations = reviewObligationRanges(view.ranges, rootId)
+    if (obligations.length > 0) {
+      const count = obligations.reduce((n, r) => n + (r.seen === true ? 0 : 1), 0)
+      return { count, ready: count === 0 && view.unreviewed.length > 0, ranges: obligations.length }
+    }
+    const visible = view.unreviewed.reduce((n, c) => n + (c.structural === true ? 0 : 1), 0)
+    return { count: visible, ready: false, ranges: 0 }
+  }, [view, rootId])
+}
+
 // ── Highlight reads ───────────────────────────────────────────────────────────
 //
 // Every timeline surface reads the highlight through `selectHighlight`: the one
@@ -230,19 +225,25 @@ const NO_CUTS: readonly ReviewCut[] = []
 const NO_MARKER_GHOSTS: readonly ReviewMarkerGhost[] = []
 const NO_RANGES: readonly ReviewRangeMark[] = []
 
-/** The editor timeline paints review marks only under the Review overlay. */
-const useOverlay = () => useAgentActivity(s => s.reviewOverlay)
+/** Whether the editor timeline paints the changes' standing marks: the
+ *  Changes switch. A mark of a change the focus names paints whatever the
+ *  switch says — it was asked for — and its caller says which those are
+ *  (`focused`, `spotlit`): the focus is `reviewFocus.ts`'s, which reads this
+ *  store, so this one cannot read it back. */
+const useChangesShown = () => useAgentActivity(s => s.changesShown)
+const NO_SPOTLIT: ReadonlySet<string> = new Set()
 
-/** A clip's review mark on the editor timeline, or null. */
-export function useLayerReviewMark(layerId: string): ReviewClipMark | null {
-  const overlay = useOverlay()
-  return useReview(s => (overlay ? selectHighlight(s).layers.get(layerId) ?? null : null))
+/** A clip's review mark on the editor timeline, or null. `focused`: its
+ *  change is focused, so it paints with the Changes switch off. */
+export function useLayerReviewMark(layerId: string, focused = false): ReviewClipMark | null {
+  const shown = useChangesShown() || focused
+  return useReview(s => (shown ? selectHighlight(s).layers.get(layerId) ?? null : null))
 }
 
 /** How loud a clip's review mark is (`ReviewWeight`), or null unmarked. */
-export function useLayerReviewWeight(layerId: string | null): ReviewWeight | null {
-  const overlay = useOverlay()
-  return useReview(s => (overlay && layerId !== null ? selectHighlight(s).layerWeights.get(layerId) ?? null : null))
+export function useLayerReviewWeight(layerId: string | null, focused = false): ReviewWeight | null {
+  const shown = useChangesShown() || focused
+  return useReview(s => (shown && layerId !== null ? selectHighlight(s).layerWeights.get(layerId) ?? null : null))
 }
 
 /** Each change of the Review view by the weight its ranges give it
@@ -254,10 +255,10 @@ export function useChangeWeights(): ReadonlyMap<string, Exclude<ReviewWeight, 'q
 
 /** The change that marks a clip on the editor timeline, or null — what its
  *  tooltip words. Null `layerId` (a duplicate's in-flight clone) reads none. */
-export function useLayerReviewChange(layerId: string | null): Change | null {
-  const overlay = useOverlay()
+export function useLayerReviewChange(layerId: string | null, focused = false): Change | null {
+  const shown = useChangesShown() || focused
   return useReview(s => {
-    if (!overlay || layerId === null) return null
+    if (!shown || layerId === null) return null
     const h = selectHighlight(s)
     const id = h.layerChanges.get(layerId)
     return id === undefined ? null : h.changes.get(id) ?? null
@@ -271,13 +272,13 @@ export function useHighlightedChanges(): ReadonlyMap<string, Change> {
 
 /** How many highlighted changes a Group clip contains (0: no badge). */
 export function useGroupReviewCount(layerId: string): number {
-  const overlay = useOverlay()
-  return useReview(s => (overlay ? selectHighlight(s).groups.get(layerId) ?? 0 : 0))
+  const shown = useChangesShown()
+  return useReview(s => (shown ? selectHighlight(s).groups.get(layerId) ?? 0 : 0))
 }
 
 /** Whether the timelines show a selected activity's own changes rather than
  *  the unreviewed ones — what a badge counting them calls them. */
-export function useActivityHighlightShown(): boolean {
+function useActivityHighlightShown(): boolean {
   return useReview(s => s.activity?.status === 'ready')
 }
 
@@ -306,14 +307,14 @@ export function useRangeMarkLabel(): (mark: ReviewRangeMark) => string {
  *  where that track is empty now (a lift). Where other material closed up
  *  over the place, the ruler's cut point and the list say it instead
  *  (ADR 0169) — a box there would name the clip now in it as removed. */
-export function useTrackReviewGhosts(trackId: string): readonly ReviewGhost[] {
-  const overlay = useOverlay()
+export function useTrackReviewGhosts(trackId: string, spotlit: ReadonlySet<string> = NO_SPOTLIT): readonly ReviewGhost[] {
+  const shown = useChangesShown()
   const ghosts = useReview(s => selectHighlight(s).ghosts)
   const mine = useMemo(() => {
-    if (!overlay || ghosts.length === 0) return NO_GHOSTS
-    const on = ghosts.filter(g => g.trackId === trackId)
+    if ((!shown && spotlit.size === 0) || ghosts.length === 0) return NO_GHOSTS
+    const on = ghosts.filter(g => g.trackId === trackId && (shown || spotlit.has(g.changeId)))
     return on.length === 0 ? NO_GHOSTS : on
-  }, [overlay, ghosts, trackId])
+  }, [shown, spotlit, ghosts, trackId])
   const layers = useProjectStore(s => (mine.length === 0 ? null : trackLayers(s.summary, trackId)))
   return useMemo(() => {
     if (mine.length === 0 || layers === null) return mine
@@ -330,54 +331,47 @@ function trackLayers(summary: ReturnType<typeof useProjectStore.getState>['summa
 }
 
 /** A marker's review mark on the editor's marker lane, or null. */
-export function useMarkerReviewMark(markerId: string): ReviewClipMark | null {
-  const overlay = useOverlay()
-  return useReview(s => (overlay ? selectHighlight(s).markers.get(markerId) ?? null : null))
+export function useMarkerReviewMark(markerId: string, focused = false): ReviewClipMark | null {
+  const shown = useChangesShown() || focused
+  return useReview(s => (shown ? selectHighlight(s).markers.get(markerId) ?? null : null))
 }
 
 /** Removed markers to leave a trace of on one composition's marker lane. */
-export function useCompositionMarkerGhosts(compositionId: string | null): readonly ReviewMarkerGhost[] {
-  const overlay = useOverlay()
+export function useCompositionMarkerGhosts(compositionId: string | null, spotlit: ReadonlySet<string> = NO_SPOTLIT): readonly ReviewMarkerGhost[] {
+  const shown = useChangesShown()
   const ghosts = useReview(s => selectHighlight(s).markerGhosts)
   return useMemo(() => {
-    if (!overlay || compositionId === null || ghosts.length === 0) return NO_MARKER_GHOSTS
-    const mine = ghosts.filter(g => g.compositionId === compositionId)
+    if ((!shown && spotlit.size === 0) || compositionId === null || ghosts.length === 0) return NO_MARKER_GHOSTS
+    const mine = ghosts.filter(g => g.compositionId === compositionId && (shown || spotlit.has(g.changeId)))
     return mine.length === 0 ? NO_MARKER_GHOSTS : mine
-  }, [overlay, ghosts, compositionId])
+  }, [shown, spotlit, ghosts, compositionId])
 }
 
 /** Trim cut marks on the clip's current lane, in time order. */
-export function useTrackReviewCuts(trackId: string): readonly ReviewCut[] {
-  const overlay = useOverlay()
+export function useTrackReviewCuts(trackId: string, spotlit: ReadonlySet<string> = NO_SPOTLIT): readonly ReviewCut[] {
+  const shown = useChangesShown()
   const cuts = useReview(s => selectHighlight(s).cuts)
   return useMemo(() => {
-    if (!overlay || cuts.length === 0) return NO_CUTS
-    const mine = cuts.filter(c => c.trackId === trackId)
+    if ((!shown && spotlit.size === 0) || cuts.length === 0) return NO_CUTS
+    const mine = cuts.filter(c => c.trackId === trackId && (shown || spotlit.has(c.changeId)))
     return mine.length === 0 ? NO_CUTS : mine.sort((a, b) => a.tUs - b.tUs)
-  }, [overlay, cuts, trackId])
+  }, [shown, spotlit, cuts, trackId])
 }
 
-/** Changed ranges on one composition as the review bands paint them: the
- *  user's own only while the user-changes switch is on, or within a selected
- *  call's. The one reading the bands and the range walk share. */
-export function compositionChangeRanges(
-  ranges: readonly ReviewRangeMark[], compositionId: string | null, showUser: boolean,
-): readonly ReviewRangeMark[] {
+/** Changed ranges on one composition as the review bands paint them: the one
+ *  reading the bands and the range walk share. */
+export function compositionChangeRanges(ranges: readonly ReviewRangeMark[], compositionId: string | null): readonly ReviewRangeMark[] {
   if (compositionId === null || ranges.length === 0) return NO_RANGES
-  const mine = ranges.filter(r => r.compositionId === compositionId && (showUser || !r.user))
+  const mine = ranges.filter(r => r.compositionId === compositionId)
   return mine.length === 0 ? NO_RANGES : mine
 }
 
-/** Whether the user's own ranges are on the bands: the switch, or a call's. */
-export const rangesShowUser = (s: Pick<ReviewState, 'showUser' | 'activity'>): boolean =>
-  s.showUser || s.activity?.status === 'ready'
-
 /** Changed ranges on one composition — the review bands. Not gated by the
- *  overlay: the agent view has no overlay switch. */
+ *  Changes switch: the agent view has none, and the editor's ruler applies it
+ *  itself, past the focused range (`RulerRanges`). */
 export function useCompositionChangeRanges(compositionId: string | null): readonly ReviewRangeMark[] {
   const ranges = useReview(s => selectHighlight(s).ranges)
-  const showUser = useReview(rangesShowUser)
-  return useMemo(() => compositionChangeRanges(ranges, compositionId, showUser), [ranges, compositionId, showUser])
+  return useMemo(() => compositionChangeRanges(ranges, compositionId), [ranges, compositionId])
 }
 
 // ── Approve all / revert all ──────────────────────────────────────────────────
@@ -391,15 +385,15 @@ export type ReviewAction = 'approve' | 'revert'
  *  tab updates and every highlight goes in the same render. True when the
  *  action applied. */
 async function act(action: ReviewAction,
-  run: (version: ReviewVersion, includeUser: boolean) => Promise<ReviewActionResult>,
+  run: (version: ReviewVersion) => Promise<ReviewActionResult>,
   context: string,
 ): Promise<boolean> {
   let applied = false
   const ok = await tryMutate(async () => {
-    const { view, showUser } = useReview.getState()
+    const { view } = useReview.getState()
     if (view === null) return
-    const r = await run(view.version, showUser)
-    useReview.getState().apply(r.view, showUser)
+    const r = await run(view.version)
+    useReview.getState().apply(r.view)
     applied = r.applied
     useReview.setState({ actionStale: r.applied ? null : action })
   }, context)
@@ -408,12 +402,24 @@ async function act(action: ReviewAction,
 
 /** Approve the held view: the baseline becomes the current state. */
 export function approveAllChanges(): Promise<boolean> {
-  return act('approve', (version, include_user) => reviewApproveAll({ version, include_user }), 'review_approve_all')
+  return act('approve', version => reviewApproveAll({ version }), 'review_approve_all')
+}
+
+/** Mark changed range `r` of the held view confirmed, or not (ADR 0195). The
+ *  reply's view lands straight away; false when the range had gone. */
+export async function markRangeSeen(r: Pick<ChangedRange, 'composition_id' | 't_start_us' | 't_end_us'>, seen: boolean): Promise<boolean> {
+  let applied = false
+  await tryMutate(async () => {
+    const reply = await reviewMarkSeen({ composition_id: r.composition_id, t_start_us: r.t_start_us, t_end_us: r.t_end_us, seen })
+    useReview.getState().apply(reply.view)
+    applied = reply.applied
+  }, 'review_mark_seen')
+  return applied
 }
 
 /** Revert the held view: the baseline is restored, undoably. */
 export function revertAllChanges(): Promise<boolean> {
-  return act('revert', (version, include_user) => reviewRevertAll({ version, include_user }), 'review_revert_all')
+  return act('revert', version => reviewRevertAll({ version }), 'review_revert_all')
 }
 
 // ── Per-activity highlight ────────────────────────────────────────────────────
@@ -421,8 +427,8 @@ export function revertAllChanges(): Promise<boolean> {
 // Selecting an activity row (expanding it) shows what that call did; the
 // selection follows the agent panel's state: expanding another row replaces it
 // (a row without history ops clears it), collapsing the row, switching tabs or
-// a project change clears it. The editor timeline still paints only under the
-// Review overlay; the agent view's mini timeline always does.
+// a project change clears it. The editor timeline still paints it only with the
+// Changes switch on; the agent view's mini timeline always does.
 
 /** Bumped on every selection change; a reply for an older one is dropped. */
 let activityToken = 0
@@ -485,5 +491,5 @@ export function useActivityHighlightHost(): void {
 export function resetReviewForTests(): void {
   teardown?.(); teardown = null; consumers = 0; pending = false; again = false
   activityToken += 1
-  useReview.setState({ view: null, viewListsUser: false, actionStale: null, highlight: EMPTY_HIGHLIGHT, showUser: false, activity: null })
+  useReview.setState({ view: null, actionStale: null, highlight: EMPTY_HIGHLIGHT, activity: null })
 }

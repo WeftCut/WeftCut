@@ -7,19 +7,22 @@
 // A walk is an explicit move, so unlike a focus it seeks: it parks the
 // playhead on the range and focuses it. A play runs the range with a little
 // of the film either side and stops, by the transport's own bound
-// (`playRootSpan`), which any later transport action drops.
+// (`playRootSpan`), which any later transport action drops. A play of a
+// Review range that runs to that bound marks it confirmed (ADR 0195); a pause
+// or a seek on the way leaves it as it was.
 import type { ChangedRange } from '../../shared/review'
 import { displayedFrameStartUs } from '../frames'
 import { shownTimelineId } from '../state/compositionAnchorStore'
 import { playheadClockUs, rootUsOf } from '../state/playheadProjection'
 import { useProjectStore } from '../state/projectStore'
 import { playRootSpan, seekToClamped } from '../state/navigation'
-import { compositionChangeRanges, rangesShowUser, selectHighlight, useReview } from './reviewStore'
-import { rangeKey, selectRange, useReviewFocus } from './reviewFocus'
+import { compositionChangeRanges, markRangeSeen, selectHighlight, useReview } from './reviewStore'
+import { rangeKey, releaseFocus, selectRange, useReviewFocus } from './reviewFocus'
 import i18n from '../i18n'
 import type { CommandOutcome } from '../shortcuts/useShortcuts'
 import type { Translate } from './changeWords'
 import { rangeLine } from './rangeWords'
+import { reviewObligationRanges } from './rangeSpots'
 
 /** How much of the film a play shows before a range and after it: enough
  *  to hear what leads in and to see it settle. */
@@ -35,8 +38,17 @@ const byTime = (a: ChangedRange, b: ChangedRange) => a.t_start_us - b.t_start_us
  *  paint them, in time order. */
 export function walkableRanges(): ChangedRange[] {
   const s = useReview.getState()
-  const marks = compositionChangeRanges(selectHighlight(s).ranges, shownTimelineId(), rangesShowUser(s))
+  const marks = compositionChangeRanges(selectHighlight(s).ranges, shownTimelineId())
   return marks.map(m => m.range).sort(byTime)
+}
+
+/** Those of `ranges` the user is asked to confirm: a Group's range whose
+ *  causes all make a range of the film is confirmed there
+ *  (`reviewObligationRanges`). */
+export function rangesToConfirm(ranges: readonly ChangedRange[]): ChangedRange[] {
+  const all = useReview.getState().view?.ranges ?? []
+  const asked = new Set(reviewObligationRanges(all, useProjectStore.getState().summary?.root_id ?? null).map(rangeKey))
+  return ranges.filter(r => asked.has(rangeKey(r)))
 }
 
 /** Whether there is a range to walk to or play. */
@@ -117,23 +129,77 @@ export function rangeAtOrAfter(ranges: readonly ChangedRange[], tUs: number): Ch
   return ranges.find(r => (r.t_end_us > r.t_start_us ? r.t_end_us > tUs : r.t_start_us >= tUs)) ?? null
 }
 
-/** Play the focused range and pause after it. With none focused, the one
- *  under or after the playhead — past the last, the first — is focused and
- *  played: reviewing starts wherever the user is. The in and out points are
- *  left alone. */
-export function playChangedRange(): void {
-  const { focus, range } = useReviewFocus.getState()
-  let target = focus?.kind === 'range' && range !== null ? range : null
-  if (target === null) {
-    const ranges = walkableRanges()
-    const id = shownTimelineId()
-    target = rangeAtOrAfter(ranges, id === null ? 0 : playheadClockUs(id)) ?? ranges[0] ?? null
-    if (target === null) return
-    selectRange(target, null, false)
-  }
+/** Play `target` with a lead-in and tail, then pause. */
+function playSpan(target: ChangedRange): void {
   const span = rangePlaySpan(target)
   const from = rootUsOf(target.composition_id, span.fromUs)
   const stop = rootUsOf(target.composition_id, span.stopUs)
   if (from === null || stop === null) return
   playRootSpan(from, stop)
+}
+
+/** Focus `target` and play it with a lead-in and tail, then pause. */
+export function playRange(target: ChangedRange): void {
+  selectRange(target, null, false)
+  playSpan(target)
+}
+
+/** Play the focused range and pause after it. With none focused, the first
+ *  unconfirmed range under or after the playhead (falling back to all ranges
+ *  once every one is confirmed) is focused and played. The in and out points
+ *  are left alone. */
+export function playChangedRange(): void {
+  const { focus, range } = useReviewFocus.getState()
+  const target = focus?.kind === 'range' && range !== null ? range : null
+  if (target !== null) {
+    playSpan(target)
+    return
+  }
+  const ranges = walkableRanges()
+  const open = rangesToConfirm(ranges).filter(r => r.seen !== true)
+  const pool = open.length > 0 ? open : ranges
+  const id = shownTimelineId()
+  const picked = rangeAtOrAfter(pool, id === null ? 0 : playheadClockUs(id)) ?? pool[0] ?? null
+  if (picked !== null) playRange(picked)
+}
+
+/** The next unconfirmed range after `current` in time order (wrapping to the
+ *  first unconfirmed before it), or null when none is left. */
+export function nextUnconfirmedRange(ranges: readonly ChangedRange[], current: ChangedRange): ChangedRange | null {
+  const key = rangeKey(current)
+  const sorted = [...ranges].sort(byTime)
+  const idx = sorted.findIndex(r => rangeKey(r) === key)
+  for (let i = idx + 1; i < sorted.length; i++) {
+    if (sorted[i]!.seen !== true && rangeKey(sorted[i]!) !== key) return sorted[i]!
+  }
+  for (let i = 0; i < (idx < 0 ? sorted.length : idx); i++) {
+    if (sorted[i]!.seen !== true && rangeKey(sorted[i]!) !== key) return sorted[i]!
+  }
+  return null
+}
+
+/** Whether a range of the Review view the user is asked to confirm is
+ *  focused: what the confirm key acts on. */
+export function hasFocusedReviewRange(): boolean {
+  const { focus, range } = useReviewFocus.getState()
+  return focus?.kind === 'range' && focus.source === 'review' && range !== null && rangesToConfirm([range]).length > 0
+}
+
+/** Confirm the focused range of the Review view, or take its mark back
+ *  (ADR 0195). Confirming advances focus to the next unconfirmed range on this
+ *  timeline (or lets go when none is left) so auditing flows without extra
+ *  clicks. */
+export function toggleConfirmChangedRange(): void {
+  const { range } = useReviewFocus.getState()
+  if (!hasFocusedReviewRange() || range === null) return
+  const held = useReview.getState().view?.ranges.find(r => rangeKey(r) === rangeKey(range)) ?? range
+  const nextSeen = held.seen === undefined
+  const after = nextSeen ? nextUnconfirmedRange(rangesToConfirm(walkableRanges()), held) : null
+  void markRangeSeen(held, nextSeen).then(applied => {
+    if (!applied || !nextSeen) return
+    const cur = useReviewFocus.getState()
+    if (cur.focus?.kind !== 'range' || cur.range === null || rangeKey(cur.range) !== rangeKey(held)) return
+    if (after !== null) selectRange(after, null, false)
+    else releaseFocus()
+  })
 }

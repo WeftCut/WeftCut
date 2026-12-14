@@ -419,14 +419,18 @@ describe('AgentPanel Tacks tab', () => {
     expect(useReviewFocus.getState().focus).toEqual({ kind: 'tack', id: 't1' })
   })
 
-  it('jumps the preview in the agent view: its time only, no clip revealed', () => {
+  it('jumps the preview in the agent view: its time only, no clip revealed', async () => {
     useProjectStore.getState().apply(summaryFixture({ root: { id: 'root' } }))
     seed([], { sessions: [work], tacks: [tack(), tack({ id: 't2', label: 'Elsewhere', composition_id: 'grp' })] })
     render(<AgentPanel />)
     openTacks()
-    const [here, elsewhere] = screen.getAllByRole('button', { name: 'Jump the preview here' })
+    const [here, elsewhere] = screen.getAllByRole('button', { name: 'Move the playhead to its start' })
     expect(elsewhere!.hasAttribute('disabled')).toBe(true)
-    expect(elsewhere!.getAttribute('title')).toBe('Doesn\'t play in the film — locate it in the editor')
+    // The app's tooltip says why, not a native title.
+    expect(elsewhere!.hasAttribute('title')).toBe(false)
+    const box = elsewhere!.parentElement!
+    fireEvent.pointerEnter(box, { pointerType: 'mouse' }); fireEvent.mouseEnter(box); fireEvent.mouseMove(elsewhere!)
+    await vi.waitFor(() => expect(screen.getByText('Doesn\'t play in the film — locate it in the editor')).toBeTruthy())
     fireEvent.click(here!)
     expect(mocks.seekLocal).toHaveBeenCalledWith('root', 2_000_000)
     expect(mocks.reveal).not.toHaveBeenCalled()

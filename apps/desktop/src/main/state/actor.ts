@@ -9,6 +9,7 @@ import { blankProject, eachLayer, rootComposition } from './model'
 import { normalizeExcludedFonts } from './excludedFonts'
 import type { IdGen } from './ids'
 import { History, type Actor, type EntityRef, type TrackFlagsPatch, type RoleFlagsPatch, type ReviewState, type OpDiff } from './history'
+import type { ChangedRange } from '../../shared/review'
 import { mcpActor } from './mcp-actor'
 import { HISTORY_SUMMARY, addedLayersSummary, groupAddMembersSummary, groupCreateSummary, layersEnabledSummary, moveToCompositionSummary, pastedLayersSummary, projectMotifSummary, removedMediaSummary, removedProjectMotifSummary, roleGainSummary, updatedProjectMotifSummary, type HistorySummary } from './history-labels'
 import { motifUsers, parseMotifSource, parseRevision } from './mutations/projectMotifs'
@@ -222,14 +223,16 @@ export interface ActorHandle {
   reviewState(): ReviewState
   /** The baseline revision, without computing the state. */
   reviewRevision(): number
-  /** Work session begin: pin the Review baseline to the session's `Pre-agent`
-   *  checkpoint (current state when `checkpointId` is absent or gone).
-   *  Initializes when there is none; re-pins only when nothing is unreviewed.
-   *  Returns whether the baseline was (re)pinned. */
-  pinReviewBaseline(checkpointId?: Uuid): boolean
+  /** Work session begin: pin the Review baseline at the current state unless
+   *  an open review still lists a difference. Returns whether it was pinned. */
+  pinReviewBaseline(): boolean
   /** Approval records nothing, emits no project change and ignores the
    *  history lock. */
   approveReviewAll(): void
+  /** Mark the changed range at `range`'s place watched, or not — a mark of
+   *  the Review baseline, so it records nothing and ignores the history lock
+   *  (ADR 0195). False when no range stands there now. */
+  markReviewSeen(range: Pick<ChangedRange, 'composition_id' | 't_start_us' | 't_end_us'>, seen: boolean): boolean
   /** Restore the Review baseline as one recorded commit — a revert path, so
    *  under the history lock like restore_checkpoint (`HistoryLocked`);
    *  `InvalidArgument` without a baseline. Burns restore's two ids. */
@@ -764,7 +767,7 @@ export function createActor(opts: ActorOptions): ActorHandle {
     opts.assertWritable?.()
     const reason = revertBlockedBy()
     if (reason !== null) throw new CommandFailure({ error: 'HistoryLocked', reason }) // 0 ids
-    if (history.reviewBaseline() === null) throw new CommandFailure({ error: 'InvalidArgument', field: 'review', detail: 'no review baseline' }) // 0 ids
+    if (!history.reviewBaseline()?.open) throw new CommandFailure({ error: 'InvalidArgument', field: 'review', detail: 'no review baseline' }) // 0 ids
     const opId = idGen()
     const snap = history.revertToReviewBaseline(opId, clock(), who())!
     broadcastUnrecorded('Reverted unreviewed changes', snap, { kind: 'Coarse' }, opId, 'from_history')
@@ -2505,8 +2508,9 @@ export function createActor(opts: ActorOptions): ActorHandle {
     listCheckpoints,
     reviewState: () => history.reviewState(),
     reviewRevision: () => history.reviewRevision(),
-    pinReviewBaseline: (checkpointId) => history.pinReviewBaseline(checkpointId),
+    pinReviewBaseline: () => history.pinReviewBaseline(),
     approveReviewAll: () => history.approveAll(),
+    markReviewSeen: (range, seen) => history.markReviewSeen(range, seen),
     revertReviewAll,
     reviewOpDiff: (ids) => history.opDiff(ids),
     subscribeReview(cb) { reviewSubs.add(cb); return () => reviewSubs.delete(cb) },

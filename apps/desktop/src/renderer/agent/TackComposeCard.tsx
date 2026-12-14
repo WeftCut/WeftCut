@@ -94,7 +94,11 @@ export function TackComposeCard() {
   const submit = async () => {
     if (!canConfirm) return;
     setSaving(true);
-    const id = await createUserTack({ composition_id: place.compositionId, t_us: place.tUs, end_t_us: place.endTUs, text });
+    const fromRange = useTackComposeStore.getState().fromRange;
+    const id = await createUserTack({
+      composition_id: place.compositionId, t_us: place.tUs, end_t_us: place.endTUs, text,
+      ...(fromRange !== null ? { from_range: fromRange } : {}),
+    });
     setSaving(false);
     // The refusal is on the status bar; keep what the user wrote.
     if (id === null) return;

@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowUpRight, ChevronLeft, ChevronRight, Play, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, ChevronLeft, ChevronRight, ListFilter, Play, type LucideIcon } from 'lucide-react'
+import { AppTooltip, AppTooltipGroup } from '@/components/AppTooltip'
 import { AppIcon } from '@/components/AppIcon'
 import { ACTION_DEFS, type ActionId } from '../shortcuts/defs'
 import { useEffectiveBindings } from '../shortcuts/bindings-context'
@@ -12,7 +13,8 @@ import { useProjectStore } from '../state/projectStore'
 import type { Translate } from './changeWords'
 import { rangeLine, rangesTotal } from './rangeWords'
 import { nextRange, playChangedRange, walkChangedRange } from './rangeWalk'
-import { listedOrder, rangeKey, rangeStepsIn, releaseFocus, useReviewFocus, type ChangeSource } from './reviewFocus'
+import { RangeScrubber } from './RangeScrubber'
+import { rangeKey, rangeStepsIn, releaseFocus, useReviewFocus, type ChangeSource } from './reviewFocus'
 import type { ReviewRangeMark } from './reviewHighlight'
 import { useCompositionChangeRanges, useReview } from './reviewStore'
 
@@ -21,38 +23,39 @@ const byTime = (a: ReviewRangeMark, b: ReviewRangeMark) => a.tStartUs - b.tStart
 /** The changed ranges (ADR 0169) of the timeline on screen, at the head of
  *  the tab whose list the bands paint — the Changes tab, or the Activity tab
  *  while a selected call's are up. The one place their count and length are
- *  told: the change stat beside it counts entities, not stretches of film.
+ *  told: the change stat beside it counts ranges by class.
  *
- *  With no range focused it says how many there are and how long they run,
- *  and starts the review: play focuses the range under or after the
- *  playhead and plays it, the arrows walk from the playhead. In a Group's
- *  timeline it names the Group's own and offers the film's, which hold what
- *  every Group shows.
+ *  In the Changes tab, it keeps the timeline's total and hosts playback,
+ *  optional hide-confirmed filtering, Group-to-film navigation, and the
+ *  neighbour walk (with `i of N` returning to all ranges when one is focused).
+ *  Each focused range card below owns its own local scrubber, tacks and
+ *  confirm mark (ADR 0195).
  *
- *  With one focused it is that range: play, what it is, and which of the
- *  timeline's ranges it is between the way to its neighbours; a press on
- *  that count goes back to all of them, as Esc does. Its
- *  changes are the framed rows below; a press on one points at it, and only
- *  then does the line say which of them it is (`· 2 / 3`). The neighbours
- *  are the same walk as Alt+↑/↓, so they seek. */
-export function RangeBar({ source }: { source: ChangeSource }) {
+ *  In the Activity tab, with one focused it narrows to that range, its step
+ *  count, and its local scrubber. The neighbours are the same walk as
+ *  Alt+↑/↓, so they seek. */
+export function RangeBar({ source, hideConfirmed = false, onToggleHideConfirmed }: {
+  source: ChangeSource
+  hideConfirmed?: boolean
+  onToggleHideConfirmed?: () => void
+}) {
   const { t } = useTranslation()
   const focus = useReviewFocus(s => s.focus)
   const range = useReviewFocus(s => s.range)
-  const view = useReview(s => s.view)
-  const showUser = useReview(s => s.showUser)
   const highlighted = useReview(s => s.activity?.status === 'ready')
   const rootId = useProjectStore(s => s.summary?.root_id ?? null)
   const shownId = useShownTimelineId()
-  const listed = useMemo(() => (source === 'review' ? listedOrder(view, showUser, rootId) : []), [source, view, showUser, rootId])
-  const steps = useMemo(() => (range === null ? [] : rangeStepsIn(range, source, listed)), [range, source, listed])
-  const focused = focus?.kind === 'range' && focus.source === source && range !== null
+  const focused = source === 'activity' && focus?.kind === 'range' && focus.source === source && range !== null
+  const reviewFocused = source === 'review' && focus?.kind === 'range' && focus.source === 'review' && range !== null
+  // A call's changes have no rows: its range steps in its own order.
+  const steps = useMemo(() => (focused ? rangeStepsIn(range, source, []) : []), [focused, range, source])
   const spots = useCompositionChangeRanges(focused ? range.composition_id : shownId)
   const film = useCompositionChangeRanges(rootId)
   const order = useMemo(() => [...spots].sort(byTime), [spots])
+  const reviewSpot = reviewFocused ? order.findIndex(m => rangeKey(m.range) === rangeKey(range)) : -1
   // The arrows' ends from the playhead, by displayed frame as the walk
-  // decides them: only read while the arrows stand on it.
-  const playheadUs = useLocalPlayheadUsThrottled(shownId, 100, !focused && order.length > 0)
+  // decides them: only read while no range on this timeline is focused.
+  const playheadUs = useLocalPlayheadUsThrottled(shownId, 100, !focused && reviewSpot < 0 && order.length > 0)
   const comp = useProjectStore(s => (shownId === null ? undefined : s.summary?.compositions[shownId]))
   const frameOf = (us: number) => (comp === undefined ? us : displayedFrameStartUs(us, comp.fps_num, comp.fps_den))
   if (focused) {
@@ -61,18 +64,22 @@ export function RangeBar({ source }: { source: ChangeSource }) {
     const step = focus.step === null ? 0 : steps.indexOf(focus.step) + 1
     const line = rangeLine(range, t as unknown as Translate)
       + (step > 0 ? ` · ${t('changes.range_bar.step', { index: step, count: steps.length })}` : '')
-    return <div className="agent-range-bar" role="group" aria-label={t('changes.range_bar.label')}>
-      <PlayButton label={t('changes.range_bar.play')} />
-      <span className="agent-range-bar-line" title={line}>{line}</span>
-      <span className="agent-range-bar-spots">
-        {spot >= 0 && <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" disabled={spot === 0} onClick={() => walkChangedRange(-1)} />}
-        {/* Which of the ranges this is, and the way back to all of them:
-            the overview's count, narrowed. Not a close: the bar stays. */}
-        <button type="button" className="agent-range-bar-spot" aria-live="polite" title={t('changes.range_bar.back', { count: order.length })}
-          onClick={releaseFocus}>{spot >= 0 ? t('changes.range_bar.spot', { index: spot + 1, count: order.length }) : t('changes.range_bar.all', { count: order.length })}</button>
-        {spot >= 0 && <ActionButton icon={ChevronRight} action="seekNextChangedRange" disabled={spot === order.length - 1} onClick={() => walkChangedRange(1)} />}
-      </span>
-    </div>
+    return <AppTooltipGroup><div className="agent-range-bar" role="group" aria-label={t('changes.range_bar.label')}>
+      <div className="agent-range-bar-row">
+        <PlayButton label={t('changes.range_bar.play')} />
+        <AppTooltip label={line} render={<span className="agent-range-bar-line" />}>{line}</AppTooltip>
+        <span className="agent-range-bar-spots">
+          {spot >= 0 && <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" label={t('changes.range_bar.prev')} disabled={spot === 0} onClick={() => walkChangedRange(-1)} />}
+          {/* Which of the ranges this is, and the way back to all of them:
+              the overview's count, narrowed. Not a close: the bar stays. */}
+          <AppTooltip label={t('changes.range_bar.back', { count: order.length })}>
+            <button type="button" className="agent-range-bar-spot" aria-live="polite"
+              onClick={releaseFocus}>{spot >= 0 ? t('changes.range_bar.spot', { index: spot + 1, count: order.length }) : t('changes.range_bar.all', { count: order.length })}</button></AppTooltip>
+          {spot >= 0 && <ActionButton icon={ChevronRight} action="seekNextChangedRange" label={t('changes.range_bar.next')} disabled={spot === order.length - 1} onClick={() => walkChangedRange(1)} />}
+        </span>
+      </div>
+      <RangeScrubber range={range} />
+    </div></AppTooltipGroup>
   }
   // The bands paint a selected call's ranges or the Review view's: the row
   // stands in the tab whose list they are.
@@ -81,45 +88,62 @@ export function RangeBar({ source }: { source: ChangeSource }) {
   if (order.length === 0 && !(inGroup && film.length > 0)) return null
   const total = rangesTotal(order.map(m => m.range), t as unknown as Translate)
   const line = order.length === 0 ? t('changes.range_bar.group_none')
-    : inGroup ? t('changes.range_bar.group_total', { total: total.short }) : total.short
+    : inGroup ? t('changes.range_bar.group_total', { total }) : total
   const ranges = order.map(m => m.range)
-  return <div className="agent-range-bar" role="group" aria-label={t('changes.range_bar.label')}>
-    {order.length > 0 && <PlayButton label={t('changes.range_bar.review')} />}
-    <span className="agent-range-bar-line" title={order.length > 0 ? total.full : line}>{line}</span>
-    {inGroup && film.length > 0 && rootId !== null && <button type="button" className="agent-range-bar-film"
-      title={t('changes.range_bar.film_hint')} onClick={() => openComposition(rootId, null)}>
-      <span>{t('changes.range_bar.film', { count: film.length })}</span><AppIcon icon={ArrowUpRight} size="body" /></button>}
-    {order.length > 0 && <span className="agent-range-bar-spots">
-      <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" disabled={nextRange(ranges, { playheadUs }, -1, frameOf) === null} onClick={() => walkChangedRange(-1)} />
-      <ActionButton icon={ChevronRight} action="seekNextChangedRange" disabled={nextRange(ranges, { playheadUs }, 1, frameOf) === null} onClick={() => walkChangedRange(1)} />
-    </span>}
-  </div>
+  const confirmedCount = source === 'review' ? ranges.filter(r => r.seen === true).length : 0
+  const prevDisabled = reviewSpot >= 0 ? reviewSpot === 0 : nextRange(ranges, { playheadUs }, -1, frameOf) === null
+  const nextDisabled = reviewSpot >= 0 ? reviewSpot === order.length - 1 : nextRange(ranges, { playheadUs }, 1, frameOf) === null
+  return <AppTooltipGroup><div className="agent-range-bar" role="group" aria-label={t('changes.range_bar.label')}>
+    <div className="agent-range-bar-row">
+      {order.length > 0 && <PlayButton label={t(reviewSpot >= 0 ? 'changes.range_bar.play' : 'changes.range_bar.review')} />}
+      <span className="agent-range-bar-line">{line}</span>
+      {inGroup && film.length > 0 && rootId !== null && <AppTooltip label={t('changes.range_bar.film_hint')}>
+        <button type="button" className="agent-range-bar-film" onClick={() => openComposition(rootId, null)}>
+          <span>{t('changes.range_bar.film', { count: film.length })}</span><AppIcon icon={ArrowUpRight} size="body" /></button></AppTooltip>}
+      {confirmedCount > 0 && onToggleHideConfirmed && <AppTooltip label={t(hideConfirmed ? 'changes.range_bar.show_confirmed' : 'changes.range_bar.hide_confirmed')}>
+        <button type="button" className="agent-range-bar-filter" aria-pressed={hideConfirmed}
+          aria-label={t(hideConfirmed ? 'changes.range_bar.show_confirmed' : 'changes.range_bar.hide_confirmed')}
+          onClick={onToggleHideConfirmed}><AppIcon icon={ListFilter} size="body" /></button></AppTooltip>}
+      {order.length > 0 && <span className="agent-range-bar-spots">
+        <ActionButton icon={ChevronLeft} action="seekPrevChangedRange" label={t('changes.range_bar.prev')} disabled={prevDisabled} onClick={() => walkChangedRange(-1)} />
+        {reviewSpot >= 0 && <AppTooltip label={t('changes.range_bar.back', { count: order.length })}>
+          <button type="button" className="agent-range-bar-spot" aria-live="polite"
+            onClick={releaseFocus}>{t('changes.range_bar.spot', { index: reviewSpot + 1, count: order.length })}</button></AppTooltip>}
+        <ActionButton icon={ChevronRight} action="seekNextChangedRange" label={t('changes.range_bar.next')} disabled={nextDisabled} onClick={() => walkChangedRange(1)} />
+      </span>}
+    </div>
+  </div></AppTooltipGroup>
 }
 
-function BarButton({ icon, label, disabled = false, onClick }: { icon: LucideIcon; label: string; disabled?: boolean; onClick: () => void }) {
-  return <button type="button" aria-label={label} title={label} aria-disabled={disabled || undefined}
-    onClick={() => { if (!disabled) onClick() }}><AppIcon icon={icon} size="body" /></button>
+/** An icon button named by its tooltip: the label, then its key as a key cap.
+ *  Buttons stay focusable at an end (`aria-disabled`), so a keyboard walk
+ *  through them never drops focus out of the panel, where Esc steps back and
+ *  then lets go. */
+function BarButton({ icon, label, keyCap, disabled = false, onClick }: { icon: LucideIcon; label: string; keyCap?: string | undefined; disabled?: boolean; onClick: () => void }) {
+  return <AppTooltip label={label} keyCap={keyCap}>
+    <button type="button" aria-label={label} aria-disabled={disabled || undefined}
+      onClick={() => { if (!disabled) onClick() }}><AppIcon icon={icon} size="body" /></button></AppTooltip>
 }
 
-/** The name of an action with its key, as the Quick Actions strip shows it. */
-function useActionTitle(action: ActionId): string {
+/** The name of an action and its key, as the Quick Actions strip shows them. */
+export function useActionTip(action: ActionId): { label: string; keyCap: string | undefined } {
   const { t } = useTranslation()
   const binding = useEffectiveBindings(action)
-  const name = t(ACTION_DEFS[action].labelKey)
-  return binding ? `${name} (${resolveAccelerator(binding)})` : name
+  return { label: t(ACTION_DEFS[action].labelKey), keyCap: binding ? resolveAccelerator(binding) : undefined }
 }
 
-/** A bar button that is also a key: named by the action, its key beside the
- *  name. Buttons stay focusable at an end (`aria-disabled`), so a keyboard
- *  walk through them never drops focus out of the panel, where Esc steps
- *  back and then lets go. */
-function ActionButton({ icon, action, disabled, onClick }: { icon: LucideIcon; action: ActionId; disabled?: boolean; onClick: () => void }) {
-  return <BarButton icon={icon} label={useActionTitle(action)} disabled={disabled ?? false} onClick={onClick} />
+/** A bar button that is also a key: named in the bar's words, the action's
+ *  key beside the name. */
+function ActionButton({ icon, action, label, disabled, onClick }: { icon: LucideIcon; action: ActionId; label: string; disabled?: boolean; onClick: () => void }) {
+  const tip = useActionTip(action)
+  return <BarButton icon={icon} label={label} keyCap={tip.keyCap} disabled={disabled ?? false} onClick={onClick} />
 }
 
 /** Play, named in words: the one action of the row. */
 function PlayButton({ label }: { label: string }) {
-  return <button type="button" className="agent-range-bar-play" title={useActionTitle('playChangedRange')} onClick={playChangedRange}>
-    <AppIcon icon={Play} size="body" /><span>{label}</span>
-  </button>
+  const tip = useActionTip('playChangedRange')
+  return <AppTooltip label={tip.label} keyCap={tip.keyCap}>
+    <button type="button" className="agent-range-bar-play" onClick={playChangedRange}>
+      <AppIcon icon={Play} size="body" /><span>{label}</span>
+    </button></AppTooltip>
 }

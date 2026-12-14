@@ -97,13 +97,13 @@ describe('describeChange', () => {
 
   it('lists three param names, then counts the rest', () => {
     const keys = ['opacity', 'x', 'scale_x', 'scale_y', 'rotation_deg']
-    expect(say(tZh, [{ type: 'params', keys }])).toBe('不透明度、位置 X、缩放 X 等 2 项')
+    expect(say(tZh, [{ type: 'params', keys }])).toBe('不透明度、位置 X、缩放 X 及另外 2 项')
     expect(say(tEn, [{ type: 'params', keys }])).toBe('Opacity, Position X, Scale X and 2 more')
     expect(say(tEn, [{ type: 'keyframes', keys }])).toBe('Opacity, Position X, Scale X and 2 more keyframes')
   })
 
   it('never shows a raw param key: an unknown one only counts, and alone falls back to the aspect', () => {
-    expect(say(tZh, [{ type: 'params', keys: ['opacity', 'mystery'] }])).toBe('不透明度 等 1 项')
+    expect(say(tZh, [{ type: 'params', keys: ['opacity', 'mystery'] }])).toBe('不透明度 及另外 1 项')
     expect(say(tZh, [{ type: 'params', keys: ['mystery'] }])).toBe('属性')
     expect(say(tZh, [{ type: 'keyframes', keys: ['mystery'] }])).toBe('关键帧')
     expect(paramName('mystery', tZh)).toBeNull()

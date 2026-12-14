@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import type { Change, ChangeClass } from '../../shared/review'
+import type { ChangeClass, ChangedRange } from '../../shared/review'
 import { changeStatKey, changeStats } from './changeStats'
 
-const change = (id: string, cls: ChangeClass): Change => ({ id: `Layer:${id}`, class: cls, details: [], composition_id: 'root', ranges: [] })
+const range = (cls: ChangeClass, seen?: true): Pick<ChangedRange, 'class' | 'seen'> => (seen ? { class: cls, seen } : { class: cls })
 
 describe('changeStats', () => {
-  it('counts the unreviewed changes of each class, in diff-stat order', () => {
-    const stats = changeStats({ unreviewed: [change('a', 'modified'), change('b', 'added'), change('c', 'removed'), change('d', 'modified')] })
+  it('counts the ranges left to confirm by class, in diff-stat order', () => {
+    const stats = changeStats({ ranges: [range('modified'), range('added'), range('removed'), range('modified'), range('added', true)] })
     expect(stats).toEqual([
       { kind: 'class', class: 'added', count: 1 },
       { kind: 'class', class: 'removed', count: 1 },
@@ -14,13 +14,19 @@ describe('changeStats', () => {
     ])
   })
 
-  it('keeps every class figure at zero, so the line has one shape', () => {
-    expect(changeStats({ unreviewed: [change('a', 'added')] }).map(s => [s.class, s.count]))
+  it('keeps every class figure while one is left, so the line has one shape', () => {
+    expect(changeStats({ ranges: [range('added'), range('removed', true)] }).map(s => s.kind === 'class' && [s.class, s.count]))
       .toEqual([['added', 1], ['removed', 0], ['modified', 0]])
   })
 
+  it('says all are confirmed once none is left, and notes other timelines when they still have ranges left', () => {
+    expect(changeStats({ ranges: [range('added', true), range('modified', true)] })).toEqual([{ kind: 'confirmed', count: 2 }])
+    expect(changeStats({ ranges: [range('added', true)], otherUnconfirmed: 3 })).toEqual([{ kind: 'confirmed', count: 1, otherUnconfirmed: 3 }])
+    expect(changeStats({ ranges: [] })).toEqual([])
+  })
+
   it('gives each figure of a line its own key', () => {
-    const keys = changeStats({ unreviewed: [] }).map(changeStatKey)
+    const keys = changeStats({ ranges: [range('added')] }).map(changeStatKey)
     expect(new Set(keys).size).toBe(keys.length)
   })
 })

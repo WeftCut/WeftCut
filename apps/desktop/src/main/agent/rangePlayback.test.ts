@@ -137,7 +137,7 @@ describe('a tack anchors to content, not to layer ids', () => {
     const at = replay(current, recordPlayback(before, before.root_id, RANGE[0], RANGE[1]))!
     return { t_us: at.t_us, same: at.same }
   }
-  const reviewMarks = (before: Project, current: Project) => diffRanges(before, current, { unreviewed: diffProjects(before, current), user: [] }).length > 0
+  const reviewMarks = (before: Project, current: Project) => diffRanges(before, current, diffProjects(before, current)).length > 0
   const without = (p: Project, id: string) => produce(p, d => { const t = rootComposition(d).tracks[0]!; t.layers = t.layers.filter(l => l.id !== id) })
 
   it('neither a tack nor Review reads a razor split as a change, whatever the kind and wherever the cut falls', () => {
@@ -262,7 +262,7 @@ describe('a tack reads what a piece plays as Review does', () => {
   const verdict = (before: Project, current: Project) => {
     const at = replay(current, recordPlayback(before, before.root_id, ...RANGE))!
     return {
-      review_marks: diffRanges(before, current, { unreviewed: diffProjects(before, current), user: [] }).some(r => r.composition_id === before.root_id),
+      review_marks: diffRanges(before, current, diffProjects(before, current)).some(r => r.composition_id === before.root_id),
       tack: { t_us: at.t_us, same: at.same, follows: at.follows?.layer_id ?? null },
     }
   }

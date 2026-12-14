@@ -75,6 +75,11 @@ export interface Change {
   before_ranges?: PlacedRange[]
   /** Current footprints by entity identity. Removed entities have none. */
   ranges: PlacedRange[]
+  /** Only the structure an edit leaves, playing the same everywhere (ADR
+   *  0195): a split's pieces, a clip only displaced, a link, a track or a
+   *  Group's composition added or removed. The Changes list counts these
+   *  and lists none; main decides (`markStructure`). */
+  structural?: true
 }
 
 /** A stretch of a composition that plays differently from the review baseline
@@ -94,13 +99,16 @@ export interface ChangedRange {
   /** Where it was in the baseline; equal when nothing was there. */
   before_start_us: number
   before_end_us: number
-  /** `review` when an unreviewed change plays in it, else `user`: the
-   *  range borrows its list from the entity changes inside (ADR 0115). */
-  source: 'review' | 'user'
-  /** The entity changes that play in it, unreviewed first. */
+  /** The entity changes that play in it. */
   change_ids: EntityKey[]
-  /** A range to review that also holds the user's own changes. */
-  includes_user?: true
+  /** Of `change_ids`, the layers that play in the range on both sides and
+   *  play the same there: listed because they play here, while what changed
+   *  about them is elsewhere (the left half of a clip split further on).
+   *  Absent when none. `rangeCauses` leaves them out. */
+  same_ids?: EntityKey[]
+  /** The user marked the range confirmed and it still plays as it did then
+   *  (`main/state/reviewSeen.ts`). Absent otherwise, and on a call's ranges. */
+  seen?: true
   /** Only the audio, or only the picture, plays differently — or (`sync`)
    *  nothing plays differently on its own: every layer playing on either side
    *  is the same layer playing the same content with the same values, only
@@ -137,6 +145,41 @@ export function rangeSync(r: ChangedRange): RangeSync | undefined {
   return r.only === 'sync' ? 'loose' : 'mixed'
 }
 
+/** Kinds whose change edits a shared/source definition rather than a single
+ *  placed clip: a composition's track order, a role's gain, or a Motif's files.
+ *  Listed inside every range they make differ with a source/global scope tag. */
+const SHARED_KINDS: ReadonlySet<EntityKind> = new Set(['Composition', 'AudioRole', 'Motif'])
+
+/** Whether change `id` edits a shared/source definition (`Composition`,
+ *  `AudioRole` or `Motif`). */
+export const isSharedChange = (id: EntityKey): boolean => SHARED_KINDS.has(parseEntityKey(id).kind)
+
+/** What makes range `r` play differently: every listed change except layers
+ *  that play the same in it (`same_ids`). Shared and source changes
+ *  included. The rows a range shows, the steps it
+ *  walks, what it outlines and what a tack opened from it carries. */
+export function rangeCauses(r: Pick<ChangedRange, 'change_ids' | 'same_ids'>): readonly EntityKey[] {
+  if (r.same_ids === undefined) return r.change_ids
+  const same = new Set<string>(r.same_ids)
+  const causes = r.change_ids.filter(id => !same.has(id))
+  return causes.length > 0 ? causes : r.change_ids
+}
+
+/** Range `r`'s non-shared causes — its layers and transitions, what tells it
+ *  apart from other ranges sharing the same role gain or Motif when re-finding
+ *  a focused range after a recompute. Falls back to `rangeCauses` when only
+ *  shared causes make the range differ. */
+export function rangeOwnChanges(r: Pick<ChangedRange, 'change_ids' | 'same_ids'>): readonly EntityKey[] {
+  const causes = rangeCauses(r)
+  const own = causes.filter(id => !isSharedChange(id))
+  return own.length > 0 ? own : causes
+}
+
+/** Whether change `id` makes range `r` play differently (`rangeCauses`). */
+export function rangeMadeBy(r: Pick<ChangedRange, 'change_ids' | 'same_ids'>, id: EntityKey): boolean {
+  return rangeCauses(r).includes(id)
+}
+
 /** The kind of entity a change describes. */
 export function changeKind(change: Pick<Change, 'id'>): EntityKind {
   return parseEntityKey(change.id).kind
@@ -158,44 +201,35 @@ export interface GroupDecoration {
 
 /** The project publication a view was computed against (ADR 0114) plus the
  *  baseline revision — together the view's identity. `baseline_revision`
- *  increases on every baseline change (initialize, re-pin, approval,
- *  attribution, reset); it never goes back, not even across a project open. */
+ *  increases on every baseline change (initialize, re-pin, opening,
+ *  approval, reset); it never goes back, not even across a project open. */
 export interface ReviewVersion { session: number; revision: number; baseline_revision: number }
 
-/** `review_view` arguments. The user-only list is sent only when asked for
- *  (the Changes tab's user-changes switch); its count always is.
- *  `held_content`: the `content_revision` of the view the caller holds, read
- *  with the same `include_user` — when the lists are still those, the answer
- *  is a `ReviewViewUnchanged` instead of the lists again. */
-export interface ReviewViewArgs { include_user?: boolean; held_content?: number }
+/** `review_view` arguments. `held_content`: the `content_revision` of the
+ *  view the caller holds — when the lists are still those, the answer is a
+ *  `ReviewViewUnchanged` instead of the lists again. */
+export interface ReviewViewArgs { held_content?: number }
 
 /** What the review surfaces read (`review_view`). */
 export interface ReviewView {
   version: ReviewVersion
   /** Moves whenever what this view lists does — the unreviewed list, the
-   *  decorations, the user-only list when asked for — and only then; within
-   *  one session (`version.session`) and one `include_user`, equal means the
-   *  same lists. */
+   *  decorations, the ranges — and only then; within one session
+   *  (`version.session`), equal means the same lists. */
   content_revision: number
   /** False until the first work session begins or an agent first edits. */
   has_baseline: boolean
-  /** Differences an Agent-sourced commit touched since the baseline. */
+  /** Every difference from the baseline, whoever made it (ADR 0197). None
+   *  until an agent has committed since the baseline was pinned. */
   unreviewed: Change[]
-  /** Differences only the user caused; hidden by default, never need approval.
-   *  Empty unless the request asked for them (`include_user`). */
-  user: Change[]
-  /** How many user-only differences there are, listed or not. */
-  user_count: number
-  /** Group layers containing changes of EITHER list; filter by `change_ids`
-   *  against the list on screen. */
+  /** Group layers containing changes. */
   decorations: GroupDecoration[]
-  /** Where the film plays differently (ADR 0169): the ranges to review, and
-   *  the user's own too when the user-only list was asked for. */
+  /** Where the film plays differently (ADR 0169). */
   ranges: ChangedRange[]
 }
 
 /** A `review_view` answer to a caller that holds the current lists
- *  (`held_content`): the fresh version and counts, nothing to rebuild. A
+ *  (`held_content`): the fresh version, nothing to rebuild. A
  *  commit that touched nothing reviewed — the common one — costs the
  *  renderer no list and no highlight. */
 export interface ReviewViewUnchanged {
@@ -203,7 +237,6 @@ export interface ReviewViewUnchanged {
   version: ReviewVersion
   content_revision: number
   has_baseline: boolean
-  user_count: number
 }
 
 /** `review_approve_all` / `review_revert_all` arguments. `version` is the
@@ -212,9 +245,19 @@ export interface ReviewViewUnchanged {
  *  approved or reverted unseen. */
 export interface ReviewActionArgs extends ReviewViewArgs { version: ReviewVersion }
 
+/** `review_mark_seen` arguments: the changed range at this place in the view
+ *  held, marked confirmed or not (ADR 0195). */
+export interface ReviewSeenArgs extends ReviewViewArgs {
+  composition_id: string
+  t_start_us: number
+  t_end_us: number
+  seen: boolean
+}
+
 /** What a review action answers: whether it was applied — false when
- *  `version` is no longer the current view, and then nothing happened — and
- *  the fresh view either way. */
+ *  `version` is no longer the current view (a mark: when no range stands at
+ *  its place any more), and then nothing happened — and the fresh view either
+ *  way. */
 export interface ReviewActionResult { applied: boolean; view: ReviewView }
 
 /** `review_activity_view` arguments: the history op ids of one activity row
@@ -239,7 +282,7 @@ export interface ReviewActivityView {
   ranges: ChangedRange[]
 }
 
-/** Main → renderer: the baseline changed (approval, attribution, re-pin,
+/** Main → renderer: the baseline changed (opening, approval, re-pin,
  *  reset). Project edits arrive as `project:changed`; a review surface
  *  refetches `review_view` on either. Coalesced per microtask. */
 export const REVIEW_CHANGED_EVENT = 'review:changed'

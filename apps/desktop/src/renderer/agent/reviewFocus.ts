@@ -26,12 +26,12 @@
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import type { TackView } from '../../shared/agent-activity'
-import { parseEntityKey, type Change, type ChangedRange, type EntityKey, type EntityKind, type ReviewView } from '../../shared/review'
+import { rangeCauses, rangeMadeBy, rangeOwnChanges, type Change, type ChangedRange, type EntityKey } from '../../shared/review'
 import { useProjectStore } from '../state/projectStore'
 import { shownTimelineId, useCompositionAnchorStore } from '../state/compositionAnchorStore'
 import { useAgentActivity } from './activityStore'
 import { tackClosedKey, tackGroupKey, tackGroupOf, withOpenTackRow } from './expansion'
-import { entityIdOf, groupChanges } from './changeModel'
+import { entityIdOf } from './changeModel'
 import { listedChanges, useReview } from './reviewStore'
 
 /** Which change set a focused change belongs to: the Review view's (the
@@ -60,7 +60,9 @@ interface ReviewFocusState {
    *  select, not per id. */
   focus: ReviewItem | null
   /** The row under the pointer: outlines its chip, mini mark and clips without
-   *  selecting anything. */
+   *  selecting anything. A range when the pointer is on a range's heading, or
+   *  on a badge naming another range a change makes differ (`step`: that
+   *  change). */
   hover: ReviewItem | null
   /** A focused range as the latest recompute has it; null for any other
    *  focus. Moves without replacing `focus`, so a commit never reads as a
@@ -79,22 +81,10 @@ const sameItem = (a: ReviewItem | null, b: ReviewItem | null) =>
 export const rangeKey = (r: ChangedRange): string =>
   `${r.composition_id}@${r.t_start_us}-${r.t_end_us}<${r.before_start_us}-${r.before_end_us}`
 
-/** Kinds a range lists for attribution though they tell it from no other: a
- *  composition's track order, a role's gain and a Motif's files are listed by
- *  every range they play in (ADR 0169). */
-const SHARED_KINDS: ReadonlySet<EntityKind> = new Set(['Composition', 'AudioRole', 'Motif'])
-
-/** Range `r`'s own changes — its layers and transitions, what tells it from
- *  the ranges beside it. What it is found again by, what its rows frame and
- *  what a step walks. A range of nothing else keeps all it lists. */
-export function rangeOwnChanges(r: ChangedRange): readonly EntityKey[] {
-  const own = r.change_ids.filter(id => !SHARED_KINDS.has(parseEntityKey(id).kind))
-  return own.length > 0 ? own : r.change_ids
-}
-
 /** `seen` found again among `ranges` after a recompute: in its composition,
- *  the range sharing the most of its own changes, the nearest span on a tie.
- *  Null when none shares one — its changes are gone, and so is it. */
+ *  the range sharing the most of its non-shared causes (`rangeOwnChanges`),
+ *  the nearest span on a tie. Null when none shares one — its causes are gone,
+ *  and so is it. */
 export function resolveRange(seen: ChangedRange, ranges: readonly ChangedRange[]): ChangedRange | null {
   const ids = new Set<string>(rangeOwnChanges(seen))
   let best: ChangedRange | null = null
@@ -112,7 +102,7 @@ export function resolveRange(seen: ChangedRange, ranges: readonly ChangedRange[]
 
 /** The ranges a range of `source` is among now: what the review bands of the
  *  timeline on screen paint — a selected call's while its highlight is up,
- *  else the Review view's (the user's own while its switch is on) — whichever
+ *  else the Review view's — whichever
  *  tab the panel shows. Null while that list is not fetched — it names
  *  nothing, so it drops nothing. */
 function rangeList(source: ChangeSource): readonly ChangedRange[] | null {
@@ -125,7 +115,7 @@ function rangeList(source: ChangeSource): readonly ChangedRange[] | null {
   }
   if (r.activity?.status === 'ready') return []
   if (r.view === null) return null
-  return r.view.ranges.filter(x => onScreen(x) && (r.showUser || x.source !== 'user'))
+  return r.view.ranges.filter(onScreen)
 }
 
 /** Where range `item`, last seen as `seen`, is now: undefined while its list
@@ -144,7 +134,7 @@ function shown(item: ReviewItem): boolean {
   if (item.kind === 'range') return locateRange(item, item.range) !== null
   const r = useReview.getState()
   if (item.source === 'activity') return a.tab === 'activity' && r.activity !== null && (r.activity.status !== 'ready' || r.activity.highlight.changes.has(item.id))
-  return a.tab === 'changes' && (r.view === null || listedChanges(r).some(c => c.id === item.id))
+  return a.tab === 'changes' && (r.view === null || listedChanges(r).some(c => c.id === item.id && c.structural !== true))
 }
 
 /** Focus `item` (null: none) — only while its list shows it, as ever after.
@@ -155,7 +145,7 @@ export function setReviewFocus(item: ReviewItem | null): void {
     const now = locateRange(item, item.range)
     if (now === null) { useReviewFocus.setState({ focus: null, range: null }); return }
     const range = now ?? item.range
-    const step = item.step !== null && range.change_ids.includes(item.step) ? item.step : null
+    const step = item.step !== null && rangeMadeBy(range, item.step) ? item.step : null
     useReviewFocus.setState({ focus: { ...item, range, step }, range })
     return
   }
@@ -169,6 +159,23 @@ export const releaseFocus = (): void => setReviewFocus(null)
 export function setReviewHover(item: ReviewItem | null): void {
   const next = item !== null && shown(item) ? item : null
   if (!sameItem(useReviewFocus.getState().hover, next)) useReviewFocus.setState({ hover: next })
+}
+
+/** Whether changed range `r` is one `item` points at on the ruler and the mini
+ *  timeline: a range by its key, a change by each range it makes play
+ *  differently (`rangeMadeBy`), never by every range it merely plays in. */
+export function namesRange(item: ReviewTarget | null, r: ChangedRange): boolean {
+  if (item?.kind === 'range') return item.id === rangeKey(r)
+  return item?.kind === 'change' && rangeMadeBy(r, item.id as EntityKey)
+}
+
+/** What the hover points at among the ranges, with `open` the focused range
+ *  (null: none). A change of the open range points at none: that range already
+ *  washes, and the row's badges name the others it makes differ, each raising
+ *  its own band under the pointer. */
+export function hoverRangeTarget(hover: ReviewItem | null, open: ChangedRange | null): ReviewTarget | null {
+  if (hover?.kind === 'change' && open !== null && rangeMadeBy(open, hover.id as EntityKey)) return null
+  return hover
 }
 
 /** Focus one tack and show it in the Tacks tab: switch to it, expand its
@@ -221,18 +228,12 @@ export function orderSteps(ids: readonly EntityKey[], listed: readonly string[])
   return [...ids].sort((a, b) => (at.get(a) ?? Infinity) - (at.get(b) ?? Infinity))
 }
 
-/** The Changes tab's rows, top to bottom, as change ids. */
-export function listedOrder(view: ReviewView | null, showUser: boolean, rootId: string | null): string[] {
-  if (view === null) return []
-  return groupChanges(view.unreviewed, showUser ? view.user : [], rootId).flatMap(g => g.rows.map(row => row.change.id))
-}
-
-/** A range's own changes (`rangeOwnChanges`) in stepping order: for a range
+/** A range's causes (`rangeCauses`) in stepping order: for a range
  *  of the Review view, those with a row, in the Changes tab's row order
- *  (`listed`) — a change it does not list, as the user's own with the switch
- *  off, is no step; a call's changes have no rows, so the range's order. */
+ *  (`listed`) — a change it does not list is no step; a call's changes have
+ *  no rows, so the range's order. */
 export function rangeStepsIn(range: ChangedRange, source: ChangeSource, listed: readonly string[]): EntityKey[] {
-  const own = rangeOwnChanges(range)
+  const own = rangeCauses(range)
   if (source === 'activity') return [...own]
   const rows = new Set(listed)
   const shown = own.filter(id => rows.has(id))
@@ -268,8 +269,8 @@ function reconcile(tabSwitched: boolean): void {
     if (now === null) { keepFocus = null; keepRange = null }
     else if (now !== undefined) {
       keepRange = now
-      // A stepped change the range no longer holds: back to the whole range.
-      if (focus.step !== null && !now.change_ids.includes(focus.step)) keepFocus = { ...focus, range: now, step: null }
+      // A stepped change no longer a cause of the range: back to the whole range.
+      if (focus.step !== null && !rangeMadeBy(now, focus.step)) keepFocus = { ...focus, range: now, step: null }
     }
   } else if (focus !== null && !shown(focus)) keepFocus = null
   const keepHover = !tabSwitched && hover !== null && shown(hover) ? hover : null
@@ -281,7 +282,7 @@ useAgentActivity.subscribe((s, prev) => {
   if (s.tab !== prev.tab || s.snapshot?.tacks !== prev.snapshot?.tacks) reconcile(s.tab !== prev.tab)
 })
 useReview.subscribe((s, prev) => {
-  if (s.view !== prev.view || s.showUser !== prev.showUser || s.activity !== prev.activity) reconcile(false)
+  if (s.view !== prev.view || s.activity !== prev.activity) reconcile(false)
 })
 // Another timeline on screen paints other ranges.
 useCompositionAnchorStore.subscribe((s, prev) => { if (s.focusedId !== prev.focusedId || s.filmView !== prev.filmView) reconcile(false) })
@@ -290,10 +291,11 @@ useCompositionAnchorStore.subscribe((s, prev) => { if (s.focusedId !== prev.focu
  *  focused change or range covers it, or the hovered change row does. */
 export type FocusMark = 'tack' | 'change' | 'hover'
 
-/** A stretch of a composition's clock the focused item covers, washed across
- *  the editor timeline's lanes. `endUs === startUs` for a point. `historical`:
- *  a removed entity's baseline footprint, which no current content has to be
- *  under — washed in the removed hue, apart from a current range. `trackId`:
+/** A stretch of a composition's clock the focused item covers: washed across
+ *  the editor timeline's lanes for a tack or a range, a scroll target alone
+ *  for a change, which shows on its own clips. `endUs === startUs` for a
+ *  point. `historical`: a removed entity's baseline footprint, which no
+ *  current content has to be under — washed in the removed hue. `trackId`:
  *  the lane a removed clip's footprint was on — while that lane exists its
  *  raised ghost shows the footprint and nothing washes; once it is gone the
  *  footprint washes every lane, the one place left to show it. */
@@ -334,14 +336,39 @@ function tackWash(t: TackView): FocusWash | null {
   return { kind: 'tack', compositionId: t.composition_id, startUs: t.t_us, endUs: end }
 }
 
+/** The lane a fresh focus on one change unfolds in an A/B Roll timeline: the
+ *  first track it marks that the filter hides (`hidden`) — an outlined
+ *  clip's, then a removed clip's ghost's, then a moved clip's old place's.
+ *  Null when every mark already shows, and for any other focus: a range as a
+ *  whole is a stretch of the film, read on the ruler, and a tack lives on its
+ *  own lane. A hover's outline unfolds nothing: only a select does. */
+export function focusHiddenTrack(
+  paint: FocusPaint,
+  trackOfLayer: (layerId: string) => string | undefined,
+  hidden: (trackId: string) => boolean,
+): string | null {
+  const f = paint.focus
+  if (!(f?.kind === 'change' || (f?.kind === 'range' && f.step !== null))) return null
+  const marked: string[] = []
+  for (const [layerId, mark] of paint.layers) {
+    if (mark === 'hover') continue
+    const track = trackOfLayer(layerId)
+    if (track !== undefined) marked.push(track)
+  }
+  for (const w of paint.washes) if (w.trackId !== undefined) marked.push(w.trackId)
+  for (const w of paint.was) marked.push(w.trackId)
+  return marked.find(hidden) ?? null
+}
+
 /** Project the focus and the hover onto what the editor timeline paints. A
  *  tack outlines the clip its range follows and washes its current range; a
- *  change outlines its clips — or its ghost, removed — and washes its current
- *  range; a removed one, having none,
- *  washes its baseline footprint as historical. Historical footprints of a
- *  modified entity are shown as separate baseline frames. A changed range
+ *  change shows on its own clips alone — outlined, or its ghost, removed, or
+ *  a "before" frame where a modified clip was — washing no stretch of the
+ *  clock: the ruler's changed ranges are where the film's time is read. A
+ *  removed clip whose lane is gone, with no ghost to draw, washes its
+ *  baseline footprint as historical. A changed range
  *  (`range`, where the focused one is now) washes its own span and outlines
- *  its own changes (`rangeOwnChanges`); stepped to one of them, it paints that change as a
+ *  its causes (`rangeCauses`); stepped to one of them, it paints that change as a
  *  focused change does over a fainter wash of the range. Other entities are
  *  never selected through spatial or causal relationships. */
 export function buildFocusPaint(
@@ -355,6 +382,9 @@ export function buildFocusPaint(
   const layers = new Map<string, FocusMark>()
   const ghosts = new Map<string, Exclude<FocusMark, 'tack'>>()
   const washes: FocusWash[] = []
+  // Where the focus is, to scroll to: what washes, and a change's own spans,
+  // which it shows on its clips alone.
+  const spans: FocusWash[] = []
   const historical: FocusWash[] = []
   const was: FocusWas[] = []
   const outline = (c: Change, mark: Exclude<FocusMark, 'tack'>) => {
@@ -362,20 +392,25 @@ export function buildFocusPaint(
     const id = entityIdOf(c, 'Layer')
     if (id !== null) layers.set(id, mark)
   }
-  // The hover first, so the focus's own outline wins on a clip both name.
-  if (hover?.kind === 'change') {
-    const c = changeOf(hover)
+  // The hover first, so the focus's own outline wins on a clip both name. A
+  // hovered range outlines nothing but the change whose badge named it.
+  const hovered = hover?.kind === 'change' ? hover
+    : hover?.kind === 'range' && hover.step !== null ? { kind: 'change' as const, source: hover.source, id: hover.step } : null
+  if (hovered) {
+    const c = changeOf(hovered)
     if (c) outline(c, 'hover')
   }
   const spotlit = new Set<string>()
   const focusChange = (c: Change) => {
     spotlit.add(c.id)
     outline(c, 'change')
-    for (const r of c.ranges) washes.push({ kind: 'change', compositionId: r.composition_id, startUs: r.t_start_us, endUs: Math.max(r.t_start_us, r.t_end_us) })
+    for (const r of c.ranges) spans.push({ kind: 'change', compositionId: r.composition_id, startUs: r.t_start_us, endUs: Math.max(r.t_start_us, r.t_end_us) })
     for (const r of c.before_ranges ?? []) {
       const wash: FocusWash = { kind: 'change', compositionId: r.composition_id, startUs: r.t_start_us, endUs: Math.max(r.t_start_us, r.t_end_us), historical: true }
-      if (c.class === 'removed') washes.push(r.track_id === null ? wash : { ...wash, trackId: r.track_id })
-      else historical.push(wash)
+      if (c.class !== 'removed') historical.push(wash)
+      // A removed marker's ghost on the marker lane shows it.
+      else if (r.track_id === null) spans.push(wash)
+      else { const clip = { ...wash, trackId: r.track_id }; washes.push(clip); spans.push(clip) }
     }
     for (const r of c.class === 'modified' ? c.before_ranges ?? [] : []) {
       if (c.ranges.some(now => now.composition_id === r.composition_id && now.track_id === r.track_id && now.t_start_us === r.t_start_us && now.t_end_us === r.t_end_us)) continue
@@ -386,7 +421,7 @@ export function buildFocusPaint(
     const t = tacks.find(x => x.id === focus.id)
     if (t) {
       const wash = tackWash(t)
-      if (wash) washes.push(wash)
+      if (wash) { washes.push(wash); spans.push(wash) }
       if (t.follows) layers.set(t.follows.layer_id, 'tack')
     }
   } else if (focus?.kind === 'change') {
@@ -396,18 +431,19 @@ export function buildFocusPaint(
     const span = { kind: 'change' as const, compositionId: range.composition_id, startUs: range.t_start_us, endUs: Math.max(range.t_start_us, range.t_end_us) }
     const stepped = focus.step === null ? undefined : changeOf({ kind: 'change', source: focus.source, id: focus.step })
     if (stepped) {
-      washes.push({ ...span, context: true })
+      const context = { ...span, context: true as const }
+      washes.push(context); spans.push(context)
       focusChange(stepped)
     } else {
-      washes.push(span)
-      for (const id of rangeOwnChanges(range)) {
+      washes.push(span); spans.push(span)
+      for (const id of rangeCauses(range)) {
         spotlit.add(id)
         const c = changeOf({ kind: 'change', source: focus.source, id })
         if (c) outline(c, 'change')
       }
     }
   }
-  const reveal = [...washes, ...historical.filter(r => !washes.some(w => w.compositionId === r.compositionId))]
+  const reveal = [...spans, ...historical.filter(r => !spans.some(w => w.compositionId === r.compositionId))]
   return { focus, layers, ghosts, washes, reveal, was, spotlit: spotlit.size === 0 ? NO_IDS : spotlit }
 }
 
@@ -462,24 +498,22 @@ const pointing = () => { const f = useReviewFocus.getState(); return f.focus !==
 useReviewFocus.subscribe(refreshFocusPaint)
 useAgentActivity.subscribe((s, prev) => { if (pointing() && s.snapshot?.tacks !== prev.snapshot?.tacks) refreshFocusPaint() })
 useReview.subscribe((s, prev) => {
-  if (pointing() && (s.view !== prev.view || s.showUser !== prev.showUser || s.activity !== prev.activity)) refreshFocusPaint()
+  if (pointing() && (s.view !== prev.view || s.activity !== prev.activity)) refreshFocusPaint()
 })
 refreshFocusPaint()
 
-// ── Leaf reads (editor timeline, under the Review overlay) ────────────────────
-
-const useOverlay = () => useAgentActivity(s => s.reviewOverlay)
+// ── Leaf reads (editor timeline) ──────────────────────────────────────────────
+// Whatever the Tacks and Changes switches say: a focus was asked for, so it
+// always shows. The switches hide the standing marks only (`reviewStore.ts`).
 
 /** A clip's focus outline, or null. */
 export function useLayerFocusMark(layerId: string): FocusMark | null {
-  const overlay = useOverlay()
-  return useFocusPaint(s => (overlay ? s.layers.get(layerId) ?? null : null))
+  return useFocusPaint(s => s.layers.get(layerId) ?? null)
 }
 
 /** Whether review marks not of the focused change or range step back. */
 export function useReviewMarksRecede(): boolean {
-  const overlay = useOverlay()
-  return useFocusPaint(s => overlay && s.spotlit.size > 0)
+  return useFocusPaint(s => s.spotlit.size > 0)
 }
 
 /** The ghosts' outlines and whether the rest step back. */
@@ -491,44 +525,40 @@ export function useGhostFocus(): { ghosts: FocusPaint['ghosts']; recede: boolean
 /** The changes the focus names (`FocusPaint.spotlit`) — a mark of one of
  *  them does not step back. */
 export function useSpotlitChanges(): ReadonlySet<string> {
-  const overlay = useOverlay()
-  return useFocusPaint(s => (overlay ? s.spotlit : NO_IDS))
+  return useFocusPaint(s => s.spotlit)
 }
 
 /** Whether the focus names change `id`: one mark's read of the set above. */
 export function useSpotlit(id: string): boolean {
-  const overlay = useOverlay()
-  return useFocusPaint(s => overlay && s.spotlit.has(id))
+  return useFocusPaint(s => s.spotlit.has(id))
 }
 
 const NO_WAS: readonly FocusWas[] = []
 /** The focused move's old places on one track. */
 export function useTrackFocusWas(trackId: string): readonly FocusWas[] {
-  const overlay = useOverlay()
   const was = useFocusPaint(s => s.was)
   return useMemo(() => {
-    if (!overlay || was.length === 0) return NO_WAS
+    if (was.length === 0) return NO_WAS
     const mine = was.filter(w => w.trackId === trackId)
     return mine.length === 0 ? NO_WAS : mine
-  }, [overlay, was, trackId])
+  }, [was, trackId])
 }
 
 const NO_WASHES: readonly FocusWash[] = []
 /** The focus's washes on the lanes of a timeline. `compositionId` null names
  *  the root, as everywhere on the timeline. */
 export function useCompositionFocusWashes(compositionId: string | null): readonly FocusWash[] {
-  const overlay = useOverlay()
   const washes = useFocusPaint(s => s.washes)
   const resolved = useProjectStore(s => compositionId ?? s.summary?.root_id ?? null)
   const lanes = useProjectStore(s => (washes.some(w => w.trackId !== undefined) ? s.compositionIdByTrackId : null))
   return useMemo(() => {
-    if (!overlay || washes.length === 0 || resolved === null) return NO_WASHES
+    if (washes.length === 0 || resolved === null) return NO_WASHES
     // A removed clip whose lane survives is shown by its raised ghost there;
     // only once that lane is gone does its footprint wash every lane.
     const mine = washes.filter(w => w.compositionId === resolved &&
       (w.trackId === undefined || !lanes?.has(w.trackId)))
     return mine.length === 0 ? NO_WASHES : mine
-  }, [overlay, washes, resolved, lanes])
+  }, [washes, resolved, lanes])
 }
 
 // ── Reveal: scroll an editor timeline to the focus, never seeking ─────────────

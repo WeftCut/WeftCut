@@ -66,8 +66,12 @@ test('an agent reads where the user is: the clip under the playhead, the selecti
     ] })
     const [opening, closing] = layers.map((l) => l.layer_id)
 
-    // The user parks on the second clip from the keyboard.
-    await page.locator('[data-testid="timeline-ruler"]').click({ position: { x: 120, y: 10 } })
+    // The user parks on the second clip from the keyboard. The press lands by
+    // coordinates: the agent's two clips are a changed range painted over the
+    // ruler there, and a press on it reaches the ruler as one beside it does.
+    const ruler = await page.locator('[data-testid="timeline-ruler"]').boundingBox()
+    if (!ruler) throw new Error('the timeline ruler is not laid out')
+    await page.mouse.click(ruler.x + 120, ruler.y + 10)
     await page.keyboard.press('Home')
     await page.keyboard.press('Shift+ArrowRight')
     await expect.poll(() => playheadUs(page)).toBe(1_000_000)

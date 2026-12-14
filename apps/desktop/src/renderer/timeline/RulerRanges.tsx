@@ -1,10 +1,9 @@
 import type React from "react";
 import { getCommand } from "../commands/registry";
 import { useComposition } from "../state/projectStore";
-import { rangeKey, selectRange, useReviewFocus } from "../agent/reviewFocus";
+import { hoverRangeTarget, namesRange, rangeKey, selectRange, useReviewFocus } from "../agent/reviewFocus";
 import { useCompositionChangeRanges, useRangeMarkLabel } from "../agent/reviewStore";
-import type { ReviewRangeMark } from "../agent/reviewHighlight";
-import { useReviewLaneExists } from "../agent/tackModel";
+import { useAgentActivity } from "../agent/activityStore";
 import { uiScaled, useUiScale } from "../settings/layoutTheme";
 import { rangeSync } from "../../shared/review";
 
@@ -19,9 +18,11 @@ const SYNC_GLYPH_MIN_PX = 14;
 /// closed up — the cut mark's shape on the track lanes below.
 ///
 /// On the ruler because a range is a stretch of the film's clock, not an item
-/// beside the tacks: the Review lane stays the agent's notes. It shows while
-/// the Review lane exists (`reviewLaneExists`), so turning the overlay off
-/// takes both.
+/// beside the tacks: the Review lane stays the agent's notes, and has its own
+/// switch. The ranges follow the Changes switch (`changesShown`) — but the
+/// focused range, or each one the focused change makes differ, shows with it
+/// off: it was asked for. A change points only at the ranges it makes differ
+/// (`namesRange`), never at every range its clip plays across.
 ///
 /// The ruler is the sole scrub surface and stays one: a press here scrubs as
 /// it would on the bare ruler, so a range never takes the place the user
@@ -48,32 +49,35 @@ export function RulerRanges({
   onScrub: (event: React.PointerEvent) => void;
   onContextMenu: (event: React.MouseEvent) => void;
 }) {
-  const exists = useReviewLaneExists();
+  const shown = useAgentActivity((s) => s.changesShown);
   const resolvedId = useComposition(compositionId)?.id ?? null;
-  const ranges = useCompositionChangeRanges(exists ? resolvedId : null);
+  const all = useCompositionChangeRanges(resolvedId);
   const label = useRangeMarkLabel();
-  const focused = useReviewFocus((s) => (s.focus?.kind === "change" ? s.focus.id : null));
-  const focusedRange = useReviewFocus((s) => (s.focus?.kind === "range" && s.range !== null ? rangeKey(s.range) : null));
-  const hovered = useReviewFocus((s) => (s.hover?.kind === "change" ? s.hover.id : null));
+  const focus = useReviewFocus((s) => s.focus);
+  const open = useReviewFocus((s) => (s.focus?.kind === "range" ? s.range : null));
+  const hover = useReviewFocus((s) => s.hover);
   useUiScale(); // the ⇄'s room
+  // A focused range by where it is now, not by the key it was selected under.
+  const focusTarget = focus?.kind === "range" ? (open === null ? null : { kind: "range" as const, id: rangeKey(open) }) : focus;
+  const hoverTarget = hoverRangeTarget(hover, open);
+  const ranges = shown ? all : all.filter((m) => namesRange(focusTarget, m.range));
   if (ranges.length === 0) return null;
-  const plays = (m: ReviewRangeMark, id: string | null) => id !== null && m.range.change_ids.includes(id as never);
   return (
     <div className="pointer-events-none absolute inset-0 z-[4] overflow-hidden">
       {ranges.map((m) => {
         const x = (m.tStartUs / 1_000_000) * pxPerSec;
         const w = ((m.tEndUs - m.tStartUs) / 1_000_000) * pxPerSec;
         const sync = m.cut ? undefined : rangeSync(m.range);
-        const selected = rangeKey(m.range) === focusedRange || plays(m, focused);
+        const selected = namesRange(focusTarget, m.range);
         return (
           <div
             key={m.key}
             data-testid="timeline-ruler-range"
             data-change-class={m.cls}
             data-cut={m.cut || undefined}
-            data-user={m.user || undefined}
+            data-seen={m.range.seen || undefined}
             data-selected={selected || undefined}
-            data-hovered={plays(m, hovered) || undefined}
+            data-hovered={namesRange(hoverTarget, m.range) || undefined}
             data-sync={sync}
             title={label(m)}
             className={`ruler-range ruler-range-${m.cls}`}

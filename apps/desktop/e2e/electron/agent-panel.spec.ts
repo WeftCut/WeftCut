@@ -131,16 +131,16 @@ test('tacks: listed in the panel, chipped in the review lane, converted into one
     await expect(page.getByTestId('timeline-marker-lane').getByTestId('timeline-tack')).toHaveCount(0)
     const markerBox = (await page.getByTestId('timeline-marker-lane').boundingBox())!
     expect((await lane.boundingBox())!.y).toBeGreaterThanOrEqual(markerBox.y + markerBox.height - 1)
-    // The Quick Actions switch turns the overlay off and takes the row with it;
-    // the View menu turns it back on.
-    const overlaySwitch = page.locator('[data-quick-action="toggleReviewOverlay"]')
-    await expect(overlaySwitch).toHaveAttribute('aria-pressed', 'true')
-    await overlaySwitch.click()
-    await expect(overlaySwitch).toHaveAttribute('aria-pressed', 'false')
+    // The Quick Actions Tacks switch turns tacks off and takes the row with it;
+    // the View menu turns them back on.
+    const tacksSwitch = page.locator('[data-quick-action="toggleTacksShown"]')
+    await expect(tacksSwitch).toHaveAttribute('aria-pressed', 'true')
+    await tacksSwitch.click()
+    await expect(tacksSwitch).toHaveAttribute('aria-pressed', 'false')
     await expect(lane).toHaveCount(0)
     await expect(page.getByTestId('timeline-tack')).toHaveCount(0)
     await page.locator('.menu-trigger').nth(2).click()
-    await page.locator('.app-menu-item').filter({ hasText: /^Tacks & changes$/ }).click()
+    await page.locator('.app-menu-item').filter({ hasText: /^Tacks$/ }).click()
     await expect(lane.getByTestId('timeline-tack')).toHaveCount(1)
 
     // A chip click opens the Agent panel on its Tacks tab with the row selected
@@ -232,12 +232,20 @@ test('changes: an agent edit is listed, highlighted and counted until reverted o
     await expect(page.getByTestId('attention-center')).toHaveCount(0)
     await expect(dockPanel(page, 'agent')).toHaveCount(1)
     await expect(page.getByRole('tab', { name: /Changes/ })).toHaveAttribute('aria-selected', 'true')
-    await expect(page.locator('.agent-change')).toHaveCount(1)
-    await expect(page.locator('.agent-change')).toContainText('Added')
+    // Read range first: one changed range, closed until it is opened. A clip
+    // on an empty timeline makes the film longer: it reads as an insertion.
+    const spot = page.locator('.agent-range-spot')
+    await expect(spot).toHaveCount(1)
+    await expect(spot.locator('.agent-range-spot-head')).toHaveText('Inserted 1.0 s')
+    await expect(page.locator('.agent-change')).toHaveCount(0)
     // The list is on screen now, so the bell no longer points at it.
     await bellReviewRows(0)
 
-    // A row click focuses the change: its clip is ringed and its range washed.
+    // Its count pill opens it onto the change; a press on its row steps to
+    // it: its clip is ringed and its range washed.
+    await spot.locator('.agent-range-spot-expand').click()
+    await expect(page.locator('.agent-change')).toHaveCount(1)
+    await expect(page.locator('.agent-change')).toContainText('Added')
     await page.locator('.agent-change .agent-change-main').click()
     await expect(page.locator('.agent-change')).toHaveAttribute('data-selected', 'true')
     const ring = page.locator('[data-layer-id] [data-testid="review-focus-outline"][data-focus="change"]')
@@ -247,18 +255,18 @@ test('changes: an agent edit is listed, highlighted and counted until reverted o
     // Revert all: the clip leaves the project in one undoable step, and the
     // list, the mark and the count with it.
     await page.getByRole('button', { name: 'Revert all' }).click()
-    await expect(page.locator('.agent-change')).toHaveCount(0)
+    await expect(spot).toHaveCount(0)
     await expect(page.getByTestId('review-clip-mark')).toHaveCount(0)
     await expectReviewRows(0)
     // Undo brings the clip back, unreviewed as before.
     await invokeCmd(page, 'project_undo', {})
-    await expect(page.locator('.agent-change')).toHaveCount(1)
+    await expect(spot).toHaveCount(1)
     await expect(page.locator('[data-testid="review-clip-mark"][data-review-mark="added"]')).toHaveCount(1)
     await expectReviewRows(1)
 
     // Approve all: the list, the highlight and the count go together.
     await page.getByRole('button', { name: 'Approve all' }).click()
-    await expect(page.locator('.agent-change')).toHaveCount(0)
+    await expect(spot).toHaveCount(0)
     await expect(page.getByTestId('review-clip-mark')).toHaveCount(0)
     await expectReviewRows(0)
   } finally {

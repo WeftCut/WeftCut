@@ -62,7 +62,7 @@ export function useCompositionTacks(compositionId: string | null): TackView[] {
   return useMemo(() => paintableTacks(tacks, compositionId), [tacks, compositionId])
 }
 
-/** Whether the editor timeline holds its Review lane: the overlay is on and
+/** Whether the editor timeline holds its Review lane: the Tacks switch is on and
  *  this project opening has had agent review material — a work session or a
  *  tack of any status.
  *
@@ -72,13 +72,14 @@ export function useCompositionTacks(compositionId: string | null): TackView[] {
  *  that slid out of view — a reflow nobody asked for, mid-edit. A work session
  *  begins before the agent's first edit and switches the app to agent mode, so
  *  in practice the row appears while the editor is not on screen, and stays
- *  until the overlay is switched off or another project is opened. */
-export function reviewLaneExists(reviewOverlay: boolean, snapshot: Pick<AgentActivitySnapshot, 'sessions' | 'tacks'> | null): boolean {
-  return reviewOverlay && snapshot !== null && (snapshot.sessions.length > 0 || snapshot.tacks.length > 0)
+ *  until the Tacks switch turns it off or another project is opened. Tacks
+ *  only: the changes' marks have their own switch (`changesShown`). */
+export function reviewLaneExists(tacksShown: boolean, snapshot: Pick<AgentActivitySnapshot, 'sessions' | 'tacks'> | null): boolean {
+  return tacksShown && snapshot !== null && (snapshot.sessions.length > 0 || snapshot.tacks.length > 0)
 }
 
 export function useReviewLaneExists(): boolean {
-  return useAgentActivity(s => reviewLaneExists(s.reviewOverlay, s.snapshot))
+  return useAgentActivity(s => reviewLaneExists(s.tacksShown, s.snapshot))
 }
 
 /** Open tack ranges merged into disjoint spans, and the instants of point

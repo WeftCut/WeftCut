@@ -946,39 +946,59 @@ The row below the marker lane that shows tacks; ruler family, not a scrub
 surface. UI word: Tacks / 批注 (header), review lane / 审阅行.
 _Avoid_: tack track, review track
 
-**Review overlay**:
-The editor-timeline switch that shows the Review lane and the unreviewed-change
-marks; display only, on by default. UI word: Tacks & changes / 批注与变更.
-_Avoid_: 叠加层 (Motifs use it), 审阅标记 (reads as markers)
+**Tacks switch**:
+The editor-timeline switch that shows the Review lane; display only, on by
+default, not saved. A focused tack shows whatever it says. UI word: Tacks /
+批注.
+_Avoid_: review overlay, 叠加层 (Motifs use it)
+
+**Changes switch**:
+The editor-timeline switch that paints the unreviewed changes' standing marks:
+on clips, lanes, markers and the ruler's changed ranges. Display only, on by
+default, not saved. A focused change, range or tack shows whatever it says.
+UI word: Changes / 变更.
+_Avoid_: review overlay, 叠加层 (Motifs use it), 审阅标记 / 变更标记 (标记 is
+a marker)
 
 **Review baseline**:
-The project state the user last accepted, against which agent changes are
-reviewed. Owned by history; reset on open, advanced only by Approve. Not a
-listed checkpoint. UI word: review baseline / 审阅基线.
+The project state the user last accepted, against which changes are
+reviewed: the state just before the first agent commit since the last
+approval. Owned by history; reset on open, advanced only by Approve. Not a
+listed checkpoint. See ADR 0115, ADR 0197. UI word: review baseline / 审阅基线.
 _Avoid_: base checkpoint, snapshot (unqualified)
 
 **Unreviewed change**:
-One entity-level difference from the review baseline that an agent commit
-touched: added, removed or modified (新增 / 删除 / 修改). No causal inference
-between entities. UI word: Change / 变更. See ADR 0116.
+One entity-level difference from the review baseline, whoever made it:
+added, removed or modified (新增 / 删除 / 修改). No causal inference between
+entities. UI word: Change / 变更. See ADR 0116, ADR 0197.
 _Avoid_: diff entry, hunk, carried change; shifted / moved as classes
 
 **Changed range**:
 A stretch of a composition that plays differently from the review baseline:
 stretches that play the same are matched wherever each side has them, so
 content only displaced is in none. Added, removed or modified by what each side
-holds there; borrows its list from the unreviewed changes playing in it. A
+holds there, never by the classes of the changes in it; borrows its list from
+the unreviewed changes playing in it. A
 modified range whose layers moved apart states the offset; it is *out of
-sync* (不同步) when nothing else plays differently there. UI word: Changed
-range / 变化区间. See ADR 0169.
+sync* (不同步) when nothing else plays differently there. Its *causes* are
+the changes it lists less the layers that play the same in it; they are its
+rows in the Changes list, which reads range first. UI word: Changed range /
+变化区间. See ADR 0169, ADR 0195.
 _Avoid_: diff hunk, region, shifted range; desync as a class
 
 **Review weight**:
 How loud an unreviewed change shows on its clip and row: full, soft (listed
-only by loose out-of-sync ranges) or quiet (listed by no changed range, so the
+only by loose out-of-sync ranges) or quiet (a cause of no changed range, so the
 film plays the same there). Soft and quiet draw alike and differ in their
 words. Not a class and not a stat. See ADR 0169.
 _Avoid_: moved only, shifted
+
+**Confirmed range**:
+A changed range the user marked, and that still plays as it did then; any
+later change in it makes it unconfirmed again. Runtime
+state of the review baseline; it settles nothing (Approve all does). UI word:
+Confirmed / 已确认. See ADR 0195.
+_Avoid_: watched, reviewed, seen (an inbox message's `seen_at`), approved
 
 **Cut point**:
 A changed range removed with no width now: baseline content stopped there and

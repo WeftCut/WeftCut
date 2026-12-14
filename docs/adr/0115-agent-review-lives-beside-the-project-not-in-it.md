@@ -29,22 +29,21 @@ undo, which steps through time rather than rows.
   its own MCP verbs, panel and Review lane; no marker consumer knows it exists.
   Converting a tack into an ordinary recorded marker is the only path into
   project content. Placement and state: ADR 0117.
-- **`History` owns the review baseline**: `{ base, effects, agentTouched }`, the
-  state the user last accepted. It starts from the first work session's
-  checkpoint or before the first agent commit, and resets with history when a
+- **`History` owns the review baseline**: `{ base, effects, open }`, the
+  state the user last accepted. It is pinned just before the first agent
+  commit since the last approval (ADR 0197), and resets with history when a
   project is opened. It lives in `History` because `History` already patches
   every snapshot with unrecorded preference changes; a snapshot held elsewhere
   would drift into false differences.
-- **Values are compared, attribution is by commit source.** An entity differs
-  when its baseline and current values differ (preference fields excluded); it
-  is an unreviewed change when any Agent-sourced commit since the baseline
-  touched it. A later user edit does not clear it. The diff itself: ADR 0116.
+- **Values are compared, and every difference is listed.** An entity differs
+  when its baseline and current values differ (preference fields excluded),
+  and each one is an unreviewed change, whoever made it (ADR 0197). The diff
+  itself: ADR 0116.
 - **Settled as a whole.** *Approve all* makes the current state the baseline:
   records nothing, not under the history lock. *Revert all* records the
   baseline as the current state — a user restore, one undo step, under the
-  history lock like every revert path; the baseline and `agentTouched` stay, so
-  undoing it lists the same changes again. Both take the user's own differences
-  with the agent's and say so. Both name the view the user acted on and do
+  history lock like every revert path; the baseline stays and stays open, so
+  undoing it lists the same changes again. Both name the view the user acted on and do
   nothing when an agent has committed since. Dropping one change is left to
   editing (undo, or edit it back).
 
@@ -54,8 +53,8 @@ undo, which steps through time rather than rows.
   closing already discards undo. Tacks and baseline never outlive an opening.
 - The baseline is in effect a private checkpoint: not listed, not deletable,
   and approving adds no checkpoint rows.
-- Revert all also discards the user's own edits since the baseline; it is one
-  undo away and the tooltip says so.
+- Revert all takes back every listed change, the user's own edits since the
+  agent began among them; it is one undo away and the tooltip says so.
 
 Rejected: agent markers with a flag or colour (still content, forks
 consumers); persisting tacks and baseline (a full snapshot through the schema

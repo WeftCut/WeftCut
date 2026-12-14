@@ -3,7 +3,8 @@ import { headerColumnPx } from "./geometry";
 import { useUiScale } from "../settings/layoutTheme";
 
 /** The one layer every Time mark (CONTEXT.md) draws in: the playhead, the snap
- * guide, the blade mark and a tack's range (`TackMarks`). It spans the timeline shell from the ruler to the
+ * guide, the blade mark, a tack's range (`TackMarks`) and the review focus's
+ * column (`ReviewFocusWash`). It spans the timeline shell from the ruler to the
  * bottom, clips at the time area's edges, lets the pointer through to what is
  * under it (only the grips on a draft tack's ends take it) and follows
  * only horizontal scroll, through the track viewport's scroll timeline

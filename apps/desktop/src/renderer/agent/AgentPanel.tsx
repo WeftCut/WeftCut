@@ -15,7 +15,7 @@ import { escapeFocus, useReviewFocus } from './reviewFocus'
 import { RangeBar } from './RangeBar'
 import { TacksTab } from './TacksTab'
 import { ChangesTab } from './ChangesTab'
-import { clearActivityChanges, showActivityChanges, useActivityHighlightHost, useReview, useUnreviewedCount } from './reviewStore'
+import { clearActivityChanges, showActivityChanges, useActivityHighlightHost, useChangesTabBadge, useReview } from './reviewStore'
 import { buildActivitySections, type ActivityRow } from './activityRows'
 import { sessionSectionKey, sessionSectionOpenByDefault } from './expansion'
 import './activity.css'
@@ -45,8 +45,8 @@ export function AgentPanel({ editor = false, onScreen = true }: { editor?: boole
   // agent has answered.
   const openTacks = useAgentActivity(s => s.snapshot?.tacks.filter(x => x.awaiting === 'user').length ?? 0)
   // The panel reads the Review view while mounted: the Changes tab's badge
-  // counts it whichever tab is showing.
-  const unreviewed = useUnreviewedCount()
+  // counts unconfirmed ranges (or visible non-structural changes) across tabs.
+  const changesBadge = useChangesTabBadge()
   // The selected row's own changes on the timelines (spec Part B,
   // per-activity highlight); the store follows expansion and tab.
   useActivityHighlightHost()
@@ -148,8 +148,8 @@ export function AgentPanel({ editor = false, onScreen = true }: { editor?: boole
     <button type="button" aria-expanded={expanded[`reads-${r.id}`] ?? false} onClick={() => toggle(`reads-${r.id}`)}>
       {expanded[`reads-${r.id}`] ? <AppIcon icon={ChevronDown} size="label" /> : <AppIcon icon={ChevronRight} size="label" />}{t('agent_panel.reads', { count: r.activities.length })}</button>
     {expanded[`reads-${r.id}`] && r.activities.map(entry)}</div>
-  /** A tab's count badge: open tacks, unreviewed changes; nothing for Activity. */
-  const badge = (id: AgentPanelTab) => id === 'tacks' ? openTacks : id === 'changes' ? unreviewed : 0
+  /** A tab's count badge: open tacks, unconfirmed ranges/changes; nothing for Activity. */
+  const badge = (id: AgentPanelTab) => id === 'tacks' ? openTacks : id === 'changes' ? changesBadge.count : 0
   // Esc steps the review focus back — from a change stepped to inside a range
   // to the whole range — and else lets it go, from inside the panel only.
   // Everywhere else
@@ -197,7 +197,11 @@ export function AgentPanel({ editor = false, onScreen = true }: { editor?: boole
       <div className="agent-panel-tabs" role="tablist" aria-label={t('agent_panel.tabs')}>
         {AGENT_PANEL_TABS.map(id => <button type="button" role="tab" key={id} aria-selected={tab === id}
           title={id === 'tacks' ? t('tacks.subtitle') : id === 'changes' ? t('changes.subtitle') : undefined}
-          onClick={() => useAgentActivity.setState({ tab: id })}>{t(`agent_panel.tab_${id}`)}{badge(id) > 0 && <span className={`agent-panel-tab-count tab-${id}`}>{badge(id)}</span>}</button>)}
+          onClick={() => useAgentActivity.setState({ tab: id })}>{t(`agent_panel.tab_${id}`)}{badge(id) > 0
+            ? <span className={`agent-panel-tab-count tab-${id}`}>{badge(id)}</span>
+            : id === 'changes' && changesBadge.ready
+              ? <span className="agent-panel-tab-count tab-changes is-ready" aria-label={t('changes.stats.confirmed', { count: changesBadge.ranges })}><AppIcon icon={Check} size="micro" aria-hidden /></span>
+              : null}</button>)}
       </div>
       {editor && <span className="agent-panel-head-actions">
         {tab === 'activity' && <button type="button" className="agent-errors-only" aria-pressed={filter === 'errors'} aria-label={t('agent_panel.errors_only')} title={t('agent_panel.errors_only')}

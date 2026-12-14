@@ -165,6 +165,7 @@ import {
 } from "../state/rangeStore";
 import { setTimelineScrollLeftPx } from "../state/timelineScrollStore";
 import {
+  collapseReveal,
   registerScrollToTime,
   revealTrackInPlace,
 } from "../state/navigation";
@@ -221,10 +222,10 @@ import {
   type TransitionUpdateArgs,
 } from "./transitions";
 import { TransitionChipMenu } from "./TransitionChipMenu";
-import { ReviewFocusExit } from "./ReviewMarks";
+import { ReviewFocusExit, ReviewFocusWash } from "./ReviewMarks";
 import { useAgentActivity } from "../agent/activityStore";
 import { useReviewConsumer } from "../agent/reviewStore";
-import { focusRevealScrollLeft, useFocusPaint } from "../agent/reviewFocus";
+import { focusHiddenTrack, focusRevealScrollLeft, useFocusPaint } from "../agent/reviewFocus";
 
 interface TimelineProps {
   /// The composition this timeline renders — its Panel's own instance, never
@@ -305,11 +306,13 @@ export const Timeline = memo(function Timeline({
 }: TimelineProps) {
   const { t } = useTranslation();
   useUiScale(); // header column and row heights follow the layout theme
-  // The Review overlay's clip marks and ghosts read the Review view; a visible
-  // timeline under the overlay keeps it fresh (ADR 0115: computed only while a
-  // review surface shows). The leaves read their own slice of it.
-  const reviewOverlay = useAgentActivity((s) => s.reviewOverlay);
-  useReviewConsumer(visible && reviewOverlay);
+  // The changes' clip marks, ghosts and ruler ranges read the Review view; a
+  // visible timeline with the Changes switch on keeps it fresh (ADR 0115:
+  // computed only while a review surface shows). With it off, a focus still
+  // paints from the view the Changes tab that holds it keeps fresh. The
+  // leaves read their own slice of it.
+  const changesShown = useAgentActivity((s) => s.changesShown);
+  useReviewConsumer(visible && changesShown);
   const headerColPx = headerColumnPx();
   // Right-click context-menu state. `null` when closed; otherwise
   // anchors the menu at the cursor and stores the target layer id.
@@ -416,11 +419,37 @@ export const Timeline = memo(function Timeline({
   // object), not per tack movement, so a range the agent's edits drag along
   // does not pull the view after it. A store subscription and not a read, so a
   // focus change costs this whole tree no render.
+  //
+  // In A/B Roll a focused change also unfolds the hidden lane it marks, as
+  // Locate does (R.7's inline reveal) but selecting nothing: a review outline
+  // on a filtered-out track would otherwise show nothing at all. A focus that
+  // names no change (let go, a range as a whole) folds that lane again,
+  // unless something else has revealed another since.
+  const focusRevealRef = useRef<string | null>(null);
+  // Filled below, once the display mode is read; read only by the
+  // subscription, after the render that fills it.
+  const revealStateRef = useRef<{ displayMode: ReturnType<typeof useDisplayMode>; tracks: TrackSummary[]; revealedTrackId: string | null } | null>(null);
   useEffect(() => {
     if (!visible) return;
     return useFocusPaint.subscribe((s, prev) => {
+      if (s.focus === prev.focus) return;
+      const state = revealStateRef.current;
+      if (state !== null) {
+        const { displayMode: mode, tracks: lanes, revealedTrackId: revealed } = state;
+        const { trackIdByLayerId } = useProjectStore.getState();
+        const target = mode === "AbRoll"
+          ? focusHiddenTrack(s, (id) => trackIdByLayerId.get(id), (id) => lanes.some((t) => t.id === id && t.role === null))
+          : null;
+        if (target !== null) {
+          if (target !== revealed && revealTrackInPlace(target)) focusRevealRef.current = target;
+        } else if (focusRevealRef.current !== null) {
+          if (focusRevealRef.current === revealed) collapseReveal();
+          focusRevealRef.current = null;
+        }
+      }
+      if (s.focus === null) return;
       const root = rootRef.current;
-      if (s.focus === prev.focus || s.focus === null || !root) return;
+      if (!root) return;
       const here = compositionId ?? useProjectStore.getState().summary?.root_id ?? null;
       const mine = s.reveal.filter((w) => w.compositionId === here);
       if (mine.length === 0) return;
@@ -523,6 +552,7 @@ export const Timeline = memo(function Timeline({
   // the settings struct in a single selector (feedback_zustand_composite_
   // selector).
   const displayMode = useDisplayMode();
+  revealStateRef.current = { displayMode, tracks, revealedTrackId: revealedTrackId ?? null };
   const tailSnapEnabled = useTailSnapEnabled();
   const tailSnapStrengthPx = useTailSnapStrengthPx();
 
@@ -2103,9 +2133,11 @@ export const Timeline = memo(function Timeline({
             </div>
           </div>
           <TackDragOverlay compositionId={compositionId ?? rootCompositionId} headerColPx={headerColPx} {...tackPointer} />
-          {/* Paint order: a tack's range under the playhead, as a span it covers;
-              the transient marks over the playhead they may sit on. */}
+          {/* Paint order: the review focus's column and a tack's range under the
+              playhead, as spans it covers; the transient marks over the
+              playhead they may sit on. */}
           <TimeMarkOverlay>
+            <ReviewFocusWash compositionId={compositionId ?? rootCompositionId} pxPerSec={pxPerSec} />
             <TackMarks compositionId={compositionId ?? rootCompositionId} {...tackPointer} />
             <TimelinePlayhead compositionId={compositionId} anchorFrame={anchorFrame}
               pxPerSec={pxPerSec} fpsNum={fpsNum} fpsDen={fpsDen} visible={visible} />
