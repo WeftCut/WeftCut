@@ -59,12 +59,20 @@ relative timing.
   against the picture when all sound moved as one and all picture as one, and
   that sound's role; when what plays apart is all picture or all sound, it
   says which, so it never speaks of sound where none is. Bound sync is broken (`sync_bound`) when members of one
-  link, or dialogue and picture, play apart. It is *out of sync* only
-  (`only: 'sync'`) when every layer playing on either side is the same layer
-  playing the same content with the same values elsewhere on the other side,
-  and so is every transition, save baseline content gone at the range's onset
-  within the offset: the hole the rest closed up over. Adjacent pieces join
-  only when they state the same sync. This qualifies a range the alignment
+  link, or dialogue and picture, play apart. Displacement follows content:
+  each layer is followed to where the other side plays what it plays,
+  whichever layer plays it there (the same layer first, then the nearest),
+  and a layer answers for a stretch of its content once, so a copy laid over
+  its original is not the original. A colour, a text or a still has no
+  source to follow; its pieces are looked for as far off as the followed
+  content, or any such layer, went. A range is *out of sync* only
+  (`only: 'sync'`) when everything playing on either side plays with the
+  same values somewhere on the other, and so does every transition, save
+  baseline content gone at the onset of the desynced stretch, within the
+  offset: the hole the rest closed up over. A residual is compared piece by
+  piece between slice edges and between the edges of what content went
+  where, so its ranges do not depend on where a layer was razor split.
+  Adjacent pieces join only when they state the same sync. This qualifies a range the alignment
   already found; it changes neither the alignment nor the classes.
 - **A range's list is borrowed, never computed.** A range lists the entity
   changes that play in it (layers, transitions, role gains, a composition's
@@ -141,8 +149,11 @@ relative timing.
   music bed that starts before a rippled hole stays put by ripple's rule, so
   the tail after the cut reads "Out of sync · Music 2.0 s later than
   picture", drawn quietly unless the bed is linked to the picture or is
-  dialogue. A razor split inside a desynced stretch makes a new layer, so that
-  stretch is not out of sync only, though its offset is still stated.
+  dialogue. A razor split inside a desynced stretch leaves its ranges as they
+  were.
+- Another file placed under a layer's own id is other content: where it
+  plays there is nothing of it to be out of sync with, and the stretch reads
+  as picture removed, changed and added.
 - A change to a layer that is switched off, or on a track switched off, is
   listed and plays in no range. Mute and solo are left as they were: a
   layer's own mute is a value like any other, and a track's or a role's is a
@@ -159,8 +170,7 @@ relative timing.
   duration), so it reads as still, as its placement does, though the renderer
   loops it.
 - A Motif edited inside a Group is a range wherever the Group shows it. A
-  stretch where an edited Motif, or another file under a layer's own id,
-  plays is never out of sync only.
+  stretch where an edited Motif plays is never out of sync only.
 - Two diffs answer two questions and can disagree by design: a Group whose
   changed part is trimmed away has a "contains changes" badge and no range on
   the outer timeline.
