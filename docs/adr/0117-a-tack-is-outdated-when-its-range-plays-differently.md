@@ -25,7 +25,8 @@ differently.
 
 - **A tack anchors to content, not to layer ids.** At creation the store
   records the range's content signature, the one Review compares: for its
-  composition, what plays in the range in track order, each layer by kind and
+  composition, what plays in the range (picture in track order, sound in
+  none, nothing switched off: ADR 0169), each layer by kind and
   content (a medium by its file's content hash, by its id while that is
   pending; Group composition; Motif and its revision; a text or colour by
   kind) on the same content time (a text, a colour or a still image on its own

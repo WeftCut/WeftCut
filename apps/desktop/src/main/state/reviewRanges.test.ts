@@ -153,6 +153,80 @@ describe('diffRanges', () => {
       expect(rs.map(r => [r.t_start_us / S, r.t_end_us / S, r.only])).toEqual([[2, 5, 'sync'], [5, 6, undefined], [6, 8, 'sync']])
     })
 
+    describe('follows content, not layers', () => {
+      /** `setupD` with B ripple-deleted: C and D play 2 s early against the bed. */
+      const rippledD = () => { const s = setupD(); return { s, after: produce(s.p, d => rippleB(d, s)) } }
+      const cut = (p: Project, id: string, at: number) => produce(p, d => { applySplitLayer(d, seededGen(1000), id, at, false) })
+
+      it('stays only out of sync when a clip in the stretch is razor split', () => {
+        const { s, after } = rippledD()
+        const whole = sync(ranges(s.p, after))
+        expect(whole).toEqual([[2, 8, 'sync', 2 * S, 2 * S, 'music', undefined]])
+        // The picture cut, then the bed: each half plays what its clip did.
+        expect(sync(ranges(s.p, cut(after, s.d, 5 * S)))).toEqual(whole)
+        expect(sync(ranges(s.p, cut(after, s.bed, 5 * S)))).toEqual(whole)
+      })
+
+      it('stays only out of sync when a title that moved with the picture is razor split', () => {
+        const s = setupD()
+        const title = applyAddLayer(s.p, s.ids, applyAddTrack(s.p, s.ids, 'Titles'), colorParams({ r: 1, g: 2, b: 3, a: 255 }, 64, 64), 4 * S, 8 * S)
+        const after = produce(s.p, d => { rippleB(d, s); shift(d, title, -2 * S) })
+        const whole = sync(ranges(s.p, after))
+        expect(whole.map(r => r[2])).toEqual(['sync'])
+        expect(sync(ranges(s.p, cut(after, title, 4 * S)))).toEqual(whole)
+      })
+
+      it('reads a title removed past the hole as more than out of sync over the same stretch, wherever a clip beside it is cut', () => {
+        const s = setupD()
+        const title = applyAddLayer(s.p, s.ids, applyAddTrack(s.p, s.ids, 'Titles'), colorParams({ r: 1, g: 2, b: 3, a: 255 }, 64, 64), 3 * S, 5.5 * S)
+        const after = produce(s.p, d => { rippleB(d, s); remove(d, title) })
+        // B's hole closes over [2, 4) s, and the title's start went with it;
+        // what the title showed past the hole is a removal of its own.
+        const whole = ranges(s.p, after).map(r => [r.t_start_us / S, r.t_end_us / S, r.only])
+        expect(whole).toEqual([[2, 4, 'sync'], [4, 5.5, undefined], [5.5, 8, 'sync']])
+        // C, cut where it plays now, answers for its old place in two pieces.
+        expect(ranges(s.p, cut(after, s.c, 3 * S)).map(r => [r.t_start_us / S, r.t_end_us / S, r.only])).toEqual(whole)
+      })
+
+      it('reads a clip that moved and lost its tail the same wherever it or its neighbour is cut', () => {
+        const s = setupD()
+        const after = produce(s.p, d => {
+          rippleB(d, s)
+          const c = layer(d, s.c)
+          c.t_end_us -= S / 2; (c.params as { src_out_us: number }).src_out_us -= S / 2
+        })
+        const whole = ranges(s.p, after).map(r => [r.class, r.t_start_us / S, r.t_end_us / S, r.only, r.sync_offset_us])
+        // C plays 2 s early with half a second less: the picture is out of
+        // sync up to the hole its lost tail leaves, and again past it.
+        expect(whole).toEqual([['modified', 2, 3.5, 'sync', 2 * S], ['removed', 3.5, 4, 'picture', undefined], ['modified', 4, 8, 'sync', 2 * S]])
+        for (const [id, at] of [[s.c, 3 * S], [s.d, 5 * S], [s.bed, 4.5 * S]] as const)
+          expect(ranges(s.p, cut(after, id, at)).map(r => [r.class, r.t_start_us / S, r.t_end_us / S, r.only, r.sync_offset_us])).toEqual(whole)
+      })
+
+      it('reads a copy laid over its original in the stretch as more than out of sync', () => {
+        const { s, after } = rippledD()
+        const copied = produce(after, d => {
+          const track = rootComposition(d).tracks.find(t => t.id === s.music)!
+          track.layers.push({ ...layer(d, s.bed), id: 'bed-copy' })
+        })
+        // Before the cut it is sound added; in the stretch, a second bed
+        // that no bed of the baseline answers for.
+        expect(ranges(s.p, copied).map(r => [r.t_start_us / S, r.t_end_us / S, r.only, r.sync_offset_us])).toEqual([[0, 2, 'audio', undefined], [2, 8, undefined, 2 * S]])
+      })
+
+      it('stays only out of sync when a clip a transition leaves is razor split', () => {
+        const s = setupD()
+        rootComposition(s.p).transitions.push({ id: 'fade', from_layer: s.c, to_layer: s.d, duration_us: S / 2, kind: { kind: 'Crossfade' }, extended_us: 0 })
+        const after = produce(s.p, d => rippleB(d, s))
+        const whole = sync(ranges(s.p, after))
+        expect(whole.map(r => r[2])).toEqual(['sync'])
+        // The cut retargets the transition to the half that now leaves into D.
+        const split = cut(after, s.c, 3 * S)
+        expect(rootComposition(split).transitions[0]!.from_layer).not.toBe(s.c)
+        expect(sync(ranges(s.p, split))).toEqual(whole)
+      })
+    })
+
     it('states no sync where every track moved alike', () => {
       const s = setup()
       const after = produce(s.p, d => { remove(d, s.b); shift(d, s.c, -2 * S); closeBed(d, s, 2 * S, 4 * S) })
@@ -453,10 +527,15 @@ describe('diffRanges reads what a piece plays', () => {
         if (what === 'Motif edited') d.motifs.countdown!.revision = OTHER_HASH
         else (layer(d, clip).params as { media: string }).media = AGAIN
       })
-      return [what, ranges(p, after).filter(r => r.sync_offset_us !== undefined).map(r => [r.t_start_us / S, r.t_end_us / S, r.only ?? null])]
+      return [what, ranges(p, after).map(r => [r.class, r.t_start_us / S, r.t_end_us / S, r.sync_offset_us ?? null, r.only ?? null])]
     }))
-    // Past the Motif, the clip only plays later than the music.
-    expect(readings).toEqual({ 'Motif edited': [[0, 4, null], [4, 5, 'sync']], 'file swapped': [[0, 5, null]] })
+    // Past the Motif, the clip only plays later than the music. Another file
+    // is other content, and nothing of it played before to be out of sync
+    // with: the picture is gone, then another, then new.
+    expect(readings).toEqual({
+      'Motif edited': [['modified', 0, 4, S, null], ['modified', 4, 5, S, 'sync']],
+      'file swapped': [['removed', 0, 1, null, 'picture'], ['modified', 1, 4, null, 'picture'], ['added', 4, 5, null, 'picture']],
+    })
   })
 
   it('reads a still image placed from another offset as the same picture, an animated one as a slipped clip', () => {
@@ -675,6 +754,74 @@ describe('diffRanges classes a range by what its two sides play', () => {
     expect(rest).toEqual([])
     expect(brief([r!])).toEqual([['modified', 0, 6, 0, 6]])
     expect(r!.sync_offset_us).toBe(2 * S)
+  })
+})
+
+describe('diffRanges compares only what plays, and sound without an order', () => {
+  const trackOf = (d: Project, id: string) => rootComposition(d).tracks.find(t => t.id === id)!
+  /** B lifted and C closed up over it; the bed is left where it was. */
+  const rippled = (base: Project, s: ReturnType<typeof setup>) => produce(base, d => { remove(d, s.b); shift(d, s.c, -2 * S) })
+
+  it('reads a ripple that leaves a switched-off music bed in place as the cut point alone', () => {
+    const s = setup()
+    const base = produce(s.p, d => { layer(d, s.bed).enabled = false })
+    expect(brief(ranges(base, rippled(base, s)))).toEqual([['removed', 2, 2, 2, 4]])
+  })
+
+  it('reads the same ripple beside a bed on a switched-off track as the cut point alone', () => {
+    const s = setup()
+    const base = produce(s.p, d => { trackOf(d, s.music).enabled = false })
+    expect(brief(ranges(base, rippled(base, s)))).toEqual([['removed', 2, 2, 2, 4]])
+  })
+
+  it('reads a clip switched off as picture removed where it played, and names it', () => {
+    const s = setup()
+    const after = produce(s.p, d => { layer(d, s.b).enabled = false })
+    expect(ranges(s.p, after).map(r => [r.class, r.only, r.t_start_us / S, r.t_end_us / S, rangeCauses(r)])).toEqual([['removed', 'picture', 2, 4, [`Layer:${s.b}`]]])
+    // Switched back on, it is an addition there.
+    expect(ranges(after, s.p).map(r => [r.class, r.t_start_us / S, r.t_end_us / S])).toEqual([['added', 2, 4]])
+  })
+
+  it('finds no change in an edit of a clip that is switched off', () => {
+    const s = setup()
+    const base = produce(s.p, d => { layer(d, s.b).enabled = false })
+    const after = produce(base, d => { (layer(d, s.b).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 } })
+    expect(diffProjects(base, after).map(c => c.id)).toEqual([`Layer:${s.b}`])
+    expect(ranges(base, after)).toEqual([])
+  })
+
+  it('finds no change in a sound moved to another track, or in sound tracks reordered', () => {
+    const s = setup()
+    const spare = applyAddTrack(s.p, s.ids, 'Spare')
+    const voice = applyAddLayer(s.p, s.ids, spare, audioParams(MUSIC, 30 * S, 34 * S), 1 * S, 5 * S)
+    // The two sounds swap tracks.
+    const swapped = produce(s.p, d => {
+      const a = trackOf(d, s.music), b = trackOf(d, spare)
+      ;[a.layers, b.layers] = [b.layers, a.layers]
+    })
+    expect(diffProjects(s.p, swapped).map(c => c.id).sort()).toEqual([`Layer:${s.bed}`, `Layer:${voice}`].sort())
+    expect(ranges(s.p, swapped)).toEqual([])
+    // The sound tracks trade places among the tracks, the picture between them.
+    const reordered = produce(s.p, d => {
+      const tracks = rootComposition(d).tracks
+      const i = tracks.findIndex(t => t.id === s.music), j = tracks.findIndex(t => t.id === spare)
+      ;[tracks[i], tracks[j]] = [tracks[j]!, tracks[i]!]
+    })
+    expect(diffProjects(s.p, reordered).map(c => c.id)).toEqual([`Composition:${s.root}`])
+    expect(ranges(s.p, reordered)).toEqual([])
+  })
+
+  it('leaves a track reorder out of the causes of a range where only sound tracks traded places', () => {
+    const s = setup()
+    const spare = applyAddTrack(s.p, s.ids, 'Spare')
+    applyAddLayer(s.p, s.ids, spare, audioParams(MUSIC, 30 * S, 34 * S), 1 * S, 5 * S)
+    const after = produce(s.p, d => {
+      const tracks = rootComposition(d).tracks
+      const i = tracks.findIndex(t => t.id === s.music), j = tracks.findIndex(t => t.id === spare)
+      ;[tracks[i], tracks[j]] = [tracks[j]!, tracks[i]!]
+      ;(layer(d, s.b).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
+    })
+    expect(ranges(s.p, after).map(r => [r.t_start_us / S, r.t_end_us / S, r.change_ids])).toEqual([[2, 4, [`Layer:${s.b}`]]])
   })
 })
 

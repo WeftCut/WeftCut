@@ -8,10 +8,10 @@
 // lists the entity changes playing in it.
 import type { Change, ChangeClass, ChangedRange, EntityKey } from '../../shared/review'
 import { entityKey, rangeCauses } from '../../shared/review'
-import type { AudioRole, Composition, Layer, MediaItem, Project, Transition } from './model'
+import type { AudioRole, Composition, Layer, MediaItem, Project } from './model'
 import {
-  EMPTY_TIMELINE, MAX_NESTING, clockAt, contentHash, firstEndingAfter, instantAt, itemOf, placeAt, projectSide, sameRest,
-  samePiece, sameStart, sliceAt, timelineOf, transitionWindow, type Item, type Slice, type Timeline,
+  EMPTY_TIMELINE, MAX_NESTING, clockAt, contentHash, firstEndingAfter, instantAt, placeAt, projectSide, sameRest,
+  samePiece, sameStart, sliceAt, timelineOf, type Item, type Played, type Slice, type Timeline,
 } from './contentSignature'
 import { jsonEqual, trackOrderEqual } from './reviewEntities'
 
@@ -354,9 +354,9 @@ interface SyncFacts {
   role?: AudioRole
   between?: 'picture' | 'sound'
   bound?: true
-  /** Every layer playing on either side is the same layer playing the same
-   *  content with the same values elsewhere on the other side, and so is
-   *  every transition — save content that plays nowhere now (`goneUntil`). */
+  /** Everything playing on either side plays with the same values somewhere
+   *  on the other side, and so does every transition — save content that
+   *  plays nowhere now (`goneUntil`). */
   same: boolean
   /** Where baseline content that plays nowhere now stops, -Infinity when
    *  none: a hole the picture closed up over. Sync-only holds only while it
@@ -364,76 +364,264 @@ interface SyncFacts {
   goneUntil: number
 }
 
-/** One composition's layers and transitions on each side, by id. */
+/** One composition's layers on each side, by id. */
 interface Entities {
   before: ReadonlyMap<string, Layer>; now: ReadonlyMap<string, Layer>
-  transitionsBefore: ReadonlyMap<string, Transition>; transitionsNow: ReadonlyMap<string, Transition>
   /** Layer id → the links holding it on either side. */
   links: ReadonlyMap<string, readonly string[]>
 }
 
 /** The layers and transitions playing in `[t0, t1)` of `tl`, by id. */
-function playingIn(tl: Timeline, t0: number, t1: number): { items: Map<string, Item>; transitions: Map<string, Transition> } {
-  const items = new Map<string, Item>(), transitions = new Map<string, Transition>()
+function playingIn(tl: Timeline, t0: number, t1: number): { items: Map<string, Item>; transitions: Map<string, Played> } {
+  const items = new Map<string, Item>(), transitions = new Map<string, Played>()
   for (let i = firstEndingAfter(tl, t0); i < tl.slices.length && tl.slices[i]!.start < t1; i++) {
     const sl = tl.slices[i]!
     for (const x of sl.items) items.set(x.layer.id, x)
-    for (const x of sl.transitions) transitions.set(x.tr.id, x.tr)
+    for (const x of sl.transitions) transitions.set(x.tr.id, x)
   }
   return { items, transitions }
 }
 
-/** The sync facts of a modified stretch, `[b, b1)` of `ca` on the baseline
- *  and `[c, c1)` of `cb` now. Each layer is followed by identity to where the
- *  other side plays its content: its displacement is how far that moved.
- *  Known edge: a razor split inside a desynced stretch makes a new layer, so
- *  the stretch is not sync-only, though its offset is still stated. Linear in
- *  the layers playing in the stretch; a Group is one layer, its content the
- *  Group's own time. */
-function syncFacts(A: Side, ca: Composition, b: number, b1: number, B: Side, cb: Composition, c: number, c1: number, sides: Entities): SyncFacts {
-  const { before, now } = sides
-  const was = playingIn(timelineOf(A.p, ca), b, b1), is = playingIn(timelineOf(B.p, cb), c, c1)
+/** The items of one thing whose content is a stretch of source time, in
+ *  content order, for finding the ones that play a given stretch of it. */
+interface Shelf { items: Item[]; spans: [number, number][]; longest: number }
+
+/** What a timeline plays, for finding where a stretch of content plays on
+ *  it. */
+interface Contents {
+  tl: Timeline
+  /** Every item that plays, by layer id. */
+  byId: Map<string, Item>
+  /** The items that play by position (`Item.timed`), by what they play. */
+  shelves: Map<string, Shelf>
+  transitions: Played[]
+}
+
+const contentsKept = new WeakMap<Timeline, Contents>()
+function contentsOf(tl: Timeline): Contents {
+  const hit = contentsKept.get(tl)
+  if (hit) return hit
+  const byId = new Map<string, Item>(), played = new Map<string, Played>()
+  for (const sl of tl.slices) {
+    for (const x of sl.items) if (!byId.has(x.layer.id)) byId.set(x.layer.id, x)
+    for (const x of sl.transitions) played.set(x.tr.id, x)
+  }
+  const byKey = new Map<string, Item[]>()
+  for (const x of byId.values()) {
+    if (!x.timed) continue
+    const of = byKey.get(x.key)
+    if (of) of.push(x)
+    else byKey.set(x.key, [x])
+  }
+  const shelves = new Map<string, Shelf>()
+  for (const [key, items] of byKey) {
+    const order = items.map(x => ({ x, span: contentSpanOf(x, x.layer.t_start_us, x.layer.t_end_us) })).sort((p, q) => p.span[0] - q.span[0])
+    shelves.set(key, { items: order.map(o => o.x), spans: order.map(o => o.span), longest: order.reduce((m, o) => Math.max(m, o.span[1] - o.span[0]), 0) })
+  }
+  const out: Contents = { tl, byId, shelves, transitions: [...played.values()] }
+  contentsKept.set(tl, out)
+  return out
+}
+
+/** The content time `x` plays over `[t0, t1)`. */
+function contentSpanOf(x: Item, t0: number, t1: number): [number, number] {
+  const a = clockAt(x, t0).src_us, e = clockAt(x, t1).src_us
+  return a <= e ? [a, e] : [e, a]
+}
+
+/** The items on `shelf` whose content overlaps `[from, to)`. */
+function onShelf(shelf: Shelf, from: number, to: number): Item[] {
+  let lo = 0, hi = shelf.spans.length
+  const floor = from - shelf.longest
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (shelf.spans[mid]![0] < floor) lo = mid + 1; else hi = mid }
+  const out: Item[] = []
+  for (let i = lo; i < shelf.spans.length && shelf.spans[i]![0] < Math.max(to, from + 1); i++) if (shelf.spans[i]![1] > from) out.push(shelf.items[i]!)
+  return out
+}
+
+/** How far each colour, text or still that both timelines hold moved, now
+ *  minus baseline, by its start and by its end. Such a layer has no source to
+ *  be followed by: the pieces of one cut since play as far off as it does. */
+const untimedMovesKept = new WeakMap<Contents, WeakMap<Contents, number[]>>()
+function untimedMoves(before: Contents, now: Contents): number[] {
+  let byNow = untimedMovesKept.get(before)
+  if (!byNow) untimedMovesKept.set(before, byNow = new WeakMap())
+  let moves = byNow.get(now)
+  if (moves) return moves
+  const found = new Set<number>()
+  for (const x of before.byId.values()) {
+    if (x.timed) continue
+    const y = now.byId.get(x.layer.id)
+    if (!y || y.timed || y.key !== x.key) continue
+    found.add(y.layer.t_start_us - x.layer.t_start_us).add(y.layer.t_end_us - x.layer.t_end_us)
+  }
+  found.delete(0)
+  byNow.set(now, moves = [...found])
+  return moves
+}
+
+/** `parts` less `[a, e)`. */
+function less(parts: readonly [number, number][], a: number, e: number): [number, number][] {
+  const out: [number, number][] = []
+  for (const [p, q] of parts) {
+    if (e <= p || a >= q) { out.push([p, q]); continue }
+    if (a > p) out.push([p, a])
+    if (e < q) out.push([e, q])
+  }
+  return out
+}
+
+/** A layer playing in a stretch, followed to where the other side plays its
+ *  content. */
+interface Followed {
+  x: Item
+  /** What of its time in the stretch no layer of the other side answers yet. */
+  left: [number, number][]
+  /** Some layer of the other side plays some of its content. */
+  found: boolean
+  /** Everything found plays the same there. */
+  same: boolean
+  /** Where, in its own time, what answers for its content changes. */
+  edges: number[]
+}
+
+/** Both sides of a stretch, each layer followed onto the other side. */
+interface Following {
+  fromNow: Followed[]; fromBefore: Followed[]
+  /** Layer id → how far its content moved, now minus baseline, for the kinds
+   *  whose displacement says something about sync (`SYNCED_KINDS`). */
+  deltas: Map<string, Set<number>>
+}
+
+/** `[b, b1)` of `tla` on the baseline and `[c, c1)` of `tlb` now, each layer
+ *  followed to where the other side plays its content, whichever layer plays
+ *  it there: its displacement is how far that moved, so a razor split inside
+ *  the stretch changes nothing. The same layer is asked first, then the
+ *  nearest; a layer answers for a stretch of its content once, so a copy laid
+ *  over its original is not the original. A Group is one layer, its content
+ *  the Group's own time. */
+function follow(A: Side, tla: Timeline, b: number, b1: number, B: Side, tlb: Timeline, c: number, c1: number): Following {
   const deltas = new Map<string, Set<number>>()
-  let same = true, goneUntil = -Infinity
+  // Baseline first, as the alignment compares.
   const samePlay = (bx: Item, bt: number, cx: Item, ct: number, d: number) =>
     sameStart(A, bx, bt, B, cx, ct) && sameRest(A, bx, bt, B, cx, ct, d, 0)
-  /** `x` over `[s, e)` followed to `y` on side `T`; `sign` turns the gap
-   *  between them into now minus baseline. */
-  const follow = (x: Item, s: number, e: number, T: Side, y: Layer | undefined, sign: 1 | -1): 'gone' | 'same' | 'apart' => {
-    if (!y) return 'gone'
-    const twin = itemOf(T.p, y)
-    const at = placeAt(twin, clockAt(x, s))
-    if (at >= y.t_end_us || at + (e - s) <= y.t_start_us) return 'gone'
-    if (SYNCED_KINDS.has(x.layer.params.kind)) {
-      let ds = deltas.get(x.layer.id)
-      if (!ds) deltas.set(x.layer.id, ds = new Set())
-      ds.add(sign * (at - s))
+  /** One side's layers in the stretch `[t0, t1)`, to be followed onto `to`;
+   *  `sign` turns a shift onto that side into now minus baseline. */
+  const side = (items: Iterable<Item>, t0: number, t1: number, to: Contents, sign: 1 | -1) => {
+    const taken = new Map<Layer, [number, number][]>()
+    const all: Followed[] = [...items].map(x => ({ x, left: [[Math.max(t0, x.layer.t_start_us), Math.min(t1, x.layer.t_end_us)]], found: false, same: true, edges: [] }))
+    /** `f` takes what is free of `y` where `y`, `shift` away, plays what
+     *  `f.x` still lacks; with `alike`, only where it plays the same. */
+    const take = (f: Followed, y: Item, shift: number, alike: boolean) => {
+      let held = taken.get(y.layer)
+      for (const [u, v] of f.left) {
+        const p = Math.max(u, y.layer.t_start_us - shift), q = Math.min(v, y.layer.t_end_us - shift)
+        if (q <= p) continue
+        let free: [number, number][] = [[p + shift, q + shift]]
+        for (const [g, h] of held ?? []) free = less(free, g, h)
+        for (const [g, h] of free) {
+          const same = sign === 1 ? samePlay(f.x, g - shift, y, g, h - g) : samePlay(y, g, f.x, g - shift, h - g)
+          if (alike && !same) continue
+          if (!held) taken.set(y.layer, held = [])
+          held.push([g, h])
+          f.left = less(f.left, g - shift, h - shift)
+          f.edges.push(g - shift, h - shift)
+          f.found = true
+          if (!same) f.same = false
+          if (!SYNCED_KINDS.has(f.x.layer.params.kind)) continue
+          let ds = deltas.get(f.x.layer.id)
+          if (!ds) deltas.set(f.x.layer.id, ds = new Set())
+          ds.add(sign * shift)
+        }
+      }
     }
-    if (at < y.t_start_us || at + (e - s) > y.t_end_us) return 'apart'
-    // Baseline first, as the alignment compares.
-    return (sign === 1 ? samePlay(x, s, twin, at, e - s) : samePlay(twin, at, x, s, e - s)) ? 'same' : 'apart'
+    /** How far from `f.x`'s place `y` plays the content `f.x` plays. */
+    const shiftTo = (f: Followed, y: Item) => { const s = f.left[0]?.[0] ?? f.x.layer.t_start_us; return placeAt(y, clockAt(f.x, s)) - s }
+    return {
+      all,
+      /** The same layer on the other side, where it still plays that content. */
+      own: () => {
+        for (const f of all) {
+          const y = to.byId.get(f.x.layer.id)
+          if (!y || y.timed !== f.x.timed || (f.x.timed && y.key !== f.x.key)) continue
+          take(f, y, f.x.timed ? shiftTo(f, y) : y.layer.t_start_us - f.x.layer.t_start_us, false)
+        }
+      },
+      /** Whichever other layers play the content a timed layer still lacks,
+       *  the least displaced first. */
+      others: () => {
+        for (const f of all) {
+          if (!f.x.timed || f.left.length === 0) continue
+          const shelf = to.shelves.get(f.x.key)
+          if (!shelf) continue
+          const [from, until] = contentSpanOf(f.x, f.left[0]![0], f.left.at(-1)![1])
+          const found = onShelf(shelf, from, until).filter(y => y.layer.id !== f.x.layer.id).map(y => ({ y, shift: shiftTo(f, y) }))
+          for (const { y, shift } of found.sort((p, q) => Math.abs(p.shift) - Math.abs(q.shift))) take(f, y, shift, false)
+        }
+      },
+      /** The other pieces of a colour, a text or a still, looked for as far
+       *  off as the followed content went or as any such layer moved
+       *  (`untimedMoves`). */
+      untimed: (moves: Iterable<number>) => {
+        for (const f of all) {
+          if (f.x.timed) continue
+          for (const d of moves) {
+            for (const [u, v] of [...f.left]) {
+              const seen = new Set<Layer>()
+              for (let i = firstEndingAfter(to.tl, u + sign * d); i < to.tl.slices.length && to.tl.slices[i]!.start < v + sign * d; i++) {
+                for (const y of to.tl.slices[i]!.items) {
+                  if (y.timed || y.key !== f.x.key || seen.has(y.layer)) continue
+                  seen.add(y.layer)
+                  take(f, y, sign * d, true)
+                }
+              }
+            }
+          }
+        }
+      },
+    }
   }
-  for (const x of is.items.values()) {
-    const s = Math.max(c, x.layer.t_start_us), e = Math.min(c1, x.layer.t_end_us)
-    if (follow(x, s, e, A, before.get(x.layer.id), -1) !== 'same') same = false
-  }
-  for (const x of was.items.values()) {
-    const s = Math.max(b, x.layer.t_start_us), e = Math.min(b1, x.layer.t_end_us)
-    const r = follow(x, s, e, B, now.get(x.layer.id), 1)
-    if (r === 'gone') goneUntil = Math.max(goneUntil, e)
-    else if (r === 'apart') same = false
-  }
-  for (const tr of is.transitions.values()) if (!jsonEqual(tr, sides.transitionsBefore.get(tr.id))) same = false
-  for (const tr of was.transitions.values()) {
-    const twin = sides.transitionsNow.get(tr.id)
-    if (twin !== undefined) { if (!jsonEqual(tr, twin)) same = false; continue }
-    // A transition goes with a layer that went: part of the same hole.
-    const w = now.has(tr.to_layer) && now.has(tr.from_layer) ? null : transitionWindow(tr, before)
-    if (w) goneUntil = Math.max(goneUntil, Math.min(b1, w[1]))
-    else same = false
-  }
+  const was = playingIn(tla, b, b1), is = playingIn(tlb, c, c1)
+  const fromNow = side(is.items.values(), c, c1, contentsOf(tla), -1), fromBefore = side(was.items.values(), b, b1, contentsOf(tlb), 1)
+  for (const s of [fromNow, fromBefore]) s.own()
+  for (const s of [fromNow, fromBefore]) s.others()
+  const moves = new Set<number>([0])
+  for (const ds of deltas.values()) for (const d of ds) moves.add(d)
+  for (const d of untimedMoves(contentsOf(tla), contentsOf(tlb))) moves.add(d)
+  for (const s of [fromNow, fromBefore]) s.untimed(moves)
+  return { fromNow: fromNow.all, fromBefore: fromBefore.all, deltas }
+}
+
+/** The sync facts of a modified stretch, `[b, b1)` of `ca` on the baseline
+ *  and `[c, c1)` of `cb` now, read from where each side's content plays on
+ *  the other (`follow`). */
+function syncFacts(A: Side, ca: Composition, b: number, b1: number, B: Side, cb: Composition, c: number, c1: number, sides: Entities): SyncFacts {
+  const { before, now } = sides
+  const tla = timelineOf(A.p, ca), tlb = timelineOf(B.p, cb)
+  const was = playingIn(tla, b, b1), is = playingIn(tlb, c, c1)
+  const { fromNow, fromBefore, deltas } = follow(A, tla, b, b1, B, tlb, c, c1)
   const all = new Set<number>()
   for (const ds of deltas.values()) for (const d of ds) all.add(d)
+  let same = true, goneUntil = -Infinity
+  for (const f of fromNow) if (!f.found || !f.same || f.left.length > 0) same = false
+  const gone = new Set<string>()
+  for (const f of fromBefore) {
+    if (!f.found) { gone.add(f.x.layer.id); goneUntil = Math.max(goneUntil, Math.min(b1, f.x.layer.t_end_us)) }
+    else if (!f.same || f.left.length > 0) same = false
+  }
+  // A transition is the same where one of its kind and length plays as far
+  // off as some content went.
+  const twin = (x: Played, among: readonly Played[], sign: 1 | -1) =>
+    among.some(y => y.tr.duration_us === x.tr.duration_us && jsonEqual(y.tr.kind, x.tr.kind) && (y.start === x.start || all.has(sign * (y.start - x.start))))
+  const transitionsNow = contentsOf(tlb).transitions, transitionsBefore = contentsOf(tla).transitions
+  for (const x of is.transitions.values()) if (!twin(x, transitionsBefore, -1)) same = false
+  const went = (id: string) => gone.has(id) || (!was.items.has(id) && !now.has(id))
+  for (const x of was.transitions.values()) {
+    if (twin(x, transitionsNow, 1)) continue
+    // A transition goes with a layer that went: part of the same hole.
+    if (went(x.tr.to_layer) || went(x.tr.from_layer)) goneUntil = Math.max(goneUntil, Math.min(b1, x.start + x.tr.duration_us))
+    else same = false
+  }
   if (all.size < 2) return { same: false, goneUntil }
   const facts: SyncFacts = { offset: Math.max(...all) - Math.min(...all), same, goneUntil }
   const sound = new Set<number>(), picture = new Set<number>(), dialogue = new Set<number>(), roles = new Set<AudioRole>()
@@ -470,10 +658,16 @@ function syncFacts(A: Side, ca: Composition, b: number, b1: number, B: Side, cb:
  *  removal of its own, so the range is more than out of sync. */
 const goneAtOnset = (f: SyncFacts, beforeStart: number) => f.goneUntil <= beforeStart + (f.offset ?? 0)
 
+/** Whether two ranges state the same displacements: one desynced stretch,
+ *  whatever else plays differently in parts of it. */
+function sameOffsets(a: ChangedRange, b: ChangedRange): boolean {
+  return a.sync_offset_us === b.sync_offset_us && a.sound_lag_us === b.sound_lag_us && a.sound_role === b.sound_role
+    && a.sync_between === b.sync_between && a.sync_bound === b.sync_bound
+}
+
 /** Whether two adjacent ranges state the same sync. */
 function sameSync(a: ChangedRange, b: ChangedRange): boolean {
-  return a.sync_offset_us === b.sync_offset_us && a.sound_lag_us === b.sound_lag_us && a.sound_role === b.sound_role
-    && a.sync_between === b.sync_between && a.sync_bound === b.sync_bound && (a.only === 'sync') === (b.only === 'sync')
+  return sameOffsets(a, b) && (a.only === 'sync') === (b.only === 'sync')
 }
 
 /** The changed entities a range may list: a composition counts only for a
@@ -534,10 +728,7 @@ export function diffRanges(baseline: Project, current: Project, changes: readonl
       if (!of) links.set(m, [link.id])
       else if (!of.includes(link.id)) of.push(link.id)
     }
-    const entities: Entities = {
-      before: layersBefore, now: layersNow, links,
-      transitionsBefore: new Map((ca?.transitions ?? []).map(tr => [tr.id, tr])), transitionsNow: new Map(cb.transitions.map(tr => [tr.id, tr])),
-    }
+    const entities: Entities = { before: layersBefore, now: layersNow, links }
     /** The facts behind each sync-only range, for judging a join. */
     const facts = new WeakMap<ChangedRange, SyncFacts>()
     let b = 0, c = 0
@@ -550,24 +741,35 @@ export function diffRanges(baseline: Project, current: Project, changes: readonl
       for (const [i0, i1] of islands) emit(b, b1, i0, i1)
     }
     // A residual as long on both sides moved nothing inside it: each piece
-    // between slice edges is its own comparison, so a lift beside a recolour
-    // stays a removal, and pieces alike join again.
+    // between slice edges, and between the edges of what content went where,
+    // is its own comparison, so a lift beside a recolour stays a removal, and
+    // pieces alike join again.
     const emit = (b: number, b1: number, c: number, c1: number) => {
       if (b1 - b <= 0 || b1 - b !== c1 - c) { const r = describe(b, b1, c, c1); if (r) out.push(r); return }
       const shift = c - b
       const cuts = new Set<number>([c, c1])
       for (const sl of tlb.slices) if (sl.start > c && sl.start < c1) cuts.add(sl.start)
       for (const sl of tla.slices) if (sl.start > b && sl.start < b1) cuts.add(sl.start + shift)
+      // And where the layer answering for a stretch of content changes or
+      // none does: the cuts content makes, wherever a layer was razor split.
+      const followed = follow(A, tla, b, b1, B, tlb, c, c1)
+      for (const f of followed.fromNow) for (const t of f.edges) if (t > c && t < c1) cuts.add(t)
+      for (const f of followed.fromBefore) for (const t of f.edges) if (t > b && t < b1) cuts.add(t + shift)
       const at = [...cuts].sort((x, y) => x - y)
       let held: ChangedRange | null = null
+      // The piece before, and where the desynced stretch it is part of began.
+      let last: ChangedRange | null = null, onset = 0
       for (let i = 0; i + 1 < at.length; i++) {
         const r = describe(at[i]! - shift, at[i + 1]! - shift, at[i]!, at[i + 1]!)
-        if (r === null) { if (held) out.push(held); held = null; continue }
-        const adjacent = held !== null && held.class === r.class && held.gap === r.gap && held.t_end_us === r.t_start_us
+        if (r === null) { if (held) out.push(held); held = null; last = null; continue }
         // A piece judged sync-only from its own start is not, once its gone
-        // content falls past the onset of the range it would join.
+        // content falls past the onset of the desynced stretch it lies in:
+        // the hole is at that stretch's start, wherever its pieces are cut.
+        if (last === null || !sameOffsets(last, r)) onset = r.before_start_us
         const f = facts.get(r)
-        if (adjacent && f && held!.only === 'sync' && !goneAtOnset(f, held!.before_start_us)) delete r.only
+        if (f && !goneAtOnset(f, onset)) delete r.only
+        last = r
+        const adjacent = held !== null && held.class === r.class && held.gap === r.gap && held.t_end_us === r.t_start_us
         if (adjacent && sameSync(held!, r)) {
           held = joined(held!, r)
         } else {
@@ -669,15 +871,19 @@ export function diffRanges(baseline: Project, current: Project, changes: readonl
 /** The shared kinds `entitiesIn` reports beside the layers. */
 const SHARED = /^(AudioRole|Motif):/
 
-/** Whether two tracks that play in the stretch, `[b0, b1)` of `ca` and
- *  `[c0, c1)` of `cb`, stack in another order now: where a reorder makes
- *  the picture differ. */
+/** Whether two tracks whose picture plays in the stretch, `[b0, b1)` of `ca`
+ *  and `[c0, c1)` of `cb`, stack in another order now: where a reorder makes
+ *  the picture differ. Sound has no order. */
 function reorderedHere(ca: Composition, tla: Timeline, b0: number, b1: number, cb: Composition, tlb: Timeline, c0: number, c1: number): boolean {
   const tracksOf = (c: Composition, tl: Timeline, t0: number, t1: number, out: Set<string>) => {
     const trackOf = new Map<string, string>()
     for (const t of c.tracks) for (const l of t.layers) trackOf.set(l.id, t.id)
     for (let i = firstEndingAfter(tl, t0); i < tl.slices.length && tl.slices[i]!.start < t1; i++) {
-      for (const x of tl.slices[i]!.items) { const t = trackOf.get(x.layer.id); if (t) out.add(t) }
+      for (const x of tl.slices[i]!.items) {
+        if (x.layer.params.kind === 'Audio') continue
+        const t = trackOf.get(x.layer.id)
+        if (t) out.add(t)
+      }
     }
   }
   const here = new Set<string>()

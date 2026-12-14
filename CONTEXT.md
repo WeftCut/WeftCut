@@ -976,7 +976,8 @@ _Avoid_: diff entry, hunk, carried change; shifted / moved as classes
 **Changed range**:
 A stretch of a composition that plays differently from the review baseline:
 stretches that play the same are matched wherever each side has them, so
-content only displaced is in none. Added, removed or modified by what each side
+content only displaced is in none. A layer switched off plays nothing, and
+sound plays the same on whichever track. Added, removed or modified by what each side
 holds there, never by the classes of the changes in it; borrows its list from
 the unreviewed changes playing in it. A
 modified range whose layers moved apart states the offset; it is *out of
