@@ -678,6 +678,74 @@ describe('diffRanges classes a range by what its two sides play', () => {
   })
 })
 
+describe('diffRanges compares only what plays, and sound without an order', () => {
+  const trackOf = (d: Project, id: string) => rootComposition(d).tracks.find(t => t.id === id)!
+  /** B lifted and C closed up over it; the bed is left where it was. */
+  const rippled = (base: Project, s: ReturnType<typeof setup>) => produce(base, d => { remove(d, s.b); shift(d, s.c, -2 * S) })
+
+  it('reads a ripple that leaves a switched-off music bed in place as the cut point alone', () => {
+    const s = setup()
+    const base = produce(s.p, d => { layer(d, s.bed).enabled = false })
+    expect(brief(ranges(base, rippled(base, s)))).toEqual([['removed', 2, 2, 2, 4]])
+  })
+
+  it('reads the same ripple beside a bed on a switched-off track as the cut point alone', () => {
+    const s = setup()
+    const base = produce(s.p, d => { trackOf(d, s.music).enabled = false })
+    expect(brief(ranges(base, rippled(base, s)))).toEqual([['removed', 2, 2, 2, 4]])
+  })
+
+  it('reads a clip switched off as picture removed where it played, and names it', () => {
+    const s = setup()
+    const after = produce(s.p, d => { layer(d, s.b).enabled = false })
+    expect(ranges(s.p, after).map(r => [r.class, r.only, r.t_start_us / S, r.t_end_us / S, rangeCauses(r)])).toEqual([['removed', 'picture', 2, 4, [`Layer:${s.b}`]]])
+    // Switched back on, it is an addition there.
+    expect(ranges(after, s.p).map(r => [r.class, r.t_start_us / S, r.t_end_us / S])).toEqual([['added', 2, 4]])
+  })
+
+  it('finds no change in an edit of a clip that is switched off', () => {
+    const s = setup()
+    const base = produce(s.p, d => { layer(d, s.b).enabled = false })
+    const after = produce(base, d => { (layer(d, s.b).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 } })
+    expect(diffProjects(base, after).map(c => c.id)).toEqual([`Layer:${s.b}`])
+    expect(ranges(base, after)).toEqual([])
+  })
+
+  it('finds no change in a sound moved to another track, or in sound tracks reordered', () => {
+    const s = setup()
+    const spare = applyAddTrack(s.p, s.ids, 'Spare')
+    const voice = applyAddLayer(s.p, s.ids, spare, audioParams(MUSIC, 30 * S, 34 * S), 1 * S, 5 * S)
+    // The two sounds swap tracks.
+    const swapped = produce(s.p, d => {
+      const a = trackOf(d, s.music), b = trackOf(d, spare)
+      ;[a.layers, b.layers] = [b.layers, a.layers]
+    })
+    expect(diffProjects(s.p, swapped).map(c => c.id).sort()).toEqual([`Layer:${s.bed}`, `Layer:${voice}`].sort())
+    expect(ranges(s.p, swapped)).toEqual([])
+    // The sound tracks trade places among the tracks, the picture between them.
+    const reordered = produce(s.p, d => {
+      const tracks = rootComposition(d).tracks
+      const i = tracks.findIndex(t => t.id === s.music), j = tracks.findIndex(t => t.id === spare)
+      ;[tracks[i], tracks[j]] = [tracks[j]!, tracks[i]!]
+    })
+    expect(diffProjects(s.p, reordered).map(c => c.id)).toEqual([`Composition:${s.root}`])
+    expect(ranges(s.p, reordered)).toEqual([])
+  })
+
+  it('leaves a track reorder out of the causes of a range where only sound tracks traded places', () => {
+    const s = setup()
+    const spare = applyAddTrack(s.p, s.ids, 'Spare')
+    applyAddLayer(s.p, s.ids, spare, audioParams(MUSIC, 30 * S, 34 * S), 1 * S, 5 * S)
+    const after = produce(s.p, d => {
+      const tracks = rootComposition(d).tracks
+      const i = tracks.findIndex(t => t.id === s.music), j = tracks.findIndex(t => t.id === spare)
+      ;[tracks[i], tracks[j]] = [tracks[j]!, tracks[i]!]
+      ;(layer(d, s.b).params as { opacity: unknown }).opacity = { mode: 'Static', value: 0.5 }
+    })
+    expect(ranges(s.p, after).map(r => [r.t_start_us / S, r.t_end_us / S, r.change_ids])).toEqual([[2, 4, [`Layer:${s.b}`]]])
+  })
+})
+
 describe('diffRanges same_ids', () => {
   it('names the layers that play the same in a range, apart from its causes', () => {
     const s = setup()

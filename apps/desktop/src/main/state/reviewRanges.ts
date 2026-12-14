@@ -669,15 +669,19 @@ export function diffRanges(baseline: Project, current: Project, changes: readonl
 /** The shared kinds `entitiesIn` reports beside the layers. */
 const SHARED = /^(AudioRole|Motif):/
 
-/** Whether two tracks that play in the stretch, `[b0, b1)` of `ca` and
- *  `[c0, c1)` of `cb`, stack in another order now: where a reorder makes
- *  the picture differ. */
+/** Whether two tracks whose picture plays in the stretch, `[b0, b1)` of `ca`
+ *  and `[c0, c1)` of `cb`, stack in another order now: where a reorder makes
+ *  the picture differ. Sound has no order. */
 function reorderedHere(ca: Composition, tla: Timeline, b0: number, b1: number, cb: Composition, tlb: Timeline, c0: number, c1: number): boolean {
   const tracksOf = (c: Composition, tl: Timeline, t0: number, t1: number, out: Set<string>) => {
     const trackOf = new Map<string, string>()
     for (const t of c.tracks) for (const l of t.layers) trackOf.set(l.id, t.id)
     for (let i = firstEndingAfter(tl, t0); i < tl.slices.length && tl.slices[i]!.start < t1; i++) {
-      for (const x of tl.slices[i]!.items) { const t = trackOf.get(x.layer.id); if (t) out.add(t) }
+      for (const x of tl.slices[i]!.items) {
+        if (x.layer.params.kind === 'Audio') continue
+        const t = trackOf.get(x.layer.id)
+        if (t) out.add(t)
+      }
     }
   }
   const here = new Set<string>()

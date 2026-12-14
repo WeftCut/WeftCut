@@ -24,9 +24,13 @@ relative timing.
 - **Review compares what plays, aligned as a sequence.** Each composition, on
   both sides, becomes slices over which the same layers and transitions play,
   split where a layer's playback can change (its ends, fades, keyframes, a
-  Group's own slices). Two stretches play the same when the same things play
-  on the same content time, in track order, with equal values where they
-  affect playback — the content signature a tack also records (ADR 0117), with
+  Group's own slices). A layer switched off, or on a track switched off,
+  plays nothing, as preview and export skip it: it is in no slice, and
+  switching one off reads as its content removed. Two stretches play the same
+  when the same things play on the same content time, picture in track order
+  (which stacks it) and sound in none (a mix has no order, so a sound moved
+  to another track plays the same), with equal values where they affect
+  playback — the content signature a tack also records (ADR 0117), with
   no entity identity, so a razor split or a copy of a clip plays the same. A
   thing is its kind and what it plays, at every Group depth: a medium by its
   file's content hash (by its id while the hash is pending; a hash landing
@@ -139,6 +143,10 @@ relative timing.
   picture", drawn quietly unless the bed is linked to the picture or is
   dialogue. A razor split inside a desynced stretch makes a new layer, so that
   stretch is not out of sync only, though its offset is still stated.
+- A change to a layer that is switched off, or on a track switched off, is
+  listed and plays in no range. Mute and solo are left as they were: a
+  layer's own mute is a value like any other, and a track's or a role's is a
+  monitoring preference outside review (ADR 0115).
 - After a clean ripple the clips that slid keep a faint edge that says they
   play the same, not the solid edge of a clip that changed; Revert all still
   moves them.

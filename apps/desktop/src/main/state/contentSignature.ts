@@ -36,10 +36,13 @@ export interface Item {
 }
 /** A transition playing over a slice, and where it opens. */
 export interface Played { tr: Transition; start: number }
-/** A stretch over which the same items and transitions play, in track order. */
+/** A stretch over which the same items and transitions play. */
 export interface Slice {
   start: number
   end: number
+  /** Picture in track order, which stacks it; then sound by what it plays and
+   *  where in it, since a mix has no order and a sound moved to another track
+   *  plays the same. */
   items: readonly Item[]
   transitions: readonly Played[]
   /** What plays, without times or values: equal for any two slices that can
@@ -50,7 +53,7 @@ export interface Slice {
 }
 export interface Timeline {
   slices: readonly Slice[]
-  /** Where the last layer ends; nothing plays past it. */
+  /** Where the last layer that plays ends; nothing plays past it. */
   end: number
 }
 
@@ -222,11 +225,18 @@ export function timelineOf(p: Project, c: Composition, depth = 0): Timeline {
   return timeline
 }
 
+/** The layers of `c` that play, track by track: a disabled layer, or one on a
+ *  disabled track, plays nothing, as preview and export skip it. */
+function playingTracks(c: Composition): Layer[][] {
+  return c.tracks.filter(t => t.enabled).map(t => t.layers.filter(l => l.enabled))
+}
+
 function slice(p: Project, c: Composition, inner: ReadonlyMap<string, Timeline>): Timeline {
   const bounds: number[] = [0]
   const layers = new Map<string, Layer>()
+  const playing = playingTracks(c)
   let end = 0
-  for (const t of c.tracks) for (const l of t.layers) {
+  for (const ls of playing) for (const l of ls) {
     layers.set(l.id, l)
     end = Math.max(end, l.t_end_us)
     layerBoundaries(l, bounds)
@@ -249,20 +259,23 @@ function slice(p: Project, c: Composition, inner: ReadonlyMap<string, Timeline>)
   }
   const sorted = [...new Set(bounds)].filter(t => t >= 0 && t <= end).sort((a, b) => a - b)
   // Each track's layers by start, walked once across the boundaries.
-  const tracks = c.tracks.map(t => [...t.layers].sort((a, b) => a.t_start_us - b.t_start_us))
+  const tracks = playing.map(ls => ls.sort((a, b) => a.t_start_us - b.t_start_us))
   const cursor = tracks.map(() => 0)
   const slices: Slice[] = []
   for (let i = 0; i + 1 < sorted.length; i++) {
     const s = sorted[i]!, e = sorted[i + 1]!
-    const items: Item[] = []
+    const items: Item[] = [], sounds: Item[] = []
     tracks.forEach((ls, ti) => {
       while (cursor[ti]! < ls.length && ls[cursor[ti]!]!.t_end_us <= s) cursor[ti]! += 1
       for (let j = cursor[ti]!; j < ls.length && ls[j]!.t_start_us <= s; j++) {
         const l = ls[j]!
         if (l.t_end_us <= s) continue
-        items.push(itemOf(p, l))
+        ;(l.params.kind === 'Audio' ? sounds : items).push(itemOf(p, l))
       }
     })
+    // Two sounds of one file at one instant keep their track order.
+    if (sounds.length > 1) sounds.sort((x, y) => x.key < y.key ? -1 : x.key > y.key ? 1 : instantAt(x.layer, s).src_us - instantAt(y.layer, s).src_us)
+    for (const x of sounds) items.push(x)
     const transitions: Played[] = []
     for (const tr of c.transitions) { const w = windows.get(tr); if (w !== undefined && w[0] <= s && w[1] > s) transitions.push({ tr, start: w[0] }) }
     const key = items.length === 0 ? '' : `${items.map(x => x.key).join('|')}#${transitions.length}`
