@@ -30,6 +30,7 @@ interface ReleaseNotesDialogProps {
   notes: readonly ReleaseNotes[];
   /// Set when opened after an app upgrade; absent on first install and Help → What's New.
   fromVersion?: string | undefined;
+  dismissOnPointerOutside?: boolean;
   onClose: () => void;
 }
 
@@ -63,7 +64,7 @@ function AdviceBox({ blocks }: { blocks: readonly Block[] }) {
   );
 }
 
-export function ReleaseNotesDialog({ notes, fromVersion, onClose }: ReleaseNotesDialogProps) {
+export function ReleaseNotesDialog({ notes, fromVersion, dismissOnPointerOutside = true, onClose }: ReleaseNotesDialogProps) {
   const { t, i18n } = useTranslation();
   const summaries = notes.map(releaseSummary);
   const latest = summaries[0];
@@ -81,7 +82,7 @@ export function ReleaseNotesDialog({ notes, fromVersion, onClose }: ReleaseNotes
       title={multiple ? t("help.release_notes_history") : t("help.release_notes_title", { version: latest.version })}
       headerExtra={headerExtra}
       onClose={onClose}
-      dismissOnPointerOutside={false}
+      dismissOnPointerOutside={dismissOnPointerOutside}
       panelClassName="settings-panel release-notes-dialog"
     >
       <div className="settings-body">
@@ -152,7 +153,8 @@ export function ReleaseNotesDialog({ notes, fromVersion, onClose }: ReleaseNotes
 }
 
 /// Closing the launch dialog acknowledges all included versions at once.
-/// Help opens the full history without changing this marker.
+/// Help opens the full history without changing this marker. This dialog opens
+/// by itself and only once, so a backdrop click must not acknowledge it unread.
 export function LaunchReleaseNotes() {
   const loaded = useAppSettingsLoaded();
   const seen = useAppSettingsStore((s) => s.settings.release_notes_seen_version);
@@ -183,6 +185,7 @@ export function LaunchReleaseNotes() {
     <ReleaseNotesDialog
       notes={notes}
       fromVersion={fromVersion}
+      dismissOnPointerOutside={false}
       onClose={() => {
         setClosed(true);
         void setAppSettings({ release_notes_seen_version: newest.version })

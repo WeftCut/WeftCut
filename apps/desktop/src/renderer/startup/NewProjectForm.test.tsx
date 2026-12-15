@@ -237,3 +237,12 @@ describe("NewProjectForm custom size validation", () => {
     expect(createButton().hasAttribute("disabled")).toBe(false);
   });
 });
+
+describe("NewProjectForm closing", () => {
+  it("cancels from the header ✕", async () => {
+    const user = userEvent.setup();
+    await renderForm(user);
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(onCancel).toHaveBeenCalledOnce();
+  });
+});
