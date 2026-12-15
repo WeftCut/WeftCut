@@ -57,6 +57,7 @@ export function useTimelineView(opts: {
   expandedTracks: Set<string>;
   toggleExpanded: (id: string) => void;
   viewportWidthPx: number;
+  zoomToFit: () => void;
   /// Step the zoom by `steps` doublings (negative zooms out), holding
   /// `anchorTimeUs` still — the keyboard path. Stable identity: safe to hand
   /// straight to a shortcut handler.
@@ -279,6 +280,17 @@ export function useTimelineView(opts: {
     };
   }, [rootRef, eventRef]);
 
+  const zoomToFit = useCallback(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const width = laneWidthPx(root);
+    if (width <= 0) return;
+    zoomPendingRef.current = null;
+    setPendingScrollLeftPx(null);
+    root.scrollLeft = 0;
+    setPxPerSec(Math.min(MAX_PX_PER_SEC, fitPxPerSec(width, durationUsRef.current)));
+  }, [rootRef]);
+
   /// Keyboard zoom. Same bounds and same re-anchor as the wheel; the anchor is
   /// the playhead instead of the cursor, and the step is a doubling instead of
   /// a wheel delta (`zoom.ts` owns both). The caller passes the time to hold
@@ -348,5 +360,6 @@ export function useTimelineView(opts: {
     toggleExpanded,
     viewportWidthPx,
     zoomBySteps,
+    zoomToFit,
   };
 }

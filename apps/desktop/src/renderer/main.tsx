@@ -21,6 +21,8 @@ recentsGetReopenOnLaunch,
 recentsMostRecent
 } from "./ipc";
 import { isMac } from "./platform";
+import { useKeybindings } from "./shortcuts/useKeybindings";
+import { useShortcuts } from "./shortcuts/useShortcuts";
 import { PerformanceMonitorWindow } from "./render/PerfHUD";
 import { bindMotifFrameWorkspace } from "./render/motifs/motifFrameSource";
 import { wireAppSettingsStream } from './settings/appSettingsStore';
@@ -397,6 +399,12 @@ function Root() {
 // App preferences belong to the renderer lifetime, including startup, splash
 // and the standalone monitor. Opening Settings must not be needed to apply a
 // saved layout theme, and project switches must not tear down its subscription.
+function Monitor() {
+  const [overrides] = useKeybindings();
+  useShortcuts({ forward: true, overrides });
+  return <PerformanceMonitorWindow />;
+}
+
 function AppPreferences({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false;
@@ -414,7 +422,7 @@ function mount() {
   ReactDOM.createRoot(root!).render(
     <React.StrictMode>
       <AppPreferences>
-        {isPerfHudWindow ? <PerformanceMonitorWindow /> : <Root />}
+        {isPerfHudWindow ? <Monitor /> : <Root />}
       </AppPreferences>
     </React.StrictMode>,
   );

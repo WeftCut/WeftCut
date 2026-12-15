@@ -1,3 +1,4 @@
+import { stopShortcutLabel } from "../screenRecording/labels";
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -166,6 +167,7 @@ function RecordingLead({ phase, others }: { phase: ScreenRecordingPhase; others:
 /// The recording's one row: what it records and for how long, with Pause and
 /// Stop while it records.
 function RecordingRow({ phase }: { phase: ScreenRecordingPhase }) {
+  const shortcut = useScreenRecordingStore((s) => s.stopShortcut);
   const { t } = useTranslation();
   const status = useRecordingStatus(phase);
   const sourceName = useScreenRecordingStore((s) => s.sourceName);
@@ -178,7 +180,7 @@ function RecordingRow({ phase }: { phase: ScreenRecordingPhase }) {
       </div>
       {phase === "recording" && (
         <div className="work-row-detail">
-          <span>{t("status_bar.work.recording_detail")}</span>
+          <span>{shortcut ? t("status_bar.work.recording_detail") : t("screen_recording.stop_unavailable")}</span>
           <span className="work-row-actions">
             <button
               type="button"
@@ -188,7 +190,7 @@ function RecordingRow({ phase }: { phase: ScreenRecordingPhase }) {
             >
               {t(paused ? "status_bar.work.recording_resume" : "status_bar.work.recording_pause")}
             </button>
-            <button type="button" className="compute-job-cancel" onClick={() => stopScreenRecording("work-pill")} aria-label={t("screen_recording.stop")}>
+            <button type="button" className="compute-job-cancel" onClick={() => stopScreenRecording("work-pill")} title={shortcut ? stopShortcutLabel(shortcut) : t("screen_recording.stop_unavailable")} aria-label={t("screen_recording.stop")}>
               {t("status_bar.work.recording_stop")}
             </button>
           </span>

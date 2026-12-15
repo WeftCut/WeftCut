@@ -141,3 +141,49 @@ describe('keybindings store', () => {
     expect(got['save']).toEqual(['Mod+S'])
   })
 })
+
+describe('shortcut ownership', () => {
+  it('allows reuse only between disjoint panel sets, including reset and import', () => {
+    const s = store({ '/import': JSON.stringify({ overrides: { previewZoomIn: ['F3'], toggleLinkSelected: ['F3'] } }) })
+    s.importFrom('/import')
+    const original = s.get()
+    for (const id of ['previewZoomOut', 'selectAll', 'editCrop', 'save', 'stopScreenRecording']) {
+      expect(() => s.set(id, ['F3'])).toThrow(/conflicts/)
+      expect(s.get()).toEqual(original)
+    }
+    s.set('previewZoomIn', ['Mod+A'])
+    s.set('selectAll', [])
+    s.set('selectAll', ['Mod+A'])
+    expect(s.get().selectAll).toEqual(['Mod+A'])
+  })
+
+  it.each([
+    { save: ['Mod+A'] },
+    { toggleLinkSelected: ['Mod+Alt+R'] },
+    { stopScreenRecording: ['Mod+S'] },
+    { stopScreenRecording: ['R'] },
+    { save: ['Mod+K', 'Mod+S'] },
+    { save: ['F3', 'F3'] },
+    { save: ['Ctrl+S', 'Control+s'] },
+    { save: ['Mod+Backquote'] },
+    { save: ['Mod+'] },
+    { save: ['F3', 12] },
+    { save: 'F3' },
+    null,
+    [],
+  ])('rejects malformed or conflicting imports atomically, %j', overrides => {
+    const s = store({ '/import': JSON.stringify({ overrides }) })
+    s.set('undo', ['F3'])
+    expect(() => s.importFrom('/import')).toThrow()
+    expect(s.get()).toEqual({ undo: ['F3'] })
+  })
+
+  it('keeps existing custom chords ahead of newly introduced defaults on load', () => {
+    const original = JSON.stringify({ overrides: { save: ['Mod+0'], oldCommand: ['F3'] } })
+    const { store: s, files } = storeWithFs({ [PATH]: original })
+    expect(s.get()).toMatchObject({ save: ['Mod+0'], zoomTimelineFit: [], oldCommand: ['F3'] })
+    expect(files.get(PATH)).toBe(original)
+    s.resetAll()
+    expect(s.get()).toEqual({})
+  })
+})

@@ -9,11 +9,12 @@ import { AppInput } from "../components/AppInput";
 import { requestSettings } from "../settings/settingsRequest";
 import { useScreenRecordingSettings } from "../settings/appSettingsStore";
 import {
-  SCREEN_RECORDING_STOP_SHORTCUT,
   type ScreenRecordingSource,
   type ScreenRecordingSourcesReply,
 } from "../../shared/screenRecording";
-import { sourceLabel, stopShortcutLabel } from "./labels";
+import { useEffectiveBindings } from "../shortcuts/bindings-context";
+import { resolveAccelerator } from "../shortcuts/match";
+import { sourceLabel } from "./labels";
 import { SourcePreview } from "./SourcePreview";
 import {
   beginScreenRecording,
@@ -30,6 +31,11 @@ export function ScreenRecordingDialog() {
   const choosing = useScreenRecordingStore((s) => s.phase === "choosing");
   // The editor unmounts when its project closes or is replaced.
   useEffect(() => discardScreenRecording, []);
+  useEffect(() => window.api?.on?.("screenRecording:shortcut", value => {
+    if (useScreenRecordingStore.getState().phase === "recording") {
+      useScreenRecordingStore.setState({ stopShortcut: typeof value === "string" ? value : null });
+    }
+  }), []);
   if (!choosing) return null;
   return <Choose />;
 }
@@ -41,6 +47,7 @@ export function ScreenRecordingDialog() {
 function Choose() {
   const { t } = useTranslation();
   const settings = useScreenRecordingSettings();
+  const stopKey = useEffectiveBindings("stopScreenRecording");
   const [reply, setReply] = useState<ScreenRecordingSourcesReply | null>(null);
   const [picked, setPicked] = useState("");
   const [name, setName] = useState("");
@@ -147,7 +154,7 @@ function Choose() {
             quality: t(`screen_recording.quality_${settings.quality}`),
           })}
         </span>
-        <span>{t("screen_recording.stop_hint", { keys: stopShortcutLabel(SCREEN_RECORDING_STOP_SHORTCUT) })}</span>
+        <span>{stopKey ? t("screen_recording.stop_hint", { keys: resolveAccelerator(stopKey) }) : t("screen_recording.stop_unavailable")}</span>
       </p>
       <footer className="new-project-actions">
         <Button variant="outline" size="lg" className="screen-recording-settings-link" onClick={openSettings}>

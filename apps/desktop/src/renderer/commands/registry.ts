@@ -15,6 +15,8 @@ export interface CommandDef {
   actionId?: ActionId;
   /// Evaluated at palette render time; absent = always enabled.
   enabled?: () => boolean;
+  /// A key may have a second meaning when the menu operation is unavailable.
+  keyboardEnabled?: () => boolean;
   /// Current state of a checkable command (armed tool, active mode).
   /// Evaluated at render time, like `enabled`; absent = not checkable.
   checked?: () => boolean;
@@ -80,17 +82,20 @@ export function listCommands(): CommandDef[] {
         continue;
       }
       seen.add(d.id);
-      // Every registry dispatch logs one `Shortcut` row — the same row the
-      // keyboard and native-menu dispatchers emit — so a palette-chosen Save
-      // reads like the Ctrl+S that would have run it. Wrapped here, not in the
-      // surfaces (palette / in-app menu bar / Quick Actions), so a new surface
-      // or provider is covered with nothing to remember. No double-log:
-      // providers hand in raw handlers, and the keyboard path dispatches from
-      // its own HandlerMap without consulting the registry.
+      // UI surfaces invoke the wrapped command. Keyboard lookup uses the raw provider.
       out.push({ ...d, run: () => runCommandWithLogging(d.id, d.labelKey, d.run) });
     }
   }
   return out;
+}
+
+/// Raw handlers enter the keyboard and native menu logging path exactly once.
+export function shortcutHandler(id: ActionId): Handler | undefined {
+  for (const provider of providers) {
+    const command = provider().find(d => d.actionId === id);
+    if (command) return (command.keyboardEnabled ?? command.enabled)?.() === false ? undefined : command.run;
+  }
+  return undefined;
 }
 
 export function getCommand(id: string): CommandDef | undefined {

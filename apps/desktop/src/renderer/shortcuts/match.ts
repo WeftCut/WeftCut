@@ -1,96 +1,29 @@
-// Binding parser, KeyboardEvent matcher, and display formatter.
-//
-// Bindings are written like `"Mod+Shift+S"`, `"Space"`, `"Delete"`,
-// `"Mod+K"`. The `Mod` token resolves to ⌘ on macOS and Ctrl elsewhere
-// — there is no way to bind to "the literal Ctrl key on macOS" through
-// the registry, which is intentional: cross-platform shortcuts should
-// "just work" without the author thinking about it.
-//
-// Matching uses `event.key` rather than `event.code` so a binding
-// reflects the typed character. A French AZERTY user still matches `S`
-// when they press the key labelled S on their keyboard; the trade-off
-// is that punctuation bindings move with the layout, which is the
-// right default for the v1 binding set. Named punctuation keys (Period,
-// Comma, Backquote) deliberately use `event.code`: Shift changes their
-// `event.key`, while those names explicitly describe a physical key.
-
 import { isMac, modKeyHeld } from "@/platform";
-import { chordModifier } from "../../shared/chords";
-
-export interface ParsedBinding {
-  ctrl: boolean;
-  meta: boolean;
-  shift: boolean;
-  alt: boolean;
-  /// Normalised — single letters lowercased, "Space" → " ", named keys
-  /// kept verbatim (Delete, Backspace, Enter, Escape, Tab, ArrowLeft, F1).
-  key: string;
-  /// Set for named physical punctuation keys whose `event.key` changes while
-  /// Shift is held (Period becomes `>`, Comma becomes `<`).
-  code?: "Period" | "Comma" | "Backquote";
-}
+import { chordIdentity, chordModifier, parseChord, splitChord, type ParsedBinding } from "../../shared/chords";
+export type { ParsedBinding };
 
 export function parseBinding(spec: string): ParsedBinding {
-  const parts = spec.split("+").map((p) => p.trim()).filter(Boolean);
-  if (parts.length === 0) throw new Error(`shortcuts: empty binding "${spec}"`);
-  // Non-empty (guarded above), so the last element is defined.
-  const last = parts[parts.length - 1]!;
-  let ctrl = false;
-  let meta = false;
-  let shift = false;
-  let alt = false;
-  for (const raw of parts.slice(0, -1)) {
-    switch (chordModifier(raw)) {
-      // The one token whose meaning is platform-dependent; see the header.
-      case "mod": if (isMac) meta = true; else ctrl = true; break;
-      case "ctrl": ctrl = true; break;
-      case "meta": meta = true; break;
-      case "shift": shift = true; break;
-      case "alt": alt = true; break;
-      default:
-        throw new Error(`shortcuts: unknown modifier "${raw}" in "${spec}"`);
-    }
-  }
-  const code = physicalPunctuationCode(last);
-  return {
-    ctrl,
-    meta,
-    shift,
-    alt,
-    key: normaliseKey(last),
-    ...(code ? { code } : {}),
-  };
+  return parseChord(spec, isMac);
 }
 
-function physicalPunctuationCode(
-  key: string,
-): ParsedBinding["code"] | undefined {
-  if (key === "Period") return "Period";
-  if (key === "Comma") return "Comma";
-  if (key === "Backquote") return "Backquote";
-  return undefined;
+export function isCompositionKey(e: KeyboardEvent): boolean {
+  return e.isComposing || e.keyCode === 229 || e.key === "Process" ||
+    e.key === "AltGraph" || e.getModifierState?.("AltGraph") === true;
 }
 
-function normaliseKey(k: string): string {
-  if (k === "Space") return " ";
-  if (k === "Period") return ".";
-  if (k === "Comma") return ",";
-  if (k === "Backquote") return "`";
-  if (k.length === 1) return k.toLowerCase();
-  return k;
+function eventKey(e: KeyboardEvent): string {
+  // Option can turn a letter into a symbol or a dead key on macOS.
+  if (isMac && e.altKey && /^Key[A-Z]$/.test(e.code) && !/^[a-z]$/i.test(e.key)) return e.code.slice(3);
+  return e.key;
 }
 
 export function matchEvent(spec: ParsedBinding, e: KeyboardEvent): boolean {
-  return (
-    e.ctrlKey === spec.ctrl &&
-    e.metaKey === spec.meta &&
-    e.shiftKey === spec.shift &&
-    e.altKey === spec.alt &&
-    (spec.code
-      ? e.code === spec.code ||
-        (e.code === "" && e.key.toLowerCase() === spec.key.toLowerCase())
-      : e.key.toLowerCase() === spec.key.toLowerCase())
-  );
+  if (e.ctrlKey !== spec.ctrl || e.metaKey !== spec.meta ||
+      e.shiftKey !== spec.shift || e.altKey !== spec.alt) return false;
+  if (e.code === "Period" || e.code === "Comma" || e.code === "Backquote") {
+    return e.code === spec.code;
+  }
+  return eventKey(e).toLowerCase() === spec.key.toLowerCase();
 }
 
 /// True iff the binding has a non-Shift modifier. Shift alone is "just
@@ -111,6 +44,7 @@ const UNIVERSAL_KEY_GLYPHS: Record<string, string> = {
   Period: ".",
   Comma: ",",
   Backquote: "`",
+  Plus: "+",
 };
 
 /// The named-key glyphs the macOS menu bar itself uses. Other named keys
@@ -141,7 +75,7 @@ function displayKey(k: string, mac: boolean): string {
 /// same reason `classifyOS` is a pure function — tests exercise both branches
 /// without a DOM.
 export function resolveAccelerator(spec: string, mac: boolean = isMac): string {
-  const parts = spec.split("+").map((p) => p.trim()).filter(Boolean);
+  const parts = splitChord(spec);
   if (parts.length === 0) return "";
   const mods = { ctrl: false, alt: false, shift: false, meta: false };
   const unknown: string[] = [];
@@ -179,16 +113,7 @@ export function resolveAccelerator(spec: string, mac: boolean = isMac): string {
 /// pattern + key. Used by the Keyboard panel's conflict guard.
 export function bindingsEqual(a: string, b: string): boolean {
   try {
-    const pa = parseBinding(a);
-    const pb = parseBinding(b);
-    return (
-      pa.ctrl === pb.ctrl &&
-      pa.meta === pb.meta &&
-      pa.shift === pb.shift &&
-      pa.alt === pb.alt &&
-      pa.key === pb.key &&
-      pa.code === pb.code
-    );
+    return chordIdentity(a, isMac) === chordIdentity(b, isMac);
   } catch {
     return false;
   }
@@ -200,6 +125,7 @@ export function bindingsEqual(a: string, b: string): boolean {
 export function eventToBinding(e: KeyboardEvent): string | null {
   // Refuse modifier-only presses — we need a real key to bind.
   if (
+    isCompositionKey(e) || e.repeat ||
     e.key === "Control" ||
     e.key === "Shift" ||
     e.key === "Alt" ||
@@ -221,7 +147,9 @@ export function eventToBinding(e: KeyboardEvent): string | null {
   }
   if (e.altKey) parts.push("Alt");
   if (e.shiftKey) parts.push("Shift");
-  parts.push(canonicaliseKey(e.key, e.code));
+  const key = canonicaliseKey(eventKey(e), e.code);
+  if (!key || key === "Dead" || key === "Unidentified") return null;
+  parts.push(key);
   return parts.join("+");
 }
 

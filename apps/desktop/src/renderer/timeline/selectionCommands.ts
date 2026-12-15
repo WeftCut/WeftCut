@@ -12,7 +12,6 @@ import {
   clearKeyframeSelection,
   hasKeyframeSelection,
 } from "../keyframe/selectionStore";
-import { currentOpenComposition } from "../state/projectStore";
 import {
   clearLayerSelection,
   currentSelection,
@@ -57,26 +56,15 @@ export function selectAllLayers(tracks: readonly TrackSummary[]): void {
 
 /// Drop every selection the timeline can hold: Layers and the transition chip
 /// (`clearLayerSelection` owns both), plus the keyframe diamond. All three arm
-/// Delete (`subSelectionDelete.ts`), so a Deselect All that left one standing
+/// Delete, so a Deselect All that left one standing
 /// would leave Delete live with nothing visibly selected.
 export function deselectAll(): void {
   clearLayerSelection();
   clearKeyframeSelection();
 }
 
-/// Live-read gate for Select All: has the project anything selectable at all?
-///
-/// Deliberately OPTIMISTIC about the display filter — it asks the project, which
-/// has no notion of which tracks are on screen, so in A/B Roll mode it can offer
-/// the command when every unlocked clip happens to sit on a hidden track. That
-/// is the safe direction: the command then selects nothing. A pessimistic gate
-/// would grey out a row the user could legitimately run.
-///
-/// Builds the id list rather than short-circuiting on `some()` so the lock rule
-/// has exactly one definition; the list is bounded by the project's clip count
-/// and this runs once per surface render.
-export function canSelectAll(): boolean {
-  const tracks = currentOpenComposition()?.tracks ?? [];
+/// The gate and the command must consider the same visible tracks.
+export function canSelectAll(tracks: readonly TrackSummary[]): boolean {
   return selectableLayerIds(tracks).length > 0;
 }
 

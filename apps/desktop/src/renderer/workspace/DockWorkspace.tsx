@@ -69,7 +69,6 @@ import {
   restackLayer,
   updateLayer,
   type ImportEntry,
-  type KeybindingsMap,
   type ProjectSummary,
 } from "../ipc";
 import { type MediaReadiness } from "../panels/mediaReadiness";
@@ -132,7 +131,6 @@ export interface DockPanelContracts {
   backgroundExportActive?: boolean;
   previewDecodableOf: (mediaId: string) => boolean;
   revealedTrackId: string | null;
-  keybindings: KeybindingsMap;
   importsById: ReadonlyMap<string, ImportEntry>;
   readinessById: ReadonlyMap<string, MediaReadiness>;
   readinessOf: (id: string) => MediaReadiness;
@@ -289,7 +287,6 @@ function TimelineDockPanel() {
         transitions={comp?.transitions ?? []}
         durationUs={comp?.duration_us ?? 0}
         revealedTrackId={contracts.revealedTrackId}
-        keybindings={contracts.keybindings}
         fpsNum={comp?.fps_num ?? 30}
         fpsDen={comp?.fps_den ?? 1}
         bladeMode={bladeMode && !contracts.editingLocked}

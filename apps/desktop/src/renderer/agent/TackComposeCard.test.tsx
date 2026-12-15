@@ -11,6 +11,7 @@ vi.mock("./tackActions", () => ({
   },
 }));
 
+import { ShortcutBindingsProvider } from "../shortcuts/bindings-context";
 import { TackComposeCard } from "./TackComposeCard";
 import { focusTackComposeWords, openTackComposeAt, setTackComposeRange, useTackComposeStore } from "./tackCompose";
 
@@ -125,6 +126,20 @@ describe("TackComposeCard", () => {
     fireEvent.keyDown(text(), { key: "Escape" });
     expect(useTackComposeStore.getState()).toMatchObject({ place: null, text: "" });
     expect(screen.queryByTestId("tack-compose")).toBeNull();
+  });
+
+  it("uses the draft's new binding and leaves composition and auto-repeat alone", async () => {
+    openTackComposeAt(place);
+    render(<ShortcutBindingsProvider overrides={{ submitTack: ["F3"] }}>
+      <TackComposeCard />
+    </ShortcutBindingsProvider>);
+    fireEvent.change(text(), { target: { value: "draft" } });
+    fireEvent.keyDown(text(), { key: "Enter", ctrlKey: true });
+    fireEvent.keyDown(text(), { key: "F3", isComposing: true });
+    fireEvent.keyDown(text(), { key: "F3", repeat: true });
+    expect(created.calls).toBe(0);
+    fireEvent.keyDown(text(), { key: "F3" });
+    await waitFor(() => expect(created.calls).toBe(1));
   });
 
   it("keeps the words when the tack is refused", async () => {

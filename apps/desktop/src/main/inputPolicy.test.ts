@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isPageZoomShortcut, matchDevKeyAction, shouldClearApplicationMenu, type KeyInput } from './inputPolicy'
+import { matchDevKeyAction, shouldClearApplicationMenu, type KeyInput } from './inputPolicy'
 
 function input(overrides: Partial<KeyInput> = {}): KeyInput {
   return {
@@ -13,31 +13,6 @@ function input(overrides: Partial<KeyInput> = {}): KeyInput {
     ...overrides,
   }
 }
-
-describe('isPageZoomShortcut', () => {
-  it.each([
-    ['Minus', '-'],
-    ['Equal', '='],
-    ['Equal', '+'],
-    ['Digit0', '0'],
-    ['NumpadSubtract', '-'],
-    ['NumpadAdd', '+'],
-    ['Numpad0', '0'],
-  ])('blocks Chromium page zoom for %s', (code, key) => {
-    expect(isPageZoomShortcut(input({ code, key }))).toBe(true)
-  })
-
-  it('supports the macOS Command variants', () => {
-    expect(isPageZoomShortcut(input({ control: false, meta: true, code: 'Minus', key: '-' }))).toBe(true)
-  })
-
-  it('does not consume unmodified keys, other shortcuts, Alt chords, or keyup', () => {
-    expect(isPageZoomShortcut(input({ control: false, code: 'Minus', key: '-' }))).toBe(false)
-    expect(isPageZoomShortcut(input({ code: 'KeyS', key: 's' }))).toBe(false)
-    expect(isPageZoomShortcut(input({ alt: true, code: 'Minus', key: '-' }))).toBe(false)
-    expect(isPageZoomShortcut(input({ type: 'keyUp', code: 'Minus', key: '-' }))).toBe(false)
-  })
-})
 
 describe('matchDevKeyAction', () => {
   it.each([
@@ -71,7 +46,7 @@ describe('matchDevKeyAction', () => {
     ['Ctrl+Minus (page zoom out)', input({ control: true, code: 'Minus', key: '-' })],
     ['Ctrl+Equal (page zoom in)', input({ control: true, code: 'Equal', key: '=' })],
     ['Ctrl+0 (page zoom reset)', input({ control: true, code: 'Digit0', key: '0' })],
-  ])('leaves %s to isPageZoomShortcut', (_label, ev) => {
+  ])('leaves %s to the renderer', (_label, ev) => {
     expect(matchDevKeyAction(ev, true)).toBeNull()
   })
 

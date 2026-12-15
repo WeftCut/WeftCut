@@ -20,7 +20,10 @@ import { createMacDecodeProbe } from './macDecodeProbe.js'
 import { Readable } from 'node:stream'
 import { createRequire } from 'node:module'
 import { execFile } from 'node:child_process'
-import { app, autoUpdater, BrowserWindow, dialog, ipcMain, MessageChannelMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, screen, session, shell, utilityProcess } from 'electron'
+import { ACTION_DEFS, type ActionId } from '../shared/shortcutDefs.js'
+import { RecordingShortcuts } from './systemShortcuts.js'
+import { APPIMAGE_DESKTOP_FILE } from './fileAssociation/appImageRegistration.js'
+import { app, globalShortcut, autoUpdater, BrowserWindow, dialog, ipcMain, MessageChannelMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, screen, session, shell, utilityProcess } from 'electron'
 import { createHash } from 'node:crypto'
 import { MotifCovers } from './motif/covers.js'
 import { BITMAP_CANVAS_RUNTIME_SOURCE } from './motif/bitmapCanvasRuntime.js'
@@ -537,6 +540,10 @@ async function warnIfElevatedWindows(win: BrowserWindow): Promise<void> {
       ? 'Windows 会阻止把文件从资源管理器拖放到以管理员身份运行的应用。要启用拖放,请以普通方式(不要"以管理员身份运行")重新启动 WeftCut。你仍可使用"导入媒体…"按钮导入。'
       : 'Windows blocks dragging files from File Explorer into an app that runs as administrator. To enable drag-and-drop, relaunch WeftCut normally (not "Run as administrator"). You can still import with the "Import media…" button.',
   })
+}
+
+if (process.platform === 'linux' && app.isPackaged) {
+  app.setDesktopName(process.env.APPIMAGE ? APPIMAGE_DESKTOP_FILE : 'WeftCut.desktop')
 }
 
 void app.whenReady().then(async () => {
@@ -1149,7 +1156,13 @@ void app.whenReady().then(async () => {
   const exportSettings = createExportSettingsStore({ fs: atomicFs, join: path.join })
   // Per-user keybinding overrides — persists <userData>/keybindings.json.
   const { createKeybindingsStore } = await import('./keybindings.js')
+  const recordingShortcuts = new RecordingShortcuts(globalShortcut)
   const keybindings = createKeybindingsStore({
+    change: (keys, write) => recordingShortcuts.change(keys, write),
+    onChanged: keys => {
+      broadcastEvent(BrowserWindow.getAllWindows(), 'keybindings:changed', keys)
+      emitToRenderer('screenRecording:shortcut', recordingShortcuts.confirmed())
+    },
     fs: atomicFs,
     path: path.join(app.getPath('userData'), 'keybindings.json'),
     dir: app.getPath('userData'),
@@ -2367,6 +2380,8 @@ void app.whenReady().then(async () => {
   })
   registerScreenPick(() => layoutTheme)
   registerScreenRecording({
+    shortcuts: recordingShortcuts,
+    keybindings: keybindings.get,
     session: () => session.defaultSession,
     projectDir: async () => JSON.parse(await backend!.invoke('workspace_dir', '{}')) as string | null,
     ffmpeg: () => (fs.existsSync(ffmpegBin) ? ffmpegBin : 'ffmpeg'),
@@ -2418,7 +2433,18 @@ void app.whenReady().then(async () => {
   // Cross-window event broadcast: re-send to EVERY window (incl. the sender) as
   // `evt:<event>`. Backs the renderer's `emit()` → `listen()` path (e.g. the
   // main window streaming on-demand telemetry to the Performance Monitor).
-  ipcMain.handle('app:emit', (_e, { event, payload }: { event: string; payload?: unknown }) => {
+  ipcMain.handle('app:emit', (e, { event, payload }: { event: string; payload?: unknown }) => {
+    if (event === 'shortcuts:run') {
+      const source = BrowserWindow.fromWebContents(e.sender)
+      if (!source?.isFocused() || source === mainWindow || e.senderFrame !== e.sender.mainFrame ||
+          new URL(e.sender.getURL()).searchParams.get('perfHud') !== '1') return
+      const input = payload as { id?: ActionId; chord?: string } | undefined
+      if (typeof input?.id !== 'string' || !Object.hasOwn(ACTION_DEFS, input.id) || typeof input.chord !== 'string') return
+      const def = ACTION_DEFS[input.id]
+      if (!def.scope && !def.widget && !def.system) emitToRenderer(event, input)
+      return
+    }
+    if (event === 'keybindings:changed' || event === 'screenRecording:shortcut' || event === 'menu:action') return
     broadcastEvent(BrowserWindow.getAllWindows(), event, payload)
   })
 

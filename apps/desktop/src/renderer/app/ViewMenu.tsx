@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 
+import type { ActionId } from "../shortcuts/defs";
 import { getCommand } from "../commands/registry";
 import { useAgentActivity } from "../agent/activityStore";
 import { Menu, MenuHeading, MenuItem, MenuSeparator, SubMenu } from "../menu/Menu";
@@ -39,8 +40,6 @@ export interface ViewMenuWorkspaces {
   onDelete: (id: string) => void;
 }
 
-const DISPLAY_MODE_KEY = { actionId: "toggleDisplayMode" } as const;
-
 /// The View menu — Panels (open/focus/close) flat at the top, Workspace
 /// profiles + management under the Workspaces submenu (low-frequency ops stay
 /// one level down), then the A/B Roll vs All Tracks track-display radio, the
@@ -54,8 +53,7 @@ const DISPLAY_MODE_KEY = { actionId: "toggleDisplayMode" } as const;
 /// registry, whose funnel logs one `Shortcut` row per dispatch, same as the
 /// chord (commands/registry.ts), and they are disabled whenever the command is.
 /// The panel and workspace items are parameterized per-row ops with no command
-/// form (see MENU_ONLY_COMMAND_IDS's reasoning in commands/appCommands.ts) and
-/// stay raw.
+/// form and stay raw.
 interface ViewMenuProps {
   workspaceController: DockWorkspaceController | null;
   workspaceSnapshot: DockWorkspaceSnapshot;
@@ -170,7 +168,6 @@ export function ViewMenu({
           would name a key that leaves the mode. */}
       <CommandItem
         commandId="toggleDisplayMode"
-        {...(mode !== "AbRoll" && DISPLAY_MODE_KEY)}
         label={t("view.display_ab_roll", {
           defaultValue: "A/B Roll",
         })}
@@ -179,7 +176,6 @@ export function ViewMenu({
       />
       <CommandItem
         commandId="toggleDisplayMode"
-        {...(mode !== "AllTracks" && DISPLAY_MODE_KEY)}
         label={t("view.display_all_tracks", {
           defaultValue: "All Tracks",
         })}
@@ -189,24 +185,16 @@ export function ViewMenu({
       <MenuSeparator />
       <CommandItem
         commandId="toggleFollowPlayhead"
-        actionId="toggleFollowPlayhead"
         label={t("view.follow_playhead", {
           defaultValue: "Timeline auto-scroll",
         })}
         checked={followPlayhead}
       />
-      {/* Directly below Timeline auto-scroll: both are "how my timeline is
-          displayed". No `actionId`, so no accelerator to right-align — see
-          `MENU_ONLY_COMMAND_IDS` in `commands/appCommands.ts` for why this
-          toggle has no binding. */}
       <CommandItem
         commandId="toggleMarkersVisible"
         label={t("view.timeline_markers", { defaultValue: "Timeline markers" })}
         checked={markersVisible}
       />
-      {/* Preview chrome rather than timeline display, so it sits below the two
-          timeline toggles. Bindingless like the marker toggle — see
-          `SELF_CONTAINED_COMMAND_IDS` in `commands/appCommands.ts`. */}
       <CommandItem
         commandId="toggleSafeAreaGuides"
         label={t("view.safe_area_guides", { defaultValue: "Safe-area guides" })}
@@ -221,7 +209,7 @@ export function ViewMenu({
           chips, then the unreviewed changes' standing marks (clip edges,
           removed-clip ghosts, cut marks, ruler ranges, Group badges, marker
           rings). Runtime state of the agent panel's store, like the material
-          they show; no binding. Last of the display toggles: they show review
+          they show. Last of the display toggles: they show review
           material, not the user's project. */}
       <CommandItem
         commandId="toggleTacksShown"
@@ -239,7 +227,6 @@ export function ViewMenu({
           the row, the palette and Settings → Keyboard cannot drift. */}
       <CommandItem
         commandId="previewZoomFit"
-        actionId="previewZoomFit"
         label={t("actions.preview_zoom_fit")}
       />
       <MenuSeparator />
@@ -262,8 +249,8 @@ function CommandItem({
   commandId,
   runIf = true,
   ...row
-}: Omit<ComponentProps<typeof MenuItem>, "onSelect" | "disabled"> & {
-  commandId: string;
+}: Omit<ComponentProps<typeof MenuItem>, "onSelect" | "disabled" | "actionId"> & {
+  commandId: ActionId;
   /// False for a radio row already in its state, whose select changes nothing.
   runIf?: boolean;
 }) {
@@ -271,6 +258,7 @@ function CommandItem({
   return (
     <MenuItem
       {...row}
+      {...(runIf && { actionId: commandId })}
       disabled={command?.enabled ? !command.enabled() : false}
       onSelect={() => {
         if (runIf) void command?.run();

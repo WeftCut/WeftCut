@@ -1,6 +1,8 @@
 // Main's side of screen recording: the source list, the one display-capture
 // grant, the staging file and its finish into the project's Media/ folder.
 // Encoding runs in the editor window (renderer/screenRecording).
+import { RecordingShortcuts } from './systemShortcuts';
+import type { KeybindingsMap } from '../shared/keybindings';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,7 +14,6 @@ import { foldCase, MEDIA, portableFileName } from '../shared/projectPath';
 import { toNative } from './state/projectPathNative';
 import { LAYOUT_THEMES, readLayoutTheme } from '../shared/layout-theme';
 import {
-  SCREEN_RECORDING_STOP_SHORTCUT,
   type ScreenRecordingBegin,
   setRecordingClockPaused,
   startRecordingClock,
@@ -28,6 +29,8 @@ import {
 } from '../shared/screenRecording';
 
 export interface ScreenRecordingDependencies {
+  shortcuts?: RecordingShortcuts;
+  keybindings?: () => KeybindingsMap;
   /** The session the editor window loads in. */
   session(): Session;
   /** The open project's folder, or null with none open. */
@@ -147,6 +150,7 @@ export function finishArguments(staging: string, output: string): string[] {
 }
 
 export function registerScreenRecording(deps: ScreenRecordingDependencies): void {
+  const shortcuts = deps.shortcuts ?? new RecordingShortcuts(globalShortcut);
   let current: Recording | null = null;
   /** The last source list: each source's name, and the display behind a display source. */
   const listedSources = new Map<string, { name: string; display: number | null }>();
@@ -219,15 +223,6 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     recording.sender.send('screenRecording:stop-requested', recording.id, by);
   };
 
-  const stopShortcut = (recording: Recording): string | null => {
-    try {
-      const ok = globalShortcut.register(SCREEN_RECORDING_STOP_SHORTCUT, () => requestStop(recording, 'shortcut'));
-      return ok ? SCREEN_RECORDING_STOP_SHORTCUT : null;
-    } catch {
-      return null;
-    }
-  };
-
   /** Bottom centre of the recorded display, or of the editor's display for a window recording. */
   const controlBounds = (owner: BrowserWindow, source: { display: number | null } | undefined): Electron.Rectangle => {
     const scale = LAYOUT_THEMES[readLayoutTheme(deps.layoutTheme())].fontScale;
@@ -280,10 +275,12 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
 
   /** Ends `recording` on main's side; the staging file stays for the caller to keep or remove. */
   const release = async (recording: Recording): Promise<void> => {
-    if (current === recording) current = null;
+    if (current === recording) {
+      current = null;
+      shortcuts.release();
+    }
     if (recording.control && !recording.control.win.isDestroyed()) recording.control.win.destroy();
     recording.control = null;
-    if (globalShortcut.isRegistered(SCREEN_RECORDING_STOP_SHORTCUT)) globalShortcut.unregister(SCREEN_RECORDING_STOP_SHORTCUT);
     await recording.file.close().catch(() => {});
   };
   const discard = async (recording: Recording): Promise<void> => {
@@ -394,7 +391,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     const gone = (): void => { if (current === recording && !recording.finishing) void discard(recording); };
     owner.once('closed', gone);
     e.sender.once('render-process-gone', gone);
-    return { kind: 'armed', stopShortcut: stopShortcut(recording) };
+    return { kind: 'armed', stopShortcut: shortcuts.start(deps.keybindings?.() ?? {}, wayland(), () => requestStop(recording, 'shortcut')) };
   });
 
   // The page reports its first captured picture; minimizing any earlier would

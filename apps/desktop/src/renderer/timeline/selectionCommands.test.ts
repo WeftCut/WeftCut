@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { LayerSummary, ProjectSummary, TrackSummary } from "../ipc";
+import type { LayerSummary, TrackSummary } from "../ipc";
 import {
   clearKeyframeSelection,
   selectKeyframe,
 } from "../keyframe/selectionStore";
-import { useProjectStore } from "../state/projectStore";
 import {
   clearLayerSelection,
   currentSelection,
@@ -23,7 +22,6 @@ import {
   selectAllLayers,
   selectableLayerIds,
 } from "./selectionCommands";
-import { summaryFixture } from "../testing/summaryFixture";
 
 function layer(partial: Partial<LayerSummary>): LayerSummary {
   return {
@@ -57,36 +55,9 @@ function track(partial: Partial<TrackSummary>): TrackSummary {
   };
 }
 
-/// Only `tracks` carries content — everything else is the shape
-/// `ProjectSummary` demands.
-function seed(tracks: TrackSummary[]): void {
-  const summary: ProjectSummary = summaryFixture({
-    project_id: "p",
-    name: "p",
-    media: [],
-    history: { cursor: 0, len: 0, can_undo: false, can_redo: false },
-    audio_roles: [],
-    root: {
-      width: 640,
-      height: 360,
-      fps_num: 30,
-      fps_den: 1,
-      duration_pinned: false,
-      fps_locked: false,
-      duration_us: 0,
-      tracks: tracks,
-      markers: [],
-      transitions: [],
-      links: [],
-    },
-  });
-  useProjectStore.getState().apply(summary);
-}
-
 afterEach(() => {
   clearLayerSelection();
   clearKeyframeSelection();
-  useProjectStore.getState().apply(null);
 });
 
 describe("selectableLayerIds", () => {
@@ -184,7 +155,7 @@ describe("selectAllLayers", () => {
 });
 
 describe("deselectAll", () => {
-  // All three arm Delete (`subSelectionDelete.ts`), so leaving any one standing
+  // All three arm Delete, so leaving any one standing
   // would leave Delete live with nothing visibly selected.
   it("clears layers, the transition chip and the keyframe diamond", () => {
     setLayerSelection("a", ["a", "b"]);
@@ -217,24 +188,23 @@ describe("deselectAll", () => {
 });
 
 describe("canSelectAll", () => {
-  it("is false with no project and with nothing selectable", () => {
-    expect(canSelectAll()).toBe(false);
-    seed([track({ locked: true, layers: [layer({ id: "a" })] })]);
-    expect(canSelectAll()).toBe(false);
+  it("is false with no visible tracks or nothing selectable", () => {
+    expect(canSelectAll([])).toBe(false);
+    expect(canSelectAll([track({ locked: true, layers: [layer({ id: "a" })] })])).toBe(false);
   });
 
   it("is true once one unlocked layer exists on an unlocked track", () => {
-    seed([track({ layers: [layer({ id: "a" })] })]);
-    expect(canSelectAll()).toBe(true);
+    const tracks = [track({ layers: [layer({ id: "a" })] })];
+    expect(canSelectAll(tracks)).toBe(true);
   });
 
   // Idempotence is not a reason to grey the row out: re-running Select All over
   // an already-complete selection is harmless, and Premiere/Resolve keep theirs
   // live too.
   it("stays true when everything is already selected", () => {
-    seed([track({ layers: [layer({ id: "a" })] })]);
+    const tracks = [track({ layers: [layer({ id: "a" })] })];
     setLayerSelection("a", ["a"]);
-    expect(canSelectAll()).toBe(true);
+    expect(canSelectAll(tracks)).toBe(true);
   });
 });
 

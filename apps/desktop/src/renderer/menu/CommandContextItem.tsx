@@ -11,12 +11,8 @@ import { MenuItem } from "./Menu";
 ///
 /// Two differences from the menu-bar item, both deliberate:
 ///
-/// - `id` is a plain string, not `MenuCommandId`. The menu bar's ids are
-///   type-locked to `ActionId | MenuOnlyCommandId` because `menuSpec.ts` is a
-///   static book `tsc` can check; a context menu's rows include
-///   self-contained commands outside that union, and the equivalent safety net
-///   is a test that sweeps the exported id list (the `quickActions.test.ts`
-///   pattern). Every call site must export its ids for that sweep.
+/// - Context menus also accept dynamic ids. The command-list tests check
+///   those ids against the mounted providers.
 /// - It renders `MenuItem` from `Menu.tsx` rather than a bare
 ///   `MenuPrimitive.Item`, which is what buys the check glyph, the
 ///   right-aligned accelerator and the disabled styling. `MenuItem` is only a

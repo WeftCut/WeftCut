@@ -1,3 +1,4 @@
+import { useWidgetShortcut } from "../shortcuts/bindings-context";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -34,6 +35,7 @@ function selectWhenListed(id: string): void {
 /// dragged by their grips on the timeline (`timeline/TackMarks`); either moves
 /// the range without moving the card.
 export function TackComposeCard() {
+  const submitKey = useWidgetShortcut("submitTack");
   const { t } = useTranslation();
   const place = useTackComposeStore((s) => s.place);
   const pick = useTackComposeStore((s) => s.pick);
@@ -133,7 +135,7 @@ export function TackComposeCard() {
           aria-label={t("tacks.compose.title")}
           onChange={(e) => setTackComposeText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canConfirm) {
+            if (submitKey(e.nativeEvent) && canConfirm) {
               e.preventDefault();
               void submit();
             }

@@ -407,7 +407,6 @@ const contracts: DockPanelContracts = {
   onTogglePlay: vi.fn(),
   previewDecodableOf: () => false,
   revealedTrackId: null,
-  keybindings: {},
   importsById: new Map(),
   readinessById: new Map(),
   readinessOf: () => ({ ready: true }),

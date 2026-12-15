@@ -8,16 +8,7 @@
 // On-disk shape:
 //   { "overrides": { "<action-id>": ["Mod+Z", "F3"], ... } }
 //
-// The frontend `shortcuts/` module owns the static ACTION_DEFS catalogue (action
-// ids + default chord strings). This file is a dumb JSON-backed key/value store
-// that holds ONLY the user's overrides — actions not in the file fall back to
-// the frontend defaults at dispatch time.
-//
-// Bad-config recovery: missing / empty / corrupt file returns {} (no throw).
-//
-// No :changed event — the renderer re-fetches via keybindings_get after
-// each mutation.
-
+import { checkedOverrides } from '../shared/shortcutPolicy'
 import type { KeybindingsMap } from '../shared/keybindings'
 
 /** Minimal fs surface — injected so tests run in-memory; node:fs in production. */
@@ -42,7 +33,9 @@ interface KeybindingsFile {
   overrides: KeybindingsMap
 }
 
-export function createKeybindingsStore(deps: { fs: KeybindingsFs; path: string; dir: string }): KeybindingsStore {
+export function createKeybindingsStore(deps: { fs: KeybindingsFs; path: string; dir: string
+  change?: (keys: KeybindingsMap, write: () => void) => void
+  onChanged?: (keys: KeybindingsMap) => void }): KeybindingsStore {
   function read(): KeybindingsFile {
     if (!deps.fs.exists(deps.path)) return { overrides: {} }
     let body: string
@@ -51,15 +44,19 @@ export function createKeybindingsStore(deps: { fs: KeybindingsFs; path: string; 
     if (body.trim() === '') return { overrides: {} }
     try {
       const parsed = JSON.parse(body) as { overrides?: KeybindingsMap }
-      return { overrides: parsed.overrides ?? {} }
+      return { overrides: checkedOverrides(parsed.overrides ?? {}, process.platform === "darwin", true) }
     } catch (e) {
       console.warn(`[keybindings] parse ${deps.path}:`, e); return { overrides: {} }
     }
   }
 
   function write(file: KeybindingsFile): void {
+    checkedOverrides(file.overrides, process.platform === "darwin")
     deps.fs.mkdirp(deps.dir)
-    deps.fs.writeFile(deps.path, JSON.stringify(file, null, 2))
+    const persist = () => deps.fs.writeFile(deps.path, JSON.stringify(file, null, 2))
+    if (deps.change) deps.change(file.overrides, persist)
+    else persist()
+    deps.onChanged?.(file.overrides)
   }
 
   return {
@@ -72,6 +69,7 @@ export function createKeybindingsStore(deps: { fs: KeybindingsFs; path: string; 
      *  unbinds the action — distinct from "no entry for this action." */
     set(action: string, keys: string[]): void {
       const file = read()
+      if (typeof action !== "string" || action === "__proto__") throw new Error("Invalid shortcut action")
       file.overrides[action] = keys
       write(file)
     },
@@ -99,7 +97,7 @@ export function createKeybindingsStore(deps: { fs: KeybindingsFs; path: string; 
       let parsed: { overrides?: KeybindingsMap }
       try { parsed = JSON.parse(body) as { overrides?: KeybindingsMap } }
       catch (e) { throw new Error(`[keybindings] importFrom: invalid JSON in ${src}: ${e}`) }
-      const file: KeybindingsFile = { overrides: parsed.overrides ?? {} }
+      const file: KeybindingsFile = { overrides: checkedOverrides(parsed?.overrides, process.platform === "darwin") }
       write(file)
       return file.overrides
     },

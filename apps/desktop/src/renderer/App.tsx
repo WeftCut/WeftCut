@@ -17,7 +17,6 @@ import { onDescribeViewChanged } from "./search/searchIndexStore";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  deleteLayers,
   moveLayersToNewTrack,
   pasteLayer,
   projectRedo,
@@ -26,8 +25,6 @@ import {
   projectSave,
   projectSaveAs,
   projectUndo,
-  rippleDeleteGap,
-  rippleDeleteLayers,
 } from "./ipc";
 import {
   clipboardSlot,
@@ -35,8 +32,7 @@ import {
   copySelectedKeyframes,
   pasteKeyframesAtPlayhead,
 } from "./keyframe/clipboard";
-import { hasKeyframeSelection } from "./keyframe/selectionStore";
-import { deleteSelectedKeyframes } from "./timeline/keyframeBatch";
+import { deleteTimelineSelection } from "./timeline/deleteTimelineSelection";
 import {
   adjacentFrameBoundaryUs,
   displayedFrameStartUs,
@@ -58,11 +54,9 @@ import {
 import {
   clearLayerSelection,
   currentSelection,
-  gapOf,
   layerIdsOf,
   setLayerSelection,
   usePrimaryLayerId,
-  type GapSelection,
 } from "./state/selectionStore";
 import {
   registerOpenMediaPoolPanel,
@@ -109,7 +103,7 @@ import { useNativeMenu } from "./menu/nativeMenu";
 import { StatusBar } from "./logs/StatusBar";
 import { LogConsole, type LogConsoleHandle } from "./logs/LogConsole";
 import { useLogStore } from "./logs/store";
-import { notifyCommandRegistry, useCommandProvider } from "./commands/registry";
+import { notifyCommandRegistry, shortcutHandler, useCommandProvider } from "./commands/registry";
 import { buildAppCommands, openProjectAllowed } from "./commands/appCommands";
 import { exportReviewCommands, exportReviewShortcuts } from "./commands/exportReview";
 import { splitAtPlayhead } from "./commands/splitAtPlayhead";
@@ -678,105 +672,8 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     );
   }, [workspaceController]);
 
-  // Delete the WHOLE selection — one op, one undo entry, however many clips and
-  // lanes it spans. Never the primary alone: every gesture that builds a
-  // multi-selection (a marquee sweep, Shift+click, Select All) would then leave
-  // all but one of its clips alive.
-  //
-  // KEYFRAMES FIRST, and the whole dispatch lives here rather than in a raw
-  // capture-phase listener that preempted this one: the Keyboard panel lists
-  // one action per key, and a Delete row that lied about what the key does was
-  // the reason the precedence needed hiding in the first place. The keyframe
-  // selection is read across EVERY composition, since layer ids are unique
-  // project-wide and the keys need not sit in the timeline holding focus.
-  //
-  // The selection is read from the store, not from a captured value, for the
-  // reason `handleMoveToNewTrack` below states: App does not re-render on a
-  // multi-select change, so a captured set would be whichever one existed when
-  // this callback was last built. No-ops on an empty selection (the
-  // `useShortcuts` dispatcher fires the handler regardless).
-  //
-  // The layer op takes the selection VERBATIM — delete never fans out over a
-  // link (docs/features.md § Links), and it does not need to: selection is what
-  // carries the link, so a swept or clicked member already brought its
-  // siblings along.
-  //
-  // A SELECTED GAP CLOSES under this key (docs/features.md#ripple-delete).
-  // There is nothing to lift — a gap is already empty — so "delete the gap" can
-  // only mean "close it", and Premiere and Resolve both give the bare key that
-  // meaning. It is the one selection kind for which Delete and Ripple delete
-  // are the same edit.
-  const closeSelectedGap = useCallback(
-    async (gap: GapSelection) => {
-      try {
-        await rippleDeleteGap({ trackId: gap.trackId, startUs: gap.s, endUs: gap.e });
-        clearLayerSelection();
-        await settle();
-      } catch (err) {
-        logMutationFailure(err, "Close gap");
-      }
-    },
-    [settle],
-  );
-
-  const deleteSelected = useCallback(async () => {
-    if (hasKeyframeSelection()) {
-      if (await deleteSelectedKeyframes()) await settle();
-      return;
-    }
-    const selection = currentSelection();
-    const gap = gapOf(selection);
-    if (gap !== null) {
-      await closeSelectedGap(gap);
-      return;
-    }
-    const layerIds = [...layerIdsOf(selection)];
-    if (layerIds.length === 0) return;
-    try {
-      await deleteLayers(layerIds);
-      clearLayerSelection();
-      await settle();
-    } catch (err) {
-      logMutationFailure(err, "Delete clips");
-    }
-  }, [closeSelectedGap, settle]);
-
-  // The same delete, plus the closing of what it vacated: everything after the
-  // freed span, on every track of that composition, moves left
-  // (docs/features.md#ripple-delete).
-  //
-  // The precedence is `deleteSelected`'s, line for line, and that is the point
-  // of the key rather than an accident of sharing a handler shape: a keyframe
-  // selection has no ripple meaning, and a "stronger delete" that silently does
-  // nothing is the confusing outcome. So it DEGRADES — keys go, and the span
-  // stays. The transition chip's own degrade happens one layer up, in
-  // Timeline's capture-phase listener, which claims both spellings of the key.
-  //
-  // No pre-flight check here even though `timeline/rippleEligibility.ts` can
-  // predict the refusal: the mirror can be two round trips behind, so the
-  // prediction greys the surfaces and the ACTOR is the authority. A refusal it
-  // did not see coming lands on the status bar with the same curated line.
-  const rippleDeleteSelected = useCallback(async () => {
-    if (hasKeyframeSelection()) {
-      if (await deleteSelectedKeyframes()) await settle();
-      return;
-    }
-    const selection = currentSelection();
-    const gap = gapOf(selection);
-    if (gap !== null) {
-      await closeSelectedGap(gap);
-      return;
-    }
-    const layerIds = [...layerIdsOf(selection)];
-    if (layerIds.length === 0) return;
-    try {
-      await rippleDeleteLayers(layerIds);
-      clearLayerSelection();
-      await settle();
-    } catch (err) {
-      logMutationFailure(err, "Ripple delete");
-    }
-  }, [closeSelectedGap, settle]);
+  const deleteSelected = useCallback(() => deleteTimelineSelection(false, settle), [settle]);
+  const rippleDeleteSelected = useCallback(() => deleteTimelineSelection(true, settle), [settle]);
 
   // Copy and paste share ONE slot, and it holds whichever kind was copied last
   // (`keyframe/clipboard.ts`) — so the same pair of keys never needs the user to
@@ -1072,18 +969,12 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     () => keybindings as OverrideMap,
     [keybindings],
   );
-  // The handler map is rebuilt each render — fine, because `useShortcuts` reads
-  // through a ref so the window listener never reattaches just because handler
-  // identities changed. It only reattaches when the resolved binding entries
-  // change (i.e. when user overrides land).
   const availableShortcuts = exportReviewShortcuts(shortcutHandlers, exportEditLocked);
-  useShortcuts({
-    handlers: availableShortcuts,
-    overrides: shortcutOverrides,
-  });
-  // Same handlers, projected into the macOS native menu (File, Settings) and
-  // run from it. Inert off macOS. See menu/nativeMenu.ts.
-  useNativeMenu({ handlers: availableShortcuts, overrides: shortcutOverrides });
+  // Opening the palette is deliberately absent from its own results.
+  const lookup = (id: keyof HandlerMap) =>
+    id === "openSearchPalette" ? availableShortcuts[id] : shortcutHandler(id);
+  useShortcuts({ receive: true, lookup, overrides: shortcutOverrides });
+  useNativeMenu({ handlers: availableShortcuts, lookup, overrides: shortcutOverrides });
 
   // Shared by the Insert menu and the search palette — one implementation,
   // two entry points. Both name the FOCUSED composition at event time: a menu
@@ -1188,7 +1079,6 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
       backgroundExportActive,
       previewDecodableOf,
       revealedTrackId,
-      keybindings,
       importsById,
       readinessById,
       readinessOf,
@@ -1207,7 +1097,6 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
       backgroundExportActive,
       previewDecodableOf,
       revealedTrackId,
-      keybindings,
       importsById,
       readinessById,
       readinessOf,

@@ -1,5 +1,4 @@
 import type { ActionId } from "../shortcuts/defs";
-import type { MenuOnlyCommandId, SelfContainedCommandId } from "./appCommands";
 import type { HandlerMap } from "../shortcuts/useShortcuts";
 import type { CommandDef } from "./registry";
 
@@ -14,10 +13,10 @@ const EXPORT_REVIEW_COMMANDS: ReadonlySet<string> = new Set([
   "previewZoomFit", "previewZoomIn", "previewZoomOut", "selectHandTool", "selectTool",
   "toggleFollowPlayhead", "toggleDisplayMode", "toggleSafeAreaGuides", "togglePreviewGrid", "togglePreviewSnap",
   "toggleMarkersVisible",
-  "zoomTimelineIn", "zoomTimelineOut",
+  "zoomTimelineIn", "zoomTimelineOut", "zoomTimelineFit",
   "focusNextPanel", "focusPreviousPanel", "toggleMaximizePanel", "restoreMaximizedPanel",
   "openSettings", "openSearchPalette", "toggleLog", "focusLogSearch",
-] satisfies (ActionId | MenuOnlyCommandId | SelfContainedCommandId)[]);
+] satisfies ActionId[]);
 
 /// The shortcut handlers that still run while an export holds the project.
 export function exportReviewShortcuts(handlers: HandlerMap, locked: boolean): HandlerMap {
@@ -28,5 +27,5 @@ export function exportReviewShortcuts(handlers: HandlerMap, locked: boolean): Ha
 /// The same lock for registry commands: locked ones stay listed but disabled.
 export function exportReviewCommands(commands: CommandDef[], locked: boolean): CommandDef[] {
   if (!locked) return commands;
-  return commands.map(command => EXPORT_REVIEW_COMMANDS.has(command.id) ? command : { ...command, enabled: () => false });
+  return commands.map(command => EXPORT_REVIEW_COMMANDS.has(command.id) ? command : { ...command, enabled: () => false, keyboardEnabled: () => false });
 }

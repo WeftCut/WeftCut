@@ -2,7 +2,7 @@ import path from 'node:path'
 import { app, BrowserWindow, screen, shell } from 'electron'
 import { secondaryWindowConfig, type SecondaryWinOpts } from './windowConfig.js'
 import { broadcastEvent } from './broadcast.js'
-import { isPageZoomShortcut, matchDevKeyAction } from './inputPolicy.js'
+import { matchDevKeyAction } from './inputPolicy.js'
 import { WIN_CLOSED_EVENT, WIN_OPENED_EVENT } from '../shared/windowEvents.js'
 import { layoutThemeArgument, type LayoutTheme } from '../shared/layout-theme.js'
 import { motifTuningArgument, type ResolvedMotifTuning } from '../shared/motifs/tuning.js'
@@ -67,15 +67,12 @@ export function quitWithEditor(editor: BrowserWindow): void {
 // pop the user's browser to an arbitrary https URL via `window.open`.
 export function hardenWindow(win: BrowserWindow, opts?: { allowExternalOpen?: boolean }): void {
   const allowExternalOpen = opts?.allowExternalOpen ?? true
-  // WeftCut has no interface-scale setting. Chromium nevertheless enables its
-  // built-in Ctrl/Cmd +/-/0 page zoom, which can accidentally shrink the whole
-  // application. Consume only those keyboard accelerators; renderer-owned
-  // gestures such as the timeline's Ctrl+wheel zoom continue to work.
+  // The explicit menus omit page-zoom roles. Cancelling before-input-event
+  // would also suppress timeline zoom and prevent recording the chord.
   const resetPageZoom = (): void => win.webContents.setZoomFactor(1)
   resetPageZoom()
   win.webContents.on('did-finish-load', resetPageZoom)
   win.webContents.on('before-input-event', (event, input) => {
-    if (isPageZoomShortcut(input)) { event.preventDefault(); return }
     // Dev reload/DevTools/fullscreen ride this shared handler, so they cover the
     // main and secondary (Performance Monitor) windows alike. See ADR 0031; matchDevKeyAction
     // owns the isDev gate.

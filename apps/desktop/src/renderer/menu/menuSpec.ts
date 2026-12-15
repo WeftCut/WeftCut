@@ -10,13 +10,11 @@
 // the same judgement `shared/menu.ts` makes when it gives main the native
 // menu's structure but not its labels.
 //
-// Ids are type-locked to the union of catalogued actions and menu-only
-// commands; a typo or a removed command fails `tsc`, not the user.
+// The catalogue checks every static menu id at compile time.
 
 import type { ActionId } from "../shortcuts/defs";
-import type { MenuOnlyCommandId } from "../commands/appCommands";
 
-export type MenuCommandId = ActionId | MenuOnlyCommandId;
+export type MenuCommandId = ActionId;
 
 export type MenuSpecEntry =
   | MenuCommandId

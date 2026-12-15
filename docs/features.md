@@ -882,11 +882,28 @@ included), then its trim edges (below 18 px the whole clip moves; zoom in to
 trim), then its border, becoming a sliver without keyframe diamonds. Tiers:
 `clipDetail` in `renderer/timeline/geometry.ts`.
 
-The keys are bare `=`/`-`, not `Mod+=`/`Mod+-`: `hardenWindow`
-(`src/main/windows.ts`) consumes Ctrl/Cmd +/−/0 at `before-input-event` to kill
-Chromium page zoom, so a chorded binding would never reach the renderer. Both are
-commands, **unscoped** (they zoom the timeline whatever has focus) and inert in
-text fields.
+The timeline accepts `=` and `-` as well as `Mod+=`, `Mod++` and `Mod+-`.
+`Mod+0` fits the entire focused timeline and returns to its start. These
+application commands work across panels and yield to text fields. The preview
+has its own fit command, `Z`.
+
+## Keyboard shortcuts
+
+**Settings → Keyboard** shows each action's scope. Search by action, scope
+or shortcut, or use **Find by key** to see every assignment for a keypress.
+An action with no default key can still be assigned one.
+
+Two commands may share a key only when their focus contexts are disjoint.
+For example, the timeline's clip snapping and the preview's grid can share
+a key. A command active in both panels conflicts with either. Application
+and system shortcuts claim their keys across all contexts. Adding a key,
+restoring defaults and importing a file apply the same check.
+
+Application shortcuts work in the editor and in the Performance Monitor.
+A focused control can consume an event, and open dialogs and menus keep
+editing commands from reaching the project underneath. The operating system
+receives a shortcut registration only for a command that needs to work
+while another application has focus.
 
 ## Timeline snapping
 
@@ -1357,17 +1374,17 @@ by default, or 30), Quality (three bitrates scaled to the picture size and rate)
 the editor minimizes when a display recording starts, and whether the floating
 stop button shows (Windows and macOS). The prompt reads the current values
 back and its footer links to that pane. A change applies to the next
-recording. The pane states the stop shortcut as plain text: it is fixed, not a
-setting.
+recording. The pane shows the requested stop shortcut. Change it under **Settings → Keyboard**.
 
 Start closes the prompt and the recording runs beside the editor, which stays
 fully usable. It leads the status bar's work pill with a red dot and its
 recorded time ([status-log.md](status-log.md#bar)); the dot breathes while it
 records. The pill's row names the recorded display or window and holds Pause
-and Stop. It is also stopped from the command, or with Ctrl+Alt+R (⌥⌘R on
-macOS) from any application; the shortcut also brings a minimized editor
-back. The chord has no function key: on a Mac laptop those are media keys
-unless Fn is held.
+and Stop. The default system shortcut is Ctrl+Alt+R (⌥⌘R on macOS). It
+brings a minimized editor back. WeftCut registers the configured keys while
+recording and releases them when the session ends. If registration fails,
+use Stop in the work pill. On Wayland the desktop can decline or remap a
+request after Electron accepts it, so the pill leaves the key unconfirmed.
 
 **Pause** stops the recorded time; **Resume** continues it. The paused time is
 not in the file: the frame after a pause follows the one before it at the same
@@ -1404,7 +1421,7 @@ is a status log error with a sentence for each cause the user can act on.
 **Limits:** no audio; one display or window per recording, never a desktop
 stitched by WeftCut (an **All monitors** row is the capturer's own picture of
 the whole desktop). The pointer is always in the picture: Chromium does not
-yet honour the `cursor` constraint of `getDisplayMedia`. The stop shortcut is fixed. On Wayland the system dialog picks the
+yet honour the `cursor` constraint of `getDisplayMedia`. On Wayland the system dialog picks the
 source when the recording starts. Colour tags are whatever the capturer
 supplies (BT.601 for display captures on Windows and Linux). Verified end to
 end by the E2E spec on Linux X11. On Windows 11 and macOS 26 the built app

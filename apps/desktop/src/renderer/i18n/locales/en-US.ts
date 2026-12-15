@@ -1051,6 +1051,7 @@ const enUS = {
     center_vertically: "Center vertically",
     apply_default_transition: "Apply default transition (crossfade)",
     zoom_timeline_in: "Zoom timeline in",
+    zoom_timeline_fit: "Fit timeline to window",
     zoom_timeline_out: "Zoom timeline out",
     focus_next_panel: "Focus next Panel",
     focus_previous_panel: "Focus previous Panel",
@@ -1162,7 +1163,7 @@ const enUS = {
     nudge_large_forward:
       "Moves the selected keyframes ten frames later; with no keyframes selected, slips the selected audio's sound one millisecond later inside its clip.",
     delete_selected:
-      "Deletes the selected keyframes when any are selected, else the selected clips. A selected gap closes instead — everything after it moves left.",
+      "Deletes the selected transition, keyframes or clips. A selected gap closes instead — everything after it moves left.",
     ripple_delete_selected:
       "Selected keyframes and a selected transition take this key first, as they do for Delete; otherwise the selected clips go and everything after them moves left. A selected gap closes.",
     copy_selected:
@@ -1715,7 +1716,7 @@ const enUS = {
     awaiting_agent_unseen: "Agent has not read it yet",
     awaiting_user: "Agent replied",
     reply: "Reply",
-    reply_placeholder: "Reply… (Ctrl+Enter sends)",
+    reply_placeholder: "Reply… ({{keys}} sends)",
     reply_send: "Send",
     compose: {
       title: "New tack",
@@ -2575,7 +2576,7 @@ const enUS = {
     fonts_option_other: "{{family}} · {{files}} files · {{size}}",
     decode_unsupported_generate_proxy: "Generate proxy",
     keybindings_blurb:
-      "Manage your keyboard shortcut configuration table.",
+      "Only commands with mutually exclusive focus can share a shortcut.",
     placeholder_set: "Replace key…",
     placeholder_unset: "Paste API key",
     speech_blurb:
@@ -2686,6 +2687,21 @@ const enUS = {
     data_location_cleanup_deleting: "Deleting…",
   },
   keybindings: {
+    submit_tack: "Submit tack",
+    reply_tack: "Send reply",
+    finish_text: "Finish editing text",
+    pick_screen: "Pick from screen",
+    tackCompose: "Tack editor",
+    tackReply: "Reply editor",
+    inlineText: "Preview text",
+    picker: "Color picker",
+    find_key: "Find by key",
+    empty: "No matching shortcuts.",
+    stop_recording: "Stop screen recording",
+    system: "System-wide",
+    application: "Application",
+    search: "Search actions or shortcuts",
+    system_invalid: "Use a function key or a supported key with Ctrl, Command or Alt.",
     add: "+ Add",
     no_binding: "(no binding)",
     remove_hint: "Remove this binding",
@@ -2704,7 +2720,7 @@ const enUS = {
   colorpick: {
     pick: "Pick color",
     hint_cancel: "Esc — cancel",
-    hint_screen: "S — pick from screen",
+    hint_screen: "{{keys}} — pick from screen",
     screen_hint: "Frozen screen · Click or Enter to pick · Arrow keys to adjust · Esc to cancel",
     error_unsupported: "Screen picking is unavailable on this desktop. You can still pick inside the editor.",
     error_permission: "Allow screen recording in system settings to pick outside the editor.",
@@ -3761,7 +3777,7 @@ const enUS = {
     // The settings the recording will use, read back beside the Start button.
     summary: "{{size}} · {{fps}} fps · {{quality}} quality",
     open_settings: "Recording Settings…",
-    stop_hint: "Stop shortcut: {{keys}}",
+    stop_hint: "Requested stop shortcut: {{keys}}",
     start: "Start Recording",
     cancel: "Cancel",
     stop: "Stop recording",
@@ -3786,7 +3802,8 @@ const enUS = {
     minimize_hint: "Stopping with the shortcut brings the window back.",
     float_control: "Show a floating stop button while recording",
     float_control_hint: "It stays on top of other applications and out of the recording.",
-    stop_shortcut_note: "Press {{keys}} in any application to stop a recording. This shortcut is fixed.",
+    stop_shortcut_note: "Requested stop shortcut for the next recording is {{keys}}. Change it under Keyboard.",
+    stop_unavailable: "Use the Stop button in WeftCut. No system shortcut is confirmed.",
     failure_permission:
       "Screen recording is not allowed. Allow WeftCut in the system's screen recording privacy settings, then restart WeftCut.",
     failure_capture: "The displays and windows could not be read.",
