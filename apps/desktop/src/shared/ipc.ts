@@ -83,6 +83,7 @@ export type AppNoticeCode =
 /// process.versions / process platform tags used by bug reports.
 export type AppVersions = {
   app: string
+  previousApp?: string
   electron: string
   chrome: string
   platform: string

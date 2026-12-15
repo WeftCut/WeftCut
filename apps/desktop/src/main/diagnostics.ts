@@ -14,6 +14,7 @@ let exporting = false
 let environment: Record<string, unknown> = {}
 
 export function diagnosticOwner(id: number): void { ownerId = id }
+export function previousAppVersion(): string | undefined { return store?.previousAppVersion }
 export function recordDiagnostic(kind: string, message: string): void { store?.record(kind, message) }
 /** A failure seen outside this module: the next start reports the session. */
 export function recordDiagnosticFailure(kind: string, message: string): void { store?.failure(kind, message) }

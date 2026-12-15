@@ -1,6 +1,6 @@
 import { ExportJobs, exportPathExists, suggestExportName } from "./exportJobs";
 import path from 'node:path'
-import { closeDiagnostics, diagnosticOwner, recordDiagnostic, recordDiagnosticFailure, recordProjectDiagnostic } from './diagnostics'
+import { closeDiagnostics, diagnosticOwner, previousAppVersion, recordDiagnostic, recordDiagnosticFailure, recordProjectDiagnostic } from './diagnostics'
 import { endSession } from './sessionEnd'
 import { sourceSignature } from './state/mutations/textCorrection.js'
 import { resolvePauseSubject } from './state/pauseSubject.js'
@@ -1636,6 +1636,7 @@ void app.whenReady().then(async () => {
   // (Help → About) since the bundle has no package.json access.
   ipcMain.handle('app:versions', () => ({
     app: app.getVersion(),
+    previousApp: previousAppVersion(),
     electron: process.versions.electron ?? '',
     chrome: process.versions.chrome ?? '',
     platform: process.platform,

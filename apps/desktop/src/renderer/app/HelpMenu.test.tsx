@@ -132,6 +132,26 @@ describe("HelpMenu", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("keeps upgrade advice visible and opens the release page for the chosen version", async () => {
+    const { versions, open } = stubApi();
+    versions.mockResolvedValue({ ...VERSIONS, app: "0.9.2" });
+    render(<HelpMenu />);
+    fireEvent.click(screen.getByRole("button", { name: /Help/ }));
+    const item = await screen.findByText("What's New…");
+    await vi.waitFor(() => expect(item.closest("[aria-disabled='true'],[data-disabled]")).toBeNull());
+    fireEvent.click(item);
+    const dialog = await screen.findByRole("dialog", { name: "What's New in WeftCut" });
+    const sections = [...dialog.querySelectorAll("details")];
+    expect(sections.map(s => s.querySelector("summary strong")?.textContent)).toEqual(["0.9.2", "0.9.1", "0.9.0"]);
+    expect(sections.filter(s => s.open)).toEqual([sections[0]]);
+    expect(screen.getByText(/Still using 0.8/).closest("details")).toBeNull();
+    const older = sections[1]!;
+    fireEvent.click(older.querySelector("summary")!);
+    expect(older.open).toBe(true);
+    fireEvent.click(older.querySelector("button")!);
+    expect(open).toHaveBeenCalledWith(`${RELEASES_URL}/tag/v0.9.1`);
+  });
+
   it("offers What's New only for a version that has release notes", async () => {
     const { versions } = stubApi();
     // Older than every bundled note: any later version shows the newest notes at or below it.

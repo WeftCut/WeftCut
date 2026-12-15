@@ -18,6 +18,19 @@ afterEach(() => {
   roots.splice(0).forEach(p => fs.rmSync(p, { recursive: true, force: true }))
 })
 
+it('recovers the previous build after a clean upgrade and an interrupted first launch', () => {
+  const dir = root()
+  const older = new DiagnosticsStore(dir, '1.2.2')
+  stores.push(older)
+  expect(older.previousAppVersion).toBeUndefined()
+  older.close(true)
+  const next = start(dir)
+  expect(next.previous).toBeNull()
+  expect(next.previousAppVersion).toBe('1.2.2')
+  next.close(false)
+  expect(start(dir).previousAppVersion).toBe('1.2.2')
+})
+
 it('detects an unfinished session, keeps its evidence, and acknowledges it across restarts', () => {
   const dir = root(), a = start(dir)
   a.setEnvironment({ app: '1.2.3', gpu: 'synthetic GPU' })

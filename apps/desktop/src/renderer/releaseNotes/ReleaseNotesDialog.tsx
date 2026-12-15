@@ -1,28 +1,40 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { AppVersions } from "../../shared/ipc";
 
 import { AppDialog } from "../components/AppDialog";
 import { openExternal, RELEASES_URL } from "../app/links";
 import { Button } from "@/components/ui/button";
 import { setAppSettings, useAppSettingsLoaded, useAppSettingsStore } from "../settings/appSettingsStore";
-import { launchReleaseNotes, parseReleaseNotes, type Block, type Inline, type ListItem } from "./releaseNotes";
+import { launchReleaseNotes, releaseHistory, releaseSummary, type Block, type Inline, type ListItem, type ReleaseNotes } from "./releaseNotes";
 import { useLaunchNotesShowing } from "./launchNotesShowing";
 import { useProjectTrust } from "../motifs/projectTrust";
 
 interface ReleaseNotesDialogProps {
-  version: string;
-  markdown: string;
+  notes: readonly ReleaseNotes[];
   onClose: () => void;
 }
 
-/// One version's short notes, with a way to the full release page. The notes
-/// are English in every UI language.
-export function ReleaseNotesDialog({ version, markdown, onClose }: ReleaseNotesDialogProps) {
+function FullNotes({ version }: { version: string }) {
+  const { t } = useTranslation();
+  return (
+    <Button variant="ghost" size="lg" className="mr-auto"
+      onClick={() => openExternal(`${RELEASES_URL}/tag/v${version}`)}>
+      {t("help.release_notes_full")}
+    </Button>
+  );
+}
+
+export function ReleaseNotesDialog({ notes, onClose }: ReleaseNotesDialogProps) {
   const { t, i18n } = useTranslation();
-  const blocks = useMemo(() => parseReleaseNotes(markdown), [markdown]);
+  const summaries = notes.map(releaseSummary);
+  const latest = summaries[0];
+  if (!latest) return null;
+  const multiple = summaries.length > 1;
+  const advice = summaries.filter(note => note.advice.length > 0);
   return (
     <AppDialog
-      title={t("help.release_notes_title", { version })}
+      title={multiple ? t("help.release_notes_history") : t("help.release_notes_title", { version: latest.version })}
       onClose={onClose}
       dismissOnPointerOutside={false}
       panelClassName="settings-panel release-notes-dialog"
@@ -32,14 +44,32 @@ export function ReleaseNotesDialog({ version, markdown, onClose }: ReleaseNotesD
           {!i18n.language.startsWith("en") && (
             <p className="settings-blurb">{t("help.release_notes_language")}</p>
           )}
-          {blocks.map((block, i) => <NotesBlock key={i} block={block} />)}
+          {advice.length > 0 && (
+            <section className="release-advice">
+              <strong>{t("help.release_notes_advice")}</strong>
+              {advice.map(note => (
+                <div key={note.version}>
+                  {multiple && <span className="release-advice-version">{note.version}</span>}
+                  <div>{note.advice.map((block, i) => <NotesBlock key={i} block={block} />)}</div>
+                </div>
+              ))}
+            </section>
+          )}
+          {multiple ? summaries.map((note, index) => (
+            <details className="release-version" key={note.version} open={index === 0}>
+              <summary>
+                <strong>{note.version}</strong>
+                <span><Inlines parts={note.title} /></span>
+                {index === 0 && <small>{t("help.release_notes_latest")}</small>}
+              </summary>
+              {note.blocks.map((block, i) => <NotesBlock key={i} block={block} />)}
+              <FullNotes version={note.version} />
+            </details>
+          )) : latest.blocks.map((block, i) => <NotesBlock key={i} block={block} />)}
         </div>
       </div>
       <footer className="release-notes-footer">
-        <Button variant="ghost" size="lg" className="mr-auto"
-          onClick={() => openExternal(`${RELEASES_URL}/tag/v${version}`)}>
-          {t("help.release_notes_full")}
-        </Button>
+        {!multiple && <FullNotes version={latest.version} />}
         <Button variant="default" size="lg" onClick={onClose} autoFocus>
           {t("help.release_notes_close")}
         </Button>
@@ -48,27 +78,27 @@ export function ReleaseNotesDialog({ version, markdown, onClose }: ReleaseNotesD
   );
 }
 
-/// Opens the running version's notes once after an update; closing them in
-/// any way records their version so the next launch stays quiet. Help → What's
-/// New… reopens them. Dev and E2E builds never open it on their own.
+/// Closing the launch dialog acknowledges all included versions at once.
+/// Help opens the full history without changing this marker.
 export function LaunchReleaseNotes() {
   const loaded = useAppSettingsLoaded();
   const seen = useAppSettingsStore((s) => s.settings.release_notes_seen_version);
-  const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [versions, setVersions] = useState<AppVersions | null>(null);
   const [closed, setClosed] = useState(false);
 
   useEffect(() => {
     if (import.meta.env.DEV || import.meta.env.VITE_WEFTCUT_E2E === "1") return;
     let alive = true;
     window.api.app.versions()
-      .then((v) => { if (alive) setAppVersion(v.app); })
+      .then((v) => { if (alive) setVersions(v); })
       .catch(() => {});
     return () => { alive = false; };
   }, []);
 
   const trustOpen = useProjectTrust((s) => s.open);
-  const notes = !loaded || appVersion === null || closed ? null : launchReleaseNotes(appVersion, seen);
-  const showing = notes !== null && !trustOpen;
+  const notes = !loaded || !versions || closed ? [] : launchReleaseNotes(releaseHistory(versions.app), seen, versions.previousApp);
+  const newest = notes[0];
+  const showing = !!newest && !trustOpen;
   useEffect(() => {
     useLaunchNotesShowing.setState(showing, true);
     return () => useLaunchNotesShowing.setState(false, true);
@@ -77,11 +107,10 @@ export function LaunchReleaseNotes() {
   if (!showing) return null;
   return (
     <ReleaseNotesDialog
-      version={notes.version}
-      markdown={notes.markdown}
+      notes={notes}
       onClose={() => {
         setClosed(true);
-        void setAppSettings({ release_notes_seen_version: notes.version })
+        void setAppSettings({ release_notes_seen_version: newest.version })
           .catch((error) => console.warn("[release-notes] seen", error));
       }}
     />

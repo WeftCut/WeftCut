@@ -36,32 +36,36 @@ export interface ReleaseNotes {
   markdown: string;
 }
 
-/// The notes that describe the running version: the newest notes at or below
-/// it. Only versions that change something carry notes, and an update lands
-/// on the latest patch, so 0.9.0's notes still describe 0.9.1.
-export function currentReleaseNotes(
+export function releaseHistory(
   appVersion: string,
   notes: ReadonlyMap<string, string> = NOTES_BY_VERSION,
-): ReleaseNotes | null {
-  let best: ReleaseNotes | null = null;
-  for (const [version, markdown] of notes) {
-    if (compareVersions(version, appVersion) > 0) continue;
-    if (best === null || compareVersions(version, best.version) > 0) best = { version, markdown };
-  }
-  return best;
+): ReleaseNotes[] {
+  return Array.from(notes, ([version, markdown]) => ({ version, markdown }))
+    .filter(({ version }) => compareVersions(version, appVersion) <= 0)
+    .sort((a, b) => compareVersions(b.version, a.version));
 }
 
-/// The notes to open at launch, or null once the user has closed them (or any
-/// newer ones).
+/// Builds predating the launch dialog have no seen marker. Only use their
+/// session version as a fallback so a missed launch never marks notes read.
 export function launchReleaseNotes(
-  appVersion: string,
+  history: readonly ReleaseNotes[],
   seenVersion: string | undefined,
-  notes: ReadonlyMap<string, string> = NOTES_BY_VERSION,
-): ReleaseNotes | null {
-  const current = currentReleaseNotes(appVersion, notes);
-  if (current === null) return null;
-  if (seenVersion !== undefined && compareVersions(seenVersion, current.version) >= 0) return null;
-  return current;
+  previousApp?: string,
+): ReleaseNotes[] {
+  const since = seenVersion && /^\d+\.\d+\.\d+$/.test(seenVersion) ? seenVersion : previousApp;
+  if (!since) return history.slice(0, 1);
+  return history.filter(({ version }) => compareVersions(version, since) > 0);
+}
+
+/** The first heading labels a collapsed version. Upgrade advice stays
+ *  visible even when the version it belongs to is closed. */
+export function releaseSummary({ version, markdown }: ReleaseNotes) {
+  const content = parseReleaseNotes(markdown);
+  const index = content.findIndex(block => block.kind === "heading"
+    && block.inlines.length === 1 && block.inlines[0]?.text === "Good to know");
+  const advice = index < 0 ? [] : content.splice(index).slice(1);
+  const title = content[0]?.kind === "heading" ? content[0].inlines : [];
+  return { version, title, blocks: title.length ? content.slice(1) : content, advice };
 }
 
 /// Plain x.y.z versions (docs/releases.md); a missing part counts as 0.
@@ -75,9 +79,7 @@ function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-// The notes also become the GitHub release body, so they are plain markdown;
-// this reads only the part of it they use and throws on anything else, so a
-// construct the dialog would garble fails the bundled-notes test instead.
+// Reject unsupported constructs in the bundled-notes test before they reach the dialog.
 const UNSUPPORTED_LINE = /^\s*(#(?!## |# )|>|\d+\.\s|```|\||[*+]\s)/;
 
 export function parseReleaseNotes(markdown: string): Block[] {

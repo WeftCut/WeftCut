@@ -66,6 +66,9 @@ export class DiagnosticsStore {
   private writable = true
   private previousEvidence: SessionState | null = null
   readonly previous: DiagnosticIncident | null
+  /** The last different build, including clean exits. An interrupted first
+   *  launch of the current build must not hide the upgrade it came from. */
+  readonly previousAppVersion?: string
 
   constructor(private readonly root: string, version: string, alive = processAlive) {
     fs.mkdirSync(root, { recursive: true })
@@ -85,6 +88,7 @@ export class DiagnosticsStore {
           inactive.pop() // Another running instance owns this session.
           continue
         }
+        if (s.version !== version && /^\d+\.\d+\.\d+$/.test(s.version)) this.previousAppVersion ??= s.version
         if ((!s.closed || s.failed) && !this.previousEvidence) this.previousEvidence = s
         if ((!s.closed || s.failed) && !s.acknowledged) this.previousStates.push(s)
       } catch { /* A corrupt/incomplete marker must not stop app startup. */ }
