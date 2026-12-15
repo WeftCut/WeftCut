@@ -69,7 +69,7 @@ export function ChangesTab({ editor }: { editor: boolean }) {
   const rootId = summary?.root_id ?? null
   const rows = useMemo(() => (view ? groupChanges(view.unreviewed, rootId).flatMap(g => g.rows) : []), [view, rootId])
   const allRanges = useMemo(() => view?.ranges ?? [], [view])
-  const obligations = useMemo(() => reviewObligationRanges(allRanges, rootId), [allRanges, rootId])
+  const obligations = useMemo(() => reviewObligationRanges(allRanges), [allRanges])
   const ranges = useMemo(() => allRanges.filter(r => r.composition_id === shownId), [allRanges, shownId])
   const otherTimelines = useMemo(() => {
     const byComp = new Map<string, { compositionId: string; total: number; unconfirmed: number }>()

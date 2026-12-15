@@ -78,8 +78,10 @@ Three more gaps showed when the ranges were made the list's rows:
   with ranges to confirm has a line counting them that opens it (the film, or
   a Group); the agent view shows only the film, so there the line leaves it
   for the editor. A Group's range asks for no confirm of its own when every
-  cause of it is a cause of a range of the film: the film's range is where it
-  plays, and confirming it there is enough (`reviewObligationRanges`). In the
+  cause of it is a cause of a range of the film and the film's changed
+  ranges together cover the Group's full stretch on both sides. Main
+  projects those ranges through Group placements in source time. Partial
+  coverage leaves the whole Group range to confirm (`reviewObligationRanges`). In the
   Group it is still listed and on the ruler, saying it is confirmed with the
   film, with no ring; the stat, the confirm key and the walk to the next
   range to confirm pass it. Then come
@@ -166,7 +168,8 @@ Three more gaps showed when the ranges were made the list's rows:
   keeps its length and still plays nothing where it now starts: an earlier
   ripple moves it without taking the mark. Marks are runtime state of the Review baseline:
   not in the project, not recorded, allowed under the history lock, and a new
-  baseline (approve all, a re-pin, a reset) drops them all. A mark moves the
+  baseline (approve all, a re-pin, a reset) drops them all. Updates applied
+  to every snapshot keep the marks and recheck playback. A mark moves the
   view's content revision but not its version, so a reader takes a view of the
   same version whose content revision is later.
 - **A tack opened from a range keeps the range's changes.** Tack on a range's

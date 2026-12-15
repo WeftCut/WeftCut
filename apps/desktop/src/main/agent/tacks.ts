@@ -20,7 +20,7 @@ import { randomUUID } from 'node:crypto'
 import type { Project } from '../state/model'
 import { CommandFailure } from '../state/errors'
 import { snapMarkerTimes } from '../state/mutations/markers'
-import { recordPlayback, replay, type Playback } from './rangePlayback'
+import { recordPlayback, replay, type Playback } from '../state/playbackComparison'
 import {
   TACK_BODY_LIMIT, TACK_CAPACITY, TACK_REPLY_LIMIT, USER_TACK_LABEL_LENGTH, type AffectedTack, type Tack,
   type TackAuthor, type TackKind, type TackReply, type TackRange, type TackReview, type TackStatus, type TackToReview, type TackView, type UserTackInput,

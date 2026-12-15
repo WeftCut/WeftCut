@@ -513,7 +513,7 @@ describe('AgentPanel Changes tab', () => {
 
     it('does not double-count or demand a Group jump when the root film already covers that Group range', async () => {
       const rootWithGroup: ChangedRange = { ...pair, change_ids: ['Layer:late', 'Layer:inner'] }
-      const coveredGroup: ChangedRange = { composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, change_ids: ['Layer:inner'] }
+      const coveredGroup: ChangedRange = { covered_by_film: true, composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, change_ids: ['Layer:inner'] }
       serve([rootWithGroup, coveredGroup])
       const { unmount } = render(<AgentPanel editor />)
       await flush()
@@ -534,7 +534,7 @@ describe('AgentPanel Changes tab', () => {
 
     it('in a Group, lists a range the film covers as confirmed with the film, and counts only its own', async () => {
       const rootWithGroup: ChangedRange = { ...pair, change_ids: ['Layer:late', 'Layer:inner'] }
-      const coveredGroup: ChangedRange = { composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, change_ids: ['Layer:inner'] }
+      const coveredGroup: ChangedRange = { covered_by_film: true, composition_id: 'grp', class: 'modified', t_start_us: 0, t_end_us: S, before_start_us: 0, before_end_us: S, change_ids: ['Layer:inner'] }
       const ownGroup: ChangedRange = { composition_id: 'grp', class: 'added', t_start_us: 2 * S, t_end_us: 3 * S, before_start_us: 2 * S, before_end_us: 2 * S, change_ids: ['Layer:only-here'] }
       serve([{ ...rootWithGroup, seen: true }, coveredGroup, ownGroup])
       render(<AgentPanel editor />)

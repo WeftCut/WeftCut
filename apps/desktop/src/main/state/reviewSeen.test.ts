@@ -7,8 +7,6 @@ import type { Actor } from './history'
 import { seededGen } from './ids'
 import { blankProject, type Uuid } from './model'
 import { root } from './__tests__/fixtures/project'
-import { ReviewSeen } from './reviewSeen'
-import type { ChangedRange } from '../../shared/review'
 
 const S = 1_000_000
 const AGENT: Actor = { kind: 'Agent', client: 'claude' }
@@ -84,16 +82,30 @@ describe('confirmed marks', () => {
     expect(seen(a)).toEqual([])
   })
 
-  it('drops every mark with a new baseline', () => {
+  it('keeps confirmations across unrelated preference and pool updates', () => {
     const { a } = setup()
-    const base = a.snapshot()
-    const r: ChangedRange = at(a, 3)
-    const marks = new ReviewSeen()
-    marks.set(base, a.snapshot(), r, true)
-    expect(marks.flag(base, a.snapshot(), [r])[0]!.seen).toBe(true)
-    // Another baseline object, however alike: the marks were made against the first.
-    expect(marks.flag({ ...base }, a.snapshot(), [r])[0]!.seen).toBeUndefined()
-    expect(marks.flag(base, a.snapshot(), [r])[0]!.seen).toBeUndefined()
+    a.markReviewSeen(at(a, 3), true)
+    const before = seen(a)
+    ok(a.dispatch('update_role_flags', { role: 'music', patch: { muted: true } }))
+    ok(a.dispatch('add_media', { id: seededGen(1000)(), kind: 'Video', duration_us: S, with_audio: false }))
+    expect(seen(a)).toEqual(before)
+  })
+
+  it('does not revive a mark after undo and a new review on the very same snapshot', () => {
+    const gen = seededGen()
+    const a = createActor({ initial: blankProject(gen, 'review'), idGen: gen })
+    const layer = color(a, root(a.snapshot()).tracks[0]!.id, 0, S)
+    const edit = () => ok(a.dispatch('update_layer_params', {
+      layer, patch: { kind: 'Color', color: { r: 0, g: 0, b: 255, a: 255 } },
+    }, AGENT))
+    edit()
+    a.markReviewSeen(at(a, 0), true)
+    expect(seen(a)).toEqual([[0, 1]])
+    ok(a.dispatch('undo', {}))
+    a.pinReviewBaseline()
+    edit()
+    expect(at(a, 0).class).toBe('modified')
+    expect(seen(a)).toEqual([])
   })
 
   it('keeps a confirmed end-of-film cut point across an earlier ripple', () => {

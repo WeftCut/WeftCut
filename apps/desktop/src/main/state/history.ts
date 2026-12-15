@@ -2,7 +2,7 @@
 import type { Layer, MediaItem, Project, ProjectSettings, RoleMixSettings, Uuid } from './model'
 import { HISTORY_SUMMARY, createLayerFlattener, resolveEntityLabels, restoredCheckpointSummary, type EntityLabel } from './history-labels'
 import { diffProjects, groupDecorations, locateChanges } from './reviewDiff'
-import { diffRanges, placeRanges } from './reviewRanges'
+import { diffRanges, placeRanges } from './playbackComparison'
 import { jsonEqual } from './reviewEntities'
 import { ReviewSeen } from './reviewSeen'
 import type { Change, ChangedRange, GroupDecoration } from '../../shared/review'
@@ -347,6 +347,7 @@ export class History {
   }
 
   private bumpReview(): void {
+    this.seen.clear()
     this.reviewRev += 1
     try { this.reviewListener?.(this.reviewRev) }
     catch (err) { console.warn('[history] review listener threw', err) }
@@ -418,7 +419,7 @@ export class History {
     if (held && m.seen === this.seen.revision) return m.state
     // A mark alone re-flags the ranges the diff already holds.
     const diff = held ? { ...m.state, ranges: m.ranges } : this.reviewDiff(review)
-    const flagged = this.seen.flag(review.base, current, diff.ranges)
+    const flagged = this.seen.flag(current, diff.ranges)
     const state = this.stamped({ baseline_revision: this.reviewRev, has_baseline: true, unreviewed: diff.unreviewed, decorations: diff.decorations, ranges: [...flagged] })
     this.reviewMemo = { rev: this.reviewRev, base: review.base, current, ranges: diff.ranges, seen: this.seen.revision, state }
     return state
@@ -438,7 +439,7 @@ export class History {
     if (review === null) return false
     const range = this.reviewState().ranges.find(x => x.composition_id === r.composition_id && x.t_start_us === r.t_start_us && x.t_end_us === r.t_end_us)
     if (range === undefined) return false
-    this.seen.set(review.base, this.current(), range, seen)
+    this.seen.set(this.current(), range, seen)
     return true
   }
 

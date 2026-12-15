@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { produce } from 'immer'
-import { diffRanges, markStructure, placeRanges } from './reviewRanges'
+import { diffRanges, markStructure, placeRanges, recordPlayback, replay } from './playbackComparison'
 import { diffProjects } from './reviewDiff'
 import { blankProject, rootComposition, type AudioParams, type Layer, type MediaItem, type Project } from './model'
 import { seededGen } from './ids'
 import { applyAddGroupLayer, applyAddLayer, applyAddTrack, colorParams, textParamsDefault } from './mutations/add'
 import { audioParams, imageOverlayParams, mediaItemTemplate, videoClipParams } from './mutations/media'
 import { motifLayerParams } from './mutations/motif'
+import { applyAddTransition, applyRemoveTransition } from './mutations/transitions'
 import { applyGroupsCreate } from './mutations/groups'
 import { applySplitLayer } from './mutations/split'
 import { applyRippleDeletePart } from './mutations/ripple'
@@ -367,6 +368,10 @@ describe('diffRanges', () => {
     const s = setup()
     const after = produce(s.p, d => { (layer(d, s.c).params as { fade_in_us: number }).fade_in_us = S / 2 })
     expect(brief(ranges(s.p, after))).toEqual([['modified', 4, 4.5, 4, 4.5]])
+    const retimed = produce(after, d => {
+      Object.assign(layer(d, s.c).params, { fade_phase: { in: { num: 1, den: 3 }, out: { num: 0, den: 1 } } })
+    })
+    expect(ranges(after, retimed)).toMatchObject([{ t_start_us: 4 * S, t_end_us: 4.5 * S + 1 }])
   })
 
   it('reads a value change over a whole clip as that clip, picture only', () => {
@@ -440,6 +445,16 @@ describe('diffRanges', () => {
     const rs = ranges(p, after)
     // Inside, the change is where it is; outside, the Group never shows it.
     expect(rs.map(r => [r.composition_id, r.t_start_us / S, r.t_end_us / S])).toEqual([['inner', 4, 8]])
+  })
+
+  it('ends an inner edit at the last playing frame even when the Group has an empty tail', () => {
+    const s = setup()
+    const { layerId } = applyGroupsCreate(s.p, s.ids, [s.a, s.b, s.c], null)
+    const before = produce(s.p, d => { layer(d, s.c).enabled = false })
+    const after = produce(before, d => { layer(d, s.b).enabled = false })
+    expect(layer(before, layerId).t_end_us).toBe(6 * S)
+    expect(ranges(before, after).filter(r => r.composition_id === s.root))
+      .toMatchObject([{ t_start_us: 2 * S, t_end_us: 4 * S }])
   })
 })
 
@@ -887,5 +902,111 @@ describe('diffRanges same_ids', () => {
     expect(rootRange.same_ids).toContain(`Layer:${innerVid}`)
     expect(rangeCauses(rootRange)).toEqual([`Layer:${innerAud}`])
     expect(rootRange.only).toBe('audio')
+  })
+})
+
+describe('playback comparison across review and recordings', () => {
+  const compare = (p: Project, after: Project) => {
+    const playback = recordPlayback(p, p.root_id, 0, 2 * S)
+    return { ranges: brief(ranges(p, after)), same: replay(after, playback)?.same }
+  }
+
+  it('binds simultaneous transitions to their inputs and ignores an inactive visual pair', () => {
+    const ids = seededGen(), p = blankProject(ids, 'transitions')
+    const c = rootComposition(p)
+    const paint = (track: string, start: number, r: number) =>
+      applyAddLayer(p, ids, track, colorParams({ r, g: 0, b: 0, a: 255 }, 64, 64), start, start + 2 * S)
+    const t = c.tracks[0]!.id, u = applyAddTrack(p, ids, 'second')
+    const a = paint(t, 0, 10), b = paint(t, 2 * S, 20)
+    const x = paint(u, 0, 30), y = paint(u, 2 * S, 40)
+    const cross = { kind: 'Crossfade' } as const, wipe = { kind: 'Wipe', direction: 'left' } as const
+    const first = applyAddTransition(p, ids, a, b, S, cross).id
+    const second = applyAddTransition(p, ids, x, y, S, wipe).id
+    const swapped = produce(p, d => {
+      applyRemoveTransition(d, first, ids)
+      applyRemoveTransition(d, second, ids)
+      applyAddTransition(d, ids, x, y, S, cross)
+      applyAddTransition(d, ids, a, b, S, wipe)
+    })
+    expect(compare(p, swapped)).toEqual({ ranges: [['modified', 1, 2, 1, 2]], same: false })
+    const reversed = produce(p, d => { rootComposition(d).transitions.reverse() })
+    expect(compare(p, reversed)).toEqual({ ranges: [], same: true })
+    const off = produce(p, d => { layer(d, a).enabled = false })
+    const changed = produce(off, d => { rootComposition(d).transitions[0]!.kind = wipe })
+    expect(compare(off, changed)).toEqual({ ranges: [], same: true })
+  })
+
+  it('compares all occurrences of a sound by their values, including a crossfade with one audible side', () => {
+    const ids = seededGen(), p = blankProject(ids, 'mix')
+    p.media_pool[MUSIC] = mediaItemTemplate(MUSIC, 'Audio', 10 * S)
+    const t = rootComposition(p).tracks[0]!.id, u = applyAddTrack(p, ids, 'second')
+    const a = applyAddLayer(p, ids, t, audioParams(MUSIC, 0, 2 * S), 0, 2 * S)
+    const b = applyAddLayer(p, ids, t, audioParams(MUSIC, 3 * S, 5 * S), 2 * S, 4 * S)
+    const copy = applyAddLayer(p, ids, u, audioParams(MUSIC, 0, 2 * S), 0, 2 * S)
+    ;(layer(p, copy).params as AudioParams).gain_db = { mode: 'Static', value: -10 }
+    ;(layer(p, b).params as AudioParams).mute = true
+    const reversed = produce(p, d => { rootComposition(d).tracks.reverse() })
+    expect(compare(p, reversed)).toEqual({ ranges: [], same: true })
+    const faded = produce(p, d => { applyAddTransition(d, ids, a, b, S, { kind: 'Crossfade' }) })
+    expect(compare(p, faded)).toEqual({ ranges: [['modified', 1, 2, 1, 2]], same: false })
+    expect(ranges(p, faded)[0]!.only).toBe('audio')
+  })
+
+  it('follows playing layers alone and excludes tags and inactive effects from their values', () => {
+    const s = setup()
+    layer(s.p, s.a).enabled = false
+    const title = applyAddLayer(s.p, s.ids, applyAddTrack(s.p, s.ids, 'Title'),
+      textParamsDefault('Opening', rootComposition(s.p)), 0, 2 * S)
+    const after = produce(s.p, d => {
+      shift(d, s.a, 8 * S)
+      const l = layer(d, title)
+      if (l.params.kind === 'Text') l.params.graphic_role = 'title'
+      l.effects.push({ id: s.ids(), kind: 'blur', enabled: false, params: { strength: { mode: 'Static', value: 2 } } })
+    })
+    expect(compare(s.p, after)).toEqual({ ranges: [], same: true })
+    const enabled = produce(after, d => { layer(d, title).effects[0]!.enabled = true })
+    expect(compare(s.p, enabled).same).toBe(false)
+  })
+
+  it('aligns reused material globally and does not report drift between successive shots', () => {
+    const sequence = (word: string) => {
+      const ids = seededGen(), p = blankProject(ids, 'repeat')
+      p.media_pool[VIDEO] = mediaItemTemplate(VIDEO, 'Video', 60 * S)
+      for (const [i, shot] of [...word].entries()) {
+        const src = shot === 'A' ? 0 : 10 * S
+        applyAddLayer(p, ids, rootComposition(p).tracks[0]!.id, videoClipParams(VIDEO, src, src + S), i * S, (i + 1) * S)
+      }
+      return p
+    }
+    const base = sequence('ABA')
+    const inserted = produce(base, d => {
+      const shots = rootComposition(d).tracks[0]!.layers
+      for (const shot of shots) shift(d, shot.id, S)
+      shots.unshift({ ...shots[1]!, id: 'copy', t_start_us: 0, t_end_us: S })
+      rootComposition(d).duration_us = 4 * S
+    })
+    expect(brief(ranges(base, inserted))).toEqual([['added', 0, 1, 0, 0]])
+    expect(ranges(sequence('AB'), sequence('BAA')).some(r => r.sync_offset_us)).toBe(false)
+    const shared = ranges(sequence('AAB'), sequence('BABAB'))
+    expect(shared.map(r => r.change_ids.length > 0)).toEqual([true, true])
+  })
+
+  it('carries a nested picture reorder to the film and covers only the Group time actually used', () => {
+    const s = setup()
+    const card = applyAddLayer(s.p, s.ids, applyAddTrack(s.p, s.ids, 'Card'),
+      colorParams({ r: 42, g: 1, b: 2, a: 255 }, 64, 64), 0, 2 * S)
+    const { compositionId, layerId } = applyGroupsCreate(s.p, s.ids, [s.a, card, s.bed], null)
+    const g = layer(s.p, layerId)
+    g.t_end_us = 2 * S
+    if (g.params.kind === 'CompositionRef') g.params.src_out_us = 2 * S
+    const reordered = produce(s.p, d => { d.compositions[compositionId]!.tracks.reverse() })
+    const rs = ranges(s.p, reordered)
+    expect(rs.map(r => [r.change_ids, r.covered_by_film])).toEqual([
+      [[`Composition:${compositionId}`], undefined], [[`Composition:${compositionId}`], true],
+    ])
+    const louder = produce(s.p, d => { d.audio_roles.music = { gain_db: 3, solo: false, muted: false } })
+    const music = ranges(s.p, louder)
+    expect(music.find(r => r.composition_id === compositionId)).toMatchObject({ t_end_us: 6 * S, change_ids: ['AudioRole:music'] })
+    expect(music.some(r => r.covered_by_film)).toBe(false)
   })
 })

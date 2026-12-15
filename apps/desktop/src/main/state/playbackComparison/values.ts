@@ -1,14 +1,13 @@
-// apps/desktop/src/main/state/playbackValues.ts
 // The values that can affect what a layer plays over a stretch of it: the
-// values part of the content signature (`contentSignature.ts`). Animation
+// values part of the content signature (`signature.ts`). Animation
 // compares intersecting interpolation segments, including their boundary keys;
 // it never samples on a frame or half-frame grid.
-import type { Animated, Keyframe, Layer } from './model'
-import { keyTimeUs } from '../../shared/keyframe'
-import { keyTimeExact } from '../../renderer/layerTiming'
-import { approximateTime, exactTime, subtractTime } from '../../renderer/timeMapping'
-import { resolveAnimated, resolveAnimatedColor } from '../../renderer/render/animated'
-import { textAnimationSpans } from '../../shared/textAnimation'
+import type { Animated, Keyframe, Layer } from '../model'
+import { keyTimeUs } from '../../../shared/keyframe'
+import { keyTimeExact } from '../../../renderer/layerTiming'
+import { approximateTime, exactTime, subtractTime } from '../../../renderer/timeMapping'
+import { resolveAnimated, resolveAnimatedColor } from '../../../renderer/render/animated'
+import { textAnimationSpans } from '../../../shared/textAnimation'
 
 function keyAt(k: Keyframe<unknown>, offset: number): number {
   return approximateTime(subtractTime(keyTimeExact(k), exactTime(offset)))
@@ -65,15 +64,21 @@ function values(value: unknown, offset: number, duration: number): unknown {
     [key, key === 'props' ? v : values(v, offset, duration)]))
 }
 
-/** Fade curves are anchored to the layer's ends, not its source window.
- *  A tail trim changes a fade inside the range even when its duration field
- *  is untouched. No fade dependency where the factor is identically one. */
-function fades(l: Layer, offset: number, duration: number): unknown {
-  const p = l.params
+export function fadeDurations(p: Layer['params']): [number, number] | null {
   if (!('fade_in_us' in p)) return null
   const phase = p.fade_phase
   const fi = p.fade_in_us + (phase ? phase.in.num / phase.in.den : 0)
   const fo = p.fade_out_us + (phase ? phase.out.num / phase.out.den : 0)
+  return [fi, fo]
+}
+
+/** Fade curves are anchored to the layer's ends, not its source window.
+ *  A tail trim changes a fade inside the range even when its duration field
+ *  is untouched. No fade dependency where the factor is identically one. */
+function fades(l: Layer, offset: number, duration: number): unknown {
+  const times = fadeDurations(l.params)
+  if (!times) return null
+  const [fi, fo] = times
   const span = l.t_end_us - l.t_start_us
   const inRamp = fi > 0 && offset < fi ? { start: -offset, duration: fi } : null
   const outRamp = fo > 0 && (duration === 0 ? offset > span - fo : offset + duration > span - fo)
@@ -96,11 +101,11 @@ function presets(l: Layer, offset: number, duration: number): unknown {
 }
 
 /** `media` is left to the item's identity, which reads a medium by its bytes
- *  (`contentSignature.ts` `mediaIdentity`): a file imported again is another
+ *  (`signature.ts` `mediaIdentity`): a file imported again is another
  *  id playing the same picture. */
 export function playbackValues(l: Layer, offset: number, duration: number): unknown {
   const params = { ...l.params } as Record<string, unknown>
-  for (const key of ['media', 'src_in_us', 'src_out_us', 'content_window', 'source_phase', 'fade_in_us', 'fade_out_us', 'fade_phase', 'intro', 'outro']) delete params[key]
-  return { enabled: l.enabled, metadata: l.metadata, params: values(params, offset, duration),
-    effects: values(l.effects, offset, duration), fades: fades(l, offset, duration), presets: presets(l, offset, duration) }
+  for (const key of ['media', 'src_in_us', 'src_out_us', 'content_window', 'source_phase', 'fade_in_us', 'fade_out_us', 'fade_phase', 'intro', 'outro', 'graphic_role', 'role']) delete params[key]
+  const effects = l.effects.filter(e => e.enabled).map(e => ({ kind: e.kind, params: values(e.params, offset, duration) }))
+  return { params: values(params, offset, duration), effects, fades: fades(l, offset, duration), presets: presets(l, offset, duration) }
 }

@@ -199,17 +199,16 @@ export function useUnreviewedCount(enabled = true): number {
 export function useChangesTabBadge(enabled = true): { count: number; ready: boolean; ranges: number } {
   useReviewConsumer(enabled)
   const view = useReview(s => s.view)
-  const rootId = useProjectStore(s => s.summary?.root_id ?? null)
   return useMemo(() => {
     if (!view) return { count: 0, ready: false, ranges: 0 }
-    const obligations = reviewObligationRanges(view.ranges, rootId)
+    const obligations = reviewObligationRanges(view.ranges)
     if (obligations.length > 0) {
       const count = obligations.reduce((n, r) => n + (r.seen === true ? 0 : 1), 0)
       return { count, ready: count === 0 && view.unreviewed.length > 0, ranges: obligations.length }
     }
     const visible = view.unreviewed.reduce((n, c) => n + (c.structural === true ? 0 : 1), 0)
     return { count: visible, ready: false, ranges: 0 }
-  }, [view, rootId])
+  }, [view])
 }
 
 // ── Highlight reads ───────────────────────────────────────────────────────────

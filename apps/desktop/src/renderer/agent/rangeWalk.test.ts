@@ -164,7 +164,7 @@ describe('walking and playing on the open timeline', () => {
 
   it('the confirm key leaves a Group range the film covers: it is confirmed in the film', async () => {
     markSeen.mockReset()
-    const inGroup: ChangedRange = { ...a, composition_id: 'grp' }
+    const inGroup: ChangedRange = { ...a, composition_id: 'grp', covered_by_film: true }
     useReview.getState().apply({ ...view, content_revision: 4, ranges: [a, cut, b, inGroup] })
     selectRange(inGroup)
     expect(hasFocusedReviewRange()).toBe(false)

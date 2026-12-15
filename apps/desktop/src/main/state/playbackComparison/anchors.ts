@@ -1,8 +1,7 @@
-// apps/desktop/src/main/agent/rangePlayback.ts
 // What plays in a time range of a composition, and where — if anywhere — that
 // content plays now (ADR 0117). The tack store records one `Playback` per tack
 // and `replay`s it on every read. What "plays the same" means is the content
-// signature's (`state/contentSignature.ts`), shared with Review; this module
+// signature's (`signature.ts`), shared with Review; this module
 // owns locating the recorded content again.
 //
 // A replay reads only the record and the project it is given, never the edits
@@ -14,21 +13,21 @@
 // layer shows a recorded instant is kept per layer object, and a replay
 // against the very slices it last compared at the same place answers without
 // comparing.
-import type { Composition, Layer, Project, Track } from '../state/model'
-import { hasSourceWindow } from '../state/mutations/helpers'
+import type { Composition, Layer, Project, Track } from '../model'
+import { hasSourceWindow } from '../mutations/helpers'
 import {
-  contentHash, instantAt, matchedTime, mediaIdentity, placeOf, playsAsRecorded, playsByPosition, recordStretch, timelineOf,
+  contentHash, instantAt, matchedTime, participates, sourceKey, placeOf, playsAsRecorded, playsByPosition, recordStretch, timelineOf,
   type Recording, type Timeline,
-} from '../state/contentSignature'
-import type { SourceInstant } from '../state/summary'
-import { sourceIn, sourceOut } from '../../renderer/layerTiming'
-import { addTime, compareTime, exactTime, ZERO_TIME } from '../../renderer/timeMapping'
-import type { TackFollows } from '../../shared/agent-activity'
+} from './signature'
+import type { SourceInstant } from '../summary'
+import { sourceIn, sourceOut } from '../../../renderer/layerTiming'
+import { addTime, compareTime, exactTime, ZERO_TIME } from '../../../renderer/timeMapping'
+import type { TackFollows } from '../../../shared/agent-activity'
 
 /** One layer the range covered, as locating reads it: the recorded object,
  *  how far into the range its part starts, the content time it starts on,
  *  and what the project's tables said of it then — whether it plays by
- *  position (`playsByPosition`), which content it shows (`contentKey`), and
+ *  position (`playsByPosition`), which content it shows (`sourceKey`), and
  *  whether that names a medium by its id, its hash still pending. */
 interface Covered { layer: Layer; from: number; at: SourceInstant; timed: boolean; content: string | null; pending: boolean }
 
@@ -59,7 +58,7 @@ const trackIndexes = new WeakMap<Track, TrackIndex>()
 function trackIndex(track: Track): TrackIndex {
   let index = trackIndexes.get(track)
   if (!index) {
-    const layers = [...track.layers].sort((a, b) => a.t_start_us - b.t_start_us)
+    const layers = track.layers.filter(l => participates(track, l)).sort((a, b) => a.t_start_us - b.t_start_us)
     const maxEnd: number[] = []
     for (const l of layers) maxEnd.push(Math.max(maxEnd.at(-1) ?? -Infinity, l.t_end_us))
     trackIndexes.set(track, index = { layers, maxEnd })
@@ -92,31 +91,17 @@ export function recordPlayback(p: Project, compositionId: string, tUs: number, e
   for (const track of c.tracks) for (const layer of overlapping(track, tUs, endTUs)) {
     const start = Math.max(layer.t_start_us, tUs)
     covered.push({
-      layer, from: start - tUs, at: instantAt(layer, start), timed: playsByPosition(p, layer), content: contentKey(p, layer),
+      layer, from: start - tUs, at: instantAt(layer, start), timed: playsByPosition(p, layer), content: sourceKey(p, layer),
       pending: 'media' in layer.params && contentHash(p, layer.params.media) === null,
     })
   }
   return { composition_id: compositionId, t_us: tUs, end_t_us: endTUs, recording: recordStretch(p, c, tUs, endTUs), covered }
 }
 
-/** Which content a layer with a source shows in `project`, without its
- *  values: a medium by its bytes, as the content signature names it
- *  (`mediaIdentity`); a Motif by id alone, so an edited Motif is still found
- *  where it plays. */
-function contentKey(project: Project, l: Layer): string | null {
-  const p = l.params
-  switch (p.kind) {
-    case 'VideoClip': case 'Audio': case 'ImageOverlay': return `${p.kind}:${mediaIdentity(project, p.media)}`
-    case 'CompositionRef': return `${p.kind}:${p.composition}`
-    case 'Motif': return `${p.kind}:${p.motif_id}`
-    case 'Text': case 'Color': return null
-  }
-}
-
 /** The content to find `x` by in `p`: as recorded, or by the hash `p` has
  *  read since for a medium recorded while its hash was pending. */
 function contentIn(p: Project, x: Covered): string | null {
-  return x.pending ? contentKey(p, x.layer) : x.content
+  return x.pending ? sourceKey(p, x.layer) : x.content
 }
 
 /** A composition's layers by id, in track order, then by start. */
@@ -141,7 +126,7 @@ function contentIndex(p: Project, c: Composition): Map<string, Layer[]> {
   if (!index || index.pool !== p.media_pool) {
     index = { pool: p.media_pool, byContent: new Map() }
     for (const track of c.tracks) for (const layer of trackIndex(track).layers) {
-      const key = contentKey(p, layer)
+      const key = sourceKey(p, layer)
       if (key === null) continue
       const at = index.byContent.get(key)
       if (at) at.push(layer); else index.byContent.set(key, [layer])
@@ -272,4 +257,16 @@ export function replay(p: Project, pb: Playback): Replay | null {
     lastReplays.set(pb, { timeline, t, same })
   }
   return { composition_id: composition.id, t_us: t, end_t_us: end, same, follows: found?.follows ?? null }
+}
+
+/** A gap has no content to follow when a ripple moves it. Its duration and
+ *  the absence of playback at the new place still have to agree. */
+export function matchesRange(p: Project, pb: Playback, id: string, start: number, end: number | null): boolean {
+  if (pb.composition_id !== id || (end ?? start) - start !== (pb.end_t_us ?? pb.t_us) - pb.t_us) return false
+  if (!pb.covered.length) {
+    const c = p.compositions[id]
+    return !!c && playsAsRecorded(pb.recording, p, c, start)
+  }
+  const at = replay(p, pb)
+  return !!at?.same && at.composition_id === id && at.t_us === start && at.end_t_us === end
 }

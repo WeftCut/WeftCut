@@ -1,22 +1,20 @@
-// apps/desktop/src/main/state/contentSignature.ts
-//
 // What plays over a stretch of a composition, and whether two stretches play
 // the same: the content signature Review aligns (ADR 0169) and a tack records
 // (ADR 0117). Owns slicing a composition into what plays, the shift-free
 // comparison of two stretches and the record of one stretch. Not Review's
-// alignment, classification or sync (`reviewRanges.ts`), nor where a tack's
-// recorded content plays now (`agent/rangePlayback.ts`).
-import { keyTimeUs } from '../../shared/keyframe'
-import { textAnimationSpans } from '../../shared/textAnimation'
-import { motifEntry } from '../../shared/motifs/projectMotifs'
-import { localAtContent } from '../../renderer/layerTiming'
-import { addTime, approximateTime, exactTime, ZERO_TIME } from '../../renderer/timeMapping'
-import { playbackValues } from './playbackValues'
-import type { Composition, Layer, Project, Transition } from './model'
-import { sourceInstantAt } from './mutations/markers'
-import { isAnimatedImage } from './mutations/media'
-import { jsonEqual } from './reviewEntities'
-import type { SourceInstant } from './summary'
+// alignment, classification or sync (`ranges.ts`), nor where a tack's
+// recorded content plays now (`anchors.ts`).
+import { keyTimeUs } from '../../../shared/keyframe'
+import { textAnimationSpans } from '../../../shared/textAnimation'
+import { motifEntry } from '../../../shared/motifs/projectMotifs'
+import { localAtContent } from '../../../renderer/layerTiming'
+import { addTime, approximateTime, exactTime, ZERO_TIME } from '../../../renderer/timeMapping'
+import { fadeDurations, playbackValues } from './values'
+import type { Composition, Layer, MediaItem, Project, Track, Transition } from '../model'
+import { sourceInstantAt } from '../mutations/markers'
+import { isAnimatedImage } from '../mutations/media'
+import { jsonEqual } from '../reviewEntities'
+import type { SourceInstant } from '../summary'
 
 /** Compositions nest without cycles (validate); this only keeps a malformed
  *  project from recursing without end. */
@@ -33,9 +31,10 @@ export interface Item {
   key: string
   /** Whether what it plays depends on where in it an instant falls (`playsByPosition`). */
   timed: boolean
+  transition?: Played
 }
 /** A transition playing over a slice, and where it opens. */
-export interface Played { tr: Transition; start: number }
+interface Played { tr: Transition; start: number }
 /** A stretch over which the same items and transitions play. */
 export interface Slice {
   start: number
@@ -68,30 +67,50 @@ export function contentHash(p: Project, mediaId: string): string | null {
   return hash !== undefined && BLAKE3.test(hash) ? hash.toLowerCase() : null
 }
 
+/** Both sides, each medium whose hash one side still awaits taking the hash
+ *  the other holds for it. The alignment pairs only slices of one
+ *  `Slice.key`, which names such a medium by its id; a hash landing between
+ *  the two sides is no change, as `sameLayer` reads it. */
+export function settleHashes(a: Project, b: Project): [Project, Project] {
+  return a.media_pool === b.media_pool ? [a, b] : [withHashesOf(a, b), withHashesOf(b, a)]
+}
+function withHashesOf(p: Project, from: Project): Project {
+  let pool: Record<string, MediaItem> | null = null
+  for (const [id, item] of Object.entries(p.media_pool)) {
+    const hash = contentHash(from, id)
+    if (hash === null || contentHash(p, id) !== null) continue
+    (pool ??= { ...p.media_pool })[id] = { ...item, file_hash_blake3: hash }
+  }
+  return pool === null ? p : { ...p, media_pool: pool }
+}
+
 /** Which file a medium plays, by its bytes (`contentHash`), so a file
  *  imported again plays the same as its first copy; by its id until the hash
  *  is known. A file overwritten outside the app keeps the item's recorded
  *  hash: the pool records only the bytes it imported (ADR 0153). */
-export function mediaIdentity(p: Project, mediaId: string): string {
+function mediaIdentity(p: Project, mediaId: string): string {
   return identityOf(contentHash(p, mediaId), mediaId)
 }
 const identityOf = (hash: string | null, mediaId: string) => hash !== null ? `blake3:${hash}` : `media:${mediaId}`
 
-/** What a layer plays, apart from its values: a medium by its bytes
- *  (`mediaIdentity`); a Motif by the revision its project holds, so an edited
- *  Motif plays differently wherever it plays. */
-function itemKey(project: Project, l: Layer): string {
+/** The source an anchor can follow, even after an edit to its values. */
+export function sourceKey(project: Project, l: Layer): string | null {
   const p = l.params
   switch (p.kind) {
     case 'VideoClip': case 'Audio': case 'ImageOverlay': return `${p.kind}:${mediaIdentity(project, p.media)}`
     case 'CompositionRef': return `${p.kind}:${p.composition}`
-    case 'Motif': return `${p.kind}:${p.motif_id}@${motifEntry(project.motifs, p.motif_id)?.revision ?? ''}`
-    case 'Text': case 'Color': return p.kind
+    case 'Motif': return `Motif:${p.motif_id}`
+    case 'Text': case 'Color': return null
   }
 }
 
+function itemKey(project: Project, l: Layer): string {
+  const key = sourceKey(project, l) ?? l.params.kind
+  return l.params.kind === 'Motif' ? `${key}@${motifEntry(project.motifs, l.params.motif_id)?.revision ?? ''}` : key
+}
+
 /** `l` as an item of project `p`. */
-export function itemOf(p: Project, l: Layer): Item {
+function itemOf(p: Project, l: Layer): Item {
   return { layer: l, role_gain_db: roleGain(p, l), key: itemKey(p, l), timed: playsByPosition(p, l) }
 }
 
@@ -129,9 +148,11 @@ function keyTimes(value: unknown, out: number[]): void {
 function layerBoundaries(l: Layer, out: number[]): void {
   out.push(l.t_start_us, l.t_end_us)
   const p = l.params
-  if ('fade_in_us' in p) {
-    if (p.fade_in_us > 0) out.push(l.t_start_us + p.fade_in_us)
-    if (p.fade_out_us > 0) out.push(l.t_end_us - p.fade_out_us)
+  const fades = fadeDurations(p)
+  if (fades) {
+    const [fi, fo] = fades
+    if (fi > 0) out.push(l.t_start_us + Math.ceil(fi))
+    if (fo > 0) out.push(l.t_end_us - Math.ceil(fo))
   }
   if (p.kind === 'Text') {
     const played = textAnimationSpans(p.intro, p.outro, l.t_end_us - l.t_start_us, [...p.content].length)
@@ -142,15 +163,17 @@ function layerBoundaries(l: Layer, out: number[]): void {
   }
   const times: number[] = []
   keyTimes(p, times)
-  keyTimes(l.effects, times)
+  for (const effect of l.effects) if (effect.enabled) keyTimes(effect.params, times)
   for (const t of times) out.push(l.t_start_us + t)
 }
 
-export function transitionWindow(tr: Transition, layers: ReadonlyMap<string, Layer>): [number, number] | null {
+/** The compositor needs both inputs. The mixer applies the envelope to
+ *  each audible participant independently, including a lone survivor. */
+function activeWindow(tr: Transition, layers: ReadonlyMap<string, Layer>): Played | null {
   const incoming = layers.get(tr.to_layer), outgoing = layers.get(tr.from_layer)
   if (!incoming && !outgoing) return null
-  const start = incoming?.t_start_us ?? (outgoing!.t_end_us - tr.duration_us)
-  return [start, start + tr.duration_us]
+  if ((!incoming || !outgoing) && (incoming ?? outgoing)?.params.kind !== 'Audio') return null
+  return { tr, start: incoming?.t_start_us ?? outgoing!.t_end_us - tr.duration_us }
 }
 
 /** A composition's slices, kept per composition object: a commit re-slices
@@ -159,7 +182,7 @@ export function transitionWindow(tr: Transition, layers: ReadonlyMap<string, Lay
  *  said of each medium and Motif its layers play (`tableReads`), last found to
  *  hold for the pool and Motif table objects `pool` and `motifs`. */
 interface Kept {
-  roles: Project['audio_roles']
+  roles: Project['audio_roles']; gains: Map<string, number>
   pool: Project['media_pool']; motifs: Project['motifs']; tables: ReadonlyMap<string, string>
   inner: Map<string, Timeline>; timeline: Timeline
 }
@@ -202,39 +225,53 @@ function tableRead(p: Project, ref: string): string {
 /** The Group compositions `c` shows, by id. */
 function referenced(c: Composition): Set<string> {
   const ids = new Set<string>()
-  for (const t of c.tracks) for (const l of t.layers) if (l.params.kind === 'CompositionRef') ids.add(l.params.composition)
+  for (const t of c.tracks) for (const l of t.layers) if (participates(t, l) && l.params.kind === 'CompositionRef') ids.add(l.params.composition)
   return ids
 }
 
-/** `c`'s slices in project `p`: kept while `c`, the role gains, what the
- *  project's tables say of its media and Motifs, and every Group timeline it
- *  shows are the same. */
-export function timelineOf(p: Project, c: Composition, depth = 0): Timeline {
-  const refs = referenced(c)
-  const inner = new Map<string, Timeline>()
-  if (depth < MAX_NESTING) for (const id of refs) {
-    const ic = p.compositions[id]
-    if (ic) inner.set(id, timelineOf(p, ic, depth + 1))
+// A role edit shares a composition between two snapshots with different
+// gains. Keep both resolved timelines while those snapshots live.
+const resolved = new WeakMap<Project, WeakMap<Composition, Timeline>>()
+export function timelineOf(p: Project, c: Composition): Timeline {
+  let byComposition = resolved.get(p)
+  if (!byComposition) resolved.set(p, byComposition = new WeakMap())
+  let timeline = byComposition.get(c)
+  if (!timeline) {
+    // Invalid cycles have no playback. Valid compositions form a DAG.
+    byComposition.set(c, EMPTY_TIMELINE)
+    timeline = buildTimeline(p, c)
+    byComposition.set(c, timeline)
   }
-  const k = kept.get(c)
-  const hasAudio = c.tracks.some(t => t.layers.some(l => l.params.kind === 'Audio'))
-  if (k && (!hasAudio || k.roles === p.audio_roles) && k.inner.size === inner.size
-    && [...inner].every(([id, tl]) => k.inner.get(id) === tl) && tablesHold(k, p)) return k.timeline
-  const timeline = slice(p, c, inner)
-  kept.set(c, { roles: p.audio_roles, pool: p.media_pool, motifs: p.motifs, tables: tableReads(p, c), inner, timeline })
   return timeline
 }
 
-/** The layers of `c` that play, track by track: a disabled layer, or one on a
- *  disabled track, plays nothing, as preview and export skip it. */
-function playingTracks(c: Composition): Layer[][] {
-  return c.tracks.filter(t => t.enabled).map(t => t.layers.filter(l => l.enabled))
+function buildTimeline(p: Project, c: Composition): Timeline {
+  const refs = referenced(c)
+  const inner = new Map<string, Timeline>()
+  for (const id of refs) {
+    const ic = p.compositions[id]
+    if (ic) inner.set(id, timelineOf(p, ic))
+  }
+  const k = kept.get(c)
+  if (k && (k.roles === p.audio_roles || [...k.gains].every(([role, db]) => (p.audio_roles[role]?.gain_db ?? 0) === db)) && k.inner.size === inner.size
+    && [...inner].every(([id, tl]) => k.inner.get(id) === tl) && tablesHold(k, p)) return k.timeline
+  const timeline = slice(p, c, inner)
+  const gains = new Map<string, number>()
+  for (const t of c.tracks) for (const l of t.layers) {
+    if (participates(t, l) && l.params.kind === 'Audio') gains.set(l.params.role, roleGain(p, l))
+  }
+  kept.set(c, { gains, roles: p.audio_roles, pool: p.media_pool, motifs: p.motifs, tables: tableReads(p, c), inner, timeline })
+  return timeline
+}
+
+export function participates(track: Track, layer: Layer): boolean {
+  return track.enabled && layer.enabled && !(layer.params.kind === 'Audio' && layer.params.mute)
 }
 
 function slice(p: Project, c: Composition, inner: ReadonlyMap<string, Timeline>): Timeline {
   const bounds: number[] = [0]
   const layers = new Map<string, Layer>()
-  const playing = playingTracks(c)
+  const playing = c.tracks.map(t => t.layers.filter(l => participates(t, l)))
   let end = 0
   for (const ls of playing) for (const l of ls) {
     layers.set(l.id, l)
@@ -245,18 +282,23 @@ function slice(p: Project, c: Composition, inner: ReadonlyMap<string, Timeline>)
     // those boundaries out through the Group's own timing.
     const tl = inner.get(l.params.composition)
     if (!tl) continue
-    for (const s of tl.slices) {
-      const t = l.t_start_us + Math.round(approximateTime(localAtContent(l.params, exactTime(s.start))))
+    const boundary = (time: number) => {
+      const t = l.t_start_us + Math.round(approximateTime(localAtContent(l.params, exactTime(time))))
       if (t > l.t_start_us && t < l.t_end_us) bounds.push(t)
     }
+    for (const s of tl.slices) boundary(s.start)
+    boundary(tl.end)
   }
-  const windows = new Map<Transition, [number, number]>()
+  const windows: Played[] = []
   for (const tr of c.transitions) {
-    const w = transitionWindow(tr, layers)
+    const w = activeWindow(tr, layers)
     if (!w) continue
-    windows.set(tr, w)
-    bounds.push(w[0], w[1])
+    windows.push(w)
+    bounds.push(w.start, w.start + tr.duration_us)
   }
+  windows.sort((a, b) => a.start - b.start)
+  let nextWindow = 0
+  const active = new Map<string, Played>()
   const sorted = [...new Set(bounds)].filter(t => t >= 0 && t <= end).sort((a, b) => a - b)
   // Each track's layers by start, walked once across the boundaries.
   const tracks = playing.map(ls => ls.sort((a, b) => a.t_start_us - b.t_start_us))
@@ -264,27 +306,36 @@ function slice(p: Project, c: Composition, inner: ReadonlyMap<string, Timeline>)
   const slices: Slice[] = []
   for (let i = 0; i + 1 < sorted.length; i++) {
     const s = sorted[i]!, e = sorted[i + 1]!
+    for (const [id, w] of active) if (w.start + w.tr.duration_us <= s) active.delete(id)
+    while (nextWindow < windows.length && windows[nextWindow]!.start <= s) {
+      const w = windows[nextWindow++]!
+      active.set(w.tr.from_layer, w)
+      active.set(w.tr.to_layer, w)
+    }
     const items: Item[] = [], sounds: Item[] = []
     tracks.forEach((ls, ti) => {
       while (cursor[ti]! < ls.length && ls[cursor[ti]!]!.t_end_us <= s) cursor[ti]! += 1
       for (let j = cursor[ti]!; j < ls.length && ls[j]!.t_start_us <= s; j++) {
         const l = ls[j]!
         if (l.t_end_us <= s) continue
-        ;(l.params.kind === 'Audio' ? sounds : items).push(itemOf(p, l))
+        const item = itemOf(p, l)
+        const window = active.get(l.id)
+        if (window) item.transition = window
+        if (l.params.kind === 'Audio') sounds.push(item)
+        else items.push(item)
       }
     })
     // Two sounds of one file at one instant keep their track order.
     if (sounds.length > 1) sounds.sort((x, y) => x.key < y.key ? -1 : x.key > y.key ? 1 : instantAt(x.layer, s).src_us - instantAt(y.layer, s).src_us)
     for (const x of sounds) items.push(x)
-    const transitions: Played[] = []
-    for (const tr of c.transitions) { const w = windows.get(tr); if (w !== undefined && w[0] <= s && w[1] > s) transitions.push({ tr, start: w[0] }) }
+    const transitions = [...new Set(active.values())]
     const key = items.length === 0 ? '' : `${items.map(x => x.key).join('|')}#${transitions.length}`
     slices.push({ start: s, end: e, items, transitions, key })
   }
   return { slices, end }
 }
 
-export function roleGain(p: Project, l: Layer): number {
+function roleGain(p: Project, l: Layer): number {
   return l.params.kind === 'Audio' ? p.audio_roles[l.params.role]?.gain_db ?? 0 : 0
 }
 
@@ -295,7 +346,7 @@ export function sliceAt(tl: Timeline, t: number): Slice | null {
 }
 
 /** Where the next slice after `t` starts; nothing plays until then. */
-export function nextStart(tl: Timeline, t: number): number {
+function nextStart(tl: Timeline, t: number): number {
   const s = tl.slices
   let lo = 0, hi = s.length
   while (lo < hi) { const mid = (lo + hi) >> 1; if (s[mid]!.start <= t) lo = mid + 1; else hi = mid }
@@ -334,8 +385,8 @@ function sameValues(a: Layer, aOffset: number, b: Layer, bOffset: number, durati
   if (a === b && aOffset === bOffset) return true
   // A layer only moved keeps its params and effects objects (immer), and what
   // it plays at the same offset into it is the same.
-  if (aOffset === bOffset && a.params === b.params && a.effects === b.effects && a.enabled === b.enabled
-    && a.metadata === b.metadata && a.t_end_us - a.t_start_us === b.t_end_us - b.t_start_us) return true
+  if (aOffset === bOffset && a.params === b.params && a.effects === b.effects
+    && a.t_end_us - a.t_start_us === b.t_end_us - b.t_start_us) return true
   let byB = verdicts.get(a)
   if (!byB) verdicts.set(a, byB = new WeakMap())
   let byOffsets = byB.get(b)
@@ -387,7 +438,7 @@ export function placeAt(x: Item, at: SourceInstant): number {
 /** Whether `x` at `ta` on side A and `y` at `tb` on side B start on the same
  *  content of the same thing, under the same role gain — the cheap half of
  *  playing the same. */
-export function sameStart(A: Side, x: Item, ta: number, B: Side, y: Item, tb: number): boolean {
+function sameStart(A: Side, x: Item, ta: number, B: Side, y: Item, tb: number): boolean {
   return x.role_gain_db === y.role_gain_db && x.layer.params.kind === y.layer.params.kind && sameThing(A, x, B, y)
     && ((!x.timed && !y.timed) || sameInstant(instantAt(x.layer, ta), instantAt(y.layer, tb)))
 }
@@ -395,13 +446,14 @@ export function sameStart(A: Side, x: Item, ta: number, B: Side, y: Item, tb: nu
 /** How a comparison reads instants. Review's alignment never compares a
  *  zero-length stretch, so it leaves `points` off; a recording compares a
  *  point at its instant instead of passing it as empty. */
-export interface Strictness { points: boolean }
+interface Strictness { points: boolean }
 const LOOSE: Strictness = { points: false }
 const STRICT: Strictness = { points: true }
 
-/** Whether `x` at `ta` on side A plays what `y` plays at `tb` on side B, for
- *  `d` µs, once they start the same (`sameStart`). */
-export function sameRest(A: Side, x: Item, ta: number, B: Side, y: Item, tb: number, d: number, depth: number, strict = LOOSE): boolean {
+/** Compare one contribution. Transitions are separate entities for
+ *  attribution, so a change to a blend alone implicates neither layer. */
+export function sameLayer(A: Side, x: Item, ta: number, B: Side, y: Item, tb: number, d: number, depth = 0, strict = LOOSE): boolean {
+  if (!sameStart(A, x, ta, B, y, tb)) return false
   if (!sameValues(x.layer, ta - x.layer.t_start_us, y.layer, tb - y.layer.t_start_us, d)) return false
   const px = x.layer.params, py = y.layer.params
   if (px.kind !== 'CompositionRef' || py.kind !== 'CompositionRef') return true
@@ -414,29 +466,44 @@ export function sameRest(A: Side, x: Item, ta: number, B: Side, y: Item, tb: num
   return sameStretch(A, ca, ia.src_us, B, cb, ib.src_us, Math.max(0, innerEnd - ia.src_us), depth + 1, strict)
 }
 
-function sameTransitions(a: Slice | null, ta: number, b: Slice | null, tb: number): boolean {
-  const xs = a?.transitions ?? [], ys = b?.transitions ?? []
-  return xs.length === ys.length && xs.every((x, i) => {
-    const y = ys[i]!
-    return x.tr.duration_us === y.tr.duration_us && jsonEqual(x.tr.kind, y.tr.kind) && ta - x.start === tb - y.start
-  })
+/** Compare each transition on the inputs it actually affects. The outgoing
+ *  and incoming roles survive a split that changes either participant id. */
+function sameTransition(x: Item, ta: number, y: Item, tb: number): boolean {
+  const a = x.transition, b = y.transition
+  if (!a || !b) return a === b
+  return (a.tr.to_layer === x.layer.id) === (b.tr.to_layer === y.layer.id)
+    && a.tr.duration_us === b.tr.duration_us && ta - a.start === tb - b.start && jsonEqual(a.tr.kind, b.tr.kind)
+}
+
+export function sameInput(A: Side, x: Item, ta: number, B: Side, y: Item, tb: number, d: number, depth = 0, strict = LOOSE): boolean {
+  return sameTransition(x, ta, y, tb) && sameLayer(A, x, ta, B, y, tb, d, depth, strict)
 }
 
 /** Whether two slices play the same from `ta` and `tb`, for `d` µs (both
  *  stretches inside their slice; null = nothing plays). */
 export function samePiece(A: Side, a: Slice | null, ta: number, B: Side, b: Slice | null, tb: number, d: number, depth: number, strict = LOOSE): boolean {
   const xs = a?.items ?? [], ys = b?.items ?? []
-  if (xs.length !== ys.length || !sameTransitions(a, ta, b, tb)) return false
-  // Every item's start before any item's values: reused material that lines
-  // up on one track fails on another without comparing values at all.
-  for (let i = 0; i < xs.length; i++) if (!sameStart(A, xs[i]!, ta, B, ys[i]!, tb)) return false
-  for (let i = 0; i < xs.length; i++) if (!sameRest(A, xs[i]!, ta, B, ys[i]!, tb, d, depth, strict)) return false
+  if (xs.length !== ys.length) return false
+  const matches = (x: Item, y: Item) => sameInput(A, x, ta, B, y, tb, d, depth, strict)
+  for (let i = 0; i < xs.length; i++) {
+    if (matches(xs[i]!, ys[i]!)) continue
+    if (xs[i]!.layer.params.kind !== 'Audio' || ys[i]!.layer.params.kind !== 'Audio') return false
+    // Equal source clocks can carry different gains or effects. Pair the
+    // remaining mix by its values, consuming each occurrence exactly once.
+    const left = ys.slice(i)
+    for (let j = i; j < xs.length; j++) {
+      const at = left.findIndex(y => matches(xs[j]!, y))
+      if (at < 0) return false
+      left.splice(at, 1)
+    }
+    return true
+  }
   return true
 }
 
 /** Whether `tla` from `ta` on side A plays what `tlb` plays from `tb` on side
  *  B, for `d` µs — across however many slices either side has there. */
-export function sameStretch(A: Side, tla: Timeline, ta: number, B: Side, tlb: Timeline, tb: number, d: number, depth = 0, strict = LOOSE): boolean {
+function sameStretch(A: Side, tla: Timeline, ta: number, B: Side, tlb: Timeline, tb: number, d: number, depth = 0, strict = LOOSE): boolean {
   if (d === 0 && strict.points) return samePiece(A, sliceAt(tla, ta), ta, B, sliceAt(tlb, tb), tb, 0, depth, strict)
   let pos = 0
   while (pos < d) {

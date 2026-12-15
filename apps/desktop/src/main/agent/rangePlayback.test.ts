@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { produce } from 'immer'
-import { recordPlayback, replay } from './rangePlayback'
+import { diffRanges, recordPlayback, replay } from '../state/playbackComparison'
 import { createActor } from '../state/actor'
 import { blankProject, rootComposition, type Layer, type MediaItem, type Project } from '../state/model'
 import { seededGen } from '../state/ids'
@@ -12,7 +12,6 @@ import { applyRippleDeletePart } from '../state/mutations/ripple'
 import { applyTrimLayer } from '../state/mutations/trim'
 import { applyGroupsCreate } from '../state/mutations/groups'
 import { diffProjects } from '../state/reviewDiff'
-import { diffRanges } from '../state/reviewRanges'
 
 const MEDIA = '00000000-0000-0000-0000-0000000000cc'
 const S = 1_000_000
@@ -60,12 +59,12 @@ describe('replay', () => {
     expect(replay(next, pb)!.same).toBe(false)
   })
 
-  it('ignores a layer’s label and lock, which play nothing, and reads its enabled flag and metadata, which do', () => {
+  it('ignores editing metadata, labels and locks but reads the enabled flag', () => {
     const s = setup()
     const pb = recordPlayback(s.actor.snapshot(), s.root(), 5 * S, 6 * S)
     expect(replay(s.edit((l) => { l.label = 'Interview'; l.locked = true }), pb)!.same).toBe(true)
     expect(replay(s.edit((l) => { l.enabled = false }), pb)!.same).toBe(false)
-    expect(replay(s.edit((l) => { l.metadata = { caption_timing: [1] } }), pb)!.same).toBe(false)
+    expect(replay(s.edit((l) => { l.metadata = { caption_timing: [1] } }), pb)!.same).toBe(true)
   })
 
   it('moves with its content, and stays where it was recorded once that is gone', () => {

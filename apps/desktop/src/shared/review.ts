@@ -109,6 +109,8 @@ export interface ChangedRange {
   /** The user marked the range confirmed and it still plays as it did then
    *  (`main/state/reviewSeen.ts`). Absent otherwise, and on a call's ranges. */
   seen?: true
+  /** Both source windows of this Group change are covered by film ranges. */
+  covered_by_film?: true
   /** Only the audio, or only the picture, plays differently — or (`sync`)
    *  nothing plays differently on its own: every layer playing on either side
    *  is the same layer playing the same content with the same values, only

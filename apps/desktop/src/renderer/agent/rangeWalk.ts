@@ -42,12 +42,12 @@ export function walkableRanges(): ChangedRange[] {
   return marks.map(m => m.range).sort(byTime)
 }
 
-/** Those of `ranges` the user is asked to confirm: a Group's range whose
- *  causes all make a range of the film is confirmed there
+/** Those of `ranges` the user is asked to confirm: a Group's range
+ *  covered in full by the film is confirmed there
  *  (`reviewObligationRanges`). */
 export function rangesToConfirm(ranges: readonly ChangedRange[]): ChangedRange[] {
   const all = useReview.getState().view?.ranges ?? []
-  const asked = new Set(reviewObligationRanges(all, useProjectStore.getState().summary?.root_id ?? null).map(rangeKey))
+  const asked = new Set(reviewObligationRanges(all).map(rangeKey))
   return ranges.filter(r => asked.has(rangeKey(r)))
 }
 

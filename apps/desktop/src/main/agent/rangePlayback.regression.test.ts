@@ -5,7 +5,7 @@ import { blankProject, rootComposition as root, type Layer } from '../state/mode
 import { seededGen } from '../state/ids'
 import { applyAddLayer } from '../state/mutations/add'
 import { audioParams, mediaItemTemplate, videoClipParams } from '../state/mutations/media'
-import { recordPlayback, replay } from './rangePlayback'
+import { recordPlayback, replay } from '../state/playbackComparison'
 import { fadeMultiplier } from '../../renderer/render/audio/envelope'
 import { TackStore } from './tacks'
 

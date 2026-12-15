@@ -34,8 +34,8 @@ differently.
   from the range's start, the transitions playing there, role gains, and what
   each Group shows over the stretch it shows. Stretches compare across both
   sides' boundaries, so pieces that continue one another's content and values
-  play as one: a razor split is no change. `state/contentSignature.ts` owns
-  it for both.
+  play as one. A razor split is no change. Tacks and Review share
+  `state/playbackComparison/`.
 - **Status reads the record against the current project only**: *current*
   while the range, where it now sits, plays what it recorded; otherwise
   *outdated* (changed, or nothing of it plays there). Never latched, never
@@ -49,7 +49,7 @@ differently.
   still image by its layer id then by its content, displaced along the clock
   (from its start or its end) under which more of it plays what it played,
   then the smaller move — Review's two displacements for these kinds. The
-  first covered layer in track order that
+  first participating layer in track order that the range covers and that
   is found places the range, in µs without frame snap, and into another
   composition too, as a clip moved into a Group takes its anchored markers.
   If nothing is found, the range stays where it was recorded; a tack whose
@@ -61,9 +61,10 @@ differently.
   the half that plays the covered start — or null. `affected_tacks` reports
   `moved` or `outdated`; `tacks_to_review` lists the client's open outdated
   tacks.
-- Track ids and layer ids play no part: a clip moved to an empty track is no
-  change, and a transition compares by kind, length and where it opens, not
-  by the layers it joins.
+- A clip moved to an empty track plays the same if its stacking order stays
+  the same. A transition follows the content it fades, including which side
+  fades in or out, the kind, duration and phase. Reassigning a fade to
+  different content can change playback even when its timing stays fixed.
 - A change under an opaque upper layer still outdates a tack: the comparison
   is of the model, not of pixels.
 - A text or colour with no keyframes or presets plays the same at every

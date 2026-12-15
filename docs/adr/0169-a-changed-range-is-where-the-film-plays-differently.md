@@ -24,9 +24,9 @@ relative timing.
 - **Review compares what plays, aligned as a sequence.** Each composition, on
   both sides, becomes slices over which the same layers and transitions play,
   split where a layer's playback can change (its ends, fades, keyframes, a
-  Group's own slices). A layer switched off, or on a track switched off,
-  plays nothing, as preview and export skip it: it is in no slice, and
-  switching one off reads as its content removed. Two stretches play the same
+  Group's own slices). A disabled layer, a layer on a disabled track or a muted
+  audio layer is in no slice. Switching one off removes its contribution.
+  Two stretches play the same
   when the same things play on the same content time, picture in track order
   (which stacks it) and sound in none (a mix has no order, so a sound moved
   to another track plays the same), with equal values where they affect
@@ -40,6 +40,12 @@ relative timing.
   frame, a duration a placement keeps, or the APNG container. Equal stretches are matched in order on both
   sides; a tie between equal content prefers the same entity, then the least
   displacement. Times compare exactly in µs.
+- **Each input carries its own transition.** Compare the direction, kind,
+  duration and phase on the content being faded. Picture transitions require
+  both inputs. An audible side of an audio crossfade keeps its envelope even
+  when the other side is muted. Each copy in the mix counts once. A role
+  contributes its gain. Labels, editing metadata, disabled effects and effect
+  ids do not contribute.
 - **What stays unmatched between two matches is a changed range**, classified
   by its sides: `removed` where nothing plays now (a cut point when it has no
   width), `added` where nothing played. Where both sides play, each side's
@@ -77,6 +83,8 @@ relative timing.
 - **A range's list is borrowed, never computed.** A range lists the entity
   changes that play in it (layers, transitions, role gains, a composition's
   track order, and what a Group shows there), whoever made them (ADR 0197). A
+  match to another copy can leave the unchanged original in a residual.
+  In that case the range borrows the displaced change crossing it. A
   range with no entity change is a bug
   in one of the two comparisons and is logged, never skipped. Which of those
   changes make the range play differently is computed (ADR 0195): a listed
@@ -155,9 +163,9 @@ relative timing.
   plays there is nothing of it to be out of sync with, and the stretch reads
   as picture removed, changed and added.
 - A change to a layer that is switched off, or on a track switched off, is
-  listed and plays in no range. Mute and solo are left as they were: a
-  layer's own mute is a value like any other, and a track's or a role's is a
-  monitoring preference outside review (ADR 0115).
+  listed and plays in no range. The same holds for edits to a muted audio
+  layer. Track and role mute and solo are monitoring preferences outside
+  review (ADR 0115).
 - After a clean ripple the clips that slid keep a faint edge that says they
   play the same, not the solid edge of a clip that changed; Revert all still
   moves them.
@@ -174,9 +182,10 @@ relative timing.
 - Two diffs answer two questions and can disagree by design: a Group whose
   changed part is trimmed away has a "contains changes" badge and no range on
   the outer timeline.
-- Cost grows with the slices of every composition, re-sliced only where a
-  commit touched; a commit far from any edit matches each slice at the
-  displacement of the one before it, without searching.
+- Each snapshot reuses its composition timelines. When every slice on the
+  smaller side has a complete match in order on the same entities at the
+  same displacement, alignment takes a linear pass. Ambiguous repeats
+  require searching for the best ordered chain of matching stretches.
 
 Rejected: per-entity "moved only" as a fourth stat or class (misses desync,
 contradicts 0116's classes); a toggle between the entity band and range band
