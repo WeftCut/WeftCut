@@ -999,10 +999,7 @@ function RemoveMediaDialog({
           ? "media_pool.remove_in_use_title"
           : "media_pool.remove_title",
       )}
-      onClose={() => {
-        if (!removing) onClose();
-      }}
-      showClose={!removing}
+      onClose={removing ? undefined : onClose}
       panelClassName="settings-panel media-remove-dialog"
     >
       <div className="settings-body">

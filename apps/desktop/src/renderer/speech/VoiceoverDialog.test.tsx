@@ -363,4 +363,13 @@ describe("VoiceoverDialog", () => {
     expect(screen.getByText(/no voices/)).toBeTruthy();
     expect(generate().disabled).toBe(true);
   });
+
+  // The script exists only in this dialog, so a stray click must not drop it.
+  it("keeps the dialog and its script on a backdrop click", async () => {
+    const user = userEvent.setup();
+    await opened();
+    fireEvent.change(script(), { target: { value: SCRIPT } });
+    await user.click(document.querySelector('[data-slot="dialog-overlay"]')!);
+    expect(script().value).toBe(SCRIPT);
+  });
 });

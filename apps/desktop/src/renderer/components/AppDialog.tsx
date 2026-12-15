@@ -15,13 +15,11 @@ interface AppDialogProps {
   /// dialog undismissable (export-in-progress): every close request is
   /// ignored until the caller re-renders with `onClose` set or unmounts.
   onClose?: (() => void) | undefined;
+  /// Set false where a stray backdrop click would cost the user something they
+  /// cannot easily get back: a long or hard-to-retype entry that lives only in
+  /// the dialog, or a notice shown once. ✕ and Escape still close it. While an
+  /// operation runs, drop `onClose` instead (`saving ? undefined : handler`).
   dismissOnPointerOutside?: boolean;
-  /// Set false to draw no ✕ at all — for a dialog that stays dismissable by
-  /// Escape and backdrop while an in-flight operation must not be abandoned
-  /// mid-click, and for the new-project dialog, which closes via its footer
-  /// buttons and backdrop only. A dialog with no `onClose` has no ✕ either
-  /// way, so `saving ? undefined : handler` needs nothing here.
-  showClose?: boolean | undefined;
   /// Legacy panel skin: "settings-panel", "motif-picker", ...
   /// The popup carries only centering; the
   /// panel class owns size/background/border/shadow.
@@ -41,7 +39,6 @@ export function AppDialog({
   title,
   onClose,
   dismissOnPointerOutside = true,
-  showClose = true,
   panelClassName,
   headerExtra,
   children,
@@ -78,7 +75,7 @@ export function AppDialog({
           <header>
             <DialogPrimitive.Title>{title}</DialogPrimitive.Title>
             {headerExtra}
-            {onClose !== undefined && showClose && (
+            {onClose !== undefined && (
               <button
                 type="button"
                 className="settings-close"

@@ -214,6 +214,7 @@ function VoiceoverDialogInner() {
     <AppDialog
       title={t("voiceover.title")}
       onClose={generating ? undefined : closeVoiceoverPrompt}
+      dismissOnPointerOutside={false}
       panelClassName="new-project-panel"
     >
       <label className="new-project-row">
