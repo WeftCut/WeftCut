@@ -130,54 +130,127 @@
   border: 0;
 }
 
-/* About dialog (Help menu) — three tiers on the settings-panel chrome:
-   brand hero → info band → action. Separation comes from the info tier's
-   full-bleed background band (the .settings-card idiom), NOT an inset
-   divider line — a padded-in line clashes with the dialog header's
-   full-width border. Sections own their padding; the root adds none. */
+/* About dialog (Help menu) — compact prompt width on the settings-panel chrome:
+   centered brand hero, bordered author card + legal notes, pinned action footer.
+   Compound selector: misc.css loads before settings.css. */
+.settings-panel.about-dialog-panel {
+  width: min(var(--dialog-width-prompt), calc(100vw - calc(32 * var(--ui-px))));
+}
+
 .about-dialog {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  text-align: center;
   color: var(--foreground);
   font-size: var(--font-size-body);
 }
 
-/* Hero: logo + name + version read as ONE unit (tight internal gap). */
+/* Hero: logo + name + version pill read as one centered brand lockup. */
 .about-hero {
-  padding: calc(24 * var(--ui-px)) calc(24 * var(--ui-px)) calc(18 * var(--ui-px));
+  padding: calc(22 * var(--ui-px)) calc(20 * var(--ui-px)) calc(18 * var(--ui-px));
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: calc(2 * var(--ui-px));
+  text-align: center;
+  gap: calc(6 * var(--ui-px));
 }
 
 .about-logo {
-  width: calc(56 * var(--ui-px));
-  height: calc(56 * var(--ui-px));
-  margin-bottom: calc(8 * var(--ui-px));
+  width: calc(52 * var(--ui-px));
+  height: calc(52 * var(--ui-px));
+  margin-bottom: calc(2 * var(--ui-px));
 }
 
 .about-name {
   margin: 0;
   font-size: var(--font-size-heading);
   font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 .about-version {
   margin: 0;
+  padding: calc(2 * var(--ui-px)) calc(8 * var(--ui-px));
+  border-radius: 999px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-soft);
   color: var(--muted-foreground);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
 }
 
-/* Info tier: author / license / notices / repo link as one full-width band. */
-.about-info {
-  background: var(--card);
-  padding: calc(12 * var(--ui-px)) calc(24 * var(--ui-px));
+.about-content {
+  padding: 0 calc(20 * var(--ui-px)) calc(16 * var(--ui-px));
   display: flex;
   flex-direction: column;
+  gap: calc(12 * var(--ui-px));
+}
+
+.about-author-card {
+  display: flex;
   align-items: center;
+  gap: calc(12 * var(--ui-px));
+  padding: calc(12 * var(--ui-px)) calc(14 * var(--ui-px));
+  background: var(--surface-raised);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-card);
+}
+
+/* Fixed circular frame so an avatar image can replace the emblem without shift. */
+.about-author-avatar {
+  width: calc(38 * var(--ui-px));
+  height: calc(38 * var(--ui-px));
+  flex: none;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--selection-bg);
+  border: 1px solid color-mix(in srgb, var(--ring) 30%, transparent);
+  color: var(--color-blue-300);
+}
+
+.about-author-identity {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(3 * var(--ui-px));
+}
+
+.about-author-name {
+  margin: 0;
+  font-size: var(--font-size-title);
+  font-weight: 600;
+  color: var(--foreground);
+  line-height: 1.2;
+}
+
+.about-author-role {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--font-size-micro);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  line-height: 1.2;
+}
+
+.about-author-links {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+}
+
+.about-legal {
+  display: flex;
+  flex-direction: column;
   gap: calc(4 * var(--ui-px));
+  padding: 0 calc(2 * var(--ui-px));
+  font-size: var(--font-size-caption);
+  line-height: 1.5;
 }
 
 .about-meta {
@@ -185,9 +258,9 @@
   color: var(--muted-foreground);
 }
 
-/* Link-styled buttons (About dialog: repo address + the inline license /
-   notices links). Opens via shell:open, not an anchor — the renderer has no
-   navigation. Underlined at rest: hover-only underlining read as plain text. */
+/* Link-styled buttons (inline license / notices links). Opens via shell:open,
+   not an anchor — the renderer has no navigation. Underlined at rest:
+   hover-only underlining read as plain text. */
 .about-link {
   background: none;
   border: none;
@@ -203,10 +276,13 @@
   color: var(--color-blue-300);
 }
 
-.about-actions {
-  padding: calc(12 * var(--ui-px)) calc(24 * var(--ui-px)) calc(16 * var(--ui-px));
+.about-footer {
   display: flex;
-  justify-content: center;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8 * var(--ui-px));
+  padding: calc(12 * var(--ui-px)) calc(20 * var(--ui-px));
+  border-top: 1px solid var(--border-soft);
 }
 
 /* Help → Check for Updates: the message-and-actions dialog width the other

@@ -10,6 +10,7 @@ import { HelpMenu } from "./HelpMenu";
 import { ReleaseNotesDialog } from "../releaseNotes/ReleaseNotesDialog";
 import { releaseHistory } from "../releaseNotes/releaseNotes";
 import {
+  AUTHOR_URL,
   ISSUES_URL,
   LICENSE_URL,
   RELEASES_URL,
@@ -99,14 +100,20 @@ describe("HelpMenu", () => {
     expect(await screen.findByText("Version 1.2.3")).toBeTruthy();
   });
 
-  it("links the license lines in the About dialog to the repo files", async () => {
+  it("links the author card, licenses, and support action in the About dialog", async () => {
     const { open } = stubApi();
     render(<HelpMenu />);
 
     fireEvent.click(screen.getByRole("button", { name: /Help/ }));
     fireEvent.click(await screen.findByText("About WeftCut"));
 
-    fireEvent.click(await screen.findByRole("button", { name: "MIT" }));
+    expect(await screen.findByText("UncleChair")).toBeTruthy();
+    expect(screen.getByText("Directed & Coded by")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "GitHub" }));
+    expect(open).toHaveBeenCalledWith(AUTHOR_URL);
+
+    fireEvent.click(screen.getByRole("button", { name: "MIT" }));
     expect(open).toHaveBeenCalledWith(LICENSE_URL);
 
     fireEvent.click(
@@ -114,7 +121,7 @@ describe("HelpMenu", () => {
     );
     expect(open).toHaveBeenCalledWith(THIRD_PARTY_NOTICES_URL);
 
-    fireEvent.click(screen.getByRole("button", { name: "Project Page" }));
+    fireEvent.click(screen.getByRole("button", { name: "Support on GitHub" }));
     expect(open).toHaveBeenCalledWith(REPO_URL);
   });
 

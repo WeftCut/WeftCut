@@ -555,13 +555,15 @@ const enUS = {
     release_notes_language: "These notes are in English.",
     about: "About WeftCut",
     version: "Version {{version}}",
-    developed_by: "Developed by UncleChair",
+    author_name: "UncleChair",
+    author_role: "Directed & Coded by",
+    author_github: "GitHub",
     license_mit: "License: WeftCut is <mit>MIT</mit>-licensed.",
     third_party:
       "Third-party components have their own licenses: <notices>THIRD-PARTY-NOTICES.md</notices>.",
     copy_version: "Copy Version Info",
     copied: "Copied",
-    project_link: "Project Page",
+    support_project: "Support on GitHub",
   },
   view: {
     display_mode_heading: "Track display",
