@@ -89,8 +89,8 @@ interface UseShortcutsOptions {
 
 const EMPTY_OVERRIDES: OverrideMap = {};
 
-/// True while a modal renderer surface owns the keyboard and EVERY app action
-/// must stay dead — today the color-pick session, whose overlay owns Esc/S.
+/// AppDialog stays mounted exactly while open. Focus can fall back to the
+/// document between controls, even while the modal still owns the keyboard.
 ///
 /// Shared with the macOS native menu (`menu/nativeMenu.ts`) because the two
 /// entry points fail differently: the dispatcher below stands down by returning
@@ -101,7 +101,8 @@ const EMPTY_OVERRIDES: OverrideMap = {};
 export function appActionsSuspended(): boolean {
   return usePickSessionStore.getState().session !== null ||
     (typeof document !== "undefined" &&
-      (isInTransientWidget(document.activeElement) ||
+      (document.getElementsByClassName("app-dialog").length > 0 ||
+       isInTransientWidget(document.activeElement) ||
        document.activeElement?.closest("[data-inline-text-editor],.kbd-capture") != null));
 }
 

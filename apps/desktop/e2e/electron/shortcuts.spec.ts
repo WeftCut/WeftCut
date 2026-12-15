@@ -94,6 +94,11 @@ test('timeline zoom and fit leave page scale alone and respect the settings dial
     await page.keyboard.press(mod + '+,')
     await expect(page.locator('.settings-panel')).toBeVisible()
     await page.keyboard.press('=')
+    // A modal still owns the keyboard when its focused control loses focus.
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    })
+    await page.keyboard.press('=')
     await page.keyboard.press('Escape')
     await expect(page.locator('.settings-panel')).toBeHidden()
     expect(await width()).toBe(enlarged)

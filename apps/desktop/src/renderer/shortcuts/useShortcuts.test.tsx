@@ -526,6 +526,26 @@ describe("window routing", () => {
     expect(selectAll).toHaveBeenCalledOnce();
   });
 
+  it("blocks capture and bubble shortcuts until the last modal unmounts, even with focus outside", () => {
+    const togglePlay = vi.fn(), zoomTimelineIn = vi.fn();
+    render(<Harness handlers={{ togglePlay, zoomTimelineIn }} />);
+    const outer = render(<div className="app-dialog" role="dialog" />);
+    const inner = render(<div className="app-dialog" role="dialog" />);
+    const press = () => {
+      dispatchKey(document.body, " ");
+      dispatchKey(document.body, "=");
+    };
+    press();
+    inner.unmount();
+    press();
+    expect(togglePlay).not.toHaveBeenCalled();
+    expect(zoomTimelineIn).not.toHaveBeenCalled();
+    outer.unmount();
+    press();
+    expect(togglePlay).toHaveBeenCalledOnce();
+    expect(zoomTimelineIn).toHaveBeenCalledOnce();
+  });
+
   it("yields to composition, AltGraph, widgets and consumed events", () => {
     const save = vi.fn();
     render(<Harness handlers={{ save }} />);
