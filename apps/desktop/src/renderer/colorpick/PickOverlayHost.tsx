@@ -1,3 +1,5 @@
+import { useWidgetShortcut, useEffectiveBindings } from "../shortcuts/bindings-context";
+import { resolveAccelerator } from "../shortcuts/match";
 // Full-window pick overlay + magnifier. ALL hover-rate work is imperative DOM
 // through refs — pointer-move-rate React state is banned (playhead-gate
 // discipline); the only React state is the store's session presence.
@@ -56,6 +58,8 @@ interface Hit {
 
 function PickOverlay({ session }: { session: PickSession }) {
   const { t } = useTranslation();
+  const pickKey = useWidgetShortcut("pickFromScreen");
+  const binding = useEffectiveBindings("pickFromScreen");
   const screenPicking = usePickSessionStore(s => s.screenPicking);
   const screenError = usePickSessionStore(s => s.screenError);
   const magRef = useRef<HTMLDivElement | null>(null);
@@ -145,8 +149,7 @@ function PickOverlay({ session }: { session: PickSession }) {
         e.stopPropagation();
         session.settle(null);
       } else if (
-        (e.key === "s" || e.key === "S") &&
-        !e.ctrlKey && !e.metaKey && !e.altKey &&
+        pickKey(e) &&
         screenPickAvailable()
       ) {
         e.preventDefault();
@@ -164,7 +167,7 @@ function PickOverlay({ session }: { session: PickSession }) {
       window.removeEventListener("blur", onBlur);
       if (raf.current !== null) cancelAnimationFrame(raf.current);
     };
-  }, [session, t]);
+  }, [session, t, pickKey]);
 
   // Block editor gestures during capture without painting UI into the desktop
   // snapshot. Keyboard cancellation remains owned by this mounted session.
@@ -208,7 +211,7 @@ function PickOverlay({ session }: { session: PickSession }) {
         style={HINT_STYLE}
       >
         {t("colorpick.hint_cancel")}
-        {screenPickAvailable() ? ` · ${t("colorpick.hint_screen")}` : ""}
+        {screenPickAvailable() && binding ? ` · ${t("colorpick.hint_screen", { keys: resolveAccelerator(binding) })}` : ""}
         {screenError && <div role="alert">{t(`colorpick.error_${screenError}`)}</div>}
         {session.opts.effectInput && !session.comp && <div role="alert">{t('colorpick.error_effect_input')}</div>}
       </div>

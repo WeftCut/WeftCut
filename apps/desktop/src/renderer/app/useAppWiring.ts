@@ -1,10 +1,10 @@
+import { useKeybindings } from "../shortcuts/useKeybindings";
 import { listen } from "@/bridge/events";
 import { getCurrentWindow } from "@/bridge/window";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   audioFxSnapshot,
-  keybindingsGet,
   type AudioFxStatusEvent,
   type KeybindingsMap,
   ping,
@@ -36,18 +36,11 @@ export function useAppWiring(): {
   enterAgentMode: () => Promise<void>;
 } {
   const [coreError, setCoreError] = useState<string | null>(null);
-  // User shortcut overrides. Loaded once on mount; refreshed when the
-  // Settings → Keyboard panel writes (it calls back via the
-  // `onKeybindingsChanged` prop). The map is `Record<string, string[]>`
-  // on the wire; we widen-cast into `OverrideMap` since the frontend
-  // catalogue (`ACTION_DEFS`) is the validator. Unknown action ids in
-  // the file are silently ignored at dispatch time.
-  const [keybindings, setKeybindings] = useState<KeybindingsMap>({});
+  const [keybindings, setKeybindings] = useKeybindings();
   const agentMode = useAgentActivity(s => s.mode === "agent");
 
   useEffect(() => {
     ping().catch((e) => setCoreError(String(e)));
-    keybindingsGet().then(setKeybindings).catch(() => {});
   }, []);
 
   // App mounts once per opened project. The render catalog holds only this

@@ -1,3 +1,5 @@
+import { PANEL_KINDS, type PanelKind } from "../../shared/panelKinds";
+export { PANEL_KINDS, type PanelKind };
 import i18n from "../i18n";
 import { uiPixels } from '../settings/layoutTheme';
 import { UI_METRICS } from '../settings/uiMetrics';
@@ -8,25 +10,6 @@ import { UI_METRICS } from '../settings/uiMetrics';
  *  graph one-directional (adapter → workspaceLayout, never the reverse). */
 export const DOCK_COMPONENT_ID = "weftcut-panel";
 export const DOCK_TAB_COMPONENT_ID = "weftcut-tab";
-
-export const PANEL_KINDS = [
-  "media",
-  "transitions",
-  "preview",
-  "timeline",
-  "quick-actions",
-  "attribute",
-  "caption",
-  "marker",
-  "role-mixer",
-  "effect",
-  "playhead",
-  "agent",
-  "history",
-  "shots",
-] as const;
-
-export type PanelKind = (typeof PANEL_KINDS)[number];
 
 export interface PanelDefinition {
   kind: PanelKind;

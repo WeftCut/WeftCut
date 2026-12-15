@@ -10,12 +10,15 @@ import {
   type KeybindingsMap,
 } from "../ipc";
 import { ACTION_DEFS, ACTION_IDS, type ActionId } from "../shortcuts/defs";
+import { isMac } from "../platform";
+import { resolveBindings, chordOwner } from "../../shared/shortcutPolicy";
 import { bindingsEqual } from "../shortcuts/match";
 import {
   KeybindingCapture,
   bindingLabel,
 } from "./KeybindingCapture";
 import { Button } from "@/components/ui/button";
+import { AppInput } from "../components/AppInput";
 import { AppIcon } from "@/components/AppIcon";
 
 interface Props {
@@ -33,22 +36,8 @@ interface Props {
   onError: (message: string | null) => void;
 }
 
-/// Compute the effective binding for each action — defaults overlaid
-/// with user overrides. Missing override = use default. Empty-array
-/// override = explicitly unbound (no key fires).
-function resolveEffective(
-  overrides: KeybindingsMap,
-): Record<ActionId, string[]> {
-  const out = {} as Record<ActionId, string[]>;
-  for (const id of ACTION_IDS) {
-    const ovr = overrides[id];
-    out[id] = ovr ?? ACTION_DEFS[id].defaultKeys;
-  }
-  return out;
-}
-
 /// True if the action's effective bindings equal its defaults
-/// (in any order). Used to decide whether the per-row Reset button
+/// in display order. Used to decide whether the per-row Reset button
 /// should be visible.
 function isAtDefault(
   effective: Record<ActionId, string[]>,
@@ -61,27 +50,29 @@ function isAtDefault(
   return def.every((k, i) => bindingsEqual(k, cur[i]!));
 }
 
-/// Find which other action currently owns the given chord, if any.
-function findChordOwner(
-  effective: Record<ActionId, string[]>,
-  chord: string,
-  except: ActionId,
-): ActionId | null {
-  for (const id of ACTION_IDS) {
-    if (id === except) continue;
-    if (effective[id].some((k) => bindingsEqual(k, chord))) return id;
-  }
-  return null;
-}
-
 export function KeybindingPanel({
   keybindings,
   onChanged,
   onError,
 }: Props) {
   const { t } = useTranslation();
-  const effective = useMemo(() => resolveEffective(keybindings), [keybindings]);
-  const [capturing, setCapturing] = useState<ActionId | null>(null);
+  const effective = useMemo(() => resolveBindings(keybindings), [keybindings]);
+  const [capturing, setCapturing] = useState<ActionId | "search" | null>(null);
+  const [query, setQuery] = useState("");
+  const [filterKey, setFilterKey] = useState<string | null>(null);
+  const scope = (id: ActionId) => {
+    const def = ACTION_DEFS[id];
+    if (def.system) return t("keybindings.system");
+    if (def.widget) return t(`keybindings.${def.widget}`);
+    return def.scope?.map(panel => t(`dock_workspace.panels.${panel}`)).join(" / ") ?? t("keybindings.application");
+  };
+  const needle = query.trim().toLowerCase();
+  const visible = ACTION_IDS.filter(id => {
+    const keys = effective[id];
+    if (filterKey) return keys.some(key => bindingsEqual(key, filterKey));
+    return !needle || [t(ACTION_DEFS[id].labelKey), scope(id), ...keys, ...keys.map(bindingLabel)]
+      .some(text => text.toLowerCase().includes(needle));
+  });
 
   async function applyOverride(action: ActionId, keys: string[]) {
     try {
@@ -111,7 +102,7 @@ export function KeybindingPanel({
     // currently-bound chord on another action.
     const defaults = ACTION_DEFS[action].defaultKeys;
     for (const d of defaults) {
-      const owner = findChordOwner(effective, d, action);
+      const owner = chordOwner(effective, d, action, isMac);
       if (owner) {
         onError(
           t("keybindings.reset_blocked", {
@@ -169,6 +160,25 @@ export function KeybindingPanel({
   return (
     <div className="keybindings">
       <div className="keybindings-toolbar">
+        <AppInput
+          type="search"
+          clearable
+          value={query}
+          ariaLabel={t("keybindings.search")}
+          placeholder={t("keybindings.search")}
+          onValueChange={value => { setQuery(value); setFilterKey(null); }}
+        />
+        {capturing === "search" ? (
+          <KeybindingCapture
+            effective={effective}
+            onCancel={() => setCapturing(null)}
+            onCommit={key => { setQuery(bindingLabel(key)); setFilterKey(key); setCapturing(null); }}
+          />
+        ) : (
+          <Button size="sm" onClick={() => setCapturing("search")}>{t("keybindings.find_key")}</Button>
+        )}
+      </div>
+      <div className="keybindings-toolbar">
         <Button size="sm" onClick={onResetAll}>
           {t("keybindings.reset_all")}
         </Button>
@@ -179,14 +189,15 @@ export function KeybindingPanel({
           {t("keybindings.import")}
         </Button>
       </div>
+      {visible.length === 0 && <p className="settings-blurb">{t("keybindings.empty")}</p>}
       <table className="keybindings-table">
         <tbody>
-          {ACTION_IDS.map((id) => {
+          {visible.map((id) => {
             const def = ACTION_DEFS[id];
             const chords = effective[id];
             const atDefault = isAtDefault(effective, id);
             return (
-              <tr key={id} className="keybindings-row">
+              <tr key={id} className="keybindings-row" data-action={id}>
                 <td className="keybindings-label">
                   {t(def.labelKey)}
                   {/* The dispatch rule, for the actions whose label can only
@@ -195,6 +206,7 @@ export function KeybindingPanel({
                     <div className="keybindings-hint">{t(def.hintKey)}</div>
                   )}
                 </td>
+                <td className="keybindings-scope">{scope(id)}</td>
                 <td className="keybindings-chords">
                   {chords.length === 0 && (
                     <span className="keybindings-empty">
@@ -223,11 +235,6 @@ export function KeybindingPanel({
                       ownerId={id}
                       onCommit={(binding) => onAddCommitted(id, binding)}
                       onCancel={() => setCapturing(null)}
-                      onActiveChange={() => {
-                        // No-op: the capture chip wins by listening
-                        // with `capture: true` + stopPropagation,
-                        // not by toggling a global suspend flag.
-                      }}
                     />
                   ) : (
                     <button

@@ -186,14 +186,6 @@ export type ScreenRecordingStopRequest = "shortcut" | "control";
 /** What stopped a recording: main's two, the File menu or palette command, or the work pill's Stop. */
 export type ScreenRecordingStopSource = ScreenRecordingStopRequest | "command" | "work-pill";
 
-/**
- * Stops the recording from any application. No function key: on a Mac laptop
- * F-keys are media keys unless Fn is held, and remote desktops drop them.
- * Not Ctrl+Shift+R either: while a recording runs the chord is taken from
- * every application, and that one is the browsers' hard reload.
- */
-export const SCREEN_RECORDING_STOP_SHORTCUT = 'CommandOrControl+Alt+R';
-
 /** Bits per pixel per frame for each quality. */
 export const SCREEN_RECORDING_BITS_PER_PIXEL: Record<ScreenRecordingQuality, number> = {
   low: 0.05,

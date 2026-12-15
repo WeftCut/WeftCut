@@ -2,12 +2,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { ACTION_DEFS, type ActionId } from "./defs";
 import {
   isChord,
+  isCompositionKey,
   isEditableTarget,
   isInTransientWidget,
   matchEvent,
   parseBinding,
   type ParsedBinding,
 } from "./match";
+import { emit } from "../bridge/events";
 import { logEmit } from "../ipc";
 import { SLOW_OP_MS } from "../../shared/tuning";
 import { describeRefusal } from "../errors/tryMutate";
@@ -29,11 +31,11 @@ export type OverrideMap = Partial<Record<ActionId, string[]>>;
 
 interface ResolvedEntry {
   id: ActionId;
+  chord: string;
   parsed: ParsedBinding;
   fireWhenEditing: boolean;
   repeatable: boolean;
   captureGlobal: boolean;
-  suppressInTransientWidget: boolean;
   /// `null` ⇒ global. See `ActionDef.scope`.
   scope: readonly PanelKind[] | null;
 }
@@ -42,6 +44,7 @@ function resolveEntries(overrides: OverrideMap): ResolvedEntry[] {
   const out: ResolvedEntry[] = [];
   for (const id of Object.keys(ACTION_DEFS) as ActionId[]) {
     const def = ACTION_DEFS[id];
+    if (def.system || def.widget) continue;
     const keys = overrides[id] ?? def.defaultKeys;
     for (const k of keys) {
       try {
@@ -50,12 +53,12 @@ function resolveEntries(overrides: OverrideMap): ResolvedEntry[] {
         out.push({
           id,
           parsed,
+          chord: k,
           // Default: chords fire while editing, bare keys don't. The
           // per-action override (rare) wins when present.
           fireWhenEditing: def.fireWhenEditing ?? chord,
           repeatable: def.repeatable ?? false,
           captureGlobal: def.captureGlobal ?? false,
-          suppressInTransientWidget: def.suppressInTransientWidget ?? false,
           scope: def.scope ?? null,
         });
       } catch (e) {
@@ -70,7 +73,10 @@ function resolveEntries(overrides: OverrideMap): ResolvedEntry[] {
 }
 
 interface UseShortcutsOptions {
-  handlers: HandlerMap;
+  handlers?: HandlerMap;
+  receive?: boolean;
+  forward?: boolean;
+  lookup?: (id: ActionId) => Handler | undefined;
   /// Per-user remappings, loaded from the backend. Missing entries fall
   /// back to `ACTION_DEFS[id].defaultKeys`. Pass a stable identity
   /// (state / memoized) so the listener doesn't churn each render.
@@ -83,8 +89,8 @@ interface UseShortcutsOptions {
 
 const EMPTY_OVERRIDES: OverrideMap = {};
 
-/// True while a modal renderer surface owns the keyboard and EVERY app action
-/// must stay dead — today the color-pick session, whose overlay owns Esc/S.
+/// AppDialog stays mounted exactly while open. Focus can fall back to the
+/// document between controls, even while the modal still owns the keyboard.
 ///
 /// Shared with the macOS native menu (`menu/nativeMenu.ts`) because the two
 /// entry points fail differently: the dispatcher below stands down by returning
@@ -95,51 +101,43 @@ const EMPTY_OVERRIDES: OverrideMap = {};
 export function appActionsSuspended(): boolean {
   return usePickSessionStore.getState().session !== null ||
     (typeof document !== "undefined" &&
-      document.activeElement?.closest("[data-inline-text-editor]") != null);
+      (document.getElementsByClassName("app-dialog").length > 0 ||
+       isInTransientWidget(document.activeElement) ||
+       document.activeElement?.closest("[data-inline-text-editor],.kbd-capture") != null));
 }
 
-/// Mounts a `window` keydown listener that dispatches to the handlers
-/// passed in. Handler identities are read through a ref each event so
-/// React's render churn doesn't force the listener to reattach.
-///
-/// **Multiple instances are supported** as long as their handler maps
-/// are disjoint (no two instances both define `handlers[id]` for the
-/// same `id`). In v1 the App-level call covers global actions; the
-/// Timeline call covers `toggleLinkSelected`
-/// (link ops are Timeline-scoped even though Layer selection is global).
-/// Each instance's dispatcher short-circuits on the first matched
-/// entry; entries without a handler don't preventDefault, so the
-/// other instance's matching handler can still fire.
-///
-/// Dispatch rules: always `preventDefault` + `stopPropagation` on a matched
-/// event; `repeatable` / `fireWhenEditing` semantics live on `ActionDef`.
-/// A consumed keydown also consumes its paired keyup — down and up belong
-/// to one consumer (Base UI's non-native controls activate on keyup).
-///
-/// Two phases:
-/// - `captureGlobal` actions dispatch in the **capture** phase (on `window`,
-///   so they run before any focused control's own keydown), yielding when
-///   focus is inside an open transient widget
-///   (`TRANSIENT_WIDGET_SELECTOR`).
-/// - Every other action dispatches in the **bubble** phase, which keeps
-///   deeper capture-phase listeners (e.g. the Timeline's selected-keyframe
-///   Delete) ahead of the app-level handler.
+/// One dispatcher per window. Transport gets capture priority over focused
+/// buttons. Editing and transient surfaces keep ownership in both phases.
 export function useShortcuts({
   handlers,
+  receive = false,
+  forward = false,
+  lookup,
   overrides = EMPTY_OVERRIDES,
   disabled,
 }: UseShortcutsOptions): void {
-  const handlersRef = useRef<HandlerMap>(handlers);
+  const handlersRef = useRef({ handlers, lookup });
   const disabledRef = useRef<boolean>(!!disabled);
 
   useLayoutEffect(() => {
-    handlersRef.current = handlers;
+    handlersRef.current = { handlers, lookup };
     disabledRef.current = !!disabled;
-  }, [handlers, disabled]);
+  }, [handlers, lookup, disabled]);
 
   const entries = useMemo(() => resolveEntries(overrides), [overrides]);
 
   useEffect(() => {
+    const handler = (id: ActionId) => {
+      const { lookup, handlers } = handlersRef.current;
+      return lookup ? lookup(id) : handlers?.[id];
+    };
+    const dispose = receive ? window.api?.on?.("shortcuts:run", (payload) => {
+      if (disabledRef.current || appActionsSuspended()) return;
+      const { id, chord } = payload as { id: ActionId; chord: string };
+      if (!entries.some(entry => entry.id === id && !entry.scope && entry.chord === chord)) return;
+      const fn = handler(id);
+      if (fn) runWithLogging(id, fn);
+    }) : undefined;
     const captureEntries = entries.filter((e) => e.captureGlobal);
     const bubbleEntries = entries.filter((e) => !e.captureGlobal);
 
@@ -155,7 +153,7 @@ export function useShortcuts({
     const codeOf = (e: KeyboardEvent) => e.code || `key:${e.key.toLowerCase()}`;
 
     function dispatch(e: KeyboardEvent, candidates: ResolvedEntry[]): void {
-      if (disabledRef.current) return;
+      if (disabledRef.current || e.defaultPrevented || isCompositionKey(e)) return;
       // Color-pick session = modal: the overlay owns the keyboard (Esc/S); every
       // app shortcut — including captureGlobal ones registered before the
       // overlay's listener — must stay dead until the session settles.
@@ -164,21 +162,16 @@ export function useShortcuts({
       const inWidget = isInTransientWidget(e.target);
       const region = activeRegion();
       for (const entry of candidates) {
+        if (entry.scope && (region === null || !entry.scope.includes(region))) continue;
         if (!matchEvent(entry.parsed, e)) continue;
         // Yield to the focused context: text editors (unless the action opts
         // into firing while editing) and open transient widgets that own the
         // key. Returning without `preventDefault` lets the widget handle it.
         if (editing && !entry.fireWhenEditing) return;
-        if ((entry.captureGlobal || entry.suppressInTransientWidget) && inWidget) return;
-        // Panel scope (ADR 0041). Strict: a scoped action is dead unless its
-        // own panel owns the keyboard. Yields WITHOUT `preventDefault` like
-        // every other stand-down above, so the key stays available to whatever
-        // does own the focused region.
-        if (entry.scope && (region === null || !entry.scope.includes(region))) {
-          return;
-        }
-        const fn = handlersRef.current[entry.id];
-        if (!fn) return;
+        if (inWidget) return;
+        if (forward && entry.scope) return;
+        const fn = forward ? undefined : handler(entry.id);
+        if (!forward && !fn) return;
         e.preventDefault();
         e.stopPropagation();
         consumedCodes.add(codeOf(e));
@@ -188,12 +181,17 @@ export function useShortcuts({
         // then click on keyup) — toggling the control on top of the action
         // that consumed the first press.
         if (e.repeat && !entry.repeatable) return;
-        runWithLogging(entry.id, fn);
+        if (fn) runWithLogging(entry.id, fn);
+        else void emit("shortcuts:run", { id: entry.id, chord: entry.chord });
         return;
       }
     }
 
-    const onKeyCapture = (e: KeyboardEvent) => dispatch(e, captureEntries);
+    const onKeyCapture = (e: KeyboardEvent) => {
+      // LANDMINE: AppKit can omit the main keyup while Command is down.
+      if (!e.repeat) consumedCodes.delete(codeOf(e));
+      dispatch(e, captureEntries);
+    };
     const onKey = (e: KeyboardEvent) => dispatch(e, bubbleEntries);
     const onKeyUpCapture = (e: KeyboardEvent) => {
       if (consumedCodes.delete(codeOf(e))) {
@@ -209,12 +207,13 @@ export function useShortcuts({
     window.addEventListener("keyup", onKeyUpCapture, true);
     window.addEventListener("blur", onWindowBlur);
     return () => {
+      dispose?.();
       window.removeEventListener("keydown", onKeyCapture, true);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKeyUpCapture, true);
       window.removeEventListener("blur", onWindowBlur);
     };
-  }, [entries]);
+  }, [entries, forward, receive]);
 }
 
 /// ActionId flavor of `runCommandWithLogging`: label resolved from the

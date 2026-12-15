@@ -640,6 +640,17 @@
 
 
 
+.keybindings-scope {
+  color: var(--muted-foreground);
+  font-size: var(--font-size-caption);
+  width: 16%;
+}
+
+.keybindings-toolbar > :first-child:has(input) {
+  flex: 1;
+  min-width: 0;
+}
+
 .keybindings-table {
   width: 100%;
   border-collapse: collapse;

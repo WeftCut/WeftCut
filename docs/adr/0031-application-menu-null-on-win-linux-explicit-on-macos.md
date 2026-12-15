@@ -8,8 +8,9 @@ Date: 2026-07-15
 
 ## Context
 
-Every shortcut is dispatched in the renderer by `useShortcuts` from the
-`shortcuts/defs.ts` catalogue, with user rebinds in `keybindings.json`. Without
+The renderer handles application and context shortcuts from the
+`shared/shortcutDefs.ts` catalogue, with user rebinds in `keybindings.json`.
+Only commands that must work outside the app need OS registration. Without
 `Menu.setApplicationMenu`, Electron installs a default menu that ships Reload
 (discarding unsaved timeline state) and DevTools to end users, maps Cmd+W to
 window close (the app's `Mod+W` is `closeProject`) and Cmd+Z to DOM text undo.
@@ -34,6 +35,8 @@ Measured on Electron 42 ([electron-chromium-behavior.md](../notes/electron-chrom
   only — never `role: 'viewMenu'`), `windowMenu`, and a File projection. The
   in-app `AppMenuBar` stays the primary command surface on every platform (it
   also renders in fullscreen, where the system bar hides).
+- Keep Chromium page-zoom roles out of the menu. Cancelling their chords in
+  `before-input-event` would also block timeline zoom and shortcut capture.
 - The renderer pushes a `MenuProjection` (`src/shared/menu.ts`) with resolved
   labels and effective accelerators on mount, locale switch and rebind; native
   items dispatch back over `menu:action`. Main owns only the structure.

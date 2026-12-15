@@ -42,6 +42,7 @@ vi.mock("../ipc", async (importActual) => ({
   logEmit: vi.fn(() => Promise.resolve()),
 }));
 
+import { ShortcutBindingsProvider } from "../shortcuts/bindings-context";
 import { logEmit } from "../ipc";
 import { registerCommandProvider, type CommandDef } from "../commands/registry";
 import { ViewMenu, type ViewMenuWorkspaces } from "./ViewMenu";
@@ -252,9 +253,19 @@ describe("ViewMenu track display", () => {
   );
 });
 
-// The marker toggle sits with the other timeline view preferences, and is the
-// one item here that carries no accelerator.
 describe("ViewMenu marker display", () => {
+  it("shows a custom key for the marker toggle", async () => {
+    render(
+      <ShortcutBindingsProvider overrides={{ toggleMarkersVisible: ["F3"] }}>
+        <ViewMenu workspaceController={controller()} workspaceProfiles={null}
+          workspaceSnapshot={EMPTY_DOCK_WORKSPACE_SNAPSHOT} />
+      </ShortcutBindingsProvider>,
+    );
+    openView();
+    const row = (await screen.findByText("Timeline markers")).closest('[role="menuitem"]');
+    expect(row?.querySelector(".app-menu-item-accelerator")?.textContent).toBe("F3");
+  });
+
   const renderMenu = () =>
     render(
       <ViewMenu

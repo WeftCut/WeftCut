@@ -1,10 +1,10 @@
+import { useKeybindings } from "../shortcuts/useKeybindings";
 import { open as openDialog } from "@/bridge/dialog";
 import { documentDir } from "@/bridge/path";
 import type { TFunction } from "i18next";
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -49,13 +49,11 @@ import {
   XIcon,
 } from "lucide-react";
 import {
-  keybindingsGet,
   projectNewWorkspace,
   projectOpen,
   recentsLastNewProjectParent,
   recentsList,
   recentsRemove,
-  type KeybindingsMap,
   type PackJobProgress,
   type RecentEntry,
 } from "../ipc";
@@ -94,28 +92,13 @@ export function StartupScreen({ onWorkspaceReady }: Props) {
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
-  const [keybindings, setKeybindings] = useState<KeybindingsMap>({});
+  const [keybindings, setKeybindings] = useKeybindings();
   const [recentsExpanded, setRecentsExpanded] = useState(readRecentsExpanded);
   const toggleRecentsExpanded = useCallback(() => {
     const next = !recentsExpanded;
     setRecentsExpanded(next);
     writeRecentsExpanded(next);
   }, [recentsExpanded]);
-
-  // Settings is the only catalogued action this screen can run — there is no
-  // project yet to save or export — so it is the only one it dispatches and the
-  // only one it projects into the macOS App menu (the editor projects File as
-  // well). Both, because Cmd+, must work before any project exists: the
-  // dispatcher serves every platform, the menu adds the Mac convention.
-  // `keybindings` is a Record<string, string[]> from main; the cast narrows it
-  // to the catalogue's ids, exactly as App.tsx does.
-  const settingsHandlers = useMemo<HandlerMap>(
-    () => ({ openSettings: () => setSettingsOpen(true) }),
-    [],
-  );
-  const settingsOverrides = keybindings as OverrideMap;
-  useShortcuts({ handlers: settingsHandlers, overrides: settingsOverrides });
-  useNativeMenu({ handlers: settingsHandlers, overrides: settingsOverrides });
 
   // A first-launch user on a foreign locale needs a way to switch *before*
   // they can read any of the buttons. Mirrors the editor's header toggle.
@@ -142,24 +125,8 @@ export function StartupScreen({ onWorkspaceReady }: Props) {
     void refreshRecents();
   }, [refreshRecents]);
 
-  // Effective bindings are needed before the Settings dialog is ever opened:
-  // this screen dispatches Cmd+, itself and projects that chord into the macOS
-  // App menu. Reading them only alongside the dialog (below) would show — and
-  // on macOS bind — the catalogue default to a user who had rebound it.
   useEffect(() => {
-    keybindingsGet()
-      .then(setKeybindings)
-      .catch(() => {});
-  }, []);
-
-  // App preferences are wired at the renderer root. Load dialog-only services
-  // here and refresh shortcuts in case another window changed them.
-  useEffect(() => {
-    if (!settingsOpen) return;
-    void wireDecodeComponent();
-    keybindingsGet()
-      .then(setKeybindings)
-      .catch(() => {});
+    if (settingsOpen) void wireDecodeComponent();
   }, [settingsOpen]);
 
   const runProtected = useCallback(
@@ -220,6 +187,14 @@ export function StartupScreen({ onWorkspaceReady }: Props) {
     : busy && endedRun !== null && ranToEnd(endedRun)
       ? { job: endedRun, opening: true }
       : null;
+
+  const handlers: HandlerMap = {
+    openSettings: () => setSettingsOpen(true),
+    ...(!busy && !openWork && { openProject: openPicked }),
+  };
+  const overrides = keybindings as OverrideMap;
+  useShortcuts({ receive: true, handlers, overrides });
+  useNativeMenu({ handlers, overrides });
 
   const openRecent = useCallback(
     async (entry: RecentEntry) => {

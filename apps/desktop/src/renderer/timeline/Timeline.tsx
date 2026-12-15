@@ -27,7 +27,6 @@ import {
   updateParamTracksMulti,
   updateTransition,
   type LinkSummary,
-  type KeybindingsMap,
   type LayerSummary,
   type MediaSummary,
   type TrackSummary,
@@ -46,10 +45,9 @@ import {
   useTailSnapEnabled,
   useTailSnapStrengthPx,
 } from "../settings/appSettingsStore";
-import { useShortcuts, type OverrideMap } from "../shortcuts/useShortcuts";
 import { ACTION_DEFS } from "../shortcuts/defs";
 import { useCommandProvider } from "../commands/registry";
-import { exportReviewCommands, exportReviewShortcuts } from "../commands/exportReview";
+import { exportReviewCommands } from "../commands/exportReview";
 import {
   NUDGE_MS,
   NUDGE_SAMPLE,
@@ -204,10 +202,6 @@ import {
   type KeyframeEntriesCommit,
 } from "./keyframeBatch";
 import { resolveAccelerator } from "../shortcuts/match";
-import {
-  subSelectionDeleteKey,
-  subSelectionDeleteYields,
-} from "./subSelectionDelete";
 import { useEffectiveBindings } from "../shortcuts/bindings-context";
 import { logMutationFailure } from "../errors/tryMutate";
 import {
@@ -246,10 +240,6 @@ interface TimelineProps {
   /// different track, presses Esc, or the Playhead Panel dispatches a new
   /// reveal.
   revealedTrackId?: string | null;
-  /// User-overridden keybindings, threaded through from App for the
-  /// timeline-scoped `toggleLinkSelected` action. Missing entries fall back
-  /// to `ACTION_DEFS` defaults.
-  keybindings: KeybindingsMap;
   /// Composition fps for frame-grid snapping of seek / drag / scrub
   /// targets. UI snaps eagerly so the ghost matches the actor's
   /// commit-side snap; actor remains the authoritative enforcement.
@@ -292,7 +282,6 @@ export const Timeline = memo(function Timeline({
   transitions = EMPTY_TRANSITIONS,
   durationUs,
   revealedTrackId,
-  keybindings,
   fpsNum,
   fpsDen,
   bladeMode,
@@ -365,6 +354,7 @@ export const Timeline = memo(function Timeline({
     toggleExpanded,
     viewportWidthPx,
     zoomBySteps,
+    zoomToFit,
   } = useTimelineView({ compositionId, rootRef, eventRef: shellRef, tracks, durationUs });
 
   // Publish this Panel's surface so a clip drag that wanders out of it can name
@@ -645,18 +635,11 @@ export const Timeline = memo(function Timeline({
     onMutatedRef.current = onMutated;
   }, [selectedLayerIds, linkByLayerId, links, onMutated]);
 
-  const shortcutOverrides = useMemo<OverrideMap>(
-    () => keybindings as OverrideMap,
-    [keybindings],
-  );
-  // Every handler below is named so the search-palette command provider can
-  // reference the exact same function objects the shortcut dispatcher uses.
-
   /// Select All over the RENDERED tracks, not the project's (`selectAllLayers`
   /// carries the why). `visibleSnapTracks` is already the display-filtered,
   /// reveal-aware list the lanes are drawn from, so the selection this builds is
   /// exactly what the user can see. Closes over the latest render rather than a
-  /// ref: `useShortcuts` re-reads its handler map every render, and the rendered
+  /// ref: the provider reads the latest handler every render, and the rendered
   /// track list is a prop-derived memo, so there is no chord-dispatch staleness
   /// to dodge here. Deselect All takes no input at all, so the module function
   /// IS the handler.
@@ -805,16 +788,7 @@ export const Timeline = memo(function Timeline({
     [compositionId, zoomBySteps],
   );
 
-  // `useShortcuts` binds one `window` listener per instance, so N mounted
-  // timeline Panels are N listeners that all pass the same
-  // `scope: "timeline"` test — the region name is a kind, and every timeline
-  // Panel is that kind. Unscoped, the handlers below would each run once per
-  // open Panel: both timelines would zoom, and `toggleLinkSelected` would fire
-  // twice and undo itself. Only the Panel holding the keyboard answers, which
-  // is what ADR 0041's `scope` means once a kind instantiates (ADR 0053).
-  //
-  // `disabled` is read at dispatch time, so this gate costs a re-render per
-  // focus change — a user gesture — and nothing per keystroke.
+  // Only the focused instance contributes commands to the window (ADR 0053).
   const focusedCompositionId = useFocusedCompositionId();
   const rootCompositionId = useProjectStore((s) => s.summary?.root_id ?? null);
   // The unbound row the Dock builds before a summary names a root shows the
@@ -823,30 +797,6 @@ export const Timeline = memo(function Timeline({
     (compositionId ?? rootCompositionId) ===
     (focusedCompositionId ?? rootCompositionId);
 
-  useShortcuts({
-    disabled: !isFocusedTimeline,
-    overrides: shortcutOverrides,
-    handlers: exportReviewShortcuts({
-      selectAll: handleSelectAll,
-      deselectAll,
-      toggleLinkSelected: handleToggleLinkSelected,
-      nudgeBack: handleNudgeBack,
-      nudgeForward: handleNudgeForward,
-      nudgeLargeBack: handleNudgeLargeBack,
-      nudgeLargeForward: handleNudgeLargeForward,
-      resyncAudioToVideo: handleResyncAudioToVideo,
-      zoomTimelineIn: handleZoomTimelineIn,
-      zoomTimelineOut: handleZoomTimelineOut,
-    }, editingLocked),
-  });
-
-  // Gated on the same predicate as the shortcuts above, for the ADR 0053 reason
-  // stated there and one more that is specific to the registry: these ten ids
-  // are one namespace, so two open timeline Panels hand `listCommands()` the
-  // same ten twice. It keeps whichever Panel mounted FIRST, which is not
-  // necessarily the one holding the keyboard — so ungated, the palette's
-  // Select All and Ctrl+A would act on DIFFERENT timelines, and every lookup
-  // would log the collision (25 of them per Quick Actions strip render).
   useCommandProvider(() => exportReviewCommands([
     // Timeline's provider rather than App's catalogue, which is also why neither
     // appears in the Edit menu: a menu-bar row backed by this provider would
@@ -858,7 +808,7 @@ export const Timeline = memo(function Timeline({
       id: "selectAll",
       actionId: "selectAll",
       labelKey: ACTION_DEFS.selectAll.labelKey,
-      enabled: canSelectAll,
+      enabled: () => canSelectAll(visibleSnapTracks),
       run: handleSelectAll,
     },
     {
@@ -909,6 +859,12 @@ export const Timeline = memo(function Timeline({
       actionId: "resyncAudioToVideo",
       labelKey: ACTION_DEFS.resyncAudioToVideo.labelKey,
       run: handleResyncAudioToVideo,
+    },
+    {
+      id: "zoomTimelineFit",
+      actionId: "zoomTimelineFit",
+      labelKey: ACTION_DEFS.zoomTimelineFit.labelKey,
+      run: zoomToFit,
     },
     {
       id: "zoomTimelineIn",
@@ -1267,34 +1223,6 @@ export const Timeline = memo(function Timeline({
     },
     [onMutated],
   );
-
-  // Delete/Backspace removes the selected transition chip, and `Shift` with
-  // either does the same — a ripple has no span to close over a chip, so the
-  // stronger key degrades to this one (`subSelectionDeleteKey`). Capture phase +
-  // stopImmediatePropagation preempts the app-level `deleteSelected` and
-  // `rippleDeleteSelected`, which know nothing about chips; armed only while a
-  // chip is selected, and never while typing in a field or while another panel
-  // owns the keyboard (`subSelectionDeleteYields`).
-  useEffect(() => {
-    if (selectedTransitionId === null) return;
-    const onKey = (ev: KeyboardEvent) => {
-      if (!subSelectionDeleteKey(ev)) return;
-      if (subSelectionDeleteYields(ev.target)) return;
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
-      void (async () => {
-        try {
-          await removeTransition(selectedTransitionId);
-          clearTransitionSelection();
-          await onMutatedRef.current();
-        } catch (err) {
-          logMutationFailure(err, "Remove transition");
-        }
-      })();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [selectedTransitionId]);
 
   const onCommitLabel = useCallback(
     async (layerId: string, label: string) => {

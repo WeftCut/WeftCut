@@ -1,6 +1,6 @@
 // Electron-free keyboard/menu policy, kept pure so the rules are verifiable
 // without launching a BrowserWindow. Owns the `before-input-event` predicates
-// (which keys are Chromium page-zoom accelerators, which developer affordance a
+// (which developer affordance a
 // key maps to) and the platform decision for clearing the native application
 // menu. See ADR 0031.
 export interface KeyInput {
@@ -11,21 +11,6 @@ export interface KeyInput {
   meta: boolean
   alt: boolean
   shift: boolean
-}
-
-const PAGE_ZOOM_CODES = new Set([
-  'Minus',
-  'Equal',
-  'Digit0',
-  'NumpadSubtract',
-  'NumpadAdd',
-  'Numpad0',
-])
-
-export function isPageZoomShortcut(input: KeyInput): boolean {
-  if (input.type !== 'keyDown' || input.alt || (!input.control && !input.meta)) return false
-
-  return PAGE_ZOOM_CODES.has(input.code) || ['-', '+', '=', '0'].includes(input.key)
 }
 
 export type DevKeyAction = 'reload' | 'forceReload' | 'toggleDevTools' | 'toggleFullscreen'
@@ -39,8 +24,7 @@ function isKey(input: KeyInput, code: string, keys: readonly string[]): boolean 
 
 // Maps a key to the developer affordance it triggers, or null for none. Gated on
 // `isDev` so a production build leaves every key inert here (Chromium keeps its
-// own behavior). Page-zoom chords always return null — isPageZoomShortcut owns
-// them on this same seam. Fullscreen is F11 (the Windows/Linux convention).
+// own behavior). Fullscreen is F11.
 export function matchDevKeyAction(input: KeyInput, isDev: boolean): DevKeyAction | null {
   if (!isDev || input.type !== 'keyDown') return null
 

@@ -1,3 +1,5 @@
+import { useWidgetShortcut, useEffectiveBindings } from "../shortcuts/bindings-context";
+import { resolveAccelerator } from "../shortcuts/match";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowDown, Check, CheckCheck, ChevronDown, ChevronRight, Mail, MailCheck, Plus, RotateCcw, SquareArrowOutUpRight, X } from 'lucide-react'
@@ -52,6 +54,8 @@ function Message({ author, body, client, seen, grouped }: Pick<TackReply, 'autho
  *  A refused send keeps the draft. */
 function ReplyBox({ id, onSent, leadingAction }: { id: string; onSent: () => void; leadingAction?: ReactNode }) {
   const { t } = useTranslation()
+  const replyKey = useWidgetShortcut("replyToTack")
+  const binding = useEffectiveBindings("replyToTack")
   const text = useAgentActivity(s => s.tackDrafts[id] ?? '')
   const setDraft = useAgentActivity(s => s.setTackDraft)
   const [sending, setSending] = useState(false)
@@ -68,8 +72,8 @@ function ReplyBox({ id, onSent, leadingAction }: { id: string; onSent: () => voi
   }
   return <div className="agent-tack-reply">
     <textarea className="app-input" data-testid="tack-reply-text" rows={2} value={text} maxLength={TACK_BODY_LIMIT}
-      placeholder={t('tacks.reply_placeholder')} aria-label={t('tacks.reply')} onChange={e => setDraft(id, e.target.value)}
-      onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send() } }} />
+      placeholder={binding ? t('tacks.reply_placeholder', { keys: resolveAccelerator(binding) }) : t('tacks.reply')} aria-label={t('tacks.reply')} onChange={e => setDraft(id, e.target.value)}
+      onKeyDown={e => { if (replyKey(e.nativeEvent)) { e.preventDefault(); void send() } }} />
     <div className="agent-tack-reply-actions">
       {leadingAction}
       <button type="button" className="agent-tack-reply-send" disabled={!canSend} onClick={() => void send()}>{t('tacks.reply_send')}</button>

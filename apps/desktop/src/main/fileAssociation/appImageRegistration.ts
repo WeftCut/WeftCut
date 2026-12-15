@@ -5,6 +5,7 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import type { App } from 'electron'
 import { nodeAtomicWriteIo, writeFileAtomic } from '../atomicWrite.js'
 import { OWNED_FILE_TYPES, type OwnedFileType } from './fileTypes.js'
 
@@ -119,13 +120,22 @@ const nodeIo: AppImageRegistrationIo = {
   }),
 }
 
-/** Registers the AppImage this process runs from (`$APPIMAGE`); null when it
- *  runs from none. The icon is copied out of the AppImage's mount (`$APPDIR`),
- *  which is gone once the app exits, into `userDataDir`. */
-export function registerRunningAppImage(env: NodeJS.ProcessEnv, home: string, userDataDir: string): Promise<boolean> | null {
+/** Electron identifies the app to the Wayland portal before ready. The
+ *  desktop file must already exist on first launch. Only the cache refresh
+ *  may run asynchronously. */
+export function configureLinuxDesktop(
+  app: Pick<App, 'getPath' | 'setDesktopName'>, env: NodeJS.ProcessEnv, io: AppImageRegistrationIo = nodeIo,
+): Promise<boolean> | null {
   const appImage = env.APPIMAGE
-  if (!appImage || !path.posix.isAbsolute(appImage)) return null
-  return registerAppImageFileTypes({ appImage, dataHome: xdgDataHome(env, home), icon: copyIcon(env.APPDIR, userDataDir) }, nodeIo)
+  if (!appImage || !path.posix.isAbsolute(appImage)) {
+    app.setDesktopName('WeftCut.desktop')
+    return null
+  }
+  const refresh = registerAppImageFileTypes({
+    appImage, dataHome: xdgDataHome(env, app.getPath('home')), icon: copyIcon(env.APPDIR, app.getPath('userData')),
+  }, io)
+  app.setDesktopName(APPIMAGE_DESKTOP_FILE)
+  return refresh
 }
 
 function copyIcon(appDir: string | undefined, userDataDir: string): string | null {
@@ -133,6 +143,7 @@ function copyIcon(appDir: string | undefined, userDataDir: string): string | nul
   try {
     const bytes = fs.readFileSync(path.posix.join(appDir, '.DirIcon'))
     const icon = path.posix.join(userDataDir, 'appimage-icon.png')
+    fs.mkdirSync(userDataDir, { recursive: true })
     if (!(fs.existsSync(icon) && fs.readFileSync(icon).equals(bytes))) fs.writeFileSync(icon, bytes)
     return icon
   } catch {

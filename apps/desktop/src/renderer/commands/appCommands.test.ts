@@ -110,7 +110,7 @@ describe("buildAppCommands", () => {
     // would report "showing" forever.
     const defs = buildAppCommands(handlers, menu, flags);
     const markers = defs.find((d) => d.id === "toggleMarkersVisible")!;
-    expect(markers.actionId).toBeUndefined();
+    expect(markers.actionId).toBe("toggleMarkersVisible");
     expect(markers.checked!()).toBe(true);
     try {
       useAppSettingsStore.setState((s) => ({
@@ -153,7 +153,7 @@ describe("buildAppCommands", () => {
       const snap = buildAppCommands(handlers, menu, flags).find(
         (d) => d.id === "toggleTailSnap",
       )!;
-      expect(snap.actionId).toBeUndefined();
+      expect(snap.actionId).toBe("toggleTailSnap");
       expect(snap.checked!()).toBe(true);
       try {
         useAppSettingsStore.setState((s) => ({

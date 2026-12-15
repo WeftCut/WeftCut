@@ -51,10 +51,11 @@ keystroke).
   link toggles and the `Alt+Arrow` nudges (one key moves keyframes or slips
   audio, and the keyframe subject is a timeline sub-selection);
   `resyncAudioToVideo` stays global.
-- The remaining capture-phase Delete preemptor (the selected transition chip)
-  must reproduce the dispatcher's stand-down rules; it shares
-  `subSelectionDeleteYields` (`timeline/subSelectionDelete.ts`). Keyframe
-  precedence lives inside `deleteSelected`.
+- A chord can serve several commands only when the commands have disjoint
+  focus contexts. The active Panel or focused editor then identifies a single
+  owner. Application and system shortcuts overlap every context.
+- Both deletion commands read the selection at dispatch. A transition or
+  keyframe selection takes the configured key and has no span to ripple.
 - `focus/focusRegion.ts` must not import `panelRegistry` (it pulls in i18n and
   breaks suites that partially mock `react-i18next`).
 
@@ -69,6 +70,6 @@ keystroke).
 - Dockview's `activePanel` (tab activation) and `activeRegion` (keyboard owner)
   stay independent; coupling them would let a tab click steal a field mid-edit.
 - Dragging a native scrollbar releases (and commits) a field; wheel does not.
-- Gates: `focus/useFocusRegions.test.tsx`, `timeline/subSelectionDelete.test.ts`,
+- Gates: `focus/useFocusRegions.test.tsx`, `timeline/TransitionUi.test.tsx`,
   `shortcuts/useShortcuts.test.tsx`, `e2e/electron/focus-regions.spec.ts` (real
   click and cancelled `pointerdown`, which jsdom cannot model).

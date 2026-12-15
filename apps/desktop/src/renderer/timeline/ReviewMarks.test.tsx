@@ -65,7 +65,7 @@ const view: ReviewView = {
 
 function renderTimeline() {
   return render(
-    <Timeline compositionId={null} tracks={[track, other]} links={[]} transitions={[]} durationUs={10 * S} keybindings={{}}
+    <Timeline compositionId={null} tracks={[track, other]} links={[]} transitions={[]} durationUs={10 * S}
       fpsNum={30} fpsDen={1} bladeMode={false} media={[]} readinessOf={() => ({ ready: true })}
       onExitBlade={vi.fn()} onSeek={vi.fn()} onMutated={vi.fn().mockResolvedValue(undefined)} />,
   );
@@ -269,7 +269,7 @@ describe("Review focus on the editor timeline", () => {
     // A ripple closed up over it: a current clip occupies its baseline place.
     const covered = { ...other, layers: [clip("closed-up", 3 * S, 4 * S)] };
     const { container } = render(
-      <Timeline compositionId={null} tracks={[track, covered]} links={[]} transitions={[]} durationUs={10 * S} keybindings={{}}
+      <Timeline compositionId={null} tracks={[track, covered]} links={[]} transitions={[]} durationUs={10 * S}
         fpsNum={30} fpsDen={1} bladeMode={false} media={[]} readinessOf={() => ({ ready: true })}
         onExitBlade={vi.fn()} onSeek={vi.fn()} onMutated={vi.fn().mockResolvedValue(undefined)} />,
     );
@@ -431,7 +431,7 @@ describe("Changed ranges on the ruler", () => {
   it("a press on a range scrubs as the bare ruler does and focuses nothing; a double press focuses the range", () => {
     const onSeek = vi.fn();
     const { container } = render(
-      <Timeline compositionId={null} tracks={[track, other]} links={[]} transitions={[]} durationUs={10 * S} keybindings={{}}
+      <Timeline compositionId={null} tracks={[track, other]} links={[]} transitions={[]} durationUs={10 * S}
         fpsNum={30} fpsDen={1} bladeMode={false} media={[]} readinessOf={() => ({ ready: true })}
         onExitBlade={vi.fn()} onSeek={onSeek} onMutated={vi.fn().mockResolvedValue(undefined)} />,
     );

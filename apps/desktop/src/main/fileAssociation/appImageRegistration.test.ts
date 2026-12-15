@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   APPIMAGE_DESKTOP_FILE,
+  configureLinuxDesktop,
   desktopEntry,
   desktopExecArgument,
   mimePackage,
@@ -108,6 +109,29 @@ describe('registerAppImageFileTypes', () => {
   }
 
   const target = (appImage = '/home/u/Apps/WeftCut.AppImage') => ({ appImage, dataHome: DATA_HOME, icon: null })
+
+  it('publishes the AppImage entry before Electron identifies itself to the portal on first launch', async () => {
+    const { io, files } = memoryIo()
+    const appImage = target().appImage
+    const identities: (string | undefined)[] = []
+    const pending = configureLinuxDesktop({
+      getPath: () => '/home/u',
+      setDesktopName: name => { identities.push(files.get(`${DATA_HOME}/applications/${name}`)) },
+    }, { APPIMAGE: appImage, XDG_DATA_HOME: DATA_HOME }, io)
+    expect(identities).toEqual([desktopEntry(appImage, null)])
+    await pending
+  })
+
+  it('uses the installed desktop entry without writing a per-user launcher for a deb', () => {
+    const { io, writes } = memoryIo()
+    const names: string[] = []
+    expect(configureLinuxDesktop({
+      getPath: () => '/home/u',
+      setDesktopName: name => { names.push(name) },
+    }, {}, io)).toBeNull()
+    expect(names).toEqual(['WeftCut.desktop'])
+    expect(writes).toEqual([])
+  })
 
   it('writes the MIME package and desktop entry, then refreshes both caches', async () => {
     const { io, files, writes, runs } = memoryIo()

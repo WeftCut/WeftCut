@@ -11,7 +11,8 @@
 // without a BrowserWindow. Installation lives in src/main/index.ts.
 import type { MenuItemConstructorOptions } from 'electron'
 
-import { chordModifier, type ChordModifier } from '../shared/chords.js'
+export { toElectronAccelerator } from '../shared/chords.js'
+import { toElectronAccelerator } from '../shared/chords.js'
 import {
   DEFAULT_MENU_LABELS,
   MENU_ACTION_IDS,
@@ -119,67 +120,6 @@ function sections(groups: MenuItemConstructorOptions[][]): MenuItemConstructorOp
   return present.flatMap((group, i) =>
     i === 0 ? group : [{ type: 'separator' as const }, ...group],
   )
-}
-
-/// Each canonical modifier in Electron's spelling. The accepted SPELLINGS live
-/// in shared/chords.ts, so a token added there reaches this converter too.
-/// `mod` keeps Electron's own platform-dependent token rather than resolving.
-const ELECTRON_MODIFIERS: Record<ChordModifier, string> = {
-  mod: 'CommandOrControl',
-  ctrl: 'Control',
-  meta: 'Command',
-  shift: 'Shift',
-  alt: 'Alt',
-}
-
-/// Key names the two notations spell differently. Anything not here is either a
-/// single character (passed through, upper-cased) or a function key.
-const KEYS: Record<string, string> = {
-  Space: 'Space',
-  Comma: ',',
-  Period: '.',
-  Backquote: '`',
-  ArrowLeft: 'Left',
-  ArrowRight: 'Right',
-  ArrowUp: 'Up',
-  ArrowDown: 'Down',
-  Escape: 'Esc',
-  Enter: 'Return',
-  Delete: 'Delete',
-  Backspace: 'Backspace',
-  Tab: 'Tab',
-  Home: 'Home',
-  End: 'End',
-  PageUp: 'PageUp',
-  PageDown: 'PageDown',
-}
-
-/// Convert one catalogue chord ("Mod+Shift+S") to an Electron accelerator, or
-/// null when it cannot be expressed. The two notations are close enough to look
-/// interchangeable and are not — hence one converter with tests, rather than
-/// string building at each call site.
-///
-/// Null, never a guess: an accelerator is a CLAIM on a chord in the menu bar,
-/// and a wrong one would show the user a shortcut nothing dispatches.
-export function toElectronAccelerator(chord: string): string | null {
-  const parts = chord.split('+').map((p) => p.trim()).filter(Boolean)
-  if (parts.length === 0) return null
-  const key = parts[parts.length - 1]!
-  const out: string[] = []
-  for (const raw of parts.slice(0, -1)) {
-    const modifier = chordModifier(raw)
-    if (!modifier) return null
-    out.push(ELECTRON_MODIFIERS[modifier])
-  }
-  const resolved = KEYS[key] ?? (key.length === 1 ? key.toUpperCase() : functionKey(key))
-  if (!resolved) return null
-  out.push(resolved)
-  return out.join('+')
-}
-
-/// F1–F24, the one open-ended key family Electron accepts verbatim.
-function functionKey(key: string): string | null {
-  return /^F([1-9]|1\d|2[0-4])$/.test(key) ? key : null
 }
 
 /// Validate a projection arriving over IPC. The payload is renderer-authored,

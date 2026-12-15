@@ -1,5 +1,8 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
-import { ACTION_DEFS, ACTION_IDS, type ActionId } from "./defs";
+import { isCompositionKey, matchEvent, parseBinding } from "./match";
+import type { WidgetAction } from "../../shared/shortcutDefs";
+import { resolveBindings } from "../../shared/shortcutPolicy";
+import { ACTION_DEFS, type ActionId } from "./defs";
 import type { OverrideMap } from "./useShortcuts";
 
 // Read-only view of the effective bindings (defaults overlaid with
@@ -13,14 +16,6 @@ interface BindingsContextValue {
 
 const BindingsContext = createContext<BindingsContextValue | null>(null);
 
-function resolve(overrides: OverrideMap): Record<ActionId, string[]> {
-  const out = {} as Record<ActionId, string[]>;
-  for (const id of ACTION_IDS) {
-    out[id] = overrides[id] ?? ACTION_DEFS[id].defaultKeys;
-  }
-  return out;
-}
-
 interface ProviderProps {
   overrides: OverrideMap;
   children: ReactNode;
@@ -31,7 +26,7 @@ export function ShortcutBindingsProvider({
   children,
 }: ProviderProps) {
   const value = useMemo<BindingsContextValue>(
-    () => ({ effective: resolve(overrides) }),
+    () => ({ effective: resolveBindings(overrides) }),
     [overrides],
   );
   return (
@@ -55,4 +50,16 @@ export function useEffectiveBindings(id: ActionId | undefined): string | null {
   if (!id) return null;
   const keys = ctx?.effective[id] ?? ACTION_DEFS[id].defaultKeys;
   return keys[0] ?? null;
+}
+
+/// Widget commands stay on the control so their handlers can read its draft.
+/// Capture, display and comparison use the same binding as the window router.
+export function useWidgetShortcut(id: WidgetAction) {
+  const ctx = useContext(BindingsContext);
+  const keys = ctx?.effective[id] ?? ACTION_DEFS[id].defaultKeys;
+  return useMemo(() => {
+    const parsed = keys.map(parseBinding);
+    return (event: KeyboardEvent) => !event.defaultPrevented && !event.repeat &&
+      !isCompositionKey(event) && parsed.some(key => matchEvent(key, event));
+  }, [keys]);
 }

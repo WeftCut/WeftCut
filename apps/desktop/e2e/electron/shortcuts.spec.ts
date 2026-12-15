@@ -1,0 +1,195 @@
+import { expect, test } from '@playwright/test'
+import fs from 'node:fs'
+import path from 'node:path'
+import { invokeCmd, launchApp, newProject, tmpDir } from './helpers/driver'
+
+const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+
+test('keyboard settings allow disjoint contexts only and find every owner of a chord', async ({}, info) => {
+  const { app, page } = await launchApp({ locale: 'en-US' })
+  try {
+    await page.locator('.startup-settings-toggle').click()
+    await page.locator('#settings-tab-keyboard').click()
+    const panel = page.locator('#settings-panel-keyboard')
+    const row = (id: string) => panel.locator(`[data-action="${id}"]`)
+    const add = async (id: string, key: string) => {
+      await row(id).locator('.keybindings-add').click()
+      await expect(row(id).locator('.kbd-capture')).toBeFocused()
+      await page.keyboard.press(key)
+    }
+    for (const id of ['toggleTailSnap', 'previewZoomIn']) {
+      await add(id, 'F3')
+      await expect(row(id).locator('.keybindings-chip-label')).toHaveText('F3')
+    }
+    for (const id of ['previewZoomOut', 'editCrop', 'openProject', 'stopScreenRecording']) {
+      await add(id, 'F3')
+      await expect(row(id).locator('.kbd-capture-conflict')).toBeVisible()
+      await page.keyboard.press('Escape')
+    }
+    await add('openProject', mod + '+0')
+    await expect(row('openProject').locator('.kbd-capture-conflict')).toContainText('Fit timeline')
+    await page.keyboard.press('Escape')
+    await panel.getByRole('button', { name: 'Find by key' }).click()
+    await page.keyboard.press('F3')
+    await expect(panel.locator('[data-action]')).toHaveCount(2)
+    await expect(row('toggleTailSnap')).toBeVisible()
+    await expect(row('previewZoomIn')).toBeVisible()
+    expect(await invokeCmd(page, 'keybindings_get')).toEqual({ toggleTailSnap: ['F3'], previewZoomIn: ['F3'] })
+    await page.screenshot({ path: info.outputPath('owners.png'), animations: 'disabled' })
+  } finally { await app.close() }
+})
+
+test('bindings survive export, reset, a rejected import and restart', async () => {
+  const userDataDir = tmpDir('weftcut-keyboard-profile-')
+  const file = path.join(tmpDir('weftcut-keyboard-export-'), 'bindings.json')
+  const overrides = { openSettings: ['F4'], togglePreviewGrid: ['F3'], toggleTailSnap: ['F3'] }
+  const first = await launchApp({ userDataDir })
+  try {
+    const { page } = first
+    await page.waitForSelector('.startup-titlebar')
+    for (const [action, keys] of Object.entries(overrides)) {
+      await invokeCmd(page, 'keybindings_set', { action, keys })
+    }
+    await invokeCmd(page, 'keybindings_export', { dest: file })
+    await invokeCmd(page, 'keybindings_reset_all')
+    expect(await invokeCmd(page, 'keybindings_get')).toEqual({})
+    expect(await invokeCmd(page, 'keybindings_import', { src: file })).toEqual(overrides)
+    fs.writeFileSync(file, JSON.stringify({ overrides: { ...overrides, save: ['F3'] } }))
+    await expect(invokeCmd(page, 'keybindings_import', { src: file })).rejects.toThrow(/conflicts/)
+    expect(await invokeCmd(page, 'keybindings_get')).toEqual(overrides)
+  } finally { await first.app.close() }
+
+  const { app, page } = await launchApp({ userDataDir })
+  try {
+    await page.waitForSelector('.startup-titlebar')
+    expect(await invokeCmd(page, 'keybindings_get')).toEqual(overrides)
+    await page.keyboard.press('F4')
+    await expect(page.locator('.settings-panel')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.settings-panel')).toBeHidden()
+    await page.keyboard.press(mod + '+,')
+    await expect(page.locator('.settings-panel')).toBeHidden()
+  } finally { await app.close() }
+})
+
+test('timeline zoom and fit leave page scale alone and respect the settings dialog', async () => {
+  const { app, page } = await launchApp()
+  try {
+    await page.waitForSelector('.startup-titlebar')
+    await newProject(page, {
+      parentFolder: tmpDir('weftcut-shortcuts-'), name: 'Keyboard',
+      canvas: { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1 },
+    })
+    const canvas = page.getByTestId('timeline-canvas').first()
+    await expect(canvas).toBeAttached()
+    const width = () => canvas.evaluate(el => el.getBoundingClientRect().width)
+    const pageZoom = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('index.html'))!.webContents.getZoomFactor())
+    const initialScale = await pageZoom()
+    await page.keyboard.press(mod + '+0')
+    await expect.poll(width).toBeGreaterThan(0)
+    const fit = await width()
+    await page.keyboard.press(mod + '+=')
+    await expect.poll(width).toBeGreaterThan(fit)
+    const enlarged = await width()
+    await page.keyboard.press(mod + '+,')
+    await expect(page.locator('.settings-panel')).toBeVisible()
+    await page.keyboard.press('=')
+    // A modal still owns the keyboard when its focused control loses focus.
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    })
+    await page.keyboard.press('=')
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.settings-panel')).toBeHidden()
+    expect(await width()).toBe(enlarged)
+    await page.keyboard.press(mod + '+0')
+    await expect.poll(width).toBe(fit)
+    expect(await pageZoom()).toBe(initialScale)
+  } finally { await app.close() }
+})
+
+test('the focused performance monitor forwards a rebound app command to the editor', async () => {
+  const { app, page } = await launchApp({ locale: 'en-US' })
+  try {
+    await page.waitForSelector('.startup-titlebar')
+    await newProject(page, {
+      parentFolder: tmpDir('weftcut-monitor-'), name: 'Monitor',
+      canvas: { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1 },
+    })
+    await expect(page.getByTestId('timeline-canvas').first()).toBeAttached()
+    const opened = app.waitForEvent('window')
+    await page.evaluate(async () => {
+      const win = window.api.win
+      await win.create('perf-hud', {
+        url: '/?perfHud=1', title: 'Performance', width: 640, height: 560, decorations: false,
+      })
+      await win.act('perf-hud', 'show')
+      await win.act('perf-hud', 'focus')
+    })
+    const monitor = await opened
+    await expect(monitor.locator('.perf-hud-window')).toBeVisible()
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('perfHud=1'))).toBe(true)
+    await invokeCmd(page, 'keybindings_set', { action: 'openSettings', keys: ['F4'] })
+    await monitor.keyboard.press('F4')
+    await expect(page.locator('.settings-panel')).toBeVisible()
+  } finally { await app.close() }
+})
+
+test('one key switches owners as Chromium focus moves between preview and timeline', async () => {
+  const { app, page } = await launchApp()
+  try {
+    await page.waitForSelector('.startup-titlebar')
+    for (const action of ['togglePreviewGrid', 'toggleTailSnap']) {
+      await invokeCmd(page, 'keybindings_set', { action, keys: ['F3'] })
+    }
+    await newProject(page, {
+      parentFolder: tmpDir('weftcut-regions-'), name: 'Regions',
+      canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 },
+    })
+    const state = async () => {
+      const prefs = await invokeCmd<{ preview_grid: { enabled: boolean }, tail_snap_enabled: boolean }>(page, 'app_settings_get')
+      return { grid: prefs.preview_grid.enabled, snap: prefs.tail_snap_enabled }
+    }
+    const press = async (panel: string) => {
+      const region = page.locator(`[data-focus-region="${panel}"]`).first()
+      await region.focus()
+      await expect(region).toBeFocused()
+      await page.keyboard.press('F3')
+    }
+    const { grid, snap } = await state()
+    await press('preview')
+    await expect.poll(state).toEqual({ grid: !grid, snap })
+    await press('timeline')
+    await expect.poll(state).toEqual({ grid: !grid, snap: !snap })
+  } finally { await app.close() }
+})
+
+test('the recording session acquires, replaces and releases system shortcuts', async () => {
+  test.skip(process.platform === 'linux' && (!!process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland'),
+    'The desktop portal resolves registration asynchronously and may prompt for permission')
+  const { app, page } = await launchApp()
+  try {
+    await newProject(page, {
+      parentFolder: tmpDir('weftcut-stop-'), name: 'Recording',
+      canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 },
+    })
+    const keys = ['Control+Shift+F7', 'Control+Shift+F8']
+    const registered = () => app.evaluate(({ globalShortcut }, keys) =>
+      keys.map(key => globalShortcut.isRegistered(key)), keys)
+    const bind = (key: string) => invokeCmd(page, 'keybindings_set', { action: 'stopScreenRecording', keys: [key] })
+    await bind(keys[0]!)
+    expect(await registered()).toEqual([false, false])
+    const id = await page.evaluate(() => crypto.randomUUID())
+    const reply = await page.evaluate(id => window.api.screenRecording.begin({
+      id, name: null, minimize: false, sourceId: null, control: null,
+    }), id)
+    try {
+      expect(reply).toEqual({ kind: 'armed', stopShortcut: keys[0] })
+      expect(await registered()).toEqual([true, false])
+      await bind(keys[1]!)
+      expect(await registered()).toEqual([false, true])
+    } finally { await page.evaluate(id => window.api.screenRecording.cancel(id), id) }
+    expect(await registered()).toEqual([false, false])
+  } finally { await app.close() }
+})

@@ -22,6 +22,7 @@ import {
 import { getGizmoProbe } from "../preview/gizmoProbeRegistry";
 import { resolveAnimated } from "../render/animated";
 import type { Handler, HandlerMap } from "../shortcuts/useShortcuts";
+import { APP_MENU_COMMAND_IDS, SELF_CONTAINED_COMMAND_IDS } from "../../shared/shortcutDefs";
 import { ACTION_DEFS, type ActionId } from "../shortcuts/defs";
 import { hasChangedRanges, hasFocusedReviewRange } from "../agent/rangeWalk";
 import {
@@ -73,7 +74,7 @@ import type { CommandDef } from "./registry";
 
 /// App-level command catalog for the palette: derived from the shortcut
 /// HandlerMap (so new shortcut actions appear automatically) plus the
-/// menu-only actions that have no binding. Pure factory — App calls
+/// menu handlers and self-contained commands. Pure factory — App calls
 /// it inside useCommandProvider's getter, so flags are read fresh on
 /// every listCommands().
 export interface AppCommandFlags {
@@ -105,177 +106,9 @@ export function openProjectAllowed(busy: boolean): boolean {
   return !busy && usePackJobStore.getState().job === null;
 }
 
-/// Command ids with no catalogue action of their own. An action that HAS a
-/// binding must not be listed here — it already arrives through the HandlerMap
-/// above, and adding it doubles it in the palette. Exported as a value so
-/// `menuSpec.ts` can type-lock its item ids to `ActionId | MenuOnlyCommandId`.
-export const MENU_ONLY_COMMAND_IDS = [
-  "addColorLayer",
-  "addTextLayer",
-  "openMotifPicker",
-  "openAgentPanel",
-  "enterAgentMode",
-  // Checkpoint CREATE only. Restore and Delete are per-row actions with no
-  // command form: a palette entry would have to name one of N checkpoints, and
-  // the registry has no parameterized-command shape (`CommandDef.run` takes
-  // nothing). The History Panel's section is their home.
-  //
-  // No keyboard binding either — `Mod+Z` / `Mod+Shift+Z` are the history keys
-  // and stay untouched; a checkpoint is a deliberate, named act, not a reflex.
-  "createCheckpoint",
-  // Raise-to-top. No binding on purpose — the key budget belongs to
-  // higher-frequency operations, and z-order rearrangement is not one
-  // (docs/features.md#track-placement).
-  "moveToNewTrack",
-  // Marker display. No binding on purpose: `M` went to `addMarkerAtPlayhead`
-  // (ACTION_DEFS) — the reservation this entry once held open, now spent — and
-  // the toggle itself is not a reflex. Being a no-binding command is also what
-  // makes the Quick Actions button resolvable and puts the toggle in the search
-  // palette for free. Marker rename/delete have no command form for the
-  // createCheckpoint reason above: they are per-row actions, and the registry
-  // has no parameterized-command shape. The marker context menu is their home.
-  "toggleMarkersVisible",
-  // Crossfade at the cut nearest the playhead (`transitionTargetCut`). The
-  // registry's no-arguments shape is exactly the Premiere "apply default
-  // transition" contract — the target comes from state, not a parameter. No
-  // binding on purpose (the key budget rule above); discoverability rides the
-  // strip button, the palette, and the Transitions panel instead.
-  "applyDefaultTransition",
-  // Voiceover. Menu-only and NOT an `ACTION_DEFS` entry, unlike its
-  // transcribe sibling: this operation has no scope at all — it needs a
-  // script, not a selection, and must be reachable with nothing selected — so
-  // an `ActionDef` would carry a `scope` field with nothing to say and a
-  // rebindable row for a key that acts on no object (`shortcuts/defs.ts` states
-  // the same rule for the self-contained block below).
-  "openVoiceoverDialog",
-  // Record Screen brings media in, like Import: no selection to act on, so it
-  // is menu-only for the same reason Voiceover is. One command asks for a
-  // source and, while a recording runs, stops it.
-  "recordScreen",
-  // A read of the whole project, with no object to act on and no reflex
-  // behind it: the File menu and the palette are its homes.
-  "checkPortability",
-  // Trust the project's folder, or stop trusting it (ADR 0182): a decision
-  // about the whole project, made rarely, so the same homes again.
-  "projectTrust",
-  // The whole project into one file, and Open project, which takes a project
-  // file or a pack (ADR 0178, ADR 0180): the same homes, for the same reason.
-  "packProject",
-  "openProject",
-] as const;
-
-export type MenuOnlyCommandId = (typeof MENU_ONLY_COMMAND_IDS)[number];
-
-export type MenuCommandDeps = Record<MenuOnlyCommandId, Handler>;
-
-const MENU_ONLY_LABEL_KEYS: Record<MenuOnlyCommandId, string> = {
-  addColorLayer: "actions.add_color_layer",
-  addTextLayer: "actions.add_text_layer",
-  openMotifPicker: "actions.motifs",
-  openAgentPanel: "actions.open_agent_panel",
-  enterAgentMode: "actions.enter_agent_mode",
-  createCheckpoint: "actions.create_checkpoint",
-  moveToNewTrack: "actions.move_to_new_track",
-  toggleMarkersVisible: "actions.toggle_markers_visible",
-  applyDefaultTransition: "actions.apply_default_transition",
-  openVoiceoverDialog: "actions.open_voiceover",
-  // The idle label; a running recording's is `screenRecordingLabelKey`'s.
-  recordScreen: "actions.record_screen",
-  checkPortability: "actions.check_portability",
-  // The untrusted label; a trusted project's is `projectTrustLabelKey`'s.
-  projectTrust: "actions.project_trust",
-  packProject: "actions.pack_project",
-  openProject: "actions.open_project",
-};
-
-/// Commands implemented HERE, in full. They differ from `MENU_ONLY_COMMAND_IDS`
-/// on one axis only: those borrow a closure from App (a dialog to open, a panel
-/// controller, a `refresh`), while these read the stores they need and commit
-/// through IPC, so threading a dependency through `buildAppCommands` would carry
-/// nothing.
-///
-/// No keyboard binding, for the key-budget reason spelled out above: the safe
-/// areas are a preference a user flips when a delivery spec asks for them, and
-/// the two centring ops are reached once per title, not per cut. Being
-/// no-binding commands is also what puts all three in the search palette for
-/// free. They are deliberately NOT `ACTION_DEFS` entries: `ActionDef.scope`
-/// gates KEY dispatch (ADR 0041) and every other field describes a chord, so an
-/// entry with no keys would add two rebindable rows to Settings → Keyboard whose
-/// bindings nothing dispatches.
-const SELF_CONTAINED_COMMAND_IDS = [
-  'fitLayerToFrame',
-  'fillLayerFrame',
-  'restoreLayerSize',
-  'editCrop',
-  'resetCrop',
-  "toggleSafeAreaGuides",
-  "togglePreviewGrid",
-  "togglePreviewSnap",
-  "centerHorizontally",
-  "centerVertically",
-  // Clip snapping. No binding for the key-budget reason above — and because
-  // the magnet's home in every NLE is a toolbar button, which is exactly what
-  // being a no-binding command makes resolvable (`quickActions.ts`).
-  "toggleTailSnap",
-  // The Tacks and Changes switches (ADR 0115): the Review lane of tack chips,
-  // and the unreviewed changes' standing marks on the timeline. Runtime state
-  // of the agent panel's store, like the material they show. No-binding
-  // commands for the strip buttons and the palette — never a switch on the
-  // lane itself, which a switched-off Tacks has removed.
-  "toggleTacksShown",
-  "toggleChangesShown",
-  // The user's own tack (ADR 0185): a located request for the agents, at the
-  // marked range or the playhead. No binding for the key-budget reason above;
-  // the ruler menu, the Tacks tab and the palette are its homes.
-  "addTack",
-  // Preview playback resolution, in two shapes because two surfaces want
-  // different things. The three ABSOLUTE setters are what the search palette
-  // needs: idempotent, individually nameable, and one step from any current
-  // value. `cyclePlaybackResolution` is what a 16 px strip button needs, where
-  // three buttons spend three slots to express one value.
-  //
-  // The cycle was rejected once, while the strip's glyph was a bare signal-bar
-  // ladder: a cycle has no defined direction from the middle value — the
-  // `toolStore.setTool` landmine, one value further along. What answers that is
-  // `PlaybackResolutionIcon`, which draws the value the button is ON. From any
-  // rung you can see which rung you are on, and the tooltip names the next one.
-  // The setters stay: the palette still cannot cycle its way anywhere.
-  "setPlaybackResolutionFull",
-  "setPlaybackResolutionHalf",
-  "setPlaybackResolutionQuarter",
-  "cyclePlaybackResolution",
-  // Preview zoom, the two steps only. The wheel is the gesture
-  // (docs/preview.md#interaction) and Fit carries the one key worth spending
-  // (`Z`, an `ACTION_DEFS` entry), so these two exist for the palette and for
-  // an agent: nameable, bounded, and one call from any current scale.
-  "previewZoomIn",
-  "previewZoomOut",
-] as const;
-
-export type SelfContainedCommandId = (typeof SELF_CONTAINED_COMMAND_IDS)[number];
-
-const SELF_CONTAINED_LABEL_KEYS: Record<SelfContainedCommandId, string> = {
-  fitLayerToFrame: 'layer_scale.fit',
-  fillLayerFrame: 'layer_scale.fill',
-  restoreLayerSize: 'layer_scale.original',
-  editCrop: 'crop.edit',
-  resetCrop: 'crop.reset',
-  toggleSafeAreaGuides: "actions.toggle_safe_area_guides",
-  togglePreviewGrid: "actions.toggle_preview_grid",
-  togglePreviewSnap: "actions.toggle_preview_snap",
-  centerHorizontally: "actions.center_horizontally",
-  centerVertically: "actions.center_vertically",
-  toggleTailSnap: "actions.toggle_tail_snap",
-  toggleTacksShown: "actions.toggle_tacks_shown",
-  toggleChangesShown: "actions.toggle_changes_shown",
-  addTack: "actions.add_tack",
-  setPlaybackResolutionFull: "actions.playback_resolution_full",
-  setPlaybackResolutionHalf: "actions.playback_resolution_half",
-  setPlaybackResolutionQuarter: "actions.playback_resolution_quarter",
-  cyclePlaybackResolution: "actions.playback_resolution_cycle",
-  previewZoomIn: "actions.preview_zoom_in",
-  previewZoomOut: "actions.preview_zoom_out",
-};
+type AppMenuCommandId = (typeof APP_MENU_COMMAND_IDS)[number];
+export type MenuCommandDeps = Record<AppMenuCommandId, Handler>;
+type SelfContainedCommandId = (typeof SELF_CONTAINED_COMMAND_IDS)[number];
 
 /// The rungs `cyclePlaybackResolution` walks, in order, wrapping at the end.
 ///
@@ -537,15 +370,16 @@ export function buildAppCommands(
       id,
       actionId: id,
       labelKey: ACTION_DEFS[id].labelKey,
+      // Ripple refusal is predictive. The actor decides, and a selected
+      // transition or keyframe degrades the key to ordinary deletion.
+      ...(id === "rippleDeleteSelected" ? { keyboardEnabled: () => true } : {}),
       ...(enabled ? { enabled } : {}),
       ...(checked ? { checked } : {}),
       run,
     });
   }
 
-  // Menu-only ids get gates too — same shape as `enabledFor` above, keyed on the
-  // other half of the id namespace.
-  const menuEnabledFor: Partial<Record<MenuOnlyCommandId, () => boolean>> = {
+  const menuEnabledFor: Partial<Record<AppMenuCommandId, () => boolean>> = {
     moveToNewTrack: canMoveSelectionToNewTrack,
     // Live-read for the same reason as `clearRange`: whether an eligible cut
     // exists changes with every edit, and App renders on none of them.
@@ -560,23 +394,22 @@ export function buildAppCommands(
 
   // Labels that follow state, live-read for `clearRange`'s reason; the store
   // notifies the registry when it changes.
-  const menuLabelFor: Partial<Record<MenuOnlyCommandId, () => string>> = {
+  const menuLabelFor: Partial<Record<AppMenuCommandId, () => string>> = {
     projectTrust: projectTrustLabelKey,
     recordScreen: screenRecordingLabelKey,
   };
 
-  // …and check state, same shape and same rule as `checkedFor` above: a
-  // no-binding command can be a toggle just as easily as a binding-backed one.
-  const menuCheckedFor: Partial<Record<MenuOnlyCommandId, () => boolean>> = {
+  const menuCheckedFor: Partial<Record<AppMenuCommandId, () => boolean>> = {
     toggleMarkersVisible: () => markersVisible(),
   };
 
-  for (const id of MENU_ONLY_COMMAND_IDS) {
+  for (const id of APP_MENU_COMMAND_IDS) {
     const enabled = menuEnabledFor[id];
     const checked = menuCheckedFor[id];
     defs.push({
       id,
-      labelKey: menuLabelFor[id]?.() ?? MENU_ONLY_LABEL_KEYS[id],
+      actionId: id,
+      labelKey: menuLabelFor[id]?.() ?? ACTION_DEFS[id].labelKey,
       ...(enabled ? { enabled } : {}),
       ...(checked ? { checked } : {}),
       run: menu[id],
@@ -674,7 +507,8 @@ export function buildAppCommands(
     const { run, enabled, checked } = selfContained[id];
     defs.push({
       id,
-      labelKey: SELF_CONTAINED_LABEL_KEYS[id],
+      actionId: id,
+      labelKey: ACTION_DEFS[id].labelKey,
       ...(enabled ? { enabled } : {}),
       ...(checked ? { checked } : {}),
       run,

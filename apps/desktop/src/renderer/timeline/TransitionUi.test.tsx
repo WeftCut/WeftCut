@@ -4,11 +4,13 @@
 // surface. Geometry math is unit-tested in transitions.test.ts (+ the golden
 // pair); this covers the wiring (same style as Timeline.interaction.test.tsx).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import "../i18n"; // initialize i18next so t(key) resolves in chrome
 import type { LayerSummary, LinkSummary, TrackSummary, TransitionSummary } from "../ipc";
 import { useAppSettingsStore } from "../settings/appSettingsStore";
 import { setTimelineScrollLeftPx } from "../state/timelineScrollStore";
+import { useShortcuts } from "../shortcuts/useShortcuts";
+import { deleteTimelineSelection } from "./deleteTimelineSelection";
 import { Timeline } from "./Timeline";
 import {
   clearLayerSelection,
@@ -127,7 +129,7 @@ function renderTimeline(overrides: {
       links={overrides.links ?? []}
       {...(overrides.transitions ? { transitions: overrides.transitions } : {})}
       durationUs={overrides.durationUs ?? 5_000_000}
-      keybindings={{}}
+
       fpsNum={30}
       fpsDen={1}
       bladeMode={false}
@@ -218,10 +220,7 @@ describe("transition chip", () => {
     expect(transitionIdOf(currentSelection())).toBeNull();
   });
 
-  it("Delete key removes the selected chip via remove_transition", async () => {
-    // The chip's Delete preemptor stands down unless the timeline region owns
-    // the keyboard (`subSelectionDeleteYields`), and this harness renders
-    // Timeline outside the dock Panel that would BE that region.
+  it.each(["deleteSelected", "rippleDeleteSelected"] as const)("remaps %s on a selected transition", async (id) => {
     setActiveRegion("timeline");
     const onMutated = vi.fn().mockResolvedValue(undefined);
     const { container } = renderTimeline({
@@ -235,7 +234,13 @@ describe("transition chip", () => {
     fireEvent.pointerDown(chip, { button: 0 });
     expect(transitionIdOf(currentSelection())).toBe("tr-1");
 
-    fireEvent.keyDown(window, { key: "Delete" });
+    renderHook(() => useShortcuts({
+      handlers: { [id]: () => deleteTimelineSelection(id === "rippleDeleteSelected", onMutated) },
+      overrides: { [id]: ["F3"] },
+    }));
+    fireEvent.keyDown(window, { key: "Delete", shiftKey: id === "rippleDeleteSelected" });
+    expect(ipcMocks.removeTransition).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "F3" });
     await waitFor(() => {
       expect(ipcMocks.removeTransition).toHaveBeenCalledWith("tr-1");
       expect(onMutated).toHaveBeenCalled();
@@ -244,16 +249,18 @@ describe("transition chip", () => {
   });
 
   it("Delete does nothing when no chip is selected", () => {
-    // The timeline owns the keyboard, so only the empty chip selection can be
-    // what keeps the preemptor from claiming the key.
     setActiveRegion("timeline");
     renderTimeline({
       tracks: [makeTrack([extendedA, layerB])],
       transitions: [transition],
     });
     expect(transitionIdOf(currentSelection())).toBeNull();
-    // `fireEvent` returns false when a listener called preventDefault.
-    expect(fireEvent.keyDown(window, { key: "Delete" })).toBe(true);
+    const settle = vi.fn();
+    renderHook(() => useShortcuts({
+      handlers: { deleteSelected: () => deleteTimelineSelection(false, settle) },
+    }));
+    fireEvent.keyDown(window, { key: "Delete" });
+    expect(settle).not.toHaveBeenCalled();
     expect(ipcMocks.removeTransition).not.toHaveBeenCalled();
   });
 });
@@ -590,7 +597,7 @@ describe("chip two-edge drag (spec D6)", () => {
         links={[]}
         transitions={[transition]}
         durationUs={5_000_000}
-        keybindings={{}}
+
         fpsNum={30}
         fpsDen={1}
         bladeMode

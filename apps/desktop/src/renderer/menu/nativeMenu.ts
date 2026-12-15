@@ -32,19 +32,20 @@ interface UseNativeMenuOptions {
   /// (the startup screen has no project to save), so the menu can never offer
   /// something this surface would silently drop.
   handlers: HandlerMap;
+  lookup?: (id: MenuActionId) => HandlerMap[MenuActionId];
   /// Per-user rebinds, as loaded from `keybindings.json`. Missing entries fall
   /// back to the catalogue defaults — the same resolution `useShortcuts` and
   /// the in-app menu hints use.
   overrides: OverrideMap;
 }
 
-export function useNativeMenu({ handlers, overrides }: UseNativeMenuOptions): void {
+export function useNativeMenu({ handlers, overrides, lookup }: UseNativeMenuOptions): void {
   const { t } = useTranslation();
-  const handlersRef = useRef<HandlerMap>(handlers);
+  const handlersRef = useRef({ handlers, lookup });
 
   useLayoutEffect(() => {
-    handlersRef.current = handlers;
-  }, [handlers]);
+    handlersRef.current = { handlers, lookup };
+  }, [handlers, lookup]);
 
   const actions: MenuProjection["actions"] = {};
   for (const id of MENU_ACTION_IDS) {
@@ -81,7 +82,8 @@ export function useNativeMenu({ handlers, overrides }: UseNativeMenuOptions): vo
       // exactly what lets the chord fall through to this menu — so the same
       // guard has to hold here or a suspended action runs anyway.
       if (appActionsSuspended()) return;
-      const fn = handlersRef.current[payload.actionId];
+      const { lookup, handlers } = handlersRef.current;
+      const fn = lookup ? lookup(payload.actionId) : handlers[payload.actionId];
       // Absent when the surface changed between the sync and the click — a
       // no-op is the right answer, not a throw.
       if (fn) runWithLogging(payload.actionId, fn);

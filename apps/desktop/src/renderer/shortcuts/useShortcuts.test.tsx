@@ -508,3 +508,99 @@ describe("runWithLogging — refusal rendering", () => {
     expect(entry.i18n_key).toBe("log.shortcut_failed");
   });
 });
+
+describe("window routing", () => {
+  it("dispatches a shared chord to the focused panel regardless of catalogue order", () => {
+    const selectAll = vi.fn(), previewZoomIn = vi.fn();
+    render(<Harness handlers={{ selectAll, previewZoomIn }} overrides={{ previewZoomIn: ["Mod+A"] }} />);
+    setActiveRegion("preview");
+    dispatchBinding(document.body, "Mod+A");
+    expect(previewZoomIn).toHaveBeenCalledOnce();
+    expect(selectAll).not.toHaveBeenCalled();
+    setActiveRegion("timeline");
+    dispatchBinding(document.body, "Mod+A");
+    expect(selectAll).toHaveBeenCalledOnce();
+    setActiveRegion("media");
+    expect(dispatchBinding(document.body, "Mod+A").defaultPrevented).toBe(false);
+    expect(previewZoomIn).toHaveBeenCalledOnce();
+    expect(selectAll).toHaveBeenCalledOnce();
+  });
+
+  it("blocks capture and bubble shortcuts until the last modal unmounts, even with focus outside", () => {
+    const togglePlay = vi.fn(), zoomTimelineIn = vi.fn();
+    render(<Harness handlers={{ togglePlay, zoomTimelineIn }} />);
+    const outer = render(<div className="app-dialog" role="dialog" />);
+    const inner = render(<div className="app-dialog" role="dialog" />);
+    const press = () => {
+      dispatchKey(document.body, " ");
+      dispatchKey(document.body, "=");
+    };
+    press();
+    inner.unmount();
+    press();
+    expect(togglePlay).not.toHaveBeenCalled();
+    expect(zoomTimelineIn).not.toHaveBeenCalled();
+    outer.unmount();
+    press();
+    expect(togglePlay).toHaveBeenCalledOnce();
+    expect(zoomTimelineIn).toHaveBeenCalledOnce();
+  });
+
+  it("yields to composition, AltGraph, widgets and consumed events", () => {
+    const save = vi.fn();
+    render(<Harness handlers={{ save }} />);
+    const button = document.createElement("button");
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.appendChild(button);
+    document.body.appendChild(dialog);
+    dispatchBinding(button, "Mod+S");
+    dialog.remove();
+    const mods = { ctrlKey: true };
+    dispatchKey(document.body, "s", { ...mods, isComposing: true });
+    dispatchKey(document.body, "s", { ...mods, keyCode: 229 });
+    dispatchKey(document.body, "s", { ...mods, modifierAltGraph: true });
+    document.body.addEventListener("keydown", e => e.preventDefault(), { once: true });
+    dispatchBinding(document.body, "Mod+S");
+    expect(save).not.toHaveBeenCalled();
+    dispatchBinding(document.body, "Mod+S");
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it("never installs a system shortcut in the DOM", () => {
+    const stopScreenRecording = vi.fn();
+    render(<Harness handlers={{ stopScreenRecording }} />);
+    expect(dispatchBinding(document.body, "Mod+Alt+R").defaultPrevented).toBe(false);
+    expect(stopScreenRecording).not.toHaveBeenCalled();
+  });
+
+  it("accepts only current application bindings from a secondary window", () => {
+    const save = vi.fn(), selectAll = vi.fn(), stopScreenRecording = vi.fn();
+    let send: (payload: unknown) => void = () => {};
+    const dispose = vi.fn();
+    const original = window.api;
+    Object.defineProperty(window, "api", { configurable: true, value: {
+      on: (event: string, listener: typeof send) => { if (event === "shortcuts:run") send = listener; return dispose; },
+    } });
+    try {
+      function Editor() {
+        useShortcuts({ receive: true, handlers: { save, selectAll, stopScreenRecording }, overrides: { save: ["F3"] } });
+        return null;
+      }
+      const mounted = render(<Editor />);
+      setActiveRegion("timeline");
+      send({ id: "save", chord: "Mod+S" });
+      send({ id: "selectAll", chord: "Mod+A" });
+      send({ id: "stopScreenRecording", chord: "Mod+Alt+R" });
+      expect(save).not.toHaveBeenCalled();
+      expect(selectAll).not.toHaveBeenCalled();
+      expect(stopScreenRecording).not.toHaveBeenCalled();
+      send({ id: "save", chord: "F3" });
+      expect(save).toHaveBeenCalledOnce();
+      mounted.unmount();
+      expect(dispose).toHaveBeenCalledOnce();
+    } finally {
+      Object.defineProperty(window, "api", { configurable: true, value: original });
+    }
+  });
+});

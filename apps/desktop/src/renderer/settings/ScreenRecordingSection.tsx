@@ -6,16 +6,16 @@ import {
   SCREEN_RECORDING_FPS,
   SCREEN_RECORDING_QUALITIES,
   SCREEN_RECORDING_SIZES,
-  SCREEN_RECORDING_STOP_SHORTCUT,
   type ScreenRecordingSettings,
 } from "../../shared/screenRecording";
-import { floatControlAvailable, stopShortcutLabel } from "../screenRecording/labels";
+import { resolveAccelerator } from "../shortcuts/match";
+import { floatControlAvailable } from "../screenRecording/labels";
 import { setAppSettings, useScreenRecordingSettings } from "./appSettingsStore";
 
 /// Settings → Recording: how every screen recording is made. What is recorded
 /// is not here: the source is picked each time a recording starts. A change
 /// applies to the next recording.
-export function ScreenRecordingSection({ onError }: { onError: (msg: string) => void }) {
+export function ScreenRecordingSection({ onError, stopKey }: { stopKey?: string | undefined; onError: (msg: string) => void }) {
   const { t } = useTranslation();
   const settings = useScreenRecordingSettings();
   const change = (patch: Partial<ScreenRecordingSettings>): void => {
@@ -76,7 +76,7 @@ export function ScreenRecordingSection({ onError }: { onError: (msg: string) => 
       )}
       {/* A fact, not a setting: plain text, so it does not read as something to change here. */}
       <p className="settings-toggle-hint">
-        {t("screen_recording.stop_shortcut_note", { keys: stopShortcutLabel(SCREEN_RECORDING_STOP_SHORTCUT) })}
+        {stopKey ? t("screen_recording.stop_shortcut_note", { keys: resolveAccelerator(stopKey) }) : t("screen_recording.stop_unavailable")}
       </p>
     </section>
   );

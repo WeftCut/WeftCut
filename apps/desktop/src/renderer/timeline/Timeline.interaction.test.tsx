@@ -79,7 +79,7 @@ import { setActiveRegion } from "../focus/focusRegionStore";
 import { beginGroupRename, beginLayerRename, endRename } from "./renameStore";
 import { setTool } from "../state/toolStore";
 import { setLinkOverride } from "../state/linkOverrideStore";
-import { listCommands, registerCommandProvider } from "../commands/registry";
+import { listCommands, registerCommandProvider, shortcutHandler } from "../commands/registry";
 import { groupSelected } from "../commands/groupCommands";
 import { canGroupSelection } from "./groupEligibility";
 import { canDescribeSelection, describeTarget } from "../describe/describeEligibility";
@@ -314,6 +314,7 @@ function renderTimeline(overrides: {
   durationUs?: number;
   revealedTrackId?: string | null;
 }) {
+  renderHook(() => useShortcuts({ lookup: shortcutHandler }));
   const onSeek = overrides.onSeek ?? vi.fn();
   const selectedLayerId = overrides.selectedLayerId ?? null;
   setLayerSelection(selectedLayerId, selectedLayerId ? [selectedLayerId] : []);
@@ -324,7 +325,6 @@ function renderTimeline(overrides: {
       links={o.links ?? []}
       transitions={o.transitions ?? []}
       durationUs={o.durationUs ?? 5_000_000}
-      keybindings={{}}
       fpsNum={o.fpsNum ?? 30}
       fpsDen={o.fpsDen ?? 1}
       bladeMode={o.bladeMode ?? false}
@@ -5092,7 +5092,6 @@ describe("Timeline playhead projection", () => {
         tracks={[g1Track]}
         links={[]}
         durationUs={5_000_000}
-        keybindings={{}}
         fpsNum={30}
         fpsDen={1}
         bladeMode={false}
@@ -5455,7 +5454,6 @@ describe("Timeline move promise", () => {
       compositionId: null,
       links: [],
       durationUs: 5_000_000,
-      keybindings: {},
       fpsNum: 30,
       fpsDen: 1,
       bladeMode: false,

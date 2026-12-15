@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ACTION_DEFS, ACTION_IDS, type ActionId } from "./defs";
+import { scopesOverlap } from "../../shared/shortcutPolicy";
 import { bindingsEqual, parseBinding } from "./match";
 import enUS from "../i18n/locales/en-US";
 import zhCN from "../i18n/locales/zh-CN";
@@ -40,7 +41,7 @@ describe("ACTION_DEFS", () => {
     expect(ACTION_DEFS.toggleDisplayMode.defaultKeys).toEqual(["Shift+T"]);
   });
 
-  it("gives no default chord to two actions at once", () => {
+  it("never shares a default chord between overlapping contexts", () => {
     const bound = ACTION_IDS.flatMap((id) =>
       ACTION_DEFS[id].defaultKeys.map((spec) => ({ id, spec })),
     );
@@ -52,7 +53,7 @@ describe("ACTION_DEFS", () => {
       for (let j = i + 1; j < bound.length; j += 1) {
         const a = bound[i]!;
         const b = bound[j]!;
-        if (bindingsEqual(a.spec, b.spec)) {
+        if (scopesOverlap(a.id, b.id) && bindingsEqual(a.spec, b.spec)) {
           clashes.push(`${a.spec} — ${a.id} vs ${b.id}`);
         }
       }
