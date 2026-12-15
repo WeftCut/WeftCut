@@ -23,11 +23,13 @@ const idOf = (value: unknown): string | null => {
 };
 
 function diffArray(before: readonly unknown[], after: readonly unknown[], path: SnapshotPath, out: SnapshotPatch[]): void {
-  const beforeIds = before.map(idOf), afterIds = after.map(idOf);
-  if (before.length === after.length && afterIds.every((id, i) => id === beforeIds[i])) {
-    for (let i = 0; i < after.length; i++) walk(before[i], after[i], [...path, i], out);
+  if (before.length === after.length && after.every((value, i) => idOf(value) === idOf(before[i]))) {
+    for (let i = 0; i < after.length; i++) {
+      if (!Object.is(before[i], after[i])) walk(before[i], after[i], [...path, i], out);
+    }
     return;
   }
+  const beforeIds = before.map(idOf), afterIds = after.map(idOf);
   const at = new Map(beforeIds.map((id, i) => [id, i]));
   if (at.size !== before.length || new Set(afterIds).size !== after.length || at.has(null) || afterIds.includes(null)) {
     out.push({ path, value: after });
@@ -49,6 +51,14 @@ function walk(before: unknown, after: unknown, path: SnapshotPath, out: Snapshot
   if (Array.isArray(before)) { diffArray(before, after as unknown[], path, out); return; }
   const a = before as Mutable, b = after as Mutable;
   const beforeKeys = Object.keys(a), afterKeys = Object.keys(b);
+  // Most summary rows keep their field order. Only changed values need a
+  // path, and a different order must still reach the key restoration below.
+  if (beforeKeys.length === afterKeys.length && beforeKeys.every((key, i) => key === afterKeys[i])) {
+    for (const key of beforeKeys) {
+      if (!Object.is(a[key], b[key])) walk(a[key], b[key], [...path, key], out);
+    }
+    return;
+  }
   for (const key of beforeKeys) if (!Object.hasOwn(b, key)) out.push({ path: [...path, key], remove: true });
   for (const key of afterKeys) {
     if (Object.hasOwn(a, key)) walk(a[key], b[key], [...path, key], out);
