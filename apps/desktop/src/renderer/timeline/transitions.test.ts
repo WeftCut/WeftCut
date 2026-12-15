@@ -6,6 +6,7 @@ import {
   defaultTransitionDurationUs,
   findCutNear,
   findNearestCut,
+  hasEligibleCut,
   presetTransitionDurationUs,
   transitionChipsForTrack,
   transitionDirectionOf,
@@ -218,6 +219,23 @@ describe("findNearestCut", () => {
   const b = visualLayer("b", 2_000_000, 4_000_000);
   const c = visualLayer("c", 4_000_000, 6_000_000);
 
+  it("tests availability without visiting tracks past the first eligible cut", () => {
+    const later = track([], "later");
+    Object.defineProperty(later, "layers", { get() { throw new Error("unrelated track visited"); } });
+    const locked = { ...track([a, b], "locked"), locked: true };
+    expect(hasEligibleCut(gate([locked, track([c])]), DUR_1S)).toBe(false);
+    expect(hasEligibleCut(gate([track([b, a]), later]), DUR_1S)).toBe(true);
+  });
+
+  it("finds the selected seam in shuffled material with audio on the same boundaries", () => {
+    const audio = audioLayer("sound", b.t_start_us, b.t_end_us);
+    const comp = gate([track([c, audio, a, b])]);
+    expect(findNearestCut(comp, 0, DUR_1S, new Set(["c"]))).toEqual({
+      fromLayerId: "b", toLayerId: "c", cutUs: c.t_start_us,
+    });
+    expect(findNearestCut(comp, 0, DUR_1S)?.toLayerId).toBe("b");
+  });
+
   it("finds the nearest cut across all tracks with no distance limit", () => {
     // Playhead parked 26 s past the only cut — a tolerance search would
     // refuse; the command semantics say apply anyway.
@@ -397,6 +415,11 @@ describe("both cut finders leave room for the sound crossfade the add carries", 
     const s2 = audioLayer("s2", 2_000_000, 4_000_000);
     return gate([track([v1, v2], "pic"), track([s1, s2], "snd")], [crossfade("s", "s1", "s2", fadeUs)], links);
   }
+  it("the live gate and the command agree on linked audio room", () => {
+    expect(hasEligibleCut(cut(1_500_000), DUR_1S)).toBe(false);
+    expect(hasEligibleCut(cut(1_000_000), DUR_1S)).toBe(true);
+  });
+
   const finders = {
     findCutNear: (c: CutGateComposition) => findCutNear(c, c.tracks[0]!.layers, 2_000_000, 50_000, DUR_1S),
     findNearestCut: (c: CutGateComposition) => findNearestCut(c, 2_000_000, DUR_1S),

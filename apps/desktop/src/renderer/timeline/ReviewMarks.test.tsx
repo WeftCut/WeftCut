@@ -18,7 +18,7 @@ import { mergeCuts } from "./ReviewMarks";
 import { uiPixels } from "../settings/layoutTheme";
 import { UI_METRICS } from "../settings/uiMetrics";
 import { rangeKey, selectChange, selectTack, setReviewFocus, setReviewHover, useReviewFocus } from "../agent/reviewFocus";
-import { DEFAULT_PX_PER_SEC, RULER_HEIGHT_PX } from "./geometry";
+import { DEFAULT_PX_PER_SEC, headerColumnPx, RULER_HEIGHT_PX } from "./geometry";
 
 // The changes' clip decorations (ADR 0115) are paint inside boxes that
 // already exist: turning them on must not move or size a clip or a lane, and
@@ -78,6 +78,8 @@ const geometry = (c: HTMLElement) => ({
 });
 
 beforeEach(() => {
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get")
+    .mockReturnValue(headerColumnPx() + 10 * DEFAULT_PX_PER_SEC);
   resetReviewForTests();
   clearLayerSelection();
   useAppSettingsStore.setState((s) => ({ settings: { ...s.settings, display_mode: "AllTracks" } }));
@@ -87,6 +89,7 @@ beforeEach(() => {
   }));
   useAgentActivity.setState({ tacksShown: true, changesShown: true });
   useReview.getState().apply(view);
+  return () => width.mockRestore();
 });
 afterEach(() => { cleanup(); resetReviewForTests(); });
 

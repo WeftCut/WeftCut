@@ -13,7 +13,7 @@ import { releaseFocus, selectTack as focusTack, useReviewFocus } from "../agent/
 import { useCompositionTacks, useReviewLaneExists } from "../agent/tackModel";
 import { TACK_MARK_ICON } from "../agent/tackIcons";
 import { locate } from "../agent/locate";
-import { useRulerScrollBlockPx } from "./TimelineRuler";
+import { useTimelineScrollBlockPx } from "./hooks/useTimelineScrollBlockPx";
 import { groupLaneTacks, windowLaneTacks, type LaneTack, type LaneTackGroup } from "./rulerModel";
 import { useCloseOnAnchorMove } from "./contextMenuAnchor";
 
@@ -93,7 +93,7 @@ export function ReviewLane({
   const { t } = useTranslation();
   const scale = useUiScale();
   const exists = useReviewLaneExists();
-  const scrollLeftPx = useRulerScrollBlockPx(compositionId);
+  const scrollLeftPx = useTimelineScrollBlockPx(compositionId);
   const selected = useReviewFocus((s) => (s.focus?.kind === "tack" ? s.focus.id : null));
   // The Tacks tab row under the pointer, so the chip it names can be found.
   const hovered = useReviewFocus((s) => (s.hover?.kind === "tack" ? s.hover.id : null));

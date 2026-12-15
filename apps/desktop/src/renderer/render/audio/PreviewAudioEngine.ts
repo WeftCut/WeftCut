@@ -7,6 +7,7 @@ import { rendererImportDiagnostics } from '../../importDiagnostics';
 import type { AudioView, ProjectSummary } from "../../ipc";
 import { compositionOrRoot } from "../../ipc/compositions";
 import { lastFrameAnchorUs } from "../../frames";
+import { trackLayersById, transitionIndex } from "../../transitionIndex";
 import { forEachLayer, instanceKey } from "../compositionWalk";
 import { SyntheticClock } from "../clock";
 import { AudioMixer } from "./AudioMixer";
@@ -199,11 +200,11 @@ export class PreviewAudioEngine {
       const gain = auditionedRoleGainLinear(view.role, roles);
       const composition = this.summary!.compositions[placed.compositionId];
       const crossfades: AudioCrossfade[] = [];
-      for (const transition of composition?.transitions ?? []) {
+      for (const transition of composition ? transitionIndex(composition).at(layer.id) : []) {
         if (transition.kind.kind !== 'Crossfade' || transition.duration_us <= 0) continue;
-        if (transition.from_layer !== layer.id && transition.to_layer !== layer.id) continue;
-        const incoming = placed.track.layers.find(l => l.id === transition.to_layer);
-        const outgoing = placed.track.layers.find(l => l.id === transition.from_layer);
+        const layers = trackLayersById(placed.track.layers);
+        const incoming = layers.get(transition.to_layer);
+        const outgoing = layers.get(transition.from_layer);
         if (!incoming || !outgoing || incoming.kind !== 'Audio' || outgoing.kind !== 'Audio') continue;
         crossfades.push({ startUs: incoming.t_start_us - layer.t_start_us - placed.headUs,
           durationUs: transition.duration_us, incoming: transition.to_layer === layer.id });

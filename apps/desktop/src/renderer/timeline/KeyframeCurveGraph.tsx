@@ -22,7 +22,7 @@ import {
 import { useNumberTrackPreview } from "../keyframe/easingPreviewStore";
 import { setTangent } from "../keyframe/edits";
 import { useKeyframeDrag } from "../keyframe/useKeyframeDrag";
-import { usePointerGesture } from "../hooks/usePointerGesture";
+import { useRetainItem, useRetainedPointerGesture } from "../hooks/useItemRetention";
 import {
   handleDragToCoeff, keyInSpan, samplesToPolyline, segmentHandles, timeToXPx, valueToY, visibleCurve,
   type CurveGeom, type Seg,
@@ -86,7 +86,7 @@ export function KeyframeCurveGraph({
   const svgRef = useRef<SVGSVGElement>(null);
   const beginKeyframeDrag = useKeyframeDrag();
   const selectKey = useSelectKeyframe();
-  const beginGesture = usePointerGesture();
+  const beginGesture = useRetainedPointerGesture();
 
   const keys = track.value;
 
@@ -109,6 +109,7 @@ export function KeyframeCurveGraph({
   }, [keys, drag]);
 
   const [continuityMenu, setContinuityMenu] = useState<{ x: number; y: number; kfId: string } | null>(null);
+  useRetainItem(layerId, continuityMenu !== null);
 
   // What is drawn: the local drag preview wins, then the gesture preview, then
   // the committed track. Keys and extrapolation come from the same track, so
@@ -179,7 +180,7 @@ export function KeyframeCurveGraph({
       const next = setTangent(base, kfId, side, nextXY);
       if (next.mode === "Keyframed") setDrag({ baseKeys, track: next });
     };
-    beginGesture(e.pointerId, {
+    beginGesture(layerId, e.pointerId, {
       move,
       release: () => {
         if (nextXY) onSetTangent(kfId, side, nextXY);

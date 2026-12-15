@@ -11,6 +11,9 @@ import {
   setKeyframeSelection,
 } from "../keyframe/selectionStore";
 import { KeyframeCurveGraph } from "./KeyframeCurveGraph";
+import { indexSpans } from "./spanIndex";
+import { WindowedLane } from "./WindowedLane";
+import { setTimelineScrollLeftPx } from "../state/timelineScrollStore";
 import { UI_METRICS } from "../settings/uiMetrics";
 
 const EXTRAP_GAP = UI_METRICS.timeline.keyframe.extrapGlyphGap;
@@ -25,6 +28,7 @@ afterEach(() => {
   cleanup();
   clearTrackPreview();
   clearKeyframeSelection();
+  setTimelineScrollLeftPx("curve", 0);
 });
 
 type Keyframed = Extract<AnimTrack<number>, { mode: "Keyframed" }>;
@@ -45,7 +49,11 @@ function trackWith(interp: Interpolation): Keyframed {
 const track = trackWith({ kind: "Bezier", p1: [0.42, 0], p2: [0.58, 1] });
 
 function renderGraph(over: Partial<React.ComponentProps<typeof KeyframeCurveGraph>> = {}) {
-  return render(
+  return render(graph(over));
+}
+
+function graph(over: Partial<React.ComponentProps<typeof KeyframeCurveGraph>>) {
+  return (
     <KeyframeCurveGraph
       track={track}
       layerId="L1"
@@ -62,7 +70,7 @@ function renderGraph(over: Partial<React.ComponentProps<typeof KeyframeCurveGrap
       onSetContinuity={vi.fn()}
       onOpenMenu={vi.fn()}
       {...over}
-    />,
+    />
   );
 }
 
@@ -146,6 +154,24 @@ describe("KeyframeCurveGraph — tangent handles", () => {
     const hs = handles(container);
     expect(hs.map((h) => [h.getAttribute("data-kf-id"), h.getAttribute("data-side")]))
       .toEqual([["k0", "out"], ["k1", "in"]]);
+  });
+
+  it("keeps a tangent drag alive across a scroll and unmounts the curve on release", () => {
+    const onSetTangent = vi.fn();
+    const visible = indexSpans([{ id: "L1", startUs: 0, endUs: 1_000_000 }]);
+    const { container } = render(
+      <WindowedLane compositionId="curve" viewportWidthPx={800} pxPerSec={100}>
+        {view => visible(view).length > 0 && graph({ onSetTangent })}
+      </WindowedLane>,
+    );
+    const [handle] = handles(container);
+    fireEvent.pointerDown(handle!, { button: 0, clientX: 20, clientY: 40 });
+    act(() => setTimelineScrollLeftPx("curve", 2400));
+    expect(handle!.isConnected).toBe(true);
+    fireEvent.pointerMove(window, { clientX: 50, clientY: 25 });
+    fireEvent.pointerUp(window);
+    expect(onSetTangent).toHaveBeenCalledTimes(1);
+    expect(handles(container)).toHaveLength(0);
   });
 
   it("commits a handle drag as ONE deferred onSetTangent naming the key and side (one undo step)", () => {

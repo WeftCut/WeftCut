@@ -1,9 +1,13 @@
 import type { ModifierFlags } from "@/modKeyReading";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { layerPositions } from "./timelineWindow";
+import { indexSpans } from "./spanIndex";
+import { WindowedLane } from "./WindowedLane";
 import { LayerBlock, type PendingLayerPlacement } from "./LayerBlock";
 import {
   useLayerDragForTrack,
+  useLayerTrimSubjectsForTrack,
   type DragSeed,
   type DragSubject,
 } from "./layerDragStore";
@@ -47,6 +51,7 @@ import { TrackHeightHandle } from "./TrackHeightHandle";
 export function TrackLane({
   track,
   registerLaneEl,
+  viewportWidthPx,
   pxPerSec,
   height,
   isExpanded,
@@ -85,6 +90,7 @@ export function TrackLane({
   /// what the drag hit-test measures (`trackIdAtClientY`). Called with null on
   /// unmount.
   registerLaneEl: (trackId: string, el: HTMLElement | null) => void;
+  viewportWidthPx: number;
   pxPerSec: number;
   height: number;
   /// True when this track's keyframe sub-lanes are expanded — collapsed
@@ -169,6 +175,7 @@ export function TrackLane({
   // the pointer is over it. Every other lane sits out the pointermove entirely
   // (`layerDragStore.ts`).
   const dragState = useLayerDragForTrack(track.id);
+  const trimming = useLayerTrimSubjectsForTrack(track.id);
   const activeMediaDrag = useMediaDragStore((s) => s.active);
   const isDropTarget = useIsMediaDropTarget(compositionId, track.id);
   const claimDropTarget = useMediaDragStore((s) => s.claimDropTarget);
@@ -251,21 +258,28 @@ export function TrackLane({
   // A transition travels with its participants, including the pending commit
   // bridge. Use the same landings as the clip bodies; playback never drives it.
   const mediaById = useProjectStore((s) => s.mediaById);
-  const transitionChips = useMemo(() => {
+  const placedLayers = useMemo(() => {
     const landings = dragState?.duplicate ? null : dragState?.movePlacements;
-    const layers = renderedLayers.map((layer) => {
-      const landing = landings?.get(layer.id);
+    if (!landings) return renderedLayers;
+    return renderedLayers.map((layer) => {
+      const landing = landings.get(layer.id);
       return landing ? { ...layer, t_start_us: landing.tStartUs, t_end_us: landing.tEndUs } : layer;
     });
+  }, [renderedLayers, dragState]);
+  const transitionChips = useMemo(() => {
     return transitionChipsForTrack(
-      { ...track, layers },
+      { ...track, layers: placedLayers },
       comp,
       (id) => mediaById.get(id)?.duration_us,
     ).filter((chip) =>
       Math.min(chip.fromLayer.t_end_us, chip.toLayer.t_end_us) -
         Math.max(chip.fromLayer.t_start_us, chip.toLayer.t_start_us) === chip.transition.duration_us,
     );
-  }, [track, comp, renderedLayers, dragState, mediaById]);
+  }, [track, comp, placedLayers, mediaById]);
+
+  const chipPositions = useMemo(() => indexSpans(transitionChips.map(chip => ({
+    id: chip.transition.id, startUs: chip.startUs, endUs: chip.endUs,
+  }))), [transitionChips]);
 
   // One in-flight clone ghost per duplicate subject landing on THIS lane: the
   // dragged seed follows the pointer's lane, every other member stays on its
@@ -290,6 +304,12 @@ export function TrackLane({
     }
     return out;
   }, [dragLayerById, dragState, track.id]);
+
+  // An overlap outside the painted window still splits a spanning clip.
+  const layoutLayers = useMemo(() => duplicatePreviews.length
+    ? [...placedLayers, ...duplicatePreviews.map(p => p.sliceLayer)]
+    : placedLayers, [placedLayers, duplicatePreviews]);
+  const slices = useMemo(() => computeLayerSlices(layoutLayers), [layoutLayers]);
 
   const onDragOver = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
@@ -604,97 +624,75 @@ export function TrackLane({
           the absolutely-positioned LayerBlocks still resolve against the
           lane's `relative` box — geometry identical in both states. */}
       <div className={track.enabled ? "contents" : "pointer-events-none opacity-40"}>
-      {(() => {
-        // Compute per-layer slice once per track render (see `LayerSlice`).
-        const sliceLayers = [
-          ...renderedLayers,
-          ...duplicatePreviews.map((preview) => preview.sliceLayer),
-        ];
-        const slices = computeLayerSlices(sliceLayers);
-        const blocks = renderedLayers.map((layer) => (
-          <LayerBlock
-            key={layer.id}
-            layer={layer}
-            trackId={track.id}
-            trackKind={track.kind}
-            trackLocked={track.locked}
-            isTrackExpanded={isExpanded}
-            pxPerSec={pxPerSec}
-            laneHeight={height}
-            slice={slices.get(layer.id) ?? "full"}
-            isPrimary={selectedLayerId === layer.id}
-            isSelected={selectedLayerIds.has(layer.id)}
-            linkId={linkByLayerId.get(layer.id) ?? null}
-            linkTab={linkTabByLayerId.get(layer.id) ?? null}
-            pendingPlacement={
-              pendingPlacements?.find((placement) => placement.layerId === layer.id) ?? null
-            }
-            bladeMode={bladeMode}
-            onBladeSplit={onBladeSplit}
-            onBladePreview={onBladePreview}
-            onSelectFromClick={onSelectFromClick}
-            onDragStart={onDragStart}
-            onContextMenu={onContextMenu}
-            onCommitLabel={onCommitLabel}
-            onCommitGroupLabel={onCommitGroupLabel}
-            fpsNum={fpsNum}
-            fpsDen={fpsDen}
-          />
-        ));
-        for (const preview of dragState ? duplicatePreviews : []) {
-          blocks.push(
-            <LayerBlock
-              key={preview.sliceLayer.id}
-              layer={preview.layer}
-              trackId={track.id}
-              trackKind={track.kind}
-              trackLocked={track.locked}
-              isTrackExpanded={isExpanded}
-              pxPerSec={pxPerSec}
-              laneHeight={height}
-              slice={slices.get(preview.sliceLayer.id) ?? "full"}
-              isPrimary={false}
-              isSelected={false}
-              linkId={null}
-              linkTab={null}
-              pendingPlacement={null}
-              previewOnly
-              bladeMode={bladeMode}
-              onBladeSplit={onBladeSplit}
-              onBladePreview={onBladePreview}
-              onSelectFromClick={onSelectFromClick}
-              onDragStart={onDragStart}
-              onContextMenu={onContextMenu}
-              onCommitLabel={onCommitLabel}
+        <WindowedLane compositionId={compositionId} viewportWidthPx={viewportWidthPx} pxPerSec={pxPerSec}>
+          {view => {
+            const block = (id: string, layer: LayerSummary, previewOnly: boolean) => (
+              <LayerBlock
+                key={id}
+                layer={layer}
+                trackId={track.id}
+                trackKind={track.kind}
+                trackLocked={track.locked}
+                isTrackExpanded={isExpanded}
+                pxPerSec={pxPerSec}
+                laneHeight={height}
+                slice={slices.get(id) ?? "full"}
+                previewOnly={previewOnly}
+                isPrimary={!previewOnly && selectedLayerId === id}
+                isSelected={!previewOnly && selectedLayerIds.has(id)}
+                linkId={linkByLayerId.get(id) ?? null}
+                linkTab={linkTabByLayerId.get(id) ?? null}
+                pendingPlacement={
+                  pendingPlacements?.find((placement) => placement.layerId === id) ?? null
+                }
+                bladeMode={bladeMode}
+                onBladeSplit={onBladeSplit}
+                onBladePreview={onBladePreview}
+                onSelectFromClick={onSelectFromClick}
+                onDragStart={onDragStart}
+                onContextMenu={onContextMenu}
+                onCommitLabel={onCommitLabel}
                 onCommitGroupLabel={onCommitGroupLabel}
-              fpsNum={fpsNum}
-              fpsDen={fpsDen}
-            />,
-          );
-        }
-        // Transition chips render AFTER the blocks so they sit above the
-        // participating layers' heads, including the raised linked-member
-        // chrome. Slotted to the incoming layer's slice so they
-        // hug its block in combined V+A rows.
-        for (const chip of transitionChips) {
-          blocks.push(
-            <TransitionChip
-              key={chip.transition.id}
-              chip={chip}
-              pxPerSec={pxPerSec}
-              laneHeight={height}
-              slice={slices.get(chip.toLayer.id) ?? "full"}
-              isSelected={selectedTransitionId === chip.transition.id}
-              bladeMode={bladeMode}
-              fpsNum={fpsNum}
-              fpsDen={fpsDen}
-              onContextMenu={(e) => onChipContextMenu(e, chip)}
-              onResize={onChipResize}
-            />,
-          );
-        }
-        return blocks;
-      })()}
+                fpsNum={fpsNum}
+                fpsDen={fpsDen}
+              />
+            );
+            const clipView = trimming
+              ? { ...view, retained: view.retained.concat(trimming.map(s => s.layerId)) }
+              : view;
+            const blocks = layerPositions(layoutLayers, clipView).map(i => {
+              // The index uses projected spans. Blocks read their own drag
+              // delta, so they still need the unshifted layer as their base.
+              const layer = renderedLayers[i];
+              if (layer) return block(layer.id, layer, false);
+              const preview = duplicatePreviews[i - renderedLayers.length]!;
+              return block(preview.sliceLayer.id, preview.layer, true);
+            });
+            // Transition chips render AFTER the blocks so they sit above the
+            // participating layers' heads, including the raised linked-member
+            // chrome. Slotted to the incoming layer's slice so they
+            // hug its block in combined V+A rows.
+            for (const i of chipPositions(view)) {
+              const chip = transitionChips[i]!;
+              blocks.push(
+                <TransitionChip
+                  key={chip.transition.id}
+                  chip={chip}
+                  pxPerSec={pxPerSec}
+                  laneHeight={height}
+                  slice={slices.get(chip.toLayer.id) ?? "full"}
+                  isSelected={selectedTransitionId === chip.transition.id}
+                  bladeMode={bladeMode}
+                  fpsNum={fpsNum}
+                  fpsDen={fpsDen}
+                  onContextMenu={(e) => onChipContextMenu(e, chip)}
+                  onResize={onChipResize}
+                />,
+              );
+            }
+            return blocks;
+          }}
+        </WindowedLane>
       </div>
       {/* Cut marks (ADR 0115): where material was taken out, from the lane's
           top edge — after the blocks, so one at a clip's edge is

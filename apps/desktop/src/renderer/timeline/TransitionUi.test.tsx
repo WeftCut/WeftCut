@@ -4,10 +4,11 @@
 // surface. Geometry math is unit-tested in transitions.test.ts (+ the golden
 // pair); this covers the wiring (same style as Timeline.interaction.test.tsx).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "../i18n"; // initialize i18next so t(key) resolves in chrome
 import type { LayerSummary, LinkSummary, TrackSummary, TransitionSummary } from "../ipc";
 import { useAppSettingsStore } from "../settings/appSettingsStore";
+import { setTimelineScrollLeftPx } from "../state/timelineScrollStore";
 import { Timeline } from "./Timeline";
 import {
   clearLayerSelection,
@@ -113,6 +114,7 @@ const transition: TransitionSummary = {
 };
 
 function renderTimeline(overrides: {
+  durationUs?: number;
   tracks?: TrackSummary[];
   transitions?: TransitionSummary[];
   links?: LinkSummary[];
@@ -124,7 +126,7 @@ function renderTimeline(overrides: {
       tracks={overrides.tracks ?? [makeTrack([layerA, layerB])]}
       links={overrides.links ?? []}
       {...(overrides.transitions ? { transitions: overrides.transitions } : {})}
-      durationUs={5_000_000}
+      durationUs={overrides.durationUs ?? 5_000_000}
       keybindings={{}}
       fpsNum={30}
       fpsDen={1}
@@ -268,6 +270,24 @@ describe("chip two-edge drag (spec D6)", () => {
     ) as HTMLElement;
   const chipEl = (container: HTMLElement) =>
     container.querySelector('[data-testid="transition-chip"]') as HTMLElement;
+
+  it.each(["commit", "cancel"])("keeps a transition edge drag until %s, then releases only the chip", async ending => {
+    const long = { ...layerB, t_end_us: 60_000_000 };
+    const { container } = renderTimeline({
+      durationUs: long.t_end_us, tracks: [makeTrack([extendedA, long])], transitions: [transition],
+    });
+    fireEvent.pointerDown(zone(container, "right"), { button: 0, clientX: 200 });
+    act(() => setTimelineScrollLeftPx(null, 2400));
+    expect(chipEl(container)).not.toBeNull();
+    fireEvent.pointerMove(window, { clientX: 240, clientY: 30 });
+    if (ending === "cancel") fireEvent.keyDown(window, { key: "Escape" });
+    await act(async () => { fireEvent.pointerUp(window, { clientX: 240, clientY: 30 }); });
+    expect(ipcMocks.updateTransition).toHaveBeenCalledTimes(ending === "commit" ? 1 : 0);
+    expect(chipEl(container)).toBeNull();
+    expect(container.querySelector(`[data-layer-id="${long.id}"]`)).not.toBeNull();
+    act(() => setTimelineScrollLeftPx(null, 0));
+    expect(chipEl(container)).not.toBeNull();
+  });
 
   it("left edge commits ONCE with (d′ = A.end − L, current e explicit) — and no layer mutation ever fires", async () => {
     const onMutated = vi.fn().mockResolvedValue(undefined);

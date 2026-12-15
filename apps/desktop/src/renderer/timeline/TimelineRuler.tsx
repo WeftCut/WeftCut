@@ -1,16 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useUiScale } from "../settings/layoutTheme";
 import { RulerContextMenu } from "./RulerContextMenu";
 import { useCloseOnAnchorMove } from "./contextMenuAnchor";
 import { useRangeInUs, useRangeOutUs } from "../state/rangeStore";
 import { useAnchorFrame } from "../state/playheadProjection";
 import { rootToLocalIn, type AnchorFrame } from "../render/timeProjection";
-import {
-  timelineScrollKey,
-  timelineScrollLeftPx,
-  useTimelineScrollStore,
-} from "../state/timelineScrollStore";
-import { RULER_SCROLL_QUANTUM_PX, computeRulerModel } from "./rulerModel";
+import { useTimelineScrollBlockPx } from "./hooks/useTimelineScrollBlockPx";
+import { computeRulerModel } from "./rulerModel";
 import { RULER_HEIGHT_PX } from "./geometry";
 import { RulerRanges } from "./RulerRanges";
 
@@ -27,48 +23,6 @@ import { RulerRanges } from "./RulerRanges";
 /// press scrubs as the bare strip's does. Every x on this strip is a position on THIS
 /// composition's own clock — the ticks are already local, and the in/out caps,
 /// which are root times because export runs the root, are projected here.
-
-const quantizeScroll = (px: number): number =>
-  Math.floor(Math.max(0, px) / RULER_SCROLL_QUANTUM_PX) *
-  RULER_SCROLL_QUANTUM_PX;
-
-/// Scroll offset for the tick window, stepped in `RULER_SCROLL_QUANTUM_PX`
-/// blocks.
-///
-/// The ruler subscribes to the scroll store itself rather than taking
-/// `scrollLeft` as a prop — see timelineScrollStore.ts for why this is not a
-/// prop. Quantizing bounds the cost further: the ruler commits at most once per
-/// block of scrolling, not once per event, and the window built from a lagging
-/// offset still covers the viewport because the overscan is at least one quantum
-/// wide (see `RULER_OVERSCAN_PX`).
-///
-/// Exported for the marker lane, which windows the SAME row pixels: quantised
-/// on a second, independent offset, a glyph would appear at a different scroll
-/// position than the tick under it.
-export function useRulerScrollBlockPx(compositionId: string | null): number {
-  const [blockPx, setBlockPx] = useState(() =>
-    quantizeScroll(timelineScrollLeftPx(compositionId)),
-  );
-  // The committed block, read from the subscription — `setBlockPx` is called
-  // only when the block actually changes, so intra-block scrolling costs zero
-  // React work rather than a bailed-out render.
-  const committedRef = useRef(blockPx);
-  useEffect(() => {
-    const apply = (px: number) => {
-      const next = quantizeScroll(px);
-      if (next === committedRef.current) return;
-      committedRef.current = next;
-      setBlockPx(next);
-    };
-    // Re-sync on mount: the store may have moved while the timeline was
-    // unmounted (dock panel switch), with no future event to correct it.
-    apply(timelineScrollLeftPx(compositionId));
-    return useTimelineScrollStore.subscribe((s) =>
-      apply(s.scrollLeftPx[timelineScrollKey(compositionId)] ?? 0),
-    );
-  }, [compositionId]);
-  return blockPx;
-}
 
 /// One in/out cap's x on this ruler, or null when the mark falls where this
 /// composition is not on screen. Drawing a clamped cap would put a standing
@@ -145,7 +99,7 @@ export function TimelineRuler({
   onScrub: (event: React.PointerEvent) => void;
 }) {
   const uiScale = useUiScale();
-  const scrollLeftPx = useRulerScrollBlockPx(compositionId);
+  const scrollLeftPx = useTimelineScrollBlockPx(compositionId);
   // The strip's own menu: the in/out and marker COMMANDS. A right-click
   // anywhere on the ruler opens it, because the ruler carries no object a menu
   // could be about — the per-marker menu belongs to the marker lane, with the

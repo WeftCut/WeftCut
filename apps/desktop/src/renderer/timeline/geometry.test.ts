@@ -178,6 +178,20 @@ describe("layerOverlapClass", () => {
 });
 
 describe("computeLayerSlices", () => {
+  it("matches every opposite-class intersection in shuffled, nested and touching spans", () => {
+    const spans: [number, number][] = [[20, 30], [3, 4], [1, 9], [9, 15], [3, 6], [0, 2], [10, 20], [27, 35], [0, 1]];
+    const layers = spans.map(([start, end], i) => layer({
+      id: String(i), t_start_us: start, t_end_us: end,
+      params: { kind: i % 2 ? "Audio" : "VideoClip" } as never,
+    }));
+    const slices = computeLayerSlices(layers);
+    for (const clip of layers) {
+      const overlaps = layers.some(other => layerOverlapClass(other) !== layerOverlapClass(clip) &&
+        other.t_start_us < clip.t_end_us && clip.t_start_us < other.t_end_us);
+      expect(slices.get(clip.id)).toBe(overlaps ? (clip.params.kind === "Audio" ? "bottom" : "top") : "full");
+    }
+  });
+
   it("gives full slice when no opposite-class overlap", () => {
     const a = layer({ id: "a" });
     const slices = computeLayerSlices([a]);

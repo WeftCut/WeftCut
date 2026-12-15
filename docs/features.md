@@ -791,18 +791,38 @@ The timeline stacks fixed rows (ruler, marker lane, review lane, add-track
 strip — each a `TimelineFixedRow`) above one **track viewport**
 (`timeline-track-viewport`), the only scroller, owning both scroll offsets. Fixed
 rows and the time-mark layer follow horizontal scroll through a CSS scroll
-timeline on the viewport (`.timeline-follow-scroll-x`, `styles/editor.css`):
-no script writes their position, tracks do not re-render, and they move in the
-frame that scrolls the lanes. The lanes scroll on the compositor, and a
-transform written from the scroll event would land a frame behind them, which
+timeline on the viewport (`.timeline-follow-scroll-x`, `styles/editor.css`).
+They move in the same frame as the lanes. The lanes scroll on the compositor,
+so a transform written from the scroll event would land a frame behind them, which
 shows as the ruler's ticks trembling against the clips. The timeline maps onto
 the viewport's exact scroll range, which `useScrollTimelineRange` keeps in
 `--timeline-max-scroll-x`, snapped to device pixels as Chromium snaps it;
 `timeline-fixed-rows-follow-scroll.spec.ts` holds a time on the ruler and the
 same time on a lane to one x across the range, at the display's scale and at a
 fractional one.
-`timelineScrollStore` carries the offset only for what windows its content by
-it (ruler ticks, markers). Track decorations, cursors and height handles are
+
+Each composition publishes its horizontal offset to `timelineScrollStore`.
+Ruler ticks, markers, review tacks, clips, transitions and expanded keyframe
+rows share a paint window with extra space on both sides. Only crossing a
+scroll block changes the window during a pan. The lane indexes clip and
+transition spans by time and paints matches in track order. A clip spanning
+the window stays mounted even when both ends are outside it. A drag uses
+the projected placement.
+
+Renaming, open easing menus and active pointer gestures keep their owners
+mounted until they finish. When a Group appears more than once, only the
+placement where the rename began owns the input. Selection alone keeps no
+extra clips mounted.
+
+The track still owns all its geometry. An overlap off screen can split a
+visible clip into audio and video bands. Transition limits, keyframe row
+membership, value axes and marquee selection also use the full track.
+`timeline-window.spec.ts` checks mounted counts at fixed density and follows
+individual clips, transitions and keys through a jump and back. It also
+checks edits made off screen, undo and redo, and that the filmstrip and
+waveform paint again on return.
+
+Track decorations, cursors and height handles are
 clipped inside the viewport so nothing can hit-test over the ruler (a shared
 scroller once let a height handle steal ruler presses). A row's height handle
 is one 6px band on its bottom line, in both display modes: the lane's part

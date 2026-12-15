@@ -11,16 +11,11 @@ import { create } from "zustand";
 /// the matching context-menu "Rename" item can drive it without prop-drilling
 /// the trigger through TrackLane / the header column. Atomic selectors only —
 /// never select `editing` itself (feedback_zustand_composite_selector).
-export interface RenameTarget {
-  /// `group`'s `id` is a COMPOSITION id, not a layer id: a Group's name belongs
-  /// to the composition, so renaming through one Group clip renames it under
-  /// every clip that places the same composition. That is the point — a Group is
-  /// one thing however many times it is placed — and it is why the target cannot
-  /// simply be `kind: "layer"` on the Group clip, which would write the LAYER's
-  /// own label instead.
-  kind: "layer" | "track" | "group";
-  id: string;
-}
+export type RenameTarget =
+  | { kind: "layer" | "track"; id: string }
+  // The name belongs to the composition. Only the placement that opened
+  // the field owns its caret, even as other placements scroll into view.
+  | { kind: "group"; id: string; layerId: string };
 
 interface RenameState {
   editing: RenameTarget | null;
@@ -38,8 +33,6 @@ const editingLayer = (s: RenameState): string | null =>
   s.editing?.kind === "layer" ? s.editing.id : null;
 const editingTrack = (s: RenameState): string | null =>
   s.editing?.kind === "track" ? s.editing.id : null;
-const editingGroup = (s: RenameState): string | null =>
-  s.editing?.kind === "group" ? s.editing.id : null;
 
 export const useEditingLayerId = (): string | null =>
   useRenameStore(editingLayer);
@@ -53,12 +46,12 @@ export const beginLayerRename = (layerId: string): void =>
 export const beginTrackRename = (trackId: string): void =>
   useRenameStore.getState().begin({ kind: "track", id: trackId });
 
-/// The composition whose name holds the editor. Every Group clip placing it
-/// shows the field, which is honest: they all show the one name.
-export const useEditingGroupId = (): string | null =>
-  useRenameStore(editingGroup);
+export const useEditingGroupId = (layerId: string): string | null =>
+  useRenameStore(({ editing }) =>
+    editing?.kind === "group" && editing.layerId === layerId ? editing.id : null,
+  );
 
-export const beginGroupRename = (compositionId: string): void =>
-  useRenameStore.getState().begin({ kind: "group", id: compositionId });
+export const beginGroupRename = (compositionId: string, layerId: string): void =>
+  useRenameStore.getState().begin({ kind: "group", id: compositionId, layerId });
 
 export const endRename = (): void => useRenameStore.getState().end();

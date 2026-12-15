@@ -3,6 +3,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setTimelineScrollLeftPx } from "../state/timelineScrollStore";
 import { TimelineBladeMark } from "./TimelineBladeMark";
 
 /// jsdom has no layout, so each element's box is read from this table: the
@@ -28,6 +29,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  setTimelineScrollLeftPx(null, 0);
   vi.restoreAllMocks();
   boxes.clear();
 });
@@ -41,7 +43,7 @@ function renderMark(cutLayerIds: readonly string[]) {
           <div key={id} className="timeline-layer" data-layer-id={id} />
         ))}
       </div>
-      <TimelineBladeMark
+      <TimelineBladeMark compositionId={null}
         atUs={1_000_000} snapped={false} cutLayerIds={cutLayerIds} label="00:00:01:00"
         pxPerSec={100} widthPx={1000} trackViewportRef={viewportRef}
       />
@@ -98,6 +100,18 @@ describe("TimelineBladeMark", () => {
       viewport.dispatchEvent(new Event("scroll"));
     });
     expect(spans()).toEqual({ b: [100 - 80, 20] });
+  });
+
+  it("measures a cut block mounted after the scroll event when the window advances", () => {
+    boxes.set("a", { top: 120, bottom: 160 });
+    const { viewport } = renderMark(["a"]);
+    const block = viewport.querySelector('[data-layer-id="a"]')!;
+    block.remove();
+    act(() => { viewport.dispatchEvent(new Event("scroll")); });
+    expect(spans()).toEqual({});
+    viewport.appendChild(block);
+    act(() => setTimelineScrollLeftPx(null, 2400));
+    expect(spans()).toEqual({ a: [40, 40] });
   });
 
   it("stops following the viewport once unmounted", () => {

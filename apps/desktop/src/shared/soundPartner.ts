@@ -1,7 +1,7 @@
 // Which linked Audio layer a VideoClip plays its sound through, read by the
 // actor (main/state/mutations/links.ts `linkedAudioPartner`: pause detection
 // and linked audio transitions) and the timeline's cut gate
-// (renderer/timeline/transitions.ts), so both find the same sound.
+// (renderer/transitionIndex.ts), so both find the same sound.
 
 /** The Audio layer a VideoClip of media `media` plays its sound through, among
  *  the Audio members of its link: the one that shares its media, else the sole

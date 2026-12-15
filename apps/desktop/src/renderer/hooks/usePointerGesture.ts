@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 
-interface PointerGesture {
+export interface PointerGesture {
   move(event: PointerEvent): void;
   release(event: PointerEvent): void;
   cancel(): void;
