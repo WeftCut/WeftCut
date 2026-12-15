@@ -22,7 +22,7 @@ import { createRequire } from 'node:module'
 import { execFile } from 'node:child_process'
 import { ACTION_DEFS, type ActionId } from '../shared/shortcutDefs.js'
 import { RecordingShortcuts } from './systemShortcuts.js'
-import { APPIMAGE_DESKTOP_FILE } from './fileAssociation/appImageRegistration.js'
+import { configureLinuxDesktop } from './fileAssociation/appImageRegistration.js'
 import { app, globalShortcut, autoUpdater, BrowserWindow, dialog, ipcMain, MessageChannelMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, screen, session, shell, utilityProcess } from 'electron'
 import { createHash } from 'node:crypto'
 import { MotifCovers } from './motif/covers.js'
@@ -543,7 +543,8 @@ async function warnIfElevatedWindows(win: BrowserWindow): Promise<void> {
 }
 
 if (process.platform === 'linux' && app.isPackaged) {
-  app.setDesktopName(process.env.APPIMAGE ? APPIMAGE_DESKTOP_FILE : 'WeftCut.desktop')
+  void configureLinuxDesktop(app, process.env)
+    ?.catch((error: unknown) => console.warn('[file-association] AppImage registration failed', error))
 }
 
 void app.whenReady().then(async () => {
@@ -1565,13 +1566,6 @@ void app.whenReady().then(async () => {
     installDshPlugin({ cliPath, version: app.getVersion() })
     const { installClaudeExtension } = await import('./mcp/claudeExtensionInstall.js')
     installClaudeExtension({ cliPath })
-  }
-  // An AppImage registers its own file types; the deb, NSIS and the macOS
-  // bundle are registered by installing them (ADR 0181).
-  if (app.isPackaged && process.platform === 'linux') {
-    const { registerRunningAppImage } = await import('./fileAssociation/appImageRegistration.js')
-    void registerRunningAppImage(process.env, app.getPath('home'), app.getPath('userData'))
-      ?.catch((error: unknown) => console.warn('[file-association] AppImage registration failed', error))
   }
   // Refresh <userData>/skills/ from the bundle so the folder the Settings panel
   // points the user at always matches this app version. Unlike the binary
