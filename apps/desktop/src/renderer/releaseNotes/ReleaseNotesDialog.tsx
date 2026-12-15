@@ -52,14 +52,12 @@ function AdviceBox({ blocks }: { blocks: readonly Block[] }) {
   const { t } = useTranslation();
   if (blocks.length === 0) return null;
   return (
-    <aside className="release-note-callout">
+    <aside className="settings-warn release-note-callout">
       <div className="release-note-callout-head">
         <AppIcon icon={InfoIcon} size="caption" aria-hidden />
         <span>{t("help.release_notes_advice")}</span>
       </div>
-      <div className="release-note-callout-body">
-        {blocks.map((block, i) => <NotesBlock key={i} block={block} />)}
-      </div>
+      {blocks.map((block, i) => <NotesBlock key={i} block={block} />)}
     </aside>
   );
 }

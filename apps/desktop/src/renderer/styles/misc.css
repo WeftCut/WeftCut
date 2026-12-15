@@ -395,13 +395,10 @@
   color: var(--muted-foreground);
 }
 
-.release-note-callout {
-  margin-top: calc(12 * var(--ui-px));
-  padding: calc(9 * var(--ui-px)) calc(12 * var(--ui-px));
-  border-radius: var(--radius-control);
-  background: color-mix(in srgb, var(--surface-sunken) 70%, var(--card));
-  border: 1px solid var(--border-soft);
-  border-left: 2px solid color-mix(in srgb, var(--warning) 65%, transparent);
+/* The shared warning callout (.settings-warn), spaced for this card. Compound
+   selector: misc.css loads before settings.css, which would win the margin. */
+.settings-warn.release-note-callout {
+  margin: calc(12 * var(--ui-px)) 0 0;
 }
 
 .release-note-callout-head {
@@ -414,12 +411,7 @@
   margin-bottom: calc(4 * var(--ui-px));
 }
 
-.release-note-callout-body {
-  font-size: var(--font-size-body);
-  color: var(--color-slate-300);
-}
-
-.release-note-callout-body > :last-child {
+.release-note-callout > :last-child {
   margin-bottom: 0;
 }
 
