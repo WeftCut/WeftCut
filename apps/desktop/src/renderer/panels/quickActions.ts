@@ -17,21 +17,16 @@ import {
   Bookmark,
   Crop,
   BookmarkPlus,
-  FoldHorizontal,
   Group,
   Grid3x3,
   Hand,
-  Link,
+  Link2,
   Link2Off,
   Magnet,
   MessageSquareMore,
   MousePointer2,
   Scissors,
-  SquareDashed,
-  SquareSplitHorizontal,
   Type,
-  Ungroup,
-  Unlink,
   type LucideProps,
 } from "lucide-react";
 import type { ComponentType } from "react";
@@ -53,6 +48,11 @@ import {
   PlaybackResolutionHalfIcon,
   PlaybackResolutionQuarterIcon,
 } from "./PlaybackResolutionIcon";
+import { RippleDeleteIcon } from "./RippleDeleteIcon";
+import { SafeAreaGuidesIcon } from "./SafeAreaGuidesIcon";
+import { SplitAtPlayheadIcon } from "./SplitAtPlayheadIcon";
+import { UngroupIcon } from "./UngroupIcon";
+import { UnlinkIcon } from "./UnlinkIcon";
 
 /// What a strip button may draw: anything shaped like a lucide glyph. Widened
 /// from `LucideIcon` itself so a hand-drawn one can sit on the same row — see
@@ -320,10 +320,9 @@ export const QUICK_ACTION_SECTIONS: readonly QuickActionSection[] = [
             : "quick_actions.changes_hidden_hint",
       },
       {
-        // Auto-scroll. A lane with the playhead standing in it, drawn in
-        // `FollowPlayheadIcon.tsx`: every reticle lucide offers says "centre on
-        // a target", and centring is the one thing `followPlayhead.ts` does not
-        // do — it pages, and parks the playhead off to the leading side.
+        // Auto-scroll: a capped playhead with forward paging chevrons
+        // (`FollowPlayheadIcon.tsx`), matching `followPlayhead.ts`'s paging
+        // behaviour rather than a centring reticle.
         id: "toggleFollowPlayhead",
         icon: FollowPlayheadIcon,
         active: (s) => s.followPlayhead,
@@ -365,11 +364,10 @@ export const QUICK_ACTION_SECTIONS: readonly QuickActionSection[] = [
           : "quick_actions.grid_off_hint",
       },
       {
-        // Title-safe / action-safe rectangles. It has NO keyboard binding at
-        // all, so before this row the only way to reach it was the search
-        // palette — the strip is its one-click home.
+        // Title-safe / action-safe rectangles (`SafeAreaGuidesIcon.tsx`). Has
+        // no keyboard binding, so the strip is its one-click home.
         id: "toggleSafeAreaGuides",
-        icon: SquareDashed,
+        icon: SafeAreaGuidesIcon,
         active: (s) => s.safeAreaGuides,
         hint: (s) =>
           s.safeAreaGuides
@@ -406,21 +404,15 @@ export const QUICK_ACTION_SECTIONS: readonly QuickActionSection[] = [
         // per frame, which the playhead gate forbids. The command no-ops over
         // a gap, exactly as `Ctrl+K` does in Premiere.
         id: "splitAtPlayhead",
-        icon: SquareSplitHorizontal,
+        icon: SplitAtPlayheadIcon,
       },
       {
         // Delete AND close the gap (docs/features.md#ripple-delete). Only the
         // ripple gets a button: plain Delete is the key every editor already
-        // presses, and a strip slot spent restating it would buy nothing.
-        // `FoldHorizontal` is the glyph because that is literally the edit —
-        // two sides drawn together along the timeline's own axis.
-        //
-        // Gated, unlike `splitAtPlayhead` above it, and affordably so: the
-        // verdict depends on the SELECTION and the mirror, not on the playhead,
-        // so the strip subscribes to two stores that tick on edits rather than
-        // on frames.
+        // presses. Gated affordably because the verdict depends on selection
+        // and the project mirror, not the playhead.
         id: "rippleDeleteSelected",
-        icon: FoldHorizontal,
+        icon: RippleDeleteIcon,
         // The `clearRange` rule, with the reason resolved upstream: a greyed
         // button names the precondition instead of restating a label that
         // cannot be acted on.
@@ -430,11 +422,11 @@ export const QUICK_ACTION_SECTIONS: readonly QuickActionSection[] = [
             : { text: s.rippleDeleteReason },
       },
       {
-        // One button for both directions, as the key is one key: the glyph
-        // shows which way a click would go.
+        // One button for both directions, as the key is one key: horizontal
+        // chain (`Link2` / `UnlinkIcon`) aligned with `Link2Off` above.
         id: "toggleLinkSelected",
-        icon: Link,
-        iconFor: (s) => (s.linkToggle === "unlink" ? Unlink : Link),
+        icon: Link2,
+        iconFor: (s) => (s.linkToggle === "unlink" ? UnlinkIcon : Link2),
         // Same disabled-button rule as `clearRange`: when neither direction
         // applies the hint names the precondition instead of restating a
         // label that cannot be used.
@@ -443,9 +435,9 @@ export const QUICK_ACTION_SECTIONS: readonly QuickActionSection[] = [
       // TWO buttons for Group / Ungroup where Link / Unlink is one, because the
       // key is two keys: the two directions are not inverses over one selection
       // (`timeline/groupEligibility.ts`), so a single button would have to grey
-      // itself out in states where the OTHER direction is live. The glyphs are
-      // lucide's own Group / Ungroup — the same `Group` glyph the timeline draws
-      // on a Group clip, so the button and the thing it makes read as one idea.
+      // itself out in states where the OTHER direction is live. `Group` matches
+      // the glyph the timeline draws on a Group clip; `UngroupIcon` shows the
+      // parted clip blocks leaving the group.
       {
         id: "groupSelected",
         icon: Group,
@@ -453,7 +445,7 @@ export const QUICK_ACTION_SECTIONS: readonly QuickActionSection[] = [
       },
       {
         id: "ungroupSelected",
-        icon: Ungroup,
+        icon: UngroupIcon,
         hint: (s) => UNGROUP_HINT[s.ungroupSelection],
       },
     ],
@@ -467,16 +459,13 @@ export const QUICK_ACTION_SECTIONS: readonly QuickActionSection[] = [
     id: "range",
     mode: "command",
     items: [
-      // Square brackets, drawn in `MarkRangeIcon.tsx`: the in/out glyph every
-      // other NLE uses, and the only pair whose two halves stay apart at 16 px
-      // — the stock arrows mirror into the same silhouette.
+      // Dual-bracket range glyphs (`MarkRangeIcon.tsx`): all three share one
+      // `[ ]` box, with the active side at full contrast on Mark In / Mark Out
+      // and a centre cross on Clear.
       { id: "markIn", icon: MarkInIcon },
       { id: "markOut", icon: MarkOutIcon },
       {
         id: "clearRange",
-        // The same cross it always wore, now with a subject: brackets struck
-        // through. A cross rather than lucide's `*Off` slash because this
-        // command DELETES the marks rather than switching them off.
         icon: ClearRangeIcon,
         // The command is disabled with no range marked, and a disabled button
         // with an unchanged tooltip reads as broken — so the hint explains the

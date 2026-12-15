@@ -1,8 +1,5 @@
-// The Changes switch's glyph: the ± of the Changes tab's stats inside a frame.
-// Lucide's own `Diff` is the bare ±, which at the strip's 16 px reads as a
-// typed character and weighs less than its framed neighbours (the marker's
-// bookmark, the tacks' bubble). Not `GitCompare`: `GitCompareArrows` already
-// marks a Group clip that contains changes, and the two read as one glyph.
+// The Changes switch's glyph: a rounded diff card holding a centred ± that
+// mirrors the Changes tab's +/−/~ diff stats.
 
 import type { SVGProps } from "react";
 
@@ -12,8 +9,8 @@ type GlyphProps = { size?: number | string } & Omit<
 >;
 
 /**
- * A rounded frame, lucide's `Square`, holding a plus over a minus on its
- * 24-unit grid. One fixed glyph: the strip's pressed styling carries the state.
+ * A rounded frame holding a compact plus over a minus on lucide's 24-unit grid.
+ * One fixed glyph: the strip's pressed styling carries the on/off state.
  */
 export const ChangesShownIcon = ({ size = 24, ...rest }: GlyphProps) => (
   <svg
@@ -28,10 +25,10 @@ export const ChangesShownIcon = ({ size = 24, ...rest }: GlyphProps) => (
     strokeLinejoin="round"
     {...rest}
   >
-    <rect x="3" y="3" width="18" height="18" rx="2" />
-    <path d="M12 7v6" />
-    <path d="M9 10h6" />
-    <path d="M9 17h6" />
+    <rect x="3" y="3" width="18" height="18" rx="3" />
+    <path d="M12 7.5v5" />
+    <path d="M9.5 10h5" />
+    <path d="M9.5 16.5h5" />
   </svg>
 );
 
