@@ -143,7 +143,7 @@ describe("notices", () => {
   });
 });
 
-describe("agent changes to review", () => {
+describe("changes to review", () => {
   it("opens the agent panel's Changes tab, and offers no dismissal", async () => {
     setup();
     const { useAgentActivity } = await import("../agent/activityStore");
@@ -156,7 +156,7 @@ describe("agent changes to review", () => {
     await reviewWith(2);
     expect(bell().dataset.level).toBe("info");
     const row = openCenter().querySelector<HTMLElement>('[data-attention="review"]')!;
-    expect(row.textContent).toContain("2 agent changes to review");
+    expect(row.textContent).toContain("2 changes to review");
     expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Open review"]);
     fireEvent.click(within(row).getByRole("button", { name: "Open review" }));
     expect(useAgentActivity.getState().tab).toBe("changes");

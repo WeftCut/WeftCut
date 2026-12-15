@@ -30,9 +30,9 @@ import { openTackComposeFromRange } from './tackCompose'
 const rangeHover = (range: ChangedRange, step: EntityKey | null): ReviewItem =>
   ({ kind: 'range', source: 'review', id: rangeKey(range), range, step })
 
-/** The Changes tab of the shared agent panel (ADR 0115): what differs from the
- *  Review baseline because an agent touched it, read range first (ADR 0195);
- *  locate is the editor's alone (docs/mcp.md#agent-panel-and-lifecycle).
+/** The Changes tab lists differences from the Review baseline (ADR 0197)
+ *  by changed range (ADR 0195). Only the editor offers Locate
+ *  (docs/mcp.md#agent-panel-and-lifecycle).
  *
  *  The changed ranges of the timeline on screen (ADR 0169) are the list's
  *  cards (`rangeSpots.ts`), in time order. Single-clicking a card focuses it

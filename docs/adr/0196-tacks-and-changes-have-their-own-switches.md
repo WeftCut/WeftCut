@@ -28,9 +28,9 @@ edit in peace should not hide the tacks, and the reverse holds too.
   icon `MessageSquareMore`) holds the Review lane. The Changes switch
   (`changesShown`, `toggleChangesShown`, icon `ChangesShownIcon`, a framed ±)
   holds the changes' standing marks. Both sit beside the marker toggle in the
-  Quick Actions strip and in the View menu. Like the old one, both are runtime state that is not
-  saved and has no binding. The old command is gone with no alias. It had no
-  default binding, so the only loss is a binding a user set for it.
+  Quick Actions strip and in the View menu. Both switches reset on launch.
+  Like the combined switch they replace, they are palette commands outside
+  the keyboard action catalogue. There are no user bindings to migrate.
 - **A focus shows through both.** A change, range or tack picked in a list,
   on the ruler or on a ghost paints its outline, column, before frame and
   A/B Roll reveal whatever the switches say. With the Changes switch off, the

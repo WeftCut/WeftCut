@@ -376,7 +376,6 @@ describe('a changed range as the focus', () => {
 
   it('steps through its own changes that have a row, in row order', () => {
     const r = R({ change_ids: ['Layer:c', 'Composition:root', 'Layer:a', 'Layer:u'] })
-    // Layer:u is the user's own, not listed with the switch off.
     expect(rangeStepsIn(r, 'review', ['Layer:a', 'Layer:b', 'Layer:c'])).toEqual(['Layer:a', 'Layer:c'])
     expect(rangeStepsIn(r, 'activity', [])).toEqual(['Layer:c', 'Composition:root', 'Layer:a', 'Layer:u'])
   })

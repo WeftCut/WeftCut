@@ -14,7 +14,7 @@ import type { UpdateStatus } from "../../shared/updates";
 export type AttentionLevel = AppNotice["level"];
 
 export type AttentionItem =
-  /// Unreviewed agent changes (ADR 0115). Gone once reviewed; never dismissed.
+  /// Differences from the review baseline (ADR 0197). Never dismissed.
   | { kind: "review"; key: "review"; level: "info"; count: number }
   /// An environment notice from main (`app:notices`), at its own level.
   | { kind: "notice"; key: string; level: AttentionLevel; code: AppNoticeCode; args?: AppNotice["args"] }

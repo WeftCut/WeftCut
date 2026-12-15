@@ -180,7 +180,7 @@ test('tacks: listed in the panel, chipped in the review lane, converted into one
   }
 })
 
-test('changes: an agent edit is listed, highlighted and counted until reverted or approved', async () => {
+test('changes: adding a clip extends a confirmed agent edit and both revert together', async () => {
   test.setTimeout(120_000)
   const { app, page } = await launchApp()
   let client: Client | null = null
@@ -194,8 +194,7 @@ test('changes: an agent edit is listed, highlighted and counted until reverted o
     const trackResource = await client.readResource({ uri: 'project://tracks' })
     const trackId = JSON.parse((trackResource.contents[0] as { text: string }).text)[0].track_id as string
 
-    // The work session pins the Review baseline; the agent's clip is the one change.
-    // lock: false leaves the user's history free, so the panel can revert it.
+    // An unlocked session leaves the editor free to edit and revert.
     expect((await call('begin_agent_session', { reason: 'Add a title card', lock: false })).isError).not.toBe(true)
     await expect(page.locator('.agent-mode-shell')).toBeVisible()
     expect((await call('add_layers', { layers: [{ track_id: trackId, t_start_us: 0, t_end_us: 1_000_000, content: { kind: 'color', color: { r: 28, g: 76, b: 128, a: 255 } } }] })).isError).not.toBe(true)
@@ -227,7 +226,7 @@ test('changes: an agent edit is listed, highlighted and counted until reverted o
       await expect(agentTab(/Changes/)).toHaveAttribute('aria-selected', 'true')
     }
     await bell.click()
-    await expect(reviewRow).toContainText('1 agent change to review')
+    await expect(reviewRow).toContainText('1 change to review')
     await reviewRow.getByRole('button', { name: 'Open review' }).click()
     await expect(page.getByTestId('attention-center')).toHaveCount(0)
     await expect(dockPanel(page, 'agent')).toHaveCount(1)
@@ -252,21 +251,36 @@ test('changes: an agent edit is listed, highlighted and counted until reverted o
     await expect(ring).toHaveCount(1)
     await expect(page.locator('[data-testid="review-focus-wash"][data-kind="change"]').first()).toBeAttached()
 
-    // Revert all: the clip leaves the project in one undoable step, and the
-    // list, the mark and the count with it.
+    await spot.getByRole('button', { name: 'Mark as confirmed' }).click()
+    await expect(spot.getByRole('button', { name: 'Mark as unconfirmed' })).toBeVisible()
+    const userLayer = await invokeCmd<string>(page, 'add_color_layer', {
+      trackId, tStartUs: 1_000_000, durationUs: 1_000_000, color: { r: 84, g: 42, b: 16, a: 255 },
+    })
+    const userClip = page.locator(`[data-layer-id="${userLayer}"]`).first()
+    await expect(userClip).toBeAttached()
+    await expect(spot.locator('.agent-range-spot-head')).toHaveText('Inserted 2.0 s')
+    await expect(spot.getByRole('button', { name: 'Mark as confirmed' })).toBeVisible()
+
     await page.getByRole('button', { name: 'Revert all' }).click()
+    await expect(userClip).not.toBeAttached()
     await expect(spot).toHaveCount(0)
     await expect(page.getByTestId('review-clip-mark')).toHaveCount(0)
     await expectReviewRows(0)
-    // Undo brings the clip back, unreviewed as before.
+    // Both edits belong to the same undo step.
     await invokeCmd(page, 'project_undo', {})
-    await expect(spot).toHaveCount(1)
-    await expect(page.locator('[data-testid="review-clip-mark"][data-review-mark="added"]')).toHaveCount(1)
+    await expect(userClip).toBeAttached()
+    await expect(page.locator('[data-testid="review-clip-mark"][data-review-mark="added"]')).toHaveCount(2)
     await expectReviewRows(1)
+    await invokeCmd(page, 'project_redo', {})
+    await expect(spot).toHaveCount(0)
+    await expect(userClip).not.toBeAttached()
+    await invokeCmd(page, 'project_undo', {})
+    await expect(spot.locator('.agent-range-spot-head')).toHaveText('Inserted 2.0 s')
 
     // Approve all: the list, the highlight and the count go together.
     await page.getByRole('button', { name: 'Approve all' }).click()
     await expect(spot).toHaveCount(0)
+    await expect(userClip).toBeAttached()
     await expect(page.getByTestId('review-clip-mark')).toHaveCount(0)
     await expectReviewRows(0)
   } finally {
