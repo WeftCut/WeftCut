@@ -25,6 +25,8 @@ import {
 import { isNumberTrack, useTrackPreview } from "../keyframe/easingPreviewStore";
 import { useKeyframeDrag } from "../keyframe/useKeyframeDrag";
 import { keyInSpan, rowValueAxis } from "../keyframe/curveGraph";
+import { layerPositions } from "./timelineWindow";
+import { WindowedLane } from "./WindowedLane";
 import { ColorLane } from "./ColorLane";
 import {
   keyframeKey,
@@ -146,17 +148,21 @@ export function KeyframeLaneHeaders({
 /// Body rows: one diamond lane per property, diamonds absolute-positioned.
 export function KeyframeLane({
   track,
+  compositionId,
+  viewportWidthPx,
   pxPerSec,
   registerSubLaneEl,
   onCommitParamTrack,
 }: {
   track: TrackSummary;
+  compositionId: string | null;
+  viewportWidthPx: number;
   pxPerSec: number;
   registerSubLaneEl: RegisterSubLaneEl;
   onCommitParamTrack: (layerId: string, paramKey: string, t: ParamTrack) => void;
 }) {
   // Stable per track, so each row's value axis is sampled once per change.
-  const props = useMemo(() => trackKeyframeProperties(track), [track]);
+  const props = trackKeyframeProperties(track);
   const selectKey = useSelectKeyframe();
   const [interpMenu, setInterpMenu] = useState<{
     x: number;
@@ -198,20 +204,26 @@ export function KeyframeLane({
 
   return (
     <>
-      {props.map((d) => (
-        <KeyframeSubLaneRow
-          key={d.paramKey}
-          track={track}
-          desc={d}
-          expanded={d.paramKey === focusedParamKey}
-          pxPerSec={pxPerSec}
-          focusedLayerId={focusedLayerId}
-          registerSubLaneEl={registerSubLaneEl}
-          onPointerDown={onMarqueeDown}
-          onCommitParamTrack={onCommitParamTrack}
-          onOpenInterpMenu={openInterpMenu}
-        />
-      ))}
+      <WindowedLane compositionId={compositionId} viewportWidthPx={viewportWidthPx} pxPerSec={pxPerSec}>
+        {view => {
+          const layers = layerPositions(track.layers, view).map(i => track.layers[i]!);
+          return props.map((d) => (
+            <KeyframeSubLaneRow
+              key={d.paramKey}
+              track={track}
+              layers={layers}
+              desc={d}
+              expanded={d.paramKey === focusedParamKey}
+              pxPerSec={pxPerSec}
+              focusedLayerId={focusedLayerId}
+              registerSubLaneEl={registerSubLaneEl}
+              onPointerDown={onMarqueeDown}
+              onCommitParamTrack={onCommitParamTrack}
+              onOpenInterpMenu={openInterpMenu}
+            />
+          ));
+        }}
+      </WindowedLane>
       {interpMenu && (() => {
         const layer = track.layers.find((l) => l.id === interpMenu.layerId);
         if (!layer) return null;
@@ -239,6 +251,7 @@ export function KeyframeLane({
 /// render of the timeline above it.
 function KeyframeSubLaneRow({
   track,
+  layers,
   desc,
   expanded,
   pxPerSec,
@@ -249,6 +262,7 @@ function KeyframeSubLaneRow({
   onOpenInterpMenu,
 }: {
   track: TrackSummary;
+  layers: TrackSummary["layers"];
   desc: ParamDescriptor;
   expanded: boolean;
   pxPerSec: number;
@@ -280,7 +294,7 @@ function KeyframeSubLaneRow({
       style={{ height }}
       onPointerDown={onPointerDown}
     >
-      {track.layers.map((layer) => {
+      {layers.map((layer) => {
         if (isHiddenTwinAxis(paramKey, layer.params)) return null;
         if (desc.valueKind === "rgba") {
           const rgba = readLayerParamTrack(layer, desc);

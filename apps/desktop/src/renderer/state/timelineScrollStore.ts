@@ -6,8 +6,8 @@
 // e2e/scripts/memory-ratchet.mjs exists to catch.
 //
 // Timeline's track viewport publishes here (rAF-coalesced). Fixed chrome rows
-// synchronize their transforms imperatively; the ruler and marker leaves use
-// the offset to window their painted contents without rendering the track tree.
+// follow the viewport in CSS. Only the leaves that window their contents
+// subscribe to the quantized offset.
 //
 // Keyed by composition, because a timeline Panel is one composition (ADR 0053)
 // and two of them scroll independently: one shared offset would have every

@@ -4,7 +4,7 @@ import { ArrowLeftRight } from "lucide-react";
 import { boundaryDisplayFrameUs, formatTimecode } from "../frames";
 import { setTransitionSelection } from "../state/selectionStore";
 import { useEditPreview } from "../state/useEditPreview";
-import { usePointerGesture } from "../hooks/usePointerGesture";
+import { useRetainedPointerGesture } from "../hooks/useItemRetention";
 import { useMediaById } from "../state/projectStore";
 import { layerSliceRect, type LayerSlice } from "./geometry";
 import {
@@ -72,7 +72,7 @@ export function TransitionChip({
 }) {
   const { t } = useTranslation();
   const preview = useEditPreview();
-  const beginGesture = usePointerGesture();
+  const beginGesture = useRetainedPointerGesture();
   // Live drag ghost: the clamped window while an edge gesture is in flight.
   // Frame-quantized upstream, so a pointer wiggle inside one frame neither
   // re-renders nor re-seeks.
@@ -192,7 +192,7 @@ export function TransitionChip({
               ),
         );
       };
-      beginGesture(e.pointerId, { move: onMove, release: onUp, cancel: teardown });
+      beginGesture(chip.transition.id, e.pointerId, { move: onMove, release: onUp, cancel: teardown });
     };
 
   return (

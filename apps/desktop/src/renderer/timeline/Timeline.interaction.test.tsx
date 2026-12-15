@@ -76,7 +76,7 @@ import {
   timelineScrollLeftPx,
 } from "../state/timelineScrollStore";
 import { setActiveRegion } from "../focus/focusRegionStore";
-import { endRename } from "./renameStore";
+import { beginGroupRename, beginLayerRename, endRename } from "./renameStore";
 import { setTool } from "../state/toolStore";
 import { setLinkOverride } from "../state/linkOverrideStore";
 import { listCommands, registerCommandProvider } from "../commands/registry";
@@ -128,6 +128,7 @@ const ipcMocks = vi.hoisted(() => ({
   splitLayerLinked: vi.fn().mockResolvedValue(undefined),
   linksCreate: vi.fn().mockResolvedValue("link-created"),
   linksDissolve: vi.fn().mockResolvedValue(undefined),
+  groupsRename: vi.fn().mockResolvedValue(undefined),
   groupsCreate: vi.fn().mockResolvedValue({ composition_id: "new-group", layer_id: "new-group-layer" }),
   setLayersEnabled: vi.fn().mockResolvedValue(undefined),
   updateLayerParamTrack: vi.fn().mockResolvedValue(undefined),
@@ -170,6 +171,7 @@ vi.mock("../ipc", async (importOriginal) => {
     linksCreate: ipcMocks.linksCreate,
     linksDissolve: ipcMocks.linksDissolve,
     groupsCreate: ipcMocks.groupsCreate,
+    groupsRename: ipcMocks.groupsRename,
     setLayersEnabled: ipcMocks.setLayersEnabled,
     updateLayerParamTrack: ipcMocks.updateLayerParamTrack,
     updateLayerParamTracks: ipcMocks.updateLayerParamTracks,
@@ -2274,6 +2276,12 @@ describe("Timeline seek/selection coupling", () => {
     });
   });
 
+  function showDuplicateDestinations(container: HTMLElement) {
+    const viewport = container.querySelector('[data-testid="timeline-track-viewport"]')!;
+    Object.defineProperty(viewport, "clientWidth", { value: headerColumnPx() + 10 * DEFAULT_PX_PER_SEC });
+    fireEvent.resize(window);
+  }
+
   // Premiere's Alt+drag on a linked clip copies both halves: one ghost per
   // member during the drag, both sources left in place, and ONE `paste_layers`
   // with the dragged seed first — the op reads the drop position as the seed's.
@@ -2288,6 +2296,7 @@ describe("Timeline seek/selection coupling", () => {
     // the drag at once, and a selection covering every member narrows nothing.
     act(() => setLayerSelection(layer.id, [layer.id, linkedLayer.id]));
 
+    showDuplicateDestinations(container);
     const source = getByText("Clip A").closest(".timeline-layer") as HTMLElement;
     const sibling = getByText("Clip B").closest(".timeline-layer") as HTMLElement;
 
@@ -2332,6 +2341,7 @@ describe("Timeline seek/selection coupling", () => {
       selectedLayerId: layer.id,
     });
 
+    showDuplicateDestinations(container);
     const source = getByText("Clip A").closest(".timeline-layer") as HTMLElement;
     fireEvent.pointerDown(source, {
       button: 0,
@@ -2364,6 +2374,7 @@ describe("Timeline seek/selection coupling", () => {
       links: [link],
     });
     act(() => setLayerSelection(layer.id, [layer.id, linkedLayer.id]));
+    showDuplicateDestinations(container);
     const source = getByText("Clip A").closest(".timeline-layer") as HTMLElement;
 
     fireEvent.pointerDown(source, {
@@ -3530,6 +3541,92 @@ describe("Timeline clip label fallback", () => {
   });
 });
 
+describe("timeline window", () => {
+  const far = { ...linkedLayer, t_start_us: 60_000_000, t_end_us: 62_000_000 };
+  const tracks = [{ ...track, layers: [layer, far] }];
+  const props = { tracks, durationUs: far.t_end_us };
+  const ids = (root: HTMLElement) => Array.from(
+    root.querySelectorAll<HTMLElement>(".timeline-layer[data-layer-id]"), (el) => el.dataset.layerId,
+  );
+  const scroll = (px: number, id: string | null = null) => act(() => setTimelineScrollLeftPx(id, px));
+
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800 + headerColumnPx());
+    useAppSettingsStore.setState(s => ({ settings: { ...s.settings, display_mode: "AllTracks" } }));
+  });
+  afterEach(() => {
+    cleanup();
+    endRename();
+    clearLayerSelection();
+    for (const id of [null, "outer", "inner"]) setTimelineScrollLeftPx(id, 0);
+  });
+
+  it("windows each panel independently, even with every clip selected", () => {
+    const outer = renderTimeline({ ...props, compositionId: "outer" });
+    const inner = renderTimeline({ ...props, compositionId: "inner" });
+    act(() => setLayerSelection(layer.id, [layer.id, far.id]));
+    scroll(4400, "inner");
+    expect(ids(outer.container)).toEqual([layer.id]);
+    expect(ids(inner.container)).toEqual([far.id]);
+    scroll(0, "inner");
+    expect(ids(inner.container)).toEqual([layer.id]);
+    expect(layerIdsOf(currentSelection())).toEqual(new Set([layer.id, far.id]));
+  });
+
+  it("includes a clip spanning both edges, and drops it when an edit moves it away", () => {
+    const wide = { ...layer, t_end_us: 60_000_000 };
+    const view = renderTimeline({ ...props, tracks: [{ ...track, layers: [wide] }] });
+    scroll(2400);
+    expect(ids(view.container)).toEqual([wide.id]);
+    view.rerenderWith({ ...props, tracks: [{ ...track, layers: [{ ...wide, t_end_us: 2_000_000 }] }] });
+    expect(ids(view.container)).toEqual([]);
+  });
+
+  it("uses the drag landing when the source has left the window, then restores the original on cancel", () => {
+    const { container } = renderTimeline({ ...props, selectedLayerId: layer.id });
+    const block = container.querySelector(".timeline-layer")!;
+    fireEvent.pointerDown(block, { button: 0, clientX: 80, clientY: 30 });
+    fireEvent.pointerMove(window, { clientX: 2480, clientY: 30 });
+    scroll(2400);
+    expect(ids(container)).toEqual([layer.id]);
+    expect(container.querySelector<HTMLElement>(".timeline-layer")!.style.left).toBe("2400px");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(ids(container)).toEqual([]);
+    scroll(0);
+    expect(ids(container)).toEqual([layer.id]);
+  });
+
+  it("keeps the draft on the originating Group clip when a second placement enters view", async () => {
+    const first = groupLayerFixture({ id: "first", compositionId: "shared" });
+    const second = groupLayerFixture({ id: "second", compositionId: "shared",
+      tStartUs: far.t_start_us, tEndUs: far.t_end_us });
+    const { container } = renderTimeline({ ...props, tracks: [{ ...track, layers: [first, second] }] });
+    act(() => beginGroupRename("shared", first.id));
+    const input = container.querySelector<HTMLInputElement>(".timeline-layer input")!;
+    fireEvent.change(input, { target: { value: "Sequence" } });
+    scroll(4400);
+    expect(ids(container)).toEqual([first.id, second.id]);
+    expect(document.activeElement).toBe(input);
+    expect(ipcMocks.groupsRename).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
+    expect(ipcMocks.groupsRename).toHaveBeenCalledExactlyOnceWith("shared", "Sequence");
+    expect(ids(container)).toEqual([second.id]);
+  });
+
+  it("retains the focused rename input and draft until Escape releases the offscreen block", () => {
+    const { container } = renderTimeline(props);
+    act(() => beginLayerRename(layer.id));
+    const input = container.querySelector<HTMLInputElement>(".timeline-layer input")!;
+    fireEvent.change(input, { target: { value: "Unfinished" } });
+    scroll(4400);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("Unfinished");
+    expect(ids(container)).toContain(far.id);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(ids(container)).toEqual([far.id]);
+  });
+});
+
 /// Integration cover for the follow wiring — the unit tests
 /// (`followPlayhead.test.ts`, `hooks/useFollowPlayhead.test.ts`) own the page
 /// geometry and the gating; what only shows up here is whether Timeline hands
@@ -4367,6 +4464,22 @@ describe("Timeline marquee", () => {
 
   const diamond = (container: HTMLElement, kfId: string) =>
     container.querySelector(`.kf-sublane-diamond[data-kf-id="${kfId}"]`)!;
+
+  it("windows numeric curves without removing a property row or its registered surface", () => {
+    const distant = opacityKeyedLayer("distant", 60_000_000, [{ id: "far-key", t_us: 0, value: 0.8 }]);
+    const { container } = renderTimeline({
+      tracks: [{ ...twoLayerKeyTrack, layers: [...twoLayerKeyTrack.layers, distant] }],
+      durationUs: distant.t_end_us,
+    });
+    const [row] = expandAndStubSubLaneRows(container);
+    expect(diamond(container, "a1")).not.toBeNull();
+    expect(diamond(container, "far-key")).toBeNull();
+    act(() => setTimelineScrollLeftPx(null, 2400));
+    expect(row!.isConnected).toBe(true);
+    expect(diamond(container, "a1")).toBeNull();
+    act(() => setTimelineScrollLeftPx(null, 4800));
+    expect(diamond(container, "far-key")).not.toBeNull();
+  });
 
   it("right-clicking a diamond inside the selection eases the whole selection", () => {
     const { container } = renderTimeline({
@@ -5587,6 +5700,35 @@ describe("collapsed keyframe row", () => {
     }
   });
 
+  it.each([true, false])("keeps the keyframe gesture through a window change (expanded %s)", async expanded => {
+    ipcMocks.updateParamTracksMulti.mockClear();
+    const { container } = renderTimeline({ tracks: [fillTrack], durationUs: 60_000_000 });
+    act(() => setKeyframeFocus("fill-1", "color"));
+    if (expanded) fireEvent.click(screen.getByTestId("kf-lane-twirl"));
+    const dot = container.querySelector(`.${expanded ? "kf-sublane-diamond" : "kf-diamond"}[data-kf-id="c1"]`)!;
+    fireEvent.pointerDown(dot, { button: 0, clientX: 80, clientY: 20 });
+    act(() => setTimelineScrollLeftPx(null, 2400));
+    expect(dot.isConnected).toBe(true);
+    fireEvent.pointerMove(window, { clientX: 120, clientY: 20 });
+    fireEvent.pointerUp(window, { clientX: 120, clientY: 20 });
+    await waitFor(() => expect(ipcMocks.updateParamTracksMulti).toHaveBeenCalledTimes(1));
+    expect(container.querySelector('[data-kf-id="c1"]')).toBeNull();
+  });
+
+  it("keeps the in-clip easing menu usable after its clip leaves the window", async () => {
+    const { container } = renderTimeline({ tracks: [fillTrack], durationUs: 60_000_000 });
+    act(() => setKeyframeFocus("fill-1", "color"));
+    const dot = container.querySelector('.kf-diamond[data-kf-id="c0"]')!;
+    fireEvent.contextMenu(dot);
+    const hold = await screen.findByTestId("easing-cmd-hold");
+    act(() => setTimelineScrollLeftPx(null, 2400));
+    expect(hold.isConnected).toBe(true);
+    ipcMocks.updateParamTracksMulti.mockClear();
+    fireEvent.click(hold);
+    await waitFor(() => expect(ipcMocks.updateParamTracksMulti).toHaveBeenCalledTimes(1));
+    expect(dot.isConnected).toBe(false);
+  });
+
   it("draws an armed COLOUR preview in place of the committed colour track", () => {
     const { container } = renderTimeline({ tracks: [fillTrack], selectedLayerId: "fill-1" });
     act(() => setKeyframeFocus("fill-1", "color"));
@@ -5676,6 +5818,30 @@ describe("Timeline sample-region gesture", () => {
     cleanup();
     useAudioRegionArmStore.setState({ armed: null });
     useAudioRegionFocusStore.setState({ mounted: [] });
+  });
+
+  it("keeps the split height for a spanning clip whose audio overlap is offscreen", () => {
+    const wide = { ...layer, t_end_us: 60_000_000 };
+    const { container } = renderTimeline({ tracks: [{ ...track, layers: [wide, audioLayer] }], durationUs: wide.t_end_us });
+    const video = container.querySelector<HTMLElement>(`[data-layer-id="${wide.id}"]`)!;
+    const height = video.style.height;
+    act(() => setTimelineScrollLeftPx(null, 2400));
+    expect(container.querySelector(`[data-layer-id="${audioLayer.id}"]`)).toBeNull();
+    expect(video.isConnected).toBe(true);
+    expect(video.style.height).toBe(height);
+  });
+
+  it("keeps the audio region gesture until release outside its clip window", async () => {
+    const { getByText } = renderTimeline({ tracks: [audioTrack], durationUs: 60_000_000 });
+    act(() => armRegionSelect(ARM));
+    const block = getByText("Voice").closest(".timeline-layer")!;
+    fireEvent.pointerDown(block, { button: 0, clientX: 40, clientY: 30 });
+    act(() => setTimelineScrollLeftPx(null, 2400));
+    expect(block.isConnected).toBe(true);
+    fireEvent.pointerMove(window, { clientX: 120, clientY: 30 });
+    await act(async () => { fireEvent.pointerUp(window, { clientX: 120, clientY: 30 }); });
+    expect(ipcMocks.updateLayerParamTracks).toHaveBeenCalledTimes(1);
+    expect(block.isConnected).toBe(false);
   });
 
   it("an armed clip takes the press as a region drag, not a select or a move", async () => {

@@ -467,11 +467,8 @@ export const Timeline = memo(function Timeline({
     });
   }, [visible, compositionId]);
 
-  // Publish horizontal scroll for the ruler's tick window. Deliberately NOT
-  // React state here: this component is the whole timeline tree, and a
-  // per-wheel-event re-render of it is the regression the memory ratchet
-  // guards (see state/timelineScrollStore.ts). rAF-coalesced so a scroll
-  // burst collapses to one store write per frame.
+  // Publish one offset per frame for every windowed row. Subscribing here
+  // would render the entire timeline on each scroll (see timelineScrollStore).
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
@@ -496,7 +493,7 @@ export const Timeline = memo(function Timeline({
   // Cursor-anchored zoom re-writes `scrollLeft` in a layout effect inside
   // `useTimelineView`, which is registered BEFORE this one — so by the time this
   // runs the re-anchored offset is final, and publishing it here (rather than
-  // waiting for the scroll event's rAF) is what keeps the ruler's window from
+  // waiting for the scroll event's rAF) is what keeps the painted rows from
   // painting the pre-zoom region for one frame.
   useLayoutEffect(() => {
     if (rootRef.current) {
@@ -1415,7 +1412,7 @@ export const Timeline = memo(function Timeline({
           if (layer.id !== layerId) continue;
           if (layer.params.kind !== "CompositionRef") return;
           handCaretToEditor();
-          beginGroupRename(layer.params.composition_id);
+          beginGroupRename(layer.params.composition_id, layer.id);
           return;
         }
       }
@@ -2033,6 +2030,7 @@ export const Timeline = memo(function Timeline({
                       onToggleExpand={() => toggleExpanded(track.id)} onMutated={onMutated} />
                   </div>
                   <TrackLane
+                    viewportWidthPx={viewportWidthPx}
                     track={track}
                     compositionId={compositionId}
                     registerLaneEl={registerLaneEl}
@@ -2092,6 +2090,7 @@ export const Timeline = memo(function Timeline({
                       </div>
                       <div>
                         <KeyframeLane track={track} pxPerSec={pxPerSec}
+                          compositionId={compositionId} viewportWidthPx={viewportWidthPx}
                           registerSubLaneEl={registerSubLaneEl} onCommitParamTrack={onCommitParamTrack} />
                       </div>
                     </>
@@ -2143,7 +2142,7 @@ export const Timeline = memo(function Timeline({
               pxPerSec={pxPerSec} fpsNum={fpsNum} fpsDen={fpsDen} visible={visible} />
             <TimelineSnapGuide compositionId={compositionId} pxPerSec={pxPerSec} />
             {bladePreview && (
-              <TimelineBladeMark
+              <TimelineBladeMark compositionId={compositionId}
                 atUs={bladePreview.atUs}
                 snapped={bladePreview.snapped}
                 cutLayerIds={bladeCutIds}

@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { tryMutate } from "../../errors/tryMutate";
-import { usePointerGesture } from "../../hooks/usePointerGesture";
+import { useRetainedPointerGesture } from "../../hooks/useItemRetention";
 import { updateLayerParamTracks, type AnimTrack } from "../../ipc";
 import { useProjectStore } from "../../state/projectStore";
 import { armedRegionSelect, disarmRegionSelect } from "../audioRegionArmStore";
@@ -187,12 +187,13 @@ export function useAudioRegionDrag(): {
   // Whether a gesture is in flight, for a commit that settles after its own
   // release: a press that landed meanwhile owns the preview.
   const liveRef = useRef(false);
+  const mounted = useRef(false);
   const [preview, setPreview] = useState<RegionDragPreview | null>(null);
   // Unsubscribe for the promise held between a commit and the summary that
   // carries it back; see the release path below.
   const holdRef = useRef<(() => void) | null>(null);
 
-  const beginGesture = usePointerGesture();
+  const beginGesture = useRetainedPointerGesture();
 
   /// Hand the frozen gesture to a pointer session. Release commits; Escape, a
   /// lost pointer or a lost window drops the drag and writes nothing. A
@@ -200,7 +201,7 @@ export function useAudioRegionDrag(): {
   /// the Escape after that one is the timeline's, and disarms.
   const begin = useCallback(
     (pointerId: number, gesture: RegionGesture, initial: RegionDragPreview) => {
-      beginGesture(pointerId, {
+      beginGesture(gesture.base.layerId, pointerId, {
         move: (e) => {
           const next = previewFor(gesture, e.clientX);
           setPreview((p) =>
@@ -227,6 +228,7 @@ export function useAudioRegionDrag(): {
             () => updateLayerParamTracks(base.layerId, commit.entries),
             "Edit sample region",
           ).then((ok) => {
+            if (!mounted.current) return;
             holdRef.current?.();
             holdRef.current = null;
             // A press that landed while the commit was in flight owns the
@@ -341,7 +343,9 @@ export function useAudioRegionDrag(): {
   // A block torn down mid-gesture leaves no subscription behind; the pointer
   // session ends the drag itself.
   useEffect(() => {
+    mounted.current = true;
     return () => {
+      mounted.current = false;
       holdRef.current?.();
       holdRef.current = null;
     };

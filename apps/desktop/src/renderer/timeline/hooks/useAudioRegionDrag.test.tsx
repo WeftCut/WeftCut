@@ -115,6 +115,23 @@ describe("useAudioRegionDrag region gesture", () => {
 
   // The band has to keep painting the region for the round trip: the command
   // returning means the actor has it, not that the mirror does.
+  it("does not subscribe after the released clip leaves the window during commit", async () => {
+    let resolve!: () => void;
+    ipcMocks.updateLayerParamTracks.mockReturnValueOnce(new Promise<void>(done => { resolve = done; }));
+    const { result, unmount } = renderHook(() => useAudioRegionDrag());
+    armRegionSelect(PAYLOAD);
+    act(() => { result.current.startRegionDrag(press(300), CTX); });
+    act(() => { window.dispatchEvent(pointer("pointerup", 400)); });
+    unmount();
+    const subscribe = vi.spyOn(useProjectStore, "subscribe");
+    try {
+      await act(async () => { resolve(); });
+      expect(subscribe).not.toHaveBeenCalled();
+    } finally {
+      subscribe.mockRestore();
+    }
+  });
+
   it("holds the promised region until the summary arrives", async () => {
     const { result } = renderHook(() => useAudioRegionDrag());
     armRegionSelect(PAYLOAD);

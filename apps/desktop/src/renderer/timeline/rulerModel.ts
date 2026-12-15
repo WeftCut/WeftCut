@@ -9,6 +9,7 @@ import {
 import { formatRulerLabel } from "./geometry";
 import { UI_METRICS } from "../settings/uiMetrics";
 import { tackMark, type TackAuthor, type TackKind, type TackMark } from "../../shared/agent-activity";
+import { paintedWindowPx } from "./timelineWindow";
 import { FRAME_MODE_THRESHOLD_PX } from "../../shared/tuning";
 
 /// View model for the two rows that measure TIME rather than content — the
@@ -16,13 +17,8 @@ import { FRAME_MODE_THRESHOLD_PX } from "../../shared/tuning";
 /// triple. Pure and DOM/React-free, so the long-timeline behaviour (24 h at
 /// 60 fps) is asserted by unit tests instead of an e2e measurement.
 ///
-/// The two rows live in one module because they share the VIEWPORT WINDOW: same
-/// row pixels, same quantised scroll offset, same overscan. Stated twice they
-/// would drift, and a mark that appeared at a different scroll offset than the
-/// ticks around it is exactly what that drift looks like.
-///
 /// Owns: the two tick regimes, the major-tick stride, tick labels, marker
-/// geometry and its degrade threshold, and the window that bounds both sets.
+/// geometry and its degrade threshold, and tack groups.
 /// Does not own: how `scrollLeftPx` gets here (the components subscribe to
 /// `state/timelineScrollStore`), the frame grid itself (`renderer/frames.ts`),
 /// nor marker hover text — that needs a locale, so it composes in `MarkerLane`.
@@ -40,44 +36,6 @@ const NICE_STEPS_SEC = [
 const NICE_STEPS_FRAMES = [1, 2, 5, 10, 30] as const;
 const SUBDIVISIONS = 5;
 const US_PER_SEC = 1_000_000;
-
-/// Scroll distance the viewport may travel before the ruler recomputes its
-/// window. The tick set is a function of the QUANTIZED scroll offset, so a
-/// wheel gesture commits the ruler at most once per block instead of once per
-/// event — the cheapest way to keep scroll out of React state above a leaf.
-export const RULER_SCROLL_QUANTUM_PX = 200;
-
-/// Extra px painted each side of the viewport. Expressed in pixels, not frames,
-/// so it is zoom-invariant.
-///
-/// INVARIANT: `RULER_OVERSCAN_PX >= RULER_SCROLL_QUANTUM_PX`. The window is
-/// built from a scroll offset that can lag the true one by up to a quantum, so
-/// the overscan is what still covers the viewport's trailing edge; shrink it
-/// below the quantum and ticks visibly stop short of the right edge mid-scroll.
-export const RULER_OVERSCAN_PX = 400;
-
-/// The row-pixel interval the ruler paints: the viewport plus an overscan each
-/// side, clamped at the row head.
-///
-/// Ticks and markers MUST agree on this. They are windowed by separate
-/// functions, and a marker computed against a wider or narrower interval than
-/// the ticks would pop in and out of existence at a different scroll offset than
-/// the ticks around it — so the interval is defined once, here, and both call
-/// it.
-function paintedWindowPx(
-  scrollLeftPx: number,
-  viewportWidthPx: number,
-  overscanPx: number,
-): { x0: number; x1: number } {
-  const x0 = Math.max(0, scrollLeftPx - overscanPx);
-  return {
-    x0,
-    x1: Math.max(
-      x0,
-      scrollLeftPx + Math.max(0, viewportWidthPx) + overscanPx,
-    ),
-  };
-}
 
 export type RulerMode = "second" | "frame";
 
@@ -140,14 +98,13 @@ const EMPTY: RulerModel = {
 export function computeRulerModel(input: RulerModelInput): RulerModel {
   const { fpsNum, fpsDen, pxPerSec, totalSec, scrollLeftPx, viewportWidthPx } =
     input;
-  const overscanPx = input.overscanPx ?? RULER_OVERSCAN_PX;
   // Zoom is the px↔time conversion for every tick below; a non-positive one has
   // no layout to compute.
   if (!(pxPerSec > 0)) return EMPTY;
 
   // The window, in row pixels then in time. Both regimes turn these two times
   // into an index range and walk only that — nothing iterates the project.
-  const { x0, x1 } = paintedWindowPx(scrollLeftPx, viewportWidthPx, overscanPx);
+  const { x0, x1 } = paintedWindowPx(scrollLeftPx, viewportWidthPx, input.overscanPx);
   const startUs = (x0 / pxPerSec) * US_PER_SEC;
   const endUs = (x1 / pxPerSec) * US_PER_SEC;
 
@@ -331,10 +288,9 @@ export interface LaneMarkerInput {
 /// timeline for it, not merely a position that has to be hidden.
 export function computeLaneMarkers(input: LaneMarkerInput): LaneMarker[] {
   const { markers, pxPerSec, scrollLeftPx, viewportWidthPx } = input;
-  const overscanPx = input.overscanPx ?? RULER_OVERSCAN_PX;
   if (!(pxPerSec > 0)) return [];
 
-  const { x0, x1 } = paintedWindowPx(scrollLeftPx, viewportWidthPx, overscanPx);
+  const { x0, x1 } = paintedWindowPx(scrollLeftPx, viewportWidthPx, input.overscanPx);
 
   const out: LaneMarker[] = [];
   for (const m of markers) {
@@ -501,7 +457,7 @@ export function windowLaneTacks(
   const { x0, x1 } = paintedWindowPx(
     view.scrollLeftPx,
     view.viewportWidthPx,
-    view.overscanPx ?? RULER_OVERSCAN_PX,
+    view.overscanPx,
   );
   return groups.filter((g) => g.xPx + g.widthPx >= x0 && g.xPx <= x1);
 }

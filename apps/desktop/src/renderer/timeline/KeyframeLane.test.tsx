@@ -25,14 +25,14 @@ it("renders matching effect headers and curve rows without mounting the effect i
   const { container, rerender } = render(<>
     <KeyframeLaneHeaders track={track} compositionId={null} fpsNum={30} fpsDen={1}
       visible onCommitParamTrack={commit} />
-    <KeyframeLane track={track} pxPerSec={100} registerSubLaneEl={register} onCommitParamTrack={commit} />
+    <KeyframeLane compositionId={null} viewportWidthPx={800} track={track} pxPerSec={100} registerSubLaneEl={register} onCommitParamTrack={commit} />
   </>);
   expect(screen.getByText("Blur #1 · Strength").title).toBe("Title A · Blur #1 · Strength");
   expect(screen.getAllByTestId("kf-sublane")).toHaveLength(1);
   expect(container.querySelector('[data-kf-id="effect-key"]')).not.toBeNull();
   expect(register).toHaveBeenCalledWith("track-a", paramKey, true, expect.any(HTMLElement));
   const removed = { ...track, layers: track.layers.map((l) => ({ ...l, effects: [] })) };
-  rerender(<KeyframeLane track={removed} pxPerSec={100} registerSubLaneEl={register} onCommitParamTrack={commit} />);
+  rerender(<KeyframeLane compositionId={null} viewportWidthPx={800} track={removed} pxPerSec={100} registerSubLaneEl={register} onCommitParamTrack={commit} />);
   expect(screen.queryByTestId("kf-sublane")).toBeNull();
 });
 
@@ -46,7 +46,7 @@ it("draws a colour row's diamonds and end marks only for keys inside the layer's
       value: [key("before", -1_000_000, 0), key("in", 500_000, 128), key("past", 3_000_000, 255)] } },
   }] } as unknown as TrackSummary;
   setKeyframeFocus("layer-a", "color");
-  const { container } = render(<KeyframeLane track={track} pxPerSec={100} registerSubLaneEl={vi.fn()} onCommitParamTrack={vi.fn()} />);
+  const { container } = render(<KeyframeLane compositionId={null} viewportWidthPx={800} track={track} pxPerSec={100} registerSubLaneEl={vi.fn()} onCommitParamTrack={vi.fn()} />);
   expect([...container.querySelectorAll(".kf-sublane-diamond")].map((e) => e.getAttribute("data-kf-id"))).toEqual(["in"]);
   expect(container.querySelectorAll('[data-testid="kf-extrap"]')).toHaveLength(0);
 });
@@ -62,7 +62,7 @@ describe("one value axis per row, shared by every clip in it", () => {
   function row(paramKey: string, layers: ReturnType<typeof clip>[]) {
     const track = { id: "track-a", layers } as unknown as TrackSummary;
     setKeyframeFocus(layers[0]!.id, paramKey);
-    const { container } = render(<KeyframeLane track={track} pxPerSec={100} registerSubLaneEl={vi.fn()} onCommitParamTrack={vi.fn()} />);
+    const { container } = render(<KeyframeLane compositionId={null} viewportWidthPx={800} track={track} pxPerSec={100} registerSubLaneEl={vi.fn()} onCommitParamTrack={vi.fn()} />);
     const height = parseFloat((container.querySelector('[data-testid="kf-sublane"]') as HTMLElement).style.height);
     const dotY = (id: string) => parseFloat((container.querySelector(`.kf-sublane-diamond[data-kf-id="${id}"]`) as HTMLElement).style.top);
     return { container, height, dotY };

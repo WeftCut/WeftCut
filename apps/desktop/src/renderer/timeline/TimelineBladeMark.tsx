@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useTimelineScrollBlockPx } from "./hooks/useTimelineScrollBlockPx";
 import { RULER_HEIGHT_PX, timeMarkBoxPx } from "./geometry";
 import { useDevicePixelRatio } from "./hooks/useDprVersion";
 import { SNAP_TARGET_COLOR } from "./TimelineSnapGuide";
@@ -28,8 +29,9 @@ interface CutSpan {
  * clipped to it so a scrolled-away clip never paints over the ruler rows.
  */
 export function TimelineBladeMark({
-  atUs, snapped, cutLayerIds, label, pxPerSec, widthPx, trackViewportRef,
+  compositionId, atUs, snapped, cutLayerIds, label, pxPerSec, widthPx, trackViewportRef,
 }: {
+  compositionId: string | null;
   atUs: number;
   snapped: boolean;
   cutLayerIds: readonly string[];
@@ -41,6 +43,8 @@ export function TimelineBladeMark({
   const markRef = useRef<HTMLDivElement>(null);
   const dpr = useDevicePixelRatio();
   const [cuts, setCuts] = useState<readonly CutSpan[]>([]);
+  // A native scroll can precede the commit that mounts the new blocks.
+  const block = useTimelineScrollBlockPx(compositionId);
   const cutKey = cutLayerIds.join(" ");
   useLayoutEffect(() => {
     const viewport = trackViewportRef.current;
@@ -64,7 +68,7 @@ export function TimelineBladeMark({
     measure();
     viewport.addEventListener("scroll", measure, { passive: true });
     return () => viewport.removeEventListener("scroll", measure);
-  }, [cutKey, trackViewportRef]);
+  }, [cutKey, trackViewportRef, block, pxPerSec, widthPx]);
 
   const box = timeMarkBoxPx(atUs, pxPerSec, dpr);
   const x = box.left;

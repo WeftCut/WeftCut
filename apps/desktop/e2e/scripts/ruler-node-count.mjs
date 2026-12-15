@@ -53,7 +53,7 @@ const DURATIONS_US = [
   ['24 h', 86_400_000_000],
 ];
 const FPS = 60;
-/// Upper bound on `RULER_OVERSCAN_PX` (rulerModel.ts). The gate only needs an
+/// Upper bound on `TIMELINE_OVERSCAN_PX` (shared/tuning.ts). The gate only needs an
 /// order-of-magnitude ceiling — it is deliberately loose so a deliberate
 /// overscan change does not turn it red, while a whole-row set still fails by
 /// three to five orders of magnitude.

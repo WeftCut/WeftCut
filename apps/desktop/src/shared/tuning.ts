@@ -151,6 +151,13 @@ export const INDICATOR_QUIET_MS = 3_000
  *  content-visibility) skip rasterization. */
 export const RENDER_TILE_PX = 2048
 
+/** Windowed timeline rows subscribe to whole blocks so small scrolls cost no React work. */
+export const TIMELINE_SCROLL_QUANTUM_PX = 200
+
+/** The quantized left edge can lag by nearly one block. Cover at least that
+ *  much extra on the right, with room for new clips to mount before entry. */
+export const TIMELINE_OVERSCAN_PX = 400
+
 /** The ruler switches from second ticks to frame ticks at this many px per
  *  nominal frame. */
 export const FRAME_MODE_THRESHOLD_PX = 12

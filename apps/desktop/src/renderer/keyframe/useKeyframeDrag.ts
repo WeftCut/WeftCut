@@ -16,7 +16,7 @@
 import { useCallback } from "react";
 import { layerIsReadOnly } from "../state/layerEditability";
 import { setKeyframeFocus } from "./focusStore";
-import { usePointerGesture } from "../hooks/usePointerGesture";
+import { useRetainedPointerGesture } from "../hooks/useItemRetention";
 
 import {
   clearTrackPreview,
@@ -65,7 +65,7 @@ export interface KeyframeDragStart {
 export function useKeyframeDrag(): (start: KeyframeDragStart) => void {
   const ops = useKeyframeOps();
   const selectKey = useSelectKeyframe();
-  const beginGesture = usePointerGesture();
+  const beginGesture = useRetainedPointerGesture();
   return useCallback(
     (start: KeyframeDragStart) => {
       if (start.pxPerSec <= 0) return;
@@ -146,7 +146,7 @@ export function useKeyframeDrag(): (start: KeyframeDragStart) => void {
         if (!dragged) start.onClick?.();
         else if (entries.length > 0) ops.commitEntries(entries);
       };
-      beginGesture(start.pointerId, { move: onMove, release, cancel: teardown });
+      beginGesture(start.layerId, start.pointerId, { move: onMove, release, cancel: teardown });
     },
     [ops, selectKey, beginGesture],
   );

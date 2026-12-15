@@ -338,10 +338,17 @@ function laneParticipates(drag: DragState, trackId: string): boolean {
 export const useIsLayerDragging = (compositionId: string | null): boolean =>
   useLayerDragStore((s) => s.drag !== null && s.drag.compositionId === compositionId);
 
-/// The live gesture as one lane sees it, or null when this lane has nothing to
-/// draw for it. Trims are excluded deliberately: nothing a lane renders is
-/// derived from a trim (`TrackLane` guards every use on `kind === "move"`), and
-/// the trimmed clip's own block subscribes for itself.
+/// The block owns trim geometry. Keep it mounted even when the handle
+/// extends into the window from outside the committed span. The subject set
+/// stays fixed through the gesture, so pointer movement won't wake the lane.
+export const useLayerTrimSubjectsForTrack = (trackId: string): DragSubject[] | null =>
+  useLayerDragStore(({ drag }) =>
+    drag && drag.kind !== "move" && drag.subjects.some(subject => subject.trackId === trackId)
+      ? drag.subjects
+      : null,
+  );
+
+/// The live move as one lane sees it, or null when it has nothing to draw.
 export const useLayerDragForTrack = (trackId: string): DragState | null =>
   useLayerDragStore((s) =>
     s.drag !== null && s.drag.kind === "move" && laneParticipates(s.drag, trackId)

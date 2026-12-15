@@ -41,6 +41,7 @@ import { ComputeJobBands } from "./ComputeJobBands";
 import { ReviewClipMarkLayer, ReviewGroupBadge, useLayerReviewTitle } from "./ReviewMarks";
 import { compUsFromSourceUs } from "./audioRegionGeometry";
 import { useArmedRegionSelect } from "./audioRegionArmStore";
+import { useRetainItem } from "../hooks/useItemRetention";
 import { useAudioRegionDrag } from "./hooks/useAudioRegionDrag";
 import { useLockedClipFeedback } from "./hooks/useLockedClipFeedback";
 import { useRegionFocus } from "../state/audioRegionFocusStore";
@@ -410,13 +411,13 @@ export function LayerBlock({
   const editingLayerId = useEditingLayerId();
   const groupCompositionId =
     layer.params.kind === "CompositionRef" ? layer.params.composition_id : null;
-  const editingGroupId = useEditingGroupId();
+  const editingGroupId = useEditingGroupId(layer.id);
   // The composition-name editor uses the same slot as the layer-label one: only
   // one input can hold the caret (`renameStore.ts`), and putting them in one
   // place is what keeps the block's sticky-label geometry to a single branch.
   const isEditingGroupName =
     groupCompositionId !== null && editingGroupId === groupCompositionId;
-  const isEditing = editingLayerId === layer.id || isEditingGroupName;
+  const isEditing = !previewOnly && (editingLayerId === layer.id || isEditingGroupName);
   const linksOff = useLinkOverride();
   const focusedParam = useFocusedParamFor(layer.id);
   const groupOrdinals = useGroupOrdinals();
@@ -448,6 +449,7 @@ export function LayerBlock({
   const commitKeyframeBatch = useKeyframeBatchCommit();
   const beginKeyframeDrag = useKeyframeDrag();
   const [interpMenu, setInterpMenu] = useState<{ x: number; y: number; kfId: string } | null>(null);
+  useRetainItem(layer.id, isEditing || interpMenu !== null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     if (isEditing) {

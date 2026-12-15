@@ -26,6 +26,8 @@ import {
   buildTransitionKindArgs,
   defaultTransitionDurationUs,
   findNearestCut,
+  hasEligibleCut,
+  type CutGateComposition,
   type TransitionCut,
   type TransitionKindName,
 } from "./transitions";
@@ -47,38 +49,19 @@ export function transitionTargetCut(): TransitionCut | null {
   );
 }
 
-/// Live `enabled` gate. Which cut wins depends on the playhead, but whether
-/// ANY (default-duration-eligible) cut exists does not — so this probes at
-/// t=0 and skips the playhead and selection reads.
-export function hasTransitionCut(): boolean {
-  const comp = currentOpenComposition();
-  if (!comp) return false;
-  return (
-    findNearestCut(
-      comp,
-      0,
-      defaultTransitionDurationUs(comp.fps_num, comp.fps_den),
-    ) !== null
-  );
+function hasDefaultCut(comp: CutGateComposition | null): boolean {
+  return comp !== null && hasEligibleCut(comp, defaultTransitionDurationUs(comp.fps_num, comp.fps_den));
 }
 
-/// Subscription form of `hasTransitionCut` for surfaces that render the gate
-/// (the Transitions-panel cards). Boolean selector on purpose: an edit
-/// re-renders the subscriber only when cut-existence flips, not on every
-/// summary refresh.
+export function hasTransitionCut(): boolean {
+  return hasDefaultCut(currentOpenComposition());
+}
+
+/// Availability depends on the composition alone. Playhead and selection
+/// enter only when the command resolves its target.
 export const useHasTransitionCut = (): boolean => {
   const focusedId = useCompositionAnchorStore((s) => s.focusedId);
-  return useProjectStore((s) => {
-    const comp = compositionOrRoot(s.summary, focusedId);
-    return (
-      comp !== null &&
-      findNearestCut(
-        comp,
-        0,
-        defaultTransitionDurationUs(comp.fps_num, comp.fps_den),
-      ) !== null
-    );
-  });
+  return useProjectStore((s) => hasDefaultCut(compositionOrRoot(s.summary, focusedId)));
 };
 
 /// Apply `kind` (+ `direction`) at the resolved target with the default

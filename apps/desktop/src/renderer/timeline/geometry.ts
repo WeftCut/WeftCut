@@ -235,24 +235,29 @@ export type LayerSlice = "full" | "top" | "bottom";
 export function computeLayerSlices(
   layers: readonly LayerSummary[],
 ): Map<string, LayerSlice> {
-  // Walk all (visual, audio) pairs; any overlap in time flips both
-  // sides to half-height. O(V × A) per track, which is fine because a
-  // typical track has at most a handful of layers.
   const slices = new Map<string, LayerSlice>();
-  const visual = layers.filter((l) => layerOverlapClass(l) === "visual");
-  const audio = layers.filter((l) => layerOverlapClass(l) === "audio");
-  for (const v of visual) {
-    for (const a of audio) {
-      if (v.t_end_us > a.t_start_us && a.t_end_us > v.t_start_us) {
-        slices.set(v.id, "top");
-        slices.set(a.id, "bottom");
-      }
+  const visual: LayerSummary[] = [];
+  const audio: LayerSummary[] = [];
+  for (const layer of layers) {
+    slices.set(layer.id, "full");
+    (layerOverlapClass(layer) === "audio" ? audio : visual).push(layer);
+  }
+  if (!audio.length || !visual.length) return slices;
+  const byStart = (a: LayerSummary, b: LayerSummary) => a.t_start_us - b.t_start_us;
+  visual.sort(byStart);
+  audio.sort(byStart);
+  // In start order, an expired opposite span can never match a later clip.
+  // Keep a matching span for the next clip too, including nested previews.
+  function split(rows: LayerSummary[], others: LayerSummary[], slice: LayerSlice) {
+    let i = 0;
+    for (const row of rows) {
+      while (i < others.length && others[i]!.t_end_us <= row.t_start_us) i++;
+      if (i === others.length) break;
+      if (others[i]!.t_start_us < row.t_end_us) slices.set(row.id, slice);
     }
   }
-  // Layers that didn't get a half-slot stay full-height.
-  for (const l of layers) {
-    if (!slices.has(l.id)) slices.set(l.id, "full");
-  }
+  split(visual, audio, "top");
+  split(audio, visual, "bottom");
   return slices;
 }
 
@@ -592,11 +597,19 @@ export function keyframeAbsoluteX(
   return ((layerTStartUs + kfTUs) / 1_000_000) * pxPerSec;
 }
 
+// The header, lane and marquee share one descriptor order. Zoom and
+// playhead updates leave the immutable layer list unchanged.
+const keyframePropertiesByLayers = new WeakMap<TrackSummary["layers"], readonly ParamDescriptor[]>();
+
 /// The keyframed-property union across a track's layers, in descriptor order
 /// — one entry per property that at least one layer animates (Keyframed).
 /// Drives the expanded sub-lane rows.
-export function trackKeyframeProperties(track: TrackSummary): ParamDescriptor[] {
-  return keyframedParams(track.layers);
+export function trackKeyframeProperties(track: TrackSummary): readonly ParamDescriptor[] {
+  const cached = keyframePropertiesByLayers.get(track.layers);
+  if (cached) return cached;
+  const props = keyframedParams(track.layers);
+  keyframePropertiesByLayers.set(track.layers, props);
+  return props;
 }
 
 /// Nearest diamond id within `radiusPx` of `pointerX`, else null.

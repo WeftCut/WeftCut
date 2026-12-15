@@ -11,8 +11,6 @@ import {
 } from "../frames";
 import {
   MARKER_MIN_REGION_PX,
-  RULER_OVERSCAN_PX,
-  RULER_SCROLL_QUANTUM_PX,
   TACK_CHIP_GAP_PX,
   computeLaneMarkers,
   computeRulerModel,
@@ -24,7 +22,7 @@ import {
   type RulerModelInput,
   type RulerTick,
 } from "./rulerModel";
-import { FRAME_MODE_THRESHOLD_PX } from "../../shared/tuning";
+import { FRAME_MODE_THRESHOLD_PX, TIMELINE_OVERSCAN_PX, TIMELINE_SCROLL_QUANTUM_PX } from "../../shared/tuning";
 import { UI_METRICS } from "../settings/uiMetrics";
 
 /// The spec's rate matrix — the broadcast fractional rates and their integer
@@ -181,7 +179,7 @@ describe("viewport-bounded tick count", () => {
   /// The most ticks `stepPx` apart the painted window can hold: the viewport
   /// plus an overscan each side, and one tick at or past each edge.
   const windowTickCeiling = (stepPx: number): number =>
-    Math.ceil((VIEWPORT_PX + 2 * RULER_OVERSCAN_PX) / stepPx) + 2;
+    Math.ceil((VIEWPORT_PX + 2 * TIMELINE_OVERSCAN_PX) / stepPx) + 2;
 
   /// 60 fps at max zoom: 33.3 px a frame.
   const MAX_ZOOM_FRAME_PX_60 = MAX_ZOOM_PX_PER_SEC / 60;
@@ -234,14 +232,14 @@ describe("viewport-bounded tick count", () => {
 
   it("keeps the painted window over the viewport at every scroll offset", () => {
     // The window is built from a scroll offset quantized to
-    // RULER_SCROLL_QUANTUM_PX, so it can lag the true offset by just under a
+    // TIMELINE_SCROLL_QUANTUM_PX, so it can lag the true offset by just under a
     // quantum. The overscan is what absorbs that — assert the invariant, then
     // assert the coverage it buys.
-    expect(RULER_OVERSCAN_PX).toBeGreaterThanOrEqual(RULER_SCROLL_QUANTUM_PX);
+    expect(TIMELINE_OVERSCAN_PX).toBeGreaterThanOrEqual(TIMELINE_SCROLL_QUANTUM_PX);
     for (const trueScrollLeftPx of [0, 1, 199, 200, 5321, 40_000]) {
       const quantized =
-        Math.floor(trueScrollLeftPx / RULER_SCROLL_QUANTUM_PX) *
-        RULER_SCROLL_QUANTUM_PX;
+        Math.floor(trueScrollLeftPx / TIMELINE_SCROLL_QUANTUM_PX) *
+        TIMELINE_SCROLL_QUANTUM_PX;
       const model = computeRulerModel({
         fpsNum: 60,
         fpsDen: 1,
@@ -462,7 +460,7 @@ function marker(
 }
 
 /// Zero overscan by default, so a windowing expectation is about the interval the
-/// case names rather than about `RULER_OVERSCAN_PX`. The one case that is about
+/// case names rather than about `TIMELINE_OVERSCAN_PX`. The one case that is about
 /// the overscan passes its own.
 function markersIn(
   markers: LaneMarkerSource[],
@@ -514,9 +512,9 @@ describe("marker windowing", () => {
   it("paints the overscan the ticks already use", () => {
     // Scrolled so the window's left edge sits at 1000 px, clear of the row
     // head that would clamp it.
-    const scrollLeftPx = 1000 + RULER_OVERSCAN_PX;
+    const scrollLeftPx = 1000 + TIMELINE_OVERSCAN_PX;
     const usAtPx = (px: number) => (px * US_PER_SEC) / MARKER_PX_PER_SEC;
-    const painted = { scrollLeftPx, viewportWidthPx: 1000, overscanPx: RULER_OVERSCAN_PX };
+    const painted = { scrollLeftPx, viewportWidthPx: 1000, overscanPx: TIMELINE_OVERSCAN_PX };
     const inOverscan = markersIn([marker({ id: "m", t_us: usAtPx(1001) })], painted);
     expect(inOverscan.map((v) => v.id)).toEqual(["m"]);
     const pastIt = markersIn([marker({ id: "m", t_us: usAtPx(999) })], painted);

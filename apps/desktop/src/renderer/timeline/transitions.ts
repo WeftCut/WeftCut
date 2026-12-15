@@ -21,7 +21,7 @@ import {
   tailRoomFrames,
   windowRoomFrames,
 } from "../../shared/transitionRoom";
-import { soundPartner } from "../../shared/soundPartner";
+import { trackLayersById, transitionIndex } from "../transitionIndex";
 import { layerRateNumber, sourceOut } from "../layerTiming";
 import { approximateTime } from "../timeMapping";
 
@@ -63,41 +63,6 @@ export type CutGateComposition = Pick<
   "tracks" | "transitions" | "links" | "fps_num" | "fps_den"
 >;
 
-/// The Audio layer a VideoClip plays its sound through (`soundPartner` among
-/// its link's Audio members), as the add resolves it (`linkedAudioPartner`).
-function linkedSound(
-  comp: CutGateComposition,
-  layer: LayerSummary,
-): LayerSummary | null {
-  if (layer.params.kind !== "VideoClip") return null;
-  const link = comp.links.find((g) => g.layer_ids.includes(layer.id));
-  if (!link) return null;
-  const audio = comp.tracks.flatMap((t) =>
-    t.layers.flatMap((l) =>
-      l.id !== layer.id && link.layer_ids.includes(l.id) && l.params.kind === "Audio"
-        ? [{ layer: l, media: l.params.media_id }]
-        : [],
-    ),
-  );
-  return soundPartner(layer.params.media_id, audio, (a) => a.media)?.layer ?? null;
-}
-
-/// The sound clips of the crossfade at the cut `from` | `to`, when their
-/// linked sound already crossfades there: the one a picture edit at that cut
-/// carries (`linkedAudioTransition`, ADR 0177).
-function carriedCrossfade(
-  comp: CutGateComposition,
-  from: LayerSummary,
-  to: LayerSummary,
-): { from: LayerSummary; to: LayerSummary } | null {
-  const a = linkedSound(comp, from);
-  const b = linkedSound(comp, to);
-  if (!a || !b) return null;
-  return comp.transitions.some((t) => t.from_layer === a.id && t.to_layer === b.id)
-    ? { from: a, to: b }
-    : null;
-}
-
 /// Whether an overlap add of `durationUs` at the cut `from` | `to` fits: the
 /// window rounds to whole frames as the add rounds it, and takes no more than
 /// either clip's room (`windowRoomFrames`) nor, when the clips' linked sound
@@ -112,10 +77,11 @@ function overlapAddFits(
 ): boolean {
   const frameOf = (tUs: number) => frameIndexRound(tUs, comp.fps_num, comp.fps_den);
   const frames = frameOf(durationUs);
-  if (frames > windowRoomFrames(comp.transitions, from, to, frameOf(from.t_end_us), frameOf))
+  const index = transitionIndex(comp);
+  if (frames > windowRoomFrames(index.neighbours(from, to), from, to, frameOf(from.t_end_us), frameOf))
     return false;
-  const carried = carriedCrossfade(comp, from, to);
-  return !carried || frames <= carriedCrossfadeRoomFrames(comp.transitions, carried, frameOf);
+  const carried = index.carriedCrossfade(from, to);
+  return !carried || frames <= carriedCrossfadeRoomFrames(index.neighbours(carried.from, carried.to), carried, frameOf);
 }
 
 /// Find the cut among `layers` (one track's) nearest to `tUs` within
@@ -153,82 +119,52 @@ export function findCutNear(
   return best?.cut ?? null;
 }
 
-/// Find the cut nearest to `tUs` across ALL tracks, with no distance limit —
-/// the target-resolution kernel behind every argumentless "apply transition"
-/// surface (palette command, menus, Transitions panel card). The registry has
-/// no parameterized-command shape, so the target must come from state; this is
-/// where.
-///
-/// Selection preference: when any selected layer participates in a cut, only
-/// those cuts compete — the user's selection names the join they mean, even
-/// with the playhead parked elsewhere. A selection touching no cut falls back
-/// to the global search rather than refusing.
-///
-/// Ties are deterministic: nearer wins, then the lower track index, then the
-/// earlier cut. Same eligibility as `findCutNear` (adjacent visual pairs the
-/// add of `durationUs` — the duration the surface will apply — fits; audio
-/// never participates), plus: locked tracks are skipped — the add would
-/// refuse TrackLocked, and prevention beats a status-bar refusal (#18).
+// Stored order also determines paint order. Index starts without reordering
+// the track, including during a move when adjacency can change.
+function* eligibleCuts(comp: CutGateComposition, durationUs: number) {
+  for (const track of comp.tracks) {
+    if (track.locked) continue;
+    const starts = new Map<number, LayerSummary>();
+    for (const layer of track.layers) {
+      if (VISUAL_LAYER_KINDS.has(layer.kind) && !starts.has(layer.t_start_us)) {
+        starts.set(layer.t_start_us, layer);
+      }
+    }
+    for (const from of track.layers) {
+      if (!VISUAL_LAYER_KINDS.has(from.kind)) continue;
+      const to = starts.get(from.t_end_us);
+      if (!to || to.id === from.id || !overlapAddFits(comp, from, to, durationUs)) continue;
+      yield { track, cut: { fromLayerId: from.id, toLayerId: to.id, cutUs: from.t_end_us } };
+    }
+  }
+}
+
+/// A live command gate only needs proof that a cut exists.
+export function hasEligibleCut(comp: CutGateComposition, durationUs: number): boolean {
+  return !eligibleCuts(comp, durationUs).next().done;
+}
+
+/// Selection takes precedence over distance. Ties favour the first track,
+/// then its earlier cut. A selection away from all cuts leaves the global
+/// nearest cut eligible.
 export function findNearestCut(
   comp: CutGateComposition,
   tUs: number,
   durationUs: number,
   selectedLayerIds?: ReadonlySet<string>,
 ): TransitionCut | null {
-  const { tracks } = comp;
-  const pick = (restrictToSelection: boolean): TransitionCut | null => {
-    let best: {
-      cut: TransitionCut;
-      dist: number;
-      trackIndex: number;
-    } | null = null;
-    for (let trackIndex = 0; trackIndex < tracks.length; trackIndex++) {
-      const track = tracks[trackIndex]!;
-      if (track.locked) continue;
-      for (const from of track.layers) {
-        if (!VISUAL_LAYER_KINDS.has(from.kind)) continue;
-        const to = track.layers.find(
-          (l) =>
-            l.id !== from.id &&
-            VISUAL_LAYER_KINDS.has(l.kind) &&
-            l.t_start_us === from.t_end_us,
-        );
-        if (!to) continue;
-        if (!overlapAddFits(comp, from, to, durationUs)) continue;
-        if (
-          restrictToSelection &&
-          !selectedLayerIds!.has(from.id) &&
-          !selectedLayerIds!.has(to.id)
-        )
-          continue;
-        const dist = Math.abs(tUs - from.t_end_us);
-        const wins =
-          best === null ||
-          dist < best.dist ||
-          (dist === best.dist &&
-            (trackIndex < best.trackIndex ||
-              (trackIndex === best.trackIndex &&
-                from.t_end_us < best.cut.cutUs)));
-        if (wins) {
-          best = {
-            cut: {
-              fromLayerId: from.id,
-              toLayerId: to.id,
-              cutUs: from.t_end_us,
-            },
-            dist,
-            trackIndex,
-          };
-        }
-      }
+  let best: { cut: TransitionCut; track: TrackSummary; selected: boolean; dist: number } | null = null;
+  for (const { track, cut } of eligibleCuts(comp, durationUs)) {
+    const selected = !!selectedLayerIds &&
+      (selectedLayerIds.has(cut.fromLayerId) || selectedLayerIds.has(cut.toLayerId));
+    const dist = Math.abs(tUs - cut.cutUs);
+    if (best === null || (selected && !best.selected) ||
+        (selected === best.selected && (dist < best.dist ||
+          (dist === best.dist && track === best.track && cut.cutUs < best.cut.cutUs)))) {
+      best = { track, cut, selected, dist };
     }
-    return best?.cut ?? null;
-  };
-  if (selectedLayerIds !== undefined && selectedLayerIds.size > 0) {
-    const preferred = pick(true);
-    if (preferred !== null) return preferred;
   }
-  return pick(false);
+  return best?.cut ?? null;
 }
 
 /// The chip menu's quick-duration ladder, in seconds. Arbitrary values stay
@@ -308,26 +244,30 @@ export function transitionChipsForTrack(
   if (transitions.length === 0) return [];
   const frameOf = (tUs: number) => frameIndexRound(tUs, comp.fps_num, comp.fps_den);
   const frameFloor = (tUs: number) => frameIndexFloor(tUs, comp.fps_num, comp.fps_den);
+  const index = transitionIndex(comp);
+  const byId = trackLayersById(track.layers);
   const out: TrackTransitionChip[] = [];
   for (const tr of transitions) {
-    const toLayer = track.layers.find((l) => l.id === tr.to_layer);
+    const toLayer = byId.get(tr.to_layer);
     if (!toLayer) continue;
-    const fromLayer = track.layers.find((l) => l.id === tr.from_layer);
+    const fromLayer = byId.get(tr.from_layer);
     if (!fromLayer || fromLayer.kind === "Audio" || toLayer.kind === "Audio") continue;
-    const sound = carriedCrossfade(comp, fromLayer, toLayer);
+    const edges = index.neighbours(fromLayer, toLayer);
+    const sound = index.carriedCrossfade(fromLayer, toLayer);
+    const soundEdges = sound ? index.neighbours(sound.from, sound.to) : [];
     out.push({
       transition: tr,
       fromLayer,
       toLayer,
       startUs: toLayer.t_start_us,
       endUs: toLayer.t_start_us + tr.duration_us,
-      leftLimitUs: fromLayer.t_end_us - roomForWindowUs(transitions, fromLayer, "in"),
-      rightLimitUs: toLayer.t_start_us + roomForWindowUs(transitions, toLayer, "out"),
+      leftLimitUs: fromLayer.t_end_us - roomForWindowUs(edges, fromLayer, "in"),
+      rightLimitUs: toLayer.t_start_us + roomForWindowUs(edges, toLayer, "out"),
       soundRoomFrames: sound
         ? {
-            left: carriedCrossfadeRoomFrames(transitions, sound, frameOf),
+            left: carriedCrossfadeRoomFrames(soundEdges, sound, frameOf),
             right: carriedCrossfadeTailRoomFrames(
-              transitions,
+              soundEdges,
               sound,
               frameOf,
               tailRoomFrames(

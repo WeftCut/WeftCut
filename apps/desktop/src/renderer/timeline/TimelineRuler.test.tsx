@@ -30,7 +30,7 @@ import {
 } from "../state/timelineScrollStore";
 import { hasMarkedRange, useRangeStore } from "../state/rangeStore";
 import { registerCommandProvider } from "../commands/registry";
-import { RULER_SCROLL_QUANTUM_PX } from "./rulerModel";
+import { TIMELINE_SCROLL_QUANTUM_PX } from "../../shared/tuning";
 import { RULER_HEIGHT_PX } from "./geometry";
 import { TimelineRuler } from "./TimelineRuler";
 
@@ -430,10 +430,10 @@ describe("scroll subscription", () => {
     act(() => setTimelineScrollLeftPx(null, 40_000));
     const windowStart = ticks(container)[0]!.style.left;
 
-    act(() => setTimelineScrollLeftPx(null, 40_000 + RULER_SCROLL_QUANTUM_PX - 1));
+    act(() => setTimelineScrollLeftPx(null, 40_000 + TIMELINE_SCROLL_QUANTUM_PX - 1));
     expect(ticks(container)[0]!.style.left).toBe(windowStart);
 
-    act(() => setTimelineScrollLeftPx(null, 40_000 + RULER_SCROLL_QUANTUM_PX));
+    act(() => setTimelineScrollLeftPx(null, 40_000 + TIMELINE_SCROLL_QUANTUM_PX));
     expect(ticks(container)[0]!.style.left).not.toBe(windowStart);
   });
 

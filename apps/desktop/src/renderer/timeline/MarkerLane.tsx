@@ -21,7 +21,7 @@ import { MarkerContextMenu } from "./MarkerContextMenu";
 import { useCloseOnAnchorMove } from "./contextMenuAnchor";
 import { openMarkerRenamePrompt } from "./markerRenamePrompt";
 import { UI_METRICS } from "../settings/uiMetrics";
-import { useRulerScrollBlockPx } from "./TimelineRuler";
+import { useTimelineScrollBlockPx } from "./hooks/useTimelineScrollBlockPx";
 import { computeLaneMarkers, type LaneMarker } from "./rulerModel";
 import { entityKey } from "../../shared/review";
 
@@ -439,7 +439,7 @@ export function MarkerLane({
 }) {
   const { t } = useTranslation();
   const scale = useUiScale();
-  const scrollLeftPx = useRulerScrollBlockPx(compositionId);
+  const scrollLeftPx = useTimelineScrollBlockPx(compositionId);
   // Both read here rather than threaded down from the timeline, for the same
   // reason the scroll store is: the lane is the only surface that paints markers
   // and the only one the flag governs, so neither belongs on the timeline's prop
