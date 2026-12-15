@@ -52,11 +52,32 @@ describe('snapshot patches', () => {
     expect(rebuilt.list[1]).toBe(b);
   });
 
-  it('applies later patches through an element an earlier patch moved', () => {
-    const before = { list: [{ id: 'a', n: 1 }, { id: 'b', n: 2 }] };
-    const after = { list: [{ id: 'b', n: 3 }, { id: 'a', n: 1 }] };
-    expect(applySnapshotPatches(before, diffSnapshot(before, after))).toEqual(after);
-    expect(before.list[1]!.n).toBe(2);
+  it('reuses rows after a shared prefix and edits the moved row at its new index', () => {
+    const prefix = { id: 'p', n: 0 }, a = { id: 'a', n: 1 }, b = { id: 'b', n: 2 };
+    const before = { list: [prefix, a, b] };
+    const after = { list: [prefix, { ...b, n: 3 }, a] };
+    const patches = diffSnapshot(before, after);
+    expect(patches).toEqual([
+      { path: ['list'], items: [0, 2, 1] },
+      { path: ['list', 1, 'n'], value: 3 },
+    ]);
+    const rebuilt = applySnapshotPatches(before, patches);
+    expect(rebuilt).toEqual(after);
+    expect(rebuilt.list[2]).toBe(a);
+    expect(b.n).toBe(2);
+  });
+
+  it('restores field order and replaces optional fields even when the field count stays the same', () => {
+    const before = [{ id: 'a', label: 'A', enabled: true }, { id: 'b', label: 'B' }];
+    const after = [{ id: 'a', enabled: true, label: 'A' }, { id: 'b', muted: false }];
+    const rebuilt = applySnapshotPatches(before, diffSnapshot(before, after));
+    expect(JSON.stringify(rebuilt)).toBe(JSON.stringify(after));
+  });
+
+  it('preserves signed zero changes in both array items and record fields', () => {
+    const before = [0, { x: 0 }];
+    const after = [-0, { x: -0 }];
+    expect(applySnapshotPatches(before, diffSnapshot(before, after))).toStrictEqual(after);
   });
 
   it('an undone removal puts the key back where it was', () => {
