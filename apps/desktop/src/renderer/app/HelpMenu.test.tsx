@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // below run against the en-US strings, so a missing help.* key fails here.
 import "../i18n";
 import { HelpMenu } from "./HelpMenu";
+import { ReleaseNotesDialog } from "../releaseNotes/ReleaseNotesDialog";
+import { releaseHistory } from "../releaseNotes/releaseNotes";
 import {
   ISSUES_URL,
   LICENSE_URL,
@@ -132,7 +134,7 @@ describe("HelpMenu", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("keeps upgrade advice visible and opens the release page for the chosen version", async () => {
+  it("keeps each version's advice inside its card in history and opens the chosen release page", async () => {
     const { versions, open } = stubApi();
     versions.mockResolvedValue({ ...VERSIONS, app: "0.9.2" });
     render(<HelpMenu />);
@@ -144,12 +146,36 @@ describe("HelpMenu", () => {
     const sections = [...dialog.querySelectorAll("details")];
     expect(sections.map(s => s.querySelector("summary strong")?.textContent)).toEqual(["0.9.2", "0.9.1", "0.9.0"]);
     expect(sections.filter(s => s.open)).toEqual([sections[0]]);
-    expect(screen.getByText(/Still using 0.8/).closest("details")).toBeNull();
+    // History view has no upgrade range strip; each version keeps its advice inside its own card.
+    expect(dialog.querySelector(".release-upgrade-strip")).toBeNull();
+    expect(screen.getByText(/Still using 0.8/).closest("details")).toBe(sections[2]);
     const older = sections[1]!;
     fireEvent.click(older.querySelector("summary")!);
     expect(older.open).toBe(true);
     fireEvent.click(older.querySelector("button")!);
     expect(open).toHaveBeenCalledWith(`${RELEASES_URL}/tag/v0.9.1`);
+  });
+
+  it("shows the upgrade range and flags collapsed versions with advice on multi-version upgrade", () => {
+    stubApi();
+    const notes = releaseHistory("0.9.2");
+    render(<ReleaseNotesDialog notes={notes} fromVersion="0.8.1" onClose={() => {}} />);
+    const dialog = screen.getByRole("dialog", { name: "What's New in WeftCut" });
+    expect(dialog.textContent).toContain("0.8.1 → 0.9.2");
+    expect(dialog.textContent).toContain("3 releases included");
+    const sections = [...dialog.querySelectorAll("details")];
+    expect(sections[0]!.querySelector(".release-badge--notice")).toBeNull();
+    expect(sections[1]!.querySelector(".release-badge--notice")).not.toBeNull();
+    expect(sections[2]!.querySelector(".release-badge--notice")).not.toBeNull();
+  });
+
+  it("shows the upgrade range pill in the header for a single-version upgrade", () => {
+    stubApi();
+    const notes = releaseHistory("0.9.2").slice(0, 1);
+    render(<ReleaseNotesDialog notes={notes} fromVersion="0.9.1" onClose={() => {}} />);
+    const dialog = screen.getByRole("dialog", { name: "What's New in WeftCut 0.9.2" });
+    expect(dialog.querySelector("header .release-range-pill")?.textContent).toBe("0.9.1 → 0.9.2");
+    expect(dialog.querySelector(".release-upgrade-strip")).toBeNull();
   });
 
   it("offers What's New only for a version that has release notes", async () => {

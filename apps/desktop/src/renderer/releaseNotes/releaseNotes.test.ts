@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { bundledReleaseNotes, launchReleaseNotes, parseReleaseNotes, releaseHistory, releaseSummary } from "./releaseNotes";
+import { bundledReleaseNotes, launchOriginVersion, launchReleaseNotes, parseReleaseNotes, releaseHistory, releaseSummary } from "./releaseNotes";
 
 describe("bundled release notes", () => {
   it("bundles docs/release-notes by version", () => {
@@ -27,6 +27,9 @@ describe("release history", () => {
   });
 
   it("shows one summary on first install and all missed summaries after an upgrade", () => {
+    expect(launchOriginVersion(undefined, undefined)).toBeUndefined();
+    expect(launchOriginVersion("0.9.0", "0.9.1")).toBe("0.9.0");
+    expect(launchOriginVersion(undefined, "0.8.1")).toBe("0.8.1");
     expect(versions()).toEqual(["0.9.2"]);
     expect(versions("0.9.1")).toEqual(["0.9.2"]);
     expect(versions("0.9.0", "0.9.1")).toEqual(["0.9.2", "0.9.1"]);

@@ -47,18 +47,25 @@ export function releaseHistory(
 
 /// Builds predating the launch dialog have no seen marker. Only use their
 /// session version as a fallback so a missed launch never marks notes read.
+export function launchOriginVersion(
+  seenVersion: string | undefined,
+  previousApp?: string,
+): string | undefined {
+  return seenVersion && /^\d+\.\d+\.\d+$/.test(seenVersion) ? seenVersion : previousApp;
+}
+
 export function launchReleaseNotes(
   history: readonly ReleaseNotes[],
   seenVersion: string | undefined,
   previousApp?: string,
 ): ReleaseNotes[] {
-  const since = seenVersion && /^\d+\.\d+\.\d+$/.test(seenVersion) ? seenVersion : previousApp;
+  const since = launchOriginVersion(seenVersion, previousApp);
   if (!since) return history.slice(0, 1);
   return history.filter(({ version }) => compareVersions(version, since) > 0);
 }
 
-/** The first heading labels a collapsed version. Upgrade advice stays
- *  visible even when the version it belongs to is closed. */
+/** Splits the first heading (card title) and trailing "Good to know" section
+ *  so the dialog can style advice separately and badge collapsed upgrades. */
 export function releaseSummary({ version, markdown }: ReleaseNotes) {
   const content = parseReleaseNotes(markdown);
   const index = content.findIndex(block => block.kind === "heading"

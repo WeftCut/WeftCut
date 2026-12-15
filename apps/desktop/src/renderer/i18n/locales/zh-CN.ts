@@ -531,6 +531,8 @@ const zhCN: Resources = {
     release_notes_history: "WeftCut 新变化",
     release_notes_latest: "最新",
     release_notes_advice: "升级提醒",
+    release_notes_versions_included: "包含 {{count}} 个版本的更新",
+    release_notes_notice_badge: "注意",
     release_notes_close: "知道了",
     release_notes_full: "完整更新说明",
     release_notes_language: "更新说明目前只有英文版。",

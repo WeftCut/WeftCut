@@ -15,8 +15,9 @@ generated changelog; a version without one gets those alone.
 A version whose changes users must notice in the app also gets a short
 `docs/release-notes/in-app/<x.y.z>.md`. Start with a `##` heading that names
 the highlights in one line, followed by a few bullets. An optional final
-`## Good to know` section puts important upgrade advice above the collapsible
-versions. Keep this heading exact. The dialog reads headings (`##`, `###`),
+`## Good to know` section renders upgrade advice in a callout at the bottom of
+that version's card and flags collapsed older versions during a multi-version
+upgrade. Keep this heading exact. The dialog reads headings (`##`, `###`),
 paragraphs, `-` lists nested by two spaces, `**bold**`, `*italic*` and
 `` `code` ``. The bundled-notes test checks this subset. The summaries are
 English in every UI language.

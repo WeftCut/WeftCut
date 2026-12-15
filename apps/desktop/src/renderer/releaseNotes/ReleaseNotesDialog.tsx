@@ -1,75 +1,148 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import {
+  ChevronRightIcon,
+  ExternalLinkIcon,
+  InfoIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import type { AppVersions } from "../../shared/ipc";
 
 import { AppDialog } from "../components/AppDialog";
+import { AppIcon } from "@/components/AppIcon";
 import { openExternal, RELEASES_URL } from "../app/links";
 import { Button } from "@/components/ui/button";
 import { setAppSettings, useAppSettingsLoaded, useAppSettingsStore } from "../settings/appSettingsStore";
-import { launchReleaseNotes, releaseHistory, releaseSummary, type Block, type Inline, type ListItem, type ReleaseNotes } from "./releaseNotes";
+import {
+  launchOriginVersion,
+  launchReleaseNotes,
+  releaseHistory,
+  releaseSummary,
+  type Block,
+  type Inline,
+  type ListItem,
+  type ReleaseNotes,
+} from "./releaseNotes";
 import { useLaunchNotesShowing } from "./launchNotesShowing";
 import { useProjectTrust } from "../motifs/projectTrust";
 
 interface ReleaseNotesDialogProps {
   notes: readonly ReleaseNotes[];
+  /// Set when opened after an app upgrade; absent on first install and Help → What's New.
+  fromVersion?: string | undefined;
   onClose: () => void;
 }
 
-function FullNotes({ version }: { version: string }) {
+function FullNotesLink({ version }: { version: string }) {
   const { t } = useTranslation();
   return (
-    <Button variant="ghost" size="lg" className="mr-auto"
-      onClick={() => openExternal(`${RELEASES_URL}/tag/v${version}`)}>
-      {t("help.release_notes_full")}
-    </Button>
+    <button
+      type="button"
+      className="release-full-link"
+      onClick={() => openExternal(`${RELEASES_URL}/tag/v${version}`)}
+    >
+      <span>{t("help.release_notes_full")}</span>
+      <AppIcon icon={ExternalLinkIcon} size="caption" aria-hidden />
+    </button>
   );
 }
 
-export function ReleaseNotesDialog({ notes, onClose }: ReleaseNotesDialogProps) {
+function AdviceBox({ blocks }: { blocks: readonly Block[] }) {
+  const { t } = useTranslation();
+  if (blocks.length === 0) return null;
+  return (
+    <aside className="release-note-callout">
+      <div className="release-note-callout-head">
+        <AppIcon icon={InfoIcon} size="caption" aria-hidden />
+        <span>{t("help.release_notes_advice")}</span>
+      </div>
+      <div className="release-note-callout-body">
+        {blocks.map((block, i) => <NotesBlock key={i} block={block} />)}
+      </div>
+    </aside>
+  );
+}
+
+export function ReleaseNotesDialog({ notes, fromVersion, onClose }: ReleaseNotesDialogProps) {
   const { t, i18n } = useTranslation();
   const summaries = notes.map(releaseSummary);
   const latest = summaries[0];
   if (!latest) return null;
   const multiple = summaries.length > 1;
-  const advice = summaries.filter(note => note.advice.length > 0);
+  const isUpgrade = Boolean(fromVersion);
+  const showEnglishHint = !i18n.language.startsWith("en");
+
+  const headerExtra = isUpgrade && !multiple ? (
+    <span className="release-range-pill">{fromVersion} → {latest.version}</span>
+  ) : undefined;
+
   return (
     <AppDialog
       title={multiple ? t("help.release_notes_history") : t("help.release_notes_title", { version: latest.version })}
+      headerExtra={headerExtra}
       onClose={onClose}
       dismissOnPointerOutside={false}
       panelClassName="settings-panel release-notes-dialog"
     >
       <div className="settings-body">
         <div className="settings-card release-notes">
-          {!i18n.language.startsWith("en") && (
-            <p className="settings-blurb">{t("help.release_notes_language")}</p>
+          {multiple && isUpgrade && (
+            <div className="release-upgrade-strip">
+              <span className="release-range-pill">{fromVersion} → {latest.version}</span>
+              <span className="release-upgrade-strip-text">
+                {t("help.release_notes_versions_included", { count: summaries.length })}
+              </span>
+            </div>
           )}
-          {advice.length > 0 && (
-            <section className="release-advice">
-              <strong>{t("help.release_notes_advice")}</strong>
-              {advice.map(note => (
-                <div key={note.version}>
-                  {multiple && <span className="release-advice-version">{note.version}</span>}
-                  <div>{note.advice.map((block, i) => <NotesBlock key={i} block={block} />)}</div>
-                </div>
+
+          {multiple ? (
+            <div className="release-version-list">
+              {summaries.map((note, index) => (
+                <details className="release-version" key={note.version} open={index === 0}>
+                  <summary className="release-version-summary">
+                    <AppIcon icon={ChevronRightIcon} size="body" className="release-version-chevron" aria-hidden />
+                    <strong className="release-version-number">{note.version}</strong>
+                    <span className="release-version-title"><Inlines parts={note.title} /></span>
+                    {index === 0 && (
+                      <span className="release-badge release-badge--latest">
+                        {t("help.release_notes_latest")}
+                      </span>
+                    )}
+                    {index > 0 && isUpgrade && note.advice.length > 0 && (
+                      <span className="release-badge release-badge--notice">
+                        <AppIcon icon={TriangleAlertIcon} size="micro" aria-hidden />
+                        {t("help.release_notes_notice_badge")}
+                      </span>
+                    )}
+                  </summary>
+                  <div className="release-version-body">
+                    {note.blocks.map((block, i) => <NotesBlock key={i} block={block} />)}
+                    <AdviceBox blocks={note.advice} />
+                    <div className="release-version-actions">
+                      <FullNotesLink version={note.version} />
+                    </div>
+                  </div>
+                </details>
               ))}
-            </section>
+            </div>
+          ) : (
+            <>
+              {latest.title.length > 0 && (
+                <p className="release-single-subtitle"><Inlines parts={latest.title} /></p>
+              )}
+              {latest.blocks.map((block, i) => <NotesBlock key={i} block={block} />)}
+              <AdviceBox blocks={latest.advice} />
+            </>
           )}
-          {multiple ? summaries.map((note, index) => (
-            <details className="release-version" key={note.version} open={index === 0}>
-              <summary>
-                <strong>{note.version}</strong>
-                <span><Inlines parts={note.title} /></span>
-                {index === 0 && <small>{t("help.release_notes_latest")}</small>}
-              </summary>
-              {note.blocks.map((block, i) => <NotesBlock key={i} block={block} />)}
-              <FullNotes version={note.version} />
-            </details>
-          )) : latest.blocks.map((block, i) => <NotesBlock key={i} block={block} />)}
         </div>
       </div>
       <footer className="release-notes-footer">
-        {!multiple && <FullNotes version={latest.version} />}
+        <div className="release-notes-footer-meta">
+          {!multiple && <FullNotesLink version={latest.version} />}
+          {showEnglishHint && (
+            <span className="release-notes-lang">{t("help.release_notes_language")}</span>
+          )}
+        </div>
         <Button variant="default" size="lg" onClick={onClose} autoFocus>
           {t("help.release_notes_close")}
         </Button>
@@ -96,6 +169,7 @@ export function LaunchReleaseNotes() {
   }, []);
 
   const trustOpen = useProjectTrust((s) => s.open);
+  const fromVersion = versions ? launchOriginVersion(seen, versions.previousApp) : undefined;
   const notes = !loaded || !versions || closed ? [] : launchReleaseNotes(releaseHistory(versions.app), seen, versions.previousApp);
   const newest = notes[0];
   const showing = !!newest && !trustOpen;
@@ -108,6 +182,7 @@ export function LaunchReleaseNotes() {
   return (
     <ReleaseNotesDialog
       notes={notes}
+      fromVersion={fromVersion}
       onClose={() => {
         setClosed(true);
         void setAppSettings({ release_notes_seen_version: newest.version })

@@ -548,6 +548,8 @@ const enUS = {
     release_notes_history: "What's New in WeftCut",
     release_notes_latest: "Latest",
     release_notes_advice: "Good to know",
+    release_notes_versions_included: "{{count}} releases included",
+    release_notes_notice_badge: "Note",
     release_notes_close: "Got it",
     release_notes_full: "Full Release Notes",
     release_notes_language: "These notes are in English.",
