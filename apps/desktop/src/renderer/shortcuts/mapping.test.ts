@@ -32,6 +32,24 @@ describe("shared shortcut notation", () => {
     expect(resolveAccelerator("Mod+Shift++", false)).toBe("Ctrl+Shift++");
   });
 
+  it("treats both macOS Command+Shift+Equal spellings as the same zoom shortcut", async () => {
+    vi.resetModules();
+    vi.doMock("@/platform", () => ({ isMac: true, modKeyHeld: (e: KeyboardEvent) => e.metaKey }));
+    try {
+      const mac = await import("./match");
+      for (const key of ["=", "+"]) {
+        const e = new KeyboardEvent("keydown", { key, code: "Equal", metaKey: true, shiftKey: true });
+        expect(mac.eventToBinding(e)).toBe("Mod+Shift++");
+        expect(mac.matchEvent(mac.parseBinding("Mod+Shift++"), e)).toBe(true);
+        expect(mac.matchEvent(mac.parseBinding("Cmd+Shift+="), e)).toBe(true);
+        expect(mac.matchEvent(mac.parseBinding("Mod+="), e)).toBe(false);
+      }
+      expect(mac.bindingsEqual("Cmd+Shift+=", "Mod+Shift++")).toBe(true);
+      expect(mac.bindingsEqual("Ctrl+Shift+=", "Ctrl+Shift++")).toBe(false);
+      expect(() => checkedOverrides({ save: ["Cmd+Shift+="] }, true)).toThrow(/zoomTimelineIn/);
+    } finally { vi.doUnmock("@/platform"); }
+  });
+
   it("maps Option-generated symbols back to letter keys on macOS", async () => {
     vi.resetModules();
     vi.doMock("@/platform", () => ({ isMac: true, modKeyHeld: (e: KeyboardEvent) => e.metaKey }));

@@ -55,6 +55,12 @@ export interface ParsedBinding {
   code?: "Period" | "Comma" | "Backquote";
 }
 
+// Electron on macOS can report "=" for Command+Shift+Equal even on a US
+// layout. Captured events and stored bindings must agree on both spellings.
+export function normaliseCommandKey(key: string, mac: boolean, meta: boolean, shift: boolean): string {
+  return mac && meta && shift && key === "=" ? "+" : key;
+}
+
 export function parseChord(spec: string, isMac: boolean): ParsedBinding {
   const parts = splitChord(spec);
   if (!parts.length || parts.includes("")) throw new Error(`shortcuts: empty binding "${spec}"`);
@@ -85,7 +91,7 @@ export function parseChord(spec: string, isMac: boolean): ParsedBinding {
     meta,
     shift,
     alt,
-    key: normaliseKey(code ?? last),
+    key: normaliseKey(code ?? normaliseCommandKey(last, isMac, meta, shift)),
     ...(code ? { code } : {}),
   };
 }

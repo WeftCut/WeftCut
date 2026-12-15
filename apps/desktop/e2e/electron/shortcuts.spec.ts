@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test'
+import fs from 'node:fs'
+import path from 'node:path'
 import { invokeCmd, launchApp, newProject, tmpDir } from './helpers/driver'
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
@@ -34,6 +36,39 @@ test('keyboard settings allow disjoint contexts only and find every owner of a c
     await expect(row('previewZoomIn')).toBeVisible()
     expect(await invokeCmd(page, 'keybindings_get')).toEqual({ toggleTailSnap: ['F3'], previewZoomIn: ['F3'] })
     await page.screenshot({ path: info.outputPath('owners.png'), animations: 'disabled' })
+  } finally { await app.close() }
+})
+
+test('bindings survive export, reset, a rejected import and restart', async () => {
+  const userDataDir = tmpDir('weftcut-keyboard-profile-')
+  const file = path.join(tmpDir('weftcut-keyboard-export-'), 'bindings.json')
+  const overrides = { openSettings: ['F4'], togglePreviewGrid: ['F3'], toggleTailSnap: ['F3'] }
+  const first = await launchApp({ userDataDir })
+  try {
+    const { page } = first
+    await page.waitForSelector('.startup-titlebar')
+    for (const [action, keys] of Object.entries(overrides)) {
+      await invokeCmd(page, 'keybindings_set', { action, keys })
+    }
+    await invokeCmd(page, 'keybindings_export', { dest: file })
+    await invokeCmd(page, 'keybindings_reset_all')
+    expect(await invokeCmd(page, 'keybindings_get')).toEqual({})
+    expect(await invokeCmd(page, 'keybindings_import', { src: file })).toEqual(overrides)
+    fs.writeFileSync(file, JSON.stringify({ overrides: { ...overrides, save: ['F3'] } }))
+    await expect(invokeCmd(page, 'keybindings_import', { src: file })).rejects.toThrow(/conflicts/)
+    expect(await invokeCmd(page, 'keybindings_get')).toEqual(overrides)
+  } finally { await first.app.close() }
+
+  const { app, page } = await launchApp({ userDataDir })
+  try {
+    await page.waitForSelector('.startup-titlebar')
+    expect(await invokeCmd(page, 'keybindings_get')).toEqual(overrides)
+    await page.keyboard.press('F4')
+    await expect(page.locator('.settings-panel')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.settings-panel')).toBeHidden()
+    await page.keyboard.press(mod + '+,')
+    await expect(page.locator('.settings-panel')).toBeHidden()
   } finally { await app.close() }
 })
 
@@ -88,7 +123,8 @@ test('the focused performance monitor forwards a rebound app command to the edit
     })
     const monitor = await opened
     await expect(monitor.locator('.perf-hud-window')).toBeVisible()
-    await expect.poll(() => monitor.evaluate(() => document.hasFocus())).toBe(true)
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('perfHud=1'))).toBe(true)
     await invokeCmd(page, 'keybindings_set', { action: 'openSettings', keys: ['F4'] })
     await monitor.keyboard.press('F4')
     await expect(page.locator('.settings-panel')).toBeVisible()
