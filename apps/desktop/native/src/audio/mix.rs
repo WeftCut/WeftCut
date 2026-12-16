@@ -764,7 +764,7 @@ mod tests {
         let a = tmp.path().join("a.conform");
         let b = tmp.path().join("b.conform");
         p.root_mut().tracks[0].solo = true;
-        assert_eq!(heard(&p), [a.clone()]);
+        assert_eq!(heard(&p), std::slice::from_ref(&a));
         p.root_mut().tracks[1].solo = true;
         assert_eq!(heard(&p), [a, b.clone()]);
         p.root_mut().tracks[0].muted = true;
