@@ -1,3 +1,4 @@
+import { activeTrackSolo, trackAudioEnabled } from '../../../shared/trackAudio';
 import type { ProjectSummary } from '../../ipc';
 import { layerRateNumber } from '../../layerTiming';
 import { MAX_COMPOSITION_DEPTH } from '../compositionWalk';
@@ -25,8 +26,9 @@ export function retimedAudioInputs(
     const heardIds = new Set<string>();
     const transitions: unknown[] = [];
     compositions.push([id, comp.duration_us, layers, transitions]);
+    const solo = comp.tracks.some(activeTrackSolo);
     for (const track of comp.tracks) {
-      if (!track.enabled) continue;
+      if (!trackAudioEnabled(track, solo)) continue;
       for (const layer of track.layers) {
         if (!layer.enabled) continue;
         const p = layer.params;

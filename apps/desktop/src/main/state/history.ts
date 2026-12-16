@@ -11,9 +11,9 @@ export type Actor = { kind: 'User' } | { kind: 'Agent'; client: string }
 export type EntityRef =
   | { kind: 'Track'; id: Uuid } | { kind: 'Layer'; id: Uuid } | { kind: 'Marker'; id: Uuid }
 
-/** Mirrors `TrackFlagsPatch` in apps/desktop/native/src/state/project.rs —
- *  preference-shaped track toggles. null/absent = "don't touch". */
-export interface TrackFlagsPatch { enabled?: boolean | null; muted?: boolean | null; solo?: boolean | null; locked?: boolean | null }
+/** Null or absent leaves a flag alone. Exclusive solo clears sibling
+ *  solos in the same publication so preview never hears an intermediate mix. */
+export interface TrackFlagsPatch { enabled?: boolean | null; muted?: boolean | null; solo?: boolean | null; exclusiveSolo?: boolean; locked?: boolean | null }
 
 /** native/src/state/audio_role.rs:67 RoleFlagsPatch — the Mixer panel's M/S
  *  toggles. null/absent = "don't touch". Unrecorded (preference-shaped). */
@@ -523,7 +523,11 @@ export class History {
         if (typeof patch.muted === 'boolean') nt.muted = patch.muted
         if (typeof patch.solo === 'boolean') nt.solo = patch.solo
         if (typeof patch.locked === 'boolean') nt.locked = patch.locked
-        return { ...p, compositions: { ...p.compositions, [cid]: { ...c, tracks: c.tracks.map((t, i) => (i === ti ? nt : t)) } } }
+        const tracks = c.tracks.map((t, i) => {
+          if (i === ti) return nt
+          return patch.exclusiveSolo && patch.solo && t.solo ? { ...t, solo: false } : t
+        })
+        return { ...p, compositions: { ...p.compositions, [cid]: { ...c, tracks } } }
       }
       return p // the snapshot predates the track
     }

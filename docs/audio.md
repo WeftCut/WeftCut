@@ -165,21 +165,21 @@ monitor-only edit preview does not move the clock.
 
 ## Layer skip rules
 
-Preview and export share these rules:
+Preview and export skip sound when any of these conditions holds.
 
-1. `Track.enabled == false` (track `muted`/`solo` do not gate audio).
-2. The layer's role is muted.
-3. A role solo set exists and the layer's role is not in it.
-4. Mute wins over solo.
-5. `Layer.enabled == false`.
-6. `AudioParams.mute == true`.
+1. The layer or an enclosing Group clip is disabled, or its track is disabled.
+2. A track on the path is muted or excluded by a sibling track’s Solo.
+3. The layer’s audio role is muted or excluded by another role’s Solo.
+4. The Audio layer’s own `mute` flag is set.
 
-A lock, on the layer or its track, skips nothing: it guards edits, never sound
-([data-model.md](data-model.md#track)).
+Mute wins even on a soloed track or role. Each composition has its own
+track solo set. Enabled tracks containing Audio or Group clips participate.
+An empty or disabled track retains its flags without silencing its siblings.
+The role solo set spans the project. A lock only guards edits.
 
-Rules 2–4 run the shared `role_audible` leaf (export `audible_audio_layers`,
-preview `roleGate.ts`), guarded by `roleGateGolden.fixture.json`; the
-layer-selection loop around it is parallel code on each side.
+The shared `role_audible` leaf decides role membership in preview and export.
+Track selection is shared across the native mix planner and retime renderer
+in `audio_tracks` and mirrored in `shared/trackAudio.ts`.
 
 ## Meters
 
@@ -205,8 +205,8 @@ neither engine has a per-role summing stage.
 
 Control levels: clip `Layer.enabled` (the inspector's audio-clip toggle; the
 v1 → v2 migration turned muted audio clips into disabled ones), role
-mute/solo/gain, and track `enabled` (picture and audio). Role gain
-(`set_role_gain`) is recorded; role mute/solo (`update_role_flags`) are
+mute/solo/gain, track mute/solo (audio), and track `enabled` (picture and audio). Role gain
+(`set_role_gain`) is recorded. Track and role mute/solo are
 unrecorded so undo never flips them.
 
 **Role Mixer Panel** (`panels/MixerPanel.tsx`, exported as `RoleMixerPanel`) is
@@ -357,7 +357,7 @@ at the authored rate, applies clip gain/pan/fades, mixes by role, then passes
 child role stems through the parent Group's rate/pitch policy. Every stage has a
 fixed sample count (tails padded with silence). Pitch-preserving stages chain
 `atempo` within [0.5, 2]; pitch-following stages use `asetrate` + `aresample`
-with an `atempo` remainder. Role gain/mute/solo stay outside the stems
+with an `atempo` remainder. Track and role gates select the stem inputs. Role gain stays outside the stems
 (`retime::stem_plan`, `PreviewAudioEngine.refresh`). Preview fetches stems via
 `prepare_retimed_audio`; a failed preparation is an error, never playback at the
 old rate.

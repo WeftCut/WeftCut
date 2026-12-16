@@ -684,6 +684,26 @@ describe('dispatch: update_track_flags (unrecorded)', () => {
     const r = actor.dispatch('update_layer', { layer: l, patch: { label: 'x' } })
     expect(r.ok).toBe(false); expect((r as { ok: false; error: { error: string } }).error.error).toBe('TrackLocked')
   })
+  it('exclusive solo replaces siblings and clearing all solos survives undo without changing mutes', () => {
+    const idGen = seededGen()
+    const initial = blankProject(idGen, 'mix')
+    const [a, b] = root(initial).tracks.map(t => t.id)
+    const actor = createActor({ initial, idGen, clock: () => '<TS>' })
+    expect(actor.dispatch('add_layer', { track: a, kind: 'color', t_start_us: 0, t_end_us: 1_000_000 }).ok).toBe(true)
+    const update = (track: string, patch: Record<string, boolean>) =>
+      expect(actor.dispatch('update_track_flags', { track, patch }).ok).toBe(true)
+    update(a, { muted: true, solo: true })
+    update(b, { solo: true })
+    expect(root(actor.snapshot()).tracks.slice(0, 2).map(t => t.solo)).toEqual([true, true])
+    update(b, { exclusiveSolo: true, solo: true })
+    expect(root(actor.snapshot()).tracks.slice(0, 2).map(t => t.solo)).toEqual([false, true])
+    expect(actor.dispatch('update_role_flags', { role: 'music', patch: { solo: true, muted: true } }).ok).toBe(true)
+    expect(actor.dispatch('clear_audio_solos', {}).ok).toBe(true)
+    expect(actor.dispatch('undo', {}).ok).toBe(true)
+    expect(root(actor.snapshot()).tracks.some(t => t.solo)).toBe(false)
+    expect(root(actor.snapshot()).tracks[0].muted).toBe(true)
+    expect(actor.snapshot().audio_roles.music).toMatchObject({ solo: false, muted: true })
+  })
   it('mute persists across undo (unrecorded)', () => {
     const idGen = seededGen(); const initial = blankProject(idGen, 't'); const a = root(initial).tracks[0].id
     const actor = createActor({ initial, idGen, clock: () => '<TS>' })

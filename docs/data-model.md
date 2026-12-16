@@ -306,11 +306,9 @@ import lands.
   refused. The check is on results, so every write path (UI, MCP, link fan-out)
   is covered. A lock never affects sound: preview, audition and export play a
   locked layer, and every layer on a locked track, exactly as unlocked.
-- `enabled` / `locked` change through `update_track_flags`, which is
-  **unrecorded** — undo never flips a track control.
-- `muted` / `solo` round-trip but gate nothing; audio mute/solo is per mixing
-  role. Audio control stacks in three scopes: clip (`AudioParams.mute`), role
-  (`audio_roles`), track (`enabled`).
+- `enabled`, `locked`, `muted` and `solo` change through the unrecorded
+  `update_track_flags`. The last two affect only audio, including sound
+  from Group clips. See [audio selection](audio.md#layer-skip-rules).
 - `role` is stored `ARoll | BRoll | AudioA | AudioB | Caption` (kebab
   `a-roll` … in the summary). A fresh project and every new Group carry
   non-removable A/B-roll tracks; `delete_track` on one returns

@@ -325,9 +325,7 @@ test.describe('audio envelope conformance (Electron)', () => {
 })
 
 // ─── 4. Role-based mixing conformance ────────────────────────────────────────
-// Proves the audio-roles feature end-to-end: audio mixes by per-layer ROLE
-// (Dialogue/Music/SFX/Voiceover), and ROLE mute/solo + role gain gate the mix —
-// track mute/solo no longer do (docs/audio.md, ADR 0023). Two copies of the
+// Track and role gates both affect the exported mix (ADR 0023). Two copies of the
 // single-tone source carry identical correlated content, so we separate them in
 // the STEREO FIELD and read the per-channel RMS ratio with `--audio-pan`: tag
 // one copy `dialogue` panned left and the other `music` panned right.
@@ -375,7 +373,7 @@ test.describe('audio role mixing conformance (Electron)', () => {
     return ids
   }
 
-  test('muting the music role drops the music layer while dialogue remains', async () => {
+  test('track solo and role mute isolate opposite channels in the exported mix', async () => {
     test.setTimeout(300000)
     const output = path.join(tmpDir('weftcut-e2e-role-out-'), 'role-mute.m4a')
 
@@ -411,7 +409,31 @@ test.describe('audio role mixing conformance (Electron)', () => {
     console.log('[e2e] role baseline pan report:', JSON.stringify(baseline))
     expect(baseline.pass).toBe(true)
 
-    // Mute the MUSIC role — the only lever that silences the music.
+    await page.getByRole('dialog').getByRole('button', { name: 'Dismiss' }).click()
+
+    // Selecting the right-panned track must remove the left one from the file.
+    await page.locator('button[data-quick-action="toggleDisplayMode"]').click()
+    const tracks = (await summary(page)).tracks
+    const header = (id: string) => {
+      const track = tracks.find(t => t.layers.some(l => l.id === id))!
+      return page.locator(`[data-testid="track-header"][data-track-id="${track.id}"]`)
+    }
+    const musicSolo = header(musicLayer!).getByRole('button', { name: /Solo audio on/ })
+    await musicSolo.click()
+    await expect(musicSolo).toHaveAttribute('aria-pressed', 'true')
+    const soloOut = path.join(tmpDir('weftcut-e2e-role-out-'), 'track-solo.m4a')
+    const solo = await driveExport(page, { outputAbsPath: soloOut, settings: AUDIO_ONLY }, { hook: 'exportTimeline' })
+    if (!solo.done.ok) throw new Error(`track solo export failed: ${solo.done.error}`)
+    expect(analyzeAudioPan({ output: soloOut, expectLrDb: -DIALOGUE_ONLY_LR_DB }).pass).toBe(true)
+    await page.getByRole('dialog').getByRole('button', { name: 'Dismiss' }).click()
+    await page.keyboard.press('ControlOrMeta+e')
+    const settings = page.getByRole('dialog', { name: 'Export settings' })
+    const clearSolos = settings.getByRole('button', { name: 'Clear all solos' })
+    await clearSolos.click()
+    await expect(clearSolos).toBeHidden()
+    await settings.getByRole('button', { name: 'Cancel' }).click()
+    await expect(musicSolo).toHaveAttribute('aria-pressed', 'false')
+
     await invokeCmd(page, 'update_role_flags', { role: 'music', patch: { muted: true } })
 
     r = await driveExport(page, { outputAbsPath: output, settings: AUDIO_ONLY }, { hook: 'exportTimeline' })

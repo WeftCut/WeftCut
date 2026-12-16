@@ -1366,7 +1366,12 @@ export async function updateLayer(layerId: string, patch: LayerPatch): Promise<v
   return invoke<void>("update_layer", { layerId, patch });
 }
 
+export async function clearAudioSolos(): Promise<void> {
+  return invoke<void>("clear_audio_solos");
+}
+
 export interface TrackFlagsPatch {
+  exclusiveSolo?: boolean;
   enabled?: boolean;
   muted?: boolean;
   solo?: boolean;

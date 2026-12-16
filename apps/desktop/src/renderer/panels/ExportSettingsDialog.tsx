@@ -7,7 +7,7 @@ import { documentDir, join } from "@/bridge/path";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
-import { exportSettingsGet, exportSettingsSet, workspaceDir, type MediaSummary } from "../ipc";
+import { clearAudioSolos, exportSettingsGet, exportSettingsSet, workspaceDir, type MediaSummary } from "../ipc";
 import { formatTimecode } from "../frames";
 import {
   resolveMarkedRange,
@@ -27,7 +27,9 @@ import {
   routingSourceCounts,
 } from "../render/exportDecodeRouting";
 import { referencedVideoMediaIds } from "../render/activeVideoLayers";
-import { useProjectStore } from "../state/projectStore";
+import { activeTrackSolo } from "../../shared/trackAudio";
+import { tryMutate } from "../errors/tryMutate";
+import { refreshProjectStore, useProjectStore } from "../state/projectStore";
 import { useRendererCapability } from "../render/useRendererCapability";
 import {
   useDecodeComponentAvailable,
@@ -321,6 +323,37 @@ export function ExportSettingsDialog({ comp, durationUs, hasTenBitSource, onCanc
   const webgl = useRendererCapability()?.webgl ?? true;
   const decodeComponentReason = useDecodeComponentReason();
   const projSummary = useProjectStore((s) => s.summary);
+  const [clearingSolos, setClearingSolos] = useState(false);
+  const soloTracks = useMemo(() => {
+    if (!projSummary) return 0;
+    const visited = new Set<string>();
+    const count = (id: string): number => {
+      if (visited.has(id)) return 0;
+      visited.add(id);
+      let total = 0;
+      for (const track of projSummary.compositions[id]?.tracks ?? []) {
+        if (!track.enabled) continue;
+        if (activeTrackSolo(track)) total++;
+        for (const layer of track.layers) {
+          if (layer.enabled && layer.params.kind === "CompositionRef") total += count(layer.params.composition_id);
+        }
+      }
+      return total;
+    };
+    return count(projSummary.root_id);
+  }, [projSummary]);
+  const soloRoles = projSummary?.audio_roles.filter(r => r.solo).length ?? 0;
+  const clearSolos = async () => {
+    setClearingSolos(true);
+    try {
+      await tryMutate(async () => {
+        await clearAudioSolos();
+        await refreshProjectStore();
+      }, "Clear audio solos");
+    } finally {
+      setClearingSolos(false);
+    }
+  };
   const mediaById = useProjectStore((s) => s.mediaById);
   /// The one range the export runs over — shared by doExport, the Export
   /// button's own enablement, and every readout below, so none of them can
@@ -1381,6 +1414,18 @@ export function ExportSettingsDialog({ comp, durationUs, hasTenBitSource, onCanc
       </div>
 
       {compatibilityIssue && <p role="alert" className="settings-warn export-validation-hint">{t('export_presets.invalid', { reason: compatibilityIssue })}</p>}
+      {settings?.includeAudio && (soloTracks > 0 || soloRoles > 0) && (
+        <div className="settings-warn export-validation-hint flex items-center justify-between gap-2" role="status">
+          <span>
+            {soloTracks > 0 && t("export_dialog.solo_tracks", { count: soloTracks })}{" "}
+            {soloRoles > 0 && t("export_dialog.solo_roles", { count: soloRoles })}{" "}
+            {t("export_dialog.solo_warning")}
+          </span>
+          <Button size="sm" className="shrink-0" disabled={clearingSolos} onClick={() => void clearSolos()}>
+            {t("export_dialog.clear_solos")}
+          </Button>
+        </div>
+      )}
       <div className="export-footer">
         <Button size="lg" onClick={onCancel}>
           {t("export_dialog.cancel")}
@@ -1388,7 +1433,7 @@ export function ExportSettingsDialog({ comp, durationUs, hasTenBitSource, onCanc
         <Button
           variant="default"
           size="lg"
-          disabled={!canExport}
+          disabled={!canExport || clearingSolos}
           onClick={() => void onExport()}
         >
           {t("export_dialog.export")}

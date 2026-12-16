@@ -1162,6 +1162,10 @@ const zhCN: Resources = {
     mode_all_tracks_hint: "全轨显示，未隐藏任何轨道。点击切回 A/B Roll。",
     separate_audio: "将音频分离到新轨道",
     resize_track_hint: "拖动以调整该轨道高度",
+    track_mute_hint: "静音 {{name}} 的音频（影响导出）",
+    track_silenced_hint: "{{name}} 因其他轨道独奏而无声。点击可单独静音此轨道。",
+    track_solo_hint: "独奏 {{name}} 的音频（影响导出）。按住 {{mod}} 点击可仅独奏此轨道。",
+    track_restore_hint: "恢复此轨道的输出（影响导出）",
     track_eye_hint: "隐藏此轨道的输出（影响导出）",
     track_lock_hint: "锁定此轨道禁止编辑",
     drop_collision: "与现有素材重叠",
@@ -1975,6 +1979,12 @@ const zhCN: Resources = {
     "invalid": "请检查导出参数：{{reason}}"
 },
   export_dialog: {
+    solo_tracks_one: "{{count}} 条轨道已独奏。",
+    solo_tracks_other: "{{count}} 条轨道已独奏。",
+    solo_roles_one: "{{count}} 个音频角色已独奏。",
+    solo_roles_other: "{{count}} 个音频角色已独奏。",
+    solo_warning: "因独奏而静音的音频不会导出。",
+    clear_solos: "清除全部独奏",
     file_exists: "已有同名文件",
     use_available_name: "使用“{{name}}”",
     path_check_failed: "无法确认是否已有同名文件。",

@@ -843,6 +843,14 @@ describe('layerAudioSources', () => {
 })
 
 describe('ensureExportAudioFx', () => {
+  it('skips a muted track but still prepares the isolated clip audition', async () => {
+    const h = oneLayerSetup()
+    const audition = structuredClone(h.project())
+    h.edit(p => { rootComposition(p).tracks[0].muted = true })
+    expect(await h.baker.ensureExportAudioFx()).toEqual({ waiting: [], failed: [] })
+    expect((await h.baker.ensureExportAudioFx(null, audition)).waiting).toEqual(['L1'])
+  })
+
   it('flushes the debounce, reports the layers still baking, and offers no source for them', async () => {
     const h = oneLayerSetup()
     h.change(h.project())

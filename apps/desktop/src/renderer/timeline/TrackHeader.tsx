@@ -12,6 +12,8 @@ import { beginTrackRename, endRename, useEditingTrackId } from "./renameStore";
 import { TrackContextMenu } from "./TrackContextMenu";
 import { useCloseOnAnchorMove } from "./contextMenuAnchor";
 import type { TrackMove } from "./trackReorder";
+import { modKeyHeld, modKeyLabel } from "../platform";
+import { activeTrackSolo } from "../../shared/trackAudio";
 import { AppIcon } from "@/components/AppIcon";
 
 export interface TrackOrdering {
@@ -26,7 +28,7 @@ function FlagButton({ active, activeClass, label, onToggle, children }: {
   active: boolean;
   activeClass: string;
   label: string;
-  onToggle: () => void;
+  onToggle: (event: React.MouseEvent<HTMLButtonElement>) => void;
   children: React.ReactNode;
 }) {
   return (
@@ -45,7 +47,7 @@ function FlagButton({ active, activeClass, label, onToggle, children }: {
   );
 }
 
-/// One sticky header cell per track row: name + the eye/lock flag
+/// One sticky header cell per track row: name and output, audio and lock
 /// toggles. Flag changes go through the unrecorded `update_track_flags`
 /// path (never enter undo history) while the name goes through the RECORDED
 /// `rename_track`, so one undo can revert a name without touching a control the
@@ -76,15 +78,16 @@ export function TrackHeader({ compositionId, track, height, isRevealed, isExpand
   // toggles the filter.
   const tracks = useComposition(compositionId)?.tracks;
   const name = trackDisplayName(track, tracks ?? [], t);
-  const toggle = (patch: Parameters<typeof updateTrackFlags>[1]) => async () => {
+  const toggle = async (patch: Parameters<typeof updateTrackFlags>[1]) => {
     if (await tryMutate(() => updateTrackFlags(track.id, patch), "Update track flag")) {
       await onMutated();
     }
   };
   const controls = trackHeaderControls(track);
-  // Pure-audio lane = has audio, no visual (eye hidden). Show a music
-  // glyph so the lane reads as audio at a glance.
   const isAudioLane = controls.hasAudio && !controls.showEye;
+
+  const showAudio = controls.hasAudio || track.muted || track.solo;
+  const silencedBySolo = controls.hasAudio && !track.muted && !track.solo && tracks?.some(activeTrackSolo);
 
   const isEditing = useEditingTrackId() === track.id;
   const [draft, setDraft] = useState("");
@@ -191,26 +194,46 @@ export function TrackHeader({ compositionId, track, height, isRevealed, isExpand
           {isRevealed && <span className="font-medium text-blue-400/70"> (revealed)</span>}
         </span>
       )}
-      {controls.showEye && (
+      <div className="flex shrink-0 items-center">
+        {controls.showEye && (
+          <FlagButton
+            active={!track.enabled}
+            activeClass="bg-secondary text-foreground"
+            label={t(track.enabled ? "timeline.track_eye_hint" : "timeline.track_restore_hint")}
+            onToggle={() => toggle({ enabled: !track.enabled })}
+          >
+            {track.enabled ? <AppIcon icon={Eye} size="caption" aria-hidden /> : <AppIcon icon={EyeOff} size="caption" aria-hidden />}
+          </FlagButton>
+        )}
+        {showAudio && (
+          <>
+            <FlagButton
+              active={track.muted}
+              activeClass="bg-red-500/20 text-red-300"
+              label={t(silencedBySolo ? "timeline.track_silenced_hint" : "timeline.track_mute_hint", { name })}
+              onToggle={() => toggle({ muted: !track.muted })}
+            >
+              <span className={silencedBySolo ? "text-red-300/70" : undefined}>M</span>
+            </FlagButton>
+            <FlagButton
+              active={track.solo}
+              activeClass="bg-amber-500/25 text-amber-300"
+              label={t("timeline.track_solo_hint", { name, mod: modKeyLabel() })}
+              onToggle={(e) => toggle(modKeyHeld(e) ? { solo: true, exclusiveSolo: true } : { solo: !track.solo })}
+            >
+              S
+            </FlagButton>
+          </>
+        )}
         <FlagButton
-          active={!track.enabled}
+          active={track.locked}
           activeClass="bg-secondary text-foreground"
-          label={t("timeline.track_eye_hint", { defaultValue: "Hide this track's output (affects export)" })}
-          onToggle={toggle({ enabled: !track.enabled })}
+          label={t("timeline.track_lock_hint", { defaultValue: "Lock this track against edits" })}
+          onToggle={() => toggle({ locked: !track.locked })}
         >
-          {track.enabled ? <AppIcon icon={Eye} size="caption" aria-hidden /> : <AppIcon icon={EyeOff} size="caption" aria-hidden />}
+          {track.locked ? <AppIcon icon={Lock} size="caption" aria-hidden /> : <AppIcon icon={LockOpen} size="caption" aria-hidden />}
         </FlagButton>
-      )}
-      {/* Mute / Solo belong to audio roles in the Role Mixer. The track header
-          carries visibility and lock; per-role M/S use `update_role_flags`. */}
-      <FlagButton
-        active={track.locked}
-        activeClass="bg-secondary text-foreground"
-        label={t("timeline.track_lock_hint", { defaultValue: "Lock this track against edits" })}
-        onToggle={toggle({ locked: !track.locked })}
-      >
-        {track.locked ? <AppIcon icon={Lock} size="caption" aria-hidden /> : <AppIcon icon={LockOpen} size="caption" aria-hidden />}
-      </FlagButton>
+      </div>
       {menu && (
         <TrackContextMenu
           ordering={ordering}

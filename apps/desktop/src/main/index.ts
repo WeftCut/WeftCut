@@ -2148,18 +2148,19 @@ void app.whenReady().then(async () => {
         if (!comp || !layer || layer.params.kind !== 'Audio') throw new Error('Audio layer not found');
         const duration = layer.t_end_us - layer.t_start_us;
         project = { ...project, root_id: comp.id, audio_roles: {}, compositions: { ...project.compositions,
-          [comp.id]: { ...comp, duration_us: duration, tracks: comp.tracks.map(t => ({ ...t, enabled: true,
+          [comp.id]: { ...comp, duration_us: duration, tracks: comp.tracks.map(t => ({ ...t, enabled: true, muted: false, solo: false,
             layers: t.layers.filter(l => l.id === requestedLayer).map(l => ({ ...l, enabled: true, t_start_us: 0, t_end_us: duration })) })) } } };
       }
-      const ready = await audioFxBaker.ensureExportAudioFx(null);
+      const target = (args as { compositionId?: string })?.compositionId ?? project.root_id;
+      if (target !== project.root_id) project = { ...project, root_id: target };
+      const ready = await audioFxBaker.ensureExportAudioFx(null, project);
       if (ready.failed.length) throw new Error(ready.failed.map(f => f.error).join('; '));
       if (ready.waiting.length) return { waiting: true, stems: [] };
       const nativeArgs = injectProjectArgs({}, project);
-      const gateProject = { ...(nativeArgs.project as Record<string, unknown>), root_id: (args as { compositionId?: string })?.compositionId ?? project.root_id, audio_roles: {} };
-      const conformWaiting = JSON.parse(await backend!.invoke('ensure_export_audio_conform', JSON.stringify({ project: gateProject })));
+      const conformWaiting = JSON.parse(await backend!.invoke('ensure_export_audio_conform', JSON.stringify(nativeArgs)));
       if (conformWaiting.length) return { waiting: true, stems: [] };
       const json = await backend!.invoke(channel, JSON.stringify({ ...nativeArgs,
-        composition_id: (args as { compositionId?: string })?.compositionId ?? project.root_id,
+        composition_id: target,
         layer_audio_sources: audioFxBaker.layerAudioSources(project),
       }));
       return { waiting: false, stems: JSON.parse(json) };

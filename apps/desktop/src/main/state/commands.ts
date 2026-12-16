@@ -198,6 +198,7 @@ const MECHANICAL: Record<string, (a: Record<string, unknown>) => { op: string; a
   // alongside (absent = root; the lattice fields cascade regardless).
   set_composition: (a) => ({ op: 'set_composition', args: { ...(a.patch as Record<string, unknown>), composition_id: a.compositionId ?? null } }),
   fit_composition_to_layers: (a) => ({ op: 'fit_composition_to_layers', args: { composition_id: a.compositionId ?? null } }),
+  clear_audio_solos: () => ({ op: 'clear_audio_solos', args: {} }),
   update_track_flags: (a) => ({ op: 'update_track_flags', args: { track: a.trackId, patch: a.patch } }),
   // `label: null` clears the name back to the derived one, so the header's
   // cleared field must reach the actor as null rather than as an absent field.
@@ -261,7 +262,7 @@ export const PRODUCTION_OPS = new Set<string>([
   'update_path_transform',
   'add_effect', 'update_effect', 'move_effect', 'remove_effect',
   'set_composition', 'fit_composition_to_layers',
-  'update_track_flags', 'rename_track', 'delete_track', 'move_track', 'set_role_gain', 'update_role_flags',
+  'clear_audio_solos', 'update_track_flags', 'rename_track', 'delete_track', 'move_track', 'set_role_gain', 'update_role_flags',
   'add_transition', 'update_transition', 'remove_transition',
   'add_marker', 'update_marker', 'remove_marker', 'attach_marker', 'detach_marker',
   'separate_audio_to_new_track', 'restyle_captions',

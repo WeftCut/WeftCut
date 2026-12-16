@@ -325,10 +325,11 @@ describe('project://tracks lists envelopes', () => {
     expect(tracks[0]).toMatchObject({ track_id: aRoll, enabled: true, locked: false })
     expect('id' in tracks[0]).toBe(false)
     expect(Object.keys(tracks[0])).toContain('role')
-    // Per-track mute/solo have no writer and nothing mixes by them: a control
-    // the read does not advertise (mute and solo are per ROLE — set_role_flags).
-    expect(Object.keys(tracks[0])).not.toContain('muted')
-    expect(Object.keys(tracks[0])).not.toContain('solo')
+    expect(tracks[0]).toMatchObject({ muted: false, solo: false })
+    const flags = actor.mcpCall('set_track_flags', JSON.stringify({ track_id: aRoll, muted: true, solo: true }))
+    expect(flags.ok).toBe(true)
+    expect(JSON.parse(text(serveProjectResource('project://tracks', actor)))[0])
+      .toMatchObject({ muted: true, solo: true, enabled: true })
   })
 
   it('names what each kind is, so a layer is found without a per-layer read', () => {
