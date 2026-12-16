@@ -21,8 +21,9 @@ runtime and auxiliary files.
   of catalog artifacts. A custom profile carries runtime overrides or a custom
   model/endpoint (adapters: whisper.cpp, FunASR/sherpa-onnx, OpenAI
   `whisper-1`, an OpenAI-compatible transcription server, Qwen3-VL or
-  MiniCPM-V on llama-mtmd, a compatible vision endpoint). Editing a built-in
-  identity creates a named copy. Credentials stay in `safeStorage`.
+  MiniCPM-V on llama-mtmd, a compatible vision endpoint, an OpenAI-compatible
+  voiceover endpoint). Editing a built-in identity creates a named copy.
+  Credentials stay in `safeStorage`.
 - **Activation requires a verified inference.** Main owns preparation: missing
   content is installed, then a minimal inference must succeed against the
   candidate config before it becomes active. Failure never changes the active

@@ -475,13 +475,14 @@ _Avoid_: sensitivity in UI copy, granularity (minimum shot length)
 **Model profile**:
 A named speech, video-understanding or voiceover model plus the configuration
 to run it. Replacing weights or an endpoint makes an independent custom
-profile; voiceover has built-in profiles only. Credentials stay outside it.
+profile. Credentials stay outside it.
 _Avoid_: engine as the user's selection, automatic model
 
 **Voiceover provider**:
 The service that speaks a voiceover script, selected in Settings → Voiceover:
-OpenAI, ElevenLabs (with the model chosen there), or None. It declares its
-model, voices, character cap and output format; nothing above it keeps them.
+OpenAI, ElevenLabs (with the model chosen there), an OpenAI-compatible endpoint
+the user describes, or None. It declares its model, voices, character cap and
+output format; nothing above it keeps them.
 A key saved for transcription never selects one. See [ADR 0184](docs/adr/0184-voiceover-runs-on-a-selected-provider.md).
 _Avoid_: TTS engine, voice as a synonym for provider
 
