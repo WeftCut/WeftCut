@@ -1,3 +1,4 @@
+import { activeTrackSolo, trackAudioEnabled } from "../../shared/trackAudio";
 import { enterClock, rootAt, localAt, ROOT_CLOCK, type CompositionClock } from './compositionClock';
 import { approximateTime, exactTime, UNIT_RATE } from '../timeMapping';
 // The one recursive walk over a project's layers. Every flat
@@ -48,6 +49,7 @@ export interface PlacedLayer {
 /// What `forEachLayerInTime` hands out: every leaf, and optionally every
 /// Group layer it enters.
 export interface PlacementVisitor {
+  audioOnly?: boolean;
   leaf: (placed: PlacedLayer) => void;
   group?: (placed: PlacedLayer) => void;
 }
@@ -170,10 +172,12 @@ export function forEachLayerInTime(
   const visit = typeof f === "function" ? { leaf: f } : f;
   const comp: CompositionSummary | undefined = summary.compositions[compId];
   if (!comp) return;
+  const solo = visit.audioOnly === true && comp.tracks.some(activeTrackSolo);
   for (const track of comp.tracks) {
-    if (!track.enabled) continue;
+    if (visit.audioOnly ? !trackAudioEnabled(track, solo) : !track.enabled) continue;
     for (const layer of track.layers) {
       if (!layer.enabled) continue;
+      if (visit.audioOnly && layer.params.kind !== "Audio" && layer.params.kind !== "CompositionRef") continue;
       const placed = placeLayer(layer, offsetUs, frame.windowStartUs, frame.windowEndUs, frame.clock);
       if (placed.tStartUs >= placed.tEndUs) continue;
       // Half-open overlap with the query range.
@@ -208,7 +212,7 @@ export function forEachLayerInTime(
 export function forEachLayer(
   summary: ProjectSummary,
   compId: string,
-  f: (placed: PlacedLayer) => void,
+  f: ((placed: PlacedLayer) => void) | PlacementVisitor,
 ): void {
   forEachLayerInTime(
     summary,

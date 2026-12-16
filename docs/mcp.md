@@ -573,7 +573,7 @@ path nodes keep their stored `id` (`get_param_track` answers them as
 | `project://composition` | one composition's settings only (`composition_id`, no tracks); `?composition=<id>` for a Group's |
 | `project://compositions` | every composition (`composition_id`, label, duration) with `ref_count` (Group layers pointing at it; 0 = root or orphan) |
 | `project://media` | the media pool keyed by media id; each row is the item with its `media_id` and `derivatives` |
-| `project://tracks` | a composition's tracks (`track_id`, `enabled`, `locked`, `role`) with layer **envelopes** keyed like the edit records (`layer_id`, `effects[].effect_id`) and carrying what tells layers apart: `media_id`, Text `content` (first 80 chars), Audio `role`, `motif_id`, a Group's `composition_id`, `rate` when ≠ 1 — what an agent plans timeline edits against |
+| `project://tracks` | a composition's tracks (`track_id`, `enabled`, `locked`, `muted`, `solo`, `role`) with layer **envelopes** keyed like the edit records (`layer_id`, `effects[].effect_id`) and carrying what tells layers apart: `media_id`, Text `content` (first 80 chars), Audio `role`, `motif_id`, a Group's `composition_id`, `rate` when ≠ 1 — what an agent plans timeline edits against |
 | `project://layers/{id}` | one layer in full (`layer_id`, params, effects with `effect_id`), from any composition; stored key times as `local_t_us` |
 | `project://markers` | a composition's markers as marker records (`marker_id`, `t_us`, `t_end_us`, `anchor`) |
 | `project://links` | a composition's links as link records `{ link_id, composition_id, members }` |
@@ -705,8 +705,8 @@ One line per tool with a near neighbour: why both exist (convention 6).
   envelope (label, enabled, locked) vs its kind's params.
 - `set_layer_flags` vs `set_track_flags`: the named layers vs a whole track,
   whose lock refuses every edit on it.
-- `set_track_flags` vs `set_role_flags`: a track's `enabled` / `locked` vs
-  mute and solo per audio role (audio mixes by role, ADR 0023).
+- `set_track_flags` controls one track. `set_role_flags` controls a role
+  across the project. Both audio gates apply to preview and export (ADR 0023).
 - `set_role_gain` vs an Audio layer's `gain_db`: the role's fold over every
   clip in it vs one clip.
 - `restack_layer` vs `move_track`: one layer's z-order among the tracks vs a
@@ -854,7 +854,7 @@ subtitle documents become `Subtitle` items; `.svg` is rasterised once to a
 `rename_track`, `move_track` (refuses the reserved A roll / B roll —
 `TrackReserved`, they keep their place as `restack_layer` keeps them — and a
 track holding a locked layer, `LayerLocked`), `set_track_flags`
-(`enabled`/`locked`; no mute/solo — audio mixes by role, ADR 0023).
+(`enabled`, `locked`, `muted`, `solo`).
 
 Layers: `add_layers` places 1–50 layers in one recorded edit, all or nothing
 (spec D5). Shared fields sit flat on each layer (`track_id`, `t_start_us`,

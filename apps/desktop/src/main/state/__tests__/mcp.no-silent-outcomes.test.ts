@@ -209,7 +209,7 @@ const CASES: Record<string, Case> = {
   add_track: { base: () => ({}), values: { label: lit('L'), composition_id: val((i) => i.groupComp) } },
   delete_track: { base: (i) => ({ track_id: i.tT }), values: { force: lit(true) } },
   rename_track: { base: (i) => ({ track_id: i.tA }), values: { label: lit('Renamed') } },
-  set_track_flags: { base: (i) => ({ track_id: i.tB }), values: { enabled: lit(false), locked: lit(true) } },
+  set_track_flags: { base: (i) => ({ track_id: i.tB }), values: { enabled: lit(false), locked: lit(true), muted: lit(true), solo: lit(true) } },
   paste_layers: { base: (i) => ({ layer_ids: [i.c] }), values: {
     t_start_us: lit(10 * S), delta_us: lit(10 * S),
     track_id: val((i) => i.tB, { with: () => ({ delta_us: 10 * S }) }),

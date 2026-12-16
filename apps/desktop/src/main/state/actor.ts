@@ -810,6 +810,17 @@ export function createActor(opts: ActorOptions): ActorHandle {
     broadcastUnrecorded('Updated track flags', current())
   }
 
+  function clearAudioSolos(): void {
+    opts.assertWritable?.()
+    history.replaceCompositionEverywhere(p => produce(p, d => {
+      for (const c of Object.values(d.compositions)) {
+        for (const t of c.tracks) if (t.solo) t.solo = false
+      }
+      for (const role of Object.values(d.audio_roles)) if (role.solo) role.solo = false
+    }))
+    broadcastUnrecorded('Cleared audio solos', current())
+  }
+
   /** A `path_rel` handed in by a caller (a Rust job, an import) enters the
    *  pool only as a ProjectPath. */
   function requirePathRel(v: unknown): void {
@@ -1607,6 +1618,7 @@ export function createActor(opts: ActorOptions): ActorHandle {
         // undo behaviour would be indefensible (docs/data-model.md#track). The
         // Track ref is what makes the row name the lane it renamed.
         case 'rename_track': commit(HISTORY_SUMMARY.trackRename, [{ kind: 'Track', id: a.track as Uuid }], { kind: 'Coarse' }, (d) => applyRenameTrack(d, a.track as Uuid, (a.label as string) ?? null)); return { ok: true, value: null }
+        case 'clear_audio_solos': clearAudioSolos(); return { ok: true, value: null }
         case 'update_track_flags': updateTrackFlags(a.track as Uuid, a.patch as TrackFlagsPatch); return { ok: true, value: null }
         // `params` (MCP): the initial values, checked against the kind by the
         // parser, land in the same commit as the effect.

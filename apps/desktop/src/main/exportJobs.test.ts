@@ -597,6 +597,10 @@ it('refuses only for media the export reads: in range, in a stream it writes, an
   const early = { range: { t_start_us: 0, t_end_us: 2_000_000 } };
   // The missing video plays after the range; the missing music is heard.
   await expect(w.jobs().start({ ...early, settings: { include_video: false } })).rejects.toMatchObject({ data: { error: 'MediaUnavailable', media: [{ media_id: music.id }], layer_ids: [bed.id] } });
+  const musicTrack = rootComposition(w.project).tracks[1]!;
+  musicTrack.muted = true;
+  await expect(w.jobs().start({ ...early, settings: { include_video: false } })).resolves.toMatchObject({ state: expect.any(String) });
+  musicTrack.muted = false;
   // A muted role is silent, and so is every role but the soloed one.
   w.project.audio_roles.music = { gain_db: 0, muted: true, solo: false };
   await expect(w.jobs().start({ ...early, settings: { include_video: false } })).resolves.toMatchObject({ state: expect.any(String) });

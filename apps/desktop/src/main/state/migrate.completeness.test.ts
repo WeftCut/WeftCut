@@ -65,6 +65,23 @@ describe('every shipped generation has a frozen fixture', () => {
   })
 })
 
+it('preserves saved v8 track mute and solo through open, save and reopen, including Groups', () => {
+  const wire = JSON.parse(readFileSync(fixturePath(8), 'utf8'))
+  for (const c of Object.values(wire.compositions) as { tracks: { muted: boolean; solo: boolean }[] }[]) {
+    c.tracks[0].solo = true
+    c.tracks[1].muted = true
+  }
+  const load = (json: string) => loadProjectFromJson(json, { dir: '/home/u/Film' }).project
+  const project = load(JSON.stringify(wire))
+  const reopened = load(serializeProjectToJson(project))
+  for (const p of [project, reopened]) {
+    for (const c of Object.values(p.compositions)) {
+      expect(c.tracks[0]).toMatchObject({ solo: true, muted: false })
+      expect(c.tracks[1]).toMatchObject({ solo: false, muted: true })
+    }
+  }
+})
+
 describe('the fixture for the current generation is the shape the app writes', () => {
   it('survives open → save byte-identically', () => {
     // Load-then-save is a no-op on this fixture or something rewrites projects

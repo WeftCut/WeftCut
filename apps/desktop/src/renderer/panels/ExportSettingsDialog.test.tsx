@@ -18,6 +18,7 @@ import userEvent from "@testing-library/user-event";
 import { invoke } from '@/bridge/ipc';
 
 const ipc = vi.hoisted(() => ({
+  clearAudioSolos: vi.fn().mockResolvedValue(undefined),
   exportSettingsGet: vi.fn(),
   exportSettingsSet: vi.fn(),
   workspaceDir: vi.fn(),
@@ -39,9 +40,14 @@ vi.mock("@/bridge/path", () => ({
 vi.mock("../render/exportCodecProbe", () => ({
   smokeEncode: vi.fn().mockResolvedValue(true),
 }));
+const project = vi.hoisted(() => ({
+  summary: null as import("../ipc").ProjectSummary | null,
+  refresh: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("../state/projectStore", () => ({
+  refreshProjectStore: project.refresh,
   useProjectStore: (select: (s: unknown) => unknown) =>
-    select({ summary: null, mediaById: new Map() }),
+    select({ summary: project.summary, mediaById: new Map() }),
 }));
 vi.mock("../settings/decodeComponentStore", () => ({
   useDecodeComponentAvailable: () => true,
@@ -49,6 +55,7 @@ vi.mock("../settings/decodeComponentStore", () => ({
 }));
 
 import i18n from "../i18n";
+import { groupLayerFixture, summaryFixture } from "../testing/summaryFixture";
 import type { ExportSettings } from "../render/exportSettings";
 import { ExportSettingsDialog } from "./ExportSettingsDialog";
 import { APP_SETTINGS_DEFAULTS } from '../../shared/app-settings';
@@ -146,6 +153,7 @@ function confirmedSettings(): ExportSettings {
 // Base UI portals its popups outside the render container, so drop whatever
 // `cleanup()` leaves on the body before the next test queries roles.
 afterEach(() => {
+  project.summary = null;
   cleanup();
   document.body.innerHTML = "";
 });
@@ -159,6 +167,26 @@ beforeEach(async () => {
   ipc.exportSettingsGet.mockReset().mockResolvedValue(null);
   ipc.exportSettingsSet.mockReset().mockResolvedValue(undefined);
   ipc.workspaceDir.mockReset().mockResolvedValue("C:/ws");
+});
+
+it("warns without blocking audio export and offers one action for track and role solos", async () => {
+  project.summary = summaryFixture({
+    root: { tracks: [{ id: "voice", enabled: true, solo: true, muted: false, locked: false,
+      label: null, role: null, transient: true, kind: "Video", layers: [groupLayerFixture()] }] },
+    audio_roles: [{ role: "dialogue", solo: true, muted: false, gain_db: 0 }],
+  });
+  const user = userEvent.setup();
+  await renderDialog(user);
+  expect(screen.getByText(/1 track is soloed.*1 audio role is soloed/)).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "General" }));
+  const includeAudio = screen.getByRole("checkbox", { name: /Include audio/ });
+  await user.click(includeAudio);
+  expect(screen.queryByRole("button", { name: "Clear all solos" })).toBeNull();
+  await user.click(includeAudio);
+  await user.click(screen.getByRole("button", { name: "Clear all solos" }));
+  expect(ipc.clearAudioSolos).toHaveBeenCalled();
+  expect(project.refresh).toHaveBeenCalled();
+  expect(onConfirm).not.toHaveBeenCalled();
 });
 
 describe("export dialog filename collision and overwrite preference", () => {

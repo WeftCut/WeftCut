@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "../i18n"; // real en-US bundle, so a derived lane name is the shipped string
 import type { TrackSummary } from "../ipc";
+import { isMac } from "../platform";
+import { groupLayerFixture } from "../testing/summaryFixture";
 import { TrackHeader } from "./TrackHeader";
 import { endRename } from "./renameStore";
 
@@ -67,6 +69,29 @@ describe("TrackHeader inline rename", () => {
   afterEach(() => {
     cleanup();
     endRename();
+  });
+
+  it("offers audio-only controls and a way to re-enable a disabled audio lane", () => {
+    const audio = { ...groupLayerFixture(), params: { kind: "Audio" } } as TrackSummary["layers"][number];
+    renderHeader(track({ label: "Voice", enabled: false, layers: [audio] }));
+    fireEvent.click(screen.getByRole("button", { name: /Mute audio on Voice/ }));
+    expect(ipcMocks.updateTrackFlags).toHaveBeenLastCalledWith("T1", { muted: true });
+    const solo = screen.getByRole("button", { name: /Solo audio on Voice/ });
+    fireEvent.click(solo);
+    expect(ipcMocks.updateTrackFlags).toHaveBeenLastCalledWith("T1", { solo: true });
+    fireEvent.click(solo, isMac ? { metaKey: true } : { ctrlKey: true });
+    expect(ipcMocks.updateTrackFlags).toHaveBeenLastCalledWith("T1", { solo: true, exclusiveSolo: true });
+    fireEvent.click(screen.getByRole("button", { name: /track's output/ }));
+    expect(ipcMocks.updateTrackFlags).toHaveBeenLastCalledWith("T1", { enabled: true });
+  });
+
+  it("keeps picture separate and toggles active M/S off on a Group track", () => {
+    renderHeader(track({ muted: true, solo: true, layers: [groupLayerFixture()] }));
+    expect(screen.getByRole("button", { name: /track's output/ }).getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: /Mute audio/, pressed: true }));
+    expect(ipcMocks.updateTrackFlags).toHaveBeenLastCalledWith("T1", { muted: false });
+    fireEvent.click(screen.getByRole("button", { name: /Solo audio/, pressed: true }));
+    expect(ipcMocks.updateTrackFlags).toHaveBeenLastCalledWith("T1", { solo: false });
   });
 
   it("double-click opens an edit seeded with the stored name; Enter commits it", async () => {

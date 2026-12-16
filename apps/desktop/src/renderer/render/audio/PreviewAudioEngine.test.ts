@@ -174,6 +174,8 @@ describe("session-owned preview audio transport", () => {
       await update(() => { audio().pan = { mode: 'Static', value: 0.5 }; });
       await update(() => { audio().fade_in_us = 100_000; });
       await update(() => { audio().src_out_us -= 100_000; });
+      await update(() => { summary.compositions['comp-group']!.tracks[0]!.muted = true; });
+      await update(() => { summary.compositions['comp-group']!.tracks[0]!.muted = false; });
       await update(() => { audio().role = 'music'; });
       await update(() => { audio().time_map = { kind: 'Affine', rate: { num: 2, den: 1 } }; });
       await update(() => { audio().preserve_pitch = false; });
@@ -353,6 +355,36 @@ describe("session-owned preview audio transport", () => {
     engine.refresh(); await settle();
     expect(reads.opens).toHaveLength(2);
     engine.dispose();
+  });
+
+  it("applies parent track solo and mute to nested sound without changing the child mix", async () => {
+    const { engine, sources, track } = setup();
+    const parent = { ...track, id: "parent", layers: [groupLayerFixture()] };
+    const other = { ...track, id: "other", layers: [{ ...track.layers[0]!, id: "other-clip" }], solo: true, muted: true };
+    const summary = summaryFixture({ root: { tracks: [parent, other] },
+      groups: [compositionFixture({ id: "comp-group", tracks: [track] })] });
+    const live = () => sources.some(s => !s.stop.mock.calls.length);
+    try {
+      engine.setProject(summary, ROOT_ID);
+      engine.play(); await settle();
+      expect(live()).toBe(false);
+      parent.solo = true;
+      engine.setProject(summary, ROOT_ID); await settle();
+      expect(live()).toBe(true);
+      parent.muted = true;
+      engine.setProject(summary, ROOT_ID); await settle();
+      expect(live()).toBe(false);
+      expect(track.muted).toBe(false);
+      parent.muted = false;
+      parent.solo = false;
+      other.enabled = false;
+      engine.setProject(summary, ROOT_ID); await settle();
+      expect(live()).toBe(true);
+      other.enabled = true;
+      other.layers = [];
+      engine.setProject(summary, ROOT_ID); await settle();
+      expect(live()).toBe(true);
+    } finally { engine.dispose(); }
   });
 
   it("track/role gating and deleting layers stop scheduled sources on the edit", async () => {

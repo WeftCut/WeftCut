@@ -1,3 +1,4 @@
+import { carriesAudio } from "../../shared/trackAudio";
 import { DEFAULT_TIMELINE_PX_PER_SEC } from "../../shared/view-state";
 import type {
   LinkSummary,
@@ -202,23 +203,18 @@ export function sourceWindowTail({
   return { overhangFromFraction: fraction, hasUnusedTail: false };
 }
 
-/// Which header controls a track shows, derived from its content. The header
-/// carries the eye (lock is unconditional, unmodeled here); mute/solo live on
-/// audio roles (Mixer panel). A pure-audio lane hides the eye — `muted` is its
-/// single audio on/off, so the whole-track `enabled` toggle would be redundant;
-/// visual-only and empty tracks keep it. `hasAudio` is retained because a
-/// pure-audio lane (`hasAudio && !showEye`) drives the audio-lane music glyph.
-/// See ADR 0023.
+/// A Group can carry both picture and audio. A disabled audio-only lane
+/// needs its eye back so the editor can restore the whole track.
 export interface TrackHeaderControls {
   showEye: boolean;
   hasAudio: boolean;
 }
 
 export function trackHeaderControls(track: TrackSummary): TrackHeaderControls {
-  const hasAudio = track.layers.some((l) => layerOverlapClass(l) === "audio");
+  const hasAudio = carriesAudio(track);
   const hasVisual = track.layers.some((l) => layerOverlapClass(l) === "visual");
   return {
-    showEye: hasVisual || !hasAudio,
+    showEye: !track.enabled || hasVisual || !hasAudio,
     hasAudio,
   };
 }

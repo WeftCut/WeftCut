@@ -151,6 +151,26 @@ struct PlacedAudio<'a> {
     tail_us: i64,
 }
 
+/// Solo is local to each composition. A Group carries the result of its own
+/// mix through its parent track. Keep in sync with shared/trackAudio.ts.
+pub(super) fn audio_tracks(
+    comp: &crate::state::Composition,
+) -> impl Iterator<Item = &crate::state::Track> {
+    let solo = comp.tracks.iter().any(|t| {
+        t.enabled
+            && t.solo
+            && t.layers.iter().any(|l| {
+                matches!(
+                    &l.params,
+                    LayerParams::Audio(_) | LayerParams::CompositionRef(_)
+                )
+            })
+    });
+    comp.tracks
+        .iter()
+        .filter(move |t| t.enabled && weftcut_eval::role_audible(t.muted, t.solo, solo))
+}
+
 /// Visit every enabled `Audio` layer reachable from `comp_id`, recursing
 /// through `CompositionRef` layers, in depth-first track order.
 ///
@@ -163,9 +183,8 @@ struct PlacedAudio<'a> {
 /// ref.t_end)`. Both accumulate, so nothing below needs to know its depth,
 /// and `f` receives a placement already clipped to the window.
 ///
-/// Gates here are structural only — `track.enabled` and `layer.enabled` on
-/// every layer, Audio or ref, and the window. Roles and mute are the
-/// caller's (`audible_audio_layers`). A ref whose composition does not
+/// The walk applies track gates and layer enablement at every depth.
+/// Role and clip mute are the caller's. A ref whose composition does not
 /// resolve contributes nothing: validation rejects it, Rust never panics on
 /// data. Nesting past `MAX_COMPOSITION_DEPTH` fails the walk.
 fn for_each_audio_layer<'a>(
@@ -183,10 +202,7 @@ fn for_each_audio_layer<'a>(
     let Some(comp) = project.composition(comp_id) else {
         return Ok(());
     };
-    for track in comp.tracks.iter() {
-        if !track.enabled {
-            continue;
-        }
+    for track in audio_tracks(comp) {
         for layer in track.layers.iter() {
             if !layer.enabled {
                 continue;
@@ -227,10 +243,7 @@ fn for_each_audio_layer<'a>(
 }
 
 /// Every audible audio layer in depth-first track order, placed in root
-/// time. Whole-track and layer disable plus the window are the walk's
-/// (`for_each_audio_layer`); audio mute/solo gating lives on ROLES, not
-/// tracks (docs/audio.md) — role mute, the role solo set (mute wins over
-/// solo) — plus the layer's own mute. Shared by `plan_for_project`
+/// time. Clip, track and role gates must all pass. Shared by `plan_for_project`
 /// and `conform_waiting_media` so the export-readiness gate and the mix plan
 /// can never disagree on selection. A lock is no gate here or in the retime
 /// renderer: it guards edits, never sound (docs/data-model.md#track).
@@ -255,7 +268,7 @@ fn audible_audio_layers<'a>(
             let Some(c) = p.compositions.get(id) else {
                 return Ok(());
             };
-            for track in c.tracks.iter().filter(|t| t.enabled) {
+            for track in audio_tracks(c) {
                 for layer in track.layers.iter().filter(|l| l.enabled) {
                     match &layer.params {
                         LayerParams::Audio(a)
@@ -734,6 +747,37 @@ mod tests {
 
     fn set_role(p: &mut Project, role: AudioRole, s: RoleMixSettings) {
         p.audio_roles.insert(role, s);
+    }
+
+    #[test]
+    fn track_solos_are_additive_and_intersect_with_mute_and_roles() {
+        let tmp = TempDir::new().unwrap();
+        let mut p = two_audio_tracks_project(tmp.path());
+        let heard = |p: &Project| {
+            plan_for_project(p, None, None)
+                .unwrap()
+                .layers
+                .into_iter()
+                .map(|l| l.conform_path)
+                .collect::<Vec<_>>()
+        };
+        let a = tmp.path().join("a.conform");
+        let b = tmp.path().join("b.conform");
+        p.root_mut().tracks[0].solo = true;
+        assert_eq!(heard(&p), [a.clone()]);
+        p.root_mut().tracks[1].solo = true;
+        assert_eq!(heard(&p), [a, b.clone()]);
+        p.root_mut().tracks[0].muted = true;
+        assert_eq!(heard(&p), [b]);
+        set_role(
+            &mut p,
+            AudioRole::Dialogue,
+            RoleMixSettings {
+                solo: true,
+                ..Default::default()
+            },
+        );
+        assert!(heard(&p).is_empty());
     }
 
     #[test]

@@ -82,7 +82,7 @@ export interface TrackRecord {
   track_id: Uuid; composition_id: Uuid; label: string | null; role: string | null
   /** Position in the composition's stack; 0 is the bottom. */
   index: number
-  enabled: boolean; locked: boolean
+  enabled: boolean; locked: boolean; muted: boolean; solo: boolean
   /** How many layers it holds — 0 is the one a later delete prunes. */
   layers: number
 }
@@ -91,7 +91,7 @@ export function trackRecord(p: Project, id: Uuid): TrackRecord | null {
     const index = c.tracks.findIndex((t) => t.id === id)
     if (index < 0) continue
     const t = c.tracks[index]
-    return { track_id: t.id, composition_id: c.id, label: t.label, role: t.role, index, enabled: t.enabled, locked: t.locked, layers: t.layers.length }
+    return { track_id: t.id, composition_id: c.id, label: t.label, role: t.role, index, enabled: t.enabled, locked: t.locked, muted: t.muted, solo: t.solo, layers: t.layers.length }
   }
   return null
 }
