@@ -2791,6 +2791,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "weftcut-playback"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "weftcut-eval",
+]
+
+[[package]]
 name = "weftcut-reaper"
 version = "0.0.0"
 dependencies = [

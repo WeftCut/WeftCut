@@ -1,0 +1,13 @@
+[package]
+name = "weftcut-playback"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+weftcut-eval = { path = "../eval" }
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
