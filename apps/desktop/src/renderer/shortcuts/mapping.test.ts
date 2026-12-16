@@ -12,14 +12,16 @@ describe("shared shortcut notation", () => {
   });
 
   it.each([
-    ["+", "NumpadAdd", false, "Mod++"],
-    ["+", "Equal", true, "Mod+Shift++"],
-    ["~", "Backquote", true, "Mod+Shift+Backquote"],
-  ] as const)("round trips %s on %s through capture and matching", (key, code, shiftKey, spec) => {
+    ["+", "NumpadAdd", false, "Mod++", "CommandOrControl+Plus"],
+    ["+", "Equal", true, "Mod+Shift++", "CommandOrControl+Shift+Plus"],
+    ["~", "Backquote", true, "Mod+Shift+Backquote", "CommandOrControl+Shift+`"],
+    ["{", "BracketLeft", true, "Mod+Shift+[", "CommandOrControl+Shift+["],
+    ["}", "BracketRight", true, "Mod+Shift+]", "CommandOrControl+Shift+]"],
+  ] as const)("round trips %s on %s through capture and matching", (key, code, shiftKey, spec, expected) => {
     const e = new KeyboardEvent("keydown", { key, code, ctrlKey: true, shiftKey });
     expect(eventToBinding(e)).toBe(spec);
     expect(matchEvent(parseBinding(spec), e)).toBe(true);
-    expect(toElectronAccelerator(spec)).toContain(key === "+" ? "Plus" : "`");
+    expect(toElectronAccelerator(spec)).toBe(expected);
   });
 
   it("canonicalises legacy punctuation spellings", () => {
@@ -27,6 +29,7 @@ describe("shared shortcut notation", () => {
     expect(bindingsEqual("Mod++", "Mod+Plus")).toBe(true);
     expect(bindingsEqual("Mod+Shift+~", "Mod+Shift+Backquote")).toBe(true);
     expect(bindingsEqual("Shift+>", "Shift+Period")).toBe(true);
+    expect(bindingsEqual("Mod+Shift+{", "Mod+Shift+[")).toBe(true);
     expect(toElectronAccelerator("Cmd+F3", false)).toBe("Super+F3");
     expect(resolveAccelerator("Mod++", true)).toBe("⌘+");
     expect(resolveAccelerator("Mod+Shift++", false)).toBe("Ctrl+Shift++");
@@ -50,14 +53,20 @@ describe("shared shortcut notation", () => {
     } finally { vi.doUnmock("@/platform"); }
   });
 
-  it("maps Option-generated symbols back to letter keys on macOS", async () => {
+  it.each([
+    ["≈", "KeyX", "Alt+X"],
+    ["“", "BracketLeft", "Alt+["],
+    ["‘", "BracketRight", "Alt+]"],
+    // Another layout has a letter on the bracket key; its character stands.
+    ["•", "BracketLeft", "Alt+•"],
+  ])("maps Option-generated %s on %s back to its key on macOS", async (key, code, spec) => {
     vi.resetModules();
     vi.doMock("@/platform", () => ({ isMac: true, modKeyHeld: (e: KeyboardEvent) => e.metaKey }));
     try {
       const mac = await import("./match");
-      const e = new KeyboardEvent("keydown", { key: "≈", code: "KeyX", altKey: true });
-      expect(mac.eventToBinding(e)).toBe("Alt+X");
-      expect(mac.matchEvent(mac.parseBinding("Alt+X"), e)).toBe(true);
+      const e = new KeyboardEvent("keydown", { key, code, altKey: true });
+      expect(mac.eventToBinding(e)).toBe(spec);
+      expect(mac.matchEvent(mac.parseBinding(spec), e)).toBe(true);
     } finally { vi.doUnmock("@/platform"); }
   });
 });
