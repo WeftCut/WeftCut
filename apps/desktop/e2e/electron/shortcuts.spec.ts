@@ -79,6 +79,7 @@ test('one key switches to the agent view and back', async () => {
     // Before the project opens: a window learns of a new binding by a later event.
     await invokeCmd(page, 'keybindings_set', { action: 'toggleAgentMode', keys: ['F6'] })
     await newProject(page, { parentFolder: tmpDir('weftcut-agent-view-key-'), name: 'agent-view', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
+    await expect(page.getByTestId('timeline-canvas').first()).toBeAttached()
     const agentView = page.locator('.agent-titlebar')
     await page.keyboard.press('F6')
     await expect(agentView).toBeVisible()
