@@ -28,7 +28,7 @@ const ALL_CHANNELS: readonly string[] = [
   'move_effect', 'remove_effect', 'move_layer', 'move_layers_to_new_track', 'restack_layer', 'trim_layer', 'split_layer_linked',
   'links_create', 'links_dissolve', 'paste_layer', 'paste_layers', 'set_layers_enabled', 'delete_layers', 'ripple_delete_layers', 'remove_media', 'set_composition',
   'groups_create', 'groups_add_members', 'move_layers_to_composition', 'groups_ungroup', 'groups_rename', 'compositions_delete',
-  'fit_composition_to_layers', 'update_track_flags', 'rename_track', 'set_role_gain', 'update_role_flags',
+  'fit_composition_to_layers', 'clear_audio_solos', 'update_track_flags', 'rename_track', 'set_role_gain', 'update_role_flags',
   'add_transition', 'update_transition', 'remove_transition',
   'add_marker', 'update_marker', 'remove_marker', 'attach_marker', 'detach_marker',
   'project_undo', 'project_redo', 'project_restore_checkpoint', 'update_project_settings',
