@@ -5,13 +5,14 @@
 // `MotifPropCommit` — but share the type switch, the exhaustiveness guard,
 // and the number-step heuristic, so a new PropSpec variant is wired exactly
 // once.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppColorField } from "../components/AppColorField";
 import { AppNumberField } from "../components/AppNumberField";
 import { AppSelect } from "../components/AppSelect";
 import { FontSelect } from "../components/FontSelect";
 import { useTranslation } from "react-i18next";
 import type { PropSpec } from "../render/motifs/catalog";
+import { motifPreviewThrottle } from "../render/motifs/previewThrottle";
 import { formatMediaRef, parseMediaRef } from "../../shared/motifs/mediaProp";
 import { formatFontStack, isFontSlot, singleFontFamily } from "../../shared/motifs/fontSlot";
 import { useProjectStore } from "../state/projectStore";
@@ -20,19 +21,16 @@ import { Field } from "./Field";
 /// The two commit models the fallback form serves — parameterized, not
 /// unified:
 /// - `commit`: the property panel. Each gesture becomes one backend command:
-///   string/number fire `onCommit` once, on blur/Enter; enum on pick. The
-///   color field takes `onCommitDebounced` because `<input type="color">`
-///   fires `onChange` continuously while the OS color dialog is dragged, and
-///   each commit triggers a CDP re-capture (~80-100ms, serialized) — an
-///   undebounced drag floods the capture queue and stutters the preview.
+///   string/number fire `onCommit` once, on blur/Enter; enum on pick; color
+///   when its picker closes, previewing on `layerId` until then.
 /// - `buffer`: the motif picker. Every change flows into parent-owned form
 ///   state via `onChange`; nothing reaches the backend until the form submits
 ///   the whole props object.
 export type MotifPropCommit =
   | {
       mode: "commit";
-      onCommit: (next: unknown) => void;
-      onCommitDebounced: (next: unknown) => void;
+      layerId: string;
+      onCommit: (next: unknown) => void | Promise<void>;
     }
   | {
       mode: "buffer";
@@ -52,8 +50,7 @@ export function propKeyLabel(key: string): string {
 
 /// One editable motif prop, switched on `PropSpec.type`. The commit-model
 /// string/number variants delegate to dedicated sub-components so each can
-/// hold its local-state hooks at the top of its body (rules-of-hooks; the
-/// color variant needs no local state).
+/// hold its local-state hooks at the top of its body (rules-of-hooks).
 /// Props colors are plain hex strings (e.g. `#ff3366`), NOT `Rgba` — handled
 /// as strings, not via the panel's `rgbaToHex` / `hexToRgba` helpers.
 export function MotifPropField({
@@ -98,7 +95,14 @@ export function MotifPropField({
     case "color":
       if (commit.mode === "commit") {
         return (
-          <ColorPropField label={label} spec={spec} value={value} onCommit={commit.onCommitDebounced} />
+          <ColorPropField
+            propKey={propKey}
+            label={label}
+            spec={spec}
+            value={value}
+            layerId={commit.layerId}
+            onCommit={commit.onCommit}
+          />
         );
       }
       return (
@@ -173,12 +177,6 @@ function stepFor(spec: Extract<PropSpec, { type: "number" }>): number {
   return spec.max !== undefined && spec.max - (spec.min ?? 0) <= 10 ? 0.1 : 1;
 }
 
-/// `<input type="color">` holds a 6-char RGB triplet only — reduce an 8-digit
-/// (alpha-bearing) hex value to its leading 7 chars for the swatch.
-function toRgb(value: string): string {
-  return value.length >= 7 ? value.slice(0, 7) : value;
-}
-
 /// Picker-side row chrome. String/enum wrap in a `<label>` so clicking the
 /// caption focuses the control; `bare` keeps the color/number rows on a plain
 /// `<div>` — their controls carry their own buttons (eyedropper, steppers).
@@ -204,11 +202,7 @@ function PickerField({
   );
 }
 
-/// Color input that preserves any trailing alpha bits in the original default
-/// even though `<input type="color">` only edits the RGB triplet. This keeps
-/// a motif's translucent default (e.g. `#000000cc`) intact unless the user
-/// changes the color — at which point alpha is lost. The `<code>` readout
-/// shows the full buffered value.
+/// The `<code>` readout shows the full buffered value, alpha included.
 function ColorInput({
   value,
   ariaLabel,
@@ -220,44 +214,41 @@ function ColorInput({
 }) {
   return (
     <span className="motif-picker-color">
-      <AppColorField value={toRgb(value)} ariaLabel={ariaLabel} onValueChange={onChange} />
+      <AppColorField value={value} ariaLabel={ariaLabel} onCommit={onChange} />
       <code>{value}</code>
     </span>
   );
 }
 
+/// The preview goes through the overlay a Motif's own params page uses, so a
+/// drag reaches the picture without a command.
 function ColorPropField({
+  propKey,
   label,
   spec,
   value,
+  layerId,
   onCommit,
 }: {
+  propKey: string;
   label: string;
   spec: Extract<PropSpec, { type: "color" }>;
   value: unknown;
-  /// Debounced commit (see MotifPropCommit).
-  onCommit: (next: unknown) => void;
+  layerId: string;
+  onCommit: (next: unknown) => void | Promise<void>;
 }) {
-  // Local state drives the swatch so it tracks the drag live; the actual commit
-  // (and the CDP re-capture it triggers) is debounced by the caller. `<input
-  // type="color">` only edits the 6-char RGB triplet — show the leading 7 chars
-  // but commit the raw value it returns. (Trailing alpha in a default like
-  // `#000000cc` is dropped on first pick — same tradeoff as the picker.)
-  const [color, setColor] = useState(
-    () => toRgb(typeof value === "string" ? value : spec.default),
-  );
-  useEffect(() => {
-    setColor(toRgb(typeof value === "string" ? value : spec.default));
-  }, [value, spec.default]);
+  const throttle = useMemo(() => motifPreviewThrottle(layerId), [layerId]);
   return (
-    <Field label={label}>
+    <Field label={label} as="div">
       <AppColorField
-        value={color}
+        key={layerId}
+        value={typeof value === "string" ? value : spec.default}
         ariaLabel={label}
-        onValueChange={(v) => {
-          setColor(v);
-          onCommit(v);
+        onPreview={(hex) => {
+          if (hex === null) throttle.clear([propKey]);
+          else throttle.preview({ [propKey]: hex });
         }}
+        onCommit={onCommit}
       />
     </Field>
   );

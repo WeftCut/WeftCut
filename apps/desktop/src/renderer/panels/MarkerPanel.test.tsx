@@ -45,6 +45,7 @@ import {
 } from "../testing/summaryFixture";
 import type { LayerSummary, MarkerSummary, ProjectSummary } from "../ipc";
 import { MarkerPanel } from "./MarkerPanel";
+import { pickColors } from "../testing/colorPicker";
 
 const num = (value: number) => ({ mode: "Static" as const, value });
 
@@ -307,16 +308,13 @@ describe("MarkerPanel", () => {
     expect(marker.setMarkerNote).toHaveBeenCalledTimes(1);
   });
 
-  it("spends one undo entry per colour gesture, however many values the swatch streams", () => {
-    vi.useFakeTimers();
+  it("spends one undo entry per colour gesture, however many values the picker streams", () => {
     render(<MarkerPanel />);
     const swatch = within(rowsUnder("Timeline")[0]!).getByLabelText("Marker color");
-    for (const hex of ["#112233", "#223344", "#334455"])
-      fireEvent.change(swatch, { target: { value: hex } });
-    vi.runAllTimers();
+    pickColors(swatch, "#112233", "#223344", "#334466");
     expect(marker.setMarkerColor).toHaveBeenCalledTimes(1);
     expect(marker.setMarkerColor).toHaveBeenCalledWith("free", {
-      r: 0x33, g: 0x44, b: 0x55, a: 255,
+      r: 0x33, g: 0x44, b: 0x66, a: 255,
     });
   });
 

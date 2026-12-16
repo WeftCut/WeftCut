@@ -4,9 +4,8 @@
 // commits out. Pins the panel-side commit contract — every field edit lands as
 // ONE `updateLayerParams` patch carrying ONLY the changed key (the state
 // actor's key-wise props merge depends on that), string/number commit on
-// blur/Enter, enum commits immediately, color commits debounced. Also pins the
-// panel's 7-char color truncation: an 8-digit prop value displays and commits
-// without its alpha byte.
+// blur/Enter, enum commits immediately, color once its picker closes, with
+// the alpha its value had.
 //
 // Field queries use case-insensitive `.`-separator patterns (e.g. /^bg.color$/i)
 // so they match the label whether it renders as the raw prop key or its
@@ -54,6 +53,8 @@ const fontFamilies = vi.hoisted(() => vi.fn());
 vi.mock("../components/fontFamilies", () => ({ getFontFamilies: fontFamilies }));
 
 import { AttributePanel } from "./PropertyPanel";
+import { dragColors, swatchHex } from "../testing/colorPicker";
+import { motifPreviewProps } from "../render/motifs/previewOverlay";
 
 // jsdom has no PointerEvent; Base UI's Select reads MouseEvent's client coords.
 (window as unknown as { PointerEvent: unknown }).PointerEvent = window.MouseEvent;
@@ -164,8 +165,7 @@ describe("MotifFields form generation", () => {
   it("renders one field per props_schema entry inside the Props section", () => {
     const section = renderMotifPanel();
     expect(within(section).getByLabelText(/^title$/i)).toBeTruthy();
-    const swatch = within(section).getByLabelText(/^bg.color$/i) as HTMLInputElement;
-    expect(swatch.type).toBe("color");
+    expect(within(section).getByLabelText(/^bg.color$/i)).toBeTruthy();
     expect(within(section).getByLabelText(/^speed$/i)).toBeTruthy();
     expect(within(section).getByLabelText(/^count$/i)).toBeTruthy();
     expect(within(section).getByRole("combobox", { name: /^effect$/i })).toBeTruthy();
@@ -323,36 +323,26 @@ describe("MotifFields commit contract", () => {
     expect(updateLayerParams).toHaveBeenCalledTimes(2);
   });
 
-  it("shows an 8-digit color truncated to 7 chars and debounce-commits the alpha-less pick", async () => {
-    vi.useFakeTimers();
-    try {
-      const section = renderMotifPanel();
-      const swatch = within(section).getByLabelText(/^bg.color$/i) as HTMLInputElement;
-      // Display truncation: the stored "#11223344" loses its alpha byte in the
-      // swatch (`<input type="color">` can only hold an RGB triplet).
-      expect(swatch.value).toBe("#112233");
-      // Two rapid picks — a drag through the OS dialog — coalesce into ONE
-      // debounced commit carrying the LAST value, alpha gone (pinned tradeoff:
-      // a panel color edit drops any trailing alpha the default carried).
-      fireEvent.change(swatch, { target: { value: "#ff0000" } });
-      fireEvent.change(swatch, { target: { value: "#00ff00" } });
-      expect(updateLayerParams).not.toHaveBeenCalled();
-      await act(async () => { vi.runOnlyPendingTimers(); });
-      expect(updateLayerParams).toHaveBeenCalledTimes(1);
-      expect(updateLayerParams).toHaveBeenCalledWith("layer-m1", {
-        kind: "Motif",
-        props: { bg_color: "#00ff00" },
-      });
-    } finally {
-      vi.useRealTimers();
-    }
+  it("previews a translucent color through the drag and commits it once, alpha kept", () => {
+    const section = renderMotifPanel();
+    const swatch = within(section).getByLabelText(/^bg.color$/i);
+    expect(swatchHex(swatch)).toBe("#11223344");
+    // The drag previews through the overlay; closing the picker is the ONE
+    // commit, carrying the LAST value.
+    const picker = dragColors(swatch, "#ff0000", "#00ff00");
+    expect(motifPreviewProps("layer-m1")).toEqual({ bg_color: "#ff000044" });
+    expect(updateLayerParams).not.toHaveBeenCalled();
+    fireEvent.keyDown(picker, { key: "Enter" });
+    expect(updateLayerParams).toHaveBeenCalledExactlyOnceWith("layer-m1", {
+      kind: "Motif",
+      props: { bg_color: "#00ff0044" },
+    });
   });
 
   it("falls back to the spec default in the swatch when the prop value is missing", () => {
     const section = renderMotifPanel(TEST_MANIFEST.id, { ...DEFAULT_PROPS, bg_color: undefined });
-    const swatch = within(section).getByLabelText(/^bg.color$/i) as HTMLInputElement;
-    // The 8-digit schema default "#00000000" truncates the same way.
-    expect(swatch.value).toBe("#000000");
+    const swatch = within(section).getByLabelText(/^bg.color$/i);
+    expect(swatchHex(swatch)).toBe("#00000000");
   });
 });
 

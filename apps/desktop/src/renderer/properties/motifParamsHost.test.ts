@@ -14,13 +14,13 @@ import {
   resetMotifPreview,
   subscribeMotifPreview,
 } from "../render/motifs/previewOverlay";
+import { PREVIEW_THROTTLE_MS } from "../render/motifs/previewThrottle";
 import {
   clampParamsHeight,
   createMotifParamsHost,
   parseParamsPageMessage,
   PARAMS_MAX_HEIGHT_PX,
   PARAMS_MIN_HEIGHT_PX,
-  PREVIEW_THROTTLE_MS,
   type MotifParamsHost,
   type MotifParamsHostMessage,
 } from "./motifParamsHost";

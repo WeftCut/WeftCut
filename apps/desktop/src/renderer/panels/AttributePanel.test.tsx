@@ -49,6 +49,7 @@ vi.mock("../components/AppSwitch", () => ({
 
 import { AttributePanel } from "./AttributePanel";
 import { summaryFixture } from "../testing/summaryFixture";
+import { pickColors } from "../testing/colorPicker";
 
 afterEach(() => {
   cleanup();
@@ -116,9 +117,7 @@ describe("AttributePanel boundary", () => {
     expect(colorSection).toBeTruthy();
     expect(screen.queryByText("Effects")).toBeNull();
 
-    fireEvent.change(within(colorSection).getByLabelText("Color"), {
-      target: { value: "#ff0000" },
-    });
+    pickColors(within(colorSection).getByLabelText("Color"), "#ff0000");
 
     await vi.waitFor(() =>
       expect(updateLayerParams).toHaveBeenCalledWith("layer-1", {

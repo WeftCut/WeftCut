@@ -36,6 +36,7 @@ import type {
   ProjectSummary,
 } from "../ipc";
 import { anchorPivot } from "./anchorPivot";
+import { withColorOverride } from "./colorOverrides";
 import { withTextBoxOverride, withTransformOverride } from "./transformOverrides";
 import {
   resolveColorView,
@@ -1759,7 +1760,7 @@ export class CompositionNode {
 
   private updateColor(color: ActiveColor, layer: LayerSummary, z: number, tInLayerUs: number): void {
     if (layer.params.kind !== "Color") return;
-    color.sprite.update(resolveColorView(layer.params, tInLayerUs));
+    color.sprite.update(withColorOverride(layer.id, resolveColorView(layer.params, tInLayerUs)));
     color.sprite.graphics.zIndex = z;
   }
 
@@ -1786,14 +1787,17 @@ export class CompositionNode {
   private updateText(text: ActiveText, layer: LayerSummary, z: number, tUs: number): void {
     if (layer.params.kind !== "Text") return;
     const tInLayerUs = tUs - layer.t_start_us;
-    // Two overrides, one map: the transform channels compose additively with the
+    // Two overrides from one map: the transform channels compose additively with the
     // tracks, while the layout box replaces them outright because it has no track
     // to compose with (ADR 0049). Both are read here so an in-flight gizmo
     // gesture lands every field it touches on the same frame.
     text.sprite.update(
-      withTextBoxOverride(
+      withColorOverride(
         layer.id,
-        withTransformOverride(layer.id, resolveTextView(layer.params, tInLayerUs, layer.t_end_us - layer.t_start_us)),
+        withTextBoxOverride(
+          layer.id,
+          withTransformOverride(layer.id, resolveTextView(layer.params, tInLayerUs, layer.t_end_us - layer.t_start_us)),
+        ),
       ),
     );
     text.sprite.text.zIndex = z;
