@@ -2,8 +2,8 @@ import type { TFunction } from "i18next";
 import type { PanelKind } from "../../shared/panelKinds";
 import { ACTION_DEFS, type ActionId } from "./defs";
 
-export type ScopeGroupKind = "application" | "panel" | "widget" | "system";
-export type ScopeFilterId = "all" | "application" | "widget" | "system" | `panel:${PanelKind}`;
+export type ScopeGroupKind = "application" | "panel" | "system";
+export type ScopeFilterId = "all" | "application" | "system" | `panel:${PanelKind}`;
 
 export interface ScopeGroup {
   id: string;
@@ -30,7 +30,6 @@ export function scopeGroupDescriptor(
 ): { id: string; kind: ScopeGroupKind; panels: readonly PanelKind[] } {
   const def = ACTION_DEFS[id];
   if (def.system) return { id: "system", kind: "system", panels: [] };
-  if (def.widget) return { id: "widget", kind: "widget", panels: [] };
   if (def.scope && def.scope.length > 0) {
     const panels = [...def.scope];
     return { id: `panel:${panels.join("+")}`, kind: "panel", panels };
@@ -46,7 +45,6 @@ function groupRank(group: ScopeGroup): number {
     const tier = group.panels.length === 1 ? 10 : 50;
     return tier + panelRank(group.panels[0]!);
   }
-  if (group.kind === "widget") return 90;
   return 100;
 }
 
@@ -80,9 +78,6 @@ export function deriveScopeFilters(groups: readonly ScopeGroup[]): ScopeFilter[]
   for (const panel of orderedPanels) {
     filters.push({ id: `panel:${panel}`, kind: "panel", panel });
   }
-  if (groups.some((g) => g.kind === "widget")) {
-    filters.push({ id: "widget", kind: "widget" });
-  }
   if (groups.some((g) => g.kind === "system")) {
     filters.push({ id: "system", kind: "system" });
   }
@@ -99,7 +94,6 @@ export function groupMatchesScopeFilter(group: ScopeGroup, filter: ScopeFilter):
 
 export function scopeGroupLabel(t: TFunction, group: Pick<ScopeGroup, "kind" | "panels">): string {
   if (group.kind === "system") return t("keybindings.system");
-  if (group.kind === "widget") return t("keybindings.scope_widgets");
   if (group.kind === "panel") {
     return group.panels.map((panel) => t(`dock_workspace.panels.${panel}`)).join(" / ");
   }
@@ -109,7 +103,6 @@ export function scopeGroupLabel(t: TFunction, group: Pick<ScopeGroup, "kind" | "
 export function scopeFilterLabel(t: TFunction, filter: ScopeFilter): string {
   if (filter.kind === "all") return t("keybindings.scope_all");
   if (filter.kind === "system") return t("keybindings.system");
-  if (filter.kind === "widget") return t("keybindings.scope_widgets");
   if (filter.kind === "panel" && filter.panel) return t(`dock_workspace.panels.${filter.panel}`);
   return t("keybindings.application");
 }

@@ -5369,7 +5369,6 @@ describe("Timeline command provider with two Panels open", () => {
     "nudgeForward",
     "nudgeLargeBack",
     "nudgeLargeForward",
-    "resyncAudioToVideo",
     "zoomTimelineIn",
     "zoomTimelineOut",
   ];

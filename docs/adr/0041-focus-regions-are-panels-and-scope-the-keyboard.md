@@ -49,11 +49,15 @@ keystroke).
   Unscoped = global (transport, seeking, marks, tools, save/export).
   `TIMELINE_SELECTION` (`["timeline"]`) scopes the selection edits, grouping,
   link toggles and the `Alt+Arrow` nudges (one key moves keyframes or slips
-  audio, and the keyframe subject is a timeline sub-selection);
-  `resyncAudioToVideo` stays global.
+  audio, and the keyframe subject is a timeline sub-selection).
 - A chord can serve several commands only when the commands have disjoint
-  focus contexts. The active Panel or focused editor then identifies a single
-  owner. Application and system shortcuts overlap every context.
+  focus contexts. The active Panel then identifies a single owner.
+  Application and system shortcuts overlap every context.
+- A key in force only while one control has the keyboard (`Ctrl+Enter` in a
+  text field, `S` while picking a colour) is that control's own
+  (`localKey` in `shortcuts/match.ts`), outside `ACTION_DEFS`: it cannot be
+  rebound, is not listed, and reserves nothing. A text field sees every key
+  before the dispatcher, `captureGlobal` actions included.
 - Both deletion commands read the selection at dispatch. A transition or
   keyframe selection takes the configured key and has no span to ripple.
 - `focus/focusRegion.ts` must not import `panelRegistry` (it pulls in i18n and

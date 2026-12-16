@@ -44,7 +44,7 @@ function resolveEntries(overrides: OverrideMap): ResolvedEntry[] {
   const out: ResolvedEntry[] = [];
   for (const id of Object.keys(ACTION_DEFS) as ActionId[]) {
     const def = ACTION_DEFS[id];
-    if (def.system || def.widget) continue;
+    if (def.system) continue;
     const keys = overrides[id] ?? def.defaultKeys;
     for (const k of keys) {
       try {
@@ -190,9 +190,12 @@ export function useShortcuts({
     const onKeyCapture = (e: KeyboardEvent) => {
       // LANDMINE: AppKit can omit the main keyup while Command is down.
       if (!e.repeat) consumedCodes.delete(codeOf(e));
-      dispatch(e, captureEntries);
+      // Capture beats a focused button, never a text field: the field answers
+      // its own keys first (Ctrl+Enter sends a reply), whatever they are bound to.
+      if (!isEditableTarget(e.target)) dispatch(e, captureEntries);
     };
-    const onKey = (e: KeyboardEvent) => dispatch(e, bubbleEntries);
+    const onKey = (e: KeyboardEvent) =>
+      dispatch(e, isEditableTarget(e.target) ? entries : bubbleEntries);
     const onKeyUpCapture = (e: KeyboardEvent) => {
       if (consumedCodes.delete(codeOf(e))) {
         e.preventDefault();

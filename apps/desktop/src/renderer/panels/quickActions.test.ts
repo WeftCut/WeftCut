@@ -39,7 +39,7 @@ function commandIds(): Set<string> {
       addTextLayer: () => {},
       openMotifPicker: () => {},
       openAgentPanel: () => {},
-      enterAgentMode: () => {},
+      toggleAgentMode: () => {},
       createCheckpoint: () => {},
       moveToNewTrack: () => {},
       toggleMarkersVisible: () => {},

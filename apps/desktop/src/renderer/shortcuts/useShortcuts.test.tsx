@@ -208,6 +208,26 @@ describe("useShortcuts — NLE-style global accelerators", () => {
     input.remove();
   });
 
+  it("lets a text field answer its own key before a transport chord, which still works where the field has none", () => {
+    const togglePlay = vi.fn();
+    render(<Harness handlers={{ togglePlay }} overrides={{ togglePlay: ["Mod+Enter", "Mod+P"] }} />);
+    const field = document.createElement("textarea");
+    document.body.appendChild(field);
+    const send = vi.fn((e: KeyboardEvent) => { if (e.key === "Enter") e.preventDefault(); });
+    field.addEventListener("keydown", send);
+    field.focus();
+
+    dispatchBinding(field, "Mod+Enter");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(togglePlay).not.toHaveBeenCalled();
+    dispatchBinding(field, "Mod+P");
+    expect(togglePlay).toHaveBeenCalledTimes(1);
+    dispatchBinding(document.body, "Mod+Enter");
+    expect(togglePlay).toHaveBeenCalledTimes(2);
+
+    field.remove();
+  });
+
   it("ignores a stale override for a retired action, so its key keeps its live binding", () => {
     const addMarkerAtPlayhead = vi.fn();
     render(
@@ -300,17 +320,16 @@ describe("useShortcuts — NLE-style global accelerators", () => {
 
   it("keeps unscoped actions alive in every region", () => {
     const togglePlay = vi.fn();
-    const resyncAudioToVideo = vi.fn();
-    render(<Harness handlers={{ togglePlay, resyncAudioToVideo }} />);
+    const addMarkerAtPlayhead = vi.fn();
+    render(<Harness handlers={{ togglePlay, addMarkerAtPlayhead }} />);
 
-    // Transport is global by design. So is the re-sync: it zeroes a derived
-    // offset the user is JUDGING against the preview, and a value with no field
-    // to type into needs its key alive wherever that judging happens.
+    // Transport is global by design. So is the marker key: the user marks
+    // while watching the preview.
     setActiveRegion("preview");
     dispatchKey(document.body, " ");
-    dispatchBinding(document.body, "Alt+Shift+S");
+    dispatchBinding(document.body, "M");
     expect(togglePlay).toHaveBeenCalledTimes(1);
-    expect(resyncAudioToVideo).toHaveBeenCalledTimes(1);
+    expect(addMarkerAtPlayhead).toHaveBeenCalledTimes(1);
   });
 
   it("dispatches project undo/redo but leaves text-field undo to the platform", () => {

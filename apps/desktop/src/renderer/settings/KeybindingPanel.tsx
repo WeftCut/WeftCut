@@ -12,7 +12,6 @@ import {
 import {
   ACTION_DEFS,
   CONFIGURABLE_ACTION_IDS,
-  isConfigurableAction,
   type ActionId,
 } from "../shortcuts/defs";
 import {
@@ -94,7 +93,6 @@ export function KeybindingPanel({
         const searchable = [
           t(def.labelKey),
           scopeText,
-          ...(def.widget ? [t(`keybindings.${def.widget}`)] : []),
           ...(def.hintKey ? [t(def.hintKey)] : []),
           ...keys,
           ...keys.map(bindingLabel),
@@ -162,13 +160,10 @@ export function KeybindingPanel({
       const owner = chordOwner(effective, d, action, isMac);
       if (owner) {
         onError(
-          t(
-            isConfigurableAction(owner) ? "keybindings.reset_blocked" : "keybindings.conflict_fixed",
-            {
-              chord: bindingLabel(d),
-              action: t(ACTION_DEFS[owner].labelKey),
-            },
-          ),
+          t("keybindings.reset_blocked", {
+            chord: bindingLabel(d),
+            action: t(ACTION_DEFS[owner].labelKey),
+          }),
         );
         return;
       }
@@ -327,11 +322,6 @@ export function KeybindingPanel({
                       <div className="keybindings-info">
                         <div className="keybindings-label">
                           <span>{t(def.labelKey)}</span>
-                          {def.widget && (
-                            <span className="keybindings-widget-tag">
-                              {t(`keybindings.${def.widget}`)}
-                            </span>
-                          )}
                         </div>
                         {/* The dispatch rule, for the actions whose label can only
                             name one of the two things the key does. */}

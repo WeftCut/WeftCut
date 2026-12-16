@@ -33,7 +33,7 @@ export function useAppWiring(): {
   setKeybindings: React.Dispatch<React.SetStateAction<KeybindingsMap>>;
   agentMode: boolean;
   exitAgentMode: () => Promise<void>;
-  enterAgentMode: () => Promise<void>;
+  toggleAgentMode: () => void;
 } {
   const [coreError, setCoreError] = useState<string | null>(null);
   const [keybindings, setKeybindings] = useKeybindings();
@@ -86,7 +86,9 @@ export function useAppWiring(): {
   }, []);
 
   const exitAgentMode = useCallback(async () => { useAgentActivity.setState({ mode: "editor" }); }, []);
-  const enterAgentMode = useCallback(async () => { useAgentActivity.setState({ mode: "agent" }); }, []);
+  const toggleAgentMode = useCallback(() => {
+    useAgentActivity.setState((s) => ({ mode: s.mode === "agent" ? "editor" : "agent" }));
+  }, []);
 
   // Wire the status-log stream: seed from `log_list`, then subscribe to
   // `log:entry` events. Pre-workspace this is a no-op (backend bus is
@@ -188,7 +190,7 @@ export function useAppWiring(): {
     setKeybindings,
     agentMode,
     exitAgentMode,
-    enterAgentMode,
+    toggleAgentMode,
   };
 }
 

@@ -1,5 +1,4 @@
-import { useWidgetShortcut, useEffectiveBindings } from "../shortcuts/bindings-context";
-import { resolveAccelerator } from "../shortcuts/match";
+import { localKey } from "../shortcuts/match";
 // Full-window pick overlay + magnifier. ALL hover-rate work is imperative DOM
 // through refs — pointer-move-rate React state is banned (playhead-gate
 // discipline); the only React state is the store's session presence.
@@ -16,6 +15,9 @@ import { previewPoint } from './previewPoint';
 
 const MAG_RADIUS = 5; // 11×11 source patch
 const MAG_SCALE = 10; // → 110×110 magnifier canvas
+
+/// Widens the pick from this window to the whole screen.
+const isScreenPickKey = localKey("S", "Shift+S");
 
 const MAGNIFIER_STYLE: CSSProperties = {
   position: "fixed",
@@ -58,8 +60,6 @@ interface Hit {
 
 function PickOverlay({ session }: { session: PickSession }) {
   const { t } = useTranslation();
-  const pickKey = useWidgetShortcut("pickFromScreen");
-  const binding = useEffectiveBindings("pickFromScreen");
   const screenPicking = usePickSessionStore(s => s.screenPicking);
   const screenError = usePickSessionStore(s => s.screenError);
   const magRef = useRef<HTMLDivElement | null>(null);
@@ -149,7 +149,7 @@ function PickOverlay({ session }: { session: PickSession }) {
         e.stopPropagation();
         session.settle(null);
       } else if (
-        pickKey(e) &&
+        isScreenPickKey(e) &&
         screenPickAvailable()
       ) {
         e.preventDefault();
@@ -167,7 +167,7 @@ function PickOverlay({ session }: { session: PickSession }) {
       window.removeEventListener("blur", onBlur);
       if (raf.current !== null) cancelAnimationFrame(raf.current);
     };
-  }, [session, t, pickKey]);
+  }, [session, t]);
 
   // Block editor gestures during capture without painting UI into the desktop
   // snapshot. Keyboard cancellation remains owned by this mounted session.
@@ -211,7 +211,7 @@ function PickOverlay({ session }: { session: PickSession }) {
         style={HINT_STYLE}
       >
         {t("colorpick.hint_cancel")}
-        {screenPickAvailable() && binding ? ` · ${t("colorpick.hint_screen", { keys: resolveAccelerator(binding) })}` : ""}
+        {screenPickAvailable() ? ` · ${t("colorpick.hint_screen")}` : ""}
         {screenError && <div role="alert">{t(`colorpick.error_${screenError}`)}</div>}
         {session.opts.effectInput && !session.comp && <div role="alert">{t('colorpick.error_effect_input')}</div>}
       </div>

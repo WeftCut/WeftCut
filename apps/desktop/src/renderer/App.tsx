@@ -101,7 +101,7 @@ import {
 } from "./shortcuts/useShortcuts";
 import { useNativeMenu } from "./menu/nativeMenu";
 import { StatusBar } from "./logs/StatusBar";
-import { LogConsole, type LogConsoleHandle } from "./logs/LogConsole";
+import { LogConsole } from "./logs/LogConsole";
 import { useLogStore } from "./logs/store";
 import { notifyCommandRegistry, shortcutHandler, useCommandProvider } from "./commands/registry";
 import { buildAppCommands, openProjectAllowed } from "./commands/appCommands";
@@ -249,7 +249,6 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     useState<SettingsCategory>("general");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [logConsoleOpen, setLogConsoleOpen] = useState(false);
-  const logConsoleRef = useRef<LogConsoleHandle | null>(null);
   const [motifPickerOpen, setMotifPickerOpen] = useState(false);
   const systemNotices = useAppNotices();
   // Here rather than in the status bar, which agent mode unmounts.
@@ -490,7 +489,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     setKeybindings,
     agentMode,
     exitAgentMode,
-    enterAgentMode,
+    toggleAgentMode,
   } = useAppWiring();
   useWindowTitle(summary?.name);
 
@@ -707,14 +706,6 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     setLogConsoleOpen((open) => !open);
   }, []);
 
-  const focusLogSearch = useCallback(() => {
-    setLogConsoleOpen(true);
-    // Defer focus to after the console mounts.
-    setTimeout(() => {
-      logConsoleRef.current?.focusSearch();
-    }, 0);
-  }, []);
-
   const openSystemSettings = useCallback(
     (category: NoticeSettingsPage) => {
       setLogConsoleOpen(false);
@@ -751,7 +742,6 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     selectHandTool: () => setTool("hand"),
     previewZoomFit: resetPreviewView,
     toggleLog: toggleLogConsole,
-    focusLogSearch,
     // R.8: T flips the A/B Roll / All Tracks display_mode at the app level.
     // Mutates the same app-pref store the inline pill writes to;
     // every subscriber re-renders via `app_settings:changed`.
@@ -1020,13 +1010,6 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     await settle();
   }, [settle, revealTrack]);
 
-  // Local agent-mode entry (View menu + palette). The reason labels the
-  // record-panel header and the "Pre-agent: …" auto-checkpoint.
-  const handleEnterAgentMode = useCallback(
-    () => enterAgentMode(),
-    [enterAgentMode, t],
-  );
-
   useCommandProvider(() => exportReviewCommands(
     buildAppCommands(
       shortcutHandlers,
@@ -1035,7 +1018,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
         addTextLayer: handleAddTextLayer,
         openMotifPicker: () => setMotifPickerOpen(true),
         openAgentPanel: () => workspaceController?.openPanel("agent"),
-        enterAgentMode: handleEnterAgentMode,
+        toggleAgentMode,
         // Opens the History Panel first, on purpose: the checkpoint list is
         // the ONLY surface where the result of this command is visible, and
         // creating one blind (no toast, no timeline change — create records
@@ -1278,7 +1261,6 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
       )}
       {logConsoleOpen && (
         <LogConsole
-          ref={logConsoleRef}
           onClose={() => setLogConsoleOpen(false)}
         />
       )}

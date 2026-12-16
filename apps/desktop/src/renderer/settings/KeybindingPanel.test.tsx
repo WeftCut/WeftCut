@@ -74,7 +74,7 @@ describe("KeybindingPanel", () => {
     expect(
       container.querySelector('[data-scope-group="panel:preview+timeline"] [data-action="editCrop"]'),
     ).not.toBeNull();
-    expect(container.querySelector('[data-action="recordScreen"]')).not.toBeNull();
+    expect(container.querySelector('[data-action="toggleAgentMode"]')).not.toBeNull();
     expect(container.querySelector('[data-action="createCheckpoint"]')).not.toBeNull();
 
     const locked = ACTION_IDS.filter((id) => ACTION_DEFS[id].configurable === false);
@@ -140,16 +140,5 @@ describe("KeybindingPanel", () => {
         (el) => el.dataset.scopeGroup,
       ),
     ).toEqual(["panel:timeline", "panel:preview"]);
-  });
-
-  it("reports a reserved-key conflict without telling the user to unset a locked action", () => {
-    const { container } = renderPanel();
-
-    fireEvent.click(container.querySelector('[data-action="openProject"] .keybindings-add')!);
-    fireEvent.keyDown(window, { key: "s", code: "KeyS" });
-
-    expect(
-      container.querySelector('[data-action="openProject"] .kbd-capture-conflict')?.textContent,
-    ).toBe(i18n.t("keybindings.conflict_fixed", { action: i18n.t("keybindings.pick_screen") }));
   });
 });

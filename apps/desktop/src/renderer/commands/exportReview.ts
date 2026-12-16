@@ -15,7 +15,9 @@ const EXPORT_REVIEW_COMMANDS: ReadonlySet<string> = new Set([
   "toggleMarkersVisible",
   "zoomTimelineIn", "zoomTimelineOut", "zoomTimelineFit",
   "focusNextPanel", "focusPreviousPanel", "toggleMaximizePanel", "restoreMaximizedPanel",
-  "openSettings", "openSearchPalette", "toggleLog", "focusLogSearch",
+  "openSettings", "openSearchPalette", "toggleLog",
+  // Its own gate keeps the way back to the editor open (`appCommands.ts`).
+  "toggleAgentMode",
 ] satisfies ActionId[]);
 
 /// The shortcut handlers that still run while an export holds the project.

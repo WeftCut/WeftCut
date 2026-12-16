@@ -39,7 +39,7 @@ function catalogue() {
       addTextLayer: noop,
       openMotifPicker: noop,
       openAgentPanel: noop,
-      enterAgentMode: noop,
+      toggleAgentMode: noop,
       createCheckpoint: noop,
       moveToNewTrack: noop,
       toggleMarkersVisible: noop,

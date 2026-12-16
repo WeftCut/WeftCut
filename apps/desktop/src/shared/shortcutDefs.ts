@@ -5,7 +5,7 @@ export const APP_MENU_COMMAND_IDS = [
   "addTextLayer",
   "openMotifPicker",
   "openAgentPanel",
-  "enterAgentMode",
+  "toggleAgentMode",
   "createCheckpoint",
   "moveToNewTrack",
   "toggleMarkersVisible",
@@ -41,10 +41,7 @@ export const SELF_CONTAINED_COMMAND_IDS = [
   "previewZoomOut",
 ] as const;
 
-export type WidgetAction = "submitTack" | "replyToTack" | "finishInlineText" | "pickFromScreen";
-
 export type ActionId =
-  | WidgetAction
   | (typeof APP_MENU_COMMAND_IDS)[number]
   | (typeof SELF_CONTAINED_COMMAND_IDS)[number]
   | "stopScreenRecording"
@@ -72,7 +69,6 @@ export type ActionId =
   | "selectHandTool"
   | "previewZoomFit"
   | "toggleLog"
-  | "focusLogSearch"
   | "toggleDisplayMode"
   | "toggleFollowPlayhead"
   | "zoomTimelineIn"
@@ -96,7 +92,6 @@ export type ActionId =
   | "nudgeForward"
   | "nudgeLargeBack"
   | "nudgeLargeForward"
-  | "resyncAudioToVideo"
   | "seekFrameBack"
   | "seekFrameForward"
   | "seekSecondBack"
@@ -122,8 +117,6 @@ export type ActionId =
 interface ActionDef {
   defaultKeys: string[];
   system?: boolean;
-  /// A focused editor or an exclusive tool supplies its own event target.
-  widget?: "tackCompose" | "tackReply" | "inlineText" | "picker";
   labelKey: string;
   /// A second, muted line under the label in Settings → Keyboard. For the
   /// actions whose handler DISPATCHES on which selection is armed, where the
@@ -162,7 +155,8 @@ interface ActionDef {
   scope?: readonly PanelKind[];
   /// Default-only action kept in this single catalogue for dispatch, menus and
   /// conflict checks, but hidden from Settings → Keyboard and locked against
-  /// overrides.
+  /// overrides. For an occasional command a menu already carries, or one a key
+  /// cannot complete.
   configurable?: false;
 }
 
@@ -259,7 +253,6 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   selectTextTool:  { defaultKeys: ["T"],                   labelKey: "actions.select_text_tool" },
   selectHandTool:  { defaultKeys: ["H"],                   labelKey: "actions.select_hand_tool" },
   toggleLog:       { defaultKeys: ["Mod+`"],               labelKey: "actions.toggle_log" },
-  focusLogSearch:  { defaultKeys: ["Mod+Shift+`"],         labelKey: "actions.focus_log_search" },
   // `Shift+T` flips the app-level `display_mode` (A/B Roll ↔ All Tracks, see
   // `shared/app-settings.ts`). A chord and not a bare letter for the reason
   // `toggleFollowPlayhead` gives: a view toggle is not a reflex, and the bare
@@ -344,17 +337,17 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   // (`timeline/moveToCompositionEligibility.ts`).
   moveToComposition:      { defaultKeys: [],               labelKey: "actions.move_to_composition", scope: TIMELINE_SELECTION, configurable: false },
   // The selected clip supplies the source and the engine detects the language.
-  autoCaptionSelected:    { defaultKeys: [],               labelKey: "actions.auto_caption_selected", scope: TIMELINE_SELECTION },
+  autoCaptionSelected:    { defaultKeys: [],               labelKey: "actions.auto_caption_selected", scope: TIMELINE_SELECTION, configurable: false },
   // The label says *detect* because MEASURING is the half every pause recipe
   // shares — mark the pauses, tighten them, cut them out — and what to do with
   // them is decided in the section this opens, not by this row. The ellipsis is
   // that section: the press reveals a surface rather than committing anything.
   //
-  detectPausesSelected:   { defaultKeys: [],               labelKey: "actions.detect_pauses_selected", scope: TIMELINE_SELECTION },
+  detectPausesSelected:   { defaultKeys: [],               labelKey: "actions.detect_pauses_selected", scope: TIMELINE_SELECTION, configurable: false },
   // A vision pass can be expensive, so it has no default key.
-  describeSelected:       { defaultKeys: [],               labelKey: "actions.describe_selected", scope: TIMELINE_SELECTION },
+  describeSelected:       { defaultKeys: [],               labelKey: "actions.describe_selected", scope: TIMELINE_SELECTION, configurable: false },
   // Review opens a Panel but acts on the timeline's primary selection.
-  reviewShots:            { defaultKeys: [],               labelKey: "actions.review_shots", scope: TIMELINE_SELECTION },
+  reviewShots:            { defaultKeys: [],               labelKey: "actions.review_shots", scope: TIMELINE_SELECTION, configurable: false },
   // `docs/features.md#links` — Ctrl/Cmd+L toggles the link on the current
   // selection, Premiere's Link: two or more unlinked layers link, a selection
   // inside one link unlinks it (`timeline/linkEligibility.ts` decides).
@@ -364,7 +357,7 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   toggleLinkSelected:     { defaultKeys: ["Mod+L"],        labelKey: "actions.toggle_link_selected", scope: TIMELINE_SELECTION },
   // Link override — the held-`Alt` escape as a switch (`linkOverrideStore.ts`).
   // Reaper's *Grouping enabled* key; nothing else here claims `Alt+Shift+G`
-  // (the audio slip family below takes `Alt+Shift+Arrow` and `Alt+Shift+S`).
+  // (the nudges below take `Alt+Shift+Arrow`).
   // Handled in App so the catalogue lists it, timeline-scoped because it only
   // changes what timeline gestures do.
   toggleLinkOverride:     { defaultKeys: ["Alt+Shift+G"],  labelKey: "actions.toggle_link_override", scope: TIMELINE_SELECTION },
@@ -385,9 +378,6 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   nudgeForward:      { defaultKeys: ["Alt+ArrowRight"],       labelKey: "actions.nudge_forward",      hintKey: "hints.nudge_forward",      repeatable: true, scope: TIMELINE_SELECTION },
   nudgeLargeBack:    { defaultKeys: ["Alt+Shift+ArrowLeft"],  labelKey: "actions.nudge_large_back",   hintKey: "hints.nudge_large_back",   repeatable: true, scope: TIMELINE_SELECTION },
   nudgeLargeForward: { defaultKeys: ["Alt+Shift+ArrowRight"], labelKey: "actions.nudge_large_forward", hintKey: "hints.nudge_large_forward", repeatable: true, scope: TIMELINE_SELECTION },
-  // Zero the derived sync offset — the companion to the nudges, since the offset is
-  // derived from the two source windows, with no field to reset.
-  resyncAudioToVideo:      { defaultKeys: ["Alt+Shift+S"],          labelKey: "actions.resync_audio_to_video" },
   // Playhead movement — composition-frame grid. Repeatable so holding
   // the arrow steps continuously.
   seekFrameBack:     { defaultKeys: ["ArrowLeft"],         labelKey: "actions.seek_frame_back",     repeatable: true },
@@ -471,23 +461,24 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   addColorLayer: { defaultKeys: [], labelKey: "actions.add_color_layer", fireWhenEditing: false },
   addTextLayer: { defaultKeys: [], labelKey: "actions.add_text_layer", fireWhenEditing: false },
   openMotifPicker: { defaultKeys: [], labelKey: "actions.motifs", fireWhenEditing: false, configurable: false },
-  openAgentPanel: { defaultKeys: [], labelKey: "actions.open_agent_panel", fireWhenEditing: false },
-  enterAgentMode: { defaultKeys: [], labelKey: "actions.enter_agent_mode", fireWhenEditing: false },
+  openAgentPanel: { defaultKeys: [], labelKey: "actions.open_agent_panel", fireWhenEditing: false, configurable: false },
+  // One action for both directions, so one key takes the user to the agent view and back.
+  toggleAgentMode: { defaultKeys: [], labelKey: "actions.toggle_agent_mode", fireWhenEditing: false },
   createCheckpoint: { defaultKeys: [], labelKey: "actions.create_checkpoint", fireWhenEditing: false },
   moveToNewTrack: { defaultKeys: [], labelKey: "actions.move_to_new_track", scope: TIMELINE_SELECTION, fireWhenEditing: false },
   toggleMarkersVisible: { defaultKeys: [], labelKey: "actions.toggle_markers_visible", scope: TIMELINE_SELECTION, fireWhenEditing: false },
   applyDefaultTransition: { defaultKeys: [], labelKey: "actions.apply_default_transition", scope: TIMELINE_SELECTION, fireWhenEditing: false },
-  openVoiceoverDialog: { defaultKeys: [], labelKey: "actions.open_voiceover", fireWhenEditing: false },
-  recordScreen: { defaultKeys: [], labelKey: "actions.record_screen", fireWhenEditing: false },
+  openVoiceoverDialog: { defaultKeys: [], labelKey: "actions.open_voiceover", fireWhenEditing: false, configurable: false },
+  recordScreen: { defaultKeys: [], labelKey: "actions.record_screen", fireWhenEditing: false, configurable: false },
   checkPortability: { defaultKeys: [], labelKey: "actions.check_portability", fireWhenEditing: false, configurable: false },
   projectTrust: { defaultKeys: [], labelKey: "actions.project_trust", fireWhenEditing: false, configurable: false },
   packProject: { defaultKeys: [], labelKey: "actions.pack_project", fireWhenEditing: false, configurable: false },
-  openProject: { defaultKeys: [], labelKey: "actions.open_project", fireWhenEditing: false },
+  openProject: { defaultKeys: [], labelKey: "actions.open_project", fireWhenEditing: false, configurable: false },
   fitLayerToFrame: { defaultKeys: [], labelKey: "layer_scale.fit", scope: ["preview", "timeline"], fireWhenEditing: false },
   fillLayerFrame: { defaultKeys: [], labelKey: "layer_scale.fill", scope: ["preview", "timeline"], fireWhenEditing: false },
   restoreLayerSize: { defaultKeys: [], labelKey: "layer_scale.original", scope: ["preview", "timeline"], fireWhenEditing: false },
   editCrop: { defaultKeys: [], labelKey: "crop.edit", scope: ["preview", "timeline"], fireWhenEditing: false },
-  resetCrop: { defaultKeys: [], labelKey: "crop.reset", scope: ["preview", "timeline"], fireWhenEditing: false },
+  resetCrop: { defaultKeys: [], labelKey: "crop.reset", scope: ["preview", "timeline"], fireWhenEditing: false, configurable: false },
   toggleSafeAreaGuides: { defaultKeys: [], labelKey: "actions.toggle_safe_area_guides", scope: ["preview"], fireWhenEditing: false },
   togglePreviewGrid: { defaultKeys: [], labelKey: "actions.toggle_preview_grid", scope: ["preview"], fireWhenEditing: false },
   togglePreviewSnap: { defaultKeys: [], labelKey: "actions.toggle_preview_snap", scope: ["preview"], fireWhenEditing: false },
@@ -503,10 +494,6 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   cyclePlaybackResolution: { defaultKeys: [], labelKey: "actions.playback_resolution_cycle", scope: ["preview"], fireWhenEditing: false },
   previewZoomIn: { defaultKeys: [], labelKey: "actions.preview_zoom_in", scope: ["preview"], fireWhenEditing: false },
   previewZoomOut: { defaultKeys: [], labelKey: "actions.preview_zoom_out", scope: ["preview"], fireWhenEditing: false },
-  submitTack: { defaultKeys: ["Ctrl+Enter", "Cmd+Enter"], labelKey: "keybindings.submit_tack", widget: "tackCompose", configurable: false },
-  replyToTack: { defaultKeys: ["Ctrl+Enter", "Cmd+Enter"], labelKey: "keybindings.reply_tack", widget: "tackReply", configurable: false },
-  finishInlineText: { defaultKeys: ["Ctrl+Enter", "Cmd+Enter"], labelKey: "keybindings.finish_text", widget: "inlineText", configurable: false },
-  pickFromScreen: { defaultKeys: ["S", "Shift+S"], labelKey: "keybindings.pick_screen", widget: "picker", configurable: false },
   stopScreenRecording: { defaultKeys: ["Mod+Alt+R"], labelKey: "keybindings.stop_recording", system: true },
 };
 

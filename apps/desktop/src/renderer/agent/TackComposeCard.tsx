@@ -1,4 +1,4 @@
-import { useWidgetShortcut } from "../shortcuts/bindings-context";
+import { isSubmitKey, submitKeyLabel } from "../shortcuts/match";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -35,7 +35,6 @@ function selectWhenListed(id: string): void {
 /// dragged by their grips on the timeline (`timeline/TackMarks`); either moves
 /// the range without moving the card.
 export function TackComposeCard() {
-  const submitKey = useWidgetShortcut("submitTack");
   const { t } = useTranslation();
   const place = useTackComposeStore((s) => s.place);
   const pick = useTackComposeStore((s) => s.pick);
@@ -135,7 +134,7 @@ export function TackComposeCard() {
           aria-label={t("tacks.compose.title")}
           onChange={(e) => setTackComposeText(e.target.value)}
           onKeyDown={(e) => {
-            if (submitKey(e.nativeEvent) && canConfirm) {
+            if (isSubmitKey(e.nativeEvent)) {
               e.preventDefault();
               void submit();
             }
@@ -144,7 +143,8 @@ export function TackComposeCard() {
       </label>
       <p className="new-project-hint">{t("tacks.compose.hint")}</p>
       <footer className="new-project-actions">
-        <Button variant="default" size="lg" disabled={!canConfirm} onClick={() => void submit()}>
+        <span className="tack-compose-key" aria-hidden="true">{submitKeyLabel()}</span>
+        <Button variant="default" size="lg" disabled={!canConfirm} aria-keyshortcuts="Control+Enter Meta+Enter" onClick={() => void submit()}>
           {t("tacks.compose.confirm")}
         </Button>
       </footer>

@@ -1003,7 +1003,7 @@ const enUS = {
     motifs_hint:
       "Pick a motif overlay (lower third, title card, callout, …) and drop it on the timeline.",
     open_agent_panel: "Open Agent Panel",
-    enter_agent_mode: "Enter Agent Mode",
+    toggle_agent_mode: "Switch between editor and Agent Mode",
     create_checkpoint: "Create Checkpoint…",
     create_checkpoint_hint:
       "Name the current state so you can come back to it. This session only — checkpoints are not saved with the project.",
@@ -1026,7 +1026,6 @@ const enUS = {
     delete_start_to_playhead: "Delete start to playhead",
     delete_end_from_playhead: "Delete end from playhead",
     toggle_log: "Toggle activity log",
-    focus_log_search: "Focus activity-log search",
     toggle_display_mode: "Toggle A/B Roll / All Tracks",
     toggle_follow_playhead: "Toggle timeline auto-scroll",
     toggle_markers_visible: "Toggle timeline markers",
@@ -1124,7 +1123,6 @@ const enUS = {
     nudge_forward: "Nudge later",
     nudge_large_back: "Nudge earlier (large)",
     nudge_large_forward: "Nudge later (large)",
-    resync_audio_to_video: "Re-sync audio to video",
     seek_frame_back: "Step back one frame",
     seek_frame_forward: "Step forward one frame",
     seek_second_back: "Step back one second",
@@ -2688,21 +2686,12 @@ const enUS = {
     data_location_cleanup_deleting: "Deleting…",
   },
   keybindings: {
-    submit_tack: "Submit tack",
-    reply_tack: "Send reply",
-    finish_text: "Finish editing text",
-    pick_screen: "Pick from screen",
-    tackCompose: "Tack editor",
-    tackReply: "Reply editor",
-    inlineText: "Preview text",
-    picker: "Color picker",
     find_key: "Find by key",
     empty: "No matching shortcuts.",
     stop_recording: "Stop screen recording",
     system: "System-wide",
     application: "Application",
     scope_all: "All",
-    scope_widgets: "Controls",
     scope_filter_label: "Filter shortcuts by scope",
     search: "Search actions or shortcuts",
     system_invalid: "Use a function key or a supported key with Ctrl, Command or Alt.",
@@ -2717,8 +2706,6 @@ const enUS = {
     press_a_key: "Press a key…",
     conflict:
       "Already bound to {{action}} — unset it first.",
-    conflict_fixed:
-      "Reserved for {{action}}.",
     reset_blocked:
       "Can't reset: {{chord}} is bound to {{action}}. Unset it first.",
   },
@@ -2740,7 +2727,7 @@ const enUS = {
   colorpick: {
     pick: "Pick color",
     hint_cancel: "Esc — cancel",
-    hint_screen: "{{keys}} — pick from screen",
+    hint_screen: "S — pick from screen",
     screen_hint: "Frozen screen · Click or Enter to pick · Arrow keys to adjust · Esc to cancel",
     error_unsupported: "Screen picking is unavailable on this desktop. You can still pick inside the editor.",
     error_permission: "Allow screen recording in system settings to pick outside the editor.",

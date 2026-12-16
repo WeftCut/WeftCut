@@ -355,8 +355,7 @@ offset is **derived, never stored**: the difference between where the audio's
 and its same-media video's source time 0 land, in samples. A non-zero offset
 shows as a badge on the audio clip (`+3 smp`, `−2.00 ms`), and every move keeps
 it. `Alt+←/→` slips the selected audio's sound one sample, `Alt+Shift+←/→` one
-millisecond (48 samples), `Alt+Shift+S` re-syncs it to its video — all commands
-(palette, Settings → Keyboard, agent-callable). A slip past the media's start
+millisecond (48 samples). A slip past the media's start
 or end plays silence there, drawn as no waveform; a trim never reaches further
 into that silence. Pointer drags, the inspector and the ruler work in frames.
 
@@ -891,13 +890,19 @@ has its own fit command, `Z`.
 
 **Settings → Keyboard** shows each action's scope. Search by action, scope
 or shortcut, or use **Find by key** to see every assignment for a keypress.
-An action with no default key can still be assigned one.
+An action with no default key can still be assigned one. Actions with a fixed
+key and occasional commands that live in the menus are not listed.
 
 Two commands may share a key only when their focus contexts are disjoint.
 For example, the timeline's clip snapping and the preview's grid can share
 a key. A command active in both panels conflicts with either. Application
-and system shortcuts claim their keys across all contexts. Adding a key,
-restoring defaults and importing a file apply the same check.
+and system shortcuts claim their keys across all contexts. Adding a key and
+restoring defaults apply this check.
+
+Importing a file replaces the whole configuration. Its keys win over the
+defaults of actions it does not mention, which are left without that key. It
+cannot change actions the panel does not list. A file that assigns one key to
+two overlapping actions is refused.
 
 Application shortcuts work in the editor and in the Performance Monitor.
 A focused control can consume an event, and open dialogs and menus keep

@@ -21,13 +21,13 @@ test('keyboard settings allow disjoint contexts only and find every owner of a c
       await add(id, 'F3')
       await expect(row(id).locator('.keybindings-chip-label')).toHaveText('F3')
     }
-    for (const id of ['previewZoomOut', 'editCrop', 'openProject', 'stopScreenRecording']) {
+    for (const id of ['previewZoomOut', 'editCrop', 'createCheckpoint', 'stopScreenRecording']) {
       await add(id, 'F3')
       await expect(row(id).locator('.kbd-capture-conflict')).toBeVisible()
       await page.keyboard.press('Escape')
     }
-    await add('openProject', mod + '+0')
-    await expect(row('openProject').locator('.kbd-capture-conflict')).toContainText('Fit timeline')
+    await add('createCheckpoint', mod + '+0')
+    await expect(row('createCheckpoint').locator('.kbd-capture-conflict')).toContainText('Fit timeline')
     await page.keyboard.press('Escape')
     await panel.getByRole('button', { name: 'Find by key' }).click()
     await page.keyboard.press('F3')
@@ -69,6 +69,19 @@ test('bindings survive export, reset, a rejected import and restart', async () =
     await expect(page.locator('.settings-panel')).toBeHidden()
     await page.keyboard.press(mod + '+,')
     await expect(page.locator('.settings-panel')).toBeHidden()
+  } finally { await app.close() }
+})
+
+test('one key switches to the agent view and back', async () => {
+  const { app, page } = await launchApp()
+  try {
+    await newProject(page, { parentFolder: tmpDir('weftcut-agent-view-key-'), name: 'agent-view', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
+    await invokeCmd(page, 'keybindings_set', { action: 'toggleAgentMode', keys: ['F6'] })
+    const agentView = page.locator('.agent-titlebar')
+    await page.keyboard.press('F6')
+    await expect(agentView).toBeVisible()
+    await page.keyboard.press('F6')
+    await expect(agentView).toBeHidden()
   } finally { await app.close() }
 })
 

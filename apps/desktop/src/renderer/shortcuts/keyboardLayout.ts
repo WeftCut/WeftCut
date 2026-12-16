@@ -1,5 +1,5 @@
 import { parseChord, type ParsedBinding } from "../../shared/chords";
-import { ACTION_DEFS, ACTION_IDS, type ActionId } from "./defs";
+import { ACTION_IDS, type ActionId } from "./defs";
 import type { EffectiveBindings } from "../../shared/shortcutPolicy";
 
 export type ModifierKey = "ctrl" | "meta" | "shift" | "alt";
@@ -252,9 +252,7 @@ export function resolveEventKeycap(lookup: KeyboardLookup, e: Pick<KeyboardEvent
   return lookup.byNormalizedKey.get(key.toLowerCase()) ?? null;
 }
 
-/// Flatten all currently-bound editor shortcuts (excluding widget-local editor
-/// controls like inline text submit or color picker overlay keys so the main
-/// keyboard map only illuminates shortcuts usable while editing).
+/// Flatten every bound action into one entry per chord.
 export function collectBoundEntries(
   effective: EffectiveBindings,
   mac: boolean,
@@ -262,7 +260,6 @@ export function collectBoundEntries(
 ): BoundEntry[] {
   const entries: BoundEntry[] = [];
   for (const actionId of ACTION_IDS) {
-    if (ACTION_DEFS[actionId].widget) continue;
     for (const chord of effective[actionId]) {
       try {
         const parsed = parseChord(chord, mac);

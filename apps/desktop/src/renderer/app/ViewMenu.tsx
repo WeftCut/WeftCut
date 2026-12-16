@@ -234,7 +234,7 @@ export function ViewMenu({
           swapped out for AgentMode, so exit stays on AgentMode's "Exit to
           editor" button. */}
       <CommandItem
-        commandId="enterAgentMode"
+        commandId="toggleAgentMode"
         label={t("view.enter_agent_mode", { defaultValue: "Enter Agent Mode" })}
       />
     </Menu>

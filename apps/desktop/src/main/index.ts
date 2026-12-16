@@ -2435,7 +2435,7 @@ void app.whenReady().then(async () => {
       const input = payload as { id?: ActionId; chord?: string } | undefined
       if (typeof input?.id !== 'string' || !Object.hasOwn(ACTION_DEFS, input.id) || typeof input.chord !== 'string') return
       const def = ACTION_DEFS[input.id]
-      if (!def.scope && !def.widget && !def.system) emitToRenderer(event, input)
+      if (!def.scope && !def.system) emitToRenderer(event, input)
       return
     }
     if (event === 'keybindings:changed' || event === 'screenRecording:shortcut' || event === 'menu:action') return

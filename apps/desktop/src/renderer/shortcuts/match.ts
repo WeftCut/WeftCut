@@ -200,3 +200,18 @@ export function isInTransientWidget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return target.closest(TRANSIENT_WIDGET_SELECTOR) !== null;
 }
+
+/// Matches a key a focused control answers itself, outside the catalogue. Such
+/// a key is in force only while that control has the keyboard, so it is neither
+/// rebindable nor listed, and the control names it where it applies.
+export function localKey(...bindings: string[]): (e: KeyboardEvent) => boolean {
+  const parsed = bindings.map(parseBinding);
+  return (e) => !e.defaultPrevented && !e.repeat && !isCompositionKey(e) &&
+    parsed.some((key) => matchEvent(key, e));
+}
+
+/// Finishes what a multi-line text field holds, where Enter is a line break.
+export const isSubmitKey = localKey("Ctrl+Enter", "Cmd+Enter");
+
+/// How `isSubmitKey` is named to the user.
+export const submitKeyLabel = (): string => resolveAccelerator("Mod+Enter");

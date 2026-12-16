@@ -390,6 +390,9 @@ export function buildAppCommands(
     // Until the first read lands, which of its two actions it is is unknown.
     projectTrust: () => useProjectTrust.getState().summary !== null,
     recordScreen: screenRecordingToggleEnabled,
+    // The agent view has no export panel, so an export holds the way in but
+    // never the way back.
+    toggleAgentMode: () => !flags.exportLocked || useAgentActivity.getState().mode === "agent",
   };
 
   // Labels that follow state, live-read for `clearRange`'s reason; the store

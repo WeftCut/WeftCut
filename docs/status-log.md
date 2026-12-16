@@ -350,7 +350,7 @@ is reinstalled), so a notice that went away and came back is new.
   `details` JSON and `op_id`. Ops collapse to one row with a counter; progress ops
   show an inline bar. `role="log"`. Not virtualized (1000 rows render fine).
 - Footer: `showing N / M` and the logs folder path.
-- Keys: `toggleLog` `Mod+\``, `focusLogSearch` `Mod+Shift+\``. Escape in search
+- Key: `toggleLog` `Mod+\``. Escape in search
   clears the query, then collapses; elsewhere in the console it collapses.
 
 ### Refusals

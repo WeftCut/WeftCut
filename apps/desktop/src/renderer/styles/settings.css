@@ -831,19 +831,6 @@
   line-height: 1.35;
 }
 
-.keybindings-widget-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 calc(5 * var(--ui-px));
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-control);
-  background: var(--surface-raised);
-  color: var(--muted-foreground);
-  font-size: var(--font-size-micro);
-  line-height: 1.5;
-  white-space: nowrap;
-}
-
 /* The dispatch rule under an action's label. */
 .keybindings-hint {
   margin-top: calc(2 * var(--ui-px));

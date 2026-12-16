@@ -19,6 +19,7 @@ import { useProjectStore } from "../state/projectStore";
 import { useAppSettingsStore } from "../settings/appSettingsStore";
 import { clearLayerSelection, setLayerSelection } from "../state/selectionStore";
 import { setTool } from "../state/toolStore";
+import { useAgentActivity } from "../agent/activityStore";
 import { endCrop, useCropEditingStore } from '../state/cropEditingStore';
 import { useCompositionAnchorStore } from '../state/compositionAnchorStore';
 import en from "../i18n/locales/en-US";
@@ -37,7 +38,7 @@ const handlers: HandlerMap = {
   copySelected: noop, pasteAtPlayhead: noop,
   splitAtPlayhead: noop, deleteStartToPlayhead: noop, deleteEndFromPlayhead: noop,
   importMedia: noop, export: noop,
-  selectTool: noop, toggleBladeMode: noop, selectTextTool: noop, selectHandTool: noop, toggleLog: noop, focusLogSearch: noop,
+  selectTool: noop, toggleBladeMode: noop, selectTextTool: noop, selectHandTool: noop, toggleLog: noop,
   toggleDisplayMode: noop,
   seekFrameBack: noop, seekFrameForward: noop, seekSecondBack: noop,
   seekSecondForward: noop, seekPrevEdit: noop, seekNextEdit: noop,
@@ -48,7 +49,7 @@ const handlers: HandlerMap = {
 const menu = {
   addColorLayer: noop, addTextLayer: noop,
   openMotifPicker: noop,
-  openAgentPanel: noop, enterAgentMode: noop,
+  openAgentPanel: noop, toggleAgentMode: noop,
   createCheckpoint: noop,
   moveToNewTrack: noop,
   toggleMarkersVisible: noop,
@@ -92,12 +93,23 @@ describe("buildAppCommands", () => {
       "addTextLayer",
       "openMotifPicker",
       "openAgentPanel",
-      "enterAgentMode",
+      "toggleAgentMode",
       "createCheckpoint",
       "moveToNewTrack",
       "toggleMarkersVisible",
     ]) {
       expect(ids).toContain(id);
+    }
+  });
+
+  it("holds the way into the agent view during an export, never the way back", () => {
+    const toggle = buildAppCommands(handlers, menu, { ...flags, exportLocked: true }).find((d) => d.id === "toggleAgentMode")!;
+    expect(toggle.enabled!()).toBe(false);
+    useAgentActivity.setState({ mode: "agent" });
+    try {
+      expect(toggle.enabled!()).toBe(true);
+    } finally {
+      useAgentActivity.setState({ mode: "editor" });
     }
   });
 
