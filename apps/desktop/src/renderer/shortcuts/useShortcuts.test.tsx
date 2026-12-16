@@ -553,6 +553,31 @@ describe("window routing", () => {
     expect(toggleTailSnap).toHaveBeenCalledOnce();
   });
 
+  it("zooms the picture while the preview has focus and the timeline everywhere else", () => {
+    const zoomTimelineIn = vi.fn(), previewZoomIn = vi.fn();
+    const counts = () => [zoomTimelineIn.mock.calls.length, previewZoomIn.mock.calls.length];
+    const handlers = { zoomTimelineIn, previewZoomIn };
+    const { rerender } = render(<Harness handlers={handlers} />);
+    for (const region of ["timeline", "attribute", null] as const) {
+      setActiveRegion(region);
+      dispatchBinding(document.body, "Mod+=");
+    }
+    expect(counts()).toEqual([3, 0]);
+    setActiveRegion("preview");
+    dispatchBinding(document.body, "Mod+=");
+    expect(counts()).toEqual([3, 1]);
+
+    // Moved to another key, the picture's zoom leaves this one to the timeline.
+    rerender(<Harness handlers={handlers} overrides={{ previewZoomIn: ["F3"] }} />);
+    dispatchBinding(document.body, "Mod+=");
+    expect(counts()).toEqual([4, 1]);
+
+    // At the picture's last stop the key does not start zooming the timeline.
+    rerender(<Harness handlers={{ zoomTimelineIn }} />);
+    dispatchBinding(document.body, "Mod+=");
+    expect(counts()).toEqual([4, 1]);
+  });
+
   it("blocks capture and bubble shortcuts until the last modal unmounts, even with focus outside", () => {
     const togglePlay = vi.fn(), zoomTimelineIn = vi.fn();
     render(<Harness handlers={{ togglePlay, zoomTimelineIn }} />);

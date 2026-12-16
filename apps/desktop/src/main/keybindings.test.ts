@@ -157,6 +157,16 @@ describe('shortcut ownership', () => {
     expect(s.get().nudgeBack).toEqual(['Alt+ArrowLeft'])
   })
 
+  it('lets timeline zoom share keys with the preview zoom it yields to, and with nothing else', () => {
+    const s = store()
+    s.set('previewZoomIn', ['F3'])
+    s.set('zoomTimelineIn', ['F3'])
+    expect(s.get()).toEqual({ previewZoomIn: ['F3'], zoomTimelineIn: ['F3'] })
+    for (const id of ['zoomTimelineOut', 'previewZoomOut', 'togglePreviewSnap']) {
+      expect(() => s.set(id, ['F3']), id).toThrow(/conflicts/)
+    }
+  })
+
   it.each([
     { save: ['Mod+A'], selectAll: ['Mod+A'] },
     { toggleLinkSelected: ['Mod+Alt+R'], stopScreenRecording: ['Mod+Alt+R'] },

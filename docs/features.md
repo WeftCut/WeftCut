@@ -883,8 +883,9 @@ trim), then its border, becoming a sliver without keyframe diamonds. Tiers:
 
 The timeline accepts `=` and `-` as well as `Mod+=`, `Mod++` and `Mod+-`.
 `Mod+0` fits the entire focused timeline and returns to its start. These
-application commands work across panels and yield to text fields. The preview
-has its own fit command, `Z`.
+commands work from any panel and yield to text fields. While the preview has
+focus, the zoom keys step the picture's zoom instead. The preview has its own
+fit command, `Z`.
 
 ## Keyboard shortcuts
 
@@ -896,15 +897,16 @@ that live in the menus take no key and are not listed.
 An action belongs to a panel when its key can mean something else in another
 one, so one key can serve both: the timeline's clip snapping and the preview's
 snapping can share a key, and the panel with focus decides. Those are snapping,
-preview zoom, the nudges, and the selection keys (select all, copy, paste,
+preview zoom, the nudges, and the selection keys (select all, copy, paste and
 delete), which answer in the timeline and the preview. Every other action works
 in any panel: splitting, grouping, fitting a clip and the safe areas need no
 click on the timeline first.
 
 Two commands may share a key only when their focus contexts are disjoint. A
 command active in both panels conflicts with either. Application and system
-shortcuts claim their keys across all contexts. Adding a key and restoring
-defaults apply this check.
+shortcuts claim their keys across all contexts; only the timeline zoom, which
+gives way to the preview's, may share its keys with it. Adding a key and
+restoring defaults apply this check.
 
 In a text field, keys that type nothing (chords and function keys) still run
 view and application commands; commands that edit clips wait until the field is
@@ -960,7 +962,8 @@ returns to Fit, recentred.
 The toolbar zoom readout is a menu: `Fit`, 25, 50, 75, 100, 150, 200, 300, 400 %.
 A percentage is composition pixels per device pixel; `Fit` is a mode that
 re-fits on resize. The wheel moves continuously beyond both ends, snapping to a
-stop when close. *Zoom in/out preview* step the stops from the palette.
+stop when close. *Zoom in/out preview* step the stops, from the palette or with
+the timeline's zoom keys while the preview has focus.
 
 The Hand tool (`H`, beside Selection) pans by dragging for pointers without a
 middle button; `Esc` or `V` returns to Selection. Both pan paths bound each axis

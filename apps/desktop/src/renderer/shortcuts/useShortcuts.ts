@@ -67,7 +67,8 @@ function resolveEntries(overrides: OverrideMap): ResolvedEntry[] {
       }
     }
   }
-  return out;
+  // A focused Panel's own action comes before the global one that yields to it.
+  return out.sort((a, b) => Number(b.scope !== null) - Number(a.scope !== null));
 }
 
 interface UseShortcutsOptions {

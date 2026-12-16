@@ -136,6 +136,10 @@ interface ActionDef {
   /// region is not in its list, `null` (app chrome, a dialog, the startup
   /// screen) included.
   scope?: readonly PanelKind[];
+  /// For a global action: its counterpart in one Panel. Where that Panel has
+  /// focus and both hold the same key, the counterpart runs; so the two may
+  /// share keys, which a global action otherwise never does.
+  yieldsTo?: ActionId;
 }
 
 const TIMELINE: readonly PanelKind[] = ["timeline"];
@@ -244,10 +248,11 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   // doubling, anchored on the playhead (`timeline/zoom.ts`) — the wheel gesture
   // anchors the cursor, and a key press has no pointer to anchor.
   //
-  // Zoom the last focused timeline even when the preview has focus.
+  // Global: they zoom the last focused timeline from any Panel but the preview,
+  // where the same keys zoom the picture.
   zoomTimelineFit: { defaultKeys: ["Mod+0"], labelKey: "actions.zoom_timeline_fit", fireWhenEditing: false },
-  zoomTimelineIn:  { defaultKeys: ["=", "Mod+=", "Mod+Shift++", "Mod++"], fireWhenEditing: false, labelKey: "actions.zoom_timeline_in" },
-  zoomTimelineOut: { defaultKeys: ["-", "Mod+-"], fireWhenEditing: false, labelKey: "actions.zoom_timeline_out" },
+  zoomTimelineIn:  { defaultKeys: ["=", "Mod+=", "Mod+Shift++", "Mod++"], fireWhenEditing: false, yieldsTo: "previewZoomIn", labelKey: "actions.zoom_timeline_in" },
+  zoomTimelineOut: { defaultKeys: ["-", "Mod+-"], fireWhenEditing: false, yieldsTo: "previewZoomOut", labelKey: "actions.zoom_timeline_out" },
   // The preview's one key: back to Fit, recentred — Resolve's `Z` on its
   // viewer, and the one preview-zoom operation worth a key, since every other
   // scale is a wheel notch away and the readout menu names the rest. Zoom
@@ -409,8 +414,8 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   setPlaybackResolutionHalf: { defaultKeys: [], labelKey: "actions.playback_resolution_half" },
   setPlaybackResolutionQuarter: { defaultKeys: [], labelKey: "actions.playback_resolution_quarter" },
   cyclePlaybackResolution: { defaultKeys: [], labelKey: "actions.playback_resolution_cycle" },
-  previewZoomIn: { defaultKeys: [], labelKey: "actions.preview_zoom_in", scope: PREVIEW },
-  previewZoomOut: { defaultKeys: [], labelKey: "actions.preview_zoom_out", scope: PREVIEW },
+  previewZoomIn: { defaultKeys: ["=", "Mod+=", "Mod+Shift++", "Mod++"], labelKey: "actions.preview_zoom_in", scope: PREVIEW, fireWhenEditing: false },
+  previewZoomOut: { defaultKeys: ["-", "Mod+-"], labelKey: "actions.preview_zoom_out", scope: PREVIEW, fireWhenEditing: false },
   stopScreenRecording: { defaultKeys: ["Mod+Alt+R"], labelKey: "keybindings.stop_recording", system: true },
 };
 

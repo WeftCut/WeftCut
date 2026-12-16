@@ -59,7 +59,9 @@ keystroke).
   timeline, and a global edit would change clips the user cannot see.
 - A chord can serve several commands only when the commands have disjoint
   focus contexts. The active Panel then identifies a single owner.
-  Application and system shortcuts overlap every context.
+  Application and system shortcuts overlap every context. The exception is
+  declared: a global action names its counterpart in one Panel (`yieldsTo`),
+  and there the counterpart runs. Timeline zoom yields to the preview's zoom.
 - A key in force only while one control has the keyboard (`Ctrl+Enter` in a
   text field, `S` while picking a colour) is that control's own
   (`localKey` in `shortcuts/match.ts`), outside `ACTION_DEFS`: it cannot be

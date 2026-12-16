@@ -17,7 +17,7 @@ test('keyboard settings allow disjoint contexts only and find every owner of a c
       await expect(row(id).locator('.kbd-capture')).toBeFocused()
       await page.keyboard.press(key)
     }
-    for (const id of ['toggleTailSnap', 'previewZoomIn']) {
+    for (const id of ['toggleTailSnap', 'togglePreviewSnap']) {
       await add(id, 'F3')
       await expect(row(id).locator('.keybindings-chip-label')).toHaveText('F3')
     }
@@ -33,8 +33,8 @@ test('keyboard settings allow disjoint contexts only and find every owner of a c
     await page.keyboard.press('F3')
     await expect(panel.locator('[data-action]')).toHaveCount(2)
     await expect(row('toggleTailSnap')).toBeVisible()
-    await expect(row('previewZoomIn')).toBeVisible()
-    expect(await invokeCmd(page, 'keybindings_get')).toEqual({ toggleTailSnap: ['F3'], previewZoomIn: ['F3'] })
+    await expect(row('togglePreviewSnap')).toBeVisible()
+    expect(await invokeCmd(page, 'keybindings_get')).toEqual({ toggleTailSnap: ['F3'], togglePreviewSnap: ['F3'] })
     await page.screenshot({ path: info.outputPath('owners.png'), animations: 'disabled' })
   } finally { await app.close() }
 })
@@ -87,7 +87,7 @@ test('one key switches to the agent view and back', async () => {
   } finally { await app.close() }
 })
 
-test('timeline zoom and fit leave page scale alone and respect the settings dialog', async () => {
+test('the zoom keys follow the focused panel, leave page scale alone and respect the settings dialog', async () => {
   const { app, page } = await launchApp()
   try {
     await page.waitForSelector('.startup-titlebar')
@@ -119,6 +119,23 @@ test('timeline zoom and fit leave page scale alone and respect the settings dial
     expect(await width()).toBe(enlarged)
     await page.keyboard.press(mod + '+0')
     await expect.poll(width).toBe(fit)
+
+    // In the preview the same keys zoom the picture, and the timeline keeps its scale.
+    await invokeCmd(page, 'add_color_layer', { tStartUs: 0, durationUs: 2_000_000 })
+    const preview = page.locator('[data-focus-region="preview"]')
+    const readout = page.locator('.preview-zoom-select')
+    await expect(readout).toBeVisible()
+    const fitted = await readout.textContent()
+    await preview.focus()
+    const beforePicture = await width()
+    await page.keyboard.press(mod + '+=')
+    await expect(readout).not.toHaveText(fitted!)
+    expect(await width()).toBe(beforePicture)
+    await page.locator('[data-focus-region="timeline"]').first().focus()
+    const zoomed = await readout.textContent()
+    await page.keyboard.press(mod + '+=')
+    await expect.poll(width).toBeGreaterThan(beforePicture)
+    expect(await readout.textContent()).toBe(zoomed)
     expect(await pageZoom()).toBe(initialScale)
   } finally { await app.close() }
 })
