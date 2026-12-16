@@ -2738,6 +2738,7 @@ const enUS = {
     blue: "Blue",
     saturation: "Saturation",
     lightness: "Lightness",
+    opacity: "Opacity",
     hint_cancel: "Esc — cancel",
     hint_screen: "{{keys}} — pick from screen",
     screen_hint: "Frozen screen · Click or Enter to pick · Arrow keys to adjust · Esc to cancel",

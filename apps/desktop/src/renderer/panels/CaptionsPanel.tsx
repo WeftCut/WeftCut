@@ -254,11 +254,11 @@ export function CaptionPanel({ onMutated, selectedLayerId, onActivateCue }: Capt
               value={rgbaToHex(seedColor)}
               ariaLabel={t("property_panel.color")}
               onPreview={(hex) =>
-                setColorOverride(cues.map((cue) => cue.layer.id), "color", hex === null ? null : hexToRgba(hex, seedColor.a))
+                setColorOverride(cues.map((cue) => cue.layer.id), "color", hex === null ? null : hexToRgba(hex))
               }
               onCommit={(hex) =>
                 tryMutate(
-                  () => restyleCaptions({ color: hexToRgba(hex, seedColor.a) }).then(onMutated),
+                  () => restyleCaptions({ color: hexToRgba(hex) }).then(onMutated),
                   "Restyle captions",
                 )
               }

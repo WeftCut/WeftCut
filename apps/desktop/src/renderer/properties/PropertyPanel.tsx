@@ -700,10 +700,8 @@ function InspectorColorField({
         key={layerId}
         value={rgbaToHex(shown)}
         ariaLabel={label}
-        // The picker edits RGB only, so alpha rides through from what is on
-        // screen rather than being reset to opaque on every pick.
-        onPreview={(hex) => setColorOverride([layerId], "color", hex === null ? null : hexToRgba(hex, shown.a))}
-        onCommit={(hex) => commitColor(hexToRgba(hex, shown.a))}
+        onPreview={(hex) => setColorOverride([layerId], "color", hex === null ? null : hexToRgba(hex))}
+        onCommit={(hex) => commitColor(hexToRgba(hex))}
       />
     </AnimatableField>
   );
@@ -1069,9 +1067,8 @@ function TextFields({
               key={layer.id}
               value={rgbaToHex(outlineColor)}
               ariaLabel={t("property_panel.outline_color")}
-              // The picker edits the RGB triplet; the stored alpha rides along.
-              onPreview={(hex) => setColorOverride([layer.id], "outline", hex === null ? null : hexToRgba(hex, outlineColor.a))}
-              onCommit={(hex) => commit({ kind: "Text", outline_color: hexToRgba(hex, outlineColor.a) })}
+              onPreview={(hex) => setColorOverride([layer.id], "outline", hex === null ? null : hexToRgba(hex))}
+              onCommit={(hex) => commit({ kind: "Text", outline_color: hexToRgba(hex) })}
             />
           </Field>
         )}

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
@@ -189,6 +189,60 @@ describe("AppColorField", () => {
     expect(onPreview).toHaveBeenLastCalledWith("#008000");
   });
 
+  describe("opacity", () => {
+    const typeInto = (name: string, value: string) =>
+      fireEvent.change(screen.getByRole("textbox", { name: `colorpick.${name}` }), { target: { value } });
+
+    it("changes the alpha alone, and writes an opaque colour without one", () => {
+      render(<Panel />);
+      fireEvent.click(swatch());
+      typeInto("opacity", "50");
+      expect(onPreview).toHaveBeenLastCalledWith("#40000080");
+      expect((screen.getByRole("textbox", { name: "colorpick.hex" }) as HTMLInputElement).value).toBe("#400000");
+      typeInto("opacity", "100");
+      expect(onPreview).toHaveBeenLastCalledWith("#400000");
+    });
+
+    it("keeps the alpha while the colour changes, through every digit of a typed hex", () => {
+      render(<Panel value="#400000cc" />);
+      fireEvent.click(swatch());
+      typeInto("red", "255");
+      expect(onPreview).toHaveBeenLastCalledWith("#ff0000cc");
+      for (const text of ["#1", "#11", "#112", "#1122", "#11223", "#112233"]) typeInto("hex", text);
+      expect(onPreview).toHaveBeenLastCalledWith("#112233cc");
+    });
+
+    it("takes the alpha of an eight-digit hex", () => {
+      render(<Panel />);
+      pickColors(swatch(), "#11223344");
+      expect(onCommit).toHaveBeenCalledExactlyOnceWith("#11223344");
+    });
+
+    it("shows a colour picked over a fully transparent one, but not for a hue alone", () => {
+      render(<Panel value="#00000000" />);
+      fireEvent.click(swatch());
+      typeInto("hue", "120");
+      expect(onPreview).not.toHaveBeenCalled();
+      typeInto("green", "255");
+      expect(onPreview).toHaveBeenLastCalledWith("#00ff00");
+    });
+
+    it("keeps the alpha under an eyedropper pick", async () => {
+      render(<Panel value="#400000cc" />);
+      fireEvent.click(screen.getByLabelText("colorpick.pick"));
+      await waitFor(() => expect(onCommit).toHaveBeenCalledExactlyOnceWith("#00ff00cc"));
+    });
+
+    it("is not offered, nor taken from a typed hex, where the store has no alpha", () => {
+      render(<Panel opaque />);
+      fireEvent.click(swatch());
+      expect(screen.queryByRole("slider", { name: "colorpick.opacity" })).toBeNull();
+      expect(screen.queryByRole("textbox", { name: "colorpick.opacity" })).toBeNull();
+      typeInto("hex", "#11223344");
+      expect(onPreview).toHaveBeenLastCalledWith("#112233");
+    });
+  });
+
   it("disables both the swatch and the eyedropper", () => {
     render(<Panel disabled />);
     expect((swatch() as HTMLButtonElement).disabled).toBe(true);
@@ -217,7 +271,7 @@ describe("AppColorField", () => {
       return { hex: "#00ff00", source: "composition" };
     });
     const open = dragColors(swatch(), "#220000");
-    fireEvent.click(open.querySelector("button")!);
+    fireEvent.click(within(open).getByLabelText("colorpick.pick"));
     await waitFor(() => expect(onCommit).toHaveBeenCalled());
     expect(onCommit.mock.calls).toEqual([["#00ff00"]]);
   });

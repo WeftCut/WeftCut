@@ -389,6 +389,18 @@
   flex: 1;
   border-radius: 2px;
 }
+/* A translucent colour lies over a checkerboard. The colour comes in as `color`;
+ * an opaque one covers the pattern. */
+.app-color-swatch-fill,
+.app-color-opacity .app-slider-track {
+  --color-from: currentColor;
+  background:
+    linear-gradient(to right, var(--color-from), currentColor),
+    repeating-conic-gradient(#fff 0 25%, #999 0 50%) 0 0 / calc(8 * var(--ui-px)) calc(8 * var(--ui-px));
+}
+.app-color-opacity .app-slider-track {
+  --color-from: transparent;
+}
 
 /* Dot modifier — for a dense list row that READS the colour down a column
  * rather than aiming at it (the Marker Panel). The default 32x22 slab spends a
@@ -431,7 +443,7 @@
   touch-action: none;
 }
 .app-color-area-thumb,
-.app-color-hue .app-slider-thumb {
+.app-color-bar .app-slider-thumb {
   width: calc(12 * var(--ui-px));
   height: calc(12 * var(--ui-px));
   border: 2px solid #fff;
@@ -445,21 +457,23 @@
   pointer-events: none;
 }
 .app-color-area:focus-visible .app-color-area-thumb,
-.app-color-hue .app-slider-thumb:has(:focus-visible) {
+.app-color-bar .app-slider-thumb:has(:focus-visible) {
   box-shadow: var(--focus-ring);
 }
-.app-color-hue {
+.app-color-bar {
   flex: none;
 }
-.app-color-hue .app-slider-track {
+.app-color-bar .app-slider-track {
   height: calc(8 * var(--ui-px));
-  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
   border-radius: 999px;
 }
-.app-color-hue .app-slider-indicator {
+.app-color-hue .app-slider-track {
+  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+.app-color-bar .app-slider-indicator {
   background: none;
 }
-.app-color-hue .app-slider-thumb {
+.app-color-bar .app-slider-thumb {
   background: transparent;
 }
 .app-color-picker-row {
@@ -476,8 +490,16 @@
   font-size: var(--font-size-caption);
   color: var(--muted-foreground);
 }
+/* Beside the hex box the opacity takes one column's worth and the hex the rest. */
+.app-color-picker-row > .app-input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.app-color-picker-row > .app-input ~ .app-color-channel {
+  flex: 0 0 calc(56 * var(--ui-px));
+}
 /* Three digits fill the box; arrow keys still step. */
-.app-color-channel .app-number-steppers {
+.app-color-channel .app-number-group .app-number-steppers {
   display: none;
 }
 

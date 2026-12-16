@@ -52,10 +52,6 @@ import { AppIcon } from "@/components/AppIcon";
 /// it cannot collide with one: compositions are uuids.
 const HIBERNATING_SECTION = "hibernating";
 
-/// Marker colour is opaque here by construction: the wire carries the colour as
-/// `#rrggbb` (`markerColorHint`), so a swatch edit has no alpha to preserve.
-const OPAQUE = 255;
-
 /// One row's marker plus the composition it belongs to — the rate its timecode
 /// is read at, and the timeline an activation has to open first.
 interface PanelMarker {
@@ -229,8 +225,10 @@ function MarkerColorField({ marker }: { marker: MarkerSummary }) {
       // down a column, not aimed at.
       className="app-color-swatch--dot"
       withEyeDropper={false}
+      // The wire carries a marker's colour as `#rrggbb` (`markerColorHint`).
+      opaque
       onCommit={(hex) =>
-        tryMutate(() => setMarkerColor(marker.id, hexToRgba(hex, OPAQUE)), "update_marker")
+        tryMutate(() => setMarkerColor(marker.id, hexToRgba(hex)), "update_marker")
       }
     />
   );

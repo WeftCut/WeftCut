@@ -4,9 +4,8 @@
 // commits out. Pins the panel-side commit contract — every field edit lands as
 // ONE `updateLayerParams` patch carrying ONLY the changed key (the state
 // actor's key-wise props merge depends on that), string/number commit on
-// blur/Enter, enum commits immediately, color once its picker closes. Also pins the
-// panel's 7-char color truncation: an 8-digit prop value displays and commits
-// without its alpha byte.
+// blur/Enter, enum commits immediately, color once its picker closes, with
+// the alpha its value had.
 //
 // Field queries use case-insensitive `.`-separator patterns (e.g. /^bg.color$/i)
 // so they match the label whether it renders as the raw prop key or its
@@ -324,30 +323,26 @@ describe("MotifFields commit contract", () => {
     expect(updateLayerParams).toHaveBeenCalledTimes(2);
   });
 
-  it("shows an 8-digit color truncated to 7 chars and commits the alpha-less pick once", () => {
+  it("previews a translucent color through the drag and commits it once, alpha kept", () => {
     const section = renderMotifPanel();
     const swatch = within(section).getByLabelText(/^bg.color$/i);
-    // Display truncation: the stored "#11223344" loses its alpha byte in the
-    // swatch (the picker edits an RGB triplet).
-    expect(swatchHex(swatch)).toBe("#112233");
+    expect(swatchHex(swatch)).toBe("#11223344");
     // The drag previews through the overlay; closing the picker is the ONE
-    // commit, carrying the LAST value, alpha gone (pinned tradeoff: a panel
-    // color edit drops any trailing alpha the default carried).
+    // commit, carrying the LAST value.
     const picker = dragColors(swatch, "#ff0000", "#00ff00");
-    expect(motifPreviewProps("layer-m1")).toEqual({ bg_color: "#ff0000" });
+    expect(motifPreviewProps("layer-m1")).toEqual({ bg_color: "#ff000044" });
     expect(updateLayerParams).not.toHaveBeenCalled();
     fireEvent.keyDown(picker, { key: "Enter" });
     expect(updateLayerParams).toHaveBeenCalledExactlyOnceWith("layer-m1", {
       kind: "Motif",
-      props: { bg_color: "#00ff00" },
+      props: { bg_color: "#00ff0044" },
     });
   });
 
   it("falls back to the spec default in the swatch when the prop value is missing", () => {
     const section = renderMotifPanel(TEST_MANIFEST.id, { ...DEFAULT_PROPS, bg_color: undefined });
     const swatch = within(section).getByLabelText(/^bg.color$/i);
-    // The 8-digit schema default "#00000000" truncates the same way.
-    expect(swatchHex(swatch)).toBe("#000000");
+    expect(swatchHex(swatch)).toBe("#00000000");
   });
 });
 

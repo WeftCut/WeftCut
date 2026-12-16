@@ -1,5 +1,5 @@
-// The colour picker's surface: saturation × brightness area, hue bar, and the
-// same colour as hex, RGB and HSL numbers.
+// The colour picker's surface: saturation × brightness area, hue and opacity
+// bars, and the same colour as hex, RGB and HSL numbers.
 // Stateless about the edit itself — `AppColorField` owns the draft, the commit
 // and the popover around it.
 
@@ -8,7 +8,19 @@ import { useTranslation } from "react-i18next";
 import { AppInput } from "@/components/AppInput";
 import { AppNumberField } from "@/components/AppNumberField";
 import { AppSlider } from "@/components/AppSlider";
-import { hexToHsv, hslToHsv, hsvToHex, hsvToHsl, normalizeHex, type Hsl, type Hsv } from "../lib/hsv";
+import {
+  alphaOf,
+  hexToHsv,
+  hslToHsv,
+  hsvToHex,
+  hsvToHsl,
+  normalizeHex,
+  recolor,
+  rgbOf,
+  withAlpha,
+  type Hsl,
+  type Hsv,
+} from "../lib/hsv";
 
 const STEP = 0.01;
 const STEP_FAR = 0.1;
@@ -24,11 +36,13 @@ const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 
 export function ColorPicker({
   value,
+  opaque,
   onChange,
   actions,
 }: {
-  /// `#rrggbb`.
+  /// `#rrggbb`, or `#rrggbbaa` where it is not opaque.
   value: string;
+  opaque: boolean;
   onChange: (hex: string) => void;
   /// Controls that share the hex field's row.
   actions?: ReactNode;
@@ -39,48 +53,75 @@ export function ColorPicker({
   // same reason: typing H, S, then L from black must not lose the S. They yield
   // as soon as `value` is a colour they do not name.
   const [held, setHeld] = useState(() => axesOf(hexToHsv(value)));
-  const { hsv, hsl } = hsvToHex(held.hsv) === value ? held : axesOf(hexToHsv(value, held.hsv));
+  const color = rgbOf(value);
+  const { hsv, hsl } = hsvToHex(held.hsv) === color ? held : axesOf(hexToHsv(color, held.hsv));
+  const opacity = Math.round((alphaOf(value) / 255) * 100);
   const rgb = [1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16));
-  /// What is typed, while it is not yet what `value` says.
+  /// What is typed, while the field has not left it yet.
   const [text, setText] = useState<string | null>(null);
 
+  /// A hue alone does not change a black, so it must not reveal a transparent one.
+  const recolorTo = (rgb: string) => {
+    if (rgb !== color) onChange(recolor(value, rgb));
+  };
+  const setOpacity = (percent: number) =>
+    onChange(withAlpha(value, Math.round((percent / 100) * 255)));
   const take = (next: { hsv: Hsv; hsl: Hsl }) => {
     setHeld(next);
     setText(null);
-    onChange(hsvToHex(next.hsv));
+    recolorTo(hsvToHex(next.hsv));
   };
   const takeHsv = (next: Hsv) => take(axesOf(next));
   const takeHsl = (next: Hsl) => take({ hsv: hslToHsv(next), hsl: next });
   const takeRgb = (channel: number, n: number) => {
     const bytes = rgb.map((c, i) => (i === channel ? Math.round(n) : c));
-    onChange(`#${bytes.map((c) => c.toString(16).padStart(2, "0")).join("")}`);
+    recolorTo(`#${bytes.map((c) => c.toString(16).padStart(2, "0")).join("")}`);
   };
 
   return (
     <div className="app-color-picker">
-      <SaturationArea hsv={hsv} color={value} onChange={takeHsv} />
+      <SaturationArea hsv={hsv} color={color} onChange={takeHsv} />
       <AppSlider
-        className="app-color-hue"
+        className="app-color-bar app-color-hue"
         min={0}
         max={360}
         value={Math.round(hsv.h)}
         ariaLabel={t("colorpick.hue")}
         onValueChange={(h) => takeHsv({ ...hsv, h })}
       />
+      {!opaque && (
+        <div className="app-color-opacity" style={{ color }}>
+          <AppSlider
+            className="app-color-bar"
+            min={0}
+            max={100}
+            value={opacity}
+            ariaLabel={t("colorpick.opacity")}
+            getAriaValueText={(n) => `${n}%`}
+            onValueChange={setOpacity}
+          />
+        </div>
+      )}
       <div className="app-color-picker-row">
         <AppInput
           mono
-          value={text ?? value}
+          value={text ?? color}
           ariaLabel={t("colorpick.hex")}
           spellCheck={false}
           onFocus={(e) => e.currentTarget.select()}
           onValueChange={(raw) => {
             setText(raw);
             const hex = normalizeHex(raw);
-            if (hex && hex !== value) onChange(hex);
+            const digits = raw.trim().replace("#", "").length;
+            // Four digits are skipped: `#rgba` is a step on the way to six, and
+            // would leave its alpha behind.
+            if (!hex || digits === 4) return;
+            if (digits === 8 && !opaque) onChange(hex);
+            else recolorTo(rgbOf(hex));
           }}
           onBlur={() => setText(null)}
         />
+        {!opaque && <Channel name="opacity" max={100} value={opacity} onChange={setOpacity} />}
         {actions}
       </div>
       <div className="app-color-picker-row">
@@ -99,7 +140,15 @@ export function ColorPicker({
 
 const axesOf = (hsv: Hsv) => ({ hsv, hsl: hsvToHsl(hsv) });
 
-const INITIALS = { red: "R", green: "G", blue: "B", hue: "H", saturation: "S", lightness: "L" };
+const INITIALS = {
+  red: "R",
+  green: "G",
+  blue: "B",
+  hue: "H",
+  saturation: "S",
+  lightness: "L",
+  opacity: "A",
+};
 
 /// One whole number of the colour, live on every keystroke and arrow step.
 function Channel({

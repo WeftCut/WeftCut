@@ -4,10 +4,8 @@
 // (spec § Project Motifs, "Panel"; § Library, "Guards"), and the fallback
 // form: prop edits buffer in local form state (NO IPC per edit) and leave as
 // ONE whole-props object on submit — the opposite commit model from the
-// property panel's per-key patches. Also pins the ColorInput contract: the
-// swatch edits the RGB triplet while the buffered value keeps a default's
-// trailing alpha (shown in full by the `<code>` readout) until the user
-// actually picks a color.
+// property panel's per-key patches. A translucent default keeps
+// its alpha through a pick.
 //
 // Field queries use case-insensitive patterns so they match the label whether
 // it renders as the raw prop key or its Title Case form.
@@ -79,8 +77,6 @@ const MOTIF: MotifSummary = {
   content_hash: "lib-rev",
   props_schema: {
     title: { type: "string", default: "Hello", max_length: 40 },
-    // Translucent default: only the untouched buffered value may keep the
-    // trailing alpha; the swatch itself can never produce one.
     accent: { type: "color", default: "#000000cc" },
     ring: { type: "color", default: "#ff4d4d" },
     speed: { type: "number", default: 1, min: 0, max: 4 },
@@ -541,14 +537,14 @@ describe("MotifPicker prop form", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the full alpha-bearing value in the code readout while the swatch holds RGB only", async () => {
+  it("shows the full alpha-bearing value in the swatch and the code readout", async () => {
     await renderPicker();
     const accent = colorSwatch(/^accent$/i);
-    expect(swatchHex(accent)).toBe("#000000");
+    expect(swatchHex(accent)).toBe("#000000cc");
     expect(colorReadout(accent)).toBe("#000000cc");
   });
 
-  it("drops the alpha once the user picks a color, and submits the pick", async () => {
+  it("keeps the alpha when the user picks a color, and submits the pick", async () => {
     const user = userEvent.setup();
     await renderPicker();
     const accent = colorSwatch(/^accent$/i);
@@ -557,13 +553,13 @@ describe("MotifPicker prop form", () => {
     const picker = screen.getByRole("dialog", { name: /^accent$/i });
     fireEvent.change(hexBox(picker), { target: { value: "#123456" } });
     fireEvent.keyDown(picker, { key: "Enter" });
-    expect(colorReadout(accent)).toBe("#123456");
+    expect(colorReadout(accent)).toBe("#123456cc");
     expect(ipcMocks.addMotif).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("button", { name: "Add to timeline" }));
     await vi.waitFor(() => expect(ipcMocks.addMotif).toHaveBeenCalledTimes(1));
     const args = ipcMocks.addMotif.mock.calls[0]![0] as { props: Record<string, unknown> };
-    expect(args.props["accent"]).toBe("#123456");
+    expect(args.props["accent"]).toBe("#123456cc");
     // The other color stayed untouched at its default.
     expect(args.props["ring"]).toBe("#ff4d4d");
   });

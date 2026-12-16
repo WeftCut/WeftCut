@@ -452,8 +452,7 @@ describe("Outline", () => {
     );
   });
 
-  // One gesture must be one history entry, and the stored alpha survives a
-  // picker that only edits the RGB triplet.
+  // One gesture must be one history entry, and recolouring keeps the alpha.
   it("commits the colour once per edit, keeping the stored alpha", () => {
     installProbe({ natural: { w: 600, h: 200 } });
     const { section } = renderTextPanel({ outline: { color: { r: 0, g: 0, b: 0, a: 200 }, width: 3 } });

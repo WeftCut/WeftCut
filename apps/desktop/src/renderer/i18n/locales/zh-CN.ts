@@ -2471,6 +2471,7 @@ const zhCN: Resources = {
     blue: "蓝",
     saturation: "饱和度",
     lightness: "明度",
+    opacity: "不透明度",
     hint_cancel: "Esc — 取消",
     hint_screen: "{{keys}} — 从屏幕取色",
     screen_hint: "屏幕已冻结 · 点击或 Enter 确认 · 方向键微调 · Esc 取消",

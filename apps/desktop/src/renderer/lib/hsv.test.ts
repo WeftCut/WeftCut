@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hexToHsv, hslToHsv, hsvToHex, hsvToHsl, normalizeHex } from "./hsv";
+import { alphaOf, hexToHsv, hslToHsv, hsvToHex, hsvToHsl, normalizeHex, recolor, withAlpha } from "./hsv";
 
 describe("hsv", () => {
   it("round-trips every 8-bit triplet it is given", () => {
@@ -42,6 +42,19 @@ describe("hsv", () => {
   it("normalizes short, bare and upper-case hex and refuses the rest", () => {
     expect(normalizeHex("F80")).toBe("#ff8800");
     expect(normalizeHex(" #A1B2C3 ")).toBe("#a1b2c3");
-    for (const bad of ["", "#12", "#12345", "#11223344", "red"]) expect(normalizeHex(bad)).toBeNull();
+    expect(normalizeHex("#F80C")).toBe("#ff8800cc");
+    expect(normalizeHex("#11223344")).toBe("#11223344");
+    for (const bad of ["", "#12", "#12345", "#1122334", "red"]) expect(normalizeHex(bad)).toBeNull();
+  });
+
+  it("writes an opaque colour one way only", () => {
+    expect(normalizeHex("#112233FF")).toBe("#112233");
+    expect(withAlpha("#11223344", 255)).toBe("#112233");
+    expect(alphaOf("#112233")).toBe(255);
+  });
+
+  it("recolours at the same alpha, and shows a fully transparent colour", () => {
+    expect(recolor("#11223344", "#ffffff")).toBe("#ffffff44");
+    expect(recolor("#00000000", "#ffffff")).toBe("#ffffff");
   });
 });

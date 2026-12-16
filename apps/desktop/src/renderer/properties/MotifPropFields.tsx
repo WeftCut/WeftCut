@@ -177,12 +177,6 @@ function stepFor(spec: Extract<PropSpec, { type: "number" }>): number {
   return spec.max !== undefined && spec.max - (spec.min ?? 0) <= 10 ? 0.1 : 1;
 }
 
-/// The picker edits an RGB triplet only — reduce an 8-digit (alpha-bearing) hex
-/// value to its leading 7 chars for it.
-function toRgb(value: string): string {
-  return value.length >= 7 ? value.slice(0, 7) : value;
-}
-
 /// Picker-side row chrome. String/enum wrap in a `<label>` so clicking the
 /// caption focuses the control; `bare` keeps the color/number rows on a plain
 /// `<div>` — their controls carry their own buttons (eyedropper, steppers).
@@ -208,11 +202,7 @@ function PickerField({
   );
 }
 
-/// Color input that preserves any trailing alpha bits in the original default
-/// even though the picker only edits the RGB triplet. This keeps
-/// a motif's translucent default (e.g. `#000000cc`) intact unless the user
-/// changes the color — at which point alpha is lost. The `<code>` readout
-/// shows the full buffered value.
+/// The `<code>` readout shows the full buffered value, alpha included.
 function ColorInput({
   value,
   ariaLabel,
@@ -224,15 +214,14 @@ function ColorInput({
 }) {
   return (
     <span className="motif-picker-color">
-      <AppColorField value={toRgb(value)} ariaLabel={ariaLabel} onCommit={onChange} />
+      <AppColorField value={value} ariaLabel={ariaLabel} onCommit={onChange} />
       <code>{value}</code>
     </span>
   );
 }
 
 /// The preview goes through the overlay a Motif's own params page uses, so a
-/// drag reaches the picture without a command. Trailing alpha in a default like
-/// `#000000cc` is dropped on first pick — same tradeoff as the picker.
+/// drag reaches the picture without a command.
 function ColorPropField({
   propKey,
   label,
@@ -253,7 +242,7 @@ function ColorPropField({
     <Field label={label} as="div">
       <AppColorField
         key={layerId}
-        value={toRgb(typeof value === "string" ? value : spec.default)}
+        value={typeof value === "string" ? value : spec.default}
         ariaLabel={label}
         onPreview={(hex) => {
           if (hex === null) throttle.clear([propKey]);

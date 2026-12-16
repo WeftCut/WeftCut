@@ -7,28 +7,29 @@ import { pickColor } from "../colorpick/pickColor";
 import { regionRootOf } from "../focus/focusRegion";
 import type { Rgba } from "../ipc";
 import { AppIcon } from "@/components/AppIcon";
+import { alphaOf, normalizeHex, recolor, rgbOf, withAlpha } from "../lib/hsv";
 import { ColorPicker } from "./ColorPicker";
 import { AppPopoverPositioner } from "./PopupPositioner";
 
 /// The `Rgba` ↔ hex bridge every caller of this field needs, kept beside the
-/// field because the hex string IS its value contract. Alpha never crosses: the
-/// picker edits the RGB triplet only, so the caller supplies the alpha to carry
-/// through.
+/// field because the hex string IS its value contract.
 export function rgbaToHex(c: Rgba): string {
-  return `#${[c.r, c.g, c.b].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
+  return withAlpha(`#${[c.r, c.g, c.b].map((n) => n.toString(16).padStart(2, "0")).join("")}`, c.a);
 }
 
 /// A malformed hex reads as white rather than throwing: a layer that briefly
 /// looks wrong beats a render that crashes.
-export function hexToRgba(hex: string, a: number): Rgba {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m || !m[1]) return { r: 255, g: 255, b: 255, a };
-  const n = parseInt(m[1], 16);
-  return { r: (n >> 16) & 0xff, g: (n >> 8) & 0xff, b: n & 0xff, a };
+export function hexToRgba(hex: string): Rgba {
+  const own = normalizeHex(hex) ?? WHITE;
+  const n = parseInt(rgbOf(own).slice(1), 16);
+  return { r: (n >> 16) & 0xff, g: (n >> 8) & 0xff, b: n & 0xff, a: alphaOf(own) };
 }
 
+const WHITE = "#ffffff";
+
 export interface AppColorFieldProps {
-  /// The committed colour, `#rrggbb`.
+  /// The committed colour, in any hex form. Callbacks always get `#rrggbb`, or
+  /// `#rrggbbaa` where the colour is not opaque.
   value: string;
   /// The edit is over: once per opened picker or eyedropper pick, and only when
   /// the colour changed. The field keeps showing the pick until the returned
@@ -39,6 +40,8 @@ export interface AppColorFieldProps {
   /// edit is over, kept or not. For showing it without recording it.
   onPreview?: (hex: string | null) => void;
   disabled?: boolean;
+  /// For a colour whose store has no alpha: the picker offers none.
+  opaque?: boolean;
   ariaLabel?: string;
   className?: string;
   /// One-click eyedropper next to the swatch (default on). Opt out where the
@@ -122,12 +125,18 @@ export function AppColorField({
   onCommit,
   onPreview,
   disabled = false,
+  opaque = false,
   ariaLabel,
   className,
   withEyeDropper = true,
 }: AppColorFieldProps) {
   const { t } = useTranslation();
-  const { shown, change, commit, cancel, drop } = useColorDraft({ value, onCommit, onPreview });
+  const own = normalizeHex(value) ?? WHITE;
+  const { shown, change, commit, cancel, drop } = useColorDraft({
+    value: opaque ? rgbOf(own) : own,
+    onCommit,
+    onPreview,
+  });
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const returnToSwatch = useRef(false);
@@ -166,7 +175,7 @@ export function AppColorField({
       return null;
     });
     if (!mounted.current) return;
-    if (result) change(result.hex);
+    if (result) change(recolor(shown, result.hex));
     commit();
   };
   const eyeDropper = (
@@ -207,7 +216,7 @@ export function AppColorField({
         aria-label={ariaLabel}
         title={shown}
       >
-        <span className="app-color-swatch-fill" style={{ backgroundColor: shown }} />
+        <span className="app-color-swatch-fill" style={{ color: shown }} />
       </Popover.Trigger>
       <Popover.Portal>
         <AppPopoverPositioner align="start" sideOffset={4} className="app-popup-positioner">
@@ -224,7 +233,7 @@ export function AppColorField({
               close("key");
             }}
           >
-            <ColorPicker value={shown} onChange={change} actions={eyeDropper} />
+            <ColorPicker value={shown} opaque={opaque} onChange={change} actions={eyeDropper} />
           </Popover.Popup>
         </AppPopoverPositioner>
       </Popover.Portal>

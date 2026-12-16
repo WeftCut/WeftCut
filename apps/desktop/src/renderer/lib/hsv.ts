@@ -1,5 +1,5 @@
-// Hex ↔ HSV ↔ HSL for the colour picker's axes. Display-space sRGB throughout: the
-// picker navigates the same 8-bit triplet the project stores.
+// The colour picker's hex strings, and hex ↔ HSV ↔ HSL for its axes. Display-space
+// sRGB throughout: the picker navigates the same 8-bit channels the project stores.
 
 export interface Hsv {
   /// Degrees, 0..360.
@@ -10,20 +10,32 @@ export interface Hsv {
   v: number;
 }
 
-/// `#rgb` or `#rrggbb`, with or without the `#`, as lower-case `#rrggbb`; null
-/// for anything else.
+/// A hex colour of 3, 4, 6 or 8 digits, with or without the `#`, as lower-case
+/// `#rrggbb`, or `#rrggbbaa` where it is not opaque; null for anything else.
 export function normalizeHex(text: string): string | null {
-  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(text.trim());
+  const m = /^#?([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(text.trim());
   if (!m) return null;
   const digits = m[1]!.toLowerCase();
-  return `#${digits.length === 3 ? [...digits].map((d) => d + d).join("") : digits}`;
+  const full = digits.length < 6 ? [...digits].map((d) => d + d).join("") : digits;
+  return `#${full.length === 8 && full.endsWith("ff") ? full.slice(0, 6) : full}`;
 }
+
+/// The two halves of a normalized hex: `#rrggbb` and the alpha byte.
+export const rgbOf = (hex: string): string => hex.slice(0, 7);
+export const alphaOf = (hex: string): number => (hex.length > 7 ? parseInt(hex.slice(7), 16) : 255);
+
+export const withAlpha = (hex: string, alpha: number): string =>
+  rgbOf(hex) + (alpha === 255 ? "" : alpha.toString(16).padStart(2, "0"));
+
+/// `hex` in another colour, as translucent as it was. A fully transparent one
+/// turns opaque: a pick that leaves the picture unchanged reads as a broken one.
+export const recolor = (hex: string, rgb: string): string => withAlpha(rgb, alphaOf(hex) || 255);
 
 /// A grey has no hue and black has no saturation either. `keep` supplies the
 /// missing axes, so dragging through either end does not throw the picker back
 /// to red.
 export function hexToHsv(hex: string, keep?: Hsv): Hsv {
-  const n = parseInt((normalizeHex(hex) ?? "#ffffff").slice(1), 16);
+  const n = parseInt(rgbOf(normalizeHex(hex) ?? "#ffffff").slice(1), 16);
   const r = ((n >> 16) & 0xff) / 255;
   const g = ((n >> 8) & 0xff) / 255;
   const b = (n & 0xff) / 255;

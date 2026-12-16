@@ -1313,8 +1313,8 @@ Code: `renderer/search/`; commands from `renderer/commands/registry.ts` +
 ## Color field
 
 Every colour in a form is an `AppColorField` (`renderer/components/`): a swatch
-that opens the picker (`ColorPicker.tsx`: saturation × brightness area, hue, hex,
-RGB and HSL numbers, eyedropper) and, where it fits, an eyedropper beside it. It replaces
+that opens the picker (`ColorPicker.tsx`: saturation × brightness area, hue,
+opacity, hex, RGB and HSL numbers, eyedropper) and, where it fits, an eyedropper beside it. It replaces
 `<input type="color">`, whose Chromium popup swallows the press that closes it
 and leaves focus on an input, where shortcuts stay off.
 
@@ -1328,7 +1328,13 @@ afterwards follows ADR 0041.
 **Preview without recording:** layer colours go through
 `render/colorOverrides.ts`, a Motif's colour props through
 `render/motifs/previewOverlay.ts`, throttled because each value is a capture.
-Alpha never crosses the picker; callers carry it.
+
+**Alpha** travels in the value: `#rrggbb` when opaque, `#rrggbbaa` otherwise. A
+new colour keeps the alpha it had, except that picking over a fully transparent
+one makes it opaque, so the pick is visible. A field whose store has no alpha
+(Markers) sets `opaque` and offers none.
+A Text layer's fill, outline and shadow each draw at their own alpha; fading the
+whole block is the layer's opacity.
 
 A Motif's own params page is sandboxed and brings its own colour inputs.
 

@@ -140,9 +140,9 @@ function ColorValueRow({
           ariaLabel={label}
           disabled={!inSpan}
           withEyeDropper={false}
-          onPreview={(hex) => setColorOverride([layerId], "color", hex === null ? null : hexToRgba(hex, shown.a))}
+          onPreview={(hex) => setColorOverride([layerId], "color", hex === null ? null : hexToRgba(hex))}
           onCommit={(hex) =>
-            onCommitParamTrack(layerId, desc.paramKey, autoKeyTrack(trk, tLocalUs, hexToRgba(hex, shown.a)))
+            onCommitParamTrack(layerId, desc.paramKey, autoKeyTrack(trk, tLocalUs, hexToRgba(hex)))
           }
         />
       </div>
