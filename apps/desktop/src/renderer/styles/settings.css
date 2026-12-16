@@ -1318,6 +1318,7 @@
 }
 
 .shortcuts-sheet-body {
+  outline: none;
   flex: 1 1 0;
   min-height: 0;
   display: flex;
@@ -1419,11 +1420,6 @@
 .kbd-map-key.is-inert {
   opacity: 0.4;
   cursor: default;
-}
-
-.kbd-map-key:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
 }
 
 .kbd-map-key.is-bound {

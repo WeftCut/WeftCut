@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { AppDialog } from "../components/AppDialog";
 import { AppInput } from "../components/AppInput";
@@ -127,6 +127,7 @@ export function KeyboardShortcutsDialog({ onClose }: Props) {
   const [keyLock, setKeyLock] = useState<KeyLock | null>(null);
   const [pressedKeycapId, setPressedKeycapId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const sheetRef = useRef<HTMLDivElement>(null);
 
   // Physical held modifiers take live precedence for peeking at layers;
   // otherwise an inspected key keeps its own modifiers until cleared or replaced.
@@ -285,6 +286,16 @@ export function KeyboardShortcutsDialog({ onClose }: Props) {
     });
   }
 
+  // The sheet itself holds the focus, never a key or a modifier button: every key
+  // pressed here is looked up on the map, and the first one after a click would
+  // turn on the focus ring of the button that was clicked.
+  function keepFocusOnSheet(e: MouseEvent<HTMLDivElement>) {
+    const button = (e.target as HTMLElement).closest("button");
+    if (!button || button.closest(".shortcuts-sheet-search")) return;
+    e.preventDefault();
+    sheetRef.current?.focus();
+  }
+
   function openCustomize() {
     onClose();
     requestSettings("keyboard");
@@ -323,6 +334,7 @@ export function KeyboardShortcutsDialog({ onClose }: Props) {
         <button
           key={cap.id}
           type="button"
+          tabIndex={-1}
           className={`kbd-map-key is-modifier${active ? " is-active" : ""}${physicallyHeld ? " is-pressed" : ""}`}
           style={{ gridColumn: `span ${cap.span}` }}
           aria-pressed={active}
@@ -345,6 +357,7 @@ export function KeyboardShortcutsDialog({ onClose }: Props) {
       <button
         key={cap.id}
         type="button"
+        tabIndex={-1}
         className={
           `kbd-map-key${bound.length > 0 ? " is-bound" : ""}` +
           `${selected ? " is-selected" : ""}` +
@@ -415,13 +428,19 @@ export function KeyboardShortcutsDialog({ onClose }: Props) {
       title={t("shortcuts_sheet.title")}
       onClose={onClose}
       panelClassName="settings-panel shortcuts-sheet-panel"
+      initialFocus={sheetRef}
       headerExtra={
         <Button size="xs" onClick={openCustomize}>
           {t("shortcuts_sheet.customize")}
         </Button>
       }
     >
-      <div className="shortcuts-sheet-body">
+      <div
+        ref={sheetRef}
+        tabIndex={-1}
+        className="shortcuts-sheet-body"
+        onMouseDown={keepFocusOnSheet}
+      >
         <div className="shortcuts-sheet-controls">
           <div
             className="shortcuts-sheet-mods"
@@ -430,6 +449,7 @@ export function KeyboardShortcutsDialog({ onClose }: Props) {
           >
             <button
               type="button"
+              tabIndex={-1}
               className={`keybindings-scope-tab${noModActive ? " is-active" : ""}`}
               aria-pressed={noModActive}
               onClick={clearModifiers}
@@ -442,6 +462,7 @@ export function KeyboardShortcutsDialog({ onClose }: Props) {
                 <button
                   key={pill.key}
                   type="button"
+                  tabIndex={-1}
                   className={`keybindings-scope-tab${active ? " is-active" : ""}`}
                   aria-pressed={active}
                   data-mod-pill={pill.key}

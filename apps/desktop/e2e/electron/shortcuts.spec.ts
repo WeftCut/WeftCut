@@ -307,6 +307,14 @@ test('help menu opens the visual keyboard cheat sheet and follows physical keypr
     await expect(dialog.locator('[data-kbd-key="q"]')).toHaveClass(/is-selected/)
     await expect(dialog.locator('[data-sheet-action="deleteStartToPlayhead"]')).toBeVisible()
     await page.screenshot({ path: info.outputPath('cheat-sheet-q.png'), animations: 'disabled' })
+    // A clicked button must not keep the focus: the next key press would turn
+    // its focus ring on.
+    for (const selector of ['[data-mod-pill]', '[data-kbd-key="m"]']) {
+      await dialog.locator(selector).first().click()
+      await page.keyboard.press('v')
+      await expect(dialog.locator('[data-kbd-key="v"]')).toHaveClass(/is-selected/)
+      await expect(dialog.locator('button:focus')).toHaveCount(0)
+    }
     await dialog.getByRole('button', { name: 'Customize…' }).click()
     await expect(dialog).toBeHidden()
     await expect(page.locator('#settings-panel-keyboard')).toBeVisible()
