@@ -313,20 +313,33 @@ test('help menu opens the visual keyboard cheat sheet and follows physical keypr
   } finally { await app.close() }
 })
 
-test('the keyboard settings keep a scrolled section title flush with the top of the list', async () => {
+test('the keyboard settings title names the section at the top of the list and never moves', async () => {
   const { app, page } = await launchApp({ locale: 'en-US' })
   try {
-    await page.getByRole('button', { name: 'Settings', exact: true }).click()
-    await page.getByRole('tab', { name: 'Keyboard' }).click()
+    await page.locator('.startup-settings-toggle').click()
+    await page.locator('#settings-tab-keyboard').click()
+    const title = page.locator('.keybindings-group-header.is-pinned')
     const list = page.locator('.keybindings-list')
-    await list.evaluate((el) => {
-      const row = el.querySelectorAll('[data-scope-group="panel:timeline"] .keybindings-row')[3]!
-      el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top
+    const layout = () => page.evaluate(() => {
+      const box = (s: string) => document.querySelector(s)!.getBoundingClientRect()
+      return { top: box('.keybindings-group-header.is-pinned').top, clear: box('.keybindings-list').top >= box('.keybindings-group-header.is-pinned').bottom }
     })
-    // Anything above the title would show the row that is scrolling past.
-    await expect.poll(() => list.evaluate((el) => {
-      const title = el.querySelector('[data-scope-group="panel:timeline"] .keybindings-group-header')!
-      return Math.abs(title.getBoundingClientRect().top - el.getBoundingClientRect().top)
-    })).toBeLessThan(1)
+    const scrollTo = (group: string, pastPx: number) => list.evaluate((el, o) => {
+      const header = el.querySelector(`[data-group-header="${o.group}"]`)!
+      el.scrollTop += header.getBoundingClientRect().bottom - el.getBoundingClientRect().top + o.pastPx
+    }, { group, pastPx })
+
+    await expect(title).toContainText('Application')
+    const { top } = await layout()
+    // A section's own title is still in view: the pinned one keeps the section above it.
+    await scrollTo('panel:timeline', -10)
+    await expect(title).toContainText('Application')
+    await scrollTo('panel:timeline', 10)
+    await expect(title).toContainText('Timeline')
+    // Outside the scroller and clear of it, so no row can show above it.
+    expect(await layout()).toEqual({ top, clear: true })
+
+    await page.locator('[data-scope-tab="panel:preview"]').click()
+    await expect(title).toContainText('Preview')
   } finally { await app.close() }
 })
