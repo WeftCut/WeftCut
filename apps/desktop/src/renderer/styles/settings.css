@@ -770,10 +770,10 @@
 }
 
 .keybindings-group-header {
-  /* LANDMINE: `AppDialog` centres itself with a percentage translate, which can
-     land between device pixels. The scroller's clip and a header stuck at 0 then
-     round apart, and a line of the rows shows above the header. Its box reaches
-     past the edge instead, and the clip cuts it. */
+  /* Past the edge, not level with it: if an ancestor is ever translated to
+     between device pixels, the scroller's clip and a header stuck at 0 round
+     apart, and a line of the rows shows above the header. The clip cuts the
+     overhang. */
   position: sticky;
   top: calc(-2 * var(--ui-px));
   z-index: 1;

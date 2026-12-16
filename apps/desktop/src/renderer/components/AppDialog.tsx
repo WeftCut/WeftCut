@@ -72,7 +72,10 @@ export function AppDialog({
           {...(initialFocus && { initialFocus })}
           style={{ zIndex: layer(1) }}
           className={cn(
-            "app-dialog fixed top-1/2 left-1/2 z-50 -translate-x-1/2 -translate-y-1/2 outline-none",
+            // LANDMINE: centred by layout, not by a -50% translate. A translate
+            // can land between device pixels, where a scroller's clip and a
+            // sticky header inside it round apart and the rows show between.
+            "app-dialog fixed inset-0 z-50 m-auto h-fit outline-none",
             panelClassName,
           )}
         >
