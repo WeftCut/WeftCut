@@ -1301,7 +1301,7 @@
 
 /* --- Interactive keyboard shortcuts cheat sheet (Help → Keyboard Shortcuts) --- */
 .shortcuts-sheet-panel {
-  width: min(calc(900 * var(--ui-px)), calc(100vw - calc(32 * var(--ui-px))));
+  width: min(var(--dialog-width-keyboard), calc(100vw - calc(32 * var(--ui-px))));
   height: min(calc(680 * var(--ui-px)), calc(100vh - calc(48 * var(--ui-px))));
 }
 

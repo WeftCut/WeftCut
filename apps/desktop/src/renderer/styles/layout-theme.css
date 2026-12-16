@@ -34,11 +34,13 @@
 
   --dialog-width-compact: calc(420px * var(--layout-width-scale));
   --dialog-width-prompt: calc(440px * var(--layout-width-scale));
+  --dialog-width-export: calc(480px * var(--layout-width-scale));
   --dialog-width-confirm: calc(520px * var(--layout-width-scale));
   --dialog-width-standard: calc(560px * var(--layout-width-scale));
   --dialog-width-model: calc(620px * var(--layout-width-scale));
   --dialog-width-text: calc(640px * var(--layout-width-scale));
   --dialog-width-settings: calc(720px * var(--layout-width-scale));
+  --dialog-width-keyboard: calc(900px * var(--layout-width-scale));
   --dialog-width-picker: calc(1040px * var(--layout-width-scale));
   --dialog-height-settings: 80vh;
   --dialog-height-model: calc(780px * var(--layout-font-scale));

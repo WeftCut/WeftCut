@@ -134,7 +134,7 @@ saved values read as `1080p-standard`; invalid writes are rejected. Recipes in
 | JS geometry | `settings/uiMetrics.ts` (`UI_METRICS`) | resolved via `layoutTheme.ts`: `uiPixels()` for boxes, constraints and hit zones; `uiScaled()` for fractional SVG geometry |
 
 - `--ui-px` follows the text scale; dialog width roles (`--dialog-width-*`) use
-  the separate width scale. Container breakpoints use rem.
+  the separate width scale, and every dialog takes its width from one. Container breakpoints use rem.
 - Icon roles share the text roles' baselines (`fine` 9 … `display` 22,
   `--icon-size-*`).
 - A component rendering a themed JS size calls `useUiScale()`. Per-panel Dock
@@ -145,9 +145,9 @@ saved values read as `1080p-standard`; invalid writes are rejected. Recipes in
 - Never themed: composition and time-axis coordinates, render tiles, stroke
   widths, borders, shadows, native window chrome. No global zoom on canvas or
   timeline.
-- `settings/uiSizing.test.ts` rejects unmarked CSS px lengths, pixel icon sizes,
-  lucide glyphs rendered without `AppIcon`, and literal numbers in UI-scale
-  arithmetic.
+- `settings/uiSizing.test.ts` rejects unmarked CSS px lengths, dialogs sized
+  without a width role, pixel icon sizes, lucide glyphs rendered without
+  `AppIcon`, and literal numbers in UI-scale arithmetic.
 
 ## Icons
 
