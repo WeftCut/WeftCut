@@ -93,6 +93,7 @@ export function checkPlan({ platform, root, env = {}, skipRust = false }) {
       decodeBuild,
     ),
     cargoStep('rust: eval', ['test', '-p', 'weftcut-eval', '--manifest-path', MANIFEST], toolPath),
+    cargoStep('rust: playback', ['test', '-p', 'weftcut-playback', '--manifest-path', MANIFEST], toolPath),
     cargoStep('rust: conversion', ['test', '-p', 'weftcut-conversion', '--manifest-path', MANIFEST], toolPath),
     cargoStep('rust: reaper', ['test', '-p', 'weftcut-reaper', '--manifest-path', MANIFEST], toolPath),
     cargoStep(

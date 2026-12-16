@@ -46,6 +46,30 @@ An edit gesture's monitor preview (`seek(t, "preview")`) changes the
 presented frame only. It does not move the clock, cancel audio or publish a
 Moment.
 
+### Headless scheduling
+
+[`weftcut-playback`](../apps/desktop/native/playback/src/lib.rs) is a standalone
+Rust session for one composition and one detachable viewer. The desktop
+preview and export still use the paths above.
+
+The producer supplies the estimated audible position and the monotonic time
+of that observation in microseconds. A playing observation advances at 1×.
+Send a held position while preparing audio and advance the epoch on a seek.
+Within an epoch a backward correction holds the picture until audio catches
+up. An edit replaces the immutable render snapshot and its frame grid.
+
+Poll the session after each control event, completed write, release or wakeup.
+Wait for the next event or the absolute deadline it returns. A render request
+pins the snapshot and selects a composition timestamp. The decoder still
+selects the source PTS. An inspection request uses a separate decoder cursor
+and effect history and consumes no preview slot.
+
+Complete a write only after its GPU fence. Take the latest current picture,
+check `can_present` after asynchronous delivery and release after the reader
+finishes, even if the picture became stale. A seek, edit or detach invalidates
+pending output without revoking a borrowed texture. Late pictures are dropped.
+If every render misses its window, the viewer can starve.
+
 ## Decode
 
 `SourceDecoderPool` gives each clip (`layerId`) its own decoder handle and

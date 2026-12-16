@@ -67,14 +67,15 @@ and validate all three platforms' Clippy gates before releasing. A floating
 `stable` changed from 1.98.1 to 1.99.0 between v0.2.1 candidate runs and introduced
 new `async_trait` macro lint failures without any Rust source change.
 
-Five crates under `apps/desktop/native/` (workspace root `weftcut`, members
-`eval`, `conversion`, `decode` and `reaper`). Run from **`apps/desktop`** — both CI and the commands below
+The Rust workspace under `apps/desktop/native/` includes the root `weftcut` crate,
+`eval`, `conversion`, `decode`, `d3d`, `playback` and `reaper`. Run from **`apps/desktop`** — both CI and the commands below
 resolve `native/Cargo.toml` and `resources/` relative to it, not the repo root.
 The `test-noop` feature stubs the `napi_*` / ThreadsafeFunction symbols a
 standalone `cargo test` can't link:
 
 ```bash
 cargo test -p weftcut-eval --manifest-path native/Cargo.toml           # eval crate (pure)
+cargo test -p weftcut-playback --manifest-path native/Cargo.toml       # headless session and clock
 cargo test -p weftcut-conversion --manifest-path native/Cargo.toml     # offline fitting (pure)
 cargo test -p weftcut-reaper --manifest-path native/Cargo.toml         # child reaper
 cargo test --manifest-path native/Cargo.toml --lib --bins --features test-noop # root napi crate + conformance analyzer
@@ -100,6 +101,22 @@ cargo fmt --check --all --manifest-path native/Cargo.toml
 # `test-noop`; `--all-targets` lints the tests as well.
 cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
 ```
+
+### Headless clock replay
+
+From `apps/desktop`, run
+`cargo run --manifest-path native/Cargo.toml -p weftcut-playback --example replay -- clock.json`.
+Each run is an uninterrupted 1× interval. Each sample contains monotonic
+microseconds, audible composition microseconds and the clock source.
+
+```json
+{"num":60,"den":1,"durationUs":1000000,"runs":[[[0,0,"output-timestamp"],[50000,49990,"output-timestamp"],[100000,99995,"output-timestamp"]]]}
+```
+
+The virtual producer wakes at frame boundaries and uses observations at
+least 100 ms apart for clock correction. The report compares every sample
+after the first with its prediction before correction. GPU work has zero
+simulated duration. This measures scheduling error only.
 
 ### The addon is rebuilt by nothing but `napi:build`
 
