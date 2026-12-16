@@ -104,6 +104,14 @@ pub fn frame_index_round(t_us: i64, num: u32, den: u32) -> i64 {
     (prod + div / 2).div_euclid(div) as i64
 }
 
+/// First microsecond selecting this frame under `frame_index_round`.
+/// The tie belongs to the later frame. Averaging two rounded grid times
+/// can move this boundary by a microsecond at fractional rates.
+pub fn frame_round_start_us(frame: i64, num: u32, den: u32) -> i64 {
+    let boundary = (2 * frame as i128 - 1) * US_PER_SEC as i128 * den as i128;
+    (-(-boundary).div_euclid(2 * num as i128)) as i64
+}
+
 /// Index of the first frame at or after `t_us`: the smallest `i` with
 /// `time_us_at_frame(i) >= t_us`. Canonical-grid, mirroring
 /// `frame_index_floor`.
@@ -1800,6 +1808,17 @@ mod tests {
         }
         out.push(last);
         out
+    }
+
+    #[test]
+    fn round_start_is_the_first_microsecond_selecting_the_frame() {
+        for (num, den) in RATES {
+            for i in probe_frames(num, den) {
+                let start = frame_round_start_us(i, num, den);
+                assert_eq!(frame_index_round(start - 1, num, den), i - 1);
+                assert_eq!(frame_index_round(start, num, den), i);
+            }
+        }
     }
 
     #[test]
