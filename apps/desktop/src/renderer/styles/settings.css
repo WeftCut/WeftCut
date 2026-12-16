@@ -752,7 +752,10 @@
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
-  padding: calc(6 * var(--ui-px)) calc(2 * var(--ui-px)) calc(16 * var(--ui-px)) 0;
+  /* Not padding: a sticky group header stops below the scroller's padding, and
+     the rows would show through above it. */
+  margin-top: calc(6 * var(--ui-px));
+  padding: 0 calc(2 * var(--ui-px)) calc(16 * var(--ui-px)) 0;
 }
 
 .keybindings-empty-state {

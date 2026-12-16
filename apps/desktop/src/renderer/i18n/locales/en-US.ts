@@ -1133,7 +1133,7 @@ const enUS = {
     mark_in: "Mark in point",
     mark_out: "Mark out point",
     add_marker_at_playhead: "Add marker at playhead",
-    drag_new_tack: "Tack a range by dragging",
+    drag_new_tack: "New tack on the timeline",
     // The named flags on the marker lane, NOT the in/out range two lines up:
     // "mark" and "marker" share a root in English and name two different
     // objects here, so a translation must keep them apart.
@@ -1152,6 +1152,8 @@ const enUS = {
   // can name just one of the two things the key does, so the hint is where the
   // rule itself is stated.
   hints: {
+    drag_new_tack:
+      "Press it, then click the timeline to tack one frame, or drag to tack a range. Esc cancels.",
     nudge_back:
       "Moves the selected keyframes one frame earlier; with no keyframes selected, slips the selected audio's sound one sample earlier inside its clip.",
     nudge_forward:

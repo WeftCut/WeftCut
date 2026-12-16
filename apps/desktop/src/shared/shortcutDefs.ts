@@ -333,11 +333,11 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   // Not `repeatable`: the second press on a marked frame OPENS RENAME rather
   // than stacking a duplicate, so holding the key must not re-fire.
   addMarkerAtPlayhead: { defaultKeys: ["M"],               labelKey: "actions.add_marker_at_playhead" },
-  // The user's own tack over a range they drag (ADR 0185): `N` arms the next
-  // timeline press (`timeline/TackDragOverlay.tsx`), once. Bare letter like
-  // `M`, unscoped for the same reason, and not repeatable: arming twice is
-  // still one drag.
-  dragNewTack:       { defaultKeys: ["N"],                 labelKey: "actions.drag_new_tack" },
+  // The user's own tack over a frame they click or a range they drag (ADR
+  // 0185): `N` arms the next timeline press (`timeline/TackDragOverlay.tsx`),
+  // once. Bare letter like `M`, unscoped for the same reason, and not
+  // repeatable: arming twice is still one press.
+  dragNewTack:       { defaultKeys: ["N"],                 labelKey: "actions.drag_new_tack", hintKey: "hints.drag_new_tack" },
   // Walking the marks, at Premiere's pairing for it. UNSCOPED for the reason
   // `M` is: you step between marks while WATCHING, so a timeline-scoped binding
   // would be dead exactly where the walk is used. WHICH composition gets walked

@@ -312,3 +312,21 @@ test('help menu opens the visual keyboard cheat sheet and follows physical keypr
     await expect(page.locator('#settings-panel-keyboard')).toBeVisible()
   } finally { await app.close() }
 })
+
+test('the keyboard settings keep a scrolled section title flush with the top of the list', async () => {
+  const { app, page } = await launchApp({ locale: 'en-US' })
+  try {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByRole('tab', { name: 'Keyboard' }).click()
+    const list = page.locator('.keybindings-list')
+    await list.evaluate((el) => {
+      const row = el.querySelectorAll('[data-scope-group="panel:timeline"] .keybindings-row')[3]!
+      el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top
+    })
+    // Anything above the title would show the row that is scrolling past.
+    await expect.poll(() => list.evaluate((el) => {
+      const title = el.querySelector('[data-scope-group="panel:timeline"] .keybindings-group-header')!
+      return Math.abs(title.getBoundingClientRect().top - el.getBoundingClientRect().top)
+    })).toBeLessThan(1)
+  } finally { await app.close() }
+})
