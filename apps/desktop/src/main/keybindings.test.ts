@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { KEYBINDING_PRESETS } from '../shared/keybindingPresets'
 import { createKeybindingsStore } from './keybindings'
 import { errno, memAtomicFs as memFs } from './state/__tests__/fixtures/memAtomicIo'
 
@@ -195,5 +196,16 @@ describe('shortcut ownership', () => {
     expect(createKeybindingsStore({ fs, path: PATH, dir: DIR }).get()).toEqual(imported)
     s.set('redo', ['F5'])
     expect(s.get()).toEqual({ ...imported, redo: ['F5'] })
+  })
+
+  it('applies a shipped preset as a full replacement, and refuses an unknown one', () => {
+    const s = store()
+    s.set('undo', ['F3'])
+    expect(s.applyPreset('resolve')).toEqual(KEYBINDING_PRESETS.resolve.file.overrides)
+    expect(s.get()).toEqual(KEYBINDING_PRESETS.resolve.file.overrides)
+    for (const id of ['avid', 'constructor']) expect(() => s.applyPreset(id)).toThrow(/unknown preset/)
+    expect(s.get()).toEqual(KEYBINDING_PRESETS.resolve.file.overrides)
+    s.resetAll()
+    expect(s.get()).toEqual({})
   })
 })

@@ -6,11 +6,19 @@
 // this suite renders the panel to verify layout structure and scope-based
 // filtering.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import i18n from "../i18n";
+import { KEYBINDING_PRESETS } from "../../shared/keybindingPresets";
 import { ACTION_DEFS, ACTION_IDS } from "../shortcuts/defs";
 import { KeybindingPanel } from "./KeybindingPanel";
+
+const ipc = vi.hoisted(() => ({ applyPreset: vi.fn(), resetAll: vi.fn() }));
+vi.mock("../ipc", async (original) => ({
+  ...(await original<typeof import("../ipc")>()),
+  keybindingsApplyPreset: ipc.applyPreset,
+  keybindingsResetAll: ipc.resetAll,
+}));
 
 afterEach(cleanup);
 beforeEach(async () => {
@@ -133,5 +141,51 @@ describe("KeybindingPanel", () => {
         (el) => el.dataset.scopeGroup,
       ),
     ).toEqual(["panel:timeline", "panel:preview"]);
+  });
+});
+
+describe("replacing the whole configuration", () => {
+  const onChanged = vi.fn();
+  const custom = { undo: ["F3"] };
+  const preset = KEYBINDING_PRESETS["final-cut"].file.overrides;
+  const pick = async (keybindings: Record<string, string[]>, name: string) => {
+    render(<KeybindingPanel keybindings={keybindings} onChanged={onChanged} onError={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Presets" }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name }));
+  };
+
+  beforeEach(() => {
+    onChanged.mockReset();
+    ipc.applyPreset.mockReset().mockResolvedValue(preset);
+    ipc.resetAll.mockReset().mockResolvedValue(undefined);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("applies a preset over a shipped layout without asking", async () => {
+    const ask = vi.spyOn(window, "confirm");
+    await pick(KEYBINDING_PRESETS.premiere.file.overrides, "Final Cut Pro");
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(preset));
+    expect(ipc.applyPreset).toHaveBeenCalledWith("final-cut");
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("asks before keys changed by hand are lost, and keeps them on a refusal", async () => {
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await pick(custom, "Final Cut Pro");
+    fireEvent.click(screen.getByText("Restore all defaults"));
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ipc.applyPreset).not.toHaveBeenCalled();
+    expect(ipc.resetAll).not.toHaveBeenCalled();
+
+    ask.mockReturnValue(true);
+    fireEvent.click(screen.getByText("Restore all defaults"));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith({}));
+  });
+
+  it("marks the preset in use", async () => {
+    render(<KeybindingPanel keybindings={preset} onChanged={onChanged} onError={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Presets" }));
+    await screen.findByRole("menuitemradio", { name: "Final Cut Pro", checked: true });
+    expect(screen.getAllByRole("menuitemradio", { checked: true })).toHaveLength(1);
   });
 });

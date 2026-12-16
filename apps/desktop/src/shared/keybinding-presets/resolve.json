@@ -1,0 +1,19 @@
+{
+  "overrides": {
+    "selectTool": ["A"],
+    "toggleBladeMode": ["B"],
+    "splitAtPlayhead": ["Mod+B", "Mod+\\"],
+    "deleteSelected": ["Backspace"],
+    "rippleDeleteSelected": ["Delete"],
+    "deleteStartToPlayhead": ["Mod+Shift+["],
+    "deleteEndFromPlayhead": ["Mod+Shift+]"],
+    "applyDefaultTransition": ["Mod+T"],
+    "toggleTailSnap": ["N"],
+    "dragNewTack": ["Shift+N"],
+    "toggleLinkSelected": ["Mod+Alt+L"],
+    "toggleLinkOverride": ["Mod+Shift+L"],
+    "zoomTimelineFit": ["Shift+Z"],
+    "seekPrevMarker": ["Shift+ArrowUp"],
+    "seekNextMarker": ["Shift+ArrowDown"]
+  }
+}

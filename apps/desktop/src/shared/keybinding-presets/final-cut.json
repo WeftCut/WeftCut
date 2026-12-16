@@ -1,0 +1,16 @@
+{
+  "overrides": {
+    "selectTool": ["A"],
+    "toggleBladeMode": ["B"],
+    "deleteSelected": ["Shift+Delete", "Shift+Backspace"],
+    "rippleDeleteSelected": ["Delete", "Backspace"],
+    "deleteStartToPlayhead": ["Alt+["],
+    "deleteEndFromPlayhead": ["Alt+]"],
+    "applyDefaultTransition": ["Mod+T"],
+    "toggleTailSnap": ["N"],
+    "dragNewTack": ["Shift+N"],
+    "zoomTimelineFit": ["Shift+Z"],
+    "seekPrevMarker": ["Ctrl+;"],
+    "seekNextMarker": ["Ctrl+'"]
+  }
+}

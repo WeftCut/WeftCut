@@ -74,7 +74,7 @@ const ALL_CHANNELS: readonly string[] = [
   'export_settings_set', 'workspace_dir', 'recents_list', 'recents_remove',
   'recents_get_reopen_on_launch', 'recents_set_reopen_on_launch', 'recents_most_recent',
   'recents_last_new_project_parent', 'keybindings_get', 'keybindings_set', 'keybindings_reset_all',
-  'keybindings_export', 'keybindings_import', 'log_list', 'log_clear',
+  'keybindings_export', 'keybindings_import', 'keybindings_apply_preset', 'log_list', 'log_clear',
   'log_emit', 'log_dir_path',
 ]
 
@@ -248,7 +248,7 @@ describe('routeChannel', () => {
     expect(routeChannel('export_settings_set').kind).toBe('exportSettings')
   })
   it('routes all 5 keybindings channels to the keybindings TS handler (migrated off rust)', () => {
-    for (const ch of ['keybindings_get', 'keybindings_set', 'keybindings_reset_all', 'keybindings_export', 'keybindings_import'])
+    for (const ch of ['keybindings_get', 'keybindings_set', 'keybindings_reset_all', 'keybindings_export', 'keybindings_import', 'keybindings_apply_preset'])
       expect(routeChannel(ch).kind, ch).toBe('keybindings')
   })
   it('routes app_settings_get/set to the appSettings TS handler (migrated off rust)', () => {

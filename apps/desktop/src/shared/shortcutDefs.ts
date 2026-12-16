@@ -199,10 +199,10 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   // A split at the playhead plus a ripple delete of one side, for trimming a
   // rough cut by ear (docs/features.md#delete-start-or-end). `Q` / `W` are
   // Premiere's keys for the same edit, and bare letters for the tool keys'
-  // reason: a cleanup pass presses them at most cuts. Bare keys stay dead in a
-  // text field; `scope` matches Split's.
-  deleteStartToPlayhead: { defaultKeys: ["Q"],             labelKey: "actions.delete_start_to_playhead", scope: TIMELINE },
-  deleteEndFromPlayhead: { defaultKeys: ["W"],             labelKey: "actions.delete_end_from_playhead", scope: TIMELINE },
+  // reason: a cleanup pass presses them at most cuts. `fireWhenEditing: false`
+  // is for the presets that put a chord here; `scope` matches Split's.
+  deleteStartToPlayhead: { defaultKeys: ["Q"],             labelKey: "actions.delete_start_to_playhead", fireWhenEditing: false, scope: TIMELINE },
+  deleteEndFromPlayhead: { defaultKeys: ["W"],             labelKey: "actions.delete_end_from_playhead", fireWhenEditing: false, scope: TIMELINE },
   importMedia:     { defaultKeys: ["Mod+I"],               labelKey: "actions.import_media" },
   export:          { defaultKeys: ["Mod+E"],               labelKey: "actions.export" },
   // Modal timeline tools, one key per tool (`toolStore.ts`): `V` arms
@@ -348,12 +348,10 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   // re-arm, and the walk does not wrap, so a held key stops at the end of the
   // list instead of cycling.
   //
-  // `fireWhenEditing: false` on the chord half ONLY, and it is what keeps the
-  // pair symmetric rather than what makes it asymmetric: Shift-only reads as
-  // typing and stands down in a text field already, so without this its partner
-  // would be the one key of the two that moves the film while you name a marker.
+  // `fireWhenEditing: false` so that neither key moves the film while you name
+  // a marker, whatever chord it is bound to.
   seekPrevMarker:    { defaultKeys: ["Mod+Shift+M"],       labelKey: "actions.seek_prev_marker",    repeatable: true, fireWhenEditing: false },
-  seekNextMarker:    { defaultKeys: ["Shift+M"],           labelKey: "actions.seek_next_marker",    repeatable: true },
+  seekNextMarker:    { defaultKeys: ["Shift+M"],           labelKey: "actions.seek_next_marker",    repeatable: true, fireWhenEditing: false },
   // Walking the changed ranges (ADR 0169; `agent/rangeWalk.ts`): the ↑/↓ of
   // edit points with Alt, since Alt+←/→ are the nudges. Unscoped and
   // repeatable for the marker walk's reasons above — reviewing is watching —

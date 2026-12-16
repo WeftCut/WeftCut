@@ -928,6 +928,15 @@ Importing a file replaces the whole configuration. Its keys win over the
 defaults of actions it does not mention, which are left without that key. A
 file that assigns one key to two overlapping actions is refused.
 
+**Presets** offers the key layouts of Premiere Pro, DaVinci Resolve and Final
+Cut Pro and marks the one in use. Each is a keybinding file in `shared/keybinding-presets/`, applied
+by the same replacement; actions the preset leaves out keep WeftCut's keys, and
+single keys can be changed afterwards. A preset borrows a key only for an action
+that does the same edit in that editor, so the nudges keep WeftCut's keys: there
+the nudge keys move the clip, here they move keyframes or the sound inside it.
+**Restore all defaults** returns every action to WeftCut's keys. Both ask first
+when keys changed by hand would be lost.
+
 While the Performance Monitor has focus, the keys for playback and playhead
 jumps run in the editor; every other shortcut does nothing there. A focused
 control can consume an event, and open dialogs and menus keep editing commands

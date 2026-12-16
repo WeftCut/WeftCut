@@ -51,6 +51,9 @@ test('bindings survive export, reset, a rejected import and restart', async () =
       await invokeCmd(page, 'keybindings_set', { action, keys })
     }
     await invokeCmd(page, 'keybindings_export', { dest: file })
+    const preset = await invokeCmd<Record<string, string[]>>(page, 'keybindings_apply_preset', { id: 'resolve' })
+    expect(preset.openSettings).toBeUndefined()
+    expect(await invokeCmd(page, 'keybindings_get')).toEqual(preset)
     await invokeCmd(page, 'keybindings_reset_all')
     expect(await invokeCmd(page, 'keybindings_get')).toEqual({})
     expect(await invokeCmd(page, 'keybindings_import', { src: file })).toEqual(overrides)
