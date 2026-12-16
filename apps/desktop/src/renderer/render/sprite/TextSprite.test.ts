@@ -100,6 +100,17 @@ describe("TextSprite", () => {
     expect(s.text.anchor.y).toBe(1.0);
   });
 
+  it("gives fill and outline their own alpha, and only opacity fades the block", () => {
+    const s = new TextSprite({ layerId: "L", fontIndex: () => NO_FONTS });
+    const color = { ...base.color, a: 51 };
+    s.update({ ...base, color, opacity: 0.5 });
+    expect(s.text.alpha).toBe(0.5);
+    expect(s.text.style.fill).toMatchObject({ alpha: 0.2 });
+    expect(s.text.style.stroke).toMatchObject({ alpha: 1 });
+    s.update({ ...base, color, opacity: 0.5, outline: { width: 3, color: { r: 0, g: 0, b: 0, a: 102 } } });
+    expect(s.text.style.stroke).toMatchObject({ alpha: 0.4 });
+  });
+
   it("draws under the resolved face's alias, then the bundled chain", () => {
     const bold = { families: ["Example Sans"], weight: 700, italic: false, source: "system" as const, sha256: "ab".repeat(32), size: 1, ttcIndex: null };
     const index: FontIndex = { revision: 3, complete: true, faces: [bold] };

@@ -1328,6 +1328,38 @@ on Base UI).
 Code: `renderer/search/`; commands from `renderer/commands/registry.ts` +
 `appCommands.ts`; navigation in `renderer/state/navigation.ts`.
 
+## Color field
+
+Every colour in a form is an `AppColorField` (`renderer/components/`): a swatch
+that opens the picker (`ColorPicker.tsx`: saturation × brightness area,
+eyedropper, hue and opacity bars, and one row of hex, RGB or HSL boxes) and,
+where it fits, an eyedropper beside it. It replaces `<input type="color">`, whose
+Chromium popup swallows the press that closes it and leaves focus on an input,
+where shortcuts stay off.
+
+A button steps the boxes through hex, RGB and HSL. The choice is one for all
+pickers and stays in `localStorage` (`colorInputMode.ts`).
+
+**One edit, one commit.** While the picker is open the field holds a draft and
+reports it through `onPreview`; `onCommit` runs at most once, when it closes, so
+an edit is one undo step. A press outside, Enter or the swatch keeps the colour;
+Esc restores it. The press outside closes on `pointerdown` and still does what it
+hit, so selecting another clip commits to the clip that was being edited. Focus
+afterwards follows ADR 0041.
+
+**Preview without recording:** layer colours go through
+`render/colorOverrides.ts`, a Motif's colour props through
+`render/motifs/previewOverlay.ts`, throttled because each value is a capture.
+
+**Alpha** travels in the value: `#rrggbb` when opaque, `#rrggbbaa` otherwise. A
+new colour keeps the alpha it had, except that picking over a fully transparent
+one makes it opaque, so the pick is visible. A field whose store has no alpha
+(Markers) sets `opaque` and offers none.
+A Text layer's fill, outline and shadow each draw at their own alpha; fading the
+whole block is the layer's opacity.
+
+A Motif's own params page is sandboxed and brings its own colour inputs.
+
 ## Color picker (eyedropper)
 
 One global pick session serves every colour field
@@ -1357,8 +1389,8 @@ Group sample the Group's composed input.
 **Seams:** `previewSamplerRegistry` (PixiPreview registers capture/mapping; the
 picker never imports Pixi); `effectOverrides` (transient per-effect overrides
 read by `EffectChain.sync()`, never recorded or in React state; the preview
-re-composites per change); `AppColorField` (eyedropper by default,
-`withEyeDropper={false}` opts out). Effect descriptors declare `colorGroups` (RGB
+re-composites per change); `AppColorField` (its picker always has an
+eyedropper; `withEyeDropper={false}` drops the one beside the swatch). Effect descriptors declare `colorGroups` (RGB
 scalar triplets) committed as one undo entry.
 
 `main/screenPick.ts` owns the desktop windows, sender-bound IPC, cancellation

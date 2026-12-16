@@ -150,7 +150,9 @@ function textStyleFor(i: StyleInput, px: number): TextStyle {
     fontWeight: String(v.weight || 400) as TextStyleFontWeight,
     fontStyle: v.italic ? "italic" : "normal",
     align: i.align,
-    fill: (v.color.r << 16) | (v.color.g << 8) | v.color.b,
+    // Each colour carries its own alpha, so a translucent fill keeps a solid
+    // outline. Fading the whole block is `opacity`, applied to the node.
+    fill: { color: (v.color.r << 16) | (v.color.g << 8) | v.color.b, alpha: v.color.a / 255 },
     lineHeight: i.lineHeight * f,
     letterSpacing: i.letterSpacing * f,
     // A box width is the wrap width; without one the text runs as far as it
@@ -159,7 +161,13 @@ function textStyleFor(i: StyleInput, px: number): TextStyle {
     wordWrap: i.boxW !== null,
     wordWrapWidth: i.boxW ?? 0,
     ...(o
-      ? { stroke: { color: (o.color.r << 16) | (o.color.g << 8) | o.color.b, width: o.width * f } }
+      ? {
+          stroke: {
+            color: (o.color.r << 16) | (o.color.g << 8) | o.color.b,
+            alpha: o.color.a / 255,
+            width: o.width * f,
+          },
+        }
       : {}),
     ...(sh
       ? {
@@ -291,7 +299,7 @@ export class TextSprite implements StageableSprite {
       // shadow geometry — which is what lets the search live inside the gate and
       // cost an unchanged box zero re-measures per frame.
       `${boxW ?? "-"},${boxH ?? "-"},${valign},${lineHeight},${letterSpacing}|` +
-      `${o ? `${o.width}:${o.color.r},${o.color.g},${o.color.b}` : "-"}|` +
+      `${o ? `${o.width}:${o.color.r},${o.color.g},${o.color.b},${o.color.a}` : "-"}|` +
       `${sh ? `${sh.offset_x},${sh.offset_y},${sh.blur}:${sh.color.r},${sh.color.g},${sh.color.b},${sh.color.a}` : "-"}`;
 
     if (fonts && sig !== this.appliedSig) {
@@ -373,8 +381,7 @@ export class TextSprite implements StageableSprite {
       this.lastX = view.x;
       this.lastY = view.y;
     }
-    // Color alpha (Rgba.a) multiplies the layer's `opacity` field.
-    this.text.alpha = view.opacity * (view.color.a / 255);
+    this.text.alpha = view.opacity;
   }
 
   dispose(): void {

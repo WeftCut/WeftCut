@@ -15,6 +15,7 @@ import { AppColorField, hexToRgba, rgbaToHex } from "../components/AppColorField
 import { displayValue } from "../components/AnimatableField";
 import { autoKeyTrack } from "../keyframe/autoKey";
 import { resolveAnimatedColor } from "../render/animated";
+import { setColorOverride } from "../render/colorOverrides";
 import { KeyframeField } from "../components/KeyframeField";
 
 function stopPropagation(e: SyntheticEvent): void {
@@ -24,7 +25,7 @@ function stopPropagation(e: SyntheticEvent): void {
 /// Where the row's value field writes: the timeline's one keyframe commit sink,
 /// typed over the value union because a colour row hands it a colour track.
 interface CommitSink {
-  onCommitParamTrack: (layerId: string, paramKey: string, t: ParamTrack) => void;
+  onCommitParamTrack: (layerId: string, paramKey: string, t: ParamTrack) => void | Promise<void>;
 }
 
 /// The editable value for one expanded sub-lane row: the property's value at
@@ -109,8 +110,8 @@ function NumberValueRow({
 }
 
 /// The colour row's compact field: the same swatch the inspector shows, bound
-/// to the same auto-key rule, with the eyedropper dropped — the header cell is
-/// 80px wide and the inspector row is where a pick belongs.
+/// to the same auto-key rule, without the eyedropper beside it — the header cell
+/// is 80px wide.
 function ColorValueRow({
   layerId,
   layer,
@@ -134,12 +135,14 @@ function ColorValueRow({
     <div {...ROW_PROPS}>
       <div className="kf-value-field kf-value-field--compact">
         <AppColorField
+          key={layerId}
           value={rgbaToHex(shown)}
           ariaLabel={label}
           disabled={!inSpan}
           withEyeDropper={false}
-          onValueChange={(hex) =>
-            onCommitParamTrack(layerId, desc.paramKey, autoKeyTrack(trk, tLocalUs, hexToRgba(hex, shown.a)))
+          onPreview={(hex) => setColorOverride([layerId], "color", hex === null ? null : hexToRgba(hex))}
+          onCommit={(hex) =>
+            onCommitParamTrack(layerId, desc.paramKey, autoKeyTrack(trk, tLocalUs, hexToRgba(hex)))
           }
         />
       </div>

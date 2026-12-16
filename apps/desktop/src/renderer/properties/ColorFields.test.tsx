@@ -9,7 +9,7 @@
 // Drives the real `AttributePanel` with a fixture track, the panel-test
 // convention in this folder, and the real `../i18n`.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "../i18n";
 import type { AnimTrack, LayerSummary, Rgba, TrackSummary } from "../ipc";
@@ -27,6 +27,8 @@ vi.mock("../ipc", async (importActual) => {
 import { updateLayer, updateLayerParams, updateLayerParamTrack } from "../ipc";
 import { AttributePanel } from "./PropertyPanel";
 import { clearPropSectionMemory } from "./PropSection";
+import { dragColors, hexBox, pickColors, swatchHex } from "../testing/colorPicker";
+import { withColorOverride } from "../render/colorOverrides";
 
 // Mock AppSwitch to a plain button so jsdom never hits Base UI's PointerEvent
 // constructor — same convention as MotifFields.test.tsx.
@@ -95,7 +97,7 @@ function renderPanel(params: LayerSummary["params"], currentTimeUs = 0) {
     />,
   );
   const section = screen.getByRole("region", { name: "Color" });
-  return { section, swatch: within(section).getByLabelText("Color") as HTMLInputElement, stopwatch: stopwatchOf(section) };
+  return { section, swatch: within(section).getByLabelText("Color") as HTMLButtonElement, stopwatch: stopwatchOf(section) };
 }
 
 /// The stopwatch is the only button in a section that carries `aria-pressed` —
@@ -113,10 +115,10 @@ describe("the Color section's fill row", () => {
     track.layers[0]!.locked = lock === "clip";
     const view = render(<AttributePanel tracks={[track]} selectedLayerId="layer-1" onMutated={async () => {}} fpsNum={30} fpsDen={1} currentTimeUs={0} />);
     const section = screen.getByRole("region", { name: "Color" });
-    const swatch = within(section).getByLabelText("Color") as HTMLInputElement;
+    const swatch = within(section).getByLabelText("Color");
     expect(swatch.matches(":disabled")).toBe(true);
     expect((screen.getByLabelText("Label") as HTMLInputElement).disabled).toBe(true);
-    const header = within(section).getByRole("button", { name: "Color" });
+    const header = within(section).getByRole("button", { name: "Color", expanded: true });
     fireEvent.click(header);
     expect(header.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(header);
@@ -138,16 +140,10 @@ describe("the Color section's fill row", () => {
   });
 
   it("commits a static params patch while the stopwatch is unlit", async () => {
-    vi.useFakeTimers();
-    try {
-      const { swatch } = renderPanel(colorParams(stat(RED)));
-      fireEvent.change(swatch, { target: { value: "#00ff00" } });
-      act(() => { vi.runOnlyPendingTimers(); });
-      expect(updateLayerParams).toHaveBeenCalledWith("layer-1", { kind: "Color", color: GREEN });
-      expect(updateLayerParamTrack).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
+    const { swatch } = renderPanel(colorParams(stat(RED)));
+    pickColors(swatch, "#00ff00");
+    expect(updateLayerParams).toHaveBeenCalledWith("layer-1", { kind: "Color", color: GREEN });
+    expect(updateLayerParamTrack).not.toHaveBeenCalled();
   });
 
   it("lifts the fill to a keyframed track when the stopwatch is turned on", async () => {
@@ -162,7 +158,7 @@ describe("the Color section's fill row", () => {
 
   it("shows the colour the engine resolves at the playhead once lit", () => {
     const { swatch } = renderPanel(colorParams(keyedColor), 500_000);
-    const n = parseInt(swatch.value.slice(1), 16);
+    const n = parseInt(swatchHex(swatch).slice(1), 16);
     // The OkLab mix of red and green, not the sRGB average (128, 128, 0).
     expect((n >> 16) & 0xff).toBeGreaterThan(190);
     expect((n >> 8) & 0xff).toBeGreaterThan(150);
@@ -170,37 +166,28 @@ describe("the Color section's fill row", () => {
   });
 
   it("a pick with the stopwatch lit becomes a key at the playhead, not a static patch", async () => {
-    vi.useFakeTimers();
-    try {
-      const { swatch } = renderPanel(colorParams(keyedColor), 500_000);
-      fireEvent.change(swatch, { target: { value: "#0000ff" } });
-      act(() => { vi.runOnlyPendingTimers(); });
-      expect(updateLayerParams).not.toHaveBeenCalled();
-      expect(updateLayerParamTrack).toHaveBeenCalledTimes(1);
-      const [, paramKey, next] = vi.mocked(updateLayerParamTrack).mock.calls[0]!;
-      expect(paramKey).toBe("color");
-      const keys = next.mode === "Keyframed" ? next.value : [];
-      expect(keys).toHaveLength(3);
-      expect(keys.find((k) => k.t_us === 500_000)?.value).toEqual({ r: 0, g: 0, b: 255, a: 255 });
-    } finally {
-      vi.useRealTimers();
-    }
+    const { swatch } = renderPanel(colorParams(keyedColor), 500_000);
+    pickColors(swatch, "#0000ff");
+    expect(updateLayerParams).not.toHaveBeenCalled();
+    expect(updateLayerParamTrack).toHaveBeenCalledTimes(1);
+    const [, paramKey, next] = vi.mocked(updateLayerParamTrack).mock.calls[0]!;
+    expect(paramKey).toBe("color");
+    const keys = next.mode === "Keyframed" ? next.value : [];
+    expect(keys).toHaveLength(3);
+    expect(keys.find((k) => k.t_us === 500_000)?.value).toEqual({ r: 0, g: 0, b: 255, a: 255 });
   });
 
-  it("only debounces once, so dragging inside the native picker is one commit", async () => {
-    vi.useFakeTimers();
-    try {
-      const { swatch } = renderPanel(colorParams(stat(RED)));
-      for (const v of ["#010000", "#020000", "#030000"]) {
-        fireEvent.change(swatch, { target: { value: v } });
-      }
-      expect(updateLayerParams).not.toHaveBeenCalled();
-      act(() => { vi.runOnlyPendingTimers(); });
-      expect(updateLayerParams).toHaveBeenCalledTimes(1);
-      expect(updateLayerParams).toHaveBeenCalledWith("layer-1", { kind: "Color", color: { r: 3, g: 0, b: 0, a: 255 } });
-    } finally {
-      vi.useRealTimers();
-    }
+  it("previews every step of a drag on the layer and commits only the last", () => {
+    const { swatch } = renderPanel(colorParams(stat(RED)));
+    const shown = () => withColorOverride("layer-1", { color: RED }).color.r;
+    const picker = dragColors(swatch, "#010000");
+    expect(shown()).toBe(1);
+    fireEvent.change(hexBox(picker), { target: { value: "#030000" } });
+    expect(shown()).toBe(3);
+    expect(updateLayerParams).not.toHaveBeenCalled();
+    fireEvent.keyDown(picker, { key: "Enter" });
+    expect(updateLayerParams).toHaveBeenCalledTimes(1);
+    expect(updateLayerParams).toHaveBeenCalledWith("layer-1", { kind: "Color", color: { r: 3, g: 0, b: 0, a: 255 } });
   });
 
   it("cannot start animating off the clip", () => {
@@ -211,49 +198,37 @@ describe("the Color section's fill row", () => {
 
 describe("the Text section's colour row", () => {
   it("carries the same stopwatch and the same auto-key commit", async () => {
-    vi.useFakeTimers();
-    try {
-      render(
-        <AttributePanel
-          tracks={[trackWith(textParams(keyedColor))]}
-          selectedLayerId="layer-1"
-          onMutated={vi.fn().mockResolvedValue(undefined)}
-          fpsNum={30}
-          fpsDen={1}
-          currentTimeUs={500_000}
-        />,
-      );
-      const section = screen.getByRole("region", { name: "Text" });
-      const swatch = within(section).getByLabelText("Color") as HTMLInputElement;
-      fireEvent.change(swatch, { target: { value: "#0000ff" } });
-      act(() => { vi.runOnlyPendingTimers(); });
-      expect(updateLayerParamTrack).toHaveBeenCalledTimes(1);
-      const [, paramKey] = vi.mocked(updateLayerParamTrack).mock.calls[0]!;
-      expect(paramKey).toBe("color");
-    } finally {
-      vi.useRealTimers();
-    }
+    render(
+      <AttributePanel
+        tracks={[trackWith(textParams(keyedColor))]}
+        selectedLayerId="layer-1"
+        onMutated={vi.fn().mockResolvedValue(undefined)}
+        fpsNum={30}
+        fpsDen={1}
+        currentTimeUs={500_000}
+      />,
+    );
+    const section = screen.getByRole("region", { name: "Text" });
+    const swatch = within(section).getByLabelText("Color");
+    pickColors(swatch, "#0000ff");
+    expect(updateLayerParamTrack).toHaveBeenCalledTimes(1);
+    const [, paramKey] = vi.mocked(updateLayerParamTrack).mock.calls[0]!;
+    expect(paramKey).toBe("color");
   });
 
   it("falls back to a static Text patch while the stopwatch is unlit", () => {
-    vi.useFakeTimers();
-    try {
-      render(
-        <AttributePanel
-          tracks={[trackWith(textParams(stat(RED)))]}
-          selectedLayerId="layer-1"
-          onMutated={vi.fn().mockResolvedValue(undefined)}
-          fpsNum={30}
-          fpsDen={1}
-          currentTimeUs={0}
-        />,
-      );
-      const section = screen.getByRole("region", { name: "Text" });
-      fireEvent.change(within(section).getByLabelText("Color"), { target: { value: "#00ff00" } });
-      act(() => { vi.runOnlyPendingTimers(); });
-      expect(updateLayerParams).toHaveBeenCalledWith("layer-1", { kind: "Text", color: GREEN });
-    } finally {
-      vi.useRealTimers();
-    }
+    render(
+      <AttributePanel
+        tracks={[trackWith(textParams(stat(RED)))]}
+        selectedLayerId="layer-1"
+        onMutated={vi.fn().mockResolvedValue(undefined)}
+        fpsNum={30}
+        fpsDen={1}
+        currentTimeUs={0}
+      />,
+    );
+    const section = screen.getByRole("region", { name: "Text" });
+    pickColors(within(section).getByLabelText("Color"), "#00ff00");
+    expect(updateLayerParams).toHaveBeenCalledWith("layer-1", { kind: "Text", color: GREEN });
   });
 });

@@ -24,15 +24,7 @@ import {
   type MotifManifest,
   type PropSpec,
 } from "../render/motifs/catalog";
-import {
-  clearMotifPreviewProps,
-  setMotifPreviewProps,
-} from "../render/motifs/previewOverlay";
-
-/// Trailing coalesce window for `preview`. Matches the panel's own
-/// COMMIT_DEBOUNCE_MS: a color drag or a slider sweep must not outrun the
-/// capture pipeline.
-export const PREVIEW_THROTTLE_MS = 250;
+import { motifPreviewThrottle } from "../render/motifs/previewThrottle";
 
 /// Height bounds for `resize`. The floor keeps a page that reports 0 (or lies)
 /// from collapsing to an invisible strip; the ceiling keeps a runaway value
@@ -202,11 +194,7 @@ function propsSignature(props: Record<string, unknown>): string {
 export function createMotifParamsHost(deps: MotifParamsHostDeps): MotifParamsHost {
   const { layerId } = deps;
   let disposed = false;
-  /// Trailing-throttle state. `timer !== null` means a window is open: the
-  /// leading preview already applied, and anything arriving now coalesces into
-  /// `queued` for the next flush.
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let queued: Record<string, unknown> | null = null;
+  const throttle = motifPreviewThrottle(layerId);
   /// Props the page has already been told about (or is about to receive via a
   /// commit round-trip). Suppresses the redundant echo of the page's own edit
   /// without ever suppressing a genuine external change.
@@ -226,26 +214,9 @@ export function createMotifParamsHost(deps: MotifParamsHostDeps): MotifParamsHos
     return out;
   }
 
-  function flush(): void {
-    timer = null;
-    if (disposed || queued === null) return;
-    const patch = queued;
-    queued = null;
-    setMotifPreviewProps(layerId, patch);
-    // Re-arm: a still-dragging page keeps landing inside an open window.
-    timer = setTimeout(flush, PREVIEW_THROTTLE_MS);
-  }
-
   function onPreview(raw: Record<string, unknown>): void {
     const patch = sanitize(raw);
-    if (Object.keys(patch).length === 0) return;
-    if (timer === null) {
-      // Leading edge: the first move of a gesture shows immediately.
-      setMotifPreviewProps(layerId, patch);
-      timer = setTimeout(flush, PREVIEW_THROTTLE_MS);
-      return;
-    }
-    queued = { ...queued, ...patch };
+    if (Object.keys(patch).length > 0) throttle.preview(patch);
   }
 
   function onCommit(raw: Record<string, unknown>): void {
@@ -254,10 +225,7 @@ export function createMotifParamsHost(deps: MotifParamsHostDeps): MotifParamsHos
     if (keys.length === 0) return;
     // A committed key supersedes any preview still queued for it; keys the page
     // is still dragging keep their place in the window.
-    if (queued) {
-      for (const k of keys) delete queued[k];
-      if (Object.keys(queued).length === 0) queued = null;
-    }
+    throttle.unqueue(keys);
     // The page's own edit is about to come back around as a props change —
     // remember where it lands so `syncProps` doesn't echo it.
     lastSentSig = propsSignature(
@@ -270,7 +238,7 @@ export function createMotifParamsHost(deps: MotifParamsHostDeps): MotifParamsHos
       .commit(patch)
       .catch(() => undefined)
       .finally(() => {
-        if (!disposed) clearMotifPreviewProps(layerId, keys);
+        if (!disposed) throttle.clear(keys);
       });
   }
 
@@ -324,10 +292,7 @@ export function createMotifParamsHost(deps: MotifParamsHostDeps): MotifParamsHos
     dispose(): void {
       if (disposed) return;
       disposed = true;
-      if (timer !== null) clearTimeout(timer);
-      timer = null;
-      queued = null;
-      clearMotifPreviewProps(layerId);
+      throttle.clear();
     },
   };
 }

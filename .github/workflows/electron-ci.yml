@@ -1283,6 +1283,7 @@ jobs:
           # linkage, so it tests standalone. (Its wasm build is gated separately
           # via the `checks` job's `npm test` TS goldens, which run the same fixtures.)
           cargo test -p weftcut-eval --manifest-path native/Cargo.toml
+          cargo test -p weftcut-playback --manifest-path native/Cargo.toml
           cargo test -p weftcut-conversion --manifest-path native/Cargo.toml
           cargo test -p weftcut-reaper --manifest-path native/Cargo.toml
           # weftcut-d3d compiles to an empty crate off Windows. The runner has
