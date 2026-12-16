@@ -11,7 +11,6 @@ export function isSystemChord(chord: string, mac: boolean): boolean {
 }
 
 export function scopesOverlap(a: ActionId, b: ActionId): boolean {
-  if (ACTION_DEFS[a].yieldsTo === b || ACTION_DEFS[b].yieldsTo === a) return false;
   const left = ACTION_DEFS[a].scope;
   const right = ACTION_DEFS[b].scope;
   return !left || !right || left.some(panel => right.includes(panel));

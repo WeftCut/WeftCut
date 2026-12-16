@@ -19,7 +19,7 @@ test('keyboard settings allow disjoint contexts only and find every owner of a c
     }
     for (const id of ['toggleTailSnap', 'togglePreviewSnap']) {
       await add(id, 'F3')
-      await expect(row(id).locator('.keybindings-chip-label')).toHaveText('F3')
+      await expect(row(id).locator('.keybindings-chip-label')).toHaveText(['S', 'F3'])
     }
     for (const id of ['previewZoomOut', 'editCrop', 'createCheckpoint', 'stopScreenRecording']) {
       await add(id, 'F3')
@@ -34,7 +34,7 @@ test('keyboard settings allow disjoint contexts only and find every owner of a c
     await expect(panel.locator('[data-action]')).toHaveCount(2)
     await expect(row('toggleTailSnap')).toBeVisible()
     await expect(row('togglePreviewSnap')).toBeVisible()
-    expect(await invokeCmd(page, 'keybindings_get')).toEqual({ toggleTailSnap: ['F3'], togglePreviewSnap: ['F3'] })
+    expect(await invokeCmd(page, 'keybindings_get')).toEqual({ toggleTailSnap: ['S', 'F3'], togglePreviewSnap: ['S', 'F3'] })
     await page.screenshot({ path: info.outputPath('owners.png'), animations: 'disabled' })
   } finally { await app.close() }
 })
@@ -87,10 +87,11 @@ test('one key switches to the agent view and back', async () => {
   } finally { await app.close() }
 })
 
-test('the zoom keys follow the focused panel, leave page scale alone and respect the settings dialog', async () => {
+test('timeline and preview zoom answer from any panel, leave page scale alone and respect the settings dialog', async () => {
   const { app, page } = await launchApp()
   try {
     await page.waitForSelector('.startup-titlebar')
+    await invokeCmd(page, 'keybindings_set', { action: 'previewZoomIn', keys: ['F4'] })
     await newProject(page, {
       parentFolder: tmpDir('weftcut-shortcuts-'), name: 'Keyboard',
       canvas: { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1 },
@@ -120,22 +121,21 @@ test('the zoom keys follow the focused panel, leave page scale alone and respect
     await page.keyboard.press(mod + '+0')
     await expect.poll(width).toBe(fit)
 
-    // In the preview the same keys zoom the picture, and the timeline keeps its scale.
+    // The two views have keys of their own, so each is reachable whichever has focus.
     await invokeCmd(page, 'add_color_layer', { tStartUs: 0, durationUs: 2_000_000 })
-    const preview = page.locator('[data-focus-region="preview"]')
     const readout = page.locator('.preview-zoom-select')
     await expect(readout).toBeVisible()
-    const fitted = await readout.textContent()
-    await preview.focus()
-    const beforePicture = await width()
+    const fitted = (await readout.textContent())!
+    await page.locator('[data-focus-region="preview"]').focus()
+    const before = await width()
     await page.keyboard.press(mod + '+=')
-    await expect(readout).not.toHaveText(fitted!)
-    expect(await width()).toBe(beforePicture)
+    await expect.poll(width).toBeGreaterThan(before)
+    await expect(readout).toHaveText(fitted)
     await page.locator('[data-focus-region="timeline"]').first().focus()
-    const zoomed = await readout.textContent()
-    await page.keyboard.press(mod + '+=')
-    await expect.poll(width).toBeGreaterThan(beforePicture)
-    expect(await readout.textContent()).toBe(zoomed)
+    await page.keyboard.press('F4')
+    await expect(readout).not.toHaveText(fitted)
+    await page.keyboard.press('Z')
+    await expect(readout).toHaveText(fitted)
     expect(await pageZoom()).toBe(initialScale)
   } finally { await app.close() }
 })
@@ -189,9 +189,6 @@ test('one key switches owners as Chromium focus moves between preview and timeli
   const { app, page } = await launchApp()
   try {
     await page.waitForSelector('.startup-titlebar')
-    for (const action of ['togglePreviewSnap', 'toggleTailSnap']) {
-      await invokeCmd(page, 'keybindings_set', { action, keys: ['F3'] })
-    }
     await newProject(page, {
       parentFolder: tmpDir('weftcut-regions-'), name: 'Regions',
       canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 },
@@ -204,7 +201,7 @@ test('one key switches owners as Chromium focus moves between preview and timeli
       const region = page.locator(`[data-focus-region="${panel}"]`).first()
       await region.focus()
       await expect(region).toBeFocused()
-      await page.keyboard.press('F3')
+      await page.keyboard.press('s')
     }
     const { picture, clips } = await state()
     await press('preview')

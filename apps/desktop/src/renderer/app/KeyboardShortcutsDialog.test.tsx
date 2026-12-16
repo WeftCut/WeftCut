@@ -27,19 +27,19 @@ describe("KeyboardShortcutsDialog", () => {
     const { dialog } = renderSheet();
 
     const keyQ = dialog.querySelector('[data-kbd-key="q"]')!;
-    const keyS = dialog.querySelector('[data-kbd-key="s"]')!;
+    const keyG = dialog.querySelector('[data-kbd-key="g"]')!;
     expect(keyQ.classList.contains("is-bound")).toBe(true);
-    expect(keyS.classList.contains("is-bound")).toBe(false);
+    expect(keyG.classList.contains("is-bound")).toBe(false);
 
-    // Holding Ctrl previews the Ctrl modifier layer where Save (Ctrl+S) lives.
+    // Holding Ctrl previews the Ctrl modifier layer where Group (Ctrl+G) lives.
     fireEvent.keyDown(window, { key: "Control", code: "ControlLeft", ctrlKey: true });
-    expect(keyS.classList.contains("is-bound")).toBe(true);
+    expect(keyG.classList.contains("is-bound")).toBe(true);
     expect(keyQ.classList.contains("is-bound")).toBe(false);
 
     // Releasing Ctrl returns to the base layer.
     fireEvent.keyUp(window, { key: "Control", code: "ControlLeft", ctrlKey: false });
     expect(keyQ.classList.contains("is-bound")).toBe(true);
-    expect(keyS.classList.contains("is-bound")).toBe(false);
+    expect(keyG.classList.contains("is-bound")).toBe(false);
   });
 
   it("follows physical keypresses, keeps the inspected combo after keyup, and shows sibling combos", () => {
@@ -64,7 +64,7 @@ describe("KeyboardShortcutsDialog", () => {
   it("displays every owner across disjoint scopes when inspecting a shared key", () => {
     const { dialog } = renderSheet({
       toggleTailSnap: ["F3"],
-      previewZoomIn: ["F3"],
+      togglePreviewSnap: ["F3"],
     });
 
     const keyF3 = dialog.querySelector('[data-kbd-key="F3"]')!;
@@ -75,7 +75,7 @@ describe("KeyboardShortcutsDialog", () => {
       [...dialog.querySelectorAll<HTMLElement>("[data-sheet-action]")].map(
         (el) => el.dataset.sheetAction,
       ),
-    ).toEqual(["toggleTailSnap", "previewZoomIn"]);
+    ).toEqual(["toggleTailSnap", "togglePreviewSnap"]);
     expect(
       [...dialog.querySelectorAll<HTMLElement>("[data-sheet-group]")].map(
         (el) => el.dataset.sheetGroup,

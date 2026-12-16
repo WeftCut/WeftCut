@@ -83,7 +83,7 @@ read-only. Renderer and MCP share the actor, whose commit and dry-run boundaries
 refuse indirect changes too; a failed batch changes nothing. Lock-only patches
 work even on a locked track; unlocking and editing are separate operations.
 
-**Select All / Deselect All** (`Mod+A` / `Mod+Shift+A`) answer in the timeline and the preview
+**Select All / Deselect All** (`Mod+A` / `Mod+Shift+A`) are timeline-scoped
 ([ADR 0041](adr/0041-focus-regions-are-panels-and-scope-the-keyboard.md)) and stand
 down inside text fields. They are not on the Edit menu (the handlers live in the
 Timeline Panel, which alone knows which tracks are rendered); the search palette
@@ -883,9 +883,8 @@ trim), then its border, becoming a sliver without keyframe diamonds. Tiers:
 
 The timeline accepts `=` and `-` as well as `Mod+=`, `Mod++` and `Mod+-`.
 `Mod+0` fits the entire focused timeline and returns to its start. These
-commands work from any panel and yield to text fields. While the preview has
-focus, the zoom keys step the picture's zoom instead. The preview has its own
-fit command, `Z`.
+application commands work across panels and yield to text fields. The preview
+has its own: `Z` fits it, and its zoom steps can be given keys.
 
 ## Keyboard shortcuts
 
@@ -894,19 +893,20 @@ or shortcut, or use **Find by key** to see every assignment for a keypress.
 An action with no default key can still be assigned one. Occasional commands
 that live in the menus take no key and are not listed.
 
-An action belongs to a panel when its key can mean something else in another
-one, so one key can serve both: the timeline's clip snapping and the preview's
-snapping can share a key, and the panel with focus decides. Those are snapping,
-preview zoom, the nudges, and the selection keys (select all, copy, paste and
-delete), which answer in the timeline and the preview. Every other action works
-in any panel: splitting, grouping, fitting a clip and the safe areas need no
-click on the timeline first.
+Whether an action belongs to a panel follows from what the user does just
+before it. A clip to nudge, group or link was just clicked in the timeline, so
+those keys answer there. Delete, copy and paste also answer in the preview,
+where a dragged clip leaves the focus. Snapping is switched around a drag, so
+`S` toggles the magnet of the panel the drag happens in: clip snapping in the
+timeline, the picture's snapping in the preview. Everything that needs no such
+click works from any panel: cuts at the playhead, fitting a clip, view aids such
+as the safe areas, and zoom, where the timeline and the preview have keys of
+their own.
 
 Two commands may share a key only when their focus contexts are disjoint. A
 command active in both panels conflicts with either. Application and system
-shortcuts claim their keys across all contexts; only the timeline zoom, which
-gives way to the preview's, may share its keys with it. Adding a key and
-restoring defaults apply this check.
+shortcuts claim their keys across all contexts. Adding a key and restoring
+defaults apply this check.
 
 In a text field, keys that type nothing (chords and function keys) still run
 view and application commands; commands that edit clips wait until the field is
@@ -962,8 +962,7 @@ returns to Fit, recentred.
 The toolbar zoom readout is a menu: `Fit`, 25, 50, 75, 100, 150, 200, 300, 400 %.
 A percentage is composition pixels per device pixel; `Fit` is a mode that
 re-fits on resize. The wheel moves continuously beyond both ends, snapping to a
-stop when close. *Zoom in/out preview* step the stops, from the palette or with
-the timeline's zoom keys while the preview has focus.
+stop when close. *Zoom in/out preview* step the stops from the palette.
 
 The Hand tool (`H`, beside Selection) pans by dragging for pointers without a
 middle button; `Esc` or `V` returns to Selection. Both pan paths bound each axis

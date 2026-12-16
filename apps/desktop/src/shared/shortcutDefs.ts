@@ -126,28 +126,24 @@ interface ActionDef {
   /// and open transient widgets — see `useShortcuts`. Reserve for bare
   /// single keys that read as global app commands.
   captureGlobal?: boolean;
-  /// The Panels whose focus gives the key this meaning (ADR 0041). A scope is
-  /// for an action whose key can mean something else in another Panel: snapping,
-  /// zooming, nudging, deleting what is selected. Absent ⇒ global, which is
-  /// right for every action with a single meaning, even when its effect shows
-  /// in one Panel: the safe areas are turned on from the Attribute Panel too.
+  /// The Panels whose focus arms the key (ADR 0041). The test is what the user
+  /// has to do first: an action on something they just clicked or dragged in a
+  /// Panel (a clip to nudge, a magnet during a drag) already has the focus
+  /// there, so a scope costs nothing and frees the key for other Panels. An
+  /// action that needs no such press (the playhead's cuts, view aids, zoom) is
+  /// global, because a scope would only demand an extra click.
   ///
   /// The gate is STRICT: a scoped action yields whenever the active focus
   /// region is not in its list, `null` (app chrome, a dialog, the startup
   /// screen) included.
   scope?: readonly PanelKind[];
-  /// For a global action: its counterpart in one Panel. Where that Panel has
-  /// focus and both hold the same key, the counterpart runs; so the two may
-  /// share keys, which a global action otherwise never does.
-  yieldsTo?: ActionId;
 }
 
 const TIMELINE: readonly PanelKind[] = ["timeline"];
 const PREVIEW: readonly PanelKind[] = ["preview"];
-/// Where the selected clips are what a selection key is about: the lanes, and
-/// the picture, which keeps the focus after a clip is dragged in it. In the
-/// Media Pool or the Marker Panel the same key would be read as meaning that
-/// Panel's own items.
+/// A selected clip was clicked in the lanes or dragged in the picture, and the
+/// focus stays where that happened. In the Media Pool or the Marker Panel the
+/// same key would be read as meaning that Panel's own items.
 const CLIP_SELECTION: readonly PanelKind[] = ["preview", "timeline"];
 
 export const ACTION_DEFS: Record<ActionId, ActionDef> = {
@@ -179,8 +175,8 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   // rather than App's catalogue because Timeline is the only place that knows
   // which tracks are RENDERED: A/B Roll display mode hides role-less tracks, and
   // a Select All reaching them would arm a Delete for clips that are off screen.
-  selectAll:       { defaultKeys: ["Mod+A"],               labelKey: "actions.select_all",   fireWhenEditing: false, scope: CLIP_SELECTION },
-  deselectAll:     { defaultKeys: ["Mod+Shift+A"],         labelKey: "actions.deselect_all", fireWhenEditing: false, scope: CLIP_SELECTION },
+  selectAll:       { defaultKeys: ["Mod+A"],               labelKey: "actions.select_all",   fireWhenEditing: false, scope: TIMELINE },
+  deselectAll:     { defaultKeys: ["Mod+Shift+A"],         labelKey: "actions.deselect_all", fireWhenEditing: false, scope: TIMELINE },
   deleteSelected:  { defaultKeys: ["Delete", "Backspace"], labelKey: "actions.delete_selected", hintKey: "hints.delete_selected", fireWhenEditing: false, scope: CLIP_SELECTION },
   // Delete that also CLOSES the span — Premiere's default chord, and bare
   // Delete stays the lift: Premiere, Resolve and CapCut all keep it that way,
@@ -248,11 +244,10 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   // doubling, anchored on the playhead (`timeline/zoom.ts`) — the wheel gesture
   // anchors the cursor, and a key press has no pointer to anchor.
   //
-  // Global: they zoom the last focused timeline from any Panel but the preview,
-  // where the same keys zoom the picture.
+  // Zoom the last focused timeline even when the preview has focus.
   zoomTimelineFit: { defaultKeys: ["Mod+0"], labelKey: "actions.zoom_timeline_fit", fireWhenEditing: false },
-  zoomTimelineIn:  { defaultKeys: ["=", "Mod+=", "Mod+Shift++", "Mod++"], fireWhenEditing: false, yieldsTo: "previewZoomIn", labelKey: "actions.zoom_timeline_in" },
-  zoomTimelineOut: { defaultKeys: ["-", "Mod+-"], fireWhenEditing: false, yieldsTo: "previewZoomOut", labelKey: "actions.zoom_timeline_out" },
+  zoomTimelineIn:  { defaultKeys: ["=", "Mod+=", "Mod+Shift++", "Mod++"], fireWhenEditing: false, labelKey: "actions.zoom_timeline_in" },
+  zoomTimelineOut: { defaultKeys: ["-", "Mod+-"], fireWhenEditing: false, labelKey: "actions.zoom_timeline_out" },
   // The preview's one key: back to Fit, recentred — Resolve's `Z` on its
   // viewer, and the one preview-zoom operation worth a key, since every other
   // scale is a wheel notch away and the readout menu names the rest. Zoom
@@ -281,20 +276,20 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   //
   // `fireWhenEditing: false`: restructuring the timeline is never what a key
   // pressed in the middle of a value means.
-  groupSelected:          { defaultKeys: ["Mod+G"],        labelKey: "actions.group_selected", fireWhenEditing: false },
-  ungroupSelected:        { defaultKeys: ["Mod+Shift+G"],  labelKey: "actions.ungroup_selected", fireWhenEditing: false },
+  groupSelected:          { defaultKeys: ["Mod+G"],        labelKey: "actions.group_selected", fireWhenEditing: false, scope: TIMELINE },
+  ungroupSelected:        { defaultKeys: ["Mod+Shift+G"],  labelKey: "actions.ungroup_selected", fireWhenEditing: false, scope: TIMELINE },
   // `docs/features.md#links` — Ctrl/Cmd+L toggles the link on the current
   // selection, Premiere's Link: two or more unlinked layers link, a selection
   // inside one link unlinks it (`timeline/linkEligibility.ts` decides).
   // Handler lives in Timeline.tsx, while the complete selection itself is
   // renderer-global. Surfaced here so the Keyboard Shortcuts panel shows it
   // and the user can rebind.
-  toggleLinkSelected:     { defaultKeys: ["Mod+L"],        labelKey: "actions.toggle_link_selected", fireWhenEditing: false },
+  toggleLinkSelected:     { defaultKeys: ["Mod+L"],        labelKey: "actions.toggle_link_selected", fireWhenEditing: false, scope: TIMELINE },
   // Link override — the held-`Alt` escape as a switch (`linkOverrideStore.ts`).
   // Reaper's *Grouping enabled* key; nothing else here claims `Alt+Shift+G`
   // (the nudges below take `Alt+Shift+Arrow`).
   // `fireWhenEditing: false` because Option+Shift+G types a character on macOS.
-  toggleLinkOverride:     { defaultKeys: ["Alt+Shift+G"],  labelKey: "actions.toggle_link_override", fireWhenEditing: false },
+  toggleLinkOverride:     { defaultKeys: ["Alt+Shift+G"],  labelKey: "actions.toggle_link_override", fireWhenEditing: false, scope: TIMELINE },
   // Nudge — one key, two subjects: a keyframe selection moves by frames, and
   // with none armed the same key slips the selected audio's source (ADR 0038). The pair
   // of tiers serves both, because ONE SAMPLE is 0.042 px at the 2000 px/s zoom
@@ -394,7 +389,7 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   // One action for both directions, so one key takes the user to the agent view and back.
   toggleAgentMode: { defaultKeys: [], labelKey: "actions.toggle_agent_mode", fireWhenEditing: false },
   createCheckpoint: { defaultKeys: [], labelKey: "actions.create_checkpoint", fireWhenEditing: false },
-  moveToNewTrack: { defaultKeys: [], labelKey: "actions.move_to_new_track", fireWhenEditing: false },
+  moveToNewTrack: { defaultKeys: [], labelKey: "actions.move_to_new_track", fireWhenEditing: false, scope: TIMELINE },
   toggleMarkersVisible: { defaultKeys: [], labelKey: "actions.toggle_markers_visible" },
   applyDefaultTransition: { defaultKeys: [], labelKey: "actions.apply_default_transition", fireWhenEditing: false },
   fitLayerToFrame: { defaultKeys: [], labelKey: "layer_scale.fit", fireWhenEditing: false },
@@ -403,10 +398,11 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   editCrop: { defaultKeys: [], labelKey: "crop.edit", fireWhenEditing: false },
   toggleSafeAreaGuides: { defaultKeys: [], labelKey: "actions.toggle_safe_area_guides" },
   togglePreviewGrid: { defaultKeys: [], labelKey: "actions.toggle_preview_grid" },
-  togglePreviewSnap: { defaultKeys: [], labelKey: "actions.toggle_preview_snap", scope: PREVIEW },
+  togglePreviewSnap: { defaultKeys: ["S"], labelKey: "actions.toggle_preview_snap", scope: PREVIEW },
   centerHorizontally: { defaultKeys: [], labelKey: "actions.center_horizontally", fireWhenEditing: false },
   centerVertically: { defaultKeys: [], labelKey: "actions.center_vertically", fireWhenEditing: false },
-  toggleTailSnap: { defaultKeys: [], labelKey: "actions.toggle_tail_snap", scope: TIMELINE },
+  // One key for both magnets: a drag puts the focus in the Panel it happens in.
+  toggleTailSnap: { defaultKeys: ["S"], labelKey: "actions.toggle_tail_snap", scope: TIMELINE },
   toggleTacksShown: { defaultKeys: [], labelKey: "actions.toggle_tacks_shown" },
   toggleChangesShown: { defaultKeys: [], labelKey: "actions.toggle_changes_shown" },
   addTack: { defaultKeys: [], labelKey: "actions.add_tack", fireWhenEditing: false },
@@ -414,8 +410,8 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   setPlaybackResolutionHalf: { defaultKeys: [], labelKey: "actions.playback_resolution_half" },
   setPlaybackResolutionQuarter: { defaultKeys: [], labelKey: "actions.playback_resolution_quarter" },
   cyclePlaybackResolution: { defaultKeys: [], labelKey: "actions.playback_resolution_cycle" },
-  previewZoomIn: { defaultKeys: ["=", "Mod+=", "Mod+Shift++", "Mod++"], labelKey: "actions.preview_zoom_in", scope: PREVIEW, fireWhenEditing: false },
-  previewZoomOut: { defaultKeys: ["-", "Mod+-"], labelKey: "actions.preview_zoom_out", scope: PREVIEW, fireWhenEditing: false },
+  previewZoomIn: { defaultKeys: [], labelKey: "actions.preview_zoom_in" },
+  previewZoomOut: { defaultKeys: [], labelKey: "actions.preview_zoom_out" },
   stopScreenRecording: { defaultKeys: ["Mod+Alt+R"], labelKey: "keybindings.stop_recording", system: true },
 };
 

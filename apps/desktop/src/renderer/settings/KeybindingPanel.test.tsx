@@ -119,7 +119,7 @@ describe("KeybindingPanel", () => {
   it("finds every owner of a shared chord across disjoint scopes", () => {
     const { container } = renderPanel({
       toggleTailSnap: ["F3"],
-      previewZoomIn: ["F3"],
+      togglePreviewSnap: ["F3"],
     });
 
     fireEvent.click(container.querySelector('[data-scope-tab="panel:preview"]')!);
@@ -128,7 +128,7 @@ describe("KeybindingPanel", () => {
 
     expect(
       [...container.querySelectorAll<HTMLElement>("[data-action]")].map((el) => el.dataset.action),
-    ).toEqual(["toggleTailSnap", "previewZoomIn"]);
+    ).toEqual(["toggleTailSnap", "togglePreviewSnap"]);
     expect(
       [...container.querySelectorAll<HTMLElement>("[data-scope-group]")].map(
         (el) => el.dataset.scopeGroup,

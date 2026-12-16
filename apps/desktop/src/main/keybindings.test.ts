@@ -144,27 +144,17 @@ describe('keybindings store', () => {
 
 describe('shortcut ownership', () => {
   it('allows reuse only between disjoint panel sets, including reset and import', () => {
-    const s = store({ '/import': JSON.stringify({ overrides: { previewZoomIn: ['F3'], toggleTailSnap: ['F3'] } }) })
+    const s = store({ '/import': JSON.stringify({ overrides: { togglePreviewSnap: ['F3'], toggleTailSnap: ['F3'] } }) })
     s.importFrom('/import')
     const original = s.get()
     for (const id of ['previewZoomOut', 'selectAll', 'editCrop', 'save', 'stopScreenRecording']) {
       expect(() => s.set(id, ['F3'])).toThrow(/conflicts/)
       expect(s.get()).toEqual(original)
     }
-    s.set('previewZoomIn', ['Alt+ArrowLeft'])
+    s.set('togglePreviewSnap', ['Alt+ArrowLeft'])
     s.set('nudgeBack', [])
     s.set('nudgeBack', ['Alt+ArrowLeft'])
     expect(s.get().nudgeBack).toEqual(['Alt+ArrowLeft'])
-  })
-
-  it('lets timeline zoom share keys with the preview zoom it yields to, and with nothing else', () => {
-    const s = store()
-    s.set('previewZoomIn', ['F3'])
-    s.set('zoomTimelineIn', ['F3'])
-    expect(s.get()).toEqual({ previewZoomIn: ['F3'], zoomTimelineIn: ['F3'] })
-    for (const id of ['zoomTimelineOut', 'previewZoomOut', 'togglePreviewSnap']) {
-      expect(() => s.set(id, ['F3']), id).toThrow(/conflicts/)
-    }
   })
 
   it.each([

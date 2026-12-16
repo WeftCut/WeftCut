@@ -24,8 +24,8 @@ keystroke).
 - **A region is a dock Panel root**: `tabIndex={-1}` + `data-focus-region={kind}`
   in `WeftCutPanelRenderer` (`workspace/DockWorkspace.tsx`). Separate from
   `data-panel-kind`, which tabs also carry. `-1` keeps regions out of the Tab
-  order; their focus ring is suppressed (Dockview's active-group tab already
-  shows ownership).
+  order; their focus ring is suppressed (see "The focused Panel is not marked"
+  below).
 - **Release = a capture-phase `pointerdown` on `window`** (`useFocusRegions`,
   mounted once in `main.tsx`) that focuses the region when the press lands on
   non-focusable Panel content. Only window capture runs before the gesture
@@ -47,21 +47,23 @@ keystroke).
   region is not listed, `null` included. `activeRegion` is the last `focusin`
   region and does not reset on `focusout`; `null` means focus left every Panel.
   Unscoped = global.
-- **A scope exists so one key can mean different things in different Panels**,
-  not to record where an action shows its effect. Snapping (timeline, preview),
-  preview zoom, the `Alt+Arrow` nudges (timeline: they move in time) and the
-  selection keys (`CLIP_SELECTION`: timeline and preview, since Delete in the
-  Media Pool or the Marker Panel reads as that Panel's own items) have one.
-  Everything with a single meaning is global, split, grouping, links, fitting,
-  crop and view aids included: scoping those only made the user click back to a
-  Panel first.
+- **The user's own preceding action decides the scope.** Where an action needs a
+  press in a Panel first, the focus is already there, so a scope costs nothing
+  and lets another Panel use the key: nudges, grouping, links and select all
+  (timeline), delete/copy/paste (`CLIP_SELECTION`: timeline and preview, since a
+  clip can also be dragged in the picture), and the two magnets, which share
+  `S`. Where it needs no press, a scope would only demand an extra click, so the
+  action is global: playhead cuts, fitting, crop, view aids, and zoom.
+- **Zoom and fit have separate keys for the timeline and the preview.** One key
+  switched by focus was tried: nothing the user does before zooming puts the
+  focus on the view they mean, and both views are worth reaching at once.
+- **The focused Panel is not marked.** With scopes following the preceding
+  press, the user does not have to know which Panel has the focus.
 - **The agent view runs an allow-list** (`commands/agentView.ts`). It shows no
   timeline, and a global edit would change clips the user cannot see.
 - A chord can serve several commands only when the commands have disjoint
   focus contexts. The active Panel then identifies a single owner.
-  Application and system shortcuts overlap every context. The exception is
-  declared: a global action names its counterpart in one Panel (`yieldsTo`),
-  and there the counterpart runs. Timeline zoom yields to the preview's zoom.
+  Application and system shortcuts overlap every context.
 - A key in force only while one control has the keyboard (`Ctrl+Enter` in a
   text field, `S` while picking a colour) is that control's own
   (`localKey` in `shortcuts/match.ts`), outside `ACTION_DEFS`: it cannot be
