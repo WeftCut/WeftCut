@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { isCompositionKey, matchEvent, parseBinding } from "./match";
 import type { WidgetAction } from "../../shared/shortcutDefs";
-import { resolveBindings } from "../../shared/shortcutPolicy";
+import { resolveBindings, type EffectiveBindings } from "../../shared/shortcutPolicy";
 import { ACTION_DEFS, type ActionId } from "./defs";
 import type { OverrideMap } from "./useShortcuts";
 
@@ -34,6 +34,12 @@ export function ShortcutBindingsProvider({
       {children}
     </BindingsContext.Provider>
   );
+}
+
+const DEFAULT_EFFECTIVE: EffectiveBindings = resolveBindings({});
+
+export function useAllEffectiveBindings(): EffectiveBindings {
+  return useContext(BindingsContext)?.effective ?? DEFAULT_EFFECTIVE;
 }
 
 /// Returns the *first* effective binding for an action, or `null` if

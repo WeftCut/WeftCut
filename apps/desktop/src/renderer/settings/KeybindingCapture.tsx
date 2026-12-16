@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isMac } from "../platform";
 import { chordOwner, isSystemChord } from "../../shared/shortcutPolicy";
-import { ACTION_DEFS, type ActionId } from "../shortcuts/defs";
+import { ACTION_DEFS, isConfigurableAction, type ActionId } from "../shortcuts/defs";
 import {
   isCompositionKey,
   eventToBinding,
@@ -73,7 +73,14 @@ export function KeybindingCapture({
       }
       const ownerOfConflict = ownerId && chordOwner(effective, binding, ownerId, isMac);
       if (ownerOfConflict) {
-        setConflict(t("keybindings.conflict", { action: t(ACTION_DEFS[ownerOfConflict].labelKey) }));
+        setConflict(
+          t(
+            isConfigurableAction(ownerOfConflict)
+              ? "keybindings.conflict"
+              : "keybindings.conflict_fixed",
+            { action: t(ACTION_DEFS[ownerOfConflict].labelKey) },
+          ),
+        );
         return;
       }
       onCommitEvent(binding);

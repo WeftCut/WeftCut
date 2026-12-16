@@ -393,16 +393,13 @@ export function SettingsPanel({
             id="settings-panel-keyboard"
             aria-labelledby="settings-tab-keyboard"
             hidden={category !== "keyboard"}
-            className="settings-pane"
+            className="settings-pane settings-pane--keyboard"
           >
-            <section className="settings-section">
-              <p className="settings-blurb">{t("settings.keybindings_blurb")}</p>
-              <KeybindingPanel
-                keybindings={keybindings}
-                onChanged={onKeybindingsChanged}
-                onError={setError}
-              />
-            </section>
+            <KeybindingPanel
+              keybindings={keybindings}
+              onChanged={onKeybindingsChanged}
+              onError={setError}
+            />
           </div>
 
           <div

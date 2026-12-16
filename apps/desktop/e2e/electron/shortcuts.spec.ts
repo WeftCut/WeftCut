@@ -193,3 +193,26 @@ test('the recording session acquires, replaces and releases system shortcuts', a
     expect(await registered()).toEqual([false, false])
   } finally { await app.close() }
 })
+
+test('help menu opens the visual keyboard cheat sheet and follows physical keypresses', async ({}, info) => {
+  const { app, page } = await launchApp({ locale: 'en-US' })
+  try {
+    await page.waitForSelector('.startup-titlebar')
+    await newProject(page, {
+      parentFolder: tmpDir('weftcut-sheet-'), name: 'CheatSheet',
+      canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 },
+    })
+    await page.getByRole('menuitem', { name: 'Help' }).or(page.getByRole('button', { name: 'Help' })).first().click()
+    await page.getByText('Keyboard Shortcuts…').click()
+    const dialog = page.getByRole('dialog', { name: 'Keyboard Shortcuts' })
+    await expect(dialog).toBeVisible()
+    await page.screenshot({ path: info.outputPath('cheat-sheet-base.png'), animations: 'disabled' })
+    await page.keyboard.press('q')
+    await expect(dialog.locator('[data-kbd-key="q"]')).toHaveClass(/is-selected/)
+    await expect(dialog.locator('[data-sheet-action="deleteStartToPlayhead"]')).toBeVisible()
+    await page.screenshot({ path: info.outputPath('cheat-sheet-q.png'), animations: 'disabled' })
+    await dialog.getByRole('button', { name: 'Customize…' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(page.locator('#settings-panel-keyboard')).toBeVisible()
+  } finally { await app.close() }
+})

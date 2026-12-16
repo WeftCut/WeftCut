@@ -541,6 +541,7 @@ const enUS = {
     error: 'The action could not be completed. Please try again.',
   },
   help: {
+    keyboard_shortcuts: "Keyboard Shortcuts…",
     check_updates: "Check for Updates…",
     report_issue: "Report an Issue…",
     whats_new: "What's New…",
@@ -2700,10 +2701,12 @@ const enUS = {
     stop_recording: "Stop screen recording",
     system: "System-wide",
     application: "Application",
+    scope_all: "All",
+    scope_widgets: "Controls",
+    scope_filter_label: "Filter shortcuts by scope",
     search: "Search actions or shortcuts",
     system_invalid: "Use a function key or a supported key with Ctrl, Command or Alt.",
     add: "+ Add",
-    no_binding: "(no binding)",
     remove_hint: "Remove this binding",
     reset: "Reset",
     reset_all: "Reset all",
@@ -2714,8 +2717,25 @@ const enUS = {
     press_a_key: "Press a key…",
     conflict:
       "Already bound to {{action}} — unset it first.",
+    conflict_fixed:
+      "Reserved for {{action}}.",
     reset_blocked:
       "Can't reset: {{chord}} is bound to {{action}}. Unset it first.",
+  },
+  shortcuts_sheet: {
+    title: "Keyboard Shortcuts",
+    customize: "Customize…",
+    modifiers_label: "Modifier keys",
+    no_modifier: "Base",
+    search: "Filter actions or keys",
+    keyboard_label: "Interactive keyboard map",
+    press_hint: "Press any key or click a keycap to inspect its commands. Hold modifiers to preview combinations.",
+    selected_key: "Showing commands for {{key}}",
+    clear_selection: "Clear",
+    legend_bound: "Bound",
+    unbound_combo: "No shortcut bound to this key combination.",
+    other_combos: "Other combinations on this key",
+    empty_layer: "No shortcuts bound with these modifiers.",
   },
   colorpick: {
     pick: "Pick color",

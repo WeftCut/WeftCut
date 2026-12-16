@@ -1,5 +1,5 @@
 import { chordIdentity, parseChord, toElectronAccelerator } from "./chords";
-import { ACTION_DEFS, ACTION_IDS, type ActionId } from "./shortcutDefs";
+import { ACTION_DEFS, ACTION_IDS, isConfigurableAction, type ActionId } from "./shortcutDefs";
 import type { KeybindingsMap } from "./keybindings";
 
 export type EffectiveBindings = Record<ActionId, string[]>;
@@ -30,12 +30,17 @@ export function chordOwner(
 
 export function resolveBindings(overrides: Partial<EffectiveBindings>): EffectiveBindings {
   const result = {} as EffectiveBindings;
-  for (const id of ACTION_IDS) result[id] = overrides[id] ?? ACTION_DEFS[id].defaultKeys;
+  for (const id of ACTION_IDS) {
+    result[id] = isConfigurableAction(id)
+      ? (overrides[id] ?? ACTION_DEFS[id].defaultKeys)
+      : ACTION_DEFS[id].defaultKeys;
+  }
   return result;
 }
 
-/// Strict on writes, tolerant on startup. A user assignment takes precedence
-/// over a newly shipped default. Recovery never rewrites the original file.
+/// Strict on writes, tolerant on startup. Locked defaults take precedence over
+/// overrides, and a user assignment takes precedence over a newly shipped
+/// configurable default. Recovery never rewrites the original file.
 export function checkedOverrides(value: unknown, mac: boolean, recover = false): KeybindingsMap {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     if (recover) return {};
@@ -48,14 +53,21 @@ export function checkedOverrides(value: unknown, mac: boolean, recover = false):
       if (recover) continue;
       throw new Error(`Invalid bindings for ${id}`);
     }
+    if (Object.hasOwn(ACTION_DEFS, id) && !isConfigurableAction(id as ActionId)) {
+      if (recover) continue;
+      throw new Error(`Shortcut ${id} is not configurable`);
+    }
     result[id] = keys;
   }
   const owners = new Map<string, ActionId[]>();
-  const ordered = ACTION_IDS.filter(id => Object.hasOwn(result, id))
-    .concat(ACTION_IDS.filter(id => !Object.hasOwn(result, id)));
+  const ordered = [
+    ...ACTION_IDS.filter(id => !isConfigurableAction(id)),
+    ...ACTION_IDS.filter(id => isConfigurableAction(id) && Object.hasOwn(result, id)),
+    ...ACTION_IDS.filter(id => isConfigurableAction(id) && !Object.hasOwn(result, id)),
+  ];
   for (const id of ordered) {
     const def = ACTION_DEFS[id];
-    const keys = result[id] ?? def.defaultKeys;
+    const keys = isConfigurableAction(id) ? (result[id] ?? def.defaultKeys) : def.defaultKeys;
     const valid = keys.filter(chord => {
       try {
         const key = chordIdentity(chord, mac);
@@ -71,7 +83,7 @@ export function checkedOverrides(value: unknown, mac: boolean, recover = false):
         return false;
       }
     });
-    if (valid.length !== keys.length) result[id] = valid;
+    if (isConfigurableAction(id) && valid.length !== keys.length) result[id] = valid;
   }
   return result;
 }

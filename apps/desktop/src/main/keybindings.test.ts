@@ -186,4 +186,16 @@ describe('shortcut ownership', () => {
     s.resetAll()
     expect(s.get()).toEqual({})
   })
+
+  it('rejects edits and imports for locked default actions and drops stale ones on load', () => {
+    const s = store({
+      [PATH]: JSON.stringify({ overrides: { submitTack: ['F5'], openGroup: ['F6'], save: ['F4'] } }),
+      '/import-locked': JSON.stringify({ overrides: { openMotifPicker: ['F7'] } }),
+    })
+    expect(s.get()).toEqual({ save: ['F4'] })
+    expect(() => s.set('projectTrust', ['F8'])).toThrow(/not configurable/)
+    expect(() => s.set('restoreMaximizedPanel', [])).toThrow(/not configurable/)
+    expect(() => s.importFrom('/import-locked')).toThrow(/not configurable/)
+    expect(s.get()).toEqual({ save: ['F4'] })
+  })
 })

@@ -1,1 +1,7 @@
-export { ACTION_DEFS, ACTION_IDS, type ActionId } from "../../shared/shortcutDefs";
+export {
+  ACTION_DEFS,
+  ACTION_IDS,
+  CONFIGURABLE_ACTION_IDS,
+  isConfigurableAction,
+  type ActionId,
+} from "../../shared/shortcutDefs";

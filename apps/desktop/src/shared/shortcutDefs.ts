@@ -160,6 +160,10 @@ interface ActionDef {
   /// lands focus on a real region for every press on panel content, so a user
   /// who can see a selection has already focused the panel holding it.
   scope?: readonly PanelKind[];
+  /// Default-only action kept in this single catalogue for dispatch, menus and
+  /// conflict checks, but hidden from Settings → Keyboard and locked against
+  /// overrides.
+  configurable?: false;
 }
 
 /// Actions that operate on the TIMELINE's selection. A literal rather than a
@@ -300,6 +304,7 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
     defaultKeys: ["Escape"],
     labelKey: "actions.restore_maximized_panel",
     fireWhenEditing: false,
+    configurable: false,
   },
   // `docs/features.md#groups` — pre-compose and its inverse, at the keys AE
   // (`Mod+Shift+C` for precompose) declined to standardise and Premiere,
@@ -322,13 +327,13 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   // There is no leaving half: a timeline Panel is one composition (ADR 0053),
   // so leaving is closing its tab or activating another — the Dock's own
   // gestures, which need no action of ours.
-  openGroup:              { defaultKeys: [],               labelKey: "actions.open_group", scope: TIMELINE_SELECTION },
+  openGroup:              { defaultKeys: [],               labelKey: "actions.open_group", scope: TIMELINE_SELECTION, configurable: false },
   // Adding to a Group ships UNBOUND for `openGroup`'s reason: it is pointer
   // first. You reach it by right-clicking the Group you mean, which is also the
   // only surface that can name that Group in the row
   // (`menu/CommandContextItem.tsx` owns that split). Catalogued anyway, so the
-  // Edit menu, the palette and Settings → Keyboard all carry it.
-  addToGroup:             { defaultKeys: [],               labelKey: "actions.add_to_group", scope: TIMELINE_SELECTION },
+  // Edit menu and the palette carry it.
+  addToGroup:             { defaultKeys: [],               labelKey: "actions.add_to_group", scope: TIMELINE_SELECTION, configurable: false },
   // The crossing addressed by NAMING a destination, unbound for the same reason
   // and one more: the act is incomplete without a destination, and a key can
   // carry none. Its home is the clip menu's *Move to… ›* submenu, where every
@@ -337,7 +342,7 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   // this label says *Move to timeline* where the trigger says only *Move to…*
   // — and greys where the selection is already there
   // (`timeline/moveToCompositionEligibility.ts`).
-  moveToComposition:      { defaultKeys: [],               labelKey: "actions.move_to_composition", scope: TIMELINE_SELECTION },
+  moveToComposition:      { defaultKeys: [],               labelKey: "actions.move_to_composition", scope: TIMELINE_SELECTION, configurable: false },
   // The selected clip supplies the source and the engine detects the language.
   autoCaptionSelected:    { defaultKeys: [],               labelKey: "actions.auto_caption_selected", scope: TIMELINE_SELECTION },
   // The label says *detect* because MEASURING is the half every pause recipe
@@ -465,7 +470,7 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   openSettings: { defaultKeys: ["Mod+Comma"], labelKey: "actions.settings" },
   addColorLayer: { defaultKeys: [], labelKey: "actions.add_color_layer", fireWhenEditing: false },
   addTextLayer: { defaultKeys: [], labelKey: "actions.add_text_layer", fireWhenEditing: false },
-  openMotifPicker: { defaultKeys: [], labelKey: "actions.motifs", fireWhenEditing: false },
+  openMotifPicker: { defaultKeys: [], labelKey: "actions.motifs", fireWhenEditing: false, configurable: false },
   openAgentPanel: { defaultKeys: [], labelKey: "actions.open_agent_panel", fireWhenEditing: false },
   enterAgentMode: { defaultKeys: [], labelKey: "actions.enter_agent_mode", fireWhenEditing: false },
   createCheckpoint: { defaultKeys: [], labelKey: "actions.create_checkpoint", fireWhenEditing: false },
@@ -474,9 +479,9 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   applyDefaultTransition: { defaultKeys: [], labelKey: "actions.apply_default_transition", scope: TIMELINE_SELECTION, fireWhenEditing: false },
   openVoiceoverDialog: { defaultKeys: [], labelKey: "actions.open_voiceover", fireWhenEditing: false },
   recordScreen: { defaultKeys: [], labelKey: "actions.record_screen", fireWhenEditing: false },
-  checkPortability: { defaultKeys: [], labelKey: "actions.check_portability", fireWhenEditing: false },
-  projectTrust: { defaultKeys: [], labelKey: "actions.project_trust", fireWhenEditing: false },
-  packProject: { defaultKeys: [], labelKey: "actions.pack_project", fireWhenEditing: false },
+  checkPortability: { defaultKeys: [], labelKey: "actions.check_portability", fireWhenEditing: false, configurable: false },
+  projectTrust: { defaultKeys: [], labelKey: "actions.project_trust", fireWhenEditing: false, configurable: false },
+  packProject: { defaultKeys: [], labelKey: "actions.pack_project", fireWhenEditing: false, configurable: false },
   openProject: { defaultKeys: [], labelKey: "actions.open_project", fireWhenEditing: false },
   fitLayerToFrame: { defaultKeys: [], labelKey: "layer_scale.fit", scope: ["preview", "timeline"], fireWhenEditing: false },
   fillLayerFrame: { defaultKeys: [], labelKey: "layer_scale.fill", scope: ["preview", "timeline"], fireWhenEditing: false },
@@ -498,11 +503,17 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   cyclePlaybackResolution: { defaultKeys: [], labelKey: "actions.playback_resolution_cycle", scope: ["preview"], fireWhenEditing: false },
   previewZoomIn: { defaultKeys: [], labelKey: "actions.preview_zoom_in", scope: ["preview"], fireWhenEditing: false },
   previewZoomOut: { defaultKeys: [], labelKey: "actions.preview_zoom_out", scope: ["preview"], fireWhenEditing: false },
-  submitTack: { defaultKeys: ["Ctrl+Enter", "Cmd+Enter"], labelKey: "keybindings.submit_tack", widget: "tackCompose" },
-  replyToTack: { defaultKeys: ["Ctrl+Enter", "Cmd+Enter"], labelKey: "keybindings.reply_tack", widget: "tackReply" },
-  finishInlineText: { defaultKeys: ["Ctrl+Enter", "Cmd+Enter"], labelKey: "keybindings.finish_text", widget: "inlineText" },
-  pickFromScreen: { defaultKeys: ["S", "Shift+S"], labelKey: "keybindings.pick_screen", widget: "picker" },
+  submitTack: { defaultKeys: ["Ctrl+Enter", "Cmd+Enter"], labelKey: "keybindings.submit_tack", widget: "tackCompose", configurable: false },
+  replyToTack: { defaultKeys: ["Ctrl+Enter", "Cmd+Enter"], labelKey: "keybindings.reply_tack", widget: "tackReply", configurable: false },
+  finishInlineText: { defaultKeys: ["Ctrl+Enter", "Cmd+Enter"], labelKey: "keybindings.finish_text", widget: "inlineText", configurable: false },
+  pickFromScreen: { defaultKeys: ["S", "Shift+S"], labelKey: "keybindings.pick_screen", widget: "picker", configurable: false },
   stopScreenRecording: { defaultKeys: ["Mod+Alt+R"], labelKey: "keybindings.stop_recording", system: true },
 };
 
 export const ACTION_IDS = Object.keys(ACTION_DEFS) as ActionId[];
+
+export function isConfigurableAction(id: ActionId): boolean {
+  return ACTION_DEFS[id].configurable !== false;
+}
+
+export const CONFIGURABLE_ACTION_IDS: readonly ActionId[] = ACTION_IDS.filter(isConfigurableAction);

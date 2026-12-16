@@ -575,6 +575,22 @@
   background: var(--card);
 }
 
+/* Keyboard pins its search and scope bar above an inner scrolling list without
+ * disturbing the normal single-scroll flow of every other settings tab. */
+.settings-content:has(> .settings-pane--keyboard:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.settings-pane--keyboard:not([hidden]) {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .settings-pane > :first-child {
   margin-top: 0;
 }
@@ -623,74 +639,227 @@
 }
 
 .keybindings {
-  margin: 0 0 calc(16 * var(--ui-px));
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-control);
-  padding: calc(8 * var(--ui-px));
-  background: var(--popover);
-}
-
-.keybindings-toolbar {
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
+  flex-direction: column;
+}
+
+.keybindings-head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
   gap: calc(8 * var(--ui-px));
-  padding: 0 calc(4 * var(--ui-px)) calc(8 * var(--ui-px));
-  border-bottom: 1px solid var(--border-soft);
-  margin-bottom: calc(8 * var(--ui-px));
 }
 
+.keybindings-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: calc(6 * var(--ui-px)) calc(12 * var(--ui-px));
+}
 
-
-.keybindings-scope {
-  color: var(--muted-foreground);
+.keybindings-blurb {
+  margin: 0;
   font-size: var(--font-size-caption);
-  width: 16%;
+  color: var(--muted-foreground);
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
-.keybindings-toolbar > :first-child:has(input) {
+.keybindings-actions {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+  flex: none;
+}
+
+.keybindings-search-row {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--ui-px));
+}
+
+.keybindings-search-row > :first-child:has(input) {
   flex: 1;
   min-width: 0;
 }
 
-.keybindings-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--font-size-body);
+/* Filter badges match `.playhead-filter-chip` (playhead.css): hairline outline
+ * when inactive, three-layer selection accent when active, pill radius to stay
+ * distinct from the rectangular shortcut key chips below. */
+.keybindings-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(5 * var(--ui-px));
+  padding-bottom: calc(2 * var(--ui-px));
 }
 
-.keybindings-row > td {
-  padding: calc(4 * var(--ui-px)) calc(4 * var(--ui-px));
-  vertical-align: middle;
+.keybindings-scope-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(5 * var(--ui-px));
+  background: transparent;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  padding: calc(2 * var(--ui-px)) calc(9 * var(--ui-px));
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--transition-fast), color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.keybindings-scope-tab:not(.is-active):hover {
+  background: var(--hover-neutral);
+  color: var(--foreground);
+}
+
+.keybindings-scope-tab.is-active {
+  background: var(--selection-bg);
+  border-color: var(--selection-border);
+  color: var(--color-blue-300);
+}
+
+.keybindings-scope-tab.is-active:hover {
+  background: color-mix(in srgb, var(--selection) 26%, transparent);
+}
+
+.keybindings-scope-tab.is-empty:not(.is-active) {
+  opacity: 0.45;
+}
+
+.keybindings-scope-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.keybindings-scope-count {
+  font-size: var(--font-size-micro);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.keybindings-scope-tab.is-active .keybindings-scope-count {
+  color: var(--color-blue-300);
+  opacity: 0.85;
+}
+
+.keybindings-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: calc(6 * var(--ui-px)) calc(2 * var(--ui-px)) calc(16 * var(--ui-px)) 0;
+}
+
+.keybindings-empty-state {
+  margin: calc(20 * var(--ui-px)) 0;
+  text-align: center;
+  font-size: var(--font-size-body);
+  color: var(--muted-foreground);
+}
+
+.keybindings-group + .keybindings-group {
+  margin-top: calc(12 * var(--ui-px));
+}
+
+.keybindings-group-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8 * var(--ui-px));
+  padding: calc(6 * var(--ui-px)) calc(4 * var(--ui-px));
+  background: var(--card);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.keybindings-group-title {
+  margin: 0;
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.keybindings-group-count {
+  font-size: var(--font-size-micro);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.keybindings-group-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.keybindings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(12 * var(--ui-px));
+  min-height: calc(32 * var(--ui-px));
+  padding: calc(5 * var(--ui-px)) calc(6 * var(--ui-px));
+  border-radius: var(--radius-control);
+  transition: background var(--transition-fast);
+}
+
+.keybindings-row + .keybindings-row {
+  border-top: 1px solid color-mix(in srgb, var(--border-soft) 55%, transparent);
+}
+
+.keybindings-row:hover {
+  background: var(--surface-tint);
+}
+
+.keybindings-info {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .keybindings-label {
-  color: var(--color-gray-300);
-  white-space: nowrap;
-  padding-right: calc(12 * var(--ui-px)) !important;
-  width: 1%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(6 * var(--ui-px));
+  font-size: var(--font-size-body);
+  color: var(--foreground);
+  line-height: 1.35;
 }
 
-/* The dispatch rule under an action's label. Wraps and is width-capped, unlike
-   the label above it: the column is shrink-to-fit and nowrap, so a sentence
-   left to inherit that would push the chord chips off the panel. */
+.keybindings-widget-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 calc(5 * var(--ui-px));
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--muted-foreground);
+  font-size: var(--font-size-micro);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* The dispatch rule under an action's label. */
 .keybindings-hint {
   margin-top: calc(2 * var(--ui-px));
-  max-width: 34ch;
-  white-space: normal;
   color: var(--muted-foreground);
   font-size: var(--font-size-caption);
   line-height: 1.35;
 }
 
 .keybindings-chords {
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: calc(4 * var(--ui-px));
   align-items: center;
-}
-
-.keybindings-empty {
-  color: var(--color-gray-500);
-  font-style: italic;
 }
 
 .keybindings-chip {
@@ -702,6 +871,10 @@
   border-radius: var(--radius-control);
   padding: calc(2 * var(--ui-px)) calc(4 * var(--ui-px)) calc(2 * var(--ui-px)) calc(8 * var(--ui-px));
   font-variant-numeric: tabular-nums;
+}
+
+.keybindings-row[data-modified="true"] .keybindings-chip {
+  border-color: var(--selection-border);
 }
 
 .keybindings-chip-label {
@@ -724,6 +897,9 @@
 }
 
 .keybindings-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
   border: 1px dashed var(--border);
   color: var(--muted-foreground);
@@ -731,17 +907,26 @@
   padding: calc(2 * var(--ui-px)) calc(8 * var(--ui-px));
   font-size: var(--font-size-caption);
   cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.keybindings-add.is-compact {
+  padding: calc(3 * var(--ui-px));
+  opacity: 0.65;
+}
+
+.keybindings-row:hover .keybindings-add.is-compact,
+.keybindings-add.is-compact:focus-visible {
+  opacity: 1;
+}
+
+.keybindings-add.is-unbound {
+  border-color: var(--border-soft);
 }
 
 .keybindings-add:hover {
   border-color: var(--color-blue-300);
   color: var(--color-blue-300);
-}
-
-.keybindings-row-actions {
-  text-align: right;
-  width: 1%;
-  white-space: nowrap;
 }
 
 .keybindings-reset {
@@ -751,6 +936,7 @@
   font-size: var(--font-size-caption);
   cursor: pointer;
   padding: calc(2 * var(--ui-px)) calc(4 * var(--ui-px));
+  white-space: nowrap;
 }
 
 .keybindings-reset:hover {
@@ -763,6 +949,7 @@
   border-radius: var(--radius-control);
   padding: calc(2 * var(--ui-px)) calc(8 * var(--ui-px));
   font-size: var(--font-size-caption);
+  max-width: 100%;
   outline: none;
 }
 
@@ -1116,4 +1303,319 @@
 .pack-dialog-actions {
   padding: calc(12 * var(--ui-px)) calc(16 * var(--ui-px));
   border-top: 1px solid var(--border-soft);
+}
+
+/* --- Interactive keyboard shortcuts cheat sheet (Help → Keyboard Shortcuts) --- */
+.shortcuts-sheet-panel {
+  width: min(calc(900 * var(--ui-px)), calc(100vw - calc(32 * var(--ui-px))));
+  height: min(calc(680 * var(--ui-px)), calc(100vh - calc(48 * var(--ui-px))));
+}
+
+.shortcuts-sheet-panel header {
+  gap: calc(10 * var(--ui-px));
+}
+
+.shortcuts-sheet-panel header h2 {
+  margin-right: auto;
+}
+
+.shortcuts-sheet-panel .settings-close {
+  margin-left: 0;
+}
+
+.shortcuts-sheet-body {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(10 * var(--ui-px));
+  padding: calc(14 * var(--ui-px)) calc(16 * var(--ui-px)) calc(16 * var(--ui-px));
+  background: var(--card);
+}
+
+.shortcuts-sheet-controls {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: calc(8 * var(--ui-px));
+}
+
+.shortcuts-sheet-mods {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(5 * var(--ui-px));
+}
+
+.shortcuts-sheet-search {
+  width: calc(220 * var(--ui-px));
+  max-width: 100%;
+}
+
+.kbd-map {
+  flex: none;
+  display: flex;
+  gap: calc(10 * var(--ui-px));
+  padding: calc(10 * var(--ui-px));
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-card);
+  user-select: none;
+}
+
+.kbd-map-main {
+  flex: 15 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--ui-px));
+}
+
+.kbd-map-nav {
+  flex: 3 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--ui-px));
+}
+
+.kbd-map-row {
+  display: grid;
+  grid-template-columns: repeat(60, minmax(0, 1fr));
+  gap: calc(4 * var(--ui-px));
+  height: calc(34 * var(--ui-px));
+}
+
+.kbd-map-row.is-fn {
+  height: calc(26 * var(--ui-px));
+}
+
+.kbd-map-row.is-nav {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.kbd-map-spacer {
+  display: block;
+}
+
+.kbd-map-key {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 calc(2 * var(--ui-px));
+  background: var(--card);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-control);
+  color: var(--muted-foreground);
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast),
+    color var(--transition-fast), transform var(--transition-fast);
+}
+
+.kbd-map-row.is-fn .kbd-map-key {
+  font-size: var(--font-size-micro);
+}
+
+.kbd-map-key.is-inert {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.kbd-map-key:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.kbd-map-key.is-bound {
+  background: var(--surface-raised);
+  border-color: var(--border);
+  color: var(--foreground);
+}
+
+/* Exclude active/selected/search-match states so hovering a focused keycap
+   never overwrites its blue highlight with the neutral hover surface. */
+.kbd-map-key:not(.is-inert):not(.is-selected):not(.is-search-match):not(.is-active):hover {
+  background: var(--surface-raised);
+  border-color: color-mix(in srgb, var(--foreground) 30%, var(--border));
+  color: var(--foreground);
+}
+
+.kbd-map-key.is-modifier.is-active,
+.kbd-map-key.is-selected,
+.kbd-map-key.is-search-match {
+  background: var(--selection-bg);
+  border-color: var(--selection-border);
+  color: var(--color-blue-300);
+}
+
+.kbd-map-key.is-modifier.is-active:hover,
+.kbd-map-key.is-selected:hover,
+.kbd-map-key.is-search-match:hover {
+  background: color-mix(in srgb, var(--selection) 26%, transparent);
+}
+
+.kbd-map-key.is-pressed {
+  transform: translateY(1px);
+  border-color: var(--ring);
+  box-shadow: 0 0 0 1px var(--ring);
+}
+
+.kbd-map-sub {
+  position: absolute;
+  top: calc(1 * var(--ui-px));
+  left: calc(4 * var(--ui-px));
+  font-size: var(--font-size-fine);
+  color: var(--muted-foreground);
+  line-height: 1;
+}
+
+.kbd-map-legend {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kbd-map-dot {
+  position: absolute;
+  bottom: calc(3 * var(--ui-px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(4 * var(--ui-px));
+  height: calc(4 * var(--ui-px));
+  border-radius: 50%;
+  background: var(--ring);
+  opacity: 0.85;
+}
+
+.kbd-map-dot.is-multi {
+  width: calc(10 * var(--ui-px));
+  height: calc(3 * var(--ui-px));
+  border-radius: 999px;
+}
+
+.shortcuts-sheet-meta {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(10 * var(--ui-px));
+  padding-bottom: calc(6 * var(--ui-px));
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.shortcuts-sheet-hint {
+  font-size: var(--font-size-caption);
+  color: var(--muted-foreground);
+}
+
+.shortcuts-sheet-meta-right {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--ui-px));
+  flex: none;
+}
+
+.shortcuts-sheet-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(5 * var(--ui-px));
+  font-size: var(--font-size-caption);
+  color: var(--muted-foreground);
+}
+
+.shortcuts-sheet-legend-dot {
+  width: calc(6 * var(--ui-px));
+  height: calc(6 * var(--ui-px));
+  border-radius: 50%;
+  background: var(--ring);
+}
+
+.shortcuts-sheet-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: calc(4 * var(--ui-px));
+}
+
+.shortcuts-sheet-groups {
+  display: flex;
+  flex-direction: column;
+  gap: calc(12 * var(--ui-px));
+}
+
+.shortcuts-sheet-group-title {
+  margin: 0 0 calc(6 * var(--ui-px));
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.shortcuts-sheet-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: calc(4 * var(--ui-px)) calc(16 * var(--ui-px));
+}
+
+.shortcuts-sheet-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8 * var(--ui-px));
+  padding: calc(4 * var(--ui-px)) calc(6 * var(--ui-px));
+  border-radius: var(--radius-control);
+  background: var(--surface-tint);
+}
+
+.shortcuts-sheet-item-label {
+  font-size: var(--font-size-body);
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shortcuts-sheet-item-chords {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4 * var(--ui-px));
+  flex: none;
+}
+
+.shortcuts-sheet-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: calc(1 * var(--ui-px)) calc(6 * var(--ui-px));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--secondary);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.shortcuts-sheet-unbound {
+  margin: calc(6 * var(--ui-px)) 0 calc(10 * var(--ui-px));
+  font-size: var(--font-size-body);
+  color: var(--muted-foreground);
+}
+
+.shortcuts-sheet-other {
+  margin-top: calc(12 * var(--ui-px));
+  padding-top: calc(10 * var(--ui-px));
+  border-top: 1px solid var(--border-soft);
+}
+
+.shortcuts-sheet-other-heading {
+  margin-bottom: calc(8 * var(--ui-px));
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  color: var(--muted-foreground);
 }
