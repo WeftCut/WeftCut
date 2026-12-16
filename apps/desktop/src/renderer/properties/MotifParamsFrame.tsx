@@ -10,6 +10,8 @@
 // attribute panel's focus region. Key events inside the page never cross the
 // document boundary, so the page keeps its own keys for free and the host adds
 // no trap and no escape hatch — deliberately no new focus machinery here.
+// A colour pick ends on the panel instead of in the page, where undo would be
+// out of reach.
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,7 +28,10 @@ import {
   PARAMS_DEFAULT_HEIGHT_PX,
   readThemeTokens,
   type MotifParamsHost,
+  type ParamsRect,
 } from "./motifParamsHost";
+import { AppColorField } from "../components/AppColorField";
+import { propKeyLabel } from "./MotifPropFields";
 
 /// `motif://<id>/params.html?v=<revision>`. The revision is the runtime
 /// catalog's, which the directory watcher bumps on any Motif file change — so
@@ -57,6 +62,7 @@ export function MotifParamsFrame({
   const hostRef = useRef<MotifParamsHost | null>(null);
   const [hostReady, setHostReady] = useState(false);
   const [height, setHeight] = useState(PARAMS_DEFAULT_HEIGHT_PX);
+  const [picking, setPicking] = useState<{ key: string; rect: ParamsRect } | null>(null);
   const revision = useSyncExternalStore(subscribeMotifCatalog, motifCatalogRevision);
 
   // Live reads for values that change under a host built once per document.
@@ -84,6 +90,10 @@ export function MotifParamsFrame({
       post: (message) => frameRef.current?.contentWindow?.postMessage(message, "*"),
       commit: (patch) => commitRef.current(patch),
       setHeight,
+      // A page may only open the picker from the user's own press or key.
+      pickColor: (key, rect) => {
+        if (navigator.userActivation?.isActive !== false) setPicking({ key, rect });
+      },
       locale: () => localeRef.current,
       themeTokens: () => readThemeTokens(),
     });
@@ -106,6 +116,7 @@ export function MotifParamsFrame({
       cancelAnimationFrame(animationFrame);
       window.removeEventListener("message", onMessage);
       hostRef.current = null;
+      setPicking(null);
       host.dispose();
     };
   }, [layerId, motifId, src, readOnly]);
@@ -116,19 +127,50 @@ export function MotifParamsFrame({
     hostRef.current?.syncProps(props);
   }, [props]);
 
+  const picked = picking && props[picking.key];
   return (
-    <iframe
-      inert={readOnly}
-      ref={frameRef}
-      className="motif-params-frame"
-      // Scripts only: no same-origin (the page must not reach the app's DOM),
-      // no forms, no popups, no top-navigation.
-      sandbox="allow-scripts"
-      // Keep the initial document blank until the panel attaches its viewport.
-      src={hostReady ? src : undefined}
-      title={t("property_panel.props")}
-      style={{ height: `${height}px` }}
-      onLoad={() => hostRef.current?.sendInit()}
-    />
+    <div className="motif-params">
+      <iframe
+        inert={readOnly}
+        ref={frameRef}
+        className="motif-params-frame"
+        // Scripts only: no same-origin (the page must not reach the app's DOM),
+        // no forms, no popups, no top-navigation.
+        sandbox="allow-scripts"
+        // Keep the initial document blank until the panel attaches its viewport.
+        src={hostReady ? src : undefined}
+        title={t("property_panel.props")}
+        // A press inside the page never reaches this document, so the open
+        // picker could not close on it. The page sits that one press out.
+        style={{ height: `${height}px`, pointerEvents: picking ? "none" : undefined }}
+        onLoad={() => hostRef.current?.sendInit()}
+      />
+      {picking && (
+        // An unseen field over the page's own swatch, so the second press on it
+        // and the popup's place are those of any other colour field.
+        <div className="motif-params-pick">
+          <span
+            style={{
+              left: picking.rect.x,
+              top: picking.rect.y,
+              width: picking.rect.width,
+              height: picking.rect.height,
+            }}
+          >
+            <AppColorField
+              value={typeof picked === "string" ? picked : specDefault(manifest, picking.key)}
+              ariaLabel={propKeyLabel(picking.key)}
+              withEyeDropper={false}
+              onPreview={(hex) => hostRef.current?.previewProp(picking.key, hex)}
+              onCommit={(hex) => commit({ [picking.key]: hex })}
+              onDone={() => setPicking(null)}
+            />
+          </span>
+        </div>
+      )}
+    </div>
   );
 }
+
+const specDefault = (manifest: MotifManifest, key: string) =>
+  String(manifest.props_schema[key]?.default ?? "");

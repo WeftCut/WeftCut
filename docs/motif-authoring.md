@@ -435,9 +435,19 @@ The host-generated form described above is the normal path — a Motif is fully
 editable with zero UI effort. A Motif MAY instead ship a `params.html` beside
 its `index.html` to own its whole parameter panel; presence of the file is the
 only switch. That page is a separate, sandboxed document (opaque origin, no
-network, no storage) with its own message protocol. An empty Motif gets the
-generated form; a copy of an existing Motif keeps its parameter page with the
-rest of its files.
+network, no storage) with its own message protocol, described in the built-in
+`text-fx` Motif's page, which is the template to copy. For a `color` prop a page
+can open the app's own picker, alpha included, and leave the edit to the host;
+the new color arrives as `motif:propsChanged`:
+
+```js
+swatch.onclick = () => parent.postMessage({
+  type: "motif:pickColor", key: "accent", rect: swatch.getBoundingClientRect().toJSON(),
+}, "*");
+```
+
+An empty Motif gets the generated form; a copy of an existing Motif keeps its
+parameter page with the rest of its files.
 
 ## Authoring over MCP
 

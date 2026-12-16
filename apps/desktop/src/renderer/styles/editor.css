@@ -2650,6 +2650,26 @@
    set inline; the panel column already scrolls, so a tall page just extends it.
    Transparent background: the page paints its own surface from the theme
    tokens it receives at init, and a host fill would show at its edges. */
+.motif-params {
+  position: relative;
+}
+/* Clipped to the page: the page says where its swatch is. */
+.motif-params-pick {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.motif-params-pick > span {
+  position: absolute;
+  display: flex;
+  pointer-events: auto;
+}
+.motif-params-pick .app-color-swatch {
+  width: 100%;
+  height: 100%;
+}
 .motif-params-frame {
   display: block;
   width: 100%;
