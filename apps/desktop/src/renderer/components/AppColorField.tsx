@@ -47,6 +47,9 @@ export interface AppColorFieldProps {
   /// One-click eyedropper next to the swatch (default on). Opt out where the
   /// extra 24px cannot fit; the picker has its own.
   withEyeDropper?: boolean;
+  /// For a field mounted for one edit: it starts open and calls this when that
+  /// edit is over, which an eyedropper pick puts after the picker has closed.
+  onDone?: () => void;
 }
 
 /// One colour edit: a draft that is previewed on every change, then committed
@@ -129,6 +132,7 @@ export function AppColorField({
   ariaLabel,
   className,
   withEyeDropper = true,
+  onDone,
 }: AppColorFieldProps) {
   const { t } = useTranslation();
   const own = normalizeHex(value) ?? WHITE;
@@ -137,7 +141,7 @@ export function AppColorField({
     onCommit,
     onPreview,
   });
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(onDone !== undefined);
   const trigger = useRef<HTMLButtonElement>(null);
   const returnToSwatch = useRef(false);
   const mounted = useRef(false);
@@ -150,11 +154,11 @@ export function AppColorField({
 
   /// ADR 0041: a keyboard edit ends back on the swatch, a pointer edit hands
   /// the keyboard to the Panel, and a press outside has already put focus where
-  /// it landed.
+  /// it landed. A field that is about to go has no swatch to end on.
   const close = (by: "key" | "press" | "outside") => {
-    returnToSwatch.current = by === "key";
+    returnToSwatch.current = by === "key" && !onDone;
     setOpen(false);
-    if (by === "press") regionRootOf(trigger.current)?.focus({ preventScroll: true });
+    if (by !== "outside" && !returnToSwatch.current) regionRootOf(trigger.current)?.focus({ preventScroll: true });
   };
 
   // Locked, or the playhead left the clip, under an open picker.
@@ -177,6 +181,7 @@ export function AppColorField({
     if (!mounted.current) return;
     if (result) change(recolor(shown, result.hex));
     commit();
+    onDone?.();
   };
   const eyeDropper = (
     <button
@@ -207,6 +212,7 @@ export function AppColorField({
         if (reason === "escape-key") cancel();
         else commit();
         close(reason === "escape-key" ? "key" : reason === "trigger-press" ? "press" : "outside");
+        onDone?.();
       }}
     >
       <Popover.Trigger
@@ -231,6 +237,7 @@ export function AppColorField({
               e.preventDefault();
               commit();
               close("key");
+              onDone?.();
             }}
           >
             <ColorPicker value={shown} opaque={opaque} onChange={change} actions={eyeDropper} />

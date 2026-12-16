@@ -53,7 +53,7 @@ const fontFamilies = vi.hoisted(() => vi.fn());
 vi.mock("../components/fontFamilies", () => ({ getFontFamilies: fontFamilies }));
 
 import { AttributePanel } from "./PropertyPanel";
-import { dragColors, swatchHex } from "../testing/colorPicker";
+import { dragColors, hexBox, swatchHex } from "../testing/colorPicker";
 import { motifPreviewProps } from "../render/motifs/previewOverlay";
 
 // jsdom has no PointerEvent; Base UI's Select reads MouseEvent's client coords.
@@ -401,6 +401,40 @@ describe("MotifFields params-page branch", () => {
     const before = srcOf();
     act(() => setProjectMotifs([{ ...TEST_MANIFEST, has_params_ui: true }]));
     expect(srcOf()).not.toBe(before);
+  });
+
+  it("opens the app's colour picker for the page, and commits the edit once", async () => {
+    const section = renderMotifPanel();
+    act(() => setProjectMotifs([{ ...TEST_MANIFEST, has_params_ui: true }]));
+    const frame = section.querySelector("iframe")!;
+    const ask = () =>
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            source: frame.contentWindow,
+            data: { type: "motif:pickColor", key: "bg_color", rect: { x: 10, y: 20, width: 30, height: 20 } },
+          }),
+        );
+      });
+    ask();
+    const picker = screen.getByRole("dialog", { name: "Bg Color" });
+    expect(frame.style.pointerEvents).toBe("none");
+    fireEvent.change(hexBox(picker), { target: { value: "#00ff00" } });
+    expect(motifPreviewProps("layer-m1")).toEqual({ bg_color: "#00ff0044" });
+    expect(updateLayerParams).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(picker, { key: "Enter" });
+    expect(updateLayerParams).toHaveBeenCalledExactlyOnceWith("layer-m1", {
+      kind: "Motif",
+      props: { bg_color: "#00ff0044" },
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(frame.style.pointerEvents).toBe("");
+    await waitFor(() => expect(motifPreviewProps("layer-m1")).toBeNull());
+
+    // The next press opens a new edit.
+    ask();
+    expect(screen.getByRole("dialog", { name: "Bg Color" })).toBeTruthy();
   });
 
   it("defers opaque-origin navigation while the Dockview portal is detached", () => {

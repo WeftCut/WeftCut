@@ -65,6 +65,9 @@ async function placeAndSelect(page: Page, motifId: string): Promise<string> {
 const paramsFrame = (page: Page) =>
   dockPanel(page, 'attribute').locator('iframe.motif-params-frame')
 
+/// What the page says a colour is, beside its swatch.
+const hexOf = (ui: FrameLocator, key: string) => ui.locator(`.row[data-row="${key}"] .hex`)
+
 /// The params page, ready to drive. The frame can appear late twice over: the
 /// splash overlay outlives the first dock render, and `has_params_ui` only
 /// reaches the renderer once the boot-time `list_motifs` sync lands — until then
@@ -239,8 +242,7 @@ test('text-fx params page: a preset lands three colors that ONE undo takes back'
     await expect.poll(async () => (await motifProps(page, layerId)).color).toBe('#fff1e0')
     const landed = await motifProps(page, layerId)
     expect(landed.color2).toBe('#ff5a1f')
-    // 8-digit hex survives the round trip — the fallback form could not express
-    // an alpha byte at all.
+    // 8-digit hex survives the round trip.
     expect(landed.bg_color).toBe('#1a0b05cc')
     expect(await historyLen(page)).toBe(beforeLen + 1)
     expect(await historyCursor(page)).toBe(beforeCursor + 1)
@@ -258,9 +260,74 @@ test('text-fx params page: a preset lands three colors that ONE undo takes back'
     // The undo reached the page as `propsChanged`, so its controls moved too —
     // a page showing the preset's colors over a reverted project would be worse
     // than no page at all.
-    await expect(ui.locator('#f-color')).toHaveValue(String(before.color))
-    await expect(ui.locator('#f-color2')).toHaveValue(String(before.color2))
-    await expect(ui.locator('#f-bg-a')).toHaveValue('0') // #00000000 → alpha 0
+    for (const key of ['color', 'color2', 'bg_color']) {
+      await expect(hexOf(ui, key)).toHaveText(String(before[key]))
+    }
+  } finally {
+    await app.close()
+  }
+})
+
+test('text-fx params page: a swatch opens the app\'s picker, and one edit is one undo step', async () => {
+  test.setTimeout(120_000)
+  const { app, page } = await launchApp()
+  try {
+    await newProject(page, {
+      parentFolder: tmpDir('weftcut-e2e-params-pick-'),
+      name: 'motif-params-pick',
+      canvas: CANVAS,
+    })
+    const layerId = await placeAndSelect(page, 'text-fx')
+    const ui = await openParamsPage(page, 72)
+    const before = await motifProps(page, layerId)
+    const beforeLen = await historyLen(page)
+    const swatch = ui.locator('button[data-pick="bg_color"]')
+    const picker = page.locator('.app-color-popup')
+    const typeHex = async (hex: string) => {
+      await picker.getByRole('textbox', { name: 'Hex color' }).click()
+      await page.keyboard.press('ControlOrMeta+a')
+      await page.keyboard.type(hex)
+    }
+
+    // The default backdrop is fully transparent: a pick shows at once, in the
+    // page too, and the project does not know yet.
+    await clickInParams(page, swatch)
+    await expect(picker).toBeVisible()
+    await typeHex('#204060')
+    await expect(hexOf(ui, 'bg_color')).toHaveText('#204060')
+    expect(await motifProps(page, layerId)).toEqual(before)
+
+    // Escape takes it back, in the page as well.
+    await page.keyboard.press('Escape')
+    await expect(picker).toHaveCount(0)
+    await expect(hexOf(ui, 'bg_color')).toHaveText(String(before.bg_color))
+    expect(await historyLen(page)).toBe(beforeLen)
+
+    // A press on the swatch keeps the edit, and must not open the picker again.
+    await clickInParams(page, swatch)
+    await expect(picker).toBeVisible()
+    await typeHex('#20406080')
+    const frame = (await paramsFrame(page).boundingBox())!
+    const at = await swatch.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect)
+    await page.mouse.click(frame.x + at.x + at.width / 2, frame.y + at.y + at.height / 2)
+    await expect(picker).toHaveCount(0)
+    await expect.poll(async () => (await motifProps(page, layerId)).bg_color).toBe('#20406080')
+    expect(await historyLen(page)).toBe(beforeLen + 1)
+    await expect(hexOf(ui, 'bg_color')).toHaveText('#20406080')
+
+    // Undo needs no press first: keys inside the page would never leave it.
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(hexOf(ui, 'bg_color')).toHaveText(String(before.bg_color))
+
+    // Nor after Enter. Then the page takes presses as before.
+    await clickInParams(page, swatch)
+    await typeHex('#204060')
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => (await motifProps(page, layerId)).bg_color).toBe('#204060')
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(hexOf(ui, 'bg_color')).toHaveText(String(before.bg_color))
+    await clickInParams(page, ui.locator('.seg[data-prop="h_align"] button[data-value="left"]'))
+    await expect.poll(async () => (await motifProps(page, layerId)).h_align).toBe('left')
   } finally {
     await app.close()
   }

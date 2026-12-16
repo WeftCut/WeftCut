@@ -35,11 +35,14 @@ host release.
   keys outside the schema and lenient-canonicalizes the rest against the current
   manifest. A hostile page yields a wrong-looking value, never an invalid
   project.
-- **Five verbs.** Host → page `motif:init`, `motif:propsChanged`; page → host
+- **Six verbs.** Host → page `motif:init`, `motif:propsChanged`; page → host
   `motif:preview` (per-layer overlay, no command, no history; 250 ms
   leading+trailing throttle; only the on-screen sprite reads it),
   `motif:commit` (one `update_layer_params`, one undo entry for the whole
-  patch), `motif:resize` (advisory, clamped to [80, 1200] px, default 240).
+  patch), `motif:resize` (advisory, clamped to [80, 1200] px, default 240),
+  `motif:pickColor` (added 2026-12-16: the host edits one color prop with the
+  app's picker over the same two lanes; a sandboxed page cannot use app
+  components, and Chromium's own popup swallows the press that closes it).
 - **Theme and locale ride `init`;** the host registers no Motif strings. The
   curated theme-token list is a page-facing contract.
 - **The params CSP is its own:** `default-src 'none'`, inline plus `motif:`

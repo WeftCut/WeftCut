@@ -18,6 +18,9 @@
 //     serialized.
 //   - `commit` is one `update_layer_params` carrying the WHOLE patch, so a
 //     page landing several coupled keys leaves exactly one undo entry.
+//
+// `pickColor` hands a colour prop to the app's own picker. The page only says
+// which prop and where; the edit runs on the host side of the same two lanes.
 
 import {
   canonicalizePropsLenient,
@@ -106,7 +109,17 @@ export type MotifParamsHostMessage =
 export type MotifParamsPageMessage =
   | { type: "preview"; props: Record<string, unknown> }
   | { type: "commit"; props: Record<string, unknown> }
-  | { type: "resize"; height: number };
+  | { type: "resize"; height: number }
+  | { type: "pickColor"; key: string; rect: ParamsRect };
+
+/// What `getBoundingClientRect` says in the page: the page's viewport is the
+/// frame's box.
+export interface ParamsRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 function plainObject(v: unknown): Record<string, unknown> | null {
   return typeof v === "object" && v !== null && !Array.isArray(v)
@@ -134,6 +147,14 @@ export function parseParamsPageMessage(data: unknown): MotifParamsPageMessage | 
       const height = msg.height;
       if (typeof height !== "number" || !Number.isFinite(height)) return null;
       return { type: "resize", height };
+    }
+    case "motif:pickColor": {
+      const rect = plainObject(msg.rect);
+      if (typeof msg.key !== "string" || !rect) return null;
+      const { x, y, width, height } = rect;
+      const sides = [x, y, width, height];
+      if (!sides.every((n) => typeof n === "number" && Number.isFinite(n))) return null;
+      return { type: "pickColor", key: msg.key, rect: { x, y, width, height } as ParamsRect };
     }
     default:
       return null;
@@ -167,6 +188,9 @@ export interface MotifParamsHostDeps {
   commit: (patch: Record<string, unknown>) => Promise<void>;
   /// Already-clamped iframe height.
   setHeight: (px: number) => void;
+  /// Open the colour picker on a declared colour prop, over this part of the
+  /// page.
+  pickColor: (key: string, rect: ParamsRect) => void;
   locale: () => string;
   themeTokens: () => Record<string, string>;
 }
@@ -181,6 +205,9 @@ export interface MotifParamsHost {
   /// Push externally-changed props (undo, an agent edit, another panel) at the
   /// page. A no-op when the props are the ones the page itself just landed.
   syncProps(props: Record<string, unknown>): void;
+  /// Show a value the host's picker holds for the page, on the canvas and in
+  /// the page itself; null goes back to the committed one.
+  previewProp(key: string, value: string | null): void;
   /// Drop the pending overlay and stop all timers. Idempotent.
   dispose(): void;
 }
@@ -242,6 +269,15 @@ export function createMotifParamsHost(deps: MotifParamsHostDeps): MotifParamsHos
       });
   }
 
+  function syncProps(props: Record<string, unknown>): void {
+    if (disposed) return;
+    const canonical = canonicalizePropsLenient(props, deps.manifest());
+    const sig = propsSignature(canonical);
+    if (sig === lastSentSig) return;
+    lastSentSig = sig;
+    deps.post({ type: "motif:propsChanged", props: canonical });
+  }
+
   return {
     sendInit(): void {
       if (disposed) return;
@@ -277,16 +313,23 @@ export function createMotifParamsHost(deps: MotifParamsHostDeps): MotifParamsHos
         case "resize":
           deps.setHeight(clampParamsHeight(msg.height));
           return;
+        case "pickColor": {
+          const schema = deps.manifest().props_schema;
+          if (Object.hasOwn(schema, msg.key) && schema[msg.key]!.type === "color") {
+            deps.pickColor(msg.key, msg.rect);
+          }
+          return;
+        }
       }
     },
 
-    syncProps(props): void {
+    syncProps,
+
+    previewProp(key, value): void {
       if (disposed) return;
-      const canonical = canonicalizePropsLenient(props, deps.manifest());
-      const sig = propsSignature(canonical);
-      if (sig === lastSentSig) return;
-      lastSentSig = sig;
-      deps.post({ type: "motif:propsChanged", props: canonical });
+      if (value === null) throttle.clear([key]);
+      else throttle.preview({ [key]: value });
+      syncProps(value === null ? deps.props() : { ...deps.props(), [key]: value });
     },
 
     dispose(): void {

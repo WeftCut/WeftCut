@@ -1358,7 +1358,9 @@ one makes it opaque, so the pick is visible. A field whose store has no alpha
 A Text layer's fill, outline and shadow each draw at their own alpha; fading the
 whole block is the layer's opacity.
 
-A Motif's own params page is sandboxed and brings its own colour inputs.
+A Motif's own params page is sandboxed; `motif:pickColor` opens this picker for
+it ([`motifs.md`](motifs.md)). The edit ends on the Panel, because keys pressed
+inside the page never leave it and undo would be out of reach.
 
 ## Color picker (eyedropper)
 
