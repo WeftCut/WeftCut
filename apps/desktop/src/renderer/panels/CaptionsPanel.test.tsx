@@ -19,6 +19,7 @@ import { updateLayerParams, restyleCaptions, cancelComputeJob, type ComputeJob, 
 import { receiveComputeJobs } from "../compute/computeJobsStore";
 import { useTranscribeRunStore } from "../speech/transcribeRun";
 import { summaryFixture } from "../testing/summaryFixture";
+import { dragColors } from "../testing/colorPicker";
 
 const ignoreCueActivation = () => {};
 
@@ -217,18 +218,13 @@ describe("CaptionsPanel", () => {
     expect(restyleCaptions).toHaveBeenCalledWith({ font_size_px: 80 });
   });
 
-  it("restyles the whole corpus once, with the last colour, when a swatch gesture settles", () => {
-    vi.useFakeTimers();
+  it("restyles the whole corpus once, with the last colour, when the picker closes", () => {
     seed();
     const onMutated = vi.fn().mockResolvedValue(undefined);
     render(<CaptionPanel onMutated={onMutated} onActivateCue={ignoreCueActivation} />);
-    // AppColorField renders <input type="color">; query by its aria-label
-    const colorInput = screen.getByLabelText("Color");
-    // The native picker streams values while the user drags.
-    for (const hex of ["#112233", "#445566", "#ff0000"])
-      fireEvent.change(colorInput, { target: { value: hex } });
+    const picker = dragColors(screen.getByLabelText("Color"), "#112233", "#445566", "#ff0000");
     expect(restyleCaptions).not.toHaveBeenCalled();
-    vi.runOnlyPendingTimers();
+    fireEvent.keyDown(picker, { key: "Enter" });
     expect(restyleCaptions).toHaveBeenCalledExactlyOnceWith({
       color: { r: 255, g: 0, b: 0, a: expect.any(Number) },
     });

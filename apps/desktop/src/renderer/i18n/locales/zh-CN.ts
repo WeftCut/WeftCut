@@ -2462,6 +2462,10 @@ const zhCN: Resources = {
   },
   colorpick: {
     pick: "取色",
+    area: "饱和度与亮度",
+    area_value: "饱和度 {{saturation}}%，亮度 {{brightness}}%",
+    hue: "色相",
+    hex: "十六进制颜色",
     hint_cancel: "Esc — 取消",
     hint_screen: "{{keys}} — 从屏幕取色",
     screen_hint: "屏幕已冻结 · 点击或 Enter 确认 · 方向键微调 · Esc 取消",

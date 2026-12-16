@@ -52,13 +52,6 @@ import { AppIcon } from "@/components/AppIcon";
 /// it cannot collide with one: compositions are uuids.
 const HIBERNATING_SECTION = "hibernating";
 
-/// Quiet window before a colour lands as a commit. The native swatch streams a
-/// value for every movement inside the OS picker and `update_marker` coalesces
-/// nothing, so committing per event would spend one undo entry per pixel of
-/// drag. The draft paints immediately; this is what turns one gesture into one
-/// entry.
-const COLOR_COMMIT_QUIET_MS = 250;
-
 /// Marker colour is opaque here by construction: the wire carries the colour as
 /// `#rrggbb` (`markerColorHint`), so a swatch edit has no alpha to preserve.
 const OPAQUE = 255;
@@ -225,42 +218,20 @@ function MarkerDeleteButton({ markerId }: { markerId: string }) {
   );
 }
 
-/// The colour swatch, drafted locally and committed once the gesture goes quiet
-/// (`COLOR_COMMIT_QUIET_MS`).
 function MarkerColorField({ marker }: { marker: MarkerSummary }) {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
   return (
     <AppColorField
-      value={draft ?? marker.color_hint}
+      value={marker.color_hint}
       ariaLabel={t("marker_panel.color_field")}
       // A dot, not the default 32x22 slab: at `TOOL_MINIMUM`'s 240px the slab
       // spends a twelfth of the row on a control whose job HERE is to be read
-      // down a column, not aimed at. The modifier lives in `controls.css`
-      // because rounding the native swatch needs `::-webkit-color-swatch`,
-      // which no utility class can reach.
+      // down a column, not aimed at.
       className="app-color-swatch--dot"
       withEyeDropper={false}
-      onValueChange={(hex) => {
-        setDraft(hex);
-        if (timer.current) clearTimeout(timer.current);
-        timer.current = setTimeout(() => {
-          // Drop the draft in the same tick the commit is issued: the summary
-          // that comes back is what the swatch reads from then on.
-          setDraft(null);
-          void tryMutate(
-            () => setMarkerColor(marker.id, hexToRgba(hex, OPAQUE)),
-            "update_marker",
-          );
-        }, COLOR_COMMIT_QUIET_MS);
-      }}
+      onCommit={(hex) =>
+        tryMutate(() => setMarkerColor(marker.id, hexToRgba(hex, OPAQUE)), "update_marker")
+      }
     />
   );
 }

@@ -33,6 +33,7 @@ vi.mock("../ipc", async (importActual) => {
 import { updateLayerParams } from "../ipc";
 import { AttributePanel } from "./PropertyPanel";
 import { clearPropSectionMemory } from "./PropSection";
+import { pickColors } from "../testing/colorPicker";
 
 // Mock AppSwitch to a plain button so jsdom never hits Base UI's PointerEvent
 // constructor — same convention as MotifFields.test.tsx.
@@ -451,26 +452,23 @@ describe("Outline", () => {
     );
   });
 
-  // The picker fires per drag step; one gesture must be one history entry, and
-  // the stored alpha survives a picker that only edits the RGB triplet.
-  it("commits the colour once per gesture, after the debounce, keeping the stored alpha", async () => {
-    vi.useFakeTimers();
-    try {
-      installProbe({ natural: { w: 600, h: 200 } });
-      const { section } = renderTextPanel({ outline: { color: { r: 0, g: 0, b: 0, a: 200 }, width: 3 } });
-      const swatch = within(section).getByLabelText("Outline color");
-      fireEvent.change(swatch, { target: { value: "#ff0000" } });
-      fireEvent.change(swatch, { target: { value: "#00ff00" } });
-      expect(updateLayerParams).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(250);
-      expect(updateLayerParams).toHaveBeenCalledTimes(1);
-      expect(updateLayerParams).toHaveBeenCalledWith("layer-t1", {
-        kind: "Text",
-        outline_color: { r: 0, g: 255, b: 0, a: 200 },
-      });
-    } finally {
-      vi.useRealTimers();
-    }
+  // One gesture must be one history entry, and the stored alpha survives a
+  // picker that only edits the RGB triplet.
+  it("commits the colour once per edit, keeping the stored alpha", () => {
+    installProbe({ natural: { w: 600, h: 200 } });
+    const { section } = renderTextPanel({ outline: { color: { r: 0, g: 0, b: 0, a: 200 }, width: 3 } });
+    pickColors(within(section).getByLabelText("Outline color"), "#ff0000", "#00ff00");
+    expect(updateLayerParams).toHaveBeenCalledExactlyOnceWith("layer-t1", {
+      kind: "Text",
+      outline_color: { r: 0, g: 255, b: 0, a: 200 },
+    });
+  });
+
+  it("does not open the picker from the row's caption", () => {
+    installProbe({ natural: { w: 600, h: 200 } });
+    const { section } = renderTextPanel({ outline: { color: BLACK, width: 3 } });
+    fireEvent.click(within(section).getByText("Outline color"));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

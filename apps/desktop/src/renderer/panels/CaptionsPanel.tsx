@@ -11,10 +11,11 @@
 // Each caption cue is a first-class Text Layer built by `apply_subtitles` (a
 // pooled subtitle document) or `apply_transcripts` (a transcription).
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { tryMutate } from "../errors/tryMutate";
 import { useOpenComposition } from "../state/projectStore";
+import { setColorOverride } from "../render/colorOverrides";
 import { AppColorField, hexToRgba, rgbaToHex } from "../components/AppColorField";
 import { AppNumberField } from "../components/AppNumberField";
 import { TextCorrectionDialog } from "../speech/TextCorrectionDialog";
@@ -183,28 +184,14 @@ export function CaptionPanel({ onMutated, selectedLayerId, onActivateCue }: Capt
     firstTextParams?.kind === "Text" ? (firstTextParams.outline?.width ?? 0) : 0;
 
   const [fontSize, setFontSize] = useState(seedSize);
-  const [color, setColor] = useState(seedColor);
   const [outlineWidth, setOutlineWidth] = useState(seedOutline);
-  // Debounce slot for caption color commits — the native color picker fires
-  // onChange continuously; each IPC call creates a history entry, so we must
-  // coalesce bursts into one commit per gesture.
-  const colorDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Undo/redo and external edits can restyle the same track without changing
   // its id, so synchronize from the actual seed values.
   useEffect(() => {
     setFontSize(seedSize);
-    setColor(seedColor);
     setOutlineWidth(seedOutline);
-  }, [seedSize, seedOutline, seedColor.r, seedColor.g, seedColor.b, seedColor.a]);
-
-  // Clear any pending debounced color commit on unmount so a late call can't
-  // fire after the component is gone.
-  useEffect(() => {
-    return () => {
-      if (colorDebounceRef.current) clearTimeout(colorDebounceRef.current);
-    };
-  }, []);
+  }, [seedSize, seedOutline]);
 
   const commitText = async (layerId: string, content: string) => {
     if (
@@ -264,19 +251,17 @@ export function CaptionPanel({ onMutated, selectedLayerId, onActivateCue }: Capt
           <div className="captions-style-control">
             <span className="captions-style-label">{t("captions.color_label")}</span>
             <AppColorField
-              value={rgbaToHex(color)}
+              value={rgbaToHex(seedColor)}
               ariaLabel={t("property_panel.color")}
-              onValueChange={(hex) => {
-                const next = hexToRgba(hex, color.a);
-                setColor(next);
-                if (colorDebounceRef.current) clearTimeout(colorDebounceRef.current);
-                colorDebounceRef.current = setTimeout(() => {
-                  void tryMutate(
-                    () => restyleCaptions({ color: next }).then(onMutated),
-                    "Restyle captions",
-                  );
-                }, 250);
-              }}
+              onPreview={(hex) =>
+                setColorOverride(cues.map((cue) => cue.layer.id), "color", hex === null ? null : hexToRgba(hex, seedColor.a))
+              }
+              onCommit={(hex) =>
+                tryMutate(
+                  () => restyleCaptions({ color: hexToRgba(hex, seedColor.a) }).then(onMutated),
+                  "Restyle captions",
+                )
+              }
             />
           </div>
         </div>

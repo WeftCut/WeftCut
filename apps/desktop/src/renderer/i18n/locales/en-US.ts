@@ -2729,6 +2729,10 @@ const enUS = {
   },
   colorpick: {
     pick: "Pick color",
+    area: "Saturation and brightness",
+    area_value: "Saturation {{saturation}}%, brightness {{brightness}}%",
+    hue: "Hue",
+    hex: "Hex color",
     hint_cancel: "Esc — cancel",
     hint_screen: "{{keys}} — pick from screen",
     screen_hint: "Frozen screen · Click or Enter to pick · Arrow keys to adjust · Esc to cancel",

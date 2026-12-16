@@ -43,6 +43,7 @@ import { AnimatableField, displayValue } from "../components/AnimatableField";
 import { updateLayerParamTrack } from "../ipc";
 import { autoKeyTrack } from "../keyframe/autoKey";
 import { collapseToStaticRgba } from "../keyframe/edits";
+import { setColorOverride } from "../render/colorOverrides";
 import { resolveAnimatedColor } from "../render/animated";
 import { InspectorAnimField } from "./InspectorAnimField";
 import { ScaleFields } from "./ScaleFields";
@@ -96,8 +97,6 @@ export interface AttributePanelProps {
   fpsDen: number;
   currentTimeUs: number;
 }
-
-const COMMIT_DEBOUNCE_MS = 250;
 
 export function AttributePanel({
   tracks,
@@ -652,8 +651,6 @@ function commitLayerParams(layerId: string, onMutated: () => Promise<void>): Com
 /// The stopwatch decides where a pick lands: lit, it becomes a keyframe at the
 /// playhead through `updateLayerParamTrack`; unlit, it stays the static
 /// `update_layer_params` patch, so a layer nobody animates never grows a track.
-/// Both paths debounce for the same reason — the native picker fires `onChange`
-/// continuously while the user drags inside it.
 function InspectorColorField({
   layerId,
   track,
@@ -676,13 +673,7 @@ function InspectorColorField({
   const { t } = useTranslation();
   const label = t(desc.labelKey);
   const shown = displayValue(track, tInLayerUs, desc.fallback, resolveAnimatedColor);
-  // Local draft while a pick is in flight: null = idle, so the swatch follows
-  // the playhead, undo and the stopwatch again the moment a new track arrives.
-  const [draft, setDraft] = useState<Rgba | null>(null);
-  useEffect(() => setDraft(null), [layerId, track]);
-  const value = draft ?? shown;
-
-  const commitColor = useDebouncedCommit<Rgba>(async (next) => {
+  const commitColor = async (next: Rgba) => {
     if (track.mode === "Keyframed") {
       await tryMutate(
         () => updateLayerParamTrack(layerId, desc.paramKey, autoKeyTrack(track, tInLayerUs, next)).then(onMutated),
@@ -691,7 +682,7 @@ function InspectorColorField({
     } else {
       await commitStatic(next);
     }
-  });
+  };
 
   return (
     <AnimatableField
@@ -706,15 +697,13 @@ function InspectorColorField({
       onMutated={onMutated}
     >
       <AppColorField
-        value={rgbaToHex(value)}
+        key={layerId}
+        value={rgbaToHex(shown)}
         ariaLabel={label}
-        // The native picker edits RGB only, so alpha rides through from what is
-        // on screen rather than being reset to opaque on every pick.
-        onValueChange={(hex) => {
-          const next = hexToRgba(hex, value.a);
-          setDraft(next);
-          commitColor(next);
-        }}
+        // The picker edits RGB only, so alpha rides through from what is on
+        // screen rather than being reset to opaque on every pick.
+        onPreview={(hex) => setColorOverride([layerId], "color", hex === null ? null : hexToRgba(hex, shown.a))}
+        onCommit={(hex) => commitColor(hexToRgba(hex, shown.a))}
       />
     </AnimatableField>
   );
@@ -910,12 +899,7 @@ function TextFields({
   // An absent outline reads as width 0, which is also what commits one away —
   // the field and the store share one representation of "none".
   const [outlineW, setOutlineW] = useState(v.outline?.width ?? 0);
-  const [outlineColor, setOutlineColor] = useState<Rgba>(v.outline?.color ?? OUTLINE_BLACK);
-  // The native colour picker fires per drag step; each commit is a history
-  // entry, so bursts coalesce into one commit per gesture (`CaptionsPanel`'s
-  // rule for its colour swatch).
-  const outlineColorDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (outlineColorDebounce.current) clearTimeout(outlineColorDebounce.current); }, []);
+  const outlineColor = v.outline?.color ?? OUTLINE_BLACK;
   // While a number in this section is being edited, suppress the prop→local
   // resync so a mid-typing debounced commit's round-trip can't clobber the
   // in-progress edit.
@@ -938,7 +922,6 @@ function TextFields({
     setLeading(v.line_height);
     setTracking(v.letter_spacing);
     setOutlineW(v.outline?.width ?? 0);
-    setOutlineColor(v.outline?.color ?? OUTLINE_BLACK);
   }, [layer.id, v]);
 
   // Fixed is the only mode that can shrink, so it is the only one worth
@@ -1081,19 +1064,14 @@ function TextFields({
           />
         </Field>
         {v.outline !== null && (
-          <Field label={t("property_panel.outline_color")}>
+          <Field label={t("property_panel.outline_color")} as="div">
             <AppColorField
+              key={layer.id}
               value={rgbaToHex(outlineColor)}
               ariaLabel={t("property_panel.outline_color")}
-              onValueChange={(hex) => {
-                // The picker edits the RGB triplet; the stored alpha rides along.
-                const next = hexToRgba(hex, outlineColor.a);
-                setOutlineColor(next);
-                if (outlineColorDebounce.current) clearTimeout(outlineColorDebounce.current);
-                outlineColorDebounce.current = setTimeout(() => {
-                  void commit({ kind: "Text", outline_color: next });
-                }, 250);
-              }}
+              // The picker edits the RGB triplet; the stored alpha rides along.
+              onPreview={(hex) => setColorOverride([layer.id], "outline", hex === null ? null : hexToRgba(hex, outlineColor.a))}
+              onCommit={(hex) => commit({ kind: "Text", outline_color: hexToRgba(hex, outlineColor.a) })}
             />
           </Field>
         )}
@@ -1125,8 +1103,6 @@ function MotifFields({
   commit: Commit;
 }) {
   const { t } = useTranslation();
-
-  const debouncedCommit = useDebouncedCommit<LayerParamsPatch>(commit);
 
   // Re-resolve the Motif when the render catalog changes (an edit, an update
   // from the library, its folder gone) so the props schema / unavailable note
@@ -1192,9 +1168,8 @@ function MotifFields({
               value={v.props[key]}
               commit={{
                 mode: "commit",
+                layerId: layer.id,
                 onCommit: (next) => commitProp(key, next),
-                onCommitDebounced: (next) =>
-                  debouncedCommit({ kind: "Motif", props: { [key]: next } }),
               }}
             />
           ))
@@ -1402,24 +1377,4 @@ function AudioFields({
       <InspectorAnimField layer={layer} desc={PAN} tInLayerUs={tInLayerUs} playheadInSpan={playheadInSpan} onMutated={onMutated} />
     </PropSection>
   );
-}
-
-
-/**
- * Hook: returns a debounced commit function. Continuous-input controls
- * (sliders, color pickers) call this so we don't fire a backend command on
- * every pixel of slider movement; the actor would queue up and the UI
- * would feel laggy.
- */
-function useDebouncedCommit<P>(commit: (p: P) => Promise<void>) {
-  const slot: { current: ReturnType<typeof setTimeout> | null } = useMemo(
-    () => ({ current: null }),
-    [],
-  );
-  return (patch: P) => {
-    if (slot.current) clearTimeout(slot.current);
-    slot.current = setTimeout(() => {
-      commit(patch).catch((e) => console.warn(e));
-    }, COMMIT_DEBOUNCE_MS);
-  };
 }

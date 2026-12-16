@@ -366,41 +366,106 @@
 
 /* Color swatch. */
 .app-color-swatch {
+  display: inline-flex;
+  flex-shrink: 0;
   width: calc(32 * var(--ui-px));
   height: calc(22 * var(--ui-px));
-  padding: 0;
+  padding: calc(2 * var(--ui-px));
   background: transparent;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   cursor: pointer;
 }
+.app-color-swatch:focus-visible,
+.app-color-swatch[data-popup-open] {
+  outline: none;
+  border-color: var(--ring);
+}
 .app-color-swatch:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+.app-color-swatch-fill {
+  flex: 1;
+  border-radius: 2px;
 }
 
 /* Dot modifier — for a dense list row that READS the colour down a column
  * rather than aiming at it (the Marker Panel). The default 32x22 slab spends a
  * twelfth of a row at TOOL_MINIMUM's 240px, and its own 1px --border draws a
- * second box beside the fields' boxes.
- *
- * Chromium wraps the fill in ::-webkit-color-swatch-wrapper with its own
- * padding and puts a border on ::-webkit-color-swatch: left alone, an 11px
- * control renders a few pixels of colour inside a grey ring. Both pseudos have
- * to be reset here — no utility class can address them, which is why this is a
- * modifier and not a className at the call site. */
+ * second box beside the fields' boxes. */
 .app-color-swatch--dot {
   width: calc(11 * var(--ui-px));
   height: calc(11 * var(--ui-px));
-  border: none;
-  border-radius: 999px;
-}
-.app-color-swatch--dot::-webkit-color-swatch-wrapper {
   padding: 0;
-}
-.app-color-swatch--dot::-webkit-color-swatch {
   border: none;
   border-radius: 999px;
+}
+.app-color-swatch--dot .app-color-swatch-fill {
+  border-radius: 999px;
+}
+.app-color-swatch--dot:focus-visible,
+.app-color-swatch--dot[data-popup-open] {
+  box-shadow: var(--focus-ring);
+}
+
+/* The picker (ColorPicker.tsx), inside the shared .app-menu-list popup. */
+.app-color-popup {
+  padding: calc(8 * var(--ui-px));
+}
+.app-color-picker {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--ui-px));
+  width: calc(208 * var(--ui-px));
+}
+.app-color-area {
+  position: relative;
+  height: calc(128 * var(--ui-px));
+  background-image:
+    linear-gradient(to top, #000, transparent),
+    linear-gradient(to right, #fff, transparent);
+  border-radius: var(--radius-control);
+  cursor: crosshair;
+  outline: none;
+  touch-action: none;
+}
+.app-color-area-thumb,
+.app-color-hue .app-slider-thumb {
+  width: calc(12 * var(--ui-px));
+  height: calc(12 * var(--ui-px));
+  border: 2px solid #fff;
+  border-radius: 50%;
+  /* White alone vanishes on the pale corner. */
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+.app-color-area-thumb {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.app-color-area:focus-visible .app-color-area-thumb,
+.app-color-hue .app-slider-thumb:has(:focus-visible) {
+  box-shadow: var(--focus-ring);
+}
+.app-color-hue {
+  flex: none;
+}
+.app-color-hue .app-slider-track {
+  height: calc(8 * var(--ui-px));
+  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+  border-radius: 999px;
+}
+.app-color-hue .app-slider-indicator {
+  background: none;
+}
+.app-color-hue .app-slider-thumb {
+  background: transparent;
+}
+.app-color-picker-row {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
 }
 
 /* Swatch + eyedropper pairing (AppColorField withEyeDropper). */
@@ -411,6 +476,7 @@
 }
 .app-color-pick {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   width: calc(22 * var(--ui-px));

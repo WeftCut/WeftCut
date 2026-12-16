@@ -66,8 +66,7 @@ export function KeyframeField({
   // a number while a widget is mid-interaction. Every widget reads `value` and
   // writes the draft, so a slider drag and a sibling number field stay in sync.
   const [draft, setDraft] = useState<number | null>(null);
-  // Closure-stable timer slot for the slider debounce (mirrors the inspector's
-  // useDebouncedCommit).
+  // Closure-stable timer slot for the slider debounce.
   const slot = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Each new edit invalidates earlier completions, including saves that finish
   // while the next slider value is still waiting for its debounce.

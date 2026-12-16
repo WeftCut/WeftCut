@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "../i18n";
 import type { AnimTrack, Rgba, TrackSummary } from "../ipc";
@@ -8,6 +8,7 @@ import { COLOR_FILL, OPACITY } from "../keyframe/descriptors";
 import { KeyframeValueField } from "./KeyframeValueField";
 import { clearKeyframeFocus } from "../keyframe/focusStore";
 import { keyframedParams } from "../keyframe/channels";
+import { pickColors, swatchHex } from "../testing/colorPicker";
 
 afterEach(() => {
   cleanup();
@@ -165,15 +166,13 @@ describe("KeyframeValueField on a colour param", () => {
 
   it("shows a swatch, not a number field, holding the colour at the playhead", () => {
     renderColorField(0);
-    const swatch = screen.getByLabelText("Color") as HTMLInputElement;
-    expect(swatch.type).toBe("color");
-    expect(swatch.value).toBe("#ff0000");
+    expect(swatchHex(screen.getByLabelText("Color"))).toBe("#ff0000");
     expect(screen.queryByRole("spinbutton")).toBeNull();
   });
 
   it("shows the OkLab mix mid-segment, the value the preview is showing", () => {
     renderColorField(500_000);
-    const hex = (screen.getByLabelText("Color") as HTMLInputElement).value;
+    const hex = swatchHex(screen.getByLabelText("Color"));
     const n = parseInt(hex.slice(1), 16);
     // The sRGB average of red and green would be #808000; the OkLab mix the
     // engine returns is markedly lighter on both channels.
@@ -185,7 +184,7 @@ describe("KeyframeValueField on a colour param", () => {
   it("commits a colour key at the frame-snapped playhead through onCommitParamTrack", () => {
     // 510 ms is 10 ms past frame 15 at 30 fps; the key lands on the frame.
     const onCommit = renderColorField(510_000);
-    fireEvent.change(screen.getByLabelText("Color"), { target: { value: "#0000ff" } });
+    pickColors(screen.getByLabelText("Color"), "#0000ff");
     expect(onCommit).toHaveBeenCalledTimes(1);
     const [layerId, paramKey, next] = onCommit.mock.calls[0]!;
     expect([layerId, paramKey]).toEqual(["L1", "color"]);
@@ -195,11 +194,11 @@ describe("KeyframeValueField on a colour param", () => {
 
   it("disables the swatch off the clip span", () => {
     renderColorField(3_000_000);
-    expect((screen.getByLabelText("Color") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Color") as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("drops the eyedropper — a pick belongs in the inspector row, not an 80px cell", () => {
+  it("shows the swatch alone, with no eyedropper beside it in an 80px cell", () => {
     renderColorField(0);
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getAllByRole("button")).toEqual([screen.getByLabelText("Color")]);
   });
 });

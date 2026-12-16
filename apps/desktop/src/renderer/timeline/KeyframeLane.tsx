@@ -91,7 +91,7 @@ export function KeyframeLaneHeaders({
   fpsNum: number;
   fpsDen: number;
   visible: boolean;
-  onCommitParamTrack: (layerId: string, paramKey: string, t: ParamTrack) => void;
+  onCommitParamTrack: (layerId: string, paramKey: string, t: ParamTrack) => void | Promise<void>;
 }) {
   const { t } = useTranslation();
   useUiScale(); // sub-lane row heights
@@ -159,7 +159,7 @@ export function KeyframeLane({
   viewportWidthPx: number;
   pxPerSec: number;
   registerSubLaneEl: RegisterSubLaneEl;
-  onCommitParamTrack: (layerId: string, paramKey: string, t: ParamTrack) => void;
+  onCommitParamTrack: (layerId: string, paramKey: string, t: ParamTrack) => void | Promise<void>;
 }) {
   // Stable per track, so each row's value axis is sampled once per change.
   const props = trackKeyframeProperties(track);
@@ -269,7 +269,7 @@ function KeyframeSubLaneRow({
   focusedLayerId: string | null;
   registerSubLaneEl: RegisterSubLaneEl;
   onPointerDown: (e: ReactPointerEvent) => void;
-  onCommitParamTrack: (layerId: string, paramKey: string, t: ParamTrack) => void;
+  onCommitParamTrack: (layerId: string, paramKey: string, t: ParamTrack) => void | Promise<void>;
   onOpenInterpMenu: OpenInterpMenu;
 }) {
   const paramKey = desc.paramKey;
@@ -349,7 +349,7 @@ function LayerCurveLane({
   height: number;
   valueAxis: { vmin: number; vmax: number };
   editable: boolean;
-  onCommitParamTrack: (layerId: string, paramKey: string, t: ParamTrack) => void;
+  onCommitParamTrack: (layerId: string, paramKey: string, t: ParamTrack) => void | Promise<void>;
   onOpenInterpMenu: OpenInterpMenu;
 }) {
   const isSelected = useIsKeyframeSelected(layerId, paramKey);

@@ -61,6 +61,7 @@ import { open, save } from "@/bridge/dialog";
 import { setProjectMotifs } from "../render/motifs/catalog";
 import { MOTIF_SECTION } from "../properties/MotifManagement";
 import { clearPropSectionMemory, PropSection } from "../properties/PropSection";
+import { swatchHex } from "../testing/colorPicker";
 
 afterEach(() => {
   cleanup();
@@ -471,15 +472,11 @@ describe("project package actions", () => {
   });
 });
 
-function colorSwatch(pattern: RegExp): HTMLInputElement {
-  const el = screen.getByLabelText(pattern) as HTMLInputElement;
-  expect(el.type).toBe("color");
-  return el;
-}
+const colorSwatch = (pattern: RegExp): HTMLElement => screen.getByLabelText(pattern);
 
 /// The `<code>` readout beside a color swatch — the only place the buffered
 /// (possibly alpha-bearing) value is visible.
-function colorReadout(swatch: HTMLInputElement): string {
+function colorReadout(swatch: HTMLElement): string {
   const code = swatch.closest(".motif-picker-field")?.querySelector("code");
   expect(code).toBeTruthy();
   return code!.textContent ?? "";
@@ -547,7 +544,7 @@ describe("MotifPicker prop form", () => {
   it("shows the full alpha-bearing value in the code readout while the swatch holds RGB only", async () => {
     await renderPicker();
     const accent = colorSwatch(/^accent$/i);
-    expect(accent.value).toBe("#000000");
+    expect(swatchHex(accent)).toBe("#000000");
     expect(colorReadout(accent)).toBe("#000000cc");
   });
 
@@ -555,7 +552,11 @@ describe("MotifPicker prop form", () => {
     const user = userEvent.setup();
     await renderPicker();
     const accent = colorSwatch(/^accent$/i);
-    fireEvent.change(accent, { target: { value: "#123456" } });
+    fireEvent.click(accent);
+    // The picker's dialog sits on top of the Motif picker's own.
+    const picker = screen.getByRole("dialog", { name: /^accent$/i });
+    fireEvent.change(within(picker).getByRole("textbox"), { target: { value: "#123456" } });
+    fireEvent.keyDown(picker, { key: "Enter" });
     expect(colorReadout(accent)).toBe("#123456");
     expect(ipcMocks.addMotif).not.toHaveBeenCalled();
 
