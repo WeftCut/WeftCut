@@ -178,6 +178,7 @@ import {
   type DockWorkspaceSnapshot,
 } from "./workspace/dockWorkspaceAdapter";
 import { parsePanelId, type PanelId } from "./workspace/panelRegistry";
+import { useEscapeRestoresPanel } from "./workspace/useEscapeRestoresPanel";
 import { useWorkspacePersistence } from "./workspace/useWorkspacePersistence";
 import {
   WorkspaceNameDialog,
@@ -756,51 +757,12 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     // The Group commands. Self-contained like `splitAtPlayhead` above — each
     // reads the selection and scope stores and commits through IPC — so App
     // lends them a slot and nothing else, and being in App's HandlerMap is what
-    // puts them in the catalogue and the Edit menu (`commands/groupCommands.ts`).
+    // puts them in the palette and the Edit menu (`commands/groupCommands.ts`).
     groupSelected: () => void groupSelected(),
     ungroupSelected: () => void ungroupSelected(),
-    openGroup: openSelectedGroup,
-    addToGroup: () => void addToGroupSelected(),
-    moveToComposition: () => void moveSelectionToRoot(),
-    // Transcribe RUNS rather than raising a dialog — the clip is the selection
-    // and the language is the engine's to detect (`commands/speechCommands.ts`).
-    // So, like Describe below, this is not a bare slot: App lends the two things
-    // only it can do, revealing the Panel the cues become visible in and opening
-    // the tab a missing engine or key is configured on.
-    autoCaptionSelected: () =>
-      void transcribeSelected({
-        revealCaptions: () => workspaceController?.openPanel("caption"),
-        openSettings: () => openSettings("speech"),
-      }),
-    // Not a bare slot: the section lives in the Attribute Panel, and only App
-    // can reveal a Panel. Revealing then expanding, in that order — a command
-    // that only opened the Panel would leave the user hunting for a collapsed
-    // header (`commands/pauseCommands.ts`).
-    detectPausesSelected: () => {
-      workspaceController?.openPanel("attribute");
-      openPausesForSelection();
-    },
-    // Describe RUNS rather than raising a dialog — its parameters are Settings
-    // now (`commands/describeCommands.ts`). So this is not a bare slot: App
-    // lends the Settings remedy. The timeline job band owns progress/Cancel.
-    describeSelected: () =>
-      void describeSelected({
-        openSettings: () => openSettings("vlm"),
-      }),
-    // Opening the Panel is the whole command: it resolves its own subject from
-    // the primary selection, and the right-click that raised the row has
-    // already made the clicked clip that selection. `openPanel` is idempotent,
-    // so invoking it on an already-open Panel costs a focus and nothing else.
-    reviewShots: () => workspaceController?.openPanel("shots"),
     focusNextPanel: () => workspaceController?.focusNextPanel(),
     focusPreviousPanel: () => workspaceController?.focusPreviousPanel(),
     toggleMaximizePanel: () => workspaceController?.toggleMaximize(),
-    ...(workspaceSnapshot.maximizedPanel
-      ? {
-          restoreMaximizedPanel: () =>
-            workspaceController?.restoreMaximizedPanel(),
-        }
-      : {}),
     // Playhead movement. `seekTo` clamps to [0, lastFrameAnchorUs] and the
     // clock's setPosition snap (clock.ts) absorbs sub-frame drift, so the
     // second-jumps below can hand it a raw delta.
@@ -964,6 +926,9 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
   const lookup = (id: keyof HandlerMap) =>
     id === "openSearchPalette" ? availableShortcuts[id] : shortcutHandler(id);
   useShortcuts({ receive: true, lookup, overrides: shortcutOverrides });
+  useEscapeRestoresPanel(workspaceSnapshot.maximizedPanel !== null, () =>
+    workspaceController?.restoreMaximizedPanel(),
+  );
   useNativeMenu({ handlers: availableShortcuts, lookup, overrides: shortcutOverrides });
 
   // Shared by the Insert menu and the search palette — one implementation,
@@ -1016,6 +981,39 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
       {
         addColorLayer: handleAddColorLayer,
         addTextLayer: handleAddTextLayer,
+        openGroup: openSelectedGroup,
+        addToGroup: () => void addToGroupSelected(),
+        moveToComposition: () => void moveSelectionToRoot(),
+        // Transcribe RUNS rather than raising a dialog — the clip is the selection
+        // and the language is the engine's to detect (`commands/speechCommands.ts`).
+        // So, like Describe below, this is not a bare slot: App lends the two things
+        // only it can do, revealing the Panel the cues become visible in and opening
+        // the tab a missing engine or key is configured on.
+        autoCaptionSelected: () =>
+          void transcribeSelected({
+            revealCaptions: () => workspaceController?.openPanel("caption"),
+            openSettings: () => openSettings("speech"),
+          }),
+        // Not a bare slot: the section lives in the Attribute Panel, and only App
+        // can reveal a Panel. Revealing then expanding, in that order — a command
+        // that only opened the Panel would leave the user hunting for a collapsed
+        // header (`commands/pauseCommands.ts`).
+        detectPausesSelected: () => {
+          workspaceController?.openPanel("attribute");
+          openPausesForSelection();
+        },
+        // Describe RUNS rather than raising a dialog — its parameters are Settings
+        // now (`commands/describeCommands.ts`). So this is not a bare slot: App
+        // lends the Settings remedy. The timeline job band owns progress/Cancel.
+        describeSelected: () =>
+          void describeSelected({
+            openSettings: () => openSettings("vlm"),
+          }),
+        // Opening the Panel is the whole command: it resolves its own subject from
+        // the primary selection, and the right-click that raised the row has
+        // already made the clicked clip that selection. `openPanel` is idempotent,
+        // so invoking it on an already-open Panel costs a focus and nothing else.
+        reviewShots: () => workspaceController?.openPanel("shots"),
         openMotifPicker: () => setMotifPickerOpen(true),
         openAgentPanel: () => workspaceController?.openPanel("agent"),
         toggleAgentMode,

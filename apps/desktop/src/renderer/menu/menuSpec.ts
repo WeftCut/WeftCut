@@ -12,9 +12,10 @@
 //
 // The catalogue checks every static menu id at compile time.
 
+import type { KeylessCommandId } from "../commands/keylessCommands";
 import type { ActionId } from "../shortcuts/defs";
 
-export type MenuCommandId = ActionId;
+export type MenuCommandId = ActionId | KeylessCommandId;
 
 export type MenuSpecEntry =
   | MenuCommandId

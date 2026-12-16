@@ -890,8 +890,8 @@ has its own fit command, `Z`.
 
 **Settings → Keyboard** shows each action's scope. Search by action, scope
 or shortcut, or use **Find by key** to see every assignment for a keypress.
-An action with no default key can still be assigned one. Actions with a fixed
-key and occasional commands that live in the menus are not listed.
+An action with no default key can still be assigned one. Occasional commands
+that live in the menus take no key and are not listed.
 
 Two commands may share a key only when their focus contexts are disjoint.
 For example, the timeline's clip snapping and the preview's grid can share
@@ -900,15 +900,15 @@ and system shortcuts claim their keys across all contexts. Adding a key and
 restoring defaults apply this check.
 
 Importing a file replaces the whole configuration. Its keys win over the
-defaults of actions it does not mention, which are left without that key. It
-cannot change actions the panel does not list. A file that assigns one key to
-two overlapping actions is refused.
+defaults of actions it does not mention, which are left without that key. A
+file that assigns one key to two overlapping actions is refused.
 
-Application shortcuts work in the editor and in the Performance Monitor.
-A focused control can consume an event, and open dialogs and menus keep
-editing commands from reaching the project underneath. The operating system
-receives a shortcut registration only for a command that needs to work
-while another application has focus.
+While the Performance Monitor has focus, the keys for playback and playhead
+jumps run in the editor; every other shortcut does nothing there. A focused
+control can consume an event, and open dialogs and menus keep editing commands
+from reaching the project underneath. The operating system receives a shortcut
+registration only for a command that needs to work while another application
+has focus.
 
 ## Timeline snapping
 

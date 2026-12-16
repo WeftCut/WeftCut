@@ -36,7 +36,7 @@ export interface AppMenuDeps {
   projection: MenuProjection | null
   /// Run an action id in the renderer. Same actions the in-app menu bar and
   /// `useShortcuts` run: one handler map, three call sites.
-  dispatch: (actionId: MenuActionId) => void
+  dispatch: (actionId: MenuActionId, byAccelerator: boolean) => void
   /// macOS shows the app's own name as the first menu's title whatever we pass;
   /// supplied so the template says what will actually appear.
   appName: string
@@ -108,7 +108,7 @@ function item(deps: AppMenuDeps, actionId: MenuActionId): MenuItemConstructorOpt
       // (docs/notes/electron-chromium-behavior.md) — the whole design rests on
       // it. Omitted rather than empty when the chord has no Electron spelling.
       ...(accelerator ? { accelerator } : {}),
-      click: () => deps.dispatch(actionId),
+      click: (_item, _window, event) => deps.dispatch(actionId, event.triggeredByAccelerator === true),
     },
   ]
 }

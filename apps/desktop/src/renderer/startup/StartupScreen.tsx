@@ -190,10 +190,9 @@ export function StartupScreen({ onWorkspaceReady }: Props) {
 
   const handlers: HandlerMap = {
     openSettings: () => setSettingsOpen(true),
-    ...(!busy && !openWork && { openProject: openPicked }),
   };
   const overrides = keybindings as OverrideMap;
-  useShortcuts({ receive: true, handlers, overrides });
+  useShortcuts({ handlers, overrides });
   useNativeMenu({ handlers, overrides });
 
   const openRecent = useCallback(

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { ACTION_DEFS, type ActionId } from "./defs";
+import { ACTION_DEFS, MONITOR_ACTION_IDS, type ActionId } from "./defs";
 import {
   isChord,
   isCompositionKey,
@@ -75,6 +75,8 @@ function resolveEntries(overrides: OverrideMap): ResolvedEntry[] {
 interface UseShortcutsOptions {
   handlers?: HandlerMap;
   receive?: boolean;
+  /// Run as the Performance Monitor's dispatcher: send `MONITOR_ACTION_IDS` to
+  /// the editor window and leave every other key alone.
   forward?: boolean;
   lookup?: (id: ActionId) => Handler | undefined;
   /// Per-user remappings, loaded from the backend. Missing entries fall
@@ -134,7 +136,7 @@ export function useShortcuts({
     const dispose = receive ? window.api?.on?.("shortcuts:run", (payload) => {
       if (disabledRef.current || appActionsSuspended()) return;
       const { id, chord } = payload as { id: ActionId; chord: string };
-      if (!entries.some(entry => entry.id === id && !entry.scope && entry.chord === chord)) return;
+      if (!entries.some(entry => entry.id === id && MONITOR_ACTION_IDS.has(id) && entry.chord === chord)) return;
       const fn = handler(id);
       if (fn) runWithLogging(id, fn);
     }) : undefined;
@@ -162,6 +164,7 @@ export function useShortcuts({
       const inWidget = isInTransientWidget(e.target);
       const region = activeRegion();
       for (const entry of candidates) {
+        if (forward && !MONITOR_ACTION_IDS.has(entry.id)) continue;
         if (entry.scope && (region === null || !entry.scope.includes(region))) continue;
         if (!matchEvent(entry.parsed, e)) continue;
         // Yield to the focused context: text editors (unless the action opts
@@ -169,7 +172,6 @@ export function useShortcuts({
         // key. Returning without `preventDefault` lets the widget handle it.
         if (editing && !entry.fireWhenEditing) return;
         if (inWidget) return;
-        if (forward && entry.scope) return;
         const fn = forward ? undefined : handler(entry.id);
         if (!forward && !fn) return;
         e.preventDefault();

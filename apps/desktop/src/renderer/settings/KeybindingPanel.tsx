@@ -11,7 +11,7 @@ import {
 } from "../ipc";
 import {
   ACTION_DEFS,
-  CONFIGURABLE_ACTION_IDS,
+  ACTION_IDS,
   type ActionId,
 } from "../shortcuts/defs";
 import {
@@ -48,7 +48,7 @@ interface Props {
   onError: (message: string | null) => void;
 }
 
-const SCOPE_GROUPS = groupActionsByScope(CONFIGURABLE_ACTION_IDS);
+const SCOPE_GROUPS = groupActionsByScope(ACTION_IDS);
 const SCOPE_FILTERS = deriveScopeFilters(SCOPE_GROUPS);
 
 /// True if the action's effective bindings equal its defaults

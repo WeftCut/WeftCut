@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import i18n from "../i18n";
-import { ACTION_DEFS, ACTION_IDS, CONFIGURABLE_ACTION_IDS } from "../shortcuts/defs";
+import { ACTION_DEFS, ACTION_IDS } from "../shortcuts/defs";
 import { KeybindingPanel } from "./KeybindingPanel";
 
 afterEach(cleanup);
@@ -44,17 +44,17 @@ describe("KeybindingPanel", () => {
     expect(hintIn(rowOf("Play / pause"))).toBeNull();
   });
 
-  it("renders exactly one hint per configurable action that declares one", () => {
+  it("renders exactly one hint per action that declares one", () => {
     const { container } = renderPanel();
 
-    const declared = CONFIGURABLE_ACTION_IDS.filter(
+    const declared = ACTION_IDS.filter(
       (id) => ACTION_DEFS[id].hintKey !== undefined,
     ).length;
     expect(declared).toBeGreaterThan(0);
     expect(container.querySelectorAll(".keybindings-hint")).toHaveLength(declared);
   });
 
-  it("groups configurable actions by scope and hides locked defaults", () => {
+  it("groups every action by scope", () => {
     const { container } = renderPanel();
 
     const groups = [...container.querySelectorAll<HTMLElement>("[data-scope-group]")].map(
@@ -69,19 +69,13 @@ describe("KeybindingPanel", () => {
     ]);
 
     expect(container.querySelectorAll("[data-action]")).toHaveLength(
-      CONFIGURABLE_ACTION_IDS.length,
+      ACTION_IDS.length,
     );
     expect(
       container.querySelector('[data-scope-group="panel:preview+timeline"] [data-action="editCrop"]'),
     ).not.toBeNull();
     expect(container.querySelector('[data-action="toggleAgentMode"]')).not.toBeNull();
     expect(container.querySelector('[data-action="createCheckpoint"]')).not.toBeNull();
-
-    const locked = ACTION_IDS.filter((id) => ACTION_DEFS[id].configurable === false);
-    expect(locked.length).toBeGreaterThan(0);
-    for (const id of locked) {
-      expect(container.querySelector(`[data-action="${id}"]`)).toBeNull();
-    }
   });
 
   it("filters by scope and includes shared preview/timeline actions under either panel", () => {

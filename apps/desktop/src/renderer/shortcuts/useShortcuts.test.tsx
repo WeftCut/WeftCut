@@ -15,6 +15,8 @@ import { setActiveRegion } from "../focus/focusRegionStore";
 // whole ipc surface so the dispatcher runs without a backend host (and keeps the
 // test output free of unhandled `invoke` rejections).
 vi.mock("../ipc", () => ({ logEmit: vi.fn(() => Promise.resolve()) }));
+const { emitMock } = vi.hoisted(() => ({ emitMock: vi.fn(() => Promise.resolve()) }));
+vi.mock("../bridge/events", () => ({ emit: emitMock }));
 
 afterEach(cleanup);
 // The scope gate reads a module-level store; a region leaking between tests
@@ -413,13 +415,11 @@ describe("useShortcuts — NLE-style global accelerators", () => {
   it("keeps Panel commands out of editable and transient widget contexts", () => {
     const focusNextPanel = vi.fn();
     const toggleMaximizePanel = vi.fn();
-    const restoreMaximizedPanel = vi.fn();
     render(
       <Harness
         handlers={{
           focusNextPanel,
           toggleMaximizePanel,
-          restoreMaximizedPanel,
         }}
       />,
     );
@@ -440,11 +440,9 @@ describe("useShortcuts — NLE-style global accelerators", () => {
       dispatchBinding(button, "Ctrl+Shift+Period").defaultPrevented,
     ).toBe(false);
     expect(dispatchBinding(button, "Backquote").defaultPrevented).toBe(false);
-    expect(dispatchBinding(button, "Escape").defaultPrevented).toBe(false);
 
     expect(focusNextPanel).not.toHaveBeenCalled();
     expect(toggleMaximizePanel).not.toHaveBeenCalled();
-    expect(restoreMaximizedPanel).not.toHaveBeenCalled();
     input.remove();
     dialog.remove();
   });
@@ -593,8 +591,28 @@ describe("window routing", () => {
     expect(stopScreenRecording).not.toHaveBeenCalled();
   });
 
-  it("accepts only current application bindings from a secondary window", () => {
-    const save = vi.fn(), selectAll = vi.fn(), stopScreenRecording = vi.fn();
+  it("sends only playback and jump keys from the Performance Monitor", () => {
+    function Monitor() {
+      useShortcuts({ forward: true, overrides: { togglePlay: ["F3"] } });
+      return null;
+    }
+    render(<Monitor />);
+    setActiveRegion("timeline");
+    // Left alone, not swallowed: the window keeps its own meaning for them.
+    for (const chord of ["Mod+W", "Mod+S", "Mod+Z", "Mod+E", "Delete", "Mod+A", "Space"]) {
+      expect(dispatchBinding(document.body, chord).defaultPrevented, chord).toBe(false);
+    }
+    expect(emitMock).not.toHaveBeenCalled();
+    expect(dispatchBinding(document.body, "F3").defaultPrevented).toBe(true);
+    expect(dispatchBinding(document.body, "ArrowLeft").defaultPrevented).toBe(true);
+    expect(emitMock.mock.calls).toEqual([
+      ["shortcuts:run", { id: "togglePlay", chord: "F3" }],
+      ["shortcuts:run", { id: "seekFrameBack", chord: "ArrowLeft" }],
+    ]);
+  });
+
+  it("accepts only current playback and jump bindings from the Performance Monitor", () => {
+    const togglePlay = vi.fn(), closeProject = vi.fn(), selectAll = vi.fn();
     let send: (payload: unknown) => void = () => {};
     const dispose = vi.fn();
     const original = window.api;
@@ -603,19 +621,19 @@ describe("window routing", () => {
     } });
     try {
       function Editor() {
-        useShortcuts({ receive: true, handlers: { save, selectAll, stopScreenRecording }, overrides: { save: ["F3"] } });
+        useShortcuts({ receive: true, handlers: { togglePlay, closeProject, selectAll }, overrides: { togglePlay: ["F3"] } });
         return null;
       }
       const mounted = render(<Editor />);
       setActiveRegion("timeline");
-      send({ id: "save", chord: "Mod+S" });
+      send({ id: "togglePlay", chord: "Space" });
+      send({ id: "closeProject", chord: "Mod+W" });
       send({ id: "selectAll", chord: "Mod+A" });
-      send({ id: "stopScreenRecording", chord: "Mod+Alt+R" });
-      expect(save).not.toHaveBeenCalled();
+      expect(togglePlay).not.toHaveBeenCalled();
+      expect(closeProject).not.toHaveBeenCalled();
       expect(selectAll).not.toHaveBeenCalled();
-      expect(stopScreenRecording).not.toHaveBeenCalled();
-      send({ id: "save", chord: "F3" });
-      expect(save).toHaveBeenCalledOnce();
+      send({ id: "togglePlay", chord: "F3" });
+      expect(togglePlay).toHaveBeenCalledOnce();
       mounted.unmount();
       expect(dispose).toHaveBeenCalledOnce();
     } finally {

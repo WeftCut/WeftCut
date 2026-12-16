@@ -1056,7 +1056,6 @@ const enUS = {
     focus_next_panel: "Focus next Panel",
     focus_previous_panel: "Focus previous Panel",
     toggle_maximize_panel: "Maximize / restore Panel",
-    restore_maximized_panel: "Restore maximized Panel",
     group_selected: "Group selected clips",
     ungroup_selected: "Ungroup",
     open_group: "Open group",

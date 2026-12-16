@@ -11,7 +11,7 @@ import "../i18n";
 import type { RoleMixView } from "../ipc";
 import { resetRoleGainOverrides, roleGainOverrideDb } from "../render/audio/roleGainOverrides";
 import { useFocusRegions } from "../focus/useFocusRegions";
-import { useShortcuts } from "../shortcuts/useShortcuts";
+import { useEscapeRestoresPanel } from "../workspace/useEscapeRestoresPanel";
 
 const { setRoleGain, updateRoleFlags, logEmit } = vi.hoisted(() => ({
   setRoleGain: vi.fn().mockResolvedValue(undefined),
@@ -59,14 +59,13 @@ const flushFrames = () =>
     for (const cb of due) cb(performance.now());
   });
 
-// The app's own Escape shortcut. It fires when focus is on a Panel root, which
+// The app's own use of Escape. It fires when focus is on a Panel root, which
 // is where focus sits before Base UI's thumb-focus frame.
 const restoreMaximizedPanel = vi.fn();
-const SHORTCUT_HANDLERS = { restoreMaximizedPanel };
 
 function Host() {
   useFocusRegions();
-  useShortcuts({ handlers: SHORTCUT_HANDLERS });
+  useEscapeRestoresPanel(true, restoreMaximizedPanel);
   return (
     <div data-focus-region="role-mixer" tabIndex={-1}>
       <RoleMixerPanel onMutated={vi.fn().mockResolvedValue(undefined)} />

@@ -121,7 +121,7 @@ test('timeline zoom and fit leave page scale alone and respect the settings dial
   } finally { await app.close() }
 })
 
-test('the focused performance monitor forwards a rebound app command to the editor', async () => {
+test('the focused performance monitor runs the film and nothing else in the editor', async () => {
   const { app, page } = await launchApp({ locale: 'en-US' })
   try {
     await page.waitForSelector('.startup-titlebar')
@@ -144,8 +144,24 @@ test('the focused performance monitor forwards a rebound app command to the edit
     await expect.poll(() => app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('perfHud=1'))).toBe(true)
     await invokeCmd(page, 'keybindings_set', { action: 'openSettings', keys: ['F4'] })
+    await invokeCmd(page, 'keybindings_set', { action: 'seekEnd', keys: ['F6'] })
+    await invokeCmd(page, 'add_color_layer', { tStartUs: 0, durationUs: 2_000_000 })
+    const playheadUs = () => page.evaluate(() => (window as any).__weftcutTest.getPlayheadUs())
+    await page.evaluate(() => {
+      const ran: string[] = []
+      Object.assign(window, { __ranFromMonitor: ran })
+      window.api.on('shortcuts:run', (payload) => ran.push((payload as { id: string }).id))
+    })
     await monitor.keyboard.press('F4')
-    await expect(page.locator('.settings-panel')).toBeVisible()
+    await monitor.keyboard.press(mod + '+W')
+    await monitor.keyboard.press(mod + '+Z')
+    // Pressed last: once it has moved the playhead, the three before it have
+    // had their turn.
+    await monitor.keyboard.press('F6')
+    await expect.poll(playheadUs).toBeGreaterThan(0)
+    expect(await page.evaluate(() => (window as any).__ranFromMonitor)).toEqual(['seekEnd'])
+    await expect(page.locator('.settings-panel')).toBeHidden()
+    await expect(page.getByTestId('timeline-canvas').first()).toBeAttached()
   } finally { await app.close() }
 })
 

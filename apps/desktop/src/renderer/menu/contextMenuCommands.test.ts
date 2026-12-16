@@ -35,6 +35,9 @@ function catalogue() {
   return [...buildAppCommands(
     allHandlers(),
     {
+      openGroup: noop, addToGroup: noop, moveToComposition: noop,
+      autoCaptionSelected: noop, detectPausesSelected: noop, describeSelected: noop,
+      reviewShots: noop,
       addColorLayer: noop,
       addTextLayer: noop,
       openMotifPicker: noop,

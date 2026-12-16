@@ -8,7 +8,7 @@ vi.mock("../ipc", async (importActual) => ({
   logEmit: vi.fn(),
 }));
 
-import { useShortcuts } from "../shortcuts/useShortcuts";
+import { useEscapeRestoresPanel } from "../workspace/useEscapeRestoresPanel";
 import { usePointerGesture } from "./usePointerGesture";
 
 afterEach(cleanup);
@@ -17,7 +17,7 @@ afterEach(cleanup);
 // (here, restoring a maximized panel) wait for the next press.
 it("spends the Escape that ends a gesture, and only that one", () => {
   const restore = vi.fn();
-  renderHook(() => useShortcuts({ handlers: { restoreMaximizedPanel: restore } }));
+  renderHook(() => useEscapeRestoresPanel(true, restore));
   const { result } = renderHook(usePointerGesture);
   const gesture = { move: vi.fn(), release: vi.fn(), cancel: vi.fn() };
   result.current(1, gesture);

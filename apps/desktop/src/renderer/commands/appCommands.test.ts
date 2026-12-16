@@ -47,6 +47,9 @@ const handlers: HandlerMap = {
 };
 
 const menu = {
+  openGroup: noop, addToGroup: noop, moveToComposition: noop,
+  autoCaptionSelected: noop, detectPausesSelected: noop, describeSelected: noop,
+  reviewShots: noop,
   addColorLayer: noop, addTextLayer: noop,
   openMotifPicker: noop,
   openAgentPanel: noop, toggleAgentMode: noop,

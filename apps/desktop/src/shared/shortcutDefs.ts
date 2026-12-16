@@ -3,19 +3,11 @@ import type { PanelKind } from "./panelKinds";
 export const APP_MENU_COMMAND_IDS = [
   "addColorLayer",
   "addTextLayer",
-  "openMotifPicker",
-  "openAgentPanel",
   "toggleAgentMode",
   "createCheckpoint",
   "moveToNewTrack",
   "toggleMarkersVisible",
   "applyDefaultTransition",
-  "openVoiceoverDialog",
-  "recordScreen",
-  "checkPortability",
-  "projectTrust",
-  "packProject",
-  "openProject",
 ] as const;
 
 export const SELF_CONTAINED_COMMAND_IDS = [
@@ -23,7 +15,6 @@ export const SELF_CONTAINED_COMMAND_IDS = [
   "fillLayerFrame",
   "restoreLayerSize",
   "editCrop",
-  "resetCrop",
   "toggleSafeAreaGuides",
   "togglePreviewGrid",
   "togglePreviewSnap",
@@ -76,16 +67,8 @@ export type ActionId =
   | "focusNextPanel"
   | "focusPreviousPanel"
   | "toggleMaximizePanel"
-  | "restoreMaximizedPanel"
   | "groupSelected"
   | "ungroupSelected"
-  | "openGroup"
-  | "addToGroup"
-  | "moveToComposition"
-  | "autoCaptionSelected"
-  | "detectPausesSelected"
-  | "describeSelected"
-  | "reviewShots"
   | "toggleLinkSelected"
   | "toggleLinkOverride"
   | "nudgeBack"
@@ -153,11 +136,6 @@ interface ActionDef {
   /// lands focus on a real region for every press on panel content, so a user
   /// who can see a selection has already focused the panel holding it.
   scope?: readonly PanelKind[];
-  /// Default-only action kept in this single catalogue for dispatch, menus and
-  /// conflict checks, but hidden from Settings → Keyboard and locked against
-  /// overrides. For an occasional command a menu already carries, or one a key
-  /// cannot complete.
-  configurable?: false;
 }
 
 /// Actions that operate on the TIMELINE's selection. A literal rather than a
@@ -293,12 +271,6 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
     labelKey: "actions.toggle_maximize_panel",
     fireWhenEditing: false,
   },
-  restoreMaximizedPanel: {
-    defaultKeys: ["Escape"],
-    labelKey: "actions.restore_maximized_panel",
-    fireWhenEditing: false,
-    configurable: false,
-  },
   // `docs/features.md#groups` — pre-compose and its inverse, at the keys AE
   // (`Mod+Shift+C` for precompose) declined to standardise and Premiere,
   // Resolve and every other layer-based tool did: `Mod+G` groups, `Mod+Shift+G`
@@ -310,44 +282,6 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   // gate below already stands the pair down everywhere but the timeline.
   groupSelected:          { defaultKeys: ["Mod+G"],        labelKey: "actions.group_selected", scope: TIMELINE_SELECTION },
   ungroupSelected:        { defaultKeys: ["Mod+Shift+G"],  labelKey: "actions.ungroup_selected", scope: TIMELINE_SELECTION },
-  // Entering a Group ships UNBOUND. Its home is the pointer — a double-click on
-  // the clip, a tab in the Dock's strip — and no shipping NLE has a key for it
-  // to copy, so spending one from the budget would be inventing a convention.
-  // It is catalogued anyway, which is what puts it in the palette, in the Edit
-  // menu and in Settings → Keyboard for a user who wants to bind it;
-  // `resolveEntries` simply emits no chord for an empty `defaultKeys`.
-  //
-  // There is no leaving half: a timeline Panel is one composition (ADR 0053),
-  // so leaving is closing its tab or activating another — the Dock's own
-  // gestures, which need no action of ours.
-  openGroup:              { defaultKeys: [],               labelKey: "actions.open_group", scope: TIMELINE_SELECTION, configurable: false },
-  // Adding to a Group ships UNBOUND for `openGroup`'s reason: it is pointer
-  // first. You reach it by right-clicking the Group you mean, which is also the
-  // only surface that can name that Group in the row
-  // (`menu/CommandContextItem.tsx` owns that split). Catalogued anyway, so the
-  // Edit menu and the palette carry it.
-  addToGroup:             { defaultKeys: [],               labelKey: "actions.add_to_group", scope: TIMELINE_SELECTION, configurable: false },
-  // The crossing addressed by NAMING a destination, unbound for the same reason
-  // and one more: the act is incomplete without a destination, and a key can
-  // carry none. Its home is the clip menu's *Move to… ›* submenu, where every
-  // destination is a row; the catalogued form here means the ROOT — the one
-  // destination a surface with no list can name unambiguously, which is why
-  // this label says *Move to timeline* where the trigger says only *Move to…*
-  // — and greys where the selection is already there
-  // (`timeline/moveToCompositionEligibility.ts`).
-  moveToComposition:      { defaultKeys: [],               labelKey: "actions.move_to_composition", scope: TIMELINE_SELECTION, configurable: false },
-  // The selected clip supplies the source and the engine detects the language.
-  autoCaptionSelected:    { defaultKeys: [],               labelKey: "actions.auto_caption_selected", scope: TIMELINE_SELECTION, configurable: false },
-  // The label says *detect* because MEASURING is the half every pause recipe
-  // shares — mark the pauses, tighten them, cut them out — and what to do with
-  // them is decided in the section this opens, not by this row. The ellipsis is
-  // that section: the press reveals a surface rather than committing anything.
-  //
-  detectPausesSelected:   { defaultKeys: [],               labelKey: "actions.detect_pauses_selected", scope: TIMELINE_SELECTION, configurable: false },
-  // A vision pass can be expensive, so it has no default key.
-  describeSelected:       { defaultKeys: [],               labelKey: "actions.describe_selected", scope: TIMELINE_SELECTION, configurable: false },
-  // Review opens a Panel but acts on the timeline's primary selection.
-  reviewShots:            { defaultKeys: [],               labelKey: "actions.review_shots", scope: TIMELINE_SELECTION, configurable: false },
   // `docs/features.md#links` — Ctrl/Cmd+L toggles the link on the current
   // selection, Premiere's Link: two or more unlinked layers link, a selection
   // inside one link unlinks it (`timeline/linkEligibility.ts` decides).
@@ -460,25 +394,16 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   openSettings: { defaultKeys: ["Mod+Comma"], labelKey: "actions.settings" },
   addColorLayer: { defaultKeys: [], labelKey: "actions.add_color_layer", fireWhenEditing: false },
   addTextLayer: { defaultKeys: [], labelKey: "actions.add_text_layer", fireWhenEditing: false },
-  openMotifPicker: { defaultKeys: [], labelKey: "actions.motifs", fireWhenEditing: false, configurable: false },
-  openAgentPanel: { defaultKeys: [], labelKey: "actions.open_agent_panel", fireWhenEditing: false, configurable: false },
   // One action for both directions, so one key takes the user to the agent view and back.
   toggleAgentMode: { defaultKeys: [], labelKey: "actions.toggle_agent_mode", fireWhenEditing: false },
   createCheckpoint: { defaultKeys: [], labelKey: "actions.create_checkpoint", fireWhenEditing: false },
   moveToNewTrack: { defaultKeys: [], labelKey: "actions.move_to_new_track", scope: TIMELINE_SELECTION, fireWhenEditing: false },
   toggleMarkersVisible: { defaultKeys: [], labelKey: "actions.toggle_markers_visible", scope: TIMELINE_SELECTION, fireWhenEditing: false },
   applyDefaultTransition: { defaultKeys: [], labelKey: "actions.apply_default_transition", scope: TIMELINE_SELECTION, fireWhenEditing: false },
-  openVoiceoverDialog: { defaultKeys: [], labelKey: "actions.open_voiceover", fireWhenEditing: false, configurable: false },
-  recordScreen: { defaultKeys: [], labelKey: "actions.record_screen", fireWhenEditing: false, configurable: false },
-  checkPortability: { defaultKeys: [], labelKey: "actions.check_portability", fireWhenEditing: false, configurable: false },
-  projectTrust: { defaultKeys: [], labelKey: "actions.project_trust", fireWhenEditing: false, configurable: false },
-  packProject: { defaultKeys: [], labelKey: "actions.pack_project", fireWhenEditing: false, configurable: false },
-  openProject: { defaultKeys: [], labelKey: "actions.open_project", fireWhenEditing: false, configurable: false },
   fitLayerToFrame: { defaultKeys: [], labelKey: "layer_scale.fit", scope: ["preview", "timeline"], fireWhenEditing: false },
   fillLayerFrame: { defaultKeys: [], labelKey: "layer_scale.fill", scope: ["preview", "timeline"], fireWhenEditing: false },
   restoreLayerSize: { defaultKeys: [], labelKey: "layer_scale.original", scope: ["preview", "timeline"], fireWhenEditing: false },
   editCrop: { defaultKeys: [], labelKey: "crop.edit", scope: ["preview", "timeline"], fireWhenEditing: false },
-  resetCrop: { defaultKeys: [], labelKey: "crop.reset", scope: ["preview", "timeline"], fireWhenEditing: false, configurable: false },
   toggleSafeAreaGuides: { defaultKeys: [], labelKey: "actions.toggle_safe_area_guides", scope: ["preview"], fireWhenEditing: false },
   togglePreviewGrid: { defaultKeys: [], labelKey: "actions.toggle_preview_grid", scope: ["preview"], fireWhenEditing: false },
   togglePreviewSnap: { defaultKeys: [], labelKey: "actions.toggle_preview_snap", scope: ["preview"], fireWhenEditing: false },
@@ -499,8 +424,14 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
 
 export const ACTION_IDS = Object.keys(ACTION_DEFS) as ActionId[];
 
-export function isConfigurableAction(id: ActionId): boolean {
-  return ACTION_DEFS[id].configurable !== false;
-}
-
-export const CONFIGURABLE_ACTION_IDS: readonly ActionId[] = ACTION_IDS.filter(isConfigurableAction);
+/// The actions whose keys also work while the Performance Monitor has focus:
+/// playback and playhead jumps, so one can watch the numbers and still run the
+/// film. Nothing that edits, closes or opens reaches a window the user cannot
+/// see from there.
+export const MONITOR_ACTION_IDS: ReadonlySet<ActionId> = new Set<ActionId>([
+  "togglePlay",
+  "seekFrameBack", "seekFrameForward", "seekSecondBack", "seekSecondForward",
+  "seekPrevEdit", "seekNextEdit", "seekPrevMarker", "seekNextMarker",
+  "seekPrevChangedRange", "seekNextChangedRange", "playChangedRange",
+  "seekStart", "seekEnd",
+]);

@@ -952,7 +952,6 @@ const zhCN: Resources = {
     focus_next_panel: "聚焦下一个面板",
     focus_previous_panel: "聚焦上一个面板",
     toggle_maximize_panel: "最大化 / 还原面板",
-    restore_maximized_panel: "还原最大化面板",
     group_selected: "给所选片段编组",
     ungroup_selected: "解组",
     open_group: "打开组",

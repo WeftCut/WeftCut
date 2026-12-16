@@ -185,16 +185,6 @@ describe('shortcut ownership', () => {
     expect(s.get()).toEqual({})
   })
 
-  it('rejects edits of locked default actions and drops stale ones on load', () => {
-    const s = store({
-      [PATH]: JSON.stringify({ overrides: { describeSelected: ['F5'], openGroup: ['F6'], save: ['F4'] } }),
-    })
-    expect(s.get()).toEqual({ save: ['F4'] })
-    expect(() => s.set('projectTrust', ['F8'])).toThrow(/not configurable/)
-    expect(() => s.set('restoreMaximizedPanel', [])).toThrow(/not configurable/)
-    expect(s.get()).toEqual({ save: ['F4'] })
-  })
-
   it('replaces the whole configuration on import: the file wins over defaults it does not mention', () => {
     const { store: s, fs } = storeWithFs({
       '/import': JSON.stringify({ overrides: { save: ['Mod+0', 'Mod+A'], toggleLinkSelected: ['Mod+Alt+R'] } }),
@@ -205,19 +195,5 @@ describe('shortcut ownership', () => {
     expect(createKeybindingsStore({ fs, path: PATH, dir: DIR }).get()).toEqual(imported)
     s.set('redo', ['F5'])
     expect(s.get()).toEqual({ ...imported, redo: ['F5'] })
-  })
-
-  it('drops only the imported keys a locked action holds', () => {
-    const s = store({ '/import': JSON.stringify({ overrides: { save: ['Escape', 'F4'], markIn: ['Escape'], markOut: ['S'] } }) })
-    expect(s.importFrom('/import')).toEqual({ save: ['F4'], markIn: [], markOut: ['S'] })
-  })
-
-  it('imports the rest of a file that also assigns locked actions, whatever they hold', () => {
-    const { store: s, files } = storeWithFs({
-      '/import': JSON.stringify({ overrides: { openGroup: ['F6'], describeSelected: ['Mod+S'], openMotifPicker: 'F5', save: ['F4'] } }),
-    })
-    expect(s.importFrom('/import')).toEqual({ save: ['F4'] })
-    expect(s.get()).toEqual({ save: ['F4'] })
-    expect(JSON.parse(files.get(PATH)!)).toEqual({ overrides: { save: ['F4'] } })
   })
 })

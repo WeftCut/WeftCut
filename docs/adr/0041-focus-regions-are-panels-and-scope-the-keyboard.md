@@ -58,6 +58,9 @@ keystroke).
   (`localKey` in `shortcuts/match.ts`), outside `ACTION_DEFS`: it cannot be
   rebound, is not listed, and reserves nothing. A text field sees every key
   before the dispatcher, `captureGlobal` actions included.
+- `ACTION_DEFS` holds exactly the commands a user can assign a key to. A command
+  that takes none (`commands/keylessCommands.ts`) and Escape restoring a
+  maximized Panel (`workspace/useEscapeRestoresPanel.ts`) are outside it.
 - Both deletion commands read the selection at dispatch. A transition or
   keyframe selection takes the configured key and has no span to ripple.
 - `focus/focusRegion.ts` must not import `panelRegistry` (it pulls in i18n and
