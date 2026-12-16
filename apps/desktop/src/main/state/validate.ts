@@ -6,6 +6,7 @@ import { TimeMappingError } from '../../shared/timeMapping'
 import { cropProblem } from '../../shared/crop'
 import { graphicRoleProblem } from '../../shared/graphicRole'
 import { isProjectMotifKey } from '../../shared/motifs/projectMotifs'
+import { hasFrameGrid } from '../../shared/frameRate'
 import { excludedFontsProblem } from './excludedFonts'
 import { CommandFailure } from './errors'
 // apps/desktop/src/main/state/validate.ts
@@ -116,7 +117,7 @@ function offGridBoundary(layer: Uuid, field: 't_start_us' | 't_end_us', t: numbe
 
 function validateComposition(c: Composition): void {
   if (c.width === 0 || c.height === 0) fail({ rule: 'InvalidCanvas', width: c.width, height: c.height })
-  if (c.fps.num === 0 || c.fps.den === 0) fail({ rule: 'InvalidFps', num: c.fps.num, den: c.fps.den })
+  if (!hasFrameGrid(c.fps?.num, c.fps?.den)) fail({ rule: 'InvalidFps', num: c.fps?.num, den: c.fps?.den })
   // The composition duration is a FRAME count, on the same grid as every layer edge.
   const compGrid = frameGrid(c.fps)
   if (!isCanonicalOnGrid(c.duration_us, compGrid))

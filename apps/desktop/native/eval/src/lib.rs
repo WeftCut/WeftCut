@@ -13,10 +13,12 @@
 // On wasm32 the crate is no_std and links as a standalone cdylib, so it must
 // supply its own panic handler. wasm32-unknown-unknown defaults to panic=abort,
 // so no eh_personality is needed. Never compiled natively (std supplies one).
+// It must trap, not loop: a trap reaches JS as a `WebAssembly.RuntimeError`,
+// while a loop freezes the calling thread, which can be the app's main process.
 #[cfg(all(target_arch = "wasm32", not(test), not(feature = "hosted")))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
-    loop {}
+    core::arch::wasm32::unreachable()
 }
 
 // Spatial motion paths: node list -> flattened polyline plus the distance
