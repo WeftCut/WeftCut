@@ -43,6 +43,12 @@
                                         undo entry, however many keys it holds.
     page → host   `motif:resize`        this page's height in px (clamped host
                                         side to [80, 1200]).
+    page → host   `motif:pickColor`     { key, rect }: open the app's own colour
+                                        picker on a color prop, next to `rect`
+                                        (the swatch's getBoundingClientRect).
+                                        The host previews and commits; this page
+                                        only repaints on `motif:propsChanged`.
+                                        Honoured from a press or a key only.
 
     Everything inbound is filtered to the manifest's schema keys and leniently
     canonicalized: an unknown key is dropped and an invalid value degrades to
@@ -60,8 +66,8 @@
       part of the panel instead of a foreign form.
     - Conditional rows (`type_speed` only matters to the typewriter effect,
       `loop` only to color-shift) — inexpressible in the schema, trivial here.
-    - Alpha-capable color: `bg_color` defaults to `#00000000`, so it is edited
-      as an RGB picker plus an alpha slider composited into `#rrggbbaa`.
+    - Colors through the app's picker: a swatch button and one message. It
+      edits alpha too, which `bg_color` (default `#00000000`) needs.
     - Preset swatches that land three coupled colors in ONE commit, so one
       undo takes all three back.
 -->
@@ -156,19 +162,20 @@
     accent-color: var(--ring, #3b82f6);
   }
 
-  input[type="color"] {
+  /* The colour is set as `color` and lies over a checkerboard, which an opaque
+     one covers. */
+  .pick {
     flex: 0 0 auto;
     width: 30px;
     height: 20px;
-    padding: 0;
+    padding: 1px;
     border: 1px solid var(--border, #363e4b);
     border-radius: 4px;
-    background: transparent;
+    background:
+      linear-gradient(currentColor, currentColor) content-box,
+      repeating-conic-gradient(#fff 0 25%, #999 0 50%) 0 0 / 8px 8px content-box;
     cursor: pointer;
   }
-  /* The swatch fills its box in both engines' shadow trees. */
-  input[type="color"]::-webkit-color-swatch-wrapper { padding: 1px; }
-  input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 3px; }
 
   .seg { display: flex; min-width: 0; }
   .seg > button {
@@ -293,25 +300,24 @@
     <h2 data-t="g.color"></h2>
     <div class="rows">
       <div class="row" data-row="color">
-        <label class="lbl" for="f-color" data-t="p.color"></label>
+        <span class="lbl" data-t="p.color"></span>
         <div class="ctl">
-          <input type="color" id="f-color">
-          <code class="hex" id="h-color"></code>
+          <button type="button" class="pick" data-pick="color" data-t-aria="p.color"></button>
+          <code class="hex"></code>
         </div>
       </div>
       <div class="row" data-row="color2">
-        <label class="lbl" for="f-color2" data-t="p.color2"></label>
+        <span class="lbl" data-t="p.color2"></span>
         <div class="ctl">
-          <input type="color" id="f-color2">
-          <code class="hex" id="h-color2"></code>
+          <button type="button" class="pick" data-pick="color2" data-t-aria="p.color2"></button>
+          <code class="hex"></code>
         </div>
       </div>
       <div class="row" data-row="bg_color">
-        <label class="lbl" for="f-bg" data-t="p.bg_color"></label>
+        <span class="lbl" data-t="p.bg_color"></span>
         <div class="ctl">
-          <input type="color" id="f-bg">
-          <input type="range" id="f-bg-a" min="0" max="255" step="1" data-t-aria="p.bg_alpha">
-          <code class="hex" id="h-bg"></code>
+          <button type="button" class="pick" data-pick="bg_color" data-t-aria="p.bg_color"></button>
+          <code class="hex"></code>
         </div>
       </div>
       <div class="row row-block" data-row="presets">
@@ -338,10 +344,10 @@
     <h2 data-t="g.outline"></h2>
     <div class="rows">
       <div class="row" data-row="outline_color">
-        <label class="lbl" for="f-outline_color" data-t="p.outline_color"></label>
+        <span class="lbl" data-t="p.outline_color"></span>
         <div class="ctl">
-          <input type="color" id="f-outline_color">
-          <code class="hex" id="h-outline_color"></code>
+          <button type="button" class="pick" data-pick="outline_color" data-t-aria="p.outline_color"></button>
+          <code class="hex"></code>
         </div>
       </div>
       <div class="row" data-row="outline_width">
@@ -402,7 +408,7 @@
       "p.text": "Content", "p.font": "Typeface", "p.font_size": "Size",
       "p.effect": "Style", "p.type_speed": "Speed", "p.loop": "Loop",
       "p.color": "Fill", "p.color2": "Accent", "p.bg_color": "Backdrop",
-      "p.bg_alpha": "Backdrop opacity", "p.presets": "Presets",
+      "p.presets": "Presets",
       "p.outline_color": "Color", "p.outline_width": "Width",
       "p.h_align": "Across", "p.v_align": "Down",
       "effect.typewriter": "Typewriter", "effect.karaoke": "Karaoke",
@@ -420,7 +426,7 @@
       "p.text": "内容", "p.font": "字体", "p.font_size": "字号",
       "p.effect": "样式", "p.type_speed": "速度", "p.loop": "循环",
       "p.color": "填充", "p.color2": "强调", "p.bg_color": "背景",
-      "p.bg_alpha": "背景不透明度", "p.presets": "预设",
+      "p.presets": "预设",
       "p.outline_color": "颜色", "p.outline_width": "粗细",
       "p.h_align": "水平", "p.v_align": "垂直",
       "effect.typewriter": "打字机", "effect.karaoke": "卡拉OK",
@@ -447,34 +453,7 @@
   var pageEl = $("#page");
   var textEl = $("#f-text");
   var fontEl = $("#f-font");
-  var bgRgbEl = $("#f-bg");
-  var bgAlphaEl = $("#f-bg-a");
-
-  // ── Color helpers ────────────────────────────────────────────────────────
-  // Props accept #rgb / #rgba / #rrggbb / #rrggbbaa. An <input type="color">
-  // holds only #rrggbb, so alpha is carried by its own slider and the two are
-  // recomposed on the way out.
-  function expandHex(v) {
-    if (typeof v !== "string") return null;
-    var m = /^#([0-9a-f]{3,8})$/i.exec(v.trim());
-    if (!m) return null;
-    var h = m[1].toLowerCase();
-    if (h.length === 3 || h.length === 4) h = h.replace(/./g, function (c) { return c + c; });
-    if (h.length === 6) h += "ff";
-    return h.length === 8 ? "#" + h : null;
-  }
-  function byteHex(n) {
-    var b = Math.max(0, Math.min(255, Math.round(n)));
-    return (b < 16 ? "0" : "") + b.toString(16);
-  }
-  function rgbOf(value, fallback) {
-    var full = expandHex(value) || expandHex(fallback) || "#000000ff";
-    return full.slice(0, 7);
-  }
-  function alphaOf(value, fallback) {
-    var full = expandHex(value) || expandHex(fallback) || "#000000ff";
-    return parseInt(full.slice(7, 9), 16);
-  }
+  var pickEls = Array.prototype.slice.call(document.querySelectorAll("button[data-pick]"));
 
   // ── Reading the schema ───────────────────────────────────────────────────
   // Bounds come from the manifest rather than being duplicated here, so a
@@ -516,19 +495,10 @@
     outEl.textContent = String(Math.round(Number(el.value))) + t(unitKey);
   }
 
-  function paintColor(key, el, hexEl) {
-    if (!held(el)) el.value = rgbOf(props[key], "#000000");
-    hexEl.textContent = el.value;
-  }
-
-  function paintBackdrop() {
-    var raw = props.bg_color;
-    if (!held(bgRgbEl)) bgRgbEl.value = rgbOf(raw, "#000000");
-    if (!held(bgAlphaEl)) bgAlphaEl.value = String(alphaOf(raw, "#00000000"));
-    $("#h-bg").textContent = backdropValue();
-  }
-  function backdropValue() {
-    return bgRgbEl.value.toLowerCase() + byteHex(Number(bgAlphaEl.value));
+  function paintColor(el) {
+    var value = str(el.dataset.pick, "#000000");
+    el.style.color = value;
+    el.nextElementSibling.textContent = value;
   }
 
   function paintSegment(key) {
@@ -553,10 +523,7 @@
     paintRange("font_size", $("#f-font_size"), $("#o-font_size"), "unit.px");
     paintRange("type_speed", $("#f-type_speed"), $("#o-type_speed"), "unit.cps");
     paintRange("outline_width", $("#f-outline_width"), $("#o-outline_width"), "unit.px");
-    paintColor("color", $("#f-color"), $("#h-color"));
-    paintColor("color2", $("#f-color2"), $("#h-color2"));
-    paintColor("outline_color", $("#f-outline_color"), $("#h-outline_color"));
-    paintBackdrop();
+    pickEls.forEach(paintColor);
     paintSegment("effect");
     paintSegment("loop");
     paintSegment("h_align");
@@ -618,28 +585,13 @@
   wireSegment("h_align");
   wireSegment("v_align");
 
-  function wireColor(key, el, hexEl) {
-    el.addEventListener("input", function () {
-      hexEl.textContent = el.value;
-      preview(patchOf(key, el.value));
+  // The app's picker does the rest: the drag shows on the canvas, closing it is
+  // one commit, and each colour on the way arrives as `motif:propsChanged`.
+  pickEls.forEach(function (el) {
+    el.addEventListener("click", function () {
+      post({ type: "motif:pickColor", key: el.dataset.pick, rect: el.getBoundingClientRect().toJSON() });
     });
-    el.addEventListener("change", function () { commitLocal(patchOf(key, el.value)); });
-  }
-  wireColor("color", $("#f-color"), $("#h-color"));
-  wireColor("color2", $("#f-color2"), $("#h-color2"));
-  wireColor("outline_color", $("#f-outline_color"), $("#h-outline_color"));
-
-  // Two controls, one prop: both preview and commit the recomposed 8-digit
-  // value, so RGB and alpha can never land as two half-edits.
-  function wireBackdrop(el) {
-    el.addEventListener("input", function () {
-      $("#h-bg").textContent = backdropValue();
-      preview({ bg_color: backdropValue() });
-    });
-    el.addEventListener("change", function () { commitLocal({ bg_color: backdropValue() }); });
-  }
-  wireBackdrop(bgRgbEl);
-  wireBackdrop(bgAlphaEl);
+  });
 
   // THE multi-key commit. Three coupled colors ride one `motif:commit`, which
   // the host turns into one `update_layer_params` and therefore ONE undo entry.

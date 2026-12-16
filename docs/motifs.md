@@ -76,7 +76,7 @@ never enters the manifest. Adding or deleting the file switches the panel on the
 next catalog refresh (the Motif watcher triggers one). Of the built-ins only
 `text-fx` ships a page; `src/shared/motifs/builtin/text-fx/params.html` is the
 reference (13 props in hand-ordered sections, bilingual labels off
-`init.locale`, conditional rows, RGB + alpha → `#rrggbbaa`, presets that commit
+`init.locale`, conditional rows, colors through the app's picker, presets that commit
 three colors at once).
 
 The panel frames `motif://<id>/params.html?v=<catalog revision>` with
@@ -99,6 +99,7 @@ file change, so on-disk edits reload the page. Consequences for the page:
 | `motif:preview` | page → host | `{ props }` patch | mid-gesture |
 | `motif:commit` | page → host | `{ props }` patch | gesture end |
 | `motif:resize` | page → host | `{ height }` px | content height changed |
+| `motif:pickColor` | page → host | `{ key, rect }`, `rect` as `getBoundingClientRect()` gives it | a press on the page's own swatch |
 
 `init.props` are the committed props, leniently canonicalized; `schema` is the
 `props_schema` verbatim. **Nothing the page sends is believed:** the sender must
@@ -120,6 +121,12 @@ Gesture model (`renderer/properties/motifParamsHost.ts`):
   The overlay's committed keys clear only once the mutation settles.
 - A page's own commit is not echoed as `propsChanged`; undo is.
 - `resize` is clamped to 80–1200 px; the frame starts at 240 px.
+- `pickColor` opens the app's color picker beside `rect` for a `color` prop, and
+  the host previews and commits the edit. Every color on the way, and the old one
+  after Esc, reaches the page as `propsChanged`, so the page only paints its
+  swatch. Optional: `<input type="color">` still works, with Chromium's popup and
+  no alpha. Ignored unless the user has just pressed or typed something. While
+  the picker is open the page takes no presses: the next one closes the picker.
 - Selecting another layer, swapping the Motif or a watcher reload disposes the
   host and drops pending previews.
 

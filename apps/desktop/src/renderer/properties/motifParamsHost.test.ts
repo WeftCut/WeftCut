@@ -51,6 +51,7 @@ let host: MotifParamsHost;
 let posted: MotifParamsHostMessage[];
 let commits: Record<string, unknown>[];
 let heights: number[];
+let picks: unknown[];
 let committedProps: Record<string, unknown>;
 /// Overlay change notifications = recapture triggers (PixiPreview recomposites
 /// on each one), so counting them counts recaptures.
@@ -66,6 +67,7 @@ beforeEach(() => {
   posted = [];
   commits = [];
   heights = [];
+  picks = [];
   overlayTicks = 0;
   committedProps = { title: "Hello", bg_color: "#000000", speed: 1, effect: "karaoke" };
   unsubscribe = subscribeMotifPreview(() => {
@@ -83,6 +85,7 @@ beforeEach(() => {
       committedProps = { ...committedProps, ...patch };
     },
     setHeight: (px) => heights.push(px),
+    pickColor: (key, rect) => picks.push({ key, rect }),
     locale: () => "zh-CN",
     themeTokens: () => ({ "--background": "#0c0e12" }),
   });
@@ -203,6 +206,7 @@ describe("commit", () => {
       post: () => undefined,
       commit: () => Promise.reject(new Error("refused")),
       setHeight: () => undefined,
+      pickColor: () => undefined,
       locale: () => "en-US",
       themeTokens: () => ({}),
     });
@@ -262,6 +266,38 @@ describe("resize", () => {
   });
 });
 
+describe("pickColor", () => {
+  const rect = { x: 66, y: 20, width: 30, height: 20 };
+
+  it("opens the host's picker on a colour prop, where the page says", () => {
+    send({ type: "motif:pickColor", key: "bg_color", rect: { ...rect, top: 20 } });
+    expect(picks).toEqual([{ key: "bg_color", rect }]);
+  });
+
+  it("ignores a key that is no colour prop, and a place that is none", () => {
+    for (const key of ["title", "missing", "constructor", 3]) send({ type: "motif:pickColor", key, rect });
+    for (const bad of [null, {}, { ...rect, x: Number.NaN }, { ...rect, width: "30" }]) {
+      send({ type: "motif:pickColor", key: "bg_color", rect: bad });
+    }
+    send({ type: "motif:pickColor", key: "bg_color", rect }, otherWindow);
+    expect(picks).toEqual([]);
+  });
+
+  it("shows the held colour on the canvas and in the page, then the committed one again", () => {
+    host.sendInit();
+    posted = [];
+    host.previewProp("bg_color", "#11223344");
+    expect(motifPreviewProps(LAYER_ID)).toEqual({ bg_color: "#11223344" });
+    host.previewProp("bg_color", null);
+    expect(motifPreviewProps(LAYER_ID)).toBeNull();
+    expect(posted).toEqual([
+      { type: "motif:propsChanged", props: { ...committedProps, bg_color: "#11223344" } },
+      { type: "motif:propsChanged", props: committedProps },
+    ]);
+    expect(commits).toEqual([]);
+  });
+});
+
 describe("hostile and malformed traffic", () => {
   it("ignores messages from any window that is not the frame", () => {
     send({ type: "motif:commit", props: { title: "Injected" } }, otherWindow);
@@ -296,7 +332,7 @@ describe("hostile and malformed traffic", () => {
     expect(overlayTicks).toBe(0);
   });
 
-  it("parseParamsPageMessage accepts only the three page→host shapes", () => {
+  it("parseParamsPageMessage accepts only page→host shapes", () => {
     expect(parseParamsPageMessage({ type: "motif:preview", props: {} })).toEqual({
       type: "preview",
       props: {},
