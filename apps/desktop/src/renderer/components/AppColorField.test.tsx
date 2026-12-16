@@ -169,6 +169,26 @@ describe("AppColorField", () => {
     expect(onPreview.mock.calls).toEqual([["#ffffff"], ["#00ff00"]]);
   });
 
+  it("takes RGB numbers, clamped to a byte", () => {
+    render(<Panel />);
+    fireEvent.click(swatch());
+    fireEvent.change(screen.getByRole("textbox", { name: "colorpick.green" }), { target: { value: "128" } });
+    expect(onPreview).toHaveBeenLastCalledWith("#408000");
+    fireEvent.change(screen.getByRole("textbox", { name: "colorpick.blue" }), { target: { value: "999" } });
+    expect(onPreview).toHaveBeenLastCalledWith("#4080ff");
+  });
+
+  it("takes HSL numbers in any order from black, which has neither hue nor saturation", () => {
+    render(<Panel value="#000000" />);
+    fireEvent.click(swatch());
+    const type = (name: string, value: string) =>
+      fireEvent.change(screen.getByRole("textbox", { name: `colorpick.${name}` }), { target: { value } });
+    type("hue", "120");
+    type("saturation", "100");
+    type("lightness", "25");
+    expect(onPreview).toHaveBeenLastCalledWith("#008000");
+  });
+
   it("disables both the swatch and the eyedropper", () => {
     render(<Panel disabled />);
     expect((swatch() as HTMLButtonElement).disabled).toBe(true);

@@ -467,6 +467,19 @@
   align-items: center;
   gap: calc(6 * var(--ui-px));
 }
+.app-color-channel {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: calc(4 * var(--ui-px));
+  min-width: 0;
+  font-size: var(--font-size-caption);
+  color: var(--muted-foreground);
+}
+/* Three digits fill the box; arrow keys still step. */
+.app-color-channel .app-number-steppers {
+  display: none;
+}
 
 /* Swatch + eyedropper pairing (AppColorField withEyeDropper). */
 .app-color-field {

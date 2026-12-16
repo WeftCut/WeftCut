@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hexToHsv, hsvToHex, normalizeHex } from "./hsv";
+import { hexToHsv, hslToHsv, hsvToHex, hsvToHsl, normalizeHex } from "./hsv";
 
 describe("hsv", () => {
   it("round-trips every 8-bit triplet it is given", () => {
@@ -24,6 +24,19 @@ describe("hsv", () => {
     const keep = { h: 200, s: 0.7, v: 0.5 };
     expect(hexToHsv("#808080", keep)).toMatchObject({ h: 200, s: 0 });
     expect(hexToHsv("#000000", keep)).toEqual({ h: 200, s: 0.7, v: 0 });
+  });
+
+  it("round-trips every 8-bit triplet through HSL", () => {
+    for (let n = 0; n <= 0xffffff; n += 4099) {
+      const hex = `#${n.toString(16).padStart(6, "0")}`;
+      expect(hsvToHex(hslToHsv(hsvToHsl(hexToHsv(hex))))).toBe(hex);
+    }
+  });
+
+  it("agrees with the CSS hsl() of known colours", () => {
+    // hsl(120 100% 25%) and hsl(0 0% 50%), as CSS Color 4 resolves them.
+    expect(hsvToHex(hslToHsv({ h: 120, s: 1, l: 0.25 }))).toBe("#008000");
+    expect(hsvToHex(hslToHsv({ h: 0, s: 0, l: 0.5 }))).toBe("#808080");
   });
 
   it("normalizes short, bare and upper-case hex and refuses the rest", () => {

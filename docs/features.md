@@ -1314,7 +1314,7 @@ Code: `renderer/search/`; commands from `renderer/commands/registry.ts` +
 
 Every colour in a form is an `AppColorField` (`renderer/components/`): a swatch
 that opens the picker (`ColorPicker.tsx`: saturation × brightness area, hue, hex,
-eyedropper) and, where it fits, an eyedropper beside it. It replaces
+RGB and HSL numbers, eyedropper) and, where it fits, an eyedropper beside it. It replaces
 `<input type="color">`, whose Chromium popup swallows the press that closes it
 and leaves focus on an input, where shortcuts stay off.
 

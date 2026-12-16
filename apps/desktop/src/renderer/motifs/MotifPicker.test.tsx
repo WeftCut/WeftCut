@@ -61,7 +61,7 @@ import { open, save } from "@/bridge/dialog";
 import { setProjectMotifs } from "../render/motifs/catalog";
 import { MOTIF_SECTION } from "../properties/MotifManagement";
 import { clearPropSectionMemory, PropSection } from "../properties/PropSection";
-import { swatchHex } from "../testing/colorPicker";
+import { hexBox, swatchHex } from "../testing/colorPicker";
 
 afterEach(() => {
   cleanup();
@@ -555,7 +555,7 @@ describe("MotifPicker prop form", () => {
     fireEvent.click(accent);
     // The picker's dialog sits on top of the Motif picker's own.
     const picker = screen.getByRole("dialog", { name: /^accent$/i });
-    fireEvent.change(within(picker).getByRole("textbox"), { target: { value: "#123456" } });
+    fireEvent.change(hexBox(picker), { target: { value: "#123456" } });
     fireEvent.keyDown(picker, { key: "Enter" });
     expect(colorReadout(accent)).toBe("#123456");
     expect(ipcMocks.addMotif).not.toHaveBeenCalled();

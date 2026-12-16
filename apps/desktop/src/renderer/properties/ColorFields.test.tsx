@@ -27,7 +27,7 @@ vi.mock("../ipc", async (importActual) => {
 import { updateLayer, updateLayerParams, updateLayerParamTrack } from "../ipc";
 import { AttributePanel } from "./PropertyPanel";
 import { clearPropSectionMemory } from "./PropSection";
-import { dragColors, pickColors, swatchHex } from "../testing/colorPicker";
+import { dragColors, hexBox, pickColors, swatchHex } from "../testing/colorPicker";
 import { withColorOverride } from "../render/colorOverrides";
 
 // Mock AppSwitch to a plain button so jsdom never hits Base UI's PointerEvent
@@ -182,7 +182,7 @@ describe("the Color section's fill row", () => {
     const shown = () => withColorOverride("layer-1", { color: RED }).color.r;
     const picker = dragColors(swatch, "#010000");
     expect(shown()).toBe(1);
-    fireEvent.change(within(picker).getByRole("textbox"), { target: { value: "#030000" } });
+    fireEvent.change(hexBox(picker), { target: { value: "#030000" } });
     expect(shown()).toBe(3);
     expect(updateLayerParams).not.toHaveBeenCalled();
     fireEvent.keyDown(picker, { key: "Enter" });

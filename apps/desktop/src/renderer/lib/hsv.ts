@@ -1,4 +1,4 @@
-// Hex ↔ HSV for the colour picker's axes. Display-space sRGB throughout: the
+// Hex ↔ HSV ↔ HSL for the colour picker's axes. Display-space sRGB throughout: the
 // picker navigates the same 8-bit triplet the project stores.
 
 export interface Hsv {
@@ -44,4 +44,24 @@ export function hsvToHex({ h, s, v }: Hsv): string {
   return `#${[channel(5), channel(3), channel(1)]
     .map((c) => c.toString(16).padStart(2, "0"))
     .join("")}`;
+}
+
+export interface Hsl {
+  /// Degrees, 0..360.
+  h: number;
+  /// 0..1.
+  s: number;
+  /// 0..1.
+  l: number;
+}
+
+export function hsvToHsl({ h, s, v }: Hsv): Hsl {
+  const l = v * (1 - s / 2);
+  const room = Math.min(l, 1 - l);
+  return { h, s: room === 0 ? 0 : (v - l) / room, l };
+}
+
+export function hslToHsv({ h, s, l }: Hsl): Hsv {
+  const v = l + s * Math.min(l, 1 - l);
+  return { h, s: v === 0 ? 0 : 2 * (1 - l / v), v };
 }
