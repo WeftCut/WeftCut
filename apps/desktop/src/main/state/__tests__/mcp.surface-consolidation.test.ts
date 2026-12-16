@@ -168,6 +168,19 @@ describe('update_composition { duration_us: null }', () => {
   })
 })
 
+describe('update_composition { fps }', () => {
+  it('refuses a rate without two whole parts above zero, and keeps the old one', () => {
+    for (const fps of [{}, { num: 30 }, { num: 0, den: 1 }, { num: 29.97, den: 1 }, { num: '30', den: '1' }, null]) {
+      const a = actorWithPool()
+      const before = root(a.snapshot()).fps
+      const e = refusal(call(a, 'update_composition', { patch: { fps } }))
+      expect(e.code).toBe('invalid_params')
+      expect(e.message).toMatch(/fps needs num and den/)
+      expect(root(a.snapshot()).fps).toEqual(before)
+    }
+  })
+})
+
 describe('read_project', () => {
   it('serves the project views the resources serve, as text', () => {
     const a = actorWithPool()

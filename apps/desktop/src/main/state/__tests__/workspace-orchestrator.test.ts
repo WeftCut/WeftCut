@@ -396,6 +396,16 @@ describe('newWorkspace', () => {
     await expect(newWorkspace(deps(), { ...args, width: 0 })).rejects.toThrow(bad)
     await expect(newWorkspace(deps(), { ...args, fpsDen: 0 })).rejects.toThrow(bad)
   })
+  // The renderer's IPC call is untyped once it arrives, so a field can be missing.
+  it('rejects a missing or fractional canvas/fps field before it writes anything', async () => {
+    const bad = new WorkspaceFailure({ error: 'InvalidCanvasPreset' })
+    for (const field of ['width', 'height', 'fpsNum', 'fpsDen'] as const) for (const value of [undefined, 29.97]) {
+      const d = deps()
+      await expect(newWorkspace(d, { ...args, [field]: value })).rejects.toThrow(bad)
+      expect((d.fs as any).files.size).toBe(0)
+      expect(d.calls).toEqual([])
+    }
+  })
   it('rejects an existing target folder', async () => {
     const fs = memFs(); fs.dirs.add('/parent/Fresh')
     await expect(newWorkspace(deps({ fs }), args)).rejects.toThrow(new WorkspaceFailure({ error: 'ProjectFolderExists' }))
