@@ -97,6 +97,6 @@ export function workspaceProblem(err: WorkspaceError, dir: string): string {
     case 'ProjectInvalid': return `${dir}'s project file loaded but failed validation: ${err.detail}`
     case 'ProjectFolderExists': return `${dir} already exists and is never overwritten. Pick another name, or open_project it if it is a WeftCut project.`
     case 'ProjectNameRequired': return 'name is required.'
-    case 'InvalidCanvasPreset': return 'width, height and both parts of fps must be whole numbers above zero.'
+    case 'InvalidCanvasPreset': return 'width, height, fps num and fps den must each be a whole number above zero (29.97 fps is 30000/1001).'
   }
 }

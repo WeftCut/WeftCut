@@ -10,6 +10,7 @@
 // the refusal of an empty update, and that the fallback read serves exactly
 // what the resource serves.
 import { describe, it, expect } from 'vitest'
+import { FPS_OPTIONS } from '../../../shared/newProject'
 import { createActor } from '../actor'
 import { seededGen } from '../ids'
 import { blankProject, type Project } from '../model'
@@ -169,6 +170,14 @@ describe('update_composition { duration_us: null }', () => {
 })
 
 describe('update_composition { fps }', () => {
+  it('takes every rate the app offers, the n/1001 ones included', () => {
+    for (const { num, den } of FPS_OPTIONS) {
+      const a = actorWithPool()
+      expect(call(a, 'update_composition', { patch: { fps: { num, den } } }).ok).toBe(true)
+      expect(root(a.snapshot()).fps).toEqual({ num, den })
+    }
+  })
+
   it('refuses a rate without two whole parts above zero, and keeps the old one', () => {
     for (const fps of [{}, { num: 30 }, { num: 0, den: 1 }, { num: 29.97, den: 1 }, { num: '30', den: '1' }, null]) {
       const a = actorWithPool()

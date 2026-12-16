@@ -410,6 +410,12 @@ describe('newWorkspace', () => {
     const fs = memFs(); fs.dirs.add('/parent/Fresh')
     await expect(newWorkspace(deps({ fs }), args)).rejects.toThrow(new WorkspaceFailure({ error: 'ProjectFolderExists' }))
   })
+  it('creates a project at an n/1001 rate', async () => {
+    const d = deps()
+    await newWorkspace(d, { ...args, fpsNum: 30000, fpsDen: 1001 })
+    const written = JSON.parse((d.fs as any).files.get(`/parent/Fresh/${PROJECT_FILE}`))
+    expect(root(written).fps).toEqual({ num: 30000, den: 1001 })
+  })
   it('writes a blank project with the canvas preset, commits, swaps, pushes recent + parent', async () => {
     const d = deps()
     const out = await newWorkspace(d, args)
