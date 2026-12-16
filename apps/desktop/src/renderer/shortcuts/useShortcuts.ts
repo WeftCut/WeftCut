@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { ACTION_DEFS, MONITOR_ACTION_IDS, type ActionId } from "./defs";
 import {
-  isChord,
   isCompositionKey,
   isEditableTarget,
   isInTransientWidget,
   matchEvent,
   parseBinding,
+  typesNothing,
   type ParsedBinding,
 } from "./match";
 import { emit } from "../bridge/events";
@@ -49,14 +49,12 @@ function resolveEntries(overrides: OverrideMap): ResolvedEntry[] {
     for (const k of keys) {
       try {
         const parsed = parseBinding(k);
-        const chord = isChord(parsed);
         out.push({
           id,
           parsed,
           chord: k,
-          // Default: chords fire while editing, bare keys don't. The
-          // per-action override (rare) wins when present.
-          fireWhenEditing: def.fireWhenEditing ?? chord,
+          // The per-action override wins when present.
+          fireWhenEditing: def.fireWhenEditing ?? typesNothing(parsed),
           repeatable: def.repeatable ?? false,
           captureGlobal: def.captureGlobal ?? false,
           scope: def.scope ?? null,

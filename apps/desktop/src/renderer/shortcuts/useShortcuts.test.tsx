@@ -292,32 +292,41 @@ describe("useShortcuts — NLE-style global accelerators", () => {
   //
   // The rule lives with the scope gate in `useShortcuts.ts`.
 
-  it("fires a timeline-scoped action only while the timeline region has focus", () => {
+  it("deletes the selected clips from the lanes and the picture, never from a Panel with items of its own", () => {
     const deleteSelected = vi.fn();
-    setActiveRegion("timeline");
     render(<Harness handlers={{ deleteSelected }} />);
 
-    expect(dispatchKey(document.body, "Delete").defaultPrevented).toBe(true);
-    expect(deleteSelected).toHaveBeenCalledTimes(1);
-  });
-
-  it("yields a timeline-scoped action while another region has focus", () => {
-    const deleteSelected = vi.fn();
-    setActiveRegion("preview");
-    render(<Harness handlers={{ deleteSelected }} />);
-
-    const ev = dispatchKey(document.body, "Delete");
+    for (const region of ["media", "marker", "attribute", null] as const) {
+      setActiveRegion(region);
+      expect(dispatchKey(document.body, "Delete").defaultPrevented, String(region)).toBe(false);
+    }
     expect(deleteSelected).not.toHaveBeenCalled();
-    expect(ev.defaultPrevented).toBe(false);
+    setActiveRegion("timeline");
+    dispatchKey(document.body, "Delete");
+    setActiveRegion("preview");
+    dispatchKey(document.body, "Delete");
+    expect(deleteSelected).toHaveBeenCalledTimes(2);
   });
 
-  it("yields a scoped action when no region owns the keyboard", () => {
-    const toggleLinkSelected = vi.fn();
-    render(<Harness handlers={{ toggleLinkSelected }} />);
+  it("switches a view aid on from inside an Attribute field, but only with a key that types nothing", () => {
+    const toggleSafeAreaGuides = vi.fn();
+    const splitAtPlayhead = vi.fn();
+    render(<Harness handlers={{ toggleSafeAreaGuides, splitAtPlayhead }}
+      overrides={{ toggleSafeAreaGuides: ["F6", "Mod+Alt+G", "G"] }} />);
+    setActiveRegion("attribute");
+    const field = document.body.appendChild(document.createElement("input"));
 
-    const ev = dispatchBinding(document.body, "Mod+L");
-    expect(toggleLinkSelected).not.toHaveBeenCalled();
-    expect(ev.defaultPrevented).toBe(false);
+    dispatchBinding(field, "F6");
+    dispatchBinding(field, "Mod+Alt+G");
+    expect(toggleSafeAreaGuides).toHaveBeenCalledTimes(2);
+    expect(dispatchBinding(field, "G").defaultPrevented).toBe(false);
+    expect(toggleSafeAreaGuides).toHaveBeenCalledTimes(2);
+
+    // An edit waits until the value being typed is done with.
+    expect(dispatchBinding(field, "Mod+B").defaultPrevented).toBe(false);
+    field.remove();
+    dispatchBinding(document.body, "Mod+B");
+    expect(splitAtPlayhead).toHaveBeenCalledOnce();
   });
 
   it("keeps unscoped actions alive in every region", () => {
@@ -527,20 +536,21 @@ describe("runWithLogging — refusal rendering", () => {
 });
 
 describe("window routing", () => {
-  it("dispatches a shared chord to the focused panel regardless of catalogue order", () => {
-    const selectAll = vi.fn(), previewZoomIn = vi.fn();
-    render(<Harness handlers={{ selectAll, previewZoomIn }} overrides={{ previewZoomIn: ["Mod+A"] }} />);
+  it("dispatches a shared key to the focused panel regardless of catalogue order", () => {
+    const toggleTailSnap = vi.fn(), togglePreviewSnap = vi.fn();
+    render(<Harness handlers={{ toggleTailSnap, togglePreviewSnap }}
+      overrides={{ toggleTailSnap: ["F3"], togglePreviewSnap: ["F3"] }} />);
     setActiveRegion("preview");
-    dispatchBinding(document.body, "Mod+A");
-    expect(previewZoomIn).toHaveBeenCalledOnce();
-    expect(selectAll).not.toHaveBeenCalled();
+    dispatchBinding(document.body, "F3");
+    expect(togglePreviewSnap).toHaveBeenCalledOnce();
+    expect(toggleTailSnap).not.toHaveBeenCalled();
     setActiveRegion("timeline");
-    dispatchBinding(document.body, "Mod+A");
-    expect(selectAll).toHaveBeenCalledOnce();
+    dispatchBinding(document.body, "F3");
+    expect(toggleTailSnap).toHaveBeenCalledOnce();
     setActiveRegion("media");
-    expect(dispatchBinding(document.body, "Mod+A").defaultPrevented).toBe(false);
-    expect(previewZoomIn).toHaveBeenCalledOnce();
-    expect(selectAll).toHaveBeenCalledOnce();
+    expect(dispatchBinding(document.body, "F3").defaultPrevented).toBe(false);
+    expect(togglePreviewSnap).toHaveBeenCalledOnce();
+    expect(toggleTailSnap).toHaveBeenCalledOnce();
   });
 
   it("blocks capture and bubble shortcuts until the last modal unmounts, even with focus outside", () => {

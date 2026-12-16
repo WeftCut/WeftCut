@@ -83,7 +83,7 @@ read-only. Renderer and MCP share the actor, whose commit and dry-run boundaries
 refuse indirect changes too; a failed batch changes nothing. Lock-only patches
 work even on a locked track; unlocking and editing are separate operations.
 
-**Select All / Deselect All** (`Mod+A` / `Mod+Shift+A`) are timeline-scoped
+**Select All / Deselect All** (`Mod+A` / `Mod+Shift+A`) answer in the timeline and the preview
 ([ADR 0041](adr/0041-focus-regions-are-panels-and-scope-the-keyboard.md)) and stand
 down inside text fields. They are not on the Edit menu (the handlers live in the
 Timeline Panel, which alone knows which tracks are rendered); the search palette
@@ -893,11 +893,23 @@ or shortcut, or use **Find by key** to see every assignment for a keypress.
 An action with no default key can still be assigned one. Occasional commands
 that live in the menus take no key and are not listed.
 
-Two commands may share a key only when their focus contexts are disjoint.
-For example, the timeline's clip snapping and the preview's grid can share
-a key. A command active in both panels conflicts with either. Application
-and system shortcuts claim their keys across all contexts. Adding a key and
-restoring defaults apply this check.
+An action belongs to a panel when its key can mean something else in another
+one, so one key can serve both: the timeline's clip snapping and the preview's
+snapping can share a key, and the panel with focus decides. Those are snapping,
+preview zoom, the nudges, and the selection keys (select all, copy, paste,
+delete), which answer in the timeline and the preview. Every other action works
+in any panel: splitting, grouping, fitting a clip and the safe areas need no
+click on the timeline first.
+
+Two commands may share a key only when their focus contexts are disjoint. A
+command active in both panels conflicts with either. Application and system
+shortcuts claim their keys across all contexts. Adding a key and restoring
+defaults apply this check.
+
+In a text field, keys that type nothing (chords and function keys) still run
+view and application commands; commands that edit clips wait until the field is
+left. The agent view runs playback, view, file and history keys only, because
+it does not show the timeline the others would edit.
 
 Importing a file replaces the whole configuration. Its keys win over the
 defaults of actions it does not mention, which are left without that key. A

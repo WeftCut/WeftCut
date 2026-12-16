@@ -789,8 +789,7 @@ export const Timeline = memo(function Timeline({
     // appears in the Edit menu: a menu-bar row backed by this provider would
     // vanish whenever the Timeline Panel is closed
     // (`menu/contextMenuCommands.test.ts` states the rule). The keyboard is the
-    // primary surface for both — and it is timeline-scoped anyway — with the
-    // palette carrying discoverability.
+    // primary surface for both, with the palette carrying discoverability.
     {
       id: "selectAll",
       actionId: "selectAll",

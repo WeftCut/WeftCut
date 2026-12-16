@@ -26,11 +26,11 @@ export function matchEvent(spec: ParsedBinding, e: KeyboardEvent): boolean {
   return eventKey(e).toLowerCase() === spec.key.toLowerCase();
 }
 
-/// True iff the binding has a non-Shift modifier. Shift alone is "just
-/// typing capital A"; it doesn't count as a chord. Used by the
-/// dispatcher to decide whether to fire while an input is focused.
-export function isChord(spec: ParsedBinding): boolean {
-  return spec.ctrl || spec.meta || spec.alt;
+/// Whether the binding types nothing, so the dispatcher may run it while a text
+/// field is focused: it has a modifier other than Shift ("just typing capital
+/// A"), or it is a function key.
+export function typesNothing(spec: ParsedBinding): boolean {
+  return spec.ctrl || spec.meta || spec.alt || /^F\d+$/.test(spec.key);
 }
 
 /// Arrow keys read better as glyphs on every platform (VS Code, Premiere and

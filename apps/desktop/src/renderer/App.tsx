@@ -104,6 +104,7 @@ import { StatusBar } from "./logs/StatusBar";
 import { LogConsole } from "./logs/LogConsole";
 import { useLogStore } from "./logs/store";
 import { notifyCommandRegistry, shortcutHandler, useCommandProvider } from "./commands/registry";
+import { agentViewAllows, agentViewShortcuts } from "./commands/agentView";
 import { buildAppCommands, openProjectAllowed } from "./commands/appCommands";
 import { exportReviewCommands, exportReviewShortcuts } from "./commands/exportReview";
 import { splitAtPlayhead } from "./commands/splitAtPlayhead";
@@ -921,10 +922,15 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     () => keybindings as OverrideMap,
     [keybindings],
   );
-  const availableShortcuts = exportReviewShortcuts(shortcutHandlers, exportEditLocked);
+  const availableShortcuts = agentViewShortcuts(
+    exportReviewShortcuts(shortcutHandlers, exportEditLocked),
+    agentMode,
+  );
   // Opening the palette is deliberately absent from its own results.
-  const lookup = (id: keyof HandlerMap) =>
-    id === "openSearchPalette" ? availableShortcuts[id] : shortcutHandler(id);
+  const lookup = (id: keyof HandlerMap) => {
+    if (agentMode && !agentViewAllows(id)) return undefined;
+    return id === "openSearchPalette" ? availableShortcuts[id] : shortcutHandler(id);
+  };
   useShortcuts({ receive: true, lookup, overrides: shortcutOverrides });
   useEscapeRestoresPanel(workspaceSnapshot.maximizedPanel !== null, () =>
     workspaceController?.restoreMaximizedPanel(),

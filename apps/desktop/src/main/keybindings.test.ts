@@ -144,17 +144,17 @@ describe('keybindings store', () => {
 
 describe('shortcut ownership', () => {
   it('allows reuse only between disjoint panel sets, including reset and import', () => {
-    const s = store({ '/import': JSON.stringify({ overrides: { previewZoomIn: ['F3'], toggleLinkSelected: ['F3'] } }) })
+    const s = store({ '/import': JSON.stringify({ overrides: { previewZoomIn: ['F3'], toggleTailSnap: ['F3'] } }) })
     s.importFrom('/import')
     const original = s.get()
     for (const id of ['previewZoomOut', 'selectAll', 'editCrop', 'save', 'stopScreenRecording']) {
       expect(() => s.set(id, ['F3'])).toThrow(/conflicts/)
       expect(s.get()).toEqual(original)
     }
-    s.set('previewZoomIn', ['Mod+A'])
-    s.set('selectAll', [])
-    s.set('selectAll', ['Mod+A'])
-    expect(s.get().selectAll).toEqual(['Mod+A'])
+    s.set('previewZoomIn', ['Alt+ArrowLeft'])
+    s.set('nudgeBack', [])
+    s.set('nudgeBack', ['Alt+ArrowLeft'])
+    expect(s.get().nudgeBack).toEqual(['Alt+ArrowLeft'])
   })
 
   it.each([

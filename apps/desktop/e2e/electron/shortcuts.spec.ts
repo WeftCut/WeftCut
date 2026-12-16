@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { invokeCmd, launchApp, newProject, tmpDir } from './helpers/driver'
+import { invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
 
@@ -42,7 +42,7 @@ test('keyboard settings allow disjoint contexts only and find every owner of a c
 test('bindings survive export, reset, a rejected import and restart', async () => {
   const userDataDir = tmpDir('weftcut-keyboard-profile-')
   const file = path.join(tmpDir('weftcut-keyboard-export-'), 'bindings.json')
-  const overrides = { openSettings: ['F4'], togglePreviewGrid: ['F3'], toggleTailSnap: ['F3'] }
+  const overrides = { openSettings: ['F4'], togglePreviewSnap: ['F3'], toggleTailSnap: ['F3'] }
   const first = await launchApp({ userDataDir })
   try {
     const { page } = first
@@ -75,8 +75,10 @@ test('bindings survive export, reset, a rejected import and restart', async () =
 test('one key switches to the agent view and back', async () => {
   const { app, page } = await launchApp()
   try {
-    await newProject(page, { parentFolder: tmpDir('weftcut-agent-view-key-'), name: 'agent-view', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
+    await page.waitForSelector('.startup-titlebar')
+    // Before the project opens: a window learns of a new binding by a later event.
     await invokeCmd(page, 'keybindings_set', { action: 'toggleAgentMode', keys: ['F6'] })
+    await newProject(page, { parentFolder: tmpDir('weftcut-agent-view-key-'), name: 'agent-view', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
     const agentView = page.locator('.agent-titlebar')
     await page.keyboard.press('F6')
     await expect(agentView).toBeVisible()
@@ -125,6 +127,9 @@ test('the focused performance monitor runs the film and nothing else in the edit
   const { app, page } = await launchApp({ locale: 'en-US' })
   try {
     await page.waitForSelector('.startup-titlebar')
+    // Before the project opens: a window learns of a new binding by a later event.
+    await invokeCmd(page, 'keybindings_set', { action: 'openSettings', keys: ['F4'] })
+    await invokeCmd(page, 'keybindings_set', { action: 'seekEnd', keys: ['F6'] })
     await newProject(page, {
       parentFolder: tmpDir('weftcut-monitor-'), name: 'Monitor',
       canvas: { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1 },
@@ -143,8 +148,6 @@ test('the focused performance monitor runs the film and nothing else in the edit
     await expect(monitor.locator('.perf-hud-window')).toBeVisible()
     await expect.poll(() => app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('perfHud=1'))).toBe(true)
-    await invokeCmd(page, 'keybindings_set', { action: 'openSettings', keys: ['F4'] })
-    await invokeCmd(page, 'keybindings_set', { action: 'seekEnd', keys: ['F6'] })
     await invokeCmd(page, 'add_color_layer', { tStartUs: 0, durationUs: 2_000_000 })
     const playheadUs = () => page.evaluate(() => (window as any).__weftcutTest.getPlayheadUs())
     await page.evaluate(() => {
@@ -169,7 +172,7 @@ test('one key switches owners as Chromium focus moves between preview and timeli
   const { app, page } = await launchApp()
   try {
     await page.waitForSelector('.startup-titlebar')
-    for (const action of ['togglePreviewGrid', 'toggleTailSnap']) {
+    for (const action of ['togglePreviewSnap', 'toggleTailSnap']) {
       await invokeCmd(page, 'keybindings_set', { action, keys: ['F3'] })
     }
     await newProject(page, {
@@ -177,8 +180,8 @@ test('one key switches owners as Chromium focus moves between preview and timeli
       canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 },
     })
     const state = async () => {
-      const prefs = await invokeCmd<{ preview_grid: { enabled: boolean }, tail_snap_enabled: boolean }>(page, 'app_settings_get')
-      return { grid: prefs.preview_grid.enabled, snap: prefs.tail_snap_enabled }
+      const prefs = await invokeCmd<{ preview_snap_enabled: boolean, tail_snap_enabled: boolean }>(page, 'app_settings_get')
+      return { picture: prefs.preview_snap_enabled, clips: prefs.tail_snap_enabled }
     }
     const press = async (panel: string) => {
       const region = page.locator(`[data-focus-region="${panel}"]`).first()
@@ -186,11 +189,56 @@ test('one key switches owners as Chromium focus moves between preview and timeli
       await expect(region).toBeFocused()
       await page.keyboard.press('F3')
     }
-    const { grid, snap } = await state()
+    const { picture, clips } = await state()
     await press('preview')
-    await expect.poll(state).toEqual({ grid: !grid, snap })
+    await expect.poll(state).toEqual({ picture: !picture, clips })
     await press('timeline')
-    await expect.poll(state).toEqual({ grid: !grid, snap: !snap })
+    await expect.poll(state).toEqual({ picture: !picture, clips: !clips })
+  } finally { await app.close() }
+})
+
+test('a focused Attribute field does not stand between the user and a general command', async () => {
+  const { app, page } = await launchApp()
+  try {
+    await page.waitForSelector('.startup-titlebar')
+    // Before the project opens: a window learns of a new binding by a later event.
+    await invokeCmd(page, 'keybindings_set', { action: 'toggleSafeAreaGuides', keys: ['F6'] })
+    await invokeCmd(page, 'keybindings_set', { action: 'toggleAgentMode', keys: ['F7'] })
+    await newProject(page, {
+      parentFolder: tmpDir('weftcut-general-keys-'), name: 'General',
+      canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 },
+    })
+    const id = await invokeCmd<string>(page, 'add_color_layer', { tStartUs: 0, durationUs: 2_000_000 })
+    await waitForHook(page, 'revealLayer')
+    await page.evaluate((layerId) => (window as any).__weftcutTest.revealLayer({ layerId }), id)
+    const clips = page.locator('.timeline-layer')
+    await clips.first().click()
+    for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight')
+
+    const attribute = page.locator('[data-focus-region="attribute"]')
+    const field = attribute.locator('input[inputmode]').first()
+    await field.click()
+    await expect(field).toBeFocused()
+    const guides = async () => (await invokeCmd<{ safe_area_guides_visible: boolean }>(page, 'app_settings_get')).safe_area_guides_visible
+    const before = await guides()
+    await page.keyboard.press('F6')
+    await expect.poll(guides).toBe(!before)
+
+    // The clip keys wait for the field, then work without a click on the timeline.
+    await page.keyboard.press(mod + '+B')
+    await page.keyboard.press('Escape')
+    await expect(attribute).toBeFocused()
+    await expect(clips).toHaveCount(1)
+    await page.keyboard.press(mod + '+B')
+    await expect(clips).toHaveCount(2)
+
+    // The agent view has no timeline to show an edit on.
+    await page.keyboard.press('F7')
+    await expect(page.locator('.agent-titlebar')).toBeVisible()
+    await page.keyboard.press('m')
+    await page.keyboard.press('F7')
+    await expect(page.locator('.agent-titlebar')).toBeHidden()
+    expect(JSON.stringify(await invokeCmd(page, 'project_summary'))).not.toMatch(/"markers":\[\{/)
   } finally { await app.close() }
 })
 

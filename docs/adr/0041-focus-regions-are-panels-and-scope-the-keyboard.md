@@ -46,10 +46,17 @@ keystroke).
   **strictly**: a scoped action yields (without `preventDefault`) whenever the
   region is not listed, `null` included. `activeRegion` is the last `focusin`
   region and does not reset on `focusout`; `null` means focus left every Panel.
-  Unscoped = global (transport, seeking, marks, tools, save/export).
-  `TIMELINE_SELECTION` (`["timeline"]`) scopes the selection edits, grouping,
-  link toggles and the `Alt+Arrow` nudges (one key moves keyframes or slips
-  audio, and the keyframe subject is a timeline sub-selection).
+  Unscoped = global.
+- **A scope exists so one key can mean different things in different Panels**,
+  not to record where an action shows its effect. Snapping (timeline, preview),
+  preview zoom, the `Alt+Arrow` nudges (timeline: they move in time) and the
+  selection keys (`CLIP_SELECTION`: timeline and preview, since Delete in the
+  Media Pool or the Marker Panel reads as that Panel's own items) have one.
+  Everything with a single meaning is global, split, grouping, links, fitting,
+  crop and view aids included: scoping those only made the user click back to a
+  Panel first.
+- **The agent view runs an allow-list** (`commands/agentView.ts`). It shows no
+  timeline, and a global edit would change clips the user cannot see.
 - A chord can serve several commands only when the commands have disjoint
   focus contexts. The active Panel then identifies a single owner.
   Application and system shortcuts overlap every context.
@@ -73,7 +80,7 @@ keystroke).
 - Tests rendering a Panel component in isolation must declare the region before
   driving a scoped shortcut; a lenient gate would be untestable there.
 - Delete with the Attribute/Effect panel focused does nothing (Premiere/Resolve
-  are strict too); widening `TIMELINE_SELECTION` is a one-line change.
+  are strict too); widening `CLIP_SELECTION` is a one-line change.
 - Dockview's `activePanel` (tab activation) and `activeRegion` (keyboard owner)
   stay independent; coupling them would let a tab click steal a field mid-edit.
 - Dragging a native scrollbar releases (and commits) a field; wheel does not.

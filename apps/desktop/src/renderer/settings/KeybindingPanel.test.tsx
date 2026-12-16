@@ -72,7 +72,7 @@ describe("KeybindingPanel", () => {
       ACTION_IDS.length,
     );
     expect(
-      container.querySelector('[data-scope-group="panel:preview+timeline"] [data-action="editCrop"]'),
+      container.querySelector('[data-scope-group="panel:preview+timeline"] [data-action="deleteSelected"]'),
     ).not.toBeNull();
     expect(container.querySelector('[data-action="toggleAgentMode"]')).not.toBeNull();
     expect(container.querySelector('[data-action="createCheckpoint"]')).not.toBeNull();

@@ -6,7 +6,7 @@ import type { CommandDef } from "./registry";
 /// and navigation. Anything not named here is locked, so a new command is
 /// locked by default. Main's project mutation gate is what protects the
 /// output; this lock only keeps the UI from offering edits main would refuse.
-const EXPORT_REVIEW_COMMANDS: ReadonlySet<string> = new Set([
+export const EXPORT_REVIEW_COMMANDS: ReadonlySet<string> = new Set([
   "togglePlay", "seekFrameBack", "seekFrameForward", "seekSecondBack", "seekSecondForward",
   "seekPrevEdit", "seekNextEdit", "seekPrevMarker", "seekNextMarker", "seekStart", "seekEnd",
   "seekPrevChangedRange", "seekNextChangedRange", "playChangedRange", "toggleConfirmChangedRange",
