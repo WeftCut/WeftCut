@@ -1,5 +1,5 @@
 import { isMac, modKeyHeld } from "@/platform";
-import { chordIdentity, chordModifier, normaliseShiftedKey, parseChord, splitChord, type ParsedBinding } from "../../shared/chords";
+import { chordIdentity, chordModifier, normaliseTypedKey, parseChord, splitChord, type ParsedBinding } from "../../shared/chords";
 export type { ParsedBinding };
 
 export function parseBinding(spec: string): ParsedBinding {
@@ -14,7 +14,7 @@ export function isCompositionKey(e: KeyboardEvent): boolean {
 function eventKey(e: KeyboardEvent): string {
   // Option can turn a letter into a symbol or a dead key on macOS.
   if (isMac && e.altKey && /^Key[A-Z]$/.test(e.code) && !/^[a-z]$/i.test(e.key)) return e.code.slice(3);
-  return normaliseShiftedKey(e.key, isMac, { meta: e.metaKey, shift: e.shiftKey, alt: e.altKey });
+  return normaliseTypedKey(e.key, isMac, { meta: e.metaKey, shift: e.shiftKey, alt: e.altKey });
 }
 
 export function matchEvent(spec: ParsedBinding, e: KeyboardEvent): boolean {

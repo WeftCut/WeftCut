@@ -24,6 +24,16 @@ describe("shared shortcut notation", () => {
     expect(toElectronAccelerator(spec)).toBe(expected);
   });
 
+  it("reads the backslash key under a Chinese input method", () => {
+    const e = new KeyboardEvent("keydown", { key: "、", code: "Backslash" });
+    expect(eventToBinding(e)).toBe("\\");
+    expect(matchEvent(parseBinding("\\"), e)).toBe(true);
+    // A Japanese one types the same character on the comma key.
+    const comma = new KeyboardEvent("keydown", { key: "、", code: "Comma" });
+    expect(eventToBinding(comma)).toBe("Comma");
+    expect(matchEvent(parseBinding("\\"), comma)).toBe(false);
+  });
+
   it("canonicalises legacy punctuation spellings", () => {
     expect(bindingsEqual("Mod+`", "Mod+Backquote")).toBe(true);
     expect(bindingsEqual("Mod++", "Mod+Plus")).toBe(true);
