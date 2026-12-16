@@ -17,6 +17,7 @@ import type { MediaItem, Project } from './model'
 import { blankProject, rootComposition } from './model'
 import { loadProjectFromJson, serializeProjectToJson, preUpgradeBackupFile } from './persistence'
 import { LEGACY_PROJECT_FILE, PROJECT_FILE } from '../../shared/projectFile'
+import { isWholeRate } from '../../shared/frameRate'
 import { relinkMissingMedia, type RelinkDeps, type RelinkReport } from './relink'
 import { serializeProject, type GridRepair } from './serialize'
 import type { MigrationContext, MotifCopy, PositionBakeReport } from './migrate'
@@ -440,7 +441,8 @@ export async function newWorkspace(deps: OrchestratorDeps, args: NewWorkspaceArg
   const { actor, napi, fs, join, idGen } = deps
   const trimmed = args.name.trim()
   if (trimmed.length === 0) throw new WorkspaceFailure({ error: 'ProjectNameRequired' })
-  if (args.width === 0 || args.height === 0 || args.fpsNum === 0 || args.fpsDen === 0) {
+  const size = [args.width, args.height]
+  if (!size.every((v) => Number.isInteger(v) && v > 0) || !isWholeRate(args.fpsNum, args.fpsDen)) {
     throw new WorkspaceFailure({ error: 'InvalidCanvasPreset' })
   }
   const target = join(args.parentFolder, trimmed)

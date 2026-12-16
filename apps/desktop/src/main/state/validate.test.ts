@@ -37,6 +37,17 @@ describe('validate', () => {
     const q = blankProject(seededGen(), 't'); root(q).fps = { num: 0, den: 1 }; expectRule(q, 'InvalidFps')
   })
 
+  it('rejects a rate that has no frame grid, whatever the damaged file holds', () => {
+    for (const fps of [undefined, null, {}, { num: 30 }, { den: 1 }, { num: '30', den: 1 }, { num: -30, den: 1 }, { num: 0.5, den: 1 }]) {
+      const p = blankProject(seededGen(), 't'); root(p).fps = fps as never; expectRule(p, 'InvalidFps')
+    }
+  })
+
+  it('still opens a project saved with a fractional rate', () => {
+    const p = blankProject(seededGen(), 't'); root(p).fps = { num: 29.97, den: 1 }
+    expect(() => validate(p)).not.toThrow()
+  })
+
   it('rejects two overlapping visual layers on one track', () => {
     const p = blankProject(seededGen(), 't')
     root(p).tracks[0].layers = [colorLayer('a', 0, 1_000_000), colorLayer('b', 500_000, 1_500_000)]

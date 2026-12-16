@@ -21,6 +21,7 @@ import { styleText } from '../taste/apply'
 import { motifTokenProps } from '../taste/motifProps'
 import { captionLimits } from '../../shared/craft'
 import { keyTimeUs } from '../../shared/keyframe'
+import { isWholeRate } from '../../shared/frameRate'
 import { buildLimits } from './mutations/captionSegments'
 import type { Tokens } from '../taste/schema'
 import { checkComposition } from '../lint/checkComposition'
@@ -546,6 +547,9 @@ export function createActor(opts: ActorOptions): ActorHandle {
     const targetId = compositionArg(patch) ?? cur.root_id
     const CANVAS_KEYS = ['width', 'height', 'fps', 'sample_rate', 'channels', 'color_space', 'background']
     const canvasChanges = CANVAS_KEYS.some((k) => patch[k] !== undefined)
+    const asked = patch.fps as Partial<Rational> | null | undefined
+    if (asked !== undefined && !isWholeRate(asked?.num, asked?.den))
+      throw new CommandFailure({ error: 'InvalidArgument', field: 'fps', detail: 'fps needs num and den, each a whole number above zero (29.97 is 30000/1001)' })
     const newFps = (patch.fps as Rational | undefined) ?? curRoot.fps
     const fpsChanged = patch.fps !== undefined && (newFps.num !== curRoot.fps.num || newFps.den !== curRoot.fps.den)
 

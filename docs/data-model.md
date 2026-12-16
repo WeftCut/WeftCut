@@ -616,7 +616,7 @@ MCP tool error with a reason and, where useful, options).
 | `0 ≤ src_in < src_out`, and `src_out ≤ media duration` for VideoClip / Audio (exact, through the layer's time map); an un-retimed Audio window may pass either media end (silence) | reject (`InvalidSrcRange`, `SrcRangeExceedsMedia`); a CompositionRef has no upper bound |
 | No two same-class layers on one track overlap in `[t_start, t_end)` | reject (`LayerOverlap`, with options) |
 | `duration_us == max(t_end_us)` unpinned; `≥` pinned | autofit (pinned: grow only) |
-| `width/height > 0`, `fps` num/den non-zero | reject (`InvalidCanvas`, `InvalidFps`) |
+| `width/height > 0`, `fps` num/den ≥ 1 | reject (`InvalidCanvas`, `InvalidFps`) |
 | `root_id` resolves; `compositions[k].id == k` | reject (`RootMissing`, `CompositionIdMismatch`) |
 | Every `CompositionRef` target exists, is not the root, forms no cycle | reject (`CompositionMissing`, `RootReferenced`, `CompositionCycle`); unreferenced compositions are legal |
 | A composition is removed only by ungrouping its last reference or by `compositions_delete` when unreferenced | `CompositionInUse`; deleting a Group layer never cascades into its composition |

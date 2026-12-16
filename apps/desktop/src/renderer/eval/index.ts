@@ -8,6 +8,7 @@
 import { EVAL_WASM_BASE64 } from './evalWasm.generated'
 import { TimeMappingError, type ExactTime, type TimeMappingErrorCode } from '../../shared/timeMapping'
 import type { MotionPath, Point } from '../../shared/position'
+import { hasFrameGrid } from '../../shared/frameRate'
 import {
   HOLD_EXTRAPOLATION,
   keyTimeUs,
@@ -213,57 +214,58 @@ export function calculateExact(op: number, a: ExactTime, b: ExactTime = { num: 0
 // ---------------------------------------------------------------------------
 // Frame grid. One wrapper per leaf primitive; `renderer/frames.ts` is the
 // surface the app imports (it adds the composition-level helpers). Degenerate
-// fps (a transient 0 from seek/UI — the actor never stores one) short-circuits
+// fps (a transient 0 from seek/UI, or whatever a damaged project file holds
+// before `validate` refuses it) short-circuits
 // HERE rather than in the leaf, which contracts for a valid rate: a snap returns
 // its input untouched, an index/count answers 0.
 // ---------------------------------------------------------------------------
 
 /** Round `tUs` to the nearest frame boundary (half-up). */
 export function snapFrameRound(tUs: number, num: number, den: number): number {
-  if (num <= 0 || den <= 0) return tUs
+  if (!hasFrameGrid(num, den)) return tUs
   return E().snap_round(tUs, num, den)
 }
 
 /** Floor `tUs` to the canonical start of the frame containing it. */
 export function snapFrameFloor(tUs: number, num: number, den: number): number {
-  if (num <= 0 || den <= 0) return tUs
+  if (!hasFrameGrid(num, den)) return tUs
   return E().snap_floor(tUs, num, den)
 }
 
 /** Ceil `tUs` to the next canonical frame start (identity when already on one). */
 export function snapFrameCeil(tUs: number, num: number, den: number): number {
-  if (num <= 0 || den <= 0) return tUs
+  if (!hasFrameGrid(num, den)) return tUs
   return E().snap_ceil(tUs, num, den)
 }
 
 /** Canonical µs of frame index `frame` — the ONLY frame-index-to-time policy
  * (half-up). Every grid time in the project traces back to this. */
 export function timeUsAtFrame(frame: number, num: number, den: number): number {
-  if (num <= 0 || den <= 0) return 0
+  if (!hasFrameGrid(num, den)) return 0
   return E().time_us_at_frame(frame, num, den)
 }
 
 /** Index of the frame containing `tUs`. */
 export function frameIndexFloor(tUs: number, num: number, den: number): number {
-  if (num <= 0 || den <= 0) return 0
+  if (!hasFrameGrid(num, den)) return 0
   return E().frame_index_floor(tUs, num, den)
 }
 
 /** Index of the frame boundary nearest `tUs` (half-up). */
 export function frameIndexRound(tUs: number, num: number, den: number): number {
-  if (num <= 0 || den <= 0) return 0
+  if (!hasFrameGrid(num, den)) return 0
   return E().frame_index_round(tUs, num, den)
 }
 
 /** Index of the first frame at or after `tUs`. */
 export function frameIndexCeil(tUs: number, num: number, den: number): number {
-  if (num <= 0 || den <= 0) return 0
+  if (!hasFrameGrid(num, den)) return 0
   return E().frame_index_ceil(tUs, num, den)
 }
 
 /** Grid frames in the half-open range `[startUs, endUs)`. */
 export function frameCount(startUs: number, endUs: number, num: number, den: number): number {
-  if (num <= 0 || den <= 0) return 0
+  if (!hasFrameGrid(num, den)) return 0
   return E().frame_count(startUs, endUs, num, den)
 }
 

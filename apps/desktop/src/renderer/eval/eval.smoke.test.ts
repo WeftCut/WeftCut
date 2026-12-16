@@ -8,6 +8,7 @@ import {
   MAX_KEYFRAMES,
 } from './index'
 import type { Segment } from '../../shared/keyframe'
+import { EVAL_WASM_BASE64 } from './evalWasm.generated'
 
 /// A key with identity sides — what every non-Spline segment carries.
 const key = (t_us: number, value: number, segment: Segment) => ({
@@ -23,6 +24,14 @@ beforeAll(async () => {
 })
 
 describe('eval wasm smoke', () => {
+  // Around the wrappers, which never pass a rate that divides by zero.
+  it('a Rust panic reaches the caller as an error', async () => {
+    const { instance } = await WebAssembly.instantiate(Buffer.from(EVAL_WASM_BASE64, 'base64'), {})
+    const timeUsAtFrame = instance.exports.time_us_at_frame as (frame: number, num: number, den: number) => number
+    expect(timeUsAtFrame(1, 30, 1)).toBe(33_333)
+    expect(() => timeUsAtFrame(1, 0, 1)).toThrow(WebAssembly.RuntimeError)
+  })
+
   it('dbToLinear ~ 2.0 at +6.0206 dB, 1.0 at 0 dB', () => {
     expect(dbToLinear(6.0206)).toBeCloseTo(2.0, 4)
     expect(dbToLinear(0)).toBeCloseTo(1.0, 6)
