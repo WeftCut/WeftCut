@@ -315,7 +315,8 @@ pub(crate) fn sink_cmd_args(
     threads: u32,
 ) -> Vec<std::ffi::OsString> {
     use std::ffi::OsString;
-    let mut a: Vec<OsString> = vec![
+    let mut a: Vec<OsString> = plan.device_args().iter().map(OsString::from).collect();
+    a.extend([
         "-y".into(),
         "-hide_banner".into(),
         "-loglevel".into(),
@@ -333,8 +334,8 @@ pub(crate) fn sink_cmd_args(
         // Tag the FRAMES (rawvideo carries no colour metadata) so every encoder
         // family emits the full bt709/limited 4-tuple (export_10bit gate).
         "-vf".into(),
-        "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv".into(),
-    ];
+        plan.video_filter().into(),
+    ]);
     a.extend(plan.ffmpeg_args.iter().cloned());
     a.extend([
         "-threads".into(),
@@ -1309,6 +1310,30 @@ mod tests {
             "unexpected error: {err}"
         );
         assert!(state.0.lock().unwrap().is_none(), "no sink left active");
+    }
+
+    // A VAAPI plan needs its device before the rawvideo input and the upload at
+    // the end of the chain; without them FFmpeg refuses the software frames.
+    #[test]
+    fn sink_cmd_args_uploads_frames_for_a_vaapi_plan() {
+        let plan = EncoderPlan {
+            codec: VideoCodec::H264,
+            bit_depth: BitDepth::Eight,
+            encoder_name: "h264_vaapi",
+            acceleration: SelectedAcceleration::Hardware,
+            ffmpeg_args: vec!["-c:v".into(), "h264_vaapi".into()],
+            selection: None,
+        };
+        let argv = sink_cmd_args(&args_10bit(), &plan, 2);
+        let s: Vec<String> = argv
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let device = s.iter().position(|a| a == "-vaapi_device").unwrap();
+        assert!(device < s.iter().position(|a| a == "-i").unwrap());
+        let chain = &s[s.iter().position(|a| a == "-vf").unwrap() + 1];
+        assert!(chain.starts_with("setparams=colorspace=bt709"), "{chain}");
+        assert!(chain.ends_with(",format=nv12,hwupload"), "{chain}");
     }
 
     // The sink contributes only the rawvideo input half and output path. The
