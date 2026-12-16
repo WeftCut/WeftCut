@@ -752,7 +752,9 @@
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-gutter: stable;
+  /* Not padding: a sticky group header stops below the scroller's padding, and
+     the rows would show through above it. With the header's overhang, 6px. */
+  margin-top: calc(4 * var(--ui-px));
   padding: 0 calc(2 * var(--ui-px)) calc(16 * var(--ui-px)) 0;
 }
 
@@ -768,20 +770,20 @@
 }
 
 .keybindings-group-header {
+  /* LANDMINE: `AppDialog` centres itself with a percentage translate, which can
+     land between device pixels. The scroller's clip and a header stuck at 0 then
+     round apart, and a line of the rows shows above the header. Its box reaches
+     past the edge instead, and the clip cuts it. */
+  position: sticky;
+  top: calc(-2 * var(--ui-px));
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: calc(8 * var(--ui-px));
-  padding: calc(6 * var(--ui-px)) calc(4 * var(--ui-px));
+  padding: calc(8 * var(--ui-px)) calc(4 * var(--ui-px)) calc(6 * var(--ui-px));
+  background: var(--card);
   border-bottom: 1px solid var(--border-soft);
-}
-
-/* The list's own right inset and scrollbar gutter, so the counts line up. */
-.keybindings-group-header.is-pinned {
-  flex: none;
-  margin: calc(6 * var(--ui-px)) calc(2 * var(--ui-px)) 0 0;
-  overflow: hidden;
-  scrollbar-gutter: stable;
 }
 
 .keybindings-group-title {

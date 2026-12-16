@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { PlusIcon, XIcon } from "lucide-react";
 import { open as openDialog, save as saveDialog } from "@/bridge/dialog";
@@ -106,33 +106,6 @@ export function KeybindingPanel({
   const activeFilter = SCOPE_FILTERS.find((f) => f.id === activeScope) ?? SCOPE_FILTERS[0]!;
   const visibleGroups = matchedGroups.filter(
     ({ group, actions }) => actions.length > 0 && groupMatchesScopeFilter(group, activeFilter),
-  );
-
-  // The title above the list names the group at its top edge. It sits outside the
-  // scroller: a `position: sticky` title is part of the scrolled content, and at
-  // a fractional display scale the two round to different device pixels, so it
-  // jitters and the rows show through above it.
-  const listRef = useRef<HTMLDivElement>(null);
-  const [topGroupId, setTopGroupId] = useState<string | null>(null);
-  const updateTopGroup = () => {
-    const list = listRef.current;
-    if (!list) return;
-    const edge = list.getBoundingClientRect().top;
-    let id: string | null = null;
-    for (const header of list.querySelectorAll<HTMLElement>("[data-group-header]")) {
-      if (header.getBoundingClientRect().bottom < edge) id = header.dataset.groupHeader!;
-    }
-    setTopGroupId(id);
-  };
-  const shownKey = visibleGroups.map(({ group, actions }) => `${group.id}:${actions.length}`).join();
-  useLayoutEffect(updateTopGroup, [shownKey]);
-  const topGroup = visibleGroups.find(({ group }) => group.id === topGroupId) ?? visibleGroups[0];
-
-  const groupHeader = ({ group, actions }: (typeof visibleGroups)[number]) => (
-    <>
-      <h4 className="keybindings-group-title">{scopeGroupLabel(t, group)}</h4>
-      <span className="keybindings-group-count">{actions.length}</span>
-    </>
   );
 
   const countForFilter = (filter: (typeof SCOPE_FILTERS)[number]): number =>
@@ -319,26 +292,21 @@ export function KeybindingPanel({
         </div>
       </div>
 
-      {topGroup && (
-        <div className="keybindings-group-header is-pinned">{groupHeader(topGroup)}</div>
-      )}
-      <div ref={listRef} className="keybindings-list" role="tabpanel" onScroll={updateTopGroup}>
+      <div className="keybindings-list" role="tabpanel">
         {visibleGroups.length === 0 ? (
           <p className="keybindings-empty-state">{t("keybindings.empty")}</p>
         ) : (
-          visibleGroups.map(({ group, actions }, index) => (
+          visibleGroups.map(({ group, actions }) => (
             <section
               key={group.id}
               className="keybindings-group"
               data-scope-group={group.id}
               aria-label={scopeGroupLabel(t, group)}
             >
-              {/* The pinned title already names the first group. */}
-              {index > 0 && (
-                <div className="keybindings-group-header" data-group-header={group.id}>
-                  {groupHeader({ group, actions })}
-                </div>
-              )}
+              <div className="keybindings-group-header">
+                <h4 className="keybindings-group-title">{scopeGroupLabel(t, group)}</h4>
+                <span className="keybindings-group-count">{actions.length}</span>
+              </div>
               <div className="keybindings-group-rows">
                 {actions.map((id) => {
                   const def = ACTION_DEFS[id];
