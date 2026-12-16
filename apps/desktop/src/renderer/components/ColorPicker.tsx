@@ -1,10 +1,12 @@
 // The colour picker's surface: saturation × brightness area, hue and opacity
-// bars, and the same colour as hex, RGB and HSL numbers.
+// bars, and the same colour as hex, RGB or HSL numbers.
 // Stateless about the edit itself — `AppColorField` owns the draft, the commit
 // and the popover around it.
 
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { ChevronsUpDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { AppIcon } from "@/components/AppIcon";
 import { AppInput } from "@/components/AppInput";
 import { AppNumberField } from "@/components/AppNumberField";
 import { AppSlider } from "@/components/AppSlider";
@@ -21,6 +23,7 @@ import {
   type Hsl,
   type Hsv,
 } from "../lib/hsv";
+import { useColorInputMode } from "./colorInputMode";
 
 const STEP = 0.01;
 const STEP_FAR = 0.1;
@@ -44,10 +47,11 @@ export function ColorPicker({
   value: string;
   opaque: boolean;
   onChange: (hex: string) => void;
-  /// Controls that share the hex field's row.
+  /// Controls that lead the bars' row.
   actions?: ReactNode;
 }) {
   const { t } = useTranslation();
+  const [mode, nextMode] = useColorInputMode();
   // The axes are kept beside the hex because the hex cannot carry the hue of a
   // grey, nor the saturation of black or white. HSL is held next to HSV for the
   // same reason: typing H, S, then L from black must not lose the S. They yield
@@ -81,58 +85,81 @@ export function ColorPicker({
   return (
     <div className="app-color-picker">
       <SaturationArea hsv={hsv} color={color} onChange={takeHsv} />
-      <AppSlider
-        className="app-color-bar app-color-hue"
-        min={0}
-        max={360}
-        value={Math.round(hsv.h)}
-        ariaLabel={t("colorpick.hue")}
-        onValueChange={(h) => takeHsv({ ...hsv, h })}
-      />
-      {!opaque && (
-        <div className="app-color-opacity" style={{ color }}>
-          <AppSlider
-            className="app-color-bar"
-            min={0}
-            max={100}
-            value={opacity}
-            ariaLabel={t("colorpick.opacity")}
-            getAriaValueText={(n) => `${n}%`}
-            onValueChange={setOpacity}
-          />
-        </div>
-      )}
       <div className="app-color-picker-row">
-        <AppInput
-          mono
-          value={text ?? color}
-          ariaLabel={t("colorpick.hex")}
-          spellCheck={false}
-          onFocus={(e) => e.currentTarget.select()}
-          onValueChange={(raw) => {
-            setText(raw);
-            const hex = normalizeHex(raw);
-            const digits = raw.trim().replace("#", "").length;
-            // Four digits are skipped: `#rgba` is a step on the way to six, and
-            // would leave its alpha behind.
-            if (!hex || digits === 4) return;
-            if (digits === 8 && !opaque) onChange(hex);
-            else recolorTo(rgbOf(hex));
-          }}
-          onBlur={() => setText(null)}
-        />
-        {!opaque && <Channel name="opacity" max={100} value={opacity} onChange={setOpacity} />}
         {actions}
+        <span className="app-color-dot" style={{ color: value }} />
+        <div className="app-color-bars">
+          <AppSlider
+            className="app-color-bar app-color-hue"
+            min={0}
+            max={360}
+            value={Math.round(hsv.h)}
+            ariaLabel={t("colorpick.hue")}
+            onValueChange={(h) => takeHsv({ ...hsv, h })}
+          />
+          {!opaque && (
+            <div className="app-color-opacity" style={{ color }}>
+              <AppSlider
+                className="app-color-bar"
+                min={0}
+                max={100}
+                value={opacity}
+                ariaLabel={t("colorpick.opacity")}
+                getAriaValueText={(n) => `${n}%`}
+                onValueChange={setOpacity}
+              />
+            </div>
+          )}
+        </div>
       </div>
-      <div className="app-color-picker-row">
-        {(["red", "green", "blue"] as const).map((name, i) => (
-          <Channel key={name} name={name} max={255} value={rgb[i]!} onChange={(n) => takeRgb(i, n)} />
-        ))}
-      </div>
-      <div className="app-color-picker-row">
-        <Channel name="hue" max={360} value={hsl.h} onChange={(h) => takeHsl({ ...hsl, h })} />
-        <Channel name="saturation" max={100} value={hsl.s * 100} onChange={(s) => takeHsl({ ...hsl, s: s / 100 })} />
-        <Channel name="lightness" max={100} value={hsl.l * 100} onChange={(l) => takeHsl({ ...hsl, l: l / 100 })} />
+      <div className="app-color-picker-row app-color-inputs">
+        {mode === "hex" && (
+          <div className="app-color-channel app-color-hex">
+            <AppInput
+              mono
+              value={text ?? color}
+              ariaLabel={t("colorpick.hex")}
+              spellCheck={false}
+              onFocus={(e) => e.currentTarget.select()}
+              onValueChange={(raw) => {
+                setText(raw);
+                const hex = normalizeHex(raw);
+                const digits = raw.trim().replace("#", "").length;
+                // Four digits are skipped: `#rgba` is a step on the way to six, and
+                // would leave its alpha behind.
+                if (!hex || digits === 4) return;
+                if (digits === 8 && !opaque) onChange(hex);
+                else recolorTo(rgbOf(hex));
+              }}
+              onBlur={() => setText(null)}
+            />
+            <span aria-hidden>HEX</span>
+          </div>
+        )}
+        {mode === "rgb" &&
+          (["red", "green", "blue"] as const).map((name, i) => (
+            <Channel key={name} name={name} max={255} value={rgb[i]!} onChange={(n) => takeRgb(i, n)} />
+          ))}
+        {mode === "hsl" && (
+          <>
+            <Channel name="hue" max={360} value={hsl.h} onChange={(h) => takeHsl({ ...hsl, h })} />
+            <Channel name="saturation" max={100} value={hsl.s * 100} onChange={(s) => takeHsl({ ...hsl, s: s / 100 })} />
+            <Channel name="lightness" max={100} value={hsl.l * 100} onChange={(l) => takeHsl({ ...hsl, l: l / 100 })} />
+          </>
+        )}
+        {!opaque && <Channel name="opacity" max={100} value={opacity} onChange={setOpacity} />}
+        <button
+          type="button"
+          className="app-color-pick app-color-mode"
+          aria-label={t("colorpick.switch_input", { mode: mode.toUpperCase() })}
+          title={t("colorpick.switch_input", { mode: mode.toUpperCase() })}
+          onClick={() => {
+            setText(null);
+            nextMode();
+          }}
+        >
+          <AppIcon icon={ChevronsUpDown} size="body" />
+        </button>
       </div>
     </div>
   );
@@ -166,8 +193,8 @@ function Channel({
   const shown = Math.round(value);
   return (
     <div className="app-color-channel">
-      <span aria-hidden>{INITIALS[name]}</span>
       <AppNumberField
+        align="center"
         value={shown}
         min={0}
         max={max}
@@ -179,6 +206,7 @@ function Channel({
           if (next !== shown) onChange(next);
         }}
       />
+      <span aria-hidden>{INITIALS[name]}</span>
     </div>
   );
 }

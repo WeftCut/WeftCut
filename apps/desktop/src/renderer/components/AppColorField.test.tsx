@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
@@ -24,6 +24,7 @@ const onCommit = vi.fn<AppColorFieldProps["onCommit"]>();
 const onPreview = vi.fn<NonNullable<AppColorFieldProps["onPreview"]>>();
 
 beforeEach(() => {
+  localStorage.clear();
   onCommit.mockReset();
   onPreview.mockReset();
   pickColor.mockReset().mockResolvedValue({ hex: "#00ff00", source: "composition" });
@@ -53,6 +54,9 @@ function Panel(props: Partial<AppColorFieldProps>) {
 
 const swatch = () => screen.getByRole("button", { name: "c" });
 const picker = () => screen.queryByRole("dialog");
+const switchInput = () => fireEvent.click(screen.getByRole("button", { name: "colorpick.switch_input" }));
+const boxes = () =>
+  screen.getAllByRole("textbox", { name: /^colorpick\./ }).map((box) => box.getAttribute("aria-label")!.slice(10));
 
 describe("AppColorField", () => {
   it("previews each colour while the picker stays open, and commits the last once", async () => {
@@ -169,9 +173,44 @@ describe("AppColorField", () => {
     expect(onPreview.mock.calls).toEqual([["#ffffff"], ["#00ff00"]]);
   });
 
+  it("steps through hex, RGB and HSL, and every picker opens with the last choice", () => {
+    const { unmount } = render(<><Panel /><AppColorField value="#123456" ariaLabel="other" onCommit={onCommit} /></>);
+    fireEvent.click(swatch());
+    expect(boxes()).toEqual(["hex", "opacity"]);
+    switchInput();
+    expect(boxes()).toEqual(["red", "green", "blue", "opacity"]);
+    switchInput();
+    expect(boxes()).toEqual(["hue", "saturation", "lightness", "opacity"]);
+    expect(onPreview).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(screen.getByRole("button", { name: "other" }), { button: 0, pointerType: "mouse" });
+    fireEvent.click(screen.getByRole("button", { name: "other" }));
+    expect(boxes()).toContain("hue");
+
+    // Outlives the window.
+    unmount();
+    render(<Panel />);
+    fireEvent.click(swatch());
+    expect(boxes()).toContain("hue");
+    switchInput();
+    expect(boxes()).toContain("hex");
+  });
+
+  it("follows a switch made in another picker or window", () => {
+    render(<Panel />);
+    fireEvent.click(swatch());
+    switchInput();
+    act(() => {
+      localStorage.clear();
+      window.dispatchEvent(new StorageEvent("storage"));
+    });
+    expect(boxes()).toContain("hex");
+  });
+
   it("takes RGB numbers, clamped to a byte", () => {
     render(<Panel />);
     fireEvent.click(swatch());
+    switchInput();
     fireEvent.change(screen.getByRole("textbox", { name: "colorpick.green" }), { target: { value: "128" } });
     expect(onPreview).toHaveBeenLastCalledWith("#408000");
     fireEvent.change(screen.getByRole("textbox", { name: "colorpick.blue" }), { target: { value: "999" } });
@@ -183,6 +222,8 @@ describe("AppColorField", () => {
     fireEvent.click(swatch());
     const type = (name: string, value: string) =>
       fireEvent.change(screen.getByRole("textbox", { name: `colorpick.${name}` }), { target: { value } });
+    switchInput();
+    switchInput();
     type("hue", "120");
     type("saturation", "100");
     type("lightness", "25");
@@ -206,8 +247,11 @@ describe("AppColorField", () => {
     it("keeps the alpha while the colour changes, through every digit of a typed hex", () => {
       render(<Panel value="#400000cc" />);
       fireEvent.click(swatch());
+      switchInput();
       typeInto("red", "255");
       expect(onPreview).toHaveBeenLastCalledWith("#ff0000cc");
+      switchInput();
+      switchInput();
       for (const text of ["#1", "#11", "#112", "#1122", "#11223", "#112233"]) typeInto("hex", text);
       expect(onPreview).toHaveBeenLastCalledWith("#112233cc");
     });
@@ -221,8 +265,12 @@ describe("AppColorField", () => {
     it("shows a colour picked over a fully transparent one, but not for a hue alone", () => {
       render(<Panel value="#00000000" />);
       fireEvent.click(swatch());
+      switchInput();
+      switchInput();
       typeInto("hue", "120");
       expect(onPreview).not.toHaveBeenCalled();
+      switchInput();
+      switchInput();
       typeInto("green", "255");
       expect(onPreview).toHaveBeenLastCalledWith("#00ff00");
     });

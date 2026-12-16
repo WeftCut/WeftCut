@@ -392,6 +392,7 @@
 /* A translucent colour lies over a checkerboard. The colour comes in as `color`;
  * an opaque one covers the pattern. */
 .app-color-swatch-fill,
+.app-color-dot,
 .app-color-opacity .app-slider-track {
   --color-from: currentColor;
   background:
@@ -481,26 +482,51 @@
   align-items: center;
   gap: calc(6 * var(--ui-px));
 }
+.app-color-bars {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: calc(10 * var(--ui-px));
+}
+.app-color-dot {
+  flex: none;
+  width: calc(26 * var(--ui-px));
+  height: calc(26 * var(--ui-px));
+  border-radius: 50%;
+}
+/* Each box over its letter, the mode switch level with the boxes. */
+.app-color-inputs {
+  align-items: flex-start;
+}
 .app-color-channel {
   display: flex;
   flex: 1 1 0;
+  flex-direction: column;
   align-items: center;
   gap: calc(4 * var(--ui-px));
   min-width: 0;
   font-size: var(--font-size-caption);
   color: var(--muted-foreground);
 }
-/* Beside the hex box the opacity takes one column's worth and the hex the rest. */
-.app-color-picker-row > .app-input {
-  flex: 1 1 0;
-  min-width: 0;
+/* As wide as three of the other boxes and the gaps between them. */
+.app-color-hex {
+  flex: 3 1 calc(12 * var(--ui-px));
 }
-.app-color-picker-row > .app-input ~ .app-color-channel {
-  flex: 0 0 calc(56 * var(--ui-px));
+.app-color-channel .app-input,
+.app-color-picker .app-color-mode {
+  box-sizing: border-box;
+  height: calc(26 * var(--ui-px));
+}
+.app-color-channel .app-input {
+  padding-inline: calc(4 * var(--ui-px));
+  text-align: center;
 }
 /* Three digits fill the box; arrow keys still step. */
 .app-color-channel .app-number-group .app-number-steppers {
   display: none;
+}
+.app-color-picker .app-color-mode {
+  border-color: transparent;
 }
 
 /* Swatch + eyedropper pairing (AppColorField withEyeDropper). */

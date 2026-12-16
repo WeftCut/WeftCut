@@ -1313,10 +1313,14 @@ Code: `renderer/search/`; commands from `renderer/commands/registry.ts` +
 ## Color field
 
 Every colour in a form is an `AppColorField` (`renderer/components/`): a swatch
-that opens the picker (`ColorPicker.tsx`: saturation × brightness area, hue,
-opacity, hex, RGB and HSL numbers, eyedropper) and, where it fits, an eyedropper beside it. It replaces
-`<input type="color">`, whose Chromium popup swallows the press that closes it
-and leaves focus on an input, where shortcuts stay off.
+that opens the picker (`ColorPicker.tsx`: saturation × brightness area,
+eyedropper, hue and opacity bars, and one row of hex, RGB or HSL boxes) and,
+where it fits, an eyedropper beside it. It replaces `<input type="color">`, whose
+Chromium popup swallows the press that closes it and leaves focus on an input,
+where shortcuts stay off.
+
+A button steps the boxes through hex, RGB and HSL. The choice is one for all
+pickers and stays in `localStorage` (`colorInputMode.ts`).
 
 **One edit, one commit.** While the picker is open the field holds a draft and
 reports it through `onPreview`; `onCommit` runs at most once, when it closes, so
