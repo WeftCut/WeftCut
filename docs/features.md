@@ -893,15 +893,14 @@ or shortcut, or use **Find by key** to see every assignment for a keypress.
 An action with no default key can still be assigned one. Occasional commands
 that live in the menus take no key and are not listed.
 
-Whether an action belongs to a panel follows from what the user does just
-before it. A clip to nudge, group or link was just clicked in the timeline, so
-those keys answer there. Delete, copy and paste also answer in the preview,
-where a dragged clip leaves the focus. Snapping is switched around a drag, so
-`S` toggles the magnet of the panel the drag happens in: clip snapping in the
-timeline, the picture's snapping in the preview. Everything that needs no such
-click works from any panel: cuts at the playhead, fitting a clip, view aids such
-as the safe areas, and zoom, where the timeline and the preview have keys of
-their own.
+Keys that edit the timeline's clips answer only while the timeline has focus:
+splitting and deleting at the playhead, delete, copy, paste, select all,
+grouping, links and the nudges. A key pressed in another panel never cuts or
+deletes clips. The two snapping toggles belong to their panels, so one key can
+serve both: clip snapping in the timeline, the picture's snapping in the
+preview. Everything else works from any panel: fitting a clip, view aids such as
+the safe areas, and zoom, where the timeline and the preview have keys of their
+own.
 
 Two commands may share a key only when their focus contexts are disjoint. A
 command active in both panels conflicts with either. Application and system

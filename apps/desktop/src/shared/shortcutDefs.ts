@@ -126,12 +126,12 @@ interface ActionDef {
   /// and open transient widgets — see `useShortcuts`. Reserve for bare
   /// single keys that read as global app commands.
   captureGlobal?: boolean;
-  /// The Panels whose focus arms the key (ADR 0041). The test is what the user
-  /// has to do first: an action on something they just clicked or dragged in a
-  /// Panel (a clip to nudge, a magnet during a drag) already has the focus
-  /// there, so a scope costs nothing and frees the key for other Panels. An
-  /// action that needs no such press (the playhead's cuts, view aids, zoom) is
-  /// global, because a scope would only demand an extra click.
+  /// The Panels whose focus arms the key (ADR 0041). Two kinds of action have
+  /// one: an edit of the timeline's clips, so that a key pressed in another
+  /// Panel never cuts or deletes them, and an action whose key another Panel
+  /// uses for its own counterpart (the two magnets). Everything else is global:
+  /// view aids and zoom need no press in a Panel first, and a scope would only
+  /// demand one.
   ///
   /// The gate is STRICT: a scoped action yields whenever the active focus
   /// region is not in its list, `null` (app chrome, a dialog, the startup
@@ -141,10 +141,6 @@ interface ActionDef {
 
 const TIMELINE: readonly PanelKind[] = ["timeline"];
 const PREVIEW: readonly PanelKind[] = ["preview"];
-/// A selected clip was clicked in the lanes or dragged in the picture, and the
-/// focus stays where that happened. In the Media Pool or the Marker Panel the
-/// same key would be read as meaning that Panel's own items.
-const CLIP_SELECTION: readonly PanelKind[] = ["preview", "timeline"];
 
 export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   save:            { defaultKeys: ["Mod+S"],               labelKey: "actions.save" },
@@ -177,19 +173,19 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   // a Select All reaching them would arm a Delete for clips that are off screen.
   selectAll:       { defaultKeys: ["Mod+A"],               labelKey: "actions.select_all",   fireWhenEditing: false, scope: TIMELINE },
   deselectAll:     { defaultKeys: ["Mod+Shift+A"],         labelKey: "actions.deselect_all", fireWhenEditing: false, scope: TIMELINE },
-  deleteSelected:  { defaultKeys: ["Delete", "Backspace"], labelKey: "actions.delete_selected", hintKey: "hints.delete_selected", fireWhenEditing: false, scope: CLIP_SELECTION },
+  deleteSelected:  { defaultKeys: ["Delete", "Backspace"], labelKey: "actions.delete_selected", hintKey: "hints.delete_selected", fireWhenEditing: false, scope: TIMELINE },
   // Delete that also CLOSES the span — Premiere's default chord, and bare
   // Delete stays the lift: Premiere, Resolve and CapCut all keep it that way,
   // and a new feature does not repurpose a key every existing user already
   // presses. Both spellings for `deleteSelected`'s reason — a full keyboard
   // sends `Delete`, a laptop's `Fn`-less one sends `Backspace`.
-  rippleDeleteSelected: { defaultKeys: ["Shift+Delete", "Shift+Backspace"], labelKey: "actions.ripple_delete_selected", hintKey: "hints.ripple_delete_selected", fireWhenEditing: false, scope: CLIP_SELECTION },
+  rippleDeleteSelected: { defaultKeys: ["Shift+Delete", "Shift+Backspace"], labelKey: "actions.ripple_delete_selected", hintKey: "hints.ripple_delete_selected", fireWhenEditing: false, scope: TIMELINE },
   // Clipboard actions belong to the timeline, not an active text editor. The
   // explicit false preserves native copy/paste inside inputs and text fields;
-  // `scope` is the coarser statement of the same idea — with the media pool
-  // focused, Ctrl+C is not "copy my timeline selection".
-  copySelected:    { defaultKeys: ["Mod+C"],               labelKey: "actions.copy_selected", hintKey: "hints.copy_selected", fireWhenEditing: false, scope: CLIP_SELECTION },
-  pasteAtPlayhead: { defaultKeys: ["Mod+V"],               labelKey: "actions.paste_at_playhead", hintKey: "hints.paste_at_playhead", fireWhenEditing: false, scope: CLIP_SELECTION },
+  // `scope` is the coarser statement of the same idea — with the preview or the
+  // media pool focused, Ctrl+C is not "copy my timeline selection".
+  copySelected:    { defaultKeys: ["Mod+C"],               labelKey: "actions.copy_selected", hintKey: "hints.copy_selected", fireWhenEditing: false, scope: TIMELINE },
+  pasteAtPlayhead: { defaultKeys: ["Mod+V"],               labelKey: "actions.paste_at_playhead", hintKey: "hints.paste_at_playhead", fireWhenEditing: false, scope: TIMELINE },
   // Cut at the playhead — the one edit that earns a chord outright, and the
   // Blade's keyboard half (the tool can only cut where the pointer is). `Mod+B`
   // rather than Premiere's `Mod+K` because `Mod+K` is the search palette here;
@@ -197,15 +193,16 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   // invention. `fireWhenEditing: false` for the copy/paste reason above and one
   // more: inside a text field the platform reads Ctrl+B as "bold", and a clip
   // silently splitting while a layer is being renamed is the worst version of
-  // this key. Global: the playhead it cuts at is one, whatever has the focus.
-  splitAtPlayhead: { defaultKeys: ["Mod+B"],               labelKey: "actions.split_at_playhead", fireWhenEditing: false },
+  // this key. `scope` matches `deleteSelected`: with another Panel focused,
+  // Ctrl+B is not an edit to the timeline.
+  splitAtPlayhead: { defaultKeys: ["Mod+B"],               labelKey: "actions.split_at_playhead", fireWhenEditing: false, scope: TIMELINE },
   // A split at the playhead plus a ripple delete of one side, for trimming a
   // rough cut by ear (docs/features.md#delete-start-or-end). `Q` / `W` are
   // Premiere's keys for the same edit, and bare letters for the tool keys'
   // reason: a cleanup pass presses them at most cuts. Bare keys stay dead in a
-  // text field; global for Split's reason.
-  deleteStartToPlayhead: { defaultKeys: ["Q"],             labelKey: "actions.delete_start_to_playhead" },
-  deleteEndFromPlayhead: { defaultKeys: ["W"],             labelKey: "actions.delete_end_from_playhead" },
+  // text field; `scope` matches Split's.
+  deleteStartToPlayhead: { defaultKeys: ["Q"],             labelKey: "actions.delete_start_to_playhead", scope: TIMELINE },
+  deleteEndFromPlayhead: { defaultKeys: ["W"],             labelKey: "actions.delete_end_from_playhead", scope: TIMELINE },
   importMedia:     { defaultKeys: ["Mod+I"],               labelKey: "actions.import_media" },
   export:          { defaultKeys: ["Mod+E"],               labelKey: "actions.export" },
   // Modal timeline tools, one key per tool (`toolStore.ts`): `V` arms
@@ -398,11 +395,10 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   editCrop: { defaultKeys: [], labelKey: "crop.edit", fireWhenEditing: false },
   toggleSafeAreaGuides: { defaultKeys: [], labelKey: "actions.toggle_safe_area_guides" },
   togglePreviewGrid: { defaultKeys: [], labelKey: "actions.toggle_preview_grid" },
-  togglePreviewSnap: { defaultKeys: ["S"], labelKey: "actions.toggle_preview_snap", scope: PREVIEW },
+  togglePreviewSnap: { defaultKeys: [], labelKey: "actions.toggle_preview_snap", scope: PREVIEW },
   centerHorizontally: { defaultKeys: [], labelKey: "actions.center_horizontally", fireWhenEditing: false },
   centerVertically: { defaultKeys: [], labelKey: "actions.center_vertically", fireWhenEditing: false },
-  // One key for both magnets: a drag puts the focus in the Panel it happens in.
-  toggleTailSnap: { defaultKeys: ["S"], labelKey: "actions.toggle_tail_snap", scope: TIMELINE },
+  toggleTailSnap: { defaultKeys: [], labelKey: "actions.toggle_tail_snap", scope: TIMELINE },
   toggleTacksShown: { defaultKeys: [], labelKey: "actions.toggle_tacks_shown" },
   toggleChangesShown: { defaultKeys: [], labelKey: "actions.toggle_changes_shown" },
   addTack: { defaultKeys: [], labelKey: "actions.add_tack", fireWhenEditing: false },

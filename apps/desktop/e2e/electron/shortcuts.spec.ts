@@ -19,7 +19,7 @@ test('keyboard settings allow disjoint contexts only and find every owner of a c
     }
     for (const id of ['toggleTailSnap', 'togglePreviewSnap']) {
       await add(id, 'F3')
-      await expect(row(id).locator('.keybindings-chip-label')).toHaveText(['S', 'F3'])
+      await expect(row(id).locator('.keybindings-chip-label')).toHaveText('F3')
     }
     for (const id of ['previewZoomOut', 'editCrop', 'createCheckpoint', 'stopScreenRecording']) {
       await add(id, 'F3')
@@ -34,7 +34,7 @@ test('keyboard settings allow disjoint contexts only and find every owner of a c
     await expect(panel.locator('[data-action]')).toHaveCount(2)
     await expect(row('toggleTailSnap')).toBeVisible()
     await expect(row('togglePreviewSnap')).toBeVisible()
-    expect(await invokeCmd(page, 'keybindings_get')).toEqual({ toggleTailSnap: ['S', 'F3'], togglePreviewSnap: ['S', 'F3'] })
+    expect(await invokeCmd(page, 'keybindings_get')).toEqual({ toggleTailSnap: ['F3'], togglePreviewSnap: ['F3'] })
     await page.screenshot({ path: info.outputPath('owners.png'), animations: 'disabled' })
   } finally { await app.close() }
 })
@@ -189,6 +189,9 @@ test('one key switches owners as Chromium focus moves between preview and timeli
   const { app, page } = await launchApp()
   try {
     await page.waitForSelector('.startup-titlebar')
+    for (const action of ['togglePreviewSnap', 'toggleTailSnap']) {
+      await invokeCmd(page, 'keybindings_set', { action, keys: ['F3'] })
+    }
     await newProject(page, {
       parentFolder: tmpDir('weftcut-regions-'), name: 'Regions',
       canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 },
@@ -201,7 +204,7 @@ test('one key switches owners as Chromium focus moves between preview and timeli
       const region = page.locator(`[data-focus-region="${panel}"]`).first()
       await region.focus()
       await expect(region).toBeFocused()
-      await page.keyboard.press('s')
+      await page.keyboard.press('F3')
     }
     const { picture, clips } = await state()
     await press('preview')
@@ -238,10 +241,11 @@ test('a focused Attribute field does not stand between the user and a general co
     await page.keyboard.press('F6')
     await expect.poll(guides).toBe(!before)
 
-    // The clip keys wait for the field, then work without a click on the timeline.
-    await page.keyboard.press(mod + '+B')
+    // A cut belongs to the timeline, so leaving the field is not enough.
     await page.keyboard.press('Escape')
     await expect(attribute).toBeFocused()
+    await page.keyboard.press(mod + '+B')
+    await page.locator('[data-focus-region="timeline"]').first().focus()
     await expect(clips).toHaveCount(1)
     await page.keyboard.press(mod + '+B')
     await expect(clips).toHaveCount(2)

@@ -8,6 +8,7 @@ import {
   type OverrideMap,
 } from "./useShortcuts";
 import { usePickSessionStore } from "../colorpick/pickColor";
+import { ACTION_DEFS } from "./defs";
 import { parseBinding } from "./match";
 import { setActiveRegion } from "../focus/focusRegionStore";
 
@@ -292,27 +293,29 @@ describe("useShortcuts — NLE-style global accelerators", () => {
   //
   // The rule lives with the scope gate in `useShortcuts.ts`.
 
-  it("deletes the selected clips from the lanes and the picture, never from a Panel with items of its own", () => {
-    const deleteSelected = vi.fn();
-    render(<Harness handlers={{ deleteSelected }} />);
+  it("cuts, deletes and copies clips only while the timeline has focus", () => {
+    const run = vi.fn();
+    const ids = ["splitAtPlayhead", "deleteStartToPlayhead", "deleteEndFromPlayhead",
+      "deleteSelected", "rippleDeleteSelected", "copySelected", "pasteAtPlayhead"] as const;
+    render(<Harness handlers={Object.fromEntries(ids.map((id) => [id, () => run(id)]))} />);
+    const pressAll = () => ids.map((id) =>
+      dispatchBinding(document.body, ACTION_DEFS[id].defaultKeys[0]!).defaultPrevented);
 
-    for (const region of ["media", "marker", "attribute", null] as const) {
+    for (const region of ["preview", "media", "attribute", null] as const) {
       setActiveRegion(region);
-      expect(dispatchKey(document.body, "Delete").defaultPrevented, String(region)).toBe(false);
+      expect(pressAll(), String(region)).toEqual(ids.map(() => false));
     }
-    expect(deleteSelected).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
     setActiveRegion("timeline");
-    dispatchKey(document.body, "Delete");
-    setActiveRegion("preview");
-    dispatchKey(document.body, "Delete");
-    expect(deleteSelected).toHaveBeenCalledTimes(2);
+    pressAll();
+    expect(run.mock.calls.flat()).toEqual([...ids]);
   });
 
   it("switches a view aid on from inside an Attribute field, but only with a key that types nothing", () => {
     const toggleSafeAreaGuides = vi.fn();
-    const splitAtPlayhead = vi.fn();
-    render(<Harness handlers={{ toggleSafeAreaGuides, splitAtPlayhead }}
-      overrides={{ toggleSafeAreaGuides: ["F6", "Mod+Alt+G", "G"] }} />);
+    const fitLayerToFrame = vi.fn();
+    render(<Harness handlers={{ toggleSafeAreaGuides, fitLayerToFrame }}
+      overrides={{ toggleSafeAreaGuides: ["F6", "Mod+Alt+G", "G"], fitLayerToFrame: ["F7"] }} />);
     setActiveRegion("attribute");
     const field = document.body.appendChild(document.createElement("input"));
 
@@ -323,10 +326,10 @@ describe("useShortcuts — NLE-style global accelerators", () => {
     expect(toggleSafeAreaGuides).toHaveBeenCalledTimes(2);
 
     // An edit waits until the value being typed is done with.
-    expect(dispatchBinding(field, "Mod+B").defaultPrevented).toBe(false);
+    expect(dispatchBinding(field, "F7").defaultPrevented).toBe(false);
     field.remove();
-    dispatchBinding(document.body, "Mod+B");
-    expect(splitAtPlayhead).toHaveBeenCalledOnce();
+    dispatchBinding(document.body, "F7");
+    expect(fitLayerToFrame).toHaveBeenCalledOnce();
   });
 
   it("keeps unscoped actions alive in every region", () => {

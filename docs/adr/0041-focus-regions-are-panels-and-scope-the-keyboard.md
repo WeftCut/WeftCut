@@ -47,18 +47,19 @@ keystroke).
   region is not listed, `null` included. `activeRegion` is the last `focusin`
   region and does not reset on `focusout`; `null` means focus left every Panel.
   Unscoped = global.
-- **The user's own preceding action decides the scope.** Where an action needs a
-  press in a Panel first, the focus is already there, so a scope costs nothing
-  and lets another Panel use the key: nudges, grouping, links and select all
-  (timeline), delete/copy/paste (`CLIP_SELECTION`: timeline and preview, since a
-  clip can also be dragged in the picture), and the two magnets, which share
-  `S`. Where it needs no press, a scope would only demand an extra click, so the
-  action is global: playhead cuts, fitting, crop, view aids, and zoom.
+- **Edits of the timeline's clips are scoped to the timeline** (`TIMELINE`):
+  cuts at the playhead, delete, copy, paste, select all, grouping, links and
+  nudges. Clips are selected there, so the focus is usually there already, and a
+  key pressed in another Panel never cuts or deletes them. A wider scope was
+  tried (playhead cuts global, delete/copy/paste in the preview too) and dropped.
+- **A scope also lets two Panels share a key** for counterparts, as the two
+  magnets can. Any other action is global, since a scope would only demand an
+  extra click: fitting, crop, view aids, and zoom.
 - **Zoom and fit have separate keys for the timeline and the preview.** One key
   switched by focus was tried: nothing the user does before zooming puts the
   focus on the view they mean, and both views are worth reaching at once.
-- **The focused Panel is not marked.** With scopes following the preceding
-  press, the user does not have to know which Panel has the focus.
+- **The focused Panel is not marked.** The press that selects a clip also puts
+  the focus in the timeline, so the user does not have to track it.
 - **The agent view runs an allow-list** (`commands/agentView.ts`). It shows no
   timeline, and a global edit would change clips the user cannot see.
 - A chord can serve several commands only when the commands have disjoint
@@ -84,7 +85,7 @@ keystroke).
 - Tests rendering a Panel component in isolation must declare the region before
   driving a scoped shortcut; a lenient gate would be untestable there.
 - Delete with the Attribute/Effect panel focused does nothing (Premiere/Resolve
-  are strict too); widening `CLIP_SELECTION` is a one-line change.
+  are strict too); widening `TIMELINE` on the delete actions is a one-line change.
 - Dockview's `activePanel` (tab activation) and `activeRegion` (keyboard owner)
   stay independent; coupling them would let a tab click steal a field mid-edit.
 - Dragging a native scrollbar releases (and commits) a field; wheel does not.
