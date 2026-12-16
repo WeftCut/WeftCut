@@ -31,7 +31,7 @@ pub fn needed(project: &Project) -> bool {
     let any_solo = super::mix::any_role_solo(project.audio_roles.values());
     let is_retimed = |t: &TimingFields| t.rate() != 1.0 || t.source_phase.is_some();
     project.compositions.values().any(|c| {
-        c.tracks.iter().filter(|t| t.enabled).any(|t| {
+        super::mix::audio_tracks(c).any(|t| {
             t.layers
                 .iter()
                 .filter(|l| l.enabled)
@@ -206,7 +206,7 @@ fn composition<'a>(
             .composition(&id)
             .context("audio composition missing")?;
         let mut roles: HashMap<AudioRole, Vec<MixLayer>> = HashMap::new();
-        for track in comp.tracks.iter().filter(|t| t.enabled) {
+        for track in super::mix::audio_tracks(comp) {
             for layer in track.layers.iter().filter(|l| l.enabled) {
                 let duration = layer.t_end_us - layer.t_start_us;
                 match &layer.params {

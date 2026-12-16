@@ -137,15 +137,9 @@ export function layerView(layer: Layer): unknown {
   return localKeyTimes({ layer_id: id, ...rest, effects: effects.map(({ id: effect_id, ...e }) => ({ effect_id, ...e })) })
 }
 
-/** `project://tracks`: every track with its flags and its layers as envelopes.
- *
- *  `muted` / `solo` are stored on a track but nothing mixes by them — the mix
- *  gates by ROLE (`set_role_flags`; `audio/mix.rs` and the renderer's
- *  `roleGate.ts` read roles only). A read that advertised them would advertise
- *  a control with no MCP writer and no effect, so they stay off the wire until
- *  the mix reads them. */
+/** `project://tracks`: every track with its flags and its layers as envelopes. */
 export function trackEnvelopes(c: Composition): Array<Record<string, unknown>> {
-  return c.tracks.map(({ id, layers, muted: _muted, solo: _solo, ...track }) => ({ track_id: id, ...track, layers: layers.map((l) => layerEnvelope(l, c)) }))
+  return c.tracks.map(({ id, layers, ...track }) => ({ track_id: id, ...track, layers: layers.map((l) => layerEnvelope(l, c)) }))
 }
 
 /** A composition's markers, links and transitions as the wire shows them:

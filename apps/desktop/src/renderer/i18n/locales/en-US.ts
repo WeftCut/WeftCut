@@ -1321,6 +1321,10 @@ const enUS = {
     empty_ab_roll:
       "No A/B-roll content here. Drop a clip on $t(tracks.roles.a-roll) or $t(tracks.roles.b-roll), or press {{key}} to switch to All Tracks.",
     resize_track_hint: "Drag to resize this track",
+    track_mute_hint: "Mute audio on {{name}} (affects export)",
+    track_silenced_hint: "{{name}} is silent because another track is soloed. Click to mute it independently.",
+    track_solo_hint: "Solo audio on {{name}} (affects export). {{mod}}-click to solo only this track.",
+    track_restore_hint: "Restore this track's output (affects export)",
     track_eye_hint: "Hide this track's output (affects export)",
     track_lock_hint: "Lock this track against edits",
     drop_collision: "Overlaps existing media",
@@ -2201,6 +2205,12 @@ const enUS = {
     "invalid": "Check export settings: {{reason}}"
 },
   export_dialog: {
+    solo_tracks_one: "{{count}} track is soloed.",
+    solo_tracks_other: "{{count}} tracks are soloed.",
+    solo_roles_one: "{{count}} audio role is soloed.",
+    solo_roles_other: "{{count}} audio roles are soloed.",
+    solo_warning: "Audio silenced by Solo will be excluded from the export.",
+    clear_solos: "Clear all solos",
     file_exists: "A file with this name exists",
     use_available_name: "Use “{{name}}”",
     path_check_failed: "Could not check whether a file with this name exists.",

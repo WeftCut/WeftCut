@@ -20,7 +20,7 @@ History lives in `apps/desktop/src/main/state/history.ts`; per-op routing in
 |---|---|
 | layer, track, marker, transition, link and Group edits; `rename_track`; `set_role_gain` | yes |
 | `move_layers_to_new_track` | yes — **one** entry: the new track, every moved layer and every source track it emptied |
-| `update_track_flags` (eye / M / S / lock), `update_role_flags` | no — undo never flips a track or role control |
+| `update_track_flags` (eye / M / S / lock), `update_role_flags`, `clear_audio_solos` | no — undo never flips a track or role control |
 | `add_media_item`, `set_media_workspace_paths`, `set_media_derivatives`, `set_media_hash` | no |
 | `remove_media` with no referencing layers | no — mirror of an import |
 | `remove_media { force: true }` with referencing layers | yes — the cascade is `delete_layers`' delete |
@@ -53,6 +53,18 @@ fails with `HistoryLocked`; edits still record, and checkpoint create/delete is
 not gated. The lock is released by the session ending (`end_agent_session`, a
 takeover, its connection disconnecting, the panel's End), the Agent panel's
 Unlock, or a project swap.
+
+## Track audio
+
+Use **M** to silence a track while keeping its picture and clips editable.
+Click **S** on one or more tracks to hear them together. Ctrl-click **S**
+(Command-click on macOS) to solo only that track in its timeline. Click
+the last active **S** again to return to the mix. Explicit mutes stay in
+effect, as do the Role Mixer controls.
+
+Audio exports follow the same mix. The export dialog shows a warning
+when Solo is active. **Clear all solos** clears track and role solos
+throughout the project and preserves mutes.
 
 ## Timeline selection
 

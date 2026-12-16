@@ -189,7 +189,7 @@ export class PreviewAudioEngine {
     } else {
       if (this.stemSignature) { this.stemAbort.abort(); this.stemSignature = ''; this.stems = null; this.stemPending = null; this.stemError = null; }
     }
-    if (!retimed && this.summary && this.targetId) forEachLayer(this.summary, this.targetId, (placed) => {
+    if (!retimed && this.summary && this.targetId) forEachLayer(this.summary, this.targetId, { audioOnly: true, leaf: (placed) => {
       const { layer } = placed;
       if (layer.params.kind !== "Audio" || layer.params.mute || !roleAudible(layer.params.role, roles, solo)) return;
       const key = instanceKey(placed.path, layer.id);
@@ -225,7 +225,7 @@ export class PreviewAudioEngine {
       if (mixer && previous?.signature !== signature) mixer.updateView(view, placed.tStartUs, placed.tEndUs, gain, crossfades);
       next.set(key, { key, layerId: layer.id, view, crossfades, startUs: placed.tStartUs,
         endUs: placed.tEndUs, gain, signature, url, mixer });
-    });
+    } });
     for (const [key, entry] of this.entries) if (!next.has(key)) {
       changed = true;
       entry.mixer?.dispose();

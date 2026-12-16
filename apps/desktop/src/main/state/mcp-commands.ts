@@ -1766,17 +1766,16 @@ export const MCP_TOOL_DEFS: ReadonlyArray<McpToolDef> = [
     description: "Move a track to a different z-order position, one recorded edit; 0 is the bottom of the stack, and the position must be below the track count (`TrackPositionOutOfRange`). Refuses a reserved A roll / B roll track (`TrackReserved`; they keep their place), a locked track (`TrackLocked`) and a track holding a locked layer (`LayerLocked`). One layer's drawing order: restack_layer.",
     inputSchema: { type: 'object', properties: { track_id: TRACK_ID_SCHEMA, new_position: { type: 'integer', description: 'Target index in the stack; 0 is the bottom.' } }, required: ['new_position', 'track_id'] },
     parseArgs: (a) => ({ op: 'move_track', args: { track: parseUuid(a.track_id, 'track_id'), new_position: parseIntNum(a.new_position, 'new_position') } }) },
-  // Two flags of four: `Track` also stores muted/solo, and they are omitted on
-  // purpose — the mix folds by ROLE (ADR 0023), so nothing reads a track's, and
-  // advertising them would be advertising a write that changes nothing.
   { name: 'set_track_flags', exec: 'table', annotations: ANN_SET,
-    description: "Set a track's `enabled` and/or `locked` flag; omit (or null) one to leave it alone, and name at least one. `locked` is what every `TrackLocked` refusal points at — a locked track rejects edits to its layers, and clearing it here is the fix. `enabled` is the track's output in preview and export; its layers stay put. A layer's own `locked` is separate (`set_layer_flags`), and an edit needs both clear. Mute/solo live on roles: `set_role_flags`. Unrecorded.",
-    inputSchema: { type: 'object', properties: { track_id: TRACK_ID_SCHEMA, enabled: { type: 'boolean', description: "The track's output, preview and export alike. Omitted leaves it alone." }, locked: { type: 'boolean', description: 'Whether the track refuses edits to its layers. Omitted leaves it alone.' } }, required: ['track_id'] },
+    description: "Set one or more track flags. Omitted or null flags stay unchanged. A locked track refuses layer edits (TrackLocked). Unlock both track and layer (set_layer_flags) before editing. Enabled controls picture and audio. Muted and solo affect only sound in preview and export, including Groups. Solo is additive within a composition. Mute wins and role gates (set_role_flags) also apply. Unrecorded.",
+    inputSchema: { type: 'object', properties: { track_id: TRACK_ID_SCHEMA, enabled: { type: 'boolean', description: "The track's output, preview and export alike. Omitted leaves it alone." }, locked: { type: 'boolean', description: 'Whether the track refuses edits to its layers. Omitted leaves it alone.' }, muted: { type: 'boolean', description: 'Silence audio on this track.' }, solo: { type: 'boolean', description: 'Listen to this track and other soloed tracks in its composition.' } }, required: ['track_id'] },
     parseArgs: (a) => {
       const enabled = parseBoolTriState(a.enabled, 'enabled')
       const locked = parseBoolTriState(a.locked, 'locked')
-      if (enabled === null && locked === null) throw new McpArgError('set_track_flags needs at least one of `enabled` / `locked`; a call that names no flag would report success having changed nothing')
-      return { op: 'update_track_flags', args: { track: parseUuid(a.track_id, 'track_id'), patch: { enabled, locked } } }
+      const muted = parseBoolTriState(a.muted, 'muted')
+      const solo = parseBoolTriState(a.solo, 'solo')
+      if (enabled === null && locked === null && muted === null && solo === null) throw new McpArgError('set_track_flags needs at least one of `enabled` / `locked` / `muted` / `solo`')
+      return { op: 'update_track_flags', args: { track: parseUuid(a.track_id, 'track_id'), patch: { enabled, locked, muted, solo } } }
     } },
   // ── table-exec: layers ───────────────────────────────────────────────────
   // The one copy tool. `t_start_us` and `delta_us` are the two ways to say

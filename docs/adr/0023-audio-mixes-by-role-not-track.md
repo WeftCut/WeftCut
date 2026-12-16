@@ -2,46 +2,37 @@
 status: accepted
 ---
 
-# Audio mixes by role, not by track
+# Audio roles mix across tracks and track controls isolate sound within a composition
 
-Date: 2026-06-17
+Date: 2026-12-16
 
 ## Context
 
-Tracks are kind-agnostic and a combined row holds a camera's picture and its
-dialogue together. Per-track Mute/Solo (Premiere's control model) only ever
-gated audio, yet sat on rows that read as video, so on a combined row a user
-could not tell what M/S acted on. Per-track controls also cannot express the
-operations editors reach for — "duck all dialogue", "solo the music" — which
-cut across tracks. A Premiere-style separate audio track stack would double
-the lane count (a 2-camera interview: 2 rows → 4) and undo the kind-agnostic
-track model.
+Two microphones on different tracks can share the Dialogue role. Editors
+need to listen to either microphone in isolation and adjust all dialogue
+together. A track can also hold a camera's picture and sound together.
+Disabling that track cuts the picture and prevents direct clip editing.
 
 ## Decision
 
-- Each Audio layer carries an `AudioRole` (Dialogue — default — Music, SFX,
-  Voiceover). `Project.audio_roles` holds one `RoleMixSettings { gain_db,
-  muted, solo }` per role; an absent entry is unity, unmuted, unsoloed. A role
-  is the mix bus; the Role Mixer owns M/S/gain.
-- The bus is realized by **folding**: role gain multiplies into each member
-  layer's gain envelope; role mute and the solo set (mute wins over solo)
-  filter which layers are mixed. No per-role summing stage or DSP exists.
-- `Track.muted` / `Track.solo` are not audio gates. They still serialize and
-  accept patches (back-compat); `Track.enabled` (picture and audio) is the only
-  whole-track gate.
-- Role gain is a recorded edit (`set_role_gain`); role mute/solo
-  (`update_role_flags`) are unrecorded, applied to every history snapshot, so
-  undo never flips a mixer toggle.
+- The track header offers audio Mute and Solo for Audio and Group clips.
+  They affect only sound. The eye controls the entire track's output.
+- Solo selects a set of sibling tracks in one composition. A Group passes
+  its own mix through the track holding the Group clip. An inactive track
+  or a track with no Audio or Group clips cannot silence its siblings.
+- Each Audio layer has one role (Dialogue by default, Music, SFX or
+  Voiceover). Role mute, solo and gain apply project-wide. An absent role
+  entry means unity, unmuted and unsoloed.
+- Both track and role gates must pass. Mute wins at either level. Role gain
+  multiplies into the member layer's gain envelope.
+- Preview and export share this selection. The export dialog shows active
+  solos and offers to clear all track and role solos together.
 
 ## Consequences
 
-- The track header has only eye and lock.
-- Export planner and preview gate share one role predicate (`role_audible` in
-  the eval leaf) and one gain fold, under a cross-language golden.
-- A real processing bus (`RoleMixSettings.effects`) would need role gain moved
-  off the layer envelopes, a per-role summing stage in export, and non-skip
-  gating for effect tails; none exists.
-
-Rejected: per-clip-only gain (no handle for a category); separate audio track
-stack with bus assignment (doubles lanes); audio-only M/S shown on rows that
-carry audio (still per-row, still no cross-track grouping).
+- Mute and solo are saved controls outside undo history. Role gain is a
+  recorded edit. Solo leaves all explicit mutes intact.
+- Opening a project honors its saved track flags, including flags written
+  by a tool. Builds that ignore these flags can play a different mix.
+- Role processing with effect tails would require a summing stage and
+  separate handling of tails. The current role gain fold needs neither.

@@ -13,14 +13,10 @@ pub struct Track {
     pub label: Option<String>,
     pub enabled: bool,
     pub locked: bool,
-    /// Track-level audio mute. Not an audio gate: no mixer reads it (audio
-    /// mute/solo is per mixing role, ADR 0023). It still round-trips and
-    /// takes the unrecorded `update_track_flags` patch for back-compat.
-    /// Defaults to `false` for `.vproj` files written before the field existed.
+    /// Audio only, including sound from Groups on this track.
     #[serde(default)]
     pub muted: bool,
-    /// Track-level solo. Like `muted`, not an audio gate (ADR 0023). Same
-    /// unrecorded patch path and back-compat default as `muted`.
+    /// Solo applies among sibling tracks. Mute wins.
     #[serde(default)]
     pub solo: bool,
     /// Whether the user (or an agent) is allowed to delete this track. The

@@ -33,6 +33,7 @@ import {
 import { chainSignature } from './signature'
 import type { FxWindow } from './exportWindow'
 import { cachedOk, conformCachedOk, touchDue, touchIfStale, type AudioFxFs, type FxCacheLayout } from './fxPaths'
+import { activeTrackSolo, trackAudioEnabled } from '../../shared/trackAudio'
 import { eachLayer } from '../state/model'
 import type { ActorHandle, ChangeEvent, DiffHint } from '../state/actor'
 import type { Layer, MediaItem, Project } from '../state/model'
@@ -97,7 +98,7 @@ export interface AudioFxBaker {
   layerAudioSources(project: Project, window?: FxWindow | null): Record<string, string>
   /** The export gate: flushes the debounce and reports what the mix is still
    *  waiting on and what will never land. */
-  ensureExportAudioFx(window?: FxWindow | null): Promise<EnsureExportAudioFxResult>
+  ensureExportAudioFx(window?: FxWindow | null, mix?: Project): Promise<EnsureExportAudioFxResult>
   /** Peaks path behind an `fx:` waveform key, or null (which the caller turns
    *  into the same `not_ready` a missing waveform answers). */
   resolveWaveformKey(key: string): string | null
@@ -632,12 +633,30 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
   /// placement that maps them. Over-including costs an extra bake wait, while
   /// omitting one would export audio the user never heard (spec Decision 9).
   function* audioLayersInWindow(project: Project, window: FxWindow | null): Iterable<Layer> {
-    for (const { composition, layer } of eachLayer(project)) {
-      if (layer.params.kind !== 'Audio') continue
-      if (window !== null && composition.id === project.root_id) {
-        if (layer.t_end_us <= window.start_us || layer.t_start_us >= window.end_us) continue
+    const roles = project.audio_roles
+    const roleSolo = Object.values(roles).some(r => r.solo)
+    const pending = [project.root_id]
+    const visited = new Set<string>()
+    while (pending.length) {
+      const id = pending.pop()!
+      if (visited.has(id)) continue
+      visited.add(id)
+      const comp = project.compositions[id]
+      if (!comp) continue
+      const solo = comp.tracks.some(activeTrackSolo)
+      for (const track of comp.tracks) {
+        if (!trackAudioEnabled(track, solo)) continue
+        for (const layer of track.layers) {
+          if (!layer.enabled) continue
+          if (window && id === project.root_id &&
+              (layer.t_end_us <= window.start_us || layer.t_start_us >= window.end_us)) continue
+          const params = layer.params
+          if (params.kind === 'CompositionRef') pending.push(params.composition)
+          if (params.kind !== 'Audio' || params.mute) continue
+          const role = roles[params.role]
+          if (!role?.muted && (!roleSolo || role?.solo)) yield layer
+        }
       }
-      yield layer
     }
   }
 
@@ -702,12 +721,12 @@ export function createAudioFxBaker(deps: AudioFxBakerDeps): AudioFxBaker {
       return out
     },
 
-    async ensureExportAudioFx(window) {
+    async ensureExportAudioFx(window, mix) {
       if (!active) throw new Error('audio fx workspace is inactive')
       const startedIn = generation
       const project = actor.snapshot()
       recomputeAll(project)
-      const layers = [...audioLayersInWindow(project, window ?? null)]
+      const layers = [...audioLayersInWindow(mix ?? project, window ?? null)]
         .filter((layer) => entries.get(layer.id)?.desired != null)
       await Promise.all(layers.map((layer) => flushSettle(layer.id)))
       if (!active || startedIn !== generation) throw new Error('audio fx workspace changed during export readiness')

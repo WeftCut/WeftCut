@@ -1,3 +1,4 @@
+import { activeTrackSolo, trackAudioEnabled } from '../shared/trackAudio';
 import { applyExportPreset, exportPresetLibrary, initialExportSettings, type ExportPreset, type ExportPresetPreferences } from '../shared/export-presets';
 import type { ExportSettings } from '../shared/exportSettings';
 import fs from 'node:fs/promises';
@@ -126,16 +127,19 @@ function exportQueued(value: unknown): NonNullable<ExportJob['queued']> {
 function forEachExportedLayer(p: Pick<Project, 'compositions' | 'root_id'>, range: { startUs: number; endUs: number }, visit: (layer: Layer) => void): void {
   // Validation refuses a reference cycle, so the walk ends; a Group placed twice
   // is entered once per placement, each through its own window.
-  const walk = (compositionId: string, clock: CompositionClock, windowStartUs: number, windowEndUs: number) => {
-    for (const track of p.compositions[compositionId]?.tracks ?? []) {
+  const walk = (compositionId: string, clock: CompositionClock, windowStartUs: number, windowEndUs: number, parentAudio = true) => {
+    const tracks = p.compositions[compositionId]?.tracks ?? [];
+    const solo = tracks.some(activeTrackSolo);
+    for (const track of tracks) {
       if (!track.enabled) continue;
+      const audio = parentAudio && trackAudioEnabled(track, solo);
       for (const layer of track.layers) {
         if (!layer.enabled) continue;
         const startUs = Math.max(rootAt(clock, layer.t_start_us), windowStartUs);
         const endUs = Math.min(rootAt(clock, layer.t_end_us), windowEndUs);
         if (startUs >= endUs || endUs <= range.startUs || startUs >= range.endUs) continue;
-        if (layer.params.kind === 'CompositionRef') walk(layer.params.composition, enterClock(clock, layer), startUs, endUs);
-        else visit(layer);
+        if (layer.params.kind === 'CompositionRef') walk(layer.params.composition, enterClock(clock, layer), startUs, endUs, audio);
+        else if (audio || layer.params.kind !== 'Audio') visit(layer);
       }
     }
   };
