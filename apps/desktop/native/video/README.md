@@ -1,0 +1,58 @@
+# Native playback video
+
+The desktop preview still uses Pixi. The Rust producer is opt-in through
+`weftcut-native-decode/native-video` on Windows. It uses D3D11VA, the existing
+NV12 conversion, a D3D11On12 bridge and wgpu on the decoder's DX12 adapter.
+Only the decode component links FFmpeg. The snapshot planner builds on its
+own, with no GPU or Electron dependencies.
+
+## Calling the producer
+
+1. Project a validated root composition with `Snapshot::from_project`.
+   The host resolves trusted media IDs. Use metadata for the actual decode
+   source. A host supplying a proxy also supplies the original dimensions
+   as `preview_extent` on that in-memory media entry.
+2. Share the same `Arc<Snapshot>` with a `Session` and a `Renderer`.
+   Reserve `snapshot.demand()` before opening. The host grants workers,
+   peak simultaneous cursors, source pixels and resident RGBA bytes. Codec
+   surfaces, conversion scratch, readback and viewer copies need separate
+   accounting. A single worker can own several independent cursors.
+3. Render a request from `poll`, or call `inspect` with a separate renderer.
+   Pass a cancellation predicate that stays true after invalidation.
+   Composition times round to the nearest frame. Source PTS truncate after
+   subtracting the stream origin, matching the existing decoder.
+4. A picture borrows a single reusable GPU output. Complete the copy to
+   the host's frame slot before the next render, then use `Session::finish`
+   and `can_present` to reject late results. Abandon failed or cancelled
+   writes and release viewer leases after the reader completes. Reopen on
+   snapshot replacement. The renderer never advances transport.
+5. During idle time the host may `prepare` one future source replacement
+   with a separate grant. Call `promote` at the cut. It may wait for an
+   unfinished decode. Cancel on a discontinuity and retain the grant until
+   the job drops. A denied loan leaves ordinary rendering available.
+
+This path covers static, normal-blend, unit-speed 8-bit SDR video in a
+BT.709 composition. Empty intervals clear to transparent. Opacity is
+floored to an 8-bit value for Pixi parity. Revisit that quantization when
+switching the reference renderer. Unsupported visible layers, effects,
+transitions and HDR reject the snapshot. The host must retain its fallback.
+
+## Replay on Windows
+
+From `apps/desktop`, use the [decode test environment](../../../../docs/agents/testing.md#hardware-run-before-a-release)
+with the bundled LGPL libraries. Pass a trusted project with local media,
+a new output filename (or `-` to skip readback) and integer microseconds.
+
+```sh
+cargo run --locked --release --manifest-path native/decode/Cargo.toml \
+  --features test-noop,native-video --example render_video -- \
+  example.wcpr last.rgba 0 16667 33333
+```
+
+Each JSON line reports composition time, render duration in microseconds,
+and the layer ID, requested source time and selected PTS for every input.
+The last picture can be saved as tightly packed premultiplied RGBA8.
+Timing includes decoding, import, composition and GPU completion. It
+excludes renderer startup, CPU readback, host transfer and display. The
+example grants two workers and two cursors. It runs independently of the
+desktop resource governor.

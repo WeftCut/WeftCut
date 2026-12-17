@@ -78,3 +78,7 @@ native-video = [
 # active preserves those impls while napi/noop still fixes the linker symbols.
 # See docs/notes/napi-rs-multiplatform-testing.md.
 test-noop = ["napi/noop"]
+
+[[example]]
+name = "render_video"
+required-features = ["native-video"]
