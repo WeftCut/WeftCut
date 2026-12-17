@@ -307,6 +307,43 @@ pub(crate) struct EncoderPlan {
     pub selection: Option<Selection>,
 }
 
+/// Tags the frames bt709/limited (raw frames carry no colour metadata) so every
+/// encoder family writes the full colour 4-tuple.
+const COLOR_TAG_FILTER: &str =
+    "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv";
+
+/// The render node hardware decode opens too (`jobs::hwaccel`).
+const VAAPI_DEVICE: &str = "/dev/dri/renderD128";
+
+impl EncoderPlan {
+    /// Global arguments that must come before the first `-i`.
+    pub(crate) fn device_args(&self) -> &'static [&'static str] {
+        if self.is_vaapi() {
+            &["-vaapi_device", VAAPI_DEVICE]
+        } else {
+            &[]
+        }
+    }
+
+    /// The `-vf` chain for software frames entering this plan's encoder. VAAPI
+    /// encoders take only hardware surfaces: without the upload FFmpeg cannot
+    /// negotiate a format and the probe rejects every VAAPI adapter.
+    pub(crate) fn video_filter(&self) -> String {
+        if !self.is_vaapi() {
+            return COLOR_TAG_FILTER.to_owned();
+        }
+        let sw_format = match self.bit_depth {
+            BitDepth::Eight => "nv12",
+            BitDepth::Ten => "p010",
+        };
+        format!("{COLOR_TAG_FILTER},format={sw_format},hwupload")
+    }
+
+    fn is_vaapi(&self) -> bool {
+        self.encoder_name.ends_with("_vaapi")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EncoderAttempt {
@@ -681,24 +718,7 @@ impl CapabilityProbe for FfmpegCapabilityProbe {
         };
 
         let mut cmd = crate::ffmpeg::command(crate::ffmpeg::Bound::Timeout(PROBE_TIMEOUT));
-        cmd.args([
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-threads",
-            "1",
-            "-filter_threads",
-            "1",
-            "-f",
-            "lavfi",
-            "-i",
-            source,
-            "-vf",
-            "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
-        ]);
-        cmd.args(plan.ffmpeg_args);
-        cmd.args(["-threads", "1", "-frames:v", "1", "-f", "null", "-"]);
+        cmd.args(probe_cmd_args(&plan, source));
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
@@ -1253,6 +1273,34 @@ fn append_delivery_args(args: &mut Vec<OsString>, intent: EncoderIntent, adapter
     }
 }
 
+/// One frame of `source` through `plan`, discarded: the probe's FFmpeg argv
+/// (minus program name). Shares the device and filter chain with the sink.
+fn probe_cmd_args(plan: &EncoderPlan, source: &str) -> Vec<OsString> {
+    let mut args: Vec<OsString> = plan.device_args().iter().map(OsString::from).collect();
+    args.extend(
+        [
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-threads",
+            "1",
+            "-filter_threads",
+            "1",
+            "-f",
+            "lavfi",
+            "-i",
+            source,
+            "-vf",
+        ]
+        .map(OsString::from),
+    );
+    args.push(plan.video_filter().into());
+    args.extend(plan.ffmpeg_args.iter().cloned());
+    args.extend(["-threads", "1", "-frames:v", "1", "-f", "null", "-"].map(OsString::from));
+    args
+}
+
 fn probe_intent(adapter: AdapterId, capability: CapabilityKey) -> EncoderIntent {
     let rate_control = match capability.rate_control {
         RateControlKind::ProresProfile => RateControl::ProresProfile(ProresProfile::Standard),
@@ -1410,6 +1458,44 @@ mod tests {
     fn has_pair(args: &[String], flag: &str, value: &str) -> bool {
         args.windows(2)
             .any(|window| window[0] == flag && window[1] == value)
+    }
+
+    fn probe_args_for(adapter: AdapterId, bit_depth: BitDepth) -> Vec<String> {
+        let intent = delivery_intent(adapter.codec(), bit_depth, Acceleration::Automatic);
+        let plan = build_plan(intent, adapter).unwrap();
+        strings(&probe_cmd_args(&plan, "color=c=black:s=640x360:d=0.1:r=30"))
+    }
+
+    // A VAAPI encoder rejects software frames, so the probe must open the device
+    // before the input and upload last in the chain, or every VAAPI adapter
+    // fails its probe and export silently falls back to software.
+    #[test]
+    fn vaapi_probes_open_the_device_and_upload_frames() {
+        for (adapter, bit_depth, sw_format) in [
+            (AdapterId::H264Vaapi, BitDepth::Eight, "nv12"),
+            (AdapterId::HevcVaapi, BitDepth::Ten, "p010"),
+        ] {
+            let args = probe_args_for(adapter, bit_depth);
+            let device = args.iter().position(|a| a == "-vaapi_device").unwrap();
+            let input = args.iter().position(|a| a == "-i").unwrap();
+            assert!(device < input, "{adapter:?}: device after input: {args:?}");
+            assert_eq!(args[device + 1], VAAPI_DEVICE);
+            let chain = &args[args.iter().position(|a| a == "-vf").unwrap() + 1];
+            assert!(chain.starts_with(COLOR_TAG_FILTER), "{chain}");
+            assert!(
+                chain.ends_with(&format!(",format={sw_format},hwupload")),
+                "{adapter:?}: {chain}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_probes_keep_software_frames() {
+        for adapter in [AdapterId::H264Nvenc, AdapterId::Libx264] {
+            let args = probe_args_for(adapter, BitDepth::Eight);
+            assert!(!args.iter().any(|a| a == "-vaapi_device"), "{args:?}");
+            assert!(has_pair(&args, "-vf", COLOR_TAG_FILTER), "{args:?}");
+        }
     }
 
     #[tokio::test]
