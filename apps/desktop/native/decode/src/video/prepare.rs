@@ -111,7 +111,7 @@ impl Renderer<'_> {
         if pixels > grant.pixels || pixels * 4 > grant.texture_bytes {
             return Ok(None);
         }
-        let spare = Pool::new(1)?;
+        let spare = Pool::new(1, self.pool.backend.clone())?;
         let cancel = Arc::new(AtomicBool::new(false));
         let interrupted = cancel.clone();
         let opening = spare.start(
@@ -147,7 +147,7 @@ impl Renderer<'_> {
             .map_err(|err| err.to_string())
             .and_then(|result| result)
             .inspect_err(|_| job.cancel())?;
-        if surface.luid != self.luid {
+        if !self.decoder_device.matches(&surface) {
             job.cancel();
             return Err("decoder adapter mismatch".into());
         }

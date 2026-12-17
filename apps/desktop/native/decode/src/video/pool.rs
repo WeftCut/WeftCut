@@ -1,67 +1,33 @@
-use super::{cursor::Cursor, interop::Input, Cancel, Result};
-use crate::preview_gpu::decoder::{StreamFrame, VideoStream};
+use super::{copy::CopyDecoder, Backend, Cancel, Result};
 use std::collections::HashMap;
-use std::os::windows::io::{BorrowedHandle, OwnedHandle};
 use std::sync::mpsc;
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use weftcut_video::Clip;
 
 type Reply<T> = std::result::Result<T, String>;
 type Work = Box<dyn FnOnce(&mut HashMap<usize, Decoder>) + Send>;
 
-// FFmpeg surfaces and immediate contexts stay on the owner thread.
-struct Decoder {
-    cursor: Cursor,
-    stream: VideoStream,
-    input: Input,
-    next: Option<StreamFrame>,
-    pts: Option<i64>,
+pub(super) struct Decoded {
+    pub pts: i64,
+    pub rgba: Option<Arc<Vec<u8>>>,
+}
+
+enum Decoder {
+    Copy(Box<CopyDecoder>),
+    #[cfg(windows)]
+    Shared(Box<super::shared::SharedDecoder>),
 }
 
 impl Decoder {
-    fn advance(&mut self, us: i64, cancelled: Cancel) -> Result<Option<i64>> {
-        if cancelled() {
-            return Ok(None);
+    fn advance(&mut self, us: i64, cancelled: Cancel) -> Result<Option<Decoded>> {
+        match self {
+            Self::Copy(decoder) => decoder.advance(us, cancelled),
+            #[cfg(windows)]
+            Self::Shared(decoder) => Ok(decoder
+                .advance(us, cancelled)?
+                .map(|pts| Decoded { pts, rgba: None })),
         }
-        // After an interrupted walk the held surface and frontier may have
-        // advanced independently. Only a complete selection restores the cursor.
-        let previous = self.pts.take();
-        let reset = previous.is_none_or(|pts| {
-            self.cursor
-                .seek(pts, self.next.as_ref().map(|f| f.pts_us), us)
-        });
-        if reset {
-            self.cursor.reset();
-            self.next = None;
-            self.stream.seek_at_or_before(us, || cancelled())?;
-            if cancelled() {
-                return Ok(None);
-            }
-            self.next = self.stream.next_frame()?;
-        }
-        while self.next.as_ref().is_some_and(|f| f.pts_us <= us) {
-            if cancelled() {
-                return Ok(None);
-            }
-            let frame = self.next.take().unwrap();
-            if frame.key {
-                self.cursor.key(frame.pts_us);
-            }
-            self.stream.hold(frame);
-            self.next = self.stream.next_frame()?;
-        }
-        if let Some(frame) = self.stream.take_held() {
-            let pts = frame.pts_us;
-            let upload = self.input.upload(&self.stream, frame);
-            self.stream.release_held();
-            upload?;
-            self.pts = Some(pts);
-        } else if !reset {
-            self.pts = previous;
-        }
-        self.pts
-            .map(Some)
-            .ok_or_else(|| "no frame at or before source time".into())
     }
 }
 
@@ -99,19 +65,24 @@ impl Drop for Lane {
 
 pub(super) struct Pool {
     lanes: Vec<Lane>,
+    pub backend: Backend,
 }
 
-pub(super) struct Surface {
-    pub handle: OwnedHandle,
-    pub luid: String,
+pub(super) enum Surface {
+    Copy,
+    #[cfg(windows)]
+    Shared {
+        handle: std::os::windows::io::OwnedHandle,
+        luid: String,
+    },
 }
 
 pub(super) type Opening = mpsc::Receiver<Reply<Surface>>;
 
-pub(super) struct Pending(mpsc::Receiver<Reply<Option<i64>>>);
+pub(super) struct Pending(mpsc::Receiver<Reply<Option<Decoded>>>);
 
 impl Pending {
-    pub fn finish(self) -> Result<Option<i64>> {
+    pub fn finish(self) -> Result<Option<Decoded>> {
         self.0.recv()?.map_err(Into::into)
     }
 }
@@ -120,14 +91,14 @@ impl Pool {
     pub(super) fn width(&self) -> usize {
         self.lanes.len()
     }
-    pub(super) fn new(width: usize) -> Result<Self> {
+    pub(super) fn new(width: usize, backend: Backend) -> Result<Self> {
         if width == 0 {
             return Err("missing decode capacity".into());
         }
         let lanes = (0..width)
             .map(|_| Lane::new())
             .collect::<Result<Vec<_>>>()?;
-        Ok(Self { lanes })
+        Ok(Self { lanes, backend })
     }
 
     fn dispatch<T: Send + 'static>(
@@ -174,26 +145,22 @@ impl Pool {
     pub fn start(&self, clip: &Clip, prepare: Option<(i64, Cancel)>) -> Result<Opening> {
         let slot = clip.slot;
         let source = clip.source.clone();
+        let backend = self.backend.clone();
         self.dispatch(slot % self.width(), move |decoders| {
             drop(decoders.remove(&slot));
             if prepare.as_ref().is_some_and(|(_, cancel)| cancel()) {
                 return Err("preparation cancelled".into());
             }
-            let stream = VideoStream::open(source.path.to_str().ok_or("non-UTF8 path")?)?;
-            let input = Input::new(&stream, &source)?;
-            // SAFETY: Input owns the shared texture until duplication completes.
-            let handle = unsafe { BorrowedHandle::borrow_raw(input.slot.handle().0) }
-                .try_clone_to_owned()?;
-            let surface = Surface {
-                handle,
-                luid: input.luid.clone(),
-            };
-            let mut decoder = Decoder {
-                cursor: Cursor::new(),
-                stream,
-                input,
-                next: None,
-                pts: None,
+            let (mut decoder, surface) = match backend {
+                Backend::Copy(accel) => (
+                    Decoder::Copy(Box::new(CopyDecoder::open(&source, accel)?)),
+                    Surface::Copy,
+                ),
+                #[cfg(windows)]
+                Backend::Shared => {
+                    let (decoder, surface) = super::shared::SharedDecoder::open(&source)?;
+                    (Decoder::Shared(Box::new(decoder)), surface)
+                }
             };
             if let Some((us, cancel)) = prepare {
                 decoder

@@ -1,10 +1,38 @@
 # Native playback video
 
-The desktop preview still uses Pixi. The Rust producer is opt-in through
-`weftcut-native-decode/native-video` on Windows. It uses D3D11VA, the existing
-NV12 conversion, a D3D11On12 bridge and wgpu on the decoder's DX12 adapter.
-Only the decode component links FFmpeg. The snapshot planner builds on its
-own, with no GPU or Electron dependencies.
+The default desktop preview uses Pixi. Unpackaged builds can opt into
+`weftcut-native-decode/native-video` on Windows, macOS and Linux. The
+worker owns decoding, scheduling and wgpu composition. Only the decode
+component links FFmpeg. The snapshot planner builds on its own, with no
+GPU or Electron dependencies.
+
+## Choose a desktop preview mode
+
+| `WEFTCUT_NATIVE_VIDEO` | Windows | macOS and Linux |
+| --- | --- | --- |
+| unset | Pixi | Pixi |
+| `1` | Inspect via D3D11VA | Inspect via copy |
+| `viewer` | D3D11VA and shared textures | Copy Viewer |
+| `copy` | Copy Viewer without D3D11 interop | Copy Viewer |
+
+The copy path uses the existing `preview_sw` decoder, converts NV12 to
+RGBA8 on the decoder thread and uploads to wgpu. Both input paths produce
+the same `Picture`, a timestamped, premultiplied RGBA8 GPU texture.
+The Electron Viewer owns the output slot and chooses how to consume it.
+It can read back packed pixels or copy into a compatible Windows shared
+texture. Inspection can skip both. These choices are private to the host.
+
+The input must have even dimensions. The compositor needs a compatible
+wgpu adapter (Metal, Vulkan or DX12). Software Vulkan can be useful for
+headless tests but may miss playback deadlines.
+
+The default copy decoder is software. Set `WEFTCUT_VIDEO_DECODER` to
+`videotoolbox` on macOS, or `nvdec` or an explicit VAAPI render node such
+as `/dev/dri/renderD128` on Linux to request hardware copy-back. Hardware
+decode support depends on the driver, codec and source. It is independent
+of the wgpu adapter. A requested lane that fails to open or loses its
+hardware surfaces fails the worker and returns the Viewer to Pixi.
+Leave this variable unset to test software decode on any GPU vendor.
 
 ## Calling the producer
 
@@ -21,13 +49,15 @@ own, with no GPU or Electron dependencies.
    Pass a cancellation predicate that stays true after invalidation.
    Composition times round to the nearest frame. Source PTS truncate after
    subtracting the stream origin, matching the existing decoder.
-4. A picture borrows a single reusable GPU output. Complete the copy to
-   the host's frame slot before the next render, then use `Session::finish`
-   and `can_present` to reject late results. Abandon failed or cancelled
-   writes and release viewer leases after the reader completes. For live revisions, call
+4. For playback, call `Session::finish` after the render fence. Keep the
+   accepted picture with its frame until `take` selects it or a newer
+   draw supersedes it. A picture borrows the reusable target, so consume
+   or discard it before another draw. Abandon cancelled writes. Release
+   the separate delivery ticket only after the reader finishes its copy.
+5. For live revisions, call
    `plan_revision`, reconcile the retained slots with the host, then
    `replace` and update the session. The renderer never advances transport.
-5. During idle time the host may `prepare` one future source replacement
+6. During idle time the host may `prepare` one future source replacement
    with a separate grant. Call `promote` at the cut. It may wait for an
    unfinished decode. Cancel on a discontinuity and retain the grant until
    the job drops. A denied loan leaves ordinary rendering available.
@@ -38,7 +68,47 @@ floored to an 8-bit value for Pixi parity. Revisit that quantization when
 switching the reference renderer. Unsupported visible layers, effects,
 transitions and HDR reject the snapshot. The host must retain its fallback.
 
-## Replay on Windows
+## Check decoded pixels on Windows, macOS and Linux
+
+From `apps/desktop`, configure the [decode test environment](../../../../docs/agents/testing.md#hardware-run-before-a-release)
+for the host's LGPL libraries. Run the adapter tests explicitly.
+
+```sh
+cargo test --locked --manifest-path native/decode/Cargo.toml \
+  --features test-noop,native-video --lib video_copy_test -- \
+  --ignored --nocapture --test-threads=1
+```
+
+Set `WEFTCUT_REQUIRE_HW=1` to require an integrated or discrete GPU.
+Without it, software Vulkan can exercise the same copy on a headless host.
+Check the printed backend, adapter and decoder when reporting a result.
+
+The test decodes the H.264 fixture through `preview_sw`, converts NV12
+with the CPU color reference, uploads RGBA and checks every output byte
+after composition and readback. It covers successive pictures, a cut to
+half opacity, a transparent gap and a backward seek. On macOS it repeats
+the copy with VideoToolbox. Windows also compares D3D11VA texture import
+against the software decoder's PTS and reference pixels.
+
+On Linux, set `WEFTCUT_TEST_NVDEC=1` for NVIDIA decode or set
+`WEFTCUT_TEST_VAAPI_DEVICE` to the VAAPI device's DRM render node.
+Both can be set together. Each requested decoder must match software
+decode for every frame's PTS, dimensions and packed NV12 bytes through
+end of stream. The test then runs the composition checks for each decoder
+on every eligible adapter. An unavailable requested decoder fails the run.
+
+The production renderer test also compares selected PTS and pixels from
+the software copy path with the configured decoder, or the shared path on
+Windows. Run the multi-track copy test separately to exercise cancellation,
+preparation, track order, reverse seeks and admission without D3D11.
+
+```sh
+cargo test --locked --manifest-path native/decode/Cargo.toml \
+  --features test-noop,native-video --test native_video copy_playback -- \
+  --ignored --nocapture --test-threads=1
+```
+
+## Replay a local project
 
 From `apps/desktop`, use the [decode test environment](../../../../docs/agents/testing.md#hardware-run-before-a-release)
 with the bundled LGPL libraries. Pass a trusted project with local media,
@@ -58,10 +128,21 @@ excludes renderer startup, CPU readback, host transfer and display. The
 example grants two workers and two cursors. It runs independently of the
 desktop resource governor.
 
-## Inspect the live editor on Windows
+## Build the worker and inspect the live editor
 
 From a bootstrapped `apps/desktop` checkout, build the worker and opt in
-for one unpackaged app launch. These commands use PowerShell.
+for one unpackaged app launch. On Linux use the following commands.
+On macOS set `FFMPEG_DIR` to `$PWD/resources/ffmpeg-lgpl/mac` and use
+the command line tools' libclang.
+
+```sh
+export FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux"
+cargo build --locked --release --manifest-path native/decode/Cargo.toml \
+  --features native-video --bin weftcut-video-host
+WEFTCUT_NATIVE_VIDEO=1 npm run dev
+```
+
+On Windows use PowerShell.
 
 ```powershell
 $env:FFMPEG_DIR = (Resolve-Path resources/ffmpeg-lgpl/win).Path
@@ -92,14 +173,15 @@ the visible preview. Disable the environment flag for normal use.
 
 Run `npx vitest run src/main/playback` with the same flag after building
 the worker to exercise a real actor trim and undo under a single decoder
-slot. The hardware case needs the native core addon and D3D11VA plus DX12.
+slot. This requires the native core addon and a working adapter.
 
-## Play in the Windows Viewer
+## Play in the Viewer
 
 Build the same release worker, then launch the unpackaged editor with
-`$env:WEFTCUT_NATIVE_VIDEO = 'viewer'` and `npm run dev`. Use Auto decoding
-and Full playback resolution. The normal launch and packaged builds leave
-this path off. The `1` inspection mode and `viewer` mode are mutually exclusive.
+`WEFTCUT_NATIVE_VIDEO=copy npm run dev`. In PowerShell set
+`$env:WEFTCUT_NATIVE_VIDEO = 'copy'` before `npm run dev`. Use Auto decoding
+and Full playback resolution. To exercise the Windows shared texture
+path, change `copy` to `viewer`. Packaged builds ignore the opt-in.
 
 The visible root uses the same native producer during playback, pause,
 frame stepping and scrubbing. Pixi presents the resulting bitmap. Its
@@ -132,7 +214,15 @@ thread and capacity are available. A denied loan leaves ordinary decoding
 at the cut available. Foreground demand can displace idle cursors and
 cancel preparation. Credits return after the decoder owner retires.
 
-Main budgets one shared RGBA slot in addition to the compositor target.
+Copy mode charges the decoder working set, a row-aligned staging buffer
+and packed host copies. Each picture has one JSON header followed by
+exactly `width * height * 4` bytes. Main checks the length against the
+admitted target before allocation. The worker converts premultiplied
+RGBA to straight alpha for ImageData. Preload creates a premultiplied
+bitmap and acknowledges the ticket even when a revision supersedes the
+conversion. Only one picture can be in transit.
+
+On Windows, shared mode budgets one extra RGBA slot.
 The worker fences its D3D11On12 copy before publishing a picture. Preload
 returns the publication ticket after the GPU read barrier, independently
 of clock observations. Until then the producer can update its private
@@ -142,7 +232,7 @@ Chromium have finished with it.
 With the inspection flag `1`, the hardware tests above also exercise
 a held picture across revisions, resizing, parking, and crossing a cut
 on one audio observation with one or two decoder slots. For the Viewer
-test, set `WEFTCUT_NATIVE_VIDEO=viewer` and `VITE_WEFTCUT_E2E=1`, build
+test, set `WEFTCUT_NATIVE_VIDEO=copy` and `VITE_WEFTCUT_E2E=1`, build
 with `npx electron-vite build` and run
 `npx playwright test e2e/electron/native-viewer.spec.ts` from
 `apps/desktop` with FFmpeg and libx264 on PATH. It checks the canvas,

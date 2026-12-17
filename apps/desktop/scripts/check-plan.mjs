@@ -75,8 +75,7 @@ export function checkPlan({ platform, root, env = {}, skipRust = false }) {
   ]
   if (skipRust) return [...goSteps(), ...typescript]
 
-  const features = platform === 'win32' ? 'test-noop,native-video' : 'test-noop'
-  const decodeArgs = ['test', '--manifest-path', DECODE_MANIFEST, '--features', features]
+  const decodeArgs = ['test', '--manifest-path', DECODE_MANIFEST, '--features', 'test-noop,native-video']
   if (platform === 'win32') decodeArgs.push('--', '--show-output')
   // VideoToolbox sessions are finite: concurrent ProRes decodes fail with VT -19092.
   if (platform === 'darwin') decodeArgs.push('--', '--test-threads=1')

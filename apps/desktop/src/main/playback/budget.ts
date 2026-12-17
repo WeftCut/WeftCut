@@ -11,6 +11,11 @@ export interface Plan {
   inputs: [number, number][]
 }
 
+function reserveCursor(id: string, width: number, height: number, textures: number) {
+  const copy = process.platform !== 'win32' || process.env.WEFTCUT_NATIVE_VIDEO === 'copy'
+  return reservePreviewDecoder(id, width, height, textures, copy ? 'copy' : 'shared')
+}
+
 function area(width: number, height: number) {
   if (![width, height, width * height * 4].every(n => Number.isSafeInteger(n) && n > 0))
     throw Error('Invalid native picture extent')
@@ -35,7 +40,7 @@ export function reserveVideo(plan: Plan) {
     for (const [i, [width, height]] of plan.inputs.entries()) {
       pixels += area(width, height)
       // One conversion target and one texture sampled by the compositor.
-      releases.push(reservePreviewDecoder(key + '/' + i, width, height, 2).release)
+      releases.push(reserveCursor(key + '/' + i, width, height, 2).release)
     }
     const target = gpuBufferBudget.reserve('preview', outputBytes)
     if (!target) throw Error(HW_BUDGET_EXCEEDED)
@@ -69,7 +74,7 @@ export function viewerCredits() {
       for (const slot of slots) {
         if (!spare && live.has(slot)) continue
         const [width, height] = inputs[slot]!
-        const lease = reservePreviewDecoder(randomUUID(), width, height, spare ? 1 : 2)
+        const lease = reserveCursor(randomUUID(), width, height, spare ? 1 : 2)
         if (spare) loan = lease.release
         else { live.set(slot, lease.release); added.push(slot) }
       }

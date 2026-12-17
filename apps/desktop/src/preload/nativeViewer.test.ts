@@ -48,3 +48,36 @@ it('grants another write only after copy completion and discards a read across r
   expect(reader.drop).toHaveBeenCalledWith('tag')
   expect(postMessage.mock.calls.filter(([msg]) => msg.bitmap)).toHaveLength(1)
 })
+
+it('transfers straight RGBA without a shared slot and discards a stale bitmap after conversion', async () => {
+  const postMessage = vi.fn()
+  vi.stubGlobal('window', { postMessage })
+  vi.stubGlobal('crypto', { randomUUID: () => 'viewer' })
+  vi.stubGlobal('ImageData', class {
+    constructor(public data: Uint8ClampedArray, public width: number, public height: number) {}
+  })
+  const bitmap = { close: vi.fn() }
+  const create = vi.fn(async () => bitmap)
+  vi.stubGlobal('createImageBitmap', create)
+  const reader = { read: vi.fn() }
+  connectNativeViewer(reader as unknown as SlotReader)
+  const key = bridge.exposeInMainWorld.mock.lastCall![1].open('project', 'root')
+  const deliver = (name: string, ...args: unknown[]) =>
+    bridge.on.mock.calls.find(([channel]) => channel === 'nativeVideo:' + name)![1]({}, key, ...args)
+  deliver('revision', 1)
+  const pixels = new Uint8Array([0, 200, 20, 10, 127, 0]).subarray(1, 5)
+  const rgba = { width: 1, height: 1, pixels }
+  await deliver('picture', 'tag', 1, { ticket: 1, epoch: 2, positionUs: 0, rgba })
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({
+    data: new Uint8ClampedArray([200, 20, 10, 127]), width: 1, height: 1,
+  }), { premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none' })
+  expect(bridge.send).toHaveBeenCalledWith('nativeVideo:release', key, 1)
+  const stale = deliver('picture', 'tag', 1, { ticket: 2, epoch: 2, positionUs: 0, rgba })
+  deliver('revision', 2)
+  await stale
+  expect(bridge.send).toHaveBeenCalledWith('nativeVideo:release', key, 2)
+  expect(bitmap.close).toHaveBeenCalledOnce()
+  expect(postMessage.mock.calls.filter(([msg]) => msg.bitmap)).toHaveLength(1)
+  expect(reader.read).not.toHaveBeenCalled()
+  expect(bridge.complete).not.toHaveBeenCalled()
+})

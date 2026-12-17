@@ -2,6 +2,8 @@ import { ipcMain, type WebContents, type WebFrameMain } from 'electron'
 import { documentOwner } from '../frameCarrier/documentOwner'
 import { importAndSend } from '../frameCarrier/sharedTextureImport'
 import { onPreviewDecoderRetired, previewGpuBudget } from '../previewGpuBudget'
+import { reserveResources } from '../resources'
+import { MIB } from '../../shared/performance-settings'
 import { gpuBufferBudget } from '../gpuBufferBudget'
 import type { MotifNativeGpu } from '../motif/native'
 import type { Plan } from './budget'
@@ -14,10 +16,20 @@ type ViewerDeps = Pick<InspectionDeps, 'actor' | 'probe'> & {
   binary: string
   dlls: string
   editor(): WebContents | undefined
-  gpu: MotifNativeGpu
+  gpu: MotifNativeGpu | null | undefined
 }
 
-async function viewerOutput(gpu: MotifNativeGpu, frame: WebFrameMain, key: string, { width, height }: Plan) {
+async function viewerOutput(gpu: ViewerDeps['gpu'], frame: WebFrameMain, key: string, { width, height }: Plan) {
+  if (!gpu) {
+    // Padded readback and packed copies in the worker, main and preload.
+    const pitch = Math.ceil(width * 4 / 256) * 256
+    const staging = gpuBufferBudget.reserve('preview', pitch * height)
+    if (!staging) throw Error('No room for native readback')
+    try {
+      const release = reserveResources(0, width * height * 4 * 3 / MIB)
+      return { release() { release(); gpuBufferBudget.release(staging) } }
+    } catch (error) { gpuBufferBudget.release(staging); throw error }
+  }
   const lease = gpuBufferBudget.reserve('preview', width * height * 4)
   if (!lease) throw Error('No room for native Viewer output')
   let pool: ReturnType<typeof gpu.openPool> | undefined

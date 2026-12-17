@@ -1,4 +1,4 @@
-#![cfg(all(windows, feature = "native-video"))]
+#![cfg(feature = "native-video")]
 
 use serde_json::{json, Value};
 use std::{
@@ -8,7 +8,7 @@ use std::{
         Arc,
     },
 };
-use weftcut_native_decode::video::{Budget, Renderer};
+use weftcut_native_decode::video::{Backend, Budget, DecodeAccel, Renderer};
 use weftcut_playback::{Session, Step};
 use weftcut_video::Snapshot;
 
@@ -81,32 +81,47 @@ fn reducing_any_grant_below_demand_refuses_the_arrangement() {
     }
 }
 
+#[cfg(windows)]
 #[test]
-fn playback_paints_in_track_order_and_reuses_only_matching_pictures() {
+fn shared_playback_paints_in_track_order_and_reuses_only_matching_pictures() {
+    exercise(Backend::Shared);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn copy_playback_paints_in_track_order_and_reuses_only_matching_pictures() {
+    exercise(Backend::Copy(DecodeAccel::Software));
+    if std::env::var_os("WEFTCUT_VIDEO_DECODER").is_some() {
+        exercise(Backend::configured().unwrap());
+    }
+}
+
+fn exercise(backend: Backend) {
     let s = snapshot();
     let mut budget = grant(&s);
     let mut session = Session::new(s.clone(), s.grid());
-    let mut producer = match Renderer::open(s.clone(), &mut budget) {
+    let mut producer = match Renderer::resume_with(s.clone(), &mut budget, None, backend.clone()) {
         Ok(p) => p,
-        Err(e) => {
+        #[cfg(windows)]
+        Err(e) if matches!(backend, Backend::Shared) => {
             weftcut_d3d::test_support::skip_without_hardware(&format!("D3D11VA and DX12 ({e})"));
             return;
         }
+        Err(e) => panic!("{e}"),
     };
     session.attach(0);
     let Step::Render { frame, request } = session.poll(0) else {
         panic!()
     };
-    let first = producer
-        .render(&request, || false)
-        .unwrap()
-        .unwrap()
-        .read_rgba()
-        .unwrap();
-    assert!(first.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
-    assert!(first.as_chunks::<4>().0.iter().any(|p| p[0] != p[1]));
+    let picture = producer.render(&request, || false).unwrap().unwrap();
     assert!(session.finish(frame, 0));
     assert_eq!(session.take(0), Some(frame));
+    assert_eq!(picture.position_us, frame.position_us());
+    let texture = picture.texture();
+    assert_eq!((texture.width(), texture.height()), s.size());
+    let first = picture.read_rgba().unwrap();
+    assert!(first.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+    assert!(first.as_chunks::<4>().0.iter().any(|p| p[0] != p[1]));
     assert!(session.release(frame));
 
     // The composition rounds its grid while normalized stream PTS truncate.

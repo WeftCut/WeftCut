@@ -2,20 +2,22 @@
 //! discontinuities and wakes the producer for clock corrections and leases.
 
 mod admission;
+mod output;
+#[cfg(windows)]
 mod timer;
 
 use admission::Admission;
+use output::Output;
 use serde_json::{json, Value};
 use std::{
     io::{self, Write},
-    os::windows::io::AsHandle,
     sync::{
         atomic::{AtomicU64, Ordering},
         mpsc, Arc,
     },
     time::{Duration, Instant},
 };
-use weftcut_native_decode::video::{Budget, Renderer, WarmDevice};
+use weftcut_native_decode::video::{Backend, Budget, Renderer, WarmDevice};
 use weftcut_playback::{Observation, Session, Step, Update};
 use weftcut_video::Snapshot;
 
@@ -35,6 +37,7 @@ struct Message {
 
 struct Input {
     origin: Instant,
+    #[cfg(windows)]
     timer: timer::Timer,
     commands: mpsc::Receiver<Message>,
     permits: mpsc::Receiver<bool>,
@@ -43,7 +46,9 @@ struct Input {
 
 impl Input {
     fn start() -> Result<Self> {
+        #[cfg(windows)]
         let timer = timer::Timer::new()?;
+        #[cfg(windows)]
         let signal = timer.signal.clone();
         let origin = Instant::now();
         let (tx, commands) = mpsc::sync_channel(128);
@@ -86,14 +91,17 @@ impl Input {
                 {
                     break;
                 }
+                #[cfg(windows)]
                 timer::notify(&signal);
             }
             version.fetch_add(1, Ordering::Release);
             drop(tx);
+            #[cfg(windows)]
             timer::notify(&signal);
         });
         Ok(Self {
             origin,
+            #[cfg(windows)]
             timer,
             commands,
             permits,
@@ -159,14 +167,6 @@ fn budget(snapshot: &Snapshot, grant: &Value) -> Result<Budget> {
     })
 }
 
-fn attach(gpu: &mut Renderer<'_>, grant: &Value) -> Result<()> {
-    if let Some(slot) = grant.get("viewer") {
-        let handle = super::viewer_handle(slot)?;
-        gpu.attach_output(handle.as_handle())?;
-    }
-    send(json!({"type":"ready"}))
-}
-
 pub(super) fn run() -> Result<()> {
     let input = Input::start()?;
     let mut cache = None;
@@ -178,9 +178,15 @@ pub(super) fn run() -> Result<()> {
                 };
                 let grant = input.grant()?;
                 let mut limits = budget(&snapshot, &grant)?;
-                let mut renderer = Renderer::resume(snapshot.clone(), &mut limits, cache.take())?;
-                attach(&mut renderer, &grant)?;
-                cache = serve(&input, renderer, snapshot, slots)?;
+                let renderer = Renderer::resume_with(
+                    snapshot.clone(),
+                    &mut limits,
+                    cache.take(),
+                    Backend::configured()?,
+                )?;
+                let output = Output::new(&renderer, &grant)?;
+                send(json!({"type":"ready"}))?;
+                cache = serve(&input, renderer, snapshot, slots, output)?;
                 if cache.is_none() {
                     break;
                 }
@@ -198,12 +204,14 @@ fn serve(
     mut gpu: Renderer<'_>,
     mut snapshot: Arc<Snapshot>,
     slots: Vec<usize>,
+    mut output: Output,
 ) -> Result<Option<WarmDevice>> {
     let mut session = Session::new(snapshot.clone(), snapshot.grid());
     let mut admission = Admission::default();
     admission.reset(&slots);
     let mut generation = 0;
     let mut reading = None;
+    let mut ready = None;
     let mut ticket = 0_u64;
     let mut epoch = 0;
     let mut lead = 0;
@@ -220,37 +228,58 @@ fn serve(
                 Err(mpsc::TryRecvError::Empty) => {
                     let now = input.now() + lead;
                     if let Some(frame) = session.take(now) {
-                        gpu.publish()?;
+                        let (completed, picture) = ready.ok_or("missing completed picture")?;
+                        if completed != frame {
+                            return Err("picture superseded before delivery".into());
+                        }
                         ticket += 1;
+                        output.send(&picture, epoch, ticket)?;
                         reading = Some((ticket, frame));
-                        send(
-                            json!({"type":"picture","epoch":epoch,"ticket":ticket,"positionUs":frame.position_us()}),
-                        )?;
                         if playing {
                             admission.prepare(input, &gpu, &snapshot, frame.position_us())?
                         }
+                        ready = None;
                         continue;
                     }
                     match session.poll(now) {
                         Step::Render { frame, request } => {
+                            drop(ready);
                             admission.foreground(input, &mut gpu, &request)?;
                             let latest = input.latest.clone();
-                            let rendered = gpu
-                                .render(&request, move || {
-                                    latest.load(Ordering::Acquire) != generation
-                                })?
-                                .is_some();
-                            if rendered {
-                                session.finish(frame, input.now() + lead);
-                            } else {
-                                session.abandon(frame);
-                                anchored = false;
-                            }
+                            ready = match gpu.render(&request, move || {
+                                latest.load(Ordering::Acquire) != generation
+                            })? {
+                                Some(picture) if session.finish(frame, input.now() + lead) => {
+                                    Some((frame, picture))
+                                }
+                                Some(_) => None,
+                                None => {
+                                    session.abandon(frame);
+                                    anchored = false;
+                                    None
+                                }
+                            };
                             continue;
                         }
                         Step::WakeAt(deadline) => {
-                            input.timer.wait(deadline - lead - input.now())?;
-                            continue;
+                            let delay = deadline - lead - input.now();
+                            if delay <= 0 {
+                                continue;
+                            }
+                            #[cfg(windows)]
+                            {
+                                input.timer.wait(delay)?;
+                                continue;
+                            }
+                            #[cfg(not(windows))]
+                            match input
+                                .commands
+                                .recv_timeout(Duration::from_micros(delay as u64))
+                            {
+                                Ok(command) => Some(command),
+                                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+                            }
                         }
                         Step::Idle => input.commands.recv().ok(),
                     }
@@ -272,6 +301,7 @@ fn serve(
             }
             Some("stage") => {
                 anchored = false;
+                ready = None;
                 admission.discontinuity()?;
                 let Some((next, kept)) = stage(&packet, Some(&mut gpu))? else {
                     continue;
@@ -279,9 +309,12 @@ fn serve(
                 let grant = input.grant()?;
                 gpu.replace(next.clone(), budget(&next, &grant)?)?;
                 session.replace_snapshot(next.clone(), next.grid());
+                if next.size() != snapshot.size() || grant.get("viewer").is_some() {
+                    output = Output::new(&gpu, &grant)?;
+                }
                 snapshot = next;
                 admission.reset(&kept);
-                attach(&mut gpu, &grant)?;
+                send(json!({"type":"ready"}))?;
             }
             Some("sample") => {
                 let sample = Observation {
@@ -292,7 +325,10 @@ fn serve(
                 };
                 match session.observe(sample, input.now()) {
                     Update::Rejected => continue,
-                    Update::Discontinuity => admission.discontinuity()?,
+                    Update::Discontinuity => {
+                        ready = None;
+                        admission.discontinuity()?;
+                    }
                     Update::Correction { .. } => {}
                 }
                 generation = version;

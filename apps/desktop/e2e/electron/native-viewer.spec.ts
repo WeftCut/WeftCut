@@ -4,8 +4,8 @@ import path from 'node:path'
 import { launchApp, newProject, importAndPlaceMedia, invokeCmd, tmpDir } from './helpers/driver'
 
 test('native Viewer presents the audio transport, seeks and yields to Pixi', async () => {
-  test.skip(process.platform !== 'win32' || process.env.WEFTCUT_NATIVE_VIDEO !== 'viewer',
-    'Requires a Windows native-video release worker and hardware decoding')
+  const mode = process.env.WEFTCUT_NATIVE_VIDEO ?? ''
+  test.skip(!['viewer', 'copy'].includes(mode), 'Requires an opt-in native-video release worker')
   const dir = tmpDir('weftcut-e2e-viewer-')
   const mediaAbsPath = path.join(dir, 'cut.mp4')
   execFileSync(process.env.FFMPEG || 'ffmpeg', [
@@ -14,7 +14,7 @@ test('native Viewer presents the audio transport, seeks and yields to Pixi', asy
     '-vf', "drawbox=color=blue:t=fill:enable='gte(t,8)'",
     '-c:v', 'libx264', '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', mediaAbsPath,
   ])
-  const { app, page } = await launchApp({ env: { WEFTCUT_NATIVE_VIDEO: 'viewer' } })
+  const { app, page } = await launchApp({ env: { WEFTCUT_NATIVE_VIDEO: mode } })
   try {
     await invokeCmd(page, 'app_settings_set', { patch: { performance: { preview_gpu_sessions: 1 } } })
     await newProject(page, { parentFolder: dir, name: 'Cut', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })

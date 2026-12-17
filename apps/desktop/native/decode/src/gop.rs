@@ -11,7 +11,9 @@ pub(crate) const SEEK_FORWARD_THRESHOLD_US: i64 = 1_000_000;
 /// proxy) from re-seeking on every few frames of drift — a seek still costs a
 /// decoder flush plus the re-approach. The ceiling keeps a pathological
 /// keyframe-once-per-minute source from disabling resync entirely.
+#[cfg(windows)]
 pub(crate) const MIN_RESYNC_US: i64 = 250_000;
+#[cfg(windows)]
 pub(crate) const MAX_RESYNC_US: i64 = 3_000_000;
 
 /// What a forward gap must exceed before seeking beats decoding through it.
@@ -21,6 +23,7 @@ pub(crate) const MAX_RESYNC_US: i64 = 3_000_000;
 /// Decoding forward costs the gap. So seek when `gap > keyframe interval` —
 /// measured, not guessed, because the right answer differs by an order of
 /// magnitude between a 0.5 s-GOP proxy and a 3 s-GOP 4K original.
+#[cfg(windows)]
 pub(crate) fn resync_threshold_us(key_interval_us: i64) -> i64 {
     key_interval_us.clamp(MIN_RESYNC_US, MAX_RESYNC_US)
 }
@@ -28,6 +31,7 @@ pub(crate) fn resync_threshold_us(key_interval_us: i64) -> i64 {
 /// Fold an observed keyframe pts into the interval average. EWMA 3:1 toward
 /// history — smooths an open-GOP source with irregular key spacing without
 /// pinning to a first outlier. A non-advancing or first-ever key is a no-op.
+#[cfg(windows)]
 pub(crate) fn fold_key_interval(key_interval_us: i64, last_key_pts: i64, pts_us: i64) -> i64 {
     if last_key_pts == i64::MIN || pts_us <= last_key_pts {
         return key_interval_us;
