@@ -348,15 +348,9 @@ impl Snapshot {
                 total.checked_add(area(resource.size()).checked_mul(resource_bytes)?)
             })
             .ok_or("scene size overflow")?;
-        let canvas_bytes = area(size)
+        let texture_bytes = area(size)
             .checked_mul(WORKING_BYTES + RGBA8_BYTES)
-            .ok_or("texture budget overflow")?;
-        let texture_bytes = decoder_sizes
-            .iter()
-            .try_fold(canvas_bytes, |total, &s| {
-                total.checked_add(area(s).checked_mul(RGBA8_BYTES * 2)?)
-            })
-            .and_then(|n| n.checked_add(scene_bytes))
+            .and_then(|canvas| canvas.checked_add(scene_bytes))
             .ok_or("texture budget overflow")?;
         Ok(Self {
             grid,

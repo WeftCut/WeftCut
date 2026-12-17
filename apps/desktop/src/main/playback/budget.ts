@@ -22,9 +22,14 @@ export function sceneBytes(plan: Plan) {
   return bytes
 }
 
-function reserveCursor(id: string, width: number, height: number, textures: number) {
-  const copy = process.platform !== 'win32' || process.env.WEFTCUT_NATIVE_VIDEO === 'copy'
-  return reservePreviewDecoder(id, width, height, textures, copy ? 'copy' : 'shared')
+const copiesPlanes = () => process.platform !== 'win32' || process.env.WEFTCUT_NATIVE_VIDEO === 'copy'
+
+/** A decoder slot's textures in RGBA8 pictures, as `Backend::slot_bytes` in
+ * `native/engine` counts them. */
+const slotPictures = () => copiesPlanes() ? 3 : 2
+
+function reserveCursor(id: string, width: number, height: number, pictures: number) {
+  return reservePreviewDecoder(id, width, height, pictures, copiesPlanes() ? 'copy' : 'shared')
 }
 
 function area(width: number, height: number) {
@@ -55,15 +60,14 @@ export function reserveVideo(plan: Plan) {
     let pixels = 0
     for (const [i, [width, height]] of plan.inputs.entries()) {
       pixels += area(width, height)
-      // One conversion target and one texture sampled by the compositor.
-      releases.push(reserveCursor(key + '/' + i, width, height, 2).release)
+      releases.push(reserveCursor(key + '/' + i, width, height, slotPictures()).release)
     }
     const target = gpuBufferBudget.reserve('preview', outputBytes)
     if (!target) throw Error(HW_BUDGET_EXCEEDED)
     releases.push(() => gpuBufferBudget.release(target))
     const decoders = plan.inputs.length
     const workers = Math.min(decoders, resourceAllocation().task_threads)
-    return { grant: { workers, decoders, pixels, textureBytes: outputBytes + pixels * RGBA8_BYTES * 2 }, release }
+    return { grant: { workers, decoders, pixels, textureBytes: outputBytes + pixels * RGBA8_BYTES * slotPictures() }, release }
   } catch (error) {
     release()
     throw error
@@ -90,7 +94,7 @@ export function viewerCredits() {
       for (const slot of slots) {
         if (!spare && live.has(slot)) continue
         const [width, height] = inputs[slot]!
-        const lease = reserveCursor(randomUUID(), width, height, spare ? 1 : 2)
+        const lease = reserveCursor(randomUUID(), width, height, spare ? 1 : slotPictures())
         if (spare) loan = lease.release
         else { live.set(slot, lease.release); added.push(slot) }
       }

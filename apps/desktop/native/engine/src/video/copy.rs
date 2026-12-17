@@ -1,18 +1,33 @@
 //! A decoder owner keeps its selected frame until a later request supersedes it.
 use super::{pool::Decoded, Cancel, Result};
 use std::sync::Arc;
-use weftcut_color::Conversion;
+use weftcut_color::{Alpha, ColorDesc, Encoding, Matrix, Primaries, Transfer};
 use weftcut_media::{
     gop::SEEK_FORWARD_THRESHOLD_US,
     software::{DecodeAccel, OutScale, PlaneColor, SwFrame, SwOutFormat, SwVideoStream},
 };
-use weftcut_video::Source;
+use weftcut_video::{FrameDesc, PlaneLayout, Source};
+
+/// What `CopyDecoder` hands over for this source.
+pub(super) fn frame_desc(source: &Source) -> Result<FrameDesc> {
+    Ok(FrameDesc {
+        size: (source.width, source.height),
+        layout: PlaneLayout::Nv12,
+        color: ColorDesc {
+            primaries: Primaries::parse(&source.primaries)?,
+            transfer: Transfer::Bt1886,
+            encoding: Encoding::YCbCr(Matrix::parse(&source.matrix)?),
+            full_range: source.full_range,
+            bits: Some(8),
+            alpha: Alpha::Opaque,
+        },
+    })
+}
 
 pub(super) struct CopyDecoder {
     stream: SwVideoStream,
-    conversion: Conversion,
     next: Option<SwFrame>,
-    selected: Option<(i64, Arc<Vec<u8>>)>,
+    selected: Option<Arc<SwFrame>>,
 }
 
 impl CopyDecoder {
@@ -33,7 +48,6 @@ impl CopyDecoder {
         }
         Ok(Self {
             stream,
-            conversion: Conversion::parse(&source.matrix, source.full_range, &source.primaries)?,
             next: None,
             selected: None,
         })
@@ -43,7 +57,7 @@ impl CopyDecoder {
         if cancelled() {
             return Ok(None);
         }
-        let reset = self.selected.as_ref().is_none_or(|(pts, _)| us < *pts)
+        let reset = self.selected.as_ref().is_none_or(|f| us < f.pts_us)
             || self
                 .next
                 .as_ref()
@@ -66,33 +80,15 @@ impl CopyDecoder {
             return Ok(None);
         }
         if let Some(frame) = latest {
-            let width = frame.width as usize;
-            let (y, uv) = frame.data.split_at(width * frame.height as usize);
-            let mut pixels = Vec::with_capacity(y.len() * 4);
-            for (row, luma) in y.chunks_exact(width).enumerate() {
-                if cancelled() {
-                    return Ok(None);
-                }
-                let chroma = &uv[row / 2 * width..];
-                for (pair, samples) in luma.as_chunks::<2>().0.iter().enumerate() {
-                    let cb = chroma[pair * 2];
-                    let cr = chroma[pair * 2 + 1];
-                    for &v in samples {
-                        let rgb = self.conversion.reference([v, cb, cr]);
-                        pixels.extend(rgb.map(|c| (c * 255.).round() as u8));
-                        pixels.push(255);
-                    }
-                }
-            }
-            self.selected = Some((frame.pts_us, Arc::new(pixels)));
+            self.selected = Some(Arc::new(frame));
         }
-        let (pts, bytes) = self
+        let frame = self
             .selected
             .as_ref()
             .ok_or("no frame at or before source time")?;
         Ok(Some(Decoded {
-            pts: *pts,
-            rgba: Some(bytes.clone()),
+            pts: frame.pts_us,
+            planes: Some(frame.clone()),
         }))
     }
 }

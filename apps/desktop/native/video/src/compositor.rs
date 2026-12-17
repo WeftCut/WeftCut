@@ -1,7 +1,7 @@
 //! Composition in the working space. Colour is converted on the way in and once
 //! on the way out, by chains from `weftcut-color`.
 
-use super::{Draw, Resource, Snapshot, TextureSource, RGBA8_BYTES};
+use super::{Draw, FrameDesc, PlaneLayout, Resource, Snapshot, TextureSource, RGBA8_BYTES};
 use std::{
     path::{Path, PathBuf},
     time::SystemTime,
@@ -33,6 +33,20 @@ pub struct Pipeline {
     sampler: Sampler,
     image: RenderPipeline,
     output: Option<RenderPipeline>,
+    planes: Vec<(PlaneLayout, ColorDesc, RenderPipeline)>,
+}
+
+/// A decoder's planes and the working picture they are converted into.
+pub struct PlaneInput {
+    planes: Vec<Texture>,
+    pipeline: RenderPipeline,
+    picture: Texture,
+}
+
+impl PlaneInput {
+    pub fn texture(&self) -> &Texture {
+        &self.picture
+    }
 }
 
 impl Pipeline {
@@ -88,14 +102,7 @@ impl Compositor {
     ) -> Result<Self> {
         let shader = device.create_shader_module(include_wgsl!("project.wgsl"));
         let pipeline = render_pipeline(&device, &shader, WORKING_FORMAT, true);
-        let convert = |from, to, format| -> Result<_> {
-            let chain = ColorChain::new(from, to)?.wgsl("convert");
-            let module = device.create_shader_module(ShaderModuleDescriptor {
-                label: None,
-                source: ShaderSource::Wgsl((chain + include_str!("convert.wgsl")).into()),
-            });
-            Ok(render_pipeline(&device, &module, format, false))
-        };
+        let convert = |from, to, format| conversion(&device, PICTURE, from, to, format);
         let image = convert(ColorDesc::SRGB_STRAIGHT, ColorDesc::WORKING, WORKING_FORMAT)?;
         let output = match output {
             OutputFormat::Working => None,
@@ -117,6 +124,7 @@ impl Compositor {
             sampler,
             image,
             output,
+            planes: Vec::new(),
         };
         Self::reuse(gpu, size)
     }
@@ -153,6 +161,8 @@ impl Compositor {
         &self.gpu.queue
     }
 
+    /// A picture something else writes as opaque R'G'B' that is already in the
+    /// working space.
     pub fn input(&self, width: u32, height: u32) -> Result<Texture> {
         check_size(self.device(), width, height)?;
         let dst = target(
@@ -170,6 +180,81 @@ impl Compositor {
             .submit([encoder.finish()])
             .ok_or("input initialization failed")?;
         Ok(dst)
+    }
+
+    pub fn plane_input(&mut self, frame: FrameDesc) -> Result<PlaneInput> {
+        let (width, height) = frame.size;
+        check_size(self.device(), width, height)?;
+        if width % 2 != 0 || height % 2 != 0 {
+            return Err("4:2:0 planes require even dimensions".into());
+        }
+        let (load, planes) = layout(frame.layout);
+        let known = self.gpu.planes.iter();
+        let known = known.filter(|(l, c, _)| (*l, *c) == (frame.layout, frame.color));
+        let pipeline = match known.map(|(_, _, pipeline)| pipeline.clone()).next() {
+            Some(pipeline) => pipeline,
+            None => {
+                let to = ColorDesc::WORKING;
+                let made = conversion(self.device(), load, frame.color, to, WORKING_FORMAT)?;
+                let entry = (frame.layout, frame.color, made.clone());
+                self.gpu.planes.push(entry);
+                made
+            }
+        };
+        let usage = TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING;
+        let planes = planes.iter().map(|&(format, divisor)| {
+            texture(
+                self.device(),
+                width / divisor,
+                height / divisor,
+                format,
+                usage,
+            )
+        });
+        Ok(PlaneInput {
+            planes: planes.collect(),
+            pipeline,
+            picture: target(
+                self.device(),
+                width,
+                height,
+                WORKING_FORMAT,
+                TextureUsages::TEXTURE_BINDING,
+            ),
+        })
+    }
+
+    /// Converts here, once per decoded picture, so that a layer filters R'G'B'
+    /// and never blends luma with a neighbour's chroma.
+    pub fn upload(&self, input: &PlaneInput, data: &[u8]) -> Result<()> {
+        let mut rest = data;
+        for plane in &input.planes {
+            let sample = plane.format().block_copy_size(None);
+            let stride = plane.width() * sample.ok_or("unsupported plane format")?;
+            let (bytes, after) = rest
+                .split_at_checked(stride as usize * plane.height() as usize)
+                .ok_or("incomplete video planes")?;
+            rest = after;
+            self.queue().write_texture(
+                plane.as_image_copy(),
+                bytes,
+                TexelCopyBufferLayout {
+                    bytes_per_row: Some(stride),
+                    ..Default::default()
+                },
+                plane.size(),
+            );
+        }
+        if !rest.is_empty() {
+            return Err("unexpected video plane bytes".into());
+        }
+        let planes: Vec<_> = input.planes.iter().collect();
+        let mut encoder = self.device().create_command_encoder(&Default::default());
+        self.convert(&mut encoder, &input.pipeline, &planes, &input.picture);
+        self.queue()
+            .submit([encoder.finish()])
+            .ok_or("video conversion failed")?;
+        Ok(())
     }
 
     pub fn configure(&mut self, snapshot: &Snapshot) -> Result<()> {
@@ -238,17 +323,13 @@ impl Compositor {
     /// The eight-bit upload is freed once the GPU has read it. Until then a
     /// still holds both pictures, which is what its quote covers.
     fn convert_image(&self, pixels: &image::RgbaImage, to: &Texture) -> Result<()> {
-        let source = self.device().create_texture(&TextureDescriptor {
-            label: None,
-            size: to.size(),
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format: TextureFormat::Rgba8Unorm,
-            usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        let source = texture(
+            self.device(),
+            to.width(),
+            to.height(),
+            TextureFormat::Rgba8Unorm,
+            TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
+        );
         self.queue().write_texture(
             source.as_image_copy(),
             pixels,
@@ -259,7 +340,7 @@ impl Compositor {
             source.size(),
         );
         let mut encoder = self.device().create_command_encoder(&Default::default());
-        self.convert(&mut encoder, &self.gpu.image, &source, to);
+        self.convert(&mut encoder, &self.gpu.image, &[&source], to);
         self.queue()
             .submit([encoder.finish()])
             .ok_or("still conversion failed")?;
@@ -270,16 +351,24 @@ impl Compositor {
         &self,
         encoder: &mut CommandEncoder,
         pipeline: &RenderPipeline,
-        from: &Texture,
+        from: &[&Texture],
         to: &Texture,
     ) {
+        let views: Vec<_> = from
+            .iter()
+            .map(|texture| texture.create_view(&Default::default()))
+            .collect();
+        let entries: Vec<_> = (0..)
+            .zip(&views)
+            .map(|(binding, view)| BindGroupEntry {
+                binding,
+                resource: BindingResource::TextureView(view),
+            })
+            .collect();
         let group = self.device().create_bind_group(&BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::TextureView(&from.create_view(&Default::default())),
-            }],
+            entries: &entries,
         });
         let mut pass = begin(encoder, to, LoadOp::Clear(Color::TRANSPARENT));
         pass.set_pipeline(pipeline);
@@ -374,7 +463,7 @@ impl Compositor {
             }
         }
         if let (Some(pipeline), Some(out)) = (&self.gpu.output, &self.out) {
-            self.convert(&mut encoder, pipeline, &self.working, out);
+            self.convert(&mut encoder, pipeline, &[&self.working], out);
         }
         let index = self
             .queue()
@@ -469,6 +558,17 @@ fn target(
     format: TextureFormat,
     usage: TextureUsages,
 ) -> Texture {
+    let usage = usage | TextureUsages::RENDER_ATTACHMENT;
+    texture(device, width, height, format, usage)
+}
+
+fn texture(
+    device: &Device,
+    width: u32,
+    height: u32,
+    format: TextureFormat,
+    usage: TextureUsages,
+) -> Texture {
     device.create_texture(&TextureDescriptor {
         label: None,
         size: Extent3d {
@@ -480,10 +580,65 @@ fn target(
         sample_count: 1,
         dimension: TextureDimension::D2,
         format,
-        usage: usage | TextureUsages::RENDER_ATTACHMENT,
+        usage,
         view_formats: &[],
         texture_binding_view_dimension: None,
     })
+}
+
+const PICTURE: &str = "
+@group(0) @binding(0) var picture: texture_2d<f32>;
+fn load(p: vec2u) -> vec4f { return textureLoad(picture, p, 0); }
+";
+
+/// A layout's WGSL `load`, and each plane's format and divisor of the picture's
+/// size. Integer formats hand the chain code values, and 16-bit ones need no
+/// optional device feature. Chroma is the nearest sample.
+fn layout(layout: PlaneLayout) -> (&'static str, &'static [(TextureFormat, u32)]) {
+    match layout {
+        PlaneLayout::Nv12 => (
+            "
+@group(0) @binding(0) var luma: texture_2d<u32>;
+@group(0) @binding(1) var chroma: texture_2d<u32>;
+fn load(p: vec2u) -> vec4f {
+    let c = textureLoad(chroma, p / 2, 0);
+    return vec4f(vec3f(vec3u(textureLoad(luma, p, 0).r, c.rg)), 1.);
+}
+",
+            &[(TextureFormat::R8Uint, 1), (TextureFormat::Rg8Uint, 2)],
+        ),
+        PlaneLayout::I420p10 => (
+            "
+@group(0) @binding(0) var luma: texture_2d<u32>;
+@group(0) @binding(1) var cb: texture_2d<u32>;
+@group(0) @binding(2) var cr: texture_2d<u32>;
+fn load(p: vec2u) -> vec4f {
+    let c = vec2u(textureLoad(cb, p / 2, 0).r, textureLoad(cr, p / 2, 0).r);
+    return vec4f(vec3f(vec3u(textureLoad(luma, p, 0).r, c)), 1.);
+}
+",
+            &[
+                (TextureFormat::R16Uint, 1),
+                (TextureFormat::R16Uint, 2),
+                (TextureFormat::R16Uint, 2),
+            ],
+        ),
+    }
+}
+
+fn conversion(
+    device: &Device,
+    load: &str,
+    from: ColorDesc,
+    to: ColorDesc,
+    format: TextureFormat,
+) -> Result<RenderPipeline> {
+    let chain = ColorChain::new(from, to)?.wgsl("convert");
+    let module = device.create_shader_module(ShaderModuleDescriptor {
+        label: None,
+        source: ShaderSource::Wgsl((chain + load + include_str!("convert.wgsl")).into()),
+    });
+    Ok(render_pipeline(device, &module, format, false))
 }
 
 fn render_pipeline(

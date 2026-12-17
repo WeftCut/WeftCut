@@ -157,22 +157,14 @@ fn stage(
     Ok(Some((Arc::new(snapshot), retained)))
 }
 
-fn budget(snapshot: &Snapshot, grant: &Value) -> Result<Budget> {
-    let demand = snapshot.demand();
-    Ok(Budget {
-        workers: serde_json::from_value(grant["workers"].clone())?,
-        decoders: demand.decoder_sizes.len(),
-        pixels: demand
-            .decoder_sizes
-            .iter()
-            .map(|&(w, h)| u64::from(w) * u64::from(h))
-            .sum(),
-        texture_bytes: demand.texture_bytes,
-    })
+fn budget(snapshot: &Snapshot, backend: &Backend, grant: &Value) -> Result<Budget> {
+    let workers = serde_json::from_value(grant["workers"].clone())?;
+    Budget::quote(snapshot, backend, workers)
 }
 
 pub(super) fn run() -> Result<()> {
     let input = Input::start()?;
+    let backend = Backend::configured()?;
     let mut cache = None;
     while let Ok(msg) = input.commands.recv() {
         match msg.packet["cmd"].as_str() {
@@ -181,17 +173,17 @@ pub(super) fn run() -> Result<()> {
                     continue;
                 };
                 let grant = input.grant()?;
-                let mut limits = budget(&snapshot, &grant)?;
+                let mut limits = budget(&snapshot, &backend, &grant)?;
                 let renderer = Renderer::open(
                     snapshot.clone(),
                     &mut limits,
                     cache.take(),
-                    Backend::configured()?,
+                    backend.clone(),
                     OutputFormat::Rgba8,
                 )?;
                 let output = Output::new(&renderer, &grant)?;
                 send(json!({"type":"ready"}))?;
-                cache = serve(&input, renderer, snapshot, slots, output)?;
+                cache = serve(&input, &backend, renderer, snapshot, slots, output)?;
                 if cache.is_none() {
                     break;
                 }
@@ -206,6 +198,7 @@ pub(super) fn run() -> Result<()> {
 
 fn serve(
     input: &Input,
+    backend: &Backend,
     mut gpu: Renderer<'_>,
     mut snapshot: Arc<Snapshot>,
     slots: Vec<usize>,
@@ -312,7 +305,7 @@ fn serve(
                     continue;
                 };
                 let grant = input.grant()?;
-                gpu.replace(next.clone(), budget(&next, &grant)?)?;
+                gpu.replace(next.clone(), budget(&next, backend, &grant)?)?;
                 session.replace_snapshot(next.clone(), next.grid());
                 if next.size() != snapshot.size() || grant.get("viewer").is_some() {
                     output = Output::new(&gpu, &grant)?;

@@ -106,7 +106,7 @@ fn preview_resolution_affects_reservations_but_preserves_layer_geometry() {
     assert_eq!(preview.demand().decoder_sizes, [(160, 120)]);
     assert_eq!(
         preview.demand().texture_bytes,
-        320 * 240 * (WORKING_BYTES + RGBA8_BYTES) + 2 * 160 * 120 * RGBA8_BYTES
+        320 * 240 * (WORKING_BYTES + RGBA8_BYTES)
     );
 }
 

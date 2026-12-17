@@ -46,17 +46,8 @@ fn snapshot() -> Arc<Snapshot> {
 }
 
 fn grant(s: &Snapshot) -> Budget {
-    let demand = s.demand();
-    Budget {
-        workers: demand.decoder_sizes.len(),
-        decoders: demand.decoder_sizes.len(),
-        pixels: demand
-            .decoder_sizes
-            .iter()
-            .map(|&(w, h)| u64::from(w) * u64::from(h))
-            .sum(),
-        texture_bytes: demand.texture_bytes,
-    }
+    let backend = Backend::Copy(DecodeAccel::Software);
+    Budget::quote(s, &backend, s.demand().decoder_sizes.len()).unwrap()
 }
 
 fn open<'a>(
