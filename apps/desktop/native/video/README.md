@@ -56,3 +56,39 @@ Timing includes decoding, import, composition and GPU completion. It
 excludes renderer startup, CPU readback, host transfer and display. The
 example grants two workers and two cursors. It runs independently of the
 desktop resource governor.
+
+## Inspect the live editor on Windows
+
+From a bootstrapped `apps/desktop` checkout, build the worker and opt in
+for one unpackaged app launch. These commands use PowerShell.
+
+```powershell
+$env:FFMPEG_DIR = (Resolve-Path resources/ffmpeg-lgpl/win).Path
+$env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+cargo build --locked --release --manifest-path native/decode/Cargo.toml --features native-video --bin weftcut-video-host
+$env:WEFTCUT_NATIVE_VIDEO = '1'
+npm run dev
+```
+
+Main inspects the root at zero on open and asks for the root playhead on
+edits. The actor supplies unsaved state and resolved paths. A per-media
+override takes precedence over the project proxy preference. A selected,
+ready Quick Proxy is probed for its own decode dimensions and color tags.
+The original supplies layer geometry.
+
+The private worker reports its plan before opening media. Main charges
+the same session, pixel, GPU buffer and working memory budgets as preview.
+It holds a worker for repeated requests on the same snapshot. A changed
+snapshot retires that process before opening its replacement. Workspace
+changes cancel outstanding work. Superseded frame reports are discarded.
+Capacity refusal or unsupported content leaves Pixi running.
+
+The main console logs `[native-video]` reports with the composition
+timestamp, render time and selected source PTS. No pixels cross the pipe.
+This inspection mode consumes additional decoder capacity alongside Pixi.
+It does not schedule continuous playback, borrow a preroll slot or change
+the visible preview. Disable the environment flag for normal use.
+
+Run `npx vitest run src/main/playback` with the same flag after building
+the worker to exercise a real actor trim and undo under a single decoder
+slot. The hardware case needs the native core addon and D3D11VA plus DX12.
