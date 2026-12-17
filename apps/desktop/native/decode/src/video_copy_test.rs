@@ -123,6 +123,40 @@ fn check_frames(gpu: &mut Compositor, snapshot: &Arc<Snapshot>, accel: DecodeAcc
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn linux_copyback(snapshot: &Snapshot) -> Result<Vec<DecodeAccel>> {
+    let mut lanes = Vec::new();
+    if std::env::var("WEFTCUT_TEST_NVDEC").is_ok_and(|v| v == "1") {
+        lanes.push(DecodeAccel::Nvdec);
+    }
+    if let Ok(device) = std::env::var("WEFTCUT_TEST_VAAPI_DEVICE") {
+        lanes.push(DecodeAccel::Vaapi { device });
+    }
+    let source = &snapshot.clips()[0].source;
+    for lane in &lanes {
+        let (mut reference, _) = open(source, DecodeAccel::Software)?;
+        let (mut hardware, _) = open(source, lane.clone())?;
+        let mut frames = 0;
+        while let Some(expected) = reference.next_frame()? {
+            let actual = hardware.next_frame()?.ok_or("early hardware EOF")?;
+            assert_eq!(actual.pts_us, expected.pts_us, "{lane:?} frame {frames}");
+            assert_eq!(
+                (actual.width, actual.height),
+                (expected.width, expected.height)
+            );
+            assert!(
+                actual.data == expected.data,
+                "{lane:?} NV12 mismatch at {} us",
+                actual.pts_us
+            );
+            frames += 1;
+        }
+        assert!(frames > 0 && hardware.next_frame()?.is_none());
+        eprintln!("{lane:?} matched {frames} software frames");
+    }
+    Ok(lanes)
+}
+
 #[test]
 #[ignore = "requires a wgpu adapter"]
 fn decoded_frames_survive_upload_composition_and_readback() -> Result<()> {
@@ -130,6 +164,8 @@ fn decoded_frames_survive_upload_composition_and_readback() -> Result<()> {
     let adapters = pollster::block_on(instance.enumerate_adapters(Backends::PRIMARY));
     let require_hw = std::env::var("WEFTCUT_REQUIRE_HW").is_ok_and(|v| v == "1");
     let snapshot = snapshot();
+    #[cfg(target_os = "linux")]
+    let copyback = linux_copyback(&snapshot)?;
     let mut tested = false;
     for adapter in adapters {
         let info = adapter.get_info();
@@ -147,6 +183,10 @@ fn decoded_frames_survive_upload_composition_and_readback() -> Result<()> {
         check_frames(&mut gpu, &snapshot, DecodeAccel::Software)?;
         #[cfg(target_os = "macos")]
         check_frames(&mut gpu, &snapshot, DecodeAccel::VideoToolbox)?;
+        #[cfg(target_os = "linux")]
+        for lane in &copyback {
+            check_frames(&mut gpu, &snapshot, lane.clone())?;
+        }
         tested = true;
     }
     assert!(tested, "no eligible wgpu adapter");

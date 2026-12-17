@@ -60,6 +60,13 @@ half opacity, a transparent gap and a backward seek. On macOS it repeats
 the copy with VideoToolbox. Windows also compares D3D11VA texture import
 against the software decoder's PTS and reference pixels.
 
+On Linux, set `WEFTCUT_TEST_NVDEC=1` for NVIDIA decode or set
+`WEFTCUT_TEST_VAAPI_DEVICE` to the VAAPI device's DRM render node.
+Both can be set together. Each requested decoder must match software
+decode for every frame's PTS, dimensions and packed NV12 bytes through
+end of stream. The test then runs the composition checks for each decoder
+on every eligible adapter. An unavailable requested decoder fails the run.
+
 This is a headless test. The CPU conversion and upload live in the test
 harness. The desktop Viewer still requires the Windows worker.
 
