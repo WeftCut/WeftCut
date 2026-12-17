@@ -22,10 +22,12 @@ fn dimension(value: &Value) -> Result<u32> {
 fn source(path: PathBuf, meta: &Value, version: Option<&str>) -> Result<Source> {
     let width = dimension(&meta["width"])?;
     let height = dimension(&meta["height"])?;
-    if meta["pix_fmt"] != "yuv420p"
+    // `yuvj420p` is how ffprobe names full-range 8-bit 4:2:0, and BT.2020's SDR
+    // transfers are BT.709's.
+    if !matches!(meta["pix_fmt"].as_str(), Some("yuv420p" | "yuvj420p"))
         || !matches!(
             meta["color_transfer"].as_str(),
-            Some("bt709" | "smpte170m" | "iec61966-2-1") | None
+            Some("bt709" | "smpte170m" | "iec61966-2-1" | "bt2020-10" | "bt2020-12") | None
         )
     {
         return Err("expected 8-bit SDR video".into());

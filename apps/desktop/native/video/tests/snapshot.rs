@@ -74,6 +74,36 @@ fn unsupported_pictures_fail_as_a_whole_before_opening_a_decoder() {
     assert!(Snapshot::from_project(&project(), |_| Err("offline".into())).is_err());
 }
 
+/// As ffprobe reports them.
+#[test]
+fn eight_bit_sdr_is_admitted_in_every_matrix_and_range() {
+    for (matrix, primaries, transfer, expected) in [
+        ("bt709", "bt709", "bt709", ("bt709", "bt709")),
+        (
+            "smpte170m",
+            "smpte170m",
+            "smpte170m",
+            ("smpte170m", "bt709"),
+        ),
+        ("bt470bg", "bt470bg", "smpte170m", ("bt470bg", "bt470bg")),
+        ("bt2020nc", "bt2020", "bt2020-10", ("bt2020-ncl", "bt2020")),
+    ] {
+        for (pix_fmt, range) in [("yuv420p", "tv"), ("yuvj420p", "pc")] {
+            let mut p = project();
+            let video = &mut p["media_pool"]["bars"]["metadata"]["video"];
+            video["color_matrix"] = json!(matrix);
+            video["color_primaries"] = json!(primaries);
+            video["color_transfer"] = json!(transfer);
+            video["pix_fmt"] = json!(pix_fmt);
+            video["color_range"] = json!(range);
+            let s = plan(&p).unwrap();
+            let source = &s.clips()[0].source;
+            assert_eq!((&*source.matrix, &*source.primaries), expected);
+            assert_eq!(source.full_range, range == "pc");
+        }
+    }
+}
+
 #[test]
 fn a_blend_mode_other_than_normal_is_refused_unless_its_layer_is_disabled() {
     let mut p = project();
