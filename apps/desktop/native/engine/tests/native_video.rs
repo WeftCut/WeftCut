@@ -335,33 +335,17 @@ fn groups_transitions_and_stills_compose_without_video_credits() {
     project["compositions"]["inner"]["transitions"] = json!([]);
     project["compositions"]["inner"]["tracks"][0]["layers"] = json!([color("foreground", 128, 0)]);
     group["params"]["opacity"]["value"] = json!(1.);
-    for (mode, red) in [
-        ("Normal", 128u8),
-        ("Multiply", 32),
-        ("Screen", 160),
-        ("Overlay", 64),
-        ("Darken", 64),
-        ("Lighten", 128),
-        ("Add", 192),
-        ("Difference", 64),
-    ] {
-        group["params"]["blend_mode"] = json!(mode);
-        project["compositions"]["timeline"]["tracks"][0]["layers"] =
-            json!([color("backdrop", 64, 0), group]);
-        let next = make(&project);
-        gpu.replace(next.clone(), grant(&next)).unwrap();
-        session.replace_snapshot(next.clone(), next.grid());
-        let pixels = sample(&mut gpu, &session, 0);
-        assert!(
-            pixels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .all(|p| *p == [red, 0, 0, 255]),
-            "{mode}: {:?}",
-            &pixels[..4]
-        );
-    }
+    project["compositions"]["timeline"]["tracks"][0]["layers"] =
+        json!([color("below", 64, 0), group]);
+    let next = make(&project);
+    gpu.replace(next.clone(), grant(&next)).unwrap();
+    session.replace_snapshot(next.clone(), next.grid());
+    let pixels = sample(&mut gpu, &session, 0);
+    assert!(pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|p| *p == [128, 0, 0, 255]));
 }
 
 #[test]

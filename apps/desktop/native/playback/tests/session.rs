@@ -319,39 +319,3 @@ fn inspection_has_its_own_cursor_and_does_not_touch_preview_demand() {
     assert_eq!(s.take(101_000), Some(frame));
     assert_eq!(s.position_us(200_000), 200_000);
 }
-
-#[test]
-fn reverse_deadlines_cross_the_lower_edge_and_direction_changes_invalidate_ready_frames() {
-    use weftcut_playback::Direction;
-    let (num, den) = (30000, 1001);
-    let start = time_us_at_frame(8, num, den);
-    let mut s = Session::new(
-        Arc::new(()),
-        Grid::new(num, den, time_us_at_frame(10, num, den)).unwrap(),
-    );
-    s.attach(0);
-    s.observe(sample(1, 0, start, true), 0);
-    let old = publish(&mut s, 0);
-    assert_eq!(
-        s.observe_direction(sample(2, 1, start, true), 1, Direction::Reverse),
-        Update::Discontinuity
-    );
-    assert!(s.take(1).is_none());
-    let mut now = 1;
-    for i in (0..=8).rev() {
-        let frame = publish(&mut s, now);
-        assert_ne!(frame.generation(), old.generation());
-        assert_eq!(frame.position_us(), time_us_at_frame(i, num, den));
-        if i == 0 {
-            break;
-        }
-        let Step::WakeAt(deadline) = s.poll(now) else {
-            panic!("missing reverse deadline")
-        };
-        assert_eq!(s.position_us(deadline - 1), frame.position_us());
-        assert_eq!(s.position_us(deadline), time_us_at_frame(i - 1, num, den));
-        now = deadline;
-    }
-    assert!(matches!(s.poll(now), Step::Idle));
-    assert_eq!(s.stats().skipped, 0);
-}

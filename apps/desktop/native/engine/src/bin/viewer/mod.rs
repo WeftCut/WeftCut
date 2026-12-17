@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use weftcut_engine::video::{Backend, Budget, Renderer, WarmDevice};
-use weftcut_playback::{Direction, Observation, Session, Step, Update};
+use weftcut_playback::{Observation, Session, Step, Update};
 use weftcut_video::Snapshot;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -220,7 +220,6 @@ fn serve(
     let mut epoch = 0;
     let mut lead = 0;
     let mut playing = false;
-    let mut direction = Direction::Forward;
     let mut anchored = false;
     let mut expires = 0;
     loop {
@@ -240,7 +239,7 @@ fn serve(
                         ticket += 1;
                         output.send(&picture, epoch, ticket)?;
                         reading = Some((ticket, frame));
-                        if playing && direction == Direction::Forward {
+                        if playing {
                             admission.prepare(input, &gpu, &snapshot, frame.position_us())?
                         }
                         ready = None;
@@ -328,12 +327,7 @@ fn serve(
                     audible_us: packet["audibleUs"].as_i64().ok_or("missing position")?,
                     playing: packet["playing"] == true,
                 };
-                let next = if packet["reverse"] == true {
-                    Direction::Reverse
-                } else {
-                    Direction::Forward
-                };
-                match session.observe_direction(sample, input.now(), next) {
+                match session.observe(sample, input.now()) {
                     Update::Rejected => continue,
                     Update::Discontinuity => {
                         ready = None;
@@ -341,7 +335,6 @@ fn serve(
                     }
                     Update::Correction { .. } => {}
                 }
-                direction = next;
                 generation = version;
                 epoch = sample.epoch;
                 playing = sample.playing;

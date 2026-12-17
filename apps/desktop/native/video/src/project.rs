@@ -57,23 +57,6 @@ fn size(v: &Value) -> Result<Size> {
     Ok((dimension(&v["width"])?, dimension(&v["height"])?))
 }
 
-fn blend(v: &Value) -> Result<u8> {
-    [
-        "Normal",
-        "Multiply",
-        "Screen",
-        "Overlay",
-        "Darken",
-        "Lighten",
-        "Add",
-        "Difference",
-    ]
-    .iter()
-    .position(|s| v == *s)
-    .map(|i| i as u8)
-    .ok_or_else(|| "unsupported blend".into())
-}
-
 struct Builder<F> {
     resolve: F,
     clips: Vec<Clip>,
@@ -114,7 +97,6 @@ impl<F: FnMut(&str) -> Result<PathBuf>> Builder<F> {
             size: canvas,
             layers: vec![],
             transitions: vec![],
-            backdrop: None,
         };
         for track in comp["tracks"].as_array().ok_or("tracks")? {
             if !track["enabled"].as_bool().ok_or("track visibility")? {
@@ -124,6 +106,9 @@ impl<F: FnMut(&str) -> Result<PathBuf>> Builder<F> {
                 let p = &layer["params"];
                 if !layer["enabled"].as_bool().ok_or("layer visibility")? || p["kind"] == "Audio" {
                     continue;
+                }
+                if p.get("blend_mode").is_some_and(|mode| mode != "Normal") {
+                    return Err("unsupported blend_mode: expected Normal".into());
                 }
                 self.count += 1;
                 if self.count > 65536 {
@@ -204,21 +189,17 @@ impl<F: FnMut(&str) -> Result<PathBuf>> Builder<F> {
                     }
                     _ => return Err(format!("unsupported layer {id}")),
                 };
-                let (transform, blend) = if matches!(input, Input::Color(..)) {
-                    (None, 0)
+                let transform = if matches!(input, Input::Color(..)) {
+                    None
                 } else {
-                    (Some(Transform::parse(p, extent)?), blend(&p["blend_mode"])?)
+                    Some(Transform::parse(p, extent)?)
                 };
-                if blend != 0 && scene.backdrop.is_none() {
-                    scene.backdrop = Some(self.allocate(Resource::Target(canvas)))
-                }
                 scene.layers.push(Layer {
                     id: id.into(),
                     interval,
                     clock: local,
                     span,
                     transform,
-                    blend,
                     input,
                 });
             }

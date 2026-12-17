@@ -92,24 +92,20 @@ match their declared dimensions.
 Layer-local tracks use the shared evaluator for keyframes, tangents,
 extrapolation, XY motion and distance along a path. Transform, flip, crop,
 opacity and fades apply before composition. Sprite opacity is floored to
-an 8-bit value. The producer can evaluate Normal, Multiply, Screen, Overlay,
-Darken, Lighten, Add and Difference. The desktop editor currently authors
-Normal. The native tests check the additional modes against reference colors.
+an 8-bit value. Snapshots with a non-Normal `blend_mode` fail compilation, so
+the desktop editor continues to render them with Pixi.
 
 Each Group instance has a separate placement path. Rational source phases
 and positive affine rates compose through nested placements. Source selection
 floors to integer microseconds only at the decoder boundary. The scheduler
-accepts `Session::observe_direction` for reverse traversal. The private
-worker accepts `reverse` on a clock sample and suppresses forward cut
-preparation while moving backward. Desktop audio and transport still play
-forward. Negative clip rates, frame synthesis and reverse audio are outside
-this interface.
+follows forward transport observations. Backward seeks remain discontinuities;
+clip reverse is a time-map feature and is outside this interface.
 
 A frame plan lists child passes before their parent. Crossfade, Wipe and
 Slide capture their two participants, then composite the result at the
 first participant in paint order. Disjoint transition windows reuse a pair
 of targets. The first transition claiming a layer wins. The host reserves
-intermediate surfaces, images and blend scratch before rendering. A scene
+intermediate surfaces and images before rendering. A scene
 with no video requires zero decoder slots.
 
 ## Check decoded pixels on Windows, macOS and Linux

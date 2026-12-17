@@ -187,7 +187,7 @@ impl Compositor {
                 p.anchor[1],
             ],
             [p.position[0], p.position[1], p.extent[0], p.extent[1]],
-            [p.rotation[0], p.rotation[1], p.alpha, f32::from(p.blend)],
+            [p.rotation[0], p.rotation[1], p.alpha, 0.],
             p.crop,
             p.tint,
             p.transition,
@@ -234,10 +234,6 @@ impl Compositor {
                     binding: 3,
                     resource: BindingResource::TextureView(&view(draw.second)),
                 },
-                BindGroupEntry {
-                    binding: 4,
-                    resource: BindingResource::TextureView(&view(draw.backdrop)),
-                },
             ],
         }))
     }
@@ -258,16 +254,6 @@ impl Compositor {
                     TextureSource::Video(i) => video(i).ok_or("missing active decoder")?,
                     TextureSource::Resource(i) => &self.resources[i],
                 };
-                if let Some(i) = draw.backdrop {
-                    drop(render);
-                    encoder.copy_texture_to_texture(
-                        target.as_image_copy(),
-                        self.resources[i].as_image_copy(),
-                        target.size(),
-                    );
-                    render = begin(&mut encoder, target, LoadOp::Load);
-                    render.set_pipeline(&self.pipeline);
-                }
                 let group = self.bind(texture, &draw)?;
                 render.set_bind_group(0, &group, &[]);
                 render.draw(0..4, 0..1);

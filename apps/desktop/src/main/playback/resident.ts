@@ -163,7 +163,7 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
 
   return {
     stage, release, closed,
-    sample(sample: ViewerSample & { reverse?: boolean }) {
+    sample(sample: ViewerSample) {
       if (!updating) send({ ...sample, cmd: 'sample' })
     },
     async park() {

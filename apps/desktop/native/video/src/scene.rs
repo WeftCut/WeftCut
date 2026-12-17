@@ -25,7 +25,6 @@ pub(crate) struct Scene {
     pub size: Size,
     pub layers: Vec<Layer>,
     pub transitions: Vec<Transition>,
-    pub backdrop: Option<usize>,
 }
 pub(crate) struct Layer {
     pub id: String,
@@ -33,7 +32,6 @@ pub(crate) struct Layer {
     pub clock: Clock,
     pub span: i64,
     pub transform: Option<Transform>,
-    pub blend: u8,
     pub input: Input,
 }
 pub(crate) enum Input {
@@ -58,7 +56,6 @@ pub enum TextureSource {
 pub struct Draw {
     pub source: TextureSource,
     pub second: Option<usize>,
-    pub backdrop: Option<usize>,
     pub params: DrawParams,
 }
 
@@ -75,7 +72,6 @@ pub struct DrawParams {
     pub extent: [f32; 2],
     pub rotation: [f32; 2],
     pub alpha: f32,
-    pub blend: u8,
     pub crop: [f32; 4],
     pub tint: [f32; 4],
     pub transition: [f32; 4],
@@ -90,7 +86,6 @@ impl DrawParams {
             extent: [extent.0 as f32, extent.1 as f32],
             rotation: [1., 0.],
             alpha: 1.,
-            blend: 0,
             crop: [-1., -1., 2., 2.],
             tint: [1.; 4],
             transition: [0.; 4],
@@ -126,11 +121,9 @@ impl Scene {
                 TextureSource::Resource(*i)
             }
         };
-        params.blend = layer.blend;
         Draw {
             source,
             second: None,
-            backdrop: self.backdrop.filter(|_| layer.blend != 0),
             params,
         }
     }
@@ -174,7 +167,6 @@ impl Scene {
                 draws.push(Draw {
                     source: TextureSource::Resource(tr.surfaces[0]),
                     second: Some(tr.surfaces[1]),
-                    backdrop: None,
                     params,
                 });
             } else {

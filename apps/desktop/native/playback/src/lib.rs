@@ -4,7 +4,7 @@
 
 mod clock;
 
-pub use clock::{Direction, Observation, Update};
+pub use clock::{Observation, Update};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,
@@ -157,11 +157,7 @@ impl<T> Session<T> {
     }
 
     pub fn observe(&mut self, a: Observation, now: i64) -> Update {
-        self.observe_direction(a, now, Direction::Forward)
-    }
-
-    pub fn observe_direction(&mut self, a: Observation, now: i64, direction: Direction) -> Update {
-        let update = self.clock.observe(a, now, direction);
+        let update = self.clock.observe(a, now);
         if update == Update::Discontinuity {
             self.invalidate();
         }
@@ -218,16 +214,11 @@ impl<T> Session<T> {
         let index = self.grid.index(self.predicted_us(now));
         let position_us = self.grid.time(index);
         if self.published_us == Some(position_us) {
-            let reverse = self.clock.direction == Direction::Reverse;
-            if index == if reverse { 0 } else { self.grid.last } {
+            if index == self.grid.last {
                 return Step::Idle;
             }
             // At a half-frame tie the higher index still owns the sample.
-            let boundary = if reverse {
-                frame_round_start_us(index, self.grid.num, self.grid.den) - 1
-            } else {
-                frame_round_start_us(index + 1, self.grid.num, self.grid.den)
-            };
+            let boundary = frame_round_start_us(index + 1, self.grid.num, self.grid.den);
             return self
                 .clock
                 .deadline(boundary)
@@ -242,12 +233,7 @@ impl<T> Session<T> {
         };
 
         if let Some(prev) = self.last_dispatch.replace(index) {
-            let step = if self.clock.direction == Direction::Reverse {
-                prev - index
-            } else {
-                index - prev
-            };
-            self.stats.skipped += (step - 1).max(0) as u64;
+            self.stats.skipped += (index - prev - 1).max(0) as u64;
         }
         self.serial += 1;
         let frame = Frame {

@@ -75,6 +75,22 @@ fn unsupported_pictures_fail_as_a_whole_before_opening_a_decoder() {
 }
 
 #[test]
+fn a_blend_mode_other_than_normal_is_refused_unless_its_layer_is_disabled() {
+    let mut p = project();
+    let layers = &mut p["compositions"]["timeline"]["tracks"][0]["layers"];
+    let mut multiply = layers[0].clone();
+    multiply["id"] = json!("multiply");
+    multiply["params"]["blend_mode"] = json!("Multiply");
+    layers.as_array_mut().unwrap().push(multiply);
+    assert_eq!(
+        plan(&p).err().as_deref(),
+        Some("unsupported blend_mode: expected Normal")
+    );
+    p["compositions"]["timeline"]["tracks"][0]["layers"][1]["enabled"] = json!(false);
+    assert_eq!(plan(&p).err(), None);
+}
+
+#[test]
 fn preview_resolution_affects_reservations_but_preserves_layer_geometry() {
     let mut p = project();
     let original = plan(&p).unwrap();

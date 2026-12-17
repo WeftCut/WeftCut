@@ -121,8 +121,6 @@ it.runIf(['1', 'copy', 'viewer'].includes(process.env.WEFTCUT_NATIVE_VIDEO ?? ''
       await received(7, 0)
       expect(previewGpuBudget.snapshot().sessions.used).toBe(0)
       if (copy) expect(Array.from(pictures.find(p => p.epoch === 7)!.rgba!.pixels.slice(0, 4))).toEqual([11, 22, 33, 255])
-      host.sample({ epoch: 8, audibleUs: 400_000, playing: true, reverse: true, leadUs: 0 })
-      await vi.waitFor(() => expect(pictures.some(p => p.epoch === 8 && p.positionUs < 400_000)).toBe(true))
       root.tracks[0].layers = videos
       expect(await host.stage(packet, allocate)).toBe(true)
       sample(9, 0)
