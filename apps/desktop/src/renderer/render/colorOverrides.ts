@@ -11,6 +11,10 @@ export type ColorChannel = "color" | "outline";
 
 const overrides = new Map<string, Partial<Record<ColorChannel, Rgba>>>();
 
+export function hasColorOverrides(): boolean {
+  return overrides.size > 0;
+}
+
 /// Show `color` on every named layer, or drop the override with null.
 ///
 /// Absolute rather than a delta: a keyed colour holds the picked value for as

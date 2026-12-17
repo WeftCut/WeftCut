@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { ViewerPicture, ViewerSample } from '../../shared/nativeViewer'
 import { resourceAllocation } from '../../shared/resource-policy'
 import { gpuBufferBudget } from '../gpuBufferBudget'
-import { viewerCredits, type Plan } from './budget'
+import { sceneBytes, viewerCredits, type Plan } from './budget'
 import { viewerMessages } from './framing'
 import type { VideoSnapshot } from './snapshot'
 import { spawnVideo } from './worker'
@@ -17,6 +17,7 @@ type Allocate = (tag: string, plan: Plan) => Promise<Output>
 export function residentWorker(binary: string, dlls: string, picture: (tag: string, frame: ViewerPicture) => void) {
   const child = spawnVideo(binary, dlls, ['--viewer'])
   const credits = viewerCredits()
+  let scene: { bytes: number; release(): void } | undefined
   let target: { tag: string; width: number; height: number; copy: boolean; release(): void } | undefined
   let pending: { resolve(reply: Reply): void; reject(error: Error): void } | undefined
   let ended = false
@@ -41,6 +42,8 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
 
   function retire() {
     credits.clear()
+    scene?.release()
+    scene = undefined
     target?.release()
     target = undefined
     deferred = undefined
@@ -100,6 +103,7 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
 
   async function stage(packet: VideoSnapshot, allocate: Allocate, beforeOpen?: (plan: Plan) => Promise<void>, signal?: AbortSignal) {
     updating = true
+    let nextScene: typeof scene
     let replacement: typeof target
     try {
       const workers = resourceAllocation().task_threads
@@ -110,6 +114,12 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
       signal?.throwIfAborted()
       if (ended || fault) throw fault ?? Error('Native Viewer closed during admission')
       credits.reconcile(plan, plan.retained, workers)
+      const bytes = sceneBytes(plan)
+      if (bytes && bytes !== scene?.bytes) {
+        const lease = gpuBufferBudget.reserve('preview', bytes)
+        if (!lease) throw Error('No room for native scene textures')
+        nextScene = { bytes, release: () => gpuBufferBudget.release(lease) }
+      }
       const { width, height } = plan
       let viewer
       if (!target || target.width !== width || target.height !== height) {
@@ -128,6 +138,11 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
       signal?.throwIfAborted()
       if ((await request({ cmd: 'grant', workers, viewer })).type !== 'ready')
         throw Error('Missing native grant acknowledgment')
+      if (bytes !== scene?.bytes) {
+        scene?.release()
+        scene = nextScene
+        nextScene = undefined
+      }
       if (replacement) {
         target?.release()
         target = replacement
@@ -137,6 +152,7 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
     } catch (error) {
       fail(error as Error)
       await closed
+      nextScene?.release()
       replacement?.release()
       throw error
     } finally {
@@ -147,7 +163,7 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
 
   return {
     stage, release, closed,
-    sample(sample: ViewerSample) {
+    sample(sample: ViewerSample & { reverse?: boolean }) {
       if (!updating) send({ ...sample, cmd: 'sample' })
     },
     async park() {

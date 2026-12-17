@@ -6,6 +6,8 @@
 // Plan: docs/render.md
 
 import { useCropEditingStore } from '../state/cropEditingStore';
+import { usePathEditingStore } from '../state/pathEditingStore';
+import { hasColorOverrides } from './colorOverrides';
 import {
   type CSSProperties,
   forwardRef,
@@ -505,9 +507,10 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
 
       const viewer = createNativeStage(app, compositor, audio, () => {
         if (!visibleRef.current || useExportPreviewSuspension.getState().by !== null) return null;
-        if (hasTransformOverrides() || hasEffectOverrides()) return null;
+        if (hasTransformOverrides() || hasEffectOverrides() || hasColorOverrides()) return null;
         const { playback_resolution, decode_engine } = useAppSettingsStore.getState().settings;
-        if (playback_resolution !== "full" || decode_engine !== "auto" || useCropEditingStore.getState().layerId) return null;
+        if (playback_resolution !== "full" || decode_engine !== "auto") return null;
+        if (useCropEditingStore.getState().layerId || usePathEditingStore.getState().layerId) return null;
         const project = useProjectStore.getState().summary;
         const root = project?.compositions[project.root_id];
         if (!project || !root?.duration_us || compositionOrRoot(project, previewRenderTargetId()) !== root) return null;
