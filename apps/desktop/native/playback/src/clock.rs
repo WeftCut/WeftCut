@@ -19,10 +19,18 @@ pub enum Update {
     },
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum Direction {
+    #[default]
+    Forward,
+    Reverse,
+}
+
 #[derive(Default)]
 pub(crate) struct Clock {
     anchor: Option<Observation>,
-    floor_us: i64,
+    limit_us: i64,
+    pub direction: Direction,
 }
 
 impl Clock {
@@ -33,15 +41,22 @@ impl Clock {
         } else {
             0
         };
-        a.audible_us.saturating_add(elapsed).max(self.floor_us)
+        match self.direction {
+            Direction::Forward => a.audible_us.saturating_add(elapsed).max(self.limit_us),
+            Direction::Reverse => (a.audible_us - elapsed).max(0).min(self.limit_us),
+        }
     }
 
     pub fn deadline(&self, boundary_us: i64) -> Option<i64> {
         let a = self.anchor.filter(|a| a.playing)?;
-        a.observed_us.checked_add(boundary_us - a.audible_us)
+        let delay = match self.direction {
+            Direction::Forward => boundary_us - a.audible_us,
+            Direction::Reverse => a.audible_us - boundary_us,
+        };
+        a.observed_us.checked_add(delay)
     }
 
-    pub fn observe(&mut self, a: Observation, now: i64) -> Update {
+    pub fn observe(&mut self, a: Observation, now: i64, direction: Direction) -> Update {
         if a.observed_us < 0 || a.observed_us > now || a.audible_us < 0 {
             return Update::Rejected;
         }
@@ -52,17 +67,22 @@ impl Clock {
             {
                 return Update::Rejected;
             }
-            if a.epoch == prev.epoch && a.playing == prev.playing {
+            if a.epoch == prev.epoch && a.playing == prev.playing && self.direction == direction {
                 let error_us = self.position(a.observed_us) - a.audible_us;
                 // A latency increase holds the picture until audio catches up.
                 // Include time already presented during delivery of this sample.
-                self.floor_us = self.position(now);
+                self.limit_us = self.position(now);
                 self.anchor = Some(a);
                 return Update::Correction { error_us };
             }
         }
         self.anchor = Some(a);
-        self.floor_us = 0;
+        self.direction = direction;
+        self.limit_us = if direction == Direction::Reverse {
+            i64::MAX
+        } else {
+            0
+        };
         Update::Discontinuity
     }
 }
