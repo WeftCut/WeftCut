@@ -1,0 +1,122 @@
+[
+  {
+    "i": 0,
+    "drawMs": 56.972624999999994,
+    "releaseMs": 68.16354099999995,
+    "timestamp": 0,
+    "format": "RGBA",
+    "pixels": 342,
+    "max": 0,
+    "mean": 0
+  },
+  {
+    "i": 1,
+    "drawMs": 3.0556249999999636,
+    "releaseMs": 14.418374999999969,
+    "timestamp": 33333,
+    "format": "RGBA",
+    "pixels": 342,
+    "max": 0,
+    "mean": 0
+  },
+  {
+    "i": 2,
+    "drawMs": 4.786541999999997,
+    "releaseMs": 10.147084000000007,
+    "timestamp": 66667,
+    "format": "RGBA",
+    "pixels": 342,
+    "max": 0,
+    "mean": 0
+  },
+  {
+    "i": 3,
+    "drawMs": 2.345624999999984,
+    "releaseMs": 6.686709000000008,
+    "timestamp": 100000,
+    "format": "RGBA",
+    "pixels": 342,
+    "max": 0,
+    "mean": 0
+  },
+  {
+    "i": 4,
+    "drawMs": 2.47116699999998,
+    "releaseMs": 6.797124999999994,
+    "timestamp": 133333,
+    "format": "RGBA",
+    "pixels": 342,
+    "max": 0,
+    "mean": 0
+  },
+  {
+    "i": 5,
+    "drawMs": 2.480707999999993,
+    "releaseMs": 7.189125000000047,
+    "timestamp": 166667,
+    "format": "RGBA",
+    "pixels": 342,
+    "max": 0,
+    "mean": 0
+  },
+  {
+    "i": 6,
+    "drawMs": 2.428916999999956,
+    "releaseMs": 6.477958000000001,
+    "timestamp": 200000,
+    "format": "RGBA",
+    "pixels": 342,
+    "max": 0,
+    "mean": 0
+  },
+  {
+    "i": 7,
+    "drawMs": 2.3338339999999675,
+    "releaseMs": 6.516624999999976,
+    "timestamp": 233333,
+    "format": "RGBA",
+    "pixels": 342,
+    "max": 0,
+    "mean": 0
+  },
+  {
+    "i": 8,
+    "drawMs": 2.1655830000000265,
+    "releaseMs": 6.3110000000000355,
+    "timestamp": 266667,
+    "format": "RGBA",
+    "pixels": 342,
+    "max": 0,
+    "mean": 0
+  },
+  {
+    "i": 9,
+    "drawMs": 2.3708330000000046,
+    "releaseMs": 6.636750000000006,
+    "timestamp": 300000,
+    "format": "RGBA",
+    "pixels": 342,
+    "max": 0,
+    "mean": 0
+  },
+  {
+    "i": 10,
+    "drawMs": 2.5883329999999773,
+    "releaseMs": 7.894499999999994,
+    "timestamp": 333333,
+    "format": "RGBA",
+    "pixels": 342,
+    "max": 0,
+    "mean": 0
+  },
+  {
+    "i": 11,
+    "drawMs": 2.454291000000012,
+    "releaseMs": 6.583083000000045,
+    "timestamp": 366667,
+    "format": "RGBA",
+    "pixels": 342,
+    "max": 0,
+    "mean": 0
+  }
+]

@@ -1,0 +1,27 @@
+[workspace]
+
+[package]
+name = "mac-surface"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "mac-surface"
+path = "main.rs"
+
+[features]
+default = ["native-video"]
+native-video = []
+
+[dependencies]
+weftcut-video = { path = "../../apps/desktop/native/video", features = ["wgpu"] }
+pollster = "0.4"
+objc2 = "0.6"
+objc2-metal = { version = "0.3", default-features = false, features = ["MTLDevice", "MTLTexture"] }
+serde_json = "1"
+
+[lib]
+name = "mac_surface"
+crate-type = ["cdylib"]
+path = "export.rs"

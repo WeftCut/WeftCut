@@ -169,9 +169,20 @@ impl Compositor {
     }
 
     pub fn draw<'a>(&mut self, layers: impl IntoIterator<Item = &'a Layer>) -> Result<()> {
+        self.draw_into(&self.out, layers)
+    }
+
+    pub fn draw_into<'a>(
+        &self,
+        output: &Texture,
+        layers: impl IntoIterator<Item = &'a Layer>,
+    ) -> Result<()> {
+        if output.format() != self.out.format() || output.size() != self.out.size() {
+            return Err("incompatible composition target".into());
+        }
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
-            let mut pass = clear(&mut encoder, &self.out);
+            let mut pass = clear(&mut encoder, output);
             pass.set_pipeline(&self.pipeline);
             for layer in layers {
                 pass.set_bind_group(0, &layer.group, &[]);
