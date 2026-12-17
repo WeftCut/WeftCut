@@ -11,6 +11,7 @@ import { contentAtUs } from '../../layerTiming';
 
 import { type Container, Sprite, Texture } from "pixi.js";
 
+import { fadeMul } from "../../eval";
 import { anchorPivot, textureExtent } from "../anchorPivot";
 import type { ResolvedImageOverlayView } from "../resolveView";
 import { UnbindingImageSource } from "../unbindOnDestroy";
@@ -139,17 +140,8 @@ export class ImageOverlaySprite implements StageableSprite {
     this.sprite.pivot.set(pivot.pivotX, pivot.pivotY);
     this.sprite.position.set(pivot.posX, pivot.posY);
     this.sprite.angle = view.rotation_deg;
-    let alpha = view.opacity;
-    if (view.fade_in_us > 0 && tInLayerUs < view.fade_in_us) {
-      alpha *= Math.max(0, tInLayerUs / view.fade_in_us);
-    }
-    if (view.fade_out_us > 0) {
-      const tUntilEndUs = durationUs - tInLayerUs;
-      if (tUntilEndUs < view.fade_out_us) {
-        alpha *= Math.max(0, tUntilEndUs / view.fade_out_us);
-      }
-    }
-    this.sprite.alpha = alpha;
+    this.sprite.alpha = view.opacity
+      * fadeMul(tInLayerUs, durationUs, view.fade_in_us, view.fade_out_us);
 
     if (this.anim) {
       const idx = gifFrameIndexAt(contentAtUs(view, tInLayerUs), this.anim.durationsUs);
