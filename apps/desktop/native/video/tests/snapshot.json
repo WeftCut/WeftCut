@@ -1,0 +1,35 @@
+{
+  "schema_version": 8,
+  "root_id": "timeline",
+  "compositions": {
+    "timeline": {
+      "width": 320, "height": 240, "fps": { "num": 30, "den": 1 },
+      "duration_us": 2000000, "color_space": "Bt709", "transitions": [],
+      "tracks": [{
+        "enabled": true,
+        "layers": [{
+          "enabled": true, "id": "base", "t_start_us": 0, "t_end_us": 500000,
+          "params": {
+            "kind": "VideoClip", "media": "bars", "src_in_us": 0, "src_out_us": 500000,
+            "blend_mode": "Normal", "opacity": { "mode": "Static", "value": 1 },
+            "transform": {
+              "anchor_x": { "mode": "Static", "value": 0 },
+              "anchor_y": { "mode": "Static", "value": 0 },
+              "position": {
+                "mode": "XY",
+                "x": { "mode": "Static", "value": 0 },
+                "y": { "mode": "Static", "value": 0 }
+              },
+              "scale_x": { "mode": "Static", "value": 1 },
+              "scale_y": { "mode": "Static", "value": 1 },
+              "rotation_deg": { "mode": "Static", "value": 0 }
+            }
+          }
+        }]
+      }]
+    }
+  },
+  "media_pool": {
+    "bars": { "metadata": { "video": { "width": 320, "height": 240, "pix_fmt": "yuv420p" } } }
+  }
+}

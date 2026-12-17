@@ -1284,6 +1284,7 @@ jobs:
           # via the `checks` job's `npm test` TS goldens, which run the same fixtures.)
           cargo test -p weftcut-eval --manifest-path native/Cargo.toml
           cargo test -p weftcut-playback --manifest-path native/Cargo.toml
+          cargo test -p weftcut-video --manifest-path native/Cargo.toml
           cargo test -p weftcut-conversion --manifest-path native/Cargo.toml
           cargo test -p weftcut-reaper --manifest-path native/Cargo.toml
           # weftcut-d3d compiles to an empty crate off Windows. The runner has
@@ -1312,7 +1313,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             FFMPEG_DIR="$(cygpath -m "$PWD")/resources/ffmpeg-lgpl/win" \
             LIBCLANG_PATH="C:\\Program Files\\LLVM\\bin" \
-            cargo test --manifest-path native/decode/Cargo.toml --features test-noop -- --show-output
+            cargo test --manifest-path native/decode/Cargo.toml --features test-noop,native-video -- --show-output
           elif [ "$RUNNER_OS" = "Linux" ]; then
             FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
             LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib" \
@@ -1347,7 +1348,7 @@ jobs:
           else
             export FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/mac"
           fi
-          cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets --features weftcut-native-decode/native-video -- -D warnings
 
   # Cross-OS SSIM comparison.  Runs after every e2e leg finishes — one per
   # (os, e2e leg) pair — but only the leg carrying the serial project

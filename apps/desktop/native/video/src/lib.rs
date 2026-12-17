@@ -1,0 +1,89 @@
+//! Immutable video inputs and per-timestamp source selection. The host
+//! resolves media identity and owns transport, decode admission and display.
+
+use std::{ops::Range, path::PathBuf};
+use weftcut_playback::Grid;
+
+mod project;
+mod schedule;
+
+#[cfg(feature = "wgpu")]
+pub mod compositor;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Source {
+    pub path: PathBuf,
+    pub width: u32,
+    pub height: u32,
+    pub matrix: String,
+    pub primaries: String,
+    pub full_range: bool,
+}
+
+pub struct Clip {
+    pub id: String,
+    pub source: Source,
+    pub interval: Range<i64>,
+    pub slot: usize,
+    offset: i64,
+    params: [f32; 12],
+}
+
+impl Clip {
+    pub fn uniform(&self) -> [f32; 12] {
+        self.params
+    }
+
+    pub fn source_us(&self, position_us: i64) -> Option<i64> {
+        self.interval
+            .contains(&position_us)
+            .then(|| position_us + self.offset)
+    }
+}
+
+/// Peak simultaneous cursors and explicit RGBA allocations. The host
+/// accounts for codec surfaces separately using the largest input per slot.
+#[derive(Debug)]
+pub struct Demand {
+    pub decoder_sizes: Vec<(u32, u32)>,
+    pub texture_bytes: u64,
+}
+
+pub struct Snapshot {
+    grid: Grid,
+    size: (u32, u32),
+    clips: Vec<Clip>,
+    first: usize,
+    demand: Demand,
+}
+
+impl Snapshot {
+    pub fn grid(&self) -> Grid {
+        self.grid
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    pub fn demand(&self) -> &Demand {
+        &self.demand
+    }
+
+    pub fn first_clip(&self) -> usize {
+        self.first
+    }
+
+    pub fn clips(&self) -> &[Clip] {
+        &self.clips
+    }
+
+    /// Yields the active cursors in paint order, including independent
+    /// reads of the same source when it appears on more than one track.
+    pub fn active(&self, position_us: i64) -> impl Iterator<Item = (usize, &Clip, i64)> {
+        self.clips
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, clip)| Some((i, clip, clip.source_us(position_us)?)))
+    }
+}

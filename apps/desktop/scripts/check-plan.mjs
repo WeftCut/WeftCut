@@ -75,7 +75,9 @@ export function checkPlan({ platform, root, env = {}, skipRust = false }) {
   ]
   if (skipRust) return [...goSteps(), ...typescript]
 
-  const decodeArgs = ['test', '--manifest-path', DECODE_MANIFEST, '--features', 'test-noop']
+  const features = platform === 'win32' ? 'test-noop,native-video' : 'test-noop'
+  const decodeArgs = ['test', '--manifest-path', DECODE_MANIFEST, '--features', features]
+  if (platform === 'win32') decodeArgs.push('--', '--show-output')
   // VideoToolbox sessions are finite: concurrent ProRes decodes fail with VT -19092.
   if (platform === 'darwin') decodeArgs.push('--', '--test-threads=1')
 
@@ -89,11 +91,12 @@ export function checkPlan({ platform, root, env = {}, skipRust = false }) {
     ...typescript,
     cargoStep(
       'clippy',
-      ['clippy', '--manifest-path', MANIFEST, '--workspace', '--all-targets', '--', '-D', 'warnings'],
+      ['clippy', '--manifest-path', MANIFEST, '--workspace', '--all-targets', '--features', 'weftcut-native-decode/native-video', '--', '-D', 'warnings'],
       decodeBuild,
     ),
     cargoStep('rust: eval', ['test', '-p', 'weftcut-eval', '--manifest-path', MANIFEST], toolPath),
     cargoStep('rust: playback', ['test', '-p', 'weftcut-playback', '--manifest-path', MANIFEST], toolPath),
+    cargoStep('rust: video', ['test', '-p', 'weftcut-video', '--manifest-path', MANIFEST], toolPath),
     cargoStep('rust: conversion', ['test', '-p', 'weftcut-conversion', '--manifest-path', MANIFEST], toolPath),
     cargoStep('rust: reaper', ['test', '-p', 'weftcut-reaper', '--manifest-path', MANIFEST], toolPath),
     cargoStep(
