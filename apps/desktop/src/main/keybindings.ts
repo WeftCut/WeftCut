@@ -9,6 +9,7 @@
 //   { "overrides": { "<action-id>": ["Mod+Z", "F3"], ... } }
 //
 import { checkedOverrides } from '../shared/shortcutPolicy'
+import { KEYBINDING_PRESETS, type KeybindingPresetId } from '../shared/keybindingPresets'
 import type { KeybindingsMap } from '../shared/keybindings'
 
 /** Minimal fs surface — injected so tests run in-memory; node:fs in production. */
@@ -26,6 +27,7 @@ export interface KeybindingsStore {
   resetAll(): void
   exportTo(dest: string): void
   importFrom(src: string): KeybindingsMap
+  applyPreset(id: string): KeybindingsMap
 }
 
 /** On-disk envelope wrapping the overrides map. */
@@ -59,6 +61,15 @@ export function createKeybindingsStore(deps: { fs: KeybindingsFs; path: string; 
     deps.onChanged?.(file.overrides)
   }
 
+  /** Replace the whole configuration with a keybinding file's content. The
+   *  content is checked BEFORE the live file is touched, so a bad one can't
+   *  brick the user's setup. */
+  function replaceWith(content: { overrides?: KeybindingsMap } | null): KeybindingsMap {
+    const overrides = checkedOverrides(content?.overrides, process.platform === "darwin", "import")
+    write({ overrides })
+    return overrides
+  }
+
   return {
     /** Current overrides map. Missing actions inherit the frontend defaults. */
     get(): KeybindingsMap {
@@ -87,19 +98,22 @@ export function createKeybindingsStore(deps: { fs: KeybindingsFs; path: string; 
       deps.fs.writeFile(dest, JSON.stringify(read(), null, 2))
     },
 
-    /** Replace the current overrides with the contents of src. Validates the
-     *  source parses as a keybindings file BEFORE touching the live file — a bad
-     *  import can't brick the user's setup. Returns the new map on success. */
+    /** Replace the current overrides with the contents of src. Returns the new
+     *  map on success. */
     importFrom(src: string): KeybindingsMap {
       let body: string
       try { body = deps.fs.readFile(src) }
       catch (e) { throw new Error(`[keybindings] importFrom: could not read ${src}: ${e}`) }
-      let parsed: { overrides?: KeybindingsMap }
-      try { parsed = JSON.parse(body) as { overrides?: KeybindingsMap } }
+      let parsed: { overrides?: KeybindingsMap } | null
+      try { parsed = JSON.parse(body) as { overrides?: KeybindingsMap } | null }
       catch (e) { throw new Error(`[keybindings] importFrom: invalid JSON in ${src}: ${e}`) }
-      const file: KeybindingsFile = { overrides: checkedOverrides(parsed?.overrides, process.platform === "darwin", "import") }
-      write(file)
-      return file.overrides
+      return replaceWith(parsed)
+    },
+
+    /** Import one of the shipped layouts (`shared/keybindingPresets.ts`). */
+    applyPreset(id: string): KeybindingsMap {
+      if (!Object.hasOwn(KEYBINDING_PRESETS, id)) throw new Error(`[keybindings] unknown preset: ${id}`)
+      return replaceWith(KEYBINDING_PRESETS[id as KeybindingPresetId].file)
     },
   }
 }

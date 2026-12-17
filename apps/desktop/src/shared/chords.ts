@@ -55,10 +55,23 @@ export interface ParsedBinding {
   code?: "Period" | "Comma" | "Backquote";
 }
 
-// Electron on macOS can report "=" for Command+Shift+Equal even on a US
-// layout. Captured events and stored bindings must agree on both spellings.
-export function normaliseCommandKey(key: string, mac: boolean, meta: boolean, shift: boolean): string {
-  return mac && meta && shift && key === "=" ? "+" : key;
+/// What Option types on a bracket key of the US macOS layout. Listed by
+/// character, not by key position: another layout has a letter on those keys.
+const MAC_OPTION_BRACKETS: Record<string, string> = { "“": "[", "”": "[", "‘": "]", "’": "]" };
+
+/// The key a pressed or written character names when something other than the
+/// key changed the character. Captured events and stored bindings both go
+/// through here, so they agree on every spelling: Shift turns `[` into `{`, a
+/// Chinese input method types `、` for `\`, and Electron on macOS can report
+/// "=" for Command+Shift+Equal even on a US layout.
+export function normaliseTypedKey(
+  key: string, mac: boolean, mods: { meta: boolean; shift: boolean; alt: boolean },
+): string {
+  if (key === "、") return "\\";
+  if (mods.shift && key === "{") return "[";
+  if (mods.shift && key === "}") return "]";
+  if (mac && mods.alt && MAC_OPTION_BRACKETS[key]) return MAC_OPTION_BRACKETS[key];
+  return mac && mods.meta && mods.shift && key === "=" ? "+" : key;
 }
 
 export function parseChord(spec: string, isMac: boolean): ParsedBinding {
@@ -91,7 +104,7 @@ export function parseChord(spec: string, isMac: boolean): ParsedBinding {
     meta,
     shift,
     alt,
-    key: normaliseKey(code ?? normaliseCommandKey(last, isMac, meta, shift)),
+    key: normaliseKey(code ?? normaliseTypedKey(last, isMac, { meta, shift, alt })),
     ...(code ? { code } : {}),
   };
 }

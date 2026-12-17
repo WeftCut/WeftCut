@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { PlusIcon, XIcon } from "lucide-react";
+import { Menu } from "@base-ui/react/menu";
+import { Check, ChevronDown, PlusIcon, XIcon } from "lucide-react";
 import { open as openDialog, save as saveDialog } from "@/bridge/dialog";
 import {
+  keybindingsApplyPreset,
   keybindingsExport,
   keybindingsImport,
   keybindingsResetAll,
@@ -24,6 +26,12 @@ import {
 } from "../shortcuts/scopeGroups";
 import { isMac } from "../platform";
 import { resolveBindings, chordOwner } from "../../shared/shortcutPolicy";
+import {
+  KEYBINDING_PRESETS,
+  KEYBINDING_PRESET_IDS,
+  matchingLayout,
+  type KeybindingPresetId,
+} from "../../shared/keybindingPresets";
 import { bindingsEqual } from "../shortcuts/match";
 import {
   KeybindingCapture,
@@ -31,6 +39,7 @@ import {
 } from "./KeybindingCapture";
 import { Button } from "@/components/ui/button";
 import { AppInput } from "../components/AppInput";
+import { AppMenuPositioner } from "../components/PopupPositioner";
 import { AppIcon } from "@/components/AppIcon";
 
 interface Props {
@@ -72,6 +81,7 @@ export function KeybindingPanel({
 }: Props) {
   const { t } = useTranslation();
   const effective = useMemo(() => resolveBindings(keybindings), [keybindings]);
+  const layout = useMemo(() => matchingLayout(keybindings, isMac), [keybindings]);
   const [capturing, setCapturing] = useState<ActionId | "search" | null>(null);
   const [query, setQuery] = useState("");
   const [filterKey, setFilterKey] = useState<string | null>(null);
@@ -171,7 +181,23 @@ export function KeybindingPanel({
     await applyOverride(action, defaults);
   }
 
+  /// One click away from losing keys the user chose by hand, so it asks; a
+  /// shipped layout can be picked again, so leaving one does not.
+  const confirmReplace = () =>
+    layout !== null || window.confirm(t("keybindings.replace_confirm"));
+
+  async function onApplyPreset(id: KeybindingPresetId) {
+    if (!confirmReplace()) return;
+    try {
+      onError(null);
+      onChanged(await keybindingsApplyPreset(id));
+    } catch (e) {
+      onError(String(e));
+    }
+  }
+
   async function onResetAll() {
+    if (!confirmReplace()) return;
     try {
       onError(null);
       await keybindingsResetAll();
@@ -218,14 +244,44 @@ export function KeybindingPanel({
         <div className="keybindings-top">
           <p className="keybindings-blurb">{t("settings.keybindings_blurb")}</p>
           <div className="keybindings-actions">
-            <Button size="xs" onClick={onResetAll}>
-              {t("keybindings.reset_all")}
+            <Menu.Root>
+              <Menu.Trigger render={<Button size="xs" />}>
+                {t("keybindings.presets")}
+                <AppIcon icon={ChevronDown} size="caption" aria-hidden />
+              </Menu.Trigger>
+              <Menu.Portal>
+                <AppMenuPositioner align="start" sideOffset={4} className="app-popup-positioner">
+                  <Menu.Popup className="app-menu-list">
+                    <Menu.RadioGroup value={layout}>
+                      {KEYBINDING_PRESET_IDS.map((id) => (
+                        <Menu.RadioItem
+                          key={id}
+                          value={id}
+                          closeOnClick
+                          className="app-menu-item"
+                          onClick={() => void onApplyPreset(id)}
+                        >
+                          <span className="app-menu-item-check" aria-hidden="true">
+                            <Menu.RadioItemIndicator>
+                              <AppIcon icon={Check} size="body" />
+                            </Menu.RadioItemIndicator>
+                          </span>
+                          <span className="app-menu-item-label">{KEYBINDING_PRESETS[id].name}</span>
+                        </Menu.RadioItem>
+                      ))}
+                    </Menu.RadioGroup>
+                  </Menu.Popup>
+                </AppMenuPositioner>
+              </Menu.Portal>
+            </Menu.Root>
+            <Button size="xs" onClick={onImport}>
+              {t("keybindings.import")}
             </Button>
             <Button size="xs" onClick={onExport}>
               {t("keybindings.export")}
             </Button>
-            <Button size="xs" onClick={onImport}>
-              {t("keybindings.import")}
+            <Button size="xs" onClick={onResetAll}>
+              {t("keybindings.reset_all")}
             </Button>
           </div>
         </div>

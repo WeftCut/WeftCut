@@ -1,0 +1,13 @@
+{
+  "overrides": {
+    "splitAtPlayhead": ["Mod+K"],
+    "openSearchPalette": ["Mod+Shift+F"],
+    "rippleDeleteSelected": ["Shift+Delete", "Alt+Backspace"],
+    "clearRange": ["Ctrl+Shift+X", "Alt+X"],
+    "applyDefaultTransition": ["Shift+D", "Mod+D"],
+    "toggleTailSnap": ["S"],
+    "zoomTimelineFit": ["\\"],
+    "export": ["Mod+M"],
+    "closeProject": ["Mod+Shift+W"]
+  }
+}

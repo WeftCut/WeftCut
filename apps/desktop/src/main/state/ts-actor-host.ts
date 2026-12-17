@@ -1422,6 +1422,7 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
           case 'keybindings_reset_all': store.resetAll(); return null
           case 'keybindings_export': { const a = args as { dest: string }; store.exportTo(a.dest); return null }
           case 'keybindings_import': { const a = args as { src: string }; return store.importFrom(a.src) }
+          case 'keybindings_apply_preset': { const a = args as { id: string }; return store.applyPreset(a.id) }
         }
         return reject(`keybindings: unhandled channel ${channel}`)
       }

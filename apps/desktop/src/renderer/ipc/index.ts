@@ -972,6 +972,7 @@ export async function recentsSetReopenOnLaunch(value: boolean): Promise<void> {
 // "use the default."
 //
 // Single-sourced in src/shared/keybindings.ts; re-export convention in the file header.
+import type { KeybindingPresetId } from "../../shared/keybindingPresets";
 import type { KeybindingsMap } from "../../shared/keybindings";
 export type { KeybindingsMap };
 
@@ -996,6 +997,10 @@ export async function keybindingsExport(dest: string): Promise<void> {
 
 export async function keybindingsImport(src: string): Promise<KeybindingsMap> {
   return invoke<KeybindingsMap>("keybindings_import", { src });
+}
+
+export async function keybindingsApplyPreset(id: KeybindingPresetId): Promise<KeybindingsMap> {
+  return invoke<KeybindingsMap>("keybindings_apply_preset", { id });
 }
 
 // ============================================================
