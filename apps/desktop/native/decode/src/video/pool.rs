@@ -106,6 +106,8 @@ pub(super) struct Surface {
     pub luid: String,
 }
 
+pub(super) type Opening = mpsc::Receiver<Reply<Surface>>;
+
 pub(super) struct Pending(mpsc::Receiver<Reply<Option<i64>>>);
 
 impl Pending {
@@ -146,10 +148,17 @@ impl Pool {
     }
 
     pub fn open(&self, clip: &Clip) -> Result<Surface> {
+        self.start(clip, None)?.recv()?.map_err(Into::into)
+    }
+
+    pub fn start(&self, clip: &Clip, prepare: Option<(i64, Cancel)>) -> Result<Opening> {
         let slot = clip.slot;
         let source = clip.source.clone();
         self.dispatch(slot % self.width(), move |decoders| {
             drop(decoders.remove(&slot));
+            if prepare.as_ref().is_some_and(|(_, cancel)| cancel()) {
+                return Err("preparation cancelled".into());
+            }
             let stream = VideoStream::open(source.path.to_str().ok_or("non-UTF8 path")?)?;
             let input = Input::new(&stream, &source)?;
             // SAFETY: Input owns the shared texture until duplication completes.
@@ -159,20 +168,38 @@ impl Pool {
                 handle,
                 luid: input.luid.clone(),
             };
-            decoders.insert(
-                slot,
-                Decoder {
-                    cursor: Cursor::new(),
-                    stream,
-                    input,
-                    next: None,
-                    pts: None,
-                },
-            );
+            let mut decoder = Decoder {
+                cursor: Cursor::new(),
+                stream,
+                input,
+                next: None,
+                pts: None,
+            };
+            if let Some((us, cancel)) = prepare {
+                decoder
+                    .advance(us, cancel)?
+                    .ok_or("preparation cancelled")?;
+            }
+            decoders.insert(slot, decoder);
             Ok(surface)
-        })?
-        .recv()?
-        .map_err(Into::into)
+        })
+    }
+
+    // Keep each live FFmpeg and D3D context on its original thread.
+    pub fn exchange(&mut self, slot: usize, spare: &mut Self) {
+        std::mem::swap(&mut self.lanes[slot], &mut spare.lanes[0]);
+    }
+
+    pub fn stop(&mut self) {
+        for lane in &mut self.lanes {
+            lane.tx.take();
+        }
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.lanes
+            .iter()
+            .all(|lane| lane.thread.as_ref().is_none_or(JoinHandle::is_finished))
     }
 
     pub fn request(&self, slot: usize, us: i64, cancel: Cancel) -> Result<Pending> {

@@ -4,6 +4,8 @@
 mod cursor;
 mod interop;
 mod pool;
+mod prepare;
+pub use prepare::Preparation;
 
 use interop::{Bridge, SlotCopy};
 use pool::{Pool, Surface};
@@ -141,6 +143,16 @@ impl<'a> Renderer<'a> {
         self.bind(index, self.pool.open(clip)?)
     }
 
+    fn validate(&self, request: &Request<Snapshot>) -> Result<()> {
+        if !Arc::ptr_eq(&request.snapshot, &self.snapshot) {
+            return Err("snapshot replaced".into());
+        }
+        if !self.snapshot.grid().contains(request.position_us) {
+            return Err("outside frame grid".into());
+        }
+        Ok(())
+    }
+
     /// The cancellation predicate must stay true once tripped. An obsolete
     /// request drains its work and leaves no presentable picture.
     pub fn render(
@@ -148,13 +160,8 @@ impl<'a> Renderer<'a> {
         request: &Request<Snapshot>,
         cancelled: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Result<Option<Picture<'_>>> {
-        if !Arc::ptr_eq(&request.snapshot, &self.snapshot) {
-            return Err("snapshot replaced".into());
-        }
+        self.validate(request)?;
         let t = request.position_us;
-        if !self.snapshot.grid().contains(t) {
-            return Err("outside frame grid".into());
-        }
         let cancel: Cancel = Arc::new(cancelled);
         for (index, _, _) in request.snapshot.active(t) {
             if cancel() {

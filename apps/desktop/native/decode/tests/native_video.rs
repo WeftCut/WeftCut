@@ -109,6 +109,14 @@ fn playback_paints_in_track_order_and_reuses_only_matching_pictures() {
     assert_eq!(session.take(0), Some(frame));
     assert!(session.release(frame));
 
+    // The composition rounds its grid while normalized stream PTS truncate.
+    let fractional = producer
+        .render(&session.inspect(66_667), || false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fractional.position_us, 66_667);
+    assert_eq!(fractional.selections[0].pts_us, 2 * 1_000_000 / 30);
+
     // Cancel on the owner after the decoder has started, before import.
     let owner = std::thread::current().id();
     let started = AtomicBool::new(false);
@@ -152,12 +160,34 @@ fn playback_paints_in_track_order_and_reuses_only_matching_pictures() {
         .0
         .iter()
         .all(|p| p[3] == 127));
+    let target = session.inspect(1_000_000);
+    let mut spare = grant(&s);
+    spare.decoders = 0;
+    assert!(producer.prepare(&target, &mut spare).unwrap().is_none());
+    spare.decoders = 1;
+    spare.workers = 1;
+    assert!(producer
+        .prepare(&session.inspect(500_000), &mut spare)
+        .unwrap()
+        .is_none());
+    {
+        let mut discarded = producer.prepare(&target, &mut spare).unwrap().unwrap();
+        discarded.cancel();
+        assert!(!producer.promote(&target, &mut discarded).unwrap());
+    }
+    let mut ready = producer.prepare(&target, &mut spare).unwrap().unwrap();
+    assert!(!producer
+        .promote(&session.inspect(500_000), &mut ready)
+        .unwrap());
+    assert!(producer.promote(&target, &mut ready).unwrap());
+    assert!(!producer.promote(&target, &mut ready).unwrap());
     let replacement = producer
         .render(&session.inspect(1_000_000), || false)
         .unwrap()
         .unwrap();
     assert_eq!(replacement.selections[0].id, "replacement");
     assert!(replacement.read_rgba().unwrap() == first);
+    drop(ready);
     let gap = producer
         .render(&session.inspect(1_500_000), || false)
         .unwrap()
