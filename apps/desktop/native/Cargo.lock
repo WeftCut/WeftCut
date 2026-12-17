@@ -3138,6 +3138,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "weftcut-color"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "weftcut-conversion"
 version = "0.0.0"
 dependencies = [
@@ -3154,6 +3161,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "weftcut-engine"
+version = "0.0.0"
+dependencies = [
+ "pollster",
+ "serde_json",
+ "weftcut-color",
+ "weftcut-d3d",
+ "weftcut-media",
+ "weftcut-playback",
+ "weftcut-video",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "weftcut-eval"
 version = "0.0.0"
 dependencies = [
@@ -3163,20 +3184,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "weftcut-native-decode"
+name = "weftcut-media"
 version = "0.0.0"
 dependencies = [
  "ffmpeg-next",
  "libc",
+ "serde_json",
+ "tracing",
+ "weftcut-color",
+ "weftcut-d3d",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "weftcut-native-decode"
+version = "0.0.0"
+dependencies = [
+ "libc",
  "napi",
  "napi-build",
  "napi-derive",
- "pollster",
- "serde_json",
  "tracing",
+ "weftcut-color",
  "weftcut-d3d",
- "weftcut-playback",
- "weftcut-video",
+ "weftcut-media",
  "windows 0.62.2",
 ]
 

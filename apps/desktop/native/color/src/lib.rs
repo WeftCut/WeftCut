@@ -1,6 +1,6 @@
 //! The owned YCbCr → display conversion's numbers on the native side: the
 //! matrices the decode lanes implement, the d3d11va conversion shader
-//! (`preview_gpu/convert.rs` compiles it) with its baked constants, and a CPU
+//! (the media crate's `d3d11_convert.rs` compiles it) with its baked constants, and a CPU
 //! reference of that shader. Platform-neutral so its tests run everywhere.
 //! Twin of the renderer's `render/yuv/colourConversion.ts`; both are held to
 //! `colourConversionGolden.fixture.json`.
@@ -31,7 +31,6 @@ impl Matrix {
         }
     }
 
-    #[cfg(any(windows, test, feature = "native-video"))]
     pub fn coef(self) -> YuvCoef {
         match self {
             Matrix::Bt709 => YuvCoef {
@@ -51,7 +50,6 @@ impl Matrix {
 }
 
 /// Kr/Kb of a YCbCr matrix (Kg = 1 − Kr − Kb).
-#[cfg(any(windows, test, feature = "native-video"))]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct YuvCoef {
     pub kr: f64,
@@ -60,7 +58,6 @@ pub struct YuvCoef {
 
 /// Shader coefficients `[crR, cbG, crG, cbB]`: R = Y + crR·Cr,
 /// G = Y − crG·Cr − cbG·Cb, B = Y + cbB·Cb.
-#[cfg(any(windows, test, feature = "native-video"))]
 pub fn inverse_coef(c: YuvCoef) -> [f64; 4] {
     let kg = 1.0 - c.kr - c.kb;
     let cr_r = 2.0 * (1.0 - c.kr);
@@ -70,7 +67,6 @@ pub fn inverse_coef(c: YuvCoef) -> [f64; 4] {
 
 /// 8-bit normalization `(y_off, y_scale, c_scale)`, as `Nv12Ingest`'s
 /// limited and full ranges.
-#[cfg(any(windows, test, feature = "native-video"))]
 pub fn norm_consts(full_range: bool) -> (f64, f64, f64) {
     if full_range {
         (0.0, 255.0, 255.0)
@@ -80,12 +76,10 @@ pub fn norm_consts(full_range: bool) -> (f64, f64, f64) {
 }
 
 /// Row-major 3x3.
-#[cfg(any(windows, test, feature = "native-video"))]
 pub type Mat3 = [[f64; 3]; 3];
 
 /// CIE xy chromaticities of red, green and blue, by WebCodecs primaries name.
 /// Every one of these standards uses the D65 white below.
-#[cfg(any(windows, test, feature = "native-video"))]
 fn chromaticities(primaries: &str) -> Option<[(f64, f64); 3]> {
     match primaries {
         // ITU-R BT.709.
@@ -100,15 +94,12 @@ fn chromaticities(primaries: &str) -> Option<[(f64, f64); 3]> {
     }
 }
 
-#[cfg(any(windows, test, feature = "native-video"))]
 const D65: (f64, f64) = (0.3127, 0.3290);
 
-#[cfg(any(windows, test, feature = "native-video"))]
 fn xyz((x, y): (f64, f64)) -> [f64; 3] {
     [x / y, 1.0, (1.0 - x - y) / y]
 }
 
-#[cfg(any(windows, test, feature = "native-video"))]
 fn invert(m: Mat3) -> Mat3 {
     let [[a, b, c], [d, e, f], [g, h, i]] = m;
     let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
@@ -131,7 +122,6 @@ fn invert(m: Mat3) -> Mat3 {
     ]
 }
 
-#[cfg(any(windows, test, feature = "native-video"))]
 fn multiply(a: Mat3, b: Mat3) -> Mat3 {
     let mut out = [[0.0; 3]; 3];
     for (r, row) in out.iter_mut().enumerate() {
@@ -142,14 +132,12 @@ fn multiply(a: Mat3, b: Mat3) -> Mat3 {
     out
 }
 
-#[cfg(any(windows, test, feature = "native-video"))]
 fn apply(m: Mat3, v: [f64; 3]) -> [f64; 3] {
     m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
 }
 
 /// Linear RGB in `primaries` → CIE XYZ: the primaries' XYZ columns scaled so
 /// RGB white lands on D65.
-#[cfg(any(windows, test, feature = "native-video"))]
 fn rgb_to_xyz(primaries: [(f64, f64); 3]) -> Mat3 {
     let cols = primaries.map(xyz);
     let m = [0, 1, 2].map(|r| [cols[0][r], cols[1][r], cols[2][r]]);
@@ -160,7 +148,6 @@ fn rgb_to_xyz(primaries: [(f64, f64); 3]) -> Mat3 {
 /// The matrix taking linear RGB in `primaries` to linear BT.709 RGB, or
 /// `None` for BT.709 itself, which converts nothing. A name the renderer's rule
 /// cannot send fails the open, like `Matrix::parse`.
-#[cfg(any(windows, test, feature = "native-video"))]
 pub fn primaries_to_bt709(primaries: &str) -> Result<Option<Mat3>, String> {
     let source = chromaticities(primaries)
         .ok_or_else(|| format!("no conversion from primaries {primaries:?} is implemented"))?;
@@ -179,11 +166,9 @@ pub fn primaries_to_bt709(primaries: &str) -> Result<Option<Mat3>, String> {
 /// display shows it, re-shown in BT.709 primaries); inverting the camera OETF
 /// instead would change the tone of every converted picture. Twin of
 /// `DISPLAY_GAMMA` in `colourConversion.ts`.
-#[cfg(any(windows, test, feature = "native-video"))]
 pub const DISPLAY_GAMMA: f64 = 2.4;
 
 /// Everything the d3d11va conversion of one session does, fixed at open.
-#[cfg(any(windows, test, feature = "native-video"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Conversion {
     coef: [f64; 4],
@@ -192,7 +177,6 @@ pub struct Conversion {
     gamut: Option<Mat3>,
 }
 
-#[cfg(any(windows, test, feature = "native-video"))]
 impl Conversion {
     /// `matrix` and `primaries` are the renderer's decision for this source
     /// (`planeConversion`), not its tags.
@@ -210,7 +194,6 @@ impl Conversion {
     ///
     /// 10 decimals is past f32's round-trip precision: each baked constant IS
     /// the f32 nearest the f64 the renderer's twin computes.
-    #[cfg(any(windows, test))]
     pub fn hlsl_defines(&self) -> String {
         let [cr_r, cb_g, cr_g, cb_b] = self.coef;
         let (y_off, y_scale, c_scale) = self.norm;
@@ -232,7 +215,6 @@ impl Conversion {
 
     /// CPU reference of `HLSL`'s `ps_main` for one 8-bit (Y, Cb, Cr): display
     /// R'G'B' in [0, 1].
-    #[cfg(any(test, feature = "native-video"))]
     pub fn reference(&self, codes: [u8; 3]) -> [f64; 3] {
         let [cr_r, cb_g, cr_g, cb_b] = self.coef;
         let (y_off, y_scale, c_scale) = self.norm;
@@ -256,7 +238,6 @@ impl Conversion {
 /// prepended. RG order in the UV plane is U then V, so `.x` is Cb and `.y` is
 /// Cr, as `Nv12Ingest`'s `texture(uUV).rg`. The primaries step mirrors the
 /// ingest shaders' `toBt709` (`render/yuv/PlaneIngest.ts`).
-#[cfg(any(windows, test))]
 pub const HLSL: &str = r#"
 Texture2D<float>  texY  : register(t0);
 Texture2D<float2> texUV : register(t1);

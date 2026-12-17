@@ -1,5 +1,3 @@
-#![cfg(feature = "native-video")]
-
 use serde_json::{json, Value};
 use std::{
     path::Path,
@@ -8,7 +6,7 @@ use std::{
         Arc,
     },
 };
-use weftcut_native_decode::video::{Backend, Budget, DecodeAccel, Renderer};
+use weftcut_engine::video::{Backend, Budget, DecodeAccel, Renderer};
 use weftcut_playback::{Session, Step};
 use weftcut_video::Snapshot;
 

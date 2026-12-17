@@ -225,7 +225,7 @@ Export uses the same Automatic/Standard/Lite vocabulary through
   MPEG-PS/TS file, which it compares against DTS. Each lane judges the first
   frame a seek decodes; a late landing or EOF seeks again earlier, by 1 s
   doubling, and finally from a second before the start
-  (`native/decode/src/seek_retry.rs`, shared with the export).
+  (`native/media/src/seek_retry.rs`, shared with the export).
 - **Eligibility.** Every lane except VideoToolbox accepts 8-bit H.264, HEVC
   and VP9 only. VideoToolbox adds ProRes and 10-bit, shipped as I420P10. The
   list encodes seek safety, which a one-frame probe cannot test (MPEG-2 on

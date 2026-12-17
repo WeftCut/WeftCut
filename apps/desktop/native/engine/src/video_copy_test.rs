@@ -1,11 +1,11 @@
 //! Compare the portable frame copy and native texture import against CPU pixels.
 
-use crate::{
-    color::Conversion,
-    preview_sw::decoder::{DecodeAccel, OutScale, PlaneColor, SwFrame, SwOutFormat, SwVideoStream},
-};
 use serde_json::{json, Value};
 use std::{path::Path, sync::Arc};
+use weftcut_color::Conversion;
+use weftcut_media::software::{
+    DecodeAccel, OutScale, PlaneColor, SwFrame, SwOutFormat, SwVideoStream,
+};
 use weftcut_playback::Session;
 use weftcut_video::{
     compositor::{wgpu::*, Compositor},

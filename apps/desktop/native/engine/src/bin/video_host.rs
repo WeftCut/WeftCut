@@ -8,7 +8,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sync::Arc,
         time::Instant,
     };
-    use weftcut_native_decode::video::{Backend, Budget, Renderer};
+    use weftcut_engine::video::{Backend, Budget, Renderer};
     use weftcut_playback::Session;
     use weftcut_video::Snapshot;
 

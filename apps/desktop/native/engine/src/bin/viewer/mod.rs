@@ -17,7 +17,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use weftcut_native_decode::video::{Backend, Budget, Renderer, WarmDevice};
+use weftcut_engine::video::{Backend, Budget, Renderer, WarmDevice};
 use weftcut_playback::{Direction, Observation, Session, Step, Update};
 use weftcut_video::Snapshot;
 

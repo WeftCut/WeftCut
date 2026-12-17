@@ -10,10 +10,10 @@
 //! driver-defined, which can neither be pinned to the conformance goldens nor
 //! reproduced cross-machine.
 //!
-//! The shader and its constants live in `crate::color`, the platform-neutral
+//! The shader and its constants live in `weftcut-color`, the platform-neutral
 //! twin of the renderer's `render/yuv/colourConversion.ts`.
 
-use crate::color::{Conversion, HLSL};
+use weftcut_color::{Conversion, HLSL};
 use windows::core::{Interface, HRESULT, PCSTR};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCompile, D3DCOMPILE_OPTIMIZATION_LEVEL3};
 use windows::Win32::Graphics::Direct3D::{

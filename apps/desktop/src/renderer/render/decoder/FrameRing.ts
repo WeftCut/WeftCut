@@ -46,7 +46,7 @@ const CLAMP_TO_FIRST_GAP_US = 100_000;
 
 /// The frame at `ptsUs` lasting `durationUs` ends at or before `tUs`: a walk
 /// toward `tUs` passes it without delivering it. Twin of `frame_ends_by` in
-/// `native/decode/src/media_time.rs`, which every native lane's walk uses;
+/// `native/media/src/media_time.rs`, which every native lane's walk uses;
 /// the two must agree on which frames a request skips.
 function frameEndsBy(ptsUs: number, durationUs: number, tUs: number): boolean {
   return ptsUs + Math.max(durationUs, 1) <= tUs;

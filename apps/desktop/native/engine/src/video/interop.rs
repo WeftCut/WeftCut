@@ -1,15 +1,13 @@
 //! D3D11VA conversion and synchronized copies on the wgpu DX12 queue.
 
 use super::{DecoderDevice, Picture, Renderer, Result};
-use crate::{
-    color::Conversion,
-    preview_gpu::{
-        convert::ConvertPass,
-        decoder::{StreamFrame, VideoStream},
-    },
-};
 use std::os::windows::io::{AsRawHandle, BorrowedHandle};
+use weftcut_color::Conversion;
 use weftcut_d3d::{luid_string, KeyedMutexGuard, SharedTexture};
+use weftcut_media::{
+    d3d11::{StreamFrame, VideoStream},
+    d3d11_convert::ConvertPass,
+};
 use weftcut_video::{
     compositor::wgpu::{self, hal::api::Dx12, *},
     Source,

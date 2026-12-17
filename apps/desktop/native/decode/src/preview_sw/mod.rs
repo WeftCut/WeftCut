@@ -7,6 +7,5 @@
 //! carrier's session runtime, one session per source, every message in band on
 //! the session's own sink.
 
-pub mod decoder;
 mod session;
 pub use session::{PreviewOpenOptions, PreviewSessions};

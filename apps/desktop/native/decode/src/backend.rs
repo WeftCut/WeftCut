@@ -115,24 +115,24 @@ pub struct PreviewDecodeOptions {
 #[napi(object)]
 pub struct PlaneColorInit {
     /// A WebCodecs YCbCr matrix name the decode lanes implement
-    /// (`crate::color::Matrix`).
+    /// (`weftcut_color::Matrix`).
     pub matrix: String,
     pub full_range: bool,
 }
 
 impl PlaneColorInit {
-    fn parse(&self) -> napi::Result<crate::preview_sw::decoder::PlaneColor> {
-        crate::preview_sw::decoder::PlaneColor::parse(&self.matrix, self.full_range)
+    fn parse(&self) -> napi::Result<weftcut_media::software::PlaneColor> {
+        weftcut_media::software::PlaneColor::parse(&self.matrix, self.full_range)
             .map_err(napi::Error::from_reason)
     }
 }
 
 /// How a GPU session's shader converts its planes, handed in at open: the
 /// renderer's `planeConversion` of the source. A name the conversion does not
-/// implement fails the open (`crate::color::Conversion::parse`).
+/// implement fails the open (`weftcut_color::Conversion::parse`).
 #[napi(object)]
 pub struct GpuConversionInit {
-    /// A WebCodecs YCbCr matrix name (`crate::color::Matrix`).
+    /// A WebCodecs YCbCr matrix name (`weftcut_color::Matrix`).
     pub matrix: String,
     pub full_range: bool,
     /// The WebCodecs name of the primaries converted into BT.709; `bt709`
@@ -142,8 +142,8 @@ pub struct GpuConversionInit {
 
 #[cfg(windows)]
 impl GpuConversionInit {
-    fn parse(&self) -> napi::Result<crate::color::Conversion> {
-        crate::color::Conversion::parse(&self.matrix, self.full_range, &self.primaries)
+    fn parse(&self) -> napi::Result<weftcut_color::Conversion> {
+        weftcut_color::Conversion::parse(&self.matrix, self.full_range, &self.primaries)
             .map_err(napi::Error::from_reason)
     }
 }
@@ -214,8 +214,8 @@ pub struct ExportDecodeOpenInfo {
 pub fn version_info() -> String {
     format!(
         "avcodec={} avutil={}",
-        ffmpeg_next::codec::version(),
-        ffmpeg_next::util::version()
+        weftcut_media::ffmpeg_versions().0,
+        weftcut_media::ffmpeg_versions().1
     )
 }
 
@@ -230,7 +230,7 @@ pub fn version_info() -> String {
 /// `vaMapBuffer2` unconditionally, so a libva without it (glibc too old to load
 /// the bundled >= 2.21 copy, or a stale system libva) aborts the process
 /// UNCATCHABLY on the first mapped frame. The lane is gated on
-/// [`crate::preview_sw::decoder::vaapi_copyback_supported`] (which also pins the
+/// [`weftcut_media::software::vaapi_copyback_supported`] (which also pins the
 /// bundled libva so the implib resolves it) rather than advertised and later
 /// crashed. On macOS (issue #10) the `"videotoolbox"` copy-back lane is
 /// advertised unconditionally: VideoToolbox is an OS framework present on every
@@ -259,7 +259,7 @@ pub fn capabilities() -> Vec<String> {
     #[cfg(target_os = "linux")]
     {
         lanes.push("nvdec".to_string());
-        if crate::preview_sw::decoder::vaapi_copyback_supported() {
+        if weftcut_media::software::vaapi_copyback_supported() {
             lanes.push("vaapi".to_string());
         }
     }
@@ -399,7 +399,7 @@ impl NativeDecode {
         path: String,
         _timeout_ms: u32,
     ) -> napi::Result<PreviewGpuProbeResult> {
-        match crate::preview_gpu::decoder::decode_first_d3d11_frame(&path) {
+        match weftcut_media::d3d11::decode_first_d3d11_frame(&path) {
             Ok(_frame) => Ok(PreviewGpuProbeResult {
                 ok: true,
                 reason: None,
@@ -565,7 +565,7 @@ impl NativeDecode {
         color: PlaneColorInit,
         on_msg: ThreadsafeFunction<DecodeMsg>,
     ) -> napi::Result<PreviewDecodeOpenInfo> {
-        use crate::preview_sw::decoder::{DecodeAccel, OutScale, OutputCadence, SwOutFormat};
+        use weftcut_media::software::{DecodeAccel, OutScale, OutputCadence, SwOutFormat};
         let accel = match options.lane.as_deref() {
             Some("nvdec") => DecodeAccel::Nvdec,
             Some("vaapi") => DecodeAccel::Vaapi {
@@ -645,7 +645,7 @@ impl NativeDecode {
     /// is a verdict, not an error — Err only for panics worth surfacing.
     #[napi]
     pub fn preview_sw_probe(&self, path: String) -> napi::Result<PreviewSwProbeResult> {
-        match crate::preview_sw::decoder::SwVideoStream::open(&path) {
+        match weftcut_media::software::SwVideoStream::open(&path) {
             Ok(mut stream) => {
                 let (codec, pix_fmt, width, height) = stream.probe_identity();
                 match stream.next_frame() {
@@ -706,7 +706,7 @@ impl NativeDecode {
         device: Option<String>,
         _timeout_ms: u32,
     ) -> napi::Result<PreviewGpuProbeResult> {
-        use crate::preview_sw::decoder::DecodeAccel;
+        use weftcut_media::software::DecodeAccel;
         let accel = match lane.as_str() {
             "nvdec" => DecodeAccel::Nvdec,
             "vaapi" => DecodeAccel::Vaapi {
@@ -720,7 +720,7 @@ impl NativeDecode {
                 })
             }
         };
-        match crate::preview_sw::decoder::probe_hw_first_frame(&path, accel) {
+        match weftcut_media::software::probe_hw_first_frame(&path, accel) {
             Ok(()) => Ok(PreviewGpuProbeResult {
                 ok: true,
                 reason: None,

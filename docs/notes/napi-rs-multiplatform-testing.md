@@ -45,8 +45,8 @@ by loading the real addon and passing E2E, never by Rust tests alone.
 
 ## Decode component per OS
 
-`@weftcut/native-decode` is the only `ffmpeg-next` consumer (`@weftcut/core`
-never links libav). Build needs `FFMPEG_DIR` + libclang; run needs the bundled
+`@weftcut/native-decode` is the only addon that links libav, through the
+`weftcut-media` crate (`@weftcut/core` never does). Build needs `FFMPEG_DIR` + libclang; run needs the bundled
 libav* on the loader path.
 
 | | Windows | Linux | macOS |

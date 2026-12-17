@@ -9,8 +9,8 @@
 //!
 //! Does NOT own the session lifecycle or the panic boundary
 //! (`carrier::SessionRuntime`), the shared texture and its keyed mutex
-//! (`weftcut_d3d`), the decode surface (`decoder`) or the colour conversion
-//! (`convert`).
+//! (`weftcut_d3d`), the decode surface (`weftcut_media::d3d11`) or the colour
+//! conversion (`weftcut_media::d3d11_convert`).
 //!
 //! Slot coherence: a slot is overwritten only after a release of its current
 //! generation marked it free. That release, sent once the consumer's
@@ -31,15 +31,15 @@ use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext, ID
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 
-use super::convert::ConvertPass;
-use super::decoder::{StreamFrame, VideoStream};
 use crate::carrier::{DecodeMsg, SessionCtx, SessionRuntime, SessionShared, Sink};
-use crate::color::Conversion;
-use crate::gop::{fold_key_interval, resync_threshold_us, SEEK_FORWARD_THRESHOLD_US};
-#[cfg(test)]
-use crate::gop::{MAX_RESYNC_US, MIN_RESYNC_US};
-use crate::media_time::frame_ends_by;
 use crate::recover::LockExt;
+use weftcut_color::Conversion;
+use weftcut_media::d3d11::{StreamFrame, VideoStream};
+use weftcut_media::d3d11_convert::ConvertPass;
+use weftcut_media::gop::{fold_key_interval, resync_threshold_us, SEEK_FORWARD_THRESHOLD_US};
+#[cfg(test)]
+use weftcut_media::gop::{MAX_RESYNC_US, MIN_RESYNC_US};
+use weftcut_media::media_time::frame_ends_by;
 
 /// Cap on retained timing samples per metric. A 30s throughput window at native's
 /// ~44fps yields ~1300 samples — far under this; the cap is only a runaway backstop
@@ -708,7 +708,7 @@ impl SessionState {
     /// newest one passed: if the stream ends first, that frame is the one for
     /// the anchor, the frame with the greatest PTS at or before it, as the
     /// export defines it. The GPU twin of the software lane's `OwedFrame`
-    /// (`preview_sw/decoder.rs`); a decoded surface lives only until the next
+    /// (`weftcut_media::software`); a decoded surface lives only until the next
     /// `next_frame`, so the stream holds it ([`VideoStream::hold`]).
     fn pass(&mut self, frame: StreamFrame) {
         if !self.delivered_for_anchor {
@@ -1261,7 +1261,7 @@ impl PreviewGpuSessions {
     /// Open `path` for GPU preview with every message going to `sink`: spawn
     /// its decode thread, build the pool + conversion pass, and hand back the
     /// slot handles + dimensions once the thread reports ready. `conversion`
-    /// is what the session's shader does to every frame (`crate::color`).
+    /// is what the session's shader does to every frame (`weftcut-color`).
     pub fn open(
         &self,
         session_id: &str,
@@ -1701,7 +1701,7 @@ mod tests {
     // fallback (decoder.rs), so on a host without one these tests skip; what
     // they check does not depend on which GPU decodes.
 
-    const H264: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny_h264.mp4");
+    const H264: &str = weftcut_media::software::TINY_H264;
 
     /// How long a test watches for a message that must not come. Only a
     /// negative reads after it: a slower machine makes the check weaker, never
@@ -2147,7 +2147,7 @@ mod tests {
         // A seek into MPEG-TS/PS can land after its target, or at EOF near the
         // end, where nothing decodes. The PS file's H.264 also has frames with
         // no timestamp at all, which take their time from the frame before.
-        use crate::preview_sw::decoder::{read_through, PS_H264_25, TS_25};
+        use weftcut_media::software::{read_through, PS_H264_25, TS_25};
         for path in [TS_25, PS_H264_25] {
             let frames = read_through(path);
             let &(last, last_dur) = frames.last().unwrap();
@@ -2192,11 +2192,8 @@ mod tests {
         // be decoded from it. Fixture: `ffmpeg -f lavfi -i
         // testsrc2=size=192x144:rate=30:duration=3 -c:v libx265 -pix_fmt yuv420p
         // -x265-params keyint=30:min-keyint=30:scenecut=0:open-gop=1:bframes=4`.
-        const OPEN_GOP: &str = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/tiny_hevc_open_gop.mp4"
-        );
-        use crate::preview_sw::decoder::read_through;
+        const OPEN_GOP: &str = weftcut_media::software::TINY_HEVC_OPEN_GOP;
+        use weftcut_media::software::read_through;
         let frames = read_through(OPEN_GOP);
         let leading: Vec<i64> = frames
             .iter()

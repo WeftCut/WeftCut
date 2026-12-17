@@ -40,7 +40,7 @@ pub struct Budget {
     pub texture_bytes: u64,
 }
 
-pub use crate::preview_sw::decoder::DecodeAccel;
+pub use weftcut_media::software::DecodeAccel;
 
 #[derive(Clone)]
 pub enum Backend {

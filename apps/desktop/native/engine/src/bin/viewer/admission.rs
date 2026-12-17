@@ -4,7 +4,7 @@
 use super::{send, Input, Result};
 use serde_json::json;
 use std::collections::BTreeSet;
-use weftcut_native_decode::video::{Budget, Preparation, Renderer};
+use weftcut_engine::video::{Budget, Preparation, Renderer};
 use weftcut_playback::Request;
 use weftcut_video::Snapshot;
 

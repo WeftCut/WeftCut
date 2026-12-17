@@ -75,7 +75,7 @@ function videoFrameCount(file: string): number {
 
 /// `file`'s video frames as the native session times them: container ticks
 /// truncated to µs, the stream's start and each frame alike, then the start
-/// subtracted (`ticks_to_source_us` in native/decode/src/media_time.rs).
+/// subtracted (`ticks_to_source_us` in native/media/src/media_time.rs).
 function nativeFrameTimes(file: string): Array<{ ptsUs: number; durUs: number }> {
   const r = spawnSync(process.env.FFPROBE || 'ffprobe', [
     '-v', 'error', '-select_streams', 'v:0',

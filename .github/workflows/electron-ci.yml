@@ -212,8 +212,8 @@ jobs:
 
       # xvfb: the Electron app needs a display for offscreen CDP capture (no real
       # display on GitHub runners). libclang-dev: only the artifact-cache MISS
-      # path needs it, where the rust-artifacts action runs native-decode's
-      # ffmpeg-next bindgen build (clang-sys auto-discovers it on Linux; only
+      # path needs it, where the rust-artifacts action builds media's
+      # ffmpeg-next dependency (clang-sys auto-discovers it on Linux; only
       # Windows hard-sets LIBCLANG_PATH).
       - name: Linux deps (xvfb, libclang)
         if: runner.os == 'Linux'
@@ -1134,7 +1134,7 @@ jobs:
         working-directory: .
         run: npm ci
 
-      # libclang-dev is what native-decode's ffmpeg-next bindgen build needs
+      # libclang-dev is what the media crate's ffmpeg-next build needs
       # (clang-sys auto-discovers it on Linux; only Windows hard-sets
       # LIBCLANG_PATH, in the tests below).
       - name: Linux deps (libclang)
@@ -1283,8 +1283,27 @@ jobs:
           # linkage, so it tests standalone. (Its wasm build is gated separately
           # via the `checks` job's `npm test` TS goldens, which run the same fixtures.)
           cargo test -p weftcut-eval --manifest-path native/Cargo.toml
+          cargo test -p weftcut-color --manifest-path native/Cargo.toml
           cargo test -p weftcut-playback --manifest-path native/Cargo.toml
           cargo test -p weftcut-video --manifest-path native/Cargo.toml
+          # Media and engine tests load FFmpeg dynamically and the media crate
+          # runs bindgen from its build script.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            export FFMPEG_DIR="$(cygpath -m "$PWD")/resources/ffmpeg-lgpl/win"
+            export LIBCLANG_PATH="C:\\Program Files\\LLVM\\bin"
+            cargo test -p weftcut-media --manifest-path native/Cargo.toml -- --show-output
+            cargo test -p weftcut-engine --manifest-path native/Cargo.toml -- --show-output
+          elif [ "$RUNNER_OS" = "Linux" ]; then
+            export FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux"
+            export LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib"
+            cargo test -p weftcut-media --manifest-path native/Cargo.toml
+            cargo test -p weftcut-engine --manifest-path native/Cargo.toml
+          else
+            export FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/mac"
+            export DYLD_FALLBACK_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/mac/lib"
+            cargo test -p weftcut-media --manifest-path native/Cargo.toml -- --test-threads=1
+            cargo test -p weftcut-engine --manifest-path native/Cargo.toml -- --test-threads=1
+          fi
           cargo test -p weftcut-conversion --manifest-path native/Cargo.toml
           cargo test -p weftcut-reaper --manifest-path native/Cargo.toml
           # weftcut-d3d compiles to an empty crate off Windows. The runner has
@@ -1301,7 +1320,7 @@ jobs:
           # binary symbol-resolution shim. No hand-kept feature list here — it
           # tracks Cargo.toml's default automatically. test-noop is test-only.
           cargo test --manifest-path native/Cargo.toml --lib --bins --features test-noop
-          # Component crate (native-decode): the repo's only ffmpeg-next consumer.
+          # Component crate (native-decode): binds N-API sessions to media.
           # It needs FFMPEG_DIR + libclang to build and the bundled libav*.so/DLL
           # on the loader path at run (Windows: DLLs already on PATH above; Linux:
           # LD_LIBRARY_PATH below; macOS: DYLD_FALLBACK_LIBRARY_PATH — SIP strips
@@ -1313,29 +1332,29 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             FFMPEG_DIR="$(cygpath -m "$PWD")/resources/ffmpeg-lgpl/win" \
             LIBCLANG_PATH="C:\\Program Files\\LLVM\\bin" \
-            cargo test --manifest-path native/decode/Cargo.toml --features test-noop,native-video -- --show-output
+            cargo test --manifest-path native/decode/Cargo.toml --features test-noop -- --show-output
           elif [ "$RUNNER_OS" = "Linux" ]; then
             FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
             LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib" \
-            cargo test --manifest-path native/decode/Cargo.toml --features test-noop,native-video
+            cargo test --manifest-path native/decode/Cargo.toml --features test-noop
           elif [ "$RUNNER_OS" = "macOS" ]; then
             # VideoToolbox tests share the runner's finite hardware sessions;
             # run every decode test serially while preserving all hardware
             # assertions.
             FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/mac" \
             DYLD_FALLBACK_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/mac/lib" \
-            cargo test --manifest-path native/decode/Cargo.toml --features test-noop,native-video -- --test-threads=1
+            cargo test --manifest-path native/decode/Cargo.toml --features test-noop -- --test-threads=1
           fi
 
       # The lint gate: rustfmt drift and every default-set clippy lint, on all
       # targets (tests included), as errors. The baseline is zero on every crate
       # and OS, and this step is what keeps it there — `cargo build` alone shows
       # only rustc's own lints, and formatting drift is invisible until checked.
-      # Per OS because the decode crate has cfg(windows) / cfg(linux) halves
+      # Per OS because decode, media and engine have platform-specific halves
       # that only that OS compiles. Clippy never links, so the `test-noop` shim
-      # is not needed; decode still wants FFMPEG_DIR + libclang because its
-      # build script runs bindgen even for a check. Runs after the tests: a red
-      # lint should not hide a red test.
+      # is not needed; media still wants FFMPEG_DIR + libclang because its
+      # ffmpeg-sys-next build script runs bindgen even for a check. Runs after
+      # the tests: a red lint should not hide a red test.
       - name: Rust lints (rustfmt + clippy, -D warnings)
         shell: bash
         run: |
@@ -1348,7 +1367,7 @@ jobs:
           else
             export FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/mac"
           fi
-          cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets --features weftcut-native-decode/native-video -- -D warnings
+          cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
 
   # Cross-OS SSIM comparison.  Runs after every e2e leg finishes — one per
   # (os, e2e leg) pair — but only the leg carrying the serial project
