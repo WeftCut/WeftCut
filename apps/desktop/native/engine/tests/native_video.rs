@@ -393,3 +393,55 @@ fn cropped_retimed_video_selects_the_same_pts_and_pixels_in_both_directions() {
         prior.insert(t, selected);
     }
 }
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_revision_decodes_a_still_again_only_when_its_file_changed() {
+    let file = std::env::temp_dir().join(format!("weftcut-still-{}.png", std::process::id()));
+    let modified = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    // Decoders ignore bytes after the image, so every version has one length.
+    let write = |red: u8, modified| {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(320, 240, image::Rgb([red, 0, 0]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let mut png = png.into_inner();
+        png.resize(1 << 16, 0);
+        std::fs::write(&file, png).unwrap();
+        let opened = std::fs::File::options().write(true).open(&file).unwrap();
+        opened.set_modified(modified).unwrap();
+    };
+
+    let mut project: Value =
+        serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
+    project["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"]["kind"] =
+        json!("ImageOverlay");
+    let make = |p: &Value| Arc::new(Snapshot::from_project(p, |_| Ok(file.clone())).unwrap());
+    let red = |gpu: &mut Renderer<'_>, s: &Arc<Snapshot>| {
+        let session = Session::new(s.clone(), s.grid());
+        let picture = gpu.render(&session.inspect(0), || false).unwrap().unwrap();
+        picture.read_rgba().unwrap()[0]
+    };
+
+    write(50, modified);
+    let s = make(&project);
+    let mut budget = grant(&s);
+    let backend = Backend::Copy(DecodeAccel::Software);
+    let mut gpu = Renderer::resume_with(s.clone(), &mut budget, None, backend).unwrap();
+    assert_eq!(red(&mut gpu, &s), 50);
+
+    // Same length and time, other pixels: only a second decode would see them.
+    write(150, modified);
+    let layers = project["compositions"]["timeline"]["tracks"][0]["layers"]
+        .as_array_mut()
+        .unwrap();
+    layers.insert(0, json!({"id":"below","enabled":true,"t_start_us":0,"t_end_us":500_000,"params":{"kind":"Color","width":320,"height":240,"color":{"mode":"Static","value":{"r":0,"g":0,"b":9,"a":255}}}}));
+    let edited = make(&project);
+    gpu.replace(edited.clone(), grant(&edited)).unwrap();
+    assert_eq!(red(&mut gpu, &edited), 50);
+
+    write(150, modified + std::time::Duration::from_secs(1));
+    gpu.replace(edited.clone(), grant(&edited)).unwrap();
+    assert_eq!(red(&mut gpu, &edited), 150);
+    std::fs::remove_file(&file).unwrap();
+}

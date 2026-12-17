@@ -3164,6 +3164,7 @@ dependencies = [
 name = "weftcut-engine"
 version = "0.0.0"
 dependencies = [
+ "image",
  "pollster",
  "serde_json",
  "weftcut-color",

@@ -1,6 +1,10 @@
 //! SDR picture composition. Inputs are decoded RGBA8 in working space.
 
 use super::{Draw, Resource, Snapshot, TextureSource};
+use std::{
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 pub use wgpu;
 use wgpu::{util::DeviceExt, *};
 
@@ -19,9 +23,36 @@ pub struct Compositor {
     device: Device,
     queue: Queue,
     out: Texture,
-    resources: Vec<Texture>,
+    resources: Vec<ResourceTexture>,
     pipeline: RenderPipeline,
     sampler: Sampler,
+}
+
+struct ResourceTexture {
+    texture: Texture,
+    image: Option<ImageIdentity>,
+}
+
+/// What makes an uploaded still reusable by the next revision. Read before the
+/// pixels are: a file replaced in between is decoded once more, never kept stale.
+#[derive(PartialEq)]
+struct ImageIdentity {
+    path: PathBuf,
+    size: (u32, u32),
+    length: u64,
+    modified: SystemTime,
+}
+
+impl ImageIdentity {
+    fn read(path: &Path, size: (u32, u32)) -> Result<Self> {
+        let metadata = std::fs::metadata(path)?;
+        Ok(Self {
+            path: path.to_owned(),
+            size,
+            length: metadata.len(),
+            modified: metadata.modified()?,
+        })
+    }
 }
 
 impl Compositor {
@@ -129,8 +160,32 @@ impl Compositor {
     }
 
     pub fn configure(&mut self, snapshot: &Snapshot) -> Result<()> {
-        self.resources.clear();
-        for resource in snapshot.resources() {
+        let mut previous = std::mem::take(&mut self.resources);
+        let images: Vec<_> = snapshot
+            .resources()
+            .iter()
+            .map(|resource| match resource {
+                Resource::Image(size, path) => ImageIdentity::read(path, *size).map(Some),
+                _ => Ok(None),
+            })
+            .collect::<Result<_>>()?;
+        let retained: Vec<_> = images
+            .iter()
+            .map(|image| {
+                let found = previous
+                    .iter()
+                    .position(|old| image.is_some() && old.image == *image)?;
+                Some(previous.swap_remove(found))
+            })
+            .collect();
+        // Before anything is allocated, so both revisions never coexist.
+        drop(previous);
+
+        for ((resource, image), retained) in snapshot.resources().iter().zip(images).zip(retained) {
+            if let Some(retained) = retained {
+                self.resources.push(retained);
+                continue;
+            }
             let (w, h) = resource.size();
             check_size(&self.device, w, h)?;
             let texture = target(
@@ -172,7 +227,7 @@ impl Compositor {
                     texture.size(),
                 );
             }
-            self.resources.push(texture);
+            self.resources.push(ResourceTexture { texture, image });
         }
         Ok(())
     }
@@ -211,7 +266,7 @@ impl Compositor {
         });
         let view = |index: Option<usize>| {
             index
-                .map_or(texture, |i| &self.resources[i])
+                .map_or(texture, |i| &self.resources[i].texture)
                 .create_view(&Default::default())
         };
         Ok(self.device.create_bind_group(&BindGroupDescriptor {
@@ -246,13 +301,15 @@ impl Compositor {
     ) -> Result<()> {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         for pass in snapshot.passes(t) {
-            let target = pass.target.map_or(&self.out, |i| &self.resources[i]);
+            let target = pass
+                .target
+                .map_or(&self.out, |i| &self.resources[i].texture);
             let mut render = begin(&mut encoder, target, LoadOp::Clear(Color::TRANSPARENT));
             render.set_pipeline(&self.pipeline);
             for draw in pass.draws {
                 let texture = match draw.source {
                     TextureSource::Video(i) => video(i).ok_or("missing active decoder")?,
-                    TextureSource::Resource(i) => &self.resources[i],
+                    TextureSource::Resource(i) => &self.resources[i].texture,
                 };
                 let group = self.bind(texture, &draw)?;
                 render.set_bind_group(0, &group, &[]);
