@@ -91,7 +91,8 @@ export function onPreviewDecoderRetired(listener: () => void) {
   return () => { retired.delete(listener) }
 }
 
-export function reservePreviewDecoder(sessionId: string, codedWidth: number, codedHeight: number, poolSize: number) {
+export function reservePreviewDecoder(sessionId: string, codedWidth: number, codedHeight: number, poolSize: number,
+  storage: 'shared' | 'copy' = 'shared') {
   const lease = previewGpuBudget.reserve(sessionId, { width: codedWidth, height: codedHeight }, poolSize)
   if (!lease) throw new Error(HW_BUDGET_EXCEEDED)
   const lifetime = retainGpuBufferLease(gpuBufferBudget, lease.bufferLease)
@@ -105,7 +106,10 @@ export function reservePreviewDecoder(sessionId: string, codedWidth: number, cod
       finally { releaseDecoder(); for (const notify of retired) notify() }
     }
   }
-  try { releaseDecoder = reserveResources(0, 64 + codedWidth * codedHeight * 24 / MIB) }
+  // Copy-back keeps decoded frames in host memory. Match decode_memory_mib's
+  // sixteen RGBA-equivalent surfaces, including codec-private storage.
+  const bytesPerPixel = storage === 'copy' ? 64 : 24
+  try { releaseDecoder = reserveResources(0, 64 + codedWidth * codedHeight * bytesPerPixel / MIB) }
   catch (error) { release(); throw error }
   return { lifetime, release }
 }

@@ -103,7 +103,7 @@ import { createFxCacheLayout, createNodeAudioFxFs, fxCacheRoot } from './audioFx
 import { fxWaveformKey } from '../shared/audioEffects/status.js'
 import { installViewer } from './playback/viewer.js'
 import { videoInspection } from './playback/inspection.js'
-import { nativeWorker } from './playback/worker.js'
+import { nativeWorker, videoPaths } from './playback/worker.js'
 import { installPreviewGpuIpc } from './previewGpuIpc.js'
 import { openPreviewDecode, type PreviewDecodeRequest } from './previewDecode.js'
 import { installExportDecodeIpc } from './exportDecode.js'
@@ -141,7 +141,8 @@ const e2eStalledEncoderMs = process.env.WEFTCUT_E2E_BUILD === '1'
 // E2E builds only: a hardware encoder that fails, for the software retry
 // (`e2e_failing_hardware_encoder` in native/src/export/videosink.rs).
 const e2eFailingHardwareEncoder = process.env.WEFTCUT_E2E_BUILD === '1' && process.env.WEFTCUT_E2E_FAILING_HARDWARE_ENCODER === '1'
-const useNativeViewer = !app.isPackaged && process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === 'viewer'
+const useNativeViewer = !app.isPackaged && ['viewer', 'copy'].includes(process.env.WEFTCUT_NATIVE_VIDEO ?? '')
+const sharedViewer = process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === 'viewer'
 let mainWindow: BrowserWindow | null = null
 let layoutTheme = DEFAULT_LAYOUT_THEME
 // The one read of WEFTCUT_MOTIF_TUNING (docs/motifs.md#tuning). Every Motif
@@ -1364,14 +1365,13 @@ void app.whenReady().then(async () => {
   })
   const videoDeps = {
     actor: tsHost.actor,
-    binary: path.join(import.meta.dirname, '../../native/target/release/weftcut-video-host.exe'),
-    dlls: path.join(import.meta.dirname, '../../resources/ffmpeg-lgpl/win/bin'),
+    ...videoPaths(path.join(import.meta.dirname, '../..')),
     probe: async (file: string) => {
       const item: import('./state/model.js').MediaItem = JSON.parse(await backend!.probeMedia(file, workspaceEvents.requireCurrent()))
       return item.metadata.video ?? null
     },
   }
-  if (!app.isPackaged && process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === '1') {
+  if (!app.isPackaged && process.env.WEFTCUT_NATIVE_VIDEO === '1') {
     inspection = videoInspection({
       ...videoDeps, open: nativeWorker(videoDeps.binary, videoDeps.dlls), playhead: () => playheadReader.read(),
       report: frame => console.log('[native-video]', frame ?? 'unsupported snapshot'),
@@ -1749,9 +1749,9 @@ void app.whenReady().then(async () => {
   const motifNative = loadMotifNative(motifTuning)
   const motifFrames = new MotifFrameStore(async () => JSON.parse(await backend!.invoke('workspace_dir', '{}')) as string | null)
   const motifGpuNative = motifNative.gpu
-  if (useNativeViewer && motifGpuNative) {
+  if (useNativeViewer && (!sharedViewer || motifGpuNative)) {
     viewer = installViewer({
-      ...videoDeps, gpu: motifGpuNative,
+      ...videoDeps, gpu: sharedViewer ? motifGpuNative : null,
       editor: () => workspaceAdmissionOpen ? mainWindow?.webContents : undefined,
     })
     app.once('will-quit', () => viewer?.dispose())

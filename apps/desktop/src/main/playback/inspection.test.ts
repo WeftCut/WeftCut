@@ -13,7 +13,7 @@ import { previewGpuBudget, reservePreviewDecoder } from '../previewGpuBudget'
 import { reserveVideo } from './budget'
 import { sameVideo, videoSnapshot } from './snapshot'
 import { videoInspection } from './inspection'
-import { nativeWorker, type VideoFrameReport } from './worker'
+import { nativeWorker, videoPaths, type VideoFrameReport } from './worker'
 
 function fixture(quickProxy?: string) {
   const idGen = seededGen()
@@ -216,14 +216,15 @@ it('closes a failed launch without claiming a decoder', async () => {
   await expect(nativeWorker(join(import.meta.dirname, 'missing-worker'), '')(packet!, signal)).rejects.toThrow()
 })
 
-it.runIf(process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === '1')(
-  'renders the live actor, unsaved trim and undo through the Windows worker under a single slot', async () => {
+it.runIf(process.env.WEFTCUT_NATIVE_VIDEO === '1')(
+  'renders the live actor, unsaved trim and undo through the native worker under a single slot', async () => {
     configureResources(resourceAllocation())
     const baseline = resourceSnapshot().reserved_mib
     hydratePerformanceSettings({ preview_gpu_sessions: 1 })
     const deps = fixture()
     const desktop = join(import.meta.dirname, '../../..')
-    const open = nativeWorker(join(desktop,'native/target/release/weftcut-video-host.exe'), join(desktop,'resources/ffmpeg-lgpl/win/bin'))
+    const { binary, dlls } = videoPaths(desktop)
+    const open = nativeWorker(binary, dlls)
     const signal = new AbortController().signal
     const packet = await videoSnapshot(deps.actor.snapshot(), deps.probe, signal)
     const offline = { ...packet!, paths: { [deps.media.id]: join(desktop,'fixtures/media/offline.mp4') } }

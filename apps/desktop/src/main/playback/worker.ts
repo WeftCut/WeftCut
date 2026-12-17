@@ -1,3 +1,4 @@
+import { delimiter, join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { reserveVideo, type Plan } from './budget'
@@ -17,11 +18,21 @@ export interface VideoWorker {
 }
 export type OpenWorker = (snapshot: VideoSnapshot, signal: AbortSignal) => Promise<VideoWorker | null>
 
+export function videoPaths(desktop: string) {
+  const win = process.platform === 'win32'
+  const platform = win ? 'win' : process.platform === 'darwin' ? 'mac' : 'linux'
+  return {
+    binary: join(desktop, 'native/target/release', win ? 'weftcut-video-host.exe' : 'weftcut-video-host'),
+    dlls: join(desktop, 'resources/ffmpeg-lgpl', platform, win ? 'bin' : 'lib'),
+  }
+}
+
 export function spawnVideo(binary: string, dlls: string, args: string[]) {
+  const variable = process.platform === 'win32' ? 'PATH' : process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH'
   return spawn(binary, args, {
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, PATH: dlls + ';' + process.env.PATH },
+    env: { ...process.env, [variable]: [dlls, process.env[variable]].filter(Boolean).join(delimiter) },
   })
 }
 

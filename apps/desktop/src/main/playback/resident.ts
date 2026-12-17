@@ -1,30 +1,23 @@
 import { randomUUID } from 'node:crypto'
-import { createInterface } from 'node:readline'
-import type { ViewerSample } from '../../shared/nativeViewer'
+import type { ViewerPicture, ViewerSample } from '../../shared/nativeViewer'
 import { resourceAllocation } from '../../shared/resource-policy'
 import { gpuBufferBudget } from '../gpuBufferBudget'
 import { viewerCredits, type Plan } from './budget'
+import { viewerMessages } from './framing'
 import type { VideoSnapshot } from './snapshot'
 import { spawnVideo } from './worker'
 
-interface Picture {
-  type: 'picture'
-  epoch: number
-  ticket: number
-  positionUs: number
-}
-
 type Reply = (Plan & { retained: number[] }) | { type: 'unsupported' | 'parked' | 'ready' }
-type Event = Reply | Picture | { type: 'capacity' | 'retired'; slots: number[]; spare?: boolean }
-type Output = { handle: Buffer; release(): void }
+type Event = Reply | ViewerPicture | { type: 'capacity' | 'retired'; slots: number[]; spare?: boolean }
+type Output = { handle?: Buffer; release(): void }
 type Allocate = (tag: string, plan: Plan) => Promise<Output>
 
 /** One command changes the graph at a time. Clock, read and admission
  * events have independent lifetimes from that command. */
-export function residentWorker(binary: string, dlls: string, picture: (tag: string, frame: Picture) => void) {
+export function residentWorker(binary: string, dlls: string, picture: (tag: string, frame: ViewerPicture) => void) {
   const child = spawnVideo(binary, dlls, ['--viewer'])
   const credits = viewerCredits()
-  let target: { tag: string; width: number; height: number; release(): void } | undefined
+  let target: { tag: string; width: number; height: number; copy: boolean; release(): void } | undefined
   let pending: { resolve(reply: Reply): void; reject(error: Error): void } | undefined
   let ended = false
   let updating = false
@@ -65,13 +58,17 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
     resolve()
   }))
 
-  createInterface({ input: child.stdout }).on('line', line => {
-    try {
-      const event = JSON.parse(line) as Event
+  const consume = viewerMessages(
+    () => target?.copy ? target.width * target.height * 4 : undefined,
+    (header, pixels) => {
+      const event = header as Event
       switch (event.type) {
         case 'picture':
           if (!target || updating) release(event.ticket)
-          else picture(target.tag, event)
+          else {
+            if (pixels) event.rgba = { width: target.width, height: target.height, pixels }
+            picture(target.tag, event)
+          }
           break
         case 'capacity':
           send({ cmd: 'capacity', granted: credits.acquire(event.slots, event.spare) })
@@ -84,7 +81,10 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
           pending.resolve(event)
           pending = undefined
       }
-    } catch (error) { fail(error as Error) }
+    },
+  )
+  child.stdout.on('data', (chunk: Buffer) => {
+    try { consume(chunk) } catch (error) { fail(error as Error) }
   })
 
   async function request(value: unknown) {
@@ -119,11 +119,11 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
         let output: Output
         try { output = await allocate(tag, plan) }
         catch (error) { gpuBufferBudget.release(lease); throw error }
-        replacement = { tag, width, height, release() {
+        replacement = { tag, width, height, copy: !output.handle, release() {
           gpuBufferBudget.release(lease)
           output.release()
         } }
-        viewer = { pid: process.pid, handle: output.handle.readBigUInt64LE().toString() }
+        if (output.handle) viewer = { pid: process.pid, handle: output.handle.readBigUInt64LE().toString() }
       }
       signal?.throwIfAborted()
       if ((await request({ cmd: 'grant', workers, viewer })).type !== 'ready')

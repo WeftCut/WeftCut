@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { ViewerPicture } from '../../shared/nativeViewer'
 import { hydratePerformanceSettings } from '../../shared/performance-settings'
 import { resourceAllocation } from '../../shared/resource-policy'
 import { gpuBufferBudget } from '../gpuBufferBudget'
@@ -8,6 +9,7 @@ import { loadMotifNative } from '../motif/native'
 import { previewGpuBudget } from '../previewGpuBudget'
 import { configureResources } from '../resources'
 import { viewerCredits, type Plan } from './budget'
+import { videoPaths } from './worker'
 import { residentWorker } from './resident'
 import type { VideoSnapshot } from './snapshot'
 
@@ -51,23 +53,25 @@ function fixture() {
   return { packet: { project, paths } as VideoSnapshot, root }
 }
 
-it.runIf(process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === '1')(
+const copy = process.platform !== 'win32' || process.env.WEFTCUT_NATIVE_VIDEO === 'copy'
+it.runIf(['1', 'copy', 'viewer'].includes(process.env.WEFTCUT_NATIVE_VIDEO ?? ''))(
   'survives edits with a borrowed picture, advances across a cut from one audio observation and parks', async () => {
     configureResources(resourceAllocation())
     hydratePerformanceSettings({ preview_gpu_sessions: 1 })
     const { packet, root } = fixture()
-    const gpu = loadMotifNative({ scratchIdleBytes: 0, bandThreads: 1 }).gpu!
+    const gpu = copy ? undefined : loadMotifNative({ scratchIdleBytes: 0, bandThreads: 1 }).gpu!
     const reserve = vi.spyOn(previewGpuBudget, 'reserve')
     const allocate = vi.fn(async (_tag: string, { width, height }: Plan) => {
+      if (!gpu) return { release() {} }
       const pool = gpu.openPool({ use: 'copy', width, height, format: 'rgba' })
       return { handle: pool.handle(), release: () => pool.close() }
     })
-    const pictures: { ticket: number; epoch: number; positionUs: number }[] = []
-    const host = residentWorker(join(desktop, 'native/target/release/weftcut-video-host.exe'),
-      join(desktop, 'resources/ffmpeg-lgpl/win/bin'), (_, frame) => {
-        pictures.push(frame)
-        if (frame.epoch !== 1) host.release(frame.ticket)
-      })
+    const pictures: ViewerPicture[] = []
+    const { binary, dlls } = videoPaths(desktop)
+    const host = residentWorker(binary, dlls, (_, frame) => {
+      pictures.push(frame)
+      if (frame.epoch !== 1) host.release(frame.ticket)
+    })
     const sample = (epoch: number, audibleUs: number, playing = false) =>
       host.sample({ epoch, audibleUs, playing, leadUs: 0 })
     const received = (epoch: number, earliest: number) => vi.waitFor(() =>
@@ -83,6 +87,11 @@ it.runIf(process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === '1
       sample(2, 33_333)
       host.release(pictures[0]!.ticket)
       await received(2, 33_333)
+      const edited = pictures.find(p => p.epoch === 2)!
+      if (copy) {
+        expect(edited.rgba?.pixels.byteLength).toBe(root.width * root.height * 4)
+        expect(edited.rgba?.pixels[3]).toBe(127)
+      } else expect(edited.rgba).toBeUndefined()
       sample(3, 333_333, true)
       await received(3, 500_000)
       expect(previewGpuBudget.snapshot().sessions.used).toBe(1)
@@ -101,6 +110,7 @@ it.runIf(process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === '1
       expect(allocate.mock.lastCall![1].width).toBe(root.width)
       sample(6, 0)
       await received(6, 0)
+      if (copy) expect(pictures.find(p => p.epoch === 6)?.rgba?.pixels.byteLength).toBe(root.width * root.height * 4)
       await host.park()
       expect(previewGpuBudget.snapshot().sessions.used).toBe(0)
       expect(gpuBufferBudget.snapshot().used_bytes).toBe(0)

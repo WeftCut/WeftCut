@@ -1,14 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { NativeViewer } from '../shared/nativeViewer'
+import type { NativeViewer, ViewerPicture } from '../shared/nativeViewer'
 import { createReadCompletionProof } from '../shared/readCompletion'
 import { MotifReadBarrier } from './motifReadBarrier'
 import type { SlotReader } from './slotReader'
-
-interface Picture {
-  ticket: number
-  epoch: number
-  positionUs: number
-}
 
 export function connectNativeViewer(reader: SlotReader) {
   const prove = createReadCompletionProof()
@@ -47,13 +41,21 @@ export function connectNativeViewer(reader: SlotReader) {
     window.postMessage({ viewerKey: key, ready: true }, '*')
   })
 
-  ipcRenderer.on('nativeVideo:picture', async (_, key: string, tag: string, version: number, picture: Picture) => {
+  ipcRenderer.on('nativeVideo:picture', async (_, key: string, tag: string, version: number, picture: ViewerPicture) => {
     if (key !== current) return
     let bitmap: ImageBitmap | undefined
     try {
       if (version === revision) {
-        bitmap = (await reader.read(tag, 0)).bitmap
-        bitmap = await barrier.complete(bitmap)
+        if (picture.rgba) {
+          const { width, height, pixels } = picture.rgba
+          const bytes = new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength)
+          bitmap = await createImageBitmap(new ImageData(bytes, width, height), {
+            premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none',
+          })
+        } else {
+          bitmap = (await reader.read(tag, 0)).bitmap
+          bitmap = await barrier.complete(bitmap)
+        }
       }
       if (current !== key) return
       // A seek or revision can supersede an in-flight GPU read. Its proof
@@ -64,7 +66,7 @@ export function connectNativeViewer(reader: SlotReader) {
       bitmap = undefined
     } catch (error) {
       if (key === current) {
-        console.warn('[native-video] Slot read failed', error)
+        console.warn('[native-video] Picture read failed', error)
         close(key)
       }
     } finally { bitmap?.close() }
