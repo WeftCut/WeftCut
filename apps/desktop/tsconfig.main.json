@@ -24,6 +24,7 @@
     "noUnusedParameters": true,
     // composite requires emit; redirect .d.ts out of source (TS6310).
     "emitDeclarationOnly": true,
+    "tsBuildInfoFile": "node_modules/.cache/tsc/main/tsconfig.tsbuildinfo",
     "declarationDir": "node_modules/.cache/tsc/main",
     "types": ["node"],
     // Resolve cross-project imports (renderer/eval) to web's emitted .d.ts,

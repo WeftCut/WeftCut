@@ -24,6 +24,7 @@
     "checkJs": false,
     // composite requires emit; redirect .d.ts out of source (TS6310).
     "emitDeclarationOnly": true,
+    "tsBuildInfoFile": "node_modules/.cache/tsc/e2e/tsconfig.tsbuildinfo",
     "declarationDir": "node_modules/.cache/tsc/e2e",
     "types": ["node"],
     // No JSX here, but without the option an import of a renderer .tsx module

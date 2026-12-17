@@ -74,7 +74,9 @@ describe('Motif ZIP packages', () => {
   it('rejects corrupt archives and excessive advertised expansion before allocating', () => {
     // Long enough to pass the size guard, so the ZIP reader is what refuses it.
     expect(() => decodeMotifZip(Buffer.alloc(64, 'not a zip '))).toThrow(/invalid zip data/)
-    const zip = Buffer.from(zipSync({ 'index.html': html }))
+    // Use a stored entry so fflate's DEFLATE ratio check doesn't reject the
+    // inflated size before the Motif size guard sees it.
+    const zip = Buffer.from(zipSync({ 'index.html': html }, { level: 0 }))
     const central = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]))
     zip.writeUInt32LE(300 * 1024 * 1024, central + 24)
     expect(() => decodeMotifZip(zip)).toThrow(/expanded size/)

@@ -17,6 +17,7 @@
     "noUnusedParameters": true,
     // composite requires emit; redirect .d.ts out of source (TS6310).
     "emitDeclarationOnly": true,
+    "tsBuildInfoFile": "node_modules/.cache/tsc/shared/tsconfig.tsbuildinfo",
     "declarationDir": "node_modules/.cache/tsc/shared",
     "types": [],
     "resolveJsonModule": true
