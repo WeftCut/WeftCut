@@ -86,12 +86,12 @@ cargo test --manifest-path native/Cargo.toml --lib --bins --features test-noop #
 # the binary links but fails at startup with `libavcodec.so.62: cannot open …`).
 FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
   LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib" \
-  cargo test --manifest-path native/decode/Cargo.toml --features test-noop
+  cargo test --manifest-path native/decode/Cargo.toml --features test-noop,native-video
 ```
 
 (Windows/macOS swap the `ffmpeg-lgpl/<os>` dir + loader var — DLLs already on
 `PATH` on Windows, `DYLD_FALLBACK_LIBRARY_PATH` on macOS; see `electron-ci.yml`.
-Windows uses `--features test-noop,native-video -- --show-output` to cover the opt-in GPU producer.
+All three systems compile the opt-in producer. Windows adds `-- --show-output`.
 macOS also appends `-- --test-threads=1`: VideoToolbox sessions are finite.)
 
 Lint gate — CI runs both on every OS with `-D warnings`, and the baseline is
