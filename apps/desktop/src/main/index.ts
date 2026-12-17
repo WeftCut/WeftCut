@@ -101,6 +101,7 @@ import { EXPORT_PROJECT_CHANNELS, injectProjectArgs } from './state/export-proje
 import { createAudioFxBaker, exportWindowFromArgs, type AudioFxBaker } from './audioFx/baker.js'
 import { createFxCacheLayout, createNodeAudioFxFs, fxCacheRoot } from './audioFx/fxPaths.js'
 import { fxWaveformKey } from '../shared/audioEffects/status.js'
+import { installViewer } from './playback/viewer.js'
 import { videoInspection } from './playback/inspection.js'
 import { nativeWorker } from './playback/worker.js'
 import { installPreviewGpuIpc } from './previewGpuIpc.js'
@@ -140,6 +141,7 @@ const e2eStalledEncoderMs = process.env.WEFTCUT_E2E_BUILD === '1'
 // E2E builds only: a hardware encoder that fails, for the software retry
 // (`e2e_failing_hardware_encoder` in native/src/export/videosink.rs).
 const e2eFailingHardwareEncoder = process.env.WEFTCUT_E2E_BUILD === '1' && process.env.WEFTCUT_E2E_FAILING_HARDWARE_ENCODER === '1'
+const useNativeViewer = !app.isPackaged && process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === 'viewer'
 let mainWindow: BrowserWindow | null = null
 let layoutTheme = DEFAULT_LAYOUT_THEME
 // The one read of WEFTCUT_MOTIF_TUNING (docs/motifs.md#tuning). Every Motif
@@ -416,7 +418,7 @@ async function createWindow(): Promise<BrowserWindow> {
     webPreferences: {
       preload: path.join(import.meta.dirname, '../preload/index.js'),
       // Theme the splash's first frame; settings hydration lands after it.
-      additionalArguments: [layoutThemeArgument(layoutTheme), motifTuningArgument(motifTuning)],
+      additionalArguments: [layoutThemeArgument(layoutTheme), motifTuningArgument(motifTuning), ...(useNativeViewer ? ['--native-video-viewer'] : [])],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -1256,6 +1258,7 @@ void app.whenReady().then(async () => {
       return true
     },
   })
+  let viewer: ReturnType<typeof installViewer> | undefined
   let inspection: ReturnType<typeof videoInspection> | undefined
   tsHost = createTsActorHost({
     exportJobs,
@@ -1271,6 +1274,7 @@ void app.whenReady().then(async () => {
     },
     computeJobs,
     onWorkspaceChanging: () => {
+      viewer?.stop()
       void inspection?.suspend()
       exportJobs.forgetRenderer();
       workspaceAdmissionOpen = false
@@ -1358,18 +1362,20 @@ void app.whenReady().then(async () => {
     recents,
     workspace,
   })
+  const videoDeps = {
+    actor: tsHost.actor,
+    open: nativeWorker(
+      path.join(import.meta.dirname, '../../native/target/release/weftcut-video-host.exe'),
+      path.join(import.meta.dirname, '../../resources/ffmpeg-lgpl/win/bin'),
+    ),
+    probe: async (file: string) => {
+      const item: import('./state/model.js').MediaItem = JSON.parse(await backend!.probeMedia(file, workspaceEvents.requireCurrent()))
+      return item.metadata.video ?? null
+    },
+  }
   if (!app.isPackaged && process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === '1') {
     inspection = videoInspection({
-      actor: tsHost.actor,
-      open: nativeWorker(
-        path.join(import.meta.dirname, '../../native/target/release/weftcut-video-host.exe'),
-        path.join(import.meta.dirname, '../../resources/ffmpeg-lgpl/win/bin'),
-      ),
-      playhead: () => playheadReader.read(),
-      probe: async file => {
-        const item: import('./state/model.js').MediaItem = JSON.parse(await backend!.probeMedia(file, workspaceEvents.requireCurrent()))
-        return item.metadata.video ?? null
-      },
+      ...videoDeps, playhead: () => playheadReader.read(),
       report: frame => console.log('[native-video]', frame ?? 'unsupported snapshot'),
     })
     app.once('will-quit', () => { void inspection?.dispose() })
@@ -1745,6 +1751,13 @@ void app.whenReady().then(async () => {
   const motifNative = loadMotifNative(motifTuning)
   const motifFrames = new MotifFrameStore(async () => JSON.parse(await backend!.invoke('workspace_dir', '{}')) as string | null)
   const motifGpuNative = motifNative.gpu
+  if (useNativeViewer && motifGpuNative) {
+    viewer = installViewer({
+      ...videoDeps, gpu: motifGpuNative,
+      editor: () => workspaceAdmissionOpen ? mainWindow?.webContents : undefined,
+    })
+    app.once('will-quit', () => viewer?.stop())
+  }
   const motifGpu = motifGpuNative ? new MotifGpuTransport(spec => motifGpuNative.openPool(spec), motifTuning) : null
   // A texture host needs both readers; without them the host takes bitmaps.
   // Each opens a D3D11 device, so on its first read.

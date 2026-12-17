@@ -11,17 +11,18 @@ import { HW_BUDGET_EXCEEDED } from '../../shared/ipc'
 import { gpuBufferBudget } from '../gpuBufferBudget'
 import { previewGpuBudget, reservePreviewDecoder } from '../previewGpuBudget'
 import { reserveVideo } from './budget'
-import { videoSnapshot } from './snapshot'
+import { sameVideo, videoSnapshot } from './snapshot'
 import { videoInspection } from './inspection'
 import { nativeWorker, type VideoFrameReport } from './worker'
 
-function fixture() {
+function fixture(quickProxy?: string) {
   const idGen = seededGen()
   const initial = blankProject(idGen, 'Clip')
   const root = rootComposition(initial)
   root.width = 320
   root.height = 240
   const media = mediaItemTemplate(idGen(), 'Video', 2_000_000)
+  if (quickProxy) media.decode_route = { route: 'direct-export', quick_proxy: quickProxy }
   media.path_abs = join(import.meta.dirname, '../../../fixtures/media/tiny.mp4')
   media.metadata.video = { width: 320, height: 240, pix_fmt: 'yuv420p', codec: 'h264' }
   initial.media_pool[media.id] = media
@@ -82,6 +83,21 @@ it('uses the effective proxy preference and preserves original geometry without 
   expect(await videoSnapshot(p,async () => null,signal)).toBeNull()
 })
 
+it('keeps the decoder on derivative updates until its selected path changes', () => {
+  const { actor, media } = fixture()
+  const before = actor.snapshot()
+  const item = { ...before.media_pool[media.id], thumbnails_dir: '/thumbs' }
+  const next = { ...before, media_pool: { [media.id]: item } }
+  expect(sameVideo(before, next)).toBe(true)
+  item.decode_route = { route: 'direct-export', quick_proxy: '/quick.mp4' }
+  expect(sameVideo(before, next)).toBe(true)
+  next.settings = { ...before.settings, prefer_proxies: true }
+  expect(sameVideo(before, next)).toBe(false)
+  next.settings = before.settings
+  item.path_abs = '/replacement.mp4'
+  expect(sameVideo(before, next)).toBe(false)
+})
+
 function gate() {
   let resolve!: () => void
   const wait = new Promise<void>(done => { resolve = done })
@@ -140,14 +156,14 @@ it('discards an open that resolves after a workspace switch', async () => {
   expect(deps.report).not.toHaveBeenCalled()
 })
 
-it('reuses the worker across unrelated settings and retires it on proxy preference changes', async () => {
-  const deps = fixture()
+it('reuses the worker across unrelated settings and retires it when the selected proxy changes', async () => {
+  const deps = fixture('/quick.mp4')
   const close = vi.fn(async () => {})
   const open = vi.fn(async () => ({
     close,
     inspect: async (positionUs: number): Promise<VideoFrameReport> => ({ type: 'frame', positionUs, renderUs: 0, sources: [] }),
   }))
-  const host = videoInspection({ ...deps, open })
+  const host = videoInspection({ ...deps, open, probe: async () => deps.media.metadata.video ?? null })
   await host.resume()
   expect(deps.actor.dispatch('update_project_settings', { patch: { auto_pair_audio_on_import: false } }).ok).toBe(true)
   await host.inspect(0)

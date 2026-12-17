@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
+import type { ViewerSample } from '../../shared/nativeViewer'
 import { reserveVideo, type Plan } from './budget'
 import type { VideoSnapshot } from './snapshot'
 
@@ -10,17 +11,19 @@ export interface VideoFrameReport {
   sources: { id: string; sourceUs: number; ptsUs: number }[]
 }
 
-type Reply = Plan | { type: 'unsupported' | 'ready' } | VideoFrameReport
+type Reply = { type: 'picture'; positionUs: number } | { type: 'hold' } | Plan | { type: 'unsupported' | 'ready' } | VideoFrameReport
 export interface VideoWorker {
+  observe?(sample: ViewerSample): Promise<number | null>
   inspect(us: number): Promise<VideoFrameReport>
   close(): Promise<void>
 }
-export type OpenWorker = (snapshot: VideoSnapshot, signal: AbortSignal) => Promise<VideoWorker | null>
+type ViewerOutput = (plan: Plan) => Promise<{ handle: Buffer; release(): void }>
+export type OpenWorker = (snapshot: VideoSnapshot, signal: AbortSignal, output?: ViewerOutput) => Promise<VideoWorker | null>
 
 /** One private pipe per snapshot. Only main can name the executable and
  * media. One command at a time keeps frame reports paired with requests. */
 export function nativeWorker(binary: string, dlls: string): OpenWorker {
-  return async (snapshot, signal) => {
+  return async (snapshot, signal, output) => {
     signal.throwIfAborted()
     const child = spawn(binary, [], {
       windowsHide: true,
@@ -29,6 +32,7 @@ export function nativeWorker(binary: string, dlls: string): OpenWorker {
     })
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
     let lease: ReturnType<typeof reserveVideo> | undefined
+    let slot: Awaited<ReturnType<ViewerOutput>> | undefined
     let ended = false
     let busy = false
     let fault: Error | undefined
@@ -51,6 +55,8 @@ export function nativeWorker(binary: string, dlls: string): OpenWorker {
     const closed = new Promise<void>(resolve => child.once('close', () => {
       ended = true
       signal.removeEventListener('abort', retire)
+      try { slot?.release() }
+      catch (error) { console.warn('[native-video] Slot release failed', error) }
       lease?.release()
       resolve()
     }))
@@ -80,8 +86,20 @@ export function nativeWorker(binary: string, dlls: string): OpenWorker {
       if (plan.type === 'unsupported') { await close(); return null }
       if (ended || plan.type !== 'plan') throw Error('Missing native video plan')
       lease = reserveVideo(plan)
-      if ((await request(lease.grant)).type !== 'ready') throw Error('Native video open failed')
+      if (output) {
+        const opened = await output(plan)
+        if (ended) { opened.release(); throw Error('Worker exited during import') }
+        slot = opened
+      }
+      const viewer = slot && { pid: process.pid, handle: slot.handle.readBigUInt64LE().toString() }
+      if ((await request({ ...lease.grant, viewer })).type !== 'ready') throw Error('Native video open failed')
       return {
+        async observe(sample) {
+          const result = await request(sample)
+          if (result.type === 'hold') return null
+          if (result.type !== 'picture') throw Error('Missing native picture')
+          return result.positionUs
+        },
         async inspect(us) {
           const result = await request(us)
           if (result.type !== 'frame') throw Error('Missing native picture')

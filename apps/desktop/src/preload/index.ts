@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, sharedTexture, webUtils } from 'electron'
 import { installMotifFrames } from './motifFrames'
 import { MotifReadBarrier } from './motifReadBarrier'
 import { createDecodeSessionPorts } from './decodeSessionPorts'
+import { connectNativeViewer } from './nativeViewer'
 import { createSlotReader } from './slotReader'
 import { createReadCompletionProof } from '../shared/readCompletion'
 import { readLayoutThemeArgument } from '../shared/layout-theme'
@@ -42,6 +43,7 @@ type Listener = (payload: unknown) => void
 // one that can receive them. GPU preview sessions and Motif pools both read
 // their slots through this one reader (slotReader.ts).
 const slotReader = createSlotReader()
+if (process.argv.includes('--native-video-viewer')) connectNativeViewer(slotReader)
 sharedTexture.setSharedTextureReceiver(async (data, tag: unknown) => {
   slotReader.receive(data.importedSharedTexture, tag)
 })

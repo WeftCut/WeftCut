@@ -92,3 +92,39 @@ the visible preview. Disable the environment flag for normal use.
 Run `npx vitest run src/main/playback` with the same flag after building
 the worker to exercise a real actor trim and undo under a single decoder
 slot. The hardware case needs the native core addon and D3D11VA plus DX12.
+
+## Play in the Windows Viewer
+
+Build the same release worker, then launch the unpackaged editor with
+`$env:WEFTCUT_NATIVE_VIDEO = 'viewer'` and `npm run dev`. Use Auto decoding
+and Full playback resolution. The normal launch and packaged builds leave
+this path off. The `1` inspection mode and `viewer` mode are mutually exclusive.
+
+The visible root composition plays through the worker when its snapshot
+fits the SDR subset above and preview can admit the worker alongside
+the current Pixi decoders. Pixi continues during startup. The first
+matching native picture suspends Pixi composition and releases its
+decoders. Pixi still presents the resulting bitmap and handles paused
+editing, hidden or nested views, and unsupported projects.
+
+The existing audio transport supplies unsnapped presentation microseconds
+and a monotonic sample time. Rust predicts one display interval ahead.
+The Viewer adopts a new frame only at its exact composition timestamp,
+in the current session and seek epoch. In-play seeks keep the worker
+and discard outstanding pictures. A missed tick can hold the last picture.
+A sustained miss of 250 ms, copy failure or worker exit yields to Pixi.
+Pause, hiding the Viewer, export suspension and workspace changes retire
+the worker. A changed picture input requires a fresh worker. Thumbnail
+and waveform completion alone leave it running.
+
+Main budgets one shared RGBA slot in addition to the compositor target.
+The worker duplicates the slot handle locally and fences its D3D11On12
+copy before reporting completion. Preload waits for the GPU read barrier
+before sending the next observation, which also releases the previous
+write for reuse. No frame queue builds up in the pipe. Main holds the
+slot until worker exit and the last Chromium reference release.
+
+With the same Viewer flag, an E2E build and FFmpeg with libx264 on PATH,
+run `npx playwright test e2e/electron/native-viewer.spec.ts` from
+`apps/desktop`. The test checks the actual canvas across a seek, decoder
+ownership, pause, unsupported effects and workspace teardown.

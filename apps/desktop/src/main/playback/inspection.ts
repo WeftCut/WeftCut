@@ -1,7 +1,6 @@
-import { isDeepStrictEqual } from 'node:util'
 import type { Project } from '../state/model'
 import type { ActorHandle } from '../state/actor'
-import { videoSnapshot, type ProbeVideo } from './snapshot'
+import { sameVideo, videoSnapshot, type ProbeVideo } from './snapshot'
 import type { OpenWorker, VideoWorker, VideoFrameReport } from './worker'
 
 export interface InspectionDeps {
@@ -76,11 +75,7 @@ export function videoInspection(deps: InspectionDeps) {
     snapshot = next
     // The actor structurally shares unchanged inputs. Keep a warm session
     // across changes to unrelated settings and project metadata.
-    if (!replaced && previous.root_id === next.root_id && previous.project_id === next.project_id
-      && previous.compositions[previous.root_id] === next.compositions[next.root_id]
-      && previous.media_pool === next.media_pool
-      && previous.settings.prefer_proxies === next.settings.prefer_proxies
-      && isDeepStrictEqual(previous.settings.proxy_overrides, next.settings.proxy_overrides)) return
+    if (!replaced && sameVideo(previous, next)) return
     invalidate()
     void inspect()
   })

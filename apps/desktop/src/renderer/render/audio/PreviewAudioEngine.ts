@@ -93,6 +93,7 @@ export class PreviewAudioEngine {
   }
   isPlaying(): boolean { return this.state.phase === "playing"; }
   isPlayRequested(): boolean { return this.state.requestedPlaying; }
+  presentationUs(): number | null { return this.previewUs === null ? this.clock.rawPositionUs() : null; }
   positionUs(): number {
     if (this.previewUs !== null) return this.previewUs;
     if (this.graph.ctx.state === "running") this.clock.tick();

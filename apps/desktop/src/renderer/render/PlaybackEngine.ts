@@ -10,6 +10,7 @@ export interface PlaybackEngineInit {
   compositor: Compositor;
   ticker: Ticker;
   audio: PreviewAudioEngine;
+  viewer?: ReturnType<typeof import("./nativeViewer").createNativeStage>;
 }
 export type WarmupReason = "audio-ready";
 export interface WarmupStats {
@@ -22,12 +23,14 @@ export interface WarmupStats {
 }
 
 export class PlaybackEngine {
+  private readonly viewer: PlaybackEngineInit["viewer"];
   private readonly compositor: Compositor;
   private readonly ticker: Ticker;
   private readonly audio: PreviewAudioEngine;
   private readonly scrubCoalescer: ScrubCoalescer;
   private readonly cleanups: Array<() => void> = [];
   constructor(init: PlaybackEngineInit) {
+    this.viewer = init.viewer;
     this.compositor = init.compositor;
     this.ticker = init.ticker;
     this.audio = init.audio;
@@ -40,6 +43,8 @@ export class PlaybackEngine {
       },
     });
     this.cleanups.push(this.audio.onStateChange((state) => {
+      if (!state.requestedPlaying) this.viewer?.reset();
+      else if (state.phase === "preparing") this.viewer?.seek();
       this.compositor.setMasterPlayState(state.phase === "playing");
       if (state.requestedPlaying) {
         this.scrubCoalescer.cancel();
@@ -47,6 +52,7 @@ export class PlaybackEngine {
       }
     }));
     this.cleanups.push(this.audio.onSeek((tUs) => {
+      this.viewer?.seek();
       if (this.audio.isPlayRequested()) this.compositor.noteSeekWhilePlaying();
       this.compositor.setScrubbing(true);
       this.compositor.compositeFrame(tUs);
@@ -78,7 +84,11 @@ export class PlaybackEngine {
   }
   getAudioMeter() { return this.audio.graph.meterSnapshot(); }
   resetWarmupStats(): void { this.audio.resetStats(); }
+  projectChanged(): void { this.viewer?.projectChanged(); }
+  resetViewer(): void { this.viewer?.reset(); }
+  editPreview(): void { this.viewer?.fallback(); }
   dispose(): void {
+    this.viewer?.dispose();
     this.compositor.setOutputClock(null);
     this.ticker.remove(this.tick, this);
     this.scrubCoalescer.cancel();
@@ -90,6 +100,7 @@ export class PlaybackEngine {
       const start = stageNow();
       const tUs = this.audio.positionUs();
       stageAdd(STAGE.ClockTick, start);
+      this.viewer?.tick(tUs, this.ticker.elapsedMS);
       const anchor = stageNow();
       this.compositor.setAnchorTime(tUs);
       stageAdd(STAGE.Anchor, anchor);
