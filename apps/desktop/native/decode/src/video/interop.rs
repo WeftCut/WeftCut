@@ -104,7 +104,7 @@ impl Input {
     }
 }
 
-pub(super) fn matching_device(luid: &str) -> Result<(Device, Queue)> {
+pub(super) fn matching_device(luid: Option<&str>) -> Result<(Device, Queue, String)> {
     let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
     for adapter in pollster::block_on(instance.enumerate_adapters(Backends::DX12)) {
         let Ok((device, queue)) = pollster::block_on(adapter.request_device(&Default::default()))
@@ -119,10 +119,10 @@ pub(super) fn matching_device(luid: &str) -> Result<(Device, Queue)> {
                 .raw_device()
                 .GetAdapterLuid()
         };
-        if luid_string(id) != luid {
+        if luid.is_some_and(|s| luid_string(id) != s) {
             continue;
         }
-        return Ok((device, queue));
+        return Ok((device, queue, luid_string(id)));
     }
     Err("no matching DX12 adapter".into())
 }

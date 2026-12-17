@@ -7,5 +7,15 @@ publish = false
 
 [dependencies]
 weftcut-playback = { path = "../playback" }
+weftcut-eval = { path = "../eval", features = ["serde"] }
 serde_json = "1"
-wgpu = { version = "31.0.1", optional = true, default-features = false, features = ["std", "wgsl", "dx12", "metal", "vulkan"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
+
+[features]
+wgpu = ["dep:wgpu", "dep:image"]
+
+[dependencies.wgpu]
+version = "31.0.1"
+optional = true
+default-features = false
+features = ["std", "wgsl", "dx12", "metal", "vulkan"]

@@ -92,9 +92,6 @@ impl Pool {
         self.lanes.len()
     }
     pub(super) fn new(width: usize, backend: Backend) -> Result<Self> {
-        if width == 0 {
-            return Err("missing decode capacity".into());
-        }
         let lanes = (0..width)
             .map(|_| Lane::new())
             .collect::<Result<Vec<_>>>()?;
@@ -128,9 +125,6 @@ impl Pool {
     }
 
     pub fn resize(&mut self, width: usize) -> Result<()> {
-        if width == 0 {
-            return Err("missing decode capacity".into());
-        }
         self.lanes.truncate(width);
         while self.width() < width {
             self.lanes.push(Lane::new()?);

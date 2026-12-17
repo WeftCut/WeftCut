@@ -248,6 +248,166 @@ fn worker_quotes_the_snapshot_before_any_file_access_and_waits_for_admission() {
     assert_eq!(
         plan,
         json!({"type":"plan","width":width,"height":height,
-        "inputs":snapshot.demand().decoder_sizes})
+        "inputs":snapshot.demand().decoder_sizes,"sceneBytes":snapshot.demand().scene_bytes})
     );
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn groups_transitions_and_stills_compose_without_video_credits() {
+    let mut project: Value =
+        serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
+    let color = |id: &str, r: u8, b: u8| json!({"id":id,"enabled":true,"t_start_us":0,"t_end_us":500_000,"params":{"kind":"Color","width":320,"height":240,"color":{"mode":"Static","value":{"r":r,"g":0,"b":b,"a":255}}}});
+    let mut group = project["compositions"]["timeline"]["tracks"][0]["layers"][0].clone();
+    group["params"]["kind"] = json!("CompositionRef");
+    group["params"]["composition"] = json!("inner");
+    group["params"]["opacity"]["value"] = json!(0.5);
+    let mut inner = project["compositions"]["timeline"].clone();
+    inner["tracks"][0]["layers"] = json!([color("red", 255, 0), color("blue", 0, 255)]);
+    inner["transitions"] = json!([{"from_layer":"red","to_layer":"blue","duration_us":400_000,"kind":{"kind":"Crossfade"}}]);
+    project["compositions"]["inner"] = inner;
+    project["compositions"]["timeline"]["tracks"][0]["layers"] = json!([group]);
+    let make = |p: &Value| {
+        Arc::new(
+            Snapshot::from_project(p, |_| {
+                Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.jpg"))
+            })
+            .unwrap(),
+        )
+    };
+    let s = make(&project);
+    assert!(s.demand().decoder_sizes.is_empty());
+    let mut budget = grant(&s);
+    let mut gpu = Renderer::resume_with(
+        s.clone(),
+        &mut budget,
+        None,
+        Backend::Copy(DecodeAccel::Software),
+    )
+    .unwrap();
+    let mut session = Session::new(s.clone(), s.grid());
+    let sample = |gpu: &mut Renderer<'_>, session: &Session<Snapshot>, us| {
+        gpu.render(&session.inspect(us), || false)
+            .unwrap()
+            .unwrap()
+            .read_rgba()
+            .unwrap()
+    };
+    let first = sample(&mut gpu, &session, 0);
+    assert!(first
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|p| p == &[127, 0, 0, 127]));
+    let mixed = sample(&mut gpu, &session, 200_000);
+    assert!(mixed
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|p| p == &[64, 0, 64, 127]));
+    for kind in ["Wipe", "Slide"] {
+        project["compositions"]["inner"]["transitions"][0]["kind"] =
+            json!({"kind":kind,"direction":"right"});
+        let next = make(&project);
+        gpu.replace(next.clone(), grant(&next)).unwrap();
+        session.replace_snapshot(next.clone(), next.grid());
+        let split = sample(&mut gpu, &session, 200_000);
+        for (i, p) in split.as_chunks::<4>().0.iter().enumerate() {
+            assert_eq!(
+                *p,
+                if i % 320 < 160 {
+                    [0, 0, 127, 127]
+                } else {
+                    [127, 0, 0, 127]
+                }
+            );
+        }
+        assert!(sample(&mut gpu, &session, 500_000).iter().all(|b| *b == 0));
+    }
+    let layer = &mut project["compositions"]["timeline"]["tracks"][0]["layers"][0];
+    layer["params"]["kind"] = json!("ImageOverlay");
+    layer["params"]["fade_out_us"] = json!(200_000);
+    let still = make(&project);
+    gpu.replace(still.clone(), grant(&still)).unwrap();
+    session.replace_snapshot(still.clone(), still.grid());
+    let pixels = sample(&mut gpu, &session, 400_000);
+    assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 63));
+    assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[0] != p[1]));
+
+    project["compositions"]["inner"]["transitions"] = json!([]);
+    project["compositions"]["inner"]["tracks"][0]["layers"] = json!([color("foreground", 128, 0)]);
+    group["params"]["opacity"]["value"] = json!(1.);
+    for (mode, red) in [
+        ("Normal", 128u8),
+        ("Multiply", 32),
+        ("Screen", 160),
+        ("Overlay", 64),
+        ("Darken", 64),
+        ("Lighten", 128),
+        ("Add", 192),
+        ("Difference", 64),
+    ] {
+        group["params"]["blend_mode"] = json!(mode);
+        project["compositions"]["timeline"]["tracks"][0]["layers"] =
+            json!([color("backdrop", 64, 0), group]);
+        let next = make(&project);
+        gpu.replace(next.clone(), grant(&next)).unwrap();
+        session.replace_snapshot(next.clone(), next.grid());
+        let pixels = sample(&mut gpu, &session, 0);
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [red, 0, 0, 255]),
+            "{mode}: {:?}",
+            &pixels[..4]
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn cropped_retimed_video_selects_the_same_pts_and_pixels_in_both_directions() {
+    let mut p: Value =
+        serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
+    let params = &mut p["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"];
+    params["crop"] = json!({"x":0.25,"y":0,"w":0.5,"h":1});
+    params["time_map"] = json!({"kind":"Affine","rate":{"num":1,"den":2}});
+    let s = Arc::new(
+        Snapshot::from_project(&p, |_| {
+            Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4"))
+        })
+        .unwrap(),
+    );
+    let mut budget = grant(&s);
+    let mut gpu = Renderer::resume_with(
+        s.clone(),
+        &mut budget,
+        None,
+        Backend::Copy(DecodeAccel::Software),
+    )
+    .unwrap();
+    let session = Session::new(s.clone(), s.grid());
+    let mut prior = std::collections::HashMap::new();
+    for t in [0, 66_667, 200_000, 66_667, 0] {
+        let frame = gpu.render(&session.inspect(t), || false).unwrap().unwrap();
+        assert_eq!(frame.selections[0].source_us, t / 2);
+        let pixels = frame.read_rgba().unwrap();
+        for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            assert_eq!(
+                pixel[3],
+                if (80..240).contains(&(i % 320)) {
+                    255
+                } else {
+                    0
+                }
+            );
+        }
+        let selected = (frame.selections[0].pts_us, pixels);
+        if let Some(old) = prior.get(&t) {
+            assert_eq!(old, &selected);
+        }
+        prior.insert(t, selected);
+    }
 }

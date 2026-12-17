@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use weftcut_native_decode::video::{Backend, Budget, Renderer, WarmDevice};
-use weftcut_playback::{Observation, Session, Step, Update};
+use weftcut_playback::{Direction, Observation, Session, Step, Update};
 use weftcut_video::Snapshot;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -145,10 +145,14 @@ fn stage(
     let retained = if let Some(renderer) = gpu {
         renderer.plan_revision(&mut snapshot, workers)?
     } else {
-        vec![snapshot.clips()[snapshot.first_clip()].slot]
+        snapshot
+            .first_clip()
+            .map(|i| snapshot.clips()[i].slot)
+            .into_iter()
+            .collect()
     };
     send(
-        json!({"type":"plan","width":width,"height":height,"inputs":snapshot.demand().decoder_sizes,"retained":retained}),
+        json!({"type":"plan","width":width,"height":height,"sceneBytes":snapshot.demand().scene_bytes,"inputs":snapshot.demand().decoder_sizes,"retained":retained}),
     )?;
     Ok(Some((Arc::new(snapshot), retained)))
 }
@@ -216,6 +220,7 @@ fn serve(
     let mut epoch = 0;
     let mut lead = 0;
     let mut playing = false;
+    let mut direction = Direction::Forward;
     let mut anchored = false;
     let mut expires = 0;
     loop {
@@ -235,7 +240,7 @@ fn serve(
                         ticket += 1;
                         output.send(&picture, epoch, ticket)?;
                         reading = Some((ticket, frame));
-                        if playing {
+                        if playing && direction == Direction::Forward {
                             admission.prepare(input, &gpu, &snapshot, frame.position_us())?
                         }
                         ready = None;
@@ -323,7 +328,12 @@ fn serve(
                     audible_us: packet["audibleUs"].as_i64().ok_or("missing position")?,
                     playing: packet["playing"] == true,
                 };
-                match session.observe(sample, input.now()) {
+                let next = if packet["reverse"] == true {
+                    Direction::Reverse
+                } else {
+                    Direction::Forward
+                };
+                match session.observe_direction(sample, input.now(), next) {
                     Update::Rejected => continue,
                     Update::Discontinuity => {
                         ready = None;
@@ -331,6 +341,7 @@ fn serve(
                     }
                     Update::Correction { .. } => {}
                 }
+                direction = next;
                 generation = version;
                 epoch = sample.epoch;
                 playing = sample.playing;

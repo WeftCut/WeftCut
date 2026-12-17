@@ -22,7 +22,7 @@ use std::os::windows::io::AsRawHandle;
 use std::sync::Arc;
 use weftcut_playback::Request;
 use weftcut_video::{
-    compositor::{wgpu, Compositor, Layer, Pipeline},
+    compositor::{wgpu, Compositor, Pipeline},
     Snapshot,
 };
 #[cfg(windows)]
@@ -99,9 +99,14 @@ impl DecoderDevice {
         }
     }
 
-    fn open(surface: &Surface, size: (u32, u32)) -> Result<(Self, Compositor)> {
-        match surface {
-            Surface::Copy => {
+    fn open(
+        surface: Option<&Surface>,
+        backend: &Backend,
+        size: (u32, u32),
+    ) -> Result<(Self, Compositor)> {
+        match backend {
+            Backend::Copy(_) => {
+                let _ = surface;
                 let instance =
                     wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
                 let mut adapters =
@@ -126,14 +131,15 @@ impl DecoderDevice {
                 Err("no compatible wgpu device".into())
             }
             #[cfg(windows)]
-            Surface::Shared { luid, .. } => {
-                let (device, queue) = interop::matching_device(luid)?;
+            Backend::Shared => {
+                let id = match surface {
+                    Some(Surface::Shared { luid, .. }) => Some(luid.as_str()),
+                    _ => None,
+                };
+                let (device, queue, luid) = interop::matching_device(id)?;
                 let bridge = Bridge::new(&device, &queue)?;
                 Ok((
-                    Self::Shared {
-                        bridge,
-                        luid: luid.clone(),
-                    },
+                    Self::Shared { bridge, luid },
                     Compositor::new(device, queue, size)?,
                 ))
             }
@@ -173,7 +179,7 @@ struct Binding {
     index: usize,
     imported_pts: Option<i64>,
     upload: Upload,
-    layer: Layer,
+    texture: wgpu::Texture,
 }
 
 pub struct WarmDevice {
@@ -224,7 +230,7 @@ impl Budget {
             .iter()
             .map(|&(w, h)| u64::from(w) * u64::from(h))
             .sum();
-        if self.workers == 0
+        if (self.workers == 0 && count > 0)
             || count > self.decoders
             || pixels > self.pixels
             || demand.texture_bytes > self.texture_bytes
@@ -257,15 +263,21 @@ impl<'a> Renderer<'a> {
         let count = grant.validate(&snapshot)?;
         let pool = Pool::new(grant.workers.min(count), backend)?;
         let first = snapshot.first_clip();
-        let initial = pool.open(&snapshot.clips()[first])?;
-        let (decoder_device, gpu) =
-            match cached.filter(|cache| cache.decoder_device.matches(&initial)) {
-                Some(cache) => (
-                    cache.decoder_device,
-                    Compositor::reuse(cache.pipeline, snapshot.size())?,
-                ),
-                None => DecoderDevice::open(&initial, snapshot.size())?,
-            };
+        let initial = first
+            .map(|index| pool.open(&snapshot.clips()[index]))
+            .transpose()?;
+        let (decoder_device, mut gpu) = match cached.filter(|cache| {
+            initial
+                .as_ref()
+                .is_some_and(|surface| cache.decoder_device.matches(surface))
+        }) {
+            Some(cache) => (
+                cache.decoder_device,
+                Compositor::reuse(cache.pipeline, snapshot.size())?,
+            ),
+            None => DecoderDevice::open(initial.as_ref(), &pool.backend, snapshot.size())?,
+        };
+        gpu.configure(&snapshot)?;
         let mut renderer = Self {
             snapshot,
             bindings: (0..count).map(|_| None).collect(),
@@ -274,7 +286,9 @@ impl<'a> Renderer<'a> {
             pool,
             grant,
         };
-        renderer.bind(first, initial)?;
+        if let (Some(i), Some(surface)) = (first, initial) {
+            renderer.bind(i, surface)?;
+        }
         Ok(renderer)
     }
 
@@ -302,7 +316,7 @@ impl<'a> Renderer<'a> {
     fn retain_for(&mut self, next: &Snapshot, workers: usize) -> Result<Vec<usize>> {
         let sizes = &next.demand().decoder_sizes;
         let width = workers.min(sizes.len());
-        if width == 0 {
+        if width == 0 && !sizes.is_empty() {
             return Err("no workers".into());
         }
         let mut kept = Vec::new();
@@ -336,21 +350,19 @@ impl<'a> Renderer<'a> {
         for (slot, binding) in self.bindings.iter_mut().enumerate() {
             let Some(b) = binding else { continue };
             let previous = &self.snapshot.clips()[b.index];
-            let (index, clip) = next
+            let (index, _) = next
                 .clips()
                 .iter()
                 .enumerate()
                 .filter(|(_, c)| c.slot == slot && c.source == previous.source)
                 .min_by_key(|(_, c)| c.id != previous.id)
                 .ok_or("retained source lost")?;
-            if previous.uniform() != clip.uniform() {
-                self.gpu.update(&b.layer, clip);
-            }
             b.index = index;
         }
         if self.snapshot.size() != next.size() {
             self.gpu = Compositor::reuse(self.gpu.pipeline(), next.size())?;
         }
+        self.gpu.configure(&next)?;
         self.snapshot = next;
         *self.grant = grant;
         Ok(())
@@ -379,7 +391,7 @@ impl<'a> Renderer<'a> {
             index,
             imported_pts: None,
             upload,
-            layer: self.gpu.bind(&input, clip),
+            texture: input,
         });
         Ok(())
     }
@@ -393,7 +405,6 @@ impl<'a> Renderer<'a> {
                 return Ok(());
             }
             if clips[b.index].source == clip.source {
-                self.gpu.update(&b.layer, clip);
                 b.index = index;
                 return Ok(());
             }
@@ -487,11 +498,12 @@ impl<'a> Renderer<'a> {
         if interrupted || cancel() {
             return Ok(None);
         }
-        self.gpu.draw(
-            self.snapshot
-                .active(t)
-                .map(|(_, clip, _)| &self.bindings[clip.slot].as_ref().unwrap().layer),
-        )?;
+        self.gpu.draw(&self.snapshot, t, |i| {
+            self.bindings[self.snapshot.clips()[i].slot]
+                .as_ref()
+                .filter(|b| b.index == i)
+                .map(|b| &b.texture)
+        })?;
         if cancel() {
             return Ok(None);
         }

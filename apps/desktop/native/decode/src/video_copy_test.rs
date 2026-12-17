@@ -75,13 +75,13 @@ fn check_frames(gpu: &mut Compositor, snapshot: &Arc<Snapshot>, accel: DecodeAcc
     let source = &clip.source;
     let (mut decoder, conversion) = open(source, accel)?;
     let input = gpu.input(source.width, source.height)?;
-    let layer = gpu.bind(&input, clip);
+    gpu.configure(snapshot)?;
     let mut first = Vec::new();
     for t in [0, 33_333, 500_000, 1_000_000, 0] {
         let t = session.inspect(t).position_us;
-        let Some((_, active, source_us)) = snapshot.active(t).next() else {
+        let Some((_, _, source_us)) = snapshot.active(t).next() else {
             assert_eq!(t, 1_000_000);
-            gpu.draw([])?;
+            gpu.draw(snapshot, t, |_| None)?;
             check_pixels(&gpu.read_rgba()?, &vec![0; first.len()], t);
             continue;
         };
@@ -108,8 +108,7 @@ fn check_frames(gpu: &mut Compositor, snapshot: &Arc<Snapshot>, accel: DecodeAcc
             },
             input.size(),
         );
-        gpu.update(&layer, active);
-        gpu.draw([&layer])?;
+        gpu.draw(snapshot, t, |_| Some(&input))?;
         let expected = if t == 500_000 {
             pixels
                 .iter()

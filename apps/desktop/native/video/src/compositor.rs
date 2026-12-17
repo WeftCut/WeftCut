@@ -1,15 +1,10 @@
 //! SDR picture composition. Inputs are decoded RGBA8 in working space.
 
-use super::Clip;
+use super::{Draw, Resource, Snapshot, TextureSource};
 pub use wgpu;
 use wgpu::{util::DeviceExt, *};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-pub struct Layer {
-    group: BindGroup,
-    uniform: Buffer,
-}
 
 /// The device and compiled pipeline can outlive every project texture.
 #[derive(Clone)]
@@ -24,6 +19,7 @@ pub struct Compositor {
     device: Device,
     queue: Queue,
     out: Texture,
+    resources: Vec<Texture>,
     pipeline: RenderPipeline,
     sampler: Sampler,
 }
@@ -71,6 +67,7 @@ impl Compositor {
             device,
             queue,
             out,
+            resources: Vec::new(),
             pipeline,
             sampler,
         })
@@ -98,6 +95,7 @@ impl Compositor {
             device,
             queue,
             out,
+            resources: Vec::new(),
             pipeline,
             sampler,
         })
@@ -123,28 +121,106 @@ impl Compositor {
         let mut encoder = device.create_command_encoder(&Default::default());
         // wgpu must record initialization before the external write or it will
         // clear the image on the first sample.
-        drop(clear(&mut encoder, &dst));
+        drop(begin(&mut encoder, &dst, LoadOp::Clear(Color::TRANSPARENT)));
         queue
             .submit([encoder.finish()])
             .ok_or("input initialization failed")?;
         Ok(dst)
     }
 
-    pub fn bind(&self, texture: &Texture, clip: &Clip) -> Layer {
+    pub fn configure(&mut self, snapshot: &Snapshot) -> Result<()> {
+        self.resources.clear();
+        for resource in snapshot.resources() {
+            let (w, h) = resource.size();
+            check_size(&self.device, w, h)?;
+            let texture = target(
+                &self.device,
+                w,
+                h,
+                TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
+            );
+            let bytes = match resource {
+                Resource::Target(_) => None,
+                Resource::White => Some(vec![255; 4]),
+                Resource::Image(_, path) => {
+                    let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
+                    let mut limits = image::Limits::default();
+                    limits.max_image_width = Some(w);
+                    limits.max_image_height = Some(h);
+                    reader.limits(limits);
+                    let mut pixels = reader.decode()?.into_rgba8();
+                    if pixels.dimensions() != (w, h) {
+                        return Err("image dimensions changed".into());
+                    }
+                    for pixel in pixels.pixels_mut() {
+                        let a = u16::from(pixel[3]);
+                        for v in &mut pixel.0[..3] {
+                            *v = ((u16::from(*v) * a + 127) / 255) as u8;
+                        }
+                    }
+                    Some(pixels.into_raw())
+                }
+            };
+            if let Some(pixels) = bytes {
+                self.queue.write_texture(
+                    texture.as_image_copy(),
+                    &pixels,
+                    TexelCopyBufferLayout {
+                        bytes_per_row: Some(w * 4),
+                        ..Default::default()
+                    },
+                    texture.size(),
+                );
+            }
+            self.resources.push(texture);
+        }
+        Ok(())
+    }
+
+    fn bind(&self, texture: &Texture, draw: &Draw) -> Result<BindGroup> {
+        let p = draw.params;
+        let fields = [
+            [
+                p.canvas.0 as f32,
+                p.canvas.1 as f32,
+                p.anchor[0],
+                p.anchor[1],
+            ],
+            [p.position[0], p.position[1], p.extent[0], p.extent[1]],
+            [p.rotation[0], p.rotation[1], p.alpha, f32::from(p.blend)],
+            p.crop,
+            p.tint,
+            p.transition,
+        ];
+        let mut bytes = [0; 96];
+        for (dst, value) in bytes
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(fields.into_iter().flatten())
+        {
+            if !value.is_finite() {
+                return Err("invalid frame transform".into());
+            }
+            dst.copy_from_slice(&value.to_le_bytes())
+        }
         let buffer = self.device.create_buffer_init(&util::BufferInitDescriptor {
             label: None,
-            contents: &uniform_bytes(clip),
-            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            contents: &bytes,
+            usage: BufferUsages::UNIFORM,
         });
-        let group = self.device.create_bind_group(&BindGroupDescriptor {
+        let view = |index: Option<usize>| {
+            index
+                .map_or(texture, |i| &self.resources[i])
+                .create_view(&Default::default())
+        };
+        Ok(self.device.create_bind_group(&BindGroupDescriptor {
             label: None,
             layout: &self.pipeline.get_bind_group_layout(0),
             entries: &[
                 BindGroupEntry {
                     binding: 0,
-                    resource: BindingResource::TextureView(
-                        &texture.create_view(&Default::default()),
-                    ),
+                    resource: BindingResource::TextureView(&view(None)),
                 },
                 BindGroupEntry {
                     binding: 1,
@@ -154,28 +230,47 @@ impl Compositor {
                     binding: 2,
                     resource: buffer.as_entire_binding(),
                 },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: BindingResource::TextureView(&view(draw.second)),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: BindingResource::TextureView(&view(draw.backdrop)),
+                },
             ],
-        });
-
-        Layer {
-            group,
-            uniform: buffer,
-        }
+        }))
     }
 
-    pub fn update(&self, layer: &Layer, clip: &Clip) {
-        self.queue
-            .write_buffer(&layer.uniform, 0, &uniform_bytes(clip));
-    }
-
-    pub fn draw<'a>(&mut self, layers: impl IntoIterator<Item = &'a Layer>) -> Result<()> {
+    pub fn draw<'a>(
+        &mut self,
+        snapshot: &Snapshot,
+        t: i64,
+        video: impl Fn(usize) -> Option<&'a Texture>,
+    ) -> Result<()> {
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = clear(&mut encoder, &self.out);
-            pass.set_pipeline(&self.pipeline);
-            for layer in layers {
-                pass.set_bind_group(0, &layer.group, &[]);
-                pass.draw(0..4, 0..1);
+        for pass in snapshot.passes(t) {
+            let target = pass.target.map_or(&self.out, |i| &self.resources[i]);
+            let mut render = begin(&mut encoder, target, LoadOp::Clear(Color::TRANSPARENT));
+            render.set_pipeline(&self.pipeline);
+            for draw in pass.draws {
+                let texture = match draw.source {
+                    TextureSource::Video(i) => video(i).ok_or("missing active decoder")?,
+                    TextureSource::Resource(i) => &self.resources[i],
+                };
+                if let Some(i) = draw.backdrop {
+                    drop(render);
+                    encoder.copy_texture_to_texture(
+                        target.as_image_copy(),
+                        self.resources[i].as_image_copy(),
+                        target.size(),
+                    );
+                    render = begin(&mut encoder, target, LoadOp::Load);
+                    render.set_pipeline(&self.pipeline);
+                }
+                let group = self.bind(texture, &draw)?;
+                render.set_bind_group(0, &group, &[]);
+                render.draw(0..4, 0..1);
             }
         }
         let index = self.queue.submit([encoder.finish()]).ok_or("draw failed")?;
@@ -242,14 +337,6 @@ fn check_size(device: &Device, width: u32, height: u32) -> Result<()> {
     Ok(())
 }
 
-fn uniform_bytes(clip: &Clip) -> [u8; 48] {
-    let mut bytes = [0; 48];
-    for (dst, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(clip.uniform()) {
-        dst.copy_from_slice(&value.to_le_bytes());
-    }
-    bytes
-}
-
 fn target(device: &Device, width: u32, height: u32, usage: TextureUsages) -> Texture {
     device.create_texture(&TextureDescriptor {
         label: None,
@@ -268,14 +355,18 @@ fn target(device: &Device, width: u32, height: u32, usage: TextureUsages) -> Tex
     })
 }
 
-fn clear<'a>(encoder: &'a mut CommandEncoder, texture: &Texture) -> RenderPass<'a> {
+fn begin<'a>(
+    encoder: &'a mut CommandEncoder,
+    texture: &Texture,
+    load: LoadOp<Color>,
+) -> RenderPass<'a> {
     encoder.begin_render_pass(&RenderPassDescriptor {
         color_attachments: &[Some(RenderPassColorAttachment {
             view: &texture.create_view(&Default::default()),
             depth_slice: None,
             resolve_target: None,
             ops: Operations {
-                load: LoadOp::Clear(Color::TRANSPARENT),
+                load,
                 store: StoreOp::Store,
             },
         })],

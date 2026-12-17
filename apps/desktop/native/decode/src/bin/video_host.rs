@@ -34,7 +34,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     drop(packet);
     let (width, height) = snapshot.size();
     let demand = snapshot.demand();
-    send(json!({"type":"plan","width":width,"height":height,"inputs":demand.decoder_sizes}))?;
+    send(
+        json!({"type":"plan","width":width,"height":height,"sceneBytes":demand.scene_bytes,"inputs":demand.decoder_sizes}),
+    )?;
     let Some(line) = input.next() else {
         return Ok(());
     };
