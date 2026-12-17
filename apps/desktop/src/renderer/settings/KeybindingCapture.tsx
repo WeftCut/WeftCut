@@ -73,7 +73,9 @@ export function KeybindingCapture({
       }
       const ownerOfConflict = ownerId && chordOwner(effective, binding, ownerId, isMac);
       if (ownerOfConflict) {
-        setConflict(t("keybindings.conflict", { action: t(ACTION_DEFS[ownerOfConflict].labelKey) }));
+        setConflict(
+          t("keybindings.conflict", { action: t(ACTION_DEFS[ownerOfConflict].labelKey) }),
+        );
         return;
       }
       onCommitEvent(binding);

@@ -198,4 +198,15 @@ describe("HelpMenu", () => {
     const item = await screen.findByText("What's New…");
     expect(item.closest("[aria-disabled='true'],[data-disabled]")).not.toBeNull();
   });
+
+  it("opens the interactive Keyboard Shortcuts reference from Help", async () => {
+    stubApi();
+    render(<HelpMenu />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Help/ }));
+    fireEvent.click(await screen.findByText("Keyboard Shortcuts…"));
+
+    const dialog = screen.getByRole("dialog", { name: "Keyboard Shortcuts" });
+    expect(dialog.querySelector('[data-kbd-key="q"]')?.classList.contains("is-bound")).toBe(true);
+  });
 });

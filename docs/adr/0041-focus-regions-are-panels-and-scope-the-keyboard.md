@@ -24,8 +24,8 @@ keystroke).
 - **A region is a dock Panel root**: `tabIndex={-1}` + `data-focus-region={kind}`
   in `WeftCutPanelRenderer` (`workspace/DockWorkspace.tsx`). Separate from
   `data-panel-kind`, which tabs also carry. `-1` keeps regions out of the Tab
-  order; their focus ring is suppressed (Dockview's active-group tab already
-  shows ownership).
+  order; their focus ring is suppressed (see "The focused Panel is not marked"
+  below).
 - **Release = a capture-phase `pointerdown` on `window`** (`useFocusRegions`,
   mounted once in `main.tsx`) that focuses the region when the press lands on
   non-focusable Panel content. Only window capture runs before the gesture
@@ -46,14 +46,33 @@ keystroke).
   **strictly**: a scoped action yields (without `preventDefault`) whenever the
   region is not listed, `null` included. `activeRegion` is the last `focusin`
   region and does not reset on `focusout`; `null` means focus left every Panel.
-  Unscoped = global (transport, seeking, marks, tools, save/export).
-  `TIMELINE_SELECTION` (`["timeline"]`) scopes the selection edits, grouping,
-  link toggles and the `Alt+Arrow` nudges (one key moves keyframes or slips
-  audio, and the keyframe subject is a timeline sub-selection);
-  `resyncAudioToVideo` stays global.
+  Unscoped = global.
+- **Edits of the timeline's clips are scoped to the timeline** (`TIMELINE`):
+  cuts at the playhead, delete, copy, paste, select all, grouping, links and
+  nudges. Clips are selected there, so the focus is usually there already, and a
+  key pressed in another Panel never cuts or deletes them. A wider scope was
+  tried (playhead cuts global, delete/copy/paste in the preview too) and dropped.
+- **A scope also lets two Panels share a key** for counterparts, as the two
+  magnets can. Any other action is global, since a scope would only demand an
+  extra click: fitting, crop, view aids, and zoom.
+- **Zoom and fit have separate keys for the timeline and the preview.** One key
+  switched by focus was tried: nothing the user does before zooming puts the
+  focus on the view they mean, and both views are worth reaching at once.
+- **The focused Panel is not marked.** The press that selects a clip also puts
+  the focus in the timeline, so the user does not have to track it.
+- **The agent view runs an allow-list** (`commands/agentView.ts`). It shows no
+  timeline, and a global edit would change clips the user cannot see.
 - A chord can serve several commands only when the commands have disjoint
-  focus contexts. The active Panel or focused editor then identifies a single
-  owner. Application and system shortcuts overlap every context.
+  focus contexts. The active Panel then identifies a single owner.
+  Application and system shortcuts overlap every context.
+- A key in force only while one control has the keyboard (`Ctrl+Enter` in a
+  text field, `S` while picking a colour) is that control's own
+  (`localKey` in `shortcuts/match.ts`), outside `ACTION_DEFS`: it cannot be
+  rebound, is not listed, and reserves nothing. A text field sees every key
+  before the dispatcher, `captureGlobal` actions included.
+- `ACTION_DEFS` holds exactly the commands a user can assign a key to. A command
+  that takes none (`commands/keylessCommands.ts`) and Escape restoring a
+  maximized Panel (`workspace/useEscapeRestoresPanel.ts`) are outside it.
 - Both deletion commands read the selection at dispatch. A transition or
   keyframe selection takes the configured key and has no span to ripple.
 - `focus/focusRegion.ts` must not import `panelRegistry` (it pulls in i18n and
@@ -66,7 +85,7 @@ keystroke).
 - Tests rendering a Panel component in isolation must declare the region before
   driving a scoped shortcut; a lenient gate would be untestable there.
 - Delete with the Attribute/Effect panel focused does nothing (Premiere/Resolve
-  are strict too); widening `TIMELINE_SELECTION` is a one-line change.
+  are strict too); widening `TIMELINE` on the delete actions is a one-line change.
 - Dockview's `activePanel` (tab activation) and `activeRegion` (keyboard owner)
   stay independent; coupling them would let a tab click steal a field mid-edit.
 - Dragging a native scrollbar releases (and commits) a field; wheel does not.

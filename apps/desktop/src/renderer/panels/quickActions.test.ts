@@ -35,11 +35,14 @@ function commandIds(): Set<string> {
   const defs = buildAppCommands(
     allHandlers(),
     {
+      openGroup: () => {}, addToGroup: () => {}, moveToComposition: () => {},
+      autoCaptionSelected: () => {}, detectPausesSelected: () => {}, describeSelected: () => {},
+      reviewShots: () => {},
       addColorLayer: () => {},
       addTextLayer: () => {},
       openMotifPicker: () => {},
       openAgentPanel: () => {},
-      enterAgentMode: () => {},
+      toggleAgentMode: () => {},
       createCheckpoint: () => {},
       moveToNewTrack: () => {},
       toggleMarkersVisible: () => {},

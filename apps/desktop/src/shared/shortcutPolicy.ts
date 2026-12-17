@@ -11,12 +11,8 @@ export function isSystemChord(chord: string, mac: boolean): boolean {
 }
 
 export function scopesOverlap(a: ActionId, b: ActionId): boolean {
-  const contexts = (id: ActionId): readonly string[] | undefined => {
-    const { widget, scope } = ACTION_DEFS[id];
-    return widget ? [widget] : scope;
-  };
-  const left = contexts(a);
-  const right = contexts(b);
+  const left = ACTION_DEFS[a].scope;
+  const right = ACTION_DEFS[b].scope;
   return !left || !right || left.some(panel => right.includes(panel));
 }
 
@@ -30,13 +26,23 @@ export function chordOwner(
 
 export function resolveBindings(overrides: Partial<EffectiveBindings>): EffectiveBindings {
   const result = {} as EffectiveBindings;
-  for (const id of ACTION_IDS) result[id] = overrides[id] ?? ACTION_DEFS[id].defaultKeys;
+  for (const id of ACTION_IDS) {
+    result[id] = overrides[id] ?? ACTION_DEFS[id].defaultKeys;
+  }
   return result;
 }
 
-/// Strict on writes, tolerant on startup. A user assignment takes precedence
-/// over a newly shipped default. Recovery never rewrites the original file.
-export function checkedOverrides(value: unknown, mac: boolean, recover = false): KeybindingsMap {
+/// What is refused depends on where the map comes from:
+/// - `write`: every conflict.
+/// - `import`: a malformed file, or one that conflicts with itself. The file
+///   replaces the whole configuration, so its keys win over the defaults of
+///   actions it does not mention.
+/// - `load`: nothing. The user's keys win likewise, whatever cannot apply is
+///   dropped, and the original file is not rewritten.
+export function checkedOverrides(
+  value: unknown, mac: boolean, source: "write" | "import" | "load" = "write",
+): KeybindingsMap {
+  const recover = source === "load";
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     if (recover) return {};
     throw new Error("Expected a keybinding map");
@@ -51,16 +57,20 @@ export function checkedOverrides(value: unknown, mac: boolean, recover = false):
     result[id] = keys;
   }
   const owners = new Map<string, ActionId[]>();
-  const ordered = ACTION_IDS.filter(id => Object.hasOwn(result, id))
-    .concat(ACTION_IDS.filter(id => !Object.hasOwn(result, id)));
+  const ordered = [
+    ...ACTION_IDS.filter(id => Object.hasOwn(result, id)),
+    ...ACTION_IDS.filter(id => !Object.hasOwn(result, id)),
+  ];
   for (const id of ordered) {
     const def = ACTION_DEFS[id];
+    const assigned = Object.hasOwn(result, id);
     const keys = result[id] ?? def.defaultKeys;
     const valid = keys.filter(chord => {
       try {
         const key = chordIdentity(chord, mac);
         const previous = owners.get(key) ?? [];
         const conflict = previous.find(other => scopesOverlap(id, other));
+        if (conflict && source === "import" && !assigned) return false;
         if (conflict) throw new Error(`Shortcut ${chord} conflicts with ${conflict} (${id})`);
         if (def.system && !isSystemChord(chord, mac)) throw new Error(`Invalid system shortcut: ${chord}`);
         previous.push(id);

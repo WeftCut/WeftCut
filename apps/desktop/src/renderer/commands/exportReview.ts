@@ -6,7 +6,7 @@ import type { CommandDef } from "./registry";
 /// and navigation. Anything not named here is locked, so a new command is
 /// locked by default. Main's project mutation gate is what protects the
 /// output; this lock only keeps the UI from offering edits main would refuse.
-const EXPORT_REVIEW_COMMANDS: ReadonlySet<string> = new Set([
+export const EXPORT_REVIEW_COMMANDS: ReadonlySet<string> = new Set([
   "togglePlay", "seekFrameBack", "seekFrameForward", "seekSecondBack", "seekSecondForward",
   "seekPrevEdit", "seekNextEdit", "seekPrevMarker", "seekNextMarker", "seekStart", "seekEnd",
   "seekPrevChangedRange", "seekNextChangedRange", "playChangedRange", "toggleConfirmChangedRange",
@@ -14,8 +14,10 @@ const EXPORT_REVIEW_COMMANDS: ReadonlySet<string> = new Set([
   "toggleFollowPlayhead", "toggleDisplayMode", "toggleSafeAreaGuides", "togglePreviewGrid", "togglePreviewSnap",
   "toggleMarkersVisible",
   "zoomTimelineIn", "zoomTimelineOut", "zoomTimelineFit",
-  "focusNextPanel", "focusPreviousPanel", "toggleMaximizePanel", "restoreMaximizedPanel",
-  "openSettings", "openSearchPalette", "toggleLog", "focusLogSearch",
+  "focusNextPanel", "focusPreviousPanel", "toggleMaximizePanel",
+  "openSettings", "openSearchPalette", "toggleLog",
+  // Its own gate keeps the way back to the editor open (`appCommands.ts`).
+  "toggleAgentMode",
 ] satisfies ActionId[]);
 
 /// The shortcut handlers that still run while an export holds the project.

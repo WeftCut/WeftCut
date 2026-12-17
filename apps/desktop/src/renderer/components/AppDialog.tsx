@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { Dialog, DialogOverlay, DialogPortal } from "@/components/ui/dialog";
@@ -27,6 +27,8 @@ interface AppDialogProps {
   /// Extra header controls between the title and ✕ (MotifPicker's
   /// new/import buttons).
   headerExtra?: ReactNode;
+  /// What takes focus on opening. Omitted: the first tabbable element.
+  initialFocus?: RefObject<HTMLElement | null>;
   children: ReactNode;
 }
 const DialogDepth = createContext(0);
@@ -41,6 +43,7 @@ export function AppDialog({
   dismissOnPointerOutside = true,
   panelClassName,
   headerExtra,
+  initialFocus,
   children,
 }: AppDialogProps) {
   const { t } = useTranslation();
@@ -66,9 +69,13 @@ export function AppDialog({
             needs its own blocker above its parent's popup. */}
         <DialogOverlay forceRender style={{ zIndex: layer(0) }} className="bg-black/50 supports-backdrop-filter:backdrop-blur-none" />
         <DialogPrimitive.Popup
+          {...(initialFocus && { initialFocus })}
           style={{ zIndex: layer(1) }}
           className={cn(
-            "app-dialog fixed top-1/2 left-1/2 z-50 -translate-x-1/2 -translate-y-1/2 outline-none",
+            // LANDMINE: centred by layout, not by a -50% translate. A translate
+            // can land between device pixels, where a scroller's clip and a
+            // sticky header inside it round apart and the rows show between.
+            "app-dialog fixed inset-0 z-50 m-auto h-fit outline-none",
             panelClassName,
           )}
         >

@@ -20,7 +20,7 @@ import { createMacDecodeProbe } from './macDecodeProbe.js'
 import { Readable } from 'node:stream'
 import { createRequire } from 'node:module'
 import { execFile } from 'node:child_process'
-import { ACTION_DEFS, type ActionId } from '../shared/shortcutDefs.js'
+import { MONITOR_ACTION_IDS, type ActionId } from '../shared/shortcutDefs.js'
 import { RecordingShortcuts } from './systemShortcuts.js'
 import { configureLinuxDesktop } from './fileAssociation/appImageRegistration.js'
 import { app, globalShortcut, autoUpdater, BrowserWindow, dialog, ipcMain, MessageChannelMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, screen, session, shell, utilityProcess } from 'electron'
@@ -256,7 +256,13 @@ function installApplicationMenu(projection: MenuProjection | null): void {
       buildApplicationMenuTemplate({
         projection,
         appName: app.getName(),
-        dispatch: (actionId) => emitToRenderer('menu:action', { actionId }),
+        dispatch: (actionId, byAccelerator) => {
+          // The menu's chords fire whichever window has focus. Cmd+W in the
+          // Performance Monitor is not a request to close the project.
+          const focused = BrowserWindow.getFocusedWindow()
+          if (byAccelerator && focused && focused !== mainWindow) return
+          emitToRenderer('menu:action', { actionId })
+        },
       }),
     ),
   )
@@ -2434,9 +2440,8 @@ void app.whenReady().then(async () => {
       if (!source?.isFocused() || source === mainWindow || e.senderFrame !== e.sender.mainFrame ||
           new URL(e.sender.getURL()).searchParams.get('perfHud') !== '1') return
       const input = payload as { id?: ActionId; chord?: string } | undefined
-      if (typeof input?.id !== 'string' || !Object.hasOwn(ACTION_DEFS, input.id) || typeof input.chord !== 'string') return
-      const def = ACTION_DEFS[input.id]
-      if (!def.scope && !def.widget && !def.system) emitToRenderer(event, input)
+      if (typeof input?.id !== 'string' || typeof input.chord !== 'string') return
+      if (MONITOR_ACTION_IDS.has(input.id)) emitToRenderer(event, input)
       return
     }
     if (event === 'keybindings:changed' || event === 'screenRecording:shortcut' || event === 'menu:action') return

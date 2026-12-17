@@ -125,20 +125,6 @@ export function syncOffsetSamples(
   return samplesOf((audio.t_start_us - ref.layer.t_start_us) - (pair.audio.src_in_us - ref.src_in_us));
 }
 
-/** The source window that puts an audio layer back in sync with its picture, its
- *  edges untouched. `null` when there is nothing to re-sync to, or when it is
- *  already synced (so the command can no-op rather than mint a history entry). */
-export function resyncedSource(
-  audio: SlipLayer,
-  linkMembers: readonly SlipLayer[],
-): SourceWindow | null {
-  const pair = syncReference(audio, linkMembers);
-  if (pair === null || syncOffsetSamples(audio, linkMembers) === 0) return null;
-  const { ref } = pair;
-  const srcIn = ref.src_in_us + (audio.t_start_us - ref.layer.t_start_us);
-  return { src_in_us: srcIn, src_out_us: srcIn + (pair.audio.src_out_us - pair.audio.src_in_us) };
-}
-
 /** Human-readable slip for the clip badge. `null` when there is nothing to show —
  *  either no visual partner or a genuinely zero offset (a badge that always shows
  *  "0 ms" is a badge nobody reads).

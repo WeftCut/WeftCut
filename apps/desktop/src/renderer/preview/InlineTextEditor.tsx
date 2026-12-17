@@ -1,4 +1,4 @@
-import { useWidgetShortcut } from "../shortcuts/bindings-context";
+import { isSubmitKey } from "../shortcuts/match";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { updateLayerParams, type CompositionSummary, type LayerSummary } from "../ipc";
@@ -57,7 +57,6 @@ export function InlineTextEditor({ layer, composition, onDone }: {
   onDone: () => void;
 }) {
   const { t } = useTranslation();
-  const finishKey = useWidgetShortcut("finishInlineText");
   const [initial] = useState(() => ({ layer, timeUs: focusedPlayheadUs() }));
   const params = initial.layer.params;
   // The faces the preview drew the layer with: it registers them in this
@@ -218,7 +217,7 @@ export function InlineTextEditor({ layer, composition, onDone }: {
         if (event.key === "Escape") {
           event.preventDefault();
           finishRef.current(!failed);
-        } else if (finishKey(event.nativeEvent)) {
+        } else if (isSubmitKey(event.nativeEvent)) {
           event.preventDefault();
           finishRef.current(true);
         }

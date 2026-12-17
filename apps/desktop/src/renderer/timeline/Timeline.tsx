@@ -52,7 +52,6 @@ import {
   NUDGE_MS,
   NUDGE_SAMPLE,
   nudgedSource,
-  resyncedSource,
   slippableAudioLayers,
   type SlipLayer,
   type SourceWindow,
@@ -625,12 +624,10 @@ export const Timeline = memo(function Timeline({
   /// key and the why). It reads state via refs to avoid the stale-closure trap
   /// of multi-key chord dispatch.
   const selectedLayerIdsRef = useRef(selectedLayerIds);
-  const linkByLayerIdRef = useRef(linkByLayerId);
   const linksRef = useRef(links);
   const onMutatedRef = useRef(onMutated);
   useLayoutEffect(() => {
     selectedLayerIdsRef.current = selectedLayerIds;
-    linkByLayerIdRef.current = linkByLayerId;
     linksRef.current = links;
     onMutatedRef.current = onMutated;
   }, [selectedLayerIds, linkByLayerId, links, onMutated]);
@@ -686,19 +683,13 @@ export const Timeline = memo(function Timeline({
   /// fixed edges, or skip it when that resolves to null / no change. One
   /// `update_layer_params` per layer, then one refresh.
   const slipSelectedAudio = useCallback(
-    async (nextSource: (l: SlipLayer, members: SlipLayer[]) => SourceWindow | null) => {
+    async (nextSource: (l: SlipLayer) => SourceWindow | null) => {
       const byId = layersByIdRef.current;
       const targets = slippableAudioLayers(selectedLayerIdsRef.current, [...byId.values()]);
       if (targets.length === 0) return;
       let slipped = false;
       for (const audio of targets) {
-        const gid = linkByLayerIdRef.current.get(audio.id);
-        const members = gid
-          ? (linksRef.current.find((g) => g.id === gid)?.layer_ids ?? [])
-              .map((id) => byId.get(id))
-              .filter((l): l is LayerSummary => l !== undefined)
-          : [];
-        const next = nextSource(audio, members);
+        const next = nextSource(audio);
         if (next === null || (next.src_in_us === audio.params.src_in_us && next.src_out_us === audio.params.src_out_us)) continue;
         try {
           await updateLayerParams(audio.id, { kind: "Audio", ...next });
@@ -766,10 +757,6 @@ export const Timeline = memo(function Timeline({
   const handleNudgeForward = useMemo(() => nudge(1, NUDGE_SAMPLE), [nudge]);
   const handleNudgeLargeBack = useMemo(() => nudge(-10, -NUDGE_MS), [nudge]);
   const handleNudgeLargeForward = useMemo(() => nudge(10, NUDGE_MS), [nudge]);
-  const handleResyncAudioToVideo = useCallback(
-    () => void slipSelectedAudio((l, members) => resyncedSource(l, members)),
-    [slipSelectedAudio],
-  );
 
   // ── Keyboard zoom, anchored on the playhead ────────────────────────────────
   // Read at press time rather than subscribed: the playhead moves once per
@@ -802,8 +789,7 @@ export const Timeline = memo(function Timeline({
     // appears in the Edit menu: a menu-bar row backed by this provider would
     // vanish whenever the Timeline Panel is closed
     // (`menu/contextMenuCommands.test.ts` states the rule). The keyboard is the
-    // primary surface for both — and it is timeline-scoped anyway — with the
-    // palette carrying discoverability.
+    // primary surface for both, with the palette carrying discoverability.
     {
       id: "selectAll",
       actionId: "selectAll",
@@ -853,12 +839,6 @@ export const Timeline = memo(function Timeline({
       actionId: "nudgeLargeForward",
       labelKey: ACTION_DEFS.nudgeLargeForward.labelKey,
       run: handleNudgeLargeForward,
-    },
-    {
-      id: "resyncAudioToVideo",
-      actionId: "resyncAudioToVideo",
-      labelKey: ACTION_DEFS.resyncAudioToVideo.labelKey,
-      run: handleResyncAudioToVideo,
     },
     {
       id: "zoomTimelineFit",

@@ -103,14 +103,6 @@ describe("recents disclosure", () => {
 });
 
 describe("Open project", () => {
-  it("opens the project picker with the configured application shortcut", async () => {
-    ipc.keybindingsGet.mockResolvedValueOnce({ openProject: ["F3"] });
-    dialog.open.mockResolvedValue(null);
-    await renderScreen();
-    await userEvent.keyboard("{F3}");
-    expect(dialog.open).toHaveBeenCalledOnce();
-  });
-
   it("says why a picked pack cannot be opened, and asks nothing more", async () => {
     const user = userEvent.setup();
     dialog.open.mockResolvedValueOnce("/home/u/in/notes.wcpk");

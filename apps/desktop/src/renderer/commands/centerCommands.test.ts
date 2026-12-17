@@ -32,11 +32,14 @@ const stat = (value: number): AnimTrack<number> => ({ mode: "Static", value });
 
 const handlers: HandlerMap = {};
 const menu = {
+  openGroup: () => {}, addToGroup: () => {}, moveToComposition: () => {},
+  autoCaptionSelected: () => {}, detectPausesSelected: () => {}, describeSelected: () => {},
+  reviewShots: () => {},
   addColorLayer: () => {},
   addTextLayer: () => {},
   openMotifPicker: () => {},
   openAgentPanel: () => {},
-  enterAgentMode: () => {},
+  toggleAgentMode: () => {},
   createCheckpoint: () => {},
   moveToNewTrack: () => {},
   toggleMarkersVisible: () => {},

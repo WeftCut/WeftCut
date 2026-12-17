@@ -559,8 +559,7 @@ shows a composition other than the focused one.
   select. A select renders its trigger from its own items, so it threw the view
   back to Fit whenever the wheel landed between stops.
 - `Z` (View › Fit preview to window) returns to Fit. The stepping commands have
-  no default keys: `Mod +/−` is consumed by `hardenWindow`, and `=`/`−` belong
-  to the timeline.
+  no default keys: `=`/`−` and `Mod +/−` belong to the timeline.
 - Zoom and pan are session view state (`previewViewStore`). No edit, history
   entry, export setting or decode divisor reads them. Zoom is measured in
   device pixels per composition pixel, and `Fit` is a mode that re-fits on

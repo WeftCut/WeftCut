@@ -193,7 +193,7 @@
 /* Status, destination, optional details, fixed actions. Independent of the
  * settings form's card and row spacing. */
 .settings-panel.export-progress-panel {
-  width: min(calc(480 * var(--ui-px)), calc(100vw - calc(32 * var(--ui-px))));
+  width: min(var(--dialog-width-export), calc(100vw - calc(32 * var(--ui-px))));
 }
 
 .export-progress-body {
@@ -375,7 +375,7 @@
 .export-preset-modified, .export-preset-trigger > svg { flex-shrink: 0; }
 .export-preset-modified { color: var(--muted-foreground); font-size: var(--font-size-caption); }
 .export-preset-actions { display: flex; flex-wrap: wrap; gap: calc(8 * var(--ui-px)); margin-top: calc(8 * var(--ui-px)); }
-.export-preset-name { max-width: min(calc(480 * var(--ui-px)), 95vw); }
+.export-preset-name { max-width: min(var(--dialog-width-export), 95vw); }
 .export-preset-name-count { margin: calc(4 * var(--ui-px)) 0 0; text-align: right; color: var(--muted-foreground); font-size: var(--font-size-caption); }
 .export-preset-name-tooltip { max-width: min(calc(360 * var(--ui-px)), var(--available-width)); padding: calc(8 * var(--ui-px)) calc(10 * var(--ui-px)); background: var(--card); border: 1px solid var(--border-soft); border-radius: var(--radius-control); box-shadow: var(--shadow-menu); color: var(--foreground); font-size: var(--font-size-body); white-space: normal; overflow-wrap: anywhere; }
 .export-validation-hint { padding: calc(8 * var(--ui-px)) calc(20 * var(--ui-px)); }

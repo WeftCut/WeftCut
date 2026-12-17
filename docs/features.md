@@ -367,8 +367,7 @@ offset is **derived, never stored**: the difference between where the audio's
 and its same-media video's source time 0 land, in samples. A non-zero offset
 shows as a badge on the audio clip (`+3 smp`, `−2.00 ms`), and every move keeps
 it. `Alt+←/→` slips the selected audio's sound one sample, `Alt+Shift+←/→` one
-millisecond (48 samples), `Alt+Shift+S` re-syncs it to its video — all commands
-(palette, Settings → Keyboard, agent-callable). A slip past the media's start
+millisecond (48 samples). A slip past the media's start
 or end plays silence there, drawn as no waveform; a trim never reaches further
 into that silence. Pointer drags, the inspector and the ruler work in frames.
 
@@ -897,25 +896,44 @@ trim), then its border, becoming a sliver without keyframe diamonds. Tiers:
 The timeline accepts `=` and `-` as well as `Mod+=`, `Mod++` and `Mod+-`.
 `Mod+0` fits the entire focused timeline and returns to its start. These
 application commands work across panels and yield to text fields. The preview
-has its own fit command, `Z`.
+has its own: `Z` fits it, and its zoom steps can be given keys.
 
 ## Keyboard shortcuts
 
 **Settings → Keyboard** shows each action's scope. Search by action, scope
 or shortcut, or use **Find by key** to see every assignment for a keypress.
-An action with no default key can still be assigned one.
+An action with no default key can still be assigned one. Occasional commands
+that live in the menus take no key and are not listed.
 
-Two commands may share a key only when their focus contexts are disjoint.
-For example, the timeline's clip snapping and the preview's grid can share
-a key. A command active in both panels conflicts with either. Application
-and system shortcuts claim their keys across all contexts. Adding a key,
-restoring defaults and importing a file apply the same check.
+Keys that edit the timeline's clips answer only while the timeline has focus:
+splitting and deleting at the playhead, delete, copy, paste, select all,
+grouping, links and the nudges. A key pressed in another panel never cuts or
+deletes clips. The two snapping toggles belong to their panels, so one key can
+serve both: clip snapping in the timeline, the picture's snapping in the
+preview. Everything else works from any panel: fitting a clip, view aids such as
+the safe areas, and zoom, where the timeline and the preview have keys of their
+own.
 
-Application shortcuts work in the editor and in the Performance Monitor.
-A focused control can consume an event, and open dialogs and menus keep
-editing commands from reaching the project underneath. The operating system
-receives a shortcut registration only for a command that needs to work
-while another application has focus.
+Two commands may share a key only when their focus contexts are disjoint. A
+command active in both panels conflicts with either. Application and system
+shortcuts claim their keys across all contexts. Adding a key and restoring
+defaults apply this check.
+
+In a text field, keys that type nothing (chords and function keys) still run
+view and application commands; commands that edit clips wait until the field is
+left. The agent view runs playback, view, file and history keys only, because
+it does not show the timeline the others would edit.
+
+Importing a file replaces the whole configuration. Its keys win over the
+defaults of actions it does not mention, which are left without that key. A
+file that assigns one key to two overlapping actions is refused.
+
+While the Performance Monitor has focus, the keys for playback and playhead
+jumps run in the editor; every other shortcut does nothing there. A focused
+control can consume an event, and open dialogs and menus keep editing commands
+from reaching the project underneath. The operating system receives a shortcut
+registration only for a command that needs to work while another application
+has focus.
 
 ## Timeline snapping
 

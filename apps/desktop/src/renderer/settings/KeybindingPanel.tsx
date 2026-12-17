@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { XIcon } from "lucide-react";
+import { PlusIcon, XIcon } from "lucide-react";
 import { open as openDialog, save as saveDialog } from "@/bridge/dialog";
 import {
   keybindingsExport,
@@ -9,7 +9,19 @@ import {
   keybindingsSet,
   type KeybindingsMap,
 } from "../ipc";
-import { ACTION_DEFS, ACTION_IDS, type ActionId } from "../shortcuts/defs";
+import {
+  ACTION_DEFS,
+  ACTION_IDS,
+  type ActionId,
+} from "../shortcuts/defs";
+import {
+  deriveScopeFilters,
+  groupActionsByScope,
+  groupMatchesScopeFilter,
+  scopeFilterLabel,
+  scopeGroupLabel,
+  type ScopeFilterId,
+} from "../shortcuts/scopeGroups";
 import { isMac } from "../platform";
 import { resolveBindings, chordOwner } from "../../shared/shortcutPolicy";
 import { bindingsEqual } from "../shortcuts/match";
@@ -36,6 +48,9 @@ interface Props {
   onError: (message: string | null) => void;
 }
 
+const SCOPE_GROUPS = groupActionsByScope(ACTION_IDS);
+const SCOPE_FILTERS = deriveScopeFilters(SCOPE_GROUPS);
+
 /// True if the action's effective bindings equal its defaults
 /// in display order. Used to decide whether the per-row Reset button
 /// should be visible.
@@ -60,19 +75,59 @@ export function KeybindingPanel({
   const [capturing, setCapturing] = useState<ActionId | "search" | null>(null);
   const [query, setQuery] = useState("");
   const [filterKey, setFilterKey] = useState<string | null>(null);
-  const scope = (id: ActionId) => {
-    const def = ACTION_DEFS[id];
-    if (def.system) return t("keybindings.system");
-    if (def.widget) return t(`keybindings.${def.widget}`);
-    return def.scope?.map(panel => t(`dock_workspace.panels.${panel}`)).join(" / ") ?? t("keybindings.application");
-  };
+  const [activeScope, setActiveScope] = useState<ScopeFilterId>("all");
+  const tabRefs = useRef<Partial<Record<ScopeFilterId, HTMLButtonElement | null>>>({});
+
   const needle = query.trim().toLowerCase();
-  const visible = ACTION_IDS.filter(id => {
-    const keys = effective[id];
-    if (filterKey) return keys.some(key => bindingsEqual(key, filterKey));
-    return !needle || [t(ACTION_DEFS[id].labelKey), scope(id), ...keys, ...keys.map(bindingLabel)]
-      .some(text => text.toLowerCase().includes(needle));
-  });
+
+  // First filter every group by text query or captured chord so tab counts stay
+  // accurate while searching, then apply the selected scope tab.
+  const matchedGroups = useMemo(() => {
+    return SCOPE_GROUPS.map((group) => {
+      const scopeText = scopeGroupLabel(t, group);
+      const actions = group.actions.filter((id) => {
+        const keys = effective[id];
+        if (filterKey) return keys.some((key) => bindingsEqual(key, filterKey));
+        if (!needle) return true;
+        const def = ACTION_DEFS[id];
+        const searchable = [
+          t(def.labelKey),
+          scopeText,
+          ...(def.hintKey ? [t(def.hintKey)] : []),
+          ...keys,
+          ...keys.map(bindingLabel),
+        ];
+        return searchable.some((text) => text.toLowerCase().includes(needle));
+      });
+      return { group, actions };
+    });
+  }, [effective, filterKey, needle, t]);
+
+  const activeFilter = SCOPE_FILTERS.find((f) => f.id === activeScope) ?? SCOPE_FILTERS[0]!;
+  const visibleGroups = matchedGroups.filter(
+    ({ group, actions }) => actions.length > 0 && groupMatchesScopeFilter(group, activeFilter),
+  );
+
+  const countForFilter = (filter: (typeof SCOPE_FILTERS)[number]): number =>
+    matchedGroups.reduce(
+      (sum, { group, actions }) => sum + (groupMatchesScopeFilter(group, filter) ? actions.length : 0),
+      0,
+    );
+
+  const onTabsKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const ids = SCOPE_FILTERS.map((f) => f.id);
+    const idx = ids.indexOf(activeScope);
+    let next: ScopeFilterId | undefined;
+    if (e.key === "ArrowRight") next = ids[(idx + 1) % ids.length];
+    else if (e.key === "ArrowLeft") next = ids[(idx - 1 + ids.length) % ids.length];
+    else if (e.key === "Home") next = ids[0];
+    else if (e.key === "End") next = ids[ids.length - 1];
+    if (next) {
+      e.preventDefault();
+      setActiveScope(next);
+      tabRefs.current[next]?.focus();
+    }
+  };
 
   async function applyOverride(action: ActionId, keys: string[]) {
     try {
@@ -159,109 +214,182 @@ export function KeybindingPanel({
 
   return (
     <div className="keybindings">
-      <div className="keybindings-toolbar">
-        <AppInput
-          type="search"
-          clearable
-          value={query}
-          ariaLabel={t("keybindings.search")}
-          placeholder={t("keybindings.search")}
-          onValueChange={value => { setQuery(value); setFilterKey(null); }}
-        />
-        {capturing === "search" ? (
-          <KeybindingCapture
-            effective={effective}
-            onCancel={() => setCapturing(null)}
-            onCommit={key => { setQuery(bindingLabel(key)); setFilterKey(key); setCapturing(null); }}
+      <div className="keybindings-head">
+        <div className="keybindings-top">
+          <p className="keybindings-blurb">{t("settings.keybindings_blurb")}</p>
+          <div className="keybindings-actions">
+            <Button size="xs" onClick={onResetAll}>
+              {t("keybindings.reset_all")}
+            </Button>
+            <Button size="xs" onClick={onExport}>
+              {t("keybindings.export")}
+            </Button>
+            <Button size="xs" onClick={onImport}>
+              {t("keybindings.import")}
+            </Button>
+          </div>
+        </div>
+
+        <div className="keybindings-search-row">
+          <AppInput
+            type="search"
+            clearable
+            value={query}
+            ariaLabel={t("keybindings.search")}
+            placeholder={t("keybindings.search")}
+            onValueChange={(value) => {
+              if (!query.trim() && value.trim()) setActiveScope("all");
+              setQuery(value);
+              setFilterKey(null);
+            }}
           />
-        ) : (
-          <Button size="sm" onClick={() => setCapturing("search")}>{t("keybindings.find_key")}</Button>
-        )}
-      </div>
-      <div className="keybindings-toolbar">
-        <Button size="sm" onClick={onResetAll}>
-          {t("keybindings.reset_all")}
-        </Button>
-        <Button size="sm" onClick={onExport}>
-          {t("keybindings.export")}
-        </Button>
-        <Button size="sm" onClick={onImport}>
-          {t("keybindings.import")}
-        </Button>
-      </div>
-      {visible.length === 0 && <p className="settings-blurb">{t("keybindings.empty")}</p>}
-      <table className="keybindings-table">
-        <tbody>
-          {visible.map((id) => {
-            const def = ACTION_DEFS[id];
-            const chords = effective[id];
-            const atDefault = isAtDefault(effective, id);
+          {capturing === "search" ? (
+            <KeybindingCapture
+              effective={effective}
+              onCancel={() => setCapturing(null)}
+              onCommit={(key) => {
+                setActiveScope("all");
+                setQuery(bindingLabel(key));
+                setFilterKey(key);
+                setCapturing(null);
+              }}
+            />
+          ) : (
+            <Button size="sm" onClick={() => setCapturing("search")}>
+              {t("keybindings.find_key")}
+            </Button>
+          )}
+        </div>
+
+        <div
+          className="keybindings-scopes"
+          role="tablist"
+          aria-label={t("keybindings.scope_filter_label")}
+          onKeyDown={onTabsKeyDown}
+        >
+          {SCOPE_FILTERS.map((filter) => {
+            const selected = activeScope === filter.id;
+            const count = countForFilter(filter);
             return (
-              <tr key={id} className="keybindings-row" data-action={id}>
-                <td className="keybindings-label">
-                  {t(def.labelKey)}
-                  {/* The dispatch rule, for the actions whose label can only
-                      name one of the two things the key does. */}
-                  {def.hintKey && (
-                    <div className="keybindings-hint">{t(def.hintKey)}</div>
-                  )}
-                </td>
-                <td className="keybindings-scope">{scope(id)}</td>
-                <td className="keybindings-chords">
-                  {chords.length === 0 && (
-                    <span className="keybindings-empty">
-                      {t("keybindings.no_binding")}
-                    </span>
-                  )}
-                  {chords.map((chord) => (
-                    <span key={chord} className="keybindings-chip">
-                      <span className="keybindings-chip-label">
-                        {bindingLabel(chord)}
-                      </span>
-                      <button
-                        type="button"
-                        className="keybindings-chip-remove"
-                        title={t("keybindings.remove_hint")}
-                        aria-label={t("keybindings.remove_hint")}
-                        onClick={() => onRemoveChord(id, chord)}
-                      >
-                        <AppIcon icon={XIcon} size="caption" aria-hidden />
-                      </button>
-                    </span>
-                  ))}
-                  {capturing === id ? (
-                    <KeybindingCapture
-                      effective={effective}
-                      ownerId={id}
-                      onCommit={(binding) => onAddCommitted(id, binding)}
-                      onCancel={() => setCapturing(null)}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      className="keybindings-add"
-                      onClick={() => setCapturing(id)}
-                    >
-                      {t("keybindings.add")}
-                    </button>
-                  )}
-                </td>
-                <td className="keybindings-row-actions">
-                  {!atDefault && (
-                    <button
-                      type="button"
-                      className="keybindings-reset"
-                      onClick={() => onResetRow(id)}
-                    >
-                      {t("keybindings.reset")}
-                    </button>
-                  )}
-                </td>
-              </tr>
+              <button
+                key={filter.id}
+                ref={(el) => {
+                  tabRefs.current[filter.id] = el;
+                }}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                data-scope-tab={filter.id}
+                className={`keybindings-scope-tab${selected ? " is-active" : ""}${count === 0 ? " is-empty" : ""}`}
+                onClick={() => setActiveScope(filter.id)}
+              >
+                <span>{scopeFilterLabel(t, filter)}</span>
+                <span className="keybindings-scope-count">{count}</span>
+              </button>
             );
           })}
-        </tbody>
-      </table>
+        </div>
+      </div>
+
+      <div className="keybindings-list" role="tabpanel">
+        {visibleGroups.length === 0 ? (
+          <p className="keybindings-empty-state">{t("keybindings.empty")}</p>
+        ) : (
+          visibleGroups.map(({ group, actions }) => (
+            <section
+              key={group.id}
+              className="keybindings-group"
+              data-scope-group={group.id}
+              aria-label={scopeGroupLabel(t, group)}
+            >
+              <div className="keybindings-group-header">
+                <h4 className="keybindings-group-title">{scopeGroupLabel(t, group)}</h4>
+                <span className="keybindings-group-count">{actions.length}</span>
+              </div>
+              <div className="keybindings-group-rows">
+                {actions.map((id) => {
+                  const def = ACTION_DEFS[id];
+                  const chords = effective[id];
+                  const atDefault = isAtDefault(effective, id);
+                  return (
+                    <div
+                      key={id}
+                      className="keybindings-row"
+                      data-action={id}
+                      data-modified={!atDefault || undefined}
+                    >
+                      <div className="keybindings-info">
+                        <div className="keybindings-label">
+                          <span>{t(def.labelKey)}</span>
+                        </div>
+                        {/* The dispatch rule, for the actions whose label can only
+                            name one of the two things the key does. */}
+                        {def.hintKey && (
+                          <div className="keybindings-hint">{t(def.hintKey)}</div>
+                        )}
+                      </div>
+                      <div className="keybindings-chords">
+                        {chords.map((chord) => (
+                          <span key={chord} className="keybindings-chip">
+                            <span className="keybindings-chip-label">
+                              {bindingLabel(chord)}
+                            </span>
+                            <button
+                              type="button"
+                              className="keybindings-chip-remove"
+                              title={t("keybindings.remove_hint")}
+                              aria-label={t("keybindings.remove_hint")}
+                              onClick={() => onRemoveChord(id, chord)}
+                            >
+                              <AppIcon icon={XIcon} size="caption" aria-hidden />
+                            </button>
+                          </span>
+                        ))}
+                        {capturing === id ? (
+                          <KeybindingCapture
+                            effective={effective}
+                            ownerId={id}
+                            onCommit={(binding) => onAddCommitted(id, binding)}
+                            onCancel={() => setCapturing(null)}
+                          />
+                        ) : chords.length === 0 ? (
+                          <button
+                            type="button"
+                            className="keybindings-add is-unbound"
+                            onClick={() => setCapturing(id)}
+                          >
+                            {t("keybindings.add")}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="keybindings-add is-compact"
+                            title={t("keybindings.add")}
+                            aria-label={t("keybindings.add")}
+                            onClick={() => setCapturing(id)}
+                          >
+                            <AppIcon icon={PlusIcon} size="caption" aria-hidden />
+                          </button>
+                        )}
+                        {!atDefault && (
+                          <button
+                            type="button"
+                            className="keybindings-reset"
+                            onClick={() => onResetRow(id)}
+                          >
+                            {t("keybindings.reset")}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))
+        )}
+      </div>
     </div>
   );
 }

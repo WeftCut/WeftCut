@@ -8,6 +8,7 @@ import {
   type OverrideMap,
 } from "./useShortcuts";
 import { usePickSessionStore } from "../colorpick/pickColor";
+import { ACTION_DEFS } from "./defs";
 import { parseBinding } from "./match";
 import { setActiveRegion } from "../focus/focusRegionStore";
 
@@ -15,6 +16,8 @@ import { setActiveRegion } from "../focus/focusRegionStore";
 // whole ipc surface so the dispatcher runs without a backend host (and keeps the
 // test output free of unhandled `invoke` rejections).
 vi.mock("../ipc", () => ({ logEmit: vi.fn(() => Promise.resolve()) }));
+const { emitMock } = vi.hoisted(() => ({ emitMock: vi.fn(() => Promise.resolve()) }));
+vi.mock("../bridge/events", () => ({ emit: emitMock }));
 
 afterEach(cleanup);
 // The scope gate reads a module-level store; a region leaking between tests
@@ -208,6 +211,26 @@ describe("useShortcuts — NLE-style global accelerators", () => {
     input.remove();
   });
 
+  it("lets a text field answer its own key before a transport chord, which still works where the field has none", () => {
+    const togglePlay = vi.fn();
+    render(<Harness handlers={{ togglePlay }} overrides={{ togglePlay: ["Mod+Enter", "Mod+P"] }} />);
+    const field = document.createElement("textarea");
+    document.body.appendChild(field);
+    const send = vi.fn((e: KeyboardEvent) => { if (e.key === "Enter") e.preventDefault(); });
+    field.addEventListener("keydown", send);
+    field.focus();
+
+    dispatchBinding(field, "Mod+Enter");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(togglePlay).not.toHaveBeenCalled();
+    dispatchBinding(field, "Mod+P");
+    expect(togglePlay).toHaveBeenCalledTimes(1);
+    dispatchBinding(document.body, "Mod+Enter");
+    expect(togglePlay).toHaveBeenCalledTimes(2);
+
+    field.remove();
+  });
+
   it("ignores a stale override for a retired action, so its key keeps its live binding", () => {
     const addMarkerAtPlayhead = vi.fn();
     render(
@@ -270,47 +293,57 @@ describe("useShortcuts — NLE-style global accelerators", () => {
   //
   // The rule lives with the scope gate in `useShortcuts.ts`.
 
-  it("fires a timeline-scoped action only while the timeline region has focus", () => {
-    const deleteSelected = vi.fn();
+  it("cuts, deletes and copies clips only while the timeline has focus", () => {
+    const run = vi.fn();
+    const ids = ["splitAtPlayhead", "deleteStartToPlayhead", "deleteEndFromPlayhead",
+      "deleteSelected", "rippleDeleteSelected", "copySelected", "pasteAtPlayhead"] as const;
+    render(<Harness handlers={Object.fromEntries(ids.map((id) => [id, () => run(id)]))} />);
+    const pressAll = () => ids.map((id) =>
+      dispatchBinding(document.body, ACTION_DEFS[id].defaultKeys[0]!).defaultPrevented);
+
+    for (const region of ["preview", "media", "attribute", null] as const) {
+      setActiveRegion(region);
+      expect(pressAll(), String(region)).toEqual(ids.map(() => false));
+    }
+    expect(run).not.toHaveBeenCalled();
     setActiveRegion("timeline");
-    render(<Harness handlers={{ deleteSelected }} />);
-
-    expect(dispatchKey(document.body, "Delete").defaultPrevented).toBe(true);
-    expect(deleteSelected).toHaveBeenCalledTimes(1);
+    pressAll();
+    expect(run.mock.calls.flat()).toEqual([...ids]);
   });
 
-  it("yields a timeline-scoped action while another region has focus", () => {
-    const deleteSelected = vi.fn();
-    setActiveRegion("preview");
-    render(<Harness handlers={{ deleteSelected }} />);
+  it("switches a view aid on from inside an Attribute field, but only with a key that types nothing", () => {
+    const toggleSafeAreaGuides = vi.fn();
+    const fitLayerToFrame = vi.fn();
+    render(<Harness handlers={{ toggleSafeAreaGuides, fitLayerToFrame }}
+      overrides={{ toggleSafeAreaGuides: ["F6", "Mod+Alt+G", "G"], fitLayerToFrame: ["F7"] }} />);
+    setActiveRegion("attribute");
+    const field = document.body.appendChild(document.createElement("input"));
 
-    const ev = dispatchKey(document.body, "Delete");
-    expect(deleteSelected).not.toHaveBeenCalled();
-    expect(ev.defaultPrevented).toBe(false);
-  });
+    dispatchBinding(field, "F6");
+    dispatchBinding(field, "Mod+Alt+G");
+    expect(toggleSafeAreaGuides).toHaveBeenCalledTimes(2);
+    expect(dispatchBinding(field, "G").defaultPrevented).toBe(false);
+    expect(toggleSafeAreaGuides).toHaveBeenCalledTimes(2);
 
-  it("yields a scoped action when no region owns the keyboard", () => {
-    const toggleLinkSelected = vi.fn();
-    render(<Harness handlers={{ toggleLinkSelected }} />);
-
-    const ev = dispatchBinding(document.body, "Mod+L");
-    expect(toggleLinkSelected).not.toHaveBeenCalled();
-    expect(ev.defaultPrevented).toBe(false);
+    // An edit waits until the value being typed is done with.
+    expect(dispatchBinding(field, "F7").defaultPrevented).toBe(false);
+    field.remove();
+    dispatchBinding(document.body, "F7");
+    expect(fitLayerToFrame).toHaveBeenCalledOnce();
   });
 
   it("keeps unscoped actions alive in every region", () => {
     const togglePlay = vi.fn();
-    const resyncAudioToVideo = vi.fn();
-    render(<Harness handlers={{ togglePlay, resyncAudioToVideo }} />);
+    const addMarkerAtPlayhead = vi.fn();
+    render(<Harness handlers={{ togglePlay, addMarkerAtPlayhead }} />);
 
-    // Transport is global by design. So is the re-sync: it zeroes a derived
-    // offset the user is JUDGING against the preview, and a value with no field
-    // to type into needs its key alive wherever that judging happens.
+    // Transport is global by design. So is the marker key: the user marks
+    // while watching the preview.
     setActiveRegion("preview");
     dispatchKey(document.body, " ");
-    dispatchBinding(document.body, "Alt+Shift+S");
+    dispatchBinding(document.body, "M");
     expect(togglePlay).toHaveBeenCalledTimes(1);
-    expect(resyncAudioToVideo).toHaveBeenCalledTimes(1);
+    expect(addMarkerAtPlayhead).toHaveBeenCalledTimes(1);
   });
 
   it("dispatches project undo/redo but leaves text-field undo to the platform", () => {
@@ -394,13 +427,11 @@ describe("useShortcuts — NLE-style global accelerators", () => {
   it("keeps Panel commands out of editable and transient widget contexts", () => {
     const focusNextPanel = vi.fn();
     const toggleMaximizePanel = vi.fn();
-    const restoreMaximizedPanel = vi.fn();
     render(
       <Harness
         handlers={{
           focusNextPanel,
           toggleMaximizePanel,
-          restoreMaximizedPanel,
         }}
       />,
     );
@@ -421,11 +452,9 @@ describe("useShortcuts — NLE-style global accelerators", () => {
       dispatchBinding(button, "Ctrl+Shift+Period").defaultPrevented,
     ).toBe(false);
     expect(dispatchBinding(button, "Backquote").defaultPrevented).toBe(false);
-    expect(dispatchBinding(button, "Escape").defaultPrevented).toBe(false);
 
     expect(focusNextPanel).not.toHaveBeenCalled();
     expect(toggleMaximizePanel).not.toHaveBeenCalled();
-    expect(restoreMaximizedPanel).not.toHaveBeenCalled();
     input.remove();
     dialog.remove();
   });
@@ -510,20 +539,21 @@ describe("runWithLogging — refusal rendering", () => {
 });
 
 describe("window routing", () => {
-  it("dispatches a shared chord to the focused panel regardless of catalogue order", () => {
-    const selectAll = vi.fn(), previewZoomIn = vi.fn();
-    render(<Harness handlers={{ selectAll, previewZoomIn }} overrides={{ previewZoomIn: ["Mod+A"] }} />);
+  it("dispatches a shared key to the focused panel regardless of catalogue order", () => {
+    const toggleTailSnap = vi.fn(), togglePreviewSnap = vi.fn();
+    render(<Harness handlers={{ toggleTailSnap, togglePreviewSnap }}
+      overrides={{ toggleTailSnap: ["F3"], togglePreviewSnap: ["F3"] }} />);
     setActiveRegion("preview");
-    dispatchBinding(document.body, "Mod+A");
-    expect(previewZoomIn).toHaveBeenCalledOnce();
-    expect(selectAll).not.toHaveBeenCalled();
+    dispatchBinding(document.body, "F3");
+    expect(togglePreviewSnap).toHaveBeenCalledOnce();
+    expect(toggleTailSnap).not.toHaveBeenCalled();
     setActiveRegion("timeline");
-    dispatchBinding(document.body, "Mod+A");
-    expect(selectAll).toHaveBeenCalledOnce();
+    dispatchBinding(document.body, "F3");
+    expect(toggleTailSnap).toHaveBeenCalledOnce();
     setActiveRegion("media");
-    expect(dispatchBinding(document.body, "Mod+A").defaultPrevented).toBe(false);
-    expect(previewZoomIn).toHaveBeenCalledOnce();
-    expect(selectAll).toHaveBeenCalledOnce();
+    expect(dispatchBinding(document.body, "F3").defaultPrevented).toBe(false);
+    expect(togglePreviewSnap).toHaveBeenCalledOnce();
+    expect(toggleTailSnap).toHaveBeenCalledOnce();
   });
 
   it("blocks capture and bubble shortcuts until the last modal unmounts, even with focus outside", () => {
@@ -574,8 +604,28 @@ describe("window routing", () => {
     expect(stopScreenRecording).not.toHaveBeenCalled();
   });
 
-  it("accepts only current application bindings from a secondary window", () => {
-    const save = vi.fn(), selectAll = vi.fn(), stopScreenRecording = vi.fn();
+  it("sends only playback and jump keys from the Performance Monitor", () => {
+    function Monitor() {
+      useShortcuts({ forward: true, overrides: { togglePlay: ["F3"] } });
+      return null;
+    }
+    render(<Monitor />);
+    setActiveRegion("timeline");
+    // Left alone, not swallowed: the window keeps its own meaning for them.
+    for (const chord of ["Mod+W", "Mod+S", "Mod+Z", "Mod+E", "Delete", "Mod+A", "Space"]) {
+      expect(dispatchBinding(document.body, chord).defaultPrevented, chord).toBe(false);
+    }
+    expect(emitMock).not.toHaveBeenCalled();
+    expect(dispatchBinding(document.body, "F3").defaultPrevented).toBe(true);
+    expect(dispatchBinding(document.body, "ArrowLeft").defaultPrevented).toBe(true);
+    expect(emitMock.mock.calls).toEqual([
+      ["shortcuts:run", { id: "togglePlay", chord: "F3" }],
+      ["shortcuts:run", { id: "seekFrameBack", chord: "ArrowLeft" }],
+    ]);
+  });
+
+  it("accepts only current playback and jump bindings from the Performance Monitor", () => {
+    const togglePlay = vi.fn(), closeProject = vi.fn(), selectAll = vi.fn();
     let send: (payload: unknown) => void = () => {};
     const dispose = vi.fn();
     const original = window.api;
@@ -584,19 +634,19 @@ describe("window routing", () => {
     } });
     try {
       function Editor() {
-        useShortcuts({ receive: true, handlers: { save, selectAll, stopScreenRecording }, overrides: { save: ["F3"] } });
+        useShortcuts({ receive: true, handlers: { togglePlay, closeProject, selectAll }, overrides: { togglePlay: ["F3"] } });
         return null;
       }
       const mounted = render(<Editor />);
       setActiveRegion("timeline");
-      send({ id: "save", chord: "Mod+S" });
+      send({ id: "togglePlay", chord: "Space" });
+      send({ id: "closeProject", chord: "Mod+W" });
       send({ id: "selectAll", chord: "Mod+A" });
-      send({ id: "stopScreenRecording", chord: "Mod+Alt+R" });
-      expect(save).not.toHaveBeenCalled();
+      expect(togglePlay).not.toHaveBeenCalled();
+      expect(closeProject).not.toHaveBeenCalled();
       expect(selectAll).not.toHaveBeenCalled();
-      expect(stopScreenRecording).not.toHaveBeenCalled();
-      send({ id: "save", chord: "F3" });
-      expect(save).toHaveBeenCalledOnce();
+      send({ id: "togglePlay", chord: "F3" });
+      expect(togglePlay).toHaveBeenCalledOnce();
       mounted.unmount();
       expect(dispose).toHaveBeenCalledOnce();
     } finally {

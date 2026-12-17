@@ -43,9 +43,9 @@ function labelsOf(submenu: MenuItemConstructorOptions[]): (string | undefined)[]
 const noop = () => {}
 
 /// Choose a menu item. The real callback carries (menuItem, window, event); the
-/// builder's handlers ignore all three, so the cast keeps the call readable.
-function choose(item: MenuItemConstructorOptions): void {
-  ;(item.click as unknown as (() => void) | undefined)?.()
+/// builder's handlers read only the event, so the cast keeps the call readable.
+function choose(item: MenuItemConstructorOptions, event: { triggeredByAccelerator?: boolean } = {}): void {
+  ;(item.click as unknown as ((item: unknown, window: unknown, event: unknown) => void) | undefined)?.(item, undefined, event)
 }
 
 /// A projection with every action live, as the editor surface sends it.
@@ -149,7 +149,15 @@ describe('macOS application menu template', () => {
     const template = buildApplicationMenuTemplate({ projection: fullProjection(), dispatch, appName: 'WeftCut' })
     const save = submenuOf(template, 'File').find((i) => i.label === 'Save')
     choose(save!)
-    expect(dispatch).toHaveBeenCalledWith('save')
+    expect(dispatch).toHaveBeenCalledWith('save', false)
+  })
+
+  it('tells a chord from a pick, so main can ignore one pressed in another window', () => {
+    const dispatch = vi.fn()
+    const template = buildApplicationMenuTemplate({ projection: fullProjection(), dispatch, appName: 'WeftCut' })
+    const close = submenuOf(template, 'File').find((i) => i.label === 'Save and Close')
+    choose(close!, { triggeredByAccelerator: true })
+    expect(dispatch).toHaveBeenCalledWith('closeProject', true)
   })
 
   it('shows the effective binding, so a rebind is never stale', () => {

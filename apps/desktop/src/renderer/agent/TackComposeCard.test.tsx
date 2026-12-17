@@ -11,7 +11,6 @@ vi.mock("./tackActions", () => ({
   },
 }));
 
-import { ShortcutBindingsProvider } from "../shortcuts/bindings-context";
 import { TackComposeCard } from "./TackComposeCard";
 import { focusTackComposeWords, openTackComposeAt, setTackComposeRange, useTackComposeStore } from "./tackCompose";
 
@@ -128,17 +127,17 @@ describe("TackComposeCard", () => {
     expect(screen.queryByTestId("tack-compose")).toBeNull();
   });
 
-  it("uses the draft's new binding and leaves composition and auto-repeat alone", async () => {
+  it("adds on Ctrl+Enter, and leaves composition and auto-repeat alone", async () => {
     openTackComposeAt(place);
-    render(<ShortcutBindingsProvider overrides={{ submitTack: ["F3"] }}>
-      <TackComposeCard />
-    </ShortcutBindingsProvider>);
+    renderCard();
+    const enter = { key: "Enter", ctrlKey: true };
+    // With nothing to add, the key still belongs to the field.
+    expect(fireEvent.keyDown(text(), enter)).toBe(false);
     fireEvent.change(text(), { target: { value: "draft" } });
-    fireEvent.keyDown(text(), { key: "Enter", ctrlKey: true });
-    fireEvent.keyDown(text(), { key: "F3", isComposing: true });
-    fireEvent.keyDown(text(), { key: "F3", repeat: true });
+    fireEvent.keyDown(text(), { ...enter, isComposing: true });
+    fireEvent.keyDown(text(), { ...enter, repeat: true });
     expect(created.calls).toBe(0);
-    fireEvent.keyDown(text(), { key: "F3" });
+    fireEvent.keyDown(text(), enter);
     await waitFor(() => expect(created.calls).toBe(1));
   });
 

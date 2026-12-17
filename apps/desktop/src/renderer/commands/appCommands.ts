@@ -70,6 +70,7 @@ import {
   SPAWN_TRACK_ID,
   type TimelinePlacement,
 } from "../timeline/placement";
+import { KEYLESS_COMMAND_LABELS, type KeylessCommandId } from "./keylessCommands";
 import type { CommandDef } from "./registry";
 
 /// App-level command catalog for the palette: derived from the shortcut
@@ -106,9 +107,24 @@ export function openProjectAllowed(busy: boolean): boolean {
   return !busy && usePackJobStore.getState().job === null;
 }
 
-type AppMenuCommandId = (typeof APP_MENU_COMMAND_IDS)[number];
+/// The commands App supplies through `menu`: the assignable ones, then every
+/// keyless one but `resetCrop`, which needs nothing from App.
+type AppMenuCommandId =
+  | (typeof APP_MENU_COMMAND_IDS)[number]
+  | Exclude<KeylessCommandId, "resetCrop">;
 export type MenuCommandDeps = Record<AppMenuCommandId, Handler>;
-type SelfContainedCommandId = (typeof SELF_CONTAINED_COMMAND_IDS)[number];
+type SelfContainedCommandId = (typeof SELF_CONTAINED_COMMAND_IDS)[number] | "resetCrop";
+
+const APP_KEYLESS_COMMAND_IDS = (Object.keys(KEYLESS_COMMAND_LABELS) as KeylessCommandId[])
+  .filter((id): id is Exclude<KeylessCommandId, "resetCrop"> => id !== "resetCrop");
+
+/// A command's fixed identity: its label, and the action whose key runs it when
+/// it has one.
+function identityOf(id: ActionId | KeylessCommandId): Pick<CommandDef, "id" | "labelKey" | "actionId"> {
+  return id in KEYLESS_COMMAND_LABELS
+    ? { id, labelKey: KEYLESS_COMMAND_LABELS[id as KeylessCommandId] }
+    : { id, labelKey: ACTION_DEFS[id as ActionId].labelKey, actionId: id as ActionId };
+}
 
 /// The rungs `cyclePlaybackResolution` walks, in order, wrapping at the end.
 ///
@@ -311,30 +327,12 @@ export function buildAppCommands(
     // always has an answer.
     rippleDeleteSelected: canRippleDeleteSelection,
     // The Group commands, live-read for the same reason and through the one
-    // predicate every surface shares (`timeline/groupEligibility.ts`,
-    // `timeline/moveToCompositionEligibility.ts`), so the Edit menu row, the
-    // strip button, the palette entry and the clip's context menu cannot
-    // disagree about whether the selection can be grouped. The disabled-reason
-    // strings live with the surfaces that can show one — the strip for the
-    // first two, the clip menu for `addToGroup` and `moveToComposition`.
+    // predicate every surface shares (`timeline/groupEligibility.ts`), so the
+    // Edit menu row, the strip button, the palette entry and the clip's context
+    // menu cannot disagree about whether the selection can be grouped. The
+    // disabled-reason strings live with the strip, which can show one.
     groupSelected: canGroupSelection,
     ungroupSelected: canUngroupSelection,
-    openGroup: canOpenSelectedGroup,
-    addToGroup: canAddToGroupSelection,
-    moveToComposition: canMoveSelectionToRoot,
-    // Live-read through the one predicate every surface shares
-    // (`speech/autoCaptionEligibility.ts`), for the Group commands' reason, plus
-    // one of its own: the gate also stands the command down while a run is in
-    // flight, and nothing rebuilds the catalogue when a transcription starts.
-    autoCaptionSelected: canAutoCaptionSelection,
-    // The shared audio-clip gate plus the one condition that belongs to
-    // pauses alone: a clip whose sound nothing plays has no subject to measure
-    // (`commands/pauseCommands.ts`).
-    detectPausesSelected: canDetectPausesSelection,
-    // The picture-clip gate, one notch narrower than the audio one above: a
-    // description reads FRAMES, so an Audio layer the two rows above accept is
-    // the wrong kind here (`describe/describeEligibility.ts`).
-    describeSelected: canDescribeSelection,
     // Live-read for `clearRange`'s reason: the ranges move with every commit
     // and App re-renders on none of them.
     seekPrevChangedRange: hasChangedRanges,
@@ -381,6 +379,25 @@ export function buildAppCommands(
 
   const menuEnabledFor: Partial<Record<AppMenuCommandId, () => boolean>> = {
     moveToNewTrack: canMoveSelectionToNewTrack,
+    // Live-read through the predicates their other surfaces share, like the
+    // Group pair above. The clip menu shows why `addToGroup` or
+    // `moveToComposition` is refused.
+    openGroup: canOpenSelectedGroup,
+    addToGroup: canAddToGroupSelection,
+    moveToComposition: canMoveSelectionToRoot,
+    // Live-read through the one predicate every surface shares
+    // (`speech/autoCaptionEligibility.ts`), for the Group commands' reason, plus
+    // one of its own: the gate also stands the command down while a run is in
+    // flight, and nothing rebuilds the catalogue when a transcription starts.
+    autoCaptionSelected: canAutoCaptionSelection,
+    // The shared audio-clip gate plus the one condition that belongs to
+    // pauses alone: a clip whose sound nothing plays has no subject to measure
+    // (`commands/pauseCommands.ts`).
+    detectPausesSelected: canDetectPausesSelection,
+    // The picture-clip gate, one notch narrower than the audio one above: a
+    // description reads FRAMES, so an Audio layer the two rows above accept is
+    // the wrong kind here (`describe/describeEligibility.ts`).
+    describeSelected: canDescribeSelection,
     // Live-read for the same reason as `clearRange`: whether an eligible cut
     // exists changes with every edit, and App renders on none of them.
     applyDefaultTransition: hasTransitionCut,
@@ -390,6 +407,9 @@ export function buildAppCommands(
     // Until the first read lands, which of its two actions it is is unknown.
     projectTrust: () => useProjectTrust.getState().summary !== null,
     recordScreen: screenRecordingToggleEnabled,
+    // The agent view has no export panel, so an export holds the way in but
+    // never the way back.
+    toggleAgentMode: () => !flags.exportLocked || useAgentActivity.getState().mode === "agent",
   };
 
   // Labels that follow state, live-read for `clearRange`'s reason; the store
@@ -403,13 +423,13 @@ export function buildAppCommands(
     toggleMarkersVisible: () => markersVisible(),
   };
 
-  for (const id of APP_MENU_COMMAND_IDS) {
+  for (const id of [...APP_MENU_COMMAND_IDS, ...APP_KEYLESS_COMMAND_IDS]) {
     const enabled = menuEnabledFor[id];
     const checked = menuCheckedFor[id];
+    const labelKey = menuLabelFor[id]?.();
     defs.push({
-      id,
-      actionId: id,
-      labelKey: menuLabelFor[id]?.() ?? ACTION_DEFS[id].labelKey,
+      ...identityOf(id),
+      ...(labelKey ? { labelKey } : {}),
       ...(enabled ? { enabled } : {}),
       ...(checked ? { checked } : {}),
       run: menu[id],
@@ -503,12 +523,10 @@ export function buildAppCommands(
         void setPlaybackResolution(nextPlaybackResolution(playbackResolution())),
     },
   };
-  for (const id of SELF_CONTAINED_COMMAND_IDS) {
+  for (const id of Object.keys(selfContained) as SelfContainedCommandId[]) {
     const { run, enabled, checked } = selfContained[id];
     defs.push({
-      id,
-      actionId: id,
-      labelKey: ACTION_DEFS[id].labelKey,
+      ...identityOf(id),
       ...(enabled ? { enabled } : {}),
       ...(checked ? { checked } : {}),
       run,

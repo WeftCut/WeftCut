@@ -62,6 +62,30 @@ describe('UI sizing follows the layout theme', () => {
     expect(violations).toEqual([]);
   });
 
+  it('sizes every dialog by a --dialog-width role, which has its own scale', () => {
+    const panels = new Set(sources(/\.tsx$/).flatMap(({ text }) =>
+      [...text.matchAll(/panelClassName="([^"]+)"/g)].flatMap(([, names]) => names!.split(' '))));
+    const sized = new Set<string>();
+    const violations: string[] = [];
+    for (const { name, text } of sources(/\.css$/)) {
+      for (const [, selectors, body] of stripCssComments(text).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const panel = selectors!.split(',')
+          .map((selector) => /\.([\w-]+)$/.exec(selector.trim())?.[1])
+          .find((className) => className && panels.has(className));
+        if (!panel) continue;
+        for (const [, value] of body!.matchAll(/(?:^|[;\s])(?:min-|max-)?width:([^;]+)/g)) {
+          if (value!.includes('var(--dialog-width-')) sized.add(panel);
+          // The gutter left beside the dialog is chrome and follows the text scale.
+          else if (value!.replace(/100vw - calc\([^()]*var\(--ui-px\)\)/g, '').includes('--ui-px')) {
+            violations.push(`${name}: .${panel} ${value!.trim()}`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+    expect(sized).toContain('settings-panel');
+  });
+
   it('uses --ui-px in Tailwind arbitrary lengths', () => {
     // Scale-based utilities are rem and already follow the theme; arbitrary
     // pixel values do not. Radii and borders keep real pixels, as in CSS.

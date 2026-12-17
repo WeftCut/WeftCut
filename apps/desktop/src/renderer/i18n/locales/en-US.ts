@@ -541,6 +541,7 @@ const enUS = {
     error: 'The action could not be completed. Please try again.',
   },
   help: {
+    keyboard_shortcuts: "Keyboard Shortcuts…",
     check_updates: "Check for Updates…",
     report_issue: "Report an Issue…",
     whats_new: "What's New…",
@@ -1002,7 +1003,7 @@ const enUS = {
     motifs_hint:
       "Pick a motif overlay (lower third, title card, callout, …) and drop it on the timeline.",
     open_agent_panel: "Open Agent Panel",
-    enter_agent_mode: "Enter Agent Mode",
+    toggle_agent_mode: "Switch between editor and Agent Mode",
     create_checkpoint: "Create Checkpoint…",
     create_checkpoint_hint:
       "Name the current state so you can come back to it. This session only — checkpoints are not saved with the project.",
@@ -1025,7 +1026,6 @@ const enUS = {
     delete_start_to_playhead: "Delete start to playhead",
     delete_end_from_playhead: "Delete end from playhead",
     toggle_log: "Toggle activity log",
-    focus_log_search: "Focus activity-log search",
     toggle_display_mode: "Toggle A/B Roll / All Tracks",
     toggle_follow_playhead: "Toggle timeline auto-scroll",
     toggle_markers_visible: "Toggle timeline markers",
@@ -1056,7 +1056,6 @@ const enUS = {
     focus_next_panel: "Focus next Panel",
     focus_previous_panel: "Focus previous Panel",
     toggle_maximize_panel: "Maximize / restore Panel",
-    restore_maximized_panel: "Restore maximized Panel",
     group_selected: "Group selected clips",
     ungroup_selected: "Ungroup",
     open_group: "Open group",
@@ -1123,7 +1122,6 @@ const enUS = {
     nudge_forward: "Nudge later",
     nudge_large_back: "Nudge earlier (large)",
     nudge_large_forward: "Nudge later (large)",
-    resync_audio_to_video: "Re-sync audio to video",
     seek_frame_back: "Step back one frame",
     seek_frame_forward: "Step forward one frame",
     seek_second_back: "Step back one second",
@@ -1135,7 +1133,7 @@ const enUS = {
     mark_in: "Mark in point",
     mark_out: "Mark out point",
     add_marker_at_playhead: "Add marker at playhead",
-    drag_new_tack: "Tack a range by dragging",
+    drag_new_tack: "New tack on the timeline",
     // The named flags on the marker lane, NOT the in/out range two lines up:
     // "mark" and "marker" share a root in English and name two different
     // objects here, so a translation must keep them apart.
@@ -1154,6 +1152,8 @@ const enUS = {
   // can name just one of the two things the key does, so the hint is where the
   // rule itself is stated.
   hints: {
+    drag_new_tack:
+      "Press it, then click the timeline to tack one frame, or drag to tack a range. Esc cancels.",
     nudge_back:
       "Moves the selected keyframes one frame earlier; with no keyframes selected, slips the selected audio's sound one sample earlier inside its clip.",
     nudge_forward:
@@ -2697,23 +2697,16 @@ const enUS = {
     data_location_cleanup_deleting: "Deleting…",
   },
   keybindings: {
-    submit_tack: "Submit tack",
-    reply_tack: "Send reply",
-    finish_text: "Finish editing text",
-    pick_screen: "Pick from screen",
-    tackCompose: "Tack editor",
-    tackReply: "Reply editor",
-    inlineText: "Preview text",
-    picker: "Color picker",
     find_key: "Find by key",
     empty: "No matching shortcuts.",
     stop_recording: "Stop screen recording",
     system: "System-wide",
     application: "Application",
+    scope_all: "All",
+    scope_filter_label: "Filter shortcuts by scope",
     search: "Search actions or shortcuts",
     system_invalid: "Use a function key or a supported key with Ctrl, Command or Alt.",
     add: "+ Add",
-    no_binding: "(no binding)",
     remove_hint: "Remove this binding",
     reset: "Reset",
     reset_all: "Reset all",
@@ -2726,6 +2719,21 @@ const enUS = {
       "Already bound to {{action}} — unset it first.",
     reset_blocked:
       "Can't reset: {{chord}} is bound to {{action}}. Unset it first.",
+  },
+  shortcuts_sheet: {
+    title: "Keyboard Shortcuts",
+    customize: "Customize…",
+    modifiers_label: "Modifier keys",
+    no_modifier: "Base",
+    search: "Filter actions or keys",
+    keyboard_label: "Interactive keyboard map",
+    press_hint: "Press any key or click a keycap to inspect its commands. Hold modifiers to preview combinations.",
+    selected_key: "Showing commands for {{key}}",
+    clear_selection: "Clear",
+    legend_bound: "Bound",
+    unbound_combo: "No shortcut bound to this key combination.",
+    other_combos: "Other combinations on this key",
+    empty_layer: "No shortcuts bound with these modifiers.",
   },
   colorpick: {
     pick: "Pick color",
@@ -2741,7 +2749,7 @@ const enUS = {
     opacity: "Opacity",
     switch_input: "Switch input format ({{mode}})",
     hint_cancel: "Esc — cancel",
-    hint_screen: "{{keys}} — pick from screen",
+    hint_screen: "S — pick from screen",
     screen_hint: "Frozen screen · Click or Enter to pick · Arrow keys to adjust · Esc to cancel",
     error_unsupported: "Screen picking is unavailable on this desktop. You can still pick inside the editor.",
     error_permission: "Allow screen recording in system settings to pick outside the editor.",

@@ -1,7 +1,5 @@
 import {
-  forwardRef,
   useEffect,
-  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -84,10 +82,6 @@ export function clearLogConsoleHeightMemory(): void {
   sessionHeightBase = null;
 }
 
-export interface LogConsoleHandle {
-  focusSearch: () => void;
-}
-
 interface Props {
   onClose: () => void;
 }
@@ -104,10 +98,7 @@ async function clearLogs(): Promise<void> {
   }
 }
 
-export const LogConsole = forwardRef<LogConsoleHandle, Props>(function LogConsole(
-  { onClose },
-  ref,
-) {
+export function LogConsole({ onClose }: Props) {
   const { t } = useTranslation();
   const entries = useLogStore((s) => s.entries);
 
@@ -124,7 +115,6 @@ export const LogConsole = forwardRef<LogConsoleHandle, Props>(function LogConsol
   const [autoscroll, setAutoscroll] = useState(true);
   const [logsDir, setLogsDir] = useState<string | null>(null);
 
-  const searchRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -174,19 +164,6 @@ export const LogConsole = forwardRef<LogConsoleHandle, Props>(function LogConsol
     }
     event.preventDefault();
   };
-
-  // Expose `focusSearch` so the toggle-with-Ctrl+Shift+` shortcut can
-  // open the console and drop focus into the search box.
-  useImperativeHandle(
-    ref,
-    () => ({
-      focusSearch: () => {
-        searchRef.current?.focus();
-        searchRef.current?.select();
-      },
-    }),
-    [],
-  );
 
   // While the console is open the user is looking: the bar's unseen-error
   // count clears and stays clear, and a sticky error can roll forward.
@@ -419,7 +396,6 @@ export const LogConsole = forwardRef<LogConsoleHandle, Props>(function LogConsol
         </div>
 
         <AppInput
-          ref={searchRef}
           type="search"
           className="log-search"
           placeholder={t("log.search_placeholder")}
@@ -561,7 +537,7 @@ export const LogConsole = forwardRef<LogConsoleHandle, Props>(function LogConsol
       </div>
     </div>
   );
-});
+}
 
 function CategoryPill({ category }: { category: LogCategory }) {
   const { t } = useTranslation();

@@ -8,7 +8,6 @@ import {
   NUDGE_SAMPLE,
   formatSyncOffset,
   nudgedSource,
-  resyncedSource,
   slippableAudioLayers,
   syncOffsetSamples,
   type SlipLayer,
@@ -151,7 +150,6 @@ describe("derived link sync offset", () => {
     const a = nudged(audio("a", 31, 91, sample(96_000)), 5);
     const broll = video("v", 31, 91, sample(96_000), { media_id: "broll" });
     expect(syncOffsetSamples(a, [a, broll])).toBeNull();
-    expect(resyncedSource(a, [a, broll])).toBeNull();
   });
 
   it("is null when either member is retimed: source time 0 no longer lands at one instant", () => {
@@ -160,7 +158,6 @@ describe("derived link sync offset", () => {
     const timeMap = { kind: "speed", rate: 2 };
     expect(syncOffsetSamples(a, [a, withParams(v, { time_map: timeMap })])).toBeNull();
     expect(syncOffsetSamples(withParams(a, { time_map: timeMap }), [a, v])).toBeNull();
-    expect(resyncedSource(a, [a, withParams(v, { time_map: timeMap })])).toBeNull();
   });
 
   it("measures against the same-media visual member CLOSEST in time when a link holds several", () => {
@@ -173,21 +170,6 @@ describe("derived link sync offset", () => {
     const other = video("other", 31, 91, 0, { media_id: "broll" });
     expect(syncOffsetSamples(a, [a, far, near, other])).toBe(3);
     expect(syncOffsetSamples(a, [a, other, near, far])).toBe(3);
-  });
-
-  it("re-sync zeroes the offset under the same edges and window length, and no-ops when already synced", () => {
-    const v = video("v", 31, 91, sample(96_000));
-    const synced = audio("a", 31, 91, sample(96_000));
-    expect(resyncedSource(synced, [v, synced])).toBeNull();
-
-    for (const steps of [7, -7, NUDGE_MS * 3]) {
-      const slipped = nudged(synced, steps);
-      const back = resyncedSource(slipped, [v, slipped])!;
-      const resynced = withParams(slipped, back);
-      expect(syncOffsetSamples(resynced, [v, resynced]), `after ${steps}`).toBe(0);
-      expect(back.src_out_us - back.src_in_us).toBe(srcOut(slipped) - srcIn(slipped));
-      expect(back.src_in_us).toBe(srcIn(v));
-    }
   });
 });
 

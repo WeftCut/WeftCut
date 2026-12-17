@@ -44,7 +44,7 @@ export function createKeybindingsStore(deps: { fs: KeybindingsFs; path: string; 
     if (body.trim() === '') return { overrides: {} }
     try {
       const parsed = JSON.parse(body) as { overrides?: KeybindingsMap }
-      return { overrides: checkedOverrides(parsed.overrides ?? {}, process.platform === "darwin", true) }
+      return { overrides: checkedOverrides(parsed.overrides ?? {}, process.platform === "darwin", "load") }
     } catch (e) {
       console.warn(`[keybindings] parse ${deps.path}:`, e); return { overrides: {} }
     }
@@ -97,7 +97,7 @@ export function createKeybindingsStore(deps: { fs: KeybindingsFs; path: string; 
       let parsed: { overrides?: KeybindingsMap }
       try { parsed = JSON.parse(body) as { overrides?: KeybindingsMap } }
       catch (e) { throw new Error(`[keybindings] importFrom: invalid JSON in ${src}: ${e}`) }
-      const file: KeybindingsFile = { overrides: checkedOverrides(parsed?.overrides, process.platform === "darwin") }
+      const file: KeybindingsFile = { overrides: checkedOverrides(parsed?.overrides, process.platform === "darwin", "import") }
       write(file)
       return file.overrides
     },

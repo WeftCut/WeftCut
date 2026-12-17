@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { ACTION_DEFS, type ActionId } from "./defs";
+import { ACTION_DEFS, MONITOR_ACTION_IDS, type ActionId } from "./defs";
 import {
-  isChord,
   isCompositionKey,
   isEditableTarget,
   isInTransientWidget,
   matchEvent,
   parseBinding,
+  typesNothing,
   type ParsedBinding,
 } from "./match";
 import { emit } from "../bridge/events";
@@ -44,19 +44,17 @@ function resolveEntries(overrides: OverrideMap): ResolvedEntry[] {
   const out: ResolvedEntry[] = [];
   for (const id of Object.keys(ACTION_DEFS) as ActionId[]) {
     const def = ACTION_DEFS[id];
-    if (def.system || def.widget) continue;
+    if (def.system) continue;
     const keys = overrides[id] ?? def.defaultKeys;
     for (const k of keys) {
       try {
         const parsed = parseBinding(k);
-        const chord = isChord(parsed);
         out.push({
           id,
           parsed,
           chord: k,
-          // Default: chords fire while editing, bare keys don't. The
-          // per-action override (rare) wins when present.
-          fireWhenEditing: def.fireWhenEditing ?? chord,
+          // The per-action override wins when present.
+          fireWhenEditing: def.fireWhenEditing ?? typesNothing(parsed),
           repeatable: def.repeatable ?? false,
           captureGlobal: def.captureGlobal ?? false,
           scope: def.scope ?? null,
@@ -75,6 +73,8 @@ function resolveEntries(overrides: OverrideMap): ResolvedEntry[] {
 interface UseShortcutsOptions {
   handlers?: HandlerMap;
   receive?: boolean;
+  /// Run as the Performance Monitor's dispatcher: send `MONITOR_ACTION_IDS` to
+  /// the editor window and leave every other key alone.
   forward?: boolean;
   lookup?: (id: ActionId) => Handler | undefined;
   /// Per-user remappings, loaded from the backend. Missing entries fall
@@ -134,7 +134,7 @@ export function useShortcuts({
     const dispose = receive ? window.api?.on?.("shortcuts:run", (payload) => {
       if (disabledRef.current || appActionsSuspended()) return;
       const { id, chord } = payload as { id: ActionId; chord: string };
-      if (!entries.some(entry => entry.id === id && !entry.scope && entry.chord === chord)) return;
+      if (!entries.some(entry => entry.id === id && MONITOR_ACTION_IDS.has(id) && entry.chord === chord)) return;
       const fn = handler(id);
       if (fn) runWithLogging(id, fn);
     }) : undefined;
@@ -162,6 +162,7 @@ export function useShortcuts({
       const inWidget = isInTransientWidget(e.target);
       const region = activeRegion();
       for (const entry of candidates) {
+        if (forward && !MONITOR_ACTION_IDS.has(entry.id)) continue;
         if (entry.scope && (region === null || !entry.scope.includes(region))) continue;
         if (!matchEvent(entry.parsed, e)) continue;
         // Yield to the focused context: text editors (unless the action opts
@@ -169,7 +170,6 @@ export function useShortcuts({
         // key. Returning without `preventDefault` lets the widget handle it.
         if (editing && !entry.fireWhenEditing) return;
         if (inWidget) return;
-        if (forward && entry.scope) return;
         const fn = forward ? undefined : handler(entry.id);
         if (!forward && !fn) return;
         e.preventDefault();
@@ -190,9 +190,12 @@ export function useShortcuts({
     const onKeyCapture = (e: KeyboardEvent) => {
       // LANDMINE: AppKit can omit the main keyup while Command is down.
       if (!e.repeat) consumedCodes.delete(codeOf(e));
-      dispatch(e, captureEntries);
+      // Capture beats a focused button, never a text field: the field answers
+      // its own keys first (Ctrl+Enter sends a reply), whatever they are bound to.
+      if (!isEditableTarget(e.target)) dispatch(e, captureEntries);
     };
-    const onKey = (e: KeyboardEvent) => dispatch(e, bubbleEntries);
+    const onKey = (e: KeyboardEvent) =>
+      dispatch(e, isEditableTarget(e.target) ? entries : bubbleEntries);
     const onKeyUpCapture = (e: KeyboardEvent) => {
       if (consumedCodes.delete(codeOf(e))) {
         e.preventDefault();

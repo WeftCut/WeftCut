@@ -430,7 +430,7 @@ describe("ViewMenu registry dispatch", () => {
   it("disables a row whose command is disabled, and does not run it", async () => {
     const run = vi.fn();
     provide([
-      { id: "enterAgentMode", labelKey: "view.enter_agent_mode", enabled: () => false, run },
+      { id: "toggleAgentMode", labelKey: "view.enter_agent_mode", enabled: () => false, run },
     ]);
     renderMenu();
     openView();

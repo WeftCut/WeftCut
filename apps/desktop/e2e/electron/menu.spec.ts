@@ -160,7 +160,7 @@ test.describe('macOS application menu', () => {
     // which lands back on the startup screen.
     await app.evaluate(({ Menu }, label) => {
       const file = Menu.getApplicationMenu()!.items.find((i) => i.label === label)!
-      file.submenu!.items.find((i) => i.accelerator === 'CommandOrControl+W')!.click()
+      file.submenu!.items.find((i) => i.accelerator === 'CommandOrControl+W')!.click({ triggeredByAccelerator: false })
     }, fileLabel)
     await page.waitForSelector('.startup-titlebar')
 

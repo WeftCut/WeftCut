@@ -8,6 +8,7 @@ import { DiagnosticReport } from "./DiagnosticReport";
 import { UpdateDialog } from "./UpdateDialog";
 import { releaseHistory } from "../releaseNotes/releaseNotes";
 import { ReleaseNotesDialog } from "../releaseNotes/ReleaseNotesDialog";
+import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog";
 
 /// The Help menu — the in-app update check (UpdateDialog), issue reporting
 /// (diagnostic export + a GitHub draft), this version's release notes and the
@@ -19,6 +20,7 @@ export function HelpMenu() {
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   // The renderer bundle has no package.json access: the version identity comes
   // from main, once, for About and What's New alike.
   const [versions, setVersions] = useState<AppVersions | null>(null);
@@ -35,6 +37,11 @@ export function HelpMenu() {
   return (
     <>
       <Menu label={t("menu.help")}>
+        <MenuItem
+          label={t("help.keyboard_shortcuts")}
+          onSelect={() => setShortcutsOpen(true)}
+        />
+        <MenuSeparator />
         <MenuItem
           label={t("help.check_updates")}
           onSelect={() => setUpdatesOpen(true)}
@@ -60,6 +67,7 @@ export function HelpMenu() {
         <ReleaseNotesDialog notes={notes} onClose={() => setNotesOpen(false)} />
       )}
       {reportOpen && <DiagnosticReport onClose={() => setReportOpen(false)} />}
+      {shortcutsOpen && <KeyboardShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
     </>
   );
 }

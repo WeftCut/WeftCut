@@ -144,34 +144,32 @@ describe('keybindings store', () => {
 
 describe('shortcut ownership', () => {
   it('allows reuse only between disjoint panel sets, including reset and import', () => {
-    const s = store({ '/import': JSON.stringify({ overrides: { previewZoomIn: ['F3'], toggleLinkSelected: ['F3'] } }) })
+    const s = store({ '/import': JSON.stringify({ overrides: { togglePreviewSnap: ['F3'], toggleTailSnap: ['F3'] } }) })
     s.importFrom('/import')
     const original = s.get()
     for (const id of ['previewZoomOut', 'selectAll', 'editCrop', 'save', 'stopScreenRecording']) {
       expect(() => s.set(id, ['F3'])).toThrow(/conflicts/)
       expect(s.get()).toEqual(original)
     }
-    s.set('previewZoomIn', ['Mod+A'])
-    s.set('selectAll', [])
-    s.set('selectAll', ['Mod+A'])
-    expect(s.get().selectAll).toEqual(['Mod+A'])
+    s.set('togglePreviewSnap', ['Alt+ArrowLeft'])
+    s.set('nudgeBack', [])
+    s.set('nudgeBack', ['Alt+ArrowLeft'])
+    expect(s.get().nudgeBack).toEqual(['Alt+ArrowLeft'])
   })
 
   it.each([
-    { save: ['Mod+A'] },
-    { toggleLinkSelected: ['Mod+Alt+R'] },
-    { stopScreenRecording: ['Mod+S'] },
+    { save: ['Mod+A'], selectAll: ['Mod+A'] },
+    { toggleLinkSelected: ['Mod+Alt+R'], stopScreenRecording: ['Mod+Alt+R'] },
     { stopScreenRecording: ['R'] },
-    { save: ['Mod+K', 'Mod+S'] },
     { save: ['F3', 'F3'] },
     { save: ['Ctrl+S', 'Control+s'] },
-    { save: ['Mod+Backquote'] },
+    { save: ['Mod+Backquote'], toggleLog: ['Mod+`'] },
     { save: ['Mod+'] },
     { save: ['F3', 12] },
     { save: 'F3' },
     null,
     [],
-  ])('rejects malformed or conflicting imports atomically, %j', overrides => {
+  ])('rejects malformed or self-conflicting imports atomically, %j', overrides => {
     const s = store({ '/import': JSON.stringify({ overrides }) })
     s.set('undo', ['F3'])
     expect(() => s.importFrom('/import')).toThrow()
@@ -185,5 +183,17 @@ describe('shortcut ownership', () => {
     expect(files.get(PATH)).toBe(original)
     s.resetAll()
     expect(s.get()).toEqual({})
+  })
+
+  it('replaces the whole configuration on import: the file wins over defaults it does not mention', () => {
+    const { store: s, fs } = storeWithFs({
+      '/import': JSON.stringify({ overrides: { save: ['Mod+0', 'Mod+A'], toggleLinkSelected: ['Mod+Alt+R'] } }),
+    })
+    s.set('undo', ['F3'])
+    const imported = { save: ['Mod+0', 'Mod+A'], toggleLinkSelected: ['Mod+Alt+R'], zoomTimelineFit: [], selectAll: [], stopScreenRecording: [] }
+    expect(s.importFrom('/import')).toEqual(imported)
+    expect(createKeybindingsStore({ fs, path: PATH, dir: DIR }).get()).toEqual(imported)
+    s.set('redo', ['F5'])
+    expect(s.get()).toEqual({ ...imported, redo: ['F5'] })
   })
 })

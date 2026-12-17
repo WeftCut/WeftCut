@@ -17,6 +17,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useShortcuts } from "../shortcuts/useShortcuts";
+import { useEscapeRestoresPanel } from "../workspace/useEscapeRestoresPanel";
 import "../i18n"; // initialize i18next so t(key) resolves in chrome
 import type {
   AnimTrack,
@@ -821,7 +822,7 @@ describe("Timeline seek/selection coupling", () => {
       settings: { ...s.settings, tail_snap_enabled: false },
     }));
     const restore = vi.fn();
-    renderHook(() => useShortcuts({ handlers: { restoreMaximizedPanel: restore } }));
+    renderHook(() => useEscapeRestoresPanel(true, restore));
     const { getByText } = renderTimeline({ selectedLayerId: layer.id });
     const block = getByText("Clip A").closest(".timeline-layer") as HTMLElement;
     fireEvent.pointerDown(block, { button: 0, clientX: 80, clientY: 30 });
@@ -5369,7 +5370,6 @@ describe("Timeline command provider with two Panels open", () => {
     "nudgeForward",
     "nudgeLargeBack",
     "nudgeLargeForward",
-    "resyncAudioToVideo",
     "zoomTimelineIn",
     "zoomTimelineOut",
   ];
