@@ -21,8 +21,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const APP = path.resolve(HERE, '..', '..') // apps/desktop
 const DECODE = path.join(APP, 'native', 'decode')
 const DLL_DIR = path.join(APP, 'resources', 'ffmpeg-lgpl', 'win', 'bin')
-const PRORES = path.join(DECODE, 'tests', 'fixtures', 'tiny_prores.mov')
-const MPEG2 = path.join(DECODE, 'tests', 'fixtures', 'tiny_mpeg2.mpg')
+const PRORES = path.join(DECODE, '..', 'media', 'tests', 'fixtures', 'tiny_prores.mov')
+const MPEG2 = path.join(DECODE, '..', 'media', 'tests', 'fixtures', 'tiny_mpeg2.mpg')
 
 // Load the built addon the way main does. On Windows, dlopen resolves the
 // ffmpeg family via PATH, so prepend the co-located DLL dir first. On Linux the
