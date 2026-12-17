@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test'
+import { PNG } from 'pngjs'
+import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { launchApp, newProject, importAndPlaceMedia, invokeCmd, tmpDir } from './helpers/driver'
@@ -78,4 +80,62 @@ test('native Viewer presents the audio transport, seeks and yields to Pixi', asy
     await invokeCmd(page, 'project_close')
     await expect.poll(sessions).toBe(0)
   } finally { await app.close() }
+})
+
+test('native and Pixi agree on every pixel of a keyframed Group across its cut', async () => {
+  const mode = process.env.WEFTCUT_NATIVE_VIDEO ?? ''
+  test.skip(!['viewer', 'copy'].includes(mode), 'Requires an opt-in native-video release worker')
+  test.slow()
+  const times = Array.from({ length: 60 }, (_, i) => Math.round(i * 1_000_000 / 30))
+  times.push(500_000)
+  const frames = async (backend: string) => {
+    const { page, app } = await launchApp({ env: { WEFTCUT_NATIVE_VIDEO: backend } })
+    try {
+      const canvas = { width: 320, height: 240, fpsNum: 30, fpsDen: 1 }
+      await newProject(page, { parentFolder: tmpDir('weftcut-group-'), name: 'Group', canvas })
+      const layers = []
+      for (const [index, color] of [{ r: 255, g: 0, b: 0, a: 255 }, { r: 0, g: 255, b: 0, a: 255 }].entries()) {
+        layers.push(await invokeCmd<string>(page, 'add_color_layer', {
+          color, tStartUs: index * 1_000_000, durationUs: 1_000_000,
+        }))
+      }
+      const group = await invokeCmd<{ layer_id: string }>(page, 'groups_create', { layerIds: layers })
+      await invokeCmd(page, 'update_layer_param_track', {
+        layerId: group.layer_id, paramKey: 'opacity', track: {
+          mode: 'Keyframed', extrapolate: { before: 'Hold', after: 'Hold' },
+          value: [0, 1].map(value => ({
+            id: randomUUID(), value, t_us: value * 2_000_000, continuity: 'Broken',
+            in: { x: 2 / 3, y: 2 / 3, mode: 'Free' }, out: { x: 1 / 3, y: 1 / 3, mode: 'Free' },
+            segment: { kind: 'Linear' },
+          })),
+        },
+      })
+      const result: Buffer[] = []
+      for (const t of times) {
+        await page.evaluate(us => window.__weftcutTest!.transportSeekUs(us), t)
+        await expect.poll(() => page.evaluate(native => {
+          const probe = window.__weftcutTest!.previewResourceProbe()
+          return native ? probe?.nativePositionUs : probe?.positionUs
+        }, !!backend)).toBe(t)
+        await expect.poll(async () => {
+          const px = await page.evaluate(() => window.__weftcutTest!.weftcutSampleComposite(160, 120))
+          if (t === 0) return px.a === 0
+          return px.a !== result.at(-1)?.[3] && (t < 1_000_000 ? px.r > px.g : px.g > px.r)
+        }).toBe(true)
+        const frame = await page.evaluate(() => window.__weftcutTest!.capturePreviewFrame())
+        expect(frame.positionUs).toBe(t)
+        if (backend) expect(await page.evaluate(() => window.__weftcutTest!.previewResourceProbe()?.nativePositionUs)).toBe(t)
+        result.push(PNG.sync.read(Buffer.from(frame.pngBase64, 'base64')).data)
+      }
+      expect(result.at(-1)!.equals(result[times.indexOf(500_000)]!)).toBe(true)
+      for (let i = 1; i < times.length - 1; i++)
+        expect(result[i]![3]).toBeGreaterThan(result[i - 1]![3]!)
+      return result
+    } finally { await app.close() }
+  }
+  const reference = await frames('')
+  const actual = await frames(mode)
+  for (const [index, pixels] of actual.entries()) {
+    expect(pixels.equals(reference[index]!), `frame ${index} at ${times[index]} µs`).toBe(true)
+  }
 })

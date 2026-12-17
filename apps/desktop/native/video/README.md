@@ -6,6 +6,23 @@ worker owns decoding, scheduling and wgpu composition. Only the decode
 component links FFmpeg. The snapshot planner builds on its own, with no
 GPU or Electron dependencies.
 
+## Ownership and dependency boundaries
+
+| Location under `apps/desktop` | Responsibility |
+| --- | --- |
+| `native/playback` | Generic `Session<T>`, clock, frame grid, cancellation and delivery leases. Its only runtime dependency is `weftcut-eval`. |
+| `native/video` | Compile the desktop project into a timed scene, evaluate it at a root timestamp and optionally draw with wgpu. The project adapter reads the desktop schema. Scene evaluation does not need FFmpeg, wgpu or a window. |
+| `native/decode/src/video` | Own FFmpeg cursors, input uploads, the device and the renderer returning a borrowed `Picture`. |
+| `native/decode/src/bin` | Run inspection or the private Viewer protocol and connect the producer to the selected output. |
+| `src/main/playback` | Project the actor snapshot, resolve trusted paths and proxies, and reserve shared resources. |
+| Preload and renderer | Supply transport observations, consume the result and present it in the Viewer. |
+
+The scheduler and scene planner build separately. Moving the entire producer
+out of the desktop tree still requires a project adapter and a decoder host.
+The current media pool, worker protocol and resource governor belong to the
+desktop integration. Consumers can render without Electron using the example
+below. A public frame delivery API remains open.
+
 ## Choose a desktop preview mode
 
 | `WEFTCUT_NATIVE_VIDEO` | Windows | macOS and Linux |
@@ -22,7 +39,7 @@ The Electron Viewer owns the output slot and chooses how to consume it.
 It can read back packed pixels or copy into a compatible Windows shared
 texture. Inspection can skip both. These choices are private to the host.
 
-The input must have even dimensions. The compositor needs a compatible
+Decoded NV12 video must have even dimensions. The compositor needs a compatible
 wgpu adapter (Metal, Vulkan or DX12). Software Vulkan can be useful for
 headless tests but may miss playback deadlines.
 
@@ -62,11 +79,37 @@ Leave this variable unset to test software decode on any GPU vendor.
    unfinished decode. Cancel on a discontinuity and retain the grant until
    the job drops. A denied loan leaves ordinary rendering available.
 
-This path covers static, normal-blend, unit-speed 8-bit SDR video in a
-BT.709 composition. Empty intervals clear to transparent. Opacity is
-floored to an 8-bit value for Pixi parity. Revisit that quantization when
-switching the reference renderer. Unsupported visible layers, effects,
-transitions and HDR reject the snapshot. The host must retain its fallback.
+## Scene and timing
+
+The root and its reachable Groups use BT.709. Supported inputs are 8-bit
+SDR video, static PNG and JPEG overlays, animated Color layers and nested
+Groups. Disabled tracks and audio do not enter the picture. Empty intervals
+clear to transparent. Text, Motif, effects, animated images, HDR and unsupported
+time maps require fallback. Still images open only after admission and must
+match their declared dimensions.
+
+Layer-local tracks use the shared evaluator for keyframes, tangents,
+extrapolation, XY motion and distance along a path. Transform, flip, crop,
+opacity and fades apply before composition. Sprite opacity is floored to
+an 8-bit value. The producer can evaluate Normal, Multiply, Screen, Overlay,
+Darken, Lighten, Add and Difference. The desktop editor currently authors
+Normal. The native tests check the additional modes against reference colors.
+
+Each Group instance has a separate placement path. Rational source phases
+and positive affine rates compose through nested placements. Source selection
+floors to integer microseconds only at the decoder boundary. The scheduler
+accepts `Session::observe_direction` for reverse traversal. The private
+worker accepts `reverse` on a clock sample and suppresses forward cut
+preparation while moving backward. Desktop audio and transport still play
+forward. Negative clip rates, frame synthesis and reverse audio are outside
+this interface.
+
+A frame plan lists child passes before their parent. Crossfade, Wipe and
+Slide capture their two participants, then composite the result at the
+first participant in paint order. Disjoint transition windows reuse a pair
+of targets. The first transition claiming a layer wins. The host reserves
+intermediate surfaces, images and blend scratch before rendering. A scene
+with no video requires zero decoder slots.
 
 ## Check decoded pixels on Windows, macOS and Linux
 
@@ -99,13 +142,14 @@ on every eligible adapter. An unavailable requested decoder fails the run.
 
 The production renderer test also compares selected PTS and pixels from
 the software copy path with the configured decoder, or the shared path on
-Windows. Run the multi-track copy test separately to exercise cancellation,
-preparation, track order, reverse seeks and admission without D3D11.
+Windows. The integration tests also cover cancellation, preparation,
+track order, retimed crop, backward seeks, still images, blending and
+transition pixels with no video cursors.
 
 ```sh
 cargo test --locked --manifest-path native/decode/Cargo.toml \
-  --features test-noop,native-video --test native_video copy_playback -- \
-  --ignored --nocapture --test-threads=1
+  --features test-noop,native-video --test native_video -- \
+  --include-ignored --nocapture --test-threads=1
 ```
 
 ## Replay a local project
@@ -127,6 +171,15 @@ Timing includes decoding, import, composition and GPU completion. It
 excludes renderer startup, CPU readback, host transfer and display. The
 example grants two workers and two cursors. It runs independently of the
 desktop resource governor.
+
+To compare producer costs, use the same media, snapshot and timestamp
+sequence for both backends in release mode. Pass `-` for the output and
+check all source PTS against the integer stream time base. Report warmup
+separately. For example, sample a short-GOP 1080p60 H.264 clip with animated
+opacity for seven seconds, excluding the first second from the distribution.
+Report the median, 95th percentile and missed frame budgets. Measure Viewer
+cadence separately with presentation timestamps and check that native
+ownership persisted through the entire sample. A fallback measures Pixi.
 
 ## Build the worker and inspect the live editor
 
@@ -237,3 +290,6 @@ with `npx electron-vite build` and run
 `npx playwright test e2e/electron/native-viewer.spec.ts` from
 `apps/desktop` with FFmpeg and libx264 on PATH. It checks the canvas,
 editing and undo, decoder handoff, seeks, pause, fallback and teardown.
+The Group test launches both Pixi and the selected native mode. It compares
+the entire captured RGBA buffer on every frame of a two-second keyframed
+sequence, including its cut, and after a backward seek.
