@@ -62,7 +62,7 @@ libc = "0.2"
 [features]
 native-video = [
   "dep:serde_json", "dep:weftcut-video", "dep:weftcut-playback", "dep:pollster",
-  "windows/Win32_Graphics_Direct3D11on12", "windows/Win32_Graphics_Direct3D12",
+  "windows/Win32_System_Threading", "windows/Win32_Graphics_Direct3D11on12", "windows/Win32_Graphics_Direct3D12",
 ]
 # test-noop: NAPI-RS's Cargo-test mode (TEST-ONLY, never in napi:build:decode).
 # It stubs the runtime napi_* symbols so decode's #[napi] exports don't leave

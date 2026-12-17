@@ -18,7 +18,7 @@ use windows::{
     Win32::Graphics::{
         Direct3D11::*,
         Direct3D11on12::*,
-        Direct3D12::D3D12_RESOURCE_STATE_COPY_DEST,
+        Direct3D12::{D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE},
         Dxgi::{
             Common::{DXGI_FORMAT_NV12, DXGI_FORMAT_R8G8B8A8_UNORM},
             IDXGIDevice, IDXGIKeyedMutex,
@@ -126,9 +126,16 @@ pub(super) fn matching_device(luid: &str) -> Result<(Device, Queue)> {
     Err("no matching DX12 adapter".into())
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Direction {
+    Import,
+    Publish,
+}
+
 // Both ends stay bound to the same textures for the lifetime of the stream.
 pub(super) struct SlotCopy {
     frame: wgpu::Texture,
+    direction: Direction,
     local: ID3D11Resource,
     imported: ID3D11Texture2D,
     mutex: IDXGIKeyedMutex,
@@ -144,7 +151,10 @@ impl SlotCopy {
             std::iter::once(wgpu::TextureTransition {
                 texture: &self.frame,
                 selector: None,
-                state: wgpu::TextureUses::COPY_DST,
+                state: match self.direction {
+                    Direction::Publish => wgpu::TextureUses::COPY_SRC,
+                    Direction::Import => wgpu::TextureUses::COPY_DST,
+                },
             }),
         );
         queue
@@ -157,7 +167,10 @@ impl SlotCopy {
             let guard = KeyedMutexGuard::acquire(&self.mutex, 0, 2000)?;
             let resources = [Some(self.local.clone())];
             self.on12.AcquireWrappedResources(&resources);
-            self.context.CopyResource(&self.local, &self.imported);
+            match self.direction {
+                Direction::Publish => self.context.CopyResource(&self.imported, &self.local),
+                Direction::Import => self.context.CopyResource(&self.local, &self.imported),
+            }
             self.on12.ReleaseWrappedResources(&resources);
             self.context.Flush();
             guard.release()?;
@@ -206,14 +219,25 @@ impl Bridge {
         &self,
         frame: &wgpu::Texture,
         handle: windows::Win32::Foundation::HANDLE,
+        direction: Direction,
     ) -> Result<SlotCopy> {
-        let state = D3D12_RESOURCE_STATE_COPY_DEST;
+        let state = match direction {
+            Direction::Publish => D3D12_RESOURCE_STATE_COPY_SOURCE,
+            Direction::Import => D3D12_RESOURCE_STATE_COPY_DEST,
+        };
 
         // SAFETY: The wrapper preserves the explicit wgpu state on the same
         // queue. The keyed mutex orders access by the other D3D11 device.
         unsafe {
             let texture = frame.as_hal::<Dx12>().ok_or("expected DX12 texture")?;
             let imported: ID3D11Texture2D = self.device.OpenSharedResource1(handle)?;
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            imported.GetDesc(&mut desc);
+            if (desc.Width, desc.Height, desc.Format)
+                != (frame.width(), frame.height(), DXGI_FORMAT_R8G8B8A8_UNORM)
+            {
+                return Err("shared texture does not match the picture".into());
+            }
             let mutex: IDXGIKeyedMutex = imported.cast()?;
             let on12 = self.on12.clone();
             let context = self.context.clone();
@@ -229,6 +253,7 @@ impl Bridge {
 
             Ok(SlotCopy {
                 frame: frame.clone(),
+                direction,
                 local,
                 imported,
                 mutex,

@@ -7,7 +7,7 @@ mod pool;
 mod prepare;
 pub use prepare::Preparation;
 
-use interop::{Bridge, SlotCopy};
+use interop::{Bridge, Direction, SlotCopy};
 use pool::{Pool, Surface};
 use std::{os::windows::io::AsRawHandle, sync::Arc};
 use weftcut_playback::Request;
@@ -39,6 +39,7 @@ struct Binding {
 pub struct Renderer<'a> {
     snapshot: Arc<Snapshot>,
     bindings: Vec<Option<Binding>>,
+    output: Option<SlotCopy>,
     bridge: Bridge,
     gpu: Compositor,
     luid: String,
@@ -96,6 +97,7 @@ impl<'a> Renderer<'a> {
         let mut renderer = Self {
             snapshot,
             bindings: (0..count).map(|_| None).collect(),
+            output: None,
             bridge,
             gpu,
             luid: initial.luid.clone(),
@@ -106,15 +108,47 @@ impl<'a> Renderer<'a> {
         Ok(renderer)
     }
 
+    /// Bind the single externally budgeted Viewer slot. The host owns its
+    /// read lease and must prove completion before the next publication.
+    pub fn attach_output(
+        &mut self,
+        handle: std::os::windows::io::BorrowedHandle<'_>,
+    ) -> Result<()> {
+        self.output = Some(self.bridge.bind(
+            self.gpu.texture(),
+            HANDLE(handle.as_raw_handle()),
+            Direction::Publish,
+        )?);
+        Ok(())
+    }
+
+    pub fn publish(&self) -> Result<()> {
+        let device = self.gpu.device();
+        let queue = self.gpu.queue();
+        self.output
+            .as_ref()
+            .ok_or("no viewer slot")?
+            .copy(device, queue)?;
+        // Fence the On12 flush on the same queue before notifying Chromium.
+        let index = queue.submit([]).ok_or("publication fence failed")?;
+        device.poll(wgpu::PollType::Wait {
+            submission_index: Some(index),
+            timeout: Some(std::time::Duration::from_secs(10)),
+        })?;
+        Ok(())
+    }
+
     fn bind(&mut self, index: usize, surface: Surface) -> Result<()> {
         if surface.luid != self.luid {
             return Err("decoder adapter mismatch".into());
         }
         let clip = &self.snapshot.clips()[index];
         let input = self.gpu.input(clip.source.width, clip.source.height)?;
-        let copy = self
-            .bridge
-            .bind(&input, HANDLE(surface.handle.as_raw_handle()))?;
+        let copy = self.bridge.bind(
+            &input,
+            HANDLE(surface.handle.as_raw_handle()),
+            Direction::Import,
+        )?;
         self.bindings[clip.slot] = Some(Binding {
             index,
             imported_pts: None,
