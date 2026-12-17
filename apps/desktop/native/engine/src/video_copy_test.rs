@@ -1,5 +1,6 @@
 //! Compare the portable frame copy and native texture import against CPU pixels.
 
+use crate::video::{Backend, Budget, OutputFormat, Renderer};
 use serde_json::{json, Value};
 use std::{path::Path, sync::Arc};
 use weftcut_color::Conversion;
@@ -43,9 +44,13 @@ fn rgba(frame: &SwFrame, conversion: &Conversion) -> Vec<u8> {
     pixels
 }
 
-fn check_pixels(actual: &[u8], expected: &[u8], position_us: i64) {
+fn check_pixels(actual: &[u8], expected: &[u8], tolerance: u8, position_us: i64) {
     assert_eq!(actual.len(), expected.len());
-    if let Some(i) = actual.iter().zip(expected).position(|(a, b)| a != b) {
+    if let Some(i) = actual
+        .iter()
+        .zip(expected)
+        .position(|(a, b)| a.abs_diff(*b) > tolerance)
+    {
         let offset = i / 4 * 4;
         panic!(
             "at {position_us} us, pixel {} is {:?}, expected {:?}",
@@ -82,7 +87,7 @@ fn check_frames(gpu: &mut Compositor, snapshot: &Arc<Snapshot>, accel: DecodeAcc
         let Some((_, _, source_us)) = snapshot.active(t).next() else {
             assert_eq!(t, 1_000_000);
             gpu.draw(snapshot, t, |_| None)?;
-            check_pixels(&gpu.read_rgba()?, &vec![0; first.len()], t);
+            check_pixels(&gpu.read_rgba()?, &vec![0; first.len()], 0, t);
             continue;
         };
         let frame = if source_us == 0 {
@@ -109,15 +114,88 @@ fn check_frames(gpu: &mut Compositor, snapshot: &Arc<Snapshot>, accel: DecodeAcc
             input.size(),
         );
         gpu.draw(snapshot, t, |_| Some(&input))?;
-        let expected = if t == 500_000 {
-            pixels
-                .iter()
-                .map(|&v| ((u16::from(v) * 127 + 127) / 255) as u8)
-                .collect()
+        if t == 500_000 {
+            // Half of an odd value lies between two code values.
+            let half: Vec<_> = pixels.iter().map(|v| v.div_ceil(2)).collect();
+            check_pixels(&gpu.read_rgba()?, &half, 1, t);
         } else {
-            pixels
-        };
-        check_pixels(&gpu.read_rgba()?, &expected, t);
+            check_pixels(&gpu.read_rgba()?, &pixels, 0, t);
+        }
+    }
+    Ok(())
+}
+
+// Neither leaves a decoded value on an eight-bit code.
+const RAMP_OPACITY: f64 = 0.3;
+const COVER_ALPHA: u8 = 51;
+
+fn grouped_ramp_snapshot() -> Arc<Snapshot> {
+    let mut project: Value =
+        serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
+    let original = project["compositions"]["timeline"].clone();
+    project["compositions"]["inner"] = original.clone();
+    project["compositions"]["inner"]["tracks"][0]["layers"][0]["params"]["opacity"]["value"] =
+        json!(RAMP_OPACITY);
+    let root = &mut project["compositions"]["timeline"];
+    let mut group = original["tracks"][0]["layers"][0].clone();
+    group["id"] = json!("group");
+    group["params"]["kind"] = json!("CompositionRef");
+    group["params"]["composition"] = json!("inner");
+    root["tracks"] = json!([
+        {"enabled":true,"layers":[group]},
+        {"enabled":true,"layers":[{
+            "enabled":true,"id":"cover","t_start_us":0,"t_end_us":2_000_000,
+            "params":{"kind":"Color","width":320,"height":240,
+            "color":{"mode":"Static","value":{"r":255,"g":255,"b":255,"a":COVER_ALPHA}}}
+        }]}
+    ]);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4");
+    Arc::new(Snapshot::from_project(&project, |_| Ok(path.clone())).unwrap())
+}
+
+/// Finite values only, which is all a picture holds.
+fn half_to_f64(bits: u16) -> f64 {
+    let sign = if bits >> 15 == 0 { 1. } else { -1. };
+    let fraction = f64::from(bits & 0x3ff) / 1024.;
+    match i32::from(bits >> 10 & 0x1f) {
+        0 => sign * fraction * 2f64.powi(-14),
+        exponent => sign * (1. + fraction) * 2f64.powi(exponent - 15),
+    }
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn composition_through_a_group_rounds_only_at_the_output() -> Result<()> {
+    let snapshot = grouped_ramp_snapshot();
+    let source = &snapshot.clips()[0].source;
+    let (mut decoder, conversion) = open(source, DecodeAccel::Software)?;
+    let frame = decoder.next_frame()?.ok_or("no decoded frame")?;
+    let mut budget = Budget {
+        workers: 1,
+        decoders: 1,
+        pixels: u64::from(source.width) * u64::from(source.height),
+        texture_bytes: snapshot.demand().texture_bytes,
+    };
+    let mut renderer = Renderer::open(
+        snapshot.clone(),
+        &mut budget,
+        None,
+        Backend::Copy(DecodeAccel::Software),
+        OutputFormat::Working,
+    )?;
+    let session = Session::new(snapshot.clone(), snapshot.grid());
+    let picture = renderer
+        .render(&session.inspect(0), || false)?
+        .ok_or("cancelled")?;
+    let working = picture.read_working()?;
+    let decoded = rgba(&frame, &conversion);
+    assert_eq!(working.len(), decoded.len());
+    let cover = f64::from(COVER_ALPHA) / 255.;
+    for (i, (&actual, &below)) in working.iter().zip(&decoded).enumerate() {
+        let expected = cover + f64::from(below) / 255. * RAMP_OPACITY * (1. - cover);
+        // Rounding to eight bits anywhere on the way costs up to 0.4 of a step.
+        let steps = (half_to_f64(actual) - expected).abs() * 255.;
+        assert!(steps < 0.25, "sample {i} is {steps} code values off");
     }
     Ok(())
 }
@@ -178,7 +256,7 @@ fn decoded_frames_survive_upload_composition_and_readback() -> Result<()> {
         }
         eprintln!("{:?} {:?} {}", info.backend, info.device_type, info.name);
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
-        let mut gpu = Compositor::new(device, queue, snapshot.size())?;
+        let mut gpu = Compositor::new(device, queue, snapshot.size(), OutputFormat::Rgba8)?;
         check_frames(&mut gpu, &snapshot, DecodeAccel::Software)?;
         #[cfg(target_os = "macos")]
         check_frames(&mut gpu, &snapshot, DecodeAccel::VideoToolbox)?;
@@ -195,7 +273,6 @@ fn decoded_frames_survive_upload_composition_and_readback() -> Result<()> {
 #[test]
 #[ignore = "requires a wgpu adapter and D3D11VA on Windows"]
 fn production_frames_match_the_software_reference() -> Result<()> {
-    use crate::video::{Backend, Budget, Renderer};
     let snapshot = snapshot();
     let session = Session::new(snapshot.clone(), snapshot.grid());
     let source = &snapshot.clips()[0].source;
@@ -206,11 +283,12 @@ fn production_frames_match_the_software_reference() -> Result<()> {
         pixels: u64::from(source.width) * u64::from(source.height),
         texture_bytes: snapshot.demand().texture_bytes,
     };
-    let mut renderer = Renderer::resume_with(
+    let mut renderer = Renderer::open(
         snapshot.clone(),
         &mut budget,
         None,
         Backend::Copy(DecodeAccel::Software),
+        OutputFormat::Rgba8,
     )?;
     let mut other_budget = Budget {
         workers: 1,
@@ -222,7 +300,13 @@ fn production_frames_match_the_software_reference() -> Result<()> {
     let backend = Backend::Shared;
     #[cfg(not(windows))]
     let backend = Backend::configured()?;
-    let mut other = Renderer::resume_with(snapshot.clone(), &mut other_budget, None, backend)?;
+    let mut other = Renderer::open(
+        snapshot.clone(),
+        &mut other_budget,
+        None,
+        backend,
+        OutputFormat::Rgba8,
+    )?;
     for t in [0, 33_333, 66_667, 100_000] {
         let frame = decoder.next_frame()?.ok_or("no decoded frame")?;
         let picture = renderer
@@ -230,18 +314,18 @@ fn production_frames_match_the_software_reference() -> Result<()> {
             .ok_or("cancelled")?;
         assert_eq!(picture.selections[0].pts_us, frame.pts_us);
         let expected = picture.read_rgba()?;
-        check_pixels(&expected, &rgba(&frame, &conversion), t);
+        check_pixels(&expected, &rgba(&frame, &conversion), 0, t);
         let second = other
             .render(&session.inspect(t), || false)?
             .ok_or("cancelled")?;
         assert_eq!(second.selections[0].pts_us, frame.pts_us);
-        check_pixels(&second.read_rgba()?, &expected, t);
+        check_pixels(&second.read_rgba()?, &expected, 0, t);
     }
     for t in [500_000, 1_000_000, 0] {
         let request = session.inspect(t);
         let expected = renderer.render(&request, || false)?.unwrap().read_rgba()?;
         let actual = other.render(&request, || false)?.unwrap().read_rgba()?;
-        check_pixels(&actual, &expected, t);
+        check_pixels(&actual, &expected, 0, t);
     }
     Ok(())
 }

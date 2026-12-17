@@ -3,7 +3,7 @@ use super::{
     scene::{Input, Layer, Resource, Scene, Size, Transition},
     schedule,
     timing::Clock,
-    Clip, Demand, Snapshot, Source,
+    Clip, Demand, Snapshot, Source, RGBA8_BYTES, WORKING_BYTES,
 };
 use serde_json::Value;
 use std::{ops::Range, path::PathBuf};
@@ -339,22 +339,23 @@ impl Snapshot {
         };
         let scene_bytes = resources
             .iter()
-            .try_fold(0u64, |total, r| {
-                total.checked_add(area(r.size()).checked_mul(
-                    if matches!(r, Resource::Image(..)) {
-                        8
-                    } else {
-                        4
-                    },
-                )?)
+            .try_fold(0u64, |total, resource| {
+                let resource_bytes = match resource {
+                    // The upload lives beside the still while it is converted.
+                    Resource::Image(..) => WORKING_BYTES + RGBA8_BYTES,
+                    Resource::Target(..) | Resource::White => WORKING_BYTES,
+                };
+                total.checked_add(area(resource.size()).checked_mul(resource_bytes)?)
             })
             .ok_or("scene size overflow")?;
+        let canvas_bytes = area(size)
+            .checked_mul(WORKING_BYTES + RGBA8_BYTES)
+            .ok_or("texture budget overflow")?;
         let texture_bytes = decoder_sizes
             .iter()
-            .try_fold(area(size), |total, &s| {
-                total.checked_add(area(s).checked_mul(2)?)
+            .try_fold(canvas_bytes, |total, &s| {
+                total.checked_add(area(s).checked_mul(RGBA8_BYTES * 2)?)
             })
-            .and_then(|n| n.checked_mul(4))
             .and_then(|n| n.checked_add(scene_bytes))
             .ok_or("texture budget overflow")?;
         Ok(Self {

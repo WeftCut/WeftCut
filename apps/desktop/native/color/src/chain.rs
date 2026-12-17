@@ -55,6 +55,22 @@ impl ColorDesc {
         bits: None,
         alpha: Alpha::Premultiplied,
     };
+
+    /// A decoded still or a colour the user picked.
+    pub const SRGB_STRAIGHT: ColorDesc = ColorDesc {
+        primaries: Primaries::Bt709,
+        transfer: Transfer::Srgb,
+        encoding: Encoding::Rgb,
+        full_range: true,
+        bits: Some(8),
+        alpha: Alpha::Straight,
+    };
+
+    /// The working picture rounded for an eight-bit surface.
+    pub const RGBA8_PREMULTIPLIED: ColorDesc = ColorDesc {
+        bits: Some(8),
+        ..ColorDesc::WORKING
+    };
 }
 
 /// No conversion exists between the two. The host keeps its own renderer for
@@ -213,10 +229,7 @@ fn to_working(from: ColorDesc) -> Option<Vec<Op>> {
 }
 
 fn from_working(to: ColorDesc) -> Option<Vec<Op>> {
-    let eight_bit = ColorDesc {
-        bits: Some(8),
-        ..ColorDesc::WORKING
-    };
+    let eight_bit = ColorDesc::RGBA8_PREMULTIPLIED;
     (to == eight_bit).then(|| vec![Op::Clamp, Op::Quantize { levels: 255.0 }])
 }
 

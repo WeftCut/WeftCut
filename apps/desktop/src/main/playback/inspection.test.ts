@@ -289,11 +289,11 @@ it('projects reachable Groups and invalidates a nested image replacement without
 })
 
 it('accounts for intermediate targets even with no video decoder and releases them on close', () => {
-  const plan = { type: 'plan' as const, width: 320, height: 240, inputs: [], sceneBytes: 320 * 240 * 4 }
+  const plan = { type: 'plan' as const, width: 320, height: 240, inputs: [], sceneBytes: 320 * 240 * 8 }
   const { grant, release } = reserveVideo(plan)
   try {
     expect(grant.decoders).toBe(0)
-    expect(grant.textureBytes).toBe(plan.width * plan.height * 4 + plan.sceneBytes)
+    expect(grant.textureBytes).toBe(plan.width * plan.height * (4 + 8) + plan.sceneBytes)
     expect(gpuBufferBudget.snapshot().used_bytes).toBe(grant.textureBytes)
   } finally { release() }
   expect(() => reserveVideo({ ...plan, sceneBytes: gpuBufferBudget.snapshot().limit_bytes })).toThrow(HW_BUDGET_EXCEEDED)

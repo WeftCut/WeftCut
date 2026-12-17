@@ -90,7 +90,7 @@ it.runIf(['1', 'copy', 'viewer'].includes(process.env.WEFTCUT_NATIVE_VIDEO ?? ''
       const edited = pictures.find(p => p.epoch === 2)!
       if (copy) {
         expect(edited.rgba?.pixels.byteLength).toBe(root.width * root.height * 4)
-        expect(edited.rgba?.pixels[3]).toBe(127)
+        expect(edited.rgba?.pixels[3]).toBe(128)
       } else expect(edited.rgba).toBeUndefined()
       sample(3, 333_333, true)
       await received(3, 500_000)

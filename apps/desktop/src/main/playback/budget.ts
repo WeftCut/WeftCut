@@ -12,6 +12,10 @@ export interface Plan {
   sceneBytes?: number
 }
 
+// Bytes per pixel; the same two constants as `native/video`.
+const RGBA8_BYTES = 4
+const WORKING_BYTES = 8
+
 export function sceneBytes(plan: Plan) {
   const bytes = plan.sceneBytes ?? 0
   if (!Number.isSafeInteger(bytes) || bytes < 0) throw Error('Invalid native scene size')
@@ -24,9 +28,14 @@ function reserveCursor(id: string, width: number, height: number, textures: numb
 }
 
 function area(width: number, height: number) {
-  if (![width, height, width * height * 4].every(n => Number.isSafeInteger(n) && n > 0))
+  if (![width, height, width * height * RGBA8_BYTES].every(n => Number.isSafeInteger(n) && n > 0))
     throw Error('Invalid native picture extent')
   return width * height
+}
+
+/** The handed-over picture and the working picture it is converted from. */
+export function outputTextureBytes(width: number, height: number) {
+  return area(width, height) * (RGBA8_BYTES + WORKING_BYTES)
 }
 
 /** Each input is the peak area assigned to one reusable decoder slot.
@@ -41,7 +50,7 @@ export function reserveVideo(plan: Plan) {
     }
   }
   try {
-    const outputBytes = area(plan.width, plan.height) * 4 + sceneBytes(plan)
+    const outputBytes = outputTextureBytes(plan.width, plan.height) + sceneBytes(plan)
     if (!Array.isArray(plan.inputs)) throw Error('Missing video inputs')
     let pixels = 0
     for (const [i, [width, height]] of plan.inputs.entries()) {
@@ -54,7 +63,7 @@ export function reserveVideo(plan: Plan) {
     releases.push(() => gpuBufferBudget.release(target))
     const decoders = plan.inputs.length
     const workers = Math.min(decoders, resourceAllocation().task_threads)
-    return { grant: { workers, decoders, pixels, textureBytes: outputBytes + pixels * 8 }, release }
+    return { grant: { workers, decoders, pixels, textureBytes: outputBytes + pixels * RGBA8_BYTES * 2 }, release }
   } catch (error) {
     release()
     throw error

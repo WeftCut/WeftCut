@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 use std::sync::Arc;
 use weftcut_playback::{Observation, Session, Step};
-use weftcut_video::Snapshot;
+use weftcut_video::{Snapshot, RGBA8_BYTES, WORKING_BYTES};
 
 fn project() -> Value {
     serde_json::from_str(include_str!("snapshot.json")).unwrap()
@@ -106,7 +106,7 @@ fn preview_resolution_affects_reservations_but_preserves_layer_geometry() {
     assert_eq!(preview.demand().decoder_sizes, [(160, 120)]);
     assert_eq!(
         preview.demand().texture_bytes,
-        (320 * 240 + 2 * 160 * 120) * 4
+        320 * 240 * (WORKING_BYTES + RGBA8_BYTES) + 2 * 160 * 120 * RGBA8_BYTES
     );
 }
 
@@ -197,7 +197,7 @@ fn transforms_use_layer_time_while_decoder_requests_use_fractional_source_time()
     assert_eq!(u.position[0], 20.);
     assert_eq!(u.extent[0], 480.);
     assert_eq!(u.rotation[1], 1.);
-    assert_eq!(u.alpha, 63. / 255.);
+    assert_eq!(u.alpha, 0.25);
     assert_eq!(&u.crop, &[0.25, 0., 0.75, 1.]);
     assert_eq!(s.passes(400_000)[0].draws[0].params.position[0], 20.);
 }
@@ -237,7 +237,7 @@ fn nested_clocks_preserve_fractional_phase_and_duplicate_instances_have_independ
     assert_ne!(selected[0].0, selected[1].0);
     assert_eq!(selected[0].1, 2);
     assert_eq!(selected[1].1, 200_002);
-    assert_eq!(s.demand().scene_bytes, 2 * 320 * 240 * 4);
+    assert_eq!(s.demand().scene_bytes, 2 * 320 * 240 * WORKING_BYTES);
     p["compositions"]["timeline"]["tracks"]
         .as_array_mut()
         .unwrap()
@@ -276,7 +276,10 @@ fn disjoint_transitions_share_capture_surfaces_and_the_first_pair_owns_its_layer
     ]);
     root["transitions"] = json!([cut("a", "b"), cut("c", "d")]);
     let s = plan(&p).unwrap();
-    assert_eq!(s.demand().scene_bytes, 2 * 320 * 240 * 4 + 4);
+    assert_eq!(
+        s.demand().scene_bytes,
+        2 * 320 * 240 * WORKING_BYTES + WORKING_BYTES
+    );
     for t in [0, 499_999, 500_000, 999_999] {
         let passes = s.passes(t);
         assert_eq!(passes.len(), 3);

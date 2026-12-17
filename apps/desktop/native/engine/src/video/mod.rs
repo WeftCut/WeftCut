@@ -23,7 +23,7 @@ use std::sync::Arc;
 use weftcut_playback::Request;
 use weftcut_video::{
     compositor::{wgpu, Compositor, Pipeline},
-    Snapshot,
+    Snapshot, RGBA8_BYTES,
 };
 #[cfg(windows)]
 use windows::Win32::Foundation::HANDLE;
@@ -41,6 +41,7 @@ pub struct Budget {
 }
 
 pub use weftcut_media::software::DecodeAccel;
+pub use weftcut_video::compositor::OutputFormat;
 
 #[derive(Clone)]
 pub enum Backend {
@@ -112,6 +113,7 @@ impl DecoderDevice {
         surface: Option<&Surface>,
         backend: &Backend,
         size: (u32, u32),
+        output: OutputFormat,
     ) -> Result<(Self, Compositor)> {
         match backend {
             Backend::Copy(_) => {
@@ -132,7 +134,7 @@ impl DecoderDevice {
                     if let Ok((device, queue)) =
                         pollster::block_on(adapter.request_device(&Default::default()))
                     {
-                        return Ok((Self::Copy, Compositor::new(device, queue, size)?));
+                        return Ok((Self::Copy, Compositor::new(device, queue, size, output)?));
                     }
                 }
                 Err("no compatible wgpu device".into())
@@ -147,7 +149,7 @@ impl DecoderDevice {
                 let bridge = Bridge::new(&device, &queue)?;
                 Ok((
                     Self::Shared { bridge, luid },
-                    Compositor::new(device, queue, size)?,
+                    Compositor::new(device, queue, size, output)?,
                 ))
             }
         }
@@ -169,7 +171,7 @@ impl Upload {
                     input.as_image_copy(),
                     &bytes,
                     wgpu::TexelCopyBufferLayout {
-                        bytes_per_row: Some(input.width() * 4),
+                        bytes_per_row: Some(input.width() * RGBA8_BYTES as u32),
                         ..Default::default()
                     },
                     input.size(),
@@ -203,7 +205,7 @@ pub struct Renderer<'a> {
     grant: &'a mut Budget,
 }
 
-/// A completed premultiplied RGBA8 frame. Borrowing the render target
+/// A completed premultiplied frame in the renderer's output format. Borrowing the render target
 /// prevents another draw or snapshot replacement until the consumer is done.
 pub struct Picture<'a> {
     pub position_us: i64,
@@ -225,6 +227,11 @@ impl Picture<'_> {
     /// Explicit readback allocates packed pixels and a padded staging buffer.
     pub fn read_rgba(&self) -> Result<Vec<u8>> {
         self.gpu.read_rgba()
+    }
+
+    /// The working picture before output conversion, as half floats.
+    pub fn read_working(&self) -> Result<Vec<u16>> {
+        self.gpu.read_working()
     }
 }
 
@@ -249,23 +256,14 @@ impl Budget {
 }
 
 impl<'a> Renderer<'a> {
-    pub fn open(snapshot: Arc<Snapshot>, grant: &'a mut Budget) -> Result<Self> {
-        Self::resume(snapshot, grant, None)
-    }
-
-    pub fn resume(
-        snapshot: Arc<Snapshot>,
-        grant: &'a mut Budget,
-        cached: Option<WarmDevice>,
-    ) -> Result<Self> {
-        Self::resume_with(snapshot, grant, cached, Backend::platform())
-    }
-
-    pub fn resume_with(
+    /// `cached` is taken only when its adapter holds the first picture and its
+    /// output is the one asked for.
+    pub fn open(
         snapshot: Arc<Snapshot>,
         grant: &'a mut Budget,
         cached: Option<WarmDevice>,
         backend: Backend,
+        output: OutputFormat,
     ) -> Result<Self> {
         let count = grant.validate(&snapshot)?;
         let pool = Pool::new(grant.workers.min(count), backend)?;
@@ -274,15 +272,16 @@ impl<'a> Renderer<'a> {
             .map(|index| pool.open(&snapshot.clips()[index]))
             .transpose()?;
         let (decoder_device, mut gpu) = match cached.filter(|cache| {
-            initial
-                .as_ref()
-                .is_some_and(|surface| cache.decoder_device.matches(surface))
+            cache.pipeline.output() == output
+                && initial
+                    .as_ref()
+                    .is_some_and(|surface| cache.decoder_device.matches(surface))
         }) {
             Some(cache) => (
                 cache.decoder_device,
                 Compositor::reuse(cache.pipeline, snapshot.size())?,
             ),
-            None => DecoderDevice::open(initial.as_ref(), &pool.backend, snapshot.size())?,
+            None => DecoderDevice::open(initial.as_ref(), &pool.backend, snapshot.size(), output)?,
         };
         gpu.configure(&snapshot)?;
         let mut renderer = Self {

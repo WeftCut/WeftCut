@@ -43,7 +43,13 @@ impl Clip {
     }
 }
 
-/// Peak simultaneous cursors and explicit RGBA allocations. The host
+/// Bytes per pixel of a decoded picture, an uploaded still and the handed-over
+/// output.
+pub const RGBA8_BYTES: u64 = 4;
+/// Bytes per pixel of every picture composition writes to.
+pub const WORKING_BYTES: u64 = 8;
+
+/// Peak simultaneous cursors and explicit texture allocations. The host
 /// accounts for codec surfaces separately using the largest input per slot.
 #[derive(Debug)]
 pub struct Demand {

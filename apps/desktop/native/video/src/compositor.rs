@@ -1,12 +1,26 @@
-//! SDR picture composition. Inputs are decoded RGBA8 in working space.
+//! Composition in the working space. Colour is converted on the way in and once
+//! on the way out, by chains from `weftcut-color`.
 
-use super::{Draw, Resource, Snapshot, TextureSource};
+use super::{Draw, Resource, Snapshot, TextureSource, RGBA8_BYTES};
 use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
+use weftcut_color::{ColorChain, ColorDesc};
 pub use wgpu;
 use wgpu::{util::DeviceExt, *};
+
+/// Every picture composition writes to. `WORKING_BYTES` is its size in a quote.
+pub const WORKING_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+
+/// What the finished picture is handed over as. Both are premultiplied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputFormat {
+    /// Eight bits a channel.
+    Rgba8,
+    /// The working picture itself, with no further draw.
+    Working,
+}
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -17,15 +31,25 @@ pub struct Pipeline {
     queue: Queue,
     pipeline: RenderPipeline,
     sampler: Sampler,
+    image: RenderPipeline,
+    output: Option<RenderPipeline>,
+}
+
+impl Pipeline {
+    pub fn output(&self) -> OutputFormat {
+        match self.output {
+            Some(_) => OutputFormat::Rgba8,
+            None => OutputFormat::Working,
+        }
+    }
 }
 
 pub struct Compositor {
-    device: Device,
-    queue: Queue,
-    out: Texture,
+    gpu: Pipeline,
+    working: Texture,
+    /// None when the working picture is handed over as it is.
+    out: Option<Texture>,
     resources: Vec<ResourceTexture>,
-    pipeline: RenderPipeline,
-    sampler: Sampler,
 }
 
 struct ResourceTexture {
@@ -56,104 +80,93 @@ impl ImageIdentity {
 }
 
 impl Compositor {
-    pub fn new(device: Device, queue: Queue, (width, height): (u32, u32)) -> Result<Self> {
-        check_size(&device, width, height)?;
-        let out = target(&device, width, height, TextureUsages::COPY_SRC);
+    pub fn new(
+        device: Device,
+        queue: Queue,
+        size: (u32, u32),
+        output: OutputFormat,
+    ) -> Result<Self> {
         let shader = device.create_shader_module(include_wgsl!("project.wgsl"));
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: None,
-            layout: None,
-            vertex: VertexState {
-                module: &shader,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(FragmentState {
-                module: &shader,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(ColorTargetState {
-                    format: out.format(),
-                    blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: ColorWrites::ALL,
-                })],
-            }),
-            primitive: PrimitiveState {
-                topology: PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = render_pipeline(&device, &shader, WORKING_FORMAT, true);
+        let convert = |from, to, format| -> Result<_> {
+            let chain = ColorChain::new(from, to)?.wgsl("convert");
+            let module = device.create_shader_module(ShaderModuleDescriptor {
+                label: None,
+                source: ShaderSource::Wgsl((chain + include_str!("convert.wgsl")).into()),
+            });
+            Ok(render_pipeline(&device, &module, format, false))
+        };
+        let image = convert(ColorDesc::SRGB_STRAIGHT, ColorDesc::WORKING, WORKING_FORMAT)?;
+        let output = match output {
+            OutputFormat::Working => None,
+            OutputFormat::Rgba8 => Some(convert(
+                ColorDesc::WORKING,
+                ColorDesc::RGBA8_PREMULTIPLIED,
+                TextureFormat::Rgba8Unorm,
+            )?),
+        };
         let sampler = device.create_sampler(&SamplerDescriptor {
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
             ..Default::default()
         });
-
-        Ok(Self {
+        let gpu = Pipeline {
             device,
             queue,
-            out,
-            resources: Vec::new(),
             pipeline,
             sampler,
-        })
+            image,
+            output,
+        };
+        Self::reuse(gpu, size)
     }
 
     pub fn pipeline(&self) -> Pipeline {
-        Pipeline {
-            device: self.device.clone(),
-            queue: self.queue.clone(),
-            pipeline: self.pipeline.clone(),
-            sampler: self.sampler.clone(),
-        }
+        self.gpu.clone()
     }
 
-    pub fn reuse(pipeline: Pipeline, (width, height): (u32, u32)) -> Result<Self> {
-        let Pipeline {
-            device,
-            queue,
-            pipeline,
-            sampler,
-        } = pipeline;
-        check_size(&device, width, height)?;
-        let out = target(&device, width, height, TextureUsages::COPY_SRC);
+    pub fn reuse(gpu: Pipeline, (width, height): (u32, u32)) -> Result<Self> {
+        check_size(&gpu.device, width, height)?;
+        let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC;
+        let working = target(&gpu.device, width, height, WORKING_FORMAT, usage);
+        let out = gpu.output.is_some().then(|| {
+            target(
+                &gpu.device,
+                width,
+                height,
+                TextureFormat::Rgba8Unorm,
+                TextureUsages::COPY_SRC,
+            )
+        });
         Ok(Self {
-            device,
-            queue,
+            gpu,
+            working,
             out,
             resources: Vec::new(),
-            pipeline,
-            sampler,
         })
     }
 
     pub fn device(&self) -> &Device {
-        &self.device
+        &self.gpu.device
     }
     pub fn queue(&self) -> &Queue {
-        &self.queue
+        &self.gpu.queue
     }
 
     pub fn input(&self, width: u32, height: u32) -> Result<Texture> {
-        let device = &self.device;
-        let queue = &self.queue;
-        check_size(device, width, height)?;
+        check_size(self.device(), width, height)?;
         let dst = target(
-            device,
+            self.device(),
             width,
             height,
+            TextureFormat::Rgba8Unorm,
             TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
         );
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = self.device().create_command_encoder(&Default::default());
         // wgpu must record initialization before the external write or it will
         // clear the image on the first sample.
         drop(begin(&mut encoder, &dst, LoadOp::Clear(Color::TRANSPARENT)));
-        queue
+        self.queue()
             .submit([encoder.finish()])
             .ok_or("input initialization failed")?;
         Ok(dst)
@@ -187,49 +200,91 @@ impl Compositor {
                 continue;
             }
             let (w, h) = resource.size();
-            check_size(&self.device, w, h)?;
+            check_size(self.device(), w, h)?;
             let texture = target(
-                &self.device,
+                self.device(),
                 w,
                 h,
-                TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
+                WORKING_FORMAT,
+                TextureUsages::TEXTURE_BINDING,
             );
-            let bytes = match resource {
-                Resource::Target(_) => None,
-                Resource::White => Some(vec![255; 4]),
+            match resource {
+                Resource::Target(_) => {}
+                Resource::White => {
+                    let mut encoder = self.device().create_command_encoder(&Default::default());
+                    drop(begin(&mut encoder, &texture, LoadOp::Clear(Color::WHITE)));
+                    self.queue()
+                        .submit([encoder.finish()])
+                        .ok_or("white texture initialization failed")?;
+                }
                 Resource::Image(_, path) => {
                     let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
                     let mut limits = image::Limits::default();
                     limits.max_image_width = Some(w);
                     limits.max_image_height = Some(h);
                     reader.limits(limits);
-                    let mut pixels = reader.decode()?.into_rgba8();
+                    let pixels = reader.decode()?.into_rgba8();
                     if pixels.dimensions() != (w, h) {
                         return Err("image dimensions changed".into());
                     }
-                    for pixel in pixels.pixels_mut() {
-                        let a = u16::from(pixel[3]);
-                        for v in &mut pixel.0[..3] {
-                            *v = ((u16::from(*v) * a + 127) / 255) as u8;
-                        }
-                    }
-                    Some(pixels.into_raw())
+                    self.convert_image(&pixels, &texture)?;
                 }
-            };
-            if let Some(pixels) = bytes {
-                self.queue.write_texture(
-                    texture.as_image_copy(),
-                    &pixels,
-                    TexelCopyBufferLayout {
-                        bytes_per_row: Some(w * 4),
-                        ..Default::default()
-                    },
-                    texture.size(),
-                );
             }
             self.resources.push(ResourceTexture { texture, image });
         }
         Ok(())
+    }
+
+    /// The eight-bit upload is freed once the GPU has read it. Until then a
+    /// still holds both pictures, which is what its quote covers.
+    fn convert_image(&self, pixels: &image::RgbaImage, to: &Texture) -> Result<()> {
+        let source = self.device().create_texture(&TextureDescriptor {
+            label: None,
+            size: to.size(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        self.queue().write_texture(
+            source.as_image_copy(),
+            pixels,
+            TexelCopyBufferLayout {
+                bytes_per_row: Some(pixels.width() * RGBA8_BYTES as u32),
+                ..Default::default()
+            },
+            source.size(),
+        );
+        let mut encoder = self.device().create_command_encoder(&Default::default());
+        self.convert(&mut encoder, &self.gpu.image, &source, to);
+        self.queue()
+            .submit([encoder.finish()])
+            .ok_or("still conversion failed")?;
+        Ok(())
+    }
+
+    fn convert(
+        &self,
+        encoder: &mut CommandEncoder,
+        pipeline: &RenderPipeline,
+        from: &Texture,
+        to: &Texture,
+    ) {
+        let group = self.device().create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(&from.create_view(&Default::default())),
+            }],
+        });
+        let mut pass = begin(encoder, to, LoadOp::Clear(Color::TRANSPARENT));
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.draw(0..4, 0..1);
     }
 
     fn bind(&self, texture: &Texture, draw: &Draw) -> Result<BindGroup> {
@@ -259,19 +314,21 @@ impl Compositor {
             }
             dst.copy_from_slice(&value.to_le_bytes())
         }
-        let buffer = self.device.create_buffer_init(&util::BufferInitDescriptor {
-            label: None,
-            contents: &bytes,
-            usage: BufferUsages::UNIFORM,
-        });
+        let buffer = self
+            .device()
+            .create_buffer_init(&util::BufferInitDescriptor {
+                label: None,
+                contents: &bytes,
+                usage: BufferUsages::UNIFORM,
+            });
         let view = |index: Option<usize>| {
             index
                 .map_or(texture, |i| &self.resources[i].texture)
                 .create_view(&Default::default())
         };
-        Ok(self.device.create_bind_group(&BindGroupDescriptor {
+        Ok(self.device().create_bind_group(&BindGroupDescriptor {
             label: None,
-            layout: &self.pipeline.get_bind_group_layout(0),
+            layout: &self.gpu.pipeline.get_bind_group_layout(0),
             entries: &[
                 BindGroupEntry {
                     binding: 0,
@@ -279,7 +336,7 @@ impl Compositor {
                 },
                 BindGroupEntry {
                     binding: 1,
-                    resource: BindingResource::Sampler(&self.sampler),
+                    resource: BindingResource::Sampler(&self.gpu.sampler),
                 },
                 BindGroupEntry {
                     binding: 2,
@@ -299,13 +356,13 @@ impl Compositor {
         t: i64,
         video: impl Fn(usize) -> Option<&'a Texture>,
     ) -> Result<()> {
-        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut encoder = self.device().create_command_encoder(&Default::default());
         for pass in snapshot.passes(t) {
             let target = pass
                 .target
-                .map_or(&self.out, |i| &self.resources[i].texture);
+                .map_or(&self.working, |i| &self.resources[i].texture);
             let mut render = begin(&mut encoder, target, LoadOp::Clear(Color::TRANSPARENT));
-            render.set_pipeline(&self.pipeline);
+            render.set_pipeline(&self.gpu.pipeline);
             for draw in pass.draws {
                 let texture = match draw.source {
                     TextureSource::Video(i) => video(i).ok_or("missing active decoder")?,
@@ -316,8 +373,14 @@ impl Compositor {
                 render.draw(0..4, 0..1);
             }
         }
-        let index = self.queue.submit([encoder.finish()]).ok_or("draw failed")?;
-        self.device.poll(PollType::Wait {
+        if let (Some(pipeline), Some(out)) = (&self.gpu.output, &self.out) {
+            self.convert(&mut encoder, pipeline, &self.working, out);
+        }
+        let index = self
+            .queue()
+            .submit([encoder.finish()])
+            .ok_or("draw failed")?;
+        self.device().poll(PollType::Wait {
             submission_index: Some(index),
             timeout: Some(std::time::Duration::from_secs(10)),
         })?;
@@ -325,13 +388,32 @@ impl Compositor {
     }
 
     pub fn texture(&self) -> &Texture {
-        &self.out
+        self.out.as_ref().unwrap_or(&self.working)
     }
 
     pub fn read_rgba(&self) -> Result<Vec<u8>> {
-        let (device, queue, out) = (&self.device, &self.queue, &self.out);
+        let out = self
+            .out
+            .as_ref()
+            .ok_or("RGBA8 readback requested from a working output")?;
+        self.read_texture(out)
+    }
+
+    /// The working picture as four half floats a pixel.
+    pub fn read_working(&self) -> Result<Vec<u16>> {
+        let bytes = self.read_texture(&self.working)?;
+        let (samples, _) = bytes.as_chunks::<2>();
+        Ok(samples.iter().map(|b| u16::from_le_bytes(*b)).collect())
+    }
+
+    fn read_texture(&self, out: &Texture) -> Result<Vec<u8>> {
+        let (device, queue) = (self.device(), self.queue());
         let mut encoder = device.create_command_encoder(&Default::default());
-        let stride = out.width() * 4;
+        let bytes_per_pixel = out
+            .format()
+            .block_copy_size(None)
+            .ok_or("unsupported readback texture format")?;
+        let stride = out.width() * bytes_per_pixel;
         let pitch = stride.next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
         let size = u64::from(pitch) * u64::from(out.height());
         if size > device.limits().max_buffer_size {
@@ -380,7 +462,13 @@ fn check_size(device: &Device, width: u32, height: u32) -> Result<()> {
     Ok(())
 }
 
-fn target(device: &Device, width: u32, height: u32, usage: TextureUsages) -> Texture {
+fn target(
+    device: &Device,
+    width: u32,
+    height: u32,
+    format: TextureFormat,
+    usage: TextureUsages,
+) -> Texture {
     device.create_texture(&TextureDescriptor {
         label: None,
         size: Extent3d {
@@ -391,10 +479,46 @@ fn target(device: &Device, width: u32, height: u32, usage: TextureUsages) -> Tex
         mip_level_count: 1,
         sample_count: 1,
         dimension: TextureDimension::D2,
-        format: TextureFormat::Rgba8Unorm,
+        format,
         usage: usage | TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
         texture_binding_view_dimension: None,
+    })
+}
+
+fn render_pipeline(
+    device: &Device,
+    shader: &ShaderModule,
+    format: TextureFormat,
+    blend: bool,
+) -> RenderPipeline {
+    device.create_render_pipeline(&RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: VertexState {
+            module: shader,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(FragmentState {
+            module: shader,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(ColorTargetState {
+                format,
+                blend: blend.then_some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: ColorWrites::ALL,
+            })],
+        }),
+        primitive: PrimitiveState {
+            topology: PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
     })
 }
 
@@ -415,4 +539,16 @@ fn begin<'a>(
         })],
         ..Default::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoted_pixel_sizes_are_those_of_the_formats() {
+        let bytes = |format: TextureFormat| format.block_copy_size(None).map(u64::from);
+        assert_eq!(bytes(WORKING_FORMAT), Some(crate::WORKING_BYTES));
+        assert_eq!(bytes(TextureFormat::Rgba8Unorm), Some(RGBA8_BYTES));
+    }
 }

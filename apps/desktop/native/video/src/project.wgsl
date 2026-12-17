@@ -44,5 +44,5 @@ struct Vertex {
             rgba = mix(rgba, b, vec4f(select(tr.w, reveal, tr.x == 2.)));
         }
     }
-    return round(rgba * 255.0) / 255.0;
+    return rgba;
 }

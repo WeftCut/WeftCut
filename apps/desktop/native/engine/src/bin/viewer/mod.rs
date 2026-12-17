@@ -17,7 +17,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use weftcut_engine::video::{Backend, Budget, Renderer, WarmDevice};
+use weftcut_engine::video::{Backend, Budget, OutputFormat, Renderer, WarmDevice};
 use weftcut_playback::{Observation, Session, Step, Update};
 use weftcut_video::Snapshot;
 
@@ -182,11 +182,12 @@ pub(super) fn run() -> Result<()> {
                 };
                 let grant = input.grant()?;
                 let mut limits = budget(&snapshot, &grant)?;
-                let renderer = Renderer::resume_with(
+                let renderer = Renderer::open(
                     snapshot.clone(),
                     &mut limits,
                     cache.take(),
                     Backend::configured()?,
+                    OutputFormat::Rgba8,
                 )?;
                 let output = Output::new(&renderer, &grant)?;
                 send(json!({"type":"ready"}))?;

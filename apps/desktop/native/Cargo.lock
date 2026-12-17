@@ -3234,6 +3234,7 @@ version = "0.0.0"
 dependencies = [
  "image",
  "serde_json",
+ "weftcut-color",
  "weftcut-eval",
  "weftcut-playback",
  "wgpu",
