@@ -15,6 +15,7 @@
 //! frame-scaled hang guard the local sidecar gets.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -42,6 +43,9 @@ pub struct OpenAiCompatDescriber {
     provider: VlmBackend,
     /// The model's own per-request ceiling; `None` → [`describe_hang_guard`].
     timeout: Option<Duration>,
+    // Chunks share a describer. A strict host need only reject the extension
+    // once, apart from requests already in flight.
+    rejects_template_kwargs: AtomicBool,
 }
 
 impl OpenAiCompatDescriber {
@@ -58,6 +62,7 @@ impl OpenAiCompatDescriber {
             model,
             provider,
             timeout,
+            rejects_template_kwargs: AtomicBool::new(false),
         }
     }
 }
@@ -76,34 +81,54 @@ impl SceneDescriber for OpenAiCompatDescriber {
                 b64: base64::engine::general_purpose::STANDARD.encode(&bytes),
             });
         }
-        let body =
+        let mut body =
             build_task_request_body(&self.model, &encoded, req.focus, &req.language, &req.task);
         let timeout = self
             .timeout
             .unwrap_or_else(|| describe_hang_guard(req.frames.len()));
 
-        let make = || {
-            let rb = shared_client().post(&self.url).json(&body);
-            match &self.api_key {
-                Some(key) => rb.header("Authorization", bearer_auth(key)),
-                None => rb,
-            }
-        };
-        let resp = send_with_retry(make, timeout, "VLM endpoint")
-            .await
-            .map_err(|e| self.network_error(e, timeout))?;
-        let status = resp.status();
-        if !status.is_success() {
-            let retry_after_s = parse_retry_after(&resp);
-            let body = resp.text().await.unwrap_or_default();
-            return Err(self.map_status(status, retry_after_s, body));
+        // Thinking models can spend the entire generation budget on reasoning
+        // before writing the first token of the requested JSON.
+        if !self.rejects_template_kwargs.load(Ordering::Relaxed) {
+            body["chat_template_kwargs"] = json!({ "enable_thinking": false });
         }
-        // The body read is under the same per-request timeout.
+        let resp = loop {
+            let resp = self.send(&body, timeout).await?;
+            let status = resp.status();
+            if status.is_success() {
+                break resp;
+            }
+            let retry_after_s = parse_retry_after(&resp);
+            let error = resp.text().await.unwrap_or_default();
+            if status == StatusCode::BAD_REQUEST
+                && rejects_template_kwargs(&error)
+                && body
+                    .as_object_mut()
+                    .and_then(|b| b.remove("chat_template_kwargs"))
+                    .is_some()
+            {
+                self.rejects_template_kwargs.store(true, Ordering::Relaxed);
+                continue;
+            }
+            return Err(self.map_status(status, retry_after_s, error));
+        };
         let payload: Value = resp
             .json()
             .await
             .map_err(|e| self.network_error(e, timeout))?;
-        let content = extract_content(&payload).ok_or_else(|| VlmError::Provider {
+        let content = extract_content(&payload);
+        if payload["choices"][0]["finish_reason"] == "length"
+            && content.as_deref().is_none_or(|s| s.trim().is_empty())
+        {
+            return Err(VlmError::Provider {
+                provider: self.provider,
+                message: format!(
+                    "The model reached a generation limit (max_tokens={}) before returning a description. Disable thinking on the endpoint or check its context limit.",
+                    body["max_tokens"]
+                ),
+            });
+        }
+        let content = content.ok_or_else(|| VlmError::Provider {
             provider: self.provider,
             message: "response had no choices[0].message.content".into(),
         })?;
@@ -112,6 +137,19 @@ impl SceneDescriber for OpenAiCompatDescriber {
 }
 
 impl OpenAiCompatDescriber {
+    async fn send(&self, body: &Value, timeout: Duration) -> Result<reqwest::Response, VlmError> {
+        let make = || {
+            let rb = shared_client().post(&self.url).json(body);
+            match &self.api_key {
+                Some(key) => rb.header("Authorization", bearer_auth(key)),
+                None => rb,
+            }
+        };
+        send_with_retry(make, timeout, "VLM endpoint")
+            .await
+            .map_err(|e| self.network_error(e, timeout))
+    }
+
     /// The final failure status after [`send_with_retry`] has spent its retries.
     fn map_status(&self, status: StatusCode, retry_after_s: Option<u64>, body: String) -> VlmError {
         match status {
@@ -245,6 +283,35 @@ fn trailing_instruction(prompt: &str) -> String {
     }
 }
 
+fn rejects_template_kwargs(body: &str) -> bool {
+    let parsed = serde_json::from_str::<Value>(body).unwrap_or_else(|_| Value::String(body.into()));
+    let error = parsed.get("error").unwrap_or(&parsed);
+    let message = error["message"]
+        .as_str()
+        .or_else(|| error.as_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let names_field = match error["param"].as_str() {
+        Some(param) => param == "chat_template_kwargs",
+        None => message.contains("chat_template_kwargs"),
+    };
+    names_field
+        && (matches!(
+            error["code"].as_str(),
+            Some("unsupported_parameter" | "unknown_parameter")
+        ) || [
+            "unrecognized",
+            "unknown",
+            "unsupported",
+            "not supported",
+            "not allowed",
+            "not permitted",
+            "unexpected",
+        ]
+        .iter()
+        .any(|reason| message.contains(reason)))
+}
+
 /// Pull `choices[0].message.content` out of a chat-completions response.
 fn extract_content(payload: &Value) -> Option<String> {
     payload
@@ -368,24 +435,139 @@ mod tests {
     const REPLY: &str =
         r#"{"choices":[{"message":{"content":"[{\"t_start\":0,\"t_end\":1,\"text\":\"a\"}]"}}]}"#;
 
-    async fn request_to(url: &str, timeout: Option<Duration>) -> Result<RawDescription, VlmError> {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("f00.jpg");
-        std::fs::write(&path, b"jpeg-bytes").unwrap();
-        let d = OpenAiCompatDescriber::new(
+    fn describer(url: &str, timeout: Option<Duration>) -> OpenAiCompatDescriber {
+        OpenAiCompatDescriber::new(
             url.into(),
             None,
             "m".into(),
             VlmBackend::ByoEndpoint,
             timeout,
-        );
+        )
+    }
+
+    async fn request_to(url: &str, timeout: Option<Duration>) -> Result<RawDescription, VlmError> {
+        request(&describer(url, timeout), Task::Timeline).await
+    }
+
+    async fn request(d: &OpenAiCompatDescriber, task: Task) -> Result<RawDescription, VlmError> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f00.jpg");
+        std::fs::write(&path, b"jpeg-bytes").unwrap();
         d.describe(DescribeRequest {
             frames: vec![TimedFrame { t_us: 0, path }],
             focus: Focus::General,
             language: Language::default(),
-            task: Task::Timeline,
+            task,
         })
         .await
+    }
+
+    #[tokio::test]
+    async fn a_strict_endpoint_rejects_the_thinking_switch_only_once_per_describer() {
+        let rejection = json!({"error": {
+            "message": "Unrecognized request argument supplied: chat_template_kwargs"
+        }});
+        let ok = || Some((200, "", REPLY.into()));
+        let server = serve(vec![
+            Some((400, "", rejection.to_string())),
+            ok(),
+            ok(),
+            ok(),
+        ])
+        .await;
+        let d = describer(&server.url, None);
+        request(&d, Task::Timeline).await.unwrap();
+        request(&d, Task::Timeline).await.unwrap();
+        let summary = Task::Summary {
+            outline: "a hill".into(),
+        };
+        request(&describer(&server.url, None), summary)
+            .await
+            .unwrap();
+
+        let bodies: Vec<Value> = server
+            .requests()
+            .iter()
+            .map(|req| serde_json::from_str(req.split_once("\r\n\r\n").unwrap().1).unwrap())
+            .collect();
+        let [first, retry, next, independent] = bodies.as_slice() else {
+            panic!("expected one retry across three calls");
+        };
+        assert_eq!(
+            independent["chat_template_kwargs"]["enable_thinking"],
+            false
+        );
+        let mut standard = first.clone();
+        assert_eq!(
+            standard
+                .as_object_mut()
+                .unwrap()
+                .remove("chat_template_kwargs"),
+            Some(json!({"enable_thinking": false}))
+        );
+        assert_eq!(retry, &standard);
+        assert_eq!(next, &standard);
+    }
+
+    #[tokio::test]
+    async fn only_a_rejected_extension_gets_one_fallback() {
+        for (status, error, attempts) in [
+            (400, "unknown model", 1),
+            (
+                400,
+                r#"{"error":{"param":"model","message":"unknown model chat_template_kwargs"}}"#,
+                1,
+            ),
+            (
+                400,
+                r#"{"error":{"message":"unknown model"},"input":{"chat_template_kwargs":{}}}"#,
+                1,
+            ),
+            (401, "unknown field chat_template_kwargs", 1),
+            (400, "unknown field chat_template_kwargs", 2),
+            (
+                400,
+                r#"{"error":{"param":"chat_template_kwargs","code":"unsupported_parameter"}}"#,
+                2,
+            ),
+        ] {
+            let server = serve(vec![Some((status, "", error.into())); 3]).await;
+            let err = request_to(&server.url, None).await.unwrap_err();
+            assert!(matches!(
+                err,
+                VlmError::Provider { .. } | VlmError::InvalidKey { .. }
+            ));
+            assert_eq!(server.hits(), attempts, "{status} {error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_generation_limit_without_an_answer_reports_the_budget() {
+        for content in [json!(""), Value::Null, json!("  ")] {
+            let reply = json!({"choices":[{
+                "finish_reason":"length",
+                "message":{"content":content,"reasoning_content":"private"}
+            }]});
+            let server = serve(vec![Some((200, "", reply.to_string()))]).await;
+            let err = request_to(&server.url, None).await.unwrap_err();
+            assert!(err
+                .to_string()
+                .contains(&format!("max_tokens={}", max_tokens_for(1))));
+            assert!(!err.to_string().contains("private"));
+            assert_eq!(server.hits(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_truncated_answer_still_reaches_the_segment_parser() {
+        let reply = json!({"choices":[{
+            "finish_reason":"length",
+            "message":{"content": r#"[{"t_start":0,"t_end":1,"text":"a"},{"t_start":"#}
+        }]});
+        let server = serve(vec![Some((200, "", reply.to_string()))]).await;
+        let raw = request_to(&server.url, None).await.unwrap();
+        let segments = crate::vlm::parser::parse_raw(raw).unwrap();
+        assert_eq!(segments[0].text, "a");
     }
 
     #[tokio::test]
