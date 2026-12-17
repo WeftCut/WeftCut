@@ -1,20 +1,29 @@
-//! Windows producer for headless playback and inspection. The caller owns
+//! Video producer for headless playback and inspection. The caller owns
 //! transport, snapshot replacement, resource admission and output leases.
 
+mod copy;
+#[cfg(windows)]
 mod cursor;
+#[cfg(windows)]
 mod interop;
 mod pool;
 mod prepare;
+#[cfg(windows)]
+mod shared;
 pub use prepare::Preparation;
 
+#[cfg(windows)]
 use interop::{Bridge, Direction, SlotCopy};
 use pool::{Pool, Surface};
-use std::{os::windows::io::AsRawHandle, sync::Arc};
+#[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
+use std::sync::Arc;
 use weftcut_playback::Request;
 use weftcut_video::{
     compositor::{wgpu, Compositor, Layer, Pipeline},
     Snapshot,
 };
+#[cfg(windows)]
 use windows::Win32::Foundation::HANDLE;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -29,26 +38,161 @@ pub struct Budget {
     pub texture_bytes: u64,
 }
 
+pub use crate::preview_sw::decoder::DecodeAccel;
+
+#[derive(Clone)]
+pub enum Backend {
+    Copy(DecodeAccel),
+    #[cfg(windows)]
+    Shared,
+}
+
+impl Backend {
+    pub fn configured() -> Result<Self> {
+        if cfg!(windows) && std::env::var("WEFTCUT_NATIVE_VIDEO").as_deref() != Ok("copy") {
+            return Ok(Self::platform());
+        }
+        let accel = match std::env::var("WEFTCUT_VIDEO_DECODER").as_deref() {
+            Err(_) | Ok("software") => DecodeAccel::Software,
+            #[cfg(target_os = "linux")]
+            Ok("nvdec") => DecodeAccel::Nvdec,
+            #[cfg(target_os = "linux")]
+            Ok(device) if device.starts_with("/dev/dri/renderD") => DecodeAccel::Vaapi {
+                device: device.into(),
+            },
+            #[cfg(target_os = "macos")]
+            Ok("videotoolbox") => DecodeAccel::VideoToolbox,
+            _ => return Err("unsupported video decoder".into()),
+        };
+        Ok(Self::Copy(accel))
+    }
+
+    pub fn platform() -> Self {
+        #[cfg(windows)]
+        {
+            Self::Shared
+        }
+        #[cfg(not(windows))]
+        Self::Copy(DecodeAccel::Software)
+    }
+}
+
+enum Transport {
+    Copy,
+    #[cfg(windows)]
+    Shared {
+        bridge: Bridge,
+        luid: String,
+        output: Option<SlotCopy>,
+    },
+}
+
+impl Transport {
+    fn matches(&self, surface: &Surface) -> bool {
+        match (self, surface) {
+            (Self::Copy, Surface::Copy) => true,
+            #[cfg(windows)]
+            (Self::Shared { luid, .. }, Surface::Shared { luid: incoming, .. }) => luid == incoming,
+            #[cfg(windows)]
+            _ => false,
+        }
+    }
+
+    fn open(surface: &Surface, size: (u32, u32)) -> Result<(Self, Compositor)> {
+        match surface {
+            Surface::Copy => {
+                let instance =
+                    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+                let mut adapters =
+                    pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
+                adapters.sort_by_key(|a| a.get_info().device_type == wgpu::DeviceType::Cpu);
+                let require_hw = std::env::var("WEFTCUT_REQUIRE_HW").is_ok_and(|v| v == "1");
+                for adapter in adapters {
+                    if require_hw
+                        && !matches!(
+                            adapter.get_info().device_type,
+                            wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::DiscreteGpu
+                        )
+                    {
+                        continue;
+                    }
+                    if let Ok((device, queue)) =
+                        pollster::block_on(adapter.request_device(&Default::default()))
+                    {
+                        return Ok((Self::Copy, Compositor::new(device, queue, size)?));
+                    }
+                }
+                Err("no compatible wgpu device".into())
+            }
+            #[cfg(windows)]
+            Surface::Shared { luid, .. } => {
+                let (device, queue) = interop::matching_device(luid)?;
+                let bridge = Bridge::new(&device, &queue)?;
+                Ok((
+                    Self::Shared {
+                        bridge,
+                        luid: luid.clone(),
+                        output: None,
+                    },
+                    Compositor::new(device, queue, size)?,
+                ))
+            }
+        }
+    }
+
+    fn detach(&mut self) {
+        #[cfg(windows)]
+        if let Self::Shared { output, .. } = self {
+            *output = None;
+        }
+    }
+}
+
+enum Upload {
+    Copy(wgpu::Texture),
+    #[cfg(windows)]
+    Shared(SlotCopy),
+}
+
+impl Upload {
+    fn write(&self, gpu: &Compositor, decoded: pool::Decoded) -> Result<()> {
+        match self {
+            Self::Copy(input) => {
+                let bytes = decoded.rgba.ok_or("no decoded pixels")?;
+                gpu.queue().write_texture(
+                    input.as_image_copy(),
+                    &bytes,
+                    wgpu::TexelCopyBufferLayout {
+                        bytes_per_row: Some(input.width() * 4),
+                        ..Default::default()
+                    },
+                    input.size(),
+                );
+                Ok(())
+            }
+            #[cfg(windows)]
+            Self::Shared(slot) => slot.copy(gpu.device(), gpu.queue()),
+        }
+    }
+}
+
 struct Binding {
     index: usize,
     imported_pts: Option<i64>,
-    copy: SlotCopy,
+    upload: Upload,
     layer: Layer,
 }
 
 pub struct WarmDevice {
     pipeline: Pipeline,
-    bridge: Bridge,
-    luid: String,
+    transport: Transport,
 }
 
 pub struct Renderer<'a> {
     snapshot: Arc<Snapshot>,
     bindings: Vec<Option<Binding>>,
-    output: Option<SlotCopy>,
-    bridge: Bridge,
+    transport: Transport,
     gpu: Compositor,
-    luid: String,
     pool: Pool,
     grant: &'a mut Budget,
 }
@@ -109,30 +253,31 @@ impl<'a> Renderer<'a> {
         grant: &'a mut Budget,
         cached: Option<WarmDevice>,
     ) -> Result<Self> {
+        Self::resume_with(snapshot, grant, cached, Backend::platform())
+    }
+
+    pub fn resume_with(
+        snapshot: Arc<Snapshot>,
+        grant: &'a mut Budget,
+        cached: Option<WarmDevice>,
+        backend: Backend,
+    ) -> Result<Self> {
         let count = grant.validate(&snapshot)?;
-        let pool = Pool::new(grant.workers.min(count))?;
+        let pool = Pool::new(grant.workers.min(count), backend)?;
         let first = snapshot.first_clip();
         let initial = pool.open(&snapshot.clips()[first])?;
-        let (bridge, gpu) = match cached.filter(|cache| cache.luid == initial.luid) {
+        let (transport, gpu) = match cached.filter(|cache| cache.transport.matches(&initial)) {
             Some(cache) => (
-                cache.bridge,
+                cache.transport,
                 Compositor::reuse(cache.pipeline, snapshot.size())?,
             ),
-            None => {
-                let (device, queue) = interop::matching_device(&initial.luid)?;
-                (
-                    Bridge::new(&device, &queue)?,
-                    Compositor::new(device, queue, snapshot.size())?,
-                )
-            }
+            None => Transport::open(&initial, snapshot.size())?,
         };
         let mut renderer = Self {
             snapshot,
             bindings: (0..count).map(|_| None).collect(),
-            output: None,
-            bridge,
+            transport,
             gpu,
-            luid: initial.luid.clone(),
             pool,
             grant,
         };
@@ -140,11 +285,11 @@ impl<'a> Renderer<'a> {
         Ok(renderer)
     }
 
-    pub fn park(self) -> WarmDevice {
+    pub fn park(mut self) -> WarmDevice {
+        self.transport.detach();
         WarmDevice {
             pipeline: self.gpu.pipeline(),
-            bridge: self.bridge,
-            luid: self.luid,
+            transport: self.transport,
         }
     }
 
@@ -212,7 +357,7 @@ impl<'a> Renderer<'a> {
             b.index = index;
         }
         if self.snapshot.size() != next.size() {
-            self.output = None;
+            self.transport.detach();
             self.gpu = Compositor::reuse(self.gpu.pipeline(), next.size())?;
         }
         self.snapshot = next;
@@ -222,11 +367,15 @@ impl<'a> Renderer<'a> {
 
     /// Bind the single externally budgeted Viewer slot. The host owns its
     /// read lease and must prove completion before the next publication.
+    #[cfg(windows)]
     pub fn attach_output(
         &mut self,
         handle: std::os::windows::io::BorrowedHandle<'_>,
     ) -> Result<()> {
-        self.output = Some(self.bridge.bind(
+        let Transport::Shared { output, bridge, .. } = &mut self.transport else {
+            return Err("not a shared transport".into());
+        };
+        *output = Some(bridge.bind(
             self.gpu.texture(),
             HANDLE(handle.as_raw_handle()),
             Direction::Publish,
@@ -234,37 +383,47 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
-    pub fn publish(&self) -> Result<()> {
-        let device = self.gpu.device();
-        let queue = self.gpu.queue();
-        self.output
-            .as_ref()
-            .ok_or("no viewer slot")?
-            .copy(device, queue)?;
-        // Fence the On12 flush on the same queue before notifying Chromium.
-        let index = queue.submit([]).ok_or("publication fence failed")?;
-        device.poll(wgpu::PollType::Wait {
-            submission_index: Some(index),
-            timeout: Some(std::time::Duration::from_secs(10)),
-        })?;
-        Ok(())
+    pub fn publish(&self) -> Result<Option<Vec<u8>>> {
+        match &self.transport {
+            Transport::Copy => Ok(Some(self.gpu.read_rgba()?)),
+            #[cfg(windows)]
+            Transport::Shared { output, .. } => {
+                let device = self.gpu.device();
+                let queue = self.gpu.queue();
+                output
+                    .as_ref()
+                    .ok_or("no viewer slot")?
+                    .copy(device, queue)?;
+                // Fence the On12 flush on the same queue before notifying Chromium.
+                let index = queue.submit([]).ok_or("publication fence failed")?;
+                device.poll(wgpu::PollType::Wait {
+                    submission_index: Some(index),
+                    timeout: Some(std::time::Duration::from_secs(10)),
+                })?;
+                Ok(None)
+            }
+        }
     }
 
     fn bind(&mut self, index: usize, surface: Surface) -> Result<()> {
-        if surface.luid != self.luid {
+        if !self.transport.matches(&surface) {
             return Err("decoder adapter mismatch".into());
         }
         let clip = &self.snapshot.clips()[index];
         let input = self.gpu.input(clip.source.width, clip.source.height)?;
-        let copy = self.bridge.bind(
-            &input,
-            HANDLE(surface.handle.as_raw_handle()),
-            Direction::Import,
-        )?;
+        let upload = match (&self.transport, surface) {
+            (Transport::Copy, Surface::Copy) => Upload::Copy(input.clone()),
+            #[cfg(windows)]
+            (Transport::Shared { bridge, .. }, Surface::Shared { handle, .. }) => Upload::Shared(
+                bridge.bind(&input, HANDLE(handle.as_raw_handle()), Direction::Import)?,
+            ),
+            #[cfg(windows)]
+            _ => return Err("incompatible video transport".into()),
+        };
         self.bindings[clip.slot] = Some(Binding {
             index,
             imported_pts: None,
-            copy,
+            upload,
             layer: self.gpu.bind(&input, clip),
         });
         Ok(())
@@ -336,7 +495,7 @@ impl<'a> Renderer<'a> {
             if failure.is_some() {
                 continue;
             }
-            let pts_us = match result {
+            let decoded = match result {
                 Ok(Some(pts)) => pts,
                 Ok(None) => {
                     interrupted = true;
@@ -350,11 +509,12 @@ impl<'a> Renderer<'a> {
             if cancel() {
                 continue;
             }
+            let pts_us = decoded.pts;
             let binding = self.bindings[clip.slot].as_mut().unwrap();
             // Compare against the imported PTS, since cancelled work may
             // have advanced the shared surface without importing it.
             if binding.imported_pts != Some(pts_us) {
-                if let Err(err) = binding.copy.copy(self.gpu.device(), self.gpu.queue()) {
+                if let Err(err) = binding.upload.write(&self.gpu, decoded) {
                     failure = Some(err);
                     continue;
                 }

@@ -1,4 +1,4 @@
-use crate::preview_gpu::gop::{
+use crate::gop::{
     fold_key_interval, resync_threshold_us, MIN_RESYNC_US, SEEK_FORWARD_THRESHOLD_US,
 };
 use std::collections::VecDeque;

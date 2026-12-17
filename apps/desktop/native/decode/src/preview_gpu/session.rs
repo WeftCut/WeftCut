@@ -33,11 +33,11 @@ use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 
 use super::convert::ConvertPass;
 use super::decoder::{StreamFrame, VideoStream};
-use super::gop::{fold_key_interval, resync_threshold_us, SEEK_FORWARD_THRESHOLD_US};
-#[cfg(test)]
-use super::gop::{MAX_RESYNC_US, MIN_RESYNC_US};
 use crate::carrier::{DecodeMsg, SessionCtx, SessionRuntime, SessionShared, Sink};
 use crate::color::Conversion;
+use crate::gop::{fold_key_interval, resync_threshold_us, SEEK_FORWARD_THRESHOLD_US};
+#[cfg(test)]
+use crate::gop::{MAX_RESYNC_US, MIN_RESYNC_US};
 use crate::media_time::frame_ends_by;
 use crate::recover::LockExt;
 

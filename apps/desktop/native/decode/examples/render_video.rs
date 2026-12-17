@@ -1,15 +1,9 @@
 //! Replay composition timestamps from a trusted, validated project without a viewer.
 
-#[cfg(not(windows))]
-fn main() {
-    eprintln!("The native video producer requires Windows.");
-}
-
-#[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use serde_json::{json, Value};
     use std::{fs::File, io::Write, path::PathBuf, sync::Arc, time::Instant};
-    use weftcut_native_decode::video::{Budget, Renderer};
+    use weftcut_native_decode::video::{Backend, Budget, Renderer};
     use weftcut_playback::Session;
     use weftcut_video::Snapshot;
 
@@ -44,7 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pixels: 2 * 3840 * 2160,
         texture_bytes: 256 << 20,
     };
-    let mut renderer = Renderer::open(snapshot, &mut budget)?;
+    let mut renderer = Renderer::resume_with(snapshot, &mut budget, None, Backend::configured()?)?;
     for (i, &us) in times.iter().enumerate() {
         let request = session.inspect(us);
         let start = Instant::now();

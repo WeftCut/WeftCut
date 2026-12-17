@@ -1,12 +1,6 @@
 //! Private inspection and Viewer worker for actor snapshots. Decoder
 //! allocation follows the host grant. EOF retires the whole session.
 
-#[cfg(not(windows))]
-fn main() {
-    eprintln!("The native video producer requires Windows.");
-}
-
-#[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use serde_json::{json, Value};
     use std::{
@@ -14,7 +8,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sync::Arc,
         time::Instant,
     };
-    use weftcut_native_decode::video::{Budget, Renderer};
+    use weftcut_native_decode::video::{Backend, Budget, Renderer};
     use weftcut_playback::Session;
     use weftcut_video::Snapshot;
 
@@ -52,7 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         texture_bytes: serde_json::from_value(grant["textureBytes"].clone())?,
     };
     let session = Session::new(snapshot.clone(), snapshot.grid());
-    let mut renderer = Renderer::open(snapshot, &mut budget)?;
+    let mut renderer = Renderer::resume_with(snapshot, &mut budget, None, Backend::configured()?)?;
     send(json!({"type":"ready"}))?;
     for line in input {
         let us: i64 = serde_json::from_str(&line?)?;
@@ -105,6 +99,5 @@ fn viewer_handle(
     }
 }
 
-#[cfg(windows)]
 #[path = "viewer/mod.rs"]
 mod viewer;

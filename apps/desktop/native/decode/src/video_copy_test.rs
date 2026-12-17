@@ -193,11 +193,10 @@ fn decoded_frames_survive_upload_composition_and_readback() -> Result<()> {
     Ok(())
 }
 
-#[cfg(windows)]
 #[test]
-#[ignore = "requires D3D11VA and DX12"]
-fn accelerated_frames_match_the_software_reference() -> Result<()> {
-    use crate::video::{Budget, Renderer};
+#[ignore = "requires a wgpu adapter and D3D11VA on Windows"]
+fn production_frames_match_the_software_reference() -> Result<()> {
+    use crate::video::{Backend, Budget, Renderer};
     let snapshot = snapshot();
     let session = Session::new(snapshot.clone(), snapshot.grid());
     let source = &snapshot.clips()[0].source;
@@ -208,14 +207,42 @@ fn accelerated_frames_match_the_software_reference() -> Result<()> {
         pixels: u64::from(source.width) * u64::from(source.height),
         texture_bytes: snapshot.demand().texture_bytes,
     };
-    let mut renderer = Renderer::open(snapshot.clone(), &mut budget)?;
+    let mut renderer = Renderer::resume_with(
+        snapshot.clone(),
+        &mut budget,
+        None,
+        Backend::Copy(DecodeAccel::Software),
+    )?;
+    let mut other_budget = Budget {
+        workers: 1,
+        decoders: 1,
+        pixels: u64::from(source.width) * u64::from(source.height),
+        texture_bytes: snapshot.demand().texture_bytes,
+    };
+    #[cfg(windows)]
+    let backend = Backend::Shared;
+    #[cfg(not(windows))]
+    let backend = Backend::configured()?;
+    let mut other = Renderer::resume_with(snapshot.clone(), &mut other_budget, None, backend)?;
     for t in [0, 33_333, 66_667, 100_000] {
         let frame = decoder.next_frame()?.ok_or("no decoded frame")?;
         let picture = renderer
             .render(&session.inspect(t), || false)?
             .ok_or("cancelled")?;
         assert_eq!(picture.selections[0].pts_us, frame.pts_us);
-        check_pixels(&picture.read_rgba()?, &rgba(&frame, &conversion), t);
+        let expected = picture.read_rgba()?;
+        check_pixels(&expected, &rgba(&frame, &conversion), t);
+        let second = other
+            .render(&session.inspect(t), || false)?
+            .ok_or("cancelled")?;
+        assert_eq!(second.selections[0].pts_us, frame.pts_us);
+        check_pixels(&second.read_rgba()?, &expected, t);
+    }
+    for t in [500_000, 1_000_000, 0] {
+        let request = session.inspect(t);
+        let expected = renderer.render(&request, || false)?.unwrap().read_rgba()?;
+        let actual = other.render(&request, || false)?.unwrap().read_rgba()?;
+        check_pixels(&actual, &expected, t);
     }
     Ok(())
 }

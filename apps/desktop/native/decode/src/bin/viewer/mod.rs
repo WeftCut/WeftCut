@@ -2,20 +2,20 @@
 //! discontinuities and wakes the producer for clock corrections and leases.
 
 mod admission;
+#[cfg(windows)]
 mod timer;
 
 use admission::Admission;
 use serde_json::{json, Value};
 use std::{
     io::{self, Write},
-    os::windows::io::AsHandle,
     sync::{
         atomic::{AtomicU64, Ordering},
         mpsc, Arc,
     },
     time::{Duration, Instant},
 };
-use weftcut_native_decode::video::{Budget, Renderer, WarmDevice};
+use weftcut_native_decode::video::{Backend, Budget, Renderer, WarmDevice};
 use weftcut_playback::{Observation, Session, Step, Update};
 use weftcut_video::Snapshot;
 
@@ -35,6 +35,7 @@ struct Message {
 
 struct Input {
     origin: Instant,
+    #[cfg(windows)]
     timer: timer::Timer,
     commands: mpsc::Receiver<Message>,
     permits: mpsc::Receiver<bool>,
@@ -43,7 +44,9 @@ struct Input {
 
 impl Input {
     fn start() -> Result<Self> {
+        #[cfg(windows)]
         let timer = timer::Timer::new()?;
+        #[cfg(windows)]
         let signal = timer.signal.clone();
         let origin = Instant::now();
         let (tx, commands) = mpsc::sync_channel(128);
@@ -86,14 +89,17 @@ impl Input {
                 {
                     break;
                 }
+                #[cfg(windows)]
                 timer::notify(&signal);
             }
             version.fetch_add(1, Ordering::Release);
             drop(tx);
+            #[cfg(windows)]
             timer::notify(&signal);
         });
         Ok(Self {
             origin,
+            #[cfg(windows)]
             timer,
             commands,
             permits,
@@ -159,10 +165,12 @@ fn budget(snapshot: &Snapshot, grant: &Value) -> Result<Budget> {
     })
 }
 
-fn attach(gpu: &mut Renderer<'_>, grant: &Value) -> Result<()> {
-    if let Some(slot) = grant.get("viewer") {
+fn attach(_gpu: &mut Renderer<'_>, _grant: &Value) -> Result<()> {
+    #[cfg(windows)]
+    if let Some(slot) = _grant.get("viewer") {
+        use std::os::windows::io::AsHandle;
         let handle = super::viewer_handle(slot)?;
-        gpu.attach_output(handle.as_handle())?;
+        _gpu.attach_output(handle.as_handle())?;
     }
     send(json!({"type":"ready"}))
 }
@@ -178,7 +186,12 @@ pub(super) fn run() -> Result<()> {
                 };
                 let grant = input.grant()?;
                 let mut limits = budget(&snapshot, &grant)?;
-                let mut renderer = Renderer::resume(snapshot.clone(), &mut limits, cache.take())?;
+                let mut renderer = Renderer::resume_with(
+                    snapshot.clone(),
+                    &mut limits,
+                    cache.take(),
+                    Backend::configured()?,
+                )?;
                 attach(&mut renderer, &grant)?;
                 cache = serve(&input, renderer, snapshot, slots)?;
                 if cache.is_none() {
@@ -220,12 +233,31 @@ fn serve(
                 Err(mpsc::TryRecvError::Empty) => {
                     let now = input.now() + lead;
                     if let Some(frame) = session.take(now) {
-                        gpu.publish()?;
+                        let pixels = gpu.publish()?;
                         ticket += 1;
                         reading = Some((ticket, frame));
-                        send(
-                            json!({"type":"picture","epoch":epoch,"ticket":ticket,"positionUs":frame.position_us()}),
-                        )?;
+                        let mut header = json!({"type":"picture","epoch":epoch,"ticket":ticket,"positionUs":frame.position_us()});
+                        if let Some(mut pixels) = pixels {
+                            // ImageData consumes straight RGBA. Preserve the compositor's
+                            // premultiplied output for shared textures and inspection.
+                            for pixel in pixels.as_chunks_mut::<4>().0 {
+                                let a = u32::from(pixel[3]);
+                                if a != 255 && a != 0 {
+                                    for channel in &mut pixel[..3] {
+                                        *channel = ((u32::from(*channel) * 255 + a / 2) / a)
+                                            .min(255)
+                                            as u8;
+                                    }
+                                }
+                            }
+                            header["bytes"] = json!(pixels.len());
+                            let mut output = io::stdout().lock();
+                            writeln!(output, "{header}")?;
+                            output.write_all(&pixels)?;
+                            output.flush()?;
+                        } else {
+                            send(header)?;
+                        }
                         if playing {
                             admission.prepare(input, &gpu, &snapshot, frame.position_us())?
                         }
@@ -249,8 +281,24 @@ fn serve(
                             continue;
                         }
                         Step::WakeAt(deadline) => {
-                            input.timer.wait(deadline - lead - input.now())?;
-                            continue;
+                            let delay = deadline - lead - input.now();
+                            if delay <= 0 {
+                                continue;
+                            }
+                            #[cfg(windows)]
+                            {
+                                input.timer.wait(delay)?;
+                                continue;
+                            }
+                            #[cfg(not(windows))]
+                            match input
+                                .commands
+                                .recv_timeout(Duration::from_micros(delay as u64))
+                            {
+                                Ok(command) => Some(command),
+                                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+                            }
                         }
                         Step::Idle => input.commands.recv().ok(),
                     }

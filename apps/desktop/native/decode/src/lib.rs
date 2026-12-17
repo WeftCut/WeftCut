@@ -8,6 +8,8 @@ mod backend;
 mod carrier;
 mod color;
 mod export_sw;
+#[cfg(any(windows, feature = "native-video"))]
+mod gop;
 mod media_time;
 #[cfg(windows)]
 mod preview_gpu;
@@ -17,7 +19,7 @@ mod seek_retry;
 #[cfg(test)]
 mod test_wait;
 
-#[cfg(all(windows, feature = "native-video"))]
+#[cfg(feature = "native-video")]
 pub mod video;
 
 #[cfg(all(test, feature = "native-video"))]

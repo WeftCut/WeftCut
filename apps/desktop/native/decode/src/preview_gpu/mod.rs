@@ -7,6 +7,5 @@
 //! See poc/shared-texture/INTEGRATION-DESIGN.md.
 pub mod convert;
 pub mod decoder;
-pub(crate) mod gop;
 mod session;
 pub use session::{PreviewGpuSessions, TimingSummary};
