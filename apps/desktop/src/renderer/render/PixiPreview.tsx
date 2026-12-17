@@ -71,9 +71,10 @@ import {
   setUnderrunState,
 } from "../state/underrunStore";
 import {
+  hasEffectOverrides,
   subscribeEffectOverrides,
 } from "./effects/effectOverrides";
-import { subscribeTransformOverrides } from "./transformOverrides";
+import { hasTransformOverrides, subscribeTransformOverrides } from "./transformOverrides";
 import { subscribeMotifCatalog } from "./motifs/catalog";
 import { subscribeMotifPreview } from "./motifs/previewOverlay";
 import { Compositor, type ResolvedRendererSource } from "./Compositor";
@@ -504,10 +505,14 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
 
       const viewer = createNativeStage(app, compositor, audio, () => {
         if (!visibleRef.current || useExportPreviewSuspension.getState().by !== null) return null;
+        if (hasTransformOverrides() || hasEffectOverrides()) return null;
         const { playback_resolution, decode_engine } = useAppSettingsStore.getState().settings;
         if (playback_resolution !== "full" || decode_engine !== "auto" || useCropEditingStore.getState().layerId) return null;
         const project = useProjectStore.getState().summary;
-        return project && compositionOrRoot(project, previewRenderTargetId())?.id === project.root_id ? project : null;
+        const root = project?.compositions[project.root_id];
+        if (!project || !root?.duration_us || compositionOrRoot(project, previewRenderTargetId()) !== root) return null;
+        return { project_id: project.project_id, root_id: project.root_id, endUs: root.duration_us,
+          fps_num: root.fps_num, fps_den: root.fps_den };
       });
       const engine = new PlaybackEngine({ compositor, ticker: app.ticker, audio, viewer });
       const resourceGeneration = ++previewResourceSequence;
@@ -614,7 +619,7 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
       // Hover live-apply while paused: sync() only runs inside compositeFrame,
       // so poke one on every transient-override change.
       unsubOverridesRef.current = subscribeEffectOverrides(() => {
-        engine.editPreview();
+        engine.resetViewer();
         compositor.compositeFrame(engine.positionUs());
       });
       // On-canvas gizmo drag: same reason as the two above — the transient
@@ -622,14 +627,14 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
       // else calls it, so the dragged layer would not move until the commit.
       unsubTransformOverridesRef.current?.();
       unsubTransformOverridesRef.current = subscribeTransformOverrides(() => {
-        engine.editPreview();
+        engine.resetViewer();
         compositor.compositeFrame(engine.positionUs());
       });
 
       unsubCropRef.current?.();
       unsubCropRef.current = useCropEditingStore.subscribe((state, previous) => {
         if (state.draft !== previous.draft || state.layerId !== previous.layerId) {
-          engine.editPreview();
+          engine.resetViewer();
           compositor.compositeFrame(engine.positionUs());
         }
       });

@@ -83,6 +83,18 @@ it('uses the effective proxy preference and preserves original geometry without 
   expect(await videoSnapshot(p,async () => null,signal)).toBeNull()
 })
 
+it('ignores audio-only and timeline metadata changes but invalidates a picture edit', () => {
+  const { actor } = fixture()
+  const before = actor.snapshot()
+  const after = structuredClone(before)
+  const track = rootComposition(after).tracks[0]
+  track.muted = !track.muted
+  track.label = 'Renamed'
+  expect(sameVideo(before, after)).toBe(true)
+  track.layers[0].t_start_us += 100_000
+  expect(sameVideo(before, after)).toBe(false)
+})
+
 it('keeps the decoder on derivative updates until its selected path changes', () => {
   const { actor, media } = fixture()
   const before = actor.snapshot()

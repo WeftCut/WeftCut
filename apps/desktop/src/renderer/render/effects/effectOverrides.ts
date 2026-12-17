@@ -9,6 +9,10 @@ const overrides = new Map<string, Record<string, number>>();
 const disabled = new Set<string>();
 const listeners = new Set<() => void>();
 
+export function hasEffectOverrides(): boolean {
+  return overrides.size > 0 || disabled.size > 0;
+}
+
 function emit(): void {
   for (const l of listeners) l();
 }

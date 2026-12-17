@@ -43,8 +43,7 @@ export class PlaybackEngine {
       },
     });
     this.cleanups.push(this.audio.onStateChange((state) => {
-      if (!state.requestedPlaying) this.viewer?.reset();
-      else if (state.phase === "preparing") this.viewer?.seek();
+      this.viewer?.seek();
       this.compositor.setMasterPlayState(state.phase === "playing");
       if (state.requestedPlaying) {
         this.scrubCoalescer.cancel();
@@ -86,7 +85,6 @@ export class PlaybackEngine {
   resetWarmupStats(): void { this.audio.resetStats(); }
   projectChanged(): void { this.viewer?.projectChanged(); }
   resetViewer(): void { this.viewer?.reset(); }
-  editPreview(): void { this.viewer?.fallback(); }
   dispose(): void {
     this.viewer?.dispose();
     this.compositor.setOutputClock(null);

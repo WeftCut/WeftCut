@@ -1,4 +1,4 @@
-//! A private main-process worker for one immutable actor revision. Decoder
+//! Private inspection and Viewer worker for actor snapshots. Decoder
 //! allocation follows the host grant. EOF retires the whole session.
 
 #[cfg(not(windows))]
@@ -18,6 +18,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use weftcut_playback::Session;
     use weftcut_video::Snapshot;
 
+    if std::env::args().nth(1).as_deref() == Some("--viewer") {
+        return viewer::run();
+    }
     let mut input = io::stdin().lines();
     let mut output = io::stdout().lock();
     let mut send = |value: Value| -> io::Result<()> {
@@ -50,53 +53,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let session = Session::new(snapshot.clone(), snapshot.grid());
     let mut renderer = Renderer::open(snapshot, &mut budget)?;
-    if let Some(slot) = grant.get("viewer") {
-        use std::os::windows::io::AsHandle;
-        use weftcut_playback::{Observation, Step, Update};
-        let handle = viewer_handle(slot)?;
-        renderer.attach_output(handle.as_handle())?;
-        let mut session = session;
-        session.attach(0);
-        let mut reading = None;
-        send(json!({"type":"ready"}))?;
-        for line in input {
-            // The preload sends the next observation only after the previous
-            // read barrier. A disconnected reader retires the entire slot.
-            if let Some(frame) = reading.take() {
-                assert!(session.release(frame));
-            }
-            let sample: Value = serde_json::from_str(&line?)?;
-            let observed_us = sample["observedUs"].as_i64().ok_or("missing time")?;
-            let anchor = Observation {
-                epoch: sample["epoch"].as_u64().ok_or("missing epoch")?,
-                audible_us: sample["audibleUs"].as_i64().ok_or("missing position")?,
-                observed_us,
-                playing: true,
-            };
-            if session.observe(anchor, observed_us) == Update::Rejected {
-                return Err("invalid clock sample".into());
-            }
-            // Schedule for the next display tick in the sender's clock domain.
-            // The Viewer checks the actual audio position again before display.
-            let target = observed_us
-                + sample["leadUs"]
-                    .as_i64()
-                    .ok_or("missing lead")?
-                    .clamp(0, 100_000);
-            let Step::Render { frame, request } = session.poll(target) else {
-                send(json!({"type":"hold"}))?;
-                continue;
-            };
-            renderer.render(&request, || false)?.ok_or("cancelled")?;
-            renderer.publish()?;
-            if !session.finish(frame, target) || session.take(target) != Some(frame) {
-                return Err("lost viewer slot".into());
-            }
-            reading = Some(frame);
-            send(json!({"type":"picture","positionUs":frame.position_us()}))?;
-        }
-        return Ok(());
-    }
     send(json!({"type":"ready"}))?;
     for line in input {
         let us: i64 = serde_json::from_str(&line?)?;
@@ -148,3 +104,7 @@ fn viewer_handle(
         Ok(OwnedHandle::from_raw_handle(local.0))
     }
 }
+
+#[cfg(windows)]
+#[path = "viewer/mod.rs"]
+mod viewer;

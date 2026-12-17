@@ -48,3 +48,53 @@ export function reserveVideo(plan: Plan) {
     throw error
   }
 }
+
+/** A slot belongs to a cursor, including when two cursors share a file.
+ * Retained slots survive a revision only after the worker reports them. */
+export function viewerCredits() {
+  const live = new Map<number, () => void>()
+  let loan: (() => void) | undefined
+  let inputs: Plan['inputs'] = []
+  let canPrepare = false
+
+  function release(slots: number[], spare = false) {
+    if (spare) { loan?.(); loan = undefined; return }
+    for (const slot of slots) { live.get(slot)?.(); live.delete(slot) }
+  }
+
+  function acquire(slots: number[], spare = false) {
+    if (spare && (!canPrepare || loan || slots.length !== 1)) return false
+    const added: number[] = []
+    try {
+      for (const slot of slots) {
+        if (!spare && live.has(slot)) continue
+        const [width, height] = inputs[slot]!
+        const lease = reservePreviewDecoder(randomUUID(), width, height, spare ? 1 : 2)
+        if (spare) loan = lease.release
+        else { live.set(slot, lease.release); added.push(slot) }
+      }
+      return true
+    } catch {
+      release(added)
+      return false
+    }
+  }
+
+  return {
+    release, acquire,
+    reconcile(plan: Plan, retained: number[], workers: number) {
+      area(plan.width, plan.height)
+      if (!plan.inputs.length) throw Error('Missing decoder slots')
+      for (const [w, h] of plan.inputs) area(w, h)
+      release([...live.keys()].filter(slot => !retained.includes(slot)))
+      for (const slot of live.keys()) {
+        if (inputs[slot]![0] !== plan.inputs[slot]![0] || inputs[slot]![1] !== plan.inputs[slot]![1])
+          throw Error('Changed decoder retained')
+      }
+      inputs = plan.inputs
+      canPrepare = workers > inputs.length
+      if (!acquire(retained)) throw Error(HW_BUDGET_EXCEEDED)
+    },
+    clear() { release([], true); release([...live.keys()]) },
+  }
+}

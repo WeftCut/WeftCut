@@ -1,7 +1,7 @@
 export interface ViewerSample {
   epoch: number
   audibleUs: number
-  observedUs: number
+  playing: boolean
   leadUs: number
 }
 

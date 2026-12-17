@@ -1364,10 +1364,8 @@ void app.whenReady().then(async () => {
   })
   const videoDeps = {
     actor: tsHost.actor,
-    open: nativeWorker(
-      path.join(import.meta.dirname, '../../native/target/release/weftcut-video-host.exe'),
-      path.join(import.meta.dirname, '../../resources/ffmpeg-lgpl/win/bin'),
-    ),
+    binary: path.join(import.meta.dirname, '../../native/target/release/weftcut-video-host.exe'),
+    dlls: path.join(import.meta.dirname, '../../resources/ffmpeg-lgpl/win/bin'),
     probe: async (file: string) => {
       const item: import('./state/model.js').MediaItem = JSON.parse(await backend!.probeMedia(file, workspaceEvents.requireCurrent()))
       return item.metadata.video ?? null
@@ -1375,7 +1373,7 @@ void app.whenReady().then(async () => {
   }
   if (!app.isPackaged && process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === '1') {
     inspection = videoInspection({
-      ...videoDeps, playhead: () => playheadReader.read(),
+      ...videoDeps, open: nativeWorker(videoDeps.binary, videoDeps.dlls), playhead: () => playheadReader.read(),
       report: frame => console.log('[native-video]', frame ?? 'unsupported snapshot'),
     })
     app.once('will-quit', () => { void inspection?.dispose() })
@@ -1756,7 +1754,7 @@ void app.whenReady().then(async () => {
       ...videoDeps, gpu: motifGpuNative,
       editor: () => workspaceAdmissionOpen ? mainWindow?.webContents : undefined,
     })
-    app.once('will-quit', () => viewer?.stop())
+    app.once('will-quit', () => viewer?.dispose())
   }
   const motifGpu = motifGpuNative ? new MotifGpuTransport(spec => motifGpuNative.openPool(spec), motifTuning) : null
   // A texture host needs both readers; without them the host takes bitmaps.

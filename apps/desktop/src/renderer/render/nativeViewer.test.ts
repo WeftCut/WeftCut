@@ -28,7 +28,7 @@ function stage() {
     removeEventListener: vi.fn(),
   }
   vi.stubGlobal('window', win)
-  const project = { project_id: 'project', root_id: 'root' }
+  const project = { project_id: 'project', root_id: 'root', endUs: 5_000_000, fps_num: 30, fps_den: 1 }
   const app = { stage: { addChild: (sprite: unknown) => sprite } } as unknown as Application
   const setSuspended = vi.fn()
   const compositor = { stage: { renderable: true }, setSuspended } as unknown as Compositor
@@ -40,6 +40,8 @@ function stage() {
     send({ positionUs, epoch, bitmap })
     return bitmap
   }
+  viewer.tick(0, 16)
+  send({ ready: true })
   return { viewer, open, close, observe, send, picture, compositor, setSuspended }
 }
 
@@ -55,8 +57,8 @@ it('waits for the audio target and rejects an old read after a same-time seek wi
   viewer.tick(66_667, 16)
   expect(setSuspended).toHaveBeenLastCalledWith(true)
   viewer.seek()
-  expect(next.close).toHaveBeenCalledOnce()
-  expect(setSuspended).toHaveBeenLastCalledWith(false)
+  expect(viewer.positionUs()).toBeNull()
+  expect(setSuspended).toHaveBeenLastCalledWith(true)
   viewer.tick(66_667, 16)
   const stale = picture(66_667, previous)
   viewer.tick(66_667, 16)
@@ -64,6 +66,7 @@ it('waits for the audio target and rejects an old read after a same-time seek wi
   expect(viewer.positionUs()).toBeNull()
   const fresh = picture(66_667)
   viewer.tick(66_667, 16)
+  expect(next.close).toHaveBeenCalledOnce()
   expect(viewer.positionUs()).toBe(66_667)
   expect(open).toHaveBeenCalledOnce()
   viewer.dispose()
@@ -77,10 +80,14 @@ it('restores Pixi on worker failure and avoids a launch loop', () => {
   viewer.tick(0, 16)
   expect(compositor.stage.renderable).toBe(false)
   send({ end: true })
+  viewer.seek()
   viewer.tick(33_333, 16)
   expect(compositor.stage.renderable).toBe(true)
   expect(first.close).toHaveBeenCalledOnce()
   expect(close).toHaveBeenCalledOnce()
   expect(open).toHaveBeenCalledOnce()
+  viewer.projectChanged()
+  viewer.tick(33_333, 16)
+  expect(open).toHaveBeenCalledTimes(2)
   viewer.dispose()
 })

@@ -1,20 +1,27 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { NativeViewer, ViewerSample } from '../shared/nativeViewer'
+import type { NativeViewer } from '../shared/nativeViewer'
 import { createReadCompletionProof } from '../shared/readCompletion'
 import { MotifReadBarrier } from './motifReadBarrier'
 import type { SlotReader } from './slotReader'
+
+interface Picture {
+  ticket: number
+  epoch: number
+  positionUs: number
+}
 
 export function connectNativeViewer(reader: SlotReader) {
   const prove = createReadCompletionProof()
   const barrier = new MotifReadBarrier(bitmap => !!prove(bitmap))
   let current: string | undefined
-  let busy = false
+  let revision = 0
+  let ready = false
 
-  function end(key: string, restart = false) {
-    reader.drop(key)
+  function end(key: string) {
     if (key !== current) return
     current = undefined
-    window.postMessage({ viewerKey: key, end: true, restart }, '*')
+    ready = false
+    window.postMessage({ viewerKey: key, end: true }, '*')
   }
 
   function close(key: string) {
@@ -23,45 +30,57 @@ export function connectNativeViewer(reader: SlotReader) {
     ipcRenderer.send('nativeVideo:close', key)
   }
 
-  ipcRenderer.on('nativeVideo:end', (_, key: string, restart: boolean) => end(key, restart))
+  ipcRenderer.on('nativeVideo:end', (_, key: string) => end(key))
+  ipcRenderer.on('nativeVideo:drop', (_, tag: string) => reader.drop(tag))
+  ipcRenderer.on('nativeVideo:yield', (_, key: string) => {
+    if (key === current) window.postMessage({ viewerKey: key, yieldDecoder: true }, '*')
+  })
+  ipcRenderer.on('nativeVideo:revision', (_, key: string, next: number) => {
+    if (key !== current) return
+    revision = next
+    ready = false
+    window.postMessage({ viewerKey: key, invalidate: true }, '*')
+  })
+  ipcRenderer.on('nativeVideo:ready', (_, key: string, next: number) => {
+    if (key !== current || revision !== next) return
+    ready = true
+    window.postMessage({ viewerKey: key, ready: true }, '*')
+  })
 
-  async function read(key: string, sample: ViewerSample) {
+  ipcRenderer.on('nativeVideo:picture', async (_, key: string, tag: string, version: number, picture: Picture) => {
+    if (key !== current) return
     let bitmap: ImageBitmap | undefined
     try {
-      const positionUs = await ipcRenderer.invoke('nativeVideo:observe', key, sample)
-      if (current !== key || positionUs === null) return
-      bitmap = (await reader.read(key, 0)).bitmap
-      bitmap = await barrier.complete(bitmap)
+      if (version === revision) {
+        bitmap = (await reader.read(tag, 0)).bitmap
+        bitmap = await barrier.complete(bitmap)
+      }
       if (current !== key) return
-      window.postMessage({ viewerKey: key, epoch: sample.epoch, positionUs, bitmap }, '*', [bitmap])
+      // A seek or revision can supersede an in-flight GPU read. Its proof
+      // still releases exactly that publication, even when we discard it.
+      ipcRenderer.send('nativeVideo:release', key, picture.ticket)
+      if (version !== revision || !bitmap) return
+      window.postMessage({ viewerKey: key, epoch: picture.epoch, positionUs: picture.positionUs, bitmap }, '*', [bitmap])
       bitmap = undefined
     } catch (error) {
       if (key === current) {
         console.warn('[native-video] Slot read failed', error)
         close(key)
       }
-    } finally {
-      bitmap?.close()
-      if (current === key) busy = false
-    }
-  }
+    } finally { bitmap?.close() }
+  })
 
   const api: NativeViewer = {
     open(projectId, rootId) {
       if (current) close(current)
       const key = current = crypto.randomUUID()
-      busy = true
-      void ipcRenderer.invoke('nativeVideo:open', key, projectId, rootId).then(opened => {
-        if (!opened) end(key)
-        else if (current === key) busy = false
-      }).catch(() => close(key))
+      revision = 0
+      ready = false
+      ipcRenderer.send('nativeVideo:open', key, projectId, rootId)
       return key
     },
     observe(key, sample) {
-      if (current !== key || busy) return
-      // Another observation grants permission to overwrite the slot.
-      busy = true
-      void read(key, sample)
+      if (current === key && ready) ipcRenderer.send('nativeVideo:observe', key, revision, sample)
     },
     close,
   }

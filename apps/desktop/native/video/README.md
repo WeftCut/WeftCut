@@ -24,8 +24,9 @@ own, with no GPU or Electron dependencies.
 4. A picture borrows a single reusable GPU output. Complete the copy to
    the host's frame slot before the next render, then use `Session::finish`
    and `can_present` to reject late results. Abandon failed or cancelled
-   writes and release viewer leases after the reader completes. Reopen on
-   snapshot replacement. The renderer never advances transport.
+   writes and release viewer leases after the reader completes. For live revisions, call
+   `plan_revision`, reconcile the retained slots with the host, then
+   `replace` and update the session. The renderer never advances transport.
 5. During idle time the host may `prepare` one future source replacement
    with a separate grant. Call `promote` at the cut. It may wait for an
    unfinished decode. Cancel on a discontinuity and retain the grant until
@@ -100,31 +101,49 @@ Build the same release worker, then launch the unpackaged editor with
 and Full playback resolution. The normal launch and packaged builds leave
 this path off. The `1` inspection mode and `viewer` mode are mutually exclusive.
 
-The visible root composition plays through the worker when its snapshot
-fits the SDR subset above and preview can admit the worker alongside
-the current Pixi decoders. Pixi continues during startup. The first
-matching native picture suspends Pixi composition and releases its
-decoders. Pixi still presents the resulting bitmap and handles paused
-editing, hidden or nested views, and unsupported projects.
+The visible root uses the same native producer during playback, pause,
+frame stepping and scrubbing. Pixi presents the resulting bitmap. Its
+compositor and decoders yield on the first matching picture. If running
+both would exceed the decoder session or pixel limit, main requests
+handoff after planning and waits for decoder retirement before admission.
+The shared preview budget still applies. Unsupported content, transient
+edits, nested views and failed admission use Pixi.
 
-The existing audio transport supplies unsnapped presentation microseconds
-and a monotonic sample time. Rust predicts one display interval ahead.
-The Viewer adopts a new frame only at its exact composition timestamp,
-in the current session and seek epoch. In-play seeks keep the worker
-and discard outstanding pictures. A missed tick can hold the last picture.
-A sustained miss of 250 ms, copy failure or worker exit yields to Pixi.
-Pause, hiding the Viewer, export suspension and workspace changes retire
-the worker. A changed picture input requires a fresh worker. Thumbnail
-and waveform completion alone leave it running.
+The audio transport remains in the renderer. During playback it sends
+presentation microseconds about every 80 ms. Rust anchors each observation
+to its monotonic clock and schedules frames independently, looking ahead
+by up to one display interval. Prediction stops after 500 ms without a
+correction. Paused requests use the playhead on the composition grid.
+The Viewer adopts a picture only at its matching timestamp, revision and
+seek epoch. A late tick can hold the last picture. A sustained miss
+(250 ms playing or 15 s paused), copy failure or worker exit restores Pixi.
+
+The worker applies a new immutable snapshot on a visual edit. It preserves
+compatible decoder cursors across changes to paint order, transform or
+opacity. A source change invalidates that cursor. Thumbnail, waveform and
+audio-only updates leave the picture alone. Hiding the Viewer, switching
+workspaces or suspending preview for export parks the worker. Parking
+drops media, targets and their credits while keeping the device and
+pipeline available for a compatible adapter. App shutdown ends the worker.
+
+Main charges each independent cursor against the existing preview limits.
+The worker can borrow one spare decoder within 250 ms of a cut when a
+thread and capacity are available. A denied loan leaves ordinary decoding
+at the cut available. Foreground demand can displace idle cursors and
+cancel preparation. Credits return after the decoder owner retires.
 
 Main budgets one shared RGBA slot in addition to the compositor target.
-The worker duplicates the slot handle locally and fences its D3D11On12
-copy before reporting completion. Preload waits for the GPU read barrier
-before sending the next observation, which also releases the previous
-write for reuse. No frame queue builds up in the pipe. Main holds the
-slot until worker exit and the last Chromium reference release.
+The worker fences its D3D11On12 copy before publishing a picture. Preload
+returns the publication ticket after the GPU read barrier, independently
+of clock observations. Until then the producer can update its private
+target. Main releases the shared allocation after both the worker and
+Chromium have finished with it.
 
-With the same Viewer flag, an E2E build and FFmpeg with libx264 on PATH,
-run `npx playwright test e2e/electron/native-viewer.spec.ts` from
-`apps/desktop`. The test checks the actual canvas across a seek, decoder
-ownership, pause, unsupported effects and workspace teardown.
+With the inspection flag `1`, the hardware tests above also exercise
+a held picture across revisions, resizing, parking, and crossing a cut
+on one audio observation with one or two decoder slots. For the Viewer
+test, set `WEFTCUT_NATIVE_VIDEO=viewer` and `VITE_WEFTCUT_E2E=1`, build
+with `npx electron-vite build` and run
+`npx playwright test e2e/electron/native-viewer.spec.ts` from
+`apps/desktop` with FFmpeg and libx264 on PATH. It checks the canvas,
+editing and undo, decoder handoff, seeks, pause, fallback and teardown.

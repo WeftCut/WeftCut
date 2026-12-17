@@ -84,6 +84,13 @@ export function createPreviewGpuBudget(getSettings: () => PerformanceSettings = 
 /// lease release; callers never recompute policy.
 export const previewGpuBudget = createPreviewGpuBudget(performanceSettings, gpuBufferBudget)
 
+const retired = new Set<() => void>()
+
+export function onPreviewDecoderRetired(listener: () => void) {
+  retired.add(listener)
+  return () => { retired.delete(listener) }
+}
+
 export function reservePreviewDecoder(sessionId: string, codedWidth: number, codedHeight: number, poolSize: number) {
   const lease = previewGpuBudget.reserve(sessionId, { width: codedWidth, height: codedHeight }, poolSize)
   if (!lease) throw new Error(HW_BUDGET_EXCEEDED)
@@ -95,7 +102,7 @@ export function reservePreviewDecoder(sessionId: string, codedWidth: number, cod
     try { previewGpuBudget.release(lease, true) }
     finally {
       try { lifetime.retire() }
-      finally { releaseDecoder() }
+      finally { releaseDecoder(); for (const notify of retired) notify() }
     }
   }
   try { releaseDecoder = reserveResources(0, 64 + codedWidth * codedHeight * 24 / MIB) }
