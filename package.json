@@ -32,6 +32,7 @@
     "lint": "npm --workspace apps/desktop run lint --"
   },
   "overrides": {
+    "semver@7.7.x": "^7.8.6",
     "typed-rest-client": {
       "qs": "^6.17.1"
     }
