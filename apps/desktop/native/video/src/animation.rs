@@ -195,7 +195,7 @@ impl Transform {
         };
         let c = &p["crop"];
         let crop = if c.is_null() {
-            [-1., -1., 2., 2.]
+            [0., 0., 1., 1.]
         } else {
             let (x, y, w, h) = (
                 number(&c["x"])?,

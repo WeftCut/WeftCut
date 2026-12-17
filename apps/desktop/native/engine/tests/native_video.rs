@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 use std::{
     path::Path,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
 };
@@ -442,6 +442,70 @@ fn a_revision_decodes_a_still_again_only_when_its_file_changed() {
     gpu.replace(edited.clone(), grant(&edited)).unwrap();
     assert_eq!(red(&mut gpu, &edited), 150);
     std::fs::remove_file(&file).unwrap();
+}
+
+/// Alpha of an opaque still drawn on an 8×8 canvas, 1 where it fully covers.
+fn still_coverage(size: (u32, u32), position: [f64; 2], scale: f64, rotation: f64) -> Vec<f32> {
+    static SERIAL: AtomicUsize = AtomicUsize::new(0);
+    let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+    let name = format!("weftcut-still-cover-{}-{serial}.png", std::process::id());
+    let file = std::env::temp_dir().join(name);
+    image::RgbaImage::from_pixel(size.0, size.1, image::Rgba([255; 4]))
+        .save(&file)
+        .unwrap();
+    let mut project: Value =
+        serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
+    let timeline = &mut project["compositions"]["timeline"];
+    timeline["width"] = json!(8);
+    timeline["height"] = json!(8);
+    let params = &mut timeline["tracks"][0]["layers"][0]["params"];
+    params["kind"] = json!("ImageOverlay");
+    let transform = &mut params["transform"];
+    transform["position"]["x"]["value"] = json!(position[0]);
+    transform["position"]["y"]["value"] = json!(position[1]);
+    transform["scale_x"]["value"] = json!(scale);
+    transform["scale_y"]["value"] = json!(scale);
+    transform["rotation_deg"]["value"] = json!(rotation);
+    let video = &mut project["media_pool"]["bars"]["metadata"]["video"];
+    video["width"] = json!(size.0);
+    video["height"] = json!(size.1);
+    let s = Arc::new(Snapshot::from_project(&project, |_| Ok(file.clone())).unwrap());
+
+    let mut budget = grant(&s);
+    let mut gpu = open(&s, &mut budget).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let session = Session::new(s.clone(), s.grid());
+    let picture = gpu.render(&session.inspect(0), || false).unwrap().unwrap();
+    let pixels = picture.read_rgba().unwrap();
+    let (pixels, _) = pixels.as_chunks::<4>();
+    pixels.iter().map(|p| f32::from(p[3]) / 255.).collect()
+}
+
+/// An edge pixel takes the picture's share of it, whole pixels stay whole.
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_layer_covers_an_edge_pixel_by_its_share() {
+    let row = |cover: &[f32]| cover[3 * 8..4 * 8].to_vec();
+    let close = |actual: Vec<f32>, expected: [f32; 8]| {
+        let matches = actual
+            .iter()
+            .zip(expected)
+            .all(|(a, b)| (a - b).abs() < 0.01);
+        assert!(matches, "{actual:?} is not {expected:?}");
+    };
+    let aligned = still_coverage((4, 4), [2., 2.], 1., 0.);
+    close(row(&aligned), [0., 0., 1., 1., 1., 1., 0., 0.]);
+    let shifted = still_coverage((4, 4), [2.5, 2.], 1., 0.);
+    close(row(&shifted), [0., 0., 0.5, 1., 1., 1., 0.5, 0.]);
+    // A quarter of a pixel wide, centred on the fourth column.
+    let thin = still_coverage((1, 32), [3.375, 0.], 0.25, 0.);
+    close(row(&thin), [0., 0., 0., 0.25, 0., 0., 0., 0.]);
+
+    // A 4×4 square standing on its corner keeps its sixteen pixels of area.
+    let half_diagonal = 8f64.sqrt();
+    let turned = still_coverage((4, 4), [4., 4. - half_diagonal], 1., 45.);
+    assert!(turned.iter().any(|a| (0.2..0.8).contains(a)));
+    assert!((turned.iter().sum::<f32>() - 16.).abs() < 0.5);
 }
 
 /// A still's hidden colour must be gone before its edge is filtered.

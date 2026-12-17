@@ -87,7 +87,7 @@ impl DrawParams {
             extent: [extent.0 as f32, extent.1 as f32],
             rotation: [1., 0.],
             alpha: 1.,
-            crop: [-1., -1., 2., 2.],
+            crop: [0., 0., 1., 1.],
             tint: [1.; 4],
             transition: [0.; 4],
         }
