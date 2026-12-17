@@ -159,8 +159,8 @@ fn linux_copyback(snapshot: &Snapshot) -> Result<Vec<DecodeAccel>> {
 #[test]
 #[ignore = "requires a wgpu adapter"]
 fn decoded_frames_survive_upload_composition_and_readback() -> Result<()> {
-    let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
-    let adapters = pollster::block_on(instance.enumerate_adapters(Backends::PRIMARY));
+    let adapters =
+        pollster::block_on(crate::video::instance().enumerate_adapters(Backends::PRIMARY));
     let require_hw = std::env::var("WEFTCUT_REQUIRE_HW").is_ok_and(|v| v == "1");
     let snapshot = snapshot();
     #[cfg(target_os = "linux")]

@@ -79,6 +79,15 @@ impl Backend {
     }
 }
 
+/// The process's only graphics instance. With two, one enumerating adapters
+/// unloads drivers while the Vulkan loader walks every instance's driver list
+/// for a command on the other, and the process crashes (loader 1.4.341).
+pub(crate) fn instance() -> &'static wgpu::Instance {
+    static INSTANCE: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
+    INSTANCE
+        .get_or_init(|| wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()))
+}
+
 enum DecoderDevice {
     Copy,
     #[cfg(windows)]
@@ -107,10 +116,8 @@ impl DecoderDevice {
         match backend {
             Backend::Copy(_) => {
                 let _ = surface;
-                let instance =
-                    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
                 let mut adapters =
-                    pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
+                    pollster::block_on(instance().enumerate_adapters(wgpu::Backends::PRIMARY));
                 adapters.sort_by_key(|a| a.get_info().device_type == wgpu::DeviceType::Cpu);
                 let require_hw = std::env::var("WEFTCUT_REQUIRE_HW").is_ok_and(|v| v == "1");
                 for adapter in adapters {

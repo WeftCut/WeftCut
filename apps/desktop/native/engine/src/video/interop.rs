@@ -103,8 +103,7 @@ impl Input {
 }
 
 pub(super) fn matching_device(luid: Option<&str>) -> Result<(Device, Queue, String)> {
-    let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
-    for adapter in pollster::block_on(instance.enumerate_adapters(Backends::DX12)) {
+    for adapter in pollster::block_on(super::instance().enumerate_adapters(Backends::DX12)) {
         let Ok((device, queue)) = pollster::block_on(adapter.request_device(&Default::default()))
         else {
             continue;
