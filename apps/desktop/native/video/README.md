@@ -38,6 +38,31 @@ floored to an 8-bit value for Pixi parity. Revisit that quantization when
 switching the reference renderer. Unsupported visible layers, effects,
 transitions and HDR reject the snapshot. The host must retain its fallback.
 
+## Check decoded pixels on Windows, macOS and Linux
+
+From `apps/desktop`, configure the [decode test environment](../../../../docs/agents/testing.md#hardware-run-before-a-release)
+for the host's LGPL libraries. Run the adapter tests explicitly.
+
+```sh
+cargo test --locked --manifest-path native/decode/Cargo.toml \
+  --features test-noop,native-video --lib video_copy_test -- \
+  --ignored --nocapture --test-threads=1
+```
+
+Set `WEFTCUT_REQUIRE_HW=1` to require an integrated or discrete GPU.
+Without it, software Vulkan can exercise the same copy on a headless host.
+Check the printed backend, adapter and decoder when reporting a result.
+
+The test decodes the H.264 fixture through `preview_sw`, converts NV12
+with the CPU color reference, uploads RGBA and checks every output byte
+after composition and readback. It covers successive pictures, a cut to
+half opacity, a transparent gap and a backward seek. On macOS it repeats
+the copy with VideoToolbox. Windows also compares D3D11VA texture import
+against the software decoder's PTS and reference pixels.
+
+This is a headless test. The CPU conversion and upload live in the test
+harness. The desktop Viewer still requires the Windows worker.
+
 ## Replay on Windows
 
 From `apps/desktop`, use the [decode test environment](../../../../docs/agents/testing.md#hardware-run-before-a-release)

@@ -24,5 +24,8 @@ struct Vertex {
 }
 
 @fragment fn fs(v: Vertex) -> @location(0) vec4f {
-    return textureSample(picture, linear, v.uv) * layer.alpha;
+    // Quantize the premultiplied source before hardware blending. Otherwise
+    // identical samples can land one code apart on different adapters.
+    let rgba = textureSample(picture, linear, v.uv) * layer.alpha;
+    return round(rgba * 255.0) / 255.0;
 }

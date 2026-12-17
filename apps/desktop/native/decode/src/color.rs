@@ -293,7 +293,8 @@ float4 ps_main(VSOut i) : SV_TARGET {
 #ifdef GAMUT
     rgb = toBt709(rgb);
 #endif
-    return float4(saturate(rgb), 1.0);
+    // Implicit unorm conversion can round down on some drivers.
+    return float4(round(saturate(rgb) * 255.0) / 255.0, 1.0);
 }
 "#;
 

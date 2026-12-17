@@ -19,3 +19,6 @@ mod test_wait;
 
 #[cfg(all(windows, feature = "native-video"))]
 pub mod video;
+
+#[cfg(all(test, feature = "native-video"))]
+mod video_copy_test;
