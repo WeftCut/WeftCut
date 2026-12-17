@@ -205,3 +205,31 @@ fn playback_paints_in_track_order_and_reuses_only_matching_pictures() {
     session.replace_snapshot(snapshot(), s.grid());
     assert!(producer.render(&session.inspect(0), || false).is_err());
 }
+
+#[test]
+fn worker_quotes_the_snapshot_before_any_file_access_and_waits_for_admission() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let project: Value =
+        serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_weftcut-video-host"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let packet = json!({"project":project, "paths":{"bars":"absent.mp4"}});
+    writeln!(child.stdin.take().unwrap(), "{packet}").unwrap();
+    // EOF instead of a grant must exit cleanly even on a host with no GPU.
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success());
+    let plan: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let snapshot = Snapshot::from_project(&project, |id| Ok(id.into())).unwrap();
+    let (width, height) = snapshot.size();
+    assert_eq!(
+        plan,
+        json!({"type":"plan","width":width,"height":height,
+        "inputs":snapshot.demand().decoder_sizes})
+    );
+}
