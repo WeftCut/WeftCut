@@ -68,7 +68,7 @@ and validate all three platforms' Clippy gates before releasing. A floating
 new `async_trait` macro lint failures without any Rust source change.
 
 The Rust workspace under `apps/desktop/native/` includes the root `weftcut` crate,
-`eval`, `conversion`, `decode`, `d3d`, `playback` and `reaper`. Run from **`apps/desktop`** — both CI and the commands below
+`eval`, `conversion`, `decode`, `d3d`, `playback`, `video` and `reaper`. Run from **`apps/desktop`** — both CI and the commands below
 resolve `native/Cargo.toml` and `resources/` relative to it, not the repo root.
 The `test-noop` feature stubs the `napi_*` / ThreadsafeFunction symbols a
 standalone `cargo test` can't link:
@@ -76,6 +76,7 @@ standalone `cargo test` can't link:
 ```bash
 cargo test -p weftcut-eval --manifest-path native/Cargo.toml           # eval crate (pure)
 cargo test -p weftcut-playback --manifest-path native/Cargo.toml       # headless session and clock
+cargo test -p weftcut-video --manifest-path native/Cargo.toml          # picture plans and source selection
 cargo test -p weftcut-conversion --manifest-path native/Cargo.toml     # offline fitting (pure)
 cargo test -p weftcut-reaper --manifest-path native/Cargo.toml         # child reaper
 cargo test --manifest-path native/Cargo.toml --lib --bins --features test-noop # root napi crate + conformance analyzer
@@ -90,6 +91,7 @@ FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
 
 (Windows/macOS swap the `ffmpeg-lgpl/<os>` dir + loader var — DLLs already on
 `PATH` on Windows, `DYLD_FALLBACK_LIBRARY_PATH` on macOS; see `electron-ci.yml`.
+Windows uses `--features test-noop,native-video -- --show-output` to cover the opt-in GPU producer.
 macOS also appends `-- --test-threads=1`: VideoToolbox sessions are finite.)
 
 Lint gate — CI runs both on every OS with `-D warnings`, and the baseline is
@@ -99,7 +101,7 @@ zero, so a new warning is a red build rather than noise:
 cargo fmt --check --all --manifest-path native/Cargo.toml
 # Same FFMPEG_DIR / libclang as the decode tests. Clippy never links, so no
 # `test-noop`; `--all-targets` lints the tests as well.
-cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
+cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets --features weftcut-native-decode/native-video -- -D warnings
 ```
 
 ### Headless clock replay
@@ -144,7 +146,7 @@ export WEFTCUT_REQUIRE_HW=1
 cargo test -p weftcut-d3d --manifest-path native/Cargo.toml
 FFMPEG_DIR="$(cygpath -m "$PWD")/resources/ffmpeg-lgpl/win" \
   LIBCLANG_PATH="C:\\Program Files\\LLVM\\bin" \
-  cargo test --manifest-path native/decode/Cargo.toml --features test-noop
+  cargo test --manifest-path native/decode/Cargo.toml --features test-noop,native-video
 ```
 
 **E2E no CI job runs.** About 60 tests start on CI and skip for want of a GPU

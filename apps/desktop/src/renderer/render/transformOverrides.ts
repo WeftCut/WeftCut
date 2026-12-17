@@ -84,6 +84,10 @@ function sameDelta(a: TransformDelta, b: TransformDelta): boolean {
   );
 }
 
+export function hasTransformOverrides(): boolean {
+  return deltas.size > 0;
+}
+
 export function clearTransformOverride(layerId: string): void {
   if (deltas.delete(layerId)) emit();
 }

@@ -24,6 +24,7 @@ import { AccessibilitySystem, GlobalResourceRegistry, Rectangle, type Applicatio
 import type { PlaybackResolution } from "../../shared/app-settings";
 
 import { previewAudioEngine } from "./audio/previewAudioSession";
+import { createNativeStage } from "./nativeViewer";
 import { compositionOrRoot, useProjectStore } from "../state/projectStore";
 import {
   previewRenderTargetId,
@@ -70,9 +71,10 @@ import {
   setUnderrunState,
 } from "../state/underrunStore";
 import {
+  hasEffectOverrides,
   subscribeEffectOverrides,
 } from "./effects/effectOverrides";
-import { subscribeTransformOverrides } from "./transformOverrides";
+import { hasTransformOverrides, subscribeTransformOverrides } from "./transformOverrides";
 import { subscribeMotifCatalog } from "./motifs/catalog";
 import { subscribeMotifPreview } from "./motifs/previewOverlay";
 import { Compositor, type ResolvedRendererSource } from "./Compositor";
@@ -220,6 +222,7 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
   // Yield synchronously so preparation cannot race a React render to decoder
   // admission. Async onInit reads the same hold before starting its ticker.
   useLayoutEffect(() => useExportPreviewSuspension.subscribe(({ by }) => {
+    if (by !== null) engineRef.current?.resetViewer();
     compositorRef.current?.setSuspended(by !== null);
     const app = applicationRef.current;
     if (app) holdTickerWhileSuspended(app, by !== null);
@@ -500,7 +503,18 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
       const initialTargetId = previewRenderTargetId();
       compositor.setProject(initialSummary, initialTargetId);
 
-      const engine = new PlaybackEngine({ compositor, ticker: app.ticker, audio });
+      const viewer = createNativeStage(app, compositor, audio, () => {
+        if (!visibleRef.current || useExportPreviewSuspension.getState().by !== null) return null;
+        if (hasTransformOverrides() || hasEffectOverrides()) return null;
+        const { playback_resolution, decode_engine } = useAppSettingsStore.getState().settings;
+        if (playback_resolution !== "full" || decode_engine !== "auto" || useCropEditingStore.getState().layerId) return null;
+        const project = useProjectStore.getState().summary;
+        const root = project?.compositions[project.root_id];
+        if (!project || !root?.duration_us || compositionOrRoot(project, previewRenderTargetId()) !== root) return null;
+        return { project_id: project.project_id, root_id: project.root_id, endUs: root.duration_us,
+          fps_num: root.fps_num, fps_den: root.fps_den };
+      });
+      const engine = new PlaybackEngine({ compositor, ticker: app.ticker, audio, viewer });
       const resourceGeneration = ++previewResourceSequence;
       compositorRef.current = compositor;
       engineRef.current = engine;
@@ -605,6 +619,7 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
       // Hover live-apply while paused: sync() only runs inside compositeFrame,
       // so poke one on every transient-override change.
       unsubOverridesRef.current = subscribeEffectOverrides(() => {
+        engine.resetViewer();
         compositor.compositeFrame(engine.positionUs());
       });
       // On-canvas gizmo drag: same reason as the two above — the transient
@@ -612,13 +627,16 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
       // else calls it, so the dragged layer would not move until the commit.
       unsubTransformOverridesRef.current?.();
       unsubTransformOverridesRef.current = subscribeTransformOverrides(() => {
+        engine.resetViewer();
         compositor.compositeFrame(engine.positionUs());
       });
 
       unsubCropRef.current?.();
       unsubCropRef.current = useCropEditingStore.subscribe((state, previous) => {
-        if (state.draft !== previous.draft || state.layerId !== previous.layerId)
+        if (state.draft !== previous.draft || state.layerId !== previous.layerId) {
+          engine.resetViewer();
           compositor.compositeFrame(engine.positionUs());
+        }
       });
 
       // E2E-only: register a live bridge so the WebDriver hooks
@@ -767,6 +785,7 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
             },
             resourceProbe: () => ({
               generation: resourceGeneration,
+              nativePositionUs: viewer?.positionUs() ?? null,
               playing: engine.isPlaying(),
               positionUs: engine.positionUs(),
               ...compositor.presentationSnapshot(),
@@ -790,6 +809,7 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
   useEffect(() => {
     const compositor = compositorRef.current;
     const app = applicationRef.current;
+    if (!visible) engineRef.current?.resetViewer();
     compositor?.setPresentationVisible(visible);
     if (app) setPixiPresentationVisible(app, visible);
   }, [visible]);
@@ -869,6 +889,7 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
   // time the node is built against it.
   useEffect(() => {
     if (!compositorRef.current) return;
+    engineRef.current?.projectChanged();
     compositorRef.current.setProject(summary, targetId);
     const t = engineRef.current?.positionUs() ?? 0;
     compositorRef.current.setAnchorTime(t);

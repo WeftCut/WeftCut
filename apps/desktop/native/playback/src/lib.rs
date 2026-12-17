@@ -39,6 +39,10 @@ impl Grid {
         })
     }
 
+    pub fn contains(self, us: i64) -> bool {
+        self.time(self.index(us)) == us
+    }
+
     fn index(self, us: i64) -> i64 {
         frame_index_round(us, self.num, self.den).clamp(0, self.last)
     }

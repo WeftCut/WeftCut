@@ -640,6 +640,7 @@ export interface PreviewFrameCapture {
 }
 
 export interface PreviewResourceProbe {
+  nativePositionUs?: number | null;
   generation: number;
   playing: boolean;
   positionUs: number;

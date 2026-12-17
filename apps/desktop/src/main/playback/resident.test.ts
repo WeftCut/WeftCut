@@ -1,0 +1,111 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { hydratePerformanceSettings } from '../../shared/performance-settings'
+import { resourceAllocation } from '../../shared/resource-policy'
+import { gpuBufferBudget } from '../gpuBufferBudget'
+import { loadMotifNative } from '../motif/native'
+import { previewGpuBudget } from '../previewGpuBudget'
+import { configureResources } from '../resources'
+import { viewerCredits, type Plan } from './budget'
+import { residentWorker } from './resident'
+import type { VideoSnapshot } from './snapshot'
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  hydratePerformanceSettings(undefined)
+  expect(previewGpuBudget.snapshot().sessions.used).toBe(0)
+  expect(gpuBufferBudget.snapshot().used_bytes).toBe(0)
+})
+
+it('charges only live cursors and rolls back a partial overlapping request', () => {
+  hydratePerformanceSettings({ preview_gpu_sessions: 2 })
+  const credits = viewerCredits()
+  const plan: Plan = { type: 'plan', width: 320, height: 240, inputs: [[320,240],[320,240],[320,240]] }
+  try {
+    credits.reconcile(plan, [0], 4)
+    expect(credits.acquire([1, 2])).toBe(false)
+    expect(credits.acquire([0], true)).toBe(true)
+    expect(credits.acquire([1])).toBe(false)
+    credits.release([], true)
+    expect(credits.acquire([1])).toBe(true)
+    expect(credits.acquire([0], true)).toBe(false)
+    credits.reconcile(plan, [1], 1)
+    expect(credits.acquire([1], true)).toBe(false)
+    expect(credits.acquire([2])).toBe(true)
+  } finally { credits.clear() }
+})
+
+const desktop = join(import.meta.dirname, '../../..')
+function fixture() {
+  const project = JSON.parse(readFileSync(join(desktop, 'native/video/tests/snapshot.json'), 'utf8'))
+  const root = project.compositions.timeline
+  const cut = structuredClone(root.tracks[0].layers[0])
+  cut.id = 'next'
+  cut.t_start_us = 500_000
+  cut.t_end_us = 1_000_000
+  cut.params.media = 'next'
+  project.media_pool.next = structuredClone(project.media_pool.bars)
+  root.tracks[0].layers.push(cut)
+  const paths = { bars: join(desktop, 'fixtures/media/tiny.mp4'), next: join(desktop, 'fixtures/media/tiny.mkv') }
+  return { packet: { project, paths } as VideoSnapshot, root }
+}
+
+it.runIf(process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === '1')(
+  'survives edits with a borrowed picture, advances across a cut from one audio observation and parks', async () => {
+    configureResources(resourceAllocation())
+    hydratePerformanceSettings({ preview_gpu_sessions: 1 })
+    const { packet, root } = fixture()
+    const gpu = loadMotifNative({ scratchIdleBytes: 0, bandThreads: 1 }).gpu!
+    const reserve = vi.spyOn(previewGpuBudget, 'reserve')
+    const allocate = vi.fn(async (_tag: string, { width, height }: Plan) => {
+      const pool = gpu.openPool({ use: 'copy', width, height, format: 'rgba' })
+      return { handle: pool.handle(), release: () => pool.close() }
+    })
+    const pictures: { ticket: number; epoch: number; positionUs: number }[] = []
+    const host = residentWorker(join(desktop, 'native/target/release/weftcut-video-host.exe'),
+      join(desktop, 'resources/ffmpeg-lgpl/win/bin'), (_, frame) => {
+        pictures.push(frame)
+        if (frame.epoch !== 1) host.release(frame.ticket)
+      })
+    const sample = (epoch: number, audibleUs: number, playing = false) =>
+      host.sample({ epoch, audibleUs, playing, leadUs: 0 })
+    const received = (epoch: number, earliest: number) => vi.waitFor(() =>
+      expect(pictures.some(p => p.epoch === epoch && p.positionUs >= earliest)).toBe(true))
+    try {
+      expect(await host.stage(packet, allocate)).toBe(true)
+      sample(1, 0)
+      await received(1, 0)
+      root.tracks[0].layers[0].params.opacity.value = 0.5
+      expect(await host.stage(packet, allocate)).toBe(true)
+      expect(allocate).toHaveBeenCalledOnce()
+      expect(reserve).toHaveBeenCalledOnce()
+      sample(2, 33_333)
+      host.release(pictures[0]!.ticket)
+      await received(2, 33_333)
+      sample(3, 333_333, true)
+      await received(3, 500_000)
+      expect(previewGpuBudget.snapshot().sessions.used).toBe(1)
+      hydratePerformanceSettings({ preview_gpu_sessions: 2 })
+      sample(4, 0)
+      await received(4, 0)
+      reserve.mockClear()
+      sample(5, 333_333, true)
+      await received(5, 500_000)
+      if (resourceAllocation().task_threads > 1) {
+        expect(reserve.mock.results.some(r => r.value?.bufferLease)).toBe(true)
+        await vi.waitFor(() => expect(previewGpuBudget.snapshot().sessions.used).toBe(1))
+      }
+      root.width *= 2
+      expect(await host.stage(packet, allocate)).toBe(true)
+      expect(allocate.mock.lastCall![1].width).toBe(root.width)
+      sample(6, 0)
+      await received(6, 0)
+      await host.park()
+      expect(previewGpuBudget.snapshot().sessions.used).toBe(0)
+      expect(gpuBufferBudget.snapshot().used_bytes).toBe(0)
+      expect(await host.stage(packet, allocate)).toBe(true)
+      sample(1, 100_000)
+      await received(1, 100_000)
+    } finally { host.close(); await host.closed }
+  }, 30_000)

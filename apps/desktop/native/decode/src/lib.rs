@@ -16,3 +16,6 @@ mod recover;
 mod seek_retry;
 #[cfg(test)]
 mod test_wait;
+
+#[cfg(all(windows, feature = "native-video"))]
+pub mod video;

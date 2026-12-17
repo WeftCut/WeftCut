@@ -17,7 +17,6 @@
 import type { SharedTextureImported, WebContents } from 'electron'
 import type { NativeDecode, PreviewGpuAdapter } from '@weftcut/native-decode'
 import {
-  HW_BUDGET_EXCEEDED,
   HW_BUDGET_RESERVATION_MISMATCH,
   type PreviewGpuBudgetSnapshot,
   type PreviewGpuColorSpace,
@@ -26,10 +25,8 @@ import {
 } from '../shared/ipc'
 import type { PreviewGpuCommand } from '../shared/frameCarrier/wire'
 import { clearMainPendingFor, recordConsumeAck, recordFrameReadySent } from './previewGpuTiming.js'
-import { gpuBufferBudget, retainGpuBufferLease } from './gpuBufferBudget.js'
-import { performanceSettings } from '../shared/performance-settings.js'
-import { reserveResources } from './resources.js'
-import { createPreviewGpuBudget } from './previewGpuBudget.js'
+import type { retainGpuBufferLease } from './gpuBufferBudget.js'
+import { previewGpuBudget, reservePreviewDecoder } from './previewGpuBudget.js'
 import { admitDecodeSession, type ConnectCarrier } from './frameCarrier/decodeSessionAdmission.js'
 import { importAndSend } from './frameCarrier/sharedTextureImport.js'
 
@@ -57,12 +54,6 @@ const sessions = new Map<string, GpuSession>()
 export function previewGpuDevices(): Array<{ streamId: string; adapter: PreviewGpuAdapter | null }> {
   return [...sessions].map(([streamId, session]) => ({ streamId, adapter: session.adapter }))
 }
-
-/// One admission authority for every open and close. It greedily reserves
-/// coded pixel AREA (not pixel rate), a hard session slot and shared-buffer
-/// bytes before native allocation. The budget owns validation and idempotent
-/// lease release; callers never recompute policy.
-const previewGpuBudget = createPreviewGpuBudget(performanceSettings, gpuBufferBudget)
 
 /// Live HW-session count (for the renderer's budget-aware resolution + tests).
 export function hwSessionCount(): number {
@@ -110,23 +101,9 @@ export async function openPreviewGpu(
     // Invalid or missing dimensions fail closed in the same transient capacity
     // class: a stale probe must never let main under-count decode load.
     reserve: () => {
-      const lease = previewGpuBudget.reserve(sessionId, { width: codedWidth, height: codedHeight }, poolSize)
-      if (!lease) throw new Error(HW_BUDGET_EXCEEDED)
-      const lifetime = retainGpuBufferLease(gpuBufferBudget, lease.bufferLease)
-      buffers = lifetime
-      let releaseDecoder = () => {}
-      // A failed step of the release must not stop the next: a single leak
-      // here holds capacity for the rest of the app session.
-      const release = () => {
-        try { previewGpuBudget.release(lease, true) }
-        finally {
-          try { lifetime.retire() }
-          finally { releaseDecoder() }
-        }
-      }
-      try { releaseDecoder = reserveResources(0, 64 + codedWidth * codedHeight * 24 / 1048576) }
-      catch (error) { release(); throw error }
-      return release
+      const reservation = reservePreviewDecoder(sessionId, codedWidth, codedHeight, poolSize)
+      buffers = reservation.lifetime
+      return reservation.release
     },
     open: onMsg => {
       const frame = owner.mainFrame

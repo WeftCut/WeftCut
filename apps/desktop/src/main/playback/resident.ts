@@ -1,0 +1,165 @@
+import { randomUUID } from 'node:crypto'
+import { createInterface } from 'node:readline'
+import type { ViewerSample } from '../../shared/nativeViewer'
+import { resourceAllocation } from '../../shared/resource-policy'
+import { gpuBufferBudget } from '../gpuBufferBudget'
+import { viewerCredits, type Plan } from './budget'
+import type { VideoSnapshot } from './snapshot'
+import { spawnVideo } from './worker'
+
+interface Picture {
+  type: 'picture'
+  epoch: number
+  ticket: number
+  positionUs: number
+}
+
+type Reply = (Plan & { retained: number[] }) | { type: 'unsupported' | 'parked' | 'ready' }
+type Event = Reply | Picture | { type: 'capacity' | 'retired'; slots: number[]; spare?: boolean }
+type Output = { handle: Buffer; release(): void }
+type Allocate = (tag: string, plan: Plan) => Promise<Output>
+
+/** One command changes the graph at a time. Clock, read and admission
+ * events have independent lifetimes from that command. */
+export function residentWorker(binary: string, dlls: string, picture: (tag: string, frame: Picture) => void) {
+  const child = spawnVideo(binary, dlls, ['--viewer'])
+  const credits = viewerCredits()
+  let target: { tag: string; width: number; height: number; release(): void } | undefined
+  let pending: { resolve(reply: Reply): void; reject(error: Error): void } | undefined
+  let ended = false
+  let updating = false
+  let deferred: number | undefined
+  let fault: Error | undefined
+
+  function fail(error: Error) {
+    fault ??= error
+    if (!ended && !child.killed) child.kill()
+  }
+
+  function send(value: unknown) {
+    if (ended || fault) return
+    child.stdin.write(JSON.stringify(value) + '\n')
+  }
+
+  function release(ticket: number) {
+    if (updating) deferred = ticket
+    else send({ cmd: 'release', ticket })
+  }
+
+  function retire() {
+    credits.clear()
+    target?.release()
+    target = undefined
+    deferred = undefined
+  }
+
+  child.once('error', fail)
+  child.stdin.on('error', fail)
+  child.stdout.on('error', fail)
+  child.stderr.resume()
+  const closed = new Promise<void>(resolve => child.once('close', code => {
+    ended = true
+    if (code !== 0 && !child.killed) console.warn('[native-video] Viewer exited unexpectedly', code)
+    pending?.reject(fault ?? Error('Native Viewer exited'))
+    retire()
+    resolve()
+  }))
+
+  createInterface({ input: child.stdout }).on('line', line => {
+    try {
+      const event = JSON.parse(line) as Event
+      switch (event.type) {
+        case 'picture':
+          if (!target || updating) release(event.ticket)
+          else picture(target.tag, event)
+          break
+        case 'capacity':
+          send({ cmd: 'capacity', granted: credits.acquire(event.slots, event.spare) })
+          break
+        case 'retired':
+          credits.release(event.slots, event.spare)
+          break
+        default:
+          if (!pending) throw Error('Unsolicited native response')
+          pending.resolve(event)
+          pending = undefined
+      }
+    } catch (error) { fail(error as Error) }
+  })
+
+  async function request(value: unknown) {
+    if (ended || fault || pending) throw fault ?? Error('Native Viewer unavailable')
+    const timer = setTimeout(() => fail(Error('Native Viewer timed out')), 15_000)
+    try {
+      return await new Promise<Reply>((resolve, reject) => {
+        pending = { resolve, reject }
+        send(value)
+      })
+    } finally { clearTimeout(timer) }
+  }
+
+  async function stage(packet: VideoSnapshot, allocate: Allocate, beforeOpen?: (plan: Plan) => Promise<void>, signal?: AbortSignal) {
+    updating = true
+    let replacement: typeof target
+    try {
+      const workers = resourceAllocation().task_threads
+      const plan = await request({ cmd: 'stage', ...packet, workers })
+      if (plan.type === 'unsupported') return false
+      if (plan.type !== 'plan') throw Error('Missing native plan')
+      if (!target && beforeOpen) await beforeOpen(plan)
+      signal?.throwIfAborted()
+      if (ended || fault) throw fault ?? Error('Native Viewer closed during admission')
+      credits.reconcile(plan, plan.retained, workers)
+      const { width, height } = plan
+      let viewer
+      if (!target || target.width !== width || target.height !== height) {
+        const lease = gpuBufferBudget.reserve('preview', width * height * 4)
+        if (!lease) throw Error('No room for native render target')
+        const tag = randomUUID()
+        let output: Output
+        try { output = await allocate(tag, plan) }
+        catch (error) { gpuBufferBudget.release(lease); throw error }
+        replacement = { tag, width, height, release() {
+          gpuBufferBudget.release(lease)
+          output.release()
+        } }
+        viewer = { pid: process.pid, handle: output.handle.readBigUInt64LE().toString() }
+      }
+      signal?.throwIfAborted()
+      if ((await request({ cmd: 'grant', workers, viewer })).type !== 'ready')
+        throw Error('Missing native grant acknowledgment')
+      if (replacement) {
+        target?.release()
+        target = replacement
+        replacement = undefined
+      }
+      return true
+    } catch (error) {
+      fail(error as Error)
+      await closed
+      replacement?.release()
+      throw error
+    } finally {
+      updating = false
+      if (deferred !== undefined) { release(deferred); deferred = undefined }
+    }
+  }
+
+  return {
+    stage, release, closed,
+    sample(sample: ViewerSample) {
+      if (!updating) send({ ...sample, cmd: 'sample' })
+    },
+    async park() {
+      updating = true
+      try {
+        if ((await request({ cmd: 'park' })).type !== 'parked') throw Error('Missing native park acknowledgment')
+        retire()
+      } catch (error) {
+        fail(error as Error)
+        await closed
+      } finally { updating = false }
+    },
+    close() { if (!ended) child.kill() },
+  }
+}

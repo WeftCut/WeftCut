@@ -1,6 +1,7 @@
-import type { PreviewGpuBudgetSnapshot } from '../shared/ipc'
+import { HW_BUDGET_EXCEEDED, type PreviewGpuBudgetSnapshot } from '../shared/ipc'
 import { MIB, performanceSettings, previewGpuReferenceFps, type PerformanceSettings } from '../shared/performance-settings'
-import { createGpuBufferBudget, type GpuBufferBudget, type GpuBufferLease } from './gpuBufferBudget'
+import { reserveResources } from './resources'
+import { createGpuBufferBudget, gpuBufferBudget, retainGpuBufferLease, type GpuBufferBudget, type GpuBufferLease } from './gpuBufferBudget'
 
 export interface PreviewGpuCodedSize {
   width: number
@@ -75,4 +76,36 @@ export function createPreviewGpuBudget(getSettings: () => PerformanceSettings = 
       }
     },
   }
+}
+
+/// One admission authority for every open and close. It greedily reserves
+/// coded pixel AREA (not pixel rate), a hard session slot and shared-buffer
+/// bytes before native allocation. The budget owns validation and idempotent
+/// lease release; callers never recompute policy.
+export const previewGpuBudget = createPreviewGpuBudget(performanceSettings, gpuBufferBudget)
+
+const retired = new Set<() => void>()
+
+export function onPreviewDecoderRetired(listener: () => void) {
+  retired.add(listener)
+  return () => { retired.delete(listener) }
+}
+
+export function reservePreviewDecoder(sessionId: string, codedWidth: number, codedHeight: number, poolSize: number) {
+  const lease = previewGpuBudget.reserve(sessionId, { width: codedWidth, height: codedHeight }, poolSize)
+  if (!lease) throw new Error(HW_BUDGET_EXCEEDED)
+  const lifetime = retainGpuBufferLease(gpuBufferBudget, lease.bufferLease)
+  let releaseDecoder = () => {}
+  // A failed step of the release must not stop the next: a single leak
+  // here holds capacity for the rest of the app session.
+  const release = () => {
+    try { previewGpuBudget.release(lease, true) }
+    finally {
+      try { lifetime.retire() }
+      finally { releaseDecoder(); for (const notify of retired) notify() }
+    }
+  }
+  try { releaseDecoder = reserveResources(0, 64 + codedWidth * codedHeight * 24 / MIB) }
+  catch (error) { release(); throw error }
+  return { lifetime, release }
 }

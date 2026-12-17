@@ -101,6 +101,9 @@ import { EXPORT_PROJECT_CHANNELS, injectProjectArgs } from './state/export-proje
 import { createAudioFxBaker, exportWindowFromArgs, type AudioFxBaker } from './audioFx/baker.js'
 import { createFxCacheLayout, createNodeAudioFxFs, fxCacheRoot } from './audioFx/fxPaths.js'
 import { fxWaveformKey } from '../shared/audioEffects/status.js'
+import { installViewer } from './playback/viewer.js'
+import { videoInspection } from './playback/inspection.js'
+import { nativeWorker } from './playback/worker.js'
 import { installPreviewGpuIpc } from './previewGpuIpc.js'
 import { openPreviewDecode, type PreviewDecodeRequest } from './previewDecode.js'
 import { installExportDecodeIpc } from './exportDecode.js'
@@ -138,6 +141,7 @@ const e2eStalledEncoderMs = process.env.WEFTCUT_E2E_BUILD === '1'
 // E2E builds only: a hardware encoder that fails, for the software retry
 // (`e2e_failing_hardware_encoder` in native/src/export/videosink.rs).
 const e2eFailingHardwareEncoder = process.env.WEFTCUT_E2E_BUILD === '1' && process.env.WEFTCUT_E2E_FAILING_HARDWARE_ENCODER === '1'
+const useNativeViewer = !app.isPackaged && process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === 'viewer'
 let mainWindow: BrowserWindow | null = null
 let layoutTheme = DEFAULT_LAYOUT_THEME
 // The one read of WEFTCUT_MOTIF_TUNING (docs/motifs.md#tuning). Every Motif
@@ -207,7 +211,7 @@ let projectMotifWatcher: ProjectMotifWatcher | null = null
 let motifCapturer: MotifCapturer | null = null
 let motifCaptureClosed = false
 let motifBakes: MotifBakeWorkspace | null = null
-let motifAdmissionOpen = false
+let workspaceAdmissionOpen = false
 // Held at module scope so the before-quit handler can flush the debounced
 // Workspace-layout write before the process exits.
 let workspaceStore: import('./workspace.js').WorkspaceStore | null = null
@@ -414,7 +418,7 @@ async function createWindow(): Promise<BrowserWindow> {
     webPreferences: {
       preload: path.join(import.meta.dirname, '../preload/index.js'),
       // Theme the splash's first frame; settings hydration lands after it.
-      additionalArguments: [layoutThemeArgument(layoutTheme), motifTuningArgument(motifTuning)],
+      additionalArguments: [layoutThemeArgument(layoutTheme), motifTuningArgument(motifTuning), ...(useNativeViewer ? ['--native-video-viewer'] : [])],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -1254,6 +1258,8 @@ void app.whenReady().then(async () => {
       return true
     },
   })
+  let viewer: ReturnType<typeof installViewer> | undefined
+  let inspection: ReturnType<typeof videoInspection> | undefined
   tsHost = createTsActorHost({
     exportJobs,
     trash: (target) => shell.trashItem(target),
@@ -1268,8 +1274,10 @@ void app.whenReady().then(async () => {
     },
     computeJobs,
     onWorkspaceChanging: () => {
+      viewer?.stop()
+      void inspection?.suspend()
       exportJobs.forgetRenderer();
-      motifAdmissionOpen = false
+      workspaceAdmissionOpen = false
       emitToRenderer('project:workspace-changing', {})
       importDiagnostics?.reset()
       resetDerivativeJobs()
@@ -1281,8 +1289,9 @@ void app.whenReady().then(async () => {
       audioFxBaker?.reset()
       // commitWorkspace precedes async media relinking and actor replacement.
       // Do not pair the new directory/generation with the outgoing project.
-      motifAdmissionOpen = tsHost?.openedProject()?.dir === wsCache
-      if (motifAdmissionOpen) {
+      workspaceAdmissionOpen = tsHost?.openedProject()?.dir === wsCache
+      if (workspaceAdmissionOpen) {
+        void inspection?.resume()
         motifBakes?.sync()
         // Opening can fail before actor replacement, restoring the same
         // project/generation without a project:changed notification. A ready
@@ -1353,6 +1362,22 @@ void app.whenReady().then(async () => {
     recents,
     workspace,
   })
+  const videoDeps = {
+    actor: tsHost.actor,
+    binary: path.join(import.meta.dirname, '../../native/target/release/weftcut-video-host.exe'),
+    dlls: path.join(import.meta.dirname, '../../resources/ffmpeg-lgpl/win/bin'),
+    probe: async (file: string) => {
+      const item: import('./state/model.js').MediaItem = JSON.parse(await backend!.probeMedia(file, workspaceEvents.requireCurrent()))
+      return item.metadata.video ?? null
+    },
+  }
+  if (!app.isPackaged && process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === '1') {
+    inspection = videoInspection({
+      ...videoDeps, open: nativeWorker(videoDeps.binary, videoDeps.dlls), playhead: () => playheadReader.read(),
+      report: frame => console.log('[native-video]', frame ?? 'unsupported snapshot'),
+    })
+    app.once('will-quit', () => { void inspection?.dispose() })
+  }
   tsHost.start()
   console.log('[main] TS state actor authoritative; MCP host starting')
 
@@ -1724,6 +1749,13 @@ void app.whenReady().then(async () => {
   const motifNative = loadMotifNative(motifTuning)
   const motifFrames = new MotifFrameStore(async () => JSON.parse(await backend!.invoke('workspace_dir', '{}')) as string | null)
   const motifGpuNative = motifNative.gpu
+  if (useNativeViewer && motifGpuNative) {
+    viewer = installViewer({
+      ...videoDeps, gpu: motifGpuNative,
+      editor: () => workspaceAdmissionOpen ? mainWindow?.webContents : undefined,
+    })
+    app.once('will-quit', () => viewer?.dispose())
+  }
   const motifGpu = motifGpuNative ? new MotifGpuTransport(spec => motifGpuNative.openPool(spec), motifTuning) : null
   // A texture host needs both readers; without them the host takes bitmaps.
   // Each opens a D3D11 device, so on its first read.
@@ -1755,7 +1787,7 @@ void app.whenReady().then(async () => {
   motifBakes = new MotifBakeWorkspace({
     session: () => {
       const generation = workspaceEvents.current()
-      return motifAdmissionOpen && generation !== null && wsCache ? { generation, root: wsCache } : null
+      return workspaceAdmissionOpen && generation !== null && wsCache ? { generation, root: wsCache } : null
     },
     capture: motifCapture,
     pause: backgroundResourcePause,
@@ -1932,14 +1964,14 @@ void app.whenReady().then(async () => {
     }
     if (channel === 'motif_get_cover') return motifCovers.get(args.id, args.contentHash)
     if (channel === 'motif_bake_session') {
-      if (!motifAdmissionOpen && wsCache) throw new Error('Project is changing; retry after it opens')
+      if (!workspaceAdmissionOpen && wsCache) throw new Error('Project is changing; retry after it opens')
       motifBakes!.sync()
       return { generation: workspaceEvents.requireCurrent(), projectId: wsCache ? tsHost!.actor.snapshot().project_id : null }
     }
     if (channel === 'motif_bake_reconcile') {
       const plan = args.plan as MotifBakePlan
       validateBakePlan(plan)
-      if (!motifAdmissionOpen || plan.generation !== workspaceEvents.requireCurrent()) throw motifSuperseded()
+      if (!workspaceAdmissionOpen || plan.generation !== workspaceEvents.requireCurrent()) throw motifSuperseded()
       // Deliberate retries reopen only the requested content revisions, not
       // other failed Motifs. Normal project/playhead updates never reset them.
       if (Array.isArray(plan?.retryKeys)) for (const content of plan.contents ?? []) {
