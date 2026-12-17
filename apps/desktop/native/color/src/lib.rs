@@ -5,6 +5,9 @@
 //! Twin of the renderer's `render/yuv/colourConversion.ts`; both are held to
 //! `colourConversionGolden.fixture.json`.
 
+mod chain;
+pub use chain::{Alpha, ColorChain, ColorDesc, Encoding, Transfer, Unsupported};
+
 /// A YCbCr matrix the owned conversions implement, by its WebCodecs name. The
 /// renderer's rule (`planeConversion` in `ffprobeColorSpace.ts`) decides what
 /// a source whose matrix is none of these converts with; a name outside this
@@ -78,19 +81,41 @@ pub fn norm_consts(full_range: bool) -> (f64, f64, f64) {
 /// Row-major 3x3.
 pub type Mat3 = [[f64; 3]; 3];
 
-/// CIE xy chromaticities of red, green and blue, by WebCodecs primaries name.
-/// Every one of these standards uses the D65 white below.
-fn chromaticities(primaries: &str) -> Option<[(f64, f64); 3]> {
-    match primaries {
-        // ITU-R BT.709.
-        "bt709" => Some([(0.640, 0.330), (0.300, 0.600), (0.150, 0.060)]),
-        // ITU-R BT.2020.
-        "bt2020" => Some([(0.708, 0.292), (0.170, 0.797), (0.131, 0.046)]),
-        // ITU-R BT.470 System B/G (EBU Tech 3213), BT.601 625 lines.
-        "bt470bg" => Some([(0.640, 0.330), (0.290, 0.600), (0.150, 0.060)]),
-        // SMPTE 170M (SMPTE C), BT.601 525 lines.
-        "smpte170m" => Some([(0.630, 0.340), (0.310, 0.595), (0.155, 0.070)]),
-        _ => None,
+/// The colour primaries the owned conversions implement. All share the D65 white
+/// below. sRGB's are BT.709's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Primaries {
+    Bt709,
+    Bt2020,
+    /// ITU-R BT.470 System B/G (EBU Tech 3213), BT.601 625 lines.
+    Bt470bg,
+    /// SMPTE 170M (SMPTE C), BT.601 525 lines.
+    Smpte170m,
+}
+
+impl Primaries {
+    /// By WebCodecs name. A name the renderer's rule cannot send fails the open,
+    /// like `Matrix::parse`.
+    pub fn parse(name: &str) -> Result<Primaries, String> {
+        match name {
+            "bt709" => Ok(Primaries::Bt709),
+            "bt2020" => Ok(Primaries::Bt2020),
+            "bt470bg" => Ok(Primaries::Bt470bg),
+            "smpte170m" => Ok(Primaries::Smpte170m),
+            other => Err(format!(
+                "no conversion from primaries {other:?} is implemented"
+            )),
+        }
+    }
+
+    /// CIE xy of red, green and blue.
+    fn chromaticities(self) -> [(f64, f64); 3] {
+        match self {
+            Primaries::Bt709 => [(0.640, 0.330), (0.300, 0.600), (0.150, 0.060)],
+            Primaries::Bt2020 => [(0.708, 0.292), (0.170, 0.797), (0.131, 0.046)],
+            Primaries::Bt470bg => [(0.640, 0.330), (0.290, 0.600), (0.150, 0.060)],
+            Primaries::Smpte170m => [(0.630, 0.340), (0.310, 0.595), (0.155, 0.070)],
+        }
     }
 }
 
@@ -146,19 +171,14 @@ fn rgb_to_xyz(primaries: [(f64, f64); 3]) -> Mat3 {
 }
 
 /// The matrix taking linear RGB in `primaries` to linear BT.709 RGB, or
-/// `None` for BT.709 itself, which converts nothing. A name the renderer's rule
-/// cannot send fails the open, like `Matrix::parse`.
-pub fn primaries_to_bt709(primaries: &str) -> Result<Option<Mat3>, String> {
-    let source = chromaticities(primaries)
-        .ok_or_else(|| format!("no conversion from primaries {primaries:?} is implemented"))?;
-    if primaries == "bt709" {
-        return Ok(None);
-    }
-    let bt709 = chromaticities("bt709").expect("BT.709 is in the table");
-    Ok(Some(multiply(
-        invert(rgb_to_xyz(bt709)),
-        rgb_to_xyz(source),
-    )))
+/// `None` for BT.709 itself, which converts nothing.
+pub fn primaries_to_bt709(primaries: Primaries) -> Option<Mat3> {
+    (primaries != Primaries::Bt709).then(|| {
+        multiply(
+            invert(rgb_to_xyz(Primaries::Bt709.chromaticities())),
+            rgb_to_xyz(primaries.chromaticities()),
+        )
+    })
 }
 
 /// The display transfer both ways around the primaries conversion: BT.1886's
@@ -184,7 +204,7 @@ impl Conversion {
         Ok(Conversion {
             coef: inverse_coef(Matrix::parse(matrix)?.coef()),
             norm: norm_consts(full_range),
-            gamut: primaries_to_bt709(primaries)?,
+            gamut: primaries_to_bt709(Primaries::parse(primaries)?),
         })
     }
 
@@ -342,7 +362,7 @@ mod tests {
         assert!(primaries.len() > 1);
         for p in primaries {
             let name = p["primaries"].as_str().unwrap();
-            let got = primaries_to_bt709(name).unwrap();
+            let got = primaries_to_bt709(Primaries::parse(name).unwrap());
             match (&p["toBt709"], got) {
                 (Value::Null, None) => {}
                 (Value::Array(rows), Some(m)) => {
@@ -356,7 +376,7 @@ mod tests {
             }
         }
         for name in ["", "smpte432", "film", "bt2020nc"] {
-            assert!(primaries_to_bt709(name).is_err(), "{name:?}");
+            assert!(Primaries::parse(name).is_err(), "{name:?}");
         }
     }
 
