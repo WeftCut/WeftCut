@@ -22,6 +22,7 @@
     "noUncheckedIndexedAccess": true,
     // composite requires emit; redirect .d.ts out of source (TS6310).
     "emitDeclarationOnly": true,
+    "tsBuildInfoFile": "node_modules/.cache/tsc/web/tsconfig.tsbuildinfo",
     "declarationDir": "node_modules/.cache/tsc/web"
   },
   "include": ["src/renderer", "fixtures/**/*.json"],
