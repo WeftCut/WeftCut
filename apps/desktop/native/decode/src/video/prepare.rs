@@ -147,7 +147,7 @@ impl Renderer<'_> {
             .map_err(|err| err.to_string())
             .and_then(|result| result)
             .inspect_err(|_| job.cancel())?;
-        if !self.transport.matches(&surface) {
+        if !self.decoder_device.matches(&surface) {
             job.cancel();
             return Err("decoder adapter mismatch".into());
         }

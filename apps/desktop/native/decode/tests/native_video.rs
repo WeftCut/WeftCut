@@ -113,16 +113,15 @@ fn exercise(backend: Backend) {
     let Step::Render { frame, request } = session.poll(0) else {
         panic!()
     };
-    let first = producer
-        .render(&request, || false)
-        .unwrap()
-        .unwrap()
-        .read_rgba()
-        .unwrap();
-    assert!(first.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
-    assert!(first.as_chunks::<4>().0.iter().any(|p| p[0] != p[1]));
+    let picture = producer.render(&request, || false).unwrap().unwrap();
     assert!(session.finish(frame, 0));
     assert_eq!(session.take(0), Some(frame));
+    assert_eq!(picture.position_us, frame.position_us());
+    let texture = picture.texture();
+    assert_eq!((texture.width(), texture.height()), s.size());
+    let first = picture.read_rgba().unwrap();
+    assert!(first.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+    assert!(first.as_chunks::<4>().0.iter().any(|p| p[0] != p[1]));
     assert!(session.release(frame));
 
     // The composition rounds its grid while normalized stream PTS truncate.

@@ -6,7 +6,7 @@ worker owns decoding, scheduling and wgpu composition. Only the decode
 component links FFmpeg. The snapshot planner builds on its own, with no
 GPU or Electron dependencies.
 
-## Choose a transport
+## Choose a desktop preview mode
 
 | `WEFTCUT_NATIVE_VIDEO` | Windows | macOS and Linux |
 | --- | --- | --- |
@@ -16,7 +16,12 @@ GPU or Electron dependencies.
 | `copy` | Copy Viewer without D3D11 interop | Copy Viewer |
 
 The copy path uses the existing `preview_sw` decoder, converts NV12 to
-RGBA8 on the decoder thread, uploads to wgpu and reads back the result.
+RGBA8 on the decoder thread and uploads to wgpu. Both input paths produce
+the same `Picture`, a timestamped, premultiplied RGBA8 GPU texture.
+The Electron Viewer owns the output slot and chooses how to consume it.
+It can read back packed pixels or copy into a compatible Windows shared
+texture. Inspection can skip both. These choices are private to the host.
+
 The input must have even dimensions. The compositor needs a compatible
 wgpu adapter (Metal, Vulkan or DX12). Software Vulkan can be useful for
 headless tests but may miss playback deadlines.
@@ -44,13 +49,15 @@ Leave this variable unset to test software decode on any GPU vendor.
    Pass a cancellation predicate that stays true after invalidation.
    Composition times round to the nearest frame. Source PTS truncate after
    subtracting the stream origin, matching the existing decoder.
-4. A picture borrows a single reusable GPU output. Complete the copy to
-   the host's frame slot before the next render, then use `Session::finish`
-   and `can_present` to reject late results. Abandon failed or cancelled
-   writes and release viewer leases after the reader completes. For live revisions, call
+4. For playback, call `Session::finish` after the render fence. Keep the
+   accepted picture with its frame until `take` selects it or a newer
+   draw supersedes it. A picture borrows the reusable target, so consume
+   or discard it before another draw. Abandon cancelled writes. Release
+   the separate delivery ticket only after the reader finishes its copy.
+5. For live revisions, call
    `plan_revision`, reconcile the retained slots with the host, then
    `replace` and update the session. The renderer never advances transport.
-5. During idle time the host may `prepare` one future source replacement
+6. During idle time the host may `prepare` one future source replacement
    with a separate grant. Call `promote` at the cut. It may wait for an
    unfinished decode. Cancel on a discontinuity and retain the grant until
    the job drops. A denied loan leaves ordinary rendering available.

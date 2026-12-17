@@ -6,6 +6,8 @@ mod copy;
 mod cursor;
 #[cfg(windows)]
 mod interop;
+#[cfg(windows)]
+pub use interop::SharedOutput;
 mod pool;
 mod prepare;
 #[cfg(windows)]
@@ -77,17 +79,16 @@ impl Backend {
     }
 }
 
-enum Transport {
+enum DecoderDevice {
     Copy,
     #[cfg(windows)]
     Shared {
         bridge: Bridge,
         luid: String,
-        output: Option<SlotCopy>,
     },
 }
 
-impl Transport {
+impl DecoderDevice {
     fn matches(&self, surface: &Surface) -> bool {
         match (self, surface) {
             (Self::Copy, Surface::Copy) => true,
@@ -132,18 +133,10 @@ impl Transport {
                     Self::Shared {
                         bridge,
                         luid: luid.clone(),
-                        output: None,
                     },
                     Compositor::new(device, queue, size)?,
                 ))
             }
-        }
-    }
-
-    fn detach(&mut self) {
-        #[cfg(windows)]
-        if let Self::Shared { output, .. } = self {
-            *output = None;
         }
     }
 }
@@ -185,20 +178,20 @@ struct Binding {
 
 pub struct WarmDevice {
     pipeline: Pipeline,
-    transport: Transport,
+    decoder_device: DecoderDevice,
 }
 
 pub struct Renderer<'a> {
     snapshot: Arc<Snapshot>,
     bindings: Vec<Option<Binding>>,
-    transport: Transport,
+    decoder_device: DecoderDevice,
     gpu: Compositor,
     pool: Pool,
     grant: &'a mut Budget,
 }
 
-/// The output is borrowed until the caller finishes its copy. The host
-/// rechecks the playback generation before publishing that copy.
+/// A completed premultiplied RGBA8 frame. Borrowing the render target
+/// prevents another draw or snapshot replacement until the consumer is done.
 pub struct Picture<'a> {
     pub position_us: i64,
     pub selections: Vec<Selection<'a>>,
@@ -216,8 +209,7 @@ impl Picture<'_> {
         self.gpu.texture()
     }
 
-    /// Inspection only. Allocate packed RGBA on the CPU and a temporary
-    /// padded transfer buffer, outside the resident playback textures.
+    /// Explicit readback allocates packed pixels and a padded staging buffer.
     pub fn read_rgba(&self) -> Result<Vec<u8>> {
         self.gpu.read_rgba()
     }
@@ -266,17 +258,18 @@ impl<'a> Renderer<'a> {
         let pool = Pool::new(grant.workers.min(count), backend)?;
         let first = snapshot.first_clip();
         let initial = pool.open(&snapshot.clips()[first])?;
-        let (transport, gpu) = match cached.filter(|cache| cache.transport.matches(&initial)) {
-            Some(cache) => (
-                cache.transport,
-                Compositor::reuse(cache.pipeline, snapshot.size())?,
-            ),
-            None => Transport::open(&initial, snapshot.size())?,
-        };
+        let (decoder_device, gpu) =
+            match cached.filter(|cache| cache.decoder_device.matches(&initial)) {
+                Some(cache) => (
+                    cache.decoder_device,
+                    Compositor::reuse(cache.pipeline, snapshot.size())?,
+                ),
+                None => DecoderDevice::open(&initial, snapshot.size())?,
+            };
         let mut renderer = Self {
             snapshot,
             bindings: (0..count).map(|_| None).collect(),
-            transport,
+            decoder_device,
             gpu,
             pool,
             grant,
@@ -285,11 +278,10 @@ impl<'a> Renderer<'a> {
         Ok(renderer)
     }
 
-    pub fn park(mut self) -> WarmDevice {
-        self.transport.detach();
+    pub fn park(self) -> WarmDevice {
         WarmDevice {
             pipeline: self.gpu.pipeline(),
-            transport: self.transport,
+            decoder_device: self.decoder_device,
         }
     }
 
@@ -357,7 +349,6 @@ impl<'a> Renderer<'a> {
             b.index = index;
         }
         if self.snapshot.size() != next.size() {
-            self.transport.detach();
             self.gpu = Compositor::reuse(self.gpu.pipeline(), next.size())?;
         }
         self.snapshot = next;
@@ -365,58 +356,22 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
-    /// Bind the single externally budgeted Viewer slot. The host owns its
-    /// read lease and must prove completion before the next publication.
-    #[cfg(windows)]
-    pub fn attach_output(
-        &mut self,
-        handle: std::os::windows::io::BorrowedHandle<'_>,
-    ) -> Result<()> {
-        let Transport::Shared { output, bridge, .. } = &mut self.transport else {
-            return Err("not a shared transport".into());
-        };
-        *output = Some(bridge.bind(
-            self.gpu.texture(),
-            HANDLE(handle.as_raw_handle()),
-            Direction::Publish,
-        )?);
-        Ok(())
-    }
-
-    pub fn publish(&self) -> Result<Option<Vec<u8>>> {
-        match &self.transport {
-            Transport::Copy => Ok(Some(self.gpu.read_rgba()?)),
-            #[cfg(windows)]
-            Transport::Shared { output, .. } => {
-                let device = self.gpu.device();
-                let queue = self.gpu.queue();
-                output
-                    .as_ref()
-                    .ok_or("no viewer slot")?
-                    .copy(device, queue)?;
-                // Fence the On12 flush on the same queue before notifying Chromium.
-                let index = queue.submit([]).ok_or("publication fence failed")?;
-                device.poll(wgpu::PollType::Wait {
-                    submission_index: Some(index),
-                    timeout: Some(std::time::Duration::from_secs(10)),
-                })?;
-                Ok(None)
-            }
-        }
-    }
-
     fn bind(&mut self, index: usize, surface: Surface) -> Result<()> {
-        if !self.transport.matches(&surface) {
+        if !self.decoder_device.matches(&surface) {
             return Err("decoder adapter mismatch".into());
         }
         let clip = &self.snapshot.clips()[index];
         let input = self.gpu.input(clip.source.width, clip.source.height)?;
-        let upload = match (&self.transport, surface) {
-            (Transport::Copy, Surface::Copy) => Upload::Copy(input.clone()),
+        let upload = match (&self.decoder_device, surface) {
+            (DecoderDevice::Copy, Surface::Copy) => Upload::Copy(input.clone()),
             #[cfg(windows)]
-            (Transport::Shared { bridge, .. }, Surface::Shared { handle, .. }) => Upload::Shared(
-                bridge.bind(&input, HANDLE(handle.as_raw_handle()), Direction::Import)?,
-            ),
+            (DecoderDevice::Shared { bridge, .. }, Surface::Shared { handle, .. }) => {
+                Upload::Shared(bridge.bind(
+                    &input,
+                    HANDLE(handle.as_raw_handle()),
+                    Direction::Import,
+                )?)
+            }
             #[cfg(windows)]
             _ => return Err("incompatible video transport".into()),
         };

@@ -70,34 +70,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(windows)]
-fn viewer_handle(
-    slot: &serde_json::Value,
-) -> Result<std::os::windows::io::OwnedHandle, Box<dyn std::error::Error>> {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use windows::Win32::{
-        Foundation::{DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE},
-        System::Threading::{GetCurrentProcess, OpenProcess, PROCESS_DUP_HANDLE},
-    };
-    let pid = serde_json::from_value(slot["pid"].clone())?;
-    let raw: usize = slot["handle"].as_str().ok_or("missing handle")?.parse()?;
-    // SAFETY: Main holds the texture through worker exit. Both newly opened
-    // handles are owned locally. The source handle stays with the sender.
-    unsafe {
-        let parent = OwnedHandle::from_raw_handle(OpenProcess(PROCESS_DUP_HANDLE, false, pid)?.0);
-        let mut local = HANDLE::default();
-        DuplicateHandle(
-            HANDLE(parent.as_raw_handle()),
-            HANDLE(raw as _),
-            GetCurrentProcess(),
-            &mut local,
-            0,
-            false,
-            DUPLICATE_SAME_ACCESS,
-        )?;
-        Ok(OwnedHandle::from_raw_handle(local.0))
-    }
-}
-
 #[path = "viewer/mod.rs"]
 mod viewer;

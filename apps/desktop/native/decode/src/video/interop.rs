@@ -1,6 +1,6 @@
-//! D3D11VA conversion and synchronized import into the wgpu DX12 queue.
+//! D3D11VA conversion and synchronized copies on the wgpu DX12 queue.
 
-use super::Result;
+use super::{DecoderDevice, Picture, Renderer, Result};
 use crate::{
     color::Conversion,
     preview_gpu::{
@@ -8,6 +8,7 @@ use crate::{
         decoder::{StreamFrame, VideoStream},
     },
 };
+use std::os::windows::io::{AsRawHandle, BorrowedHandle};
 use weftcut_d3d::{luid_string, KeyedMutexGuard, SharedTexture};
 use weftcut_video::{
     compositor::wgpu::{self, hal::api::Dx12, *},
@@ -261,5 +262,37 @@ impl Bridge {
                 context,
             })
         }
+    }
+}
+
+/// A consumer-owned D3D11 slot bound to a single DX12 render target.
+pub struct SharedOutput(SlotCopy);
+
+impl SharedOutput {
+    pub fn bind(renderer: &Renderer<'_>, handle: BorrowedHandle<'_>) -> Result<Self> {
+        let DecoderDevice::Shared { bridge, .. } = &renderer.decoder_device else {
+            return Err("shared output requires a D3D11On12 bridge".into());
+        };
+        Ok(Self(bridge.bind(
+            renderer.gpu.texture(),
+            windows::Win32::Foundation::HANDLE(handle.as_raw_handle()),
+            Direction::Publish,
+        )?))
+    }
+
+    pub fn write(&self, picture: &Picture<'_>) -> Result<()> {
+        if &self.0.frame != picture.texture() {
+            return Err("shared slot bound to a different render target".into());
+        }
+        let device = picture.gpu.device();
+        let queue = picture.gpu.queue();
+        self.0.copy(device, queue)?;
+        // Fence the On12 flush on the same queue before notifying the reader.
+        let index = queue.submit([]).ok_or("publication fence failed")?;
+        device.poll(wgpu::PollType::Wait {
+            submission_index: Some(index),
+            timeout: Some(std::time::Duration::from_secs(10)),
+        })?;
+        Ok(())
     }
 }
