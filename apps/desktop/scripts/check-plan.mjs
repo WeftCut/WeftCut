@@ -81,6 +81,8 @@ export function checkPlan({ platform, root, env = {}, skipRust = false }) {
   if (platform === 'darwin') decodeArgs.push('--', '--test-threads=1')
   const mediaArgs = ['test', '-p', 'weftcut-media', '--manifest-path', MANIFEST]
   const engineArgs = ['test', '-p', 'weftcut-engine', '--manifest-path', MANIFEST]
+  // The pixel tests need a wgpu adapter, which a contributor's machine may lack.
+  // Linux CI has one and adds --include-ignored.
   if (platform === 'win32') {
     mediaArgs.push('--', '--show-output')
     engineArgs.push('--', '--show-output')

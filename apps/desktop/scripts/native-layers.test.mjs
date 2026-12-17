@@ -1,0 +1,58 @@
+// The playback engine is built to outlive this app's shell: it must stay
+// buildable without N-API, and its decode layer without a graphics API. Cargo
+// accepts any dependency that compiles, so the layers are held here.
+//
+// Cargo.lock lists every dependency a crate can have, dev-only and other-OS
+// ones included, so this is stricter than any one build.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+
+const lock = readFileSync(new URL('../native/Cargo.lock', import.meta.url), 'utf8')
+
+const direct = new Map()
+for (const block of lock.split('[[package]]').slice(1)) {
+  const name = block.match(/^name = "(.+)"$/m)[1]
+  const list = block.match(/^dependencies = \[\n([\s\S]*?)^\]/m)?.[1] ?? ''
+  const names = [...list.matchAll(/"([^" ]+)/g)].map((match) => match[1])
+  direct.set(name, [...(direct.get(name) ?? []), ...names])
+}
+
+/** Everything `crate` reaches, each with the path that reaches it. */
+function reachable(crate) {
+  assert.ok(direct.has(crate), `${crate} is not in Cargo.lock`)
+  const paths = new Map([[crate, [crate]]])
+  for (const [name, path] of paths) {
+    for (const next of direct.get(name) ?? []) {
+      if (!paths.has(next)) paths.set(next, [...path, next])
+    }
+  }
+  paths.delete(crate)
+  return paths
+}
+
+const NAPI = /^napi(-|$)/
+const WGPU = /^wgpu(-|$)/
+const FFMPEG = /^ffmpeg-(next|sys-next)$/
+const OURS = /^weftcut(-|$)/
+
+for (const [crate, forbidden] of [
+  ['weftcut-color', [OURS, NAPI, WGPU, FFMPEG]],
+  ['weftcut-playback', [NAPI, WGPU, FFMPEG]],
+  ['weftcut-video', [NAPI, FFMPEG]],
+  ['weftcut-media', [NAPI, WGPU]],
+  ['weftcut-engine', [NAPI]],
+  // The LGPL libraries load with the optional decode addon only (docs/licensing.md).
+  ['weftcut', [FFMPEG]],
+]) {
+  test(`${crate} stays clear of ${forbidden.map((rule) => rule.source).join(', ')}`, () => {
+    for (const [name, path] of reachable(crate)) {
+      assert.ok(!forbidden.some((rule) => rule.test(name)), path.join(' → '))
+    }
+  })
+}
+
+test('the decode addon links both, so the rules above can fail', () => {
+  const names = [...reachable('weftcut-native-decode').keys()]
+  for (const rule of [NAPI, FFMPEG]) assert.ok(names.some((name) => rule.test(name)), rule.source)
+})

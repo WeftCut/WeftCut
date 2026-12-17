@@ -1136,8 +1136,9 @@ jobs:
 
       # libclang-dev is what the media crate's ffmpeg-next build needs
       # (clang-sys auto-discovers it on Linux; only Windows hard-sets
-      # LIBCLANG_PATH, in the tests below).
-      - name: Linux deps (libclang)
+      # LIBCLANG_PATH, in the tests below). mesa-vulkan-drivers is lavapipe, the
+      # software Vulkan device the engine's pixel tests draw on.
+      - name: Linux deps (libclang, software Vulkan)
         if: runner.os == 'Linux'
         run: |
           # Install only what the image lacks (xvfb is usually there already;
@@ -1150,8 +1151,8 @@ jobs:
           # one unbounded — a slow install must end in a slow success, not a
           # red leg.
           missing=""
-          for pkg in libclang-dev; do dpkg -s "$pkg" >/dev/null 2>&1 || missing="$missing $pkg"; done
-          [ -z "$missing" ] && { echo "already installed: libclang-dev"; exit 0; }
+          for pkg in libclang-dev libvulkan1 mesa-vulkan-drivers; do dpkg -s "$pkg" >/dev/null 2>&1 || missing="$missing $pkg"; done
+          [ -z "$missing" ] && { echo "already installed: libclang-dev, software Vulkan"; exit 0; }
           # `timeout 0` is no limit.
           try_install() { timeout "$1" sudo apt-get update && timeout "$1" sudo apt-get install -y --no-install-recommends $missing; }
           if try_install 240; then exit 0; fi
@@ -1287,23 +1288,28 @@ jobs:
           cargo test -p weftcut-playback --manifest-path native/Cargo.toml
           cargo test -p weftcut-video --manifest-path native/Cargo.toml
           # Media and engine tests load FFmpeg dynamically and the media crate
-          # runs bindgen from its build script.
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            export FFMPEG_DIR="$(cygpath -m "$PWD")/resources/ffmpeg-lgpl/win"
-            export LIBCLANG_PATH="C:\\Program Files\\LLVM\\bin"
-            cargo test -p weftcut-media --manifest-path native/Cargo.toml -- --show-output
-            cargo test -p weftcut-engine --manifest-path native/Cargo.toml -- --show-output
-          elif [ "$RUNNER_OS" = "Linux" ]; then
-            export FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux"
-            export LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib"
-            cargo test -p weftcut-media --manifest-path native/Cargo.toml
-            cargo test -p weftcut-engine --manifest-path native/Cargo.toml
-          else
-            export FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/mac"
-            export DYLD_FALLBACK_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/mac/lib"
-            cargo test -p weftcut-media --manifest-path native/Cargo.toml -- --test-threads=1
-            cargo test -p weftcut-engine --manifest-path native/Cargo.toml -- --test-threads=1
-          fi
+          # runs bindgen from its build script. A subshell, so none of this
+          # reaches the tests below. The engine's pixel tests are ignored by
+          # default because they fail without a wgpu adapter; Linux runs them
+          # on the software one installed above.
+          (
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              export FFMPEG_DIR="$(cygpath -m "$PWD")/resources/ffmpeg-lgpl/win"
+              export LIBCLANG_PATH="C:\\Program Files\\LLVM\\bin"
+              cargo test -p weftcut-media --manifest-path native/Cargo.toml -- --show-output
+              cargo test -p weftcut-engine --manifest-path native/Cargo.toml -- --show-output
+            elif [ "$RUNNER_OS" = "Linux" ]; then
+              export FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux"
+              export LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib"
+              cargo test -p weftcut-media --manifest-path native/Cargo.toml
+              cargo test -p weftcut-engine --manifest-path native/Cargo.toml -- --include-ignored
+            else
+              export FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/mac"
+              export DYLD_FALLBACK_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/mac/lib"
+              cargo test -p weftcut-media --manifest-path native/Cargo.toml -- --test-threads=1
+              cargo test -p weftcut-engine --manifest-path native/Cargo.toml -- --test-threads=1
+            fi
+          )
           cargo test -p weftcut-conversion --manifest-path native/Cargo.toml
           cargo test -p weftcut-reaper --manifest-path native/Cargo.toml
           # weftcut-d3d compiles to an empty crate off Windows. The runner has
