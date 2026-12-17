@@ -33,9 +33,11 @@ below. A public frame delivery API remains open.
 | `viewer` | D3D11VA and shared textures | Copy Viewer |
 | `copy` | Copy Viewer without D3D11 interop | Copy Viewer |
 
-The copy path uses the existing `preview_sw` decoder, converts NV12 to
-RGBA8 on the decoder thread and uploads to wgpu. Both input paths produce
-the same `Picture`, a timestamped, premultiplied RGBA8 GPU texture.
+The copy path decodes to NV12 in host memory and uploads the planes; the
+compositor converts them. The Windows shared path converts while it copies the
+decoder's surface into an RGBA8 texture. Both produce the same `Picture`, a
+timestamped, premultiplied GPU texture: RGBA8, or the half-float working
+picture when the caller opens the renderer with `OutputFormat::Working`.
 The Electron Viewer owns the output slot and chooses how to consume it.
 It can read back packed pixels or copy into a compatible Windows shared
 texture. Inspection can skip both. These choices are private to the host.
@@ -59,8 +61,8 @@ Leave this variable unset to test software decode on any GPU vendor.
    source. A host supplying a proxy also supplies the original dimensions
    as `preview_extent` on that in-memory media entry.
 2. Share the same `Arc<Snapshot>` with a `Session` and a `Renderer`.
-   Reserve `snapshot.demand()` before opening. The host grants workers,
-   peak simultaneous cursors, source pixels and resident RGBA bytes. Codec
+   Reserve `Budget::quote` before opening. The host grants workers, peak
+   simultaneous cursors, source pixels and the bytes of every texture. Codec
    surfaces, conversion scratch, readback and viewer copies need separate
    accounting. A single worker can own several independent cursors.
 3. Render a request from `poll`, or call `inspect` with a separate renderer.
@@ -91,8 +93,7 @@ match their declared dimensions.
 
 Layer-local tracks use the shared evaluator for keyframes, tangents,
 extrapolation, XY motion and distance along a path. Transform, flip, crop,
-opacity and fades apply before composition. Sprite opacity is floored to
-an 8-bit value. Snapshots with a non-Normal `blend_mode` fail compilation, so
+opacity and fades apply before composition. Snapshots with a non-Normal `blend_mode` fail compilation, so
 the desktop editor continues to render them with Pixi.
 
 Each Group instance has a separate placement path. Rational source phases
@@ -107,6 +108,25 @@ first participant in paint order. Disjoint transition windows reuse a pair
 of targets. The first transition claiming a layer wins. The host reserves
 intermediate surfaces and images before rendering. A scene
 with no video requires zero decoder slots.
+
+## Colour
+
+Composition happens in one working space: half-float, premultiplied BT.709 as
+it is delivered, gamma included. A picture enters through a chain from
+`weftcut-color` chosen by its description (matrix, primaries, range, bit depth,
+alpha) and leaves through one more for an 8-bit output. A source no chain
+accepts is refused at planning, and the preview stays with Pixi.
+
+YCbCr converts once per decoded picture, before any scaling, so a layer filters
+R'G'B'. Chroma is the nearest sample. Nothing rounds to eight bits before the
+output: not a Group, a transition, an opacity or a fade.
+
+A layer covers an edge pixel by its exact share of it, in every target: the
+preview, a Group and a transition alike. Pixi covers slanted edges in quarters
+in the preview and not at all inside a Group, a transition or an export.
+
+The compositor accepts ten-bit 4:2:0 planes; project admission is still 8-bit
+SDR.
 
 ## Check decoded pixels on Windows, macOS and Linux
 
@@ -123,12 +143,13 @@ Set `WEFTCUT_REQUIRE_HW=1` to require an integrated or discrete GPU.
 Without it, software Vulkan can exercise the same copy on a headless host.
 Check the printed backend, adapter and decoder when reporting a result.
 
-The test decodes the H.264 fixture through `weftcut-media`, converts NV12
-with the CPU color reference, uploads RGBA and checks every output byte
-after composition and readback. It covers successive pictures, a cut to
-half opacity, a transparent gap and a backward seek. On macOS it repeats
-the copy with VideoToolbox. Windows also compares D3D11VA texture import
-against the software decoder's PTS and reference pixels.
+The reference is the colour chain evaluated in f64 on the decoder's own codes.
+Output may differ from it by one code value: the GPU computes in f32 and stores
+half floats, so a value near a rounding edge can fall either way. The tests
+cover every frame of the H.264 fixture's clip, a cut to half opacity, a
+transparent gap and a backward seek, then synthetic planes for each matrix,
+range and bit depth. On macOS the fixture repeats with VideoToolbox. Windows
+also holds D3D11VA texture import to the same reference.
 
 On Linux, set `WEFTCUT_TEST_NVDEC=1` for NVIDIA decode or set
 `WEFTCUT_TEST_VAAPI_DEVICE` to the VAAPI device's DRM render node.
@@ -287,6 +308,7 @@ with `npx electron-vite build` and run
 `npx playwright test e2e/electron/native-viewer.spec.ts` from
 `apps/desktop` with FFmpeg and libx264 on PATH. It checks the canvas,
 editing and undo, decoder handoff, seeks, pause, fallback and teardown.
-The Group test launches both Pixi and the selected native mode. It compares
-the entire captured RGBA buffer on every frame of a two-second keyframed
-sequence, including its cut, and after a backward seek.
+The comparison test draws the same scenes with Pixi and with the selected
+native mode, both from the software decoder: every matrix and range, scaling,
+rotation, opacity, fades, each transition and a keyframed Group. What it allows
+is in [Conformance § Native engine](../../../../docs/conformance.md#native-engine).
