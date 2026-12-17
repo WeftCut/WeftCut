@@ -13,6 +13,7 @@ pub mod compositor;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Source {
     pub path: PathBuf,
+    pub version: Option<String>,
     pub width: u32,
     pub height: u32,
     pub matrix: String,
@@ -58,6 +59,42 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Keep surviving clip IDs on the same decoder when paint order
+    /// changes. Only permute whole slots so non-overlap stays invariant.
+    pub fn align_slots(&mut self, previous: &Self) {
+        let old: std::collections::HashMap<_, _> =
+            previous.clips.iter().map(|c| (&c.id, c)).collect();
+        let sizes = &mut self.demand.decoder_sizes;
+        let mut occupied = vec![false; sizes.len()];
+        let mut order = vec![None; sizes.len()];
+        for clip in &self.clips {
+            let Some(prior) = old.get(&clip.id) else {
+                continue;
+            };
+            if prior.slot < sizes.len()
+                && !occupied[prior.slot]
+                && order[clip.slot].is_none()
+                && prior.source == clip.source
+                && previous.demand.decoder_sizes[prior.slot] == sizes[clip.slot]
+            {
+                occupied[prior.slot] = true;
+                order[clip.slot] = Some(prior.slot);
+            }
+        }
+        let mut free = (0..sizes.len()).filter(|&i| !occupied[i]);
+        let before = sizes.clone();
+        let order: Vec<_> = order
+            .into_iter()
+            .map(|index| index.unwrap_or_else(|| free.next().unwrap()))
+            .collect();
+        for (i, &slot) in order.iter().enumerate() {
+            sizes[slot] = before[i];
+        }
+        for clip in &mut self.clips {
+            clip.slot = order[clip.slot];
+        }
+    }
+
     pub fn grid(&self) -> Grid {
         self.grid
     }

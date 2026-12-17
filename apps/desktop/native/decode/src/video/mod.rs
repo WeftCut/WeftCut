@@ -12,7 +12,7 @@ use pool::{Pool, Surface};
 use std::{os::windows::io::AsRawHandle, sync::Arc};
 use weftcut_playback::Request;
 use weftcut_video::{
-    compositor::{wgpu, Compositor, Layer},
+    compositor::{wgpu, Compositor, Layer, Pipeline},
     Snapshot,
 };
 use windows::Win32::Foundation::HANDLE;
@@ -36,6 +36,12 @@ struct Binding {
     layer: Layer,
 }
 
+pub struct WarmDevice {
+    pipeline: Pipeline,
+    bridge: Bridge,
+    luid: String,
+}
+
 pub struct Renderer<'a> {
     snapshot: Arc<Snapshot>,
     bindings: Vec<Option<Binding>>,
@@ -44,7 +50,7 @@ pub struct Renderer<'a> {
     gpu: Compositor,
     luid: String,
     pool: Pool,
-    _grant: &'a mut Budget,
+    grant: &'a mut Budget,
 }
 
 /// The output is borrowed until the caller finishes its copy. The host
@@ -73,8 +79,8 @@ impl Picture<'_> {
     }
 }
 
-impl<'a> Renderer<'a> {
-    pub fn open(snapshot: Arc<Snapshot>, grant: &'a mut Budget) -> Result<Self> {
+impl Budget {
+    fn validate(&self, snapshot: &Snapshot) -> Result<usize> {
         let demand = snapshot.demand();
         let count = demand.decoder_sizes.len();
         let pixels: u64 = demand
@@ -82,18 +88,44 @@ impl<'a> Renderer<'a> {
             .iter()
             .map(|&(w, h)| u64::from(w) * u64::from(h))
             .sum();
-        if count > grant.decoders
-            || pixels > grant.pixels
-            || demand.texture_bytes > grant.texture_bytes
+        if self.workers == 0
+            || count > self.decoders
+            || pixels > self.pixels
+            || demand.texture_bytes > self.texture_bytes
         {
             return Err("insufficient video budget".into());
         }
+        Ok(count)
+    }
+}
+
+impl<'a> Renderer<'a> {
+    pub fn open(snapshot: Arc<Snapshot>, grant: &'a mut Budget) -> Result<Self> {
+        Self::resume(snapshot, grant, None)
+    }
+
+    pub fn resume(
+        snapshot: Arc<Snapshot>,
+        grant: &'a mut Budget,
+        cached: Option<WarmDevice>,
+    ) -> Result<Self> {
+        let count = grant.validate(&snapshot)?;
         let pool = Pool::new(grant.workers.min(count))?;
         let first = snapshot.first_clip();
         let initial = pool.open(&snapshot.clips()[first])?;
-        let (device, queue) = interop::matching_device(&initial.luid)?;
-        let bridge = Bridge::new(&device, &queue)?;
-        let gpu = Compositor::new(device, queue, snapshot.size())?;
+        let (bridge, gpu) = match cached.filter(|cache| cache.luid == initial.luid) {
+            Some(cache) => (
+                cache.bridge,
+                Compositor::reuse(cache.pipeline, snapshot.size())?,
+            ),
+            None => {
+                let (device, queue) = interop::matching_device(&initial.luid)?;
+                (
+                    Bridge::new(&device, &queue)?,
+                    Compositor::new(device, queue, snapshot.size())?,
+                )
+            }
+        };
         let mut renderer = Self {
             snapshot,
             bindings: (0..count).map(|_| None).collect(),
@@ -102,10 +134,90 @@ impl<'a> Renderer<'a> {
             gpu,
             luid: initial.luid.clone(),
             pool,
-            _grant: grant,
+            grant,
         };
         renderer.bind(first, initial)?;
         Ok(renderer)
+    }
+
+    pub fn park(self) -> WarmDevice {
+        WarmDevice {
+            pipeline: self.gpu.pipeline(),
+            bridge: self.bridge,
+            luid: self.luid,
+        }
+    }
+
+    pub fn retire(&mut self, slot: usize) -> Result<()> {
+        if self.bindings[slot].take().is_some() {
+            self.pool.retire(slot)?;
+        }
+        Ok(())
+    }
+
+    pub fn plan_revision(&mut self, next: &mut Snapshot, workers: usize) -> Result<Vec<usize>> {
+        next.align_slots(&self.snapshot);
+        self.retain_for(next, workers)
+    }
+
+    /// Retire imports and join their owners before returning the slots
+    /// whose decoder credits must follow the next revision.
+    fn retain_for(&mut self, next: &Snapshot, workers: usize) -> Result<Vec<usize>> {
+        let sizes = &next.demand().decoder_sizes;
+        let width = workers.min(sizes.len());
+        if width == 0 {
+            return Err("no workers".into());
+        }
+        let mut kept = Vec::new();
+        for slot in 0..self.bindings.len() {
+            let old = self.snapshot.demand().decoder_sizes[slot];
+            if sizes.get(slot) == Some(&old) && slot % width == slot % self.pool.width() {
+                if let Some(binding) = &self.bindings[slot] {
+                    let source = &self.snapshot.clips()[binding.index].source;
+                    if next
+                        .clips()
+                        .iter()
+                        .any(|clip| clip.slot == slot && &clip.source == source)
+                    {
+                        kept.push(slot);
+                        continue;
+                    }
+                }
+            }
+            self.retire(slot)?;
+        }
+        Ok(kept)
+    }
+
+    /// Quiescent revision boundary. A surviving cursor can keep its imported
+    /// PTS even when the clip moves or its transform changes.
+    pub fn replace(&mut self, next: Arc<Snapshot>, grant: Budget) -> Result<()> {
+        let count = grant.validate(&next)?;
+        self.retain_for(&next, grant.workers)?;
+        self.pool.resize(grant.workers.min(count))?;
+        self.bindings.resize_with(count, || None);
+        for (slot, binding) in self.bindings.iter_mut().enumerate() {
+            let Some(b) = binding else { continue };
+            let previous = &self.snapshot.clips()[b.index];
+            let (index, clip) = next
+                .clips()
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.slot == slot && c.source == previous.source)
+                .min_by_key(|(_, c)| c.id != previous.id)
+                .ok_or("retained source lost")?;
+            if previous.uniform() != clip.uniform() {
+                self.gpu.update(&b.layer, clip);
+            }
+            b.index = index;
+        }
+        if self.snapshot.size() != next.size() {
+            self.output = None;
+            self.gpu = Compositor::reuse(self.gpu.pipeline(), next.size())?;
+        }
+        self.snapshot = next;
+        *self.grant = grant;
+        Ok(())
     }
 
     /// Bind the single externally budgeted Viewer slot. The host owns its

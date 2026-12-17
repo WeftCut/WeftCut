@@ -22,7 +22,7 @@ fn scalar(track: &Value) -> Result<f64> {
         .ok_or_else(|| "missing static value".into())
 }
 
-fn source(path: PathBuf, meta: &Value) -> Result<Source> {
+fn source(path: PathBuf, meta: &Value, version: Option<&str>) -> Result<Source> {
     let width = dimension(&meta["width"])?;
     let height = dimension(&meta["height"])?;
     if meta["pix_fmt"] != "yuv420p"
@@ -47,6 +47,7 @@ fn source(path: PathBuf, meta: &Value) -> Result<Source> {
         .unwrap_or("bt709");
     Ok(Source {
         path,
+        version: version.map(String::from),
         width,
         height,
         matrix: matrix.into(),
@@ -161,7 +162,7 @@ impl Snapshot {
                 let extent = media.get("preview_extent").unwrap_or(meta);
                 clips.push(Clip {
                     id: id.into(),
-                    source: source(resolve(key)?, meta)?,
+                    source: source(resolve(key)?, meta, media["version"].as_str())?,
                     interval: start..end,
                     offset: source_in - start,
                     slot: 0,

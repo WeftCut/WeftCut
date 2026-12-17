@@ -147,6 +147,26 @@ impl Pool {
         Ok(rx)
     }
 
+    pub fn retire(&self, slot: usize) -> Result<()> {
+        self.dispatch(slot % self.width(), move |decoders| {
+            decoders.remove(&slot);
+            Ok(())
+        })?
+        .recv()?
+        .map_err(Into::into)
+    }
+
+    pub fn resize(&mut self, width: usize) -> Result<()> {
+        if width == 0 {
+            return Err("missing decode capacity".into());
+        }
+        self.lanes.truncate(width);
+        while self.width() < width {
+            self.lanes.push(Lane::new()?);
+        }
+        Ok(())
+    }
+
     pub fn open(&self, clip: &Clip) -> Result<Surface> {
         self.start(clip, None)?.recv()?.map_err(Into::into)
     }

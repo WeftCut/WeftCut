@@ -123,3 +123,32 @@ fn stale_completions_cannot_publish_even_at_the_same_position() {
     assert!(session.finish(frame, 1));
     assert_eq!(session.take(1), Some(frame));
 }
+
+#[test]
+fn reordering_tracks_preserves_independent_cursors_in_the_new_paint_order() {
+    let mut p = project();
+    let tracks = p["compositions"]["timeline"]["tracks"]
+        .as_array_mut()
+        .unwrap();
+    let mut duplicate = tracks[0].clone();
+    duplicate["layers"][0]["id"] = json!("overlay");
+    tracks.push(duplicate);
+    let old = plan(&p).unwrap();
+    p["compositions"]["timeline"]["tracks"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    let mut next = plan(&p).unwrap();
+    next.align_slots(&old);
+
+    let painted = |snapshot: &Snapshot| {
+        snapshot
+            .active(0)
+            .map(|(_, c, _)| (c.id.clone(), c.slot))
+            .collect::<Vec<_>>()
+    };
+    let mut expected = painted(&old);
+    assert_ne!(expected[0].1, expected[1].1);
+    expected.reverse();
+    assert_eq!(painted(&next), expected);
+}

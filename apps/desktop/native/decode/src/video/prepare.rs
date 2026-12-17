@@ -12,16 +12,20 @@ use std::sync::{
 use weftcut_playback::Request;
 use weftcut_video::Snapshot;
 
-pub struct Preparation<'a> {
+pub struct Preparation {
     snapshot: Arc<Snapshot>,
     index: usize,
     cancel: Arc<AtomicBool>,
     opening: Option<Opening>,
     spare: Pool,
-    _grant: &'a mut Budget,
+    _grant: Budget,
 }
 
-impl Preparation<'_> {
+impl Preparation {
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
     /// Retiring the displaced decoder can overlap the next foreground draw.
     /// Dropping earlier joins the owner before the grant becomes reusable.
     pub fn retired(&self) -> bool {
@@ -35,35 +39,72 @@ impl Preparation<'_> {
     }
 }
 
-impl Drop for Preparation<'_> {
+impl Drop for Preparation {
     fn drop(&mut self) {
         self.cancel();
     }
 }
 
 impl Renderer<'_> {
+    /// The first cut in a lane matters even when another track enters sooner.
+    pub fn upcoming(&self, at: i64, horizon: i64) -> Option<usize> {
+        if self.pool.width() != self.bindings.len() {
+            return None;
+        }
+        let clips = self.snapshot.clips();
+        clips
+            .iter()
+            .enumerate()
+            .filter(|(_, clip)| {
+                (1..=horizon).contains(&(clip.interval.start - at))
+                    && self.bindings[clip.slot].as_ref().is_some_and(|b| {
+                        let current = &clips[b.index];
+                        current.interval.contains(&at) && current.source != clip.source
+                    })
+            })
+            .min_by_key(|(_, clip)| clip.interval.start)
+            .map(|(i, _)| i)
+    }
+
     /// Prepare one changed source. A shared worker cannot be exchanged
     /// without displacing unrelated decoders.
-    pub fn prepare<'b>(
+    pub fn prepare(
         &self,
         future: &Request<Snapshot>,
-        grant: &'b mut Budget,
-    ) -> Result<Option<Preparation<'b>>> {
+        grant: Budget,
+    ) -> Result<Option<Preparation>> {
         self.validate(future)?;
         if self.pool.width() != self.bindings.len() || grant.workers == 0 || grant.decoders == 0 {
             return Ok(None);
         }
-        let Some((index, clip, us)) =
-            self.snapshot
-                .active(future.position_us)
-                .find(|(_, clip, _)| {
-                    self.bindings[clip.slot]
-                        .as_ref()
-                        .is_some_and(|b| self.snapshot.clips()[b.index].source != clip.source)
-                })
+        let Some((index, _, us)) = self
+            .snapshot
+            .active(future.position_us)
+            .find(|(_, clip, _)| {
+                self.bindings[clip.slot]
+                    .as_ref()
+                    .is_some_and(|b| self.snapshot.clips()[b.index].source != clip.source)
+            })
         else {
             return Ok(None);
         };
+        self.prepare_clip(index, us, grant)
+    }
+
+    pub fn prepare_cut(&self, index: usize, grant: Budget) -> Result<Option<Preparation>> {
+        let clip = self.snapshot.clips().get(index).ok_or("missing cut")?;
+        if self.pool.width() != self.bindings.len() || grant.workers == 0 || grant.decoders == 0 {
+            return Ok(None);
+        }
+        self.prepare_clip(
+            index,
+            clip.source_us(clip.interval.start).ok_or("invalid cut")?,
+            grant,
+        )
+    }
+
+    fn prepare_clip(&self, index: usize, us: i64, grant: Budget) -> Result<Option<Preparation>> {
+        let clip = &self.snapshot.clips()[index];
         // The loan must cover either side of the handoff until retirement.
         let (w, h) = self.snapshot.demand().decoder_sizes[clip.slot];
         let pixels = u64::from(w) * u64::from(h);
@@ -89,11 +130,7 @@ impl Renderer<'_> {
 
     /// At the cut, join the predecode if needed. A declined or cancelled
     /// promotion leaves the regular render path available.
-    pub fn promote(
-        &mut self,
-        request: &Request<Snapshot>,
-        job: &mut Preparation<'_>,
-    ) -> Result<bool> {
+    pub fn promote(&mut self, request: &Request<Snapshot>, job: &mut Preparation) -> Result<bool> {
         self.validate(request)?;
         if !Arc::ptr_eq(&self.snapshot, &job.snapshot) || self.pool.width() != self.bindings.len() {
             return Ok(false);

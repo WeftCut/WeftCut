@@ -163,19 +163,22 @@ fn playback_paints_in_track_order_and_reuses_only_matching_pictures() {
     let target = session.inspect(1_000_000);
     let mut spare = grant(&s);
     spare.decoders = 0;
-    assert!(producer.prepare(&target, &mut spare).unwrap().is_none());
-    spare.decoders = 1;
-    spare.workers = 1;
+    assert!(producer.prepare(&target, spare).unwrap().is_none());
+    let spare = || Budget {
+        workers: 1,
+        decoders: 1,
+        ..grant(&s)
+    };
     assert!(producer
-        .prepare(&session.inspect(500_000), &mut spare)
+        .prepare(&session.inspect(500_000), spare())
         .unwrap()
         .is_none());
     {
-        let mut discarded = producer.prepare(&target, &mut spare).unwrap().unwrap();
+        let mut discarded = producer.prepare(&target, spare()).unwrap().unwrap();
         discarded.cancel();
         assert!(!producer.promote(&target, &mut discarded).unwrap());
     }
-    let mut ready = producer.prepare(&target, &mut spare).unwrap().unwrap();
+    let mut ready = producer.prepare(&target, spare()).unwrap().unwrap();
     assert!(!producer
         .promote(&session.inspect(500_000), &mut ready)
         .unwrap());

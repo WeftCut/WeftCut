@@ -11,6 +11,15 @@ pub struct Layer {
     uniform: Buffer,
 }
 
+/// The device and compiled pipeline can outlive every project texture.
+#[derive(Clone)]
+pub struct Pipeline {
+    device: Device,
+    queue: Queue,
+    pipeline: RenderPipeline,
+    sampler: Sampler,
+}
+
 pub struct Compositor {
     device: Device,
     queue: Queue,
@@ -58,6 +67,33 @@ impl Compositor {
             ..Default::default()
         });
 
+        Ok(Self {
+            device,
+            queue,
+            out,
+            pipeline,
+            sampler,
+        })
+    }
+
+    pub fn pipeline(&self) -> Pipeline {
+        Pipeline {
+            device: self.device.clone(),
+            queue: self.queue.clone(),
+            pipeline: self.pipeline.clone(),
+            sampler: self.sampler.clone(),
+        }
+    }
+
+    pub fn reuse(pipeline: Pipeline, (width, height): (u32, u32)) -> Result<Self> {
+        let Pipeline {
+            device,
+            queue,
+            pipeline,
+            sampler,
+        } = pipeline;
+        check_size(&device, width, height)?;
+        let out = target(&device, width, height, TextureUsages::COPY_SRC);
         Ok(Self {
             device,
             queue,
