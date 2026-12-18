@@ -4,7 +4,9 @@
 // in the project's Media/ folder and in the media pool (ADR 0194).
 import { test, expect } from '@playwright/test'
 import { launchApp, newProject, invokeCmd, tmpDir } from './helpers/driver'
-import { spawnSync } from 'node:child_process'
+import { METER_FLOOR_DB } from '../../src/renderer/panels/useMasterMeterDisplay'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 
@@ -30,13 +32,38 @@ function packetSpacings(file: string): Set<number> {
 const PAUSE_MS = 3000
 
 test('camera and microphone stay in sync across a pause', () => checkSound('camera'))
-test('display with system sound and microphone stays in sync across a pause', () => checkSound('display'))
+test('display with system sound and microphone stays in sync across a pause', () => checkSound('mixed'))
 
-async function checkSound(source: 'camera' | 'display') {
+test('Linux records system sound above the meter floor without a microphone', async () => {
+  test.skip(process.platform !== 'linux' || !!process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland',
+    'needs X11 display capture')
+  test.skip(!process.env.CI && spawnSync('pulseaudio', ['--version']).status !== 0,
+    'install pulseaudio for the isolated loopback test')
+
+  // A private server keeps the tone off the speakers and desktop sounds out of the recording.
+  const dir = tmpDir('weftcut-pulse-')
+  const socket = path.join(dir, 'native')
+  const server = spawn('pulseaudio', [
+    '-n', '--daemonize=no', '--use-pid-file=no', '--exit-idle-time=-1',
+    '-L', 'module-null-sink sink_name=desktop',
+    '-L', 'module-sine sink=desktop frequency=997',
+    '-L', 'module-native-protocol-unix',
+  ], { env: { ...process.env, PULSE_RUNTIME_PATH: dir, PULSE_STATE_PATH: dir }, stdio: 'inherit' })
+  try {
+    await once(server, 'spawn')
+    await expect.poll(() => existsSync(socket)).toBe(true)
+    await checkSound('system', { PULSE_SERVER: `unix:${socket}` })
+  } finally {
+    if (server.kill()) await once(server, 'exit')
+  }
+})
+
+async function checkSound(source: 'camera' | 'mixed' | 'system', env?: Record<string, string>) {
   const camera = source === 'camera'
+  const microphone = source !== 'system'
   test.skip(process.platform === 'darwin', 'macOS prompts require an interactive grant')
-  test.skip(!camera && process.platform !== 'win32', 'the hosted Linux runner has no system audio output')
-  const { app, page } = await launchApp({ fakeMedia: true })
+  test.skip(source === 'mixed' && process.platform !== 'win32', 'this test pairs Windows loopback with a simulated microphone')
+  const { app, page } = await launchApp({ fakeMedia: microphone, env })
   try {
     const parentFolder = tmpDir('weftcut-recording-audio-')
     await newProject(page, { parentFolder, name: source, canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
@@ -55,12 +82,14 @@ async function checkSound(source: 'camera' | 'display') {
       await system.click()
     }
     await expect.poll(() => dialog.locator('video').evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 15_000 }).toBeGreaterThan(0)
-    await dialog.getByRole('combobox', { name: 'Microphone' }).click()
-    await page.getByRole('option').nth(1).click()
-    await page.waitForFunction(() => {
-      const meter = document.querySelector<HTMLMeterElement>('.screen-recording-input meter')
-      return meter && meter.value > meter.min
-    }, undefined, { timeout: 10_000 })
+    if (microphone) {
+      await dialog.getByRole('combobox', { name: 'Microphone' }).click()
+      await page.getByRole('option').nth(1).click()
+      await page.waitForFunction(() => {
+        const meter = document.querySelector<HTMLMeterElement>('.screen-recording-input meter')
+        return meter && meter.value > meter.min
+      }, undefined, { timeout: 10_000 })
+    }
     await dialog.getByRole('textbox', { name: 'Name' }).fill('take')
     await dialog.getByRole('button', { name: 'Start Recording' }).click()
     const pill = page.getByTestId('status-bar-work')
@@ -82,9 +111,13 @@ async function checkSound(source: 'camera' | 'display') {
     expect(audio).toMatchObject({ codec_name: 'aac', channels: camera ? 1 : 2, sample_rate: '48000' })
     expect(Math.abs(Number(video.duration) - Number(audio.duration))).toBeLessThanOrEqual(1024 / Number(audio.sample_rate))
     expect(packetSpacings(file).size).toBe(1)
-    const decoded = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:a', '-ar', '8000', '-f', 's16le', '-'])
+    const decoded = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:a', '-ar', '8000', '-f', 'f32le', '-'])
     expect(decoded.status).toBe(0)
-    expect(decoded.stdout.some(byte => byte !== 0), 'the recording contains sound').toBe(true)
+    const pcm = new Float32Array(decoded.stdout.buffer, decoded.stdout.byteOffset, decoded.stdout.byteLength / 4)
+    // An initial burst can mask a gain collapse later in the take.
+    const tail = pcm.subarray(Math.floor(pcm.length / 2))
+    const power = tail.reduce((sum, sample) => sum + sample * sample, 0) / tail.length
+    expect(10 * Math.log10(power), 'recorded sound stays above the mixer floor').toBeGreaterThan(METER_FLOOR_DB)
     await expect(page.locator('.media-item', { hasText: 'take' })).toBeVisible()
   } finally {
     await app.close()

@@ -215,7 +215,8 @@ jobs:
       # path needs it, where the rust-artifacts action runs native-decode's
       # ffmpeg-next bindgen build (clang-sys auto-discovers it on Linux; only
       # Windows hard-sets LIBCLANG_PATH).
-      - name: Linux deps (xvfb, libclang)
+      # PulseAudio supplies a private virtual output for the system recording test.
+      - name: Linux deps (xvfb, libclang, pulseaudio)
         if: runner.os == 'Linux'
         run: |
           # Install only what the image lacks (xvfb is usually there already;
@@ -228,8 +229,8 @@ jobs:
           # one unbounded — a slow install must end in a slow success, not a
           # red leg.
           missing=""
-          for pkg in xvfb libclang-dev; do dpkg -s "$pkg" >/dev/null 2>&1 || missing="$missing $pkg"; done
-          [ -z "$missing" ] && { echo "already installed: xvfb libclang-dev"; exit 0; }
+          for pkg in xvfb libclang-dev pulseaudio; do dpkg -s "$pkg" >/dev/null 2>&1 || missing="$missing $pkg"; done
+          [ -z "$missing" ] && { echo "already installed: xvfb libclang-dev pulseaudio"; exit 0; }
           # `timeout 0` is no limit.
           try_install() { timeout "$1" sudo apt-get update && timeout "$1" sudo apt-get install -y --no-install-recommends $missing; }
           if try_install 240; then exit 0; fi

@@ -142,7 +142,11 @@ export function startScreenRecording(
       const video = captureConstraints(settings);
       const stream = keep(cameraId
         ? await navigator.mediaDevices.getUserMedia({ video: { ...video, deviceId: { exact: cameraId } } })
-        : await navigator.mediaDevices.getDisplayMedia({ video, audio: systemAudio }));
+        : await navigator.mediaDevices.getDisplayMedia({
+            video,
+            // LANDMINE — Chromium's speech processing lowers the Linux monitor gain and downmixes stereo.
+            audio: systemAudio && { autoGainControl: false, echoCancellation: false, noiseSuppression: false },
+          }));
       const track = stream.getVideoTracks()[0];
       if (!track) throw new Error("The capture has no video track");
       track.contentHint = cameraId ? "motion" : "detail";
