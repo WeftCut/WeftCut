@@ -1,15 +1,43 @@
 //! A decoder owner keeps its selected frame until a later request supersedes it.
-use super::{pool::Decoded, Cancel, Result};
+
 use std::sync::Arc;
 use weftcut_color::{Alpha, ColorDesc, Encoding, Matrix, Primaries, Transfer};
-use weftcut_media::{
-    gop::SEEK_FORWARD_THRESHOLD_US,
-    software::{DecodeAccel, OutScale, PlaneColor, SwFrame, SwOutFormat, SwVideoStream},
+use weftcut_engine::video::{
+    FrameData, FrameSource, FrameSourceDesc, FrameSourceFactory, FrameTransport, OpenedFrameSource,
+    SourceFrame, SourceResult,
+};
+use weftcut_media::software::{
+    DecodeAccel, OutScale, PlaneColor, SwFrame, SwOutFormat, SwVideoStream,
 };
 use weftcut_video::{FrameDesc, PlaneLayout, Source};
 
+pub struct FfmpegFrameSourceFactory {
+    accel: DecodeAccel,
+}
+
+impl FfmpegFrameSourceFactory {
+    pub fn new(accel: DecodeAccel) -> Self {
+        Self { accel }
+    }
+}
+
+impl FrameSourceFactory for FfmpegFrameSourceFactory {
+    fn transport(&self) -> FrameTransport {
+        FrameTransport::Planes
+    }
+
+    fn open(&self, source: &Source) -> SourceResult<OpenedFrameSource> {
+        let decoder = CopyDecoder::open(source, self.accel.clone())?;
+        let desc = frame_desc(source)?;
+        Ok(OpenedFrameSource {
+            source: Box::new(decoder),
+            description: FrameSourceDesc::Planes(desc),
+        })
+    }
+}
+
 /// What `CopyDecoder` hands over for this source.
-pub(super) fn frame_desc(source: &Source) -> Result<FrameDesc> {
+fn frame_desc(source: &Source) -> SourceResult<FrameDesc> {
     Ok(FrameDesc {
         size: (source.width, source.height),
         layout: PlaneLayout::Nv12,
@@ -24,14 +52,19 @@ pub(super) fn frame_desc(source: &Source) -> Result<FrameDesc> {
     })
 }
 
-pub(super) struct CopyDecoder {
+struct CopyDecoder {
     stream: SwVideoStream,
     next: Option<SwFrame>,
-    selected: Option<Arc<SwFrame>>,
+    selected: Option<SelectedPlanes>,
+}
+
+struct SelectedPlanes {
+    pts_us: i64,
+    planes: Arc<Vec<u8>>,
 }
 
 impl CopyDecoder {
-    pub fn open(source: &Source, accel: DecodeAccel) -> Result<Self> {
+    fn open(source: &Source, accel: DecodeAccel) -> SourceResult<Self> {
         let (w, h) = (source.width, source.height);
         if w % 2 != 0 || h % 2 != 0 {
             return Err("NV12 requires even dimensions".into());
@@ -53,18 +86,21 @@ impl CopyDecoder {
         })
     }
 
-    pub fn advance(&mut self, us: i64, cancelled: Cancel) -> Result<Option<Decoded>> {
+    fn advance(
+        &mut self,
+        us: i64,
+        cancelled: &dyn Fn() -> bool,
+    ) -> SourceResult<Option<SourceFrame>> {
         if cancelled() {
             return Ok(None);
         }
         let reset = self.selected.as_ref().is_none_or(|f| us < f.pts_us)
-            || self
-                .next
-                .as_ref()
-                .is_some_and(|f| us.saturating_sub(f.pts_us) > SEEK_FORWARD_THRESHOLD_US);
+            || self.next.as_ref().is_some_and(|f| {
+                us.saturating_sub(f.pts_us) > weftcut_media::gop::SEEK_FORWARD_THRESHOLD_US
+            });
         if reset {
             self.selected = None;
-            self.next = self.stream.seek_at_or_before(us, || cancelled())?;
+            self.next = self.stream.seek_at_or_before(us, cancelled)?;
         }
         let mut latest = None;
         while self.next.as_ref().is_some_and(|f| f.pts_us <= us) {
@@ -80,15 +116,34 @@ impl CopyDecoder {
             return Ok(None);
         }
         if let Some(frame) = latest {
-            self.selected = Some(Arc::new(frame));
+            self.selected = Some(SelectedPlanes {
+                pts_us: frame.pts_us,
+                planes: Arc::new(frame.data),
+            });
         }
         let frame = self
             .selected
             .as_ref()
             .ok_or("no frame at or before source time")?;
-        Ok(Some(Decoded {
-            pts: frame.pts_us,
-            planes: Some(frame.clone()),
+        Ok(Some(SourceFrame {
+            pts_us: frame.pts_us,
+            data: FrameData::Planes(frame.planes.clone()),
         }))
     }
 }
+
+impl FrameSource for CopyDecoder {
+    fn frame_at_or_before(
+        &mut self,
+        source_us: i64,
+        cancelled: &dyn Fn() -> bool,
+    ) -> SourceResult<Option<SourceFrame>> {
+        self.advance(source_us, cancelled)
+    }
+}
+
+#[cfg(windows)]
+mod shared;
+
+#[cfg(windows)]
+pub use shared::SharedFrameSourceFactory;

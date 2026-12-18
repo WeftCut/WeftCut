@@ -110,7 +110,7 @@ export function checkPlan({ platform, root, env = {}, skipRust = false }) {
     ),
     cargoStep('rust: color', ['test', '-p', 'weftcut-color', '--manifest-path', MANIFEST], toolPath),
     cargoStep('rust: media', mediaArgs, { ...toolPath, ...decodeBuild, ...decodeLoader }),
-    cargoStep('rust: engine', engineArgs, { ...toolPath, ...decodeBuild, ...decodeLoader }),
+    cargoStep('rust: engine', engineArgs, toolPath),
     cargoStep('rust: host', hostArgs, { ...toolPath, ...decodeBuild, ...decodeLoader }),
     cargoStep('rust: eval', ['test', '-p', 'weftcut-eval', '--manifest-path', MANIFEST], toolPath),
     cargoStep('rust: playback', ['test', '-p', 'weftcut-playback', '--manifest-path', MANIFEST], toolPath),

@@ -79,19 +79,16 @@ cargo test -p weftcut-color --manifest-path native/Cargo.toml          # color m
 cargo test -p weftcut-playback --manifest-path native/Cargo.toml       # headless session and clock
 cargo test -p weftcut-video --manifest-path native/Cargo.toml          # picture plans and source selection
 cargo test -p weftcut-media --manifest-path native/Cargo.toml          # FFmpeg decode and seek
-cargo test -p weftcut-engine --manifest-path native/Cargo.toml         # frame producer and output
+cargo test -p weftcut-engine --manifest-path native/Cargo.toml         # frame source seam and output
 cargo test -p weftcut-host --manifest-path native/Cargo.toml           # desktop worker and replay example
 cargo test -p weftcut-conversion --manifest-path native/Cargo.toml     # offline fitting (pure)
 cargo test -p weftcut-reaper --manifest-path native/Cargo.toml         # child reaper
 cargo test --manifest-path native/Cargo.toml --lib --bins --features test-noop # root napi crate + conformance analyzer
-# media, engine and host tests — need FFMPEG_DIR to build
+# media and host tests — need FFMPEG_DIR to build
 # and the bundled libav*.so on the loader path at run.
 FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
   LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib" \
   cargo test -p weftcut-media --manifest-path native/Cargo.toml
-FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
-  LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib" \
-  cargo test -p weftcut-engine --manifest-path native/Cargo.toml
 FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
   LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib" \
   cargo test -p weftcut-host --manifest-path native/Cargo.toml
@@ -162,6 +159,7 @@ export FFMPEG_DIR="$(cygpath -m "$PWD")/resources/ffmpeg-lgpl/win"
 export LIBCLANG_PATH="C:\\Program Files\\LLVM\\bin"
 cargo test -p weftcut-d3d -p weftcut-media --manifest-path native/Cargo.toml
 cargo test -p weftcut-engine --manifest-path native/Cargo.toml -- --include-ignored
+cargo test -p weftcut-host --manifest-path native/Cargo.toml -- --include-ignored
 cargo test --manifest-path native/decode/Cargo.toml --features test-noop
 ```
 

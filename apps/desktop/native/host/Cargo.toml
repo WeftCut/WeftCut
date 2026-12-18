@@ -12,6 +12,21 @@ path = "src/bin/video_host.rs"
 [dependencies]
 serde_json = "1"
 weftcut-engine = { path = "../engine" }
+weftcut-color = { path = "../color" }
 weftcut-media = { path = "../media" }
 weftcut-playback = { path = "../playback" }
 weftcut-video = { path = "../video", features = ["wgpu"] }
+
+[dev-dependencies]
+pollster = "0.4"
+
+[target.'cfg(windows)'.dev-dependencies]
+weftcut-d3d = { path = "../d3d", features = ["test-support"] }
+
+[target.'cfg(windows)'.dependencies]
+weftcut-d3d = { path = "../d3d" }
+windows = { version = "0.62", features = [
+  "Win32_Foundation", "Win32_Security", "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
+  "Win32_System_Threading", "Win32_Graphics_Direct3D11on12", "Win32_Graphics_Direct3D12",
+] }

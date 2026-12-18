@@ -2,105 +2,17 @@
 
 use super::{DecoderDevice, Picture, Renderer, Result};
 use std::os::windows::io::{AsRawHandle, BorrowedHandle};
-use weftcut_color::Conversion;
-use weftcut_d3d::{luid_string, KeyedMutexGuard, SharedTexture};
-use weftcut_media::{
-    d3d11::{StreamFrame, VideoStream},
-    d3d11_convert::ConvertPass,
-};
-use weftcut_video::{
-    compositor::wgpu::{self, hal::api::Dx12, *},
-    Source,
-};
+use weftcut_d3d::{luid_string, KeyedMutexGuard};
+use weftcut_video::compositor::wgpu::{self, hal::api::Dx12, *};
 use windows::{
     core::Interface,
     Win32::Graphics::{
         Direct3D11::*,
         Direct3D11on12::*,
         Direct3D12::{D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE},
-        Dxgi::{
-            Common::{DXGI_FORMAT_NV12, DXGI_FORMAT_R8G8B8A8_UNORM},
-            IDXGIDevice, IDXGIKeyedMutex,
-        },
+        Dxgi::{Common::DXGI_FORMAT_R8G8B8A8_UNORM, IDXGIKeyedMutex},
     },
 };
-
-pub(super) struct Input {
-    pub slot: SharedTexture,
-    pub luid: String,
-    convert: ConvertPass,
-}
-
-impl Input {
-    pub fn new(stream: &VideoStream, source: &Source) -> Result<Self> {
-        if (source.width, source.height) != (stream.width, stream.height) {
-            return Err("decoder size differs from admission".into());
-        }
-        let conversion = Conversion::parse(&source.matrix, source.full_range, &source.primaries)?;
-        let (w, h) = (stream.width, stream.height);
-        // SAFETY: The decoder owns all borrowed COM pointers until the next
-        // decode. Its context lock covers all immediate-context operations.
-        unsafe {
-            let device =
-                ID3D11Device::from_raw_borrowed(&stream.device).ok_or("no decoder device")?;
-            let luid = luid_string(
-                device
-                    .cast::<IDXGIDevice>()?
-                    .GetAdapter()?
-                    .GetDesc()?
-                    .AdapterLuid,
-            );
-            let slot = SharedTexture::create(device, w, h, DXGI_FORMAT_R8G8B8A8_UNORM)?;
-            let convert = ConvertPass::new(
-                device,
-                w,
-                h,
-                &conversion,
-                std::slice::from_ref(slot.texture()),
-            )?;
-
-            Ok(Self {
-                slot,
-                luid,
-                convert,
-            })
-        }
-    }
-
-    pub fn upload(&mut self, stream: &VideoStream, frame: StreamFrame) -> Result<()> {
-        // SAFETY: The stream still owns this surface. Its lock serializes
-        // commands issued on the decoder's immediate context.
-        unsafe {
-            let context = ID3D11DeviceContext::from_raw_borrowed(&stream.device_context)
-                .ok_or("no decoder context")?;
-            let texture = ID3D11Texture2D::from_raw_borrowed(&frame.src_texture)
-                .ok_or("no decoder texture")?;
-            let mut desc = D3D11_TEXTURE2D_DESC::default();
-            texture.GetDesc(&mut desc);
-            if desc.Format != DXGI_FORMAT_NV12
-                || desc.Width < stream.width
-                || desc.Height < stream.height
-            {
-                return Err("expected an NV12 decoder surface at source size".into());
-            }
-            let held = KeyedMutexGuard::acquire(self.slot.mutex(), 0, 2000)?;
-            if let Some(lock) = stream.lock {
-                lock(stream.lock_ctx);
-            }
-            let result = self
-                .convert
-                .convert_into_slot(context, texture, frame.src_index, 0);
-            context.Flush();
-            if let Some(unlock) = stream.unlock {
-                unlock(stream.lock_ctx);
-            }
-            result?;
-            held.release()?;
-
-            Ok(())
-        }
-    }
-}
 
 pub(super) fn matching_device(luid: Option<&str>) -> Result<(Device, Queue, String)> {
     for adapter in pollster::block_on(super::instance().enumerate_adapters(Backends::DX12)) {

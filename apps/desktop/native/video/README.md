@@ -1,10 +1,9 @@
 # Native playback video
 
 The default desktop preview uses Pixi. Unpackaged builds can opt into the
-`weftcut-host` worker on Windows, macOS and Linux. The worker owns frame
-production and wgpu composition; `weftcut-media` owns FFmpeg decode. The
-snapshot planner builds on its own, with no
-GPU or Electron dependencies.
+`weftcut-host` worker on Windows, macOS and Linux. The engine asks its host for
+frames and owns wgpu composition; `weftcut-host` provides the FFmpeg sources.
+The snapshot planner builds on its own, with no GPU or Electron dependencies.
 
 ## Ownership and dependency boundaries
 
@@ -12,9 +11,9 @@ GPU or Electron dependencies.
 | --- | --- |
 | `native/playback` | Generic `Session<T>`, clock, frame grid, cancellation and delivery leases. Its only runtime dependency is `weftcut-eval`. |
 | `native/video` | Compile the desktop project into a timed scene, evaluate it at a root timestamp and optionally draw with wgpu. The project adapter reads the desktop schema. Scene evaluation does not need FFmpeg, wgpu or a window. |
-| `native/engine/src/video` | Own input uploads, the device and the renderer returning a borrowed `Picture`. |
+| `native/engine/src/video` | Define the frame source seam; own input uploads, device selection and the renderer returning a borrowed `Picture`. |
 | `native/host/` | Run the inspection worker, private Viewer protocol and replay example; read desktop environment settings. |
-| `native/media/` | Own FFmpeg cursors, decode, seek and media fixtures; parse decoder names. |
+| `native/media/` | Own FFmpeg decode primitives, seek and media fixtures; parse decoder names. |
 | `src/main/playback` | Project the actor snapshot, resolve trusted paths and proxies, and reserve shared resources. |
 | Preload and renderer | Supply transport observations, consume the result and present it in the Viewer. |
 
@@ -33,9 +32,9 @@ below. A public frame delivery API remains open.
 | `viewer` | D3D11VA and shared textures | Copy Viewer |
 | `copy` | Copy Viewer without D3D11 interop | Copy Viewer |
 
-The copy path decodes to NV12 in host memory and uploads the planes; the
-compositor converts them. The Windows shared path converts while it copies the
-decoder's surface into an RGBA8 texture. Both produce the same `Picture`, a
+The host copy source decodes to NV12 in host memory and passes the planes to the
+compositor. The Windows shared source converts while it copies the decoder's
+surface into an RGBA8 texture. Both produce the same `Picture`, a
 timestamped, premultiplied GPU texture: RGBA8, or the half-float working
 picture when the caller opens the renderer with `OutputFormat::Working`.
 The Electron Viewer owns the output slot and chooses how to consume it.
@@ -135,7 +134,7 @@ for the host's LGPL libraries. Run the adapter tests explicitly.
 
 ```sh
 cargo test --locked --manifest-path native/Cargo.toml \
-  -p weftcut-engine --lib video_copy_test -- \
+  -p weftcut-host --test video_copy -- \
   --ignored --nocapture --test-threads=1
 ```
 
@@ -158,15 +157,15 @@ decode for every frame's PTS, dimensions and packed NV12 bytes through
 end of stream. The test then runs the composition checks for each decoder
 on every eligible adapter. An unavailable requested decoder fails the run.
 
-The production renderer test also compares selected PTS and pixels from
+The host's production renderer test also compares selected PTS and pixels from
 the software copy path with the configured decoder, or the shared path on
-Windows. The integration tests also cover cancellation, preparation,
+Windows. The host integration tests also cover cancellation, preparation,
 track order, retimed crop, backward seeks, still images, blending and
 transition pixels with no video cursors.
 
 ```sh
 cargo test --locked --manifest-path native/Cargo.toml \
-  -p weftcut-engine --test native_video -- \
+  -p weftcut-host --test native_video -- \
   --include-ignored --nocapture --test-threads=1
 ```
 

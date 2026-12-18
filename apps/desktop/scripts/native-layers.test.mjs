@@ -41,7 +41,7 @@ for (const [crate, forbidden] of [
   ['weftcut-playback', [NAPI, WGPU, FFMPEG]],
   ['weftcut-video', [NAPI, FFMPEG]],
   ['weftcut-media', [NAPI, WGPU]],
-  ['weftcut-engine', [NAPI]],
+  ['weftcut-engine', [NAPI, FFMPEG]],
   // The LGPL libraries load with the optional decode addon only (docs/licensing.md).
   ['weftcut', [FFMPEG]],
 ]) {

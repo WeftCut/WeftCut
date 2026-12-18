@@ -76,10 +76,20 @@ test('the decode tests get the loader path their binary has no RPATH for', () =>
 })
 
 test('the FFmpeg consumers get their build and loader environment', () => {
-  for (const name of ['rust: media', 'rust: engine', 'rust: host']) {
+  for (const name of ['rust: media', 'rust: host']) {
     const linux = step(checkPlan({ platform: 'linux', root: '/d' }), name)
     assert.equal(linux.env.FFMPEG_DIR, '/d/resources/ffmpeg-lgpl/linux')
     assert.equal(linux.env.LD_LIBRARY_PATH, '/d/resources/ffmpeg-lgpl/linux/lib')
+  }
+})
+
+test('the engine needs no FFmpeg environment and the local plan leaves pixel tests ignored', () => {
+  const plan = checkPlan({ platform: 'linux', root: '/d' })
+  const engine = step(plan, 'rust: engine')
+  assert.equal(engine.env.FFMPEG_DIR, undefined)
+  assert.equal(engine.env.LD_LIBRARY_PATH, undefined)
+  for (const test of [engine, step(plan, 'rust: host')]) {
+    assert.ok(!test.args.includes('--include-ignored'))
   }
 })
 
