@@ -62,7 +62,7 @@ codec-confounded:
 
 | route | `decode_engine` | env | proved by |
 |---|---|---|---|
-| ffmpeg hardware | `ffmpeg` | `WEFTCUT_FORCE_HW_LANE=<lane>` | `hwLane` is the lane; `sourceKind` is `native-gpu` for `d3d11va`, `sw` for the copy-back lanes |
+| ffmpeg hardware | `ffmpeg` | `WEFTCUT_FORCE_HW_LANE=<lane>` | `sourceKind` `native-gpu` and `hwLane` is the lane |
 | ffmpeg software | `ffmpeg` | `WEFTCUT_FORCE_HW_LANE=software` | `sourceKind` `sw` |
 | WebCodecs | `webcodecs` | — | `sourceKind` `webcodecs` |
 | engine | `auto` | `WEFTCUT_NATIVE_VIDEO=viewer` on Windows, `copy` elsewhere | the native Viewer reports a position before and after the window and Pixi composited nothing between |

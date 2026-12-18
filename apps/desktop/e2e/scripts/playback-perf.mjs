@@ -135,6 +135,7 @@ const ROUTE_SPEC = {
   hw: {
     label: "ffmpeg-hw",
     setting: "ffmpeg",
+    sourceKind: "native-gpu",
     keyPrefix: "ffmpeg:original:",
   },
   // Main keeps `software` beside the forced lane, so naming it leaves no
@@ -176,10 +177,7 @@ function routeSpec(route) {
   const spec = ROUTE_SPEC[route];
   if (route === "hw") {
     const lane = hardwareLane();
-    // Only d3d11va hands the page a texture; the other lanes copy back into
-    // the planes the software lane delivers, so `hwLane` tells them apart.
-    return { ...spec, sourceKind: lane === "d3d11va" ? "native-gpu" : "sw",
-      env: { WEFTCUT_FORCE_HW_LANE: lane }, hwLane: lane };
+    return { ...spec, env: { WEFTCUT_FORCE_HW_LANE: lane }, hwLane: lane };
   }
   if (route === "engine") {
     // As `configured_backend` in the host crate chooses.
