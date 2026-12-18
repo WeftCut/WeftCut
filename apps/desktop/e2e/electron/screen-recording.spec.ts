@@ -2,12 +2,13 @@
 // Screen… → Start closes the prompt, the work pill pauses, resumes and stops
 // the recording, and a constant-frame-rate MP4 without the paused time lands
 // in the project's Media/ folder and in the media pool (ADR 0194).
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { launchApp, newProject, invokeCmd, tmpDir } from './helpers/driver'
 import { METER_FLOOR_DB } from '../../src/renderer/panels/useMasterMeterDisplay'
+import { RECORDING_SAMPLE_RATE } from '../../src/shared/screenRecording'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 /// The first video stream's fields; throws when ffprobe is missing or fails,
@@ -31,98 +32,269 @@ function packetSpacings(file: string): Set<number> {
 /// that reached the file would show as tens of frames over the bound below.
 const PAUSE_MS = 3000
 
-test('camera and microphone stay in sync across a pause', () => checkSound('camera'))
-test('display with system sound and microphone stays in sync across a pause', () => checkSound('mixed'))
+/// The display's sound: a half-scale sine on each side, at different
+/// frequencies, so a lost side, a downmix or a lowered level each show.
+const LEFT_HZ = 440
+const RIGHT_HZ = 660
+const SOURCE_DB = 20 * Math.log10(0.5)
+/// The microphone's tone.
+const MIC_HZ = 1000
+/// Played only while paused.
+const PAUSE_HZ = 5000
+/// Half the 6 dB a mix that splits its inputs' gain would cost.
+const LEVEL_DB = 3
+/// A side holds the other side's tone at least this far below its own.
+const SEPARATION_DB = 20
 
-test('Linux records system sound above the meter floor without a microphone', async () => {
-  test.skip(process.platform !== 'linux' || !!process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland',
-    'needs X11 display capture')
-  test.skip(!process.env.CI && spawnSync('pulseaudio', ['--version']).status !== 0,
-    'install pulseaudio for the isolated loopback test')
-
-  // A private server keeps the tone off the speakers and desktop sounds out of the recording.
-  const dir = tmpDir('weftcut-pulse-')
-  const socket = path.join(dir, 'native')
-  const server = spawn('pulseaudio', [
-    '-n', '--daemonize=no', '--use-pid-file=no', '--exit-idle-time=-1',
-    '-L', 'module-null-sink sink_name=desktop',
-    '-L', 'module-sine sink=desktop frequency=997',
-    '-L', 'module-native-protocol-unix',
-  ], { env: { ...process.env, PULSE_RUNTIME_PATH: dir, PULSE_STATE_PATH: dir }, stdio: 'inherit' })
-  try {
-    await once(server, 'spawn')
-    await expect.poll(() => existsSync(socket)).toBe(true)
-    await checkSound('system', { PULSE_SERVER: `unix:${socket}` })
-  } finally {
-    if (server.kill()) await once(server, 'exit')
+/// A WAV of `MIC_HZ` bursts the fake microphone loops: on and off, like speech,
+/// so the capture's noise suppression keeps it.
+function micWav(): string {
+  const seconds = 2, rate = RECORDING_SAMPLE_RATE
+  const data = Buffer.alloc(seconds * rate * 2)
+  for (let i = 0; i < seconds * rate; i++) {
+    const on = (i % (rate / 2)) < rate / 5
+    data.writeInt16LE(on ? Math.round(0.25 * 32767 * Math.sin(2 * Math.PI * MIC_HZ * i / rate)) : 0, i * 2)
   }
-})
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0); header.writeUInt32LE(36 + data.length, 4); header.write('WAVE', 8)
+  header.write('fmt ', 12); header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(1, 22)
+  header.writeUInt32LE(rate, 24); header.writeUInt32LE(rate * 2, 28); header.writeUInt16LE(2, 32); header.writeUInt16LE(16, 34)
+  header.write('data', 36); header.writeUInt32LE(data.length, 40)
+  const file = path.join(tmpDir('weftcut-mic-'), 'mic.wav')
+  writeFileSync(file, Buffer.concat([header, data]))
+  return file
+}
 
-async function checkSound(source: 'camera' | 'mixed' | 'system', env?: Record<string, string>) {
-  const camera = source === 'camera'
-  const microphone = source !== 'system'
+/// The recording's sound, one array per channel.
+function decodeSound(file: string, channels: number): Float32Array[] {
+  const decoded = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:a', '-ar', String(RECORDING_SAMPLE_RATE), '-f', 'f32le', '-'],
+    { maxBuffer: 1 << 30 })
+  expect(decoded.status, String(decoded.stderr)).toBe(0)
+  const all = new Float32Array(decoded.stdout.buffer, decoded.stdout.byteOffset, decoded.stdout.byteLength / 4)
+  return Array.from({ length: channels }, (_, c) => all.filter((_, i) => i % channels === c))
+}
+
+/// The level of `hz` in `x`, in dB relative to a full-scale sine.
+function toneDb(x: Float32Array, hz: number): number {
+  const w = 2 * Math.PI * hz / RECORDING_SAMPLE_RATE, k = 2 * Math.cos(w)
+  let a = 0, b = 0
+  for (const v of x) [a, b] = [v + k * a - b, a]
+  const power = a * a + b * b - k * a * b
+  return 10 * Math.log10(Math.max(power, 1e-30) / (x.length * x.length / 4))
+}
+
+/// Whole seconds from the middle of the take: an integer frequency then fills
+/// its bin exactly, and the take's edges are left out.
+function middle(x: Float32Array): Float32Array {
+  const rate = RECORDING_SAMPLE_RATE
+  const length = Math.floor((x.length - rate / 5) / rate) * rate
+  return x.subarray(rate / 10, rate / 10 + length)
+}
+
+/// Where `hz` drops 3 dB under its usual level in `x`, as runs of 20 ms windows
+/// 10 ms apart, so any 10 ms of lost sound fills half a window. The take's
+/// first and last 100 ms are left out.
+function dropouts(x: Float32Array, hz: number): number[] {
+  const rate = RECORDING_SAMPLE_RATE, hop = rate / 100
+  const levels: number[] = []
+  for (let at = rate / 10; at + 2 * hop <= x.length - rate / 10; at += hop) levels.push(toneDb(x.subarray(at, at + 2 * hop), hz))
+  const usual = [...levels].sort((p, q) => p - q)[levels.length >> 1]!
+  const runs: number[] = []
+  levels.forEach((db, i) => { if (db < usual - 3 && !(levels[i - 1]! < usual - 3)) runs.push(0.1 + i / 100) })
+  return runs
+}
+
+/// Pauses the recording, runs `paused` while it is paused, resumes, and stops.
+async function pauseAndStop(page: Page, paused: () => Promise<void>): Promise<void> {
+  const pill = page.getByTestId('status-bar-work')
+  await expect(pill).toContainText(/\d+:0[1-9]/, { timeout: 20_000 })
+  await pill.click()
+  const row = page.locator('[data-work="screen-recording"]')
+  await row.getByRole('button', { name: 'Pause recording' }).click()
+  await expect(pill.locator('.screen-recording-dot')).toHaveAttribute('data-state', 'paused')
+  await paused()
+  const time = (await pill.innerText()).match(/\d+:\d+/)![0]
+  await row.getByRole('button', { name: 'Resume recording' }).click()
+  await expect(pill).not.toContainText(time)
+  await row.getByRole('button', { name: 'Stop recording' }).click()
+  await expect(page.locator('.screen-recording-dot')).toBeHidden({ timeout: 30_000 })
+}
+
+/// Opens the prompt, picks the source and the microphone whose label matches, and starts.
+async function startTake(page: Page, source: 'camera' | 'display', microphone: RegExp | null): Promise<void> {
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Record Screen…', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Record Screen' })
+  const system = dialog.getByRole('switch', { name: 'System audio' })
+  if (source === 'camera') {
+    const device = await page.evaluate(async () => (await navigator.mediaDevices.enumerateDevices())
+      .find(d => d.kind === 'videoinput')!.label)
+    await dialog.getByRole('radio', { name: device, exact: true }).click()
+    await expect(system).toHaveCount(0)
+  } else {
+    // The prompt picks a display first; the switch shows for it. Cameras can
+    // still be joining the list, so no radio is clicked by position.
+    await expect(system).not.toBeChecked()
+    await system.click()
+  }
+  await expect.poll(() => dialog.locator('video').evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 15_000 }).toBeGreaterThan(0)
+  if (microphone) {
+    await dialog.getByRole('combobox', { name: 'Microphone' }).click()
+    await page.getByRole('option', { name: microphone }).first().click()
+    await page.waitForFunction(() => {
+      const meter = document.querySelector<HTMLMeterElement>('.screen-recording-input meter')
+      return meter && meter.value > meter.min
+    }, undefined, { timeout: 10_000 })
+  }
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('take')
+  await dialog.getByRole('button', { name: 'Start Recording' }).click()
+}
+
+/// The file's streams: H.264 at one packet spacing, and sound as long as the picture.
+function checkStreams(file: string, channels: 1 | 2): void {
+  const probe = spawnSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', file], { encoding: 'utf8' })
+  expect(probe.status, probe.stderr).toBe(0)
+  const [video, audio] = JSON.parse(probe.stdout).streams
+  expect(video.codec_name).toBe('h264')
+  expect(audio).toMatchObject({ codec_name: 'aac', channels, sample_rate: String(RECORDING_SAMPLE_RATE) })
+  expect(Math.abs(Number(video.duration) - Number(audio.duration))).toBeLessThanOrEqual(1024 / RECORDING_SAMPLE_RATE)
+  expect(packetSpacings(file).size).toBe(1)
+}
+
+test('a camera recording keeps the microphone in mono across a pause', async () => {
   test.skip(process.platform === 'darwin', 'macOS prompts require an interactive grant')
-  test.skip(source === 'mixed' && process.platform !== 'win32', 'this test pairs Windows loopback with a simulated microphone')
-  const { app, page } = await launchApp({ fakeMedia: microphone, env })
+  const { app, page } = await launchApp({ fakeMedia: { audioFile: micWav() } })
   try {
     const parentFolder = tmpDir('weftcut-recording-audio-')
-    await newProject(page, { parentFolder, name: source, canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
-    await page.getByRole('menuitem', { name: 'File', exact: true }).click()
-    await page.getByRole('menuitem', { name: 'Record Screen…', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Record Screen' })
-    const system = dialog.getByRole('switch', { name: 'System audio' })
-    await expect(system).not.toBeChecked()
-    if (camera) {
-      const device = await page.evaluate(async () => (await navigator.mediaDevices.enumerateDevices())
-        .find(d => d.kind === 'videoinput')!.label)
-      await dialog.getByRole('radio', { name: device, exact: true }).click()
-      await expect(system).toHaveCount(0)
-    } else {
-      await dialog.getByRole('radio').first().click()
-      await system.click()
-    }
-    await expect.poll(() => dialog.locator('video').evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 15_000 }).toBeGreaterThan(0)
-    if (microphone) {
-      await dialog.getByRole('combobox', { name: 'Microphone' }).click()
-      await page.getByRole('option').nth(1).click()
-      await page.waitForFunction(() => {
-        const meter = document.querySelector<HTMLMeterElement>('.screen-recording-input meter')
-        return meter && meter.value > meter.min
-      }, undefined, { timeout: 10_000 })
-    }
-    await dialog.getByRole('textbox', { name: 'Name' }).fill('take')
-    await dialog.getByRole('button', { name: 'Start Recording' }).click()
-    const pill = page.getByTestId('status-bar-work')
-    await expect(pill).toContainText(/\d+:0[1-9]/, { timeout: 20_000 })
-    await pill.click()
-    const row = page.locator('[data-work="screen-recording"]')
-    await row.getByRole('button', { name: 'Pause recording' }).click()
-    await page.waitForTimeout(PAUSE_MS)
-    const paused = (await pill.innerText()).match(/\d+:\d+/)![0]
-    await row.getByRole('button', { name: 'Resume recording' }).click()
-    await expect(pill).not.toContainText(paused)
-    await row.getByRole('button', { name: 'Stop recording' }).click()
-    await expect(page.locator('.screen-recording-dot')).toBeHidden({ timeout: 30_000 })
-    const file = path.join(parentFolder, source, 'Media', 'take.mp4')
-    const probe = spawnSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', file], { encoding: 'utf8' })
-    expect(probe.status, probe.stderr).toBe(0)
-    const [video, audio] = JSON.parse(probe.stdout).streams
-    expect(video.codec_name).toBe('h264')
-    expect(audio).toMatchObject({ codec_name: 'aac', channels: camera ? 1 : 2, sample_rate: '48000' })
-    expect(Math.abs(Number(video.duration) - Number(audio.duration))).toBeLessThanOrEqual(1024 / Number(audio.sample_rate))
-    expect(packetSpacings(file).size).toBe(1)
-    const decoded = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:a', '-ar', '8000', '-f', 'f32le', '-'])
-    expect(decoded.status).toBe(0)
-    const pcm = new Float32Array(decoded.stdout.buffer, decoded.stdout.byteOffset, decoded.stdout.byteLength / 4)
-    // An initial burst can mask a gain collapse later in the take.
-    const tail = pcm.subarray(Math.floor(pcm.length / 2))
-    const power = tail.reduce((sum, sample) => sum + sample * sample, 0) / tail.length
-    expect(10 * Math.log10(power), 'recorded sound stays above the mixer floor').toBeGreaterThan(METER_FLOOR_DB)
+    await newProject(page, { parentFolder, name: 'camera', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
+    await startTake(page, 'camera', /fake/i)
+    await pauseAndStop(page, () => page.waitForTimeout(PAUSE_MS))
+    const file = path.join(parentFolder, 'camera', 'Media', 'take.mp4')
+    checkStreams(file, 1)
+    const [mono] = decodeSound(file, 1)
+    expect(toneDb(middle(mono!), MIC_HZ), 'the microphone is in the file').toBeGreaterThan(METER_FLOOR_DB)
     await expect(page.locator('.media-item', { hasText: 'take' })).toBeVisible()
   } finally {
     await app.close()
   }
-}
+})
+
+// Chromium's fake devices replace every audio input, the system loopback
+// included, so this test records real ones: on Linux a private PulseAudio
+// server's, on Windows the default output and no microphone.
+test('display sound keeps its sides and level, mixes with the microphone, and leaves out the pause', async () => {
+  test.skip(process.platform === 'darwin', 'macOS needs a Screen Recording grant no CI runner holds')
+  const linux = process.platform === 'linux'
+  test.skip(linux && (!!process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland'), 'needs X11 display capture')
+  test.skip(linux && !process.env.CI && spawnSync('pulseaudio', ['--version']).status !== 0,
+    'install pulseaudio for the isolated loopback test')
+
+  // A private server keeps the tones off the speakers and desktop sounds out
+  // of the recording, and plays them itself, so no page can glitch them.
+  let server: ReturnType<typeof spawn> | null = null
+  let env: Record<string, string> | undefined
+  if (linux) {
+    const dir = tmpDir('weftcut-pulse-')
+    const script = path.join(dir, 'server.pa')
+    writeFileSync(script, [
+      'load-module module-null-sink sink_name=desktop',
+      ...([['left', 'front-left', LEFT_HZ], ['right', 'front-right', RIGHT_HZ]] as const).flatMap(([side, channel, hz]) => [
+        `load-module module-remap-sink sink_name=${side} master=desktop channels=1 channel_map=mono master_channel_map=${channel} remix=no`,
+        // module-sine plays a half-scale sine: SOURCE_DB.
+        `load-module module-sine sink=${side} frequency=${hz}`,
+      ]),
+      // The microphone hears what the page plays to MicSink.
+      'load-module module-null-sink sink_name=micsink sink_properties=device.description=MicSink',
+      'load-module module-remap-source source_name=microphone master=micsink.monitor channels=1 source_properties=device.description=TestMic',
+      'load-module module-native-protocol-unix',
+      // Display capture records the default output's monitor.
+      'set-default-sink desktop',
+    ].join('\n') + '\n')
+    server = spawn('pulseaudio', ['-n', '-F', script, '--daemonize=no', '--use-pid-file=no', '--exit-idle-time=-1'],
+      { env: { ...process.env, PULSE_RUNTIME_PATH: dir, PULSE_STATE_PATH: dir }, stdio: 'inherit' })
+    await once(server, 'spawn')
+    await expect.poll(() => existsSync(path.join(dir, 'native'))).toBe(true)
+    env = { PULSE_SERVER: `unix:${path.join(dir, 'native')}` }
+  }
+  const { app, page } = await launchApp({ env })
+  try {
+    if (linux) {
+      // Bursts, on and off like speech: the capture's noise suppression removes a steady tone.
+      await page.evaluate(async (hz) => {
+        const sink = (await navigator.mediaDevices.enumerateDevices()).find(d => d.kind === 'audiooutput' && d.label === 'MicSink')!
+        const ctx = new AudioContext({ sinkId: sink.deviceId } as AudioContextOptions)
+        const tone = ctx.createOscillator()
+        tone.frequency.value = hz
+        const gain = ctx.createGain()
+        gain.gain.value = 0
+        for (let t = 0; t < 600; t += 0.5) {
+          gain.gain.setValueAtTime(0.25, t)
+          gain.gain.setValueAtTime(0, t + 0.2)
+        }
+        tone.connect(gain).connect(ctx.destination)
+        tone.start()
+        await ctx.resume()
+      }, MIC_HZ)
+    } else {
+      // Windows records what the default output plays; the page plays the tones there.
+      await page.evaluate(async ([left, right]) => {
+        const ctx = new AudioContext()
+        const sides = ctx.createChannelMerger(2)
+        for (const [hz, side] of [[left, 0], [right, 1]] as const) {
+          const tone = ctx.createOscillator()
+          tone.frequency.value = hz
+          const gain = ctx.createGain()
+          gain.gain.value = 0.5
+          tone.connect(gain).connect(sides, 0, side)
+          tone.start()
+        }
+        sides.connect(ctx.destination)
+        await ctx.resume()
+      }, [LEFT_HZ, RIGHT_HZ])
+    }
+    const parentFolder = tmpDir('weftcut-recording-audio-')
+    await newProject(page, { parentFolder, name: 'display', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
+    await startTake(page, 'display', linux ? /TestMic/ : null)
+    await pauseAndStop(page, async () => {
+      // A tone played only inside the pause, a second clear of each edge.
+      const endsAt = await page.evaluate(async (hz) => {
+        const ctx = new AudioContext()
+        await ctx.resume()
+        const tone = ctx.createOscillator()
+        tone.frequency.value = hz
+        tone.connect(ctx.destination)
+        tone.start(ctx.currentTime + 1)
+        tone.stop(ctx.currentTime + 2)
+        ;(window as unknown as { pauseTone: AudioContext }).pauseTone = ctx
+        return ctx.currentTime + 2
+      }, PAUSE_HZ)
+      await page.waitForTimeout(PAUSE_MS)
+      expect(await page.evaluate(() => (window as unknown as { pauseTone: AudioContext }).pauseTone.getOutputTimestamp().contextTime),
+        'the pause tone has finished playing').toBeGreaterThan(endsAt)
+    })
+    const file = path.join(parentFolder, 'display', 'Media', 'take.mp4')
+    checkStreams(file, 2)
+    const [left, right] = decodeSound(file, 2) as [Float32Array, Float32Array]
+    for (const [name, own, hz, otherHz] of [['left', left, LEFT_HZ, RIGHT_HZ], ['right', right, RIGHT_HZ, LEFT_HZ]] as const) {
+      const take = middle(own)
+      expect(Math.abs(toneDb(take, hz) - SOURCE_DB), `the ${name} side keeps the display's level`).toBeLessThan(LEVEL_DB)
+      expect(toneDb(take, otherHz), `the ${name} side holds none of the other side`).toBeLessThan(SOURCE_DB - SEPARATION_DB)
+      expect(toneDb(take, PAUSE_HZ), `the ${name} side holds nothing played while paused`).toBeLessThan(METER_FLOOR_DB)
+      if (linux) {
+        expect(toneDb(take, MIC_HZ), `the microphone is on the ${name} side`).toBeGreaterThan(METER_FLOOR_DB)
+        expect(dropouts(own, hz).length, `the ${name} side breaks at most where the pause joins`).toBeLessThanOrEqual(1)
+      }
+    }
+    if (linux) {
+      expect(Math.abs(toneDb(middle(left), MIC_HZ) - toneDb(middle(right), MIC_HZ)), 'the microphone is on both sides alike')
+        .toBeLessThan(1)
+    }
+    await expect(page.locator('.media-item', { hasText: 'take' })).toBeVisible()
+  } finally {
+    await app.close()
+    if (server?.kill()) await once(server, 'exit')
+  }
+})
 
 test('a display recording lands in Media/ at exactly the chosen frame rate', async () => {
   test.skip(process.platform === 'darwin', 'macOS needs a Screen Recording grant no CI runner holds')
