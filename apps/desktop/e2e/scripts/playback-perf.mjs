@@ -17,8 +17,9 @@
 // and after the measured window rather than trusted: a cell whose clips drifted
 // off the pin reports the run invalid, so a downgraded lane can never be
 // published under the label it drifted from.
-//   route — the three decode paths (`ROUTE_SPEC` below), all measured on ONE
-//           fixture so a route comparison is never codec-confounded.
+//   route — the page's three decode paths and the native engine (`ROUTE_SPEC`
+//           below), all measured on ONE fixture so a route comparison is never
+//           codec-confounded.
 // The hardware route's read completion is verified too: a clip whose frames
 // fell back from the slot fence to the one-pixel proof invalidates the cell.
 //
@@ -32,6 +33,7 @@
 // Run:
 //   1. npm run napi:build && npm run napi:build:decode   (close the dev app — it locks the .node)
 //   2. npm run build:e2e                                 (the __weftcutTest hook)
+//      the engine route also needs the worker: docs/playback-perf.md § Running it
 //   3. npm run bench:decode:fixtures                     (from e2e/, generates the fixtures)
 //   4. npm run bench:playback                            (from e2e/)
 //
@@ -44,10 +46,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn, execSync } from "node:child_process";
+import { spawn, execFileSync, execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { benchFixturePath } from "./gen-decode-bench-fixtures.mjs";
+import { measureVisibleFrames } from "./playback-perf-measure.mjs";
 import { electronBinPath } from "../lib/electron-bin.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -63,6 +66,13 @@ const log = (m) => console.log(`[playback-perf] ${m}`);
 /// Thrown, never `process.exit`ed — exiting inside a try skips the `finally` and
 /// leaks the Electron process plus the temp dirs.
 class InvalidRun extends Error {}
+/// The machine cannot serve the pinned route (no such hardware lane, no engine
+/// worker): a fact about the machine, reported for the cell.
+class RouteUnavailable extends Error {}
+// Chromium switches for a machine with no GPU, as the E2E driver takes them
+// (`GL_SWITCHES` in electron/helpers/driver.ts). Unset on a machine being
+// measured: its own GPU stack is what the numbers are about.
+const GL_SWITCHES = (process.env.WEFTCUT_E2E_GL ?? "").split(/\s+/).filter(Boolean);
 
 // ── CLI ─────────────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
@@ -77,6 +87,10 @@ const MAX_TRACKS = Number(arg("max-tracks", "8"));
 const EXPLICIT_TRACKS = arg("tracks", "") ? arg("tracks", "").split(",").map(Number) : null;
 const WINDOW_S = Number(arg("window-s", "20"));
 const WARMUP_S = Number(arg("warmup-s", "5"));
+/// The quiet gate's ceiling on the app's summed CPU percent. A machine that
+/// renders in software never idles under the default, so a plumbing check
+/// there raises it; a cell measured with another value is not a comparison row.
+const QUIET_CPU = Number(arg("quiet-cpu", "20"));
 // Optional heavy-cell replay: warm the decoder/texture path, seek back to a
 // stable early position, re-prove clock progress AND consecutive live ring
 // coverage, then reset counters. Off by default, so the ordinary benchmark
@@ -121,18 +135,16 @@ const ROUTE_SPEC = {
   hw: {
     label: "ffmpeg-hw",
     setting: "ffmpeg",
-    env: { WEFTCUT_FORCE_HW_LANE: "d3d11va" },
     sourceKind: "native-gpu",
     keyPrefix: "ffmpeg:original:",
   },
-  // Windows never advertises nvdec, so main's advertised-lane filter empties and
-  // `resolveHwLane` reports unavailable BEFORE probing and before any cache
-  // write — a clean software resolve that neither costs a probe nor poisons
-  // `decode_capability.json`.
+  // Main keeps `software` beside the forced lane, so naming it leaves no
+  // hardware candidate: `resolveHwLane` answers before any probe and before
+  // any `decode_capability.json` write.
   sw: {
     label: "ffmpeg-sw",
     setting: "ffmpeg",
-    env: { WEFTCUT_FORCE_HW_LANE: "nvdec" },
+    env: { WEFTCUT_FORCE_HW_LANE: "software" },
     sourceKind: "sw",
     keyPrefix: "ffmpeg:original:",
   },
@@ -143,7 +155,49 @@ const ROUTE_SPEC = {
     sourceKind: "webcodecs",
     keyPrefix: "webcodecs:original:",
   },
+  // The native Viewer owns the picture: no clip is built in the page, so the
+  // route is proved by the Viewer's position and by Pixi not compositing.
+  engine: {
+    label: "engine",
+    setting: "auto",
+    sourceKind: "engine",
+    keyPrefix: "",
+  },
 };
+
+/// The hardware lane this machine's OS offers. Linux has two; the NVIDIA one
+/// is taken when its device node exists.
+function hardwareLane() {
+  if (process.platform === "win32") return "d3d11va";
+  if (process.platform === "darwin") return "videotoolbox";
+  return fs.existsSync("/dev/nvidia0") ? "nvdec" : "vaapi";
+}
+
+function routeSpec(route) {
+  const spec = ROUTE_SPEC[route];
+  if (route === "hw") {
+    const lane = hardwareLane();
+    return { ...spec, env: { WEFTCUT_FORCE_HW_LANE: lane }, hwLane: lane };
+  }
+  if (route === "engine") {
+    // As `configured_backend` in the host crate chooses.
+    const mode = process.platform === "win32" ? "viewer" : "copy";
+    return { ...spec, env: { WEFTCUT_NATIVE_VIDEO: mode }, nativeMode: mode,
+      workerDecoder: mode === "viewer" ? "d3d11va" : process.env.WEFTCUT_VIDEO_DECODER || "software" };
+  }
+  return spec;
+}
+
+function sourceFrameRate(file) {
+  const value = execFileSync(process.env.FFPROBE || "ffprobe", [
+    "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate",
+    "-of", "default=noprint_wrappers=1:nokey=1", file,
+  ], { encoding: "utf8" }).trim();
+  const [num, den] = value.split("/").map(Number);
+  if (![num, den].every((part) => Number.isSafeInteger(part) && part > 0))
+    throw new InvalidRun(`ffprobe reported no usable frame rate for the fixture: ${value}`);
+  return { num, den };
+}
 
 const RES_DIMS = { 1080: [1920, 1080], 2160: [3840, 2160] };
 
@@ -185,12 +239,13 @@ for (const codec of CODECS) {
       console.error(`[playback-perf] missing fixture ${fixture} at ${file} — run \`npm run bench:decode:fixtures\`.`);
       process.exit(2);
     }
+    const sourceRate = sourceFrameRate(file);
     for (const route of ROUTES) {
       if (!ROUTE_SPEC[route]) {
-        console.error(`[playback-perf] unknown route ${route} (hw|sw|webcodecs)`);
+        console.error(`[playback-perf] unknown route ${route} (hw|sw|webcodecs|engine)`);
         process.exit(2);
       }
-      legs.push({ codec, res: Number(res), route, fixture, file });
+      legs.push({ codec, res: Number(res), route, fixture, file, sourceRate });
     }
   }
 }
@@ -262,6 +317,40 @@ function aggregateMetrics(samples) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function startVisibleFrameSampler(page, layerIds, nativeOnly) {
+  return page.evaluate(({ ids, fpsNum, fpsDen, nativeOnly }) => {
+    const hook = window.__weftcutTest;
+    const state = { samples: [], ids, nativeOnly, fpsNum, fpsDen, handle: 0 };
+    const sample = () => {
+      const resource = hook.previewResourceProbe();
+      const tickPositionUs = resource?.tickPositionUs;
+      if (Number.isFinite(tickPositionUs)) {
+        state.samples.push({
+          atMs: performance.now(),
+          playheadFrame: Math.round(tickPositionUs * fpsNum / (1_000_000 * fpsDen)),
+          visible: ids.map((layerId) => ({
+            layerId,
+            sourceUs: nativeOnly && !Number.isFinite(resource.nativePositionUs) ? null : hook.visibleSourceTimeUs(layerId),
+          })),
+        });
+      }
+      state.handle = requestAnimationFrame(sample);
+    };
+    window.__pbperfVisibleFrames = state;
+    state.handle = requestAnimationFrame(sample);
+  }, { ids: layerIds, fpsNum: COMP_FPS, fpsDen: 1, nativeOnly });
+}
+
+async function stopVisibleFrameSampler(page) {
+  return page.evaluate(() => {
+    const state = window.__pbperfVisibleFrames;
+    if (!state) return [];
+    cancelAnimationFrame(state.handle);
+    delete window.__pbperfVisibleFrames;
+    return state.samples;
+  });
+}
 
 /// Per-window deltas of a clip's cumulative `FrameRing` fate counters.
 ///
@@ -554,7 +643,7 @@ function wasteOf(f) {
 async function envBlock() {
   const app = await electron.launch({
     executablePath: fs.existsSync(ELECTRON_EXE) ? ELECTRON_EXE : undefined,
-    args: [MAIN],
+    args: [...GL_SWITCHES, MAIN],
     env: { ...process.env, WEFTCUT_SUPPRESS_ELEVATION_NOTICE: "1" },
   });
   try {
@@ -599,13 +688,13 @@ async function envBlock() {
 /// source software-only / webcodecs-only for the REST OF THE SESSION and never
 /// re-promotes, so a reused app would let one bad cell poison every later one.
 async function runCell(leg, tracks) {
-  const spec = ROUTE_SPEC[leg.route];
+  const spec = routeSpec(leg.route);
   const [width, height] = RES_DIMS[leg.res];
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), "weftcut-pbperf-"));
   const projectParent = fs.mkdtempSync(path.join(os.tmpdir(), "weftcut-pbperf-proj-"));
   const app = await electron.launch({
     executablePath: fs.existsSync(ELECTRON_EXE) ? ELECTRON_EXE : undefined,
-    args: [`--user-data-dir=${userData}`, MAIN],
+    args: [...GL_SWITCHES, `--user-data-dir=${userData}`, MAIN],
     env: {
       ...process.env, WEFTCUT_SUPPRESS_ELEVATION_NOTICE: "1", ...spec.env,
     },
@@ -663,6 +752,8 @@ async function runCell(leg, tracks) {
     // decode resolver reads — the hook does both halves.
     await page.evaluate(() => window.__weftcutTest.setPreferProxies(false));
 
+    // Every clip starts at source zero and plays at 1×: `measureVisibleFrames`
+    // maps a composition frame to a source frame on that assumption.
     const placed = await page.evaluate(
       async ({ file, n }) => {
         try {
@@ -707,22 +798,43 @@ async function runCell(leg, tracks) {
     // unresolved clip reads as `null`, not as the wrong lane.
     const deadline = Date.now() + 120_000;
     let pre = null;
-    for (;;) {
-      pre = await probeAll();
-      const ready = pre.every((p) => p && p.builtFromKey && p.ringSize > 0);
-      if (ready) break;
-      if (Date.now() > deadline) {
-        throw new InvalidRun(
-          `clips never resolved+filled within 120 s: ${JSON.stringify(pre.map((p) => p && { k: p.builtFromKey, r: p.ringSize }))}`,
-        );
+    let engineProof = null;
+    if (leg.route === "engine") {
+      for (;;) {
+        // The preview registers its hook after the page loads: until then
+        // the hook throws, as `probeAll` allows for below.
+        engineProof = await page.evaluate((id) => {
+          try {
+            return {
+              nativePositionUs: window.__weftcutTest.previewResourceProbe()?.nativePositionUs ?? null,
+              sourceUs: window.__weftcutTest.visibleSourceTimeUs(id),
+              ownerCompositeCount: window.__weftcutTest.previewResourceProbe()?.ownerCompositeCount ?? null,
+            };
+          } catch { return null; }
+        }, placed.layerIds[0]);
+        if (engineProof && engineProof.nativePositionUs !== null && Number.isFinite(engineProof.sourceUs)) break;
+        if (Date.now() > deadline) throw new RouteUnavailable("native Viewer produced no visible picture");
+        await sleep(250);
       }
-      await sleep(250);
-    }
-    for (const p of pre) {
-      if (!p.builtFromKey.startsWith(spec.keyPrefix))
-        throw new InvalidRun(`layer ${p.layerId} built from ${p.builtFromKey}, expected ${spec.keyPrefix}*`);
-      if (p.builtFromKey.includes(":proxy:"))
-        throw new InvalidRun(`layer ${p.layerId} is decoding a PROXY (${p.builtFromKey}) — proxies were meant to be off`);
+      pre = placed.layerIds.map((layerId) => ({ layerId, sourceKind: "engine", builtFromKey: "engine" }));
+    } else {
+      for (;;) {
+        pre = await probeAll();
+        const ready = pre.every((p) => p && p.builtFromKey && p.ringSize > 0);
+        if (ready) break;
+        if (Date.now() > deadline) {
+          throw new InvalidRun(
+            `clips never resolved+filled within 120 s: ${JSON.stringify(pre.map((p) => p && { k: p.builtFromKey, r: p.ringSize }))}`,
+          );
+        }
+        await sleep(250);
+      }
+      for (const p of pre) {
+        if (!p.builtFromKey.startsWith(spec.keyPrefix))
+          throw new InvalidRun(`layer ${p.layerId} built from ${p.builtFromKey}, expected ${spec.keyPrefix}*`);
+        if (p.builtFromKey.includes(":proxy:"))
+          throw new InvalidRun(`layer ${p.layerId} is decoding a PROXY (${p.builtFromKey}) — proxies were meant to be off`);
+      }
     }
     const laneMixPre = {};
     for (const p of pre) laneMixPre[p.sourceKind] = (laneMixPre[p.sourceKind] ?? 0) + 1;
@@ -737,7 +849,9 @@ async function runCell(leg, tracks) {
     // prove a leg spilled here. Recorded, not rejected — that degradation IS
     // production behaviour and is one of the findings this matrix exists to
     // surface.
-    const routePure = pre.every((p) => p.sourceKind === spec.sourceKind);
+    const routePure = leg.route === "engine" || pre.every((p) => p.sourceKind === spec.sourceKind);
+    if (spec.hwLane && pre.some((p) => p.hwLane !== spec.hwLane))
+      throw new RouteUnavailable(`${spec.hwLane} unavailable for this fixture (resolved ${pre.map((p) => p.hwLane ?? p.sourceKind).join(", ")})`);
 
     // ── Quiet gate ─────────────────────────────────────────────────────────
     // Import kicks background work that would otherwise land inside the
@@ -759,13 +873,13 @@ async function runCell(leg, tracks) {
       ]);
       const total = (m ?? []).reduce((s, p) => s + (p.cpu?.percentCPUUsage ?? 0), 0);
       quietPolls++;
-      if (total >= 20) quietCpuBusyPolls++;
+      if (total >= QUIET_CPU) quietCpuBusyPolls++;
       if (derivativeJobsPending) quietDerivativeBusyPolls++;
       // CPU can dip between ffmpeg jobs while the derivative queue is still
       // active. The bar's derivative count is driven directly by job
       // started/complete/error events, so both signals must stay quiet for the
       // full consecutive window.
-      quietRuns = total < 20 && !derivativeJobsPending ? quietRuns + 1 : 0;
+      quietRuns = total < QUIET_CPU && !derivativeJobsPending ? quietRuns + 1 : 0;
       if (quietRuns >= 4) { quietReached = true; break; }
       await sleep(500);
     }
@@ -875,6 +989,11 @@ async function runCell(leg, tracks) {
     const t0 = Date.now();
     const startRes = await probeRes();
     const startPerf = await page.evaluate(() => window.__weftcutTest.compositorPerfSnapshot());
+    // The Viewer hands the picture back to Pixi for the rest of the session
+    // when it misses the playhead for too long (`fallback` in nativeViewer.ts).
+    if (leg.route === "engine" && (startRes?.nativePositionUs ?? null) === null)
+      throw new InvalidRun("native Viewer gave the picture back to Pixi before the window opened (play start or warm-up)");
+    await startVisibleFrameSampler(page, placed.layerIds, leg.route === "engine");
 
     gpuSampler = startGpuSampler();
     const metricSamples = [];
@@ -906,6 +1025,12 @@ async function runCell(leg, tracks) {
     } else {
       await sleep(WINDOW_S * 1000);
     }
+    const wallS = (Date.now() - t0) / 1000;
+    const visibleSamples = await stopVisibleFrameSampler(page);
+    const visibleMeasure = measureVisibleFrames(visibleSamples, {
+      compositionRate: { num: COMP_FPS, den: 1 },
+      sourceRate: leg.sourceRate,
+    });
     if (UI_PROBE) {
       const input = await inputProbe.stop();
       const playhead = await drainUiProbes(page);
@@ -916,7 +1041,6 @@ async function runCell(leg, tracks) {
     metricsTimer = null;
     const gpu = gpuSampler.stop();
     gpuSampler = null;
-    const wallS = (Date.now() - t0) / 1000;
     const endRes = await probeRes();
     const endPerf = await page.evaluate(() => window.__weftcutTest.compositorPerfSnapshot());
     // Pool-VRAM sample (the A′ instrument): live Σ w×h×4×slots across the OPEN
@@ -927,7 +1051,26 @@ async function runCell(leg, tracks) {
       .catch(() => null);
     const stages = await page.evaluate(() => window.__weftcutTest.stageProfilingSnapshot());
     const { longFrames, timer: timerCadence } = await drainStallProbes(page);
-    const post = await probeAll();
+    const post = leg.route === "engine"
+      ? placed.layerIds.map((layerId) => ({ layerId, sourceKind: "engine", builtFromKey: "engine" }))
+      : await probeAll();
+    let engineProofPost = null;
+    if (leg.route === "engine") {
+      engineProofPost = await page.evaluate((id) => ({
+        nativePositionUs: window.__weftcutTest.previewResourceProbe()?.nativePositionUs ?? null,
+        sourceUs: window.__weftcutTest.visibleSourceTimeUs(id),
+        ownerCompositeCount: window.__weftcutTest.previewResourceProbe()?.ownerCompositeCount ?? null,
+      }), placed.layerIds[0]);
+      if (engineProofPost.nativePositionUs === null || !Number.isFinite(engineProofPost.sourceUs)
+        || engineProofPost.ownerCompositeCount !== engineProof.ownerCompositeCount) {
+        const lastNative = visibleSamples.findLast((sample) => sample.visible.some((row) => row.sourceUs !== null));
+        throw new InvalidRun(
+          "native Viewer gave the picture back to Pixi "
+          + (lastNative ? `${Math.round(lastNative.atMs - visibleSamples[0].atMs)} ms into the window` : "as the window opened")
+          + ` (Pixi composites ${engineProof.ownerCompositeCount} → ${engineProofPost.ownerCompositeCount})`,
+        );
+      }
+    }
     await page.evaluate(() => window.__weftcutTest.transportPause());
     await page.evaluate(() => window.__weftcutTest.stageProfilingSet(false));
 
@@ -947,7 +1090,7 @@ async function runCell(leg, tracks) {
     const compFrames = Math.max(1, contentS * COMP_FPS);
     const dropped = (endPerf?.underrun?.droppedFrames ?? 0) - (startPerf?.underrun?.droppedFrames ?? 0);
     const startByLayer = new Map((startPerf?.clips ?? []).map((c) => [c.layerId, c]));
-    const perClip = (endPerf?.clips ?? []).map((c) => {
+    const perClip = leg.route === "engine" ? [] : (endPerf?.clips ?? []).map((c) => {
       const s = startByLayer.get(c.layerId);
       return {
         layerId: c.layerId,
@@ -1002,6 +1145,8 @@ async function runCell(leg, tracks) {
         conversionPeak: c.conversionBacklog?.peak ?? null,
       };
     });
+    const visibleFrameCount = visibleMeasure.totalFrames;
+    const visibleStaleFrames = visibleMeasure.staleFrames;
     // ── Read-completion verification ───────────────────────────────────────
     // Held to the same standard as the route pin, and invalid on the same
     // terms: with no device to take a fence on, the slot fence degrades to the
@@ -1039,10 +1184,17 @@ async function runCell(leg, tracks) {
       wallS,
       contentS,
       realtimeRatio: contentS / wallS,
-      presentedFps: presented / wallS,
-      dropped,
+      nativeMode: spec.nativeMode ?? null,
+      workerDecoder: spec.workerDecoder ?? null,
+      hardwareLane: spec.hwLane ?? null,
+      routeProof: leg.route === "engine"
+        ? { nativePre: engineProof, nativePost: engineProofPost }
+        : pre.map((p) => ({ layerId: p.layerId, sourceKind: p.sourceKind, hwLane: p.hwLane ?? null, builtFromKey: p.builtFromKey })),
+      // Pixi's counters: it does not composite while the Viewer holds the picture.
+      presentedFps: leg.route === "engine" ? null : presented / wallS,
+      dropped: leg.route === "engine" ? null : dropped,
       compFrames,
-      dropRatio: dropped / compFrames,
+      dropRatio: leg.route === "engine" ? null : dropped / compFrames,
       routePure,
       laneMix: laneMixPre,
       routeDrift: drift,
@@ -1076,7 +1228,21 @@ async function runCell(leg, tracks) {
       motifReader: endPerf?.motifReader ?? null,
       compositeMsMax: endPerf?.compositeMsMax ?? null,
       swapsInFlight: endPerf?.swapsInFlight ?? null,
-      stages,
+      stages: leg.route === "engine" ? null : stages,
+      visibleSamples,
+      visiblePerClip: visibleMeasure.perClip,
+      visibleCompositionFrames: visibleFrameCount,
+      visibleStaleFrames,
+      staleShare: visibleFrameCount ? visibleStaleFrames / visibleFrameCount : null,
+      distinctPicturesPerSecond: visibleMeasure.distinctPicturesPerSecond,
+      skippedShare: visibleMeasure.skippedShare,
+      missedShare: visibleMeasure.missedShare,
+      shownFrames: visibleMeasure.shownFrames,
+      skippedFrames: visibleMeasure.skippedFrames,
+      pendingFrames: visibleMeasure.pendingFrames,
+      latenessP50Ms: visibleMeasure.latenessP50Ms,
+      latenessP95Ms: visibleMeasure.latenessP95Ms,
+      latenessMaxMs: visibleMeasure.latenessMaxMs,
       stallProbeSupport,
       longFrames,
       timerCadence,
@@ -1106,7 +1272,10 @@ async function runCell(leg, tracks) {
 }
 
 // ── Verdict ─────────────────────────────────────────────────────────────────
-/// Three independent failure modes, one criterion each:
+/// Four independent failure modes, one criterion each:
+///   picture not shown → frames the playhead named and the screen never held
+///                       (`measureVisibleFrames`); the only one read the same
+///                       way from Pixi and from the engine
 ///   decode starvation → the product's own dropped-frame counter
 ///   paint collapse    → presented frames per wall-second falling against this
 ///                       leg's own 1-track baseline
@@ -1114,7 +1283,7 @@ async function runCell(leg, tracks) {
 ///                       budget, i.e. a tick arriving so late that a
 ///                       composition frame boundary went unserved
 ///
-/// The third is NOT redundant, and it is the one that matters most. The
+/// The judder criterion is NOT redundant with the dropped-frame counter. The
 /// product's dropped-frame counter judges whether the ring HAD a fresh frame to
 /// select, so a loop that is stalled by a synchronous GPU drain — presenting
 /// late but never selecting a stale frame — reads as zero drops while looking
@@ -1127,13 +1296,15 @@ function verdict(cell, baseline) {
   if (cell.kind !== "ok") return { pass: false, reasons: ["cell errored"] };
   const budgetMs = 1000 / COMP_FPS;
   const reasons = [];
-  if (cell.dropRatio > DROP_BUDGET)
+  if (cell.dropRatio !== null && cell.dropRatio > DROP_BUDGET)
     reasons.push(`drops ${(cell.dropRatio * 100).toFixed(2)}% > ${(DROP_BUDGET * 100).toFixed(0)}%`);
-  if (baseline && cell.presentedFps < PRESENT_FLOOR * baseline.presentedFps)
+  if (baseline && cell.presentedFps !== null && cell.presentedFps < PRESENT_FLOOR * baseline.presentedFps)
     reasons.push(`presented ${cell.presentedFps.toFixed(1)}fps < ${(PRESENT_FLOOR * 100).toFixed(0)}% of baseline ${baseline.presentedFps.toFixed(1)}fps`);
   const tickP99 = cell.stages?.byStage?.tickInterval?.p99Ms ?? 0;
   if (tickP99 > budgetMs)
     reasons.push(`tick p99 ${tickP99.toFixed(1)}ms > ${budgetMs.toFixed(1)}ms comp-frame budget`);
+  if (cell.missedShare === null || cell.missedShare > DROP_BUDGET)
+    reasons.push(`missed ${(cell.missedShare === null ? "n/a" : `${(cell.missedShare * 100).toFixed(2)}%`)} > ${(DROP_BUDGET * 100).toFixed(0)}%`);
   return { pass: reasons.length === 0, reasons };
 }
 
@@ -1149,7 +1320,7 @@ const report = {
   env,
   config: { windowS: WINDOW_S, warmupS: WARMUP_S, maxTracks: MAX_TRACKS, compFps: COMP_FPS,
     dropBudget: DROP_BUDGET, presentFloor: PRESENT_FLOOR, tracks: EXPLICIT_TRACKS,
-    playbackResolution: PLAYBACK_RESOLUTION,
+    playbackResolution: PLAYBACK_RESOLUTION, quietCpu: QUIET_CPU, glSwitches: GL_SWITCHES,
     replayUsed: REPLAY_AFTER_WARMUP, trace: TRACE, traceS: TRACE_S, uiProbe: UI_PROBE },
   legs: [],
 };
@@ -1160,8 +1331,8 @@ const TAG = arg("tag", "") ? `-${arg("tag", "")}` : "";
 const outFile = path.join(RESULTS_DIR, `playback-perf-${env.date.slice(0, 10)}-${env.gitSha}${TAG}.json`);
 
 for (const leg of legs) {
-  const spec = ROUTE_SPEC[leg.route];
-  const entry = { fixture: leg.fixture, codec: leg.codec, res: leg.res, route: leg.route,
+  const spec = routeSpec(leg.route);
+  const entry = { fixture: leg.fixture, codec: leg.codec, res: leg.res, sourceRate: leg.sourceRate, route: leg.route,
     label: `${leg.fixture} · ${spec.label}`, cells: [] };
   report.legs.push(entry);
   let baseline = null;
@@ -1173,7 +1344,7 @@ for (const leg of legs) {
     try {
       cell = await runCell(leg, tracks);
     } catch (e) {
-      cell = { kind: e instanceof InvalidRun ? "invalid" : "error", tracks, error: String(e?.message ?? e) };
+      cell = { kind: e instanceof RouteUnavailable ? "unavailable" : e instanceof InvalidRun ? "invalid" : "error", tracks, error: String(e?.message ?? e) };
     }
     if (cell.kind === "ok" && tracks === 1) baseline = cell;
     const v = verdict(cell, baseline);
@@ -1183,7 +1354,9 @@ for (const leg of legs) {
     if (cell.kind === "ok") {
       const fs_ = fateSum(cell.perClip ?? []);
       const waste = fs_ ? ` · waste ${wasteOf(fs_)}/${fs_.pushed + fs_.staleDropped} frames` : "";
-      log(`  → ${v.pass ? "SMOOTH" : "STUTTER"} · drops ${(cell.dropRatio * 100).toFixed(2)}% · presented ${cell.presentedFps.toFixed(1)}fps${waste} · lanes ${JSON.stringify(cell.laneMix)}${cell.routeDrift.length ? ` · DRIFT ${cell.routeDrift.join("; ")}` : ""}`);
+      const pixi = cell.dropRatio === null ? ""
+        : ` · drops ${(cell.dropRatio * 100).toFixed(2)}% · presented ${cell.presentedFps.toFixed(1)}fps`;
+      log(`  → ${v.pass ? "SMOOTH" : "STUTTER"} · missed ${cell.missedShare === null ? "n/a" : `${(cell.missedShare * 100).toFixed(2)}%`} · ${cell.distinctPicturesPerSecond?.toFixed(1) ?? "n/a"} pictures/s${pixi}${waste} · lanes ${JSON.stringify(cell.laneMix)}${cell.routeDrift.length ? ` · DRIFT ${cell.routeDrift.join("; ")}` : ""}`);
     } else {
       log(`  → ${cell.kind.toUpperCase()}: ${cell.error}`);
     }
@@ -1194,6 +1367,10 @@ for (const leg of legs) {
     }
     if (cell.kind === "invalid") {
       log("  stopping this leg: the run could not be measured");
+      break;
+    }
+    if (cell.kind === "unavailable") {
+      log("  stopping this leg: the pinned route is unavailable");
       break;
     }
   }
@@ -1221,12 +1398,12 @@ function printTables(report) {
   const pctOf = (part, whole) => (whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : "—");
 
   console.log("\n### Track sweep\n");
-  console.log("| leg | tracks | verdict | drop% | presented fps | decode fps/clip | tick p50 | tick p99 | composite p50 | present p50 | present p95 | anchor p50 | barrier p50 | fence forced waits | barrier draw p50 | barrier read p50 | fence wait p50 | fence queue peak | barrier n | barrier thread-s/s | spin thread-s/s | CPU main | CPU rend | CPU gpu | GPU vdec% | GPU 3d% | lanes |");
-  console.log("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+  console.log("| leg | tracks | verdict | drop% | presented fps | decode fps/clip | tick p50 | tick p99 | composite p50 | present p50 | present p95 | anchor p50 | barrier p50 | fence forced waits | barrier draw p50 | barrier read p50 | fence wait p50 | fence queue peak | barrier n | barrier thread-s/s | spin thread-s/s | CPU main | CPU rend | CPU gpu | GPU vdec% | GPU 3d% | lanes | missed% | stale% | skipped% | distinct pictures/s/clip | lateness p50 ms | p95 ms | max ms | hardware lane | native mode | worker decoder |");
+  console.log("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const leg of report.legs) {
     for (const c of leg.cells) {
       if (c.kind !== "ok") {
-        console.log(`| ${leg.label} | ${c.tracks} | ${c.kind} | | | | | | | | | | | | | | | | | | | | | | | | ${c.error ?? ""} |`);
+        console.log(`| ${leg.label} | ${c.tracks} | ${c.kind} |${" |".repeat(33)} ${c.error ?? ""} |`);
         continue;
       }
       const s = c.stages?.byStage ?? {};
@@ -1244,9 +1421,10 @@ function printTables(report) {
       const fenceForced = max(c.perClip.map((p) => p.fenceForcedWaits).filter((x) => x !== null));
       const barN = median(c.perClip.map((p) => p.barrierN).filter((x) => x !== null));
       console.log(
-        `| ${leg.label} | ${c.tracks} | ${c.verdict.pass ? "smooth" : "STUTTER"} | ${f(c.dropRatio * 100, 2)} | ${f(c.presentedFps)} | ${f(dec)} | ` +
+        `| ${leg.label} | ${c.tracks} | ${c.verdict.pass ? "smooth" : "STUTTER"} | ${f(c.dropRatio === null ? NaN : c.dropRatio * 100, 2)} | ${f(c.presentedFps)} | ${f(dec)} | ` +
         `${f(s.tickInterval?.p50Ms, 2)} | ${f(s.tickInterval?.p99Ms, 2)} | ${f(s.composite?.p50Ms, 2)} | ${f(s.present?.p50Ms, 2)} | ${f(s.present?.p95Ms, 2)} | ${f(s.anchor?.p50Ms, 2)} | ${f(bar, 2)} | ${f(fenceForced, 0)} | ${f(barDraw, 2)} | ${f(barRead, 2)} | ${f(fenceWait, 2)} | ${f(fenceQPeak, 0)} | ${f(barN, 0)} | ${f(c.barrierWallShare, 2)} | ${f(c.fenceSpinShare, 2)} | ` +
-        `${f(c.metrics.cpu.Browser?.mean)} | ${f(c.metrics.cpu.Tab?.mean)} | ${f(c.metrics.cpu.GPU?.mean)} | ${f(c.gpu.videoDecodeMean)} | ${f(c.gpu.gpu3dMean)} | ${JSON.stringify(c.laneMix)} |`,
+        `${f(c.metrics.cpu.Browser?.mean)} | ${f(c.metrics.cpu.Tab?.mean)} | ${f(c.metrics.cpu.GPU?.mean)} | ${f(c.gpu.videoDecodeMean)} | ${f(c.gpu.gpu3dMean)} | ${JSON.stringify(c.laneMix)} | ` +
+        `${f(c.missedShare === null ? NaN : c.missedShare * 100, 2)} | ${f(c.staleShare === null ? NaN : c.staleShare * 100, 2)} | ${f(c.skippedShare === null ? NaN : c.skippedShare * 100, 2)} | ${f(c.distinctPicturesPerSecond)} | ${f(c.latenessP50Ms, 2)} | ${f(c.latenessP95Ms, 2)} | ${f(c.latenessMaxMs, 2)} | ${c.hardwareLane ?? "—"} | ${c.nativeMode ?? "—"} | ${c.workerDecoder ?? "—"} |`,
       );
     }
   }
@@ -1309,6 +1487,7 @@ function printTables(report) {
   console.log("| leg | tracks | pushed | stale | evicted | evict✗ | flushes | flush✗ | wasted% | hit | clamp | repeat | miss empty | miss gap | conv peak | waste per clip |");
   console.log("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const leg of report.legs) {
+    if (leg.route === "engine") continue;
     for (const c of leg.cells) {
       if (c.kind !== "ok") continue;
       const sum = fateSum(c.perClip ?? []);

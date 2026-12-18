@@ -7,6 +7,30 @@ import type { Compositor } from "./Compositor";
 import { summaryFixture, ROOT_ID } from "../testing/summaryFixture";
 
 afterEach(() => vi.useRealTimers());
+it("reports the position the last tick handed to the compositor", () => {
+  const graph = { ctx: { state: "running", currentTime: 10 },
+    resume: async () => {}, dispose: vi.fn() } as unknown as AudioGraph;
+  const audio = new PreviewAudioEngine(graph, () => null);
+  audio.setProject(summaryFixture(), ROOT_ID);
+  const compositor = { setMasterPlayState: vi.fn(), setScrubbing: vi.fn(), setOutputClock: vi.fn(),
+    setAnchorTime: vi.fn(), noteFrameInterval: vi.fn(), compositeFrame: vi.fn() } as unknown as Compositor;
+  let tick!: () => void;
+  const ticker = { add: (callback: () => void) => { tick = callback; }, remove: vi.fn(),
+    lastTime: 0, elapsedMS: 16 } as unknown as Ticker;
+  const playback = new PlaybackEngine({ compositor, ticker, audio });
+  const handedToCompositor = audio.positionUs() + 17_000;
+  vi.spyOn(audio, "positionUs").mockReturnValue(handedToCompositor);
+  try {
+    expect(playback.tickPositionUs()).toBeNull();
+    tick();
+    expect(compositor.compositeFrame).toHaveBeenCalledWith(handedToCompositor);
+    expect(playback.tickPositionUs()).toBe(handedToCompositor);
+  } finally {
+    playback.dispose();
+    audio.dispose();
+  }
+});
+
 it("detaching/replacing presentation leaves the session playing and unsubscribes the old view", async () => {
   vi.useFakeTimers();
   const graph = { ctx: { state: "running", currentTime: 10 },

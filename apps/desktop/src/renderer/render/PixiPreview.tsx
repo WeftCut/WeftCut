@@ -789,10 +789,13 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
             resourceProbe: () => ({
               generation: resourceGeneration,
               nativePositionUs: viewer?.positionUs() ?? null,
+              tickPositionUs: engine.tickPositionUs(),
               playing: engine.isPlaying(),
               positionUs: engine.positionUs(),
               ...compositor.presentationSnapshot(),
             }),
+            visibleSourceTimeUs: (layerId?: string) =>
+              viewer?.positionUs() ?? compositor.activeClipProbe(layerId)?.boundFramePtsUs ?? null,
             // Playback bench: read the product's OWN per-frame accounting
             // (dropped frames, per-clip rings, HW handoff barrier) rather than
             // having the driver recompute frame timing from outside.

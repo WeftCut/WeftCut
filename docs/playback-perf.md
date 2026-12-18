@@ -3,7 +3,9 @@
 A local-only benchmark of the **whole preview playback loop** under N
 simultaneous video tracks: tick → anchor → composite → present. Where
 [decode-bench](decode-bench.md) profiles one clip at the `DecodeSession` seam,
-this names which *stage* is the wall and at what *track count*. Script:
+this names which *stage* is the wall and at what *track count*. It also reads
+what the preview showed, the same way from Pixi and from the native engine, so
+the two can be compared on one machine. Script:
 `apps/desktop/e2e/scripts/playback-perf.mjs`. Results and lessons so far:
 [playback-perf findings](notes/playback-perf-findings-2026-07.md).
 
@@ -14,12 +16,14 @@ meaningless, so it never runs in CI.
 
 ## Running it
 
-Windows for the ffmpeg-hardware route; software and WebCodecs routes are
-cross-platform. From `apps/desktop`:
+Every route runs on Windows, macOS and Linux; a route the machine cannot serve
+reports `unavailable`. From `apps/desktop`:
 
 ```bash
 npm run napi:build && npm run napi:build:decode   # close the dev app first; it locks the .node
 npm run build:e2e                                  # the __weftcutTest hook; plain build tree-shakes it away
+cargo build --locked --release --manifest-path native/Cargo.toml \
+  -p weftcut-host --bin weftcut-video-host         # the engine route's worker
 cd e2e && npm run bench:decode:fixtures            # shared fixture matrix (~2.5 GB, gitignored)
 npm run bench:playback                             # from e2e/
 ```
@@ -32,13 +36,14 @@ The bench drives the built bundle in `out/`, not the dev server: rebuild
 |---|---|---|
 | `--codec h264,hevc,prores,hi10p` | `h264` | fixture is `<codec>-<resolution>` from `BENCH_MATRIX` |
 | `--resolution 1080,2160` | both | composition is created at this size |
-| `--route hw,sw,webcodecs` | all | see route pinning |
+| `--route hw,sw,webcodecs,engine` | `hw,sw,webcodecs` | see route pinning |
 | `--max-tracks N` | 8 | sweeps 1..N, stops after 2 consecutive non-smooth cells |
 | `--tracks 1,3,5` | — | explicit list; disables the early stop |
 | `--window-s` / `--warmup-s` | 20 / 5 | measured window and warm-up |
 | `--replay-after-warmup` | off | pause, seek to 2 s, replay; counters reset only after every ring brackets the playhead for four 250 ms polls (30 s miss = invalid). Use for heavy spill cells |
 | `--playback-resolution` | `full` | diagnostic only, never a comparison axis |
 | `--trace` / `--ui-probe` | off | Chromium trace (read with `trace-gaps.mjs`) / input-latency probe; perturb the cell, diagnostic only |
+| `--quiet-cpu N` | 20 | the quiet gate's CPU ceiling; a cell run with another value is not a comparison row |
 | `--tag NAME` | — | suffixes the report file |
 | `--report PATH` | — | re-render tables from a saved report |
 
@@ -55,18 +60,27 @@ the fixture, N clips of one shared media on N tracks, played for a window.
 **Route pinning.** All routes use one fixture, so comparisons are never
 codec-confounded:
 
-| route | `decode_engine` | env | expected `sourceKind` |
+| route | `decode_engine` | env | proved by |
 |---|---|---|---|
-| ffmpeg hardware | `ffmpeg` | `WEFTCUT_FORCE_HW_LANE=d3d11va` | `native-gpu` |
-| ffmpeg software | `ffmpeg` | `WEFTCUT_FORCE_HW_LANE=nvdec` | `sw` |
-| WebCodecs | `webcodecs` | — | `webcodecs` |
+| ffmpeg hardware | `ffmpeg` | `WEFTCUT_FORCE_HW_LANE=<lane>` | `sourceKind` `native-gpu` and `hwLane` is the lane |
+| ffmpeg software | `ffmpeg` | `WEFTCUT_FORCE_HW_LANE=software` | `sourceKind` `sw` |
+| WebCodecs | `webcodecs` | — | `sourceKind` `webcodecs` |
+| engine | `auto` | `WEFTCUT_NATIVE_VIDEO=viewer` on Windows, `copy` elsewhere | the native Viewer reports a position before and after the window and Pixi composited nothing between |
 
-Windows never advertises `nvdec`, so naming it resolves software before any
-probe or `decode_capability.json` write. Every layer is verified through
-`activeClipProbe` before and after the window (`sourceKind`, `hwLane`,
-`builtFromKey` carrying `:original:`); drift is reported, never published under
-the requested label. Hardware cells past the admission budget are legitimately
-mixed (`routePure: false`, e.g. 4K × 4–5 tracks = 3 GPU + formal software spills).
+The hardware lane is `d3d11va` on Windows, `videotoolbox` on macOS, and on
+Linux `nvdec` when an NVIDIA device exists, else `vaapi`. Main keeps `software`
+beside a forced lane, so forcing `software` resolves before any probe or
+`decode_capability.json` write. The engine's worker decodes with `d3d11va` on
+Windows and with `WEFTCUT_VIDEO_DECODER` (default software) elsewhere; the
+report records it.
+
+Every layer is verified through `activeClipProbe` before and after the window
+(`sourceKind`, `hwLane`, `builtFromKey` carrying `:original:`); drift is
+reported, never published under the requested label. A hardware lane the
+machine does not resolve makes the cell `unavailable`. Hardware cells past the
+admission budget are legitimately mixed (`routePure: false`, e.g. 4K × 4–5
+tracks = 3 GPU + formal software spills). An engine cell whose Viewer handed
+the picture back to Pixi inside the window is invalid: it measured both.
 
 **Pinned conditions.** `playback_resolution: full`; `prefer_proxies` false via
 the test hook (the raw IPC command does not reach the renderer store); a
@@ -80,6 +94,19 @@ once `positionUs` is observed advancing, and counters reset after warm-up.
 
 ## What it measures
 
+- **What was shown** (`e2e/scripts/playback-perf-measure.mjs`): once per
+  animation frame the page records the position the last playback tick asked
+  for and, per clip, the source time of the picture on screen
+  (`__weftcutTest.visibleSourceTimeUs`: Pixi's bound frame, or the Viewer's
+  position). A picture changes only inside a tick, so the pair is what the
+  tick asked for and what it got. Each composition frame is then `shown` (a
+  tick asking for it had every clip at the expected source frame; `lateness`
+  is the time from the first tick that asked to the one that showed it),
+  `stale` (ticks asked, none showed it, and a later frame was asked for) or
+  `skipped` (no tick asked for it: the page's thread ran none while the clock
+  was on it). `missed` = stale + skipped. `distinct pictures/s` counts the
+  different source frames seen per clip. Engine cells leave the Pixi-only
+  columns (drops, presented fps, stages, frame fate) empty.
 - **Stage timers** (`renderer/render/perf/stageTimers.ts`): `tickInterval`,
   `rafInterval`, `rafLag`, `tickTotal`, `clockTick`, `anchor`, `composite`,
   `audio`, `sceneRebuild`, `layerSweep` and its per-layer sub-stages
@@ -126,12 +153,15 @@ once `positionUs` is observed advancing, and counters reset after warm-up.
 
 | failure mode | smooth requires |
 |---|---|
+| picture not shown | missed frames ≤ 1 % of the frames the playhead named |
 | decode starvation | dropped frames ≤ 1 % of comp frames |
 | paint collapse | presented fps ≥ 90 % of the leg's 1-track baseline |
 | judder | `tickInterval` p99 ≤ one comp-frame budget |
 
-The judder criterion catches a loop stalled by a synchronous wait, which
-presents late but never selects a stale frame and so reads as zero drops.
+The first row is the only one read from both renderers; the other three are
+Pixi's own counters and do not apply to an engine cell. The judder criterion
+catches a loop stalled by a synchronous wait, which presents late but never
+selects a stale frame and so reads as zero drops.
 **Max smooth tracks** is the largest monotone smooth prefix.
 
 ## Trusting a number
@@ -146,7 +176,10 @@ presents late but never selects a stale frame and so reads as zero drops.
   recording a changed ceiling.
 - **Check validity columns first**: `lanes`/`routePure`, `routeDrift`,
   `quietReached`/`quietGate`, `replayGate`, barrier sample count. Errored cells
-  report `{kind: "error" | "invalid"}` and the batch continues.
+  report `{kind: "error" | "invalid" | "unavailable"}` and the batch continues.
+- **A machine with no GPU** runs the bench only to check its plumbing: pass the
+  E2E driver's `WEFTCUT_E2E_GL` switches and raise `--quiet-cpu`. The report
+  records both, and its numbers describe the software rasteriser.
 - For admission expectations read `window.api.previewGpu.budget()`
   (`sessions`, `codedPixelArea`); main's reservation stays authoritative.
 
