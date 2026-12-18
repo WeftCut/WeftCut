@@ -17,7 +17,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use weftcut_native_decode::video::{Backend, Budget, Renderer, WarmDevice};
+use weftcut_engine::video::{Backend, Budget, Renderer, WarmDevice};
 use weftcut_playback::{Observation, Session, Step, Update};
 use weftcut_video::Snapshot;
 
@@ -145,10 +145,14 @@ fn stage(
     let retained = if let Some(renderer) = gpu {
         renderer.plan_revision(&mut snapshot, workers)?
     } else {
-        vec![snapshot.clips()[snapshot.first_clip()].slot]
+        snapshot
+            .first_clip()
+            .map(|i| snapshot.clips()[i].slot)
+            .into_iter()
+            .collect()
     };
     send(
-        json!({"type":"plan","width":width,"height":height,"inputs":snapshot.demand().decoder_sizes,"retained":retained}),
+        json!({"type":"plan","width":width,"height":height,"sceneBytes":snapshot.demand().scene_bytes,"inputs":snapshot.demand().decoder_sizes,"retained":retained}),
     )?;
     Ok(Some((Arc::new(snapshot), retained)))
 }

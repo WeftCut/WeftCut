@@ -1,7 +1,7 @@
-use crate::gop::{
+use std::collections::VecDeque;
+use weftcut_media::gop::{
     fold_key_interval, resync_threshold_us, MIN_RESYNC_US, SEEK_FORWARD_THRESHOLD_US,
 };
-use std::collections::VecDeque;
 pub(super) struct Cursor {
     recent_keys: VecDeque<i64>,
     last_key: Option<i64>,

@@ -1,6 +1,6 @@
 //! Streaming decode → tightly-packed CPU frame bytes (8-bit NV12, or u16LE
 //! I420P10 for the export 10-bit lane). Both lanes land here: software, and the
-//! copy-back hardware lanes ([`DecodeAccel`]). Mirrors `preview_gpu/decoder.rs`'s
+//! copy-back hardware lanes ([`DecodeAccel`]). Mirrors the D3D11 decoder's
 //! `VideoStream` open/pump/seek shape, but never hands out a GPU texture — a
 //! hardware surface is transferred back to a CPU frame first. libavcodec decodes
 //! to a frame in its native pixel format (e.g. ProRes' `yuv422p10le`) and swscale
@@ -19,11 +19,11 @@ use ffmpeg_next::util::frame::video::Video as VideoFrame;
 use std::ffi::CString;
 use std::ptr;
 
-use crate::color::Matrix;
 use crate::media_time::{
     frame_ends_by, source_us_to_ticks_floor, ticks_to_source_us, ticks_to_us, FrameClock,
 };
 use crate::seek_retry::SeekRetry;
+use weftcut_color::Matrix;
 
 // FF_THREAD_FRAME (1) / FF_THREAD_SLICE (2) from libavcodec/avcodec.h. Literals,
 // not ffs:: symbols: ffmpeg-sys-next does not re-export these #define flags
@@ -37,31 +37,29 @@ fn decode_thread_count() -> i32 {
     SESSION_THREADS.with(|value| value.get().unwrap_or_else(configured_decode_threads)) as i32
 }
 thread_local! { static SESSION_THREADS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) }; }
-pub(crate) fn configured_decode_threads() -> u32 {
+pub fn configured_decode_threads() -> u32 {
     DECODE_THREADS.load(std::sync::atomic::Ordering::Relaxed)
 }
-pub(crate) fn set_session_threads(threads: u32) {
+pub fn set_session_threads(threads: u32) {
     SESSION_THREADS.with(|value| value.set(Some(threads)));
 }
 static DECODE_THREADS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
-#[napi_derive::napi]
 pub fn configure_decode_threads(threads: u32) {
     DECODE_THREADS.store(threads.clamp(1, 16), std::sync::atomic::Ordering::Relaxed);
 }
 /// Metadata-only admission estimate. Codec-private surfaces cannot be measured
 /// exactly here; allow sixteen full RGBA-equivalent frames plus context overhead.
-#[napi_derive::napi]
-pub fn decode_memory_mib(path: String) -> napi::Result<u32> {
+pub fn decode_memory_mib(path: &str) -> Result<u32, String> {
     ffmpeg_next::init().ok();
-    let context = input(&path).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    let context = input(path).map_err(|e| e.to_string())?;
     let stream = context
         .streams()
         .best(Type::Video)
-        .ok_or_else(|| napi::Error::from_reason("No video stream"))?;
+        .ok_or_else(|| "No video stream".to_owned())?;
     let parameters = stream.parameters();
     let (width, height) = unsafe { ((*parameters.as_ptr()).width, (*parameters.as_ptr()).height) };
     if width <= 0 || height <= 0 {
-        return Err(napi::Error::from_reason("Invalid video dimensions"));
+        return Err("Invalid video dimensions".to_owned());
     }
     Ok((64
         + (width as u64)
@@ -344,7 +342,7 @@ impl PlaneColor {
     };
 
     /// `matrix` is the renderer's WebCodecs name. One that is not a YCbCr
-    /// matrix the lanes implement (`crate::color::Matrix`; `rgb` among them)
+    /// matrix the lanes implement (`weftcut_color::Matrix`; `rgb` among them)
     /// fails the open: the renderer never sends one, and a guess would be read
     /// back as something else.
     pub fn parse(matrix: &str, full_range: bool) -> Result<PlaneColor, String> {
@@ -1245,7 +1243,7 @@ fn extract_i420p10_planes(frame: &VideoFrame) -> Vec<u8> {
 /// every fn here is `#[ignore]`d and runs only on demand:
 ///
 /// ```text
-/// cargo test --manifest-path native/decode/Cargo.toml --features test-noop \
+/// cargo test -p weftcut-media --manifest-path native/Cargo.toml \
 ///   scale_bench -- --ignored --nocapture
 /// ```
 ///
@@ -1262,13 +1260,13 @@ fn extract_i420p10_planes(frame: &VideoFrame) -> Vec<u8> {
 /// with `-c:v libx264 -pix_fmt yuv420p -g 12 -bf 2 -x264-params scenecut=0
 /// -f mpegts` and `-c:v mpeg2video -q:v 4 -g 12 -bf 2 -f mpeg`. Both start at
 /// a whole microsecond, where a seek to the start lands inside the first GOP.
-#[cfg(test)]
-pub(crate) const TS_25: &str = concat!(
+#[cfg(any(test, feature = "test-support"))]
+pub const TS_25: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/tiny_h264_25.ts"
 );
-#[cfg(test)]
-pub(crate) const PS_25: &str = concat!(
+#[cfg(any(test, feature = "test-support"))]
+pub const PS_25: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/tiny_mpeg2_25.mpg"
 );
@@ -1277,8 +1275,8 @@ pub(crate) const PS_25: &str = concat!(
 /// -g 12 -bf 2 -x264-params scenecut=0 -f mpeg`. About a fifth of its frames,
 /// one key frame among them, decode with no PTS, no packet DTS and no
 /// best-effort timestamp.
-#[cfg(test)]
-pub(crate) const PS_H264_25: &str = concat!(
+#[cfg(any(test, feature = "test-support"))]
+pub const PS_H264_25: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/tiny_h264_25.mpg"
 );
@@ -1287,16 +1285,16 @@ pub(crate) const PS_H264_25: &str = concat!(
 /// way into a microsecond: `ffmpeg -f lavfi -i
 /// testsrc2=size=64x48:rate=30:duration=1 -c:v libx264 -pix_fmt yuv420p -g 30
 /// -bf 0 -output_ts_offset 0.0000778 -f mpegts`.
-#[cfg(test)]
-pub(crate) const TS_30_LATE_START: &str = concat!(
+#[cfg(any(test, feature = "test-support"))]
+pub const TS_30_LATE_START: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/tiny_h264_30_90k.ts"
 );
 
 /// Every frame of `path` as `(pts, dur)`, read from the open with no seek: the
 /// stream as its first packet starts it.
-#[cfg(test)]
-pub(crate) fn read_through(path: &str) -> Vec<(i64, i64)> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn read_through(path: &str) -> Vec<(i64, i64)> {
     let mut s = SwVideoStream::open(path).expect("open");
     let mut frames = Vec::new();
     while let Some(f) = s.next_frame().expect("decode") {
@@ -1305,6 +1303,31 @@ pub(crate) fn read_through(path: &str) -> Vec<(i64, i64)> {
     assert!(!frames.is_empty(), "{path} has no frame");
     frames
 }
+
+#[cfg(any(test, feature = "test-support"))]
+pub const TINY_H264: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny_h264.mp4");
+#[cfg(any(test, feature = "test-support"))]
+pub const TINY_H264_640: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/tiny_h264_640.mp4"
+);
+#[cfg(any(test, feature = "test-support"))]
+pub const TINY_HEVC10: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/tiny_hevc10.mp4"
+);
+#[cfg(any(test, feature = "test-support"))]
+pub const TINY_HEVC_OPEN_GOP: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/tiny_hevc_open_gop.mp4"
+);
+#[cfg(any(test, feature = "test-support"))]
+pub const TINY_MPEG2: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny_mpeg2.mpg");
+#[cfg(any(test, feature = "test-support"))]
+pub const TINY_PRORES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/tiny_prores.mov"
+);
 
 #[cfg(test)]
 mod scale_bench {
@@ -1664,7 +1687,7 @@ mod tests {
             for rgb in [[255, 0, 0], [0, 255, 0], [0, 0, 255], [200, 150, 120]] {
                 let src = solid_rgb(fmt, W, H, rgb);
                 for matrix in ["bt709", "smpte170m", "bt2020-ncl"] {
-                    let coef = crate::color::Matrix::parse(matrix).unwrap().coef();
+                    let coef = weftcut_color::Matrix::parse(matrix).unwrap().coef();
                     let (y, cb, cr) = ycbcr(coef.kr, coef.kb, rgb);
                     for full in [false, true] {
                         // 8-bit code values; the 10-bit ones are four times these.

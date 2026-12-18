@@ -9,6 +9,13 @@ export interface Plan {
   width: number
   height: number
   inputs: [number, number][]
+  sceneBytes?: number
+}
+
+export function sceneBytes(plan: Plan) {
+  const bytes = plan.sceneBytes ?? 0
+  if (!Number.isSafeInteger(bytes) || bytes < 0) throw Error('Invalid native scene size')
+  return bytes
 }
 
 function reserveCursor(id: string, width: number, height: number, textures: number) {
@@ -34,8 +41,8 @@ export function reserveVideo(plan: Plan) {
     }
   }
   try {
-    const outputBytes = area(plan.width, plan.height) * 4
-    if (!Array.isArray(plan.inputs) || !plan.inputs.length) throw Error('Missing video inputs')
+    const outputBytes = area(plan.width, plan.height) * 4 + sceneBytes(plan)
+    if (!Array.isArray(plan.inputs)) throw Error('Missing video inputs')
     let pixels = 0
     for (const [i, [width, height]] of plan.inputs.entries()) {
       pixels += area(width, height)
@@ -89,7 +96,6 @@ export function viewerCredits() {
     release, acquire,
     reconcile(plan: Plan, retained: number[], workers: number) {
       area(plan.width, plan.height)
-      if (!plan.inputs.length) throw Error('Missing decoder slots')
       for (const [w, h] of plan.inputs) area(w, h)
       release([...live.keys()].filter(slot => !retained.includes(slot)))
       for (const slot of live.keys()) {

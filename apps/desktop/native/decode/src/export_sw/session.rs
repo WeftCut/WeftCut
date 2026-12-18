@@ -7,7 +7,7 @@
 //! walk and EOS drain are the decoder's; the coverage/continuation contract is
 //! [`serve_range`].
 //!
-//! Does NOT own the decode surface (`preview_sw::decoder`), any VideoFrame
+//! Does NOT own the decode surface (`weftcut_media::software`), any VideoFrame
 //! pool, or the session lifecycle (`carrier::SessionRuntime`). See ADR 0030
 //! and ADR 0033 for why this contract differs from the preview path.
 
@@ -17,7 +17,7 @@ use std::sync::Arc;
 use napi::bindgen_prelude::Buffer;
 
 use crate::carrier::{ByteWindow, DecodeMsg, SessionCtx, SessionRuntime, Sink};
-use crate::preview_sw::decoder::{
+use weftcut_media::software::{
     OwedFrame, PlaneColor, SwColorTags, SwFrame, SwOutFormat, SwVideoStream,
 };
 
@@ -355,9 +355,9 @@ impl ExportSessions {
         let window = Arc::new(ByteWindow::new(window, 0));
         let thread_window = Arc::clone(&window);
         let path = path.to_string();
-        let thread_limit = crate::preview_sw::decoder::configured_decode_threads();
+        let thread_limit = weftcut_media::software::configured_decode_threads();
         self.runtime.open(session_id, sink, window, move |ctx, rx| {
-            crate::preview_sw::decoder::set_session_threads(thread_limit);
+            weftcut_media::software::set_session_threads(thread_limit);
             let stream = SwVideoStream::open_with_format(&path, fmt.decoder_format(), plane_color)?;
             let info = ExportOpenInfo {
                 width: stream.width,
@@ -404,11 +404,8 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    const PRORES: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/tiny_prores.mov"
-    );
-    const MPEG2: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny_mpeg2.mpg");
+    const PRORES: &str = weftcut_media::software::TINY_PRORES;
+    const MPEG2: &str = weftcut_media::software::TINY_MPEG2;
 
     /// Everything one session sent, so tests can assert the frame PTS
     /// sequence, per-frame format/bytes, the leases and the control markers.
@@ -1395,7 +1392,7 @@ mod tests {
     fn an_index_less_file_exports_from_its_first_frame_and_to_its_last() {
         // A seek to the start of MPEG-PS/TS can land inside the first GOP, and
         // a seek near the end at EOF.
-        use crate::preview_sw::decoder::{read_through, PS_25, PS_H264_25, TS_25};
+        use weftcut_media::software::{read_through, PS_25, PS_H264_25, TS_25};
         for path in [TS_25, PS_25, PS_H264_25] {
             let frames = read_through(path);
             assert_eq!(linear_frames(path), frames, "{path}: the whole file from 0");

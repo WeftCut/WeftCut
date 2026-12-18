@@ -217,6 +217,7 @@ impl<T> Session<T> {
             if index == self.grid.last {
                 return Step::Idle;
             }
+            // At a half-frame tie the higher index still owns the sample.
             let boundary = frame_round_start_us(index + 1, self.grid.num, self.grid.den);
             return self
                 .clock

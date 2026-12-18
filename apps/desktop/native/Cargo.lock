@@ -1045,6 +1045,8 @@ dependencies = [
  "moxcms",
  "num-traits",
  "png",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3136,6 +3138,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "weftcut-color"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "weftcut-conversion"
 version = "0.0.0"
 dependencies = [
@@ -3152,6 +3161,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "weftcut-engine"
+version = "0.0.0"
+dependencies = [
+ "image",
+ "pollster",
+ "serde_json",
+ "weftcut-color",
+ "weftcut-d3d",
+ "weftcut-media",
+ "weftcut-playback",
+ "weftcut-video",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "weftcut-eval"
 version = "0.0.0"
 dependencies = [
@@ -3161,20 +3185,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "weftcut-native-decode"
+name = "weftcut-media"
 version = "0.0.0"
 dependencies = [
  "ffmpeg-next",
  "libc",
+ "serde_json",
+ "tracing",
+ "weftcut-color",
+ "weftcut-d3d",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "weftcut-native-decode"
+version = "0.0.0"
+dependencies = [
+ "libc",
  "napi",
  "napi-build",
  "napi-derive",
- "pollster",
- "serde_json",
  "tracing",
+ "weftcut-color",
  "weftcut-d3d",
- "weftcut-playback",
- "weftcut-video",
+ "weftcut-media",
  "windows 0.62.2",
 ]
 
@@ -3198,7 +3232,9 @@ dependencies = [
 name = "weftcut-video"
 version = "0.0.0"
 dependencies = [
+ "image",
  "serde_json",
+ "weftcut-eval",
  "weftcut-playback",
  "wgpu",
 ]
@@ -3902,4 +3938,19 @@ checksum = "481ada9c543b2323cbb7bbdbb5249177fbf0188ed959ed2c15e4b22421c84ed3"
 dependencies = [
  "cc",
  "pkg-config",
+]
+
+[[package]]
+name = "zune-core"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
+dependencies = [
+ "zune-core",
 ]

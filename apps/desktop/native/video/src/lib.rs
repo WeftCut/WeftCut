@@ -4,8 +4,13 @@
 use std::{ops::Range, path::PathBuf};
 use weftcut_playback::Grid;
 
+mod animation;
 mod project;
+mod scene;
 mod schedule;
+mod timing;
+
+pub use scene::{Draw, DrawParams, Pass, Resource, TextureSource};
 
 #[cfg(feature = "wgpu")]
 pub mod compositor;
@@ -26,19 +31,15 @@ pub struct Clip {
     pub source: Source,
     pub interval: Range<i64>,
     pub slot: usize,
-    offset: i64,
-    params: [f32; 12],
+    clock: timing::Clock,
+    placements: Vec<String>,
 }
 
 impl Clip {
-    pub fn uniform(&self) -> [f32; 12] {
-        self.params
-    }
-
     pub fn source_us(&self, position_us: i64) -> Option<i64> {
         self.interval
             .contains(&position_us)
-            .then(|| position_us + self.offset)
+            .then(|| self.clock.pts(position_us))
     }
 }
 
@@ -48,13 +49,16 @@ impl Clip {
 pub struct Demand {
     pub decoder_sizes: Vec<(u32, u32)>,
     pub texture_bytes: u64,
+    pub scene_bytes: u64,
 }
 
 pub struct Snapshot {
     grid: Grid,
     size: (u32, u32),
     clips: Vec<Clip>,
-    first: usize,
+    first: Option<usize>,
+    scene: scene::Scene,
+    resources: Vec<scene::Resource>,
     demand: Demand,
 }
 
@@ -62,13 +66,16 @@ impl Snapshot {
     /// Keep surviving clip IDs on the same decoder when paint order
     /// changes. Only permute whole slots so non-overlap stays invariant.
     pub fn align_slots(&mut self, previous: &Self) {
-        let old: std::collections::HashMap<_, _> =
-            previous.clips.iter().map(|c| (&c.id, c)).collect();
+        let old: std::collections::HashMap<_, _> = previous
+            .clips
+            .iter()
+            .map(|c| ((&c.placements, &c.id), c))
+            .collect();
         let sizes = &mut self.demand.decoder_sizes;
         let mut occupied = vec![false; sizes.len()];
         let mut order = vec![None; sizes.len()];
         for clip in &self.clips {
-            let Some(prior) = old.get(&clip.id) else {
+            let Some(prior) = old.get(&(&clip.placements, &clip.id)) else {
                 continue;
             };
             if prior.slot < sizes.len()
@@ -95,6 +102,16 @@ impl Snapshot {
         }
     }
 
+    pub fn resources(&self) -> &[Resource] {
+        &self.resources
+    }
+
+    pub fn passes(&self, position_us: i64) -> Vec<Pass> {
+        let mut passes = Vec::new();
+        self.scene.render(position_us, None, &mut passes);
+        passes
+    }
+
     pub fn grid(&self) -> Grid {
         self.grid
     }
@@ -107,7 +124,7 @@ impl Snapshot {
         &self.demand
     }
 
-    pub fn first_clip(&self) -> usize {
+    pub fn first_clip(&self) -> Option<usize> {
         self.first
     }
 

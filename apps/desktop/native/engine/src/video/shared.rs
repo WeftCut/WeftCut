@@ -1,6 +1,6 @@
 use super::{cursor::Cursor, interop::Input, pool::Surface, Cancel, Result};
-use crate::preview_gpu::decoder::{StreamFrame, VideoStream};
 use std::os::windows::io::BorrowedHandle;
+use weftcut_media::d3d11::{StreamFrame, VideoStream};
 use weftcut_video::Source;
 
 // FFmpeg surfaces and immediate contexts stay on the owner thread.

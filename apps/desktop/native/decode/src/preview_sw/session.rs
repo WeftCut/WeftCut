@@ -7,7 +7,7 @@
 //! cursor, and ships owned frame bytes (NV12, or I420P10 for a 10-bit
 //! session) as [`DecodeMsg`]s stamped with the request they answer.
 //!
-//! Does NOT own the decode surface (`decoder`), the session lifecycle or the
+//! Does NOT own the decode surface (`weftcut_media::software`), the session lifecycle or the
 //! panic boundary (`carrier::SessionRuntime`), or colour: frames carry none,
 //! the renderer stamps the source's resolved colour. See docs/preview.md
 //! § The Standard engine.
@@ -19,11 +19,11 @@ use std::time::{Duration, Instant};
 
 use napi::bindgen_prelude::Buffer;
 
-use super::decoder::{
+use crate::carrier::{ByteWindow, DecodeMsg, SessionCtx, SessionRuntime, SessionShared, Sink};
+use weftcut_media::software::{
     DecodeAccel, OutScale, OutputCadence, OwedFrame, PlaneColor, SwFrame, SwOutFormat,
     SwVideoStream,
 };
-use crate::carrier::{ByteWindow, DecodeMsg, SessionCtx, SessionRuntime, SessionShared, Sink};
 
 /// How far PAST the request target this lane keeps frames decoded before it
 /// stops. This — not a frame count — is the lane's flow control: during playback
@@ -541,9 +541,9 @@ impl PreviewSessions {
         let thread_shared = Arc::clone(&shared);
         let path = path.to_string();
         let session = session_id.to_string();
-        let thread_limit = super::decoder::configured_decode_threads();
+        let thread_limit = weftcut_media::software::configured_decode_threads();
         self.runtime.open(session_id, sink, shared, move |ctx, rx| {
-            super::decoder::set_session_threads(thread_limit);
+            weftcut_media::software::set_session_threads(thread_limit);
             let mut stream = SwVideoStream::open_with_accel(
                 &path,
                 options.out_format,
@@ -611,16 +611,10 @@ mod tests {
     use std::sync::{Mutex, OnceLock, Weak};
     use std::thread;
 
-    const PRORES: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/tiny_prores.mov"
-    );
-    const MPEG2: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny_mpeg2.mpg");
+    const PRORES: &str = weftcut_media::software::TINY_PRORES;
+    const MPEG2: &str = weftcut_media::software::TINY_MPEG2;
     /// 640x360, so its long edge clears the scaling floor at divisor 2.
-    const WIDE: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/tiny_h264_640.mp4"
-    );
+    const WIDE: &str = weftcut_media::software::TINY_H264_640;
 
     /// The ProRes fixture's frame step: 8 frames at 8 fps.
     const PRORES_FRAME_US: i64 = 125_000;
@@ -804,7 +798,7 @@ mod tests {
     #[test]
     fn videotoolbox_session_delivers_nv12_frames() {
         let s = Arc::new(PreviewSessions::new());
-        let p = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny_h264.mp4");
+        let p = weftcut_media::software::TINY_H264;
         let options = PreviewOpenOptions {
             accel: DecodeAccel::VideoToolbox,
             ..PreviewOpenOptions::default()
@@ -832,10 +826,7 @@ mod tests {
     #[test]
     fn videotoolbox_session_delivers_i420p10_frames() {
         let s = Arc::new(PreviewSessions::new());
-        let p = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/tiny_hevc10.mp4"
-        );
+        let p = weftcut_media::software::TINY_HEVC10;
         let options = PreviewOpenOptions {
             accel: DecodeAccel::VideoToolbox,
             out_format: SwOutFormat::I420p10,
@@ -1457,7 +1448,7 @@ mod tests {
     fn an_index_less_file_shows_its_start_its_tail_and_its_last_frame_past_the_end() {
         // A seek into MPEG-TS can land after its target, or at EOF near the
         // end; a seek to the start can land inside the first GOP.
-        use crate::preview_sw::decoder::{read_through, TS_25};
+        use weftcut_media::software::{read_through, TS_25};
         let frames = read_through(TS_25);
         let all: Vec<i64> = frames.iter().map(|f| f.0).collect();
         let &(last, last_dur) = frames.last().unwrap();

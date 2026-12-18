@@ -20,7 +20,7 @@ Paths are under `apps/desktop/`.
 |---|---|---|
 | Main | `src/main/entry.ts` → `index.ts` | Registers the `weftcut-media:` and `motif:` schemes, loads `@weftcut/core`, runs the project actor, IPC routing, MCP host, export jobs, audio-effect baker and Motif capture. |
 | Rust core (in main) | `native/` → `@weftcut/core` | `Backend.invoke(cmd, argsJson)` dispatch (`native/src/napi_backend.rs`); events return through a thread-safe function (`events.rs`). Never links libav. |
-| Native decode (in main, optional) | `native/decode/` → `@weftcut/native-decode` | The only libav (ffmpeg-next) consumer: Standard-engine decode for preview and export. Loaded once in a try/catch (`src/main/native-decode.ts`); a failure only disables that engine ([ADR 0030](adr/0030-decode-engine-overlay-and-native-component.md)). |
+| Native decode (in main, optional) | `native/decode/` → `@weftcut/native-decode` | N-API sessions and the carrier for the Standard-engine preview and export. FFmpeg decode lives in `native/media/`. Loaded once in a try/catch (`src/main/native-decode.ts`); a failure only disables that engine ([ADR 0030](adr/0030-decode-engine-overlay-and-native-component.md)). |
 | Renderer | `src/renderer/index.html`, preload `src/preload/index.ts` | React UI, PixiJS compositor, decoded-frame intake, Web Audio preview mixer. |
 | Renderer workers | `render/worker/exportWorker.ts`, `render/motifs/motifReaderWorker.ts`, `render/positionConversion.worker.ts`, `screenRecording/recorder.worker.ts` | Export render and encode on an `OffscreenCanvas`; Motif frame reads; offline position conversion; screen recording encode ([ADR 0194](adr/0194-a-screen-recording-is-constant-frame-rate-by-construction.md)). |
 | Utility processes | `src/main/motif-reader-host.ts`, `decode-probe-host.ts` (macOS), `hardware-probe-host.ts` (Linux) | Motif frame decode off main ([ADR 0154](adr/0154-motif-frames-are-read-at-preview-scale-through-one-reader.md)); crash-isolated hardware probes. |
@@ -143,9 +143,10 @@ The Motif reader utility is held the same way from its spawn to its exit.
 | UI shell: Dock, panels, focus, widgets | `src/renderer/workspace/`, `focus/`, `components/` | [ui-tokens.md](ui-tokens.md) (incl. [icons](ui-tokens.md#icons)), [ADR 0018](adr/0018-ui-widgets-on-base-ui-with-tailwind-tokens.md) |
 | Build, packaging, releases | `electron.vite.config.ts`, `electron-builder.yml`, `scripts/` | [setup.md](setup.md), [releases.md](releases.md), [licensing.md](licensing.md) |
 
-The Rust workspace (`native/Cargo.toml`) has three members besides the core:
-`eval/` (shared math, native + wasm), `conversion/` (offline position
-conversion, native + wasm) and `decode/`.
+The Rust workspace (`native/Cargo.toml`) also includes `eval/` (shared math,
+native + wasm), `conversion/` (offline position conversion, native + wasm),
+`color/`, `media/`, `engine/`, `playback/`, `video/`, `reaper/`, `d3d/` and
+`decode/`.
 
 ## Panels and the Dock
 

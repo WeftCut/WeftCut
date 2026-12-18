@@ -5,7 +5,7 @@
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
 
-use crate::preview_sw::decoder::SwOutFormat;
+use weftcut_media::software::SwOutFormat;
 
 /// Packed layout of a [`DecodeMsg::Bytes`] frame (byte layouts on
 /// `SwOutFormat`).

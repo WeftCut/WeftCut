@@ -3,12 +3,12 @@
 use super::Result;
 use serde_json::{json, Value};
 use std::io::{self, Write};
-use weftcut_native_decode::video::{Picture, Renderer};
+use weftcut_engine::video::{Picture, Renderer};
 
 pub(super) enum Output {
     Rgba,
     #[cfg(windows)]
-    Shared(weftcut_native_decode::video::SharedOutput),
+    Shared(weftcut_engine::video::SharedOutput),
 }
 
 impl Output {
@@ -16,7 +16,7 @@ impl Output {
         #[cfg(windows)]
         if let Some(slot) = _grant.get("viewer") {
             use std::os::windows::io::AsHandle;
-            use weftcut_native_decode::video::SharedOutput;
+            use weftcut_engine::video::SharedOutput;
             let handle = viewer_handle(slot)?;
             return Ok(Self::Shared(SharedOutput::bind(
                 _renderer,

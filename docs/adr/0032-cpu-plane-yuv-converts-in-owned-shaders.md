@@ -47,7 +47,7 @@ over IPC (ADR 0029) and, on Windows, as d3d11va shared textures.
 - **The d3d11va lane converts NV12→RGBA8 on the decode device** with a
   session-owned pixel shader into `R8G8B8A8_UNORM` pool slots, imported as
   `rgba` tagged `{bt709, srgb, rgb, full}`. The browser only moves bytes. The
-  shader and its constants live in `native/decode/src/color.rs`, the Rust twin
+  shader and its constants live in `native/color/src/lib.rs`, the Rust twin
   of `render/yuv/colourConversion.ts`; both are held to one golden fixture.
   Both lanes point-sample chroma.
 - **Not `VideoProcessorBlt`.** Its math is driver-defined and cannot be pinned

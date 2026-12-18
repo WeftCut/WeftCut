@@ -5,7 +5,5 @@
 //! generalized): the browser receives sRGB-passthrough RGBA and its
 //! createImageBitmap is a pure byte copy. 8-bit only (Result-7 P010 block).
 //! See poc/shared-texture/INTEGRATION-DESIGN.md.
-pub mod convert;
-pub mod decoder;
 mod session;
 pub use session::{PreviewGpuSessions, TimingSummary};

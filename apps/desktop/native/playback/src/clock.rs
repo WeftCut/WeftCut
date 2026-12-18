@@ -22,7 +22,7 @@ pub enum Update {
 #[derive(Default)]
 pub(crate) struct Clock {
     anchor: Option<Observation>,
-    floor_us: i64,
+    limit_us: i64,
 }
 
 impl Clock {
@@ -33,12 +33,13 @@ impl Clock {
         } else {
             0
         };
-        a.audible_us.saturating_add(elapsed).max(self.floor_us)
+        a.audible_us.saturating_add(elapsed).max(self.limit_us)
     }
 
     pub fn deadline(&self, boundary_us: i64) -> Option<i64> {
         let a = self.anchor.filter(|a| a.playing)?;
-        a.observed_us.checked_add(boundary_us - a.audible_us)
+        let delay = boundary_us - a.audible_us;
+        a.observed_us.checked_add(delay)
     }
 
     pub fn observe(&mut self, a: Observation, now: i64) -> Update {
@@ -56,13 +57,13 @@ impl Clock {
                 let error_us = self.position(a.observed_us) - a.audible_us;
                 // A latency increase holds the picture until audio catches up.
                 // Include time already presented during delivery of this sample.
-                self.floor_us = self.position(now);
+                self.limit_us = self.position(now);
                 self.anchor = Some(a);
                 return Update::Correction { error_us };
             }
         }
         self.anchor = Some(a);
-        self.floor_us = 0;
+        self.limit_us = 0;
         Update::Discontinuity
     }
 }

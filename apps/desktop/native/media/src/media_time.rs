@@ -2,7 +2,7 @@ const MICROSECONDS_PER_SECOND: i128 = 1_000_000;
 
 /// Convert integer container ticks to integer microseconds using truncation
 /// toward zero.
-pub(crate) fn ticks_to_us(ticks: i64, time_base: (i32, i32)) -> i64 {
+pub fn ticks_to_us(ticks: i64, time_base: (i32, i32)) -> i64 {
     let (num, den) = (time_base.0 as i128, time_base.1 as i128);
     debug_assert!(num > 0 && den > 0, "invalid media time base {num}/{den}");
     (ticks as i128 * num * MICROSECONDS_PER_SECOND / den) as i64
@@ -14,7 +14,7 @@ pub(crate) fn ticks_to_us(ticks: i64, time_base: (i32, i32)) -> i64 {
 /// its own time, where a query at that time still picks the frame before it.
 /// `renderer/render/decoder/decodeClock.ts` is the WebCodecs twin; both pass
 /// `fixtures/decode-time-golden.json`.
-pub(crate) fn ticks_to_source_us(ticks: i64, time_base: (i32, i32), origin_ticks: i64) -> i64 {
+pub fn ticks_to_source_us(ticks: i64, time_base: (i32, i32), origin_ticks: i64) -> i64 {
     ticks_to_us(ticks.saturating_sub(origin_ticks), time_base)
 }
 
@@ -29,11 +29,7 @@ pub(crate) fn ticks_to_source_us(ticks: i64, time_base: (i32, i32), origin_ticks
 /// `source_us`. An exact origin would put a seek to source 0 on the start tick
 /// itself, which an MPEG-PS/TS stream can resolve to a packet inside the
 /// first GOP.
-pub(crate) fn source_us_to_ticks_floor(
-    source_us: i64,
-    time_base: (i32, i32),
-    origin_us: i64,
-) -> i64 {
+pub fn source_us_to_ticks_floor(source_us: i64, time_base: (i32, i32), origin_us: i64) -> i64 {
     let (num, den) = (time_base.0 as i128, time_base.1 as i128);
     debug_assert!(num > 0 && den > 0, "invalid media time base {num}/{den}");
     let numerator = (source_us as i128 + origin_us as i128) * den;
@@ -47,7 +43,7 @@ pub(crate) fn source_us_to_ticks_floor(
 /// even when `t_us` falls inside it rather than on its start. `.max(1)` guards
 /// a 0/unknown duration, so the frame at pts ≈ t is never taken for a passed
 /// one. Every lane's walk uses this one rule.
-pub(crate) fn frame_ends_by(pts_us: i64, dur_us: i64, t_us: i64) -> bool {
+pub fn frame_ends_by(pts_us: i64, dur_us: i64, t_us: i64) -> bool {
     pts_us.saturating_add(dur_us.max(1)) <= t_us
 }
 
@@ -60,7 +56,7 @@ pub(crate) fn frame_ends_by(pts_us: i64, dur_us: i64, t_us: i64) -> bool {
 /// timestamp either. Decoded frames arrive in presentation order, so such a
 /// frame starts where the frame before it ends.
 #[derive(Debug, Default)]
-pub(crate) struct FrameClock {
+pub struct FrameClock {
     /// Where the last stamped frame ends. `None` before the first stamped
     /// frame since open or a seek (the frame decoded before a seek is not the
     /// one before the next frame), and after a frame of unknown duration.
@@ -95,7 +91,7 @@ impl FrameClock {
 /// lane is asked for that frame: `time_us_at_frame` in `native/eval`, which
 /// rounds half up.
 #[cfg(test)]
-pub(crate) fn grid_us(k: i64, fps: (i64, i64)) -> i64 {
+pub fn grid_us(k: i64, fps: (i64, i64)) -> i64 {
     (k * 1_000_000 * fps.1 + fps.0 / 2).div_euclid(fps.0)
 }
 

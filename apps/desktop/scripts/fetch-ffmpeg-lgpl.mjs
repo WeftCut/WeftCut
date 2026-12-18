@@ -44,7 +44,7 @@ import { assertMacPortable, macMinimumSystemVersion } from './macho-portability.
 const BTBN_TAG = 'autobuild-2026-10-31-12-59'
 const BTBN_BUILD = 'n8.1.3-27-g8dca1586f4'
 
-// n8.1 matches the crate pin ffmpeg-next = "8.1" (decode/Cargo.toml). The
+// n8.1 matches the crate pin ffmpeg-next = "8.1" (media/Cargo.toml). The
 // win/linux descriptors name the BtbN asset and its SHA-256, the archive's top
 // dir, the transient banner exe, and which subdir holds the runtime shared
 // libraries; mac names its pinned source tarball instead (see below).

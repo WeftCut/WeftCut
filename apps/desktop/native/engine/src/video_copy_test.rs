@@ -1,11 +1,11 @@
 //! Compare the portable frame copy and native texture import against CPU pixels.
 
-use crate::{
-    color::Conversion,
-    preview_sw::decoder::{DecodeAccel, OutScale, PlaneColor, SwFrame, SwOutFormat, SwVideoStream},
-};
 use serde_json::{json, Value};
 use std::{path::Path, sync::Arc};
+use weftcut_color::Conversion;
+use weftcut_media::software::{
+    DecodeAccel, OutScale, PlaneColor, SwFrame, SwOutFormat, SwVideoStream,
+};
 use weftcut_playback::Session;
 use weftcut_video::{
     compositor::{wgpu::*, Compositor},
@@ -75,13 +75,13 @@ fn check_frames(gpu: &mut Compositor, snapshot: &Arc<Snapshot>, accel: DecodeAcc
     let source = &clip.source;
     let (mut decoder, conversion) = open(source, accel)?;
     let input = gpu.input(source.width, source.height)?;
-    let layer = gpu.bind(&input, clip);
+    gpu.configure(snapshot)?;
     let mut first = Vec::new();
     for t in [0, 33_333, 500_000, 1_000_000, 0] {
         let t = session.inspect(t).position_us;
-        let Some((_, active, source_us)) = snapshot.active(t).next() else {
+        let Some((_, _, source_us)) = snapshot.active(t).next() else {
             assert_eq!(t, 1_000_000);
-            gpu.draw([])?;
+            gpu.draw(snapshot, t, |_| None)?;
             check_pixels(&gpu.read_rgba()?, &vec![0; first.len()], t);
             continue;
         };
@@ -108,8 +108,7 @@ fn check_frames(gpu: &mut Compositor, snapshot: &Arc<Snapshot>, accel: DecodeAcc
             },
             input.size(),
         );
-        gpu.update(&layer, active);
-        gpu.draw([&layer])?;
+        gpu.draw(snapshot, t, |_| Some(&input))?;
         let expected = if t == 500_000 {
             pixels
                 .iter()
@@ -160,8 +159,8 @@ fn linux_copyback(snapshot: &Snapshot) -> Result<Vec<DecodeAccel>> {
 #[test]
 #[ignore = "requires a wgpu adapter"]
 fn decoded_frames_survive_upload_composition_and_readback() -> Result<()> {
-    let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
-    let adapters = pollster::block_on(instance.enumerate_adapters(Backends::PRIMARY));
+    let adapters =
+        pollster::block_on(crate::video::instance().enumerate_adapters(Backends::PRIMARY));
     let require_hw = std::env::var("WEFTCUT_REQUIRE_HW").is_ok_and(|v| v == "1");
     let snapshot = snapshot();
     #[cfg(target_os = "linux")]

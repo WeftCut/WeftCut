@@ -111,7 +111,7 @@ Two lanes need help to show that colour:
   therefore decodes prefer-software on the WebCodecs pools
   (`decodesInSoftwareForColour`); by the rule it is an SD picture.
 - The native software pack converts a YCbCr frame's format and size, never
-  its levels (`pack_sws` in `preview_sw/decoder.rs`): swscale would otherwise
+  its levels (`pack_sws` in `native/media/src/software.rs`): swscale would otherwise
   squeeze a full-range `yuvj420p` frame into limited range under a full-range
   label. An RGB frame it converts into the plane colour it was opened with;
   left to itself swscale would use BT.601 at full range.
@@ -120,7 +120,7 @@ Two lanes need help to show that colour:
 
 On the native lanes the app converts the planes itself: the ingest shaders
 (`Nv12Ingest`, `TenBitIngest`; GLSL and WGSL) and the d3d11va HLSL
-(`native/decode/src/color.rs`). One function decides what they do with a
+(`native/color/src/lib.rs`). One function decides what they do with a
 frame's colour, `planeConversion` (`ffprobeColorSpace.ts`): its matrix and
 range, and the primaries it converts from. The numbers live in
 `render/yuv/colourConversion.ts` and its Rust twin `color.rs`; both are held to

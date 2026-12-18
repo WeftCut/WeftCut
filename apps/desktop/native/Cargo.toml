@@ -1,9 +1,8 @@
-# The napi crate is the workspace root; members: the dependency-light
-# `weftcut-eval` leaf, headless playback, video, offline conversion (native + wasm32), the Windows-only
-# `weftcut-d3d` leaf both addons share, and optional `weftcut-native-decode`
-# component addon (the only ffmpeg-next consumer — see decode/Cargo.toml).
+# The napi crate is the workspace root; members include the portable color,
+# media and engine crates, headless playback, video, offline conversion,
+# `weftcut-d3d`, and the optional `weftcut-native-decode` addon.
 [workspace]
-members = ["eval", "conversion", "decode", "reaper", "d3d", "playback", "video"]
+members = ["eval", "conversion", "decode", "reaper", "d3d", "playback", "video", "color", "media", "engine"]
 
 [package]
 name = "weftcut"

@@ -1,10 +1,28 @@
 # Native playback video
 
-The default desktop preview uses Pixi. Unpackaged builds can opt into
-`weftcut-native-decode/native-video` on Windows, macOS and Linux. The
-worker owns decoding, scheduling and wgpu composition. Only the decode
-component links FFmpeg. The snapshot planner builds on its own, with no
+The default desktop preview uses Pixi. Unpackaged builds can opt into the
+`weftcut-engine` worker on Windows, macOS and Linux. The worker owns frame
+production and wgpu composition; `weftcut-media` owns FFmpeg decode. The
+snapshot planner builds on its own, with no
 GPU or Electron dependencies.
+
+## Ownership and dependency boundaries
+
+| Location under `apps/desktop` | Responsibility |
+| --- | --- |
+| `native/playback` | Generic `Session<T>`, clock, frame grid, cancellation and delivery leases. Its only runtime dependency is `weftcut-eval`. |
+| `native/video` | Compile the desktop project into a timed scene, evaluate it at a root timestamp and optionally draw with wgpu. The project adapter reads the desktop schema. Scene evaluation does not need FFmpeg, wgpu or a window. |
+| `native/engine/src/video` | Own input uploads, the device and the renderer returning a borrowed `Picture`. |
+| `native/engine/src/bin` | Run inspection or the private Viewer protocol and connect the producer to the selected output. |
+| `native/media/` | Own FFmpeg cursors, decode, seek and media fixtures. |
+| `src/main/playback` | Project the actor snapshot, resolve trusted paths and proxies, and reserve shared resources. |
+| Preload and renderer | Supply transport observations, consume the result and present it in the Viewer. |
+
+The scheduler and scene planner build separately. Moving the entire producer
+out of the desktop tree still requires a project adapter and a decoder host.
+The current media pool, worker protocol and resource governor belong to the
+desktop integration. Consumers can render without Electron using the example
+below. A public frame delivery API remains open.
 
 ## Choose a desktop preview mode
 
@@ -22,7 +40,7 @@ The Electron Viewer owns the output slot and chooses how to consume it.
 It can read back packed pixels or copy into a compatible Windows shared
 texture. Inspection can skip both. These choices are private to the host.
 
-The input must have even dimensions. The compositor needs a compatible
+Decoded NV12 video must have even dimensions. The compositor needs a compatible
 wgpu adapter (Metal, Vulkan or DX12). Software Vulkan can be useful for
 headless tests but may miss playback deadlines.
 
@@ -62,11 +80,33 @@ Leave this variable unset to test software decode on any GPU vendor.
    unfinished decode. Cancel on a discontinuity and retain the grant until
    the job drops. A denied loan leaves ordinary rendering available.
 
-This path covers static, normal-blend, unit-speed 8-bit SDR video in a
-BT.709 composition. Empty intervals clear to transparent. Opacity is
-floored to an 8-bit value for Pixi parity. Revisit that quantization when
-switching the reference renderer. Unsupported visible layers, effects,
-transitions and HDR reject the snapshot. The host must retain its fallback.
+## Scene and timing
+
+The root and its reachable Groups use BT.709. Supported inputs are 8-bit
+SDR video, static PNG and JPEG overlays, animated Color layers and nested
+Groups. Disabled tracks and audio do not enter the picture. Empty intervals
+clear to transparent. Text, Motif, effects, animated images, HDR and unsupported
+time maps require fallback. Still images open only after admission and must
+match their declared dimensions.
+
+Layer-local tracks use the shared evaluator for keyframes, tangents,
+extrapolation, XY motion and distance along a path. Transform, flip, crop,
+opacity and fades apply before composition. Sprite opacity is floored to
+an 8-bit value. Snapshots with a non-Normal `blend_mode` fail compilation, so
+the desktop editor continues to render them with Pixi.
+
+Each Group instance has a separate placement path. Rational source phases
+and positive affine rates compose through nested placements. Source selection
+floors to integer microseconds only at the decoder boundary. The scheduler
+follows forward transport observations. Backward seeks remain discontinuities;
+clip reverse is a time-map feature and is outside this interface.
+
+A frame plan lists child passes before their parent. Crossfade, Wipe and
+Slide capture their two participants, then composite the result at the
+first participant in paint order. Disjoint transition windows reuse a pair
+of targets. The first transition claiming a layer wins. The host reserves
+intermediate surfaces and images before rendering. A scene
+with no video requires zero decoder slots.
 
 ## Check decoded pixels on Windows, macOS and Linux
 
@@ -74,8 +114,8 @@ From `apps/desktop`, configure the [decode test environment](../../../../docs/ag
 for the host's LGPL libraries. Run the adapter tests explicitly.
 
 ```sh
-cargo test --locked --manifest-path native/decode/Cargo.toml \
-  --features test-noop,native-video --lib video_copy_test -- \
+cargo test --locked --manifest-path native/Cargo.toml \
+  -p weftcut-engine --lib video_copy_test -- \
   --ignored --nocapture --test-threads=1
 ```
 
@@ -83,7 +123,7 @@ Set `WEFTCUT_REQUIRE_HW=1` to require an integrated or discrete GPU.
 Without it, software Vulkan can exercise the same copy on a headless host.
 Check the printed backend, adapter and decoder when reporting a result.
 
-The test decodes the H.264 fixture through `preview_sw`, converts NV12
+The test decodes the H.264 fixture through `weftcut-media`, converts NV12
 with the CPU color reference, uploads RGBA and checks every output byte
 after composition and readback. It covers successive pictures, a cut to
 half opacity, a transparent gap and a backward seek. On macOS it repeats
@@ -99,13 +139,14 @@ on every eligible adapter. An unavailable requested decoder fails the run.
 
 The production renderer test also compares selected PTS and pixels from
 the software copy path with the configured decoder, or the shared path on
-Windows. Run the multi-track copy test separately to exercise cancellation,
-preparation, track order, reverse seeks and admission without D3D11.
+Windows. The integration tests also cover cancellation, preparation,
+track order, retimed crop, backward seeks, still images, blending and
+transition pixels with no video cursors.
 
 ```sh
-cargo test --locked --manifest-path native/decode/Cargo.toml \
-  --features test-noop,native-video --test native_video copy_playback -- \
-  --ignored --nocapture --test-threads=1
+cargo test --locked --manifest-path native/Cargo.toml \
+  -p weftcut-engine --test native_video -- \
+  --include-ignored --nocapture --test-threads=1
 ```
 
 ## Replay a local project
@@ -115,8 +156,8 @@ with the bundled LGPL libraries. Pass a trusted project with local media,
 a new output filename (or `-` to skip readback) and integer microseconds.
 
 ```sh
-cargo run --locked --release --manifest-path native/decode/Cargo.toml \
-  --features test-noop,native-video --example render_video -- \
+cargo run --locked --release --manifest-path native/Cargo.toml \
+  -p weftcut-engine --example render_video -- \
   example.wcpr last.rgba 0 16667 33333
 ```
 
@@ -128,6 +169,15 @@ excludes renderer startup, CPU readback, host transfer and display. The
 example grants two workers and two cursors. It runs independently of the
 desktop resource governor.
 
+To compare producer costs, use the same media, snapshot and timestamp
+sequence for both backends in release mode. Pass `-` for the output and
+check all source PTS against the integer stream time base. Report warmup
+separately. For example, sample a short-GOP 1080p60 H.264 clip with animated
+opacity for seven seconds, excluding the first second from the distribution.
+Report the median, 95th percentile and missed frame budgets. Measure Viewer
+cadence separately with presentation timestamps and check that native
+ownership persisted through the entire sample. A fallback measures Pixi.
+
 ## Build the worker and inspect the live editor
 
 From a bootstrapped `apps/desktop` checkout, build the worker and opt in
@@ -137,8 +187,8 @@ the command line tools' libclang.
 
 ```sh
 export FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux"
-cargo build --locked --release --manifest-path native/decode/Cargo.toml \
-  --features native-video --bin weftcut-video-host
+cargo build --locked --release --manifest-path native/Cargo.toml \
+  -p weftcut-engine --bin weftcut-video-host
 WEFTCUT_NATIVE_VIDEO=1 npm run dev
 ```
 
@@ -147,7 +197,7 @@ On Windows use PowerShell.
 ```powershell
 $env:FFMPEG_DIR = (Resolve-Path resources/ffmpeg-lgpl/win).Path
 $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
-cargo build --locked --release --manifest-path native/decode/Cargo.toml --features native-video --bin weftcut-video-host
+cargo build --locked --release --manifest-path native/Cargo.toml -p weftcut-engine --bin weftcut-video-host
 $env:WEFTCUT_NATIVE_VIDEO = '1'
 npm run dev
 ```
@@ -237,3 +287,6 @@ with `npx electron-vite build` and run
 `npx playwright test e2e/electron/native-viewer.spec.ts` from
 `apps/desktop` with FFmpeg and libx264 on PATH. It checks the canvas,
 editing and undo, decoder handoff, seeks, pause, fallback and teardown.
+The Group test launches both Pixi and the selected native mode. It compares
+the entire captured RGBA buffer on every frame of a two-second keyframed
+sequence, including its cut, and after a backward seek.

@@ -20,9 +20,9 @@ Two rules keep the boundaries honest:
   doctrine). `@weftcut/native-decode` may only ever link LGPL-clean builds;
   moving GPL code in-process would contaminate the app regardless of which
   addon carries it.
-- **`@weftcut/core` never links libav.** The only `ffmpeg-next` consumer is
-  the decode component crate; everything else talks to FFmpeg over the
-  sidecar's CLI/stdio.
+- **`@weftcut/core` never links libav.** The only crate that links
+  `ffmpeg-next` is `weftcut-media`, reached by the decode component and the
+  playback engine; everything else talks to FFmpeg over the sidecar's CLI/stdio.
 
 ## LGPL lane (in-process decode)
 

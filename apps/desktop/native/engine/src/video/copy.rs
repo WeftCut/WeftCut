@@ -1,11 +1,11 @@
 //! A decoder owner keeps its selected frame until a later request supersedes it.
 use super::{pool::Decoded, Cancel, Result};
-use crate::{
-    color::Conversion,
-    gop::SEEK_FORWARD_THRESHOLD_US,
-    preview_sw::decoder::{DecodeAccel, OutScale, PlaneColor, SwFrame, SwOutFormat, SwVideoStream},
-};
 use std::sync::Arc;
+use weftcut_color::Conversion;
+use weftcut_media::{
+    gop::SEEK_FORWARD_THRESHOLD_US,
+    software::{DecodeAccel, OutScale, PlaneColor, SwFrame, SwOutFormat, SwVideoStream},
+};
 use weftcut_video::Source;
 
 pub(super) struct CopyDecoder {

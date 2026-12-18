@@ -6,21 +6,20 @@
 
 mod backend;
 mod carrier;
-mod color;
 mod export_sw;
-#[cfg(any(windows, feature = "native-video"))]
-mod gop;
-mod media_time;
 #[cfg(windows)]
 mod preview_gpu;
 mod preview_sw;
 mod recover;
-mod seek_retry;
 #[cfg(test)]
 mod test_wait;
 
-#[cfg(feature = "native-video")]
-pub mod video;
+#[napi_derive::napi]
+pub fn configure_decode_threads(threads: u32) {
+    weftcut_media::software::configure_decode_threads(threads);
+}
 
-#[cfg(all(test, feature = "native-video"))]
-mod video_copy_test;
+#[napi_derive::napi]
+pub fn decode_memory_mib(path: String) -> napi::Result<u32> {
+    weftcut_media::software::decode_memory_mib(&path).map_err(napi::Error::from_reason)
+}

@@ -111,6 +111,21 @@ it.runIf(['1', 'copy', 'viewer'].includes(process.env.WEFTCUT_NATIVE_VIDEO ?? ''
       sample(6, 0)
       await received(6, 0)
       if (copy) expect(pictures.find(p => p.epoch === 6)?.rgba?.pixels.byteLength).toBe(root.width * root.height * 4)
+      const videos = root.tracks[0].layers
+      root.tracks[0].layers = [{ ...videos[0], params: {
+        kind: 'Color', width: root.width, height: root.height,
+        color: { mode: 'Static', value: { r: 11, g: 22, b: 33, a: 255 } },
+      } }]
+      expect(await host.stage(packet, allocate)).toBe(true)
+      sample(7, 0)
+      await received(7, 0)
+      expect(previewGpuBudget.snapshot().sessions.used).toBe(0)
+      if (copy) expect(Array.from(pictures.find(p => p.epoch === 7)!.rgba!.pixels.slice(0, 4))).toEqual([11, 22, 33, 255])
+      root.tracks[0].layers = videos
+      expect(await host.stage(packet, allocate)).toBe(true)
+      sample(9, 0)
+      await received(9, 0)
+      expect(previewGpuBudget.snapshot().sessions.used).toBe(1)
       await host.park()
       expect(previewGpuBudget.snapshot().sessions.used).toBe(0)
       expect(gpuBufferBudget.snapshot().used_bytes).toBe(0)

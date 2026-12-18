@@ -1,7 +1,6 @@
 # @weftcut/native-decode — the optional native preview-decode component
-# (ADR 0030). Carries preview_sw +
-# preview_gpu and the ONLY ffmpeg-next linkage in the repo; @weftcut/core
-# must never link libav. Build needs FFMPEG_DIR (shared build with
+# (ADR 0030). Carries the preview and export decode sessions; FFmpeg itself is
+# linked by the media crate. @weftcut/core must never link libav. Build needs FFMPEG_DIR (shared build with
 # include/ + lib/) and LIBCLANG_PATH; run needs the matching DLLs on PATH.
 [package]
 name = "weftcut-native-decode"
@@ -29,15 +28,11 @@ napi-build = "2"
 napi = { version = "3", default-features = false, features = ["napi6", "dyn-symbols"] }
 napi-derive = "3"
 tracing = "0.1"
-ffmpeg-next = "8.1"
-
-serde_json = { version = "1", optional = true }
-weftcut-video = { path = "../video", optional = true, features = ["wgpu"] }
-weftcut-playback = { path = "../playback", optional = true }
-pollster = { version = "0.4", optional = true }
+weftcut-color = { path = "../color" }
+weftcut-media = { path = "../media" }
 
 [dev-dependencies]
-serde_json = "1"
+weftcut-media = { path = "../media", features = ["test-support"] }
 
 [target.'cfg(windows)'.dependencies]
 # Shared textures, their keyed mutex, handle bytes and the LUID string; the core
@@ -46,10 +41,6 @@ weftcut-d3d = { path = "../d3d" }
 windows = { version = "0.62", features = [
   "Win32_Foundation", "Win32_Security", "Win32_Graphics_Direct3D",
   "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
-  # Fxc: runtime D3DCompile for the preview_gpu NV12→RGBA conversion shader
-  # (color-sovereign HW lane — the shader is compiled once per session with the
-  # session's matrix/range constants baked in as #defines).
-  "Win32_Graphics_Direct3D_Fxc",
 ] }
 
 # The GPU preview tests skip, or fail under WEFTCUT_REQUIRE_HW=1, through the
@@ -61,10 +52,6 @@ weftcut-d3d = { path = "../d3d", features = ["test-support"] }
 libc = "0.2"
 
 [features]
-native-video = [
-  "dep:serde_json", "dep:weftcut-video", "dep:weftcut-playback", "dep:pollster",
-  "windows/Win32_System_Threading", "windows/Win32_Graphics_Direct3D11on12", "windows/Win32_Graphics_Direct3D12",
-]
 # test-noop: NAPI-RS's Cargo-test mode (TEST-ONLY, never in napi:build:decode).
 # It stubs the runtime napi_* symbols so decode's #[napi] exports don't leave
 # unresolved symbols in a standalone `cargo test` binary (fatal on Linux, whose
@@ -80,12 +67,3 @@ native-video = [
 # active preserves those impls while napi/noop still fixes the linker symbols.
 # See docs/notes/napi-rs-multiplatform-testing.md.
 test-noop = ["napi/noop"]
-
-[[example]]
-name = "render_video"
-required-features = ["native-video"]
-
-[[bin]]
-name = "weftcut-video-host"
-path = "src/bin/video_host.rs"
-required-features = ["native-video"]

@@ -1,15 +1,13 @@
 //! D3D11VA conversion and synchronized copies on the wgpu DX12 queue.
 
 use super::{DecoderDevice, Picture, Renderer, Result};
-use crate::{
-    color::Conversion,
-    preview_gpu::{
-        convert::ConvertPass,
-        decoder::{StreamFrame, VideoStream},
-    },
-};
 use std::os::windows::io::{AsRawHandle, BorrowedHandle};
+use weftcut_color::Conversion;
 use weftcut_d3d::{luid_string, KeyedMutexGuard, SharedTexture};
+use weftcut_media::{
+    d3d11::{StreamFrame, VideoStream},
+    d3d11_convert::ConvertPass,
+};
 use weftcut_video::{
     compositor::wgpu::{self, hal::api::Dx12, *},
     Source,
@@ -104,9 +102,8 @@ impl Input {
     }
 }
 
-pub(super) fn matching_device(luid: &str) -> Result<(Device, Queue)> {
-    let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
-    for adapter in pollster::block_on(instance.enumerate_adapters(Backends::DX12)) {
+pub(super) fn matching_device(luid: Option<&str>) -> Result<(Device, Queue, String)> {
+    for adapter in pollster::block_on(super::instance().enumerate_adapters(Backends::DX12)) {
         let Ok((device, queue)) = pollster::block_on(adapter.request_device(&Default::default()))
         else {
             continue;
@@ -119,10 +116,10 @@ pub(super) fn matching_device(luid: &str) -> Result<(Device, Queue)> {
                 .raw_device()
                 .GetAdapterLuid()
         };
-        if luid_string(id) != luid {
+        if luid.is_some_and(|s| luid_string(id) != s) {
             continue;
         }
-        return Ok((device, queue));
+        return Ok((device, queue, luid_string(id)));
     }
     Err("no matching DX12 adapter".into())
 }

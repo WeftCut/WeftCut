@@ -41,7 +41,7 @@ import { displayedColour } from '../fixtures/generate.mjs'
 //   already gated cross-platform by preview-sw-color. What is NOT gated
 //   anywhere else is the seam these lanes introduce: the color tags are read
 //   ONCE at open from the decoder context and cloned onto every frame
-//   (preview_sw/decoder.rs), so they describe what the BITSTREAM says — while
+//   (native/media/src/software.rs), so they describe what the BITSTREAM says — while
 //   the bytes are whatever surface format the hwaccel chose. Those can
 //   disagree. VideoToolbox hands back either `420v` or `420f`; take a
 //   full-range surface for a stream tagged `tv` and Nv12Ingest (`const full =

@@ -251,3 +251,50 @@ it.runIf(process.env.WEFTCUT_NATIVE_VIDEO === '1')(
     expect(resourceSnapshot().reserved_mib).toBe(baseline)
   },
 )
+
+it('projects reachable Groups and invalidates a nested image replacement without probing video proxies', async () => {
+  const { actor, media, probe } = fixture()
+  const project = structuredClone(actor.snapshot())
+  const root = rootComposition(project)
+  const inner = structuredClone(root)
+  inner.id = 'inner'
+  project.compositions.inner = inner
+  project.compositions.unused = { ...structuredClone(inner), id: 'unused' }
+  const layer = root.tracks[0].layers[0]
+  const video = layer.params
+  if (video.kind !== 'VideoClip') throw Error('Expected video fixture')
+  layer.params = { kind: 'CompositionRef', composition: inner.id, src_in_us: 0, src_out_us: 1_000_000,
+    transform: video.transform, opacity: video.opacity, blend_mode: 'Normal' }
+  const image = project.media_pool[media.id]
+  image.kind = 'Image'
+  image.path_abs = '/picture.png'
+  image.metadata.duration_us = null
+  inner.tracks[0].layers[0].params = { kind: 'ImageOverlay', media: media.id, transform: video.transform,
+    opacity: video.opacity, blend_mode: 'Normal', fade_in_us: 0, fade_out_us: 0, graphic_role: null }
+  const signal = new AbortController().signal
+  const packet = await videoSnapshot(project, probe, signal)
+  expect(Object.keys(packet!.project.compositions).sort()).toEqual([root.id, inner.id].sort())
+  expect(packet?.paths[media.id]).toBe(image.path_abs)
+  expect(probe).not.toHaveBeenCalled()
+  const next = structuredClone(project)
+  next.compositions.unused.width++
+  expect(sameVideo(project, next)).toBe(true)
+  next.compositions.inner.width++
+  expect(sameVideo(project, next)).toBe(false)
+  next.compositions.inner.width--
+  next.media_pool[media.id].path_abs = '/replacement.png'
+  expect(sameVideo(project, next)).toBe(false)
+  image.metadata.container_format = 'apng'
+  expect(await videoSnapshot(project, probe, signal)).toBeNull()
+})
+
+it('accounts for intermediate targets even with no video decoder and releases them on close', () => {
+  const plan = { type: 'plan' as const, width: 320, height: 240, inputs: [], sceneBytes: 320 * 240 * 4 }
+  const { grant, release } = reserveVideo(plan)
+  try {
+    expect(grant.decoders).toBe(0)
+    expect(grant.textureBytes).toBe(plan.width * plan.height * 4 + plan.sceneBytes)
+    expect(gpuBufferBudget.snapshot().used_bytes).toBe(grant.textureBytes)
+  } finally { release() }
+  expect(() => reserveVideo({ ...plan, sceneBytes: gpuBufferBudget.snapshot().limit_bytes })).toThrow(HW_BUDGET_EXCEEDED)
+})

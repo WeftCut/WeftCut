@@ -75,10 +75,22 @@ export function checkPlan({ platform, root, env = {}, skipRust = false }) {
   ]
   if (skipRust) return [...goSteps(), ...typescript]
 
-  const decodeArgs = ['test', '--manifest-path', DECODE_MANIFEST, '--features', 'test-noop,native-video']
+  const decodeArgs = ['test', '--manifest-path', DECODE_MANIFEST, '--features', 'test-noop']
   if (platform === 'win32') decodeArgs.push('--', '--show-output')
   // VideoToolbox sessions are finite: concurrent ProRes decodes fail with VT -19092.
   if (platform === 'darwin') decodeArgs.push('--', '--test-threads=1')
+  const mediaArgs = ['test', '-p', 'weftcut-media', '--manifest-path', MANIFEST]
+  const engineArgs = ['test', '-p', 'weftcut-engine', '--manifest-path', MANIFEST]
+  // The pixel tests need a wgpu adapter, which a contributor's machine may lack.
+  // Linux CI has one and adds --include-ignored.
+  if (platform === 'win32') {
+    mediaArgs.push('--', '--show-output')
+    engineArgs.push('--', '--show-output')
+  }
+  if (platform === 'darwin') {
+    mediaArgs.push('--', '--test-threads=1')
+    engineArgs.push('--', '--test-threads=1')
+  }
 
   return [
     cargoStep('rustfmt', ['fmt', '--check', '--all', '--manifest-path', MANIFEST]),
@@ -90,9 +102,12 @@ export function checkPlan({ platform, root, env = {}, skipRust = false }) {
     ...typescript,
     cargoStep(
       'clippy',
-      ['clippy', '--manifest-path', MANIFEST, '--workspace', '--all-targets', '--features', 'weftcut-native-decode/native-video', '--', '-D', 'warnings'],
+      ['clippy', '--manifest-path', MANIFEST, '--workspace', '--all-targets', '--', '-D', 'warnings'],
       decodeBuild,
     ),
+    cargoStep('rust: color', ['test', '-p', 'weftcut-color', '--manifest-path', MANIFEST], toolPath),
+    cargoStep('rust: media', mediaArgs, { ...toolPath, ...decodeBuild, ...decodeLoader }),
+    cargoStep('rust: engine', engineArgs, { ...toolPath, ...decodeBuild, ...decodeLoader }),
     cargoStep('rust: eval', ['test', '-p', 'weftcut-eval', '--manifest-path', MANIFEST], toolPath),
     cargoStep('rust: playback', ['test', '-p', 'weftcut-playback', '--manifest-path', MANIFEST], toolPath),
     cargoStep('rust: video', ['test', '-p', 'weftcut-video', '--manifest-path', MANIFEST], toolPath),
