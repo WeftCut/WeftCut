@@ -361,17 +361,21 @@ impl PlaneColor {
     /// fails the open: the renderer never sends one, and a guess would be read
     /// back as something else.
     pub fn parse(matrix: &str, full_range: bool) -> Result<PlaneColor, String> {
-        let sws_colorspace = match Matrix::parse(matrix)
-            .map_err(|_| format!("decoded planes cannot carry matrix {matrix:?}"))?
-        {
+        Matrix::parse(matrix)
+            .map(|matrix| PlaneColor::new(matrix, full_range))
+            .map_err(|_| format!("decoded planes cannot carry matrix {matrix:?}"))
+    }
+
+    pub fn new(matrix: Matrix, full_range: bool) -> PlaneColor {
+        let sws_colorspace = match matrix {
             Matrix::Bt709 => ffs::SWS_CS_ITU709,
             Matrix::Smpte170m | Matrix::Bt470bg => ffs::SWS_CS_ITU601,
             Matrix::Bt2020Ncl => ffs::SWS_CS_BT2020,
         };
-        Ok(PlaneColor {
+        PlaneColor {
             sws_colorspace,
             full_range,
-        })
+        }
     }
 }
 

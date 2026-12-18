@@ -7,8 +7,8 @@ use std::{
 };
 use weftcut_video::description::{
     Animated, Composition, ContentTime, Direction, Extrapolate, Extrapolation, Kf, Layer,
-    LayerInput, MediaSource, PathNode, Position, SceneDescription, SourceColor, StillSource, Track,
-    Transform, Transition, TransitionKind, VideoSource, MAX_RESIDENT_KEYFRAMES,
+    LayerInput, Matrix, MediaSource, PathNode, Position, Primaries, SceneDescription, SourceColor,
+    StillSource, Track, Transform, Transition, TransitionKind, VideoSource, MAX_RESIDENT_KEYFRAMES,
 };
 
 #[derive(Debug)]
@@ -367,15 +367,19 @@ fn source(path: PathBuf, meta: &Value, version: Option<&str>) -> Result<VideoSou
     }
     // Match the SDR policy in ffprobeColorSpace.ts before decoder admission.
     let matrix = match optional_text(&meta["color_matrix"])? {
-        Some("bt2020nc") => "bt2020-ncl",
-        Some(m @ ("bt709" | "smpte170m" | "bt470bg")) => m,
-        None if size.0 >= 1280 || size.1 > 576 => "bt709",
-        None => "smpte170m",
+        Some("bt2020nc") => Matrix::Bt2020Ncl,
+        Some("bt709") => Matrix::Bt709,
+        Some("smpte170m") => Matrix::Smpte170m,
+        Some("bt470bg") => Matrix::Bt470bg,
+        None if size.0 >= 1280 || size.1 > 576 => Matrix::Bt709,
+        None => Matrix::Smpte170m,
         _ => return Err(refused("unsupported color matrix")),
     };
-    let primaries = optional_text(&meta["color_primaries"])?
-        .filter(|p| matches!(*p, "bt470bg" | "bt2020"))
-        .unwrap_or("bt709");
+    let primaries = match optional_text(&meta["color_primaries"])? {
+        Some("bt470bg") => Primaries::Bt470bg,
+        Some("bt2020") => Primaries::Bt2020,
+        _ => Primaries::Bt709,
+    };
     let color_range = optional_text(&meta["color_range"])?;
     Ok(VideoSource {
         path,
@@ -383,8 +387,8 @@ fn source(path: PathBuf, meta: &Value, version: Option<&str>) -> Result<VideoSou
         size,
         extent: size,
         color: SourceColor {
-            matrix: matrix.into(),
-            primaries: primaries.into(),
+            matrix,
+            primaries,
             full_range: color_range == Some("pc"),
         },
     })

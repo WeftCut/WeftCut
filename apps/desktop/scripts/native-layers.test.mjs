@@ -5,8 +5,10 @@
 // Cargo.lock lists every dependency a crate can have, dev-only and other-OS
 // ones included, so this is stricter than any one build.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 const lock = readFileSync(new URL('../native/Cargo.lock', import.meta.url), 'utf8')
 const native = new URL('../native/', import.meta.url)
@@ -32,10 +34,17 @@ function reachable(crate) {
   return paths
 }
 
+/** What `crate` builds with on any system: no dev or build dependencies. */
 function normalDependencies(crate) {
   const manifest = readFileSync(new URL(`${crate}/Cargo.toml`, native), 'utf8')
-  const table = manifest.split(/^\[dependencies\]\n/m)[1]?.split(/^\[/m)[0] ?? ''
-  return new Set([...table.matchAll(/^([A-Za-z0-9_-]+)\s*=/gm)].map((match) => match[1]))
+  const names = new Set()
+  for (const section of manifest.split(/^(?=\[)/m)) {
+    const table = section.match(/^\[(?:target\..+\.)?dependencies(?:\.([A-Za-z0-9_-]+))?\]\n/)
+    if (!table) continue
+    if (table[1]) names.add(table[1])
+    else for (const match of section.matchAll(/^([A-Za-z0-9_-]+)\s*=/gm)) names.add(match[1])
+  }
+  return names
 }
 
 const NAPI = /^napi(-|$)/
@@ -94,4 +103,34 @@ test('the project adapter stays clear of GPU, FFmpeg and napi crates', () => {
   const manifest = readFileSync(new URL('project/Cargo.toml', native), 'utf8')
   assert.doesNotMatch(manifest, /^(?:wgpu|ffmpeg-(?:next|sys-next)|napi(?:-[^\s=]+)?)\s*=/m)
   assert.doesNotMatch(manifest, /features\s*=\s*\[[^\]]*"wgpu"/)
+})
+
+// ADR 0199 names these edges. A new one changes the rule there first.
+test('the playback crates depend on each other only as ADR 0199 says', () => {
+  for (const [crate, expected] of [
+    ['eval', []],
+    ['color', []],
+    ['playback', ['eval']],
+    ['video', ['color', 'eval', 'playback']],
+    ['media', ['color', 'd3d']],
+    ['engine', ['color', 'd3d', 'playback', 'video']],
+    ['project', ['video']],
+    ['host', ['color', 'd3d', 'engine', 'media', 'playback', 'project', 'video']],
+  ]) {
+    const ours = [...normalDependencies(crate)].filter((name) => OURS.test(name)).sort()
+    assert.deepEqual(ours, expected.map((name) => `weftcut-${name}`), `${crate}/Cargo.toml`)
+  }
+})
+
+test('only the project adapter reads schema_version', () => {
+  const sources = (crate) => {
+    const src = fileURLToPath(new URL(`${crate}/src`, native))
+    return readdirSync(src, { recursive: true })
+      .filter((file) => file.endsWith('.rs'))
+      .map((file) => [join(crate, 'src', file), readFileSync(join(src, file), 'utf8')])
+  }
+  assert.ok(sources('project').some(([, text]) => text.includes('schema_version')), 'the adapter no longer reads it')
+  for (const crate of ['color', 'playback', 'video', 'media', 'd3d', 'engine', 'host']) {
+    for (const [file, text] of sources(crate)) assert.ok(!text.includes('schema_version'), file)
+  }
 })

@@ -64,7 +64,7 @@ impl Input {
         if (source.width, source.height) != (stream.width, stream.height) {
             return Err("decoder size differs from admission".into());
         }
-        let conversion = Conversion::parse(&source.matrix, source.full_range, &source.primaries)?;
+        let conversion = Conversion::new(source.matrix, source.full_range, source.primaries);
         let (w, h) = (stream.width, stream.height);
         // SAFETY: The decoder owns all borrowed COM pointers until the next
         // decode. Its context lock covers all immediate-context operations.

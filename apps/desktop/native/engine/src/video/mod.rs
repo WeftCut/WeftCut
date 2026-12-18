@@ -222,6 +222,21 @@ pub struct Selection<'a> {
 }
 
 impl Picture<'_> {
+    pub fn size(&self) -> (u32, u32) {
+        self.gpu.size()
+    }
+
+    pub fn format(&self) -> OutputFormat {
+        self.gpu.output()
+    }
+
+    pub fn color(&self) -> weftcut_color::ColorDesc {
+        match self.format() {
+            OutputFormat::Rgba8 => weftcut_color::ColorDesc::RGBA8_PREMULTIPLIED,
+            OutputFormat::Working => weftcut_color::ColorDesc::WORKING,
+        }
+    }
+
     pub fn texture(&self) -> &wgpu::Texture {
         self.gpu.texture()
     }

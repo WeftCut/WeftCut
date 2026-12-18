@@ -1,7 +1,7 @@
 //! A decoder owner keeps its selected frame until a later request supersedes it.
 
 use std::sync::Arc;
-use weftcut_color::{Alpha, ColorDesc, Encoding, Matrix, Primaries, Transfer};
+use weftcut_color::{Alpha, ColorDesc, Encoding, Transfer};
 use weftcut_engine::video::{
     FrameData, FrameSource, FrameSourceDesc, FrameSourceFactory, FrameTransport, OpenedFrameSource,
     SourceFrame, SourceResult,
@@ -42,9 +42,9 @@ fn frame_desc(source: &Source) -> SourceResult<FrameDesc> {
         size: (source.width, source.height),
         layout: PlaneLayout::Nv12,
         color: ColorDesc {
-            primaries: Primaries::parse(&source.primaries)?,
+            primaries: source.primaries,
             transfer: Transfer::Bt1886,
-            encoding: Encoding::YCbCr(Matrix::parse(&source.matrix)?),
+            encoding: Encoding::YCbCr(source.matrix),
             full_range: source.full_range,
             bits: Some(8),
             alpha: Alpha::Opaque,
@@ -74,7 +74,7 @@ impl CopyDecoder {
             SwOutFormat::Nv12,
             accel,
             OutScale::FULL,
-            PlaneColor::parse(&source.matrix, source.full_range)?,
+            PlaneColor::new(source.matrix, source.full_range),
         )?;
         if (stream.width, stream.height) != (w, h) {
             return Err("decoder size differs from admission".into());

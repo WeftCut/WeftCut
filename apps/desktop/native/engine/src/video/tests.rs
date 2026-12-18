@@ -86,3 +86,48 @@ fn a_repeated_picture_is_neither_uploaded_nor_converted_again() {
     assert!(pixels(&mut renderer, 33_333) != marked);
     assert!(pixels(&mut renderer, 0) == first);
 }
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_picture_describes_what_its_texture_and_readback_hold() {
+    let project = serde_json::from_str(include_str!("../../../video/tests/snapshot.json")).unwrap();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/media/tiny.mp4");
+    let snapshot = Arc::new(crate::test_snapshot(&project, |_| Ok(file.into())));
+    let session = Session::new(snapshot.clone(), snapshot.grid());
+
+    for (output, color, texture) in [
+        (
+            OutputFormat::Rgba8,
+            ColorDesc::RGBA8_PREMULTIPLIED,
+            wgpu::TextureFormat::Rgba8Unorm,
+        ),
+        (
+            OutputFormat::Working,
+            ColorDesc::WORKING,
+            wgpu::TextureFormat::Rgba16Float,
+        ),
+    ] {
+        let backend = test_backend();
+        let mut budget = Budget::quote(&snapshot, &backend, 1).unwrap();
+        let mut renderer =
+            Renderer::open(snapshot.clone(), &mut budget, None, backend, output).unwrap();
+        let picture = renderer
+            .render(&session.inspect(0), || false)
+            .unwrap()
+            .unwrap();
+        let (w, h) = picture.size();
+        assert_eq!((w, h), snapshot.size());
+        assert_eq!(picture.format(), output);
+        assert_eq!(picture.color(), color);
+        assert_eq!(picture.texture().format(), texture);
+        assert_eq!(
+            (picture.texture().width(), picture.texture().height()),
+            (w, h)
+        );
+        let samples = match output {
+            OutputFormat::Rgba8 => picture.read_rgba().unwrap().len(),
+            OutputFormat::Working => picture.read_working().unwrap().len(),
+        };
+        assert_eq!(samples, w as usize * h as usize * 4);
+    }
+}

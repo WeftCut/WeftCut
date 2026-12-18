@@ -1,28 +1,10 @@
 # Native playback video
 
 The default desktop preview uses Pixi. Unpackaged builds can opt into the
-`weftcut-host` worker on Windows, macOS and Linux. The engine asks its host for
-frames and owns wgpu composition; `weftcut-host` provides the FFmpeg sources.
-The snapshot planner builds on its own, with no GPU or Electron dependencies.
-
-## Ownership and dependency boundaries
-
-| Location under `apps/desktop` | Responsibility |
-| --- | --- |
-| `native/playback` | Generic `Session<T>`, clock, frame grid, cancellation and delivery leases. Its only runtime dependency is `weftcut-eval`. |
-| `native/video` | Plan a typed scene description, evaluate it at a root timestamp and optionally draw with wgpu. Scene planning does not need project JSON, FFmpeg or a window. |
-| `native/project` | Read the desktop project schema, resolve media paths and refuse projects containing unsupported picture features before planning. |
-| `native/engine/src/video` | Define the frame source seam; own input uploads, device selection and the renderer returning a borrowed `Picture`. |
-| `native/engine/src/serve/` | Own the live loop, decoder admission and Windows waitable timer. |
-| `native/host/` | Run the inspection worker and replay example; translate the Viewer protocol, project JSON, resource policy and desktop environment settings. |
-| `native/media/` | Own FFmpeg decode primitives, seek and media fixtures; parse decoder names. |
-| `src/main/playback` | Project the actor snapshot, resolve trusted paths and proxies, and reserve shared resources. |
-| Preload and renderer | Supply transport observations, consume the result and present it in the Viewer. |
-
-The scheduler and scene planner build separately. The live producer loop is
-part of `weftcut-engine`; hosts translate clock observations, stages, resource
-policy, output targets and session reports through its typed interface. The
-inspection worker remains a host concern.
+`weftcut-host` worker on Windows, macOS and Linux. Which crate owns what, and
+why, is in
+[`docs/architecture.md`](../../../../docs/architecture.md#native-playback-stack)
+and [ADR 0199](../../../../docs/adr/0199-the-playback-engine-is-a-hosted-library.md).
 
 ## Choose a desktop preview mode
 

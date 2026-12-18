@@ -1,7 +1,9 @@
 # weftcut-engine
 
-The engine owns GPU composition and the live playback loop. It has no project
-JSON, stdio or environment configuration dependency.
+GPU composition and the live playback loop, as a library. Where it sits among
+the playback crates is in
+[`docs/architecture.md`](../../../../docs/architecture.md#native-playback-stack);
+why, in [ADR 0199](../../../../docs/adr/0199-the-playback-engine-is-a-hosted-library.md).
 
 ## Live producer
 

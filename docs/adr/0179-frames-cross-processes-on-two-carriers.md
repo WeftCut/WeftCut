@@ -66,3 +66,6 @@ Measured on this stack
 - Motif's pool policy (adoption, retirement, budget waits, leases) and the
   encode exit's frame window stay where they are: they are policies, not
   transport.
+- The playback worker's Viewer pipe, in unpackaged builds only, is the desktop
+  host's private transport and not a third carrier
+  ([ADR 0199](0199-the-playback-engine-is-a-hosted-library.md)).

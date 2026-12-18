@@ -1,4 +1,5 @@
 use std::{collections::BTreeMap, ops::Range, path::PathBuf};
+pub use weftcut_color::{Matrix, Primaries};
 pub use weftcut_eval::{
     time_mapping::Exact, EaseDir, Extrapolate, Extrapolation, Kf, Rgba8, Segment,
     MAX_RESIDENT_KEYFRAMES,
@@ -137,7 +138,7 @@ pub struct StillSource {
 }
 
 pub struct SourceColor {
-    pub matrix: String,
-    pub primaries: String,
+    pub matrix: Matrix,
+    pub primaries: Primaries,
     pub full_range: bool,
 }

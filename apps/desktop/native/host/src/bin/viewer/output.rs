@@ -6,6 +6,7 @@ use std::{
     io::{self, Write},
     sync::{Arc, Mutex},
 };
+use weftcut_color::Alpha;
 use weftcut_engine::{
     serve::Sink,
     video::{Picture, Renderer},
@@ -40,7 +41,9 @@ impl Output {
             return super::send(header);
         }
         let mut pixels = picture.read_rgba()?;
-        straighten(&mut pixels);
+        if picture.color().alpha == Alpha::Premultiplied {
+            straighten(&mut pixels);
+        }
         header["bytes"] = json!(pixels.len());
         let mut output = io::stdout().lock();
         writeln!(output, "{header}")?;

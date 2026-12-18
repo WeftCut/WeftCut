@@ -39,8 +39,8 @@ pub struct Source {
     pub version: Option<String>,
     pub width: u32,
     pub height: u32,
-    pub matrix: String,
-    pub primaries: String,
+    pub matrix: weftcut_color::Matrix,
+    pub primaries: weftcut_color::Primaries,
     pub full_range: bool,
 }
 

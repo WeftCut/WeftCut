@@ -34,11 +34,11 @@ fn snapshot() -> Arc<Snapshot> {
     Arc::new(weftcut_host::plan_project(&project, |_| Ok(path.clone())).unwrap())
 }
 
-fn ycbcr(matrix: &str, primaries: &str, full_range: bool, bits: u8) -> ColorDesc {
+fn ycbcr(matrix: Matrix, primaries: Primaries, full_range: bool, bits: u8) -> ColorDesc {
     ColorDesc {
-        primaries: Primaries::parse(primaries).unwrap(),
+        primaries,
         transfer: Transfer::Bt1886,
-        encoding: Encoding::YCbCr(Matrix::parse(matrix).unwrap()),
+        encoding: Encoding::YCbCr(matrix),
         full_range,
         bits: Some(bits),
         alpha: Alpha::Opaque,
@@ -49,7 +49,7 @@ fn desc(source: &Source) -> FrameDesc {
     FrameDesc {
         size: (source.width, source.height),
         layout: PlaneLayout::Nv12,
-        color: ycbcr(&source.matrix, &source.primaries, source.full_range, 8),
+        color: ycbcr(source.matrix, source.primaries, source.full_range, 8),
     }
 }
 
@@ -101,7 +101,7 @@ fn open(source: &Source, accel: DecodeAccel) -> Result<SwVideoStream> {
         SwOutFormat::Nv12,
         accel,
         OutScale::FULL,
-        PlaneColor::parse(&source.matrix, source.full_range)?,
+        PlaneColor::new(source.matrix, source.full_range),
     )?)
 }
 

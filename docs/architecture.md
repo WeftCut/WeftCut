@@ -123,6 +123,30 @@ The Motif reader utility is held the same way from its spawn to its exit.
 | Agent → main | MCP streamable HTTP on `127.0.0.1` (`src/main/mcp/`, `@modelcontextprotocol/sdk` + express), bearer token in `<userData>/mcp_auth.json`. The catalog merges TS tool defs with Rust compute/hybrid tools (`mcpCatalog.ts`). |
 | Rust → ffmpeg | `ffmpeg-sidecar` subprocesses resolved through `native/src/ffmpeg/mod.rs`. |
 
+## Native playback stack
+
+The playback engine is a library below whatever hosts it
+([ADR 0199](adr/0199-the-playback-engine-is-a-hosted-library.md)). Its crates
+live under `apps/desktop/native/`, and each depends only on crates above it in
+this table:
+
+| Crate | Owns |
+|---|---|
+| `eval/` | Shared time and keyframe math, native + wasm. |
+| `color/` | Colour descriptors and the transform chain ([ADR 0198](adr/0198-the-playback-engine-carries-declared-colour-through-one-transform-chain.md)). |
+| `playback/` | Clock, frame grid, session, cancellation and delivery leases. |
+| `video/` | The typed scene description, its planner and evaluation. Draws with wgpu behind a feature. |
+| `engine/` | The frame source seam, input uploads, the renderer, and the live loop with decoder admission. No FFmpeg, JSON or environment. |
+| `media/` | FFmpeg decode and seek. No wgpu. |
+| `project/` | Desktop project JSON to scene description. The only reader of `schema_version`. |
+| `host/` | The desktop worker: FFmpeg and D3D11 frame sources, environment settings, resource policy and the private Viewer pipe. |
+
+The default preview is Pixi; unpackaged builds can opt into the worker
+([`native/video/README.md`](../apps/desktop/native/video/README.md)).
+`src/main/playback` is its only client: it projects the actor snapshot,
+resolves trusted paths and proxies and reserves shared resources. Preload and
+renderer supply transport observations and present the picture in the Viewer.
+
 ## Where things live
 
 | Area | Code (under `apps/desktop/`) | Doc |
@@ -143,17 +167,8 @@ The Motif reader utility is held the same way from its spawn to its exit.
 | UI shell: Dock, panels, focus, widgets | `src/renderer/workspace/`, `focus/`, `components/` | [ui-tokens.md](ui-tokens.md) (incl. [icons](ui-tokens.md#icons)), [ADR 0018](adr/0018-ui-widgets-on-base-ui-with-tailwind-tokens.md) |
 | Build, packaging, releases | `electron.vite.config.ts`, `electron-builder.yml`, `scripts/` | [setup.md](setup.md), [releases.md](releases.md), [licensing.md](licensing.md) |
 
-The Rust workspace (`native/Cargo.toml`) also includes `eval/` (shared math,
-native + wasm), `conversion/` (offline position conversion, native + wasm),
-`color/`, `media/`, `engine/`, `host/` (the desktop worker and example),
-`playback/`, `video/`, `project/` (desktop project adapter), `reaper/`, `d3d/`
-and `decode/`.
-
-For native preview, `engine/` owns the live producer loop and decoder
-admission. It depends on typed scene descriptions and frame sources; the
-`host/` translates the private Viewer protocol, project JSON and resource
-policy through the engine's event sender, `Governor`, `Sink` and session
-report callbacks.
+The Rust workspace (`native/Cargo.toml`) also includes `conversion/` (offline
+position conversion, native + wasm), `reaper/`, `d3d/` and `decode/`.
 
 ## Panels and the Dock
 
