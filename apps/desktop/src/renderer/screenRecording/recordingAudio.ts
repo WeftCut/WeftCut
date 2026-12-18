@@ -97,8 +97,9 @@ export class RecordingAudio {
     this.inputs = Array.from({ length: inputs }, () => ({ end: 0, first: true, resampler: null }));
   }
 
-  resume(now: number): void {
-    this.segmentMs = now;
+  /// Starts a segment after the claimed slots with the sound captured at `atMs`.
+  resume(atMs: number): void {
+    this.segmentMs = atMs;
     this.segmentStart = this.written;
     for (const input of this.inputs) Object.assign(input, { end: this.written, first: true, resampler: null });
   }

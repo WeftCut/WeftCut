@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { RECORDING_SAMPLE_RATE as RATE, SCREEN_RECORDING_FPS } from "../../shared/screenRecording";
 import { RECORDING_AUDIO_MAX_LAG_MS } from "../../shared/tuning";
 import { RecordingAudio, toLayout, type AudioPacket } from "./recordingAudio";
+import { RecordingGrid } from "./recordingGrid";
 
 /// A packet whose samples come out of the mix as the 16-bit value `pcm`.
 const at = (timestampMs: number, frames: number, pcm: number, channels = 1, sampleRate = RATE): AudioPacket => ({
@@ -57,6 +58,25 @@ describe.each(SCREEN_RECORDING_FPS)("recording sound at %i fps", fps => {
     const slots = fps / 2 - 1;
     audio.settle(slots);
     expect(written).toBe(slots * slot);
+  });
+
+  it("puts sound and a picture captured together in the same slot after a resume", () => {
+    const period = 1000 / fps;
+    const grid = new RecordingGrid(fps, 1);
+    const { output, audio } = record(1, fps, 0);
+    grid.arrive(0);
+    // A picture just before the pause claims the slot nearest it, ahead of the clock.
+    grid.arrive(9.6 * period);
+    grid.pause(9.6 * period);
+    audio.settle(grid.slots);
+    grid.resume(5000);
+    audio.resume(grid.nextSlotMs!);
+    // Three slots on, where a picture's slot and its time agree exactly.
+    const captured = grid.nextSlotMs! + 3 * period;
+    const picture = grid.arrive(captured).slot!;
+    audio.add(0, at(captured, packet, 7), grid.slots);
+    audio.settle(grid.slots);
+    expect(output.indexOf(7)).toBe(picture * slot);
   });
 
   it("sums two inputs at their own level, where both play", () => {

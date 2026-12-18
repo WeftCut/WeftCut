@@ -28,6 +28,16 @@ export class RecordingGrid {
   }
 
   /**
+   * Where the next slot starts on the clock, null before the first frame.
+   * Sound captured then belongs right after the claimed slots: after a resume
+   * this is not the resume time, since the claimed slots can end up to a
+   * slot and a half from the time they were claimed.
+   */
+  get nextSlotMs(): number | null {
+    return this.startMs === null ? null : this.startMs + this.slots * this.periodMs;
+  }
+
+  /**
    * Stops the slot clock at `tMs`: until `resume` no slot is claimed, so the
    * paused time is not in the file and the slots stay consecutive across it.
    */

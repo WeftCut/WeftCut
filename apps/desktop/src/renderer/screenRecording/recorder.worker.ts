@@ -233,7 +233,7 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
       audio?.settle(grid.slots);
     } else {
       grid.resume(now);
-      audio?.resume(now);
+      audio?.resume(grid.nextSlotMs ?? now);
       keyNext = true;
     }
     paused = next;
