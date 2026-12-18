@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use weftcut_media::software::SwFrame;
 use weftcut_video::Clip;
 
 type Reply<T> = std::result::Result<T, String>;
@@ -10,7 +11,8 @@ type Work = Box<dyn FnOnce(&mut HashMap<usize, Decoder>) + Send>;
 
 pub(super) struct Decoded {
     pub pts: i64,
-    pub rgba: Option<Arc<Vec<u8>>>,
+    /// None when the decoder wrote a texture both sides hold.
+    pub planes: Option<Arc<SwFrame>>,
 }
 
 enum Decoder {
@@ -26,7 +28,7 @@ impl Decoder {
             #[cfg(windows)]
             Self::Shared(decoder) => Ok(decoder
                 .advance(us, cancelled)?
-                .map(|pts| Decoded { pts, rgba: None })),
+                .map(|pts| Decoded { pts, planes: None })),
         }
     }
 }

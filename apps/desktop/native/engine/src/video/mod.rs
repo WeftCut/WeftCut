@@ -22,8 +22,8 @@ use std::os::windows::io::AsRawHandle;
 use std::sync::Arc;
 use weftcut_playback::Request;
 use weftcut_video::{
-    compositor::{wgpu, Compositor, Pipeline},
-    Snapshot,
+    compositor::{wgpu, Compositor, Pipeline, PlaneInput},
+    Snapshot, RGBA8_BYTES,
 };
 #[cfg(windows)]
 use windows::Win32::Foundation::HANDLE;
@@ -41,6 +41,7 @@ pub struct Budget {
 }
 
 pub use weftcut_media::software::DecodeAccel;
+pub use weftcut_video::compositor::OutputFormat;
 
 #[derive(Clone)]
 pub enum Backend {
@@ -67,6 +68,17 @@ impl Backend {
             _ => return Err("unsupported video decoder".into()),
         };
         Ok(Self::Copy(accel))
+    }
+
+    /// Bytes a decoder slot's textures take per pixel: an imported picture and
+    /// the copy that is sampled, or the planes (up to 3) beside the converted
+    /// working picture. Both are whole RGBA8 pictures, the unit the host leases.
+    fn slot_bytes(&self) -> u64 {
+        match self {
+            Self::Copy(_) => 3 * RGBA8_BYTES,
+            #[cfg(windows)]
+            Self::Shared => 2 * RGBA8_BYTES,
+        }
     }
 
     pub fn platform() -> Self {
@@ -112,6 +124,7 @@ impl DecoderDevice {
         surface: Option<&Surface>,
         backend: &Backend,
         size: (u32, u32),
+        output: OutputFormat,
     ) -> Result<(Self, Compositor)> {
         match backend {
             Backend::Copy(_) => {
@@ -132,7 +145,7 @@ impl DecoderDevice {
                     if let Ok((device, queue)) =
                         pollster::block_on(adapter.request_device(&Default::default()))
                     {
-                        return Ok((Self::Copy, Compositor::new(device, queue, size)?));
+                        return Ok((Self::Copy, Compositor::new(device, queue, size, output)?));
                     }
                 }
                 Err("no compatible wgpu device".into())
@@ -147,7 +160,7 @@ impl DecoderDevice {
                 let bridge = Bridge::new(&device, &queue)?;
                 Ok((
                     Self::Shared { bridge, luid },
-                    Compositor::new(device, queue, size)?,
+                    Compositor::new(device, queue, size, output)?,
                 ))
             }
         }
@@ -155,7 +168,7 @@ impl DecoderDevice {
 }
 
 enum Upload {
-    Copy(wgpu::Texture),
+    Copy(PlaneInput),
     #[cfg(windows)]
     Shared(SlotCopy),
 }
@@ -164,17 +177,7 @@ impl Upload {
     fn write(&self, gpu: &Compositor, decoded: pool::Decoded) -> Result<()> {
         match self {
             Self::Copy(input) => {
-                let bytes = decoded.rgba.ok_or("no decoded pixels")?;
-                gpu.queue().write_texture(
-                    input.as_image_copy(),
-                    &bytes,
-                    wgpu::TexelCopyBufferLayout {
-                        bytes_per_row: Some(input.width() * 4),
-                        ..Default::default()
-                    },
-                    input.size(),
-                );
-                Ok(())
+                gpu.upload(input, &decoded.planes.ok_or("no decoded planes")?.data)
             }
             #[cfg(windows)]
             Self::Shared(slot) => slot.copy(gpu.device(), gpu.queue()),
@@ -203,7 +206,7 @@ pub struct Renderer<'a> {
     grant: &'a mut Budget,
 }
 
-/// A completed premultiplied RGBA8 frame. Borrowing the render target
+/// A completed premultiplied frame in the renderer's output format. Borrowing the render target
 /// prevents another draw or snapshot replacement until the consumer is done.
 pub struct Picture<'a> {
     pub position_us: i64,
@@ -226,63 +229,75 @@ impl Picture<'_> {
     pub fn read_rgba(&self) -> Result<Vec<u8>> {
         self.gpu.read_rgba()
     }
+
+    /// The working picture before output conversion, as half floats.
+    pub fn read_working(&self) -> Result<Vec<u16>> {
+        self.gpu.read_working()
+    }
 }
 
 impl Budget {
-    fn validate(&self, snapshot: &Snapshot) -> Result<usize> {
+    /// What the snapshot takes at its peak on this backend.
+    pub fn quote(snapshot: &Snapshot, backend: &Backend, workers: usize) -> Result<Self> {
         let demand = snapshot.demand();
-        let count = demand.decoder_sizes.len();
-        let pixels: u64 = demand
+        let pixels = demand
             .decoder_sizes
             .iter()
             .map(|&(w, h)| u64::from(w) * u64::from(h))
             .sum();
-        if (self.workers == 0 && count > 0)
-            || count > self.decoders
-            || pixels > self.pixels
-            || demand.texture_bytes > self.texture_bytes
+        let texture_bytes = backend
+            .slot_bytes()
+            .checked_mul(pixels)
+            .and_then(|slots| slots.checked_add(demand.texture_bytes))
+            .ok_or("video budget overflow")?;
+        Ok(Self {
+            workers,
+            decoders: demand.decoder_sizes.len(),
+            pixels,
+            texture_bytes,
+        })
+    }
+
+    fn validate(&self, snapshot: &Snapshot, backend: &Backend) -> Result<usize> {
+        let need = Self::quote(snapshot, backend, self.workers)?;
+        if (self.workers == 0 && need.decoders > 0)
+            || need.decoders > self.decoders
+            || need.pixels > self.pixels
+            || need.texture_bytes > self.texture_bytes
         {
             return Err("insufficient video budget".into());
         }
-        Ok(count)
+        Ok(need.decoders)
     }
 }
 
 impl<'a> Renderer<'a> {
-    pub fn open(snapshot: Arc<Snapshot>, grant: &'a mut Budget) -> Result<Self> {
-        Self::resume(snapshot, grant, None)
-    }
-
-    pub fn resume(
-        snapshot: Arc<Snapshot>,
-        grant: &'a mut Budget,
-        cached: Option<WarmDevice>,
-    ) -> Result<Self> {
-        Self::resume_with(snapshot, grant, cached, Backend::platform())
-    }
-
-    pub fn resume_with(
+    /// `cached` is taken only when its adapter holds the first picture and its
+    /// output is the one asked for.
+    pub fn open(
         snapshot: Arc<Snapshot>,
         grant: &'a mut Budget,
         cached: Option<WarmDevice>,
         backend: Backend,
+        output: OutputFormat,
     ) -> Result<Self> {
-        let count = grant.validate(&snapshot)?;
+        let count = grant.validate(&snapshot, &backend)?;
         let pool = Pool::new(grant.workers.min(count), backend)?;
         let first = snapshot.first_clip();
         let initial = first
             .map(|index| pool.open(&snapshot.clips()[index]))
             .transpose()?;
         let (decoder_device, mut gpu) = match cached.filter(|cache| {
-            initial
-                .as_ref()
-                .is_some_and(|surface| cache.decoder_device.matches(surface))
+            cache.pipeline.output() == output
+                && initial
+                    .as_ref()
+                    .is_some_and(|surface| cache.decoder_device.matches(surface))
         }) {
             Some(cache) => (
                 cache.decoder_device,
                 Compositor::reuse(cache.pipeline, snapshot.size())?,
             ),
-            None => DecoderDevice::open(initial.as_ref(), &pool.backend, snapshot.size())?,
+            None => DecoderDevice::open(initial.as_ref(), &pool.backend, snapshot.size(), output)?,
         };
         gpu.configure(&snapshot)?;
         let mut renderer = Self {
@@ -350,7 +365,7 @@ impl<'a> Renderer<'a> {
     /// Quiescent revision boundary. A surviving cursor can keep its imported
     /// PTS even when the clip moves or its transform changes.
     pub fn replace(&mut self, next: Arc<Snapshot>, grant: Budget) -> Result<()> {
-        let count = grant.validate(&next)?;
+        let count = grant.validate(&next, &self.pool.backend)?;
         self.retain_for(&next, grant.workers)?;
         self.pool.resize(grant.workers.min(count))?;
         self.bindings.resize_with(count, || None);
@@ -380,16 +395,18 @@ impl<'a> Renderer<'a> {
             return Err("decoder adapter mismatch".into());
         }
         let clip = &self.snapshot.clips()[index];
-        let input = self.gpu.input(clip.source.width, clip.source.height)?;
-        let upload = match (&self.decoder_device, surface) {
-            (DecoderDevice::Copy, Surface::Copy) => Upload::Copy(input.clone()),
+        let (upload, texture) = match (&self.decoder_device, surface) {
+            (DecoderDevice::Copy, Surface::Copy) => {
+                let input = self.gpu.plane_input(copy::frame_desc(&clip.source)?)?;
+                let texture = input.texture().clone();
+                (Upload::Copy(input), texture)
+            }
             #[cfg(windows)]
             (DecoderDevice::Shared { bridge, .. }, Surface::Shared { handle, .. }) => {
-                Upload::Shared(bridge.bind(
-                    &input,
-                    HANDLE(handle.as_raw_handle()),
-                    Direction::Import,
-                )?)
+                let input = self.gpu.input(clip.source.width, clip.source.height)?;
+                let handle = HANDLE(handle.as_raw_handle());
+                let slot = bridge.bind(&input, handle, Direction::Import)?;
+                (Upload::Shared(slot), input)
             }
             #[cfg(windows)]
             _ => return Err("incompatible video transport".into()),
@@ -398,7 +415,7 @@ impl<'a> Renderer<'a> {
             index,
             imported_pts: None,
             upload,
-            texture: input,
+            texture,
         });
         Ok(())
     }
@@ -519,5 +536,43 @@ impl<'a> Renderer<'a> {
             selections,
             gpu: &self.gpu,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use weftcut_playback::Session;
+
+    #[test]
+    #[ignore = "requires a wgpu adapter"]
+    fn a_repeated_picture_is_neither_uploaded_nor_converted_again() {
+        let project =
+            serde_json::from_str(include_str!("../../../video/tests/snapshot.json")).unwrap();
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/media/tiny.mp4");
+        let snapshot = Arc::new(Snapshot::from_project(&project, |_| Ok(file.into())).unwrap());
+        let backend = Backend::Copy(DecodeAccel::Software);
+        let mut budget = Budget::quote(&snapshot, &backend, 1).unwrap();
+        let output = OutputFormat::Rgba8;
+        let mut renderer =
+            Renderer::open(snapshot.clone(), &mut budget, None, backend, output).unwrap();
+        let session = Session::new(snapshot.clone(), snapshot.grid());
+        let pixels = |renderer: &mut Renderer<'_>, us| {
+            let picture = renderer.render(&session.inspect(us), || false);
+            picture.unwrap().unwrap().read_rgba().unwrap()
+        };
+        let first = pixels(&mut renderer, 0);
+
+        // Anything that converts the picture again would paint over this.
+        let planes = vec![0; first.len() / 4 * 3 / 2];
+        match &renderer.bindings[0].as_ref().unwrap().upload {
+            Upload::Copy(input) => renderer.gpu.upload(input, &planes).unwrap(),
+            #[cfg(windows)]
+            Upload::Shared(_) => unreachable!(),
+        }
+        let marked = pixels(&mut renderer, 0);
+        assert!(marked != first);
+        assert!(pixels(&mut renderer, 33_333) != marked);
+        assert!(pixels(&mut renderer, 0) == first);
     }
 }

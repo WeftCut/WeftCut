@@ -3,7 +3,7 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use serde_json::{json, Value};
     use std::{fs::File, io::Write, path::PathBuf, sync::Arc, time::Instant};
-    use weftcut_engine::video::{Backend, Budget, Renderer};
+    use weftcut_engine::video::{Backend, Budget, OutputFormat, Renderer};
     use weftcut_playback::Session;
     use weftcut_video::Snapshot;
 
@@ -38,7 +38,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pixels: 2 * 3840 * 2160,
         texture_bytes: 256 << 20,
     };
-    let mut renderer = Renderer::resume_with(snapshot, &mut budget, None, Backend::configured()?)?;
+    let mut renderer = Renderer::open(
+        snapshot,
+        &mut budget,
+        None,
+        Backend::configured()?,
+        OutputFormat::Rgba8,
+    )?;
     for (i, &us) in times.iter().enumerate() {
         let request = session.inspect(us);
         let start = Instant::now();

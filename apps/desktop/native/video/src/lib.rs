@@ -15,6 +15,23 @@ pub use scene::{Draw, DrawParams, Pass, Resource, TextureSource};
 #[cfg(feature = "wgpu")]
 pub mod compositor;
 
+/// How a decoded picture's 4:2:0 planes are packed, one after the other with no
+/// row padding.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PlaneLayout {
+    /// Eight bits: Y, then interleaved Cb and Cr.
+    Nv12,
+    /// Ten bits in little-endian u16: Y, Cb, Cr.
+    I420p10,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FrameDesc {
+    pub size: (u32, u32),
+    pub layout: PlaneLayout,
+    pub color: weftcut_color::ColorDesc,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Source {
     pub path: PathBuf,
@@ -43,8 +60,15 @@ impl Clip {
     }
 }
 
-/// Peak simultaneous cursors and explicit RGBA allocations. The host
-/// accounts for codec surfaces separately using the largest input per slot.
+/// Bytes per pixel of a decoded picture, an uploaded still and the handed-over
+/// output.
+pub const RGBA8_BYTES: u64 = 4;
+/// Bytes per pixel of every picture composition writes to.
+pub const WORKING_BYTES: u64 = 8;
+
+/// Peak simultaneous cursors, and the bytes of the pictures composition itself
+/// allocates. What a cursor's input costs depends on how it is decoded, so the
+/// engine adds that.
 #[derive(Debug)]
 pub struct Demand {
     pub decoder_sizes: Vec<(u32, u32)>,

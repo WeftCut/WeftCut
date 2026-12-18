@@ -10,7 +10,7 @@ use std::sync::{
     Arc,
 };
 use weftcut_playback::Request;
-use weftcut_video::Snapshot;
+use weftcut_video::{Snapshot, RGBA8_BYTES};
 
 pub struct Preparation {
     snapshot: Arc<Snapshot>,
@@ -108,7 +108,7 @@ impl Renderer<'_> {
         // The loan must cover either side of the handoff until retirement.
         let (w, h) = self.snapshot.demand().decoder_sizes[clip.slot];
         let pixels = u64::from(w) * u64::from(h);
-        if pixels > grant.pixels || pixels * 4 > grant.texture_bytes {
+        if pixels > grant.pixels || pixels * RGBA8_BYTES > grant.texture_bytes {
             return Ok(None);
         }
         let spare = Pool::new(1, self.pool.backend.clone())?;

@@ -6,7 +6,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 use weftcut_engine::video::{Budget, Preparation, Renderer};
 use weftcut_playback::Request;
-use weftcut_video::Snapshot;
+use weftcut_video::{Snapshot, RGBA8_BYTES};
 
 const LOOKAHEAD_US: i64 = 250_000;
 
@@ -125,7 +125,7 @@ impl Admission {
             workers: 1,
             decoders: 1,
             pixels,
-            texture_bytes: pixels * 4,
+            texture_bytes: pixels * RGBA8_BYTES,
         };
         self.prepared = gpu.prepare_cut(index, grant).unwrap_or(None);
         if self.prepared.is_none() {

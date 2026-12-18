@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { ViewerPicture, ViewerSample } from '../../shared/nativeViewer'
 import { resourceAllocation } from '../../shared/resource-policy'
 import { gpuBufferBudget } from '../gpuBufferBudget'
-import { sceneBytes, viewerCredits, type Plan } from './budget'
+import { outputTextureBytes, sceneBytes, viewerCredits, type Plan } from './budget'
 import { viewerMessages } from './framing'
 import type { VideoSnapshot } from './snapshot'
 import { spawnVideo } from './worker'
@@ -123,7 +123,7 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
       const { width, height } = plan
       let viewer
       if (!target || target.width !== width || target.height !== height) {
-        const lease = gpuBufferBudget.reserve('preview', width * height * 4)
+        const lease = gpuBufferBudget.reserve('preview', outputTextureBytes(width, height))
         if (!lease) throw Error('No room for native render target')
         const tag = randomUUID()
         let output: Output

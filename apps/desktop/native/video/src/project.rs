@@ -3,7 +3,7 @@ use super::{
     scene::{Input, Layer, Resource, Scene, Size, Transition},
     schedule,
     timing::Clock,
-    Clip, Demand, Snapshot, Source,
+    Clip, Demand, Snapshot, Source, RGBA8_BYTES, WORKING_BYTES,
 };
 use serde_json::Value;
 use std::{ops::Range, path::PathBuf};
@@ -22,10 +22,12 @@ fn dimension(value: &Value) -> Result<u32> {
 fn source(path: PathBuf, meta: &Value, version: Option<&str>) -> Result<Source> {
     let width = dimension(&meta["width"])?;
     let height = dimension(&meta["height"])?;
-    if meta["pix_fmt"] != "yuv420p"
+    // `yuvj420p` is how ffprobe names full-range 8-bit 4:2:0, and BT.2020's SDR
+    // transfers are BT.709's.
+    if !matches!(meta["pix_fmt"].as_str(), Some("yuv420p" | "yuvj420p"))
         || !matches!(
             meta["color_transfer"].as_str(),
-            Some("bt709" | "smpte170m" | "iec61966-2-1") | None
+            Some("bt709" | "smpte170m" | "iec61966-2-1" | "bt2020-10" | "bt2020-12") | None
         )
     {
         return Err("expected 8-bit SDR video".into());
@@ -339,23 +341,18 @@ impl Snapshot {
         };
         let scene_bytes = resources
             .iter()
-            .try_fold(0u64, |total, r| {
-                total.checked_add(area(r.size()).checked_mul(
-                    if matches!(r, Resource::Image(..)) {
-                        8
-                    } else {
-                        4
-                    },
-                )?)
+            .try_fold(0u64, |total, resource| {
+                let resource_bytes = match resource {
+                    // The upload lives beside the still while it is converted.
+                    Resource::Image(..) => WORKING_BYTES + RGBA8_BYTES,
+                    Resource::Target(..) | Resource::White => WORKING_BYTES,
+                };
+                total.checked_add(area(resource.size()).checked_mul(resource_bytes)?)
             })
             .ok_or("scene size overflow")?;
-        let texture_bytes = decoder_sizes
-            .iter()
-            .try_fold(area(size), |total, &s| {
-                total.checked_add(area(s).checked_mul(2)?)
-            })
-            .and_then(|n| n.checked_mul(4))
-            .and_then(|n| n.checked_add(scene_bytes))
+        let texture_bytes = area(size)
+            .checked_mul(WORKING_BYTES + RGBA8_BYTES)
+            .and_then(|canvas| canvas.checked_add(scene_bytes))
             .ok_or("texture budget overflow")?;
         Ok(Self {
             grid,

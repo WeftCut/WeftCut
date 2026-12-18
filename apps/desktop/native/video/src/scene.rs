@@ -4,6 +4,7 @@ use super::{
     timing::Clock,
 };
 use std::{ops::Range, path::PathBuf};
+use weftcut_color::{ColorChain, ColorDesc};
 use weftcut_eval::Rgba8;
 
 pub(crate) type Size = (u32, u32);
@@ -86,7 +87,7 @@ impl DrawParams {
             extent: [extent.0 as f32, extent.1 as f32],
             rotation: [1., 0.],
             alpha: 1.,
-            crop: [-1., -1., 2., 2.],
+            crop: [0., 0., 1., 1.],
             tint: [1.; 4],
             transition: [0.; 4],
         }
@@ -107,13 +108,13 @@ impl Scene {
             Input::Color(i, size, color) => {
                 params = DrawParams::rect(self.size, *size);
                 let c = color.at(local);
-                let a = f32::from(c.a) / 255.;
-                params.tint = [
-                    f32::from(c.r) * a / 255.,
-                    f32::from(c.g) * a / 255.,
-                    f32::from(c.b) * a / 255.,
-                    a,
-                ];
+                let converted = solid_color_chain().evaluate([
+                    f64::from(c.r) / 255.,
+                    f64::from(c.g) / 255.,
+                    f64::from(c.b) / 255.,
+                    f64::from(c.a) / 255.,
+                ]);
+                params.tint = converted.map(|v| v as f32);
                 TextureSource::Resource(*i)
             }
             Input::Group(i, scene) => {
@@ -175,4 +176,12 @@ impl Scene {
         }
         passes.push(Pass { target, draws });
     }
+}
+
+fn solid_color_chain() -> &'static ColorChain {
+    static CHAIN: std::sync::OnceLock<ColorChain> = std::sync::OnceLock::new();
+    CHAIN.get_or_init(|| {
+        ColorChain::new(ColorDesc::SRGB_STRAIGHT, ColorDesc::WORKING)
+            .expect("the declared still-to-working conversion exists")
+    })
 }

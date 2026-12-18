@@ -195,7 +195,7 @@ impl Transform {
         };
         let c = &p["crop"];
         let crop = if c.is_null() {
-            [-1., -1., 2., 2.]
+            [0., 0., 1., 1.]
         } else {
             let (x, y, w, h) = (
                 number(&c["x"])?,
@@ -225,14 +225,12 @@ impl Transform {
         let (sin, cos) = self.rotation.at(t).to_radians().sin_cos();
         let fade = |us: f64, d: f64| if d > 0. { (us / d).clamp(0., 1.) } else { 1. };
         let alpha = self.opacity.at(t) * fade(t, self.fade[0]) * fade(span - t, self.fade[1]);
-        // Pixi truncates the alpha byte when packing a sprite tint.
-        let alpha = (alpha.clamp(0., 1.) * 255.).floor() / 255.;
         super::DrawParams {
             anchor: self.anchor.each_ref().map(|v| v.at(t) as f32),
             position: [pos.x as f32, pos.y as f32],
             extent: std::array::from_fn(|i| (self.scale[i].at(t) * self.extent[i]) as f32),
             rotation: [cos as f32, sin as f32],
-            alpha: alpha as f32,
+            alpha: alpha.clamp(0., 1.) as f32,
             crop: self.crop,
             ..super::DrawParams::rect(canvas, canvas)
         }

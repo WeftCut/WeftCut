@@ -193,6 +193,22 @@ reads the Export master like an 8-bit one and is tone-mapped the same way, so
 the result does not depend on the bit depth either. The export resource plan
 asks the same predicate, so it sizes the decode the Worker runs.
 
+## Native engine
+
+The native engine's reference is arithmetic, not Pixi: `weftcut-color` defines
+every conversion in double precision, and its GPU tests hold the shaders to
+that. `e2e/electron/native-viewer.spec.ts` then draws the same project with both
+engines, from the same software-decoded source frame, to find a layer property
+one of them reads differently. It allows two differences:
+
+- **3 code values anywhere**: Pixi rounds a Group and its draws to eight bits,
+  the native engine only its output.
+- **A quarter of full coverage on a slanted edge**: Pixi covers edge pixels in
+  quarters, the native engine by exact share.
+
+A larger difference is a defect in one of the two. The run needs a native-video
+worker ([build and flags](../apps/desktop/native/video/README.md)).
+
 ## Proxies
 
 Both proxy recipes (`jobs/proxy.rs`, `jobs/quick_proxy.rs`) keep a YCbCr
