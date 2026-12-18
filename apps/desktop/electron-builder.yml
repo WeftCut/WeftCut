@@ -212,6 +212,9 @@ mac:
   # Finder opens them here without asking; the document icon is drawn by macOS
   # from the app icon.
   extendInfo:
+    NSCameraUsageDescription: "WeftCut uses the selected camera for video previews and recordings."
+    NSMicrophoneUsageDescription: "WeftCut uses the selected microphone to show the input level and record sound."
+    NSAudioCaptureUsageDescription: "WeftCut records computer audio when you enable system audio for a recording."
     CFBundleDocumentTypes:
       - CFBundleTypeName: WeftCut Project
         CFBundleTypeRole: Editor

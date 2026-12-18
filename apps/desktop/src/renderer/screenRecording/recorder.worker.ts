@@ -12,6 +12,7 @@ import {
 } from "../../shared/screenRecording";
 import type { RecorderEvent, RecorderFailure, RecorderRequest } from "./protocol";
 import { RecordingGrid, type SlotRange } from "./recordingGrid";
+import { RecordingAudio } from "./recordingAudio";
 import { fitRect, recordingEncode } from "./recordingPlan";
 
 /// Small slices: what is on disk is all that survives the app dying.
@@ -21,7 +22,7 @@ const post = (event: RecorderEvent, transfer: Transferable[] = []): void => {
   (self as unknown as Worker).postMessage(event, transfer);
 };
 
-let chunkAck: (() => void) | null = null;
+const chunkAcks = new Map<boolean, () => void>();
 let stop: (() => void) | null = null;
 let stopRequested = false;
 let setPaused: ((paused: boolean) => void) | null = null;
@@ -33,8 +34,8 @@ self.onmessage = (e: MessageEvent<RecorderRequest>) => {
       post({ type: "refused", reason: "encoder", detail: String(error instanceof Error ? error.message : error) });
     });
   } else if (req.type === "chunk-ack") {
-    const ack = chunkAck;
-    chunkAck = null;
+    const ack = chunkAcks.get(req.audio);
+    chunkAcks.delete(req.audio);
     ack?.();
   } else if (req.type === "pause") {
     setPaused?.(req.paused);
@@ -44,11 +45,11 @@ self.onmessage = (e: MessageEvent<RecorderRequest>) => {
   }
 };
 
-function postChunk(data: Uint8Array): Promise<void> {
+function postChunk(data: Uint8Array | Int16Array, audio = false): Promise<void> {
   return new Promise<void>((resolve) => {
-    chunkAck = resolve;
+    chunkAcks.set(audio, resolve);
     const buf = data.buffer as ArrayBuffer;
-    post({ type: "chunk", data: buf }, [buf]);
+    post({ type: "chunk", data: buf, audio }, [buf]);
   });
 }
 
@@ -157,7 +158,7 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
       stats.repeated += 1;
     }
   };
-  const arrived = (picture: VideoFrame): void => {
+  const arrived = (picture: VideoFrame, now = performance.now()): void => {
     if (failure) return picture.close();
     if (paused) {
       // Not recorded, but kept: the capturer sends a picture only when the
@@ -172,7 +173,7 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
       stats.skipped += 1;
       return picture.close();
     }
-    const { repeat: before, slot } = grid.arrive(performance.now());
+    const { repeat: before, slot } = grid.arrive(now);
     repeat(before);
     const frame = sized(picture);
     if (slot === null) stats.merged += 1;
@@ -185,21 +186,54 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
     latest = frame;
   };
 
-  arrived(first.value);
+  const startMs = performance.now();
+  arrived(first.value, startMs);
   post({ type: "started", stats: { width, height, fps, codec: encode.codec, encoder: chosen.encoder } });
 
   const stopped = new Promise<void>((resolve) => { stop = resolve; });
   if (stopRequested) stop!();
   const timer = setInterval(() => repeat(grid.settle(performance.now())), 1000 / fps);
   let ended = false;
+  const sounds = req.audio.map(stream => stream.getReader());
+  let audioWrites = Promise.resolve();
+  const audio = sounds.length ? new RecordingAudio(req.channels, fps, startMs, sounds.length, pcm => {
+    audioWrites = audioWrites.then(() => postChunk(pcm, true));
+  }) : null;
+  const audioPumps = Promise.all(sounds.map(async (sound, index) => {
+    while (!ended) {
+      const { value, done } = await sound.read();
+      if (done) {
+        if (!ended) throw new Error("Audio capture ended");
+        return;
+      }
+      try {
+        if (ended || paused) continue;
+        const planes = Array.from({ length: value.numberOfChannels }, (_, planeIndex) => {
+          const plane = new Float32Array(value.numberOfFrames);
+          value.copyTo(plane, { planeIndex, format: "f32-planar" });
+          return plane;
+        });
+        repeat(grid.settle(performance.now()));
+        audio!.add(index, { timestampMs: value.timestamp / 1000, sampleRate: value.sampleRate, planes }, grid.slots);
+      } finally {
+        value.close();
+      }
+      await audioWrites;
+    }
+  })).catch((error: unknown) => {
+    failure ??= { reason: "audio", detail: String(error).slice(0, 500) };
+    stop?.();
+  });
   setPaused = (next) => {
     if (next === paused || ended) return;
     const now = performance.now();
     if (next) {
       repeat(grid.settle(now));
       grid.pause(now);
+      audio?.settle(grid.slots);
     } else {
       grid.resume(now);
+      audio?.resume(grid.nextSlotMs ?? now);
       keyNext = true;
     }
     paused = next;
@@ -219,6 +253,10 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
   ended = true;
   clearInterval(timer);
   repeat(grid.settle(performance.now()));
+  audio?.settle(grid.slots);
+  await Promise.all(sounds.map(sound => sound.cancel().catch(() => {})));
+  await audioPumps;
+  await audioWrites;
   await reader.cancel().catch(() => {});
   await pump;
   try {

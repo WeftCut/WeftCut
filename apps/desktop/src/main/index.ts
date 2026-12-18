@@ -558,6 +558,13 @@ if (process.platform === 'linux' && app.isPackaged) {
     ?.catch((error: unknown) => console.warn('[file-association] AppImage registration failed', error))
 }
 
+if (process.platform === 'darwin') {
+  // Electron 44's CoreAudio Tap can return a dead track and prompt at Start.
+  // ScreenCaptureKit shares the screen grant requested when the dialog opens.
+  const disabled = app.commandLine.getSwitchValue('disable-features')
+  app.commandLine.appendSwitch('disable-features', [disabled, 'MacCatapLoopbackAudioForScreenShare'].filter(Boolean).join(','))
+}
+
 void app.whenReady().then(async () => {
   // Windows taskbar identity and notification clicks (ADR 0163). Without an
   // explicit AUMID a run groups under generic "electron.exe" and won't adopt

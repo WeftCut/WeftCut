@@ -19,6 +19,7 @@ import {
   type ScreenRecordingFailure,
   type ScreenRecordingOutcome,
   type ScreenRecordingSession,
+  type ScreenRecordingTarget,
 } from "./recorder";
 
 export type ScreenRecordingPhase = "idle" | "choosing" | "starting" | "recording" | "finishing";
@@ -78,21 +79,17 @@ export function closeScreenRecordingPrompt(): void {
 }
 
 /** What the prompt hands over at Start. */
-export interface ScreenRecordingChoice {
-  /** Null where the system's own dialog picks the source. */
-  sourceId: string | null;
-  /** The source's name in the prompt's list, shown while recording. */
-  sourceName: string | null;
+export interface ScreenRecordingChoice extends ScreenRecordingTarget {
   /** What the user typed as the recording's name; blank names it by date and time. */
   name: string;
 }
 
 /** Starts the chosen recording with the app's recording settings and closes the prompt. */
-export function beginScreenRecording({ sourceId, sourceName, name }: ScreenRecordingChoice): void {
+export function beginScreenRecording({ name, ...choice }: ScreenRecordingChoice): void {
   if (phase() !== "choosing") return;
-  set({ ...IDLE, phase: "starting", sourceName });
+  set({ ...IDLE, phase: "starting", sourceName: choice.sourceName });
   stoppedBy = null;
-  const target = { sourceId, sourceName, name: name.trim() === "" ? null : name.trim() };
+  const target = { ...choice, name: name.trim() === "" ? null : name.trim() };
   const started = startScreenRecording(target, useAppSettingsStore.getState().settings.screen_recording, {
     onArmed: (stopShortcut) => set({ stopShortcut }),
     onStarted: () => set({ phase: "recording", clock: startRecordingClock(Date.now()) }),
@@ -167,6 +164,7 @@ function report(outcome: ScreenRecordingOutcome, by: ScreenRecordingStopSource |
 
 /** Reasons with a sentence of their own; any other names its code. */
 const FAILURE_KEYS: Partial<Record<ScreenRecordingFailure, string>> = {
+  audio: "log.screen_recording_failed_audio",
   capture: "log.screen_recording_failed_capture",
   "too-large": "log.screen_recording_failed_too_large",
   "no-encoder": "log.screen_recording_failed_no_encoder",

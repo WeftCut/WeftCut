@@ -15,6 +15,7 @@ import { toNative } from './state/projectPathNative';
 import { LAYOUT_THEMES, readLayoutTheme } from '../shared/layout-theme';
 import {
   type ScreenRecordingBegin,
+  RECORDING_SAMPLE_RATE,
   setRecordingClockPaused,
   startRecordingClock,
   type ScreenRecordingBeginReply,
@@ -48,18 +49,23 @@ export interface ScreenRecordingDependencies {
   excludedFromCapture(handles: number[]): boolean[];
 }
 
-interface Recording {
+interface Staging {
+  staging: string;
+  file: fs.promises.FileHandle;
+  audio: { file: fs.promises.FileHandle; channels: 1 | 2 } | null;
+}
+
+interface Recording extends Staging {
   id: string;
   owner: BrowserWindow;
   sender: WebContents;
   /** The source the next capture request of `sender` may have; null once used. */
-  grant: { sourceId: string | null } | null;
+  grant: { sourceId: string | null; systemAudio?: boolean } | null;
   /** The project the recording was started in; it goes there or nowhere. */
   projectDir: string;
   /** The file name the user asked for; null names the file by its finish time. */
   fileName: string | null;
-  staging: string;
-  file: fs.promises.FileHandle;
+  gone(): void;
   minimized: boolean;
   finishing: boolean;
   control: Control | null;
@@ -143,10 +149,13 @@ export function namedRecordingFileName(name: string): string | null {
   return title === '' ? null : `${title}.mp4`;
 }
 
-/** Stream copy into a plain MP4 with its index first; must stay the remux of `quick_proxy.rs` `run_remux`. */
-export function finishArguments(staging: string, output: string): string[] {
+/** Preserve every video packet on the recording grid, including when adding sound. */
+export function finishArguments(staging: string, output: string, channels?: 1 | 2): string[] {
   return ['-y', '-hide_banner', '-nostats', '-loglevel', 'error', '-i', staging,
-    '-map', '0:v:0', '-c', 'copy', '-movflags', '+faststart+write_colr', '-f', 'mp4', output];
+    ...(channels ? ['-f', 's16le', '-ar', String(RECORDING_SAMPLE_RATE), '-ac', String(channels), '-i', staging + '.pcm',
+      '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', channels === 2 ? '192k' : '128k']
+      : ['-map', '0:v:0', '-c', 'copy']),
+    '-movflags', '+faststart+write_colr', '-f', 'mp4', output];
 }
 
 export function registerScreenRecording(deps: ScreenRecordingDependencies): void {
@@ -186,7 +195,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
   // recording, or the prompt's preview of one listed source.
   deps.session().setDisplayMediaRequestHandler((request, callback) => {
     const recording = current;
-    let grant: { sourceId: string | null } | null = null;
+    let grant: Recording['grant'] = null;
     if (recording?.grant && !recording.sender.isDestroyed() && request.frame === recording.sender.mainFrame) {
       grant = recording.grant;
       recording.grant = null;
@@ -206,7 +215,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
         const sources = await listSources(kind ? [kind] : ['screen', 'window']);
         // Under Wayland the system dialog has already picked: one source comes back.
         const source = granted.sourceId === null ? sources[0] : sources.find(s => s.id === granted.sourceId);
-        callback(source ? { video: source } : {});
+        callback(source ? { video: source, ...(granted.systemAudio && request.audioRequested ? { audio: 'loopback' as const } : {}) } : {});
       } catch (error) {
         deps.log(`[screen-recording] capture request failed: ${String(error).slice(0, 256)}`);
         callback({});
@@ -241,7 +250,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
   /** `sourceName` is the source as the prompt showed it; null falls back to the capturer's name. */
   const openControl = (owner: BrowserWindow, sourceId: string | null, labels: ScreenRecordingControlLabels,
     sourceName: string | null): Control => {
-    const source = sourceId === null ? undefined : listedSources.get(sourceId);
+    const source = sourceId === null ? (sourceName ? { name: sourceName, display: null } : undefined) : listedSources.get(sourceId);
     const win = new BrowserWindow({ ...controlBounds(owner, source), show: false, frame: false,
       thickFrame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
       // Never takes focus: a click on it leaves the recorded app in front.
@@ -273,7 +282,11 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     return current && win && !win.isDestroyed() && e.sender === win.webContents && e.senderFrame === e.sender.mainFrame ? current : null;
   };
 
-  /** Ends `recording` on main's side; the staging file stays for the caller to keep or remove. */
+  const closeStaging = async ({ file, audio }: Staging): Promise<void> => {
+    await file.close().catch(() => {});
+    await audio?.file.close().catch(() => {});
+  };
+  /** Ends `recording` on main's side; the staging files stay for the caller to keep or remove. */
   const release = async (recording: Recording): Promise<void> => {
     if (current === recording) {
       current = null;
@@ -281,12 +294,37 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     }
     if (recording.control && !recording.control.win.isDestroyed()) recording.control.win.destroy();
     recording.control = null;
-    await recording.file.close().catch(() => {});
+    recording.owner.removeListener('closed', recording.gone);
+    recording.sender.removeListener('render-process-gone', recording.gone);
+    await closeStaging(recording);
+  };
+  const removeStaging = async (recording: Staging): Promise<void> => {
+    await fs.promises.rm(recording.staging, { force: true }).catch(() => {});
+    if (recording.audio) await fs.promises.rm(recording.staging + '.pcm', { force: true }).catch(() => {});
   };
   const discard = async (recording: Recording): Promise<void> => {
     await release(recording);
-    await fs.promises.rm(recording.staging, { force: true }).catch(() => {});
+    await removeStaging(recording);
   };
+
+  const allowed = async (kind: 'microphone' | 'camera'): Promise<boolean> => {
+    if (process.platform === 'linux') return true;
+    const status = systemPreferences.getMediaAccessStatus(kind);
+    if (status === 'not-determined' && process.platform === 'darwin') {
+      return systemPreferences.askForMediaAccess(kind);
+    }
+    return status !== 'restricted' && status !== 'denied';
+  };
+  let checking: Promise<{ microphone: boolean; camera: boolean }> | null = null;
+  ipcMain.handle('screenRecording:permissions', async e => {
+    if (!owned(e)) throw new Error('No recording window');
+    // macOS owns the prompts. Serialize them and share an outstanding check across dialog mounts.
+    checking ??= (async () => ({
+      microphone: await allowed('microphone').catch(() => false),
+      camera: await allowed('camera').catch(() => false),
+    }))().finally(() => { checking = null; });
+    return checking;
+  });
 
   ipcMain.handle('screenRecording:sources', async (e): Promise<ScreenRecordingSourcesReply> => {
     const owner = owned(e);
@@ -356,6 +394,9 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     const owner = owned(e);
     if (!owner || !request || typeof request.id !== 'string' || !request.id || request.id.length > 100 ||
       !(request.sourceId === null || (typeof request.sourceId === 'string' && request.sourceId.length <= 200)) ||
+      (request.audioChannels !== undefined && request.audioChannels !== 1 && request.audioChannels !== 2) ||
+      (request.systemAudio && (request.camera || request.audioChannels !== 2)) ||
+      (request.camera && request.sourceId !== null) ||
       !(request.name == null || (typeof request.name === 'string' && request.name.length <= 200)) ||
       !(request.control == null || (label(request.control.stop) && label(request.control.pause) && label(request.control.resume) &&
         (request.control.source == null || label(request.control.source))))) {
@@ -366,18 +407,28 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     if (!projectDir) return { kind: 'error', reason: 'no-project' };
     if (current) return { kind: 'error', reason: 'busy' };
     const staging = path.join(os.tmpdir(), `weftcut-recording-${request.id.replace(/[^A-Za-z0-9-]/g, '_')}.mp4`);
-    let file: fs.promises.FileHandle;
+    let files: Staging | undefined;
     try {
-      file = await fs.promises.open(staging, 'w');
+      files = { staging, file: await fs.promises.open(staging, 'wx', 0o600), audio: null };
+      if (request.audioChannels) files.audio = {
+        channels: request.audioChannels, file: await fs.promises.open(staging + '.pcm', 'wx', 0o600),
+      };
     } catch {
+      if (files) {
+        await closeStaging(files);
+        await removeStaging(files);
+      }
       return { kind: 'error', reason: 'file' };
     }
-    if (current) {
-      await file.close().catch(() => {});
+    if (current || owner.isDestroyed()) {
+      await closeStaging(files);
+      await removeStaging(files);
       return { kind: 'error', reason: 'busy' };
     }
     const recording: Recording = {
-      id: request.id, owner, sender: e.sender, grant: { sourceId: request.sourceId }, projectDir, staging, file,
+      id: request.id, owner, sender: e.sender, projectDir, ...files,
+      gone: () => { if (current === recording && !recording.finishing) void discard(recording); },
+      grant: request.camera ? null : { sourceId: request.sourceId, systemAudio: request.systemAudio === true },
       fileName: request.name == null ? null : namedRecordingFileName(request.name),
       minimized: request.minimize === true && request.sourceId !== null && request.sourceId.startsWith('screen:'),
       finishing: false,
@@ -388,9 +439,8 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     };
     current = recording;
     preview = null;
-    const gone = (): void => { if (current === recording && !recording.finishing) void discard(recording); };
-    owner.once('closed', gone);
-    e.sender.once('render-process-gone', gone);
+    owner.once('closed', recording.gone);
+    e.sender.once('render-process-gone', recording.gone);
     return { kind: 'armed', stopShortcut: shortcuts.start(deps.keybindings?.() ?? {}, wayland(), () => requestStop(recording, 'shortcut')) };
   });
 
@@ -429,10 +479,12 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     if (recording && !recording.sender.isDestroyed()) recording.sender.send('screenRecording:pause-requested', recording.id);
   });
 
-  ipcMain.handle('screenRecording:append', async (e, id: unknown, data: Uint8Array): Promise<void> => {
+  ipcMain.handle('screenRecording:append', async (e, id: unknown, data: Uint8Array, audio = false): Promise<void> => {
     const recording = mine(e, id);
     if (!recording || recording.finishing) throw new Error('No such recording');
-    await recording.file.write(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
+    const file = audio ? recording.audio?.file : recording.file;
+    if (!file) throw new Error('No audio track');
+    await file.writeFile(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
   });
 
   ipcMain.handle('screenRecording:cancel', async (e, id: unknown): Promise<void> => {
@@ -454,12 +506,12 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     const mediaDir = toNative(recording.projectDir, MEDIA);
     const finished = `${recording.staging}.finished.mp4`;
     try {
-      await runFfmpeg(deps, finishArguments(recording.staging, finished));
+      await runFfmpeg(deps, finishArguments(recording.staging, finished, recording.audio?.channels));
       await fs.promises.mkdir(mediaDir, { recursive: true });
       const taken = new Set((await fs.promises.readdir(mediaDir)).map(foldCase));
       const target = path.join(mediaDir, portableFileName(recording.fileName ?? screenRecordingFileName(deps.now()), folded => taken.has(folded)));
       await moveInto(finished, target);
-      await fs.promises.rm(recording.staging, { force: true }).catch(() => {});
+      await removeStaging(recording);
       return { kind: 'file', path: target };
     } catch (error) {
       await fs.promises.rm(finished, { force: true }).catch(() => {});

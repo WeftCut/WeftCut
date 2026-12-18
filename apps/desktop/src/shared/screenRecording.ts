@@ -18,6 +18,7 @@ export interface ScreenRecordingSettings {
 }
 
 export const SCREEN_RECORDING_FPS: readonly ScreenRecordingFps[] = [30, 60];
+export const RECORDING_SAMPLE_RATE = 48000;
 export const SCREEN_RECORDING_SIZES: readonly ScreenRecordingSize[] = ['source', '1080p', '720p'];
 export const SCREEN_RECORDING_QUALITIES: readonly ScreenRecordingQuality[] = ['low', 'medium', 'high'];
 
@@ -50,7 +51,7 @@ export function readScreenRecordingSettings(raw: unknown): ScreenRecordingSettin
 
 export interface ScreenRecordingSource {
   id: string;
-  kind: 'display' | 'window';
+  kind: 'display' | 'window' | 'camera' | 'picker';
   /** The capturer's own name; a display is shown by `monitor` instead. */
   name: string;
   /**
@@ -87,6 +88,9 @@ export type ScreenRecordingSourcesReply =
 
 export interface ScreenRecordingBegin {
   id: string;
+  camera?: boolean;
+  systemAudio?: boolean;
+  audioChannels?: 1 | 2;
   /** Null where the system picks. */
   sourceId: string | null;
   /** What the user named the recording; null names it by date and time. */
@@ -159,6 +163,7 @@ export type ScreenRecordingFinishReply =
   | { kind: 'error'; reason: ScreenRecordingError; detail: string; kept: string | null };
 
 export interface ScreenRecordingApi {
+  permissions(): Promise<{ microphone: boolean; camera: boolean }>;
   /** Names only; the prompt previews the picked source through `preview`. */
   sources(): Promise<ScreenRecordingSourcesReply>;
   /** Allows this window's next display capture request, for `sourceId` of the last list only: the prompt's preview. False when refused. */
@@ -168,7 +173,7 @@ export interface ScreenRecordingApi {
   /** The capture delivered its first picture; main minimizes the window if asked to. */
   started(id: string): Promise<void>;
   /** Appends the next slice of the recording; resolves once it is on disk. */
-  append(id: string, data: Uint8Array): Promise<void>;
+  append(id: string, data: Uint8Array, audio?: boolean): Promise<void>;
   /** Turns the staging file into a seekable MP4 in Media/. */
   finish(id: string): Promise<ScreenRecordingFinishReply>;
   /** Drops the recording and its staging file. */

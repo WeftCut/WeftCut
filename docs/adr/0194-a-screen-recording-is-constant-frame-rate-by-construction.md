@@ -41,7 +41,7 @@ picture when the screen changes, not on a clock
    software, each through `isConfigSupported`; with neither, the recording is
    refused before a byte is written.
 4. **The file is staged, then finished.** The page appends a fragmented MP4 to
-   a temp file through main. Stop runs one guarded `ffmpeg -c copy` into a
+   a temp file through main. Stop runs one guarded FFmpeg pass copying video into a
    plain MP4 with its index first, and the result enters `Media/` under a new
    name. A failed finish keeps the staging file and names it.
 5. **The recording is imported media.** It goes through the normal import; no
@@ -54,8 +54,16 @@ picture when the screen changes, not on a clock
   this path.
 - A still screen costs repeated frames. They encode to almost nothing, so no
   dedupe is done.
-- A picture is shown up to half a frame from its capture time. Audio, when it
-  is added, must be laid on the same slot clock.
+- A picture is shown up to half a frame from its capture time. Audio, when
+  enabled, uses the same slot clock. Each input (system sound, microphone)
+  reaches the Worker as its own track's timestamped packets; the Worker
+  converts each to the recording's layout and to 48 kHz, places it by its
+  timestamps and sums the inputs at their own level, clipping at full scale.
+  A Web Audio mix is not used: its packets carry arrival times, and that
+  jitter made the Worker drop sound under load. Each active segment starts
+  at the first picture or Resume and ends at its final slot boundary. The
+  Worker trims overlaps and fills gaps with silence, writing signed 16-bit
+  PCM beside the staging video. The finishing pass encodes this track as AAC.
 - A pause is the slot clock stopped, not a gap in the file: no slot is claimed
   while paused, the next slot follows the last, and its frame is a keyframe
   showing the newest picture the still-open capture delivered. Audio must stop

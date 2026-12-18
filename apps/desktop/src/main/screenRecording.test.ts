@@ -19,6 +19,7 @@ const mock = vi.hoisted(() => ({
   sources: vi.fn(),
   shortcuts: new Map<string, () => void>(),
   access: 'granted',
+  ask: vi.fn(),
 }));
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events');
@@ -58,7 +59,7 @@ vi.mock('electron', async () => {
       getAllDisplays: () => mock.displays,
       getDisplayMatching: () => mock.displays[1],
     },
-    systemPreferences: { getMediaAccessStatus: () => mock.access },
+    systemPreferences: { getMediaAccessStatus: () => mock.access, askForMediaAccess: mock.ask },
   };
 });
 vi.mock('./windows', () => ({
@@ -83,7 +84,7 @@ let owner: BrowserWindow;
 const excludedWindows = new Set<number>();
 let projectDir: string | null;
 let ffmpeg: string;
-let capture: (request: { frame: unknown }, callback: (streams: { video?: { id: string } }) => void) => void;
+let capture: (request: { frame: unknown; audioRequested?: boolean }, callback: (streams: { video?: { id: string }; audio?: string }) => void) => void;
 const begin = (id: string, sourceId: string | null = 'screen:2:0', minimize = false, control = false): Promise<ScreenRecordingBeginReply> =>
   invoke('screenRecording:begin', owner, { id, sourceId, minimize, control: control ? LABELS : null });
 const LABELS = { stop: 'Stop recording', pause: 'Pause recording', resume: 'Resume recording' };
@@ -96,6 +97,7 @@ const request = (frame: unknown): Promise<{ video?: { id: string } }> => new Pro
 
 beforeEach(() => {
   mock.windows.length = 0; mock.internal.clear(); mock.handlers.clear(); mock.listeners.clear(); mock.shortcuts.clear(); mock.access = 'granted';
+  mock.ask.mockReset();
   mock.sources.mockReset().mockImplementation(async ({ types }: { types: string[] }) => listed().filter(s => types.includes(s.id.split(':')[0]!)));
   excludedWindows.clear();
   app.removeAllListeners();
@@ -141,6 +143,26 @@ describe('the recording file', () => {
 });
 
 describe('the source list', () => {
+  it('asks for undetermined macOS access once on opening, independently for each input', async () => {
+    onPlatform('darwin');
+    mock.access = 'not-determined';
+    mock.ask.mockImplementation(async kind => kind === 'camera');
+    expect(mock.ask).not.toHaveBeenCalled();
+    const open = () => invoke('screenRecording:permissions', owner);
+    const [first, second] = await Promise.all([open(), open()]);
+    expect(first).toEqual({ microphone: false, camera: true });
+    expect(second).toEqual(first);
+    mock.access = 'denied';
+    expect(await open()).toEqual({ microphone: false, camera: false });
+    await begin('silent');
+    expect(mock.ask.mock.calls).toEqual([['microphone'], ['camera']]);
+  });
+  it('does not request device access for a subframe', async () => {
+    onPlatform('darwin');
+    mock.access = 'not-determined';
+    await expect(mock.handlers.get('screenRecording:permissions')!({ ...event(owner), senderFrame: {} })).rejects.toThrow();
+    expect(mock.ask).not.toHaveBeenCalled();
+  });
   it('puts displays before windows, the editor\'s display first', async () => {
     const reply: ScreenRecordingSourcesReply = await invoke('screenRecording:sources', owner);
     expect(reply.kind).toBe('sources');
@@ -282,6 +304,27 @@ describe('the display-capture grant', () => {
 });
 
 describe('a recording', () => {
+  it('never grants a display capture for a camera and discards both files on cancel', async () => {
+    const id = 'camera';
+    expect(await invoke('screenRecording:begin', owner, { id, camera: true, sourceId: null, audioChannels: 1 })).toMatchObject({ kind: 'armed' });
+    expect(await request(owner.webContents.mainFrame)).toEqual({});
+    await invoke('screenRecording:append', owner, id, new Uint8Array([1]));
+    await invoke('screenRecording:append', owner, id, new Uint8Array([2, 3]), true);
+    expect([...fs.readFileSync(staging(id))]).toEqual([1]);
+    expect([...fs.readFileSync(staging(id) + '.pcm')]).toEqual([2, 3]);
+    await invoke('screenRecording:cancel', owner, id);
+    expect(stagingFiles()).toEqual([]);
+  });
+  it('only grants loopback to an explicit recording, never the live preview or a second request', async () => {
+    const sourceId = 'screen:1:0';
+    const audio = () => new Promise(resolve => capture({ frame: owner.webContents.mainFrame, audioRequested: true }, resolve));
+    await invoke('screenRecording:sources', owner);
+    await invoke('screenRecording:preview', owner, sourceId);
+    expect(await audio()).not.toHaveProperty('audio');
+    await invoke('screenRecording:begin', owner, { id: 'sound', sourceId, audioChannels: 2, systemAudio: true });
+    expect(await audio()).toMatchObject({ audio: 'loopback', video: { id: sourceId } });
+    expect(await audio()).toEqual({});
+  });
   it('is refused with no project open, and leaves no staging file', async () => {
     projectDir = null;
     expect(await begin('none')).toEqual({ kind: 'error', reason: 'no-project' });

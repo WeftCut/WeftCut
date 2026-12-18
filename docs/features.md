@@ -1418,13 +1418,13 @@ and cannot recover detail lost to a Quick proxy.
 
 ## Screen recording
 
-**File → Record Screen…** records one display or one window into the open
+**File → Record Screen…** records one display, window or camera into the open
 project ([ADR 0194](adr/0194-a-screen-recording-is-constant-frame-rate-by-construction.md)).
 The command is one trigger: idle, it opens a prompt; while a recording runs
 it reads **Stop Recording** and stops it.
 
 The prompt asks what to record and, optionally, what to call it. Sources are
-a list of names, displays first (the editor's own leading), then windows; the
+a list of names, displays first (the editor's own leading), then cameras and windows. The
 picked one shows live beside the list, so a desktop full of windows stays a
 short scrolling list. A display is listed as **Monitor 1**, **Monitor 2**, …,
 numbered left to right and then top to bottom as the monitors stand, with the
@@ -1440,6 +1440,15 @@ asks for names, never for pictures (`screenRecording/SourcePreview.tsx`). On
 Windows a window that keeps itself out of captures is not listed. **Name** is optional: a typed name becomes the
 file's name, with characters a project path refuses rewritten and a taken name
 numbered; left empty, the file is named by date and time.
+
+Opening the prompt checks device permissions. On macOS it asks for any
+undecided microphone and camera grants before listing screens. Denying one
+leaves the other sources available. Pick a camera to preview it. Choose a
+**Microphone** to see its input level and record your voice. For displays
+and windows, **System audio** records the computer's output, including
+sounds from other applications, in stereo. Both audio options start off.
+Selecting both mixes the microphone and computer sound into a single stereo
+track, each at its own level.
 
 How a recording is made lives in **Settings → Recording**, not in the prompt:
 Size (source size, or scaled down to 1080p or 720p; never up), Frame rate (60
@@ -1477,8 +1486,8 @@ there; the work pill pauses and stops a recording, the shortcut and the
 command stop it.
 
 The result is `Media/<name>.mp4`, or `Media/Screen Recording <date> <time>.mp4`
-without a name: H.264, video only,
-at exactly the chosen rate, imported like any file. No clip is added. The
+without a name. It contains H.264 at the chosen frame rate and, when enabled,
+48 kHz AAC audio. It is imported like any file. No clip is added. The
 status log row names it and carries the encoder kind and the repeated,
 skipped and fitted counts; skipped pictures make the row a warning. A failure
 is a status log error with a sentence for each cause the user can act on.
@@ -1489,9 +1498,11 @@ is a status log error with a sentence for each cause the user can act on.
   frame with black bars, not stretched.
 - A source that ends on its own (a closed window, an unplugged display) ends
   the recording and keeps what was recorded.
-- A failure after Stop keeps the staging file and names its path.
+- A failure after Stop keeps the staging video and names its path. Any
+  recorded sound is beside it with an extra `.pcm` suffix (signed 16-bit
+  little-endian, 48 kHz, mono for microphone alone and stereo with system audio).
 
-**Limits:** no audio; one display or window per recording, never a desktop
+**Limits:** one display, window or camera per recording, never a desktop
 stitched by WeftCut (an **All monitors** row is the capturer's own picture of
 the whole desktop). The pointer is always in the picture: Chromium does not
 yet honour the `cursor` constraint of `getDisplayMedia`. On Wayland the system dialog picks the

@@ -3556,6 +3556,7 @@ const enUS = {
     // One sentence per reason the user can act on; the rest name their code.
     screen_recording_failed: "Screen recording failed ({{reason}})",
     screen_recording_failed_capture: "Screen recording failed: the source could not be captured",
+    screen_recording_failed_audio: "Audio capture failed. Check the selected input and system permissions.",
     screen_recording_failed_too_large:
       "Screen recording failed: this size and frame rate are too large. Choose a smaller size or 30 fps in Settings → Recording",
     screen_recording_failed_no_encoder:
@@ -3792,7 +3793,17 @@ const enUS = {
     source: "Source",
     loading: "Reading displays and windows…",
     system_picker: "Your system asks what to record when the recording starts.",
-    // Headings of the two groups in the source list.
+    system_source: "Display or window",
+    kind_cameras: "Cameras",
+    camera_number: "Camera {{number}}",
+    microphone: "Microphone",
+    mic_number: "Microphone {{number}}",
+    mic_level: "Microphone level",
+    mic_unavailable: "Microphone unavailable",
+    mic_denied: "Allow microphone access in system settings to record your voice.",
+    camera_denied: "Allow camera access in system settings to record a camera.",
+    audio_off: "Off",
+    system_audio: "System audio",
     kind_displays: "Displays",
     kind_windows: "Windows",
     preview_none: "No preview",

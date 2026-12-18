@@ -14,7 +14,7 @@ const SPINNER_DELAY_MS = 300;
 /// picked and closed when another is. Mounted per source (`key`), so each
 /// mount opens one capture. `gate` puts the captures of one prompt in a row:
 /// main answers one capture request per window at a time.
-export function SourcePreview({ sourceId, gate }: { sourceId: string; gate: RefObject<Promise<void>> }) {
+export function SourcePreview({ sourceId, camera, gate }: { sourceId: string; camera: boolean; gate: RefObject<Promise<void>> }) {
   const { t } = useTranslation();
   const video = useRef<HTMLVideoElement>(null);
   const [shown, setShown] = useState<boolean | null>(null);
@@ -29,9 +29,11 @@ export function SourcePreview({ sourceId, gate }: { sourceId: string; gate: RefO
     const open = async (): Promise<void> => {
       if (!live) return;
       try {
-        if (!(await window.api.screenRecording.preview(sourceId))) throw new Error("preview refused");
-        // Asked even if another source was picked meanwhile: the request uses up what main just allowed.
-        const opened = await navigator.mediaDevices.getDisplayMedia({ video: PREVIEW_CONSTRAINTS, audio: false });
+        if (!camera && !(await window.api.screenRecording.preview(sourceId))) throw new Error("preview refused");
+        // An armed display request must consume its grant even if the selection changed.
+        const opened = camera
+          ? await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: sourceId }, height: { ideal: 360 } } })
+          : await navigator.mediaDevices.getDisplayMedia({ video: PREVIEW_CONSTRAINTS, audio: false });
         if (!live) {
           for (const track of opened.getTracks()) track.stop();
           return;
@@ -54,7 +56,7 @@ export function SourcePreview({ sourceId, gate }: { sourceId: string; gate: RefO
       if (stream) for (const track of stream.getTracks()) track.stop();
       if (element) element.srcObject = null;
     };
-  }, [sourceId, gate]);
+  }, [sourceId, camera, gate]);
 
   return (
     <>

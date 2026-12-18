@@ -7,7 +7,8 @@
   // Throwaway prototypes, each run by hand on its own; nothing imports them.
   "ignore": ["poc/**"],
   // Host tools the scripts and tests spawn, not npm packages: the bundled or
-  // system ffmpeg, the Go and C toolchains, and OS utilities.
+  // system ffmpeg, the Go and C toolchains, OS utilities, and the private
+  // PulseAudio server the recording test starts.
   "ignoreBinaries": [
     "ffmpeg",
     "ffprobe",
@@ -17,6 +18,7 @@
     "install_name_tool",
     "objdump",
     "move",
+    "pulseaudio",
     "tasklist",
     "xdg-open"
   ],
