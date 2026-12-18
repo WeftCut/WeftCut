@@ -95,11 +95,12 @@ pub enum Step<T> {
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stats {
     pub published: u64,
+    /// Published pictures whose windows ended before the viewer could take them.
     pub replaced: u64,
     pub cancelled: u64,
     /// Frame windows skipped between dispatches while continuously attached.
     pub skipped: u64,
-    /// Completed after the clock had already selected a different frame.
+    /// Completed after the clock passed the end of the frame's window.
     pub late: u64,
     pub recovery_us: Option<i64>,
 }
@@ -118,6 +119,7 @@ pub struct Session<T> {
     borrowed: Option<Frame>,
     published_us: Option<i64>,
     last_dispatch: Option<i64>,
+    lead_us: i64,
     stats: Stats,
 }
 
@@ -139,6 +141,7 @@ impl<T> Session<T> {
             borrowed: None,
             published_us: None,
             last_dispatch: None,
+            lead_us: 0,
             stats: Stats::default(),
         }
     }
@@ -178,6 +181,10 @@ impl<T> Session<T> {
         }
     }
 
+    pub fn set_lead_us(&mut self, lead_us: i64) {
+        self.lead_us = lead_us;
+    }
+
     pub fn detach(&mut self) {
         if self.attached {
             self.attached = false;
@@ -211,17 +218,29 @@ impl<T> Session<T> {
         {
             return Step::Idle;
         }
-        let index = self.grid.index(self.predicted_us(now));
+        if self.ready.is_some() {
+            return Step::Idle;
+        }
+        let clock_index = self.grid.index(self.predicted_us(now));
+        if !self.clock.playing() && self.published_us == Some(self.grid.time(clock_index)) {
+            return Step::Idle;
+        }
+        let index = if self.clock.playing() {
+            self.last_dispatch
+                .map_or(clock_index, |last| (last + 1).max(clock_index))
+        } else {
+            clock_index
+        };
+        if index > self.grid.last {
+            return Step::Idle;
+        }
         let position_us = self.grid.time(index);
-        if self.published_us == Some(position_us) {
-            if index == self.grid.last {
-                return Step::Idle;
-            }
-            // At a half-frame tie the higher index still owns the sample.
-            let boundary = frame_round_start_us(index + 1, self.grid.num, self.grid.den);
+        let window_start = frame_round_start_us(index, self.grid.num, self.grid.den);
+        let horizon = self.predicted_us(now).saturating_add(self.lead_us);
+        if window_start > horizon {
             return self
                 .clock
-                .deadline(boundary)
+                .deadline(window_start.saturating_sub(self.lead_us))
                 .map_or(Step::Idle, Step::WakeAt);
         }
         let Some(slot) = (0..SLOT_COUNT).find(|&i| {
@@ -257,7 +276,7 @@ impl<T> Session<T> {
     pub fn is_current(&self, frame: Frame, now: i64) -> bool {
         self.writing[frame.slot] == Some(frame)
             && frame.generation == self.generation
-            && frame.position_us == self.position_us(now)
+            && self.window_open(frame, now)
     }
 
     /// Release a failed or cancelled write only after it has stopped using the slot.
@@ -280,20 +299,24 @@ impl<T> Session<T> {
             return false;
         }
         self.writing[frame.slot] = None;
-        if frame.position_us != self.position_us(now) {
+        if !self.window_open(frame, now) {
             self.stats.late += 1;
             return false;
         }
-        if self.ready.replace(frame).is_some() {
-            self.stats.replaced += 1;
-        }
+        self.ready = Some(frame);
         self.published_us = Some(frame.position_us);
         self.stats.published += 1;
         true
     }
 
     pub fn take(&mut self, now: i64) -> Option<Frame> {
-        if self.borrowed.is_some() || self.ready?.position_us != self.position_us(now) {
+        let frame = self.ready?;
+        if !self.window_open(frame, now) {
+            self.ready = None;
+            self.stats.replaced += 1;
+            return None;
+        }
+        if self.borrowed.is_some() {
             return None;
         }
         if let Some(start) = self.recovering_since.take() {
@@ -308,7 +331,12 @@ impl<T> Session<T> {
     pub fn can_present(&self, frame: Frame, now: i64) -> bool {
         self.borrowed == Some(frame)
             && frame.generation == self.generation
-            && frame.position_us == self.position_us(now)
+            && self.window_open(frame, now)
+    }
+
+    fn window_open(&self, frame: Frame, now: i64) -> bool {
+        let index = self.grid.index(frame.position_us);
+        self.grid.index(self.predicted_us(now)) <= index
     }
 
     /// A viewer may still be reading after detach or snapshot replacement.

@@ -306,7 +306,6 @@ impl Loop {
         let mut ready = None;
         let mut ticket = 0_u64;
         let mut epoch = 0;
-        let mut lead = 0;
         let mut playing = false;
         let mut anchored = false;
         let mut expires = 0;
@@ -322,7 +321,7 @@ impl Loop {
                         return Ok(None);
                     }
                     Err(mpsc::TryRecvError::Empty) => {
-                        let now = self.clock.now() + lead;
+                        let now = self.clock.now();
                         if let Some(frame) = session.take(now) {
                             let (completed, picture) = ready.ok_or("missing completed picture")?;
                             if completed != frame {
@@ -350,9 +349,7 @@ impl Loop {
                                 ready = match gpu.render(&request, move || {
                                     latest.load(Ordering::Acquire) != generation
                                 })? {
-                                    Some(picture)
-                                        if session.finish(frame, self.clock.now() + lead) =>
-                                    {
+                                    Some(picture) if session.finish(frame, self.clock.now()) => {
                                         Some((frame, picture))
                                     }
                                     Some(_) => None,
@@ -365,7 +362,7 @@ impl Loop {
                                 continue;
                             }
                             Step::WakeAt(deadline) => {
-                                let delay = deadline - lead - self.clock.now();
+                                let delay = deadline - self.clock.now();
                                 if delay <= 0 {
                                     continue;
                                 }
@@ -456,11 +453,12 @@ impl Loop {
                     generation = version;
                     epoch = sample.epoch;
                     playing = sample.playing;
-                    lead = if playing {
+                    let lead = if playing {
                         incoming_lead.clamp(0, 50_000)
                     } else {
                         0
                     };
+                    session.set_lead_us(lead);
                     // A stalled or suspended display cannot let the prediction
                     // run arbitrarily far ahead of the last audio observation.
                     expires = sample.observed_us + 500_000;
