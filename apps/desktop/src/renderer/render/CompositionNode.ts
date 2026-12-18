@@ -1,5 +1,6 @@
 import { ROOT_CLOCK, localAt, type CompositionClock } from './compositionClock';
 import { approximateTime } from '../timeMapping';
+import { fadeMul } from "../eval";
 import { layerRateNumber, contentAtUs } from '../layerTiming';
 // One composition INSTANCE's sprites and Pixi Container, drawn at a time
 // on that composition's own clock. The Compositor holds one node for the open
@@ -1629,7 +1630,8 @@ export class CompositionNode {
     clip.sprite.sprite.pivot.set(pivot.pivotX, pivot.pivotY);
     clip.sprite.sprite.position.set(pivot.posX, pivot.posY);
     clip.sprite.sprite.angle = params.rotation_deg;
-    clip.sprite.sprite.alpha = params.opacity;
+    clip.sprite.sprite.alpha = params.opacity
+      * fadeMul(layerLocalUs, layer.t_end_us - layer.t_start_us, params.fade_in_us, params.fade_out_us);
     clip.sprite.sprite.zIndex = z;
   }
 
