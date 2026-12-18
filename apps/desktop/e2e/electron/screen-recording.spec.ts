@@ -6,6 +6,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { launchApp, newProject, invokeCmd, tmpDir } from './helpers/driver'
 import { METER_FLOOR_DB } from '../../src/renderer/panels/useMasterMeterDisplay'
 import { RECORDING_SAMPLE_RATE } from '../../src/shared/screenRecording'
+import enUS from '../../src/renderer/i18n/locales/en-US'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, readdirSync, writeFileSync } from 'node:fs'
@@ -137,7 +138,13 @@ async function startTake(page: Page, source: 'camera' | 'display', microphone: R
   if (source === 'camera') {
     const device = await page.evaluate(async () => (await navigator.mediaDevices.enumerateDevices())
       .find(d => d.kind === 'videoinput')!.label)
-    await dialog.getByRole('radio', { name: device, exact: true }).click()
+    const camera = dialog.getByRole('radio', { name: device, exact: true })
+    // Windows' privacy setting can deny camera access, as it does on CI runners;
+    // the prompt then lists no camera and says so.
+    const denied = dialog.getByText(enUS.screen_recording.camera_denied)
+    await expect(camera.or(denied)).toBeVisible({ timeout: 15_000 })
+    test.skip(await denied.isVisible(), 'camera access is denied in the system settings')
+    await camera.click()
     await expect(system).toHaveCount(0)
   } else {
     // The prompt picks a display first; the switch shows for it. Cameras can
