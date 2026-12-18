@@ -1,8 +1,8 @@
-# The napi crate is the workspace root; members include the portable color,
-# media and engine crates, headless playback, video, offline conversion,
+# The napi crate is the workspace root; members include portable color and
+# media, the engine and host, headless playback, video, offline conversion,
 # `weftcut-d3d`, and the optional `weftcut-native-decode` addon.
 [workspace]
-members = ["eval", "conversion", "decode", "reaper", "d3d", "playback", "video", "color", "media", "engine"]
+members = ["eval", "conversion", "decode", "reaper", "d3d", "playback", "video", "color", "media", "engine", "host", "project"]
 
 [package]
 name = "weftcut"

@@ -68,7 +68,7 @@ and validate all three platforms' Clippy gates before releasing. A floating
 new `async_trait` macro lint failures without any Rust source change.
 
 The Rust workspace under `apps/desktop/native/` includes the root `weftcut` crate,
-`eval`, `conversion`, `color`, `media`, `engine`, `decode`, `d3d`, `playback`, `video` and `reaper`. Run from **`apps/desktop`** — both CI and the commands below
+`eval`, `conversion`, `color`, `media`, `engine`, `host`, `project`, `decode`, `d3d`, `playback`, `video` and `reaper`. Run from **`apps/desktop`** — both CI and the commands below
 resolve `native/Cargo.toml` and `resources/` relative to it, not the repo root.
 The `test-noop` feature stubs the `napi_*` / ThreadsafeFunction symbols a
 standalone `cargo test` can't link:
@@ -78,19 +78,21 @@ cargo test -p weftcut-eval --manifest-path native/Cargo.toml           # eval cr
 cargo test -p weftcut-color --manifest-path native/Cargo.toml          # color math (pure)
 cargo test -p weftcut-playback --manifest-path native/Cargo.toml       # headless session and clock
 cargo test -p weftcut-video --manifest-path native/Cargo.toml          # picture plans and source selection
+cargo test -p weftcut-project --manifest-path native/Cargo.toml        # desktop project adapter and support refusals
 cargo test -p weftcut-media --manifest-path native/Cargo.toml          # FFmpeg decode and seek
-cargo test -p weftcut-engine --manifest-path native/Cargo.toml         # frame producer and output
+cargo test -p weftcut-engine --manifest-path native/Cargo.toml         # frame source seam and output
+cargo test -p weftcut-host --manifest-path native/Cargo.toml           # desktop worker and replay example
 cargo test -p weftcut-conversion --manifest-path native/Cargo.toml     # offline fitting (pure)
 cargo test -p weftcut-reaper --manifest-path native/Cargo.toml         # child reaper
 cargo test --manifest-path native/Cargo.toml --lib --bins --features test-noop # root napi crate + conformance analyzer
-# media and engine tests — need FFMPEG_DIR to build
+# media and host tests — need FFMPEG_DIR to build
 # and the bundled libav*.so on the loader path at run.
 FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
   LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib" \
   cargo test -p weftcut-media --manifest-path native/Cargo.toml
 FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
   LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib" \
-  cargo test -p weftcut-engine --manifest-path native/Cargo.toml
+  cargo test -p weftcut-host --manifest-path native/Cargo.toml
 # decode crate — needs FFMPEG_DIR to build
 # AND the bundled libav*.so on the loader path at run (its cargo-test binary has
 # no RPATH, unlike the .node addon, so LD_LIBRARY_PATH is required — omit it and
@@ -100,9 +102,21 @@ FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
   cargo test --manifest-path native/decode/Cargo.toml --features test-noop
 ```
 
+The engine's `tests/serve.rs` drives the live producer through its public
+event sender, `Governor`, `Sink` and session-report callbacks. It uses an
+in-memory frame source and shares the adapter-dependent ignore rule with the
+engine's pixel tests. On a host with a wgpu adapter, run both suites with:
+
+```bash
+cargo test -p weftcut-engine --manifest-path native/Cargo.toml -- --include-ignored --test-threads=1
+```
+
+Linux CI includes ignored engine and host tests on software Vulkan. The local
+`check-plan` intentionally leaves adapter-dependent tests ignored.
+
 (Windows/macOS swap the `ffmpeg-lgpl/<os>` dir + loader var — DLLs already on
 `PATH` on Windows, `DYLD_FALLBACK_LIBRARY_PATH` on macOS; see `electron-ci.yml`.
-All three systems compile the media and engine crates. Windows adds `-- --show-output`.
+All three systems compile the media, engine and host crates. Windows adds `-- --show-output`.
 macOS also appends `-- --test-threads=1`: VideoToolbox sessions are finite.)
 
 Lint gate — CI runs both on every OS with `-D warnings`, and the baseline is
@@ -158,6 +172,7 @@ export FFMPEG_DIR="$(cygpath -m "$PWD")/resources/ffmpeg-lgpl/win"
 export LIBCLANG_PATH="C:\\Program Files\\LLVM\\bin"
 cargo test -p weftcut-d3d -p weftcut-media --manifest-path native/Cargo.toml
 cargo test -p weftcut-engine --manifest-path native/Cargo.toml -- --include-ignored
+cargo test -p weftcut-host --manifest-path native/Cargo.toml -- --include-ignored
 cargo test --manifest-path native/decode/Cargo.toml --features test-noop
 ```
 

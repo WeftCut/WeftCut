@@ -1,0 +1,4 @@
+disallowed-methods = [
+  { path = "std::env::var", reason = "the host passes configuration" },
+  { path = "std::env::var_os", reason = "the host passes configuration" },
+]

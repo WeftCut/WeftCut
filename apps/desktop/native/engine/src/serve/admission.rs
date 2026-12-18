@@ -1,10 +1,9 @@
 //! Decoder admission for a live timeline. The host owns shared resource
 //! credits. Release follows the join of the displaced FFmpeg owner.
 
-use super::{send, Input, Result};
-use serde_json::json;
+use super::{Governor, Result};
+use crate::video::{Budget, Preparation, Renderer};
 use std::collections::BTreeSet;
-use weftcut_engine::video::{Budget, Preparation, Renderer};
 use weftcut_playback::Request;
 use weftcut_video::{Snapshot, RGBA8_BYTES};
 
@@ -23,15 +22,20 @@ impl Admission {
         self.attempted = None;
     }
 
-    pub fn discontinuity(&mut self) -> Result<()> {
+    pub fn discontinuity(&mut self, governor: &mut impl Governor) -> Result<()> {
         self.attempted = None;
         if self.prepared.take().is_some() {
-            send(json!({"type":"retired","spare":true}))?;
+            governor.spare_retired()?;
         }
         Ok(())
     }
 
-    fn retire(&mut self, gpu: &mut Renderer<'_>, slots: &[usize]) -> Result<()> {
+    fn retire(
+        &mut self,
+        governor: &mut impl Governor,
+        gpu: &mut Renderer<'_>,
+        slots: &[usize],
+    ) -> Result<()> {
         if slots.is_empty() {
             return Ok(());
         }
@@ -39,12 +43,12 @@ impl Admission {
             gpu.retire(slot)?;
             self.held.remove(&slot);
         }
-        send(json!({"type":"retired","slots":slots}))
+        governor.retired(slots)
     }
 
     pub fn foreground(
         &mut self,
-        input: &Input,
+        governor: &mut impl Governor,
         gpu: &mut Renderer<'_>,
         request: &Request<Snapshot>,
     ) -> Result<()> {
@@ -59,14 +63,14 @@ impl Admission {
         if !missing.is_empty() {
             // Reclaim retained cursors before cancelling a cut loan. Only
             // repeat admission after an owner actually gave up capacity.
-            let mut granted = input.capacity(&missing, false)?;
+            let mut granted = governor.capacity(&missing)?;
             if !granted && !inactive.is_empty() {
-                self.retire(gpu, &inactive)?;
-                granted = input.capacity(&missing, false)?;
+                self.retire(governor, gpu, &inactive)?;
+                granted = governor.capacity(&missing)?;
             }
             if !granted && self.prepared.is_some() {
-                self.discontinuity()?;
-                granted = input.capacity(&missing, false)?;
+                self.discontinuity(governor)?;
+                granted = governor.capacity(&missing)?;
             }
             if !granted {
                 return Err("foreground decoder denied".into());
@@ -83,7 +87,7 @@ impl Admission {
                     })
             })
             .collect();
-        self.retire(gpu, &cold)?;
+        self.retire(governor, gpu, &cold)?;
         if let Some(job) = self.prepared.as_mut() {
             let cut = &clips[job.index()];
             if cut.interval.contains(&at) {
@@ -92,7 +96,7 @@ impl Admission {
                 let _ = gpu.promote(request, job);
             }
             if job.retired() || at >= cut.interval.end {
-                self.discontinuity()?;
+                self.discontinuity(governor)?;
             }
         }
         Ok(())
@@ -100,7 +104,7 @@ impl Admission {
 
     pub fn prepare(
         &mut self,
-        input: &Input,
+        governor: &mut impl Governor,
         gpu: &Renderer<'_>,
         snapshot: &Snapshot,
         at: i64,
@@ -116,7 +120,7 @@ impl Admission {
         }
         self.attempted = Some(index);
         let slot = snapshot.clips()[index].slot;
-        if !input.capacity(&[slot], true)? {
+        if !governor.spare(slot)? {
             return Ok(());
         }
         let (w, h) = snapshot.demand().decoder_sizes[slot];
@@ -129,7 +133,7 @@ impl Admission {
         };
         self.prepared = gpu.prepare_cut(index, grant).unwrap_or(None);
         if self.prepared.is_none() {
-            send(json!({"type":"retired","spare":true}))?
+            governor.spare_retired()?
         }
         Ok(())
     }

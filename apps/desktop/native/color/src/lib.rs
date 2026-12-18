@@ -201,11 +201,19 @@ impl Conversion {
     /// `matrix` and `primaries` are the renderer's decision for this source
     /// (`planeConversion`), not its tags.
     pub fn parse(matrix: &str, full_range: bool, primaries: &str) -> Result<Conversion, String> {
-        Ok(Conversion {
-            coef: inverse_coef(Matrix::parse(matrix)?.coef()),
+        Ok(Self::new(
+            Matrix::parse(matrix)?,
+            full_range,
+            Primaries::parse(primaries)?,
+        ))
+    }
+
+    pub fn new(matrix: Matrix, full_range: bool, primaries: Primaries) -> Conversion {
+        Conversion {
+            coef: inverse_coef(matrix.coef()),
             norm: norm_consts(full_range),
-            gamut: primaries_to_bt709(Primaries::parse(primaries)?),
-        })
+            gamut: primaries_to_bt709(primaries),
+        }
     }
 
     /// The constants `HLSL` reads, as `#define`s: per-session, so the

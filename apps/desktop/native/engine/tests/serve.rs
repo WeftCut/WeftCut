@@ -1,0 +1,679 @@
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Condvar, Mutex,
+    },
+    thread,
+    time::Duration,
+};
+use weftcut_color::{Alpha, ColorDesc, Encoding, Matrix, Primaries, Transfer};
+use weftcut_engine::{
+    serve::{self, Event, EventSender, Governor, Plan, SessionEvent, SessionReports, Sink},
+    video::{
+        Backend, FrameData, FrameSource, FrameSourceDesc, FrameSourceFactory, FrameTransport,
+        OpenedFrameSource, Picture, Renderer, SourceFrame, SourceResult,
+    },
+};
+use weftcut_playback::Observation;
+use weftcut_video::{description::SceneDescription, FrameDesc, PlaneLayout, Source};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Record {
+    Plan(Vec<usize>),
+    Capacity(Vec<usize>, bool, bool),
+    Retired(Vec<usize>, bool),
+    Picture(u64, u64, i64),
+    Report(SessionEvent),
+}
+
+#[derive(Default)]
+struct Log {
+    records: Mutex<Vec<Record>>,
+    changed: Condvar,
+}
+
+impl Log {
+    fn push(&self, record: Record) {
+        self.records.lock().unwrap().push(record);
+        self.changed.notify_all();
+    }
+
+    fn snapshot(&self) -> Vec<Record> {
+        self.records.lock().unwrap().clone()
+    }
+
+    fn wait_for(&self, predicate: impl Fn(&[Record]) -> bool) {
+        let mut records = self.records.lock().unwrap();
+        while !predicate(&records) {
+            let (next, timeout) = self
+                .changed
+                .wait_timeout(records, Duration::from_secs(20))
+                .unwrap();
+            records = next;
+            assert!(
+                !timeout.timed_out(),
+                "producer did not reach the requested event: {records:?}"
+            );
+        }
+    }
+}
+
+struct TestGovernor {
+    log: Arc<Log>,
+    events: Arc<Mutex<Option<EventSender>>>,
+    deny_after: Option<usize>,
+    foreground_calls: usize,
+}
+
+impl Governor for TestGovernor {
+    fn plan(&mut self, plan: &Plan) -> serve::Result<()> {
+        self.log.push(Record::Plan(plan.retained.clone()));
+        self.events
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .send(Event::Grant { workers: 2 })
+    }
+
+    fn capacity(&mut self, slots: &[usize]) -> serve::Result<bool> {
+        self.foreground_calls += 1;
+        let granted = self
+            .deny_after
+            .is_none_or(|after| self.foreground_calls < after);
+        self.log
+            .push(Record::Capacity(slots.to_vec(), false, granted));
+        Ok(granted)
+    }
+
+    fn spare(&mut self, slot: usize) -> serve::Result<bool> {
+        self.log.push(Record::Capacity(vec![slot], true, true));
+        Ok(true)
+    }
+
+    fn retired(&mut self, slots: &[usize]) -> serve::Result<()> {
+        self.log.push(Record::Retired(slots.to_vec(), false));
+        Ok(())
+    }
+
+    fn spare_retired(&mut self) -> serve::Result<()> {
+        self.log.push(Record::Retired(Vec::new(), true));
+        Ok(())
+    }
+}
+
+struct TestSink(Arc<Log>);
+
+impl Sink for TestSink {
+    fn opened(&mut self, _renderer: &Renderer<'_>) -> serve::Result<()> {
+        Ok(())
+    }
+
+    fn picture(&mut self, picture: &Picture<'_>, epoch: u64, ticket: u64) -> serve::Result<()> {
+        self.0
+            .push(Record::Picture(epoch, ticket, picture.position_us));
+        Ok(())
+    }
+}
+
+struct TestReports(Arc<Log>);
+
+impl SessionReports for TestReports {
+    fn report(&mut self, event: SessionEvent) -> serve::Result<()> {
+        self.0.push(Record::Report(event));
+        Ok(())
+    }
+}
+
+struct Block {
+    entered: mpsc::SyncSender<()>,
+    resume: AtomicBool,
+    seen_cancel: mpsc::SyncSender<bool>,
+}
+
+struct MemoryFactory {
+    planes: Arc<Vec<u8>>,
+    frame: FrameDesc,
+    block: Option<Arc<Block>>,
+}
+
+struct MemorySource {
+    planes: Arc<Vec<u8>>,
+    block: Option<Arc<Block>>,
+    first: Arc<AtomicBool>,
+}
+
+impl FrameSourceFactory for MemoryFactory {
+    fn transport(&self) -> FrameTransport {
+        FrameTransport::Planes
+    }
+
+    fn open(&self, _source: &Source) -> SourceResult<OpenedFrameSource> {
+        Ok(OpenedFrameSource {
+            source: Box::new(MemorySource {
+                planes: self.planes.clone(),
+                block: self.block.clone(),
+                first: Arc::new(AtomicBool::new(true)),
+            }),
+            description: FrameSourceDesc::Planes(self.frame),
+        })
+    }
+}
+
+impl FrameSource for MemorySource {
+    fn frame_at_or_before(
+        &mut self,
+        source_us: i64,
+        cancelled: &dyn Fn() -> bool,
+    ) -> SourceResult<Option<SourceFrame>> {
+        if let Some(block) = &self.block {
+            if self.first.swap(false, Ordering::AcqRel) {
+                let _ = block.entered.send(());
+                loop {
+                    if cancelled() {
+                        let _ = block.seen_cancel.send(true);
+                        return Ok(None);
+                    }
+                    if block.resume.load(Ordering::Acquire) {
+                        let was_cancelled = cancelled();
+                        let _ = block.seen_cancel.send(was_cancelled);
+                        if was_cancelled {
+                            return Ok(None);
+                        }
+                        break;
+                    }
+                    thread::yield_now();
+                }
+            }
+        }
+        if cancelled() {
+            return Ok(None);
+        }
+        Ok(Some(SourceFrame {
+            pts_us: source_us,
+            data: FrameData::Planes(self.planes.clone()),
+        }))
+    }
+}
+
+fn factory(block: Option<Arc<Block>>) -> Arc<MemoryFactory> {
+    let width = 320;
+    let height = 240;
+    Arc::new(MemoryFactory {
+        planes: Arc::new(
+            std::iter::repeat_n(96, width * height)
+                .chain(std::iter::repeat_n([128, 128], width * height / 4).flatten())
+                .collect(),
+        ),
+        frame: FrameDesc {
+            size: (width as u32, height as u32),
+            layout: PlaneLayout::Nv12,
+            color: ColorDesc {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::Bt1886,
+                encoding: Encoding::YCbCr(Matrix::Bt709),
+                full_range: false,
+                bits: Some(8),
+                alpha: Alpha::Opaque,
+            },
+        },
+        block,
+    })
+}
+
+fn project() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap()
+}
+
+fn description(project: &serde_json::Value) -> SceneDescription {
+    weftcut_project::describe(project, |id| Ok(PathBuf::from(id))).unwrap()
+}
+
+fn two_cut(start_us: u64) -> serde_json::Value {
+    let mut project = project();
+    let root = &mut project["compositions"]["timeline"]["tracks"][0]["layers"];
+    let mut second = root[0].clone();
+    second["id"] = "middle".into();
+    second["t_start_us"] = start_us.into();
+    second["t_end_us"] = 1_000_000.into();
+    second["params"]["media"] = "middle".into();
+    second["params"]["src_out_us"] = (1_000_000 - start_us).into();
+    root.as_array_mut().unwrap().push(second);
+    project["media_pool"]["middle"] = project["media_pool"]["bars"].clone();
+    weftcut_video::Snapshot::new(&description(&project)).unwrap();
+    project
+}
+
+fn future_cut(at_us: u64) -> serde_json::Value {
+    let mut project = two_cut(at_us);
+    let root = &mut project["compositions"]["timeline"]["tracks"][0]["layers"];
+    root[0]["t_end_us"] = at_us.into();
+    root[0]["params"]["src_out_us"] = at_us.into();
+    root[1]["t_start_us"] = at_us.into();
+    project
+}
+
+struct Running {
+    events: EventSender,
+    grant_sender: Arc<Mutex<Option<EventSender>>>,
+    clock: serve::Clock,
+    join: thread::JoinHandle<std::result::Result<(), String>>,
+    log: Arc<Log>,
+}
+
+fn start(factory: Arc<MemoryFactory>, deny_after: Option<usize>) -> Running {
+    let log = Arc::new(Log::default());
+    let (events, clock, mut loop_value) = serve::new().unwrap();
+    let grant_sender = Arc::new(Mutex::new(Some(events.clone())));
+    let governor = TestGovernor {
+        log: log.clone(),
+        events: grant_sender.clone(),
+        deny_after,
+        foreground_calls: 0,
+    };
+    let sink = TestSink(log.clone());
+    let reports = TestReports(log.clone());
+    let backend = Backend::new(factory, false);
+    let join = thread::spawn(move || {
+        let mut governor = governor;
+        let mut sink = sink;
+        let mut reports = reports;
+        loop_value
+            .run(backend, &mut governor, &mut sink, &mut reports)
+            .map_err(|error| error.to_string())
+    });
+    Running {
+        events,
+        grant_sender,
+        clock,
+        join,
+        log,
+    }
+}
+
+fn stage(events: &EventSender, scene: &serde_json::Value) {
+    events
+        .send(Event::Stage(Some(serve::Stage {
+            description: description(scene),
+            workers: 2,
+        })))
+        .unwrap();
+}
+
+fn observe(events: &EventSender, clock: &serve::Clock, epoch: u64, audible_us: i64, playing: bool) {
+    events
+        .send(Event::Observation {
+            sample: Observation {
+                epoch,
+                observed_us: clock.now(),
+                audible_us,
+                playing,
+            },
+            lead: 0,
+        })
+        .unwrap();
+}
+
+fn picture_records(log: &Log) -> Vec<(u64, u64, i64)> {
+    log.snapshot()
+        .into_iter()
+        .filter_map(|record| match record {
+            Record::Picture(epoch, ticket, position) => Some((epoch, ticket, position)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn park(running: Running) {
+    let _ = running.events.send(Event::Park);
+    running.grant_sender.lock().unwrap().take();
+    drop(running.events);
+    running.join.join().unwrap().unwrap();
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_paused_observation_publishes_once_until_release_and_clock_advance() {
+    let running = start(factory(None), None);
+    stage(&running.events, &project());
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    observe(&running.events, &running.clock, 1, 0, false);
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .any(|r| matches!(r, Record::Picture(1, _, 0)))
+    });
+    let first = picture_records(&running.log)[0];
+    running.events.send(Event::Release(first.1)).unwrap();
+    observe(&running.events, &running.clock, 2, 33_333, false);
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .any(|r| matches!(r, Record::Picture(2, _, 33_333)))
+    });
+    assert_eq!(picture_records(&running.log).len(), 2);
+    park(running);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_new_epoch_interrupts_an_in_flight_decode_before_any_old_picture_is_presented() {
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (seen_tx, seen_rx) = mpsc::sync_channel(1);
+    let block = Arc::new(Block {
+        entered: entered_tx,
+        resume: AtomicBool::new(false),
+        seen_cancel: seen_tx,
+    });
+    let running = start(factory(Some(block.clone())), None);
+    stage(&running.events, &project());
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    observe(&running.events, &running.clock, 1, 0, false);
+    entered_rx.recv_timeout(Duration::from_secs(20)).unwrap();
+    observe(&running.events, &running.clock, 2, 333_333, false);
+    block.resume.store(true, Ordering::Release);
+    assert!(seen_rx.recv_timeout(Duration::from_secs(20)).unwrap());
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .any(|r| matches!(r, Record::Picture(2, _, 333_333)))
+    });
+    assert!(picture_records(&running.log)
+        .iter()
+        .all(|(epoch, _, _)| *epoch != 1));
+    park(running);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_same_epoch_observation_does_not_interrupt_an_in_flight_decode() {
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (seen_tx, seen_rx) = mpsc::sync_channel(1);
+    let block = Arc::new(Block {
+        entered: entered_tx,
+        resume: AtomicBool::new(false),
+        seen_cancel: seen_tx,
+    });
+    let running = start(factory(Some(block.clone())), None);
+    stage(&running.events, &project());
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    observe(&running.events, &running.clock, 1, 0, false);
+    entered_rx.recv_timeout(Duration::from_secs(20)).unwrap();
+    running
+        .events
+        .send(Event::Observation {
+            sample: Observation {
+                epoch: 1,
+                observed_us: running.clock.now(),
+                audible_us: 0,
+                playing: false,
+            },
+            lead: 0,
+        })
+        .unwrap();
+    block.resume.store(true, Ordering::Release);
+    assert!(!seen_rx.recv_timeout(Duration::from_secs(20)).unwrap());
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .any(|r| matches!(r, Record::Picture(1, _, 0)))
+    });
+    park(running);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn denied_foreground_capacity_retires_inactive_slots_before_retrying() {
+    let running = start(factory(None), Some(1));
+    let scene = two_cut(250_000);
+    stage(&running.events, &scene);
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    observe(&running.events, &running.clock, 1, 0, false);
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .any(|r| matches!(r, Record::Picture(1, _, 0)))
+    });
+    let first = picture_records(&running.log)[0];
+    running.events.send(Event::Release(first.1)).unwrap();
+    observe(&running.events, &running.clock, 2, 600_000, false);
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .filter(|r| matches!(r, Record::Capacity(_, false, false)))
+            .count()
+            == 2
+    });
+    let result = running.join.join().unwrap();
+    assert_eq!(result.unwrap_err().to_string(), "foreground decoder denied");
+    let records = running.log.snapshot();
+    let denied: Vec<_> = records
+        .iter()
+        .enumerate()
+        .filter_map(|(index, record)| match record {
+            Record::Capacity(slots, false, granted) if !granted => Some((index, slots.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(denied.len(), 2);
+    let retired = records
+        .iter()
+        .position(|r| matches!(r, Record::Retired(slots, false) if !slots.is_empty()))
+        .unwrap();
+    assert!(denied[0].0 < retired && retired < denied[1].0);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn revision_retains_slots_and_refusal_waits_for_a_new_observation() {
+    let running = start(factory(None), None);
+    let initial = project();
+    stage(&running.events, &initial);
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    observe(&running.events, &running.clock, 1, 0, false);
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .any(|r| matches!(r, Record::Picture(1, _, 0)))
+    });
+    let first = picture_records(&running.log)[0];
+    running.events.send(Event::Release(first.1)).unwrap();
+    let mut revised = initial.clone();
+    revised["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"]["opacity"]["value"] =
+        0.5.into();
+    stage(&running.events, &revised);
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .filter(|r| **r == Record::Report(SessionEvent::Ready))
+            .count()
+            == 2
+    });
+    let plans: Vec<_> = running
+        .log
+        .snapshot()
+        .into_iter()
+        .filter_map(|record| match record {
+            Record::Plan(slots) => Some(slots),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(plans.len(), 2);
+    assert!(!plans[1].is_empty());
+    observe(&running.events, &running.clock, 2, 33_333, false);
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .any(|r| matches!(r, Record::Picture(2, _, 33_333)))
+    });
+    let second = picture_records(&running.log)[1];
+    running.events.send(Event::Release(second.1)).unwrap();
+    running.events.send(Event::Stage(None)).unwrap();
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Unsupported(None))));
+    observe(&running.events, &running.clock, 3, 66_667, false);
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .any(|r| matches!(r, Record::Picture(3, _, 66_667)))
+    });
+    let records = running.log.snapshot();
+    let refused = records
+        .iter()
+        .position(|r| *r == Record::Report(SessionEvent::Unsupported(None)))
+        .unwrap();
+    let next_picture = records
+        .iter()
+        .position(|r| matches!(r, Record::Picture(3, _, _)))
+        .unwrap();
+    assert!(refused < next_picture);
+    park(running);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn park_returns_the_spare_before_reporting_and_a_later_stage_keeps_the_engine_alive() {
+    let running = start(factory(None), None);
+    let scene = future_cut(400_000);
+    stage(&running.events, &scene);
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    // The spare is asked for when a picture lands within the look-ahead of the
+    // cut. How late the first picture of a playing epoch is depends on the
+    // machine, so seek again until one lands there.
+    let mut epoch = 0;
+    loop {
+        epoch += 1;
+        assert!(epoch < 20, "no picture landed just before the cut");
+        observe(&running.events, &running.clock, epoch, 200_000, true);
+        running.log.wait_for(|records| {
+            records
+                .iter()
+                .any(|r| matches!(r, Record::Picture(e, _, _) if *e == epoch))
+        });
+        let (_, ticket, position) = *picture_records(&running.log)
+            .iter()
+            .find(|(e, _, _)| *e == epoch)
+            .unwrap();
+        if (150_000..400_000).contains(&position) {
+            break;
+        }
+        running.events.send(Event::Release(ticket)).unwrap();
+    }
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .any(|r| matches!(r, Record::Capacity(_, true, true)))
+    });
+    running.events.send(Event::Park).unwrap();
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Parked)));
+    let records = running.log.snapshot();
+    let retired = records
+        .iter()
+        .rposition(|r| matches!(r, Record::Retired(_, true)))
+        .unwrap();
+    let parked = records
+        .iter()
+        .rposition(|r| *r == Record::Report(SessionEvent::Parked))
+        .unwrap();
+    assert!(retired < parked);
+    let upcoming = weftcut_video::Snapshot::new(&description(&scene))
+        .unwrap()
+        .clips()[1]
+        .slot;
+    assert!(records.contains(&Record::Capacity(vec![upcoming], true, true)));
+    stage(&running.events, &scene);
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .filter(|r| **r == Record::Report(SessionEvent::Ready))
+            .count()
+            == 2
+    });
+    observe(&running.events, &running.clock, epoch + 1, 0, false);
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .any(|r| matches!(r, Record::Picture(e, _, 0) if *e == epoch + 1))
+    });
+    park(running);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_playing_observation_uses_its_sampling_time_when_it_arrives_late() {
+    let running = start(factory(None), None);
+    stage(&running.events, &project());
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    let frame_us = 33_333;
+    let age = 6 * frame_us;
+    assert!(age < 500_000);
+    while running.clock.now() < age {
+        thread::yield_now();
+    }
+    let audible_us = 0;
+    let observed_us = running.clock.now() - age;
+    running
+        .events
+        .send(Event::Observation {
+            sample: Observation {
+                epoch: 1,
+                observed_us,
+                audible_us,
+                playing: true,
+            },
+            lead: 0,
+        })
+        .unwrap();
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .any(|r| matches!(r, Record::Picture(1, _, _)))
+    });
+    let position = picture_records(&running.log)[0].2;
+    assert!(position >= audible_us + age - frame_us);
+    park(running);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn faults_are_ignored_while_parked_and_end_a_serving_session() {
+    let running = start(factory(None), None);
+    running
+        .events
+        .send(Event::Fault("parked fault".into()))
+        .unwrap();
+    stage(&running.events, &project());
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    observe(&running.events, &running.clock, 1, 0, false);
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .any(|r| matches!(r, Record::Picture(1, _, 0)))
+    });
+    running
+        .events
+        .send(Event::Fault("serving fault".into()))
+        .unwrap();
+    let error = running.join.join().unwrap().unwrap_err();
+    assert_eq!(error.to_string(), "serving fault");
+}

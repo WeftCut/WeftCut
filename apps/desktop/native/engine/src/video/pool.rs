@@ -1,37 +1,13 @@
-use super::{copy::CopyDecoder, Backend, Cancel, Result};
+use super::{Backend, Cancel, FrameSource, FrameSourceDesc, Result, SourceFrame};
 use std::collections::HashMap;
 use std::sync::mpsc;
-use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use weftcut_media::software::SwFrame;
-use weftcut_video::Clip;
+use weftcut_video::{Clip, FrameDesc};
 
 type Reply<T> = std::result::Result<T, String>;
 type Work = Box<dyn FnOnce(&mut HashMap<usize, Decoder>) + Send>;
 
-pub(super) struct Decoded {
-    pub pts: i64,
-    /// None when the decoder wrote a texture both sides hold.
-    pub planes: Option<Arc<SwFrame>>,
-}
-
-enum Decoder {
-    Copy(Box<CopyDecoder>),
-    #[cfg(windows)]
-    Shared(Box<super::shared::SharedDecoder>),
-}
-
-impl Decoder {
-    fn advance(&mut self, us: i64, cancelled: Cancel) -> Result<Option<Decoded>> {
-        match self {
-            Self::Copy(decoder) => decoder.advance(us, cancelled),
-            #[cfg(windows)]
-            Self::Shared(decoder) => Ok(decoder
-                .advance(us, cancelled)?
-                .map(|pts| Decoded { pts, planes: None })),
-        }
-    }
-}
+type Decoder = Box<dyn FrameSource>;
 
 struct Lane {
     tx: Option<mpsc::SyncSender<Work>>,
@@ -71,20 +47,21 @@ pub(super) struct Pool {
 }
 
 pub(super) enum Surface {
-    Copy,
+    Planes(FrameDesc),
     #[cfg(windows)]
     Shared {
         handle: std::os::windows::io::OwnedHandle,
         luid: String,
+        size: (u32, u32),
     },
 }
 
 pub(super) type Opening = mpsc::Receiver<Reply<Surface>>;
 
-pub(super) struct Pending(mpsc::Receiver<Reply<Option<Decoded>>>);
+pub(super) struct Pending(mpsc::Receiver<Reply<Option<SourceFrame>>>);
 
 impl Pending {
-    pub fn finish(self) -> Result<Option<Decoded>> {
+    pub fn finish(self) -> Result<Option<SourceFrame>> {
         self.0.recv()?.map_err(Into::into)
     }
 }
@@ -147,20 +124,43 @@ impl Pool {
             if prepare.as_ref().is_some_and(|(_, cancel)| cancel()) {
                 return Err("preparation cancelled".into());
             }
-            let (mut decoder, surface) = match backend {
-                Backend::Copy(accel) => (
-                    Decoder::Copy(Box::new(CopyDecoder::open(&source, accel)?)),
-                    Surface::Copy,
-                ),
+            let opened = backend
+                .factory
+                .open(&source)
+                .map_err(|err| err.to_string())?;
+            let mut decoder = opened.source;
+            let size = match &opened.description {
+                FrameSourceDesc::Planes(desc) => desc.size,
                 #[cfg(windows)]
-                Backend::Shared => {
-                    let (decoder, surface) = super::shared::SharedDecoder::open(&source)?;
-                    (Decoder::Shared(Box::new(decoder)), surface)
+                FrameSourceDesc::SharedTexture { size, .. } => *size,
+            };
+            if size != (source.width, source.height) {
+                return Err("decoder size differs from admission".into());
+            }
+            let surface = match (backend.transport, opened.description) {
+                (super::FrameTransport::Planes, FrameSourceDesc::Planes(desc)) => {
+                    Surface::Planes(desc)
                 }
+                #[cfg(windows)]
+                (
+                    super::FrameTransport::SharedTexture,
+                    FrameSourceDesc::SharedTexture {
+                        size,
+                        handle,
+                        adapter_luid,
+                    },
+                ) => Surface::Shared {
+                    handle,
+                    luid: adapter_luid,
+                    size,
+                },
+                #[cfg(windows)]
+                _ => return Err("frame source transport changed after admission".into()),
             };
             if let Some((us, cancel)) = prepare {
                 decoder
-                    .advance(us, cancel)?
+                    .frame_at_or_before(us, &*cancel)
+                    .map_err(|err| err.to_string())?
                     .ok_or("preparation cancelled")?;
             }
             decoders.insert(slot, decoder);
@@ -187,10 +187,12 @@ impl Pool {
 
     pub fn request(&self, slot: usize, us: i64, cancel: Cancel) -> Result<Pending> {
         self.dispatch(slot % self.width(), move |decoders| {
-            decoders
+            let frame = decoders
                 .get_mut(&slot)
                 .ok_or("missing decoder")?
-                .advance(us, cancel)
+                .frame_at_or_before(us, &*cancel)
+                .map_err(|err| err.to_string())?;
+            Ok(frame)
         })
         .map(Pending)
     }

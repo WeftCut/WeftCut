@@ -115,6 +115,21 @@ pub enum DecodeAccel {
     VideoToolbox,
 }
 
+pub fn parse_decode_accel(name: Option<&str>) -> Result<DecodeAccel, String> {
+    match name {
+        None | Some("software") => Ok(DecodeAccel::Software),
+        #[cfg(target_os = "linux")]
+        Some("nvdec") => Ok(DecodeAccel::Nvdec),
+        #[cfg(target_os = "linux")]
+        Some(device) if device.starts_with("/dev/dri/renderD") => Ok(DecodeAccel::Vaapi {
+            device: device.into(),
+        }),
+        #[cfg(target_os = "macos")]
+        Some("videotoolbox") => Ok(DecodeAccel::VideoToolbox),
+        _ => Err("unsupported video decoder".into()),
+    }
+}
+
 impl DecodeAccel {
     /// The libavutil hw device type, or `None` for software.
     fn hw_device_type(&self) -> Option<ffs::AVHWDeviceType> {
@@ -346,17 +361,21 @@ impl PlaneColor {
     /// fails the open: the renderer never sends one, and a guess would be read
     /// back as something else.
     pub fn parse(matrix: &str, full_range: bool) -> Result<PlaneColor, String> {
-        let sws_colorspace = match Matrix::parse(matrix)
-            .map_err(|_| format!("decoded planes cannot carry matrix {matrix:?}"))?
-        {
+        Matrix::parse(matrix)
+            .map(|matrix| PlaneColor::new(matrix, full_range))
+            .map_err(|_| format!("decoded planes cannot carry matrix {matrix:?}"))
+    }
+
+    pub fn new(matrix: Matrix, full_range: bool) -> PlaneColor {
+        let sws_colorspace = match matrix {
             Matrix::Bt709 => ffs::SWS_CS_ITU709,
             Matrix::Smpte170m | Matrix::Bt470bg => ffs::SWS_CS_ITU601,
             Matrix::Bt2020Ncl => ffs::SWS_CS_BT2020,
         };
-        Ok(PlaneColor {
+        PlaneColor {
             sws_colorspace,
             full_range,
-        })
+        }
     }
 }
 

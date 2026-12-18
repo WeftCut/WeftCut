@@ -8,9 +8,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sync::Arc,
         time::Instant,
     };
-    use weftcut_engine::video::{Backend, Budget, OutputFormat, Renderer};
+    use weftcut_engine::video::{Budget, OutputFormat, Renderer};
+    use weftcut_host::{configured_backend, plan_project};
     use weftcut_playback::Session;
-    use weftcut_video::Snapshot;
 
     if std::env::args().nth(1).as_deref() == Some("--viewer") {
         return viewer::run();
@@ -22,14 +22,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         output.flush()
     };
     let packet: Value = serde_json::from_str(&input.next().ok_or("missing snapshot")??)?;
-    let snapshot = match Snapshot::from_project(&packet["project"], |id| {
+    let snapshot = match plan_project(&packet["project"], |id| {
         packet["paths"][id]
             .as_str()
             .map(Into::into)
             .ok_or_else(|| "unresolved media".into())
     }) {
         Ok(s) => Arc::new(s),
-        Err(_) => return Ok(send(json!({"type":"unsupported"}))?),
+        Err(error) => {
+            eprintln!("[native-video] unsupported project: {error}");
+            return Ok(send(json!({"type":"unsupported"}))?);
+        }
     };
     drop(packet);
     let (width, height) = snapshot.size();
@@ -52,7 +55,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         snapshot,
         &mut budget,
         None,
-        Backend::configured()?,
+        configured_backend()?,
         OutputFormat::Rgba8,
     )?;
     send(json!({"type":"ready"}))?;

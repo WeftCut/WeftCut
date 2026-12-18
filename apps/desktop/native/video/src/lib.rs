@@ -5,7 +5,8 @@ use std::{ops::Range, path::PathBuf};
 use weftcut_playback::Grid;
 
 mod animation;
-mod project;
+pub mod description;
+mod plan;
 mod scene;
 mod schedule;
 mod timing;
@@ -38,8 +39,8 @@ pub struct Source {
     pub version: Option<String>,
     pub width: u32,
     pub height: u32,
-    pub matrix: String,
-    pub primaries: String,
+    pub matrix: weftcut_color::Matrix,
+    pub primaries: weftcut_color::Primaries,
     pub full_range: bool,
 }
 

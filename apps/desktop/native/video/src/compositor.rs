@@ -476,6 +476,14 @@ impl Compositor {
         Ok(())
     }
 
+    pub fn size(&self) -> (u32, u32) {
+        (self.working.width(), self.working.height())
+    }
+
+    pub fn output(&self) -> OutputFormat {
+        self.gpu.output()
+    }
+
     pub fn texture(&self) -> &Texture {
         self.out.as_ref().unwrap_or(&self.working)
     }

@@ -2,13 +2,44 @@ use serde_json::{json, Value};
 use std::{
     path::Path,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
         Arc,
     },
 };
-use weftcut_engine::video::{Backend, Budget, DecodeAccel, OutputFormat, Renderer};
-use weftcut_playback::{Session, Step};
-use weftcut_video::Snapshot;
+use weftcut_engine::video::{
+    Backend, Budget, FrameSourceFactory, FrameTransport, OpenedFrameSource, OutputFormat, Renderer,
+    SourceResult,
+};
+use weftcut_playback::Session;
+use weftcut_video::{Snapshot, Source};
+
+struct NoSourceFactory;
+
+impl FrameSourceFactory for NoSourceFactory {
+    fn transport(&self) -> FrameTransport {
+        FrameTransport::Planes
+    }
+
+    fn open(&self, _source: &Source) -> SourceResult<OpenedFrameSource> {
+        Err("the picture has no decoder inputs".into())
+    }
+}
+
+#[allow(clippy::disallowed_methods)]
+fn backend() -> Backend {
+    Backend::new(
+        Arc::new(NoSourceFactory),
+        std::env::var("WEFTCUT_REQUIRE_HW").is_ok_and(|value| value == "1"),
+    )
+}
+
+fn plan(
+    project: &Value,
+    resolve: impl FnMut(&str) -> std::result::Result<std::path::PathBuf, String>,
+) -> Snapshot {
+    let description = weftcut_project::describe(project, resolve).unwrap();
+    Snapshot::new(&description).unwrap()
+}
 
 fn snapshot() -> Arc<Snapshot> {
     let mut project: Value =
@@ -37,16 +68,13 @@ fn snapshot() -> Arc<Snapshot> {
     tracks.push(json!({"enabled":true,"layers":[overlay]}));
     project["media_pool"]["other"] = project["media_pool"]["bars"].clone();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media");
-    Arc::new(
-        Snapshot::from_project(&project, |id| {
-            Ok(dir.join(if id == "bars" { "tiny.mp4" } else { "tiny.mkv" }))
-        })
-        .unwrap(),
-    )
+    Arc::new(plan(&project, |id| {
+        Ok(dir.join(if id == "bars" { "tiny.mp4" } else { "tiny.mkv" }))
+    }))
 }
 
 fn grant(s: &Snapshot) -> Budget {
-    let backend = Backend::Copy(DecodeAccel::Software);
+    let backend = backend();
     Budget::quote(s, &backend, s.demand().decoder_sizes.len()).unwrap()
 }
 
@@ -54,7 +82,7 @@ fn open<'a>(
     s: &Arc<Snapshot>,
     budget: &'a mut Budget,
 ) -> Result<Renderer<'a>, Box<dyn std::error::Error>> {
-    let backend = Backend::Copy(DecodeAccel::Software);
+    let backend = backend();
     Renderer::open(s.clone(), budget, None, backend, OutputFormat::Rgba8)
 }
 
@@ -80,183 +108,6 @@ fn reducing_any_grant_below_demand_refuses_the_arrangement() {
     }
 }
 
-#[cfg(windows)]
-#[test]
-fn shared_playback_paints_in_track_order_and_reuses_only_matching_pictures() {
-    exercise(Backend::Shared);
-}
-
-#[test]
-#[ignore = "requires a wgpu adapter"]
-fn copy_playback_paints_in_track_order_and_reuses_only_matching_pictures() {
-    exercise(Backend::Copy(DecodeAccel::Software));
-    if std::env::var_os("WEFTCUT_VIDEO_DECODER").is_some() {
-        exercise(Backend::configured().unwrap());
-    }
-}
-
-fn exercise(backend: Backend) {
-    let s = snapshot();
-    let mut budget = grant(&s);
-    let mut session = Session::new(s.clone(), s.grid());
-    let mut producer = match Renderer::open(
-        s.clone(),
-        &mut budget,
-        None,
-        backend.clone(),
-        OutputFormat::Rgba8,
-    ) {
-        Ok(p) => p,
-        #[cfg(windows)]
-        Err(e) if matches!(backend, Backend::Shared) => {
-            weftcut_d3d::test_support::skip_without_hardware(&format!("D3D11VA and DX12 ({e})"));
-            return;
-        }
-        Err(e) => panic!("{e}"),
-    };
-    session.attach(0);
-    let Step::Render { frame, request } = session.poll(0) else {
-        panic!()
-    };
-    let picture = producer.render(&request, || false).unwrap().unwrap();
-    assert!(session.finish(frame, 0));
-    assert_eq!(session.take(0), Some(frame));
-    assert_eq!(picture.position_us, frame.position_us());
-    let texture = picture.texture();
-    assert_eq!((texture.width(), texture.height()), s.size());
-    let first = picture.read_rgba().unwrap();
-    assert!(first.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
-    assert!(first.as_chunks::<4>().0.iter().any(|p| p[0] != p[1]));
-    assert!(session.release(frame));
-
-    // The composition rounds its grid while normalized stream PTS truncate.
-    let fractional = producer
-        .render(&session.inspect(66_667), || false)
-        .unwrap()
-        .unwrap();
-    assert_eq!(fractional.position_us, 66_667);
-    assert_eq!(fractional.selections[0].pts_us, 2 * 1_000_000 / 30);
-
-    // Cancel on the owner after the decoder has started, before import.
-    let owner = std::thread::current().id();
-    let started = AtomicBool::new(false);
-    let next = session.inspect(100_000);
-    assert!(producer
-        .render(&next, move || {
-            if std::thread::current().id() != owner {
-                started.store(true, Ordering::Release);
-                return false;
-            }
-            started.load(Ordering::Acquire)
-        })
-        .unwrap()
-        .is_none());
-    let second = producer.render(&next, || false).unwrap().unwrap();
-    assert_eq!(second.selections[0].pts_us, 100_000);
-    let pixels = second.read_rgba().unwrap();
-    assert!(pixels != first);
-
-    let overlay = producer
-        .render(&session.inspect(200_000), || false)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        overlay
-            .selections
-            .iter()
-            .map(|s| (s.id, s.pts_us))
-            .collect::<Vec<_>>(),
-        [("base", 200_000), ("overlay", 0)]
-    );
-    assert!(overlay.read_rgba().unwrap() == first);
-    let cut = producer
-        .render(&session.inspect(500_000), || false)
-        .unwrap()
-        .unwrap();
-    assert!(cut
-        .read_rgba()
-        .unwrap()
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .all(|p| p[3].abs_diff(128) <= 1));
-    let target = session.inspect(1_000_000);
-    let mut spare = grant(&s);
-    spare.decoders = 0;
-    assert!(producer.prepare(&target, spare).unwrap().is_none());
-    let spare = || Budget {
-        workers: 1,
-        decoders: 1,
-        ..grant(&s)
-    };
-    assert!(producer
-        .prepare(&session.inspect(500_000), spare())
-        .unwrap()
-        .is_none());
-    {
-        let mut discarded = producer.prepare(&target, spare()).unwrap().unwrap();
-        discarded.cancel();
-        assert!(!producer.promote(&target, &mut discarded).unwrap());
-    }
-    let mut ready = producer.prepare(&target, spare()).unwrap().unwrap();
-    assert!(!producer
-        .promote(&session.inspect(500_000), &mut ready)
-        .unwrap());
-    assert!(producer.promote(&target, &mut ready).unwrap());
-    assert!(!producer.promote(&target, &mut ready).unwrap());
-    let replacement = producer
-        .render(&session.inspect(1_000_000), || false)
-        .unwrap()
-        .unwrap();
-    assert_eq!(replacement.selections[0].id, "replacement");
-    assert!(replacement.read_rgba().unwrap() == first);
-    drop(ready);
-    let gap = producer
-        .render(&session.inspect(1_500_000), || false)
-        .unwrap()
-        .unwrap();
-    assert!(gap.read_rgba().unwrap().iter().all(|&byte| byte == 0));
-    assert!(
-        producer
-            .render(&next, || false)
-            .unwrap()
-            .unwrap()
-            .read_rgba()
-            .unwrap()
-            == pixels
-    );
-    session.replace_snapshot(snapshot(), s.grid());
-    assert!(producer.render(&session.inspect(0), || false).is_err());
-}
-
-#[test]
-fn worker_quotes_the_snapshot_before_any_file_access_and_waits_for_admission() {
-    use std::{
-        io::Write,
-        process::{Command, Stdio},
-    };
-    let project: Value =
-        serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_weftcut-video-host"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let packet = json!({"project":project, "paths":{"bars":"absent.mp4"}});
-    writeln!(child.stdin.take().unwrap(), "{packet}").unwrap();
-    // EOF instead of a grant must exit cleanly even on a host with no GPU.
-    let result = child.wait_with_output().unwrap();
-    assert!(result.status.success());
-    let plan: Value = serde_json::from_slice(&result.stdout).unwrap();
-    let snapshot = Snapshot::from_project(&project, |id| Ok(id.into())).unwrap();
-    let (width, height) = snapshot.size();
-    assert_eq!(
-        plan,
-        json!({"type":"plan","width":width,"height":height,
-        "inputs":snapshot.demand().decoder_sizes,"sceneBytes":snapshot.demand().scene_bytes})
-    );
-}
-
 #[test]
 #[ignore = "requires a wgpu adapter"]
 fn groups_transitions_and_stills_compose_without_video_credits() {
@@ -273,12 +124,9 @@ fn groups_transitions_and_stills_compose_without_video_credits() {
     project["compositions"]["inner"] = inner;
     project["compositions"]["timeline"]["tracks"][0]["layers"] = json!([group]);
     let make = |p: &Value| {
-        Arc::new(
-            Snapshot::from_project(p, |_| {
-                Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.jpg"))
-            })
-            .unwrap(),
-        )
+        Arc::new(plan(p, |_| {
+            Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.jpg"))
+        }))
     };
     let s = make(&project);
     assert!(s.demand().decoder_sizes.is_empty());
@@ -355,46 +203,6 @@ fn groups_transitions_and_stills_compose_without_video_credits() {
 
 #[test]
 #[ignore = "requires a wgpu adapter"]
-fn cropped_retimed_video_selects_the_same_pts_and_pixels_in_both_directions() {
-    let mut p: Value =
-        serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
-    let params = &mut p["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"];
-    params["crop"] = json!({"x":0.25,"y":0,"w":0.5,"h":1});
-    params["time_map"] = json!({"kind":"Affine","rate":{"num":1,"den":2}});
-    let s = Arc::new(
-        Snapshot::from_project(&p, |_| {
-            Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4"))
-        })
-        .unwrap(),
-    );
-    let mut budget = grant(&s);
-    let mut gpu = open(&s, &mut budget).unwrap();
-    let session = Session::new(s.clone(), s.grid());
-    let mut prior = std::collections::HashMap::new();
-    for t in [0, 66_667, 200_000, 66_667, 0] {
-        let frame = gpu.render(&session.inspect(t), || false).unwrap().unwrap();
-        assert_eq!(frame.selections[0].source_us, t / 2);
-        let pixels = frame.read_rgba().unwrap();
-        for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
-            assert_eq!(
-                pixel[3],
-                if (80..240).contains(&(i % 320)) {
-                    255
-                } else {
-                    0
-                }
-            );
-        }
-        let selected = (frame.selections[0].pts_us, pixels);
-        if let Some(old) = prior.get(&t) {
-            assert_eq!(old, &selected);
-        }
-        prior.insert(t, selected);
-    }
-}
-
-#[test]
-#[ignore = "requires a wgpu adapter"]
 fn a_revision_decodes_a_still_again_only_when_its_file_changed() {
     let file = std::env::temp_dir().join(format!("weftcut-still-{}.png", std::process::id()));
     let modified = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
@@ -415,7 +223,7 @@ fn a_revision_decodes_a_still_again_only_when_its_file_changed() {
         serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
     project["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"]["kind"] =
         json!("ImageOverlay");
-    let make = |p: &Value| Arc::new(Snapshot::from_project(p, |_| Ok(file.clone())).unwrap());
+    let make = |p: &Value| Arc::new(plan(p, |_| Ok(file.clone())));
     let red = |gpu: &mut Renderer<'_>, s: &Arc<Snapshot>| {
         let session = Session::new(s.clone(), s.grid());
         let picture = gpu.render(&session.inspect(0), || false).unwrap().unwrap();
@@ -469,7 +277,7 @@ fn still_coverage(size: (u32, u32), position: [f64; 2], scale: f64, rotation: f6
     let video = &mut project["media_pool"]["bars"]["metadata"]["video"];
     video["width"] = json!(size.0);
     video["height"] = json!(size.1);
-    let s = Arc::new(Snapshot::from_project(&project, |_| Ok(file.clone())).unwrap());
+    let s = Arc::new(plan(&project, |_| Ok(file.clone())));
 
     let mut budget = grant(&s);
     let mut gpu = open(&s, &mut budget).unwrap();
@@ -526,10 +334,10 @@ fn a_transparent_still_pixel_does_not_tint_its_neighbour() {
     let video = &mut project["media_pool"]["bars"]["metadata"]["video"];
     video["width"] = json!(2);
     video["height"] = json!(1);
-    let s = Arc::new(Snapshot::from_project(&project, |_| Ok(file.clone())).unwrap());
+    let s = Arc::new(plan(&project, |_| Ok(file.clone())));
 
     let mut budget = grant(&s);
-    let backend = Backend::Copy(DecodeAccel::Software);
+    let backend = backend();
     let mut gpu =
         Renderer::open(s.clone(), &mut budget, None, backend, OutputFormat::Working).unwrap();
     std::fs::remove_file(&file).unwrap();

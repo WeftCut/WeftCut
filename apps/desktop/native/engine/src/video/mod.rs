@@ -1,17 +1,17 @@
 //! Video producer for headless playback and inspection. The caller owns
 //! transport, snapshot replacement, resource admission and output leases.
 
-mod copy;
-#[cfg(windows)]
-mod cursor;
+mod frame_source;
 #[cfg(windows)]
 mod interop;
 #[cfg(windows)]
 pub use interop::SharedOutput;
 mod pool;
 mod prepare;
-#[cfg(windows)]
-mod shared;
+pub use frame_source::{
+    FrameData, FrameSource, FrameSourceDesc, FrameSourceFactory, FrameTransport, OpenedFrameSource,
+    SourceFrame, SourceResult,
+};
 pub use prepare::Preparation;
 
 #[cfg(windows)]
@@ -40,61 +40,55 @@ pub struct Budget {
     pub texture_bytes: u64,
 }
 
-pub use weftcut_media::software::DecodeAccel;
 pub use weftcut_video::compositor::OutputFormat;
 
-#[derive(Clone)]
-pub enum Backend {
-    Copy(DecodeAccel),
+#[derive(Clone, Copy)]
+enum DeviceChoice {
+    AnyAdapter {
+        require_hw: bool,
+    },
     #[cfg(windows)]
-    Shared,
+    SourceAdapter,
+}
+
+#[derive(Clone)]
+pub struct Backend {
+    factory: Arc<dyn FrameSourceFactory>,
+    transport: FrameTransport,
+    device: DeviceChoice,
 }
 
 impl Backend {
-    pub fn configured() -> Result<Self> {
-        if cfg!(windows) && std::env::var("WEFTCUT_NATIVE_VIDEO").as_deref() != Ok("copy") {
-            return Ok(Self::platform());
-        }
-        let accel = match std::env::var("WEFTCUT_VIDEO_DECODER").as_deref() {
-            Err(_) | Ok("software") => DecodeAccel::Software,
-            #[cfg(target_os = "linux")]
-            Ok("nvdec") => DecodeAccel::Nvdec,
-            #[cfg(target_os = "linux")]
-            Ok(device) if device.starts_with("/dev/dri/renderD") => DecodeAccel::Vaapi {
-                device: device.into(),
-            },
-            #[cfg(target_os = "macos")]
-            Ok("videotoolbox") => DecodeAccel::VideoToolbox,
-            _ => return Err("unsupported video decoder".into()),
+    pub fn new(factory: Arc<dyn FrameSourceFactory>, require_hw: bool) -> Self {
+        let transport = factory.transport();
+        let device = match transport {
+            FrameTransport::Planes => DeviceChoice::AnyAdapter { require_hw },
+            #[cfg(windows)]
+            FrameTransport::SharedTexture => DeviceChoice::SourceAdapter,
         };
-        Ok(Self::Copy(accel))
+        Self {
+            factory,
+            transport,
+            device,
+        }
     }
 
     /// Bytes a decoder slot's textures take per pixel: an imported picture and
     /// the copy that is sampled, or the planes (up to 3) beside the converted
     /// working picture. Both are whole RGBA8 pictures, the unit the host leases.
     fn slot_bytes(&self) -> u64 {
-        match self {
-            Self::Copy(_) => 3 * RGBA8_BYTES,
+        match self.transport {
+            FrameTransport::Planes => 3 * RGBA8_BYTES,
             #[cfg(windows)]
-            Self::Shared => 2 * RGBA8_BYTES,
+            FrameTransport::SharedTexture => 2 * RGBA8_BYTES,
         }
-    }
-
-    pub fn platform() -> Self {
-        #[cfg(windows)]
-        {
-            Self::Shared
-        }
-        #[cfg(not(windows))]
-        Self::Copy(DecodeAccel::Software)
     }
 }
 
 /// The process's only graphics instance. With two, one enumerating adapters
 /// unloads drivers while the Vulkan loader walks every instance's driver list
 /// for a command on the other, and the process crashes (loader 1.4.341).
-pub(crate) fn instance() -> &'static wgpu::Instance {
+pub fn instance() -> &'static wgpu::Instance {
     static INSTANCE: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
     INSTANCE
         .get_or_init(|| wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()))
@@ -112,7 +106,7 @@ enum DecoderDevice {
 impl DecoderDevice {
     fn matches(&self, surface: &Surface) -> bool {
         match (self, surface) {
-            (Self::Copy, Surface::Copy) => true,
+            (Self::Copy, Surface::Planes(_)) => true,
             #[cfg(windows)]
             (Self::Shared { luid, .. }, Surface::Shared { luid: incoming, .. }) => luid == incoming,
             #[cfg(windows)]
@@ -122,17 +116,16 @@ impl DecoderDevice {
 
     fn open(
         surface: Option<&Surface>,
-        backend: &Backend,
+        choice: DeviceChoice,
         size: (u32, u32),
         output: OutputFormat,
     ) -> Result<(Self, Compositor)> {
-        match backend {
-            Backend::Copy(_) => {
+        match choice {
+            DeviceChoice::AnyAdapter { require_hw } => {
                 let _ = surface;
                 let mut adapters =
                     pollster::block_on(instance().enumerate_adapters(wgpu::Backends::PRIMARY));
                 adapters.sort_by_key(|a| a.get_info().device_type == wgpu::DeviceType::Cpu);
-                let require_hw = std::env::var("WEFTCUT_REQUIRE_HW").is_ok_and(|v| v == "1");
                 for adapter in adapters {
                     if require_hw
                         && !matches!(
@@ -151,7 +144,7 @@ impl DecoderDevice {
                 Err("no compatible wgpu device".into())
             }
             #[cfg(windows)]
-            Backend::Shared => {
+            DeviceChoice::SourceAdapter => {
                 let id = match surface {
                     Some(Surface::Shared { luid, .. }) => Some(luid.as_str()),
                     _ => None,
@@ -174,13 +167,21 @@ enum Upload {
 }
 
 impl Upload {
-    fn write(&self, gpu: &Compositor, decoded: pool::Decoded) -> Result<()> {
+    fn write(&self, gpu: &Compositor, decoded: SourceFrame) -> Result<()> {
         match self {
             Self::Copy(input) => {
-                gpu.upload(input, &decoded.planes.ok_or("no decoded planes")?.data)
+                let FrameData::Planes(data) = decoded.data else {
+                    return Err("no decoded planes".into());
+                };
+                gpu.upload(input, &data)
             }
             #[cfg(windows)]
-            Self::Shared(slot) => slot.copy(gpu.device(), gpu.queue()),
+            Self::Shared(slot) => {
+                if !matches!(decoded.data, FrameData::SharedTexture) {
+                    return Err("no shared decoded frame".into());
+                }
+                slot.copy(gpu.device(), gpu.queue())
+            }
         }
     }
 }
@@ -221,16 +222,33 @@ pub struct Selection<'a> {
 }
 
 impl Picture<'_> {
+    pub fn size(&self) -> (u32, u32) {
+        self.gpu.size()
+    }
+
+    pub fn format(&self) -> OutputFormat {
+        self.gpu.output()
+    }
+
+    pub fn color(&self) -> weftcut_color::ColorDesc {
+        match self.format() {
+            OutputFormat::Rgba8 => weftcut_color::ColorDesc::RGBA8_PREMULTIPLIED,
+            OutputFormat::Working => weftcut_color::ColorDesc::WORKING,
+        }
+    }
+
     pub fn texture(&self) -> &wgpu::Texture {
         self.gpu.texture()
     }
 
     /// Explicit readback allocates packed pixels and a padded staging buffer.
+    /// The pixels are premultiplied.
     pub fn read_rgba(&self) -> Result<Vec<u8>> {
         self.gpu.read_rgba()
     }
 
     /// The working picture before output conversion, as half floats.
+    /// Its pixels are premultiplied.
     pub fn read_working(&self) -> Result<Vec<u16>> {
         self.gpu.read_working()
     }
@@ -297,7 +315,12 @@ impl<'a> Renderer<'a> {
                 cache.decoder_device,
                 Compositor::reuse(cache.pipeline, snapshot.size())?,
             ),
-            None => DecoderDevice::open(initial.as_ref(), &pool.backend, snapshot.size(), output)?,
+            None => DecoderDevice::open(
+                initial.as_ref(),
+                pool.backend.device,
+                snapshot.size(),
+                output,
+            )?,
         };
         gpu.configure(&snapshot)?;
         let mut renderer = Self {
@@ -396,14 +419,14 @@ impl<'a> Renderer<'a> {
         }
         let clip = &self.snapshot.clips()[index];
         let (upload, texture) = match (&self.decoder_device, surface) {
-            (DecoderDevice::Copy, Surface::Copy) => {
-                let input = self.gpu.plane_input(copy::frame_desc(&clip.source)?)?;
+            (DecoderDevice::Copy, Surface::Planes(desc)) => {
+                let input = self.gpu.plane_input(desc)?;
                 let texture = input.texture().clone();
                 (Upload::Copy(input), texture)
             }
             #[cfg(windows)]
-            (DecoderDevice::Shared { bridge, .. }, Surface::Shared { handle, .. }) => {
-                let input = self.gpu.input(clip.source.width, clip.source.height)?;
+            (DecoderDevice::Shared { bridge, .. }, Surface::Shared { handle, size, .. }) => {
+                let input = self.gpu.input(size.0, size.1)?;
                 let handle = HANDLE(handle.as_raw_handle());
                 let slot = bridge.bind(&input, handle, Direction::Import)?;
                 (Upload::Shared(slot), input)
@@ -499,7 +522,7 @@ impl<'a> Renderer<'a> {
             if cancel() {
                 continue;
             }
-            let pts_us = decoded.pts;
+            let pts_us = decoded.pts_us;
             let binding = self.bindings[clip.slot].as_mut().unwrap();
             // Compare against the imported PTS, since cancelled work may
             // have advanced the shared surface without importing it.
@@ -540,39 +563,4 @@ impl<'a> Renderer<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use weftcut_playback::Session;
-
-    #[test]
-    #[ignore = "requires a wgpu adapter"]
-    fn a_repeated_picture_is_neither_uploaded_nor_converted_again() {
-        let project =
-            serde_json::from_str(include_str!("../../../video/tests/snapshot.json")).unwrap();
-        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/media/tiny.mp4");
-        let snapshot = Arc::new(Snapshot::from_project(&project, |_| Ok(file.into())).unwrap());
-        let backend = Backend::Copy(DecodeAccel::Software);
-        let mut budget = Budget::quote(&snapshot, &backend, 1).unwrap();
-        let output = OutputFormat::Rgba8;
-        let mut renderer =
-            Renderer::open(snapshot.clone(), &mut budget, None, backend, output).unwrap();
-        let session = Session::new(snapshot.clone(), snapshot.grid());
-        let pixels = |renderer: &mut Renderer<'_>, us| {
-            let picture = renderer.render(&session.inspect(us), || false);
-            picture.unwrap().unwrap().read_rgba().unwrap()
-        };
-        let first = pixels(&mut renderer, 0);
-
-        // Anything that converts the picture again would paint over this.
-        let planes = vec![0; first.len() / 4 * 3 / 2];
-        match &renderer.bindings[0].as_ref().unwrap().upload {
-            Upload::Copy(input) => renderer.gpu.upload(input, &planes).unwrap(),
-            #[cfg(windows)]
-            Upload::Shared(_) => unreachable!(),
-        }
-        let marked = pixels(&mut renderer, 0);
-        assert!(marked != first);
-        assert!(pixels(&mut renderer, 33_333) != marked);
-        assert!(pixels(&mut renderer, 0) == first);
-    }
-}
+mod tests;

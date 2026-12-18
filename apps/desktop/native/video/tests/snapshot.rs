@@ -1,5 +1,6 @@
 use serde_json::{json, Value};
 use std::sync::Arc;
+use weftcut_color::{Matrix, Primaries};
 use weftcut_playback::{Observation, Session, Step};
 use weftcut_video::{Snapshot, RGBA8_BYTES, WORKING_BYTES};
 
@@ -8,7 +9,9 @@ fn project() -> Value {
 }
 
 fn plan(project: &Value) -> Result<Snapshot, String> {
-    Snapshot::from_project(project, |key| Ok(key.into()))
+    let description = weftcut_project::describe(project, |key| Ok(key.into()))
+        .map_err(|error| error.to_string())?;
+    Snapshot::new(&description)
 }
 
 #[test]
@@ -71,22 +74,32 @@ fn unsupported_pictures_fail_as_a_whole_before_opening_a_decoder() {
         *p.pointer_mut(path).unwrap() = value;
         assert!(plan(&p).is_err(), "{path}");
     }
-    assert!(Snapshot::from_project(&project(), |_| Err("offline".into())).is_err());
+    assert!(weftcut_project::describe(&project(), |_| Err("offline".into())).is_err());
 }
 
 /// As ffprobe reports them.
 #[test]
 fn eight_bit_sdr_is_admitted_in_every_matrix_and_range() {
     for (matrix, primaries, transfer, expected) in [
-        ("bt709", "bt709", "bt709", ("bt709", "bt709")),
+        ("bt709", "bt709", "bt709", (Matrix::Bt709, Primaries::Bt709)),
         (
             "smpte170m",
             "smpte170m",
             "smpte170m",
-            ("smpte170m", "bt709"),
+            (Matrix::Smpte170m, Primaries::Bt709),
         ),
-        ("bt470bg", "bt470bg", "smpte170m", ("bt470bg", "bt470bg")),
-        ("bt2020nc", "bt2020", "bt2020-10", ("bt2020-ncl", "bt2020")),
+        (
+            "bt470bg",
+            "bt470bg",
+            "smpte170m",
+            (Matrix::Bt470bg, Primaries::Bt470bg),
+        ),
+        (
+            "bt2020nc",
+            "bt2020",
+            "bt2020-10",
+            (Matrix::Bt2020Ncl, Primaries::Bt2020),
+        ),
     ] {
         for (pix_fmt, range) in [("yuv420p", "tv"), ("yuvj420p", "pc")] {
             let mut p = project();
@@ -98,7 +111,7 @@ fn eight_bit_sdr_is_admitted_in_every_matrix_and_range() {
             video["color_range"] = json!(range);
             let s = plan(&p).unwrap();
             let source = &s.clips()[0].source;
-            assert_eq!((&*source.matrix, &*source.primaries), expected);
+            assert_eq!((source.matrix, source.primaries), expected);
             assert_eq!(source.full_range, range == "pc");
         }
     }
