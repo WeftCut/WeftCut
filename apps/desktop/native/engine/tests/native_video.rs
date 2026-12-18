@@ -33,6 +33,14 @@ fn backend() -> Backend {
     )
 }
 
+fn plan(
+    project: &Value,
+    resolve: impl FnMut(&str) -> std::result::Result<std::path::PathBuf, String>,
+) -> Snapshot {
+    let description = weftcut_project::describe(project, resolve).unwrap();
+    Snapshot::new(&description).unwrap()
+}
+
 fn snapshot() -> Arc<Snapshot> {
     let mut project: Value =
         serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
@@ -60,12 +68,9 @@ fn snapshot() -> Arc<Snapshot> {
     tracks.push(json!({"enabled":true,"layers":[overlay]}));
     project["media_pool"]["other"] = project["media_pool"]["bars"].clone();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media");
-    Arc::new(
-        Snapshot::from_project(&project, |id| {
-            Ok(dir.join(if id == "bars" { "tiny.mp4" } else { "tiny.mkv" }))
-        })
-        .unwrap(),
-    )
+    Arc::new(plan(&project, |id| {
+        Ok(dir.join(if id == "bars" { "tiny.mp4" } else { "tiny.mkv" }))
+    }))
 }
 
 fn grant(s: &Snapshot) -> Budget {
@@ -119,12 +124,9 @@ fn groups_transitions_and_stills_compose_without_video_credits() {
     project["compositions"]["inner"] = inner;
     project["compositions"]["timeline"]["tracks"][0]["layers"] = json!([group]);
     let make = |p: &Value| {
-        Arc::new(
-            Snapshot::from_project(p, |_| {
-                Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.jpg"))
-            })
-            .unwrap(),
-        )
+        Arc::new(plan(p, |_| {
+            Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.jpg"))
+        }))
     };
     let s = make(&project);
     assert!(s.demand().decoder_sizes.is_empty());
@@ -221,7 +223,7 @@ fn a_revision_decodes_a_still_again_only_when_its_file_changed() {
         serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
     project["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"]["kind"] =
         json!("ImageOverlay");
-    let make = |p: &Value| Arc::new(Snapshot::from_project(p, |_| Ok(file.clone())).unwrap());
+    let make = |p: &Value| Arc::new(plan(p, |_| Ok(file.clone())));
     let red = |gpu: &mut Renderer<'_>, s: &Arc<Snapshot>| {
         let session = Session::new(s.clone(), s.grid());
         let picture = gpu.render(&session.inspect(0), || false).unwrap().unwrap();
@@ -275,7 +277,7 @@ fn still_coverage(size: (u32, u32), position: [f64; 2], scale: f64, rotation: f6
     let video = &mut project["media_pool"]["bars"]["metadata"]["video"];
     video["width"] = json!(size.0);
     video["height"] = json!(size.1);
-    let s = Arc::new(Snapshot::from_project(&project, |_| Ok(file.clone())).unwrap());
+    let s = Arc::new(plan(&project, |_| Ok(file.clone())));
 
     let mut budget = grant(&s);
     let mut gpu = open(&s, &mut budget).unwrap();
@@ -332,7 +334,7 @@ fn a_transparent_still_pixel_does_not_tint_its_neighbour() {
     let video = &mut project["media_pool"]["bars"]["metadata"]["video"];
     video["width"] = json!(2);
     video["height"] = json!(1);
-    let s = Arc::new(Snapshot::from_project(&project, |_| Ok(file.clone())).unwrap());
+    let s = Arc::new(plan(&project, |_| Ok(file.clone())));
 
     let mut budget = grant(&s);
     let backend = backend();

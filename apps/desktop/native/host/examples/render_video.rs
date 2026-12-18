@@ -4,9 +4,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use serde_json::{json, Value};
     use std::{fs::File, io::Write, path::PathBuf, sync::Arc, time::Instant};
     use weftcut_engine::video::{Budget, OutputFormat, Renderer};
-    use weftcut_host::configured_backend;
+    use weftcut_host::{configured_backend, plan_project};
     use weftcut_playback::Session;
-    use weftcut_video::Snapshot;
 
     let mut args = std::env::args_os().skip(1);
     let file = PathBuf::from(args.next().ok_or("expected project.wcpr")?).canonicalize()?;
@@ -19,7 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("expected timestamps in microseconds".into());
     }
     let project: Value = serde_json::from_reader(File::open(&file)?)?;
-    let snapshot = Arc::new(Snapshot::from_project(&project, |key| {
+    let snapshot = Arc::new(plan_project(&project, |key| {
         let relative = project["media_pool"][key]["path_rel"]
             .as_str()
             .ok_or("missing media path")?;

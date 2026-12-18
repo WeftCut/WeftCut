@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use weftcut_engine::video::{Backend, Budget, OutputFormat, Renderer, WarmDevice};
-use weftcut_host::configured_backend;
+use weftcut_host::{configured_backend, plan_project};
 use weftcut_playback::{Observation, Session, Step, Update};
 use weftcut_video::Snapshot;
 
@@ -132,14 +132,18 @@ fn stage(
     packet: &Value,
     gpu: Option<&mut Renderer<'_>>,
 ) -> Result<Option<(Arc<Snapshot>, Vec<usize>)>> {
-    let Ok(mut snapshot) = Snapshot::from_project(&packet["project"], |id| {
+    let mut snapshot = match plan_project(&packet["project"], |id| {
         packet["paths"][id]
             .as_str()
             .map(Into::into)
             .ok_or_else(|| "unresolved media".into())
-    }) else {
-        send(json!({"type":"unsupported"}))?;
-        return Ok(None);
+    }) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            eprintln!("[native-video] unsupported project: {error}");
+            send(json!({"type":"unsupported"}))?;
+            return Ok(None);
+        }
     };
     let (width, height) = snapshot.size();
     let workers = packet["workers"].as_u64().ok_or("missing worker count")? as usize;

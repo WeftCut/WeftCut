@@ -1,6 +1,6 @@
 //! Each placement maps the root clock directly into a layer or source.
 //! Keep fractions across Group boundaries until selection of an integer PTS.
-use serde_json::Value;
+use crate::description::ContentTime;
 use std::ops::Range;
 use weftcut_eval::time_mapping::{Affine, Error, Exact};
 
@@ -10,12 +10,6 @@ fn exact(r: std::result::Result<Exact, Error>) -> Result<Exact> {
 }
 fn whole(t: i64) -> Result<Exact> {
     exact(Exact::new(t, 1))
-}
-fn rational(value: &Value) -> Result<Exact> {
-    exact(Exact::from_wire(
-        value["num"].as_i64().ok_or("numerator")?,
-        value["den"].as_i64().ok_or("denominator")?,
-    ))
 }
 
 #[derive(Clone, Copy)]
@@ -36,37 +30,14 @@ impl Clock {
             Affine::new(origin, self.0.rate()).map_err(|_| "invalid layer clock")?,
         ))
     }
-    pub fn content(self, p: &Value, span: i64) -> Result<Self> {
-        if !p["frame_interpolation"].is_null()
-            && p["frame_interpolation"]["kind"] != "FrameSampling"
-        {
-            return Err("unsupported frame interpolation".into());
-        }
-        let phase = |k: &str, name: &str| -> Result<Exact> {
-            let us = whole(p[k].as_i64().ok_or("missing source bound")?)?;
-            if p["source_phase"].is_null() {
-                return Ok(us);
-            }
-            let rem = rational(&p["source_phase"][name])?;
-            if rem.num() < 0 || rem.num() >= rem.den() {
-                return Err("invalid source phase".into());
-            }
-            exact(us.plus(rem))
-        };
-        let start = phase("src_in_us", "in")?;
-        let end = phase("src_out_us", "out")?;
-        let rate = if p["time_map"].is_null() {
-            Exact::ONE
-        } else {
-            if p["time_map"]["kind"] != "Affine" {
-                return Err("unsupported time map".into());
-            }
-            rational(&p["time_map"]["rate"])?
-        };
-        let map = Affine::new(start, rate).map_err(|_| "nonpositive playback rate")?;
-        if start.num() < 0
-            || end.compare(start).is_le()
-            || exact(map.map(whole(span - 1)?))?.compare(end).is_ge()
+    pub fn content(self, time: &ContentTime, span: i64) -> Result<Self> {
+        let map =
+            Affine::new(time.source_in, time.rate).map_err(|_| "nonpositive playback rate")?;
+        if time.source_in.num() < 0
+            || time.source_out.compare(time.source_in).is_le()
+            || exact(map.map(whole(span - 1)?))?
+                .compare(time.source_out)
+                .is_ge()
         {
             return Err("source window too short".into());
         }

@@ -2,7 +2,7 @@
 # media, the engine and host, headless playback, video, offline conversion,
 # `weftcut-d3d`, and the optional `weftcut-native-decode` addon.
 [workspace]
-members = ["eval", "conversion", "decode", "reaper", "d3d", "playback", "video", "color", "media", "engine", "host"]
+members = ["eval", "conversion", "decode", "reaper", "d3d", "playback", "video", "color", "media", "engine", "host", "project"]
 
 [package]
 name = "weftcut"

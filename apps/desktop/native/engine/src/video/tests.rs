@@ -61,7 +61,7 @@ fn test_backend() -> Backend {
 fn a_repeated_picture_is_neither_uploaded_nor_converted_again() {
     let project = serde_json::from_str(include_str!("../../../video/tests/snapshot.json")).unwrap();
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/media/tiny.mp4");
-    let snapshot = Arc::new(Snapshot::from_project(&project, |_| Ok(file.into())).unwrap());
+    let snapshot = Arc::new(crate::test_snapshot(&project, |_| Ok(file.into())));
     let backend = test_backend();
     let mut budget = Budget::quote(&snapshot, &backend, 1).unwrap();
     let output = OutputFormat::Rgba8;

@@ -16,6 +16,7 @@ weftcut-color = { path = "../color" }
 weftcut-media = { path = "../media" }
 weftcut-playback = { path = "../playback" }
 weftcut-video = { path = "../video", features = ["wgpu"] }
+weftcut-project = { path = "../project" }
 
 [dev-dependencies]
 pollster = "0.4"

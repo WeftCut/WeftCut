@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 const lock = readFileSync(new URL('../native/Cargo.lock', import.meta.url), 'utf8')
+const native = new URL('../native/', import.meta.url)
 
 const direct = new Map()
 for (const block of lock.split('[[package]]').slice(1)) {
@@ -29,6 +30,12 @@ function reachable(crate) {
   }
   paths.delete(crate)
   return paths
+}
+
+function normalDependencies(crate) {
+  const manifest = readFileSync(new URL(`${crate}/Cargo.toml`, native), 'utf8')
+  const table = manifest.split(/^\[dependencies\]\n/m)[1]?.split(/^\[/m)[0] ?? ''
+  return new Set([...table.matchAll(/^([A-Za-z0-9_-]+)\s*=/gm)].map((match) => match[1]))
 }
 
 const NAPI = /^napi(-|$)/
@@ -66,4 +73,25 @@ test('the host owns the worker stack and no other crate depends on it', () => {
     if (!crate.startsWith('weftcut-') || crate === 'weftcut-host') continue
     assert.ok(!reachable(crate).has('weftcut-host'), `${crate} reaches weftcut-host`)
   }
+})
+
+test('planner crates have no normal project adapter or JSON dependency', () => {
+  for (const crate of ['video', 'engine', 'playback', 'color']) {
+    const dependencies = normalDependencies(crate)
+    assert.ok(!dependencies.has('weftcut-project'), `${crate} normally depends on weftcut-project`)
+    assert.ok(!dependencies.has('serde_json'), `${crate} normally depends on serde_json`)
+  }
+})
+
+test('only the host normally depends on the project adapter', () => {
+  for (const crate of ['eval', 'conversion', 'decode', 'reaper', 'd3d', 'playback', 'video', 'color', 'media', 'engine', 'project']) {
+    assert.ok(!normalDependencies(crate).has('weftcut-project'), `${crate} normally depends on weftcut-project`)
+  }
+  assert.ok(normalDependencies('host').has('weftcut-project'), 'host does not normally depend on weftcut-project')
+})
+
+test('the project adapter stays clear of GPU, FFmpeg and napi crates', () => {
+  const manifest = readFileSync(new URL('project/Cargo.toml', native), 'utf8')
+  assert.doesNotMatch(manifest, /^(?:wgpu|ffmpeg-(?:next|sys-next)|napi(?:-[^\s=]+)?)\s*=/m)
+  assert.doesNotMatch(manifest, /features\s*=\s*\[[^\]]*"wgpu"/)
 })

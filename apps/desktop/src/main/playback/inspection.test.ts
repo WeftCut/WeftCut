@@ -285,7 +285,11 @@ it('projects reachable Groups and invalidates a nested image replacement without
   next.media_pool[media.id].path_abs = '/replacement.png'
   expect(sameVideo(project, next)).toBe(false)
   image.metadata.container_format = 'apng'
-  expect(await videoSnapshot(project, probe, signal)).toBeNull()
+  const animated = await videoSnapshot(project, probe, signal)
+  expect(animated?.project.media_pool[media.id]).toMatchObject({ animated: true })
+  expect(animated?.project.media_pool[media.id]).not.toHaveProperty('version')
+  expect(animated?.project.media_pool[media.id]).not.toHaveProperty('metadata.duration_us')
+  expect(animated?.project.media_pool[media.id]).not.toHaveProperty('metadata.container_format')
 })
 
 it('accounts for intermediate targets even with no video decoder and releases them on close', () => {

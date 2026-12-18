@@ -5,7 +5,7 @@ use crate::video::{
 use std::sync::Arc;
 use weftcut_color::{Alpha, ColorChain, ColorDesc, Encoding, Matrix, Primaries, Transfer};
 use weftcut_playback::Session;
-use weftcut_video::{FrameDesc, PlaneLayout, Snapshot, Source};
+use weftcut_video::{FrameDesc, PlaneLayout, Source};
 
 struct MemoryFactory {
     description: FrameDesc,
@@ -58,8 +58,9 @@ fn half_to_f64(bits: u16) -> f64 {
 
 fn render(full_range: bool, planes: Arc<Vec<u8>>) -> Vec<u16> {
     let project = serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
-    let snapshot =
-        Arc::new(Snapshot::from_project(&project, |_| Ok("never-opened.mp4".into())).unwrap());
+    let snapshot = Arc::new(crate::test_snapshot(&project, |_| {
+        Ok("never-opened.mp4".into())
+    }));
     let description = FrameDesc {
         size: snapshot.size(),
         layout: PlaneLayout::Nv12,
@@ -138,8 +139,9 @@ fn an_in_memory_source_supplies_its_own_frame_description() {
 #[ignore = "requires a wgpu adapter"]
 fn opening_a_source_with_a_different_size_is_refused() {
     let project = serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
-    let snapshot =
-        Arc::new(Snapshot::from_project(&project, |_| Ok("never-opened.mp4".into())).unwrap());
+    let snapshot = Arc::new(crate::test_snapshot(&project, |_| {
+        Ok("never-opened.mp4".into())
+    }));
     let description = FrameDesc {
         size: (snapshot.size().0 - 2, snapshot.size().1),
         layout: PlaneLayout::Nv12,

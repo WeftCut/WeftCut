@@ -63,7 +63,7 @@ fn snapshot() -> Arc<Snapshot> {
     project["media_pool"]["other"] = project["media_pool"]["bars"].clone();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media");
     Arc::new(
-        Snapshot::from_project(&project, |id| {
+        weftcut_host::plan_project(&project, |id| {
             Ok(dir.join(if id == "bars" { "tiny.mp4" } else { "tiny.mkv" }))
         })
         .unwrap(),
@@ -247,7 +247,7 @@ fn cropped_retimed_video_selects_the_same_pts_and_pixels_in_both_directions() {
     params["crop"] = json!({"x":0.25,"y":0,"w":0.5,"h":1});
     params["time_map"] = json!({"kind":"Affine","rate":{"num":1,"den":2}});
     let s = Arc::new(
-        Snapshot::from_project(&p, |_| {
+        weftcut_host::plan_project(&p, |_| {
             Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4"))
         })
         .unwrap(),

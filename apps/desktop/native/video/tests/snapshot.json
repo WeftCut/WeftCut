@@ -30,6 +30,6 @@
     }
   },
   "media_pool": {
-    "bars": { "metadata": { "video": { "width": 320, "height": 240, "pix_fmt": "yuv420p" } } }
+    "bars": { "kind": "Video", "metadata": { "video": { "width": 320, "height": 240, "pix_fmt": "yuv420p" } } }
   }
 }

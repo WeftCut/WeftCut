@@ -68,7 +68,7 @@ and validate all three platforms' Clippy gates before releasing. A floating
 new `async_trait` macro lint failures without any Rust source change.
 
 The Rust workspace under `apps/desktop/native/` includes the root `weftcut` crate,
-`eval`, `conversion`, `color`, `media`, `engine`, `host`, `decode`, `d3d`, `playback`, `video` and `reaper`. Run from **`apps/desktop`** — both CI and the commands below
+`eval`, `conversion`, `color`, `media`, `engine`, `host`, `project`, `decode`, `d3d`, `playback`, `video` and `reaper`. Run from **`apps/desktop`** — both CI and the commands below
 resolve `native/Cargo.toml` and `resources/` relative to it, not the repo root.
 The `test-noop` feature stubs the `napi_*` / ThreadsafeFunction symbols a
 standalone `cargo test` can't link:
@@ -78,6 +78,7 @@ cargo test -p weftcut-eval --manifest-path native/Cargo.toml           # eval cr
 cargo test -p weftcut-color --manifest-path native/Cargo.toml          # color math (pure)
 cargo test -p weftcut-playback --manifest-path native/Cargo.toml       # headless session and clock
 cargo test -p weftcut-video --manifest-path native/Cargo.toml          # picture plans and source selection
+cargo test -p weftcut-project --manifest-path native/Cargo.toml        # desktop project adapter and support refusals
 cargo test -p weftcut-media --manifest-path native/Cargo.toml          # FFmpeg decode and seek
 cargo test -p weftcut-engine --manifest-path native/Cargo.toml         # frame source seam and output
 cargo test -p weftcut-host --manifest-path native/Cargo.toml           # desktop worker and replay example

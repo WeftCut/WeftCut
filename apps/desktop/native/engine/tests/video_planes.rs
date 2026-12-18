@@ -19,6 +19,14 @@ fn ycbcr(matrix: &str, primaries: &str, full_range: bool, bits: u8) -> ColorDesc
     }
 }
 
+fn plan(
+    project: &Value,
+    resolve: impl FnMut(&str) -> std::result::Result<std::path::PathBuf, String>,
+) -> Snapshot {
+    let description = weftcut_project::describe(project, resolve).unwrap();
+    Snapshot::new(&description).unwrap()
+}
+
 fn reference(frame: FrameDesc, data: &[u8]) -> Vec<f64> {
     let chain = ColorChain::new(frame.color, ColorDesc::WORKING).unwrap();
     let (width, height) = (frame.size.0 as usize, frame.size.1 as usize);
@@ -57,7 +65,7 @@ fn synthetic(size: (u32, u32), scale: (f64, f64)) -> Snapshot {
     let params = &mut project["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"];
     params["transform"]["scale_x"]["value"] = json!(scale.0);
     params["transform"]["scale_y"]["value"] = json!(scale.1);
-    Snapshot::from_project(&project, |_| Ok("unread.mp4".into())).unwrap()
+    plan(&project, |_| Ok("unread.mp4".into()))
 }
 
 #[allow(clippy::disallowed_methods)]

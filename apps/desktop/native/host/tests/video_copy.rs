@@ -31,7 +31,7 @@ fn snapshot() -> Arc<Snapshot> {
     cut["params"]["opacity"]["value"] = json!(0.5);
     layers.push(cut);
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4");
-    Arc::new(Snapshot::from_project(&project, |_| Ok(path.clone())).unwrap())
+    Arc::new(weftcut_host::plan_project(&project, |_| Ok(path.clone())).unwrap())
 }
 
 fn ycbcr(matrix: &str, primaries: &str, full_range: bool, bits: u8) -> ColorDesc {
@@ -174,7 +174,7 @@ fn grouped_ramp_snapshot() -> Arc<Snapshot> {
         }]}
     ]);
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4");
-    Arc::new(Snapshot::from_project(&project, |_| Ok(path.clone())).unwrap())
+    Arc::new(weftcut_host::plan_project(&project, |_| Ok(path.clone())).unwrap())
 }
 
 /// Finite values only, which is all a picture holds.

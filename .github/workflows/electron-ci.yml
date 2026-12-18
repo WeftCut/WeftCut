@@ -1287,6 +1287,7 @@ jobs:
           cargo test -p weftcut-color --manifest-path native/Cargo.toml
           cargo test -p weftcut-playback --manifest-path native/Cargo.toml
           cargo test -p weftcut-video --manifest-path native/Cargo.toml
+          cargo test -p weftcut-project --manifest-path native/Cargo.toml
           # Media and host tests load FFmpeg dynamically and the media crate
           # runs bindgen from its build script. A subshell, so none of this
           # reaches the tests below.

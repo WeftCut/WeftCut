@@ -3170,6 +3170,7 @@ dependencies = [
  "weftcut-color",
  "weftcut-d3d",
  "weftcut-playback",
+ "weftcut-project",
  "weftcut-video",
  "windows 0.62.2",
 ]
@@ -3194,6 +3195,7 @@ dependencies = [
  "weftcut-engine",
  "weftcut-media",
  "weftcut-playback",
+ "weftcut-project",
  "weftcut-video",
  "windows 0.62.2",
 ]
@@ -3236,6 +3238,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "weftcut-project"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "weftcut-video",
+]
+
+[[package]]
 name = "weftcut-reaper"
 version = "0.0.0"
 dependencies = [
@@ -3251,6 +3261,7 @@ dependencies = [
  "weftcut-color",
  "weftcut-eval",
  "weftcut-playback",
+ "weftcut-project",
  "wgpu",
 ]
 

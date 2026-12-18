@@ -10,7 +10,8 @@ The snapshot planner builds on its own, with no GPU or Electron dependencies.
 | Location under `apps/desktop` | Responsibility |
 | --- | --- |
 | `native/playback` | Generic `Session<T>`, clock, frame grid, cancellation and delivery leases. Its only runtime dependency is `weftcut-eval`. |
-| `native/video` | Compile the desktop project into a timed scene, evaluate it at a root timestamp and optionally draw with wgpu. The project adapter reads the desktop schema. Scene evaluation does not need FFmpeg, wgpu or a window. |
+| `native/video` | Plan a typed scene description, evaluate it at a root timestamp and optionally draw with wgpu. Scene planning does not need project JSON, FFmpeg or a window. |
+| `native/project` | Read the desktop project schema, resolve media paths and refuse projects containing unsupported picture features before planning. |
 | `native/engine/src/video` | Define the frame source seam; own input uploads, device selection and the renderer returning a borrowed `Picture`. |
 | `native/host/` | Run the inspection worker, private Viewer protocol and replay example; read desktop environment settings. |
 | `native/media/` | Own FFmpeg decode primitives, seek and media fixtures; parse decoder names. |
@@ -55,8 +56,8 @@ Leave this variable unset to test software decode on any GPU vendor.
 
 ## Calling the producer
 
-1. Project a validated root composition with `Snapshot::from_project`.
-   The host resolves trusted media IDs. Use metadata for the actual decode
+1. Project a validated root composition with `weftcut_project::describe`, then
+   build a plan with `Snapshot::new`. The host resolves trusted media IDs. Use metadata for the actual decode
    source. A host supplying a proxy also supplies the original dimensions
    as `preview_extent` on that in-memory media entry.
 2. Share the same `Arc<Snapshot>` with a `Session` and a `Renderer`.

@@ -5,7 +5,8 @@ use std::{ops::Range, path::PathBuf};
 use weftcut_playback::Grid;
 
 mod animation;
-mod project;
+pub mod description;
+mod plan;
 mod scene;
 mod schedule;
 mod timing;
