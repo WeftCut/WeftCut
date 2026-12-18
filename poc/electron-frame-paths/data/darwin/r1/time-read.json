@@ -1,0 +1,43 @@
+{
+  "platform": "darwin",
+  "electron": "44.13.0",
+  "chrome": "152.0.7977.169",
+  "sha256": "8073bef338916250d73b2e9b09c4c1860dc07e0b6afc5362008ae2b230a6ba8b",
+  "video": "enabled",
+  "route": "read",
+  "warmup": 3,
+  "seconds": 15,
+  "adapter": [
+    "apple",
+    "metal-3"
+  ],
+  "fmt": "NV12",
+  "counts": [
+    450,
+    450,
+    450
+  ],
+  "raf": {
+    "n": 901,
+    "p50": 16.1,
+    "p95": 33.7,
+    "p99": 36.9,
+    "max": 46.7
+  },
+  "over50": 0,
+  "interval": null,
+  "prepare": {
+    "n": 1350,
+    "p50": 7.3,
+    "p95": 7.7,
+    "p99": 8,
+    "max": 8.2
+  },
+  "submit": null,
+  "fence": null,
+  "skew": null,
+  "peak": 0,
+  "presented": 0,
+  "dropped": 0,
+  "overflows": 0
+}

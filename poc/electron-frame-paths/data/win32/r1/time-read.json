@@ -1,0 +1,43 @@
+{
+  "platform": "win32",
+  "electron": "44.13.0",
+  "chrome": "152.0.7977.169",
+  "sha256": "8073bef338916250d73b2e9b09c4c1860dc07e0b6afc5362008ae2b230a6ba8b",
+  "video": "enabled",
+  "route": "read",
+  "warmup": 3,
+  "seconds": 15,
+  "adapter": [
+    "nvidia",
+    "ampere"
+  ],
+  "fmt": "NV12",
+  "counts": [
+    242,
+    242,
+    241
+  ],
+  "raf": {
+    "n": 135,
+    "p50": 110.4,
+    "p95": 121.3,
+    "p99": 123.8,
+    "max": 130.9
+  },
+  "over50": 135,
+  "interval": null,
+  "prepare": {
+    "n": 725,
+    "p50": 20.1,
+    "p95": 33.1,
+    "p99": 36,
+    "max": 39.1
+  },
+  "submit": null,
+  "fence": null,
+  "skew": null,
+  "peak": 0,
+  "presented": 0,
+  "dropped": 0,
+  "overflows": 0
+}

@@ -1,0 +1,22 @@
+{
+  "windowMs": 2999.974,
+  "imports": {
+    "yes": 0,
+    "no": 0,
+    "unknown": 0
+  },
+  "sources": {},
+  "counts": {
+    "SharedImageStub::OnDestroySharedImage": 270,
+    "MojoVideoDecoder::Decode": 534,
+    "MojoVideoDecoderService::OnDecoderOutput": 270,
+    "MojoVideoDecoder::OnVideoFrameDecoded": 270,
+    "VideoDecoder::Ouput": 270,
+    "SharedImageStub::OnCreateSharedImage": 270,
+    "MojoVideoFrameHandleReleaser::ReleaseVideoFrame": 270,
+    "VideoFrameHandleReleaserImpl::ReleaseVideoFrame": 270,
+    "VideoDecoder requests": 810,
+    "VideoDecoder::Decode": 270,
+    "MojoVideoDecoderService::Decode": 270
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "windowMs": 731.169,
+  "imports": {
+    "yes": 0,
+    "no": 0,
+    "unknown": 0
+  },
+  "sources": {},
+  "counts": {
+    "SharedImageStub::OnCreateSharedImageWithBuffer": 120,
+    "SharedImageStub::CreateSharedImage": 120,
+    "SharedImageStub::OnUpdateSharedImage": 120,
+    "SharedImageStub::OnCreateSharedImagePool": 2,
+    "SharedImageStub::OnCreateSharedImage": 125,
+    "SharedImageStub::OnDestroySharedImage": 359
+  }
+}

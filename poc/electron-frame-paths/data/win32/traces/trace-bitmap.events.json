@@ -1,0 +1,30 @@
+{
+  "windowMs": 2999.963,
+  "imports": {
+    "yes": 0,
+    "no": 0,
+    "unknown": 0
+  },
+  "sources": {},
+  "counts": {
+    "D3DImageBacking::ProduceGLTexturePassthrough": 630,
+    "D3DImageBacking::BeginAccessD3D11::DXGISharedHandle": 361,
+    "SharedImageStub::OnDestroySharedImage": 270,
+    "MojoVideoDecoder::Decode": 534,
+    "D3D11VideoDecoder::Decode": 270,
+    "D3D11VideoDecoder::DoDecode": 810,
+    "D3D11TextureWrapper::BeginScopedWriteAccess": 270,
+    "D3D11VideoDecoder::OutputResult": 270,
+    "D3D11TextureWrapper::EndScopedWriteAccess": 270,
+    "MojoVideoDecoderService::OnDecoderOutput": 270,
+    "MojoVideoDecoder::OnVideoFrameDecoded": 270,
+    "VideoDecoder::Ouput": 270,
+    "MojoVideoFrameHandleReleaser::ReleaseVideoFrame": 270,
+    "SharedImageStub::OnCreateSharedImage": 270,
+    "VideoFrameHandleReleaserImpl::ReleaseVideoFrame": 270,
+    "D3D11VideoDecoder::ReceivePictureBufferFromClient": 270,
+    "VideoDecoder requests": 810,
+    "VideoDecoder::Decode": 270,
+    "MojoVideoDecoderService::Decode": 270
+  }
+}

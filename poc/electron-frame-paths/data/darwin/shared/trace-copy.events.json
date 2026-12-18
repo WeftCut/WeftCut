@@ -1,0 +1,20 @@
+{
+  "windowMs": 666.741,
+  "imports": {
+    "yes": 0,
+    "no": 120,
+    "unknown": 0
+  },
+  "sources": {
+    "format:PIXEL_FORMAT_ABGR storage_type:OPAQUE coded_size:1920x1080 visible_rect:0,0 1920x1080 natural_size:1920x1080 color_space: {primaries:BT709, transfer:SRGB, matrix:RGB, range:FULL} hdr_metadata: {} shared_image: { format: RGBA_8888 usage: Gles2Read|RasterRead|DisplayRead|WebgpuRead|Gles2Write|WebgpuWrite label: SharedTextureVideoFrame }": 120
+  },
+  "counts": {
+    "SharedImageStub::OnCreateSharedImageWithBuffer": 120,
+    "SharedImageStub::CreateSharedImage": 120,
+    "SharedImageStub::OnUpdateSharedImage": 120,
+    "CreateExternalTexture": 120,
+    "SharedImageStub::OnCreateSharedImage": 5,
+    "SharedImageStub::OnCreateSharedImagePool": 1,
+    "SharedImageStub::OnDestroySharedImage": 238
+  }
+}

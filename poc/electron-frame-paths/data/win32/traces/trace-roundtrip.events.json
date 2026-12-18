@@ -1,0 +1,32 @@
+{
+  "windowMs": 2954.242,
+  "imports": {
+    "yes": 0,
+    "no": 0,
+    "unknown": 0
+  },
+  "sources": {},
+  "counts": {
+    "MojoVideoDecoder::Decode": 134,
+    "VideoDecoder::Ouput": 70,
+    "RasterImplementation::ReadbackImagePixels": 70,
+    "D3D11VideoDecoder::Decode": 70,
+    "D3D11VideoDecoder::DoDecode": 210,
+    "D3D11TextureWrapper::BeginScopedWriteAccess": 70,
+    "D3D11VideoDecoder::OutputResult": 70,
+    "D3D11TextureWrapper::EndScopedWriteAccess": 70,
+    "MojoVideoDecoderService::OnDecoderOutput": 70,
+    "MojoVideoDecoder::OnVideoFrameDecoded": 70,
+    "SharedImageStub::OnDestroySharedImage": 70,
+    "SharedImageStub::OnCreateSharedImage": 71,
+    "D3DImageBacking::ProduceGLTexturePassthrough": 82,
+    "RasterDecoderImpl::DoReadbackARGBImagePixelsINTERNAL": 70,
+    "D3DImageBacking::BeginAccessD3D11::DXGISharedHandle": 13,
+    "MojoVideoFrameHandleReleaser::ReleaseVideoFrame": 70,
+    "VideoFrameHandleReleaserImpl::ReleaseVideoFrame": 70,
+    "D3D11VideoDecoder::ReceivePictureBufferFromClient": 70,
+    "VideoDecoder requests": 211,
+    "VideoDecoder::Decode": 70,
+    "MojoVideoDecoderService::Decode": 70
+  }
+}

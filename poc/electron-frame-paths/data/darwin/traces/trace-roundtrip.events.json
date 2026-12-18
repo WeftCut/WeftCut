@@ -1,0 +1,24 @@
+{
+  "windowMs": 3007.416,
+  "imports": {
+    "yes": 0,
+    "no": 0,
+    "unknown": 0
+  },
+  "sources": {},
+  "counts": {
+    "MojoVideoDecoder::Decode": 348,
+    "MojoVideoFrameHandleReleaser::ReleaseVideoFrame": 178,
+    "VideoDecoder::Ouput": 178,
+    "RasterImplementation::ReadbackImagePixels": 178,
+    "VideoFrameHandleReleaserImpl::ReleaseVideoFrame": 178,
+    "MojoVideoDecoderService::OnDecoderOutput": 177,
+    "MojoVideoDecoder::OnVideoFrameDecoded": 177,
+    "SharedImageStub::OnDestroySharedImage": 178,
+    "SharedImageStub::OnCreateSharedImage": 178,
+    "RasterDecoderImpl::DoReadbackARGBImagePixelsINTERNAL": 178,
+    "VideoDecoder requests": 534,
+    "VideoDecoder::Decode": 177,
+    "MojoVideoDecoderService::Decode": 177
+  }
+}

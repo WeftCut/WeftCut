@@ -1,0 +1,23 @@
+{
+  "windowMs": 2999.949,
+  "imports": {
+    "yes": 270,
+    "no": 0,
+    "unknown": 0
+  },
+  "sources": {
+    "format:PIXEL_FORMAT_NV12 storage_type:OPAQUE coded_size:3840x2160 visible_rect:0,0 3840x2160 natural_size:3840x2160 color_space: {primaries:BT709, transfer:BT709_APPLE, matrix:BT709, range:LIMITED} hdr_metadata: {} shared_image: { format: (Y_UV, 420, 8unorm, ExtSamplerOff) usage: Gles2Read|RasterRead|DisplayRead|Scanout|WebgpuRead|MacosVideoToolbox label: VideoToolboxVideoDecoder }": 270
+  },
+  "counts": {
+    "CreateExternalTexture": 270,
+    "MojoVideoDecoder::Decode": 534,
+    "MojoVideoFrameHandleReleaser::ReleaseVideoFrame": 270,
+    "VideoFrameHandleReleaserImpl::ReleaseVideoFrame": 270,
+    "MojoVideoDecoderService::OnDecoderOutput": 270,
+    "MojoVideoDecoder::OnVideoFrameDecoded": 270,
+    "VideoDecoder::Ouput": 270,
+    "VideoDecoder requests": 810,
+    "VideoDecoder::Decode": 270,
+    "MojoVideoDecoderService::Decode": 270
+  }
+}
