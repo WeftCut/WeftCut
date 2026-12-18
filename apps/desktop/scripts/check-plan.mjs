@@ -84,6 +84,7 @@ export function checkPlan({ platform, root, env = {}, skipRust = false }) {
   const hostArgs = ['test', '-p', 'weftcut-host', '--manifest-path', MANIFEST]
   // The pixel tests need a wgpu adapter, which a contributor's machine may lack.
   // Linux CI has one and adds --include-ignored.
+  // Engine loop tests need that adapter too.
   if (platform === 'win32') {
     mediaArgs.push('--', '--show-output')
     engineArgs.push('--', '--show-output')

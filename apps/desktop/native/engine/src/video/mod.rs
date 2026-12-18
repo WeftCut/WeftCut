@@ -227,11 +227,13 @@ impl Picture<'_> {
     }
 
     /// Explicit readback allocates packed pixels and a padded staging buffer.
+    /// The pixels are premultiplied.
     pub fn read_rgba(&self) -> Result<Vec<u8>> {
         self.gpu.read_rgba()
     }
 
     /// The working picture before output conversion, as half floats.
+    /// Its pixels are premultiplied.
     pub fn read_working(&self) -> Result<Vec<u16>> {
         self.gpu.read_working()
     }

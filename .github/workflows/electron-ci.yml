@@ -1311,6 +1311,7 @@ jobs:
           )
           # The renderer's pixel tests are ignored by default because they need
           # a wgpu adapter; Linux runs them on the software one installed above.
+          # Engine loop tests use the same adapter.
           if [ "$RUNNER_OS" = "Windows" ]; then
             cargo test -p weftcut-engine --manifest-path native/Cargo.toml -- --show-output
           elif [ "$RUNNER_OS" = "Linux" ]; then

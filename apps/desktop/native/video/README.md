@@ -13,16 +13,16 @@ The snapshot planner builds on its own, with no GPU or Electron dependencies.
 | `native/video` | Plan a typed scene description, evaluate it at a root timestamp and optionally draw with wgpu. Scene planning does not need project JSON, FFmpeg or a window. |
 | `native/project` | Read the desktop project schema, resolve media paths and refuse projects containing unsupported picture features before planning. |
 | `native/engine/src/video` | Define the frame source seam; own input uploads, device selection and the renderer returning a borrowed `Picture`. |
-| `native/host/` | Run the inspection worker, private Viewer protocol and replay example; read desktop environment settings. |
+| `native/engine/src/serve/` | Own the live loop, decoder admission and Windows waitable timer. |
+| `native/host/` | Run the inspection worker and replay example; translate the Viewer protocol, project JSON, resource policy and desktop environment settings. |
 | `native/media/` | Own FFmpeg decode primitives, seek and media fixtures; parse decoder names. |
 | `src/main/playback` | Project the actor snapshot, resolve trusted paths and proxies, and reserve shared resources. |
 | Preload and renderer | Supply transport observations, consume the result and present it in the Viewer. |
 
-The scheduler and scene planner build separately. Moving the entire producer
-out of the desktop tree still requires a project adapter and a decoder host.
-The current media pool, worker protocol and resource governor belong to the
-desktop integration. Consumers can render without Electron using the example
-below. A public frame delivery API remains open.
+The scheduler and scene planner build separately. The live producer loop is
+part of `weftcut-engine`; hosts translate clock observations, stages, resource
+policy, output targets and session reports through its typed interface. The
+inspection worker remains a host concern.
 
 ## Choose a desktop preview mode
 
@@ -81,6 +81,13 @@ Leave this variable unset to test software decode on any GPU vendor.
    with a separate grant. Call `promote` at the cut. It may wait for an
    unfinished decode. Cancel on a discontinuity and retain the grant until
    the job drops. A denied loan leaves ordinary rendering available.
+
+The live loop is created with `weftcut_engine::serve::new` and run on a thread
+chosen by the host. Its cloneable event sender accepts observations with
+sampling timestamps, releases, park, stages, grants and input faults. The loop
+calls a `Governor` for plans and decoder credits, a `Sink` when a renderer opens
+or a picture is ready, and a `SessionReports` callback for unsupported, ready
+and parked reports.
 
 ## Scene and timing
 

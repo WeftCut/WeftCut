@@ -149,6 +149,12 @@ native + wasm), `conversion/` (offline position conversion, native + wasm),
 `playback/`, `video/`, `project/` (desktop project adapter), `reaper/`, `d3d/`
 and `decode/`.
 
+For native preview, `engine/` owns the live producer loop and decoder
+admission. It depends on typed scene descriptions and frame sources; the
+`host/` translates the private Viewer protocol, project JSON and resource
+policy through the engine's event sender, `Governor`, `Sink` and session
+report callbacks.
+
 ## Panels and the Dock
 
 Editor surfaces are Dockview panels catalogued by **kind** in

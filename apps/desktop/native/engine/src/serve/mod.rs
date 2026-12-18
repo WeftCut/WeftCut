@@ -1,0 +1,469 @@
+//! One producer thread owns the GPU. Pipe input interrupts a decode on
+//! discontinuities and wakes the producer for clock corrections and leases.
+
+mod admission;
+#[cfg(windows)]
+mod timer;
+
+use admission::Admission;
+#[cfg(windows)]
+use std::os::windows::io::OwnedHandle;
+use std::{
+    error::Error,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+        Arc, Mutex,
+    },
+    time::Instant,
+};
+use weftcut_playback::{Observation, Session, Step, Update};
+use weftcut_video::{description::SceneDescription, Snapshot};
+
+use crate::video::{Backend, Budget, OutputFormat, Picture, Renderer, WarmDevice};
+
+/// The error type shared by the loop and its host callbacks.
+pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+/// What a scene needs before its renderer opens or is replaced.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub size: (u32, u32),
+    pub scene_bytes: u64,
+    /// Coded size of each decoder slot.
+    pub inputs: Vec<(u32, u32)>,
+    /// Slots whose decoders the renderer keeps across this plan.
+    pub retained: Vec<usize>,
+}
+
+/// The owner of decoder and memory credits. Called on the thread that runs the
+/// loop; the two requests may block it.
+pub trait Governor {
+    /// The loop takes the next event as the answer and expects [`Event::Grant`].
+    fn plan(&mut self, plan: &Plan) -> Result<()>;
+    /// Decoders for slots the picture being drawn needs.
+    fn capacity(&mut self, slots: &[usize]) -> Result<bool>;
+    /// One more decoder of `slot`'s size, to decode ahead of a cut.
+    fn spare(&mut self, slot: usize) -> Result<bool>;
+    /// The decoders of these slots have stopped.
+    fn retired(&mut self, slots: &[usize]) -> Result<()>;
+    /// The spare has stopped, or could not be opened after it was granted.
+    fn spare_retired(&mut self) -> Result<()>;
+}
+
+/// Where pictures go. Called on the thread that runs the loop.
+pub trait Sink {
+    /// A renderer was opened or took a new scene; a target bound to it may need rebinding.
+    fn opened(&mut self, renderer: &Renderer<'_>) -> Result<()>;
+    /// The picture stays readable until its ticket comes back as [`Event::Release`].
+    fn picture(&mut self, picture: &Picture<'_>, epoch: u64, ticket: u64) -> Result<()>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionEvent {
+    /// The planner's reason, or `None` when the host itself had no scene to stage.
+    Unsupported(Option<String>),
+    Ready,
+    Parked,
+}
+
+/// Answers to stage and park, in order with the pictures.
+pub trait SessionReports {
+    fn report(&mut self, event: SessionEvent) -> Result<()>;
+}
+
+pub enum Event {
+    /// `sample.observed_us` is a reading of this loop's [`Clock`] taken when
+    /// the host sampled its own clock, not when the event is sent.
+    Observation {
+        sample: Observation,
+        lead: i64,
+    },
+    Release(u64),
+    Park,
+    /// `None` when the host has no scene the engine can draw.
+    Stage(Option<Stage>),
+    Grant {
+        workers: usize,
+    },
+    /// Input the host could not translate. Ends a serving session with this
+    /// text and is ignored while parked.
+    Fault(String),
+}
+
+pub struct Stage {
+    pub description: SceneDescription,
+    pub workers: usize,
+}
+
+struct Message {
+    event: Event,
+    generation: u64,
+}
+
+struct SenderState {
+    epoch: Option<u64>,
+    tx: Option<SyncSender<Message>>,
+}
+
+struct SharedSender {
+    state: Mutex<SenderState>,
+    latest: Arc<AtomicU64>,
+    #[cfg(windows)]
+    signal: Arc<OwnedHandle>,
+}
+
+impl Drop for SharedSender {
+    fn drop(&mut self) {
+        self.latest.fetch_add(1, Ordering::Release);
+        drop(self.state.get_mut().unwrap().tx.take());
+        #[cfg(windows)]
+        timer::notify(&self.signal);
+    }
+}
+
+/// The host's end of the event queue.
+#[derive(Clone)]
+pub struct EventSender(Arc<SharedSender>);
+
+impl EventSender {
+    /// A stage, a park, a fault and an observation with a new epoch interrupt
+    /// the decode in flight.
+    pub fn send(&self, event: Event) -> Result<()> {
+        let mut state = self.0.state.lock().unwrap();
+        let interrupts = match &event {
+            Event::Observation { sample, .. } => {
+                let changed = state.epoch != Some(sample.epoch);
+                state.epoch = Some(sample.epoch);
+                changed
+            }
+            Event::Release(_) | Event::Grant { .. } => false,
+            Event::Park | Event::Fault(_) | Event::Stage(_) => {
+                state.epoch = None;
+                true
+            }
+        };
+        let generation = if interrupts {
+            self.0.latest.fetch_add(1, Ordering::AcqRel) + 1
+        } else {
+            self.0.latest.load(Ordering::Acquire)
+        };
+        let tx = state.tx.as_ref().ok_or("event loop ended")?;
+        tx.send(Message { event, generation })
+            .map_err(|_| -> Box<dyn Error> { "event loop ended".into() })?;
+        #[cfg(windows)]
+        timer::notify(&self.0.signal);
+        Ok(())
+    }
+}
+
+/// The loop's time, in microseconds.
+#[derive(Clone, Copy)]
+pub struct Clock {
+    origin: Instant,
+}
+
+impl Clock {
+    pub fn now(&self) -> i64 {
+        self.origin.elapsed().as_micros() as i64
+    }
+}
+
+pub struct Loop {
+    commands: Receiver<Message>,
+    latest: Arc<AtomicU64>,
+    clock: Clock,
+    #[cfg(windows)]
+    timer: timer::Timer,
+}
+
+struct Callbacks<'a, G, S, R> {
+    backend: Backend,
+    governor: &'a mut G,
+    sink: &'a mut S,
+    reports: &'a mut R,
+}
+
+/// Starts no thread: the host runs the loop on a thread it chooses.
+pub fn new() -> Result<(EventSender, Clock, Loop)> {
+    let (tx, commands) = mpsc::sync_channel(128);
+    let clock = Clock {
+        origin: Instant::now(),
+    };
+    #[cfg(windows)]
+    let timer = timer::Timer::new()?;
+    let latest = Arc::new(AtomicU64::new(0));
+    let sender = EventSender(Arc::new(SharedSender {
+        state: Mutex::new(SenderState {
+            epoch: None,
+            tx: Some(tx),
+        }),
+        latest: latest.clone(),
+        #[cfg(windows)]
+        signal: timer.signal.clone(),
+    }));
+    let loop_value = Loop {
+        commands,
+        latest,
+        clock,
+        #[cfg(windows)]
+        timer,
+    };
+    Ok((sender, clock, loop_value))
+}
+
+fn plan(snapshot: &Snapshot, retained: Vec<usize>) -> Plan {
+    Plan {
+        size: snapshot.size(),
+        scene_bytes: snapshot.demand().scene_bytes,
+        inputs: snapshot.demand().decoder_sizes.clone(),
+        retained,
+    }
+}
+
+impl Loop {
+    /// Returns when every [`EventSender`] is gone, or with the first error.
+    pub fn run(
+        &mut self,
+        backend: Backend,
+        governor: &mut impl Governor,
+        sink: &mut impl Sink,
+        reports: &mut impl SessionReports,
+    ) -> Result<()> {
+        let mut callbacks = Callbacks {
+            backend,
+            governor,
+            sink,
+            reports,
+        };
+        let mut cache = None;
+        while let Ok(msg) = self.commands.recv() {
+            match msg.event {
+                Event::Stage(stage) => {
+                    let Some(stage) = stage else {
+                        callbacks.reports.report(SessionEvent::Unsupported(None))?;
+                        continue;
+                    };
+                    let snapshot = match Snapshot::new(&stage.description) {
+                        Ok(snapshot) => Arc::new(snapshot),
+                        Err(error) => {
+                            callbacks
+                                .reports
+                                .report(SessionEvent::Unsupported(Some(error.to_string())))?;
+                            continue;
+                        }
+                    };
+                    let slots = snapshot
+                        .first_clip()
+                        .map(|i| snapshot.clips()[i].slot)
+                        .into_iter()
+                        .collect::<Vec<_>>();
+                    callbacks.governor.plan(&plan(&snapshot, slots.clone()))?;
+                    let workers = self.grant()?;
+                    let mut limits = Budget::quote(&snapshot, &callbacks.backend, workers)?;
+                    let renderer = Renderer::open(
+                        snapshot.clone(),
+                        &mut limits,
+                        cache.take(),
+                        callbacks.backend.clone(),
+                        OutputFormat::Rgba8,
+                    )?;
+                    callbacks.sink.opened(&renderer)?;
+                    callbacks.reports.report(SessionEvent::Ready)?;
+                    cache = self.serve(&mut callbacks, renderer, snapshot, slots)?;
+                    if cache.is_none() {
+                        break;
+                    }
+                    callbacks.reports.report(SessionEvent::Parked)?;
+                }
+                Event::Park => callbacks.reports.report(SessionEvent::Parked)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn grant(&mut self) -> Result<usize> {
+        match self.commands.recv()?.event {
+            Event::Grant { workers } => Ok(workers),
+            _ => Err("missing host grant".into()),
+        }
+    }
+
+    fn serve<G: Governor, S: Sink, R: SessionReports>(
+        &mut self,
+        callbacks: &mut Callbacks<'_, G, S, R>,
+        mut gpu: Renderer<'_>,
+        mut snapshot: Arc<Snapshot>,
+        slots: Vec<usize>,
+    ) -> Result<Option<WarmDevice>> {
+        let mut session = Session::new(snapshot.clone(), snapshot.grid());
+        let mut admission = Admission::default();
+        admission.reset(&slots);
+        let mut generation = 0;
+        let mut reading = None;
+        let mut ready = None;
+        let mut ticket = 0_u64;
+        let mut epoch = 0;
+        let mut lead = 0;
+        let mut playing = false;
+        let mut anchored = false;
+        let mut expires = 0;
+        loop {
+            let message = if !anchored || (playing && self.clock.now() > expires) {
+                self.commands.recv().ok()
+            } else {
+                match self.commands.try_recv() {
+                    Ok(msg) => Some(msg),
+                    Err(mpsc::TryRecvError::Disconnected) => return Ok(None),
+                    Err(mpsc::TryRecvError::Empty) => {
+                        let now = self.clock.now() + lead;
+                        if let Some(frame) = session.take(now) {
+                            let (completed, picture) = ready.ok_or("missing completed picture")?;
+                            if completed != frame {
+                                return Err("picture superseded before delivery".into());
+                            }
+                            ticket += 1;
+                            callbacks.sink.picture(&picture, epoch, ticket)?;
+                            reading = Some((ticket, frame));
+                            if playing {
+                                admission.prepare(
+                                    callbacks.governor,
+                                    &gpu,
+                                    &snapshot,
+                                    frame.position_us(),
+                                )?
+                            }
+                            ready = None;
+                            continue;
+                        }
+                        match session.poll(now) {
+                            Step::Render { frame, request } => {
+                                drop(ready);
+                                admission.foreground(callbacks.governor, &mut gpu, &request)?;
+                                let latest = self.latest.clone();
+                                ready = match gpu.render(&request, move || {
+                                    latest.load(Ordering::Acquire) != generation
+                                })? {
+                                    Some(picture)
+                                        if session.finish(frame, self.clock.now() + lead) =>
+                                    {
+                                        Some((frame, picture))
+                                    }
+                                    Some(_) => None,
+                                    None => {
+                                        session.abandon(frame);
+                                        anchored = false;
+                                        None
+                                    }
+                                };
+                                continue;
+                            }
+                            Step::WakeAt(deadline) => {
+                                let delay = deadline - lead - self.clock.now();
+                                if delay <= 0 {
+                                    continue;
+                                }
+                                #[cfg(windows)]
+                                {
+                                    self.timer.wait(delay)?;
+                                    continue;
+                                }
+                                #[cfg(not(windows))]
+                                match self
+                                    .commands
+                                    .recv_timeout(std::time::Duration::from_micros(delay as u64))
+                                {
+                                    Ok(command) => Some(command),
+                                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                                    Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+                                }
+                            }
+                            Step::Idle => self.commands.recv().ok(),
+                        }
+                    }
+                }
+            };
+            let Some(Message {
+                event,
+                generation: version,
+            }) = message
+            else {
+                return Ok(None);
+            };
+            match event {
+                Event::Park => {
+                    admission.discontinuity(callbacks.governor)?;
+                    return Ok(Some(gpu.park()));
+                }
+                Event::Stage(stage) => {
+                    anchored = false;
+                    ready = None;
+                    admission.discontinuity(callbacks.governor)?;
+                    let Some(stage) = stage else {
+                        callbacks.reports.report(SessionEvent::Unsupported(None))?;
+                        continue;
+                    };
+                    let mut next = match Snapshot::new(&stage.description) {
+                        Ok(snapshot) => snapshot,
+                        Err(error) => {
+                            callbacks
+                                .reports
+                                .report(SessionEvent::Unsupported(Some(error.to_string())))?;
+                            continue;
+                        }
+                    };
+                    let retained = gpu.plan_revision(&mut next, stage.workers)?;
+                    callbacks.governor.plan(&plan(&next, retained.clone()))?;
+                    let granted_workers = self.grant()?;
+                    let next = Arc::new(next);
+                    gpu.replace(
+                        next.clone(),
+                        Budget::quote(&next, &callbacks.backend, granted_workers)?,
+                    )?;
+                    session.replace_snapshot(next.clone(), next.grid());
+                    callbacks.sink.opened(&gpu)?;
+                    snapshot = next;
+                    admission.reset(&retained);
+                    callbacks.reports.report(SessionEvent::Ready)?;
+                }
+                Event::Observation {
+                    sample,
+                    lead: incoming_lead,
+                } => {
+                    match session.observe(sample, self.clock.now()) {
+                        Update::Rejected => continue,
+                        Update::Discontinuity => {
+                            ready = None;
+                            admission.discontinuity(callbacks.governor)?;
+                        }
+                        Update::Correction { .. } => {}
+                    }
+                    generation = version;
+                    epoch = sample.epoch;
+                    playing = sample.playing;
+                    lead = if playing {
+                        incoming_lead.clamp(0, 50_000)
+                    } else {
+                        0
+                    };
+                    // A stalled or suspended display cannot let the prediction
+                    // run arbitrarily far ahead of the last audio observation.
+                    expires = sample.observed_us + 500_000;
+                    anchored = true;
+                    session.attach(sample.observed_us);
+                }
+                Event::Release(id) => {
+                    if let Some((ticket, frame)) = reading {
+                        if id == ticket {
+                            session.release(frame);
+                            reading = None;
+                        }
+                    }
+                }
+                Event::Fault(error) => return Err(error.into()),
+                Event::Grant { .. } => return Err("invalid viewer command".into()),
+            }
+        }
+    }
+}

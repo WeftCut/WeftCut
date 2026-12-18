@@ -1,26 +1,18 @@
-//! One producer thread owns the GPU. Pipe input interrupts a decode on
-//! discontinuities and wakes the producer for clock corrections and leases.
+//! Translate the private Viewer pipe into engine events and callbacks.
 
-mod admission;
 mod output;
-#[cfg(windows)]
-mod timer;
 
-use admission::Admission;
-use output::Output;
 use serde_json::{json, Value};
 use std::{
-    io::{self, Write},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        mpsc, Arc,
-    },
-    time::{Duration, Instant},
+    io::{self, BufRead, Write},
+    sync::{mpsc, Arc, Mutex},
+    time::Duration,
 };
-use weftcut_engine::video::{Backend, Budget, OutputFormat, Renderer, WarmDevice};
-use weftcut_host::{configured_backend, plan_project};
-use weftcut_playback::{Observation, Session, Step, Update};
-use weftcut_video::Snapshot;
+use weftcut_engine::serve::{
+    self, Clock, Event, EventSender, Governor, Plan, SessionEvent, SessionReports, Stage,
+};
+use weftcut_host::{configured_backend, PlanError};
+use weftcut_video::description::SceneDescription;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -30,333 +22,193 @@ fn send(value: Value) -> Result<()> {
     Ok(output.flush()?)
 }
 
-struct Message {
+struct GrantState {
     packet: Value,
-    received: i64,
-    generation: u64,
+    size: Option<(u32, u32)>,
 }
 
-struct Input {
-    origin: Instant,
-    #[cfg(windows)]
-    timer: timer::Timer,
-    commands: mpsc::Receiver<Message>,
+struct HostGovernor {
     permits: mpsc::Receiver<bool>,
-    latest: Arc<AtomicU64>,
+    grant: Arc<Mutex<GrantState>>,
 }
 
-impl Input {
-    fn start() -> Result<Self> {
-        #[cfg(windows)]
-        let timer = timer::Timer::new()?;
-        #[cfg(windows)]
-        let signal = timer.signal.clone();
-        let origin = Instant::now();
-        let (tx, commands) = mpsc::sync_channel(128);
-        let (grant, permits) = mpsc::sync_channel(1);
-        let latest = Arc::new(AtomicU64::new(0));
-        let version = latest.clone();
-        std::thread::spawn(move || {
-            let mut epoch = None;
-            let mut generation = 0;
-            for line in io::stdin().lines() {
-                let Ok(packet) = line
-                    .map_err(|_| ())
-                    .and_then(|s| serde_json::from_str::<Value>(&s).map_err(|_| ()))
-                else {
-                    break;
-                };
-                let received = origin.elapsed().as_micros() as i64;
-                match packet["cmd"].as_str() {
-                    Some("capacity") => {
-                        if grant.send(packet["granted"] == true).is_err() {
-                            break;
-                        }
-                        continue;
-                    }
-                    Some("sample") if epoch == packet["epoch"].as_u64() => {}
-                    Some("release" | "grant") => {}
-                    _ => {
-                        epoch = packet["epoch"].as_u64();
-                        generation += 1;
-                        version.store(generation, Ordering::Release);
-                    }
-                }
-                if tx
-                    .send(Message {
-                        packet,
-                        received,
-                        generation,
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                #[cfg(windows)]
-                timer::notify(&signal);
-            }
-            version.fetch_add(1, Ordering::Release);
-            drop(tx);
-            #[cfg(windows)]
-            timer::notify(&signal);
-        });
-        Ok(Self {
-            origin,
-            #[cfg(windows)]
-            timer,
-            commands,
-            permits,
-            latest,
-        })
+impl Governor for HostGovernor {
+    fn plan(&mut self, plan: &Plan) -> Result<()> {
+        self.grant.lock().unwrap().size = Some(plan.size);
+        send(json!({
+            "type":"plan",
+            "width":plan.size.0,
+            "height":plan.size.1,
+            "sceneBytes":plan.scene_bytes,
+            "inputs":plan.inputs,
+            "retained":plan.retained
+        }))
     }
 
-    fn now(&self) -> i64 {
-        self.origin.elapsed().as_micros() as i64
+    fn capacity(&mut self, slots: &[usize]) -> Result<bool> {
+        self.ask(slots, false)
     }
 
-    fn capacity(&self, slots: &[usize], spare: bool) -> Result<bool> {
+    fn spare(&mut self, slot: usize) -> Result<bool> {
+        self.ask(&[slot], true)
+    }
+
+    fn retired(&mut self, slots: &[usize]) -> Result<()> {
+        send(json!({"type":"retired","slots":slots}))
+    }
+
+    fn spare_retired(&mut self) -> Result<()> {
+        send(json!({"type":"retired","spare":true}))
+    }
+}
+
+impl HostGovernor {
+    fn ask(&self, slots: &[usize], spare: bool) -> Result<bool> {
         send(json!({"type":"capacity","slots":slots,"spare":spare}))?;
         Ok(self.permits.recv_timeout(Duration::from_secs(3))?)
     }
+}
 
-    fn grant(&self) -> Result<Value> {
-        let msg = self.commands.recv()?;
-        if msg.packet["cmd"] != "grant" {
-            return Err("missing host grant".into());
-        }
-        Ok(msg.packet)
+struct HostReports;
+
+impl SessionReports for HostReports {
+    fn report(&mut self, event: SessionEvent) -> Result<()> {
+        let value = match event {
+            SessionEvent::Unsupported(reason) => {
+                if let Some(reason) = reason {
+                    eprintln!("[native-video] unsupported project: planner rejected description: {reason}");
+                }
+                json!({"type":"unsupported"})
+            }
+            SessionEvent::Ready => json!({"type":"ready"}),
+            SessionEvent::Parked => json!({"type":"parked"}),
+        };
+        send(value)
     }
 }
 
-fn stage(
-    packet: &Value,
-    gpu: Option<&mut Renderer<'_>>,
-) -> Result<Option<(Arc<Snapshot>, Vec<usize>)>> {
-    let mut snapshot = match plan_project(&packet["project"], |id| {
+fn scene(packet: &Value) -> std::result::Result<SceneDescription, PlanError> {
+    weftcut_project::describe(&packet["project"], |id| {
         packet["paths"][id]
             .as_str()
             .map(Into::into)
             .ok_or_else(|| "unresolved media".into())
-    }) {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            eprintln!("[native-video] unsupported project: {error}");
-            send(json!({"type":"unsupported"}))?;
-            return Ok(None);
-        }
-    };
-    let (width, height) = snapshot.size();
-    let workers = packet["workers"].as_u64().ok_or("missing worker count")? as usize;
-    let retained = if let Some(renderer) = gpu {
-        renderer.plan_revision(&mut snapshot, workers)?
-    } else {
-        snapshot
-            .first_clip()
-            .map(|i| snapshot.clips()[i].slot)
-            .into_iter()
-            .collect()
-    };
-    send(
-        json!({"type":"plan","width":width,"height":height,"sceneBytes":snapshot.demand().scene_bytes,"inputs":snapshot.demand().decoder_sizes,"retained":retained}),
-    )?;
-    Ok(Some((Arc::new(snapshot), retained)))
+    })
+    .map_err(PlanError::Project)
 }
 
-fn budget(snapshot: &Snapshot, backend: &Backend, grant: &Value) -> Result<Budget> {
-    let workers = serde_json::from_value(grant["workers"].clone())?;
-    Budget::quote(snapshot, backend, workers)
+fn input(
+    events: EventSender,
+    clock: Clock,
+    grant: Arc<Mutex<GrantState>>,
+    permit_tx: mpsc::SyncSender<bool>,
+) {
+    std::thread::spawn(move || {
+        for line in io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            let Ok(packet) = serde_json::from_str::<Value>(&line) else {
+                break;
+            };
+            let received = clock.now();
+            let event = match packet["cmd"].as_str() {
+                Some("capacity") => {
+                    if permit_tx.send(packet["granted"] == true).is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                Some("grant") => {
+                    let Some(workers) = packet["workers"].as_u64() else {
+                        if events
+                            .send(Event::Fault("invalid viewer command".into()))
+                            .is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    };
+                    grant.lock().unwrap().packet = packet;
+                    Event::Grant {
+                        workers: workers as usize,
+                    }
+                }
+                Some("sample") => {
+                    let Some(epoch) = packet["epoch"].as_u64() else {
+                        if events.send(Event::Fault("missing epoch".into())).is_err() {
+                            break;
+                        }
+                        continue;
+                    };
+                    let Some(audible_us) = packet["audibleUs"].as_i64() else {
+                        if events
+                            .send(Event::Fault("missing position".into()))
+                            .is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    };
+                    Event::Observation {
+                        sample: weftcut_playback::Observation {
+                            epoch,
+                            observed_us: received,
+                            audible_us,
+                            playing: packet["playing"] == true,
+                        },
+                        lead: packet["leadUs"].as_i64().unwrap_or(0),
+                    }
+                }
+                Some("release") => {
+                    let Some(ticket) = packet["ticket"].as_u64() else {
+                        continue;
+                    };
+                    Event::Release(ticket)
+                }
+                Some("park") => Event::Park,
+                Some("stage") => match scene(&packet) {
+                    Ok(description) => {
+                        let Some(workers) = packet["workers"].as_u64() else {
+                            if events
+                                .send(Event::Fault("missing worker count".into()))
+                                .is_err()
+                            {
+                                break;
+                            }
+                            continue;
+                        };
+                        Event::Stage(Some(Stage {
+                            description,
+                            workers: workers as usize,
+                        }))
+                    }
+                    Err(error) => {
+                        eprintln!("[native-video] unsupported project: {error}");
+                        Event::Stage(None)
+                    }
+                },
+                _ => Event::Fault("invalid viewer command".into()),
+            };
+            if events.send(event).is_err() {
+                break;
+            }
+        }
+    });
 }
 
 pub(super) fn run() -> Result<()> {
-    let input = Input::start()?;
     let backend = configured_backend()?;
-    let mut cache = None;
-    while let Ok(msg) = input.commands.recv() {
-        match msg.packet["cmd"].as_str() {
-            Some("stage") => {
-                let Some((snapshot, slots)) = stage(&msg.packet, None)? else {
-                    continue;
-                };
-                let grant = input.grant()?;
-                let mut limits = budget(&snapshot, &backend, &grant)?;
-                let renderer = Renderer::open(
-                    snapshot.clone(),
-                    &mut limits,
-                    cache.take(),
-                    backend.clone(),
-                    OutputFormat::Rgba8,
-                )?;
-                let output = Output::new(&renderer, &grant)?;
-                send(json!({"type":"ready"}))?;
-                cache = serve(&input, &backend, renderer, snapshot, slots, output)?;
-                if cache.is_none() {
-                    break;
-                }
-                send(json!({"type":"parked"}))?;
-            }
-            Some("park") => send(json!({"type":"parked"}))?,
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn serve(
-    input: &Input,
-    backend: &Backend,
-    mut gpu: Renderer<'_>,
-    mut snapshot: Arc<Snapshot>,
-    slots: Vec<usize>,
-    mut output: Output,
-) -> Result<Option<WarmDevice>> {
-    let mut session = Session::new(snapshot.clone(), snapshot.grid());
-    let mut admission = Admission::default();
-    admission.reset(&slots);
-    let mut generation = 0;
-    let mut reading = None;
-    let mut ready = None;
-    let mut ticket = 0_u64;
-    let mut epoch = 0;
-    let mut lead = 0;
-    let mut playing = false;
-    let mut anchored = false;
-    let mut expires = 0;
-    loop {
-        let message = if !anchored || (playing && input.now() > expires) {
-            input.commands.recv().ok()
-        } else {
-            match input.commands.try_recv() {
-                Ok(msg) => Some(msg),
-                Err(mpsc::TryRecvError::Disconnected) => return Ok(None),
-                Err(mpsc::TryRecvError::Empty) => {
-                    let now = input.now() + lead;
-                    if let Some(frame) = session.take(now) {
-                        let (completed, picture) = ready.ok_or("missing completed picture")?;
-                        if completed != frame {
-                            return Err("picture superseded before delivery".into());
-                        }
-                        ticket += 1;
-                        output.send(&picture, epoch, ticket)?;
-                        reading = Some((ticket, frame));
-                        if playing {
-                            admission.prepare(input, &gpu, &snapshot, frame.position_us())?
-                        }
-                        ready = None;
-                        continue;
-                    }
-                    match session.poll(now) {
-                        Step::Render { frame, request } => {
-                            drop(ready);
-                            admission.foreground(input, &mut gpu, &request)?;
-                            let latest = input.latest.clone();
-                            ready = match gpu.render(&request, move || {
-                                latest.load(Ordering::Acquire) != generation
-                            })? {
-                                Some(picture) if session.finish(frame, input.now() + lead) => {
-                                    Some((frame, picture))
-                                }
-                                Some(_) => None,
-                                None => {
-                                    session.abandon(frame);
-                                    anchored = false;
-                                    None
-                                }
-                            };
-                            continue;
-                        }
-                        Step::WakeAt(deadline) => {
-                            let delay = deadline - lead - input.now();
-                            if delay <= 0 {
-                                continue;
-                            }
-                            #[cfg(windows)]
-                            {
-                                input.timer.wait(delay)?;
-                                continue;
-                            }
-                            #[cfg(not(windows))]
-                            match input
-                                .commands
-                                .recv_timeout(Duration::from_micros(delay as u64))
-                            {
-                                Ok(command) => Some(command),
-                                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
-                            }
-                        }
-                        Step::Idle => input.commands.recv().ok(),
-                    }
-                }
-            }
-        };
-        let Some(Message {
-            packet,
-            received,
-            generation: version,
-        }) = message
-        else {
-            return Ok(None);
-        };
-        match packet["cmd"].as_str() {
-            Some("park") => {
-                admission.discontinuity()?;
-                return Ok(Some(gpu.park()));
-            }
-            Some("stage") => {
-                anchored = false;
-                ready = None;
-                admission.discontinuity()?;
-                let Some((next, kept)) = stage(&packet, Some(&mut gpu))? else {
-                    continue;
-                };
-                let grant = input.grant()?;
-                gpu.replace(next.clone(), budget(&next, backend, &grant)?)?;
-                session.replace_snapshot(next.clone(), next.grid());
-                if next.size() != snapshot.size() || grant.get("viewer").is_some() {
-                    output = Output::new(&gpu, &grant)?;
-                }
-                snapshot = next;
-                admission.reset(&kept);
-                send(json!({"type":"ready"}))?;
-            }
-            Some("sample") => {
-                let sample = Observation {
-                    epoch: packet["epoch"].as_u64().ok_or("missing epoch")?,
-                    observed_us: received,
-                    audible_us: packet["audibleUs"].as_i64().ok_or("missing position")?,
-                    playing: packet["playing"] == true,
-                };
-                match session.observe(sample, input.now()) {
-                    Update::Rejected => continue,
-                    Update::Discontinuity => {
-                        ready = None;
-                        admission.discontinuity()?;
-                    }
-                    Update::Correction { .. } => {}
-                }
-                generation = version;
-                epoch = sample.epoch;
-                playing = sample.playing;
-                lead = if playing {
-                    packet["leadUs"].as_i64().unwrap_or(0).clamp(0, 50_000)
-                } else {
-                    0
-                };
-                // A stalled or suspended display cannot let the prediction
-                // run arbitrarily far ahead of the last audio observation.
-                expires = received + 500_000;
-                anchored = true;
-                session.attach(received);
-            }
-            Some("release") => {
-                if let Some((id, frame)) = reading {
-                    if packet["ticket"] == id {
-                        session.release(frame);
-                        reading = None;
-                    }
-                }
-            }
-            _ => return Err("invalid viewer command".into()),
-        }
-    }
+    let grant = Arc::new(Mutex::new(GrantState {
+        packet: Value::Null,
+        size: None,
+    }));
+    let (permit_tx, permits) = mpsc::sync_channel(1);
+    let (events, clock, mut loop_value) = serve::new()?;
+    input(events, clock, grant.clone(), permit_tx);
+    let mut governor = HostGovernor {
+        permits,
+        grant: grant.clone(),
+    };
+    let mut sink = output::OutputSink::new(grant);
+    let mut reports = HostReports;
+    loop_value.run(backend, &mut governor, &mut sink, &mut reports)
 }

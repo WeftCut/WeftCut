@@ -102,6 +102,18 @@ FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
   cargo test --manifest-path native/decode/Cargo.toml --features test-noop
 ```
 
+The engine's `tests/serve.rs` drives the live producer through its public
+event sender, `Governor`, `Sink` and session-report callbacks. It uses an
+in-memory frame source and shares the adapter-dependent ignore rule with the
+engine's pixel tests. On a host with a wgpu adapter, run both suites with:
+
+```bash
+cargo test -p weftcut-engine --manifest-path native/Cargo.toml -- --include-ignored --test-threads=1
+```
+
+Linux CI includes ignored engine and host tests on software Vulkan. The local
+`check-plan` intentionally leaves adapter-dependent tests ignored.
+
 (Windows/macOS swap the `ffmpeg-lgpl/<os>` dir + loader var — DLLs already on
 `PATH` on Windows, `DYLD_FALLBACK_LIBRARY_PATH` on macOS; see `electron-ci.yml`.
 All three systems compile the media, engine and host crates. Windows adds `-- --show-output`.

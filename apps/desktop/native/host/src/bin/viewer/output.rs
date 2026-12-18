@@ -2,8 +2,14 @@
 
 use super::Result;
 use serde_json::{json, Value};
-use std::io::{self, Write};
-use weftcut_engine::video::{Picture, Renderer};
+use std::{
+    io::{self, Write},
+    sync::{Arc, Mutex},
+};
+use weftcut_engine::{
+    serve::Sink,
+    video::{Picture, Renderer},
+};
 
 pub(super) enum Output {
     Rgba,
@@ -40,6 +46,42 @@ impl Output {
         writeln!(output, "{header}")?;
         output.write_all(&pixels)?;
         Ok(output.flush()?)
+    }
+}
+
+pub(super) struct OutputSink {
+    grant: Arc<Mutex<super::GrantState>>,
+    size: Option<(u32, u32)>,
+    output: Option<Output>,
+}
+
+impl OutputSink {
+    pub(super) fn new(grant: Arc<Mutex<super::GrantState>>) -> Self {
+        Self {
+            grant,
+            size: None,
+            output: None,
+        }
+    }
+}
+
+impl Sink for OutputSink {
+    fn opened(&mut self, renderer: &Renderer<'_>) -> Result<()> {
+        let grant = self.grant.lock().unwrap();
+        let size = grant.size.ok_or("missing output size")?;
+        if self.output.is_none() || self.size != Some(size) || grant.packet.get("viewer").is_some()
+        {
+            self.output = Some(Output::new(renderer, &grant.packet)?);
+            self.size = Some(size);
+        }
+        Ok(())
+    }
+
+    fn picture(&mut self, picture: &Picture<'_>, epoch: u64, ticket: u64) -> Result<()> {
+        self.output
+            .as_ref()
+            .ok_or("renderer was not opened")?
+            .send(picture, epoch, ticket)
     }
 }
 

@@ -1,3 +1,4 @@
+pub mod serve;
 pub mod video;
 
 #[cfg(test)]
