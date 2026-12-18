@@ -13,6 +13,7 @@ import {
 import type { RecorderEvent, RecorderFailure, RecorderRequest } from "./protocol";
 import { RecordingGrid, type SlotRange } from "./recordingGrid";
 import { RecordingAudio } from "./recordingAudio";
+import { RECORDING_AUDIO_MAX_LAG_MS } from "../../shared/tuning";
 import { fitRect, recordingEncode } from "./recordingPlan";
 
 /// Small slices: what is on disk is all that survives the app dying.
@@ -199,15 +200,25 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
   const audio = sounds.length ? new RecordingAudio(req.channels, fps, startMs, sounds.length, pcm => {
     audioWrites = audioWrites.then(() => postChunk(pcm, true));
   }) : null;
+  /// Ends the sound at the claimed slots once the sound captured before them
+  /// has arrived, waiting no longer than an input may lag.
+  const closeAudio = (): Promise<void> => new Promise((resolve) => {
+    if (!audio) return resolve();
+    const deadline = setTimeout(() => audio.settle(), RECORDING_AUDIO_MAX_LAG_MS);
+    audio.close(grid.slots, () => {
+      clearTimeout(deadline);
+      resolve();
+    });
+  });
+  let audioClosed = Promise.resolve();
   const audioPumps = Promise.all(sounds.map(async (sound, index) => {
-    while (!ended) {
+    for (;;) {
       const { value, done } = await sound.read();
       if (done) {
         if (!ended) throw new Error("Audio capture ended");
         return;
       }
       try {
-        if (ended || paused) continue;
         const planes = Array.from({ length: value.numberOfChannels }, (_, planeIndex) => {
           const plane = new Float32Array(value.numberOfFrames);
           value.copyTo(plane, { planeIndex, format: "f32-planar" });
@@ -230,7 +241,7 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
     if (next) {
       repeat(grid.settle(now));
       grid.pause(now);
-      audio?.settle(grid.slots);
+      audioClosed = closeAudio();
     } else {
       grid.resume(now);
       audio?.resume(grid.nextSlotMs ?? now);
@@ -252,8 +263,11 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
   await stopped;
   ended = true;
   clearInterval(timer);
-  repeat(grid.settle(performance.now()));
-  audio?.settle(grid.slots);
+  const stoppedMs = performance.now();
+  repeat(grid.settle(stoppedMs));
+  grid.pause(stoppedMs);
+  if (!paused) audioClosed = closeAudio();
+  await audioClosed;
   await Promise.all(sounds.map(sound => sound.cancel().catch(() => {})));
   await audioPumps;
   await audioWrites;

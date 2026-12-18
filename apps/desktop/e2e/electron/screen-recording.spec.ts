@@ -92,6 +92,16 @@ function toneDb(x: Float32Array, hz: number): number {
   return 10 * Math.log10(Math.max(power, 1e-30) / (x.length * x.length / 4))
 }
 
+/// The level of `hz` in `x` averaged over 100 ms windows, each a whole number
+/// of cycles of every tone here: a pause join shifts a tone's phase, which a
+/// single transform across it would count as lost level.
+function levelDb(x: Float32Array, hz: number): number {
+  const size = RECORDING_SAMPLE_RATE / 10
+  let power = 0, windows = 0
+  for (let at = 0; at + size <= x.length; at += size, windows++) power += 10 ** (toneDb(x.subarray(at, at + size), hz) / 10)
+  return 10 * Math.log10(power / windows)
+}
+
 /// Whole seconds from the middle of the take: an integer frequency then fills
 /// its bin exactly, and the take's edges are left out.
 function middle(x: Float32Array): Float32Array {
@@ -110,6 +120,24 @@ function dropouts(x: Float32Array, hz: number): number[] {
   const usual = [...levels].sort((p, q) => p - q)[levels.length >> 1]!
   const runs: number[] = []
   levels.forEach((db, i) => { if (db < usual - 3 && !(levels[i - 1]! < usual - 3)) runs.push(0.1 + i / 100) })
+  return runs
+}
+
+/// Where `x` falls silent for 2 ms or more, in seconds: sound the recording
+/// filled in because it had not arrived. AAC smears the edges of a gap, so
+/// shorter ones are not told apart. The take's first 100 ms are left out, and
+/// so is what the decoder gives past `endS`, the padding of AAC's last frame.
+function silences(x: Float32Array, endS: number): number[] {
+  const rate = RECORDING_SAMPLE_RATE, least = rate / 500, end = Math.min(x.length, Math.round(endS * rate))
+  const runs: number[] = []
+  let quiet = 0
+  for (let i = rate / 10; i <= end; i++) {
+    if (i < end && Math.abs(x[i]!) < 1e-6) quiet++
+    else {
+      if (quiet >= least) runs.push((i - quiet) / rate)
+      quiet = 0
+    }
+  }
   return runs
 }
 
@@ -166,7 +194,8 @@ async function startTake(page: Page, source: 'camera' | 'display', microphone: R
 }
 
 /// The file's streams: H.264 at one packet spacing, and sound as long as the picture.
-function checkStreams(file: string, channels: 1 | 2): void {
+/// Checks the file's streams; returns the take's length in seconds.
+function checkStreams(file: string, channels: 1 | 2): number {
   const probe = spawnSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', file], { encoding: 'utf8' })
   expect(probe.status, probe.stderr).toBe(0)
   const [video, audio] = JSON.parse(probe.stdout).streams
@@ -174,6 +203,7 @@ function checkStreams(file: string, channels: 1 | 2): void {
   expect(audio).toMatchObject({ codec_name: 'aac', channels, sample_rate: String(RECORDING_SAMPLE_RATE) })
   expect(Math.abs(Number(video.duration) - Number(audio.duration))).toBeLessThanOrEqual(1024 / RECORDING_SAMPLE_RATE)
   expect(packetSpacings(file).size).toBe(1)
+  return Number(video.duration)
 }
 
 test('a camera recording keeps the microphone in mono across a pause', async () => {
@@ -284,16 +314,17 @@ test('display sound keeps its sides and level, mixes with the microphone, and le
       }
     })
     const file = path.join(parentFolder, 'display', 'Media', 'take.mp4')
-    checkStreams(file, 2)
+    const length = checkStreams(file, 2)
     const [left, right] = decodeSound(file, 2) as [Float32Array, Float32Array]
     for (const [name, own, hz, otherHz] of [['left', left, LEFT_HZ, RIGHT_HZ], ['right', right, RIGHT_HZ, LEFT_HZ]] as const) {
       const take = middle(own)
-      expect(Math.abs(toneDb(take, hz) - SOURCE_DB), `the ${name} side keeps the display's level`).toBeLessThan(LEVEL_DB)
+      expect(Math.abs(levelDb(take, hz) - SOURCE_DB), `the ${name} side keeps the display's level`).toBeLessThan(LEVEL_DB)
       expect(toneDb(take, otherHz), `the ${name} side holds none of the other side`).toBeLessThan(SOURCE_DB - SEPARATION_DB)
       expect(toneDb(take, PAUSE_HZ), `the ${name} side holds nothing played while paused`).toBeLessThan(METER_FLOOR_DB)
       if (linux) {
         expect(toneDb(take, MIC_HZ), `the microphone is on the ${name} side`).toBeGreaterThan(METER_FLOOR_DB)
         expect(dropouts(own, hz).length, `the ${name} side breaks at most where the pause joins`).toBeLessThanOrEqual(1)
+        expect(silences(own, length), `the ${name} side has no gap at the pause or the end`).toEqual([])
       }
     }
     if (linux) {
