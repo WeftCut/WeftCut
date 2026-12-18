@@ -849,7 +849,7 @@ _Avoid_: hardware capacity, optimal configuration, certification
 ## Screen recording
 
 **Screen recording**:
-A video the app records from one display or one window and adds to the open
+A video the app records from one display, window or camera, optionally with sound, and adds to the open
 project as media. It is ordinary media afterwards: nothing marks it as
 recorded. UI word: Record Screen / 屏幕录制; the settings pane is Recording /
 屏幕录制. See [ADR 0194](docs/adr/0194-a-screen-recording-is-constant-frame-rate-by-construction.md).

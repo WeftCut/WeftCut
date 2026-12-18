@@ -29,6 +29,68 @@ function packetSpacings(file: string): Set<number> {
 /// that reached the file would show as tens of frames over the bound below.
 const PAUSE_MS = 3000
 
+test('camera and microphone stay in sync across a pause', () => checkSound('camera'))
+test('display with system sound and microphone stays in sync across a pause', () => checkSound('display'))
+
+async function checkSound(source: 'camera' | 'display') {
+  const camera = source === 'camera'
+  test.skip(process.platform === 'darwin', 'macOS prompts require an interactive grant')
+  test.skip(!camera && process.platform !== 'win32', 'the hosted Linux runner has no system audio output')
+  const { app, page } = await launchApp({ fakeMedia: true })
+  try {
+    const parentFolder = tmpDir('weftcut-recording-audio-')
+    await newProject(page, { parentFolder, name: source, canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
+    await page.getByRole('menuitem', { name: 'File', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Record Screen…', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Record Screen' })
+    const system = dialog.getByRole('switch', { name: 'System audio' })
+    await expect(system).not.toBeChecked()
+    if (camera) {
+      const device = await page.evaluate(async () => (await navigator.mediaDevices.enumerateDevices())
+        .find(d => d.kind === 'videoinput')!.label)
+      await dialog.getByRole('radio', { name: device, exact: true }).click()
+      await expect(system).toHaveCount(0)
+    } else {
+      await dialog.getByRole('radio').first().click()
+      await system.click()
+    }
+    await expect.poll(() => dialog.locator('video').evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 15_000 }).toBeGreaterThan(0)
+    await dialog.getByRole('combobox', { name: 'Microphone' }).click()
+    await page.getByRole('option').nth(1).click()
+    await page.waitForFunction(() => {
+      const meter = document.querySelector<HTMLMeterElement>('.screen-recording-input meter')
+      return meter && meter.value > meter.min
+    }, undefined, { timeout: 10_000 })
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('take')
+    await dialog.getByRole('button', { name: 'Start Recording' }).click()
+    const pill = page.getByTestId('status-bar-work')
+    await expect(pill).toContainText(/\d+:0[1-9]/, { timeout: 20_000 })
+    await pill.click()
+    const row = page.locator('[data-work="screen-recording"]')
+    await row.getByRole('button', { name: 'Pause recording' }).click()
+    await page.waitForTimeout(PAUSE_MS)
+    const paused = (await pill.innerText()).match(/\d+:\d+/)![0]
+    await row.getByRole('button', { name: 'Resume recording' }).click()
+    await expect(pill).not.toContainText(paused)
+    await row.getByRole('button', { name: 'Stop recording' }).click()
+    await expect(page.locator('.screen-recording-dot')).toBeHidden({ timeout: 30_000 })
+    const file = path.join(parentFolder, source, 'Media', 'take.mp4')
+    const probe = spawnSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', file], { encoding: 'utf8' })
+    expect(probe.status, probe.stderr).toBe(0)
+    const [video, audio] = JSON.parse(probe.stdout).streams
+    expect(video.codec_name).toBe('h264')
+    expect(audio).toMatchObject({ codec_name: 'aac', channels: camera ? 1 : 2, sample_rate: '48000' })
+    expect(Math.abs(Number(video.duration) - Number(audio.duration))).toBeLessThanOrEqual(1024 / Number(audio.sample_rate))
+    expect(packetSpacings(file).size).toBe(1)
+    const decoded = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:a', '-ar', '8000', '-f', 's16le', '-'])
+    expect(decoded.status).toBe(0)
+    expect(decoded.stdout.some(byte => byte !== 0), 'the recording contains sound').toBe(true)
+    await expect(page.locator('.media-item', { hasText: 'take' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+}
+
 test('a display recording lands in Media/ at exactly the chosen frame rate', async () => {
   test.skip(process.platform === 'darwin', 'macOS needs a Screen Recording grant no CI runner holds')
   test.skip(process.platform === 'linux' && (!!process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland'),

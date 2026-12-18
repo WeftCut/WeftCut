@@ -6,6 +6,9 @@ import { RadioGroup } from "@base-ui/react/radio-group";
 import { Button } from "@/components/ui/button";
 import { AppDialog } from "../components/AppDialog";
 import { AppInput } from "../components/AppInput";
+import { AppSelect } from "../components/AppSelect";
+import { AppSwitch } from "../components/AppSwitch";
+import { MicrophoneLevel } from "./MicrophoneLevel";
 import { requestSettings } from "../settings/settingsRequest";
 import { useScreenRecordingSettings } from "../settings/appSettingsStore";
 import {
@@ -20,10 +23,11 @@ import {
   beginScreenRecording,
   closeScreenRecordingPrompt,
   discardScreenRecording,
+  type ScreenRecordingChoice,
   useScreenRecordingStore,
 } from "./screenRecordingStore";
 
-/// Record Screen: pick a display or a window, name the recording if wanted,
+/// Record Screen: pick a video source and sound, name the recording if wanted,
 /// and start. The dialog closes at Start; how the recording is made is set in
 /// Settings → Recording. Rendered by App, so a recording ends with the editor
 /// it was started in.
@@ -50,33 +54,71 @@ function Choose() {
   const stopKey = useEffectiveBindings("stopScreenRecording");
   const [reply, setReply] = useState<ScreenRecordingSourcesReply | null>(null);
   const [picked, setPicked] = useState("");
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [permissions, setPermissions] = useState<{ camera: boolean; microphone: boolean } | null>(null);
+  const [microphone, setMicrophone] = useState("");
+  const [systemAudio, setSystemAudio] = useState(false);
   const [name, setName] = useState("");
-  const [starting, setStarting] = useState(false);
+  const [starting, setStarting] = useState<ScreenRecordingChoice | null>(null);
   const previewGate = useRef(Promise.resolve());
+
+  // Unmount both previews before reopening a device for recording. An outstanding
+  // display preview must also consume its one-shot grant before we arm another.
+  useEffect(() => {
+    if (!starting) return;
+    let live = true;
+    void previewGate.current.then(() => { if (live) beginScreenRecording(starting); });
+    return () => { live = false; };
+  }, [starting]);
 
   useEffect(() => {
     let live = true;
-    void window.api.screenRecording.sources()
+    let revision = 0;
+    const refresh = async () => {
+      const current = ++revision;
+      const list = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      if (live && current === revision) setDevices(list.filter(d => d.deviceId));
+    };
+    const api = window.api.screenRecording;
+    void api.permissions().catch(() => ({ camera: false, microphone: false })).then(async access => {
+      if (!live) return;
+      setPermissions(access);
+      navigator.mediaDevices.addEventListener("devicechange", refresh);
+      void refresh();
+      return api.sources();
+    })
       .catch((): ScreenRecordingSourcesReply => ({ kind: "error", reason: "capture" }))
       .then((next) => {
-        if (!live) return;
+        if (!live || !next) return;
         setReply(next);
-        if (next.kind === "sources") setPicked(next.sources[0]?.id ?? "");
+        if (next.kind === "sources") setPicked(current => current || next.sources[0]?.id || "");
+        if (next.kind === "system-picker") setPicked(current => current || "picker");
       });
     return () => {
       live = false;
+      navigator.mediaDevices.removeEventListener("devicechange", refresh);
     };
   }, []);
 
-  const sources = reply?.kind === "sources" ? reply.sources : [];
+  const microphones = devices.filter(d => permissions?.microphone && d.kind === "audioinput");
+  const cameras = devices.filter(d => permissions?.camera && d.kind === "videoinput");
+  const sources: ScreenRecordingSource[] = reply?.kind === "sources" ? [...reply.sources] : [];
+  if (reply?.kind === "system-picker") sources.push({ id: "picker", kind: "picker", name: t("screen_recording.system_source") });
+  cameras.forEach((d, i) => sources.push({
+    id: d.deviceId, kind: "camera", name: d.label || t("screen_recording.camera_number", { number: i + 1 }),
+  }));
   const source = sources.find((candidate) => candidate.id === picked);
-  const canStart = reply?.kind === "system-picker" || (reply?.kind === "sources" && source !== undefined);
+  const missingMic = !!microphone && !microphones.some(d => d.deviceId === microphone);
+  const canStart = reply !== null && source !== undefined && !missingMic;
   const start = (): void => {
     if (!canStart || starting) return;
-    const choice = { sourceId: source?.id ?? null, sourceName: source ? sourceLabel(source, t) : null, name };
-    // The preview closes first: its capture request must be answered before the recording makes its own.
-    setStarting(true);
-    void previewGate.current.then(() => beginScreenRecording(choice));
+    setStarting({
+      sourceId: source.kind === "camera" || source.kind === "picker" ? null : source.id,
+      sourceName: source.kind === "picker" ? null : sourceLabel(source, t), name,
+      ...(source.kind === "camera" ? { cameraId: source.id } : {}),
+      ...(microphone ? { microphoneId: microphone } : {}),
+      systemAudio: systemAudio && source.kind !== "camera",
+    });
   };
   const openSettings = (): void => {
     closeScreenRecordingPrompt();
@@ -96,7 +138,7 @@ function Choose() {
     if (items.length === 0) return null;
     return (
       <>
-        <span className="screen-recording-list-heading" aria-hidden="true">{t(`screen_recording.kind_${kind}s`)}</span>
+        {kind !== "picker" && <span className="screen-recording-list-heading" aria-hidden="true">{t(`screen_recording.kind_${kind}s`)}</span>}
         {items.map(row)}
       </>
     );
@@ -109,7 +151,7 @@ function Choose() {
       panelClassName="new-project-panel screen-recording-panel"
     >
       {reply === null && <p className="settings-toggle-hint">{t("screen_recording.loading")}</p>}
-      {reply?.kind === "system-picker" && <p className="settings-toggle-hint">{t("screen_recording.system_picker")}</p>}
+      {permissions && !permissions.camera && <p className="settings-toggle-hint">{t("screen_recording.camera_denied")}</p>}
       {reply?.kind === "error" && (
         <p className="new-project-error">{t(`screen_recording.failure_${reply.reason.replace(/-/g, "_")}`)}</p>
       )}
@@ -122,13 +164,44 @@ function Choose() {
             onValueChange={(next) => setPicked(next as string)}
           >
             {group("display")}
+            {group("picker")}
+            {group("camera")}
             {group("window")}
           </RadioGroup>
           <div className="screen-recording-preview">
-            {source && !starting && <SourcePreview key={source.id} sourceId={source.id} gate={previewGate} />}
+            {source?.kind === "picker" && <span>{t("screen_recording.system_picker")}</span>}
+            {source && source.kind !== "picker" && !starting && (
+              <SourcePreview key={source.id} sourceId={source.id} camera={source.kind === "camera"} gate={previewGate} />
+            )}
           </div>
         </div>
       )}
+      <div className="screen-recording-sound">
+        <div className="screen-recording-input">
+          <span>{t("screen_recording.microphone")}</span>
+          <AppSelect
+            ariaLabel={t("screen_recording.microphone")}
+            disabled={!permissions?.microphone || (!microphones.length && !missingMic)}
+            value={microphone}
+            onValueChange={setMicrophone}
+            options={[
+              { value: "", label: t("screen_recording.audio_off") },
+              ...(missingMic ? [{ value: microphone, label: t("screen_recording.mic_unavailable"), disabled: true }] : []),
+              ...microphones.map((d, i) => ({
+                value: d.deviceId, label: d.label || t("screen_recording.mic_number", { number: i + 1 }),
+              })),
+            ]}
+          />
+          {microphone && !missingMic && !starting && <MicrophoneLevel key={microphone} deviceId={microphone} />}
+          {permissions && !permissions.microphone && <span className="settings-toggle-hint">{t("screen_recording.mic_denied")}</span>}
+        </div>
+        {source?.kind !== "camera" && (
+          <label className="screen-recording-system">
+            <AppSwitch checked={systemAudio} onCheckedChange={setSystemAudio} ariaLabel={t("screen_recording.system_audio")} />
+            <span>{t("screen_recording.system_audio")}</span>
+          </label>
+        )}
+      </div>
       <label className="new-project-row screen-recording-name">
         <span>{t("screen_recording.name")}</span>
         <AppInput
@@ -163,7 +236,7 @@ function Choose() {
         <Button size="lg" onClick={closeScreenRecordingPrompt}>
           {t("screen_recording.cancel")}
         </Button>
-        <Button variant="default" size="lg" disabled={!canStart || starting} onClick={start}>
+        <Button variant="default" size="lg" disabled={!canStart || !!starting} onClick={start}>
           {t("screen_recording.start")}
         </Button>
       </footer>

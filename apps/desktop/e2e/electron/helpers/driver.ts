@@ -312,7 +312,7 @@ process.on('exit', () => {
 /// same-userData relaunch: mint the dir with `tmpDir` and hand it to both
 /// launches (see the lifecycle comment above).
 export async function launchApp(
-  opts: { userDataDir?: string; locale?: string; env?: Record<string, string>; appArgs?: readonly string[] } = {},
+  opts: { userDataDir?: string; locale?: string; env?: Record<string, string>; appArgs?: readonly string[]; fakeMedia?: boolean } = {},
 ): Promise<{ app: ElectronApplication; page: Page }> {
   const locale = opts.locale ?? 'en-US'
   const localeBase = locale.split('-')[0] ?? locale
@@ -322,6 +322,7 @@ export async function launchApp(
   // Chromium derives navigator.language from the process locale despite
   // --lang, so set both inputs for deterministic accessible names.
   const args = [`--lang=${locale}`, ...GL_SWITCHES]
+  if (opts.fakeMedia) args.push('--use-fake-device-for-media-stream')
   let mintedUserDataDir: string | null = null
   if (opts.userDataDir) {
     args.push(`--user-data-dir=${opts.userDataDir}`)

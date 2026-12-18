@@ -11,11 +11,12 @@ import type {
 } from "../../shared/screenRecording";
 import type { RecorderEvent, RecorderFailure, RecorderRequest } from "./protocol";
 import { captureConstraints } from "./recordingPlan";
+import { RECORDING_SAMPLE_RATE } from "../../shared/screenRecording";
 
 // Chromium's reader of a track's pictures; absent from the DOM typings.
-declare class MediaStreamTrackProcessor {
+declare class MediaStreamTrackProcessor<T = VideoFrame> {
   constructor(init: { track: MediaStreamTrack });
-  readonly readable: ReadableStream<VideoFrame>;
+  readonly readable: ReadableStream<T>;
 }
 
 export type ScreenRecordingFailure =
@@ -67,6 +68,9 @@ const text = (error: unknown): string => String(error instanceof Error ? error.m
 
 /** What to record, and what to call it. */
 export interface ScreenRecordingTarget {
+  cameraId?: string;
+  microphoneId?: string;
+  systemAudio?: boolean;
   /** Null where the system's own dialog picks the source. */
   sourceId: string | null;
   /** The source as the prompt named it, for the floating control; null leaves the capturer's name. */
@@ -76,7 +80,7 @@ export interface ScreenRecordingTarget {
 }
 
 export function startScreenRecording(
-  { sourceId, sourceName, name }: ScreenRecordingTarget,
+  { sourceId, sourceName, name, cameraId, microphoneId, systemAudio = false }: ScreenRecordingTarget,
   settings: ScreenRecordingSettings,
   hooks: ScreenRecordingHooks,
 ): ScreenRecordingSession {
@@ -98,36 +102,80 @@ export function startScreenRecording(
     ({ kind: "failed", reason, detail, kept });
 
   const outcome = (async (): Promise<ScreenRecordingOutcome> => {
+    const channels = systemAudio ? 2 : 1;
     const armed = await api.begin({
       id, sourceId, name, minimize: settings.minimize,
+      camera: !!cameraId, systemAudio,
+      ...(microphoneId || systemAudio ? { audioChannels: channels } : {}),
       control: settings.float_control
         ? {
             stop: i18n.t("screen_recording.stop"), pause: i18n.t("screen_recording.pause"), resume: i18n.t("screen_recording.resume"),
-            source: sourceName,
+            source: sourceName?.slice(0, 100) ?? null,
           }
         : null,
     });
     if (armed.kind === "error") return failed(armed.reason, "");
+    if (cancelled) {
+      await api.cancel(id);
+      return { kind: "cancelled" };
+    }
     hooks.onArmed(armed.stopShortcut);
 
-    let stream: MediaStream;
+    const tracks: MediaStreamTrack[] = [];
+    let context: AudioContext | null = null;
+    const keep = (stream: MediaStream): MediaStream => {
+      tracks.push(...stream.getTracks());
+      if (cancelled) throw new Error("Recording cancelled");
+      return stream;
+    };
+    const release = (): void => {
+      for (const t of tracks) t.stop();
+      void context?.close();
+      worker?.terminate();
+      worker = null;
+    };
+    let pictures: ReadableStream<VideoFrame>;
+    let audio: ReadableStream<AudioData> | null = null;
+    let lostAudio = false;
+    let openingSound = false;
     try {
-      stream = await navigator.mediaDevices.getDisplayMedia({ video: captureConstraints(settings), audio: false });
+      const video = captureConstraints(settings);
+      const stream = keep(cameraId
+        ? await navigator.mediaDevices.getUserMedia({ video: { ...video, deviceId: { exact: cameraId } } })
+        : await navigator.mediaDevices.getDisplayMedia({ video, audio: systemAudio }));
+      const track = stream.getVideoTracks()[0];
+      if (!track) throw new Error("The capture has no video track");
+      track.contentHint = cameraId ? "motion" : "detail";
+      if (microphoneId || systemAudio) {
+        openingSound = true;
+        const inputs = systemAudio ? [stream] : [];
+        if (microphoneId) inputs.push(keep(await navigator.mediaDevices.getUserMedia({
+          audio: { deviceId: { exact: microphoneId } },
+        })));
+        context = new AudioContext({ sampleRate: RECORDING_SAMPLE_RATE });
+        const mix = context.createMediaStreamDestination();
+        mix.channelCount = channels;
+        keep(mix.stream);
+        for (const input of inputs) {
+          const sound = input.getAudioTracks()[0];
+          if (!sound || sound.readyState === "ended") throw new Error("No audio track from the selected source");
+          sound.onended = () => { lostAudio = true; stop(); };
+          const gain = context.createGain();
+          gain.gain.value = 1 / inputs.length;
+          context.createMediaStreamSource(input).connect(gain).connect(mix);
+        }
+        await context.resume();
+        audio = new MediaStreamTrackProcessor<AudioData>({ track: mix.stream.getAudioTracks()[0]! }).readable;
+        openingSound = false;
+      }
+      if (cancelled || track.readyState === "ended" || lostAudio) throw new Error("Capture ended");
+      pictures = new MediaStreamTrackProcessor({ track }).readable;
+      worker = new Worker(new URL("./recorder.worker.ts", import.meta.url), { type: "module" });
     } catch (error) {
+      release();
       await api.cancel(id);
-      return cancelled ? { kind: "cancelled" } : failed("capture", text(error));
+      return cancelled ? { kind: "cancelled" } : failed(openingSound || lostAudio ? "audio" : "capture", text(error));
     }
-    const track = stream.getVideoTracks()[0];
-    if (!track || cancelled) {
-      for (const t of stream.getTracks()) t.stop();
-      await api.cancel(id);
-      return cancelled ? { kind: "cancelled" } : failed("capture", "The capture has no video track");
-    }
-    // Screen content is text and edges: spend bits on detail before motion.
-    track.contentHint = "detail";
-
-    const processor = new MediaStreamTrackProcessor({ track });
-    worker = new Worker(new URL("./recorder.worker.ts", import.meta.url), { type: "module" });
     const unsubscribeStop = api.onStopRequested((requested, by) => { if (requested === id) hooks.onStopRequested(by); });
     const unsubscribePause = api.onPauseRequested((requested) => { if (requested === id) hooks.onPauseRequested(); });
     let writeError: unknown = null;
@@ -138,25 +186,28 @@ export function startScreenRecording(
         hooks.onStarted(event.stats);
       } else if (event.type === "chunk") {
         // Acknowledged even after a failed write, so the Worker can finish and report.
-        const written = writeError === null ? api.append(id, new Uint8Array(event.data)) : Promise.resolve();
+        const written = writeError === null ? api.append(id, new Uint8Array(event.data), event.audio) : Promise.resolve();
         void written
           .catch((error: unknown) => { writeError ??= error; stop(); })
-          .then(() => send({ type: "chunk-ack" }));
+          .then(() => send({ type: "chunk-ack", audio: event.audio }));
       } else {
         end(event);
       }
     };
     worker.onerror = (e) => end({ type: "crashed", detail: e.message });
-    send({ type: "start", pictures: processor.readable, settings: { fps: settings.fps, quality: settings.quality } }, [
-      processor.readable as unknown as Transferable,
-    ]);
-
-    const result = await ended;
-    unsubscribeStop();
-    unsubscribePause();
-    track.stop();
-    worker.terminate();
-    worker = null;
+    let result: End;
+    try {
+      send({ type: "start", pictures, audio, channels, settings: { fps: settings.fps, quality: settings.quality } },
+        audio ? [pictures, audio] : [pictures]);
+      result = await ended;
+    } catch (error) {
+      await api.cancel(id);
+      return failed("capture", text(error));
+    } finally {
+      unsubscribeStop();
+      unsubscribePause();
+      release();
+    }
 
     if (result.type === "cancelled") {
       await api.cancel(id);
@@ -178,7 +229,7 @@ export function startScreenRecording(
     const endedEarly: { reason: ScreenRecordingFailure; detail: string } | null =
       writeError !== null ? { reason: "file", detail: text(writeError) }
         : result.type === "crashed" ? { reason: "encoder", detail: result.detail }
-          : result.failure;
+          : lostAudio ? { reason: "audio", detail: "Audio input disconnected" } : result.failure;
     return {
       kind: "recorded", path: finished.path, mediaId,
       stats: result.type === "done" ? result.stats : null,

@@ -725,6 +725,49 @@
   font-size: var(--font-size-caption);
 }
 
+.screen-recording-sound,
+.screen-recording-system {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--ui-px));
+  font-size: var(--font-size-body);
+}
+
+.screen-recording-input {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: calc(4 * var(--ui-px)) calc(10 * var(--ui-px));
+  min-width: 0;
+  flex: 1;
+}
+
+.screen-recording-input .app-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.screen-recording-input > :nth-child(3) {
+  grid-column: 2;
+  width: 100%;
+}
+
+.screen-recording-input meter {
+  height: calc(6 * var(--ui-px));
+  appearance: none;
+  border: 0;
+  background: transparent;
+}
+
+.screen-recording-input meter::-webkit-meter-bar {
+  background: var(--accent);
+  border: 0;
+}
+
+.screen-recording-input meter::-webkit-meter-optimum-value {
+  background: var(--primary);
+}
+
 .screen-recording-preview video {
   max-width: 100%;
   max-height: 100%;
