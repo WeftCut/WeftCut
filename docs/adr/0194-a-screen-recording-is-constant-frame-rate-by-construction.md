@@ -61,8 +61,10 @@ picture when the screen changes, not on a clock
   timestamps and sums the inputs at their own level, clipping at full scale.
   A Web Audio mix is not used: its packets carry arrival times, and that
   jitter made the Worker drop sound under load. Each active segment starts
-  at the first picture or Resume and ends at its final slot boundary. The
-  Worker trims overlaps and fills gaps with silence, writing signed 16-bit
+  at the first picture or Resume and ends at its final slot boundary. Sound
+  captured before that boundary reaches the Worker tens of milliseconds after
+  Pause or Stop, so the segment stays open until every input has reached the
+  boundary, at most `RECORDING_AUDIO_MAX_LAG_MS`. The Worker trims overlaps and fills gaps with silence, writing signed 16-bit
   PCM beside the staging video. The finishing pass encodes this track as AAC.
 - A pause is the slot clock stopped, not a gap in the file: no slot is claimed
   while paused, the next slot follows the last, and its frame is a keyframe

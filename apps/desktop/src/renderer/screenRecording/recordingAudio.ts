@@ -81,6 +81,9 @@ export class RecordingAudio {
   private segmentMs: number;
   private segmentStart = 0;
   private limit = 0;
+  /// "closing": Pause or Stop fixed the boundary, and sound before it is still arriving.
+  private state: "open" | "closing" | "closed" = "open";
+  private closed: () => void = () => {};
   private readonly inputs: Input[];
   private readonly framesPerSlot: number;
 
@@ -97,17 +100,21 @@ export class RecordingAudio {
     this.inputs = Array.from({ length: inputs }, () => ({ end: 0, first: true, resampler: null }));
   }
 
-  /// Starts a segment after the claimed slots with the sound captured at `atMs`.
+  /// Starts a segment after the claimed slots with the sound captured at `atMs`;
+  /// a segment still closing is closed first.
   resume(atMs: number): void {
+    this.settle();
+    this.state = "open";
     this.segmentMs = atMs;
     this.segmentStart = this.written;
     for (const input of this.inputs) Object.assign(input, { end: this.written, first: true, resampler: null });
   }
 
   add(index: number, packet: AudioPacket, slots: number): void {
+    if (this.state === "closed") return;
     const input = this.inputs[index]!;
     const ch = this.channels;
-    this.limit = slots * this.framesPerSlot;
+    if (this.state === "open") this.limit = slots * this.framesPerSlot;
     let frames = toLayout(packet.planes, ch);
     let timestampMs = packet.timestampMs;
     if (packet.sampleRate === RATE) {
@@ -125,22 +132,47 @@ export class RecordingAudio {
     // a late one lands where the mix is already written. Neither repeats sound
     // this input already placed.
     const from = Math.max(0, this.written - position, input.first ? 0 : input.end - position);
-    const to = Math.min(count, this.limit + this.framesPerSlot - position);
-    if (to <= from) return;
-    this.reserve(position + to);
-    const offset = (position - this.written) * ch;
-    for (let i = from * ch; i < to * ch; i++) this.mix[offset + i]! += frames[i]!;
-    input.end = position + to;
-    input.first = false;
-    this.flush(false);
+    // While open, the slot clock may not have claimed the slot this sound belongs to yet.
+    const bound = this.state === "open" ? this.limit + this.framesPerSlot : this.limit;
+    const to = Math.min(count, bound - position);
+    if (to > from) {
+      this.reserve(position + to);
+      const offset = (position - this.written) * ch;
+      for (let i = from * ch; i < to * ch; i++) this.mix[offset + i]! += frames[i]!;
+      input.end = position + to;
+      input.first = false;
+    }
+    if (this.state === "closing") {
+      // Packets arrive in order: one reaching the boundary is this input's last
+      // before it, and what it left uncovered was lost on the way.
+      if (position + count >= this.limit) input.end = Math.max(input.end, this.limit);
+      if (this.inputs.every(each => each.end >= this.limit)) this.settle();
+    } else if (to > from) this.flush(false);
   }
 
-  /// Pause and Stop close a segment at exactly the video frame boundary.
-  settle(slots: number): void {
+  /// Pause and Stop end the segment at exactly the frame boundary after
+  /// `slots`. The capture hands each packet over tens of milliseconds after
+  /// it was captured, so the sound before the boundary is still arriving: the
+  /// segment takes it, and closes, calling `done`, once every input has
+  /// reached the boundary or `settle` is called.
+  close(slots: number, done: () => void = () => {}): void {
+    if (this.state === "closed") return done();
     this.limit = slots * this.framesPerSlot;
+    this.state = "closing";
+    this.closed = done;
+    if (this.inputs.every(input => input.end >= this.limit)) this.settle();
+  }
+
+  /// Closes the segment now: sound that has not arrived is silence.
+  settle(): void {
+    if (this.state !== "closing") return;
     this.flush(true);
     this.mix.fill(0);
     for (const input of this.inputs) input.end = Math.min(input.end, this.written);
+    this.state = "closed";
+    const done = this.closed;
+    this.closed = () => {};
+    done();
   }
 
   private reserve(end: number): void {
