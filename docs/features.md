@@ -1446,8 +1446,9 @@ undecided microphone and camera grants before listing screens. Denying one
 leaves the other sources available. Pick a camera to preview it. Choose a
 **Microphone** to see its input level and record your voice. For displays
 and windows, **System audio** records the computer's output, including
-sounds from other applications. Both audio options start off. Selecting
-both mixes the microphone and computer sound into a single stereo track.
+sounds from other applications, in stereo. Both audio options start off.
+Selecting both mixes the microphone and computer sound into a single stereo
+track, each at its own level.
 
 How a recording is made lives in **Settings → Recording**, not in the prompt:
 Size (source size, or scaled down to 1080p or 720p; never up), Frame rate (60

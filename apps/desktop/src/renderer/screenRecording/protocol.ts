@@ -13,7 +13,9 @@ export type RecorderFailure =
   | "encoder";
 
 export type RecorderRequest =
-  | { type: "start"; pictures: ReadableStream<VideoFrame>; audio: ReadableStream<AudioData> | null;
+  | { type: "start"; pictures: ReadableStream<VideoFrame>;
+      /** One stream per sound input, summed in the Worker into `channels`; empty records no sound. */
+      audio: ReadableStream<AudioData>[];
       channels: 1 | 2; settings: Pick<ScreenRecordingSettings, "fps" | "quality"> }
   | { type: "chunk-ack"; audio: boolean }
   /** Stops or restarts the slot clock; the capture keeps running either way. */

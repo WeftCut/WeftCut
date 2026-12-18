@@ -183,3 +183,11 @@ export const ORIENTATION_DEADBAND = 24
  *  `renderer/styles/startup.css`; change both. */
 export const SPLASH_INTRO_DURATION_MS = 2500
 export const SPLASH_EXIT_DURATION_MS = 200
+
+// ─── Screen recording (renderer) ────────────────────────────────────────────
+
+/** How far a recording's sound mix may wait behind the slot clock for an input
+ *  that has stopped delivering (ms). Longer than a capture packet and its
+ *  jitter, so a working input is never cut; past it, the others are written
+ *  without the stalled one. */
+export const RECORDING_AUDIO_MAX_LAG_MS = 500

@@ -11,7 +11,6 @@ import type {
 } from "../../shared/screenRecording";
 import type { RecorderEvent, RecorderFailure, RecorderRequest } from "./protocol";
 import { captureConstraints } from "./recordingPlan";
-import { RECORDING_SAMPLE_RATE } from "../../shared/screenRecording";
 
 // Chromium's reader of a track's pictures; absent from the DOM typings.
 declare class MediaStreamTrackProcessor<T = VideoFrame> {
@@ -122,7 +121,6 @@ export function startScreenRecording(
     hooks.onArmed(armed.stopShortcut);
 
     const tracks: MediaStreamTrack[] = [];
-    let context: AudioContext | null = null;
     const keep = (stream: MediaStream): MediaStream => {
       tracks.push(...stream.getTracks());
       if (cancelled) throw new Error("Recording cancelled");
@@ -130,12 +128,11 @@ export function startScreenRecording(
     };
     const release = (): void => {
       for (const t of tracks) t.stop();
-      void context?.close();
       worker?.terminate();
       worker = null;
     };
     let pictures: ReadableStream<VideoFrame>;
-    let audio: ReadableStream<AudioData> | null = null;
+    const audio: ReadableStream<AudioData>[] = [];
     let lostAudio = false;
     let openingSound = false;
     try {
@@ -156,20 +153,15 @@ export function startScreenRecording(
         if (microphoneId) inputs.push(keep(await navigator.mediaDevices.getUserMedia({
           audio: { deviceId: { exact: microphoneId } },
         })));
-        context = new AudioContext({ sampleRate: RECORDING_SAMPLE_RATE });
-        const mix = context.createMediaStreamDestination();
-        mix.channelCount = channels;
-        keep(mix.stream);
         for (const input of inputs) {
           const sound = input.getAudioTracks()[0];
           if (!sound || sound.readyState === "ended") throw new Error("No audio track from the selected source");
           sound.onended = () => { lostAudio = true; stop(); };
-          const gain = context.createGain();
-          gain.gain.value = 1 / inputs.length;
-          context.createMediaStreamSource(input).connect(gain).connect(mix);
+          // Each track is read as captured and summed in the Worker. LANDMINE — a
+          // Web Audio mix stamps its packets by arrival time, and that jitter
+          // drops sound under load.
+          audio.push(new MediaStreamTrackProcessor<AudioData>({ track: sound }).readable);
         }
-        await context.resume();
-        audio = new MediaStreamTrackProcessor<AudioData>({ track: mix.stream.getAudioTracks()[0]! }).readable;
         openingSound = false;
       }
       if (cancelled || track.readyState === "ended" || lostAudio) throw new Error("Capture ended");
@@ -202,7 +194,7 @@ export function startScreenRecording(
     let result: End;
     try {
       send({ type: "start", pictures, audio, channels, settings: { fps: settings.fps, quality: settings.quality } },
-        audio ? [pictures, audio] : [pictures]);
+        [pictures, ...audio]);
       result = await ended;
     } catch (error) {
       await api.cancel(id);

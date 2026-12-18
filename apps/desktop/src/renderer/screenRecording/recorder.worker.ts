@@ -8,7 +8,6 @@ import { frameTimeUs } from "../render/worker/frameGrid";
 import {
   SCREEN_RECORDING_KEYFRAME_SECONDS,
   SCREEN_RECORDING_MAX_ENCODE_QUEUE,
-  RECORDING_SAMPLE_RATE,
   type ScreenRecordingStats,
 } from "../../shared/screenRecording";
 import type { RecorderEvent, RecorderFailure, RecorderRequest } from "./protocol";
@@ -195,13 +194,12 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
   if (stopRequested) stop!();
   const timer = setInterval(() => repeat(grid.settle(performance.now())), 1000 / fps);
   let ended = false;
-  const sound = req.audio?.getReader();
+  const sounds = req.audio.map(stream => stream.getReader());
   let audioWrites = Promise.resolve();
-  const audio = sound ? new RecordingAudio(req.channels, fps, startMs, pcm => {
+  const audio = sounds.length ? new RecordingAudio(req.channels, fps, startMs, sounds.length, pcm => {
     audioWrites = audioWrites.then(() => postChunk(pcm, true));
   }) : null;
-  const audioPump = (async () => {
-    if (!sound || !audio) return;
+  const audioPumps = Promise.all(sounds.map(async (sound, index) => {
     while (!ended) {
       const { value, done } = await sound.read();
       if (done) {
@@ -210,19 +208,19 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
       }
       try {
         if (ended || paused) continue;
-        if (value.sampleRate !== RECORDING_SAMPLE_RATE || value.numberOfChannels !== req.channels) {
-          throw new Error("Unexpected audio format");
-        }
-        const pcm = new Int16Array(value.numberOfFrames * req.channels);
-        value.copyTo(pcm, { planeIndex: 0, format: "s16" });
+        const planes = Array.from({ length: value.numberOfChannels }, (_, planeIndex) => {
+          const plane = new Float32Array(value.numberOfFrames);
+          value.copyTo(plane, { planeIndex, format: "f32-planar" });
+          return plane;
+        });
         repeat(grid.settle(performance.now()));
-        audio.add(value.timestamp / 1000, pcm, grid.slots);
+        audio!.add(index, { timestampMs: value.timestamp / 1000, sampleRate: value.sampleRate, planes }, grid.slots);
       } finally {
         value.close();
       }
       await audioWrites;
     }
-  })().catch((error: unknown) => {
+  })).catch((error: unknown) => {
     failure ??= { reason: "audio", detail: String(error).slice(0, 500) };
     stop?.();
   });
@@ -256,8 +254,8 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
   clearInterval(timer);
   repeat(grid.settle(performance.now()));
   audio?.settle(grid.slots);
-  await sound?.cancel().catch(() => {});
-  await audioPump;
+  await Promise.all(sounds.map(sound => sound.cancel().catch(() => {})));
+  await audioPumps;
   await audioWrites;
   await reader.cancel().catch(() => {});
   await pump;
