@@ -66,6 +66,16 @@ describe.each(SCREEN_RECORDING_FPS)("recording sound at %i fps", fps => {
     expect(written).toBe(slots * slot);
   });
 
+  it("keeps sound stamped ahead of the slots the clock has claimed", () => {
+    const { output, audio } = record(1, fps, 0);
+    // Stamped 10 ms ahead of the Worker's clock, which claims a slot only past its middle.
+    const ahead = (ms: number) => Math.max(0, Math.floor((ms - 10) * fps / 1000 - 0.5));
+    for (let k = 0; k < 50; k++) audio.add(0, at(k * 10, packet, k + 1), ahead(k * 10));
+    cut(audio, fps / 2);
+    expect(output).toHaveLength(RATE / 2);
+    expect(output.findIndex((x, i) => x !== Math.floor(i / packet) + 1)).toBe(-1);
+  });
+
   it("puts sound and a picture captured together in the same slot after a resume", () => {
     const period = 1000 / fps;
     const grid = new RecordingGrid(fps, 1);

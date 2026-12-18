@@ -128,12 +128,14 @@ export class RecordingAudio {
     const count = frames.length / ch;
     let position = this.segmentStart + Math.round((timestampMs - this.segmentMs) * RATE / 1000);
     if (!input.first && Math.abs(position - input.end) <= JITTER) position = input.end;
-    // A packet queued before transfer can still carry the page's time origin;
-    // a late one lands where the mix is already written. Neither repeats sound
-    // this input already placed.
+    // A late packet lands where the mix is already written; none repeats
+    // sound this input already placed.
     const from = Math.max(0, this.written - position, input.first ? 0 : input.end - position);
-    // While open, the slot clock may not have claimed the slot this sound belongs to yet.
-    const bound = this.state === "open" ? this.limit + this.framesPerSlot : this.limit;
+    // While open, sound can arrive before the clock claims its slot (on Windows
+    // it is stamped ahead of the Worker's clock): it waits in the mix. Sound
+    // further ahead than an input may lag behind is a packet queued before
+    // transfer, stamped from the page's time origin. Closing, nothing past the boundary.
+    const bound = this.state === "open" ? this.limit + MAX_LAG : this.limit;
     const to = Math.min(count, bound - position);
     if (to > from) {
       this.reserve(position + to);

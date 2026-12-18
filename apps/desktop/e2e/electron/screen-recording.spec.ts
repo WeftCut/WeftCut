@@ -92,6 +92,16 @@ function toneDb(x: Float32Array, hz: number): number {
   return 10 * Math.log10(Math.max(power, 1e-30) / (x.length * x.length / 4))
 }
 
+/// The level of `hz` in `x` averaged over 100 ms windows, each a whole number
+/// of cycles of every tone here: a pause join shifts a tone's phase, which a
+/// single transform across it would count as lost level.
+function levelDb(x: Float32Array, hz: number): number {
+  const size = RECORDING_SAMPLE_RATE / 10
+  let power = 0, windows = 0
+  for (let at = 0; at + size <= x.length; at += size, windows++) power += 10 ** (toneDb(x.subarray(at, at + size), hz) / 10)
+  return 10 * Math.log10(power / windows)
+}
+
 /// Whole seconds from the middle of the take: an integer frequency then fills
 /// its bin exactly, and the take's edges are left out.
 function middle(x: Float32Array): Float32Array {
@@ -308,7 +318,7 @@ test('display sound keeps its sides and level, mixes with the microphone, and le
     const [left, right] = decodeSound(file, 2) as [Float32Array, Float32Array]
     for (const [name, own, hz, otherHz] of [['left', left, LEFT_HZ, RIGHT_HZ], ['right', right, RIGHT_HZ, LEFT_HZ]] as const) {
       const take = middle(own)
-      expect(Math.abs(toneDb(take, hz) - SOURCE_DB), `the ${name} side keeps the display's level`).toBeLessThan(LEVEL_DB)
+      expect(Math.abs(levelDb(take, hz) - SOURCE_DB), `the ${name} side keeps the display's level`).toBeLessThan(LEVEL_DB)
       expect(toneDb(take, otherHz), `the ${name} side holds none of the other side`).toBeLessThan(SOURCE_DB - SEPARATION_DB)
       expect(toneDb(take, PAUSE_HZ), `the ${name} side holds nothing played while paused`).toBeLessThan(METER_FLOOR_DB)
       if (linux) {
