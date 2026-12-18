@@ -13,6 +13,15 @@ export interface ViewerPicture {
   rgba?: { width: number; height: number; pixels: Uint8Array<ArrayBuffer> }
 }
 
+export interface ViewerStats {
+  published: number
+  replaced: number
+  cancelled: number
+  skipped: number
+  late: number
+  recoveryUs: number | null
+}
+
 export interface NativeViewer {
   open(projectId: string, rootId: string): string
   observe(key: string, sample: ViewerSample): void

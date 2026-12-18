@@ -654,6 +654,67 @@ fn a_playing_observation_uses_its_sampling_time_when_it_arrives_late() {
 
 #[test]
 #[ignore = "requires a wgpu adapter"]
+fn late_pictures_and_park_report_session_counters() {
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (seen_tx, seen_rx) = mpsc::sync_channel(1);
+    let block = Arc::new(Block {
+        entered: entered_tx,
+        resume: AtomicBool::new(false),
+        seen_cancel: seen_tx,
+    });
+    let running = start(factory(Some(block.clone())), None);
+    stage(&running.events, &project());
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+
+    let started = running.clock.now();
+    observe(&running.events, &running.clock, 1, 0, true);
+    entered_rx.recv_timeout(Duration::from_secs(20)).unwrap();
+    while running.clock.now() < started + 40_000 {
+        thread::yield_now();
+    }
+    observe(&running.events, &running.clock, 1, 40_000, true);
+    block.resume.store(true, Ordering::Release);
+    assert!(!seen_rx.recv_timeout(Duration::from_secs(20)).unwrap());
+    running.log.wait_for(|records| {
+        records.iter().any(
+            |record| matches!(record, Record::Report(SessionEvent::Stats(stats)) if stats.late > 0),
+        )
+    });
+    let late_stats = running
+        .log
+        .snapshot()
+        .into_iter()
+        .find_map(|record| match record {
+            Record::Report(SessionEvent::Stats(stats)) if stats.late > 0 => Some(stats),
+            _ => None,
+        })
+        .unwrap();
+
+    observe(&running.events, &running.clock, 2, 100_000, false);
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .any(|record| matches!(record, Record::Picture(2, _, 100_000)))
+    });
+    running.events.send(Event::Park).unwrap();
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Parked)));
+    let records = running.log.snapshot();
+    let parked = records
+        .iter()
+        .position(|record| *record == Record::Report(SessionEvent::Parked))
+        .unwrap();
+    assert!(records[..parked].iter().any(|record| {
+        matches!(record, Record::Report(SessionEvent::Stats(stats)) if stats.published > late_stats.published)
+    }));
+    park(running);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
 fn faults_are_ignored_while_parked_and_end_a_serving_session() {
     let running = start(factory(None), None);
     running

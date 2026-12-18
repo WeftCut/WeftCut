@@ -9,7 +9,8 @@ The Viewer reader turns JSON lines into typed engine events and stamps clock
 observations when they arrive. The host's `Governor` translates engine plans,
 capacity requests and retired slots to the existing wire messages. The
 renderer output implements `weftcut_engine::serve::Sink`; session reports stay
-JSON lines.
+JSON lines. A `stats` line reports the current session counters as
+`{"cancelled":0,"late":0,"published":0,"recoveryUs":null,"replaced":0,"skipped":0,"type":"stats"}`.
 
 The inspection path does not use the live producer loop. It continues to plan
 one project snapshot, open a renderer and render requested timestamps.

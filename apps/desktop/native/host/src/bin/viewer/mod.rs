@@ -82,6 +82,15 @@ impl SessionReports for HostReports {
             }
             SessionEvent::Ready => json!({"type":"ready"}),
             SessionEvent::Parked => json!({"type":"parked"}),
+            SessionEvent::Stats(stats) => json!({
+                "type":"stats",
+                "published":stats.published,
+                "replaced":stats.replaced,
+                "cancelled":stats.cancelled,
+                "skipped":stats.skipped,
+                "late":stats.late,
+                "recoveryUs":stats.recovery_us
+            }),
         };
         send(value)
     }

@@ -789,6 +789,7 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
             resourceProbe: () => ({
               generation: resourceGeneration,
               nativePositionUs: viewer?.positionUs() ?? null,
+              engineStats: viewer?.stats() ?? null,
               tickPositionUs: engine.tickPositionUs(),
               playing: engine.isPlaying(),
               positionUs: engine.positionUs(),

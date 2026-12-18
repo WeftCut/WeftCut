@@ -321,9 +321,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function startVisibleFrameSampler(page, layerIds, nativeOnly) {
   return page.evaluate(({ ids, fpsNum, fpsDen, nativeOnly }) => {
     const hook = window.__weftcutTest;
-    const state = { samples: [], ids, nativeOnly, fpsNum, fpsDen, handle: 0 };
+    const state = { samples: [], firstEngineStats: null, latestEngineStats: null, ids, nativeOnly, fpsNum, fpsDen, handle: 0 };
     const sample = () => {
       const resource = hook.previewResourceProbe();
+      if (resource?.engineStats) {
+        state.firstEngineStats ??= resource.engineStats;
+        state.latestEngineStats = resource.engineStats;
+      }
       const tickPositionUs = resource?.tickPositionUs;
       if (Number.isFinite(tickPositionUs)) {
         state.samples.push({
@@ -345,10 +349,10 @@ async function startVisibleFrameSampler(page, layerIds, nativeOnly) {
 async function stopVisibleFrameSampler(page) {
   return page.evaluate(() => {
     const state = window.__pbperfVisibleFrames;
-    if (!state) return [];
+    if (!state) return { samples: [], engineStatsStart: null, engineStats: null };
     cancelAnimationFrame(state.handle);
     delete window.__pbperfVisibleFrames;
-    return state.samples;
+    return { samples: state.samples, engineStatsStart: state.firstEngineStats, engineStats: state.latestEngineStats };
   });
 }
 
@@ -992,7 +996,7 @@ async function runCell(leg, tracks) {
     // The Viewer hands the picture back to Pixi for the rest of the session
     // when it misses the playhead for too long (`fallback` in nativeViewer.ts).
     if (leg.route === "engine" && (startRes?.nativePositionUs ?? null) === null)
-      throw new InvalidRun("native Viewer gave the picture back to Pixi before the window opened (play start or warm-up)");
+      throw new InvalidRun(`native Viewer gave the picture back to Pixi before the window opened (play start or warm-up); engine counters ${JSON.stringify(startRes?.engineStats ?? null)}`);
     await startVisibleFrameSampler(page, placed.layerIds, leg.route === "engine");
 
     gpuSampler = startGpuSampler();
@@ -1026,7 +1030,8 @@ async function runCell(leg, tracks) {
       await sleep(WINDOW_S * 1000);
     }
     const wallS = (Date.now() - t0) / 1000;
-    const visibleSamples = await stopVisibleFrameSampler(page);
+    const visibleCapture = await stopVisibleFrameSampler(page);
+    const visibleSamples = visibleCapture.samples;
     const visibleMeasure = measureVisibleFrames(visibleSamples, {
       compositionRate: { num: COMP_FPS, den: 1 },
       sourceRate: leg.sourceRate,
@@ -1058,6 +1063,7 @@ async function runCell(leg, tracks) {
     if (leg.route === "engine") {
       engineProofPost = await page.evaluate((id) => ({
         nativePositionUs: window.__weftcutTest.previewResourceProbe()?.nativePositionUs ?? null,
+        engineStats: window.__weftcutTest.previewResourceProbe()?.engineStats ?? null,
         sourceUs: window.__weftcutTest.visibleSourceTimeUs(id),
         ownerCompositeCount: window.__weftcutTest.previewResourceProbe()?.ownerCompositeCount ?? null,
       }), placed.layerIds[0]);
@@ -1067,7 +1073,7 @@ async function runCell(leg, tracks) {
         throw new InvalidRun(
           "native Viewer gave the picture back to Pixi "
           + (lastNative ? `${Math.round(lastNative.atMs - visibleSamples[0].atMs)} ms into the window` : "as the window opened")
-          + ` (Pixi composites ${engineProof.ownerCompositeCount} → ${engineProofPost.ownerCompositeCount})`,
+          + ` (Pixi composites ${engineProof.ownerCompositeCount} → ${engineProofPost.ownerCompositeCount}); engine counters ${JSON.stringify(engineProofPost.engineStats ?? visibleCapture.engineStats)}`,
         );
       }
     }
@@ -1146,6 +1152,13 @@ async function runCell(leg, tracks) {
       };
     });
     const visibleFrameCount = visibleMeasure.totalFrames;
+    // Read from the frame sampler, not from the probes around it: the window's
+    // setup and teardown run between those probes and would count as output.
+    const engineStats = leg.route === "engine" && visibleCapture.engineStats
+      ? Object.fromEntries(["published", "replaced", "late", "skipped"].map((name) => [
+        name, counterDelta(visibleCapture.engineStatsStart?.[name], visibleCapture.engineStats[name]),
+      ]))
+      : null;
     const visibleStaleFrames = visibleMeasure.staleFrames;
     // ── Read-completion verification ───────────────────────────────────────
     // Held to the same standard as the route pin, and invalid on the same
@@ -1238,6 +1251,9 @@ async function runCell(leg, tracks) {
       skippedShare: visibleMeasure.skippedShare,
       missedShare: visibleMeasure.missedShare,
       shownFrames: visibleMeasure.shownFrames,
+      engineStats,
+      enginePublishedShare: engineStats?.published != null && visibleFrameCount ? engineStats.published / visibleFrameCount : null,
+      enginePublishedNotShown: engineStats?.published != null ? engineStats.published - visibleMeasure.shownFrames : null,
       skippedFrames: visibleMeasure.skippedFrames,
       pendingFrames: visibleMeasure.pendingFrames,
       latenessP50Ms: visibleMeasure.latenessP50Ms,
@@ -1398,12 +1414,12 @@ function printTables(report) {
   const pctOf = (part, whole) => (whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : "—");
 
   console.log("\n### Track sweep\n");
-  console.log("| leg | tracks | verdict | drop% | presented fps | decode fps/clip | tick p50 | tick p99 | composite p50 | present p50 | present p95 | anchor p50 | barrier p50 | fence forced waits | barrier draw p50 | barrier read p50 | fence wait p50 | fence queue peak | barrier n | barrier thread-s/s | spin thread-s/s | CPU main | CPU rend | CPU gpu | GPU vdec% | GPU 3d% | lanes | missed% | stale% | skipped% | distinct pictures/s/clip | lateness p50 ms | p95 ms | max ms | hardware lane | native mode | worker decoder |");
-  console.log("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+  console.log("| leg | tracks | verdict | drop% | presented fps | decode fps/clip | tick p50 | tick p99 | composite p50 | present p50 | present p95 | anchor p50 | barrier p50 | fence forced waits | barrier draw p50 | barrier read p50 | fence wait p50 | fence queue peak | barrier n | barrier thread-s/s | spin thread-s/s | CPU main | CPU rend | CPU gpu | GPU vdec% | GPU 3d% | lanes | missed% | stale% | skipped% | distinct pictures/s/clip | lateness p50 ms | p95 ms | max ms | engine published | engine replaced | engine late | engine skipped | engine published/window frames | published not shown | hardware lane | native mode | worker decoder |");
+  console.log("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const leg of report.legs) {
     for (const c of leg.cells) {
       if (c.kind !== "ok") {
-        console.log(`| ${leg.label} | ${c.tracks} | ${c.kind} |${" |".repeat(33)} ${c.error ?? ""} |`);
+        console.log(`| ${leg.label} | ${c.tracks} | ${c.kind} |${" |".repeat(39)} ${c.error ?? ""} |`);
         continue;
       }
       const s = c.stages?.byStage ?? {};
@@ -1424,7 +1440,9 @@ function printTables(report) {
         `| ${leg.label} | ${c.tracks} | ${c.verdict.pass ? "smooth" : "STUTTER"} | ${f(c.dropRatio === null ? NaN : c.dropRatio * 100, 2)} | ${f(c.presentedFps)} | ${f(dec)} | ` +
         `${f(s.tickInterval?.p50Ms, 2)} | ${f(s.tickInterval?.p99Ms, 2)} | ${f(s.composite?.p50Ms, 2)} | ${f(s.present?.p50Ms, 2)} | ${f(s.present?.p95Ms, 2)} | ${f(s.anchor?.p50Ms, 2)} | ${f(bar, 2)} | ${f(fenceForced, 0)} | ${f(barDraw, 2)} | ${f(barRead, 2)} | ${f(fenceWait, 2)} | ${f(fenceQPeak, 0)} | ${f(barN, 0)} | ${f(c.barrierWallShare, 2)} | ${f(c.fenceSpinShare, 2)} | ` +
         `${f(c.metrics.cpu.Browser?.mean)} | ${f(c.metrics.cpu.Tab?.mean)} | ${f(c.metrics.cpu.GPU?.mean)} | ${f(c.gpu.videoDecodeMean)} | ${f(c.gpu.gpu3dMean)} | ${JSON.stringify(c.laneMix)} | ` +
-        `${f(c.missedShare === null ? NaN : c.missedShare * 100, 2)} | ${f(c.staleShare === null ? NaN : c.staleShare * 100, 2)} | ${f(c.skippedShare === null ? NaN : c.skippedShare * 100, 2)} | ${f(c.distinctPicturesPerSecond)} | ${f(c.latenessP50Ms, 2)} | ${f(c.latenessP95Ms, 2)} | ${f(c.latenessMaxMs, 2)} | ${c.hardwareLane ?? "—"} | ${c.nativeMode ?? "—"} | ${c.workerDecoder ?? "—"} |`,
+        `${f(c.missedShare === null ? NaN : c.missedShare * 100, 2)} | ${f(c.staleShare === null ? NaN : c.staleShare * 100, 2)} | ${f(c.skippedShare === null ? NaN : c.skippedShare * 100, 2)} | ${f(c.distinctPicturesPerSecond)} | ${f(c.latenessP50Ms, 2)} | ${f(c.latenessP95Ms, 2)} | ${f(c.latenessMaxMs, 2)} | ` +
+        `${f(c.engineStats?.published, 0)} | ${f(c.engineStats?.replaced, 0)} | ${f(c.engineStats?.late, 0)} | ${f(c.engineStats?.skipped, 0)} | ${c.enginePublishedShare == null ? "—" : pctOf(c.enginePublishedShare, 1)} | ${f(c.enginePublishedNotShown, 0)} | ` +
+        `${c.hardwareLane ?? "—"} | ${c.nativeMode ?? "—"} | ${c.workerDecoder ?? "—"} |`,
       );
     }
   }

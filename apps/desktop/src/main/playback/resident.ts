@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { ViewerPicture, ViewerSample } from '../../shared/nativeViewer'
+import type { ViewerPicture, ViewerSample, ViewerStats } from '../../shared/nativeViewer'
 import { resourceAllocation } from '../../shared/resource-policy'
 import { gpuBufferBudget } from '../gpuBufferBudget'
 import { outputTextureBytes, sceneBytes, viewerCredits, type Plan } from './budget'
@@ -8,13 +8,13 @@ import type { VideoSnapshot } from './snapshot'
 import { spawnVideo } from './worker'
 
 type Reply = (Plan & { retained: number[] }) | { type: 'unsupported' | 'parked' | 'ready' }
-type Event = Reply | ViewerPicture | { type: 'capacity' | 'retired'; slots: number[]; spare?: boolean }
+type Event = Reply | ViewerPicture | ({ type: 'stats' } & ViewerStats) | { type: 'capacity' | 'retired'; slots: number[]; spare?: boolean }
 type Output = { handle?: Buffer; release(): void }
 type Allocate = (tag: string, plan: Plan) => Promise<Output>
 
 /** One command changes the graph at a time. Clock, read and admission
  * events have independent lifetimes from that command. */
-export function residentWorker(binary: string, dlls: string, picture: (tag: string, frame: ViewerPicture) => void) {
+export function residentWorker(binary: string, dlls: string, picture: (tag: string, frame: ViewerPicture) => void, stats: (value: ViewerStats) => void = () => {}) {
   const child = spawnVideo(binary, dlls, ['--viewer'])
   const credits = viewerCredits()
   let scene: { bytes: number; release(): void } | undefined
@@ -72,6 +72,16 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
             if (pixels) event.rgba = { width: target.width, height: target.height, pixels }
             picture(target.tag, event)
           }
+          break
+        case 'stats':
+          stats({
+            published: event.published,
+            replaced: event.replaced,
+            cancelled: event.cancelled,
+            skipped: event.skipped,
+            late: event.late,
+            recoveryUs: event.recoveryUs,
+          })
           break
         case 'capacity':
           send({ cmd: 'capacity', granted: credits.acquire(event.slots, event.spare) })

@@ -107,6 +107,19 @@ once `positionUs` is observed advancing, and counters reset after warm-up.
   was on it). `missed` = stale + skipped. `distinct pictures/s` counts the
   different source frames seen per clip. Engine cells leave the Pixi-only
   columns (drops, presented fps, stages, frame fate) empty.
+- **Engine output** (engine cells): the engine session's own counters, as
+  their change over the window. `published`: pictures finished while the clock
+  was still on their frame. `late`: pictures finished after the clock had moved
+  to another frame; the engine discards them. `skipped`: frames the engine
+  never started, because the clock passed them while an earlier picture was
+  rendering. `replaced`: published pictures a newer one overwrote before the
+  engine could hand them out (the Viewer was still reading the previous one,
+  or the clock moved on first). `late` and `skipped` are frames the engine did
+  not produce in time; `replaced`, and `published` minus the page's `shown`,
+  are pictures it produced that did not reach the screen. The page learns the
+  counters with each accepted observation (one every 80 ms while playing), so
+  a window's numbers are exact to a few frames, not to one. They restart with
+  each engine session.
 - **Stage timers** (`renderer/render/perf/stageTimers.ts`): `tickInterval`,
   `rafInterval`, `rafLag`, `tickTotal`, `clockTick`, `anchor`, `composite`,
   `audio`, `sceneRebuild`, `layerSweep` and its per-layer sub-stages
