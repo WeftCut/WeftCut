@@ -81,15 +81,18 @@ export function checkPlan({ platform, root, env = {}, skipRust = false }) {
   if (platform === 'darwin') decodeArgs.push('--', '--test-threads=1')
   const mediaArgs = ['test', '-p', 'weftcut-media', '--manifest-path', MANIFEST]
   const engineArgs = ['test', '-p', 'weftcut-engine', '--manifest-path', MANIFEST]
+  const hostArgs = ['test', '-p', 'weftcut-host', '--manifest-path', MANIFEST]
   // The pixel tests need a wgpu adapter, which a contributor's machine may lack.
   // Linux CI has one and adds --include-ignored.
   if (platform === 'win32') {
     mediaArgs.push('--', '--show-output')
     engineArgs.push('--', '--show-output')
+    hostArgs.push('--', '--show-output')
   }
   if (platform === 'darwin') {
     mediaArgs.push('--', '--test-threads=1')
     engineArgs.push('--', '--test-threads=1')
+    hostArgs.push('--', '--test-threads=1')
   }
 
   return [
@@ -108,6 +111,7 @@ export function checkPlan({ platform, root, env = {}, skipRust = false }) {
     cargoStep('rust: color', ['test', '-p', 'weftcut-color', '--manifest-path', MANIFEST], toolPath),
     cargoStep('rust: media', mediaArgs, { ...toolPath, ...decodeBuild, ...decodeLoader }),
     cargoStep('rust: engine', engineArgs, { ...toolPath, ...decodeBuild, ...decodeLoader }),
+    cargoStep('rust: host', hostArgs, { ...toolPath, ...decodeBuild, ...decodeLoader }),
     cargoStep('rust: eval', ['test', '-p', 'weftcut-eval', '--manifest-path', MANIFEST], toolPath),
     cargoStep('rust: playback', ['test', '-p', 'weftcut-playback', '--manifest-path', MANIFEST], toolPath),
     cargoStep('rust: video', ['test', '-p', 'weftcut-video', '--manifest-path', MANIFEST], toolPath),

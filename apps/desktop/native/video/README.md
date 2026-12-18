@@ -1,7 +1,7 @@
 # Native playback video
 
 The default desktop preview uses Pixi. Unpackaged builds can opt into the
-`weftcut-engine` worker on Windows, macOS and Linux. The worker owns frame
+`weftcut-host` worker on Windows, macOS and Linux. The worker owns frame
 production and wgpu composition; `weftcut-media` owns FFmpeg decode. The
 snapshot planner builds on its own, with no
 GPU or Electron dependencies.
@@ -13,8 +13,8 @@ GPU or Electron dependencies.
 | `native/playback` | Generic `Session<T>`, clock, frame grid, cancellation and delivery leases. Its only runtime dependency is `weftcut-eval`. |
 | `native/video` | Compile the desktop project into a timed scene, evaluate it at a root timestamp and optionally draw with wgpu. The project adapter reads the desktop schema. Scene evaluation does not need FFmpeg, wgpu or a window. |
 | `native/engine/src/video` | Own input uploads, the device and the renderer returning a borrowed `Picture`. |
-| `native/engine/src/bin` | Run inspection or the private Viewer protocol and connect the producer to the selected output. |
-| `native/media/` | Own FFmpeg cursors, decode, seek and media fixtures. |
+| `native/host/` | Run the inspection worker, private Viewer protocol and replay example; read desktop environment settings. |
+| `native/media/` | Own FFmpeg cursors, decode, seek and media fixtures; parse decoder names. |
 | `src/main/playback` | Project the actor snapshot, resolve trusted paths and proxies, and reserve shared resources. |
 | Preload and renderer | Supply transport observations, consume the result and present it in the Viewer. |
 
@@ -178,7 +178,7 @@ a new output filename (or `-` to skip readback) and integer microseconds.
 
 ```sh
 cargo run --locked --release --manifest-path native/Cargo.toml \
-  -p weftcut-engine --example render_video -- \
+  -p weftcut-host --example render_video -- \
   example.wcpr last.rgba 0 16667 33333
 ```
 
@@ -209,7 +209,7 @@ the command line tools' libclang.
 ```sh
 export FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux"
 cargo build --locked --release --manifest-path native/Cargo.toml \
-  -p weftcut-engine --bin weftcut-video-host
+  -p weftcut-host --bin weftcut-video-host
 WEFTCUT_NATIVE_VIDEO=1 npm run dev
 ```
 
@@ -218,7 +218,7 @@ On Windows use PowerShell.
 ```powershell
 $env:FFMPEG_DIR = (Resolve-Path resources/ffmpeg-lgpl/win).Path
 $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
-cargo build --locked --release --manifest-path native/Cargo.toml -p weftcut-engine --bin weftcut-video-host
+cargo build --locked --release --manifest-path native/Cargo.toml -p weftcut-host --bin weftcut-video-host
 $env:WEFTCUT_NATIVE_VIDEO = '1'
 npm run dev
 ```

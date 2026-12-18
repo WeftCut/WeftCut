@@ -68,7 +68,7 @@ and validate all three platforms' Clippy gates before releasing. A floating
 new `async_trait` macro lint failures without any Rust source change.
 
 The Rust workspace under `apps/desktop/native/` includes the root `weftcut` crate,
-`eval`, `conversion`, `color`, `media`, `engine`, `decode`, `d3d`, `playback`, `video` and `reaper`. Run from **`apps/desktop`** — both CI and the commands below
+`eval`, `conversion`, `color`, `media`, `engine`, `host`, `decode`, `d3d`, `playback`, `video` and `reaper`. Run from **`apps/desktop`** — both CI and the commands below
 resolve `native/Cargo.toml` and `resources/` relative to it, not the repo root.
 The `test-noop` feature stubs the `napi_*` / ThreadsafeFunction symbols a
 standalone `cargo test` can't link:
@@ -80,10 +80,11 @@ cargo test -p weftcut-playback --manifest-path native/Cargo.toml       # headles
 cargo test -p weftcut-video --manifest-path native/Cargo.toml          # picture plans and source selection
 cargo test -p weftcut-media --manifest-path native/Cargo.toml          # FFmpeg decode and seek
 cargo test -p weftcut-engine --manifest-path native/Cargo.toml         # frame producer and output
+cargo test -p weftcut-host --manifest-path native/Cargo.toml           # desktop worker and replay example
 cargo test -p weftcut-conversion --manifest-path native/Cargo.toml     # offline fitting (pure)
 cargo test -p weftcut-reaper --manifest-path native/Cargo.toml         # child reaper
 cargo test --manifest-path native/Cargo.toml --lib --bins --features test-noop # root napi crate + conformance analyzer
-# media and engine tests — need FFMPEG_DIR to build
+# media, engine and host tests — need FFMPEG_DIR to build
 # and the bundled libav*.so on the loader path at run.
 FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
   LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib" \
@@ -91,6 +92,9 @@ FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
 FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
   LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib" \
   cargo test -p weftcut-engine --manifest-path native/Cargo.toml
+FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
+  LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib" \
+  cargo test -p weftcut-host --manifest-path native/Cargo.toml
 # decode crate — needs FFMPEG_DIR to build
 # AND the bundled libav*.so on the loader path at run (its cargo-test binary has
 # no RPATH, unlike the .node addon, so LD_LIBRARY_PATH is required — omit it and
@@ -102,7 +106,7 @@ FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux" \
 
 (Windows/macOS swap the `ffmpeg-lgpl/<os>` dir + loader var — DLLs already on
 `PATH` on Windows, `DYLD_FALLBACK_LIBRARY_PATH` on macOS; see `electron-ci.yml`.
-All three systems compile the media and engine crates. Windows adds `-- --show-output`.
+All three systems compile the media, engine and host crates. Windows adds `-- --show-output`.
 macOS also appends `-- --test-threads=1`: VideoToolbox sessions are finite.)
 
 Lint gate — CI runs both on every OS with `-D warnings`, and the baseline is

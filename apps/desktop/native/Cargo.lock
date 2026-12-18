@@ -3185,6 +3185,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "weftcut-host"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "weftcut-engine",
+ "weftcut-media",
+ "weftcut-playback",
+ "weftcut-video",
+]
+
+[[package]]
 name = "weftcut-media"
 version = "0.0.0"
 dependencies = [

@@ -11,10 +11,10 @@ weftcut-media = { path = "../media" }
 weftcut-playback = { path = "../playback" }
 weftcut-video = { path = "../video", features = ["wgpu"] }
 pollster = "0.4"
-serde_json = "1"
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
 weftcut-media = { path = "../media", features = ["test-support"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -29,7 +29,3 @@ windows = { version = "0.62", features = [
 # helper in weftcut-d3d.
 [target.'cfg(windows)'.dev-dependencies]
 weftcut-d3d = { path = "../d3d", features = ["test-support"] }
-
-[[bin]]
-name = "weftcut-video-host"
-path = "src/bin/video_host.rs"

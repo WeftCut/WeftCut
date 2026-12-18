@@ -3,7 +3,8 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use serde_json::{json, Value};
     use std::{fs::File, io::Write, path::PathBuf, sync::Arc, time::Instant};
-    use weftcut_engine::video::{Backend, Budget, OutputFormat, Renderer};
+    use weftcut_engine::video::{Budget, OutputFormat, Renderer};
+    use weftcut_host::configured_backend;
     use weftcut_playback::Session;
     use weftcut_video::Snapshot;
 
@@ -42,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         snapshot,
         &mut budget,
         None,
-        Backend::configured()?,
+        configured_backend()?,
         OutputFormat::Rgba8,
     )?;
     for (i, &us) in times.iter().enumerate() {

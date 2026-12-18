@@ -115,6 +115,21 @@ pub enum DecodeAccel {
     VideoToolbox,
 }
 
+pub fn parse_decode_accel(name: Option<&str>) -> Result<DecodeAccel, String> {
+    match name {
+        None | Some("software") => Ok(DecodeAccel::Software),
+        #[cfg(target_os = "linux")]
+        Some("nvdec") => Ok(DecodeAccel::Nvdec),
+        #[cfg(target_os = "linux")]
+        Some(device) if device.starts_with("/dev/dri/renderD") => Ok(DecodeAccel::Vaapi {
+            device: device.into(),
+        }),
+        #[cfg(target_os = "macos")]
+        Some("videotoolbox") => Ok(DecodeAccel::VideoToolbox),
+        _ => Err("unsupported video decoder".into()),
+    }
+}
+
 impl DecodeAccel {
     /// The libavutil hw device type, or `None` for software.
     fn hw_device_type(&self) -> Option<ffs::AVHWDeviceType> {

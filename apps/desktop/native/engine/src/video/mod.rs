@@ -45,49 +45,24 @@ pub use weftcut_video::compositor::OutputFormat;
 
 #[derive(Clone)]
 pub enum Backend {
-    Copy(DecodeAccel),
+    Copy {
+        accel: DecodeAccel,
+        require_hw: bool,
+    },
     #[cfg(windows)]
     Shared,
 }
 
 impl Backend {
-    pub fn configured() -> Result<Self> {
-        if cfg!(windows) && std::env::var("WEFTCUT_NATIVE_VIDEO").as_deref() != Ok("copy") {
-            return Ok(Self::platform());
-        }
-        let accel = match std::env::var("WEFTCUT_VIDEO_DECODER").as_deref() {
-            Err(_) | Ok("software") => DecodeAccel::Software,
-            #[cfg(target_os = "linux")]
-            Ok("nvdec") => DecodeAccel::Nvdec,
-            #[cfg(target_os = "linux")]
-            Ok(device) if device.starts_with("/dev/dri/renderD") => DecodeAccel::Vaapi {
-                device: device.into(),
-            },
-            #[cfg(target_os = "macos")]
-            Ok("videotoolbox") => DecodeAccel::VideoToolbox,
-            _ => return Err("unsupported video decoder".into()),
-        };
-        Ok(Self::Copy(accel))
-    }
-
     /// Bytes a decoder slot's textures take per pixel: an imported picture and
     /// the copy that is sampled, or the planes (up to 3) beside the converted
     /// working picture. Both are whole RGBA8 pictures, the unit the host leases.
     fn slot_bytes(&self) -> u64 {
         match self {
-            Self::Copy(_) => 3 * RGBA8_BYTES,
+            Self::Copy { .. } => 3 * RGBA8_BYTES,
             #[cfg(windows)]
             Self::Shared => 2 * RGBA8_BYTES,
         }
-    }
-
-    pub fn platform() -> Self {
-        #[cfg(windows)]
-        {
-            Self::Shared
-        }
-        #[cfg(not(windows))]
-        Self::Copy(DecodeAccel::Software)
     }
 }
 
@@ -127,14 +102,13 @@ impl DecoderDevice {
         output: OutputFormat,
     ) -> Result<(Self, Compositor)> {
         match backend {
-            Backend::Copy(_) => {
+            Backend::Copy { require_hw, .. } => {
                 let _ = surface;
                 let mut adapters =
                     pollster::block_on(instance().enumerate_adapters(wgpu::Backends::PRIMARY));
                 adapters.sort_by_key(|a| a.get_info().device_type == wgpu::DeviceType::Cpu);
-                let require_hw = std::env::var("WEFTCUT_REQUIRE_HW").is_ok_and(|v| v == "1");
                 for adapter in adapters {
-                    if require_hw
+                    if *require_hw
                         && !matches!(
                             adapter.get_info().device_type,
                             wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::DiscreteGpu
@@ -544,6 +518,14 @@ mod tests {
     use super::*;
     use weftcut_playback::Session;
 
+    #[allow(clippy::disallowed_methods)]
+    fn test_backend(accel: DecodeAccel) -> Backend {
+        Backend::Copy {
+            accel,
+            require_hw: std::env::var("WEFTCUT_REQUIRE_HW").is_ok_and(|value| value == "1"),
+        }
+    }
+
     #[test]
     #[ignore = "requires a wgpu adapter"]
     fn a_repeated_picture_is_neither_uploaded_nor_converted_again() {
@@ -551,7 +533,7 @@ mod tests {
             serde_json::from_str(include_str!("../../../video/tests/snapshot.json")).unwrap();
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/media/tiny.mp4");
         let snapshot = Arc::new(Snapshot::from_project(&project, |_| Ok(file.into())).unwrap());
-        let backend = Backend::Copy(DecodeAccel::Software);
+        let backend = test_backend(DecodeAccel::Software);
         let mut budget = Budget::quote(&snapshot, &backend, 1).unwrap();
         let output = OutputFormat::Rgba8;
         let mut renderer =

@@ -1287,7 +1287,7 @@ jobs:
           cargo test -p weftcut-color --manifest-path native/Cargo.toml
           cargo test -p weftcut-playback --manifest-path native/Cargo.toml
           cargo test -p weftcut-video --manifest-path native/Cargo.toml
-          # Media and engine tests load FFmpeg dynamically and the media crate
+          # Media, engine and host tests load FFmpeg dynamically and the media crate
           # runs bindgen from its build script. A subshell, so none of this
           # reaches the tests below. The engine's pixel tests are ignored by
           # default because they fail without a wgpu adapter; Linux runs them
@@ -1298,16 +1298,19 @@ jobs:
               export LIBCLANG_PATH="C:\\Program Files\\LLVM\\bin"
               cargo test -p weftcut-media --manifest-path native/Cargo.toml -- --show-output
               cargo test -p weftcut-engine --manifest-path native/Cargo.toml -- --show-output
+              cargo test -p weftcut-host --manifest-path native/Cargo.toml -- --show-output
             elif [ "$RUNNER_OS" = "Linux" ]; then
               export FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/linux"
               export LD_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/linux/lib"
               cargo test -p weftcut-media --manifest-path native/Cargo.toml
               cargo test -p weftcut-engine --manifest-path native/Cargo.toml -- --include-ignored
+              cargo test -p weftcut-host --manifest-path native/Cargo.toml
             else
               export FFMPEG_DIR="$PWD/resources/ffmpeg-lgpl/mac"
               export DYLD_FALLBACK_LIBRARY_PATH="$PWD/resources/ffmpeg-lgpl/mac/lib"
               cargo test -p weftcut-media --manifest-path native/Cargo.toml -- --test-threads=1
               cargo test -p weftcut-engine --manifest-path native/Cargo.toml -- --test-threads=1
+              cargo test -p weftcut-host --manifest-path native/Cargo.toml -- --test-threads=1
             fi
           )
           cargo test -p weftcut-conversion --manifest-path native/Cargo.toml

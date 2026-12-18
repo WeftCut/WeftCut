@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use weftcut_engine::video::{Backend, Budget, OutputFormat, Renderer, WarmDevice};
+use weftcut_host::configured_backend;
 use weftcut_playback::{Observation, Session, Step, Update};
 use weftcut_video::Snapshot;
 
@@ -164,7 +165,7 @@ fn budget(snapshot: &Snapshot, backend: &Backend, grant: &Value) -> Result<Budge
 
 pub(super) fn run() -> Result<()> {
     let input = Input::start()?;
-    let backend = Backend::configured()?;
+    let backend = configured_backend()?;
     let mut cache = None;
     while let Ok(msg) = input.commands.recv() {
         match msg.packet["cmd"].as_str() {

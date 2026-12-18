@@ -148,7 +148,7 @@ impl Pool {
                 return Err("preparation cancelled".into());
             }
             let (mut decoder, surface) = match backend {
-                Backend::Copy(accel) => (
+                Backend::Copy { accel, .. } => (
                     Decoder::Copy(Box::new(CopyDecoder::open(&source, accel)?)),
                     Surface::Copy,
                 ),

@@ -1,0 +1,17 @@
+[package]
+name = "weftcut-host"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "weftcut-video-host"
+path = "src/bin/video_host.rs"
+
+[dependencies]
+serde_json = "1"
+weftcut-engine = { path = "../engine" }
+weftcut-media = { path = "../media" }
+weftcut-playback = { path = "../playback" }
+weftcut-video = { path = "../video", features = ["wgpu"] }

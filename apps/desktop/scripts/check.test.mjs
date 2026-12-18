@@ -75,8 +75,8 @@ test('the decode tests get the loader path their binary has no RPATH for', () =>
   assert.equal(mac.env.DYLD_FALLBACK_LIBRARY_PATH, '/d/resources/ffmpeg-lgpl/mac/lib')
 })
 
-test('the moved FFmpeg consumers get their build and loader environment', () => {
-  for (const name of ['rust: media', 'rust: engine']) {
+test('the FFmpeg consumers get their build and loader environment', () => {
+  for (const name of ['rust: media', 'rust: engine', 'rust: host']) {
     const linux = step(checkPlan({ platform: 'linux', root: '/d' }), name)
     assert.equal(linux.env.FFMPEG_DIR, '/d/resources/ffmpeg-lgpl/linux')
     assert.equal(linux.env.LD_LIBRARY_PATH, '/d/resources/ffmpeg-lgpl/linux/lib')
@@ -92,13 +92,13 @@ test('macOS alone runs the decode tests serially', () => {
 })
 
 test('macOS serializes media and engine tests that use VideoToolbox', () => {
-  for (const name of ['rust: media', 'rust: engine']) {
+  for (const name of ['rust: media', 'rust: engine', 'rust: host']) {
     assert.ok(step(checkPlan({ platform: 'darwin', root: '/d' }), name).args.includes('--test-threads=1'))
   }
 })
 
 test('Windows prints hardware skip diagnostics for media and engine tests', () => {
-  for (const name of ['rust: media', 'rust: engine']) {
+  for (const name of ['rust: media', 'rust: engine', 'rust: host']) {
     assert.ok(step(checkPlan({ platform: 'win32', root: 'C:\\d' }), name).args.includes('--show-output'))
   }
 })

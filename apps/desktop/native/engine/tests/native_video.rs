@@ -10,6 +10,27 @@ use weftcut_engine::video::{Backend, Budget, DecodeAccel, OutputFormat, Renderer
 use weftcut_playback::{Session, Step};
 use weftcut_video::Snapshot;
 
+#[allow(clippy::disallowed_methods)]
+fn test_backend(accel: DecodeAccel) -> Backend {
+    Backend::Copy {
+        accel,
+        require_hw: std::env::var("WEFTCUT_REQUIRE_HW").is_ok_and(|value| value == "1"),
+    }
+}
+
+#[allow(clippy::disallowed_methods)]
+fn configured_test_backend() -> Result<Backend, Box<dyn std::error::Error>> {
+    let accel = weftcut_media::software::parse_decode_accel(
+        std::env::var("WEFTCUT_VIDEO_DECODER").ok().as_deref(),
+    )?;
+    Ok(test_backend(accel))
+}
+
+#[allow(clippy::disallowed_methods)]
+fn test_decoder_requested() -> bool {
+    std::env::var_os("WEFTCUT_VIDEO_DECODER").is_some()
+}
+
 fn snapshot() -> Arc<Snapshot> {
     let mut project: Value =
         serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
@@ -46,7 +67,7 @@ fn snapshot() -> Arc<Snapshot> {
 }
 
 fn grant(s: &Snapshot) -> Budget {
-    let backend = Backend::Copy(DecodeAccel::Software);
+    let backend = test_backend(DecodeAccel::Software);
     Budget::quote(s, &backend, s.demand().decoder_sizes.len()).unwrap()
 }
 
@@ -54,7 +75,7 @@ fn open<'a>(
     s: &Arc<Snapshot>,
     budget: &'a mut Budget,
 ) -> Result<Renderer<'a>, Box<dyn std::error::Error>> {
-    let backend = Backend::Copy(DecodeAccel::Software);
+    let backend = test_backend(DecodeAccel::Software);
     Renderer::open(s.clone(), budget, None, backend, OutputFormat::Rgba8)
 }
 
@@ -89,9 +110,9 @@ fn shared_playback_paints_in_track_order_and_reuses_only_matching_pictures() {
 #[test]
 #[ignore = "requires a wgpu adapter"]
 fn copy_playback_paints_in_track_order_and_reuses_only_matching_pictures() {
-    exercise(Backend::Copy(DecodeAccel::Software));
-    if std::env::var_os("WEFTCUT_VIDEO_DECODER").is_some() {
-        exercise(Backend::configured().unwrap());
+    exercise(test_backend(DecodeAccel::Software));
+    if test_decoder_requested() {
+        exercise(configured_test_backend().unwrap());
     }
 }
 
@@ -227,34 +248,6 @@ fn exercise(backend: Backend) {
     );
     session.replace_snapshot(snapshot(), s.grid());
     assert!(producer.render(&session.inspect(0), || false).is_err());
-}
-
-#[test]
-fn worker_quotes_the_snapshot_before_any_file_access_and_waits_for_admission() {
-    use std::{
-        io::Write,
-        process::{Command, Stdio},
-    };
-    let project: Value =
-        serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_weftcut-video-host"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let packet = json!({"project":project, "paths":{"bars":"absent.mp4"}});
-    writeln!(child.stdin.take().unwrap(), "{packet}").unwrap();
-    // EOF instead of a grant must exit cleanly even on a host with no GPU.
-    let result = child.wait_with_output().unwrap();
-    assert!(result.status.success());
-    let plan: Value = serde_json::from_slice(&result.stdout).unwrap();
-    let snapshot = Snapshot::from_project(&project, |id| Ok(id.into())).unwrap();
-    let (width, height) = snapshot.size();
-    assert_eq!(
-        plan,
-        json!({"type":"plan","width":width,"height":height,
-        "inputs":snapshot.demand().decoder_sizes,"sceneBytes":snapshot.demand().scene_bytes})
-    );
 }
 
 #[test]
@@ -529,7 +522,7 @@ fn a_transparent_still_pixel_does_not_tint_its_neighbour() {
     let s = Arc::new(Snapshot::from_project(&project, |_| Ok(file.clone())).unwrap());
 
     let mut budget = grant(&s);
-    let backend = Backend::Copy(DecodeAccel::Software);
+    let backend = test_backend(DecodeAccel::Software);
     let mut gpu =
         Renderer::open(s.clone(), &mut budget, None, backend, OutputFormat::Working).unwrap();
     std::fs::remove_file(&file).unwrap();

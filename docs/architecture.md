@@ -145,8 +145,8 @@ The Motif reader utility is held the same way from its spawn to its exit.
 
 The Rust workspace (`native/Cargo.toml`) also includes `eval/` (shared math,
 native + wasm), `conversion/` (offline position conversion, native + wasm),
-`color/`, `media/`, `engine/`, `playback/`, `video/`, `reaper/`, `d3d/` and
-`decode/`.
+`color/`, `media/`, `engine/`, `host/` (the desktop worker and example),
+`playback/`, `video/`, `reaper/`, `d3d/` and `decode/`.
 
 ## Panels and the Dock
 

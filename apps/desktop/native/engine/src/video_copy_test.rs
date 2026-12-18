@@ -191,7 +191,7 @@ fn composition_through_a_group_rounds_only_at_the_output() -> Result<()> {
     let source = &snapshot.clips()[0].source;
     let mut decoder = open(source, DecodeAccel::Software)?;
     let frame = decoder.next_frame()?.ok_or("no decoded frame")?;
-    let backend = Backend::Copy(DecodeAccel::Software);
+    let backend = test_backend(DecodeAccel::Software);
     let mut budget = Budget::quote(&snapshot, &backend, 1)?;
     let mut renderer = Renderer::open(
         snapshot.clone(),
@@ -219,13 +219,7 @@ fn composition_through_a_group_rounds_only_at_the_output() -> Result<()> {
 
 #[cfg(target_os = "linux")]
 fn linux_copyback(snapshot: &Snapshot) -> Result<Vec<DecodeAccel>> {
-    let mut lanes = Vec::new();
-    if std::env::var("WEFTCUT_TEST_NVDEC").is_ok_and(|v| v == "1") {
-        lanes.push(DecodeAccel::Nvdec);
-    }
-    if let Ok(device) = std::env::var("WEFTCUT_TEST_VAAPI_DEVICE") {
-        lanes.push(DecodeAccel::Vaapi { device });
-    }
+    let lanes = requested_linux_lanes();
     let source = &snapshot.clips()[0].source;
     for lane in &lanes {
         let mut reference = open(source, DecodeAccel::Software)?;
@@ -251,11 +245,24 @@ fn linux_copyback(snapshot: &Snapshot) -> Result<Vec<DecodeAccel>> {
     Ok(lanes)
 }
 
+#[cfg(target_os = "linux")]
+#[allow(clippy::disallowed_methods)]
+fn requested_linux_lanes() -> Vec<DecodeAccel> {
+    let mut lanes = Vec::new();
+    if std::env::var("WEFTCUT_TEST_NVDEC").is_ok_and(|v| v == "1") {
+        lanes.push(DecodeAccel::Nvdec);
+    }
+    if let Ok(device) = std::env::var("WEFTCUT_TEST_VAAPI_DEVICE") {
+        lanes.push(DecodeAccel::Vaapi { device });
+    }
+    lanes
+}
+
 /// Every device, or only the real ones where the run demands hardware.
 fn devices() -> Vec<(Device, Queue)> {
     let adapters =
         pollster::block_on(crate::video::instance().enumerate_adapters(Backends::PRIMARY));
-    let require_hw = std::env::var("WEFTCUT_REQUIRE_HW").is_ok_and(|v| v == "1");
+    let require_hw = test_requires_hardware();
     let real = [DeviceType::IntegratedGpu, DeviceType::DiscreteGpu];
     let devices: Vec<_> = adapters
         .iter()
@@ -268,6 +275,30 @@ fn devices() -> Vec<(Device, Queue)> {
         .collect();
     assert!(!devices.is_empty(), "no eligible wgpu adapter");
     devices
+}
+
+#[allow(clippy::disallowed_methods)]
+fn test_backend(accel: DecodeAccel) -> Backend {
+    Backend::Copy {
+        accel,
+        require_hw: std::env::var("WEFTCUT_REQUIRE_HW").is_ok_and(|value| value == "1"),
+    }
+}
+
+#[allow(clippy::disallowed_methods)]
+fn configured_test_backend() -> Result<Backend> {
+    let accel = weftcut_media::software::parse_decode_accel(
+        std::env::var("WEFTCUT_VIDEO_DECODER").ok().as_deref(),
+    )?;
+    Ok(test_backend(accel))
+}
+
+fn test_requires_hardware() -> bool {
+    match test_backend(DecodeAccel::Software) {
+        Backend::Copy { require_hw, .. } => require_hw,
+        #[cfg(windows)]
+        Backend::Shared => false,
+    }
 }
 
 #[test]
@@ -423,7 +454,7 @@ fn production_frames_match_the_software_reference() -> Result<()> {
     let session = Session::new(snapshot.clone(), snapshot.grid());
     let source = &snapshot.clips()[0].source;
     let mut decoder = open(source, DecodeAccel::Software)?;
-    let backend = Backend::Copy(DecodeAccel::Software);
+    let backend = test_backend(DecodeAccel::Software);
     let mut budget = Budget::quote(&snapshot, &backend, 1)?;
     let mut renderer = Renderer::open(
         snapshot.clone(),
@@ -435,7 +466,7 @@ fn production_frames_match_the_software_reference() -> Result<()> {
     #[cfg(windows)]
     let backend = Backend::Shared;
     #[cfg(not(windows))]
-    let backend = Backend::configured()?;
+    let backend = configured_test_backend()?;
     let mut other_budget = Budget::quote(&snapshot, &backend, 1)?;
     let mut other = Renderer::open(
         snapshot.clone(),

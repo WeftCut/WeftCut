@@ -56,3 +56,14 @@ test('the decode addon links both, so the rules above can fail', () => {
   const names = [...reachable('weftcut-native-decode').keys()]
   for (const rule of [NAPI, FFMPEG]) assert.ok(names.some((name) => rule.test(name)), rule.source)
 })
+
+test('the host owns the worker stack and no other crate depends on it', () => {
+  const host = reachable('weftcut-host')
+  assert.ok(host.has('weftcut-engine'), 'weftcut-host does not reach weftcut-engine')
+  assert.ok([...host.keys()].some((name) => FFMPEG.test(name)), 'weftcut-host does not reach FFmpeg')
+  assert.ok(host.has('serde_json'), 'weftcut-host does not reach serde_json')
+  for (const crate of direct.keys()) {
+    if (!crate.startsWith('weftcut-') || crate === 'weftcut-host') continue
+    assert.ok(!reachable(crate).has('weftcut-host'), `${crate} reaches weftcut-host`)
+  }
+})
