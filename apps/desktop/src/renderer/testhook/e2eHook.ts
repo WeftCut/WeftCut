@@ -385,6 +385,10 @@ export interface E2EHook {
   /// e2e spec can assert the resolved ENGINE/SOURCE, not just the coarser
   /// `sourceKind`.
   activeClipProbe(layerId?: string): ActiveClipProbe | null;
+  /// Time of the picture currently visible in the active preview stage. Pixi
+  /// reports source PTS; the native Viewer reports composition position, which
+  /// equals source time only for a source-zero clip at 1×. Dev/e2e only.
+  visibleSourceTimeUs(layerId?: string): number | null;
   /// Preview-sw SSIM: base64 PNG (no `data:` prefix) of the current composited
   /// preview frame at composition resolution. The spec decodes this, produces
   /// an ffmpeg reference PNG of the same source frame, and SSIM-compares.
@@ -618,6 +622,7 @@ interface PreviewBridge {
   /// Active VideoClip decode-source + sprite snapshot off the live Compositor
   /// (see Compositor.activeClipProbe). Null when no live clip.
   activeClipProbe(layerId?: string): ActiveClipProbe | null;
+  visibleSourceTimeUs(layerId?: string): number | null;
   /// Composite + capture PNG and presented-frame metadata in one operation.
   captureFrame(layerId?: string): Promise<PreviewFrameCapture>;
   resourceProbe(): PreviewResourceProbe;
@@ -641,6 +646,7 @@ export interface PreviewFrameCapture {
 
 export interface PreviewResourceProbe {
   nativePositionUs?: number | null;
+  tickPositionUs: number | null;
   generation: number;
   playing: boolean;
   positionUs: number;
@@ -1149,6 +1155,10 @@ export function installMotifHook(): void {
   hookSlot().activeClipProbe = (layerId?: string) => {
     if (!previewBridge) throw new Error("activeClipProbe: preview bridge not registered");
     return previewBridge.activeClipProbe(layerId);
+  };
+  hookSlot().visibleSourceTimeUs = (layerId?: string) => {
+    if (!previewBridge) throw new Error("visibleSourceTimeUs: preview bridge not registered");
+    return previewBridge.visibleSourceTimeUs(layerId);
   };
   hookSlot().capturePreviewFramePng = async () => {
     if (!previewBridge) throw new Error("capturePreviewFramePng: preview bridge not registered");

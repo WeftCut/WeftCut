@@ -28,6 +28,7 @@ export class PlaybackEngine {
   private readonly ticker: Ticker;
   private readonly audio: PreviewAudioEngine;
   private readonly scrubCoalescer: ScrubCoalescer;
+  private lastTickPositionUs: number | null = null;
   private readonly cleanups: Array<() => void> = [];
   constructor(init: PlaybackEngineInit) {
     this.viewer = init.viewer;
@@ -63,6 +64,7 @@ export class PlaybackEngine {
   isPlaying(): boolean { return this.audio.isPlaying(); }
   isPlayRequested(): boolean { return this.audio.isPlayRequested(); }
   positionUs(): number { return this.audio.positionUs(); }
+  tickPositionUs(): number | null { return this.lastTickPositionUs; }
   play(): void { this.audio.play(); }
   pause(): void { this.audio.pause(); }
   seek(tUs: number, mode: "playhead" | "preview" = "playhead"): void { this.audio.seek(tUs, mode); }
@@ -107,6 +109,7 @@ export class PlaybackEngine {
       // `lastTime`, so a stopped ticker never reads as one long frame.
       this.compositor.noteFrameInterval(this.ticker.elapsedMS);
       this.compositor.compositeFrame(tUs);
+      this.lastTickPositionUs = tUs;
     } catch (error) {
       console.error("[weftcut/pixi] presentation tick failed:", error);
     } finally { stageAdd(STAGE.TickTotal, t0); stageFrameEnd(); }
