@@ -57,6 +57,10 @@ impl Grid {
 pub struct Request<T> {
     pub snapshot: Arc<T>,
     pub position_us: i64,
+    /// The position the session expects to ask for after this one while it
+    /// plays, so a renderer can start that picture's decodes early. A hint:
+    /// the following request may name any position.
+    pub next_position_us: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,6 +217,7 @@ impl<T> Session<T> {
         Request {
             snapshot: self.snapshot.clone(),
             position_us: self.grid.time(self.grid.index(us)),
+            next_position_us: None,
         }
     }
 
@@ -276,6 +281,8 @@ impl<T> Session<T> {
             request: Request {
                 snapshot: self.snapshot.clone(),
                 position_us,
+                next_position_us: (self.clock.playing() && index < self.grid.last)
+                    .then(|| self.grid.time(index + 1)),
             },
         }
     }

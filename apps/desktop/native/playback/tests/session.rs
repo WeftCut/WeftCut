@@ -81,6 +81,27 @@ fn rejects_degenerate_rates_and_off_grid_project_boundaries() {
 }
 
 #[test]
+fn only_a_playing_dispatch_with_a_following_grid_frame_names_a_next_position() {
+    let mut playing = Session::new(Arc::new(()), grid());
+    playing.observe(sample(1, 0, 0, true), 0);
+    playing.attach(0);
+    let (_, request) = render(&mut playing, 0);
+    assert_eq!(request.next_position_us, Some(time_us_at_frame(1, 60, 1)));
+
+    let mut paused = Session::new(Arc::new(()), grid());
+    paused.observe(sample(1, 0, 0, false), 0);
+    paused.attach(0);
+    assert_eq!(render(&mut paused, 0).1.next_position_us, None);
+    assert_eq!(paused.inspect(0).next_position_us, None);
+
+    let mut last = Session::new(Arc::new(()), grid());
+    last.observe(sample(1, 10_000_000, 10_000_000, true), 10_000_000);
+    last.attach(10_000_000);
+    let (_, request) = render(&mut last, 10_000_000);
+    assert_eq!(request.next_position_us, None);
+}
+
+#[test]
 fn delayed_audio_correction_holds_without_reversing_and_seek_can_reverse() {
     let mut s = Session::new(Arc::new(()), grid());
     s.attach(0);

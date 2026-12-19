@@ -19,3 +19,5 @@ RGBA picture lines keep their byte payload and have no slot.
 
 The inspection path does not use the live producer loop. It continues to plan
 one project snapshot, open a renderer and render requested timestamps.
+While playing, the renderer asks active decoders for the next picture after it
+has issued the current picture's imports.

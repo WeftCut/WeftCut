@@ -151,8 +151,10 @@ impl Renderer<'_> {
             job.cancel();
             return Err("decoder adapter mismatch".into());
         }
-        self.bindings[clip.slot] = None;
-        self.pool.exchange(clip.slot, &mut job.spare);
+        let slot = clip.slot;
+        Renderer::finish_ahead(&mut self.ahead, slot);
+        self.bindings[slot] = None;
+        self.pool.exchange(slot, &mut job.spare);
         job.spare.stop();
         self.bind(job.index, surface)?;
         Ok(true)
