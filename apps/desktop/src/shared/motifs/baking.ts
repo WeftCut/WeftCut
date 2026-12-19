@@ -17,6 +17,9 @@ export interface MotifBakeContent {
     height: number;
     fpsNum: number;
     fpsDen: number;
+    /** The content duration the renderer keyed the content with, in seconds
+     * (`MotifCaptureArgs.durationS`). */
+    durationS: number;
     /** The faces the renderer keyed the content with, as a preview capture
      * sends them (`MotifCaptureArgs.fonts`). */
     fonts?: MotifFontFace[];

@@ -18,7 +18,7 @@ const lease = (frame: number, release = vi.fn()): MotifFrameLease => ({ bitmap: 
 function descriptor(cacheKey: string, contentFrame: number): MotifFrameDescriptor {
   return {
     cacheKey, motifId: "m", contentHash: "", fpsNum: 30, fpsDen: 1, contentFrame,
-    contentDurationFrames: 1, contentDurationUs: 0, srcInUs: 0, renderW: 1, renderH: 1,
+    contentDurationFrames: 1, contentDurationUs: 0, durationS: 1 / 30, srcInUs: 0, renderW: 1, renderH: 1,
     canonicalProps: {}, tSec: contentFrame / 30, overlayActive: false,
   };
 }

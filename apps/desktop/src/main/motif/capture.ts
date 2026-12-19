@@ -393,7 +393,7 @@ export class MotifCapturer {
     const manifest = this.gatedManifest(a)
     // A `media` prop becomes a URL on the Motif's origin before setup sees it.
     const props = await resolveMotifMediaProps(a.motifId, manifest, JSON.parse(a.propsJson) as Record<string, unknown>)
-    const duration = motifCtxDurationS(manifest, props)
+    const duration = motifCtxDurationS(manifest, props, a.durationS)
     // meta.fps must be the rate the caller computed tSec on (the composition's
     // fps) — a Motif reading it (or ctx.frame = round(t*fps)) renders wrong when
     // it disagrees. 30 only when no rate arrived (MCP without a project, legacy).

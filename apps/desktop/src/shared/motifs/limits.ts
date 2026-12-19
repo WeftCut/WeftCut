@@ -20,6 +20,10 @@ export const MOTIF_LIMITS: Readonly<MotifLimits> = Object.freeze({
 
 const isSize = (n: number): boolean => Number.isSafeInteger(n) && n > 0
 
+/** Whether `value` is a content duration a capture may carry, in seconds. */
+export const isDurationS = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0
+
 /** Whether a `width × height` frame can be captured and stored. */
 export function fitsMotifFrame(width: number, height: number): boolean {
   return isSize(width) && isSize(height) && width <= MOTIF_LIMITS.maxDimension && height <= MOTIF_LIMITS.maxDimension

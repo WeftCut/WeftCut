@@ -90,6 +90,10 @@ export interface MotifFrameCacheKeyInput {
   fpsNum: number;
   fpsDen: number;
   durationFrames: number;
+  /// The Motif declares no duration, so its pictures depend on the layer's
+  /// length (`ctx.duration`). Drop the part and frames such a Motif drew on
+  /// its default duration, under the same key shape, match again.
+  fillsLayer?: boolean;
   /// The pictures `media` props name (`MotifView.media_keys`). Absent for a
   /// Motif without one, so its key is unchanged.
   mediaKeys?: Record<string, string>;
@@ -117,6 +121,7 @@ export function motifFrameCacheKey(input: MotifFrameCacheKeyInput): string {
     String(input.fpsNum),
     String(input.fpsDen),
     String(input.durationFrames),
+    ...(input.fillsLayer ? ["fills-layer"] : []),
     JSON.stringify(input.canonicalProps),
     ...(input.mediaKeys ? [JSON.stringify(input.mediaKeys)] : []),
     ...(input.fontKeys ? [JSON.stringify(input.fontKeys)] : []),

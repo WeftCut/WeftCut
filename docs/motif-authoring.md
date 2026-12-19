@@ -150,7 +150,7 @@ motif.define({
   time in **seconds**. Pure-declarative Motifs omit it. Captures take the
   paint carrying the frame's id (marker row), so an author never tunes a wait.
 - **`ctx`** = `{ duration, width, height, fps, frame, random }` — `duration`
-  in seconds, `ctx.fps` the composition's frame rate (`ctx.frame` is the
+  the content duration in seconds (*Duration: three shapes* below), `ctx.fps` the composition's frame rate (`ctx.frame` is the
   integer frame index `round(t × ctx.fps)`; `setup` sees t = 0).
   `ctx.random(key)` takes a string and returns a deterministic generator
   (each call yields a number in [0, 1)); the same key gives the same sequence.
@@ -200,19 +200,22 @@ animation — deleting it breaks seeking back to earlier times.
 
 ### Duration: three shapes
 
-A layer is a *window* into the Motif's content, the way a video clip windows
-its media. The manifest picks one of three content-duration shapes:
+A Motif that declares a duration is a *window* into its content, the way a
+video clip windows its media. One that declares none is as long as its layer.
+The manifest picks one of three content-duration shapes:
 
 | Manifest declares | Content duration | The placed layer | For |
 |---|---|---|---|
 | `max_duration_prop` (names a `number` prop) and/or `max_duration_s` | the prop's live value, else the static cap | **capped** to that length; windowable | bounded clips — a countdown |
 | `content_duration_s` | that fixed value | **freely extendable**; frames past the end hold the last content frame | animate-in-then-hold overlays — a lower-third |
-| none of the above | the layer's own width | extendable; animates over the placed duration | unbounded overlays |
+| none of the above | the layer's own width | extendable; animates over the whole layer from its start, so a trim, split or retime plays the animation again over the new length | overlays that fit whatever span they are given — a caption |
 
 The load-bearing distinction: `max_duration_s` also caps the layer;
 `content_duration_s` does not. A holdable overlay SHOULD declare
 `content_duration_s` (the length of its in-animation): the held tail costs one
-capture, and trimming the layer never invalidates cached frames.
+capture, and trimming the layer never invalidates cached frames. A Motif that
+declares no duration is captured again at each new layer length, since its
+pictures depend on it ([ADR 0200](adr/0200-a-motif-that-declares-no-duration-fills-its-layer.md)).
 
 ### `props_schema`
 

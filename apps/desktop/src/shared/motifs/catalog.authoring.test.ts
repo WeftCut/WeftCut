@@ -188,4 +188,10 @@ describe("motifCtxDurationS", () => {
     expect(motifCtxDurationS({ ...base(), max_duration_s: 4 }, {})).toBeCloseTo(4);
     expect(motifCtxDurationS({ ...base(), default_duration_s: 5 }, {})).toBeCloseTo(5);
   });
+  it("gives a Motif that declares no duration its layer's length; a declared one keeps its own", () => {
+    expect(motifCtxDurationS({ ...base(), default_duration_s: 5 }, {}, 1.5)).toBeCloseTo(1.5);
+    expect(motifCtxDurationS({ ...base(), content_duration_s: 2.5 }, {}, 1.5)).toBeCloseTo(2.5);
+    expect(motifCtxDurationS({ ...base(), max_duration_prop: "seconds" }, { seconds: 7 }, 1.5)).toBeCloseTo(7);
+    expect(motifCtxDurationS({ ...base(), max_duration_s: 4 }, {}, 1.5)).toBeCloseTo(4);
+  });
 });

@@ -584,7 +584,7 @@ describe('Motif capture and persistence', () => {
 });
 
 describe('Motif capture wire', () => {
-  const valid = { ...args, requestId: 3, priority: 'ahead', address: bake, store: 'keep', afterMiss: true, finalizationToken: 'fin', fpsNum: 30, fpsDen: 1,
+  const valid = { ...args, requestId: 3, priority: 'ahead', address: bake, store: 'keep', afterMiss: true, finalizationToken: 'fin', fpsNum: 30, fpsDen: 1, durationS: 2.5,
     fonts: [{ family: 'Anton', sha256: 'c'.repeat(64), weight: 400, italic: false }, { family: 'Anton', sha256: 'd'.repeat(64), weight: [100, 900], italic: true }] };
 
   it('parses a request and drops what it does not know', () => {
@@ -596,6 +596,8 @@ describe('Motif capture wire', () => {
     ['no request id', { requestId: undefined }], ['a fractional request id', { requestId: 1.5 }], ['an unknown priority', { priority: 'high' }],
     ['a bad address', { address: { hash: 'x', frame: 0 } }], ['an unknown store mode', { store: 'bake' }], ['a non-boolean afterMiss', { afterMiss: 1 }],
     ['no size', { width: 0 }], ['no time', { tSec: Number.NaN }],
+    // A stored frame without its duration could hold a picture drawn on another.
+    ['an address without a duration', { durationS: undefined }], ['a zero duration', { durationS: 0 }],
     ['a font face without a sha256', { fonts: [{ family: 'Anton', sha256: 'x', weight: 400, italic: false }] }],
     ['a font face with a bad weight', { fonts: [{ family: 'Anton', sha256: 'c'.repeat(64), weight: [400], italic: false }] }],
   ])('refuses %s', (_name, change) => {

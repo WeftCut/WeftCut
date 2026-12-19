@@ -31,7 +31,7 @@ const pixels = (persisted = false) => ({ kind: 'pixels' as const, bitmap: bitmap
 function desc(frame = 0, cacheKey = 'k', overlayActive = false): MotifFrameDescriptor {
   return {
     cacheKey, motifId: 'm', contentHash: 'h', fpsNum: 30, fpsDen: 1, contentFrame: frame,
-    contentDurationFrames: 100, contentDurationUs: 3_333_333, srcInUs: 0, renderW: 4, renderH: 4,
+    contentDurationFrames: 100, contentDurationUs: 3_333_333, durationS: 100 / 30, srcInUs: 0, renderW: 4, renderH: 4,
     canonicalProps: { seconds: 5 }, tSec: frame / 30, overlayActive,
   };
 }
@@ -117,7 +117,7 @@ describe('jobs', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.request).toEqual({
       motifId: 'm', tSec: 0.1, propsJson: '{"seconds":5}', width: 4, height: 4, contentHash: 'h',
-      fpsNum: 30, fpsDen: 1, priority: 'current', address: { hash: hashCacheKey('k'), frame: 3 },
+      fpsNum: 30, fpsDen: 1, durationS: 100 / 30, priority: 'current', address: { hash: hashCacheKey('k'), frame: 3 },
     });
     const shown = bitmap();
     calls[0]!.answer({ kind: 'pixels', bitmap: shown, persisted: false });

@@ -82,6 +82,28 @@ describe("motifFrameDescriptor", () => {
     const d = motifFrameDescriptor(view({}, 1_000_000), 2_000_000, durationUs, 30, 1, uncapped)!;
     expect(d.contentDurationUs).toBe(durationUs);
     expect(d.srcInUs).toBe(0);               // src_in ignored when uncapped
+
+    // A trim or split leaves a content window and a retime a rate; neither
+    // windows a Motif that fills its layer: it plays from frame 0 over the
+    // layer's own length.
+    const cut = { ...view({}, 1_000_000), content_window: { in_us: 1_000_000, out_us: 3_000_000 },
+      time_map: { rate: { num: 2, den: 1 } } };
+    const piece = motifFrameDescriptor(cut, 1_000_000, 2_000_000, 30, 1, uncapped)!;
+    expect(piece.contentDurationUs).toBe(2_000_000);
+    expect(piece.srcInUs).toBe(0);
+    expect(piece.contentFrame).toBe(30);
+  });
+
+  it("marks the keys of a Motif that fills its layer apart from frames captured on its default duration", () => {
+    const { max_duration_s: _s, max_duration_prop: _p, ...uncappedManifest } = tpl.manifest;
+    const d = motifFrameDescriptor(view({}), 0, 5_000_000, 30, 1, { ...tpl, manifest: uncappedManifest })!;
+    const unmarked = motifFrameCacheKey({ motifId: d.motifId, version: tpl.manifest.version, contentHash: d.contentHash,
+      canonicalProps: d.canonicalProps, renderW: d.renderW, renderH: d.renderH, fpsNum: 30, fpsDen: 1, durationFrames: d.contentDurationFrames });
+    expect(d.cacheKey).not.toBe(unmarked);
+    // A capped Motif's key is untouched.
+    const capped = motifFrameDescriptor(view({ seconds: 6 }), 0, 5_000_000, 30, 1, tpl)!;
+    expect(capped.cacheKey).toBe(motifFrameCacheKey({ motifId: capped.motifId, version: tpl.manifest.version, contentHash: capped.contentHash,
+      canonicalProps: capped.canonicalProps, renderW: capped.renderW, renderH: capped.renderH, fpsNum: 30, fpsDen: 1, durationFrames: capped.contentDurationFrames }));
   });
 
   it("yields a descriptor even when a layer carries an unknown prop (lenient render)", () => {

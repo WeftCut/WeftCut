@@ -26,6 +26,9 @@ export interface MotifFrameDescriptor {
   contentFrame: number;
   contentDurationFrames: number;
   contentDurationUs: number;
+  /// The content duration the key was made with, in seconds: whole frames,
+  /// so every layer sharing a key is captured with one `ctx.duration`.
+  durationS: number;
   srcInUs: number;
   renderW: number;
   renderH: number;
@@ -79,16 +82,21 @@ export function motifFrameDescriptor(
   // / fall back on invalid) so a layer whose Motif schema changed under it (an
   // in-place update) still renders rather than blanking.
   const canonicalProps = canonicalizePropsLenient(props, motif.manifest);
-  const cap = resolveMotifContentDurationUs(motif.manifest, props);
-  const contentDurationUs = cap ?? view.content_window?.out_us ?? durationUs;
+  // Canonical props, as main reads them: a layer missing a duration prop
+  // takes its default on both sides.
+  const cap = resolveMotifContentDurationUs(motif.manifest, canonicalProps);
+  // A Motif that declares no duration fills its layer: its content is as long
+  // as the layer, so a trim, split or retime plays the whole animation over
+  // the new length, from content frame 0 (docs/motif-authoring.md § Duration).
+  const fillsLayer = cap == null;
+  const contentDurationUs = cap ?? durationUs;
   // Windowing (`src_in`) applies ONLY to layer-capped Motifs (`max_duration*`).
   // A `content_duration_s` holdable always plays from content frame 0 (its
-  // in-animation, then a clamped/held tail); a wholly-uncapped Motif animates
-  // over the layer width from 0. Neither windows.
+  // in-animation, then a clamped/held tail).
   const windowed = motif.manifest.content_duration_s == null && cap != null;
-  const srcInUs = view.content_window ? contentAtUs({ ...view, kind: "Motif" }, 0) : windowed ? view.src_in_us : 0;
+  const srcInUs = fillsLayer ? 0 : view.content_window ? contentAtUs({ ...view, kind: "Motif" }, 0) : windowed ? view.src_in_us : 0;
   const { frame, contentDurationFrames } = motifContentFrame(
-    view.time_map ? tInLayerUs * view.time_map.rate.num / view.time_map.rate.den : tInLayerUs, srcInUs, contentDurationUs, fpsNum, fpsDen,
+    !fillsLayer && view.time_map ? tInLayerUs * view.time_map.rate.num / view.time_map.rate.den : tInLayerUs, srcInUs, contentDurationUs, fpsNum, fpsDen,
   );
   const [renderW, renderH] = motif.manifest.size;
   // Resolved here, from the props the key is made of, so a frame keyed with
@@ -100,12 +108,14 @@ export function motifFrameDescriptor(
     ...(motif.manifest.content_hash !== undefined && { contentHash: motif.manifest.content_hash }),
     canonicalProps, renderW, renderH, fpsNum, fpsDen,
     durationFrames: contentDurationFrames,
+    fillsLayer,
     ...(view.media_keys && { mediaKeys: view.media_keys }),
     ...(fonts && { fontKeys: fonts.keys }),
   });
   return {
     cacheKey, motifId: motif.manifest.id, contentHash: motif.manifest.content_hash ?? '', fpsNum, fpsDen,
     contentFrame: frame, contentDurationFrames, contentDurationUs, srcInUs,
+    durationS: contentDurationFrames * fpsDen / fpsNum,
     renderW, renderH, canonicalProps,
     ...(fonts && { fonts: fonts.faces }),
     tSec: frameTimeSec(frame, fpsNum, fpsDen),

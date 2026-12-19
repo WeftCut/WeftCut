@@ -73,6 +73,11 @@ export interface MotifCaptureArgs {
    * or invalid falls back to 30 (MCP without a project). */
   fpsNum?: number
   fpsDen?: number
+  /** The content duration the frame's key was made with, in seconds: the
+   * layer's length for a Motif that declares no duration. Every request with
+   * an `address` carries it. Absent (a capture with no layer: covers, MCP
+   * previews): such a Motif gets its `default_duration_s`. */
+  durationS?: number
   /** The faces the frame's key was made with (`./fontProps.ts`). Absent:
    * main resolves the font props against its own catalog. */
   fonts?: MotifFontFace[]
