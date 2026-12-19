@@ -56,7 +56,7 @@ export function connectNativeViewer(reader: SlotReader) {
             premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none',
           })
         } else {
-          bitmap = (await reader.read(tag, 0)).bitmap
+          bitmap = (await reader.read(tag, picture.slot!)).bitmap
           bitmap = await barrier.complete(bitmap)
         }
       }

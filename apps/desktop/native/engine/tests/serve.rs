@@ -24,6 +24,7 @@ enum Record {
     Capacity(Vec<usize>, bool, bool),
     Retired(Vec<usize>, bool),
     Picture(u64, u64, i64),
+    Output(u64, usize),
     Report(SessionEvent),
 }
 
@@ -103,16 +104,30 @@ impl Governor for TestGovernor {
     }
 }
 
-struct TestSink(Arc<Log>);
+struct TestSink {
+    log: Arc<Log>,
+    outputs: usize,
+}
 
 impl Sink for TestSink {
     fn opened(&mut self, _renderer: &Renderer<'_>) -> serve::Result<()> {
         Ok(())
     }
 
-    fn picture(&mut self, picture: &Picture<'_>, epoch: u64, ticket: u64) -> serve::Result<()> {
-        self.0
+    fn outputs(&self) -> usize {
+        self.outputs
+    }
+
+    fn picture(
+        &mut self,
+        picture: &Picture<'_>,
+        epoch: u64,
+        ticket: u64,
+        output: usize,
+    ) -> serve::Result<()> {
+        self.log
             .push(Record::Picture(epoch, ticket, picture.position_us));
+        self.log.push(Record::Output(ticket, output));
         Ok(())
     }
 }
@@ -263,6 +278,14 @@ struct Running {
 }
 
 fn start(factory: Arc<MemoryFactory>, deny_after: Option<usize>) -> Running {
+    start_with_outputs(factory, deny_after, 1)
+}
+
+fn start_with_outputs(
+    factory: Arc<MemoryFactory>,
+    deny_after: Option<usize>,
+    outputs: usize,
+) -> Running {
     let log = Arc::new(Log::default());
     let (events, clock, mut loop_value) = serve::new().unwrap();
     let grant_sender = Arc::new(Mutex::new(Some(events.clone())));
@@ -272,7 +295,10 @@ fn start(factory: Arc<MemoryFactory>, deny_after: Option<usize>) -> Running {
         deny_after,
         foreground_calls: 0,
     };
-    let sink = TestSink(log.clone());
+    let sink = TestSink {
+        log: log.clone(),
+        outputs,
+    };
     let reports = TestReports(log.clone());
     let backend = Backend::new(factory, false);
     let join = thread::spawn(move || {
@@ -334,6 +360,70 @@ fn picture_records(log: &Log) -> Vec<(u64, u64, i64)> {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn output_leases_are_assigned_released_and_reused_by_ticket() {
+    let running = start_with_outputs(factory(None), None, 2);
+    stage(&running.events, &project());
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    observe_with_lead(&running.events, &running.clock, 1, 0, true, 50_000);
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .filter(|record| matches!(record, Record::Picture(1, _, _)))
+            .count()
+            >= 2
+            && records
+                .iter()
+                .filter(|record| matches!(record, Record::Output(_, _)))
+                .count()
+                >= 2
+    });
+    let pictures = picture_records(&running.log);
+    let outputs: Vec<_> = running
+        .log
+        .snapshot()
+        .into_iter()
+        .filter_map(|record| match record {
+            Record::Output(ticket, output) if pictures.iter().any(|p| p.1 == ticket) => {
+                Some((ticket, output))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_ne!(outputs[0].1, outputs[1].1);
+    running.events.send(Event::Release(u64::MAX)).unwrap();
+    running.events.send(Event::Release(pictures[0].1)).unwrap();
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .filter(|record| matches!(record, Record::Picture(1, _, _)))
+            .count()
+            >= 3
+            && records
+                .iter()
+                .filter(|record| matches!(record, Record::Output(_, _)))
+                .count()
+                >= 3
+    });
+    let pictures = picture_records(&running.log);
+    let reused = running
+        .log
+        .snapshot()
+        .into_iter()
+        .find_map(|record| match record {
+            Record::Output(ticket, output) if ticket == pictures[2].1 => Some(output),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(reused, outputs[0].1);
+    running.events.send(Event::Release(pictures[1].1)).unwrap();
+    running.events.send(Event::Release(pictures[2].1)).unwrap();
+    park(running);
 }
 
 #[test]

@@ -102,6 +102,12 @@ export const MIN_IMAGE_DURATION_US = 500_000
 
 // ─── Decode and playback (renderer) ─────────────────────────────────────────
 
+/** Shared Viewer outputs the page may be reading at once: the stage holds the
+ *  picture due and two ahead. LANDMINE: Chromium can run a shared-texture read
+ *  tens of milliseconds after it was requested, even on an idle GPU; with one
+ *  output that latency was the picture rate. */
+export const NATIVE_VIEWER_OUTPUTS = 3
+
 /** How long a capacity refusal holds a source before a frame request retries
  *  its open (ms). */
 export const CAPACITY_RETRY_MS = 1_000

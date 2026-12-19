@@ -9,6 +9,7 @@ use admission::Admission;
 #[cfg(windows)]
 use std::os::windows::io::OwnedHandle;
 use std::{
+    collections::HashMap,
     error::Error,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -55,8 +56,18 @@ pub trait Governor {
 pub trait Sink {
     /// A renderer was opened or took a new scene; a target bound to it may need rebinding.
     fn opened(&mut self, renderer: &Renderer<'_>) -> Result<()>;
+    /// Outputs held readable by the consumer after the renderer opens.
+    fn outputs(&self) -> usize {
+        1
+    }
     /// The picture stays readable until its ticket comes back as [`Event::Release`].
-    fn picture(&mut self, picture: &Picture<'_>, epoch: u64, ticket: u64) -> Result<()>;
+    fn picture(
+        &mut self,
+        picture: &Picture<'_>,
+        epoch: u64,
+        ticket: u64,
+        output: usize,
+    ) -> Result<()>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -299,10 +310,12 @@ impl Loop {
         slots: Vec<usize>,
     ) -> Result<Option<WarmDevice>> {
         let mut session = Session::new(snapshot.clone(), snapshot.grid());
+        session.set_lease_count(callbacks.sink.outputs());
         let mut admission = Admission::default();
         admission.reset(&slots);
         let mut generation = 0;
-        let mut reading = None;
+        let mut reading = HashMap::new();
+        let mut free_outputs = (0..callbacks.sink.outputs()).collect::<Vec<_>>();
         let mut ready = None;
         let mut ticket = 0_u64;
         let mut epoch = 0;
@@ -328,8 +341,9 @@ impl Loop {
                                 return Err("picture superseded before delivery".into());
                             }
                             ticket += 1;
-                            callbacks.sink.picture(&picture, epoch, ticket)?;
-                            reading = Some((ticket, frame));
+                            let output = free_outputs.pop().ok_or("no free viewer output")?;
+                            callbacks.sink.picture(&picture, epoch, ticket, output)?;
+                            reading.insert(ticket, (frame, output));
                             if playing {
                                 admission.prepare(
                                     callbacks.governor,
@@ -434,6 +448,10 @@ impl Loop {
                     )?;
                     session.replace_snapshot(next.clone(), next.grid());
                     callbacks.sink.opened(&gpu)?;
+                    session.set_lease_count(callbacks.sink.outputs());
+                    free_outputs = (0..callbacks.sink.outputs())
+                        .filter(|output| !reading.values().any(|(_, used)| used == output))
+                        .collect();
                     snapshot = next;
                     admission.reset(&retained);
                     callbacks.reports.report(SessionEvent::Ready)?;
@@ -467,11 +485,9 @@ impl Loop {
                     report_stats(&session, &mut reported_stats, callbacks.reports)?;
                 }
                 Event::Release(id) => {
-                    if let Some((ticket, frame)) = reading {
-                        if id == ticket {
-                            session.release(frame);
-                            reading = None;
-                        }
+                    if let Some((frame, output)) = reading.remove(&id) {
+                        session.release(frame);
+                        free_outputs.push(output);
                     }
                 }
                 Event::Fault(error) => {

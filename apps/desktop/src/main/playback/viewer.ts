@@ -5,6 +5,7 @@ import { onPreviewDecoderRetired, previewGpuBudget } from '../previewGpuBudget'
 import { reserveResources } from '../resources'
 import { MIB } from '../../shared/performance-settings'
 import { gpuBufferBudget } from '../gpuBufferBudget'
+import { NATIVE_VIEWER_OUTPUTS } from '../../shared/tuning'
 import type { MotifNativeGpu } from '../motif/native'
 import type { Plan } from './budget'
 import type { InspectionDeps } from './inspection'
@@ -30,34 +31,58 @@ async function viewerOutput(gpu: ViewerDeps['gpu'], frame: WebFrameMain, key: st
       return { release() { release(); gpuBufferBudget.release(staging) } }
     } catch (error) { gpuBufferBudget.release(staging); throw error }
   }
-  const lease = gpuBufferBudget.reserve('preview', width * height * 4)
-  if (!lease) throw Error('No room for native Viewer output')
-  let pool: ReturnType<typeof gpu.openPool> | undefined
+  const leases: ReturnType<typeof gpuBufferBudget.reserve>[] = []
+  const pools: ReturnType<typeof gpu.openPool>[] = []
+  const imported: Awaited<ReturnType<typeof importAndSend>>[] = []
   // The worker and Chromium each own a reference. Either can retire first.
   let references = 1
   const release = () => {
     if (--references) return
-    try { pool?.close() }
-    catch (error) { console.warn('[native-video] Texture cleanup failed', error) }
-    finally { gpuBufferBudget.release(lease) }
+    try {
+      for (const pool of pools) {
+        try { pool.close() }
+        catch (error) { console.warn('[native-video] Texture cleanup failed', error) }
+      }
+    } finally {
+      for (const lease of leases) gpuBufferBudget.release(lease)
+    }
   }
   try {
-    pool = gpu.openPool({ use: 'copy', width, height, format: 'rgba' })
-    const handle = pool.handle()
-    references++
-    const imported = await importAndSend(frame, { width, height, handle, format: 'rgba' }, { key, slot: 0 }, release)
+    const handles: Buffer[] = []
+    for (let slot = 0; slot < NATIVE_VIEWER_OUTPUTS; slot++) {
+      const lease = gpuBufferBudget.reserve('preview', width * height * 4)
+      if (!lease) throw Error('No room for native Viewer output')
+      leases.push(lease)
+      const pool = gpu.openPool({ use: 'copy', width, height, format: 'rgba' })
+      pools.push(pool)
+      handles.push(pool.handle())
+      references++
+      imported.push(await importAndSend(
+        frame,
+        { width, height, handle: handles[slot]!, format: 'rgba' },
+        { key, slot },
+        release,
+      ))
+    }
     return {
-      handle,
+      handles,
       release() {
         try {
           if (!frame.isDestroyed() && !frame.detached) frame.send('nativeVideo:drop', key)
         } catch { /* The document has gone. */ }
-        try { imported.release() }
-        catch (error) { console.warn('[native-video] Import release failed', error) }
-        finally { release() }
+        try {
+          for (const texture of imported) {
+            try { texture.release() }
+            catch (error) { console.warn('[native-video] Import release failed', error) }
+          }
+        } finally { release() }
       },
     }
   } catch (error) {
+    for (const texture of imported) {
+      try { texture.release() }
+      catch (releaseError) { console.warn('[native-video] Import release failed', releaseError) }
+    }
     release()
     throw error
   }
@@ -69,7 +94,7 @@ interface View {
   abort: AbortController
   revision: number
   ready: boolean
-  ticket?: number
+  tickets: Set<number>
   host?: ReturnType<typeof residentWorker>
 }
 
@@ -87,7 +112,7 @@ export function installViewer({ actor, probe, binary, dlls, editor, gpu }: Viewe
     const host = residentWorker(binary, dlls, (tag, picture) => {
       const view = active
       if (!view?.ready) { host.release(picture.ticket); return }
-      view.ticket = picture.ticket
+      view.tickets.add(picture.ticket)
       post(view, 'nativeVideo:picture', tag, view.revision, picture)
     }, (stats: ViewerStats) => {
       const view = active
@@ -172,7 +197,7 @@ export function installViewer({ actor, probe, binary, dlls, editor, gpu }: Viewe
     }
     stop()
     const abort = new AbortController()
-    const view: View = { frame, key, abort, revision: 0, ready: false }
+    const view: View = { frame, key, abort, revision: 0, ready: false, tickets: new Set() }
     active = view
     const unsubscribe = actor.subscribe(({ replaced, new_snapshot }) => {
       const changed = replaced || !sameVideo(project, new_snapshot)
@@ -193,8 +218,7 @@ export function installViewer({ actor, probe, binary, dlls, editor, gpu }: Viewe
   })
 
   ipcMain.on('nativeVideo:release', (event, key, ticket) => {
-    if (!active || event.senderFrame !== active.frame || active.key !== key || active.ticket !== ticket) return
-    delete active.ticket
+    if (!active || event.senderFrame !== active.frame || active.key !== key || !active.tickets.delete(ticket)) return
     worker?.release(ticket)
   })
   ipcMain.on('nativeVideo:close', (event, key) => {

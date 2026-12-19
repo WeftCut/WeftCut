@@ -221,6 +221,114 @@ fn every_busy_slot_stays_reserved_until_its_own_completion() {
     assert_eq!(s.take(1), Some(new));
 }
 
+#[test]
+fn a_ready_picture_waits_for_either_of_two_leases() {
+    let mut s = Session::new(Arc::new(()), grid());
+    s.set_lease_count(2);
+    s.set_lead_us(100_000);
+    s.observe(sample(1, 0, 0, true), 0);
+    s.attach(0);
+    let first = publish(&mut s, 0);
+    assert_eq!(s.take(0), Some(first));
+    let second = publish(&mut s, 0);
+    assert_eq!(s.take(0), Some(second));
+    let third = publish(&mut s, 0);
+    assert!(s.take(0).is_none());
+    assert!(matches!(s.poll(0), Step::Idle));
+
+    assert!(s.release(first));
+    assert_eq!(s.take(0), Some(third));
+    assert!(s.can_present(second, 0));
+    assert!(s.can_present(third, 0));
+    assert!(!s.release(first));
+    assert!(s.release(second));
+    assert!(s.release(third));
+}
+
+#[test]
+fn multiple_leases_are_independent_and_a_write_can_start_when_all_are_out() {
+    let mut s = Session::new(Arc::new(()), grid());
+    s.set_lease_count(3);
+    s.observe(sample(1, 0, 0, true), 0);
+    s.set_lead_us(100_000);
+    s.attach(0);
+
+    let first = publish(&mut s, 0);
+    assert_eq!(s.take(0), Some(first));
+    let second = publish(&mut s, 0);
+    assert_eq!(s.take(0), Some(second));
+    let third = publish(&mut s, 0);
+    assert_eq!(s.take(0), Some(third));
+    assert!(s.can_present(first, 0));
+    assert!(s.can_present(second, 0));
+    assert!(s.can_present(third, 0));
+
+    let fourth = render(&mut s, 0).0;
+    assert!([first, second, third]
+        .iter()
+        .all(|out| out.slot() != fourth.slot()));
+    assert!(s.finish(fourth, 0));
+    assert!(s.take(0).is_none());
+    assert!(matches!(s.poll(0), Step::Idle));
+
+    assert!(s.release(second));
+    assert_eq!(s.take(0), Some(fourth));
+    assert!(!s.release(second));
+    assert!(s.release(first));
+    let next = render(&mut s, 0).0;
+    assert_eq!(next.slot(), first.slot());
+    assert!(s.finish(next, 0));
+    assert!(s.can_present(third, 0));
+    assert!(s.can_present(fourth, 0));
+    assert!(s.release(third));
+    assert!(s.release(fourth));
+    assert_eq!(s.take(0), Some(next));
+    assert!(s.release(next));
+}
+
+#[test]
+fn a_lease_count_above_the_slots_still_leaves_a_slot_to_write() {
+    let mut s = Session::new(Arc::new(()), grid());
+    s.set_lease_count(usize::MAX);
+    s.set_lead_us(200_000);
+    s.observe(sample(1, 0, 0, true), 0);
+    s.attach(0);
+    for _ in 1..SLOT_COUNT {
+        let frame = publish(&mut s, 0);
+        assert_eq!(s.take(0), Some(frame));
+    }
+    let waiting = publish(&mut s, 0);
+    assert!(s.take(0).is_none());
+    assert!(!s.can_present(waiting, 0));
+}
+
+#[test]
+fn a_discontinuity_keeps_every_out_picture_releasable() {
+    let mut s = Session::new(Arc::new(()), grid());
+    s.set_lease_count(2);
+    s.set_lead_us(50_000);
+    s.observe(sample(1, 0, 0, true), 0);
+    s.attach(0);
+    let first = publish(&mut s, 0);
+    assert_eq!(s.take(0), Some(first));
+    let second = publish(&mut s, 0);
+    assert_eq!(s.take(0), Some(second));
+
+    assert_eq!(
+        s.observe(sample(2, 1, 500_000, false), 1),
+        Update::Discontinuity
+    );
+    assert!(!s.can_present(first, 1));
+    assert!(!s.can_present(second, 1));
+    assert!(s.release(first));
+    let next = publish(&mut s, 1);
+    assert_eq!(next.position_us(), 500_000);
+    assert_eq!(s.take(1), Some(next));
+    assert!(s.release(second));
+    assert!(!s.release(first));
+    assert!(s.release(next));
+}
+
 struct Cut {
     cut_us: i64,
     left: u8,

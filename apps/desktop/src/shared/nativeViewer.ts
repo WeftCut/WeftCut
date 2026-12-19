@@ -10,6 +10,7 @@ export interface ViewerPicture {
   epoch: number
   ticket: number
   positionUs: number
+  slot?: number
   rgba?: { width: number; height: number; pixels: Uint8Array<ArrayBuffer> }
 }
 

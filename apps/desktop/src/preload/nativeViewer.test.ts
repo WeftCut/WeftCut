@@ -29,8 +29,9 @@ it('grants another write only after copy completion and discards a read across r
     bridge.on.mock.calls.find(([channel]) => channel === 'nativeVideo:' + name)![1]({}, ...args)
   deliver('revision', key, 1)
   deliver('ready', key, 1)
-  const first = deliver('picture', key, 'tag', 1, { ticket: 1, epoch: 1, positionUs: 0 })
+  const first = deliver('picture', key, 'tag', 1, { ticket: 1, epoch: 1, positionUs: 0, slot: 2 })
   await vi.waitFor(() => expect(proofs).toHaveLength(1))
+  expect(reader.read).toHaveBeenCalledWith('tag', 2)
   api.observe(key, { epoch: 1, audibleUs: 0, playing: true, leadUs: 1 })
   expect(bridge.send).not.toHaveBeenCalledWith('nativeVideo:release', key, 1)
   proofs[0]!()
@@ -47,6 +48,34 @@ it('grants another write only after copy completion and discards a read across r
   deliver('drop', 'tag')
   expect(reader.drop).toHaveBeenCalledWith('tag')
   expect(postMessage.mock.calls.filter(([msg]) => msg.bitmap)).toHaveLength(1)
+})
+
+it('reads shared pictures from their named slots and releases each overlapping ticket', async () => {
+  const postMessage = vi.fn()
+  vi.stubGlobal('window', { postMessage })
+  vi.stubGlobal('crypto', { randomUUID: () => 'viewer' })
+  const bitmaps = [{ close: vi.fn() }, { close: vi.fn() }]
+  const reader = { read: vi.fn(async (_key: string, slot: number) => ({ bitmap: bitmaps[slot === 2 ? 0 : 1]! })), drop: vi.fn() }
+  const proofs: (() => void)[] = []
+  bridge.complete.mockImplementation((bitmap: unknown) => new Promise(resolve => proofs.push(() => resolve(bitmap))))
+  connectNativeViewer(reader as unknown as SlotReader)
+  const key = bridge.exposeInMainWorld.mock.lastCall![1].open('project', 'root')
+  const deliver = (name: string, ...args: unknown[]) =>
+    bridge.on.mock.calls.find(([channel]) => channel === 'nativeVideo:' + name)![1]({}, key, ...args)
+  deliver('revision', 1)
+  deliver('ready', 1)
+  const first = deliver('picture', 'tag', 1, { ticket: 11, epoch: 1, positionUs: 0, slot: 2 })
+  const second = deliver('picture', 'tag', 1, { ticket: 12, epoch: 1, positionUs: 16_667, slot: 0 })
+  await vi.waitFor(() => expect(proofs).toHaveLength(2))
+  expect(reader.read.mock.calls).toEqual([['tag', 2], ['tag', 0]])
+
+  proofs[1]!()
+  await second
+  expect(bridge.send).toHaveBeenCalledWith('nativeVideo:release', key, 12)
+  expect(bridge.send).not.toHaveBeenCalledWith('nativeVideo:release', key, 11)
+  proofs[0]!()
+  await first
+  expect(bridge.send).toHaveBeenCalledWith('nativeVideo:release', key, 11)
 })
 
 it('transfers straight RGBA without a shared slot and discards a stale bitmap after conversion', async () => {

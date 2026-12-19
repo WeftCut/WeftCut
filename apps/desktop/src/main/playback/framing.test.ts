@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { viewerMessages } from './framing'
 
 it('keeps binary pixels separate from adjacent control events at every pipe boundary', () => {
-  const picture = { type: 'picture', bytes: 4, ticket: 2 }
+  const picture = { type: 'picture', bytes: 4, ticket: 2, slot: 1 }
   const next = { type: 'retired', slots: [1] }
   const rgba = new Uint8Array([10, 0, 255, 123])
   const packet = Buffer.concat([Buffer.from(JSON.stringify(picture) + '\n'), rgba,
