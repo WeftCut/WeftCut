@@ -138,7 +138,7 @@ describe("RecordingDialog", () => {
     expect(mocks.beginRecording.mock.calls[0]![0]).not.toHaveProperty("microphoneId");
   });
 
-  it("keeps the system audio switch visible but disabled when a camera source is picked", async () => {
+  it("hides the system audio switch when a camera source is picked and omits it from the recording", async () => {
     render(<RecordingDialog />);
     const cameraRadio = await screen.findByRole("radio", { name: "FaceTime Camera" });
     const systemSwitch = screen.getByRole("switch", { name: "System audio" });
@@ -148,9 +148,7 @@ describe("RecordingDialog", () => {
     expect(systemSwitch.getAttribute("aria-checked")).toBe("true");
 
     fireEvent.click(cameraRadio);
-    expect(systemSwitch.getAttribute("aria-disabled")).toBe("true");
-    expect(systemSwitch.getAttribute("aria-checked")).toBe("false");
-    expect(screen.getByText(i18n.t("recording.system_audio_camera_hint"))).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "System audio" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Start Recording" }));
     await waitFor(() => expect(mocks.beginRecording).toHaveBeenCalledOnce());
@@ -233,7 +231,7 @@ describe("RecordingDialog", () => {
     const micSwitch = screen.getByRole("switch", { name: "Microphone" });
     await waitFor(() => expect(micSwitch.getAttribute("aria-checked")).toBe("true"));
     expect(micSwitch.getAttribute("aria-disabled")).toBe("true");
-    expect(screen.getByRole("switch", { name: "System audio" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByRole("switch", { name: "System audio" })).toBeNull();
     expect(screen.getByRole("radiogroup", { name: "Source" }).hasAttribute("data-disabled")).toBe(true);
     expect(screen.queryByTestId("source-preview")).toBeNull();
     expect(screen.getByText(i18n.t("recording.summary_audio"))).toBeTruthy();

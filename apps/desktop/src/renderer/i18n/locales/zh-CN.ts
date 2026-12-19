@@ -3442,7 +3442,6 @@ const zhCN: Resources = {
     audio_off: "已关闭",
     system_audio: "系统声音",
     system_audio_hint: "电脑播放的所有声音，包括其他应用",
-    system_audio_camera_hint: "仅在录制显示器或窗口时可用",
     preview_none: "无预览",
     preview_loading: "正在加载预览",
     name: "名称",

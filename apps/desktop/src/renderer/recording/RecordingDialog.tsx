@@ -224,7 +224,6 @@ function Choose() {
   };
 
 
-  const systemAudioHint = capturesScreen ? t("recording.system_audio_hint") : t("recording.system_audio_camera_hint");
   const previewEmpty = reply === null || !source || source.kind === "picker";
   // Said only when no error or camera notice already says why.
   const noVideoNotice = noVideo && reply?.kind === "sources" && permissions?.camera !== false;
@@ -252,20 +251,20 @@ function Choose() {
               ariaLabel={t("recording.video")}
             />
           </div>
-          {/* System audio sits in the video card header: it comes only with a display or window capture. */}
-          <div className="recording-system-audio" title={systemAudioHint}>
-            <span className="recording-video-label">
-              <AppIcon icon={systemAudioActive ? Volume2Icon : VolumeXIcon} size="body" aria-hidden />
-              <span>{t("recording.system_audio")}</span>
-            </span>
-            <span className="recording-system-audio-hint">{systemAudioHint}</span>
-            <AppSwitch
-              checked={systemAudioActive}
-              disabled={!capturesScreen}
-              onCheckedChange={setSystemAudio}
-              ariaLabel={t("recording.system_audio")}
-            />
-          </div>
+          {capturesScreen && (
+            /* System audio comes only with a display or window capture. */
+            <div className="recording-system-audio" title={t("recording.system_audio_hint")}>
+              <span className="recording-video-label">
+                <AppIcon icon={systemAudioActive ? Volume2Icon : VolumeXIcon} size="body" aria-hidden />
+                <span>{t("recording.system_audio")}</span>
+              </span>
+              <AppSwitch
+                checked={systemAudioActive}
+                onCheckedChange={setSystemAudio}
+                ariaLabel={t("recording.system_audio")}
+              />
+            </div>
+          )}
         </div>
         <div className="recording-picker">
           <RadioGroup

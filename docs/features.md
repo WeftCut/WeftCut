@@ -1445,12 +1445,12 @@ numbered; left empty, the file is named by date and time.
 Opening the prompt checks device permissions. On macOS it asks for any
 undecided microphone and camera grants before listing screens. Denying one
 leaves the other sources available. Pick a camera to preview it. Turn **Microphone** on to see its input level and
-choose a device to record your voice. **System audio** shares the video card's
-top bar beside **Video**, keeping the source list and preview equal in height. For displays and windows it
-records the computer's output, including sounds from other applications, in
-stereo; for a camera, or with Video off, the switch stays visible but disabled:
-the system gives its sound only with a display or window capture. Both audio
-options start off. Video starts on, with the first display or window picked;
+choose a device to record your voice. **System audio** appears in the video
+card's top bar beside **Video** whenever a display or window is picked, keeping
+the source list and preview equal in height. It records the computer's output,
+including sounds from other applications, in stereo; for a camera, or with Video
+off, the switch is hidden because the system gives its sound only with a display
+or window capture. Both audio options start off. Video starts on, with the first display or window picked;
 a camera is never picked for you. When no display, window or camera can be
 listed, the list says so and Video stays off.
 

@@ -661,7 +661,8 @@
   min-width: 0;
 }
 
-.recording-video-control {
+.recording-video-control,
+.recording-system-audio {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -676,29 +677,6 @@
   font-weight: 500;
   color: var(--muted-foreground);
   white-space: nowrap;
-}
-
-.recording-system-audio {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: calc(8 * var(--ui-px));
-  min-width: 0;
-}
-
-.recording-system-audio-hint {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--font-size-caption);
-  color: var(--muted-foreground);
-  opacity: 0.78;
-}
-
-.recording-system-audio-hint::before {
-  content: "·";
-  margin-right: calc(6 * var(--ui-px));
 }
 
 /* Names on the left, the picked source's preview on the right. The height is

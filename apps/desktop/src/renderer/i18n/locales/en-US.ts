@@ -3811,7 +3811,6 @@ const enUS = {
     audio_off: "Off",
     system_audio: "System audio",
     system_audio_hint: "Everything the computer plays, from every app",
-    system_audio_camera_hint: "Available for displays and windows",
     kind_displays: "Displays",
     kind_windows: "Windows",
     preview_none: "No preview",
