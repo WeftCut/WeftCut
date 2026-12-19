@@ -1,6 +1,6 @@
-// Main's side of screen recording: the source list, the one display-capture
+// Main's side of recording: the source list, the one display-capture
 // grant, the staging file and its finish into the project's Media/ folder.
-// Encoding runs in the editor window (renderer/screenRecording).
+// Encoding runs in the editor window (renderer/recording).
 import { RecordingShortcuts } from './systemShortcuts';
 import type { KeybindingsMap } from '../shared/keybindings';
 import { spawn } from 'node:child_process';
@@ -14,22 +14,22 @@ import { foldCase, MEDIA, portableFileName } from '../shared/projectPath';
 import { toNative } from './state/projectPathNative';
 import { LAYOUT_THEMES, readLayoutTheme } from '../shared/layout-theme';
 import {
-  type ScreenRecordingBegin,
+  type RecordingBegin,
   RECORDING_SAMPLE_RATE,
   setRecordingClockPaused,
   startRecordingClock,
-  type ScreenRecordingBeginReply,
-  type ScreenRecordingClock,
-  type ScreenRecordingControlLabels,
-  type ScreenRecordingControlState,
-  type ScreenRecordingError,
-  type ScreenRecordingFinishReply,
-  type ScreenRecordingSource,
-  type ScreenRecordingSourcesReply,
-  type ScreenRecordingStopRequest,
-} from '../shared/screenRecording';
+  type RecordingBeginReply,
+  type RecordingClock,
+  type RecordingControlLabels,
+  type RecordingControlState,
+  type RecordingError,
+  type RecordingFinishReply,
+  type RecordingSource,
+  type RecordingSourcesReply,
+  type RecordingStopRequest,
+} from '../shared/recording';
 
-export interface ScreenRecordingDependencies {
+export interface RecordingDependencies {
   shortcuts?: RecordingShortcuts;
   keybindings?: () => KeybindingsMap;
   /** The session the editor window loads in. */
@@ -74,11 +74,11 @@ interface Recording extends Staging {
 /** The floating control of one recording: a small window with the recorded time, Pause and Stop. */
 interface Control {
   win: BrowserWindow;
-  labels: ScreenRecordingControlLabels;
+  labels: RecordingControlLabels;
   /** The source's name in the last source list; null for a source that was not in it. */
   sourceName: string | null;
   /** Null until the first recorded picture. */
-  clock: ScreenRecordingClock | null;
+  clock: RecordingClock | null;
 }
 
 /** macOS answers a source request only after the user decides its permission prompt. */
@@ -132,10 +132,10 @@ export function numberMonitors<D extends DisplayLike>(
   return result;
 }
 
-/** `Screen Recording 2026-01-02 15.04.05.mp4`: sorts by time and is portable on every file system. */
-export function screenRecordingFileName(at: Date): string {
+/** `Recording 2026-01-02 15.04.05.mp4`: sorts by time and is portable on every file system. */
+export function recordingFileName(at: Date): string {
   const two = (n: number): string => String(n).padStart(2, '0');
-  return `Screen Recording ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ` +
+  return `Recording ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ` +
     `${two(at.getHours())}.${two(at.getMinutes())}.${two(at.getSeconds())}.mp4`;
 }
 
@@ -158,7 +158,7 @@ export function finishArguments(staging: string, output: string, channels?: 1 | 
     '-movflags', '+faststart+write_colr', '-f', 'mp4', output];
 }
 
-export function registerScreenRecording(deps: ScreenRecordingDependencies): void {
+export function registerRecording(deps: RecordingDependencies): void {
   const shortcuts = deps.shortcuts ?? new RecordingShortcuts(globalShortcut);
   let current: Recording | null = null;
   /** The last source list: each source's name, and the display behind a display source. */
@@ -217,7 +217,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
         const source = granted.sourceId === null ? sources[0] : sources.find(s => s.id === granted.sourceId);
         callback(source ? { video: source, ...(granted.systemAudio && request.audioRequested ? { audio: 'loopback' as const } : {}) } : {});
       } catch (error) {
-        deps.log(`[screen-recording] capture request failed: ${String(error).slice(0, 256)}`);
+        deps.log(`[recording] capture request failed: ${String(error).slice(0, 256)}`);
         callback({});
       }
     })();
@@ -226,10 +226,10 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
   const label = (value: unknown): value is string => typeof value === 'string' && value.length <= 100;
 
   /** Asks the page to stop: what the shortcut and the floating control both do. */
-  const requestStop = (recording: Recording, by: ScreenRecordingStopRequest): void => {
+  const requestStop = (recording: Recording, by: RecordingStopRequest): void => {
     if (current !== recording || recording.sender.isDestroyed()) return;
     if (recording.minimized && !recording.owner.isDestroyed()) recording.owner.restore();
-    recording.sender.send('screenRecording:stop-requested', recording.id, by);
+    recording.sender.send('recording:stop-requested', recording.id, by);
   };
 
   /** Bottom centre of the recorded display, or of the editor's display for a window recording. */
@@ -246,16 +246,16 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     };
   };
 
-  /** Builds the floating control hidden; `screenRecording:started` shows it. */
+  /** Builds the floating control hidden; `recording:started` shows it. */
   /** `sourceName` is the source as the prompt showed it; null falls back to the capturer's name. */
-  const openControl = (owner: BrowserWindow, sourceId: string | null, labels: ScreenRecordingControlLabels,
+  const openControl = (owner: BrowserWindow, sourceId: string | null, labels: RecordingControlLabels,
     sourceName: string | null): Control => {
     const source = sourceId === null ? (sourceName ? { name: sourceName, display: null } : undefined) : listedSources.get(sourceId);
     const win = new BrowserWindow({ ...controlBounds(owner, source), show: false, frame: false,
       thickFrame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
       // Never takes focus: a click on it leaves the recorded app in front.
       focusable: false, acceptFirstMouse: true, skipTaskbar: true, backgroundColor: '#18181b',
-      webPreferences: { preload: path.join(import.meta.dirname, '../preload/screenRecordingControl.js'),
+      webPreferences: { preload: path.join(import.meta.dirname, '../preload/recordingControl.js'),
         contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
         backgroundThrottling: false },
     });
@@ -267,11 +267,11 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     win.setAlwaysOnTop(true, 'screen-saver');
     const dev = process.env.ELECTRON_RENDERER_URL;
-    const load = dev ? win.loadURL(new URL('/screen-recording-control.html', dev).href)
-      : win.loadFile(path.join(import.meta.dirname, '../renderer/screen-recording-control.html'));
+    const load = dev ? win.loadURL(new URL('/recording-control.html', dev).href)
+      : win.loadFile(path.join(import.meta.dirname, '../renderer/recording-control.html'));
     // The recording goes on without its control: the shortcut and the editor still stop it.
     load.catch(error => {
-      deps.log(`[screen-recording] floating control failed to load: ${String(error).slice(0, 256)}`);
+      deps.log(`[recording] floating control failed to load: ${String(error).slice(0, 256)}`);
       if (!win.isDestroyed()) win.destroy();
     });
     win.webContents.once('render-process-gone', () => { if (!win.isDestroyed()) win.destroy(); });
@@ -316,7 +316,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     return status !== 'restricted' && status !== 'denied';
   };
   let checking: Promise<{ microphone: boolean; camera: boolean }> | null = null;
-  ipcMain.handle('screenRecording:permissions', async e => {
+  ipcMain.handle('recording:permissions', async e => {
     if (!owned(e)) throw new Error('No recording window');
     // macOS owns the prompts. Serialize them and share an outstanding check across dialog mounts.
     checking ??= (async () => ({
@@ -326,7 +326,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     return checking;
   });
 
-  ipcMain.handle('screenRecording:sources', async (e): Promise<ScreenRecordingSourcesReply> => {
+  ipcMain.handle('recording:sources', async (e): Promise<RecordingSourcesReply> => {
     const owner = owned(e);
     if (!owner) return { kind: 'error', reason: 'capture' };
     if (wayland()) return { kind: 'system-picker' };
@@ -356,7 +356,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     const displays = screen.getAllDisplays();
     const here = screen.getDisplayMatching(owner.getBounds()).id;
     const monitors = numberMonitors(listed.filter(source => source.id.startsWith('screen:')), displays);
-    const sources: ScreenRecordingSource[] = [];
+    const sources: RecordingSource[] = [];
     listedSources.clear();
     preview = null;
     for (const source of listed) {
@@ -384,13 +384,13 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
 
   // Arms the prompt's preview: this window's next capture request gets
   // `sourceId`, a source of the list it was just given, and nothing else.
-  ipcMain.handle('screenRecording:preview', (e, sourceId: unknown): boolean => {
+  ipcMain.handle('recording:preview', (e, sourceId: unknown): boolean => {
     if (!owned(e) || current || typeof sourceId !== 'string' || !listedSources.has(sourceId)) return false;
     preview = { sender: e.sender, sourceId };
     return true;
   });
 
-  ipcMain.handle('screenRecording:begin', async (e, request: ScreenRecordingBegin): Promise<ScreenRecordingBeginReply> => {
+  ipcMain.handle('recording:begin', async (e, request: RecordingBegin): Promise<RecordingBeginReply> => {
     const owner = owned(e);
     if (!owner || !request || typeof request.id !== 'string' || !request.id || request.id.length > 100 ||
       !(request.sourceId === null || (typeof request.sourceId === 'string' && request.sourceId.length <= 200)) ||
@@ -446,7 +446,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
 
   // The page reports its first captured picture; minimizing any earlier would
   // take the dialog away before the capture is known to work.
-  ipcMain.handle('screenRecording:started', (e, id: unknown): void => {
+  ipcMain.handle('recording:started', (e, id: unknown): void => {
     const recording = mine(e, id);
     if (!recording) return;
     if (recording.minimized && !recording.owner.isDestroyed()) recording.owner.minimize();
@@ -454,32 +454,32 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     if (control && !control.win.isDestroyed() && control.clock === null) {
       control.clock = startRecordingClock(Date.now());
       control.win.showInactive();
-      control.win.webContents.send('screenRecordingControl:clock', control.clock);
+      control.win.webContents.send('recordingControl:clock', control.clock);
     }
   });
 
   // The page pauses and resumes; main only keeps the floating control's time in step.
-  ipcMain.handle('screenRecording:paused', (e, id: unknown, paused: unknown): void => {
+  ipcMain.handle('recording:paused', (e, id: unknown, paused: unknown): void => {
     const control = mine(e, id)?.control;
     if (!control?.clock || control.win.isDestroyed()) return;
     control.clock = setRecordingClockPaused(control.clock, paused === true, Date.now());
-    control.win.webContents.send('screenRecordingControl:clock', control.clock);
+    control.win.webContents.send('recordingControl:clock', control.clock);
   });
 
-  ipcMain.handle('screenRecordingControl:state', (e): ScreenRecordingControlState | null => {
+  ipcMain.handle('recordingControl:state', (e): RecordingControlState | null => {
     const control = controlOf(e)?.control;
     return control ? { clock: control.clock, labels: control.labels, sourceName: control.sourceName, layoutTheme: deps.layoutTheme() } : null;
   });
-  ipcMain.on('screenRecordingControl:stop', e => {
+  ipcMain.on('recordingControl:stop', e => {
     const recording = controlOf(e);
     if (recording) requestStop(recording, 'control');
   });
-  ipcMain.on('screenRecordingControl:pause', e => {
+  ipcMain.on('recordingControl:pause', e => {
     const recording = controlOf(e);
-    if (recording && !recording.sender.isDestroyed()) recording.sender.send('screenRecording:pause-requested', recording.id);
+    if (recording && !recording.sender.isDestroyed()) recording.sender.send('recording:pause-requested', recording.id);
   });
 
-  ipcMain.handle('screenRecording:append', async (e, id: unknown, data: Uint8Array, audio = false): Promise<void> => {
+  ipcMain.handle('recording:append', async (e, id: unknown, data: Uint8Array, audio = false): Promise<void> => {
     const recording = mine(e, id);
     if (!recording || recording.finishing) throw new Error('No such recording');
     const file = audio ? recording.audio?.file : recording.file;
@@ -487,18 +487,18 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
     await file.writeFile(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
   });
 
-  ipcMain.handle('screenRecording:cancel', async (e, id: unknown): Promise<void> => {
+  ipcMain.handle('recording:cancel', async (e, id: unknown): Promise<void> => {
     const recording = mine(e, id);
     if (recording && !recording.finishing) await discard(recording);
   });
 
-  ipcMain.handle('screenRecording:finish', async (e, id: unknown): Promise<ScreenRecordingFinishReply> => {
+  ipcMain.handle('recording:finish', async (e, id: unknown): Promise<RecordingFinishReply> => {
     const recording = mine(e, id);
     if (!recording || recording.finishing) return { kind: 'error', reason: 'file', detail: 'No such recording', kept: null };
     recording.finishing = true;
     await release(recording);
-    const failed = (reason: ScreenRecordingError, detail: string): ScreenRecordingFinishReply => {
-      deps.log(`[screen-recording] finish failed (${reason}): ${detail}; staging file kept at ${recording.staging}`);
+    const failed = (reason: RecordingError, detail: string): RecordingFinishReply => {
+      deps.log(`[recording] finish failed (${reason}): ${detail}; staging file kept at ${recording.staging}`);
       return { kind: 'error', reason, detail, kept: recording.staging };
     };
     // The page discards a recording when its project closes; this holds if it did not.
@@ -509,7 +509,7 @@ export function registerScreenRecording(deps: ScreenRecordingDependencies): void
       await runFfmpeg(deps, finishArguments(recording.staging, finished, recording.audio?.channels));
       await fs.promises.mkdir(mediaDir, { recursive: true });
       const taken = new Set((await fs.promises.readdir(mediaDir)).map(foldCase));
-      const target = path.join(mediaDir, portableFileName(recording.fileName ?? screenRecordingFileName(deps.now()), folded => taken.has(folded)));
+      const target = path.join(mediaDir, portableFileName(recording.fileName ?? recordingFileName(deps.now()), folded => taken.has(folded)));
       await moveInto(finished, target);
       await removeStaging(recording);
       return { kind: 'file', path: target };
@@ -535,7 +535,7 @@ async function moveInto(from: string, to: string): Promise<void> {
   }
 }
 
-function runFfmpeg(deps: ScreenRecordingDependencies, args: string[]): Promise<void> {
+function runFfmpeg(deps: RecordingDependencies, args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(deps.ffmpeg(), args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
     let guarded: number | null = null;
@@ -546,9 +546,9 @@ function runFfmpeg(deps: ScreenRecordingDependencies, args: string[]): Promise<v
       if (child.pid === undefined) return;
       try {
         if (deps.guard(child.pid)) guarded = child.pid;
-        else deps.log(`[screen-recording] ffmpeg ${child.pid} is not guarded; it outlives an app that dies`);
+        else deps.log(`[recording] ffmpeg ${child.pid} is not guarded; it outlives an app that dies`);
       } catch (error) {
-        deps.log(`[screen-recording] ffmpeg ${child.pid} is not guarded (${String(error).slice(0, 256)})`);
+        deps.log(`[recording] ffmpeg ${child.pid} is not guarded (${String(error).slice(0, 256)})`);
       }
     });
     child.on('error', reject);

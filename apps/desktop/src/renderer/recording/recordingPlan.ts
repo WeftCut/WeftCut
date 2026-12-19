@@ -1,10 +1,10 @@
-// What a screen recording encodes to: its size, H.264 level and bitrate, from
+// What a recording encodes to: its size, H.264 level and bitrate, from
 // the user's three settings and the size of the first captured picture.
 import {
-  SCREEN_RECORDING_BITS_PER_PIXEL,
-  SCREEN_RECORDING_MAX_HEIGHT,
-  type ScreenRecordingSettings,
-} from "../../shared/screenRecording";
+  RECORDING_BITS_PER_PIXEL,
+  RECORDING_MAX_HEIGHT,
+  type RecordingSettings,
+} from "../../shared/recording";
 
 /// H.264 levels a recording may use, lowest first: [level_idc, largest frame in
 /// macroblocks, most macroblocks per second] (ITU-T H.264 Table A-1).
@@ -28,8 +28,8 @@ export function avcCodecString(width: number, height: number, fps: number): stri
 
 /// The capture is asked to scale to the chosen height, so pictures arrive at
 /// the output size and nothing is resampled here.
-export function captureConstraints(settings: ScreenRecordingSettings): MediaTrackConstraints {
-  const maxHeight = SCREEN_RECORDING_MAX_HEIGHT[settings.size];
+export function captureConstraints(settings: RecordingSettings): MediaTrackConstraints {
+  const maxHeight = RECORDING_MAX_HEIGHT[settings.size];
   return {
     frameRate: settings.fps,
     ...(maxHeight === null ? {} : { height: { max: maxHeight } }),
@@ -49,14 +49,14 @@ export interface RecordingEncode {
 export function recordingEncode(
   pictureWidth: number,
   pictureHeight: number,
-  settings: Pick<ScreenRecordingSettings, "fps" | "quality">,
+  settings: Pick<RecordingSettings, "fps" | "quality">,
 ): RecordingEncode | null {
   const width = pictureWidth & ~1;
   const height = pictureHeight & ~1;
   if (width < 2 || height < 2) return null;
   const codec = avcCodecString(width, height, settings.fps);
   if (codec === null) return null;
-  const bitrate = Math.round(width * height * settings.fps * SCREEN_RECORDING_BITS_PER_PIXEL[settings.quality]);
+  const bitrate = Math.round(width * height * settings.fps * RECORDING_BITS_PER_PIXEL[settings.quality]);
   return { width, height, codec, bitrate };
 }
 

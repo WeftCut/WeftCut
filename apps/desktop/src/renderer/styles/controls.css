@@ -633,44 +633,67 @@
   white-space: nowrap;
 }
 
-/* --- Record Screen dialog --- */
+/* --- Record dialog --- */
 
 /* Two classes: `.new-project-panel` sets the prompt width and loads later. */
-.new-project-panel.screen-recording-panel {
-  width: min(var(--dialog-width-standard), calc(100vw - calc(32 * var(--ui-px))));
+.new-project-panel.recording-panel {
+  width: min(var(--dialog-width-model), calc(100vw - calc(32 * var(--ui-px))));
 }
 
 /* Names on the left, the picked source's preview on the right. The height is
    fixed: a long list scrolls inside it and the dialog does not jump. */
-.screen-recording-picker {
+.recording-picker {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-  gap: calc(10 * var(--ui-px));
-  height: calc(196 * var(--ui-px));
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6.2fr);
+  gap: calc(12 * var(--ui-px));
+  height: calc(228 * var(--ui-px));
 }
 
-.screen-recording-list {
+.recording-list {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: calc(4 * var(--ui-px));
+  padding: calc(6 * var(--ui-px));
   overflow-y: auto;
-  background: var(--popover);
+  background: var(--surface-sunken);
   border: 1px solid var(--border-soft);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-card);
 }
 
-.screen-recording-list-heading {
-  padding: calc(6 * var(--ui-px)) calc(8 * var(--ui-px)) calc(2 * var(--ui-px));
+.recording-list-loading {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(8 * var(--ui-px));
+  padding: calc(16 * var(--ui-px));
+  text-align: center;
+  color: var(--muted-foreground);
   font-size: var(--font-size-caption);
+}
+
+.recording-group + .recording-group {
+  margin-top: calc(6 * var(--ui-px));
+  padding-top: calc(6 * var(--ui-px));
+  border-top: 1px solid var(--border-soft);
+}
+
+.recording-list-heading {
+  display: block;
+  padding: calc(2 * var(--ui-px)) calc(8 * var(--ui-px)) calc(4 * var(--ui-px));
+  font-size: var(--font-size-micro);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   color: var(--muted-foreground);
 }
 
-.screen-recording-source {
+.recording-source {
   flex: none;
+  width: 100%;
   display: flex;
-  align-items: baseline;
-  gap: calc(8 * var(--ui-px));
+  align-items: center;
+  gap: calc(7 * var(--ui-px));
   min-width: 0;
   padding: calc(5 * var(--ui-px)) calc(8 * var(--ui-px));
   background: transparent;
@@ -680,23 +703,34 @@
   font-size: var(--font-size-body);
   text-align: left;
   cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
 
-.screen-recording-source:hover {
-  background: var(--accent);
+.recording-source:hover {
+  background: var(--hover-neutral-strong);
 }
 
-.screen-recording-source[data-checked] {
+.recording-source[data-checked] {
   background: var(--primary);
   color: #fff;
 }
 
-.screen-recording-source:focus-visible {
+.recording-source:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
 
-.screen-recording-source-name {
+.recording-source-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted-foreground);
+}
+
+.recording-source[data-checked] .recording-source-icon {
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.recording-source-name {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -704,77 +738,79 @@
   white-space: nowrap;
 }
 
-.screen-recording-source-detail {
+.recording-source-detail {
   flex: none;
+  max-width: calc(96 * var(--ui-px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--font-size-caption);
-  opacity: 0.7;
+  color: var(--muted-foreground);
 }
 
-.screen-recording-preview {
+.recording-source[data-checked] .recording-source-detail {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.recording-inline-denied {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(6 * var(--ui-px));
+  padding: calc(5 * var(--ui-px)) calc(8 * var(--ui-px));
+  font-size: var(--font-size-caption);
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+
+.recording-inline-denied .app-icon-caption {
+  flex: none;
+  margin-top: calc(2 * var(--ui-px));
+  color: var(--warning);
+}
+
+.recording-preview {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   min-width: 0;
   min-height: 0;
-  background: var(--background);
+  background: #000;
   border: 1px solid var(--border-soft);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-card);
   overflow: hidden;
   color: var(--muted-foreground);
   font-size: var(--font-size-caption);
 }
 
-.screen-recording-sound,
-.screen-recording-system {
-  display: flex;
-  align-items: center;
-  gap: calc(10 * var(--ui-px));
-  font-size: var(--font-size-body);
+.recording-preview.is-empty {
+  background: var(--surface-sunken);
 }
 
-.screen-recording-input {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: calc(4 * var(--ui-px)) calc(10 * var(--ui-px));
-  min-width: 0;
-  flex: 1;
-}
-
-.screen-recording-input .app-select {
-  width: 100%;
-  min-width: 0;
-}
-
-.screen-recording-input > :nth-child(3) {
-  grid-column: 2;
-  width: 100%;
-}
-
-.screen-recording-input meter {
-  height: calc(6 * var(--ui-px));
-  appearance: none;
-  border: 0;
-  background: transparent;
-}
-
-.screen-recording-input meter::-webkit-meter-bar {
-  background: var(--accent);
-  border: 0;
-}
-
-.screen-recording-input meter::-webkit-meter-optimum-value {
-  background: var(--primary);
-}
-
-.screen-recording-preview video {
+.recording-preview video {
   max-width: 100%;
   max-height: 100%;
 }
 
+.recording-preview-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(8 * var(--ui-px));
+  padding: calc(16 * var(--ui-px)) calc(20 * var(--ui-px));
+  text-align: center;
+  color: var(--muted-foreground);
+  font-size: var(--font-size-caption);
+  line-height: 1.45;
+  max-width: calc(240 * var(--ui-px));
+}
+
+.recording-preview-empty .app-icon-display {
+  opacity: 0.55;
+}
+
 /* Over the box's centre, out of the flow: the empty video beside it keeps its place. */
-.screen-recording-preview-loading {
+.recording-preview-loading {
   position: absolute;
   top: 50%;
   left: 50%;
@@ -784,41 +820,240 @@
   border: 3px solid color-mix(in srgb, var(--muted-foreground) 25%, transparent);
   border-top-color: var(--muted-foreground);
   border-radius: 50%;
-  animation: screen-recording-spin 0.8s linear infinite;
+  animation: recording-spin 0.8s linear infinite;
 }
 
-@keyframes screen-recording-spin {
+.recording-preview-loading.is-inline {
+  position: static;
+  margin: 0;
+}
+
+@keyframes recording-spin {
   to { transform: rotate(360deg); }
 }
 
-/* Over `.new-project-row`'s column: the label sits before its input. */
-.new-project-row.screen-recording-name {
-  flex-direction: row;
+/* Shared two-column subgrid so audio rows and the Name row align their labels
+   and controls pixel-for-pixel in every UI language. */
+.recording-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: calc(12 * var(--ui-px)) calc(10 * var(--ui-px));
+}
+
+.recording-audio-card {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  row-gap: calc(10 * var(--ui-px));
+  padding: calc(12 * var(--ui-px));
+  background: var(--surface-raised);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-card);
+}
+
+.recording-form-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: calc(10 * var(--ui-px));
+  min-width: 0;
 }
 
-.screen-recording-name > span:first-child {
-  flex: none;
+.recording-form-row.is-top {
+  align-items: start;
 }
 
-/* Over `.settings-toggle-hint`'s block layout: one fact a line. */
-.settings-toggle-hint.screen-recording-notes {
-  max-width: none;
+.recording-form-label {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.recording-form-row.is-top .recording-form-label {
+  padding-top: calc(6 * var(--ui-px));
+}
+
+.recording-form-field {
   display: flex;
   flex-direction: column;
-  gap: calc(2 * var(--ui-px));
+  gap: calc(6 * var(--ui-px));
+  min-width: 0;
+}
+
+.recording-mic-controls {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--ui-px));
+  min-width: 0;
+}
+
+.recording-mic-select {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  background: var(--background);
+  border: 1px solid var(--border-soft);
+  padding: calc(5 * var(--ui-px)) calc(9 * var(--ui-px));
+}
+
+.recording-mic-select:hover:not([data-disabled]) {
+  border-color: var(--border);
+}
+
+.recording-mic-select:focus-visible,
+.recording-mic-select[data-popup-open] {
+  border-color: var(--ring);
+}
+
+.recording-mic-select > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recording-mic-select-popup {
+  max-height: min(calc(240 * var(--ui-px)), var(--available-height));
+  max-width: min(calc(440 * var(--ui-px)), var(--available-width));
+}
+
+/* Align the meter and mic notices under the device selector (30px switch + 10px gap). */
+.recording-mic-sub {
+  padding-left: calc(40 * var(--ui-px));
+  min-width: 0;
+}
+
+/* Role Mixer level ramp (green → amber → red on the track, uncovered by a shade
+   retreating from the loud end so quiet signals never read as clipping). */
+.recording-meter-row {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--ui-px));
+  min-height: calc(14 * var(--ui-px));
+}
+
+.recording-meter-track {
+  position: relative;
+  flex: 1 1 0;
+  height: calc(5 * var(--ui-px));
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    var(--success) 0%,
+    var(--success) 65%,
+    var(--warning) 88%,
+    var(--destructive) 100%
+  );
+}
+
+.recording-meter-track.is-idle {
+  background: var(--secondary);
+}
+
+.recording-meter-shade {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  background: var(--secondary);
+  transition: width 70ms linear;
+}
+
+.recording-meter-db {
+  flex: none;
+  min-width: calc(44 * var(--ui-px));
+  text-align: right;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--font-size-micro);
+  color: var(--muted-foreground);
+}
+
+.recording-meter-db.is-clip {
+  color: var(--destructive);
+}
+
+.recording-field-hint {
+  font-size: var(--font-size-caption);
+  color: var(--muted-foreground);
+  line-height: 1.4;
+}
+
+.recording-field-error {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(5 * var(--ui-px));
+  min-height: calc(14 * var(--ui-px));
+  font-size: var(--font-size-caption);
+  color: var(--destructive);
+  line-height: 1.4;
+}
+
+.recording-system-control {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--ui-px));
+  min-height: calc(22 * var(--ui-px));
+}
+
+/* Matches `.recording-audio-card`'s horizontal inset so both label columns share
+   the exact same left edge. */
+.recording-name {
+  padding: 0 calc(12 * var(--ui-px));
+}
+
+.recording-name-input {
+  background: var(--background);
+  padding: calc(5 * var(--ui-px)) calc(9 * var(--ui-px));
+}
+
+.recording-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(6 * var(--ui-px)) calc(12 * var(--ui-px));
+  padding: calc(8 * var(--ui-px)) calc(12 * var(--ui-px)) 0;
+  border-top: 1px solid var(--border-soft);
+  font-size: var(--font-size-caption);
+  color: var(--muted-foreground);
+}
+
+.recording-meta-shortcut {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+}
+
+.recording-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px calc(5 * var(--ui-px));
+  border-radius: 3px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: var(--font-size-micro);
+  color: var(--foreground);
+  line-height: 1.4;
 }
 
 /* The way to the settings sits apart from the two answers, at the footer's start. */
-.screen-recording-settings-link {
+.recording-settings-link {
   margin-right: auto;
 }
 
 /* The recording light: breathes while recording, solid while starting or
    saving. Paused, it is a grey pause mark instead: a different shape, not a
    dimmer light. The floating control draws the same looks. */
-.screen-recording-dot {
+.recording-dot {
   flex: none;
   width: calc(8 * var(--ui-px));
   height: calc(8 * var(--ui-px));
@@ -826,23 +1061,23 @@
   background: var(--destructive);
 }
 
-.screen-recording-dot[data-state="recording"] {
-  animation: screen-recording-breathe 2s ease-in-out infinite;
+.recording-dot[data-state="recording"] {
+  animation: recording-breathe 2s ease-in-out infinite;
 }
 
-.screen-recording-dot[data-state="paused"] {
+.recording-dot[data-state="paused"] {
   border-radius: 0;
   background: linear-gradient(90deg, var(--muted-foreground) 0 37.5%, transparent 37.5% 62.5%, var(--muted-foreground) 62.5% 100%);
 }
 
-@keyframes screen-recording-breathe {
+@keyframes recording-breathe {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.3; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .screen-recording-dot[data-state="recording"],
-  .screen-recording-preview-loading {
+  .recording-dot[data-state="recording"],
+  .recording-preview-loading {
     animation: none;
   }
 }

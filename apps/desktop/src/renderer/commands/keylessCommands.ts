@@ -14,7 +14,7 @@ export const KEYLESS_COMMAND_LABELS = {
   openMotifPicker: "actions.motifs",
   openAgentPanel: "actions.open_agent_panel",
   openVoiceoverDialog: "actions.open_voiceover",
-  recordScreen: "actions.record_screen",
+  record: "actions.record",
   checkPortability: "actions.check_portability",
   projectTrust: "actions.project_trust",
   packProject: "actions.pack_project",

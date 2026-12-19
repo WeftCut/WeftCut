@@ -987,8 +987,8 @@ const enUS = {
     preview_zoom_fit: "Fit preview to window",
     move_to_new_track: "Move to a new track",
     import_media: "Import media…",
-    record_screen: "Record Screen…",
-    stop_screen_recording: "Stop Recording",
+    record: "Record…",
+    stop_recording: "Stop Recording",
     export: "Export…",
     save: "Save",
     save_as: "Save as…",
@@ -2699,7 +2699,7 @@ const enUS = {
   keybindings: {
     find_key: "Find by key",
     empty: "No matching shortcuts.",
-    stop_recording: "Stop screen recording",
+    stop_recording: "Stop recording",
     system: "System-wide",
     application: "Application",
     scope_all: "All",
@@ -3343,9 +3343,9 @@ const enUS = {
     // named by what it does, several are counted.
     work: {
       title: "Background work",
-      // A running screen recording leads the pill; its time stands in the label's place.
+      // A running recording leads the pill; its time stands in the label's place.
       recording: "Recording",
-      group_recording: "Screen recording",
+      group_recording: "Recording",
       recording_detail: "Saves to the media pool",
       // A paused recording's time, standing still.
       recording_paused: "Paused · {{time}}",
@@ -3546,25 +3546,25 @@ const enUS = {
     voiceover_done: "Voiceover added — {{chars}} characters, {{voice}}",
     voiceover_done_cached:
       "Voiceover added — reused cached audio, nothing billed",
-    screen_recording_done: "Screen recording added — {{name}}",
+    recording_done: "Recording added — {{name}}",
     // The skipped count is why this row is a warning: the file plays, but
-    // holds fewer distinct pictures than the screen showed.
-    screen_recording_done_skipped:
-      "Screen recording added — {{name}}. The encoder fell behind; pictures skipped: {{skipped}}",
-    screen_recording_ended_early:
-      "Screen recording stopped early — {{name}} holds what was recorded",
+    // holds fewer distinct pictures than the source showed.
+    recording_done_skipped:
+      "Recording added — {{name}}. The encoder fell behind; pictures skipped: {{skipped}}",
+    recording_ended_early:
+      "Recording stopped early — {{name}} holds what was recorded",
     // One sentence per reason the user can act on; the rest name their code.
-    screen_recording_failed: "Screen recording failed ({{reason}})",
-    screen_recording_failed_capture: "Screen recording failed: the source could not be captured",
-    screen_recording_failed_audio: "Audio capture failed. Check the selected input and system permissions.",
-    screen_recording_failed_too_large:
-      "Screen recording failed: this size and frame rate are too large. Choose a smaller size or 30 fps in Settings → Recording",
-    screen_recording_failed_no_encoder:
-      "Screen recording failed: no H.264 encoder accepts this size and frame rate. Choose a smaller size or 30 fps in Settings → Recording",
-    screen_recording_failed_no_picture: "Screen recording failed: the source closed before the first picture",
-    screen_recording_failed_file: "Screen recording failed: the file could not be written",
-    screen_recording_failed_kept: "Screen recording could not be saved into the project. What was recorded is kept at {{kept}}",
-    screen_recording_failed_import: "Screen recording saved at {{kept}}, but it could not be added to the media pool",
+    recording_failed: "Recording failed ({{reason}})",
+    recording_failed_capture: "Recording failed: the source could not be recorded",
+    recording_failed_audio: "Audio could not be recorded. Check the selected input and system permissions.",
+    recording_failed_too_large:
+      "Recording failed: this size and frame rate are too large. Choose a smaller size or 30 fps in Settings → Recording",
+    recording_failed_no_encoder:
+      "Recording failed: no H.264 encoder accepts this size and frame rate. Choose a smaller size or 30 fps in Settings → Recording",
+    recording_failed_no_picture: "Recording failed: the source closed before the first picture",
+    recording_failed_file: "Recording failed: the file could not be written",
+    recording_failed_kept: "Recording could not be saved into the project. What was recorded is kept at {{kept}}",
+    recording_failed_import: "Recording saved at {{kept}}, but it could not be added to the media pool",
     mark_pauses_started: "Marking pauses in “{{clip}}”",
     // The COUNT is the whole point of the row: the marks land in the ruler's
     // lower half, which the user may not have been looking at.
@@ -3788,8 +3788,8 @@ const enUS = {
     cancel: "Cancel",
     continue: "Continue at original volume",
   },
-  screen_recording: {
-    title: "Record Screen",
+  recording: {
+    title: "Record",
     source: "Source",
     loading: "Reading displays and windows…",
     system_picker: "Your system asks what to record when the recording starts.",
@@ -3797,13 +3797,17 @@ const enUS = {
     kind_cameras: "Cameras",
     camera_number: "Camera {{number}}",
     microphone: "Microphone",
+    microphone_device: "Microphone device",
     mic_number: "Microphone {{number}}",
+    mic_none: "No microphone found",
     mic_level: "Microphone level",
     mic_unavailable: "Microphone unavailable",
     mic_denied: "Allow microphone access in system settings to record your voice.",
     camera_denied: "Allow camera access in system settings to record a camera.",
     audio_off: "Off",
     system_audio: "System audio",
+    system_audio_hint: "Everything the computer plays, from every app",
+    system_audio_camera_hint: "Available for displays and windows",
     kind_displays: "Displays",
     kind_windows: "Windows",
     preview_none: "No preview",
@@ -3819,7 +3823,8 @@ const enUS = {
     // The settings the recording will use, read back beside the Start button.
     summary: "{{size}} · {{fps}} fps · {{quality}} quality",
     open_settings: "Recording Settings…",
-    stop_hint: "Requested stop shortcut: {{keys}}",
+    // "Requested": the key is registered only when the recording starts, and another app may hold it.
+    stop_shortcut_label: "Requested stop shortcut",
     start: "Start Recording",
     cancel: "Cancel",
     stop: "Stop recording",
@@ -3827,7 +3832,7 @@ const enUS = {
     resume: "Resume recording",
     starting: "Starting recording…",
     finishing: "Saving recording…",
-    settings_heading: "Screen recording",
+    settings_heading: "Recording",
     size: "Size",
     size_hint: "A source smaller than this keeps its own size.",
     size_source: "Source size",

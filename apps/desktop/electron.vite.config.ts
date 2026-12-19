@@ -91,7 +91,7 @@ export default defineConfig({
   preload: {
     build: {
       outDir: 'out/preload',
-      lib: { entry: { index: 'src/preload/index.ts', screenPick: 'src/preload/screenPick.ts', screenRecordingControl: 'src/preload/screenRecordingControl.ts' }, formats: ['cjs'] },
+      lib: { entry: { index: 'src/preload/index.ts', screenPick: 'src/preload/screenPick.ts', recordingControl: 'src/preload/recordingControl.ts' }, formats: ['cjs'] },
       rollupOptions: { output: { entryFileNames: '[name].js' } },
     },
   },
@@ -115,7 +115,7 @@ export default defineConfig({
       rollupOptions: { input: {
         index: path.resolve(HERE, 'src/renderer/index.html'),
         screenPick: path.resolve(HERE, 'src/renderer/screen-pick.html'),
-        screenRecordingControl: path.resolve(HERE, 'src/renderer/screen-recording-control.html'),
+        recordingControl: path.resolve(HERE, 'src/renderer/recording-control.html'),
         calibration: path.resolve(HERE, 'src/renderer/calibration.html'),
       } },
     },

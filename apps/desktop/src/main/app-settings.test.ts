@@ -9,7 +9,7 @@ import {
   PREVIEW_SNAP_STRENGTH_MIN_PX, TAIL_SNAP_STRENGTH_MAX_PX, TAIL_SNAP_STRENGTH_MIN_PX,
 } from '../shared/app-settings'
 import { DEFAULT_PREVIEW_GRID, GRID_DIVISIONS_MAX, GRID_DIVISIONS_MIN, GRID_OPACITY_MIN } from '../shared/preview-grid'
-import { DEFAULT_SCREEN_RECORDING_SETTINGS } from '../shared/screenRecording'
+import { DEFAULT_RECORDING_SETTINGS } from '../shared/recording'
 import { LAYOUT_THEME_IDS } from '../shared/layout-theme'
 import { PERFORMANCE_DEFAULTS, readPerformanceSettings } from '../shared/performance-settings'
 import { playbackCalibrationRecommendation, PLAYBACK_CALIBRATION } from '../shared/playback-calibration'
@@ -94,11 +94,11 @@ describe('app-settings store', () => {
   it('keeps screen recording settings across restart and replaces a value it does not know with the default', () => {
     const { fs } = memFs();
     const deps = { fs, path: PATH, dir: DIR };
-    expect(createAppSettingsStore(deps).get().screen_recording).toEqual(DEFAULT_SCREEN_RECORDING_SETTINGS);
-    createAppSettingsStore(deps).apply({ screen_recording: { fps: 60, quality: 'high' } });
-    createAppSettingsStore(deps).apply({ screen_recording: { size: '4k' as never, minimize: true, float_control: 'yes' as never } });
-    expect(createAppSettingsStore(deps).get().screen_recording).toEqual({
-      ...DEFAULT_SCREEN_RECORDING_SETTINGS, fps: 60, quality: 'high', minimize: true,
+    expect(createAppSettingsStore(deps).get().recording).toEqual(DEFAULT_RECORDING_SETTINGS);
+    createAppSettingsStore(deps).apply({ recording: { fps: 60, quality: 'high' } });
+    createAppSettingsStore(deps).apply({ recording: { size: '4k' as never, minimize: true, float_control: 'yes' as never } });
+    expect(createAppSettingsStore(deps).get().recording).toEqual({
+      ...DEFAULT_RECORDING_SETTINGS, fps: 60, quality: 'high', minimize: true,
     });
   });
 

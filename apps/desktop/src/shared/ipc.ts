@@ -275,7 +275,7 @@ export interface WeftcutApi {
     cancel(): Promise<import('./playback-calibration').CalibrationSnapshot>
   }
   colorPick: import('./screenPick').ScreenPickApi
-  screenRecording: import('./screenRecording').ScreenRecordingApi
+  recording: import('./recording').RecordingApi
   /** The napi/Rust command dispatcher — one controlled channel for the whole
    *  Rust command catalog. */
   backend: {

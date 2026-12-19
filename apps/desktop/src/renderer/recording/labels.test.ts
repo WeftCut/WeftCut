@@ -19,10 +19,10 @@ describe("recording labels", () => {
   });
   it("names a display by its monitor number, never the capturer's name, and a window by its title", () => {
     const t = ((key: string, args?: { number?: number }) =>
-      key === "screen_recording.display_monitor" ? `Monitor ${args!.number}` : key) as unknown as TFunction;
+      key === "recording.display_monitor" ? `Monitor ${args!.number}` : key) as unknown as TFunction;
     expect(sourceLabel({ id: "screen:1:0", kind: "display", name: "Entire screen", monitor: 2 }, t)).toBe("Monitor 2");
     expect(sourceLabel({ id: "screen:-1", kind: "display", name: "Entire screen", allMonitors: true }, t))
-      .toBe("screen_recording.display_all_monitors");
+      .toBe("recording.display_all_monitors");
     expect(sourceLabel({ id: "window:7:0", kind: "window", name: "Notes" }, t)).toBe("Notes");
     // A display with nothing to number it by keeps what the capturer called it.
     expect(sourceLabel({ id: "screen:3:0", kind: "display", name: "Screen 3" }, t)).toBe("Screen 3");

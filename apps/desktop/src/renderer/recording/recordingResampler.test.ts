@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RECORDING_SAMPLE_RATE as RATE } from "../../shared/screenRecording";
+import { RECORDING_SAMPLE_RATE as RATE } from "../../shared/recording";
 import { Resampler } from "./recordingResampler";
 
 const TONE = 1000;

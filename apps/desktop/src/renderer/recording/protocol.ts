@@ -1,5 +1,5 @@
-// Messages between the editor page and the screen recording Worker.
-import type { ScreenRecordingSettings, ScreenRecordingStats } from "../../shared/screenRecording";
+// Messages between the editor page and the recording Worker.
+import type { RecordingSettings, RecordingStats } from "../../shared/recording";
 
 export type RecorderFailure =
   | "audio"
@@ -16,7 +16,7 @@ export type RecorderRequest =
   | { type: "start"; pictures: ReadableStream<VideoFrame>;
       /** One stream per sound input, summed in the Worker into `channels`; empty records no sound. */
       audio: ReadableStream<AudioData>[];
-      channels: 1 | 2; settings: Pick<ScreenRecordingSettings, "fps" | "quality"> }
+      channels: 1 | 2; settings: Pick<RecordingSettings, "fps" | "quality"> }
   | { type: "chunk-ack"; audio: boolean }
   /** Stops or restarts the slot clock; the capture keeps running either way. */
   | { type: "pause"; paused: boolean }
@@ -24,10 +24,10 @@ export type RecorderRequest =
 
 export type RecorderEvent =
   /** The first picture is encoded; the recording runs. */
-  | { type: "started"; stats: Pick<ScreenRecordingStats, "width" | "height" | "fps" | "codec" | "encoder"> }
+  | { type: "started"; stats: Pick<RecordingStats, "width" | "height" | "fps" | "codec" | "encoder"> }
   /** The next slice of the file; answered with `chunk-ack` once written. */
   | { type: "chunk"; data: ArrayBuffer; audio: boolean }
   /** Every slice is posted. `failure` set: the recording ended early and holds what was encoded before it. */
-  | { type: "done"; stats: ScreenRecordingStats; failure: { reason: RecorderFailure; detail: string } | null }
+  | { type: "done"; stats: RecordingStats; failure: { reason: RecorderFailure; detail: string } | null }
   /** Nothing was recorded. */
   | { type: "refused"; reason: RecorderFailure; detail: string };

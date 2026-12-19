@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  SCREEN_RECORDING_BITS_PER_PIXEL,
-  SCREEN_RECORDING_MAX_HEIGHT,
-} from "../../shared/screenRecording";
+  RECORDING_BITS_PER_PIXEL,
+  RECORDING_MAX_HEIGHT,
+} from "../../shared/recording";
 import { AVC_LEVELS, avcCodecString, captureConstraints, fitRect, recordingEncode } from "./recordingPlan";
 
 const SIZES: Array<[number, number]> = [[640, 360], [1280, 720], [1396, 756], [1920, 1080], [2560, 1368], [2560, 1600], [3440, 1440], [3840, 2160]];
@@ -56,7 +56,7 @@ describe("recordingEncode", () => {
     for (const quality of ["low", "medium", "high"] as const) {
       for (const fps of [30, 60] as const) {
         const encode = recordingEncode(1920, 1080, { fps, quality })!;
-        expect(encode.bitrate).toBe(Math.round(1920 * 1080 * fps * SCREEN_RECORDING_BITS_PER_PIXEL[quality]));
+        expect(encode.bitrate).toBe(Math.round(1920 * 1080 * fps * RECORDING_BITS_PER_PIXEL[quality]));
       }
     }
   });
@@ -70,7 +70,7 @@ describe("recordingEncode", () => {
 describe("captureConstraints", () => {
   it("caps the height at the chosen size and leaves the source size uncapped", () => {
     expect(captureConstraints({ fps: 60, size: "720p", quality: "low", minimize: true, float_control: true }))
-      .toEqual({ frameRate: 60, height: { max: SCREEN_RECORDING_MAX_HEIGHT["720p"] } });
+      .toEqual({ frameRate: 60, height: { max: RECORDING_MAX_HEIGHT["720p"] } });
     expect(captureConstraints({ fps: 30, size: "source", quality: "low", minimize: true, float_control: true }))
       .toEqual({ frameRate: 30 });
   });

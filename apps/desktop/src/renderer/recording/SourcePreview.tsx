@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { VideoOffIcon } from "lucide-react";
+import { AppIcon } from "@/components/AppIcon";
 
 // Small and slow: the preview fills a corner of the prompt.
 const PREVIEW_CONSTRAINTS: MediaTrackConstraints = { height: { max: 360 }, frameRate: { max: 10 } };
@@ -29,7 +31,7 @@ export function SourcePreview({ sourceId, camera, gate }: { sourceId: string; ca
     const open = async (): Promise<void> => {
       if (!live) return;
       try {
-        if (!camera && !(await window.api.screenRecording.preview(sourceId))) throw new Error("preview refused");
+        if (!camera && !(await window.api.recording.preview(sourceId))) throw new Error("preview refused");
         // An armed display request must consume its grant even if the selection changed.
         const opened = camera
           ? await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: sourceId }, height: { ideal: 360 } } })
@@ -72,9 +74,14 @@ export function SourcePreview({ sourceId, camera, gate }: { sourceId: string; ca
         onPlaying={() => setShown(true)}
       />
       {shown === null && slow && (
-        <span className="screen-recording-preview-loading" role="status" aria-label={t("screen_recording.preview_loading")} />
+        <span className="recording-preview-loading" role="status" aria-label={t("recording.preview_loading")} />
       )}
-      {shown === false && <span>{t("screen_recording.preview_none")}</span>}
+      {shown === false && (
+        <div className="recording-preview-empty">
+          <AppIcon icon={VideoOffIcon} size="display" aria-hidden />
+          <span>{t("recording.preview_none")}</span>
+        </div>
+      )}
     </>
   );
 }

@@ -1,4 +1,4 @@
-import { RECORDING_SAMPLE_RATE as RATE } from "../../shared/screenRecording";
+import { RECORDING_SAMPLE_RATE as RATE } from "../../shared/recording";
 
 /// Input samples the kernel reaches on each side of an output sample, at a rate
 /// no higher than the recording's. More taps give a steeper cutoff.

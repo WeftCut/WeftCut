@@ -1416,9 +1416,9 @@ are unverified. Native Wayland has no global overlays (reported; in-app picking
 remains). Preview picks are 8-bit in the working space (no HDR/10-bit recovery)
 and cannot recover detail lost to a Quick proxy.
 
-## Screen recording
+## Recording
 
-**File → Record Screen…** records one display, window or camera into the open
+**File → Record…** records one display, window or camera into the open
 project ([ADR 0194](adr/0194-a-screen-recording-is-constant-frame-rate-by-construction.md)).
 The command is one trigger: idle, it opens a prompt; while a recording runs
 it reads **Stop Recording** and stops it.
@@ -1436,17 +1436,18 @@ one (1921 for a 1920-pixel monitor at 110 %). The capturer's own names ("Entire 
 cannot be matched to a monitor, the numbers follow the capturer's order, and a
 capturer that offers one picture of every monitor instead of one per monitor
 gets a single **All monitors** row. Only the picked source is captured: the list itself
-asks for names, never for pictures (`screenRecording/SourcePreview.tsx`). On
+asks for names, never for pictures (`recording/SourcePreview.tsx`). On
 Windows a window that keeps itself out of captures is not listed. **Name** is optional: a typed name becomes the
 file's name, with characters a project path refuses rewritten and a taken name
 numbered; left empty, the file is named by date and time.
 
 Opening the prompt checks device permissions. On macOS it asks for any
 undecided microphone and camera grants before listing screens. Denying one
-leaves the other sources available. Pick a camera to preview it. Choose a
-**Microphone** to see its input level and record your voice. For displays
-and windows, **System audio** records the computer's output, including
-sounds from other applications, in stereo. Both audio options start off.
+leaves the other sources available. Pick a camera to preview it. Turn **Microphone** on to see its input level and
+choose a device to record your voice. For displays and windows, **System audio**
+records the computer's output, including sounds from other applications, in
+stereo; for cameras the switch stays visible but disabled. Both audio options
+start off.
 Selecting both mixes the microphone and computer sound into a single stereo
 track, each at its own level.
 
@@ -1485,7 +1486,7 @@ capture. Linux has no such exclusion, so the bar and its setting do not exist
 there; the work pill pauses and stops a recording, the shortcut and the
 command stop it.
 
-The result is `Media/<name>.mp4`, or `Media/Screen Recording <date> <time>.mp4`
+The result is `Media/<name>.mp4`, or `Media/Recording <date> <time>.mp4`
 without a name. It contains H.264 at the chosen frame rate and, when enabled,
 48 kHz AAC audio. It is imported like any file. No clip is added. The
 status log row names it and carries the encoder kind and the repeated,

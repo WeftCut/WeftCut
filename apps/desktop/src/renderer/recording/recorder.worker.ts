@@ -1,4 +1,4 @@
-// The screen recording Worker: reads captured pictures, puts one frame in every
+// The recording Worker: reads captured pictures, puts one frame in every
 // slot of the recording's frame rate and streams the encoded MP4 back in
 // slices. In a Worker because the editor window is usually minimized while it
 // records, and a hidden page's own timers and frames stall.
@@ -6,10 +6,10 @@ import { initEval } from "@/eval";
 import { EncoderSink } from "../render/worker/encoder";
 import { frameTimeUs } from "../render/worker/frameGrid";
 import {
-  SCREEN_RECORDING_KEYFRAME_SECONDS,
-  SCREEN_RECORDING_MAX_ENCODE_QUEUE,
-  type ScreenRecordingStats,
-} from "../../shared/screenRecording";
+  RECORDING_KEYFRAME_SECONDS,
+  RECORDING_MAX_ENCODE_QUEUE,
+  type RecordingStats,
+} from "../../shared/recording";
 import type { RecorderEvent, RecorderFailure, RecorderRequest } from "./protocol";
 import { RecordingGrid, type SlotRange } from "./recordingGrid";
 import { RecordingAudio } from "./recordingAudio";
@@ -58,7 +58,7 @@ function postChunk(data: Uint8Array | Int16Array, audio = false): Promise<void> 
 /// else software, else none. Named explicitly so the status log can say which.
 async function chooseEncoder(
   base: VideoEncoderConfig,
-): Promise<{ config: VideoEncoderConfig; encoder: ScreenRecordingStats["encoder"] } | null> {
+): Promise<{ config: VideoEncoderConfig; encoder: RecordingStats["encoder"] } | null> {
   for (const [hardwareAcceleration, encoder] of [["prefer-hardware", "hardware"], ["prefer-software", "software"]] as const) {
     const config = { ...base, hardwareAcceleration };
     try {
@@ -110,12 +110,12 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
     onChunk: postChunk, flushBytes: FLUSH_BYTES, trackFrameRate: fps, onError: fail,
   });
 
-  const stats: ScreenRecordingStats = {
+  const stats: RecordingStats = {
     width, height, fps, codec: encode.codec, encoder: chosen.encoder,
     frames: 0, pictures: 0, repeated: 0, skipped: 0, merged: 0, fitted: 0,
   };
   const grid = new RecordingGrid(fps, 1);
-  const keyEvery = Math.round(fps * SCREEN_RECORDING_KEYFRAME_SECONDS);
+  const keyEvery = Math.round(fps * RECORDING_KEYFRAME_SECONDS);
   let paused = false;
   /// The next encoded frame starts a group: the first one after a pause, so the join is a clean cut point.
   let keyNext = false;
@@ -170,7 +170,7 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
     }
     // Encoder behind: skip this picture. Its slot repeats the one before,
     // which costs the encoder little, so the queue drains.
-    if (latest && sink.queueSize > SCREEN_RECORDING_MAX_ENCODE_QUEUE) {
+    if (latest && sink.queueSize > RECORDING_MAX_ENCODE_QUEUE) {
       stats.skipped += 1;
       return picture.close();
     }

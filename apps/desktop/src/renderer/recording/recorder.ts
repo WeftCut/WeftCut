@@ -1,14 +1,14 @@
-// One screen recording, from the editor page's side: asks main to arm the
+// One recording, from the editor page's side: asks main to arm the
 // capture, hands the pictures to the Worker, writes its slices through main,
 // and imports the finished file. The Worker owns frame timing and encoding.
 import i18n from "../i18n";
 import { importMedia } from "../ipc";
 import type {
-  ScreenRecordingError,
-  ScreenRecordingSettings,
-  ScreenRecordingStats,
-  ScreenRecordingStopRequest,
-} from "../../shared/screenRecording";
+  RecordingError,
+  RecordingSettings,
+  RecordingStats,
+  RecordingStopRequest,
+} from "../../shared/recording";
 import type { RecorderEvent, RecorderFailure, RecorderRequest } from "./protocol";
 import { captureConstraints } from "./recordingPlan";
 
@@ -18,44 +18,44 @@ declare class MediaStreamTrackProcessor<T = VideoFrame> {
   readonly readable: ReadableStream<T>;
 }
 
-export type ScreenRecordingFailure =
-  | ScreenRecordingError
+export type RecordingFailure =
+  | RecordingError
   | RecorderFailure
   /** The finished file could not be added to the media pool. */
   | "import";
 
-export type ScreenRecordingOutcome =
+export type RecordingOutcome =
   | {
       kind: "recorded";
       path: string;
       mediaId: string;
       /** Null when the Worker died before it could report. */
-      stats: ScreenRecordingStats | null;
+      stats: RecordingStats | null;
       /** Set when the recording stopped by itself and holds what was written before. */
-      endedEarly: { reason: ScreenRecordingFailure; detail: string } | null;
+      endedEarly: { reason: RecordingFailure; detail: string } | null;
     }
-  | { kind: "failed"; reason: ScreenRecordingFailure; detail: string; kept: string | null }
+  | { kind: "failed"; reason: RecordingFailure; detail: string; kept: string | null }
   | { kind: "cancelled" };
 
-export interface ScreenRecordingSession {
+export interface RecordingSession {
   /** Stops or restarts the recorded time; the capture stays open while paused. */
   setPaused(paused: boolean): void;
   /** Ends the recording and keeps it. */
   stop(): void;
   /** Ends the recording and drops it. */
   cancel(): void;
-  outcome: Promise<ScreenRecordingOutcome>;
+  outcome: Promise<RecordingOutcome>;
 }
 
-export interface ScreenRecordingHooks {
+export interface RecordingHooks {
   /** Main holds the capture grant; `stopShortcut` stops from any application, null when the system refused it. */
   onArmed(stopShortcut: string | null): void;
   /** The first picture is in the file. */
-  onStarted(stats: Pick<ScreenRecordingStats, "width" | "height" | "fps" | "codec" | "encoder">): void;
+  onStarted(stats: Pick<RecordingStats, "width" | "height" | "fps" | "codec" | "encoder">): void;
   /** The floating control asked to pause or resume. */
   onPauseRequested(): void;
   /** The stop shortcut or the floating control asked to stop. */
-  onStopRequested(by: ScreenRecordingStopRequest): void;
+  onStopRequested(by: RecordingStopRequest): void;
 }
 
 type End =
@@ -66,7 +66,7 @@ type End =
 const text = (error: unknown): string => String(error instanceof Error ? error.message : error).slice(0, 500);
 
 /** What to record, and what to call it. */
-export interface ScreenRecordingTarget {
+export interface RecordingTarget {
   cameraId?: string;
   microphoneId?: string;
   systemAudio?: boolean;
@@ -78,12 +78,12 @@ export interface ScreenRecordingTarget {
   name: string | null;
 }
 
-export function startScreenRecording(
-  { sourceId, sourceName, name, cameraId, microphoneId, systemAudio = false }: ScreenRecordingTarget,
-  settings: ScreenRecordingSettings,
-  hooks: ScreenRecordingHooks,
-): ScreenRecordingSession {
-  const api = window.api.screenRecording;
+export function startRecording(
+  { sourceId, sourceName, name, cameraId, microphoneId, systemAudio = false }: RecordingTarget,
+  settings: RecordingSettings,
+  hooks: RecordingHooks,
+): RecordingSession {
+  const api = window.api.recording;
   const id = crypto.randomUUID();
   let worker: Worker | null = null;
   let cancelled = false;
@@ -97,10 +97,10 @@ export function startScreenRecording(
     stopSent = true;
     send({ type: "stop" });
   };
-  const failed = (reason: ScreenRecordingFailure, detail: string, kept: string | null = null): ScreenRecordingOutcome =>
+  const failed = (reason: RecordingFailure, detail: string, kept: string | null = null): RecordingOutcome =>
     ({ kind: "failed", reason, detail, kept });
 
-  const outcome = (async (): Promise<ScreenRecordingOutcome> => {
+  const outcome = (async (): Promise<RecordingOutcome> => {
     const channels = systemAudio ? 2 : 1;
     const armed = await api.begin({
       id, sourceId, name, minimize: settings.minimize,
@@ -108,7 +108,7 @@ export function startScreenRecording(
       ...(microphoneId || systemAudio ? { audioChannels: channels } : {}),
       control: settings.float_control
         ? {
-            stop: i18n.t("screen_recording.stop"), pause: i18n.t("screen_recording.pause"), resume: i18n.t("screen_recording.resume"),
+            stop: i18n.t("recording.stop"), pause: i18n.t("recording.pause"), resume: i18n.t("recording.resume"),
             source: sourceName?.slice(0, 100) ?? null,
           }
         : null,
@@ -222,7 +222,7 @@ export function startScreenRecording(
     } catch (error) {
       return failed("import", text(error), finished.path);
     }
-    const endedEarly: { reason: ScreenRecordingFailure; detail: string } | null =
+    const endedEarly: { reason: RecordingFailure; detail: string } | null =
       writeError !== null ? { reason: "file", detail: text(writeError) }
         : result.type === "crashed" ? { reason: "encoder", detail: result.detail }
           : lostAudio ? { reason: "audio", detail: "Audio input disconnected" } : result.failure;

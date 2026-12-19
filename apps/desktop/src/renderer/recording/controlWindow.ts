@@ -1,20 +1,20 @@
 // The floating recording control: the recorded time, Pause and Stop, in a
 // small always-on-top window main keeps out of the recording. It reads its
 // state from main and can only ask to pause, resume or stop.
-import { recordedMs, type ScreenRecordingClock, type ScreenRecordingControlApi } from '../../shared/screenRecording';
+import { recordedMs, type RecordingClock, type RecordingControlApi } from '../../shared/recording';
 import { LAYOUT_THEMES, readLayoutTheme } from '../../shared/layout-theme';
 import { elapsedLabel } from './elapsed';
 import './controlWindow.css';
 import '../styles/layout-theme.css';
 
-const api = (window as unknown as { recordingControl: ScreenRecordingControlApi }).recordingControl;
+const api = (window as unknown as { recordingControl: RecordingControlApi }).recordingControl;
 
 async function mount(): Promise<void> {
   const elapsed = document.querySelector<HTMLSpanElement>('#elapsed')!;
   const source = document.querySelector<HTMLSpanElement>('#source')!;
   const pause = document.querySelector<HTMLButtonElement>('#pause')!;
   const stop = document.querySelector<HTMLButtonElement>('#stop')!;
-  let clock: ScreenRecordingClock | null = null;
+  let clock: RecordingClock | null = null;
   let labels = { stop: '', pause: '', resume: '' };
 
   const show = (): void => {

@@ -48,7 +48,7 @@ function catalogue() {
       toggleMarkersVisible: noop,
       applyDefaultTransition: noop,
       openVoiceoverDialog: noop,
-      recordScreen: noop,
+      record: noop,
       checkPortability: noop,
       projectTrust: noop,
       packProject: noop,

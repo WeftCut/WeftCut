@@ -1,0 +1,373 @@
+import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Radio } from "@base-ui/react/radio";
+import { RadioGroup } from "@base-ui/react/radio-group";
+import {
+  AlertCircleIcon,
+  AppWindowIcon,
+  CameraIcon,
+  MicIcon,
+  MicOffIcon,
+  MonitorIcon,
+  ScreenShareIcon,
+  SettingsIcon,
+  Volume2Icon,
+  VolumeXIcon,
+} from "lucide-react";
+
+import { AppIcon } from "@/components/AppIcon";
+import { Button } from "@/components/ui/button";
+import { AppDialog } from "../components/AppDialog";
+import { AppInput } from "../components/AppInput";
+import { AppSelect } from "../components/AppSelect";
+import { AppSwitch } from "../components/AppSwitch";
+import { MicrophoneLevel } from "./MicrophoneLevel";
+import { requestSettings } from "../settings/settingsRequest";
+import { useRecordingSettings } from "../settings/appSettingsStore";
+import {
+  type RecordingSource,
+  type RecordingSourcesReply,
+} from "../../shared/recording";
+import { useEffectiveBindings } from "../shortcuts/bindings-context";
+import { resolveAccelerator } from "../shortcuts/match";
+import { sourceLabel } from "./labels";
+import { SourcePreview } from "./SourcePreview";
+import {
+  beginRecording,
+  closeRecordingPrompt,
+  discardRecording,
+  type RecordingChoice,
+  useRecordingStore,
+} from "./recordingStore";
+
+/// Record: pick a video source and sound, name the recording if wanted, and
+/// start. The dialog closes at Start; how the recording is made is set in
+/// Settings → Recording. Rendered by App, so a recording ends with the editor
+/// it was started in.
+export function RecordingDialog() {
+  const choosing = useRecordingStore((s) => s.phase === "choosing");
+  // The editor unmounts when its project closes or is replaced.
+  useEffect(() => discardRecording, []);
+  useEffect(() => window.api?.on?.("recording:shortcut", value => {
+    if (useRecordingStore.getState().phase === "recording") {
+      useRecordingStore.setState({ stopShortcut: typeof value === "string" ? value : null });
+    }
+  }), []);
+  if (!choosing) return null;
+  return <Choose />;
+}
+
+/// The source list is read at each opening: windows come and go, and it is
+/// where a missing permission shows. Sources are a list of names with one
+/// preview, the picked one's, so a desktop full of windows stays readable and
+/// only the picked source is captured.
+function Choose() {
+  const { t } = useTranslation();
+  const settings = useRecordingSettings();
+  const stopKey = useEffectiveBindings("stopRecording");
+  const [reply, setReply] = useState<RecordingSourcesReply | null>(null);
+  const [picked, setPicked] = useState("");
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [permissions, setPermissions] = useState<{ camera: boolean; microphone: boolean } | null>(null);
+  const [micEnabled, setMicEnabled] = useState(false);
+  const [microphone, setMicrophone] = useState("");
+  const [systemAudio, setSystemAudio] = useState(false);
+  const [name, setName] = useState("");
+  const [starting, setStarting] = useState<RecordingChoice | null>(null);
+  const previewGate = useRef(Promise.resolve());
+
+  // Unmount both previews before reopening a device for recording. An outstanding
+  // display preview must also consume its one-shot grant before we arm another.
+  useEffect(() => {
+    if (!starting) return;
+    let live = true;
+    void previewGate.current.then(() => { if (live) beginRecording(starting); });
+    return () => { live = false; };
+  }, [starting]);
+
+  useEffect(() => {
+    let live = true;
+    let revision = 0;
+    const refresh = async () => {
+      const current = ++revision;
+      const list = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      if (live && current === revision) setDevices(list.filter(d => d.deviceId));
+    };
+    const api = window.api.recording;
+    void api.permissions().catch(() => ({ camera: false, microphone: false })).then(async access => {
+      if (!live) return;
+      setPermissions(access);
+      navigator.mediaDevices.addEventListener("devicechange", refresh);
+      void refresh();
+      return api.sources();
+    })
+      .catch((): RecordingSourcesReply => ({ kind: "error", reason: "capture" }))
+      .then((next) => {
+        if (!live || !next) return;
+        setReply(next);
+        if (next.kind === "sources") setPicked(current => current || next.sources[0]?.id || "");
+        if (next.kind === "system-picker") setPicked(current => current || "picker");
+      });
+    return () => {
+      live = false;
+      navigator.mediaDevices.removeEventListener("devicechange", refresh);
+    };
+  }, []);
+
+  const microphones = devices.filter(d => permissions?.microphone && d.kind === "audioinput");
+  const cameras = devices.filter(d => permissions?.camera && d.kind === "videoinput");
+  const sources: RecordingSource[] = reply?.kind === "sources" ? [...reply.sources] : [];
+  if (reply?.kind === "system-picker") sources.push({ id: "picker", kind: "picker", name: t("recording.system_source") });
+  cameras.forEach((d, i) => sources.push({
+    id: d.deviceId, kind: "camera", name: d.label || t("recording.camera_number", { number: i + 1 }),
+  }));
+  const source = sources.find((candidate) => candidate.id === picked);
+
+  // Default the microphone selector to the first available device so toggling
+  // the switch on starts metering immediately without an extra pick.
+  const activeMicId = microphone || microphones[0]?.deviceId || "";
+  const micPermitted = permissions?.microphone === true;
+  const missingMic = micEnabled && (!!activeMicId ? !microphones.some(d => d.deviceId === activeMicId) : true);
+  const micActive = micEnabled && micPermitted && !missingMic;
+  const micSwitchDisabled = !micPermitted || (!microphones.length && !micEnabled);
+  const isCamera = source?.kind === "camera";
+  const systemAudioActive = !isCamera && systemAudio;
+  const canStart = reply !== null && source !== undefined && !missingMic;
+
+  const toggleMic = (checked: boolean): void => {
+    setMicEnabled(checked);
+    if (checked && !microphone && microphones[0]) setMicrophone(microphones[0].deviceId);
+  };
+
+  const start = (): void => {
+    if (!canStart || starting) return;
+    setStarting({
+      sourceId: source.kind === "camera" || source.kind === "picker" ? null : source.id,
+      sourceName: source.kind === "picker" ? null : sourceLabel(source, t), name,
+      ...(source.kind === "camera" ? { cameraId: source.id } : {}),
+      ...(micActive && activeMicId ? { microphoneId: activeMicId } : {}),
+      systemAudio: systemAudioActive,
+    });
+  };
+  const openSettings = (): void => {
+    closeRecordingPrompt();
+    requestSettings("recording");
+  };
+
+  const iconFor = (kind: RecordingSource["kind"]) =>
+    kind === "camera" ? CameraIcon : kind === "window" ? AppWindowIcon : MonitorIcon;
+
+  const row = (item: RecordingSource) => {
+    const label = sourceLabel(item, t);
+    return (
+      <Radio.Root key={item.id} value={item.id} className="recording-source" title={item.label ? `${label} · ${item.label}` : label}>
+        <span className="recording-source-icon" aria-hidden="true">
+          <AppIcon icon={iconFor(item.kind)} size="body" />
+        </span>
+        <span className="recording-source-name">{label}</span>
+        {item.label && <span className="recording-source-detail">{item.label}</span>}
+      </Radio.Root>
+    );
+  };
+
+  const group = (kind: RecordingSource["kind"]) => {
+    const items = sources.filter((item) => item.kind === kind);
+    if (kind === "camera" && permissions && !permissions.camera && reply !== null) {
+      return (
+        <div className="recording-group">
+          <span className="recording-list-heading" aria-hidden="true">{t("recording.kind_cameras")}</span>
+          <div className="recording-inline-denied">
+            <AppIcon icon={AlertCircleIcon} size="caption" aria-hidden />
+            <span>{t("recording.camera_denied")}</span>
+          </div>
+        </div>
+      );
+    }
+    if (items.length === 0) return null;
+    return (
+      <div className="recording-group">
+        {kind !== "picker" && <span className="recording-list-heading" aria-hidden="true">{t(`recording.kind_${kind}s`)}</span>}
+        {items.map(row)}
+      </div>
+    );
+  };
+
+  const micOptions = [
+    ...(missingMic && activeMicId ? [{ value: activeMicId, label: t("recording.mic_unavailable"), disabled: true }] : []),
+    ...microphones.map((d, i) => ({
+      value: d.deviceId, label: d.label || t("recording.mic_number", { number: i + 1 }),
+    })),
+  ];
+
+  const previewEmpty = reply === null || !source || source.kind === "picker";
+  const showPicker = reply === null || sources.length > 0;
+
+  return (
+    <AppDialog
+      title={t("recording.title")}
+      onClose={closeRecordingPrompt}
+      panelClassName="new-project-panel recording-panel"
+    >
+      {reply?.kind === "error" && (
+        <p className="new-project-error">{t(`recording.failure_${reply.reason.replace(/-/g, "_")}`)}</p>
+      )}
+      {!showPicker && permissions && !permissions.camera && (
+        <div className="recording-inline-denied">
+          <AppIcon icon={AlertCircleIcon} size="caption" aria-hidden />
+          <span>{t("recording.camera_denied")}</span>
+        </div>
+      )}
+      {showPicker && (
+        <div className="recording-picker">
+          <RadioGroup
+            className="recording-list"
+            value={picked}
+            aria-label={t("recording.source")}
+            onValueChange={(next) => setPicked(next as string)}
+          >
+            {reply === null ? (
+              <div className="recording-list-loading">
+                <span className="recording-preview-loading is-inline" role="status" aria-label={t("recording.loading")} />
+                <span>{t("recording.loading")}</span>
+              </div>
+            ) : (
+              <>
+                {group("display")}
+                {group("picker")}
+                {group("camera")}
+                {group("window")}
+              </>
+            )}
+          </RadioGroup>
+          <div className={`recording-preview${previewEmpty ? " is-empty" : ""}`}>
+            {source?.kind === "picker" && (
+              <div className="recording-preview-empty">
+                <AppIcon icon={ScreenShareIcon} size="display" aria-hidden />
+                <span>{t("recording.system_picker")}</span>
+              </div>
+            )}
+            {source && source.kind !== "picker" && !starting && (
+              <SourcePreview key={source.id} sourceId={source.id} camera={source.kind === "camera"} gate={previewGate} />
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="recording-fields">
+        <div className="recording-audio-card">
+          <div className="recording-form-row is-top">
+            <span className="recording-form-label">
+              <AppIcon icon={micActive ? MicIcon : MicOffIcon} size="body" aria-hidden />
+              <span>{t("recording.microphone")}</span>
+            </span>
+            <div className="recording-form-field">
+              <div className="recording-mic-controls">
+                <AppSwitch
+                  checked={micEnabled && micPermitted}
+                  disabled={micSwitchDisabled}
+                  onCheckedChange={toggleMic}
+                  ariaLabel={t("recording.microphone")}
+                />
+                <AppSelect
+                  className="recording-mic-select"
+                  popupClassName="recording-mic-select-popup"
+                  ariaLabel={t("recording.microphone_device")}
+                  disabled={!micEnabled || !micPermitted || micOptions.length === 0}
+                  value={activeMicId}
+                  placeholder={permissions && !permissions.microphone ? t("recording.audio_off") : t("recording.mic_none")}
+                  onValueChange={setMicrophone}
+                  options={micOptions}
+                />
+              </div>
+              <div className="recording-mic-sub">
+                {permissions && !permissions.microphone ? (
+                  <span className="recording-field-hint">{t("recording.mic_denied")}</span>
+                ) : micActive && activeMicId && !starting ? (
+                  <MicrophoneLevel key={activeMicId} deviceId={activeMicId} />
+                ) : missingMic ? (
+                  <div className="recording-field-error">
+                    <AppIcon icon={AlertCircleIcon} size="caption" aria-hidden />
+                    <span>{t("recording.mic_unavailable")}</span>
+                  </div>
+                ) : (
+                  <div className="recording-meter-row" aria-hidden="true">
+                    <div className="recording-meter-track is-idle" />
+                    <span className="recording-meter-db">{t("recording.audio_off")}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="recording-form-row">
+            <span className="recording-form-label">
+              <AppIcon icon={systemAudioActive ? Volume2Icon : VolumeXIcon} size="body" aria-hidden />
+              <span>{t("recording.system_audio")}</span>
+            </span>
+            <div className="recording-system-control">
+              <AppSwitch
+                checked={systemAudioActive}
+                disabled={isCamera}
+                onCheckedChange={setSystemAudio}
+                ariaLabel={t("recording.system_audio")}
+              />
+              <span className="recording-field-hint">
+                {isCamera ? t("recording.system_audio_camera_hint") : t("recording.system_audio_hint")}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <label className="recording-form-row recording-name">
+          <span className="recording-form-label">{t("recording.name")}</span>
+          <AppInput
+            className="recording-name-input"
+            value={name}
+            placeholder={t("recording.name_placeholder")}
+            ariaLabel={t("recording.name")}
+            onValueChange={setName}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                start();
+              }
+            }}
+            spellCheck={false}
+            maxLength={120}
+          />
+        </label>
+      </div>
+
+      <div className="recording-meta-bar">
+        <span>
+          {t("recording.summary", {
+            size: t(`recording.size_${settings.size}`),
+            fps: settings.fps,
+            quality: t(`recording.quality_${settings.quality}`),
+          })}
+        </span>
+        {stopKey ? (
+          <span className="recording-meta-shortcut">
+            <span>{t("recording.stop_shortcut_label")}</span>
+            <kbd className="recording-kbd">{resolveAccelerator(stopKey)}</kbd>
+          </span>
+        ) : (
+          <span>{t("recording.stop_unavailable")}</span>
+        )}
+      </div>
+
+      <footer className="new-project-actions">
+        <Button variant="outline" size="lg" className="recording-settings-link" onClick={openSettings}>
+          <AppIcon icon={SettingsIcon} size="body" aria-hidden />
+          {t("recording.open_settings")}
+        </Button>
+        <Button size="lg" onClick={closeRecordingPrompt}>
+          {t("recording.cancel")}
+        </Button>
+        <Button variant="default" size="lg" disabled={!canStart || !!starting} onClick={start}>
+          {t("recording.start")}
+        </Button>
+      </footer>
+    </AppDialog>
+  );
+}

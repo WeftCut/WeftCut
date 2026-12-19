@@ -4,7 +4,7 @@ import { canScaleLayer, scalePrimaryLayer } from './scaleCommands';
 import { useCropEditingStore } from '../state/cropEditingStore';
 import { usePackJobStore } from '../pack/packJobStore';
 import { projectTrustLabelKey, useProjectTrust } from '../motifs/projectTrust';
-import { screenRecordingLabelKey, screenRecordingToggleEnabled } from '../screenRecording/screenRecordingStore';
+import { recordingLabelKey, recordingToggleEnabled } from '../recording/recordingStore';
 import {
   logEmit,
   updateLayerParamTracks,
@@ -406,7 +406,7 @@ export function buildAppCommands(
     openProject: () => openProjectAllowed(flags.busy),
     // Until the first read lands, which of its two actions it is is unknown.
     projectTrust: () => useProjectTrust.getState().summary !== null,
-    recordScreen: screenRecordingToggleEnabled,
+    record: recordingToggleEnabled,
     // The agent view has no export panel, so an export holds the way in but
     // never the way back.
     toggleAgentMode: () => !flags.exportLocked || useAgentActivity.getState().mode === "agent",
@@ -416,7 +416,7 @@ export function buildAppCommands(
   // notifies the registry when it changes.
   const menuLabelFor: Partial<Record<AppMenuCommandId, () => string>> = {
     projectTrust: projectTrustLabelKey,
-    recordScreen: screenRecordingLabelKey,
+    record: recordingLabelKey,
   };
 
   const menuCheckedFor: Partial<Record<AppMenuCommandId, () => boolean>> = {

@@ -70,7 +70,7 @@ import { builtinAssetDir } from './motif/builtinAssets.js'
 import { createSecondary, actOnSecondary, secondaryExists, hardenWindow, restoreGeometry, rememberGeometry, quitWithEditor } from './windows.js'
 import { QUIT_SAVE_CHOICES, quitSaveDialog, settleQuitSave } from './quitSave.js'
 import { registerScreenPick } from './screenPick.js'
-import { registerScreenRecording } from './screenRecording.js'
+import { registerRecording } from './recording.js'
 import type { SecondaryWinOpts } from './windowConfig.js'
 import { taskbarProgressArgs } from './taskbarProgress.js'
 import { shouldClearApplicationMenu } from './inputPolicy.js'
@@ -1180,7 +1180,7 @@ void app.whenReady().then(async () => {
     change: (keys, write) => recordingShortcuts.change(keys, write),
     onChanged: keys => {
       broadcastEvent(BrowserWindow.getAllWindows(), 'keybindings:changed', keys)
-      emitToRenderer('screenRecording:shortcut', recordingShortcuts.confirmed())
+      emitToRenderer('recording:shortcut', recordingShortcuts.confirmed())
     },
     fs: atomicFs,
     path: path.join(app.getPath('userData'), 'keybindings.json'),
@@ -2419,7 +2419,7 @@ void app.whenReady().then(async () => {
     return img.toPNG()
   })
   registerScreenPick(() => layoutTheme)
-  registerScreenRecording({
+  registerRecording({
     shortcuts: recordingShortcuts,
     keybindings: keybindings.get,
     session: () => session.defaultSession,
@@ -2483,7 +2483,7 @@ void app.whenReady().then(async () => {
       if (MONITOR_ACTION_IDS.has(input.id)) emitToRenderer(event, input)
       return
     }
-    if (event === 'keybindings:changed' || event === 'screenRecording:shortcut' || event === 'menu:action') return
+    if (event === 'keybindings:changed' || event === 'recording:shortcut' || event === 'menu:action') return
     broadcastEvent(BrowserWindow.getAllWindows(), event, payload)
   })
 

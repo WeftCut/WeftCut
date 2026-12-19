@@ -34,8 +34,8 @@ session's frozen screenshot and reports ready/hover/finish; main validates the
 owning WebContents and main frame. Captures are never persisted.
 
 The editor's session answers display-capture requests itself
-(`main/screenRecording.ts`): a request gets a source only while main holds an
-armed screen recording, only from that window's top frame, only once, and only
+(`main/recording.ts`): a request gets a source only while main holds an
+armed recording, only from that window's top frame, only once, and only
 the source the user chose in the dialog. The dialog's preview is armed the
 same way, for one source of the list main last gave that window, once per
 pick. Every other request, from any frame at any time, gets nothing. The page names a source id; main looks the source
@@ -46,7 +46,7 @@ camera or microphone through Chromium. Main owns the temporary video and
 optional PCM files and places the finished MP4 in the project's `Media/`.
 
 The floating bar of a recording is its own sandboxed window with its own
-preload (`preload/screenRecordingControl.ts`), not the editor's `window.api`.
+preload (`preload/recordingControl.ts`), not the editor's `window.api`.
 It can read the recording's recorded time and source name and ask to pause,
 resume or stop; main answers only the current recording's bar, from its main
 frame, and passes a pause request on to the editor page, which decides. The window is an internal

@@ -5,7 +5,7 @@
 // existing users' app_settings.json keeps working after the move to TS.
 
 import { DEFAULT_PREVIEW_GRID, type PreviewGridSettings } from "./preview-grid";
-import { DEFAULT_SCREEN_RECORDING_SETTINGS, type ScreenRecordingSettings } from "./screenRecording";
+import { DEFAULT_RECORDING_SETTINGS, type RecordingSettings } from "./recording";
 import type { PausePreset, PausePresetChange } from "./pause-presets";
 import { DEFAULT_LAYOUT_THEME, type LayoutTheme } from './layout-theme';
 import { DEFAULT_RESOURCE_POLICY, resolveResourcePolicy } from './resource-policy';
@@ -88,8 +88,8 @@ export interface AppSettings {
   preview_snap_strength_px: number;
   /// The preview's alignment grid. See `shared/preview-grid.ts`.
   preview_grid: PreviewGridSettings;
-  /// How a screen recording is made (ADR 0194); the source is picked per recording.
-  screen_recording: ScreenRecordingSettings;
+  /// How a recording is made (ADR 0194); the source is picked per recording.
+  recording: RecordingSettings;
   /// When true, the frames Motif layers use on the timeline are baked to disk
   /// in the background (L2), including ones nothing has played yet. Frames a
   /// preview or export captures are stored either way. Default false. See
@@ -203,7 +203,7 @@ export interface AppSettingsPatch {
   preview_snap_enabled?: boolean;
   preview_snap_strength_px?: number;
   preview_grid?: Partial<PreviewGridSettings>;
-  screen_recording?: Partial<ScreenRecordingSettings>;
+  recording?: Partial<RecordingSettings>;
   prebake_motifs?: boolean;
   preview_effects_enabled?: boolean;
   decode_engine?: "auto" | "ffmpeg" | "webcodecs";
@@ -251,7 +251,7 @@ export const APP_SETTINGS_DEFAULTS: AppSettings = {
   preview_snap_enabled: true,
   preview_snap_strength_px: 12,
   preview_grid: DEFAULT_PREVIEW_GRID,
-  screen_recording: DEFAULT_SCREEN_RECORDING_SETTINGS,
+  recording: DEFAULT_RECORDING_SETTINGS,
   prebake_motifs: false,
   preview_effects_enabled: true,
   decode_engine: "auto",
