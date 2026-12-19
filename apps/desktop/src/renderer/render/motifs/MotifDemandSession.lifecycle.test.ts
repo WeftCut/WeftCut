@@ -127,7 +127,7 @@ it.each(['first open', 'remount'])('keeps the export capture through Preview %s 
     }));
     const { lease } = acquireMotifFrame({
       cacheKey: 'export-frame', motifId: 'countdown', contentHash: 'content', fpsNum: 30, fpsDen: 1,
-      contentFrame: 0, contentDurationFrames: 30, contentDurationUs: 1_000_000, srcInUs: 0,
+      contentFrame: 0, contentDurationFrames: 30, contentDurationUs: 1_000_000, durationS: 1, srcInUs: 0,
       renderW: 4, renderH: 4, canonicalProps: { seconds: 1 }, tSec: 0, overlayActive: false,
     }, { purpose: 'export', finalizationToken: 'export-plan', scaleDiv: 1, priority: 'current', signal: abort.signal });
     void lease.catch(() => {});

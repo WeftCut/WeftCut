@@ -275,8 +275,9 @@ export const MOTIF_RUNTIME_SOURCE: string = String.raw`
   window.__motifSetup = async function (props, meta) {
     if (!def) throw new Error("motif: no motif.define() called");
     var fonts = (meta && meta.fonts) || [];
-    // Other faces behind the same props draw another picture: set up again.
-    var propsKey = JSON.stringify(props) + JSON.stringify(fonts);
+    // Other faces or another duration behind the same props draw another
+    // picture: set up again (setup sees ctx.duration too).
+    var propsKey = JSON.stringify(props) + JSON.stringify(fonts) + String(meta && meta.duration);
     if (didSetup && propsKey === lastPropsKey) return true;
     // A frame whose color-scheme differs from its document's gets an opaque
     // backdrop, which would cover a transparent Motif.

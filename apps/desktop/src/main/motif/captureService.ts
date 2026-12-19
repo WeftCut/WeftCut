@@ -6,6 +6,7 @@ import type { MotifCacheAddress, MotifCaptureControl, MotifCaptureReply, MotifCa
 import { MotifError, motifErrorCode } from '../../shared/motifs/errors'
 import { isMotifFrameAddress } from './frameAddress'
 import { isMotifFontFaces } from '../../shared/motifs/fontProps'
+import { isDurationS } from '../../shared/motifs/limits'
 import { MotifGateRefusal } from './resolver'
 import { MotifFrameWriteQueue, type FrameRead } from './frameWriteQueue'
 import { failsTexturePath, MotifFrameJobs, type FrameJobHandle, type FrameJobSession, type PersistSubscriber } from './frameJobs'
@@ -39,6 +40,10 @@ export function parseMotifCaptureRequest(value: unknown): MotifCaptureRequest {
     || typeof r.tSec !== 'number' || !Number.isFinite(r.tSec)
     || !Number.isSafeInteger(r.width) || (r.width as number) < 1 || !Number.isSafeInteger(r.height) || (r.height as number) < 1
     || !optional(r.fpsNum, v => typeof v === 'number') || !optional(r.fpsDen, v => typeof v === 'number')
+    // A stored frame's picture depends on the duration its key was made with,
+    // so a request for one must say it: without it, a Motif filling its layer
+    // would be captured on its default duration and stored as if it were not.
+    || !optional(r.durationS, isDurationS) || (address !== undefined && r.durationS === undefined)
     || !optional(address, () => isMotifFrameAddress(address!.hash, address!.frame))
     || !optional(r.store, v => v === 'keep' || v === 'offer') || !optional(r.afterMiss, v => typeof v === 'boolean')
     || !optional(r.finalizationToken, v => typeof v === 'string') || !optional(r.fonts, isMotifFontFaces)) throw new Error('Invalid Motif capture request')
@@ -47,6 +52,7 @@ export function parseMotifCaptureRequest(value: unknown): MotifCaptureRequest {
     motifId: r.motifId, tSec: r.tSec, propsJson: r.propsJson, width: r.width as number, height: r.height as number, contentHash: r.contentHash,
     ...(r.fpsNum !== undefined ? { fpsNum: r.fpsNum as number } : {}),
     ...(r.fpsDen !== undefined ? { fpsDen: r.fpsDen as number } : {}),
+    ...(r.durationS !== undefined ? { durationS: r.durationS as number } : {}),
     ...(address ? { address: { hash: address.hash, frame: address.frame } } : {}),
     ...(r.store !== undefined ? { store: r.store as 'keep' | 'offer' } : {}),
     ...(r.afterMiss !== undefined ? { afterMiss: r.afterMiss as boolean } : {}),

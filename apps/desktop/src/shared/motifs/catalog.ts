@@ -560,10 +560,13 @@ export function validateManifest(m: Manifest): void {
 }
 
 /**
- * Capture content duration in SECONDS:
- * content_duration_s → max_duration_prop live value → max_duration_s → default_duration_s.
+ * Capture content duration in SECONDS, the page's `ctx.duration`:
+ * content_duration_s → max_duration_prop live value → max_duration_s → the
+ * layer's length (`layerDurationS`) → default_duration_s. A Motif declaring
+ * none of the first three fills its layer; only a capture with no layer
+ * (covers, MCP previews) falls through to its default.
  */
-export function motifCtxDurationS(manifest: Manifest, props: Record<string, unknown>): number {
+export function motifCtxDurationS(manifest: Manifest, props: Record<string, unknown>, layerDurationS?: number): number {
   const cds = manifest.content_duration_s;
   if (typeof cds === "number" && Number.isFinite(cds) && cds > 0) return cds;
   const propName = manifest.max_duration_prop;
@@ -572,7 +575,7 @@ export function motifCtxDurationS(manifest: Manifest, props: Record<string, unkn
     if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw;
   }
   if (typeof manifest.max_duration_s === "number" && manifest.max_duration_s > 0) return manifest.max_duration_s;
-  return manifest.default_duration_s;
+  return layerDurationS ?? manifest.default_duration_s;
 }
 
 /** Motif manifests by id, as a reader of layers' `motif_id` looks them up. */

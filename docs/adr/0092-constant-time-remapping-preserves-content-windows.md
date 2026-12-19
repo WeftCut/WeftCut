@@ -30,6 +30,8 @@ playback.
   remainders kept, out-of-span keys included). Child compositions are
   untouched; neighbours do not move; transitions keep duration and provenance.
   Trim keeps the rate; split keeps the mapping and re-bases the right side.
+  *A Motif that declares no duration ignores its window and rate: it fills
+  its layer (ADR 0200).*
 - **Exact arithmetic in one place**: rational i128 in the Rust eval leaf,
   shared with TypeScript through wasm. Nested composition clocks compose
   rational maps and quantize only at the final decoder/frame/sample boundary.

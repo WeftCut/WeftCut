@@ -24,7 +24,7 @@ const live = (): MotifCaptureReply => ({ kind: 'pixels', bitmap: bitmap(), persi
 function desc(cacheKey: string, frame = 0): MotifFrameDescriptor {
   return {
     cacheKey, motifId: 'long', contentHash: '', fpsNum: 60, fpsDen: 1, contentFrame: frame,
-    contentDurationFrames: 1_000, contentDurationUs: 16_666_667, srcInUs: 0, renderW: 1, renderH: 1,
+    contentDurationFrames: 1_000, contentDurationUs: 16_666_667, durationS: 1_000 / 60, srcInUs: 0, renderW: 1, renderH: 1,
     canonicalProps: {}, tSec: frame / 60, overlayActive: false,
   };
 }

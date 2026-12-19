@@ -18,7 +18,7 @@ function frameBytes(width = 2, height = 2) {
 }
 const content = (key: string, width = 2): MotifBakeContent => ({ cacheKey: key, hash: hashCacheKey(key), contentFrames: 1,
   ranges: [{ start: 0, end: 1 }],
-  capture: { motifId: key, contentHash: key, propsJson: '{}', width, height: 2, fpsNum: 30, fpsDen: 1 } });
+  capture: { motifId: key, contentHash: key, propsJson: '{}', width, height: 2, fpsNum: 30, fpsDen: 1, durationS: 1 } });
 const plan = (contents: MotifBakeContent[], generation = 1): MotifBakePlan => ({ generation, contents, live: contents, collect: true });
 async function until(condition: () => boolean) {
   for (let i = 0; i < 500; i++) { if (condition()) return; await new Promise(resolve => setTimeout(resolve, 5)); }
