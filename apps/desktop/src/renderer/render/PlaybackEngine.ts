@@ -44,7 +44,7 @@ export class PlaybackEngine {
       },
     });
     this.cleanups.push(this.audio.onStateChange((state) => {
-      this.viewer?.seek();
+      this.viewer?.seek(state.requestedPlaying);
       this.compositor.setMasterPlayState(state.phase === "playing");
       if (state.requestedPlaying) {
         this.scrubCoalescer.cancel();

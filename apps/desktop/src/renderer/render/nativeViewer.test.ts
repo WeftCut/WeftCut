@@ -60,6 +60,7 @@ it('keeps the paused picture through play start until the new epoch picture is p
   viewer.tick(0)
   expect(viewer.positionUs()).toBe(0)
   playback.playing = true
+  viewer.seek(true)
   viewer.tick(0)
   expect(viewer.positionUs()).toBe(0)
   const playing = picture(0)
