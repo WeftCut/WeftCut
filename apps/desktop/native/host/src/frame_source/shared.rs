@@ -162,22 +162,15 @@ impl Cursor {
     /// decoded frontier and the target, so a seek would land at or behind the
     /// frontier.
     fn seek(&self, selected: i64, next: Option<i64>, target: i64, vetoed: bool) -> bool {
-        if target < selected {
-            return true;
-        }
-        let Some(frontier) = next else {
-            return false;
-        };
-        if vetoed {
-            return false;
-        }
-        let gap = target.saturating_sub(frontier);
-        gap > resync_threshold_us(self.interval)
-            || (gap > MIN_RESYNC_US
-                && self
-                    .recent_keys
-                    .iter()
-                    .any(|&pts| pts > frontier && pts <= target))
+        super::shared_source_seeks(
+            selected,
+            next,
+            target,
+            vetoed,
+            resync_threshold_us(self.interval),
+            MIN_RESYNC_US,
+            self.recent_keys.iter().copied(),
+        )
     }
 }
 
@@ -199,8 +192,8 @@ impl SharedFrameSource {
         if cancelled() {
             return Ok(None);
         }
-        // After an interrupted walk the held surface and frontier may have
-        // advanced independently. Only a complete selection restores the cursor.
+        // The held frame is the selection after an interrupted walk; upload it
+        // with its PTS when a later request completes the selection.
         let previous = self.pts.take();
         let frontier = self.next.as_ref().map(|frame| frame.pts_us);
         let vetoed = frontier.is_some_and(|pts| self.stream.no_key_ahead(pts, us));
@@ -214,11 +207,14 @@ impl SharedFrameSource {
             }
             self.next = self.stream.next_frame()?;
         }
+        let mut selected = if reset { None } else { previous };
         while self.next.as_ref().is_some_and(|f| f.pts_us <= us) {
             if cancelled() {
+                self.pts = selected;
                 return Ok(None);
             }
             let frame = self.next.take().unwrap();
+            selected = Some(frame.pts_us);
             if frame.key {
                 self.cursor.key(frame.pts_us);
             }
@@ -231,8 +227,8 @@ impl SharedFrameSource {
             self.stream.release_held();
             upload?;
             self.pts = Some(pts);
-        } else if !reset {
-            self.pts = previous;
+        } else {
+            self.pts = selected;
         }
         self.pts
             .map(|pts_us| {

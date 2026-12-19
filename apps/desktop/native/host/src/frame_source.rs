@@ -106,24 +106,21 @@ impl CopyDecoder {
             self.selected = None;
             self.next = self.stream.seek_at_or_before(us, cancelled)?;
         }
-        let mut latest = None;
         while self.next.as_ref().is_some_and(|f| f.pts_us <= us) {
-            // Cancellation during the walk must invalidate the old selection.
-            self.selected = None;
             if cancelled() {
                 return Ok(None);
             }
-            latest = self.next.take();
-            self.next = self.stream.next_frame()?;
-        }
-        if cancelled() {
-            return Ok(None);
-        }
-        if let Some(frame) = latest {
+            // Each frame taken becomes the selection at once, so an
+            // interrupted walk leaves the decoder where it stopped.
+            let frame = self.next.take().unwrap();
             self.selected = Some(SelectedPlanes {
                 pts_us: frame.pts_us,
                 planes: Arc::new(frame.data),
             });
+            self.next = self.stream.next_frame()?;
+        }
+        if cancelled() {
+            return Ok(None);
         }
         let frame = self
             .selected
@@ -147,6 +144,30 @@ fn copy_decoder_seeks(selected: Option<i64>, next: Option<i64>, target: i64, vet
     })
 }
 
+#[cfg(any(windows, test))]
+fn shared_source_seeks(
+    selected: i64,
+    next: Option<i64>,
+    target: i64,
+    vetoed: bool,
+    resync_threshold: i64,
+    min_resync: i64,
+    mut recent_keys: impl Iterator<Item = i64>,
+) -> bool {
+    if target < selected {
+        return true;
+    }
+    let Some(frontier) = next else {
+        return false;
+    };
+    if vetoed {
+        return false;
+    }
+    let gap = target.saturating_sub(frontier);
+    gap > resync_threshold
+        || (gap > min_resync && recent_keys.any(|pts| pts > frontier && pts <= target))
+}
+
 impl FrameSource for CopyDecoder {
     fn frame_at_or_before(
         &mut self,
@@ -165,7 +186,7 @@ pub use shared::SharedFrameSourceFactory;
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_decoder_seeks, CopyDecoder};
+    use super::{copy_decoder_seeks, shared_source_seeks, CopyDecoder};
     use std::path::PathBuf;
     use weftcut_color::{Matrix, Primaries};
     use weftcut_media::gop::SEEK_FORWARD_THRESHOLD_US;
@@ -191,6 +212,28 @@ mod tests {
         // A veto is about forward jumps: a backward target and a first request seek.
         assert!(copy_decoder_seeks(Some(frontier), Some(frontier), 0, true));
         assert!(copy_decoder_seeks(None, None, far, true));
+    }
+
+    #[test]
+    fn shared_source_keeps_walking_forward_from_an_interrupted_selection() {
+        assert!(!shared_source_seeks(
+            20,
+            Some(40),
+            25,
+            false,
+            i64::MAX,
+            0,
+            [].into_iter(),
+        ));
+        assert!(shared_source_seeks(
+            20,
+            Some(40),
+            19,
+            false,
+            i64::MAX,
+            0,
+            [].into_iter(),
+        ));
     }
 
     #[test]
@@ -221,5 +264,81 @@ mod tests {
                 .last();
             assert_eq!(Some(shown.pts_us), expected, "target {target}");
         }
+    }
+
+    #[test]
+    fn copy_decoder_resumes_each_interrupted_walk_at_its_selected_frame() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/media/tiny.mp4");
+        let source = Source {
+            path: PathBuf::from(path),
+            version: None,
+            width: 320,
+            height: 240,
+            matrix: Matrix::Bt709,
+            primaries: Primaries::Bt709,
+            full_range: false,
+        };
+        let mut reference = SwVideoStream::open(path).unwrap();
+        let mut frames = Vec::new();
+        while let Some(frame) = reference.next_frame().unwrap() {
+            frames.push(frame.pts_us);
+        }
+        let expected = |target| {
+            frames
+                .iter()
+                .copied()
+                .take_while(|&pts| pts <= target)
+                .last()
+        };
+        let target = 400_000;
+        let mut probe = CopyDecoder::open(&source, DecodeAccel::Software).unwrap();
+        probe.advance(100_000, &|| false).unwrap().unwrap();
+        let checks = std::cell::Cell::new(0);
+        let never = || {
+            checks.set(checks.get() + 1);
+            false
+        };
+        probe.advance(target, &never).unwrap().unwrap();
+        let check_count = checks.get();
+
+        for interrupt_at in 1..=check_count {
+            let mut decoder = CopyDecoder::open(&source, DecodeAccel::Software).unwrap();
+            decoder.advance(100_000, &|| false).unwrap().unwrap();
+            let checks = std::cell::Cell::new(0);
+            let interrupt = || {
+                checks.set(checks.get() + 1);
+                checks.get() >= interrupt_at
+            };
+            assert!(decoder.advance(target, &interrupt).unwrap().is_none());
+            assert!(
+                decoder.selected.is_some(),
+                "the interrupted walk retains its selected frame at check {interrupt_at}"
+            );
+            let same = decoder.advance(target, &|| false).unwrap().unwrap();
+            assert_eq!(Some(same.pts_us), expected(target), "check {interrupt_at}");
+            let later_target = 800_000;
+            let later = decoder.advance(later_target, &|| false).unwrap().unwrap();
+            assert_eq!(
+                Some(later.pts_us),
+                expected(later_target),
+                "later target after check {interrupt_at}"
+            );
+        }
+    }
+
+    #[test]
+    fn copy_decoder_does_not_seek_forward_from_an_interrupted_selection() {
+        assert!(!copy_decoder_seeks(
+            Some(400_000),
+            Some(416_667),
+            450_000,
+            false,
+        ));
+        assert!(copy_decoder_seeks(
+            Some(400_000),
+            Some(416_667),
+            399_999,
+            false,
+        ));
     }
 }
