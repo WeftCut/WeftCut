@@ -282,8 +282,10 @@ test('Motif and video export reduces in-flight frames to fit the 2304 MiB memory
       })
     })
     const output = path.join(tmpDir('weftcut-motif-budget-out-'), 'out.mp4')
-    const result = await driveExport(page, { motifId: 'text-fx', outputAbsPath: output, durationUs: 2_000_000,
-      settings: { encoderEngine: 'native', audio: { include: false } } }, { hook: 'exportMotifClip' })
+    // A frame-sized Motif: its capture buffers are what push the full plan
+    // past the target.
+    const result = await driveExport(page, { motifId: 'clipping-paper', outputAbsPath: output, durationUs: 2_000_000,
+      props: { duration_s: 2 }, settings: { encoderEngine: 'native', audio: { include: false } } }, { hook: 'exportMotifClip' })
     expect(result.done.ok, result.done.error).toBe(true)
     const perf = await page.evaluate(() => (window as any).__weftcutExportPerf)
     await testInfo.attach('export-performance', { body: JSON.stringify(perf), contentType: 'application/json' })

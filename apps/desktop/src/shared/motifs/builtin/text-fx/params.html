@@ -141,7 +141,7 @@
     color: var(--muted-foreground, #9ca3af);
   }
 
-  textarea, select {
+  textarea, input[type="text"] {
     width: 100%;
     box-sizing: border-box;
     padding: 3px 6px;
@@ -253,9 +253,9 @@
         <label class="lbl" for="f-text" data-t="p.text"></label>
         <textarea id="f-text" rows="2" spellcheck="false"></textarea>
       </div>
-      <div class="row" data-row="font">
+      <div class="row" data-row="font_text">
         <label class="lbl" for="f-font" data-t="p.font"></label>
-        <select id="f-font"></select>
+        <input type="text" id="f-font" spellcheck="false" autocomplete="off" placeholder="Inter">
       </div>
       <div class="row" data-row="font_size">
         <label class="lbl" for="f-font_size" data-t="p.font_size"></label>
@@ -416,7 +416,6 @@
       "loop.once": "Once", "loop.loop": "Loop", "loop.pingpong": "Ping-pong",
       "h.left": "Left", "h.center": "Center", "h.right": "Right",
       "v.top": "Top", "v.middle": "Middle", "v.bottom": "Bottom",
-      "font.sans-latin": "Sans (Latin)",
       "preset.ivory": "Ivory", "preset.ember": "Ember", "preset.mint": "Mint",
       "unit.px": " px", "unit.cps": " ch/s"
     },
@@ -434,7 +433,6 @@
       "loop.once": "一次", "loop.loop": "循环", "loop.pingpong": "往返",
       "h.left": "左", "h.center": "居中", "h.right": "右",
       "v.top": "上", "v.middle": "中", "v.bottom": "下",
-      "font.sans-latin": "无衬线（拉丁）",
       "preset.ivory": "象牙", "preset.ember": "余烬", "preset.mint": "薄荷",
       "unit.px": " px", "unit.cps": " 字/秒"
     }
@@ -443,10 +441,6 @@
   function t(key) {
     var table = STRINGS[lang] || STRINGS.en;
     return table[key] || STRINGS.en[key] || key;
-  }
-  function tOr(key, fallback) {
-    var table = STRINGS[lang] || STRINGS.en;
-    return table[key] || STRINGS.en[key] || fallback;
   }
 
   var $ = function (sel) { return document.querySelector(sel); };
@@ -519,7 +513,7 @@
 
   function paintAll() {
     if (!held(textEl)) textEl.value = str("text", "");
-    if (!held(fontEl)) fontEl.value = str("font", "");
+    if (!held(fontEl)) fontEl.value = firstFamily(str("font_text", ""));
     paintRange("font_size", $("#f-font_size"), $("#o-font_size"), "unit.px");
     paintRange("type_speed", $("#f-type_speed"), $("#o-type_speed"), "unit.cps");
     paintRange("outline_width", $("#f-outline_width"), $("#o-outline_width"), "unit.px");
@@ -568,8 +562,22 @@
   textEl.addEventListener("input", function () { preview({ text: textEl.value }); });
   textEl.addEventListener("change", function () { commitLocal({ text: textEl.value }); });
 
-  // Enums have no mid-gesture: a pick is the whole gesture, so it commits.
-  fontEl.addEventListener("change", function () { commitLocal({ font: fontEl.value }); });
+  // The font slot holds a CSS family list; the field edits its first family
+  // and an empty field restores the manifest's default. A sandboxed page
+  // cannot list the machine's fonts, so the family is typed, not picked.
+  fontEl.addEventListener("change", function () { commitLocal({ font_text: stackOf(fontEl.value) }); });
+  function firstFamily(css) {
+    var m = /^\s*(?:'([^']*)'|"([^"]*)"|([^,]*))/.exec(css);
+    return ((m && (m[1] || m[2] || m[3])) || "").trim();
+  }
+  function stackOf(name) {
+    var family = name.replace(/['"\\]/g, "").trim();
+    if (!family) {
+      var spec = specOf("font_text");
+      return spec && typeof spec.default === "string" ? spec.default : "";
+    }
+    return "'" + family + "', sans-serif";
+  }
 
   function wireSegment(key) {
     $('.seg[data-prop="' + key + '"]').addEventListener("click", function (ev) {
@@ -657,20 +665,6 @@
 
     var textSpec = specOf("text");
     if (textSpec && typeof textSpec.max_length === "number") textEl.maxLength = textSpec.max_length;
-
-    // The typeface list is BUILT from the schema — a motif that grows a font
-    // gets the new option for free. The enums above are hand-authored instead,
-    // because their order and their labels are editorial choices.
-    var fontSpec = specOf("font");
-    var options = fontSpec && fontSpec.type === "enum" ? fontSpec.options : [];
-    fontEl.textContent = "";
-    for (var i = 0; i < options.length; i++) {
-      var opt = document.createElement("option");
-      opt.value = options[i];
-      // An option this page has no string for still renders — as its raw id.
-      opt.textContent = tOr("font." + options[i], options[i]);
-      fontEl.appendChild(opt);
-    }
   }
 
   // ── Inbound ──────────────────────────────────────────────────────────────
