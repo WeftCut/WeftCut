@@ -1486,7 +1486,7 @@ capture. Linux has no such exclusion, so the bar and its setting do not exist
 there; the work pill pauses and stops a recording, the shortcut and the
 command stop it.
 
-The result is `Media/<name>.mp4`, or `Media/Screen Recording <date> <time>.mp4`
+The result is `Media/<name>.mp4`, or `Media/Recording <date> <time>.mp4`
 without a name. It contains H.264 at the chosen frame rate and, when enabled,
 48 kHz AAC audio. It is imported like any file. No clip is added. The
 status log row names it and carries the encoder kind and the repeated,
