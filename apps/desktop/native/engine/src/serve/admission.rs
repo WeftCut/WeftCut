@@ -7,8 +7,6 @@ use std::collections::BTreeSet;
 use weftcut_playback::Request;
 use weftcut_video::{Snapshot, RGBA8_BYTES};
 
-const LOOKAHEAD_US: i64 = 250_000;
-
 #[derive(Default)]
 pub(super) struct Admission {
     held: BTreeSet<usize>,
@@ -51,6 +49,7 @@ impl Admission {
         governor: &mut impl Governor,
         gpu: &mut Renderer<'_>,
         request: &Request<Snapshot>,
+        lookahead_us: i64,
     ) -> Result<()> {
         let at = request.position_us;
         let active: BTreeSet<_> = request
@@ -83,7 +82,7 @@ impl Admission {
             .filter(|slot| {
                 self.held.contains(slot)
                     && !clips.iter().any(|c| {
-                        c.slot == *slot && (1..=LOOKAHEAD_US).contains(&(c.interval.start - at))
+                        c.slot == *slot && (1..=lookahead_us).contains(&(c.interval.start - at))
                     })
             })
             .collect();
@@ -108,11 +107,12 @@ impl Admission {
         gpu: &Renderer<'_>,
         snapshot: &Snapshot,
         at: i64,
+        lookahead_us: i64,
     ) -> Result<()> {
         if self.prepared.is_some() {
             return Ok(());
         }
-        let Some(index) = gpu.upcoming(at, LOOKAHEAD_US) else {
+        let Some(index) = gpu.upcoming(at, lookahead_us) else {
             return Ok(());
         };
         if self.attempted == Some(index) {

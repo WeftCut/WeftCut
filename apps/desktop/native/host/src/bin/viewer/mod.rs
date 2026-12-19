@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 use weftcut_engine::serve::{
-    self, Clock, Event, EventSender, Governor, Plan, SessionEvent, SessionReports, Stage,
+    self, Clock, Event, EventSender, Governor, Plan, Policy, SessionEvent, SessionReports, Stage,
 };
 use weftcut_host::{configured_backend, PlanError};
 use weftcut_video::description::SceneDescription;
@@ -211,7 +211,7 @@ pub(super) fn run() -> Result<()> {
         size: None,
     }));
     let (permit_tx, permits) = mpsc::sync_channel(1);
-    let (events, clock, mut loop_value) = serve::new()?;
+    let (events, clock, mut loop_value) = serve::new(Policy::default())?;
     input(events, clock, grant.clone(), permit_tx);
     let mut governor = HostGovernor {
         permits,

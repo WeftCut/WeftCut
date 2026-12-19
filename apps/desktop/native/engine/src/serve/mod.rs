@@ -26,6 +26,26 @@ use crate::video::{Backend, Budget, OutputFormat, Picture, Renderer, WarmDevice}
 /// The error type shared by the loop and its host callbacks.
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+/// Timing choices owned by the host that runs the serve loop.
+#[derive(Clone, Copy, Debug)]
+pub struct Policy {
+    /// How long production may continue after an observation without a newer
+    /// one; depends on how often the host observes its clock.
+    pub observation_expiry_us: i64,
+    /// How early the loop prepares for a cut; depends on the host's decoder
+    /// open time.
+    pub cut_lookahead_us: i64,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            observation_expiry_us: 500_000,
+            cut_lookahead_us: 250_000,
+        }
+    }
+}
+
 /// What a scene needs before its renderer opens or is replaced.
 #[derive(Clone, Debug)]
 pub struct Plan {
@@ -185,6 +205,7 @@ pub struct Loop {
     commands: Receiver<Message>,
     latest: Arc<AtomicU64>,
     clock: Clock,
+    policy: Policy,
     #[cfg(windows)]
     timer: timer::Timer,
 }
@@ -197,7 +218,7 @@ struct Callbacks<'a, G, S, R> {
 }
 
 /// Starts no thread: the host runs the loop on a thread it chooses.
-pub fn new() -> Result<(EventSender, Clock, Loop)> {
+pub fn new(policy: Policy) -> Result<(EventSender, Clock, Loop)> {
     let (tx, commands) = mpsc::sync_channel(128);
     let clock = Clock {
         origin: Instant::now(),
@@ -218,6 +239,7 @@ pub fn new() -> Result<(EventSender, Clock, Loop)> {
         commands,
         latest,
         clock,
+        policy,
         #[cfg(windows)]
         timer,
     };
@@ -352,6 +374,7 @@ impl Loop {
                                     &gpu,
                                     &snapshot,
                                     frame.position_us(),
+                                    self.policy.cut_lookahead_us,
                                 )?
                             }
                             ready = None;
@@ -360,7 +383,12 @@ impl Loop {
                         match session.poll(now) {
                             Step::Render { frame, request } => {
                                 drop(ready);
-                                admission.foreground(callbacks.governor, &mut gpu, &request)?;
+                                admission.foreground(
+                                    callbacks.governor,
+                                    &mut gpu,
+                                    &request,
+                                    self.policy.cut_lookahead_us,
+                                )?;
                                 let latest = self.latest.clone();
                                 ready = match gpu.render(&request, move || {
                                     latest.load(Ordering::Acquire) != generation
@@ -473,15 +501,11 @@ impl Loop {
                     generation = version;
                     epoch = sample.epoch;
                     playing = sample.playing;
-                    let lead = if playing {
-                        incoming_lead.clamp(0, 50_000)
-                    } else {
-                        0
-                    };
+                    let lead = if playing { incoming_lead.max(0) } else { 0 };
                     session.set_lead_us(lead);
                     // A stalled or suspended display cannot let the prediction
                     // run arbitrarily far ahead of the last audio observation.
-                    expires = sample.observed_us + 500_000;
+                    expires = sample.observed_us + self.policy.observation_expiry_us;
                     anchored = true;
                     session.attach(sample.observed_us);
                     report_stats(&session, &mut reported_stats, callbacks.reports)?;
