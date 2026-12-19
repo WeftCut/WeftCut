@@ -125,6 +125,19 @@ describe("RecordingDialog", () => {
     });
   });
 
+  it("records no microphone once its switch is turned off, even with a device remembered", async () => {
+    render(<RecordingDialog />);
+    const micSwitch = await screen.findByRole("switch", { name: "Microphone" });
+    await waitFor(() => expect(micSwitch.getAttribute("aria-disabled")).not.toBe("true"));
+
+    fireEvent.click(micSwitch);
+    fireEvent.click(micSwitch);
+    fireEvent.click(screen.getByRole("button", { name: "Start Recording" }));
+
+    await waitFor(() => expect(mocks.beginRecording).toHaveBeenCalledOnce());
+    expect(mocks.beginRecording.mock.calls[0]![0]).not.toHaveProperty("microphoneId");
+  });
+
   it("keeps the system audio switch visible but disabled when a camera source is picked", async () => {
     render(<RecordingDialog />);
     const cameraRadio = await screen.findByRole("radio", { name: "FaceTime Camera" });
