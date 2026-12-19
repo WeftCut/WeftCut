@@ -846,16 +846,18 @@ A saved experimental workload recommendation with its provenance. Saving does
 not apply it. See [performance-settings.md](docs/performance-settings.md).
 _Avoid_: hardware capacity, optimal configuration, certification
 
-## Screen recording
+## Recording
 
-**Screen recording**:
-A video the app records from one display, window or camera, optionally with sound, and adds to the open
-project as media. It is ordinary media afterwards: nothing marks it as
-recorded. UI word: Record Screen / 屏幕录制; the settings pane is Recording /
-屏幕录制. See [ADR 0194](docs/adr/0194-a-screen-recording-is-constant-frame-rate-by-construction.md).
+**Recording**:
+Media the app records from one display, window or camera, optionally with
+microphone and system audio, and adds to the open project. It is ordinary media
+afterwards: nothing marks it as recorded. UI words: File menu Record… / 录制素材…,
+dialog Record / 录制, settings pane Recording / 录制. See
+[ADR 0194](docs/adr/0194-a-screen-recording-is-constant-frame-rate-by-construction.md).
 Pausing a recording (Pause recording / 暂停录制) stops its recorded time; it is
 not a **Pause** (停顿), which is a silence in speech.
-_Avoid_: capture, screen capture (capture is a Motif's frames being rendered)
+_Avoid_: capture, screen capture (capture is a Motif's frames being rendered);
+录屏, 屏幕录制 (except where the OS names its own permission); voiceover (TTS only); take
 
 ## Layout themes
 

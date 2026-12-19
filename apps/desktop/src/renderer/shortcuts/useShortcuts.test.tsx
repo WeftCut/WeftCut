@@ -598,10 +598,10 @@ describe("window routing", () => {
   });
 
   it("never installs a system shortcut in the DOM", () => {
-    const stopScreenRecording = vi.fn();
-    render(<Harness handlers={{ stopScreenRecording }} />);
+    const stopRecording = vi.fn();
+    render(<Harness handlers={{ stopRecording }} />);
     expect(dispatchBinding(document.body, "Mod+Alt+R").defaultPrevented).toBe(false);
-    expect(stopScreenRecording).not.toHaveBeenCalled();
+    expect(stopRecording).not.toHaveBeenCalled();
   });
 
   it("sends only playback and jump keys from the Performance Monitor", () => {

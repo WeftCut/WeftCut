@@ -21,7 +21,7 @@ test('keyboard settings allow disjoint contexts only and find every owner of a c
       await add(id, 'F3')
       await expect(row(id).locator('.keybindings-chip-label')).toHaveText('F3')
     }
-    for (const id of ['previewZoomOut', 'editCrop', 'createCheckpoint', 'stopScreenRecording']) {
+    for (const id of ['previewZoomOut', 'editCrop', 'createCheckpoint', 'stopRecording']) {
       await add(id, 'F3')
       await expect(row(id).locator('.kbd-capture-conflict')).toBeVisible()
       await page.keyboard.press('Escape')
@@ -276,11 +276,11 @@ test('the recording session acquires, replaces and releases system shortcuts', a
     const keys = ['Control+Shift+F7', 'Control+Shift+F8']
     const registered = () => app.evaluate(({ globalShortcut }, keys) =>
       keys.map(key => globalShortcut.isRegistered(key)), keys)
-    const bind = (key: string) => invokeCmd(page, 'keybindings_set', { action: 'stopScreenRecording', keys: [key] })
+    const bind = (key: string) => invokeCmd(page, 'keybindings_set', { action: 'stopRecording', keys: [key] })
     await bind(keys[0]!)
     expect(await registered()).toEqual([false, false])
     const id = await page.evaluate(() => crypto.randomUUID())
-    const reply = await page.evaluate(id => window.api.screenRecording.begin({
+    const reply = await page.evaluate(id => window.api.recording.begin({
       id, name: null, minimize: false, sourceId: null, control: null,
     }), id)
     try {
@@ -288,7 +288,7 @@ test('the recording session acquires, replaces and releases system shortcuts', a
       expect(await registered()).toEqual([true, false])
       await bind(keys[1]!)
       expect(await registered()).toEqual([false, true])
-    } finally { await page.evaluate(id => window.api.screenRecording.cancel(id), id) }
+    } finally { await page.evaluate(id => window.api.recording.cancel(id), id) }
     expect(await registered()).toEqual([false, false])
   } finally { await app.close() }
 })

@@ -33,7 +33,7 @@ import { LayoutThemeControl } from "./LayoutThemeControl";
 import { AgentSection } from "./AgentSection";
 import { PreviewSection } from "./PreviewSection";
 import { ACTION_DEFS } from "../shortcuts/defs";
-import { ScreenRecordingSection } from "./ScreenRecordingSection";
+import { RecordingSection } from "./RecordingSection";
 import { GridOpacitySection } from "./GridOpacitySection";
 import { PerformanceSection } from "./PerformanceSection";
 import { ModelSection } from "./ModelSection";
@@ -439,7 +439,7 @@ export function SettingsPanel({
             hidden={category !== "recording"}
             className="settings-pane"
           >
-            <ScreenRecordingSection onError={setError} stopKey={(keybindings.stopScreenRecording ?? ACTION_DEFS.stopScreenRecording.defaultKeys)[0]} />
+            <RecordingSection onError={setError} stopKey={(keybindings.stopRecording ?? ACTION_DEFS.stopRecording.defaultKeys)[0]} />
           </div>
 
           <div

@@ -148,7 +148,7 @@ describe('shortcut ownership', () => {
     const s = store({ '/import': JSON.stringify({ overrides: { togglePreviewSnap: ['F3'], toggleTailSnap: ['F3'] } }) })
     s.importFrom('/import')
     const original = s.get()
-    for (const id of ['previewZoomOut', 'selectAll', 'editCrop', 'save', 'stopScreenRecording']) {
+    for (const id of ['previewZoomOut', 'selectAll', 'editCrop', 'save', 'stopRecording']) {
       expect(() => s.set(id, ['F3'])).toThrow(/conflicts/)
       expect(s.get()).toEqual(original)
     }
@@ -160,8 +160,8 @@ describe('shortcut ownership', () => {
 
   it.each([
     { save: ['Mod+A'], selectAll: ['Mod+A'] },
-    { toggleLinkSelected: ['Mod+Alt+R'], stopScreenRecording: ['Mod+Alt+R'] },
-    { stopScreenRecording: ['R'] },
+    { toggleLinkSelected: ['Mod+Alt+R'], stopRecording: ['Mod+Alt+R'] },
+    { stopRecording: ['R'] },
     { save: ['F3', 'F3'] },
     { save: ['Ctrl+S', 'Control+s'] },
     { save: ['Mod+Backquote'], toggleLog: ['Mod+`'] },
@@ -191,7 +191,7 @@ describe('shortcut ownership', () => {
       '/import': JSON.stringify({ overrides: { save: ['Mod+0', 'Mod+A'], toggleLinkSelected: ['Mod+Alt+R'] } }),
     })
     s.set('undo', ['F3'])
-    const imported = { save: ['Mod+0', 'Mod+A'], toggleLinkSelected: ['Mod+Alt+R'], zoomTimelineFit: [], selectAll: [], stopScreenRecording: [] }
+    const imported = { save: ['Mod+0', 'Mod+A'], toggleLinkSelected: ['Mod+Alt+R'], zoomTimelineFit: [], selectAll: [], stopRecording: [] }
     expect(s.importFrom('/import')).toEqual(imported)
     expect(createKeybindingsStore({ fs, path: PATH, dir: DIR }).get()).toEqual(imported)
     s.set('redo', ['F5'])

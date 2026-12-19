@@ -16,7 +16,7 @@ export class RecordingShortcuts {
   constructor(private readonly registry: Registry) {}
 
   private keys(overrides: KeybindingsMap): string[] {
-    return (overrides.stopScreenRecording ?? ACTION_DEFS.stopScreenRecording.defaultKeys)
+    return (overrides.stopRecording ?? ACTION_DEFS.stopRecording.defaultKeys)
       .map(key => toElectronAccelerator(key, process.platform === 'darwin')).filter((key): key is string => key !== null)
   }
 

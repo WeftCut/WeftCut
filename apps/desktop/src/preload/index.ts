@@ -34,7 +34,7 @@ import type {
 } from '../shared/data-root'
 import type { MenuProjection } from '../shared/menu'
 import type { UpdateDownloadResult, UpdateRestartResult, UpdateResume, UpdateStatus } from '../shared/updates'
-import type { ScreenRecordingStopRequest } from '../shared/screenRecording'
+import type { RecordingStopRequest } from '../shared/recording'
 import type { DecodeWireMsg, ExportDecodeOpenInfo, PreviewDecodeOpenInfo } from '../shared/frameCarrier/wire'
 
 type Listener = (payload: unknown) => void
@@ -120,25 +120,25 @@ const api: WeftcutApi = {
       return () => ipcRenderer.removeListener('colorpick:hover', listener)
     },
   },
-  screenRecording: {
-    permissions: () => ipcRenderer.invoke('screenRecording:permissions'),
-    sources: () => ipcRenderer.invoke('screenRecording:sources'),
-    preview: sourceId => ipcRenderer.invoke('screenRecording:preview', sourceId),
-    begin: request => ipcRenderer.invoke('screenRecording:begin', request),
-    started: id => ipcRenderer.invoke('screenRecording:started', id),
-    append: (id, data, audio) => ipcRenderer.invoke('screenRecording:append', id, data, audio),
-    finish: id => ipcRenderer.invoke('screenRecording:finish', id),
-    cancel: id => ipcRenderer.invoke('screenRecording:cancel', id),
-    paused: (id, paused) => ipcRenderer.invoke('screenRecording:paused', id, paused),
+  recording: {
+    permissions: () => ipcRenderer.invoke('recording:permissions'),
+    sources: () => ipcRenderer.invoke('recording:sources'),
+    preview: sourceId => ipcRenderer.invoke('recording:preview', sourceId),
+    begin: request => ipcRenderer.invoke('recording:begin', request),
+    started: id => ipcRenderer.invoke('recording:started', id),
+    append: (id, data, audio) => ipcRenderer.invoke('recording:append', id, data, audio),
+    finish: id => ipcRenderer.invoke('recording:finish', id),
+    cancel: id => ipcRenderer.invoke('recording:cancel', id),
+    paused: (id, paused) => ipcRenderer.invoke('recording:paused', id, paused),
     onStopRequested: callback => {
-      const listener = (_e: Electron.IpcRendererEvent, id: string, by: ScreenRecordingStopRequest): void => callback(id, by)
-      ipcRenderer.on('screenRecording:stop-requested', listener)
-      return () => ipcRenderer.removeListener('screenRecording:stop-requested', listener)
+      const listener = (_e: Electron.IpcRendererEvent, id: string, by: RecordingStopRequest): void => callback(id, by)
+      ipcRenderer.on('recording:stop-requested', listener)
+      return () => ipcRenderer.removeListener('recording:stop-requested', listener)
     },
     onPauseRequested: callback => {
       const listener = (_e: Electron.IpcRendererEvent, id: string): void => callback(id)
-      ipcRenderer.on('screenRecording:pause-requested', listener)
-      return () => ipcRenderer.removeListener('screenRecording:pause-requested', listener)
+      ipcRenderer.on('recording:pause-requested', listener)
+      return () => ipcRenderer.removeListener('recording:pause-requested', listener)
     },
   },
   backend: {

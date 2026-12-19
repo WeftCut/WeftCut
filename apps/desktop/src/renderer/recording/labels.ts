@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import type { ScreenRecordingSource } from "../../shared/screenRecording";
+import type { RecordingSource } from "../../shared/recording";
 import { isMac, rendererOS } from "../platform";
 
 /**
@@ -28,9 +28,9 @@ export function stopShortcutLabel(accelerator: string, mac: boolean = isMac): st
  * display names ("Entire screen", "Screen 1") say nothing of which monitor is
  * which, and the same name read "Entire screen" for a desktop of several.
  */
-export function sourceLabel(source: ScreenRecordingSource, t: TFunction): string {
+export function sourceLabel(source: RecordingSource, t: TFunction): string {
   if (source.kind !== "display") return source.name;
-  if (source.allMonitors) return t("screen_recording.display_all_monitors");
-  if (source.monitor !== undefined) return t("screen_recording.display_monitor", { number: source.monitor });
+  if (source.allMonitors) return t("recording.display_all_monitors");
+  if (source.monitor !== undefined) return t("recording.display_monitor", { number: source.monitor });
   return source.name;
 }

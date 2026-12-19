@@ -1,0 +1,175 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import i18n from "../i18n";
+import type { RecordingSourcesReply } from "../../shared/recording";
+
+const mocks = vi.hoisted(() => ({
+  beginRecording: vi.fn(),
+  closeRecordingPrompt: vi.fn(),
+  discardRecording: vi.fn(),
+  permissions: vi.fn(),
+  sources: vi.fn<() => Promise<RecordingSourcesReply>>(),
+  enumerateDevices: vi.fn<() => Promise<Partial<MediaDeviceInfo>[]>>(),
+}));
+
+vi.mock("./SourcePreview", () => ({
+  SourcePreview: ({ sourceId, camera }: { sourceId: string; camera: boolean }) => (
+    <div data-testid="source-preview" data-source={sourceId} data-camera={String(camera)} />
+  ),
+}));
+
+vi.mock("./MicrophoneLevel", () => ({
+  MicrophoneLevel: ({ deviceId }: { deviceId: string }) => (
+    <div role="meter" aria-label={i18n.t("recording.mic_level")} data-device={deviceId} aria-valuemin={-60} aria-valuemax={0} aria-valuenow={-24} />
+  ),
+}));
+
+vi.mock("./recordingStore", async (importActual) => {
+  const actual = await importActual<typeof import("./recordingStore")>();
+  return {
+    ...actual,
+    beginRecording: mocks.beginRecording,
+    closeRecordingPrompt: mocks.closeRecordingPrompt,
+    discardRecording: mocks.discardRecording,
+  };
+});
+
+import { RecordingDialog } from "./RecordingDialog";
+import { useRecordingStore } from "./recordingStore";
+
+const devices = [
+  { deviceId: "cam-1", kind: "videoinput", label: "FaceTime Camera" },
+  { deviceId: "mic-1", kind: "audioinput", label: "Studio Mic" },
+  { deviceId: "mic-2", kind: "audioinput", label: "USB Headset" },
+] as const;
+
+beforeEach(async () => {
+  await i18n.changeLanguage("en-US");
+  mocks.beginRecording.mockReset();
+  mocks.closeRecordingPrompt.mockReset();
+  mocks.discardRecording.mockReset();
+  mocks.permissions.mockResolvedValue({ camera: true, microphone: true });
+  mocks.sources.mockResolvedValue({
+    kind: "sources",
+    sources: [
+      { id: "screen:1:0", kind: "display", name: "Screen 1", monitor: 1, label: "Main Display", current: true },
+      { id: "window:2:0", kind: "window", name: "Notes" },
+    ],
+  });
+  mocks.enumerateDevices.mockResolvedValue([...devices]);
+
+  Object.defineProperty(window, "api", {
+    configurable: true,
+    value: {
+      recording: {
+        permissions: mocks.permissions,
+        sources: mocks.sources,
+      },
+      on: vi.fn(() => () => {}),
+    },
+  });
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: {
+      enumerateDevices: mocks.enumerateDevices,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    },
+  });
+
+  act(() => useRecordingStore.setState({ phase: "choosing", clock: null, sourceName: null, stopShortcut: null }));
+});
+
+afterEach(() => {
+  cleanup();
+  act(() => useRecordingStore.setState({ phase: "idle", clock: null, sourceName: null, stopShortcut: null }));
+});
+
+describe("RecordingDialog", () => {
+  it("toggles microphone capture with a switch, mounts the level meter, and preserves the chosen device", async () => {
+    render(<RecordingDialog />);
+    const micSwitch = await screen.findByRole("switch", { name: "Microphone" });
+    const micSelect = screen.getByRole("combobox", { name: "Microphone device" }) as HTMLButtonElement;
+
+    // Both audio toggles start off; the device selector stays disabled until enabled.
+    await waitFor(() => expect(micSwitch.getAttribute("aria-disabled")).not.toBe("true"));
+    expect(micSwitch.hasAttribute("data-disabled")).toBe(false);
+    expect(micSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(micSelect.disabled).toBe(true);
+    expect(screen.queryByRole("meter")).toBeNull();
+
+    // Turning the switch on enables the selector and starts metering the default microphone.
+    fireEvent.click(micSwitch);
+    expect(micSwitch.getAttribute("aria-checked")).toBe("true");
+    expect(micSelect.disabled).toBe(false);
+    expect(screen.getByRole("meter").getAttribute("data-device")).toBe("mic-1");
+
+    // Turning the switch back off drops the meter without clearing the remembered device.
+    fireEvent.click(micSwitch);
+    expect(screen.queryByRole("meter")).toBeNull();
+    expect(micSelect.textContent).toContain("Studio Mic");
+
+    // Turning it on again and starting hands the chosen microphoneId and systemAudio to beginRecording.
+    fireEvent.click(micSwitch);
+    fireEvent.click(screen.getByRole("switch", { name: "System audio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start Recording" }));
+
+    await waitFor(() => expect(mocks.beginRecording).toHaveBeenCalledOnce());
+    expect(mocks.beginRecording).toHaveBeenCalledWith({
+      sourceId: "screen:1:0",
+      sourceName: "Monitor 1",
+      name: "",
+      microphoneId: "mic-1",
+      systemAudio: true,
+    });
+  });
+
+  it("keeps the system audio switch visible but disabled when a camera source is picked", async () => {
+    render(<RecordingDialog />);
+    const cameraRadio = await screen.findByRole("radio", { name: "FaceTime Camera" });
+    const systemSwitch = screen.getByRole("switch", { name: "System audio" });
+
+    // Turn system audio on while a display is selected, then switch to the camera.
+    fireEvent.click(systemSwitch);
+    expect(systemSwitch.getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(cameraRadio);
+    expect(systemSwitch.getAttribute("aria-disabled")).toBe("true");
+    expect(systemSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByText(i18n.t("recording.system_audio_camera_hint"))).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Start Recording" }));
+    await waitFor(() => expect(mocks.beginRecording).toHaveBeenCalledOnce());
+    expect(mocks.beginRecording).toHaveBeenCalledWith({
+      sourceId: null,
+      sourceName: "FaceTime Camera",
+      name: "",
+      cameraId: "cam-1",
+      systemAudio: false,
+    });
+  });
+
+  it("shows camera permission notice inline inside the source list when denied", async () => {
+    mocks.permissions.mockResolvedValue({ camera: false, microphone: true });
+    render(<RecordingDialog />);
+
+    const list = await screen.findByRole("radiogroup", { name: "Source" });
+    await waitFor(() => expect(list.textContent).toContain(i18n.t("recording.camera_denied")));
+    // Display recording remains available even when camera access is denied.
+    expect((screen.getByRole("button", { name: "Start Recording" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("omits the empty picker when no sources are available and avoids claiming no microphone when permission is denied", async () => {
+    mocks.permissions.mockResolvedValue({ camera: false, microphone: false });
+    mocks.sources.mockResolvedValue({ kind: "error", reason: "permission" });
+    mocks.enumerateDevices.mockResolvedValue([]);
+    render(<RecordingDialog />);
+
+    await screen.findByText(i18n.t("recording.failure_permission"));
+    expect(screen.queryByRole("radiogroup", { name: "Source" })).toBeNull();
+    expect(screen.getByText(i18n.t("recording.camera_denied"))).toBeTruthy();
+    const micSelect = screen.getByRole("combobox", { name: "Microphone device" });
+    expect(micSelect.textContent).not.toContain(i18n.t("recording.mic_none"));
+  });
+});

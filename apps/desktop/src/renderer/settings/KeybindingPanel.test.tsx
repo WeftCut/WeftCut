@@ -105,7 +105,7 @@ describe("KeybindingPanel", () => {
     fireEvent.click(container.querySelector('[data-scope-tab="system"]')!);
     expect(
       [...container.querySelectorAll<HTMLElement>("[data-action]")].map((el) => el.dataset.action),
-    ).toEqual(["stopScreenRecording"]);
+    ).toEqual(["stopRecording"]);
   });
 
   it("searches across all scopes when typing from a narrowed scope tab", () => {

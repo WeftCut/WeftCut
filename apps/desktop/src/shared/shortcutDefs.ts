@@ -35,7 +35,7 @@ export const SELF_CONTAINED_COMMAND_IDS = [
 export type ActionId =
   | (typeof APP_MENU_COMMAND_IDS)[number]
   | (typeof SELF_CONTAINED_COMMAND_IDS)[number]
-  | "stopScreenRecording"
+  | "stopRecording"
   | "zoomTimelineFit"
   | "save"
   | "saveAs"
@@ -406,7 +406,7 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   cyclePlaybackResolution: { defaultKeys: [], labelKey: "actions.playback_resolution_cycle" },
   previewZoomIn: { defaultKeys: [], labelKey: "actions.preview_zoom_in" },
   previewZoomOut: { defaultKeys: [], labelKey: "actions.preview_zoom_out" },
-  stopScreenRecording: { defaultKeys: ["Mod+Alt+R"], labelKey: "keybindings.stop_recording", system: true },
+  stopRecording: { defaultKeys: ["Mod+Alt+R"], labelKey: "keybindings.stop_recording", system: true },
 };
 
 export const ACTION_IDS = Object.keys(ACTION_DEFS) as ActionId[];

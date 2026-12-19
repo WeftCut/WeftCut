@@ -134,8 +134,8 @@ import {
   transcribeSelected,
 } from "./commands/speechCommands";
 import { VoiceoverDialog } from "./speech/VoiceoverDialog";
-import { ScreenRecordingDialog } from "./screenRecording/ScreenRecordingDialog";
-import { toggleScreenRecording } from "./screenRecording/screenRecordingStore";
+import { RecordingDialog } from "./recording/RecordingDialog";
+import { toggleRecording } from "./recording/recordingStore";
 import { PortabilityDialog } from "./portability/PortabilityDialog";
 import { PackDialog } from "./pack/PackDialog";
 import { ProjectTrustHost } from "./motifs/ProjectTrustDialog";
@@ -1040,7 +1040,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
         applyDefaultTransition: () =>
           applyTransitionAtPlayhead("Crossfade", undefined, settle),
         openVoiceoverDialog: openVoiceoverPrompt,
-        recordScreen: toggleScreenRecording,
+        record: toggleRecording,
         checkPortability: () => setPortabilityOpen(true),
         projectTrust: runProjectTrustCommand,
         packProject: () => setPackOpen(true),
@@ -1179,7 +1179,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
           becomes visible in and the settings deep-link, through the handler map
           above. */}
       <VoiceoverDialog />
-      <ScreenRecordingDialog />
+      <RecordingDialog />
       <TranscriptionInputDialog />
       {portabilityOpen && <PortabilityDialog onClose={() => setPortabilityOpen(false)} />}
       {/* The project trust dialog for every surface outside the Motifs panel:

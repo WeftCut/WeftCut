@@ -1,7 +1,7 @@
 // The recording's sound: places each input's packets on the video slot grid
 // by their timestamps, converts them to the recording's layout and rate, and
 // sums the inputs. ADR 0194.
-import { RECORDING_SAMPLE_RATE as RATE, type ScreenRecordingFps } from "../../shared/screenRecording";
+import { RECORDING_SAMPLE_RATE as RATE, type RecordingFps } from "../../shared/recording";
 import { RECORDING_AUDIO_MAX_LAG_MS } from "../../shared/tuning";
 import { Resampler } from "./recordingResampler";
 
@@ -89,7 +89,7 @@ export class RecordingAudio {
 
   constructor(
     private readonly channels: 1 | 2,
-    fps: ScreenRecordingFps,
+    fps: RecordingFps,
     startMs: number,
     inputs: number,
     private readonly emit: (pcm: Int16Array) => void,

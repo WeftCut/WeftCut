@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RECORDING_SAMPLE_RATE as RATE, SCREEN_RECORDING_FPS } from "../../shared/screenRecording";
+import { RECORDING_SAMPLE_RATE as RATE, RECORDING_FPS } from "../../shared/recording";
 import { RECORDING_AUDIO_MAX_LAG_MS } from "../../shared/tuning";
 import { RecordingAudio, toLayout, type AudioPacket } from "./recordingAudio";
 import { RecordingGrid } from "./recordingGrid";
@@ -13,7 +13,7 @@ const at = (timestampMs: number, frames: number, pcm: number, channels = 1, samp
 /// Slots the clock has claimed once a 10 ms packet stamped `ms` has arrived.
 const claimed = (ms: number, fps: number): number => Math.ceil((ms + 10) * fps / 1000);
 
-const record = (channels: 1 | 2, fps: (typeof SCREEN_RECORDING_FPS)[number], startMs: number, inputs = 1) => {
+const record = (channels: 1 | 2, fps: (typeof RECORDING_FPS)[number], startMs: number, inputs = 1) => {
   const output: number[] = [];
   const audio = new RecordingAudio(channels, fps, startMs, inputs, pcm => { for (const x of pcm) output.push(x); });
   return { output, audio };
@@ -25,7 +25,7 @@ const cut = (audio: RecordingAudio, slots: number): void => {
   audio.settle();
 };
 
-describe.each(SCREEN_RECORDING_FPS)("recording sound at %i fps", fps => {
+describe.each(RECORDING_FPS)("recording sound at %i fps", fps => {
   const slot = RATE / fps;
   const packet = RATE / 100;
 

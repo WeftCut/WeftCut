@@ -1,11 +1,11 @@
-// Screen recording closed loop on a real display capture: File → Record
-// Screen… → Start closes the prompt, the work pill pauses, resumes and stops
-// the recording, and a constant-frame-rate MP4 without the paused time lands
-// in the project's Media/ folder and in the media pool (ADR 0194).
+// Recording closed loop on a real display capture: File → Record… → Start
+// closes the prompt, the work pill pauses, resumes and stops the recording,
+// and a constant-frame-rate MP4 without the paused time lands in the project's
+// Media/ folder and in the media pool (ADR 0194).
 import { test, expect, type Page } from '@playwright/test'
 import { launchApp, newProject, invokeCmd, tmpDir } from './helpers/driver'
 import { METER_FLOOR_DB } from '../../src/renderer/panels/useMasterMeterDisplay'
-import { RECORDING_SAMPLE_RATE } from '../../src/shared/screenRecording'
+import { RECORDING_SAMPLE_RATE } from '../../src/shared/recording'
 import enUS from '../../src/renderer/i18n/locales/en-US'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
@@ -146,22 +146,22 @@ async function pauseAndStop(page: Page, paused: () => Promise<void>): Promise<vo
   const pill = page.getByTestId('status-bar-work')
   await expect(pill).toContainText(/\d+:0[1-9]/, { timeout: 20_000 })
   await pill.click()
-  const row = page.locator('[data-work="screen-recording"]')
+  const row = page.locator('[data-work="recording"]')
   await row.getByRole('button', { name: 'Pause recording' }).click()
-  await expect(pill.locator('.screen-recording-dot')).toHaveAttribute('data-state', 'paused')
+  await expect(pill.locator('.recording-dot')).toHaveAttribute('data-state', 'paused')
   await paused()
   const time = (await pill.innerText()).match(/\d+:\d+/)![0]
   await row.getByRole('button', { name: 'Resume recording' }).click()
   await expect(pill).not.toContainText(time)
   await row.getByRole('button', { name: 'Stop recording' }).click()
-  await expect(page.locator('.screen-recording-dot')).toBeHidden({ timeout: 30_000 })
+  await expect(page.locator('.recording-dot')).toBeHidden({ timeout: 30_000 })
 }
 
 /// Opens the prompt, picks the source and the microphone whose label matches, and starts.
 async function startTake(page: Page, source: 'camera' | 'display', microphone: RegExp | null): Promise<void> {
   await page.getByRole('menuitem', { name: 'File', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Record Screen…', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Record Screen' })
+  await page.getByRole('menuitem', { name: 'Record…', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Record' })
   const system = dialog.getByRole('switch', { name: 'System audio' })
   if (source === 'camera') {
     const device = await page.evaluate(async () => (await navigator.mediaDevices.enumerateDevices())
@@ -169,11 +169,11 @@ async function startTake(page: Page, source: 'camera' | 'display', microphone: R
     const camera = dialog.getByRole('radio', { name: device, exact: true })
     // Windows' privacy setting can deny camera access, as it does on CI runners;
     // the prompt then lists no camera and says so.
-    const denied = dialog.getByText(enUS.screen_recording.camera_denied)
+    const denied = dialog.getByText(enUS.recording.camera_denied)
     await expect(camera.or(denied)).toBeVisible({ timeout: 15_000 })
     test.skip(await denied.isVisible(), 'camera access is denied in the system settings')
     await camera.click()
-    await expect(system).toHaveCount(0)
+    await expect(system).toBeDisabled()
   } else {
     // The prompt picks a display first; the switch shows for it. Cameras can
     // still be joining the list, so no radio is clicked by position.
@@ -182,12 +182,15 @@ async function startTake(page: Page, source: 'camera' | 'display', microphone: R
   }
   await expect.poll(() => dialog.locator('video').evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 15_000 }).toBeGreaterThan(0)
   if (microphone) {
-    await dialog.getByRole('combobox', { name: 'Microphone' }).click()
+    await dialog.getByRole('switch', { name: 'Microphone' }).click()
+    await dialog.getByRole('combobox', { name: 'Microphone device' }).click()
     await page.getByRole('option', { name: microphone }).first().click()
-    await page.waitForFunction(() => {
-      const meter = document.querySelector<HTMLMeterElement>('.screen-recording-input meter')
-      return meter && meter.value > meter.min
-    }, undefined, { timeout: 10_000 })
+    await expect.poll(async () => {
+      const meter = dialog.getByRole('meter', { name: 'Microphone level' })
+      const now = Number(await meter.getAttribute('aria-valuenow'))
+      const min = Number(await meter.getAttribute('aria-valuemin'))
+      return now > min
+    }, { timeout: 10_000 }).toBe(true)
   }
   await dialog.getByRole('textbox', { name: 'Name' }).fill('take')
   await dialog.getByRole('button', { name: 'Start Recording' }).click()
@@ -344,21 +347,21 @@ test('a display recording lands in Media/ at exactly the chosen frame rate', asy
     'Wayland picks the source in a system dialog the test cannot answer')
   const { app, page } = await launchApp()
   try {
-    const parentFolder = tmpDir('weftcut-screen-recording-')
+    const parentFolder = tmpDir('weftcut-recording-')
     await newProject(page, { parentFolder, name: 'recording', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
     const logsBefore = new Set((await invokeCmd<any[]>(page, 'log_list')).map(e => e.id as string))
 
     // How it records is an app setting; what it records is asked each time.
-    await invokeCmd(page, 'app_settings_set', { patch: { screen_recording: { fps: 30, size: '720p' } } })
+    await invokeCmd(page, 'app_settings_set', { patch: { recording: { fps: 30, size: '720p' } } })
 
     await page.getByRole('menuitem', { name: 'File', exact: true }).click()
-    await page.getByRole('menuitem', { name: 'Record Screen…', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Record Screen' })
+    await page.getByRole('menuitem', { name: 'Record…', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Record' })
     // Displays lead the list, so the first tile is one.
-    await expect(dialog.locator('.screen-recording-source').first()).toBeVisible({ timeout: 20_000 })
-    await dialog.locator('.screen-recording-source').first().click()
+    await expect(dialog.locator('.recording-source').first()).toBeVisible({ timeout: 20_000 })
+    await dialog.locator('.recording-source').first().click()
     // The picked source is the one previewed: its own capture, showing a picture.
-    await expect.poll(() => dialog.locator('.screen-recording-preview video').evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 15_000 }).toBeGreaterThan(0)
+    await expect.poll(() => dialog.locator('.recording-preview video').evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 15_000 }).toBeGreaterThan(0)
     // A name the file system refuses in part: the file keeps what it can.
     await dialog.getByRole('textbox', { name: 'Name' }).fill('Login flow: take 1')
     const beforeStart = Date.now()
@@ -367,7 +370,7 @@ test('a display recording lands in Media/ at exactly the chosen frame rate', asy
     // The prompt closes at Start: the editor stays usable and the work pill holds the recording.
     await expect(dialog).toBeHidden()
     const pill = page.getByTestId('status-bar-work')
-    await expect(pill.locator('.screen-recording-dot')).toBeVisible({ timeout: 20_000 })
+    await expect(pill.locator('.recording-dot')).toBeVisible({ timeout: 20_000 })
     await page.getByRole('menuitem', { name: 'File', exact: true }).click()
     await expect(page.getByRole('menuitem', { name: 'Stop Recording', exact: true })).toBeVisible()
     await page.keyboard.press('Escape')
@@ -378,11 +381,11 @@ test('a display recording lands in Media/ at exactly the chosen frame rate', asy
     }
     await expect.poll(recordedSeconds, { timeout: 15_000 }).toBeGreaterThanOrEqual(1)
     await pill.click()
-    const recordingRow = page.locator('[data-work="screen-recording"]')
+    const recordingRow = page.locator('[data-work="recording"]')
     await recordingRow.getByRole('button', { name: 'Pause recording' }).click()
     // Paused: the light stands still and the row offers Resume.
     await expect(recordingRow.getByRole('button', { name: 'Resume recording' })).toBeVisible()
-    await expect(pill.locator('.screen-recording-dot')).toHaveAttribute('data-state', 'paused')
+    await expect(pill.locator('.recording-dot')).toHaveAttribute('data-state', 'paused')
     const pausedAt = await recordedSeconds()
     const pausedFrom = Date.now()
     await page.waitForTimeout(PAUSE_MS)
@@ -390,16 +393,16 @@ test('a display recording lands in Media/ at exactly the chosen frame rate', asy
     // The recorded time stood still through the pause.
     expect(await recordedSeconds()).toBe(pausedAt)
     await recordingRow.getByRole('button', { name: 'Resume recording' }).click()
-    await expect(pill.locator('.screen-recording-dot')).toHaveAttribute('data-state', 'recording')
+    await expect(pill.locator('.recording-dot')).toHaveAttribute('data-state', 'recording')
     // It runs again: pictures after the pause are in the file too.
     await expect.poll(recordedSeconds, { timeout: 15_000 }).toBeGreaterThan(pausedAt)
     await recordingRow.getByRole('button', { name: 'Stop recording' }).click()
     const afterStop = Date.now()
-    await expect(page.locator('.screen-recording-dot')).toBeHidden({ timeout: 30_000 })
+    await expect(page.locator('.recording-dot')).toBeHidden({ timeout: 30_000 })
 
     const row = (await invokeCmd<any[]>(page, 'log_list'))
-      .find(e => !logsBefore.has(e.id) && String(e.i18n_key ?? '').startsWith('log.screen_recording_'))
-    expect(row?.i18n_key, 'the recording reports its outcome in the status log').toMatch(/^log\.screen_recording_done/)
+      .find(e => !logsBefore.has(e.id) && String(e.i18n_key ?? '').startsWith('log.recording_'))
+    expect(row?.i18n_key, 'the recording reports its outcome in the status log').toMatch(/^log\.recording_done/)
     const stats = row.i18n_args as { name: string; frames: number; fps: number; encoder: string; stopped_by: string }
     expect(stats.stopped_by, 'the row names what stopped the recording').toBe('work-pill')
     console.log('[e2e] screen recording:', JSON.stringify(row.i18n_args))
