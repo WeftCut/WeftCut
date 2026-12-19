@@ -1,3 +1,5 @@
+use ffmpeg_next::ffi as ffs;
+
 /// A forward jump larger than this (beyond the decoded frontier) seeks to a
 /// keyframe instead of decode-and-discarding the gap; smaller forward moves
 /// decode naturally. Any backward move always seeks.
@@ -5,6 +7,57 @@
 /// Also the SEED for the measured keyframe interval (`key_interval_us`) until two
 /// keyframes have been seen.
 pub const SEEK_FORWARD_THRESHOLD_US: i64 = 1_000_000;
+
+/// Demuxers whose seek goes through the stream's index of key packets. The
+/// others fill the index with whatever a seek probed or a read passed
+/// (MPEG-TS/PS enter every packet as a key), so it says nothing about where a
+/// seek lands.
+const INDEXED_DEMUXERS: [&[u8]; 2] = [b"mov,mp4,m4a,3gp,3g2,mj2", b"matroska,webm"];
+
+/// What the index holds for a seek to `target_ticks`: the key entry at or
+/// before it and the last entry, in the stream's ticks. `None` for a demuxer
+/// outside [`INDEXED_DEMUXERS`] or an index without such entries.
+///
+/// # Safety
+/// `format` is an open format context with a stream at `stream_index`.
+pub(crate) unsafe fn index_entries(
+    format: *mut ffs::AVFormatContext,
+    stream_index: usize,
+    target_ticks: i64,
+) -> Option<(i64, i64)> {
+    let name = std::ffi::CStr::from_ptr((*(*format).iformat).name).to_bytes();
+    if !INDEXED_DEMUXERS.contains(&name) {
+        return None;
+    }
+    let stream = *(*format).streams.add(stream_index);
+    let entry = ffs::avformat_index_get_entry_from_timestamp(
+        stream,
+        target_ticks,
+        ffs::AVSEEK_FLAG_BACKWARD,
+    );
+    let count = ffs::avformat_index_get_entries_count(stream);
+    let last = ffs::avformat_index_get_entry(stream, count - 1);
+    (!entry.is_null() && !last.is_null()).then(|| ((*entry).timestamp, (*last).timestamp))
+}
+
+/// Whether the index rules out a key packet after the decoded frontier and at
+/// or before the target, so a seek to the target would land at or behind what
+/// is already decoded. False when it shows one or cannot say: an index that
+/// stops before the target is still being filled.
+///
+/// This only ever vetoes a seek. An MP4 entry is the key's decode time, which
+/// is never after its frame's time, so the veto can overlook a key only within
+/// the reorder distance of the frontier, where walking is right anyway. The
+/// same entry cannot choose a seek: the key's frame can be after the target,
+/// and the seek then steps back a whole margin (`SeekRetry`).
+pub fn index_rules_out_key(
+    frontier_us: i64,
+    target_us: i64,
+    key_entry_us: i64,
+    index_extent_us: i64,
+) -> bool {
+    target_us > frontier_us && index_extent_us >= target_us && key_entry_us <= frontier_us
+}
 
 /// Floor/ceiling on the measured-keyframe-interval resync threshold
 /// (`resync_threshold_us`). The floor keeps a short-GOP source (a 0.5 s-GOP quick
@@ -37,4 +90,28 @@ pub fn fold_key_interval(key_interval_us: i64, last_key_pts: i64, pts_us: i64) -
         return key_interval_us;
     }
     (key_interval_us * 3 + (pts_us - last_key_pts)) / 4
+}
+
+#[cfg(test)]
+mod tests {
+    use super::index_rules_out_key;
+
+    #[test]
+    fn the_index_vetoes_a_seek_only_when_no_key_entry_lies_ahead() {
+        // The key entry a seek would use is at or behind the frontier.
+        assert!(index_rules_out_key(
+            4_000_000, 8_000_000, 4_000_000, 9_000_000
+        ));
+        assert!(index_rules_out_key(4_000_000, 8_000_000, 0, 9_000_000));
+        // A key entry lies between the frontier and the target.
+        assert!(!index_rules_out_key(
+            2_000_000, 8_000_000, 4_000_000, 9_000_000
+        ));
+        // The index stops before the target.
+        assert!(!index_rules_out_key(
+            4_000_000, 8_000_000, 4_000_000, 7_000_000
+        ));
+        // A target behind the frontier is not a forward jump.
+        assert!(!index_rules_out_key(4_000_000, 3_000_000, 0, 9_000_000));
+    }
 }
