@@ -14,6 +14,15 @@ export interface ViewerPicture {
   rgba?: { width: number; height: number; pixels: Uint8Array<ArrayBuffer> }
 }
 
+export interface ViewerTextureTag {
+  type: 'nativeVideo:picture'
+  key: string
+  revision: number
+  epoch: number
+  positionUs: number
+  ticket: number
+}
+
 export interface ViewerStats {
   published: number
   replaced: number

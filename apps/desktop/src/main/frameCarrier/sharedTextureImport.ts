@@ -1,7 +1,5 @@
-// Hands one shared texture to a renderer document: imports it in main and
-// sends it with its tag, which the preload's `SlotReader` keys it by. GPU
-// preview sessions and the Motif GPU transport both hand their textures over
-// here (docs/preview.md § The Standard engine).
+// Shared texture transport for Motif's slot reader and the Viewer's
+// per-picture bitmap handoff (docs/preview.md § The Standard engine).
 
 import { sharedTexture } from 'electron'
 import type { ColorSpace, SharedTextureImported, WebFrameMain } from 'electron'
@@ -14,6 +12,33 @@ export interface SlotTexture {
   width: number
   height: number
   format: 'rgba' | 'bgra'
+}
+
+export function trackSharedOutput(close: () => void) {
+  let workerOwns = true
+  let imports = 0
+  let closed = false
+  const finish = () => {
+    if (closed || workerOwns || imports) return
+    closed = true
+    close()
+  }
+  return {
+    retain(onReleased: () => void) {
+      imports++
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        imports--
+        try { onReleased() } finally { finish() }
+      }
+    },
+    releaseWorker() {
+      workerOwns = false
+      finish()
+    },
+  }
 }
 
 /// The colour tag of every slot texture. The producers already wrote
@@ -69,4 +94,44 @@ export async function importAndSend(
     throw error
   }
   return imported
+}
+
+export async function sendSharedPicture(
+  importTexture: typeof sharedTexture.importSharedTexture,
+  sendTexture: typeof sharedTexture.sendSharedTexture,
+  frame: WebFrameMain,
+  texture: SlotTexture,
+  tag: unknown,
+  onAllReleased: () => void,
+): Promise<void> {
+  let released = false
+  const allReleased = () => {
+    if (released) return
+    released = true
+    onAllReleased()
+  }
+  const { width, height } = texture
+  let imported: SharedTextureImported
+  try {
+    imported = importTexture({
+      textureInfo: {
+        codedSize: { width, height },
+        visibleRect: { x: 0, y: 0, width, height },
+        pixelFormat: texture.format,
+        colorSpace: SRGB_PASSTHROUGH,
+        timestamp: 0,
+        handle: { ntHandle: texture.handle },
+      },
+      allReferencesReleased: allReleased,
+    })
+  } catch (error) {
+    allReleased()
+    throw error
+  }
+  try {
+    await sendTexture({ frame, importedSharedTexture: imported }, tag)
+  } finally {
+    try { imported.release() }
+    catch (error) { console.warn('[main] shared texture release failed', error) }
+  }
 }

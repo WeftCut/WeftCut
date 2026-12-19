@@ -87,7 +87,13 @@ wrong frames, for the same reason. That is timing, not a guarantee.
   pooled canvas resource.
 - Electron's `SharedTextureImported.subtle.release(cb)` and the import's
   `allReferencesReleased` fire once the GPU process has run the copy, with no
-  readback. Using them per frame needs the subtle transfer API on both sides.
-  Not tried.
+  readback. The Windows Viewer lane now releases each picture that way
+  (2026-12-19, RTX 3050): 1.3–1.9 ms p50 from hand-out to release against
+  about 9 ms for the one-pixel proof, whose readback held the GPU process
+  main thread 10.6 ms a picture. Eight runs of the final build (1080p30,
+  1080p60, 4K30, 4K60, four 1080p tracks) missed 0.00–0.17%; with the proof,
+  1080p60 fell back every time. Writing into the output read last took the
+  worker's copy 16–25 ms against 1–2 ms, so outputs are reused oldest first.
+  Motif and the Pixi hardware lane still use their own read proofs.
 - A shared D3D11 texture cannot be DYNAMIC or STAGING. A cheaper upload decodes
   into an owned staging texture and copies inside the mutex. Not tried.

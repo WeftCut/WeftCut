@@ -39,12 +39,16 @@ import type { DecodeWireMsg, ExportDecodeOpenInfo, PreviewDecodeOpenInfo } from 
 
 type Listener = (payload: unknown) => void
 
-// Every shared texture main sends lands here, in the isolated world, the only
-// one that can receive them. GPU preview sessions and Motif pools both read
-// their slots through this one reader (slotReader.ts).
+// Shared textures arrive here, in the isolated world, the only one that can
+// receive them. Motif pools and decode sessions keep using the slot reader.
 const slotReader = createSlotReader()
-if (process.argv.includes('--native-video-viewer')) connectNativeViewer(slotReader)
+const receiveViewerTexture = process.argv.includes('--native-video-viewer') ? connectNativeViewer() : undefined
 sharedTexture.setSharedTextureReceiver(async (data, tag: unknown) => {
+  if ((tag as { type?: unknown } | undefined)?.type === 'nativeVideo:picture') {
+    if (receiveViewerTexture) await receiveViewerTexture(data.importedSharedTexture, tag)
+    else data.importedSharedTexture.release()
+    return
+  }
   slotReader.receive(data.importedSharedTexture, tag)
 })
 window.addEventListener('pagehide', () => slotReader.close())
