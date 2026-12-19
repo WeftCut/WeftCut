@@ -174,7 +174,8 @@ async function startTake(page: Page, source: 'camera' | 'display', microphone: R
     await expect(camera.or(denied)).toBeVisible({ timeout: 15_000 })
     test.skip(await denied.isVisible(), 'camera access is denied in the system settings')
     await camera.click()
-    await expect(system).toBeDisabled()
+    // System audio comes only with a display or window capture: a camera has no switch for it.
+    await expect(system).toHaveCount(0)
   } else {
     // The prompt picks a display first; the switch shows for it. Cameras can
     // still be joining the list, so no radio is clicked by position.
@@ -246,7 +247,7 @@ test('Video off records the microphone alone as an MP3, without the pause', asyn
     // The microphone is all this recording has: its switch holds on, and there is no system audio.
     await expect(dialog.getByRole('switch', { name: 'Microphone' })).toBeChecked()
     await expect(dialog.getByRole('switch', { name: 'Microphone' })).toBeDisabled()
-    await expect(dialog.getByRole('switch', { name: 'System audio' })).toBeDisabled()
+    await expect(dialog.getByRole('switch', { name: 'System audio' })).toHaveCount(0)
     await expect(dialog.locator('video')).toHaveCount(0)
     await dialog.getByRole('textbox', { name: 'Name' }).fill('voice')
     const startedAt = Date.now()
