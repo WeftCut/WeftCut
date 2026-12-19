@@ -1,7 +1,8 @@
 // Recording closed loop on a real display capture: File → Record… → Start
 // closes the prompt, the work pill pauses, resumes and stops the recording,
 // and a constant-frame-rate MP4 without the paused time lands in the project's
-// Media/ folder and in the media pool (ADR 0194).
+// Media/ folder and in the media pool (ADR 0194); with Video off the microphone
+// alone makes an MP3 the same way.
 import { test, expect, type Page } from '@playwright/test'
 import { launchApp, newProject, invokeCmd, tmpDir } from './helpers/driver'
 import { METER_FLOOR_DB } from '../../src/renderer/panels/useMasterMeterDisplay'
@@ -173,7 +174,8 @@ async function startTake(page: Page, source: 'camera' | 'display', microphone: R
     await expect(camera.or(denied)).toBeVisible({ timeout: 15_000 })
     test.skip(await denied.isVisible(), 'camera access is denied in the system settings')
     await camera.click()
-    await expect(system).toBeDisabled()
+    // System audio comes only with a display or window capture: a camera has no switch for it.
+    await expect(system).toHaveCount(0)
   } else {
     // The prompt picks a display first; the switch shows for it. Cameras can
     // still be joining the list, so no radio is clicked by position.
@@ -222,6 +224,48 @@ test('a camera recording keeps the microphone in mono across a pause', async () 
     const [mono] = decodeSound(file, 1)
     expect(toneDb(middle(mono!), MIC_HZ), 'the microphone is in the file').toBeGreaterThan(METER_FLOOR_DB)
     await expect(page.locator('.media-item', { hasText: 'take' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('Video off records the microphone alone as an MP3, without the pause', async () => {
+  test.skip(process.platform === 'darwin', 'macOS prompts require an interactive grant')
+  const { app, page } = await launchApp({ fakeMedia: { audioFile: writeWav([micBursts()]) } })
+  try {
+    const parentFolder = tmpDir('weftcut-recording-voice-')
+    await newProject(page, { parentFolder, name: 'voice', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
+    await page.getByRole('menuitem', { name: 'File', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Record…', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Record' })
+    await dialog.getByRole('switch', { name: enUS.recording.video, exact: true }).click()
+    await expect(dialog.getByRole('switch', { name: enUS.recording.video, exact: true })).not.toBeChecked()
+    const denied = dialog.getByText(enUS.recording.mic_denied)
+    const meter = dialog.getByRole('meter', { name: 'Microphone level' })
+    await expect(meter.or(denied)).toBeVisible({ timeout: 15_000 })
+    test.skip(await denied.isVisible(), 'microphone access is denied in the system settings')
+    // The microphone is all this recording has: its switch holds on, and there is no system audio.
+    await expect(dialog.getByRole('switch', { name: 'Microphone' })).toBeChecked()
+    await expect(dialog.getByRole('switch', { name: 'Microphone' })).toBeDisabled()
+    await expect(dialog.getByRole('switch', { name: 'System audio' })).toHaveCount(0)
+    await expect(dialog.locator('video')).toHaveCount(0)
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('voice')
+    const startedAt = Date.now()
+    await dialog.getByRole('button', { name: 'Start Recording' }).click()
+    await pauseAndStop(page, () => page.waitForTimeout(PAUSE_MS))
+    const wallS = (Date.now() - startedAt) / 1000
+
+    const file = path.join(parentFolder, 'voice', 'Media', 'voice.mp3')
+    const probe = spawnSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', file], { encoding: 'utf8' })
+    expect(probe.status, probe.stderr).toBe(0)
+    const streams = JSON.parse(probe.stdout).streams
+    expect(streams, 'sound alone, no picture').toHaveLength(1)
+    expect(streams[0]).toMatchObject({ codec_type: 'audio', codec_name: 'mp3', channels: 1, sample_rate: String(RECORDING_SAMPLE_RATE) })
+    expect(Number(streams[0].duration), 'the paused time is not in the file').toBeLessThan(wallS - PAUSE_MS / 1000 / 2)
+    const [mono] = decodeSound(file, 1)
+    expect(toneDb(middle(mono!), MIC_HZ), 'the microphone is in the file').toBeGreaterThan(METER_FLOOR_DB)
+    await expect(page.locator('.media-item', { hasText: 'voice' })).toBeVisible()
+    expect(readdirSync(path.join(parentFolder, 'voice', 'Media'))).toEqual(['voice.mp3'])
   } finally {
     await app.close()
   }

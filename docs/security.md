@@ -41,9 +41,10 @@ same way, for one source of the list main last gave that window, once per
 pick. Every other request, from any frame at any time, gets nothing. The page names a source id; main looks the source
 up again and never takes a stream description from the page. Only a display
 or window recording with system audio enabled can also request loopback.
-Camera recordings have no display grant. The editor opens the selected
-camera or microphone through Chromium. Main owns the temporary video and
-optional PCM files and places the finished MP4 in the project's `Media/`.
+Camera recordings and recordings with Video off have no display grant. The
+editor opens the selected camera or microphone through Chromium. Main owns the
+temporary video and optional PCM files and places the finished MP4, or the MP3
+of a recording without picture, in the project's `Media/`.
 
 The floating bar of a recording is its own sandboxed window with its own
 preload (`preload/recordingControl.ts`), not the editor's `window.api`.

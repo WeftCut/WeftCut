@@ -640,13 +640,63 @@
   width: min(var(--dialog-width-model), calc(100vw - calc(32 * var(--ui-px))));
 }
 
+/* Video card matches `.recording-audio-card` below: Video and System audio
+   share its header bar so both sit with the capture they govern, leaving the
+   source list and preview level at the bottom. */
+.recording-video-card {
+  display: flex;
+  flex-direction: column;
+  gap: calc(10 * var(--ui-px));
+  padding: calc(12 * var(--ui-px));
+  background: var(--surface-raised);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-card);
+}
+
+.recording-video-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(12 * var(--ui-px));
+  min-width: 0;
+}
+
+.recording-video-control,
+.recording-system-audio {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8 * var(--ui-px));
+}
+
+.recording-video-label {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
 /* Names on the left, the picked source's preview on the right. The height is
    fixed: a long list scrolls inside it and the dialog does not jump. */
 .recording-picker {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 6.2fr);
-  gap: calc(12 * var(--ui-px));
-  height: calc(228 * var(--ui-px));
+  gap: calc(10 * var(--ui-px));
+  height: calc(214 * var(--ui-px));
+}
+
+/* Video off: the list keeps its pick for when it comes back on, muted so it
+   reads as parked rather than active. */
+.recording-list[data-disabled] {
+  opacity: 0.45;
+}
+
+.recording-list[data-disabled] .recording-source[data-checked] {
+  background: var(--secondary);
+  color: var(--foreground);
 }
 
 .recording-list {
@@ -994,13 +1044,6 @@
   font-size: var(--font-size-caption);
   color: var(--destructive);
   line-height: 1.4;
-}
-
-.recording-system-control {
-  display: flex;
-  align-items: center;
-  gap: calc(10 * var(--ui-px));
-  min-height: calc(22 * var(--ui-px));
 }
 
 /* Matches `.recording-audio-card`'s horizontal inset so both label columns share

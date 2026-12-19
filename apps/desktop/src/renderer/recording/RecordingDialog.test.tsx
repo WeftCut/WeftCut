@@ -138,7 +138,7 @@ describe("RecordingDialog", () => {
     expect(mocks.beginRecording.mock.calls[0]![0]).not.toHaveProperty("microphoneId");
   });
 
-  it("keeps the system audio switch visible but disabled when a camera source is picked", async () => {
+  it("hides the system audio switch when a camera source is picked and omits it from the recording", async () => {
     render(<RecordingDialog />);
     const cameraRadio = await screen.findByRole("radio", { name: "FaceTime Camera" });
     const systemSwitch = screen.getByRole("switch", { name: "System audio" });
@@ -148,9 +148,7 @@ describe("RecordingDialog", () => {
     expect(systemSwitch.getAttribute("aria-checked")).toBe("true");
 
     fireEvent.click(cameraRadio);
-    expect(systemSwitch.getAttribute("aria-disabled")).toBe("true");
-    expect(systemSwitch.getAttribute("aria-checked")).toBe("false");
-    expect(screen.getByText(i18n.t("recording.system_audio_camera_hint"))).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "System audio" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Start Recording" }));
     await waitFor(() => expect(mocks.beginRecording).toHaveBeenCalledOnce());
@@ -173,16 +171,91 @@ describe("RecordingDialog", () => {
     expect((screen.getByRole("button", { name: "Start Recording" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("omits the empty picker when no sources are available and avoids claiming no microphone when permission is denied", async () => {
+  it("holds Video off when no screen or camera can be listed, and says why the rest is missing", async () => {
     mocks.permissions.mockResolvedValue({ camera: false, microphone: false });
     mocks.sources.mockResolvedValue({ kind: "error", reason: "permission" });
     mocks.enumerateDevices.mockResolvedValue([]);
     render(<RecordingDialog />);
 
     await screen.findByText(i18n.t("recording.failure_permission"));
-    expect(screen.queryByRole("radiogroup", { name: "Source" })).toBeNull();
-    expect(screen.getByText(i18n.t("recording.camera_denied"))).toBeTruthy();
+    const list = screen.getByRole("radiogroup", { name: "Source" });
+    expect(list.textContent).toContain(i18n.t("recording.camera_denied"));
+    const videoSwitch = screen.getByRole("switch", { name: "Video" });
+    expect(videoSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(videoSwitch.getAttribute("aria-disabled")).toBe("true");
+    // Without microphone access there is nothing to record.
+    expect((screen.getByRole("button", { name: "Start Recording" }) as HTMLButtonElement).disabled).toBe(true);
     const micSelect = screen.getByRole("combobox", { name: "Microphone device" });
     expect(micSelect.textContent).not.toContain(i18n.t("recording.mic_none"));
+  });
+
+  it("opens no camera while the list loads", async () => {
+    let answer: (reply: RecordingSourcesReply) => void = () => {};
+    mocks.sources.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    render(<RecordingDialog />);
+    await waitFor(() => expect(mocks.enumerateDevices).toHaveBeenCalled());
+    // The device list has landed: its camera is known, the screen list is not.
+    await act(async () => { await mocks.enumerateDevices.mock.results[0]!.value; });
+    expect(screen.queryByTestId("source-preview")).toBeNull();
+    await act(async () => answer({ kind: "sources", sources: [] }));
+  });
+
+  it("picks nothing, not a camera, when screens cannot be listed", async () => {
+    mocks.sources.mockResolvedValue({ kind: "error", reason: "permission" });
+    render(<RecordingDialog />);
+    await screen.findByText(i18n.t("recording.failure_permission"));
+    const camera = await screen.findByRole("radio", { name: "FaceTime Camera" });
+    expect(camera.getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("switch", { name: "Video" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByTestId("source-preview")).toBeNull();
+    expect((screen.getByRole("button", { name: "Start Recording" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says no display, window or camera was found instead of leaving the list blank", async () => {
+    mocks.sources.mockResolvedValue({ kind: "sources", sources: [] });
+    mocks.enumerateDevices.mockResolvedValue(devices.filter(d => d.kind === "audioinput"));
+    render(<RecordingDialog />);
+
+    const list = await screen.findByRole("radiogroup", { name: "Source" });
+    await waitFor(() => expect(list.textContent).toContain(i18n.t("recording.no_video_sources")));
+    expect(screen.getByRole("switch", { name: "Video" }).getAttribute("aria-checked")).toBe("false");
+    await waitFor(() => expect((screen.getByRole("button", { name: "Start Recording" }) as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it("records the microphone alone with Video off, holding the microphone on", async () => {
+    render(<RecordingDialog />);
+    await screen.findByTestId("source-preview");
+    const videoSwitch = screen.getByRole("switch", { name: "Video" });
+    fireEvent.click(videoSwitch);
+
+    const micSwitch = screen.getByRole("switch", { name: "Microphone" });
+    await waitFor(() => expect(micSwitch.getAttribute("aria-checked")).toBe("true"));
+    expect(micSwitch.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByRole("switch", { name: "System audio" })).toBeNull();
+    expect(screen.getByRole("radiogroup", { name: "Source" }).hasAttribute("data-disabled")).toBe(true);
+    expect(screen.queryByTestId("source-preview")).toBeNull();
+    expect(screen.getByText(i18n.t("recording.summary_audio"))).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Start Recording" }));
+    await waitFor(() => expect(mocks.beginRecording).toHaveBeenCalledOnce());
+    expect(mocks.beginRecording).toHaveBeenCalledWith({
+      sourceId: null,
+      sourceName: "Studio Mic",
+      name: "",
+      audioOnly: true,
+      microphoneId: "mic-1",
+      systemAudio: false,
+    });
+  });
+
+  it("brings the picked source back when Video is turned on again", async () => {
+    render(<RecordingDialog />);
+    await screen.findByTestId("source-preview");
+    const videoSwitch = screen.getByRole("switch", { name: "Video" });
+    fireEvent.click(videoSwitch);
+    expect(screen.queryByTestId("source-preview")).toBeNull();
+    fireEvent.click(videoSwitch);
+    expect(await screen.findByTestId("source-preview")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Microphone" }).getAttribute("aria-checked")).toBe("false");
   });
 });
