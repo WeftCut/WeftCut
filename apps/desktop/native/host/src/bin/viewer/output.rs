@@ -32,7 +32,7 @@ impl Output {
                     .iter()
                     .map(|handle_value| {
                         let handle = viewer_handle(viewer, handle_value)?;
-                        Ok(SharedOutput::bind(_renderer, handle.as_handle())?)
+                        SharedOutput::bind(_renderer, handle.as_handle())
                     })
                     .collect::<Result<Vec<_>>>()?,
             ));
