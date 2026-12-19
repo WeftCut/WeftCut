@@ -3823,7 +3823,8 @@ const enUS = {
     // The settings the recording will use, read back beside the Start button.
     summary: "{{size}} · {{fps}} fps · {{quality}} quality",
     open_settings: "Recording Settings…",
-    stop_shortcut_label: "Stop shortcut",
+    // "Requested": the key is registered only when the recording starts, and another app may hold it.
+    stop_shortcut_label: "Requested stop shortcut",
     start: "Start Recording",
     cancel: "Cancel",
     stop: "Stop recording",

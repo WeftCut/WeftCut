@@ -3448,7 +3448,7 @@ const zhCN: Resources = {
     display_all_monitors: "所有显示器",
     summary: "{{size}} · {{fps}} fps · 画质{{quality}}",
     open_settings: "录制设置…",
-    stop_shortcut_label: "停止快捷键",
+    stop_shortcut_label: "拟用停止快捷键",
     start: "开始录制",
     cancel: "取消",
     stop: "停止录制",
