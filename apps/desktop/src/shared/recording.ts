@@ -51,7 +51,8 @@ export function readRecordingSettings(raw: unknown): RecordingSettings {
 
 export interface RecordingSource {
   id: string;
-  kind: 'display' | 'window' | 'camera' | 'picker';
+  /** `microphone`: no picture, the microphone alone (the prompt's own entry). */
+  kind: 'display' | 'window' | 'camera' | 'picker' | 'microphone';
   /** The capturer's own name; a display is shown by `monitor` instead. */
   name: string;
   /**
@@ -89,6 +90,8 @@ export type RecordingSourcesReply =
 export interface RecordingBegin {
   id: string;
   camera?: boolean;
+  /** No picture: the microphone alone, finished as MP3. Grants no display capture. */
+  audioOnly?: boolean;
   systemAudio?: boolean;
   audioChannels?: 1 | 2;
   /** Null where the system picks. */
@@ -158,7 +161,7 @@ export type RecordingBeginReply =
   | { kind: 'error'; reason: RecordingError };
 
 export type RecordingFinishReply =
-  /** The finished file, inside the project's Media/ folder. */
+  /** The finished file, inside the project's Media/ folder: MP4, or MP3 for a recording without picture. */
   | { kind: 'file'; path: string }
   | { kind: 'error'; reason: RecordingError; detail: string; kept: string | null };
 
@@ -170,11 +173,11 @@ export interface RecordingApi {
   preview(sourceId: string): Promise<boolean>;
   /** Opens the staging file and allows this window's next display capture request, for `sourceId` only. */
   begin(request: RecordingBegin): Promise<RecordingBeginReply>;
-  /** The capture delivered its first picture; main minimizes the window if asked to. */
+  /** The capture delivered its first picture (its first moment, without one); main minimizes the window if asked to. */
   started(id: string): Promise<void>;
   /** Appends the next slice of the recording; resolves once it is on disk. */
   append(id: string, data: Uint8Array, audio?: boolean): Promise<void>;
-  /** Turns the staging file into a seekable MP4 in Media/. */
+  /** Turns the staging files into a seekable MP4, or an MP3 without picture, in Media/. */
   finish(id: string): Promise<RecordingFinishReply>;
   /** Drops the recording and its staging file. */
   cancel(id: string): Promise<void>;

@@ -13,7 +13,9 @@ export type RecorderFailure =
   | "encoder";
 
 export type RecorderRequest =
-  | { type: "start"; pictures: ReadableStream<VideoFrame>;
+  | { type: "start";
+      /** Null records sound alone: the slot clock starts at once instead of at the first picture. */
+      pictures: ReadableStream<VideoFrame> | null;
       /** One stream per sound input, summed in the Worker into `channels`; empty records no sound. */
       audio: ReadableStream<AudioData>[];
       channels: 1 | 2; settings: Pick<RecordingSettings, "fps" | "quality"> }
@@ -23,11 +25,11 @@ export type RecorderRequest =
   | { type: "stop" };
 
 export type RecorderEvent =
-  /** The first picture is encoded; the recording runs. */
-  | { type: "started"; stats: Pick<RecordingStats, "width" | "height" | "fps" | "codec" | "encoder"> }
+  /** The first picture is encoded, or the clock of a recording without picture started; the recording runs. */
+  | { type: "started"; stats: Pick<RecordingStats, "width" | "height" | "fps" | "codec" | "encoder"> | null }
   /** The next slice of the file; answered with `chunk-ack` once written. */
   | { type: "chunk"; data: ArrayBuffer; audio: boolean }
-  /** Every slice is posted. `failure` set: the recording ended early and holds what was encoded before it. */
-  | { type: "done"; stats: RecordingStats; failure: { reason: RecorderFailure; detail: string } | null }
+  /** Every slice is posted. `failure` set: the recording ended early and holds what was encoded before it. Null stats: no picture. */
+  | { type: "done"; stats: RecordingStats | null; failure: { reason: RecorderFailure; detail: string } | null }
   /** Nothing was recorded. */
   | { type: "refused"; reason: RecorderFailure; detail: string };

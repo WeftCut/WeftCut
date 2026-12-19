@@ -68,7 +68,7 @@ vi.mock('./windows', () => ({
   hardenWindow: () => {},
 }));
 import { app, BrowserWindow } from 'electron';
-import { finishArguments, namedRecordingFileName, numberMonitors, registerRecording, recordingFileName } from './recording';
+import { finishArguments, finishAudioArguments, namedRecordingFileName, numberMonitors, registerRecording, recordingFileName } from './recording';
 
 const listed = () => [
   { id: 'window:7:0', name: 'Notes', display_id: '' },
@@ -132,6 +132,19 @@ describe('the recording file', () => {
     expect(namedRecordingFileName('take 2.MP4')).toBe('take 2.mp4');
     expect(namedRecordingFileName('...notes')).toBe('notes.mp4');
     for (const blank of ['', '   ', '.', '. .', '.mp4']) expect(namedRecordingFileName(blank)).toBeNull();
+  });
+  it('is an MP3 for a recording without picture, by time or by the user\'s name', () => {
+    expect(recordingFileName(new Date(2026, 0, 2, 15, 4, 5), 'mp3')).toBe('Recording 2026-01-02 15.04.05.mp3');
+    expect(namedRecordingFileName('Intro take.mp3', 'mp3')).toBe('Intro take.mp3');
+    expect(namedRecordingFileName('Intro take', 'mp3')).toBe('Intro take.mp3');
+  });
+  it('is finished without picture by encoding the raw sound to MP3', () => {
+    const args = finishAudioArguments('/home/u/in.pcm', '/home/u/out.mp3', 1);
+    expect(args.slice(args.indexOf('-f'), args.indexOf('-f') + 2)).toEqual(['-f', 's16le']);
+    expect(args[args.indexOf('-i') + 1]).toBe('/home/u/in.pcm');
+    expect(args[args.indexOf('-c:a') + 1]).toBe('libmp3lame');
+    expect(args).not.toContain('-map');
+    expect(args.slice(-3)).toEqual(['-f', 'mp3', '/home/u/out.mp3']);
   });
   it('is finished by copying the encoded video, with the index moved to the front', () => {
     const args = finishArguments('/home/u/in.mp4', '/home/u/out.mp4');
@@ -324,6 +337,35 @@ describe('a recording', () => {
     await invoke('recording:begin', owner, { id: 'sound', sourceId, audioChannels: 2, systemAudio: true });
     expect(await audio()).toMatchObject({ audio: 'loopback', video: { id: sourceId } });
     expect(await audio()).toEqual({});
+  });
+  it('without picture grants no capture at all and keeps only the sound', async () => {
+    const id = 'voice';
+    expect(await invoke('recording:begin', owner, { id, audioOnly: true, sourceId: null, audioChannels: 1 })).toMatchObject({ kind: 'armed' });
+    expect(await new Promise(resolve => capture({ frame: owner.webContents.mainFrame, audioRequested: true }, resolve))).toEqual({});
+    await expect(invoke('recording:append', owner, id, new Uint8Array([1]))).rejects.toThrow('No video track');
+    await invoke('recording:append', owner, id, new Uint8Array([2, 3]), true);
+    expect(fs.existsSync(staging(id))).toBe(false);
+    expect([...fs.readFileSync(staging(id) + '.pcm')]).toEqual([2, 3]);
+    await invoke('recording:cancel', owner, id);
+    expect(stagingFiles()).toEqual([]);
+  });
+  it('without picture is the microphone alone: a source, a camera or system audio is refused', async () => {
+    const refused = { kind: 'error', reason: 'capture' };
+    const voice = { id: 'voice', audioOnly: true, sourceId: null, audioChannels: 1 };
+    expect(await invoke('recording:begin', owner, { ...voice, sourceId: 'screen:1:0' })).toEqual(refused);
+    expect(await invoke('recording:begin', owner, { ...voice, camera: true })).toEqual(refused);
+    expect(await invoke('recording:begin', owner, { ...voice, systemAudio: true, audioChannels: 2 })).toEqual(refused);
+    expect(await invoke('recording:begin', owner, { ...voice, audioChannels: undefined })).toEqual(refused);
+    expect(await invoke('recording:begin', owner, { ...voice, audioOnly: 'yes' })).toEqual(refused);
+    expect(stagingFiles()).toEqual([]);
+  });
+  it('without picture keeps its raw sound and names it when the finish fails', async () => {
+    await invoke('recording:begin', owner, { id: 'voice', audioOnly: true, sourceId: null, audioChannels: 1 });
+    await invoke('recording:append', owner, 'voice', new Uint8Array([1, 2]), true);
+    const reply: RecordingFinishReply = await invoke('recording:finish', owner, 'voice');
+    expect(reply).toMatchObject({ kind: 'error', reason: 'file', kept: staging('voice') + '.pcm' });
+    expect([...fs.readFileSync(staging('voice') + '.pcm')]).toEqual([1, 2]);
+    fs.rmSync(staging('voice') + '.pcm');
   });
   it('is refused with no project open, and leaves no staging file', async () => {
     projectDir = null;

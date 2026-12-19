@@ -850,7 +850,8 @@ _Avoid_: hardware capacity, optimal configuration, certification
 
 **Recording**:
 Media the app records from one display, window or camera, optionally with
-microphone and system audio, and adds to the open project. It is ordinary media
+microphone and system audio, or from the microphone alone (Microphone only /
+仅麦克风, an MP3), and adds to the open project. It is ordinary media
 afterwards: nothing marks it as recorded. UI words: File menu Record… / 录制素材…,
 dialog Record / 录制, settings pane Recording / 录制. See
 [ADR 0194](docs/adr/0194-a-screen-recording-is-constant-frame-rate-by-construction.md).

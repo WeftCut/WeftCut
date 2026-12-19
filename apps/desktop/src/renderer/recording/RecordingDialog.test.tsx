@@ -173,16 +173,52 @@ describe("RecordingDialog", () => {
     expect((screen.getByRole("button", { name: "Start Recording" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("omits the empty picker when no sources are available and avoids claiming no microphone when permission is denied", async () => {
+  it("still offers Microphone only when no screen or camera can be listed, and says why the rest is missing", async () => {
     mocks.permissions.mockResolvedValue({ camera: false, microphone: false });
     mocks.sources.mockResolvedValue({ kind: "error", reason: "permission" });
     mocks.enumerateDevices.mockResolvedValue([]);
     render(<RecordingDialog />);
 
     await screen.findByText(i18n.t("recording.failure_permission"));
-    expect(screen.queryByRole("radiogroup", { name: "Source" })).toBeNull();
-    expect(screen.getByText(i18n.t("recording.camera_denied"))).toBeTruthy();
+    const list = screen.getByRole("radiogroup", { name: "Source" });
+    expect(list.textContent).toContain(i18n.t("recording.camera_denied"));
+    expect(screen.getByRole("radio", { name: "Microphone only" }).getAttribute("aria-checked")).toBe("true");
+    // Without microphone access there is nothing to record.
+    expect((screen.getByRole("button", { name: "Start Recording" }) as HTMLButtonElement).disabled).toBe(true);
     const micSelect = screen.getByRole("combobox", { name: "Microphone device" });
     expect(micSelect.textContent).not.toContain(i18n.t("recording.mic_none"));
+  });
+
+  it("says no display, window or camera was found instead of leaving the list blank", async () => {
+    mocks.sources.mockResolvedValue({ kind: "sources", sources: [] });
+    mocks.enumerateDevices.mockResolvedValue(devices.filter(d => d.kind === "audioinput"));
+    render(<RecordingDialog />);
+
+    const list = await screen.findByRole("radiogroup", { name: "Source" });
+    await waitFor(() => expect(list.textContent).toContain(i18n.t("recording.no_video_sources")));
+    expect(screen.getByRole("radio", { name: "Microphone only" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("records the microphone alone from Microphone only, which holds the microphone on and has no system audio", async () => {
+    render(<RecordingDialog />);
+    fireEvent.click(await screen.findByRole("radio", { name: "Microphone only" }));
+
+    const micSwitch = screen.getByRole("switch", { name: "Microphone" });
+    await waitFor(() => expect(micSwitch.getAttribute("aria-checked")).toBe("true"));
+    expect(micSwitch.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("switch", { name: "System audio" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByTestId("source-preview")).toBeNull();
+    expect(screen.getByText(i18n.t("recording.summary_audio"))).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Start Recording" }));
+    await waitFor(() => expect(mocks.beginRecording).toHaveBeenCalledOnce());
+    expect(mocks.beginRecording).toHaveBeenCalledWith({
+      sourceId: null,
+      sourceName: "Studio Mic",
+      name: "",
+      audioOnly: true,
+      microphoneId: "mic-1",
+      systemAudio: false,
+    });
   });
 });

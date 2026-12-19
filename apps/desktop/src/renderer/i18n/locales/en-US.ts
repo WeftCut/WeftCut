@@ -3795,6 +3795,10 @@ const enUS = {
     system_picker: "Your system asks what to record when the recording starts.",
     system_source: "Display or window",
     kind_cameras: "Cameras",
+    // The source entry that records no picture, the microphone alone.
+    microphone_only: "Microphone only",
+    microphone_only_preview: "Records the microphone alone, as an MP3 file.",
+    no_video_sources: "No display, window or camera found.",
     camera_number: "Camera {{number}}",
     microphone: "Microphone",
     microphone_device: "Microphone device",
@@ -3822,6 +3826,7 @@ const enUS = {
     display_all_monitors: "All monitors",
     // The settings the recording will use, read back beside the Start button.
     summary: "{{size}} · {{fps}} fps · {{quality}} quality",
+    summary_audio: "MP3 · mono · 128 kbps",
     open_settings: "Recording Settings…",
     // "Requested": the key is registered only when the recording starts, and another app may hold it.
     stop_shortcut_label: "Requested stop shortcut",

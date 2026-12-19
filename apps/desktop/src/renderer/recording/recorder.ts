@@ -50,8 +50,8 @@ export interface RecordingSession {
 export interface RecordingHooks {
   /** Main holds the capture grant; `stopShortcut` stops from any application, null when the system refused it. */
   onArmed(stopShortcut: string | null): void;
-  /** The first picture is in the file. */
-  onStarted(stats: Pick<RecordingStats, "width" | "height" | "fps" | "codec" | "encoder">): void;
+  /** The first picture is in the file, or a recording without picture began; null stats: no picture. */
+  onStarted(stats: Pick<RecordingStats, "width" | "height" | "fps" | "codec" | "encoder"> | null): void;
   /** The floating control asked to pause or resume. */
   onPauseRequested(): void;
   /** The stop shortcut or the floating control asked to stop. */
@@ -68,6 +68,8 @@ const text = (error: unknown): string => String(error instanceof Error ? error.m
 /** What to record, and what to call it. */
 export interface RecordingTarget {
   cameraId?: string;
+  /** No picture: the microphone alone, finished as MP3. Needs `microphoneId`. */
+  audioOnly?: boolean;
   microphoneId?: string;
   systemAudio?: boolean;
   /** Null where the system's own dialog picks the source. */
@@ -79,7 +81,7 @@ export interface RecordingTarget {
 }
 
 export function startRecording(
-  { sourceId, sourceName, name, cameraId, microphoneId, systemAudio = false }: RecordingTarget,
+  { sourceId, sourceName, name, cameraId, microphoneId, systemAudio = false, audioOnly = false }: RecordingTarget,
   settings: RecordingSettings,
   hooks: RecordingHooks,
 ): RecordingSession {
@@ -104,7 +106,7 @@ export function startRecording(
     const channels = systemAudio ? 2 : 1;
     const armed = await api.begin({
       id, sourceId, name, minimize: settings.minimize,
-      camera: !!cameraId, systemAudio,
+      camera: !!cameraId, systemAudio, ...(audioOnly ? { audioOnly } : {}),
       ...(microphoneId || systemAudio ? { audioChannels: channels } : {}),
       control: settings.float_control
         ? {
@@ -131,25 +133,26 @@ export function startRecording(
       worker?.terminate();
       worker = null;
     };
-    let pictures: ReadableStream<VideoFrame>;
+    let pictures: ReadableStream<VideoFrame> | null = null;
     const audio: ReadableStream<AudioData>[] = [];
     let lostAudio = false;
     let openingSound = false;
     try {
       const video = captureConstraints(settings);
-      const stream = keep(cameraId
+      const stream = audioOnly ? null : keep(cameraId
         ? await navigator.mediaDevices.getUserMedia({ video: { ...video, deviceId: { exact: cameraId } } })
         : await navigator.mediaDevices.getDisplayMedia({
             video,
             // LANDMINE — Chromium's speech processing lowers the Linux monitor gain and downmixes stereo.
             audio: systemAudio && { autoGainControl: false, echoCancellation: false, noiseSuppression: false },
           }));
-      const track = stream.getVideoTracks()[0];
-      if (!track) throw new Error("The capture has no video track");
-      track.contentHint = cameraId ? "motion" : "detail";
+      const track = stream?.getVideoTracks()[0] ?? null;
+      if (stream && !track) throw new Error("The capture has no video track");
+      if (track) track.contentHint = cameraId ? "motion" : "detail";
+      if (audioOnly && !microphoneId) throw new Error("A recording without picture needs a microphone");
       if (microphoneId || systemAudio) {
         openingSound = true;
-        const inputs = systemAudio ? [stream] : [];
+        const inputs = systemAudio && stream ? [stream] : [];
         if (microphoneId) inputs.push(keep(await navigator.mediaDevices.getUserMedia({
           audio: { deviceId: { exact: microphoneId } },
         })));
@@ -164,8 +167,8 @@ export function startRecording(
         }
         openingSound = false;
       }
-      if (cancelled || track.readyState === "ended" || lostAudio) throw new Error("Capture ended");
-      pictures = new MediaStreamTrackProcessor({ track }).readable;
+      if (cancelled || track?.readyState === "ended" || lostAudio) throw new Error("Capture ended");
+      if (track) pictures = new MediaStreamTrackProcessor({ track }).readable;
       worker = new Worker(new URL("./recorder.worker.ts", import.meta.url), { type: "module" });
     } catch (error) {
       release();
@@ -194,7 +197,7 @@ export function startRecording(
     let result: End;
     try {
       send({ type: "start", pictures, audio, channels, settings: { fps: settings.fps, quality: settings.quality } },
-        [pictures, ...audio]);
+        pictures ? [pictures, ...audio] : audio);
       result = await ended;
     } catch (error) {
       await api.cancel(id);

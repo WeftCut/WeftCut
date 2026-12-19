@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import afterPackEncoders, { assertSidecarEncoders, REQUIREMENT, sidecarPath } from './after-pack-encoders.mjs'
+import afterPackEncoders, { assertSidecarEncoders, requirement, sidecarPath } from './after-pack-encoders.mjs'
 
 const PLATFORMS = ['linux', 'darwin', 'win32']
 
@@ -16,7 +16,7 @@ function listing(names) {
 
 /// Every encoder `platform` requires, taking the first of each any-of group.
 function complete(platform) {
-  return REQUIREMENT[platform].map((group) => group.anyOf[0])
+  return requirement(platform).map((group) => group.anyOf[0])
 }
 
 test('a sidecar with every required encoder passes on every OS', () => {
@@ -27,6 +27,13 @@ test('a missing encoder fails the pack, naming it', () => {
   for (const platform of PLATFORMS) {
     const names = complete(platform).filter((name) => name !== 'libx265')
     assert.throws(() => assertSidecarEncoders(platform, listing(names)), /afterPack\(encoders\).*hevc \(software\): libx265/s)
+  }
+})
+
+test('a sidecar without MP3 fails the pack: a Microphone only recording could not be finished', () => {
+  for (const platform of PLATFORMS) {
+    const names = complete(platform).filter((name) => name !== 'libmp3lame')
+    assert.throws(() => assertSidecarEncoders(platform, listing(names)), /mp3 audio \(Microphone only recording\): libmp3lame/)
   }
 })
 

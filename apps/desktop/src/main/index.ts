@@ -561,6 +561,9 @@ if (process.platform === 'linux' && app.isPackaged) {
 if (process.platform === 'darwin') {
   // Electron 44's CoreAudio Tap can return a dead track and prompt at Start.
   // ScreenCaptureKit shares the screen grant requested when the dialog opens.
+  // LANDMINE — Electron 45 drops this flag upstream: system audio then always
+  // goes through the Tap, behind its own "System Audio Recording" permission,
+  // and a denied grant is an ended track with no error.
   const disabled = app.commandLine.getSwitchValue('disable-features')
   app.commandLine.appendSwitch('disable-features', [disabled, 'MacCatapLoopbackAudioForScreenShare'].filter(Boolean).join(','))
 }

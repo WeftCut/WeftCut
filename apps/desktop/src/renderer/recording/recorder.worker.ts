@@ -1,7 +1,9 @@
 // The recording Worker: reads captured pictures, puts one frame in every
 // slot of the recording's frame rate and streams the encoded MP4 back in
-// slices. In a Worker because the editor window is usually minimized while it
-// records, and a hidden page's own timers and frames stall.
+// slices, with the sound beside it. A recording without picture runs the same
+// slot clock for its sound alone. In a Worker because the editor window is
+// usually minimized while it records, and a hidden page's own timers and
+// frames stall.
 import { initEval } from "@/eval";
 import { EncoderSink } from "../render/worker/encoder";
 import { frameTimeUs } from "../render/worker/frameGrid";
@@ -73,16 +75,146 @@ async function chooseEncoder(
 async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise<void> {
   await initEval();
   const fps = req.settings.fps;
-  const reader = req.pictures.getReader();
-  const refuse = (reason: RecorderFailure, detail: string): void => {
+  // The slot clock: the picture's frames and the sound's length both follow it.
+  const grid = new RecordingGrid(fps, 1);
+  let paused = false;
+  let ended = false;
+  let failure: { reason: RecorderFailure; detail: string } | null = null;
+  const fail = (error: unknown): void => {
+    failure ??= { reason: "encoder", detail: String(error instanceof Error ? error.message : error).slice(0, 500) };
+    stop?.();
+  };
+
+  const video = req.pictures
+    ? await openPictures(req.pictures, req.settings, grid, { paused: () => paused, ended: () => ended, failed: () => failure !== null, fail })
+    : null;
+  if (req.pictures && !video) return;
+
+  const startMs = performance.now();
+  // Without picture the clock starts now; with one, at the first picture.
+  if (video) video.start(startMs);
+  else grid.arrive(startMs);
+  post({ type: "started", stats: video?.started ?? null });
+
+  /// Claims the slots up to `now`; with a picture, each repeats the last one.
+  const settle = (now: number): void => {
+    const range = grid.settle(now);
+    video?.repeat(range);
+  };
+  const stopped = new Promise<void>((resolve) => { stop = resolve; });
+  if (stopRequested) stop!();
+  const timer = setInterval(() => settle(performance.now()), 1000 / fps);
+  const sounds = req.audio.map(stream => stream.getReader());
+  let audioWrites = Promise.resolve();
+  const audio = sounds.length ? new RecordingAudio(req.channels, fps, startMs, sounds.length, pcm => {
+    audioWrites = audioWrites.then(() => postChunk(pcm, true));
+  }) : null;
+  /// Ends the sound at the claimed slots once the sound captured before them
+  /// has arrived, waiting no longer than an input may lag.
+  const closeAudio = (): Promise<void> => new Promise((resolve) => {
+    if (!audio) return resolve();
+    const deadline = setTimeout(() => audio.settle(), RECORDING_AUDIO_MAX_LAG_MS);
+    audio.close(grid.slots, () => {
+      clearTimeout(deadline);
+      resolve();
+    });
+  });
+  let audioClosed = Promise.resolve();
+  const audioPumps = Promise.all(sounds.map(async (sound, index) => {
+    for (;;) {
+      const { value, done } = await sound.read();
+      if (done) {
+        if (!ended) throw new Error("Audio capture ended");
+        return;
+      }
+      try {
+        const planes = Array.from({ length: value.numberOfChannels }, (_, planeIndex) => {
+          const plane = new Float32Array(value.numberOfFrames);
+          value.copyTo(plane, { planeIndex, format: "f32-planar" });
+          return plane;
+        });
+        settle(performance.now());
+        audio!.add(index, { timestampMs: value.timestamp / 1000, sampleRate: value.sampleRate, planes }, grid.slots);
+      } finally {
+        value.close();
+      }
+      await audioWrites;
+    }
+  })).catch((error: unknown) => {
+    failure ??= { reason: "audio", detail: String(error).slice(0, 500) };
+    stop?.();
+  });
+  setPaused = (next) => {
+    if (next === paused || ended) return;
+    const now = performance.now();
+    if (next) {
+      settle(now);
+      grid.pause(now);
+      audioClosed = closeAudio();
+    } else {
+      grid.resume(now);
+      audio?.resume(grid.nextSlotMs ?? now);
+      video?.resumed();
+    }
+    paused = next;
+  };
+  // The source ended on its own: a closed window, or the system's stop control.
+  const pump = video ? video.pump(() => stop?.()).catch(fail) : Promise.resolve();
+
+  await stopped;
+  ended = true;
+  clearInterval(timer);
+  const stoppedMs = performance.now();
+  settle(stoppedMs);
+  grid.pause(stoppedMs);
+  if (!paused) audioClosed = closeAudio();
+  await audioClosed;
+  await Promise.all(sounds.map(sound => sound.cancel().catch(() => {})));
+  await audioPumps;
+  await audioWrites;
+  await video?.cancel();
+  await pump;
+  await video?.finalize();
+  post({ type: "done", stats: video?.stats ?? null, failure });
+}
+
+interface PictureLane {
+  /** What the status log says of the encode before the first frame is written. */
+  started: Pick<RecordingStats, "width" | "height" | "fps" | "codec" | "encoder">;
+  /** Counts that grow while recording; final once `finalize` resolves. */
+  stats: RecordingStats;
+  /** Encodes the first picture into slot 0 at `startMs`. */
+  start(startMs: number): void;
+  /** Encodes `range` as repeats of the last picture. */
+  repeat(range: SlotRange | null): void;
+  /** Reads pictures until the capture ends, then calls `sourceEnded`. */
+  pump(sourceEnded: () => void): Promise<void>;
+  /** The next encoded frame starts a group: the first one after a pause, so the join is a clean cut point. */
+  resumed(): void;
+  cancel(): Promise<void>;
+  finalize(): Promise<void>;
+}
+
+/// Opens the picture side of a recording on its first picture, which fixes
+/// the frame size and the encoder for the whole file. Null when refused; the
+/// refusal is already posted.
+async function openPictures(
+  pictures: ReadableStream<VideoFrame>,
+  settings: Extract<RecorderRequest, { type: "start" }>["settings"],
+  grid: RecordingGrid,
+  state: { paused(): boolean; ended(): boolean; failed(): boolean; fail(error: unknown): void },
+): Promise<PictureLane | null> {
+  const fps = settings.fps;
+  const reader = pictures.getReader();
+  const refuse = (reason: RecorderFailure, detail: string): null => {
     void reader.cancel().catch(() => {});
     post({ type: "refused", reason, detail });
+    return null;
   };
 
   const first = await reader.read();
   if (first.done) return refuse("no-picture", "The capture ended before its first picture");
-  // The first picture fixes the frame size for the whole file.
-  const encode = recordingEncode(first.value.displayWidth, first.value.displayHeight, req.settings);
+  const encode = recordingEncode(first.value.displayWidth, first.value.displayHeight, settings);
   if (!encode) {
     const size = `${first.value.displayWidth}x${first.value.displayHeight}`;
     first.value.close();
@@ -99,25 +231,18 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
     first.value.close();
     return refuse("no-encoder", `${encode.codec} ${width}x${height} at ${fps} fps`);
   }
+  const firstPicture = first.value;
 
-  let failure: { reason: RecorderFailure; detail: string } | null = null;
-  const fail = (error: unknown): void => {
-    failure ??= { reason: "encoder", detail: String(error instanceof Error ? error.message : error).slice(0, 500) };
-    stop?.();
-  };
   const sink = new EncoderSink({
     config: chosen.config, width, height, fpsNum: fps, fpsDen: 1,
-    onChunk: postChunk, flushBytes: FLUSH_BYTES, trackFrameRate: fps, onError: fail,
+    onChunk: postChunk, flushBytes: FLUSH_BYTES, trackFrameRate: fps, onError: state.fail,
   });
-
   const stats: RecordingStats = {
     width, height, fps, codec: encode.codec, encoder: chosen.encoder,
     frames: 0, pictures: 0, repeated: 0, skipped: 0, merged: 0, fitted: 0,
   };
-  const grid = new RecordingGrid(fps, 1);
   const keyEvery = Math.round(fps * RECORDING_KEYFRAME_SECONDS);
-  let paused = false;
-  /// The next encoded frame starts a group: the first one after a pause, so the join is a clean cut point.
+  /// The next encoded frame starts a group.
   let keyNext = false;
   let canvas: OffscreenCanvas | null = null;
   /// The picture the next repeated slot shows, already at the frame size.
@@ -153,15 +278,15 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
     stats.frames += 1;
   };
   const repeat = (range: SlotRange | null): void => {
-    if (!range || !latest || failure) return;
+    if (!range || !latest || state.failed()) return;
     for (let slot = range[0]; slot <= range[1]; slot++) {
       encodeAt(slot, latest);
       stats.repeated += 1;
     }
   };
   const arrived = (picture: VideoFrame, now = performance.now()): void => {
-    if (failure) return picture.close();
-    if (paused) {
+    if (state.failed()) return picture.close();
+    if (state.paused()) {
       // Not recorded, but kept: the capturer sends a picture only when the
       // screen changes, so this is what the screen shows when recording resumes.
       latest?.close();
@@ -187,98 +312,31 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
     latest = frame;
   };
 
-  const startMs = performance.now();
-  arrived(first.value, startMs);
-  post({ type: "started", stats: { width, height, fps, codec: encode.codec, encoder: chosen.encoder } });
-
-  const stopped = new Promise<void>((resolve) => { stop = resolve; });
-  if (stopRequested) stop!();
-  const timer = setInterval(() => repeat(grid.settle(performance.now())), 1000 / fps);
-  let ended = false;
-  const sounds = req.audio.map(stream => stream.getReader());
-  let audioWrites = Promise.resolve();
-  const audio = sounds.length ? new RecordingAudio(req.channels, fps, startMs, sounds.length, pcm => {
-    audioWrites = audioWrites.then(() => postChunk(pcm, true));
-  }) : null;
-  /// Ends the sound at the claimed slots once the sound captured before them
-  /// has arrived, waiting no longer than an input may lag.
-  const closeAudio = (): Promise<void> => new Promise((resolve) => {
-    if (!audio) return resolve();
-    const deadline = setTimeout(() => audio.settle(), RECORDING_AUDIO_MAX_LAG_MS);
-    audio.close(grid.slots, () => {
-      clearTimeout(deadline);
-      resolve();
-    });
-  });
-  let audioClosed = Promise.resolve();
-  const audioPumps = Promise.all(sounds.map(async (sound, index) => {
-    for (;;) {
-      const { value, done } = await sound.read();
-      if (done) {
-        if (!ended) throw new Error("Audio capture ended");
-        return;
+  return {
+    started: { width, height, fps, codec: encode.codec, encoder: chosen.encoder },
+    stats,
+    start: (startMs) => arrived(firstPicture, startMs),
+    repeat,
+    async pump(sourceEnded) {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (state.ended()) value.close();
+        else arrived(value);
       }
+      sourceEnded();
+    },
+    resumed: () => { keyNext = true; },
+    cancel: () => reader.cancel().catch(() => {}),
+    async finalize() {
       try {
-        const planes = Array.from({ length: value.numberOfChannels }, (_, planeIndex) => {
-          const plane = new Float32Array(value.numberOfFrames);
-          value.copyTo(plane, { planeIndex, format: "f32-planar" });
-          return plane;
-        });
-        repeat(grid.settle(performance.now()));
-        audio!.add(index, { timestampMs: value.timestamp / 1000, sampleRate: value.sampleRate, planes }, grid.slots);
-      } finally {
-        value.close();
+        await sink.finalize();
+      } catch (error) {
+        state.fail(error);
+        sink.dispose();
       }
-      await audioWrites;
-    }
-  })).catch((error: unknown) => {
-    failure ??= { reason: "audio", detail: String(error).slice(0, 500) };
-    stop?.();
-  });
-  setPaused = (next) => {
-    if (next === paused || ended) return;
-    const now = performance.now();
-    if (next) {
-      repeat(grid.settle(now));
-      grid.pause(now);
-      audioClosed = closeAudio();
-    } else {
-      grid.resume(now);
-      audio?.resume(grid.nextSlotMs ?? now);
-      keyNext = true;
-    }
-    paused = next;
+      latest?.close();
+      latest = null;
+    },
   };
-  const pump = (async () => {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (ended) value.close();
-      else arrived(value);
-    }
-    // The source ended on its own: a closed window, or the system's stop control.
-    stop?.();
-  })().catch(fail);
-
-  await stopped;
-  ended = true;
-  clearInterval(timer);
-  const stoppedMs = performance.now();
-  repeat(grid.settle(stoppedMs));
-  grid.pause(stoppedMs);
-  if (!paused) audioClosed = closeAudio();
-  await audioClosed;
-  await Promise.all(sounds.map(sound => sound.cancel().catch(() => {})));
-  await audioPumps;
-  await audioWrites;
-  await reader.cancel().catch(() => {});
-  await pump;
-  try {
-    await sink.finalize();
-  } catch (error) {
-    fail(error);
-    sink.dispose();
-  }
-  (latest as VideoFrame | null)?.close();
-  post({ type: "done", stats, failure });
 }

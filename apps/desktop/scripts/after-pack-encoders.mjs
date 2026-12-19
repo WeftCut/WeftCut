@@ -1,11 +1,12 @@
 // electron-builder afterPack gate: the packaged ffmpeg sidecar has every encoder
-// export can select on this OS.
+// export can select on this OS, and the ones a recording is finished with.
 //
-// The requirement is sidecar-encoders.json, one list of groups per OS; a group
-// is met by any one of its encoders. It is derived from the export encoder
+// Export's requirement is sidecar-encoders.json, one list of groups per OS; a
+// group is met by any one of its encoders. It is derived from the export encoder
 // catalog (native/src/export/encoder_registry.rs) and held to it by the Rust
 // test `sidecar_encoder_requirement_matches_the_registry`, which prints the
-// replacement file when they differ.
+// replacement file when they differ. A recording's needs are not in that
+// catalog, so they are listed here (main/recording.ts `finishAudioArguments`).
 //
 // The licensing gate checks the sidecar may ship; this one checks it can do the
 // job. It lists the encoders of the binary that landed in the package rather than
@@ -17,6 +18,14 @@ import { join } from 'node:path'
 const LABEL = 'afterPack(encoders):'
 
 export const REQUIREMENT = JSON.parse(readFileSync(new URL('./sidecar-encoders.json', import.meta.url), 'utf8'))
+
+/** What finishing a recording needs on every OS beyond export's encoders. */
+export const RECORDING_REQUIREMENT = [{ need: 'mp3 audio (Microphone only recording)', anyOf: ['libmp3lame'] }]
+
+/** Every group `platform`'s sidecar must meet; undefined for an OS export does not list. */
+export function requirement(platform) {
+  return REQUIREMENT[platform] && [...REQUIREMENT[platform], ...RECORDING_REQUIREMENT]
+}
 
 /** Where the packaged sidecar must be for `platform`. */
 export function sidecarPath(resourcesDir, platform) {
@@ -40,16 +49,17 @@ export function parseEncoderList(stdout) {
 /** Throws, naming each unmet group, unless `stdout` (an `ffmpeg -encoders`
  *  listing) meets every group `platform` requires. */
 export function assertSidecarEncoders(platform, stdout) {
-  const groups = REQUIREMENT[platform]
+  const groups = requirement(platform)
   if (!groups) throw new Error(`${LABEL} sidecar-encoders.json has no requirement for ${platform}.`)
   const available = parseEncoderList(stdout)
   const missing = groups.filter((group) => !group.anyOf.some((name) => available.has(name)))
   if (missing.length > 0) {
     const lines = missing.map((group) => `  - ${group.need}: ${group.anyOf.join(' or ')}`)
     throw new Error(
-      `${LABEL} the ${platform} ffmpeg sidecar lacks encoders export selects:\n${lines.join('\n')}\n` +
-        'Export would fail or fall back to another encoder. Pick a sidecar build that has them ' +
-        '(fetch-ffmpeg.mjs), or change the encoder catalog and sidecar-encoders.json together.',
+      `${LABEL} the ${platform} ffmpeg sidecar lacks encoders export or recording uses:\n${lines.join('\n')}\n` +
+        'Export would fail or fall back to another encoder, or a recording could not be finished. ' +
+        'Pick a sidecar build that has them (fetch-ffmpeg.mjs), or change the encoder catalog and ' +
+        'sidecar-encoders.json together.',
     )
   }
   return groups.length

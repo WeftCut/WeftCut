@@ -51,7 +51,8 @@ export interface RecordingDependencies {
 
 interface Staging {
   staging: string;
-  file: fs.promises.FileHandle;
+  /** The encoded video; null for a recording without picture, whose sound is all it has. */
+  file: fs.promises.FileHandle | null;
   audio: { file: fs.promises.FileHandle; channels: 1 | 2 } | null;
 }
 
@@ -65,6 +66,7 @@ interface Recording extends Staging {
   projectDir: string;
   /** The file name the user asked for; null names the file by its finish time. */
   fileName: string | null;
+  format: RecordingFormat;
   gone(): void;
   minimized: boolean;
   finishing: boolean;
@@ -132,11 +134,14 @@ export function numberMonitors<D extends DisplayLike>(
   return result;
 }
 
+/** What a recording is finished as: MP4 with a picture, MP3 without. */
+export type RecordingFormat = 'mp4' | 'mp3';
+
 /** `Recording 2026-01-02 15.04.05.mp4`: sorts by time and is portable on every file system. */
-export function recordingFileName(at: Date): string {
+export function recordingFileName(at: Date, format: RecordingFormat = 'mp4'): string {
   const two = (n: number): string => String(n).padStart(2, '0');
   return `Recording ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ` +
-    `${two(at.getHours())}.${two(at.getMinutes())}.${two(at.getSeconds())}.mp4`;
+    `${two(at.getHours())}.${two(at.getMinutes())}.${two(at.getSeconds())}.${format}`;
 }
 
 /**
@@ -144,9 +149,9 @@ export function recordingFileName(at: Date): string {
  * nothing to keep. Leading dots go (a dot file is hidden on macOS and Linux);
  * `portableFileName` rewrites the rest when the file is placed.
  */
-export function namedRecordingFileName(name: string): string | null {
-  const title = name.trim().replace(/\.mp4$/i, '').replace(/^[. ]+/, '').trim();
-  return title === '' ? null : `${title}.mp4`;
+export function namedRecordingFileName(name: string, format: RecordingFormat = 'mp4'): string | null {
+  const title = name.trim().replace(new RegExp(`\\.${format}$`, 'i'), '').replace(/^[. ]+/, '').trim();
+  return title === '' ? null : `${title}.${format}`;
 }
 
 /** Preserve every video packet on the recording grid, including when adding sound. */
@@ -156,6 +161,13 @@ export function finishArguments(staging: string, output: string, channels?: 1 | 
       '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', channels === 2 ? '192k' : '128k']
       : ['-map', '0:v:0', '-c', 'copy']),
     '-movflags', '+faststart+write_colr', '-f', 'mp4', output];
+}
+
+/** A recording without picture: its PCM sound as MP3, at the bit rate a recording's AAC track takes. */
+export function finishAudioArguments(pcm: string, output: string, channels: 1 | 2): string[] {
+  return ['-y', '-hide_banner', '-nostats', '-loglevel', 'error',
+    '-f', 's16le', '-ar', String(RECORDING_SAMPLE_RATE), '-ac', String(channels), '-i', pcm,
+    '-c:a', 'libmp3lame', '-b:a', channels === 2 ? '192k' : '128k', '-f', 'mp3', output];
 }
 
 export function registerRecording(deps: RecordingDependencies): void {
@@ -283,7 +295,7 @@ export function registerRecording(deps: RecordingDependencies): void {
   };
 
   const closeStaging = async ({ file, audio }: Staging): Promise<void> => {
-    await file.close().catch(() => {});
+    await file?.close().catch(() => {});
     await audio?.file.close().catch(() => {});
   };
   /** Ends `recording` on main's side; the staging files stay for the caller to keep or remove. */
@@ -397,6 +409,9 @@ export function registerRecording(deps: RecordingDependencies): void {
       (request.audioChannels !== undefined && request.audioChannels !== 1 && request.audioChannels !== 2) ||
       (request.systemAudio && (request.camera || request.audioChannels !== 2)) ||
       (request.camera && request.sourceId !== null) ||
+      // Without picture: the microphone alone, so no source, no camera and no system audio.
+      (request.audioOnly !== undefined && typeof request.audioOnly !== 'boolean') ||
+      (request.audioOnly && (request.sourceId !== null || request.camera || request.systemAudio || request.audioChannels !== 1)) ||
       !(request.name == null || (typeof request.name === 'string' && request.name.length <= 200)) ||
       !(request.control == null || (label(request.control.stop) && label(request.control.pause) && label(request.control.resume) &&
         (request.control.source == null || label(request.control.source))))) {
@@ -409,7 +424,7 @@ export function registerRecording(deps: RecordingDependencies): void {
     const staging = path.join(os.tmpdir(), `weftcut-recording-${request.id.replace(/[^A-Za-z0-9-]/g, '_')}.mp4`);
     let files: Staging | undefined;
     try {
-      files = { staging, file: await fs.promises.open(staging, 'wx', 0o600), audio: null };
+      files = { staging, file: request.audioOnly ? null : await fs.promises.open(staging, 'wx', 0o600), audio: null };
       if (request.audioChannels) files.audio = {
         channels: request.audioChannels, file: await fs.promises.open(staging + '.pcm', 'wx', 0o600),
       };
@@ -428,8 +443,9 @@ export function registerRecording(deps: RecordingDependencies): void {
     const recording: Recording = {
       id: request.id, owner, sender: e.sender, projectDir, ...files,
       gone: () => { if (current === recording && !recording.finishing) void discard(recording); },
-      grant: request.camera ? null : { sourceId: request.sourceId, systemAudio: request.systemAudio === true },
-      fileName: request.name == null ? null : namedRecordingFileName(request.name),
+      grant: request.camera || request.audioOnly ? null : { sourceId: request.sourceId, systemAudio: request.systemAudio === true },
+      format: request.audioOnly ? 'mp3' : 'mp4',
+      fileName: request.name == null ? null : namedRecordingFileName(request.name, request.audioOnly ? 'mp3' : 'mp4'),
       minimized: request.minimize === true && request.sourceId !== null && request.sourceId.startsWith('screen:'),
       finishing: false,
       control: request.control && controlSupported()
@@ -483,7 +499,7 @@ export function registerRecording(deps: RecordingDependencies): void {
     const recording = mine(e, id);
     if (!recording || recording.finishing) throw new Error('No such recording');
     const file = audio ? recording.audio?.file : recording.file;
-    if (!file) throw new Error('No audio track');
+    if (!file) throw new Error(audio ? 'No audio track' : 'No video track');
     await file.writeFile(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
   });
 
@@ -497,19 +513,24 @@ export function registerRecording(deps: RecordingDependencies): void {
     if (!recording || recording.finishing) return { kind: 'error', reason: 'file', detail: 'No such recording', kept: null };
     recording.finishing = true;
     await release(recording);
+    // Without picture, the raw sound is all there is to keep.
+    const kept = recording.format === 'mp3' ? recording.staging + '.pcm' : recording.staging;
     const failed = (reason: RecordingError, detail: string): RecordingFinishReply => {
-      deps.log(`[recording] finish failed (${reason}): ${detail}; staging file kept at ${recording.staging}`);
-      return { kind: 'error', reason, detail, kept: recording.staging };
+      deps.log(`[recording] finish failed (${reason}): ${detail}; staging file kept at ${kept}`);
+      return { kind: 'error', reason, detail, kept };
     };
     // The page discards a recording when its project closes; this holds if it did not.
     if ((await deps.projectDir()) !== recording.projectDir) return failed('no-project', 'The project closed while recording');
     const mediaDir = toNative(recording.projectDir, MEDIA);
-    const finished = `${recording.staging}.finished.mp4`;
+    const finished = `${recording.staging}.finished.${recording.format}`;
     try {
-      await runFfmpeg(deps, finishArguments(recording.staging, finished, recording.audio?.channels));
+      // An MP3 recording always has its sound: begin refuses one without.
+      await runFfmpeg(deps, recording.format === 'mp3'
+        ? finishAudioArguments(recording.staging + '.pcm', finished, recording.audio!.channels)
+        : finishArguments(recording.staging, finished, recording.audio?.channels));
       await fs.promises.mkdir(mediaDir, { recursive: true });
       const taken = new Set((await fs.promises.readdir(mediaDir)).map(foldCase));
-      const target = path.join(mediaDir, portableFileName(recording.fileName ?? recordingFileName(deps.now()), folded => taken.has(folded)));
+      const target = path.join(mediaDir, portableFileName(recording.fileName ?? recordingFileName(deps.now(), recording.format), folded => taken.has(folded)));
       await moveInto(finished, target);
       await removeStaging(recording);
       return { kind: 'file', path: target };
