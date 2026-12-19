@@ -650,6 +650,31 @@
   height: calc(228 * var(--ui-px));
 }
 
+/* The Video switch heads the source list, as the Microphone switch heads its
+   device menu; it sits closer to the list than the panel's gap. */
+.recording-video-row {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--ui-px));
+  margin-bottom: calc(-6 * var(--ui-px));
+  padding: 0 calc(2 * var(--ui-px));
+}
+
+.recording-video-label {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+/* Video off: the list keeps its pick for when it comes back on. */
+.recording-list[data-disabled] {
+  opacity: 0.45;
+}
+
 .recording-list {
   display: flex;
   flex-direction: column;

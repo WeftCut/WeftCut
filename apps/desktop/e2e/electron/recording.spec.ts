@@ -1,8 +1,8 @@
 // Recording closed loop on a real display capture: File → Record… → Start
 // closes the prompt, the work pill pauses, resumes and stops the recording,
 // and a constant-frame-rate MP4 without the paused time lands in the project's
-// Media/ folder and in the media pool (ADR 0194); Microphone only makes an MP3
-// without picture the same way.
+// Media/ folder and in the media pool (ADR 0194); with Video off the microphone
+// alone makes an MP3 the same way.
 import { test, expect, type Page } from '@playwright/test'
 import { launchApp, newProject, invokeCmd, tmpDir } from './helpers/driver'
 import { METER_FLOOR_DB } from '../../src/renderer/panels/useMasterMeterDisplay'
@@ -228,7 +228,7 @@ test('a camera recording keeps the microphone in mono across a pause', async () 
   }
 })
 
-test('Microphone only records the microphone alone as an MP3, without the pause', async () => {
+test('Video off records the microphone alone as an MP3, without the pause', async () => {
   test.skip(process.platform === 'darwin', 'macOS prompts require an interactive grant')
   const { app, page } = await launchApp({ fakeMedia: { audioFile: writeWav([micBursts()]) } })
   try {
@@ -237,7 +237,8 @@ test('Microphone only records the microphone alone as an MP3, without the pause'
     await page.getByRole('menuitem', { name: 'File', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Record…', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Record' })
-    await dialog.getByRole('radio', { name: enUS.recording.microphone_only, exact: true }).click()
+    await dialog.getByRole('switch', { name: enUS.recording.video, exact: true }).click()
+    await expect(dialog.getByRole('switch', { name: enUS.recording.video, exact: true })).not.toBeChecked()
     const denied = dialog.getByText(enUS.recording.mic_denied)
     const meter = dialog.getByRole('meter', { name: 'Microphone level' })
     await expect(meter.or(denied)).toBeVisible({ timeout: 15_000 })

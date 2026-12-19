@@ -11,6 +11,8 @@ import {
   MonitorIcon,
   ScreenShareIcon,
   SettingsIcon,
+  VideoIcon,
+  VideoOffIcon,
   Volume2Icon,
   VolumeXIcon,
 } from "lucide-react";
@@ -40,9 +42,6 @@ import {
   useRecordingStore,
 } from "./recordingStore";
 
-/** The id of the source entry that records the microphone alone. */
-const MICROPHONE_ONLY = "microphone-only";
-
 /// Record: pick a video source and sound, name the recording if wanted, and
 /// start. The dialog closes at Start; how the recording is made is set in
 /// Settings → Recording. Rendered by App, so a recording ends with the editor
@@ -63,8 +62,8 @@ export function RecordingDialog() {
 /// The source list is read at each opening: windows come and go, and it is
 /// where a missing permission shows. Sources are a list of names with one
 /// preview, the picked one's, so a desktop full of windows stays readable and
-/// only the picked source is captured. The list always ends its devices with
-/// Microphone only, a recording without picture, so it is never empty.
+/// only the picked source is captured. Video, like the microphone, is a switch
+/// over its chooser: turned off, the recording is the microphone alone, an MP3.
 function Choose() {
   const { t } = useTranslation();
   const settings = useRecordingSettings();
@@ -73,6 +72,7 @@ function Choose() {
   const [picked, setPicked] = useState("");
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [permissions, setPermissions] = useState<{ camera: boolean; microphone: boolean } | null>(null);
+  const [videoEnabled, setVideoEnabled] = useState(true);
   const [micEnabled, setMicEnabled] = useState(false);
   const [microphone, setMicrophone] = useState("");
   const [systemAudio, setSystemAudio] = useState(false);
@@ -110,9 +110,9 @@ function Choose() {
         if (!live || !next) return;
         setReply(next);
         // Picked once, when the list arrives: the first display or window, else
-        // Microphone only. Never a camera, which a preview would switch on unasked.
+        // nothing. Never a camera, which a preview would switch on unasked.
         const first = next.kind === "sources" ? next.sources[0]?.id : next.kind === "system-picker" ? "picker" : undefined;
-        setPicked(current => current || first || MICROPHONE_ONLY);
+        if (first) setPicked(current => current || first);
       });
     return () => {
       live = false;
@@ -127,24 +127,26 @@ function Choose() {
   cameras.forEach((d, i) => sources.push({
     id: d.deviceId, kind: "camera", name: d.label || t("recording.camera_number", { number: i + 1 }),
   }));
-  // Listed once the list has loaded, so the first video source is still the one picked by default.
-  if (reply !== null) sources.push({ id: MICROPHONE_ONLY, kind: "microphone", name: t("recording.microphone_only") });
-  const source = sources.find((candidate) => candidate.id === picked);
-  const micOnly = source?.kind === "microphone";
+  // Nothing to record a picture from: Video is held off.
+  const noVideo = reply !== null && sources.length === 0;
+  const videoOn = videoEnabled && !noVideo;
+  // No picture: the microphone alone, finished as MP3.
+  const audioOnly = reply !== null && !videoOn;
+  const source = videoOn ? sources.find((candidate) => candidate.id === picked) : undefined;
 
   // Default the microphone selector to the first available device so toggling
   // the switch on starts metering immediately without an extra pick.
   const activeMicId = microphone || microphones[0]?.deviceId || "";
   const micPermitted = permissions?.microphone === true;
-  // Microphone only holds the microphone on: it is all that recording has.
-  const micOn = micEnabled || micOnly;
+  // Without video the microphone is held on: it is all that recording has.
+  const micOn = micEnabled || audioOnly;
   const missingMic = micOn && (!!activeMicId ? !microphones.some(d => d.deviceId === activeMicId) : true);
   const micActive = micOn && micPermitted && !missingMic;
-  const micSwitchDisabled = micOnly || !micPermitted || (!microphones.length && !micEnabled);
+  const micSwitchDisabled = audioOnly || !micPermitted || (!microphones.length && !micEnabled);
   // System audio comes with a display or window capture only: no API gives it alone.
   const capturesScreen = source?.kind === "display" || source?.kind === "window" || source?.kind === "picker";
   const systemAudioActive = capturesScreen && systemAudio;
-  const canStart = reply !== null && source !== undefined && !missingMic && (!micOnly || micActive);
+  const canStart = reply !== null && !missingMic && (audioOnly ? micActive : source !== undefined);
 
   const micOptions = [
     ...(missingMic && activeMicId ? [{ value: activeMicId, label: t("recording.mic_unavailable"), disabled: true }] : []),
@@ -160,13 +162,14 @@ function Choose() {
 
   const start = (): void => {
     if (!canStart || starting) return;
-    if (micOnly) {
+    if (audioOnly) {
       setStarting({
         sourceId: null, name, audioOnly: true, microphoneId: activeMicId, systemAudio: false,
-        sourceName: micOptions.find(option => option.value === activeMicId)?.label ?? source.name,
+        sourceName: micOptions.find(option => option.value === activeMicId)?.label ?? t("recording.microphone"),
       });
       return;
     }
+    if (!source) return;
     setStarting({
       sourceId: source.kind === "camera" || source.kind === "picker" ? null : source.id,
       sourceName: source.kind === "picker" ? null : sourceLabel(source, t), name,
@@ -181,7 +184,7 @@ function Choose() {
   };
 
   const iconFor = (kind: RecordingSource["kind"]) =>
-    kind === "camera" ? CameraIcon : kind === "window" ? AppWindowIcon : kind === "microphone" ? MicIcon : MonitorIcon;
+    kind === "camera" ? CameraIcon : kind === "window" ? AppWindowIcon : MonitorIcon;
 
   const row = (item: RecordingSource) => {
     const label = sourceLabel(item, t);
@@ -212,7 +215,7 @@ function Choose() {
     if (items.length === 0) return null;
     return (
       <div className="recording-group">
-        {kind !== "picker" && kind !== "microphone" && (
+        {kind !== "picker" && (
           <span className="recording-list-heading" aria-hidden="true">{t(`recording.kind_${kind}s`)}</span>
         )}
         {items.map(row)}
@@ -222,10 +225,9 @@ function Choose() {
 
 
   const systemAudioHint = capturesScreen ? t("recording.system_audio_hint") : t("recording.system_audio_camera_hint");
-  const previewEmpty = reply === null || !source || source.kind === "picker" || micOnly;
-  // Nothing to record a picture from, and no error or camera notice that says why.
-  const noVideo = reply?.kind === "sources" && permissions?.camera !== false &&
-    !sources.some(item => item.kind !== "microphone");
+  const previewEmpty = reply === null || !source || source.kind === "picker";
+  // Said only when no error or camera notice already says why.
+  const noVideoNotice = noVideo && reply?.kind === "sources" && permissions?.camera !== false;
 
   return (
     <AppDialog
@@ -236,10 +238,23 @@ function Choose() {
       {reply?.kind === "error" && (
         <p className="new-project-error">{t(`recording.failure_${reply.reason.replace(/-/g, "_")}`)}</p>
       )}
+      <div className="recording-video-row">
+        <span className="recording-video-label">
+          <AppIcon icon={videoOn ? VideoIcon : VideoOffIcon} size="body" aria-hidden />
+          <span>{t("recording.video")}</span>
+        </span>
+        <AppSwitch
+          checked={videoOn}
+          disabled={reply === null || noVideo}
+          onCheckedChange={setVideoEnabled}
+          ariaLabel={t("recording.video")}
+        />
+      </div>
       <div className="recording-picker">
           <RadioGroup
             className="recording-list"
             value={picked}
+            disabled={audioOnly}
             aria-label={t("recording.source")}
             onValueChange={(next) => setPicked(next as string)}
           >
@@ -250,7 +265,7 @@ function Choose() {
               </div>
             ) : (
               <>
-                {noVideo && (
+                {noVideoNotice && (
                   <div className="recording-inline-denied">
                     <AppIcon icon={AlertCircleIcon} size="caption" aria-hidden />
                     <span>{t("recording.no_video_sources")}</span>
@@ -259,7 +274,6 @@ function Choose() {
                 {group("display")}
                 {group("picker")}
                 {group("camera")}
-                {group("microphone")}
                 {group("window")}
               </>
             )}
@@ -272,13 +286,13 @@ function Choose() {
                   <span>{t("recording.system_picker")}</span>
                 </div>
               )}
-              {micOnly && (
+              {audioOnly && (
                 <div className="recording-preview-empty">
                   <AppIcon icon={MicIcon} size="display" aria-hidden />
-                  <span>{t("recording.microphone_only_preview")}</span>
+                  <span>{t("recording.audio_only_preview")}</span>
                 </div>
               )}
-              {source && source.kind !== "picker" && !micOnly && !starting && (
+              {source && source.kind !== "picker" && !starting && (
                 <SourcePreview key={source.id} sourceId={source.id} camera={source.kind === "camera"} gate={previewGate} />
               )}
             </div>
@@ -371,7 +385,7 @@ function Choose() {
 
       <div className="recording-meta-bar">
         <span>
-          {micOnly ? t("recording.summary_audio") : t("recording.summary", {
+          {audioOnly ? t("recording.summary_audio") : t("recording.summary", {
             size: t(`recording.size_${settings.size}`),
             fps: settings.fps,
             quality: t(`recording.quality_${settings.quality}`),

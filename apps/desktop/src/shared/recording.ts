@@ -51,8 +51,7 @@ export function readRecordingSettings(raw: unknown): RecordingSettings {
 
 export interface RecordingSource {
   id: string;
-  /** `microphone`: no picture, the microphone alone (the prompt's own entry). */
-  kind: 'display' | 'window' | 'camera' | 'picker' | 'microphone';
+  kind: 'display' | 'window' | 'camera' | 'picker';
   /** The capturer's own name; a display is shown by `monitor` instead. */
   name: string;
   /**

@@ -20,7 +20,7 @@ const LABEL = 'afterPack(encoders):'
 export const REQUIREMENT = JSON.parse(readFileSync(new URL('./sidecar-encoders.json', import.meta.url), 'utf8'))
 
 /** What finishing a recording needs on every OS beyond export's encoders. */
-export const RECORDING_REQUIREMENT = [{ need: 'mp3 audio (Microphone only recording)', anyOf: ['libmp3lame'] }]
+export const RECORDING_REQUIREMENT = [{ need: 'mp3 audio (recording with Video off)', anyOf: ['libmp3lame'] }]
 
 /** Every group `platform`'s sidecar must meet; undefined for an OS export does not list. */
 export function requirement(platform) {

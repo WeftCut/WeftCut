@@ -3795,9 +3795,9 @@ const enUS = {
     system_picker: "Your system asks what to record when the recording starts.",
     system_source: "Display or window",
     kind_cameras: "Cameras",
-    // The source entry that records no picture, the microphone alone.
-    microphone_only: "Microphone only",
-    microphone_only_preview: "Records the microphone alone, as an MP3 file.",
+    // The switch over the source list; off records the microphone alone.
+    video: "Video",
+    audio_only_preview: "Records the microphone alone, as an MP3 file.",
     no_video_sources: "No display, window or camera found.",
     camera_number: "Camera {{number}}",
     microphone: "Microphone",

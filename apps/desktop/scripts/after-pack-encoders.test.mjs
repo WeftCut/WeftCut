@@ -30,10 +30,10 @@ test('a missing encoder fails the pack, naming it', () => {
   }
 })
 
-test('a sidecar without MP3 fails the pack: a Microphone only recording could not be finished', () => {
+test('a sidecar without MP3 fails the pack: a recording with Video off could not be finished', () => {
   for (const platform of PLATFORMS) {
     const names = complete(platform).filter((name) => name !== 'libmp3lame')
-    assert.throws(() => assertSidecarEncoders(platform, listing(names)), /mp3 audio \(Microphone only recording\): libmp3lame/)
+    assert.throws(() => assertSidecarEncoders(platform, listing(names)), /mp3 audio \(recording with Video off\): libmp3lame/)
   }
 })
 

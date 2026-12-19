@@ -1424,8 +1424,8 @@ The command is one trigger: idle, it opens a prompt; while a recording runs
 it reads **Stop Recording** and stops it.
 
 The prompt asks what to record and, optionally, what to call it. Sources are
-a list of names, displays first (the editor's own leading), then cameras,
-**Microphone only** and windows. The
+a list of names, displays first (the editor's own leading), then cameras
+and windows, under a **Video** switch. The
 picked one shows live beside the list, so a desktop full of windows stays a
 short scrolling list. A display is listed as **Monitor 1**, **Monitor 2**, …,
 numbered left to right and then top to bottom as the monitors stand, with the
@@ -1448,12 +1448,14 @@ leaves the other sources available. Pick a camera to preview it. Turn **Micropho
 choose a device to record your voice. **System audio** sits under the preview,
 not over it, since a picture can have any shape. For displays and windows it
 records the computer's output, including sounds from other applications, in
-stereo; for a camera or Microphone only the switch stays visible but disabled:
+stereo; for a camera, or with Video off, the switch stays visible but disabled:
 the system gives its sound only with a display or window capture. Both audio
-options start off. When no display, window or camera can be listed, the list
-says so and still offers Microphone only.
+options start off. Video starts on, with the first display or window picked;
+a camera is never picked for you. When no display, window or camera can be
+listed, the list says so and Video stays off.
 
-**Microphone only** records no picture. Picking it holds the microphone on,
+Turning **Video** off records no picture: the microphone alone. The list dims
+and keeps its pick for when Video comes back on, the microphone is held on,
 the preview area says what will be recorded, and Start needs a microphone the
 system allows. Pause, resume, stop and the floating stop button work as for a
 picture.
@@ -1497,7 +1499,7 @@ command stop it.
 
 The result is `Media/<name>.mp4`, or `Media/Recording <date> <time>.mp4`
 without a name. It contains H.264 at the chosen frame rate and, when enabled,
-48 kHz AAC audio. Microphone only makes `Media/<name>.mp3` (or
+48 kHz AAC audio. With Video off it is `Media/<name>.mp3` (or
 `Media/Recording <date> <time>.mp3`): 48 kHz mono MP3 at 128 kbps, with the
 paused time left out the same way. It is imported like any file. No clip is added. The
 status log row names it and carries the encoder kind and the repeated,
@@ -1513,7 +1515,7 @@ is a status log error with a sentence for each cause the user can act on.
 - A failure after Stop keeps the staging video and names its path. Any
   recorded sound is beside it with an extra `.pcm` suffix (signed 16-bit
   little-endian, 48 kHz, mono for microphone alone and stereo with system audio).
-  For Microphone only that `.pcm` file is all there is, and its path is the
+  With Video off that `.pcm` file is all there is, and its path is the
   one named.
 
 **Limits:** one display, window or camera per recording, never a desktop

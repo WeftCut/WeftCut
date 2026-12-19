@@ -66,7 +66,7 @@ picture when the screen changes, not on a clock
   Pause or Stop, so the segment stays open until every input has reached the
   boundary, at most `RECORDING_AUDIO_MAX_LAG_MS`. The Worker trims overlaps and fills gaps with silence, writing signed 16-bit
   PCM beside the staging video. The finishing pass encodes this track as AAC.
-- A recording without picture (Microphone only) keeps the slot clock and
+- A recording without picture (Video off) keeps the slot clock and
   encodes no frame: the clock starts at Start instead of the first picture,
   so pauses and the sound's length follow the same rule, and the finishing
   pass encodes the PCM alone as MP3. System audio has no such path: Chromium
