@@ -16,7 +16,7 @@ pub use prepare::Preparation;
 
 #[cfg(windows)]
 use interop::{Bridge, Direction, SlotCopy};
-use pool::{Pool, Surface};
+use pool::{Pending, Pool, Surface};
 #[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
 use std::sync::Arc;
@@ -204,7 +204,22 @@ pub struct Renderer<'a> {
     decoder_device: DecoderDevice,
     gpu: Compositor,
     pool: Pool,
+    ahead: Vec<Option<Ahead>>,
     grant: &'a mut Budget,
+}
+
+/// The frame a slot's decoder was asked for before the picture that needs it.
+/// It belongs to the decoder that was in the slot when it was asked: every
+/// path that takes that decoder out of the slot finishes this work first.
+struct Ahead {
+    index: usize,
+    source_us: i64,
+    pending: Pending,
+}
+
+enum Decode {
+    Ahead(SourceFrame),
+    Asked(Pending),
 }
 
 /// A completed premultiplied frame in the renderer's output format. Borrowing the render target
@@ -329,6 +344,7 @@ impl<'a> Renderer<'a> {
             decoder_device,
             gpu,
             pool,
+            ahead: (0..count).map(|_| None).collect(),
             grant,
         };
         if let (Some(i), Some(surface)) = (first, initial) {
@@ -337,7 +353,10 @@ impl<'a> Renderer<'a> {
         Ok(renderer)
     }
 
-    pub fn park(self) -> WarmDevice {
+    pub fn park(mut self) -> WarmDevice {
+        for slot in 0..self.ahead.len() {
+            Self::finish_ahead(&mut self.ahead, slot);
+        }
         WarmDevice {
             pipeline: self.gpu.pipeline(),
             decoder_device: self.decoder_device,
@@ -345,6 +364,7 @@ impl<'a> Renderer<'a> {
     }
 
     pub fn retire(&mut self, slot: usize) -> Result<()> {
+        Self::finish_ahead(&mut self.ahead, slot);
         if self.bindings[slot].take().is_some() {
             self.pool.retire(slot)?;
         }
@@ -390,6 +410,9 @@ impl<'a> Renderer<'a> {
     pub fn replace(&mut self, next: Arc<Snapshot>, grant: Budget) -> Result<()> {
         let count = grant.validate(&next, &self.pool.backend)?;
         self.retain_for(&next, grant.workers)?;
+        for slot in 0..self.ahead.len() {
+            Self::finish_ahead(&mut self.ahead, slot);
+        }
         self.pool.resize(grant.workers.min(count))?;
         self.bindings.resize_with(count, || None);
         for (slot, binding) in self.bindings.iter_mut().enumerate() {
@@ -457,8 +480,15 @@ impl<'a> Renderer<'a> {
             }
         }
         // Retire the old import before replacing its decoder under the same grant.
+        Self::finish_ahead(&mut self.ahead, clip.slot);
         *binding = None;
         self.bind(index, self.pool.open(clip)?)
+    }
+
+    fn finish_ahead(ahead: &mut [Option<Ahead>], slot: usize) {
+        if let Some(ahead) = ahead[slot].take() {
+            let _ = ahead.pending.finish();
+        }
     }
 
     fn validate(&self, request: &Request<Snapshot>) -> Result<()> {
@@ -489,12 +519,22 @@ impl<'a> Renderer<'a> {
         }
         let mut pending = Vec::new();
         let mut failure = None;
-        for (_, clip, us) in self.snapshot.active(t) {
+        for (index, clip, us) in self.snapshot.active(t) {
             if cancel() {
                 break;
             }
+            // Work asked ahead that was cancelled or failed is asked again
+            // under this render's own predicate.
+            let ahead = self.ahead[clip.slot].take().and_then(|ahead| {
+                let frame = ahead.pending.finish().ok().flatten();
+                frame.filter(|_| ahead.index == index && ahead.source_us == us)
+            });
+            if let Some(frame) = ahead {
+                pending.push((clip, us, Decode::Ahead(frame)));
+                continue;
+            }
             match self.pool.request(clip.slot, us, cancel.clone()) {
-                Ok(job) => pending.push((clip, us, job)),
+                Ok(job) => pending.push((clip, us, Decode::Asked(job))),
                 Err(err) => {
                     failure = Some(err);
                     break;
@@ -503,8 +543,11 @@ impl<'a> Renderer<'a> {
         }
         let mut selections = Vec::with_capacity(pending.len());
         let mut interrupted = false;
-        for (clip, source_us, job) in pending {
-            let result = job.finish();
+        for (clip, source_us, decode) in pending {
+            let result = match decode {
+                Decode::Ahead(frame) => Ok(Some(frame)),
+                Decode::Asked(job) => job.finish(),
+            };
             if failure.is_some() {
                 continue;
             }
@@ -544,6 +587,25 @@ impl<'a> Renderer<'a> {
         }
         if interrupted || cancel() {
             return Ok(None);
+        }
+        // This ordering is load-bearing: a shared decoder surface holds one
+        // frame, so the next decode may start only once every import of this
+        // picture has been issued. Issued is enough: the surface's keyed mutex
+        // keeps the decoder's next write behind an import copy the GPU has not
+        // run yet. A clip that ends before the next position is left to cut
+        // preparation.
+        if let Some(next) = request.next_position_us {
+            for (index, clip, _) in self.snapshot.active(t) {
+                let Some(source_us) = clip.source_us(next) else {
+                    continue;
+                };
+                Self::finish_ahead(&mut self.ahead, clip.slot);
+                self.ahead[clip.slot] = Some(Ahead {
+                    index,
+                    source_us,
+                    pending: self.pool.request(clip.slot, source_us, cancel.clone())?,
+                });
+            }
         }
         self.gpu.draw(&self.snapshot, t, |i| {
             self.bindings[self.snapshot.clips()[i].slot]

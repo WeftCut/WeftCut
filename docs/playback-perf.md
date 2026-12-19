@@ -115,7 +115,7 @@ once `positionUs` is observed advancing, and counters reset after warm-up.
   engine discards them. `skipped`: frames the engine never started, because
   the clock passed them while an earlier picture was rendering. `replaced`:
   published pictures whose window ended before the engine could hand them out
-  (the Viewer was still reading the previous one). `late` and `skipped` are
+  (all Viewer outputs were still in flight). `late` and `skipped` are
   frames the engine did not produce in time; `replaced`, and `published` minus
   the page's `shown`, are pictures it produced that did not reach the screen.
   The page learns the counters with each accepted observation (one every

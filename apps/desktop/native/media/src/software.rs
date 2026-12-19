@@ -19,6 +19,7 @@ use ffmpeg_next::util::frame::video::Video as VideoFrame;
 use std::ffi::CString;
 use std::ptr;
 
+use crate::gop::{index_entries, index_rules_out_key};
 use crate::media_time::{
     frame_ends_by, source_us_to_ticks_floor, ticks_to_source_us, ticks_to_us, FrameClock,
 };
@@ -818,6 +819,20 @@ impl SwVideoStream {
             .map(|d| d.name().to_string())
             .unwrap_or_else(|| "unknown".to_string());
         (codec, pix_fmt, self.width, self.height)
+    }
+
+    /// Whether the container's index rules out a key packet after
+    /// `frontier_us` and at or before `target_us`
+    /// ([`index_rules_out_key`]). False when it cannot say.
+    pub fn no_key_ahead(&mut self, frontier_us: i64, target_us: i64) -> bool {
+        let target_ticks = source_us_to_ticks_floor(target_us, self.time_base, self.start_pts_us);
+        // SAFETY: the format context is open and owns the stream at this index.
+        let entries =
+            unsafe { index_entries(self.ictx.as_mut_ptr(), self.stream_index, target_ticks) };
+        let source_us = |ticks| ticks_to_source_us(ticks, self.time_base, self.start_ticks);
+        entries.is_some_and(|(key, last)| {
+            index_rules_out_key(frontier_us, target_us, source_us(key), source_us(last))
+        })
     }
 
     /// Decode the next frame, packed as owned bytes in the stream's target
@@ -2405,6 +2420,103 @@ mod tests {
     }
 
     const MPEG2: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny_mpeg2.mpg");
+
+    fn shared_fixture(name: &str) -> String {
+        format!("{}/../../fixtures/media/{name}", env!("CARGO_MANIFEST_DIR"))
+    }
+
+    /// How far a packet's presentation time can be after its decode time.
+    fn reorder_window_us(path: &str) -> i64 {
+        let mut input = ffmpeg_next::format::input(path).unwrap();
+        let stream = input
+            .streams()
+            .best(ffmpeg_next::media::Type::Video)
+            .unwrap();
+        let index = stream.index();
+        let base = stream.time_base();
+        let base = (base.numerator(), base.denominator());
+        let mut window = 0;
+        for (stream, packet) in input.packets() {
+            if stream.index() == index {
+                if let (Some(pts), Some(dts)) = (packet.pts(), packet.dts()) {
+                    window = window.max(crate::media_time::ticks_to_us(pts - dts, base));
+                }
+            }
+        }
+        window
+    }
+
+    /// Every frame and mid-frame time as a target, every earlier frame as the
+    /// frontier, twice over so the second pass meets the index the first left.
+    /// Hands each vetoed pair to `vetoed` with the real seek's landing.
+    fn each_veto(path: &str, mut vetoed: impl FnMut(i64, i64, i64)) {
+        let frames = super::read_through(path);
+        let mut stream = SwVideoStream::open(path).unwrap();
+        for _ in 0..2 {
+            for (i, &(pts, dur)) in frames.iter().enumerate() {
+                for target in [pts, pts + dur / 2] {
+                    let frontiers: Vec<i64> = frames[..=i]
+                        .iter()
+                        .map(|frame| frame.0)
+                        .filter(|&frontier| stream.no_key_ahead(frontier, target))
+                        .collect();
+                    let Some(landing) = stream.seek_at_or_before(target, || false).unwrap() else {
+                        continue;
+                    };
+                    for frontier in frontiers {
+                        vetoed(frontier, target, landing.pts_us);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_vetoed_seek_would_land_no_further_ahead_than_the_reorder_window() {
+        for path in [
+            shared_fixture("tiny.mp4"),
+            shared_fixture("tiny.mkv"),
+            super::TINY_HEVC_OPEN_GOP.to_string(),
+            super::TINY_H264.to_string(),
+            super::TINY_HEVC10.to_string(),
+            super::TINY_PRORES.to_string(),
+        ] {
+            let window = reorder_window_us(&path);
+            let mut vetoes = 0;
+            each_veto(&path, |frontier, target, landing| {
+                vetoes += 1;
+                assert!(
+                    landing - frontier <= window,
+                    "{path}: frontier {frontier}, target {target}, the seek lands at {landing}"
+                );
+            });
+            assert!(vetoes > 0, "{path}: its index vetoes some seek");
+        }
+    }
+
+    #[test]
+    fn a_jump_inside_one_gop_is_vetoed_and_one_over_a_keyframe_is_not() {
+        // Keyframes every 0.5 s.
+        let mut stream = SwVideoStream::open(&shared_fixture("tiny.mp4")).unwrap();
+        assert!(stream.no_key_ahead(100_000, 400_000));
+        assert!(!stream.no_key_ahead(100_000, 800_000));
+        assert!(!stream.no_key_ahead(400_000, 100_000));
+    }
+
+    #[test]
+    fn a_demuxer_without_a_keyframe_index_never_vetoes() {
+        for path in [
+            super::TS_25.to_string(),
+            super::PS_25.to_string(),
+            MPEG2.to_string(),
+            super::PS_H264_25.to_string(),
+            super::TS_30_LATE_START.to_string(),
+        ] {
+            each_veto(&path, |frontier, target, _| {
+                panic!("{path}: vetoed frontier {frontier}, target {target}");
+            });
+        }
+    }
 
     #[test]
     fn a_seek_to_the_start_lands_on_the_first_frame() {

@@ -349,10 +349,11 @@ fn production_frames_match_the_software_reference() -> Result<()> {
         OutputFormat::Rgba8,
     )?;
     let end = snapshot.clips()[0].interval.end;
-    for t in (0..)
+    let times: Vec<i64> = (0..)
         .map(|i| (i * 1_000_000 + 15) / 30)
         .take_while(|t| *t < end)
-    {
+        .collect();
+    for (i, &t) in times.iter().enumerate() {
         let frame = decoder.next_frame()?.ok_or("no decoded frame")?;
         let picture = renderer
             .render(&session.inspect(t), || false)?
@@ -360,9 +361,11 @@ fn production_frames_match_the_software_reference() -> Result<()> {
         assert_eq!(picture.selections[0].pts_us, frame.pts_us);
         let expected = rgba(source, &frame);
         check_pixels(&picture.read_rgba()?, &expected, 1, t);
-        let second = other
-            .render(&session.inspect(t), || false)?
-            .ok_or("cancelled")?;
+        // Asked as playback asks: the decoder is given the following frame
+        // while this picture is still being drawn.
+        let mut playing = session.inspect(t);
+        playing.next_position_us = times.get(i + 1).copied();
+        let second = other.render(&playing, || false)?.ok_or("cancelled")?;
         assert_eq!(second.selections[0].pts_us, frame.pts_us);
         check_pixels(&second.read_rgba()?, &expected, 1, t);
     }

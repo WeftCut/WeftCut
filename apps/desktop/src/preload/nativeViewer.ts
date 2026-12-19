@@ -1,12 +1,7 @@
-import { contextBridge, ipcRenderer } from 'electron'
-import type { NativeViewer, ViewerPicture, ViewerStats } from '../shared/nativeViewer'
-import { createReadCompletionProof } from '../shared/readCompletion'
-import { MotifReadBarrier } from './motifReadBarrier'
-import type { SlotReader } from './slotReader'
+import { contextBridge, ipcRenderer, type SharedTextureImported } from 'electron'
+import type { NativeViewer, ViewerPicture, ViewerStats, ViewerTextureTag } from '../shared/nativeViewer'
 
-export function connectNativeViewer(reader: SlotReader) {
-  const prove = createReadCompletionProof()
-  const barrier = new MotifReadBarrier(bitmap => !!prove(bitmap))
+export function connectNativeViewer() {
   let current: string | undefined
   let revision = 0
   let ready = false
@@ -25,7 +20,6 @@ export function connectNativeViewer(reader: SlotReader) {
   }
 
   ipcRenderer.on('nativeVideo:end', (_, key: string) => end(key))
-  ipcRenderer.on('nativeVideo:drop', (_, tag: string) => reader.drop(tag))
   ipcRenderer.on('nativeVideo:yield', (_, key: string) => {
     if (key === current) window.postMessage({ viewerKey: key, yieldDecoder: true }, '*')
   })
@@ -44,25 +38,20 @@ export function connectNativeViewer(reader: SlotReader) {
     if (key === current) window.postMessage({ viewerKey: key, stats }, '*')
   })
 
-  ipcRenderer.on('nativeVideo:picture', async (_, key: string, tag: string, version: number, picture: ViewerPicture) => {
+  ipcRenderer.on('nativeVideo:picture', async (_, key: string, version: number, picture: ViewerPicture) => {
     if (key !== current) return
     let bitmap: ImageBitmap | undefined
     try {
-      if (version === revision) {
-        if (picture.rgba) {
-          const { width, height, pixels } = picture.rgba
-          const bytes = new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength)
-          bitmap = await createImageBitmap(new ImageData(bytes, width, height), {
-            premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none',
-          })
-        } else {
-          bitmap = (await reader.read(tag, 0)).bitmap
-          bitmap = await barrier.complete(bitmap)
-        }
+      if (version === revision && picture.rgba) {
+        const { width, height, pixels } = picture.rgba
+        const bytes = new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength)
+        bitmap = await createImageBitmap(new ImageData(bytes, width, height), {
+          premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none',
+        })
       }
       if (current !== key) return
-      // A seek or revision can supersede an in-flight GPU read. Its proof
-      // still releases exactly that publication, even when we discard it.
+      // A revision can supersede an in-flight RGBA conversion; its ticket
+      // still releases when that conversion finishes.
       ipcRenderer.send('nativeVideo:release', key, picture.ticket)
       if (version !== revision || !bitmap) return
       window.postMessage({ viewerKey: key, epoch: picture.epoch, positionUs: picture.positionUs, bitmap }, '*', [bitmap])
@@ -74,6 +63,45 @@ export function connectNativeViewer(reader: SlotReader) {
       }
     } finally { bitmap?.close() }
   })
+
+  async function receiveSharedPicture(texture: SharedTextureImported, value: unknown) {
+    const tag = value as Partial<ViewerTextureTag> | undefined
+    if (!tag || typeof tag.key !== 'string' || !Number.isSafeInteger(tag.revision)
+      || !Number.isSafeInteger(tag.epoch) || !Number.isSafeInteger(tag.positionUs)
+      || !Number.isSafeInteger(tag.ticket)) {
+      texture.release()
+      return
+    }
+    if (tag.key !== current || tag.revision !== revision) {
+      texture.release()
+      return
+    }
+    let frame: VideoFrame | undefined
+    let bitmap: ImageBitmap | undefined
+    try {
+      frame = texture.getVideoFrame()
+      bitmap = await createImageBitmap(frame)
+    } catch (error) {
+      if (tag.key === current) {
+        console.warn('[native-video] Picture read failed', error)
+        close(tag.key)
+      }
+    } finally {
+      frame?.close()
+      texture.release()
+    }
+    if (!bitmap) return
+    if (tag.key !== current || tag.revision !== revision) {
+      bitmap.close()
+      return
+    }
+    window.postMessage({
+      viewerKey: tag.key,
+      epoch: tag.epoch,
+      positionUs: tag.positionUs,
+      bitmap,
+    }, '*', [bitmap])
+  }
 
   const api: NativeViewer = {
     open(projectId, rootId) {
@@ -90,4 +118,5 @@ export function connectNativeViewer(reader: SlotReader) {
     close,
   }
   contextBridge.exposeInMainWorld('nativeVideoViewer', api)
+  return receiveSharedPicture
 }

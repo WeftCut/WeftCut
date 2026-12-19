@@ -94,10 +94,14 @@ impl CopyDecoder {
         if cancelled() {
             return Ok(None);
         }
-        let reset = self.selected.as_ref().is_none_or(|f| us < f.pts_us)
-            || self.next.as_ref().is_some_and(|f| {
-                us.saturating_sub(f.pts_us) > weftcut_media::gop::SEEK_FORWARD_THRESHOLD_US
-            });
+        let frontier = self.next.as_ref().map(|f| f.pts_us);
+        let vetoed = frontier.is_some_and(|pts| self.stream.no_key_ahead(pts, us));
+        let reset = copy_decoder_seeks(
+            self.selected.as_ref().map(|f| f.pts_us),
+            frontier,
+            us,
+            vetoed,
+        );
         if reset {
             self.selected = None;
             self.next = self.stream.seek_at_or_before(us, cancelled)?;
@@ -132,6 +136,17 @@ impl CopyDecoder {
     }
 }
 
+/// `vetoed`: the container's index rules out a key packet between the decoded
+/// frontier and the target, so a seek would land at or behind the frontier.
+fn copy_decoder_seeks(selected: Option<i64>, next: Option<i64>, target: i64, vetoed: bool) -> bool {
+    if selected.is_none_or(|pts| target < pts) {
+        return true;
+    }
+    next.is_some_and(|frontier| {
+        !vetoed && target.saturating_sub(frontier) > weftcut_media::gop::SEEK_FORWARD_THRESHOLD_US
+    })
+}
+
 impl FrameSource for CopyDecoder {
     fn frame_at_or_before(
         &mut self,
@@ -147,3 +162,64 @@ mod shared;
 
 #[cfg(windows)]
 pub use shared::SharedFrameSourceFactory;
+
+#[cfg(test)]
+mod tests {
+    use super::{copy_decoder_seeks, CopyDecoder};
+    use std::path::PathBuf;
+    use weftcut_color::{Matrix, Primaries};
+    use weftcut_media::gop::SEEK_FORWARD_THRESHOLD_US;
+    use weftcut_media::software::{DecodeAccel, SwVideoStream};
+    use weftcut_video::Source;
+
+    #[test]
+    fn an_index_veto_walks_a_gap_the_threshold_would_seek() {
+        let frontier = 2_000_000;
+        let far = frontier + SEEK_FORWARD_THRESHOLD_US * 4;
+        assert!(copy_decoder_seeks(
+            Some(frontier),
+            Some(frontier),
+            far,
+            false
+        ));
+        assert!(!copy_decoder_seeks(
+            Some(frontier),
+            Some(frontier),
+            far,
+            true
+        ));
+        // A veto is about forward jumps: a backward target and a first request seek.
+        assert!(copy_decoder_seeks(Some(frontier), Some(frontier), 0, true));
+        assert!(copy_decoder_seeks(None, None, far, true));
+    }
+
+    #[test]
+    fn copy_decoder_selects_the_target_frame_across_forward_jumps() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/media/tiny.mp4");
+        let mut reference = SwVideoStream::open(path).unwrap();
+        let mut frames = Vec::new();
+        while let Some(frame) = reference.next_frame().unwrap() {
+            frames.push(frame.pts_us);
+        }
+        let source = Source {
+            path: PathBuf::from(path),
+            version: None,
+            width: 320,
+            height: 240,
+            matrix: Matrix::Bt709,
+            primaries: Primaries::Bt709,
+            full_range: false,
+        };
+        let mut decoder = CopyDecoder::open(&source, DecodeAccel::Software).unwrap();
+        let cancelled = || false;
+        for target in [100_000, 400_000, 800_000] {
+            let shown = decoder.advance(target, &cancelled).unwrap().unwrap();
+            let expected = frames
+                .iter()
+                .copied()
+                .take_while(|&pts| pts <= target)
+                .last();
+            assert_eq!(Some(shown.pts_us), expected, "target {target}");
+        }
+    }
+}

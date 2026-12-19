@@ -15,29 +15,46 @@ use weftcut_engine::{
 pub(super) enum Output {
     Rgba,
     #[cfg(windows)]
-    Shared(weftcut_engine::video::SharedOutput),
+    Shared(Vec<weftcut_engine::video::SharedOutput>),
 }
 
 impl Output {
     pub(super) fn new(_renderer: &Renderer<'_>, _grant: &Value) -> Result<Self> {
         #[cfg(windows)]
-        if let Some(slot) = _grant.get("viewer") {
+        if let Some(viewer) = _grant.get("viewer") {
             use std::os::windows::io::AsHandle;
             use weftcut_engine::video::SharedOutput;
-            let handle = viewer_handle(slot)?;
-            return Ok(Self::Shared(SharedOutput::bind(
-                _renderer,
-                handle.as_handle(),
-            )?));
+            let handles = viewer["handles"]
+                .as_array()
+                .ok_or("missing viewer handles")?;
+            return Ok(Self::Shared(
+                handles
+                    .iter()
+                    .map(|handle_value| {
+                        let handle = viewer_handle(viewer, handle_value)?;
+                        SharedOutput::bind(_renderer, handle.as_handle())
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+            ));
         }
         Ok(Self::Rgba)
     }
 
-    pub(super) fn send(&self, picture: &Picture<'_>, epoch: u64, ticket: u64) -> Result<()> {
+    pub(super) fn send(
+        &self,
+        picture: &Picture<'_>,
+        epoch: u64,
+        ticket: u64,
+        _slot: usize,
+    ) -> Result<()> {
         let mut header = json!({"type":"picture","epoch":epoch,"ticket":ticket,"positionUs":picture.position_us});
         #[cfg(windows)]
-        if let Self::Shared(slot) = self {
-            slot.write(picture)?;
+        if let Self::Shared(slots) = self {
+            slots
+                .get(_slot)
+                .ok_or("missing viewer output")?
+                .write(picture)?;
+            header["slot"] = json!(_slot);
             return super::send(header);
         }
         let mut pixels = picture.read_rgba()?;
@@ -80,11 +97,25 @@ impl Sink for OutputSink {
         Ok(())
     }
 
-    fn picture(&mut self, picture: &Picture<'_>, epoch: u64, ticket: u64) -> Result<()> {
+    fn outputs(&self) -> usize {
+        match self.output.as_ref() {
+            #[cfg(windows)]
+            Some(Output::Shared(slots)) => slots.len(),
+            _ => 1,
+        }
+    }
+
+    fn picture(
+        &mut self,
+        picture: &Picture<'_>,
+        epoch: u64,
+        ticket: u64,
+        output: usize,
+    ) -> Result<()> {
         self.output
             .as_ref()
             .ok_or("renderer was not opened")?
-            .send(picture, epoch, ticket)
+            .send(picture, epoch, ticket, output)
     }
 }
 
@@ -101,14 +132,17 @@ fn straighten(pixels: &mut [u8]) {
 }
 
 #[cfg(windows)]
-fn viewer_handle(slot: &serde_json::Value) -> Result<std::os::windows::io::OwnedHandle> {
+fn viewer_handle(
+    viewer: &serde_json::Value,
+    handle: &serde_json::Value,
+) -> Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows::Win32::{
         Foundation::{DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE},
         System::Threading::{GetCurrentProcess, OpenProcess, PROCESS_DUP_HANDLE},
     };
-    let pid = serde_json::from_value(slot["pid"].clone())?;
-    let raw: usize = slot["handle"].as_str().ok_or("missing handle")?.parse()?;
+    let pid = serde_json::from_value(viewer["pid"].clone())?;
+    let raw: usize = handle.as_str().ok_or("missing handle")?.parse()?;
     // SAFETY: Main holds the texture through worker exit. Both newly opened
     // handles are owned locally. The source handle stays with the sender.
     unsafe {
