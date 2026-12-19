@@ -238,19 +238,36 @@ function Choose() {
       {reply?.kind === "error" && (
         <p className="new-project-error">{t(`recording.failure_${reply.reason.replace(/-/g, "_")}`)}</p>
       )}
-      <div className="recording-video-row">
-        <span className="recording-video-label">
-          <AppIcon icon={videoOn ? VideoIcon : VideoOffIcon} size="body" aria-hidden />
-          <span>{t("recording.video")}</span>
-        </span>
-        <AppSwitch
-          checked={videoOn}
-          disabled={reply === null || noVideo}
-          onCheckedChange={setVideoEnabled}
-          ariaLabel={t("recording.video")}
-        />
-      </div>
-      <div className="recording-picker">
+      <div className="recording-video-card">
+        <div className="recording-video-header">
+          <div className="recording-video-control">
+            <span className="recording-video-label">
+              <AppIcon icon={videoOn ? VideoIcon : VideoOffIcon} size="body" aria-hidden />
+              <span>{t("recording.video")}</span>
+            </span>
+            <AppSwitch
+              checked={videoOn}
+              disabled={reply === null || noVideo}
+              onCheckedChange={setVideoEnabled}
+              ariaLabel={t("recording.video")}
+            />
+          </div>
+          {/* System audio sits in the video card header: it comes only with a display or window capture. */}
+          <div className="recording-system-audio" title={systemAudioHint}>
+            <span className="recording-video-label">
+              <AppIcon icon={systemAudioActive ? Volume2Icon : VolumeXIcon} size="body" aria-hidden />
+              <span>{t("recording.system_audio")}</span>
+            </span>
+            <span className="recording-system-audio-hint">{systemAudioHint}</span>
+            <AppSwitch
+              checked={systemAudioActive}
+              disabled={!capturesScreen}
+              onCheckedChange={setSystemAudio}
+              ariaLabel={t("recording.system_audio")}
+            />
+          </div>
+        </div>
+        <div className="recording-picker">
           <RadioGroup
             className="recording-list"
             value={picked}
@@ -278,42 +295,25 @@ function Choose() {
               </>
             )}
           </RadioGroup>
-          <div className="recording-preview-column">
-            <div className={`recording-preview${previewEmpty ? " is-empty" : ""}`}>
-              {source?.kind === "picker" && (
-                <div className="recording-preview-empty">
-                  <AppIcon icon={ScreenShareIcon} size="display" aria-hidden />
-                  <span>{t("recording.system_picker")}</span>
-                </div>
-              )}
-              {audioOnly && (
-                <div className="recording-preview-empty">
-                  <AppIcon icon={MicIcon} size="display" aria-hidden />
-                  <span>{t("recording.audio_only_preview")}</span>
-                </div>
-              )}
-              {source && source.kind !== "picker" && !starting && (
-                <SourcePreview key={source.id} sourceId={source.id} camera={source.kind === "camera"} gate={previewGate} />
-              )}
-            </div>
-            {/* Below the preview, not over it: a source's picture can have any shape. */}
-            <div className="recording-system-audio">
-              <AppSwitch
-                checked={systemAudioActive}
-                disabled={!capturesScreen}
-                onCheckedChange={setSystemAudio}
-                ariaLabel={t("recording.system_audio")}
-              />
-              <span className="recording-system-audio-text">
-                <span className="recording-system-audio-label">
-                  <AppIcon icon={systemAudioActive ? Volume2Icon : VolumeXIcon} size="body" aria-hidden />
-                  {t("recording.system_audio")}
-                </span>
-                <span className="recording-field-hint" title={systemAudioHint}>{systemAudioHint}</span>
-              </span>
-            </div>
+          <div className={`recording-preview${previewEmpty ? " is-empty" : ""}`}>
+            {source?.kind === "picker" && (
+              <div className="recording-preview-empty">
+                <AppIcon icon={ScreenShareIcon} size="display" aria-hidden />
+                <span>{t("recording.system_picker")}</span>
+              </div>
+            )}
+            {audioOnly && (
+              <div className="recording-preview-empty">
+                <AppIcon icon={MicIcon} size="display" aria-hidden />
+                <span>{t("recording.audio_only_preview")}</span>
+              </div>
+            )}
+            {source && source.kind !== "picker" && !starting && (
+              <SourcePreview key={source.id} sourceId={source.id} camera={source.kind === "camera"} gate={previewGate} />
+            )}
           </div>
         </div>
+      </div>
 
       <div className="recording-fields">
         <div className="recording-audio-card">

@@ -640,24 +640,32 @@
   width: min(var(--dialog-width-model), calc(100vw - calc(32 * var(--ui-px))));
 }
 
-/* Names on the left; on the right the picked source's preview with the System
-   audio switch under it. The height is fixed: a long list scrolls inside it
-   and the dialog does not jump. */
-.recording-picker {
-  display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 6.2fr);
-  gap: calc(12 * var(--ui-px));
-  height: calc(228 * var(--ui-px));
+/* Video card matches `.recording-audio-card` below: Video and System audio
+   share its header bar so both sit with the capture they govern, leaving the
+   source list and preview level at the bottom. */
+.recording-video-card {
+  display: flex;
+  flex-direction: column;
+  gap: calc(10 * var(--ui-px));
+  padding: calc(12 * var(--ui-px));
+  background: var(--surface-raised);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-card);
 }
 
-/* The Video switch heads the source list, as the Microphone switch heads its
-   device menu; it sits closer to the list than the panel's gap. */
-.recording-video-row {
+.recording-video-header {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: calc(12 * var(--ui-px));
-  margin-bottom: calc(-6 * var(--ui-px));
-  padding: 0 calc(2 * var(--ui-px));
+  min-width: 0;
+}
+
+.recording-video-control {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8 * var(--ui-px));
 }
 
 .recording-video-label {
@@ -670,9 +678,47 @@
   white-space: nowrap;
 }
 
-/* Video off: the list keeps its pick for when it comes back on. */
+.recording-system-audio {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: calc(8 * var(--ui-px));
+  min-width: 0;
+}
+
+.recording-system-audio-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-caption);
+  color: var(--muted-foreground);
+  opacity: 0.78;
+}
+
+.recording-system-audio-hint::before {
+  content: "·";
+  margin-right: calc(6 * var(--ui-px));
+}
+
+/* Names on the left, the picked source's preview on the right. The height is
+   fixed: a long list scrolls inside it and the dialog does not jump. */
+.recording-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6.2fr);
+  gap: calc(10 * var(--ui-px));
+  height: calc(214 * var(--ui-px));
+}
+
+/* Video off: the list keeps its pick for when it comes back on, muted so it
+   reads as parked rather than active. */
 .recording-list[data-disabled] {
   opacity: 0.45;
+}
+
+.recording-list[data-disabled] .recording-source[data-checked] {
+  background: var(--secondary);
+  color: var(--foreground);
 }
 
 .recording-list {
@@ -794,16 +840,7 @@
   color: var(--warning);
 }
 
-.recording-preview-column {
-  display: flex;
-  flex-direction: column;
-  gap: calc(8 * var(--ui-px));
-  min-width: 0;
-  min-height: 0;
-}
-
 .recording-preview {
-  flex: 1 1 0;
   position: relative;
   display: flex;
   align-items: center;
@@ -816,38 +853,6 @@
   overflow: hidden;
   color: var(--muted-foreground);
   font-size: var(--font-size-caption);
-}
-
-/* Its own row under the preview: the picture can have any shape, so nothing sits on it. */
-.recording-system-audio {
-  flex: none;
-  display: flex;
-  align-items: flex-start;
-  gap: calc(10 * var(--ui-px));
-  min-width: 0;
-  padding: 0 calc(2 * var(--ui-px));
-}
-
-.recording-system-audio-text {
-  display: flex;
-  flex-direction: column;
-  gap: calc(1 * var(--ui-px));
-  min-width: 0;
-}
-
-.recording-system-audio-label {
-  display: inline-flex;
-  align-items: center;
-  gap: calc(6 * var(--ui-px));
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  color: var(--muted-foreground);
-}
-
-.recording-system-audio .recording-field-hint {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .recording-preview.is-empty {
