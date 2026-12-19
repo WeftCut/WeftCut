@@ -9,7 +9,7 @@ use admission::Admission;
 #[cfg(windows)]
 use std::os::windows::io::OwnedHandle;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     error::Error,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -315,7 +315,9 @@ impl Loop {
         admission.reset(&slots);
         let mut generation = 0;
         let mut reading = HashMap::new();
-        let mut free_outputs = (0..callbacks.sink.outputs()).collect::<Vec<_>>();
+        // Oldest freed first: an output rests while the others are used, so
+        // the copy into it does not queue behind the reader's GPU work.
+        let mut free_outputs = (0..callbacks.sink.outputs()).collect::<VecDeque<_>>();
         let mut ready = None;
         let mut ticket = 0_u64;
         let mut epoch = 0;
@@ -341,7 +343,7 @@ impl Loop {
                                 return Err("picture superseded before delivery".into());
                             }
                             ticket += 1;
-                            let output = free_outputs.pop().ok_or("no free viewer output")?;
+                            let output = free_outputs.pop_front().ok_or("no free viewer output")?;
                             callbacks.sink.picture(&picture, epoch, ticket, output)?;
                             reading.insert(ticket, (frame, output));
                             if playing {
@@ -487,7 +489,7 @@ impl Loop {
                 Event::Release(id) => {
                     if let Some((frame, output)) = reading.remove(&id) {
                         session.release(frame);
-                        free_outputs.push(output);
+                        free_outputs.push_back(output);
                     }
                 }
                 Event::Fault(error) => {

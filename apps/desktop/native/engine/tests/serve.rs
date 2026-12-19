@@ -428,6 +428,43 @@ fn output_leases_are_assigned_released_and_reused_by_ticket() {
 
 #[test]
 #[ignore = "requires a wgpu adapter"]
+fn a_freed_output_rests_while_the_others_are_used() {
+    let running = start_with_outputs(factory(None), None, 3);
+    stage(&running.events, &project());
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    observe_with_lead(&running.events, &running.clock, 1, 0, true, 0);
+    let mut used = Vec::new();
+    while used.len() < 3 {
+        let seen = used.len();
+        running.log.wait_for(|records| {
+            records
+                .iter()
+                .filter(|record| matches!(record, Record::Output(_, _)))
+                .count()
+                > seen
+        });
+        let (ticket, output) = running
+            .log
+            .snapshot()
+            .into_iter()
+            .filter_map(|record| match record {
+                Record::Output(ticket, output) => Some((ticket, output)),
+                _ => None,
+            })
+            .nth(seen)
+            .unwrap();
+        used.push(output);
+        running.events.send(Event::Release(ticket)).unwrap();
+    }
+    used.sort_unstable();
+    assert_eq!(used, [0, 1, 2]);
+    park(running);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
 fn a_slow_first_play_picture_is_followed_by_increasing_pictures() {
     let (entered_tx, entered_rx) = mpsc::sync_channel(1);
     let (seen_tx, _seen_rx) = mpsc::sync_channel(1);
