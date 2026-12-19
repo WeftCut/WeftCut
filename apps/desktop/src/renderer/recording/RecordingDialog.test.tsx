@@ -189,6 +189,26 @@ describe("RecordingDialog", () => {
     expect(micSelect.textContent).not.toContain(i18n.t("recording.mic_none"));
   });
 
+  it("opens no camera while the list loads", async () => {
+    let answer: (reply: RecordingSourcesReply) => void = () => {};
+    mocks.sources.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    render(<RecordingDialog />);
+    await waitFor(() => expect(mocks.enumerateDevices).toHaveBeenCalled());
+    // The device list has landed: its camera is known, the screen list is not.
+    await act(async () => { await mocks.enumerateDevices.mock.results[0]!.value; });
+    expect(screen.queryByTestId("source-preview")).toBeNull();
+    await act(async () => answer({ kind: "sources", sources: [] }));
+  });
+
+  it("picks Microphone only, not a camera, when screens cannot be listed", async () => {
+    mocks.sources.mockResolvedValue({ kind: "error", reason: "permission" });
+    render(<RecordingDialog />);
+    await screen.findByText(i18n.t("recording.failure_permission"));
+    await screen.findByRole("radio", { name: "FaceTime Camera" });
+    expect(screen.getByRole("radio", { name: "Microphone only" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByTestId("source-preview")).toBeNull();
+  });
+
   it("says no display, window or camera was found instead of leaving the list blank", async () => {
     mocks.sources.mockResolvedValue({ kind: "sources", sources: [] });
     mocks.enumerateDevices.mockResolvedValue(devices.filter(d => d.kind === "audioinput"));

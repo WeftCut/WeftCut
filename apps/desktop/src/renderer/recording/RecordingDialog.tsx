@@ -109,8 +109,10 @@ function Choose() {
       .then((next) => {
         if (!live || !next) return;
         setReply(next);
-        if (next.kind === "sources") setPicked(current => current || next.sources[0]?.id || "");
-        if (next.kind === "system-picker") setPicked(current => current || "picker");
+        // Picked once, when the list arrives: the first display or window, else
+        // Microphone only. Never a camera, which a preview would switch on unasked.
+        const first = next.kind === "sources" ? next.sources[0]?.id : next.kind === "system-picker" ? "picker" : undefined;
+        setPicked(current => current || first || MICROPHONE_ONLY);
       });
     return () => {
       live = false;
@@ -127,8 +129,7 @@ function Choose() {
   }));
   // Listed once the list has loaded, so the first video source is still the one picked by default.
   if (reply !== null) sources.push({ id: MICROPHONE_ONLY, kind: "microphone", name: t("recording.microphone_only") });
-  // Nothing picked yet: the first entry, Microphone only when there is nothing else.
-  const source = sources.find((candidate) => candidate.id === picked) ?? (picked ? undefined : sources[0]);
+  const source = sources.find((candidate) => candidate.id === picked);
   const micOnly = source?.kind === "microphone";
 
   // Default the microphone selector to the first available device so toggling
@@ -238,7 +239,7 @@ function Choose() {
       <div className="recording-picker">
           <RadioGroup
             className="recording-list"
-            value={source?.id ?? ""}
+            value={picked}
             aria-label={t("recording.source")}
             onValueChange={(next) => setPicked(next as string)}
           >
