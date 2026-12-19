@@ -5,17 +5,18 @@
     src:url("assets/Inter.woff2") format("woff2");
     font-weight:700; font-style:normal; font-display:swap;
   }
-  html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:transparent}
-  /* The full frame is the coordinate system; flex justify/align place the text
-     block into one of the 9 ASS-style zones (set per h_align/v_align). */
-  #stage{position:absolute;inset:0;display:flex;padding:64px;box-sizing:border-box}
+  html,body{margin:0;width:1080px;height:360px;overflow:hidden;background:transparent}
+  /* The canvas is the caption box, not the frame: the layer's transform places
+     it, and flex justify/align place the text block in one of 9 zones inside it
+     (set per h_align/v_align). 1080 wide fits a vertical 1080×1920 frame unscaled. */
+  #stage{position:absolute;inset:0;display:flex;padding:24px;box-sizing:border-box}
   #box{
-    font-family:"Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-    font-weight:700; line-height:1.25; max-width:100%;
+    font-family:"Inter", sans-serif;
+    font-weight:700; line-height:1.25;
     padding:0.12em 0.34em; box-sizing:border-box;
   }
-  /* Manual line breaks only (split on \n); no auto-wrap — a long line clips at
-     the frame edge rather than reflowing. */
+  /* Manual line breaks only (split on \n); no auto-wrap. A block too big for
+     the box shrinks to fit (setup), so nothing clips at the canvas edge. */
   .line{white-space:nowrap; min-height:1.2em}
   /* paint-order keeps the outline (text-stroke) behind the fill, so the karaoke
      gradient fill never eats the outline. */
@@ -59,6 +60,10 @@
           props.h_align === "left" ? "left"
           : props.h_align === "right" ? "right" : "center";
 
+        // The font slot's stack, served by the app from the project's Fonts/
+        // or the system; the bundled Inter is the default and the fallback.
+        var family = (str(props.font_text, "") || "'Inter'") + ', "Inter", sans-serif';
+        box.style.fontFamily = family;
         box.style.fontSize = fontSize + "px";
         box.style.background = str(props.bg_color, "#00000000");
 
@@ -101,10 +106,20 @@
 
         // Determinism: force the exact face we render before resolving, so the
         // first capture never paints a fallback (see docs/motif-authoring.md#fonts).
-        if (document.fonts && document.fonts.load) {
-          await document.fonts.load("700 " + fontSize + 'px "Inter"');
+        // Measuring below also needs the real face, not the fallback's widths.
+        await loadFace(fontSize, family);
+
+        // Shrink a block wider or taller than the box until it fits.
+        var pad = getComputedStyle(stage);
+        var availW = stage.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight);
+        var availH = stage.clientHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom);
+        var r = box.getBoundingClientRect();
+        var k = Math.min(1, availW / Math.max(1, r.width), availH / Math.max(1, r.height));
+        if (k < 1) {
+          fontSize = Math.max(1, Math.floor(fontSize * k));
+          box.style.fontSize = fontSize + "px";
+          await loadFace(fontSize, family);
         }
-        if (document.fonts && document.fonts.ready) await document.fonts.ready;
 
         applyFrame(0, ctx);
       },
@@ -194,6 +209,13 @@
         i++;
       }
       return lines;
+    }
+
+    async function loadFace(size, family) {
+      if (document.fonts && document.fonts.load) {
+        await document.fonts.load("700 " + size + "px " + family).catch(function () {});
+      }
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
     }
 
     function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }

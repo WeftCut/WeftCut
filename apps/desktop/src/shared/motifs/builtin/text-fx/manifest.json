@@ -2,7 +2,7 @@
   "id": "text-fx",
   "name": "Text FX",
   "version": 1,
-  "size": [1920, 1080],
+  "size": [1080, 360],
   "default_duration_s": 5.0,
   "fonts": [{ "family": "Inter", "file": "Inter.woff2", "weight": 700 }],
   "props_schema": {
@@ -17,10 +17,10 @@
       "max_length": 200,
       "multiline": true
     },
-    "font": {
-      "type": "enum",
-      "default": "sans-latin",
-      "options": ["sans-latin"]
+    "font_text": {
+      "type": "string",
+      "default": "'Inter', sans-serif",
+      "max_length": 200
     },
     "font_size": { "type": "number", "default": 72, "min": 8, "max": 400 },
     "color": { "type": "color", "default": "#ffffff" },
