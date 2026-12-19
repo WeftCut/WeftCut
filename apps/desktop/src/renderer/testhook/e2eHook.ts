@@ -1,5 +1,6 @@
 import { activePreviewAudioEngine } from "../render/audio/previewAudioSession";
 import type { PlaybackSnapshot, AudioTransportStats } from "../render/audio/PreviewAudioEngine";
+import type { ViewerStats } from "../../shared/nativeViewer";
 // Dev/E2E-only control surface. Installed ONLY when
 // import.meta.env.VITE_WEFTCUT_E2E === "1" (set by the e2e build), so it is
 // absent from normal production bundles (the dynamic import behind that static
@@ -646,6 +647,7 @@ export interface PreviewFrameCapture {
 
 export interface PreviewResourceProbe {
   nativePositionUs?: number | null;
+  engineStats?: ViewerStats | null;
   tickPositionUs: number | null;
   generation: number;
   playing: boolean;

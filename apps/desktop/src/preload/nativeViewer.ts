@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { NativeViewer, ViewerPicture } from '../shared/nativeViewer'
+import type { NativeViewer, ViewerPicture, ViewerStats } from '../shared/nativeViewer'
 import { createReadCompletionProof } from '../shared/readCompletion'
 import { MotifReadBarrier } from './motifReadBarrier'
 import type { SlotReader } from './slotReader'
@@ -39,6 +39,9 @@ export function connectNativeViewer(reader: SlotReader) {
     if (key !== current || revision !== next) return
     ready = true
     window.postMessage({ viewerKey: key, ready: true }, '*')
+  })
+  ipcRenderer.on('nativeVideo:stats', (_, key: string, stats: ViewerStats) => {
+    if (key === current) window.postMessage({ viewerKey: key, stats }, '*')
   })
 
   ipcRenderer.on('nativeVideo:picture', async (_, key: string, tag: string, version: number, picture: ViewerPicture) => {

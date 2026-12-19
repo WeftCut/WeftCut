@@ -1,6 +1,6 @@
 import { Sprite, Texture, type Application } from 'pixi.js'
 import { snapFrameFloor } from '../frames'
-import type { NativeViewer } from '../../shared/nativeViewer'
+import type { NativeViewer, ViewerStats } from '../../shared/nativeViewer'
 import type { Compositor } from './Compositor'
 import type { PreviewAudioEngine } from './audio/PreviewAudioEngine'
 
@@ -24,16 +24,19 @@ export function createNativeStage(
   const pending: Picture[] = []
   let blocked = false
   let firstMiss: number | undefined
+  let epochPresented = false
   let lastSample: { at: number; position: number; playing: boolean } | undefined
   let ready = false
   let exclusive = false
+  let stats: ViewerStats | null = null
 
-  function seek() {
+  function seek(keepPicture = false) {
     epoch++
     firstMiss = undefined
+    epochPresented = false
     lastSample = undefined
     for (const picture of pending.splice(0)) picture.bitmap.close()
-    if (sprite) sprite.visible = false
+    if (!keepPicture && sprite) sprite.visible = false
   }
 
   function releaseStage() {
@@ -80,6 +83,7 @@ export function createNativeStage(
     }
     if (data.invalidate) { ready = false; seek(); return }
     if (data.ready) { ready = true; lastSample = undefined; return }
+    if (data.stats) { stats = data.stats; return }
     if (!(data.bitmap instanceof ImageBitmap)) return
     if (data.epoch !== epoch) { data.bitmap.close(); return }
     pending.push(data)
@@ -104,7 +108,7 @@ export function createNativeStage(
     current = picture
   }
 
-  function tick(positionUs: number, intervalMs: number) {
+  function tick(positionUs: number) {
     if (blocked) return
     const next = target()
     if (!next || positionUs < 0 || positionUs >= next.endUs) {
@@ -114,6 +118,7 @@ export function createNativeStage(
     if (project && (project.project_id !== next.project_id || project.root_id !== next.root_id)) reset()
     if (!key) {
       project = next
+      stats = null
       key = api.open(next.project_id, next.root_id)
     }
     if (!ready) return
@@ -121,33 +126,40 @@ export function createNativeStage(
     if (raw === null) positionUs = snapFrameFloor(positionUs, next.fps_num, next.fps_den)
     const playing = audio.isPlaying() && raw !== null
     const now = performance.now()
-    if (lastSample && (lastSample.playing !== playing || (!playing && lastSample.position !== positionUs))) seek()
+    if (lastSample && lastSample.playing !== playing) {
+      if (playing) seek(true)
+      else seek()
+    } else if (lastSample && !playing && lastSample.position !== positionUs) seek()
     if (!lastSample || (playing && now - lastSample.at >= 80)) {
       api.observe(key, {
         epoch, playing,
         audibleUs: playing ? Math.round(raw) : positionUs,
-        leadUs: playing ? Math.round(Math.min(1_000_000 * next.fps_den / next.fps_num, Math.max(1, intervalMs) * 1000)) : 0,
+        leadUs: playing ? Math.round(2_000_000 * next.fps_den / next.fps_num) : 0,
       })
       lastSample = { at: now, position: positionUs, playing }
     }
 
     while (pending.length && pending[0]!.positionUs < positionUs) pending.shift()!.bitmap.close()
-    if (pending[0]?.positionUs === positionUs) present(pending.shift()!)
-    if (sprite?.visible && current?.positionUs === positionUs) firstMiss = undefined
+    if (pending[0]?.positionUs === positionUs) {
+      present(pending.shift()!)
+      epochPresented = true
+    }
+    if (epochPresented && sprite?.visible && current?.positionUs === positionUs) firstMiss = undefined
     else firstMiss ??= now
-    if ((sprite?.visible && current && current.positionUs > positionUs)
-      || (firstMiss !== undefined && now - firstMiss > (playing ? 250 : 15_000))) fallback()
+    if ((epochPresented && sprite?.visible && current && current.positionUs > positionUs)
+      || (firstMiss !== undefined && now - firstMiss > (playing && epochPresented ? 250 : 15_000))) fallback()
   }
 
   return {
-    tick(positionUs: number, intervalMs: number) {
-      try { tick(positionUs, intervalMs) }
+    tick(positionUs: number) {
+      try { tick(positionUs) }
       catch (error) {
         console.warn('[native-video] Presentation failed', error)
         fallback()
       }
     },
     positionUs: () => sprite?.visible ? current?.positionUs ?? null : null,
+    stats: () => stats,
     projectChanged() { if (blocked) reset() },
     seek, reset,
     dispose() { window.removeEventListener('message', receive); reset() },

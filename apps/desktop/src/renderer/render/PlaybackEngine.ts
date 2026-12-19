@@ -100,7 +100,7 @@ export class PlaybackEngine {
       const start = stageNow();
       const tUs = this.audio.positionUs();
       stageAdd(STAGE.ClockTick, start);
-      this.viewer?.tick(tUs, this.ticker.elapsedMS);
+      this.viewer?.tick(tUs);
       const anchor = stageNow();
       this.compositor.setAnchorTime(tUs);
       stageAdd(STAGE.Anchor, anchor);

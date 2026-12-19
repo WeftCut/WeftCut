@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use weftcut_eval::{frame_index_round, time_us_at_frame};
+use weftcut_eval::{frame_index_round, frame_round_start_us, time_us_at_frame};
 use weftcut_playback::{Frame, Grid, Observation, Request, Session, Step, Update, SLOT_COUNT};
 
 fn sample(epoch: u64, observed_us: i64, audible_us: i64, playing: bool) -> Observation {
@@ -46,10 +46,10 @@ fn deadlines_are_the_first_microsecond_selecting_each_new_frame() {
         s.attach(start);
         let mut now = start;
         for i in 0..1001 {
-            assert_eq!(
-                publish(&mut s, now).position_us(),
-                time_us_at_frame(i, num, den)
-            );
+            let frame = publish(&mut s, now);
+            assert_eq!(frame.position_us(), time_us_at_frame(i, num, den));
+            assert_eq!(s.take(now), Some(frame));
+            assert!(s.release(frame));
             if i == 1000 {
                 break;
             }
@@ -86,6 +86,8 @@ fn delayed_audio_correction_holds_without_reversing_and_seek_can_reverse() {
     s.attach(0);
     s.observe(sample(1, 0, 0, true), 0);
     let before = publish(&mut s, 500_000);
+    assert_eq!(s.take(500_000), Some(before));
+    assert!(s.release(before));
     let delayed = sample(1, 450_000, 350_000, true);
     assert_eq!(
         s.observe(delayed, 500_000),
@@ -119,14 +121,17 @@ fn a_borrowed_picture_survives_stalls_detach_and_slot_reuse() {
     let first = publish(&mut s, 0);
     slots[first.slot()] = Some(first);
     assert_eq!(s.take(0), Some(first));
-    for i in 1..=120 {
+    s.set_lead_us(50_000);
+    let pending = render(&mut s, 0).0;
+    assert!(s.finish(pending, 0));
+    for i in 2..=121 {
         let now = time_us_at_frame(i, 60, 1);
-        let (f, _) = render(&mut s, now);
-        assert!(matches!(s.poll(now), Step::Idle));
-        slots[f.slot()] = Some(f);
-        assert!(s.finish(f, now));
-        assert_eq!(slots[first.slot()], Some(first));
         assert!(s.take(now).is_none());
+        let (frame, _) = render(&mut s, now);
+        assert_ne!(frame.slot(), first.slot());
+        assert_eq!(slots[first.slot()], Some(first));
+        slots[frame.slot()] = Some(frame);
+        assert!(s.finish(frame, now));
     }
     assert!(s.stats().replaced > 0);
     s.detach();
@@ -318,4 +323,103 @@ fn inspection_has_its_own_cursor_and_does_not_touch_preview_demand() {
     assert!(s.finish(frame, 101_000));
     assert_eq!(s.take(101_000), Some(frame));
     assert_eq!(s.position_us(200_000), 200_000);
+}
+
+#[test]
+fn lead_dispatches_in_order_and_wakes_when_the_next_window_enters() {
+    let mut s = Session::new(Arc::new(()), grid());
+    s.observe(sample(1, 0, 0, true), 0);
+    s.set_lead_us(20_000);
+    s.attach(0);
+    let first = publish(&mut s, 0);
+    assert_eq!(s.take(0), Some(first));
+    let (second, _) = render(&mut s, 0);
+    assert!(second.position_us() > first.position_us());
+    let index = frame_index_round(second.position_us(), 60, 1);
+    assert!(frame_round_start_us(index, 60, 1) > 0);
+    assert!(frame_round_start_us(index, 60, 1) <= 20_000);
+    assert!(s.finish(second, 0));
+    assert!(s.take(0).is_none());
+    assert!(s.release(first));
+    assert_eq!(s.take(0), Some(second));
+    assert!(s.release(second));
+    let Step::WakeAt(wake) = s.poll(0) else {
+        panic!("expected horizon wake")
+    };
+    assert_eq!(wake, frame_round_start_us(2, 60, 1) - 20_000);
+}
+
+#[test]
+fn a_picture_finishing_inside_its_window_is_published_even_when_later_frames_entered() {
+    let mut s = Session::new(Arc::new(()), grid());
+    s.observe(sample(1, 0, 0, true), 0);
+    s.set_lead_us(50_000);
+    s.attach(0);
+    let (frame, _) = render(&mut s, 0);
+    assert!(s.finish(frame, 8_000));
+    assert_eq!(s.stats().late, 0);
+    assert_eq!(s.take(8_000), Some(frame));
+}
+
+#[test]
+fn an_expired_picture_is_late_and_recovery_skips_to_the_clock_frame() {
+    let mut s = Session::new(Arc::new(()), grid());
+    s.observe(sample(1, 0, 0, true), 0);
+    s.attach(0);
+    let (frame, _) = render(&mut s, 0);
+    assert!(!s.finish(frame, 100_000));
+    assert_eq!(s.stats().late, 1);
+    let recovered = render(&mut s, 100_000).0;
+    assert_eq!(recovered.position_us(), s.position_us(100_000));
+    assert_eq!(s.stats().skipped, 5);
+}
+
+#[test]
+fn a_backward_observation_cannot_dispatch_at_or_before_the_last_lookahead_frame() {
+    let mut s = Session::new(Arc::new(()), grid());
+    s.observe(sample(1, 0, 0, true), 0);
+    s.set_lead_us(50_000);
+    s.attach(0);
+    let mut last = publish(&mut s, 0);
+    assert_eq!(s.take(0), Some(last));
+    let index = frame_index_round(last.position_us(), 60, 1);
+    assert!(frame_round_start_us(index, 60, 1) <= 50_000);
+    for _ in 0..3 {
+        let (frame, _) = render(&mut s, 0);
+        assert!(frame.position_us() > last.position_us());
+        let index = frame_index_round(frame.position_us(), 60, 1);
+        assert!(frame_round_start_us(index, 60, 1) <= 50_000);
+        assert!(s.finish(frame, 0));
+        assert!(s.release(last));
+        assert_eq!(s.take(0), Some(frame));
+        last = frame;
+    }
+    s.observe(sample(1, 1_000, 0, true), 1_000);
+    let next_index = frame_index_round(last.position_us(), 60, 1) + 1;
+    let next_enter = 1_000 + frame_round_start_us(next_index, 60, 1) - 50_000;
+    let Step::WakeAt(wake) = s.poll(1_000) else {
+        panic!("expected a wake while the next frame remains outside the horizon")
+    };
+    assert!(wake >= next_enter);
+    let next = render(&mut s, next_enter).0;
+    assert!(next.position_us() > last.position_us());
+}
+
+#[test]
+fn ready_picture_waits_behind_a_lease_then_expires_before_handout() {
+    let mut s = Session::new(Arc::new(()), grid());
+    s.observe(sample(1, 0, 0, true), 0);
+    s.set_lead_us(50_000);
+    s.attach(0);
+    let first = publish(&mut s, 0);
+    assert_eq!(s.take(0), Some(first));
+    let (second, _) = render(&mut s, 0);
+    assert!(s.finish(second, 0));
+    assert!(matches!(s.poll(0), Step::Idle));
+    assert!(s.take(0).is_none());
+    assert!(s.take(41_667).is_none());
+    assert_eq!(s.stats().replaced, 1);
+    assert!(s.release(first));
+    let next = render(&mut s, 41_667).0;
+    assert!(next.position_us() > second.position_us());
 }

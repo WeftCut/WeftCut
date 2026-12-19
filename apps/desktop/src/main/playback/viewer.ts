@@ -10,7 +10,7 @@ import type { Plan } from './budget'
 import type { InspectionDeps } from './inspection'
 import { sameVideo, videoSnapshot } from './snapshot'
 import { residentWorker } from './resident'
-import type { ViewerSample } from '../../shared/nativeViewer'
+import type { ViewerSample, ViewerStats } from '../../shared/nativeViewer'
 
 type ViewerDeps = Pick<InspectionDeps, 'actor' | 'probe'> & {
   binary: string
@@ -89,6 +89,9 @@ export function installViewer({ actor, probe, binary, dlls, editor, gpu }: Viewe
       if (!view?.ready) { host.release(picture.ticket); return }
       view.ticket = picture.ticket
       post(view, 'nativeVideo:picture', tag, view.revision, picture)
+    }, (stats: ViewerStats) => {
+      const view = active
+      if (view?.ready) post(view, 'nativeVideo:stats', stats)
     })
     void host.closed.then(() => {
       if (worker !== host) return

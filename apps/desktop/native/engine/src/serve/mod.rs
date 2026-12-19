@@ -17,7 +17,7 @@ use std::{
     },
     time::Instant,
 };
-use weftcut_playback::{Observation, Session, Step, Update};
+use weftcut_playback::{Observation, Session, Stats, Step, Update};
 use weftcut_video::{description::SceneDescription, Snapshot};
 
 use crate::video::{Backend, Budget, OutputFormat, Picture, Renderer, WarmDevice};
@@ -65,6 +65,7 @@ pub enum SessionEvent {
     Unsupported(Option<String>),
     Ready,
     Parked,
+    Stats(Stats),
 }
 
 /// Answers to stage and park, in order with the pictures.
@@ -305,19 +306,22 @@ impl Loop {
         let mut ready = None;
         let mut ticket = 0_u64;
         let mut epoch = 0;
-        let mut lead = 0;
         let mut playing = false;
         let mut anchored = false;
         let mut expires = 0;
+        let mut reported_stats = session.stats();
         loop {
             let message = if !anchored || (playing && self.clock.now() > expires) {
                 self.commands.recv().ok()
             } else {
                 match self.commands.try_recv() {
                     Ok(msg) => Some(msg),
-                    Err(mpsc::TryRecvError::Disconnected) => return Ok(None),
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        report_stats(&session, &mut reported_stats, callbacks.reports)?;
+                        return Ok(None);
+                    }
                     Err(mpsc::TryRecvError::Empty) => {
-                        let now = self.clock.now() + lead;
+                        let now = self.clock.now();
                         if let Some(frame) = session.take(now) {
                             let (completed, picture) = ready.ok_or("missing completed picture")?;
                             if completed != frame {
@@ -345,9 +349,7 @@ impl Loop {
                                 ready = match gpu.render(&request, move || {
                                     latest.load(Ordering::Acquire) != generation
                                 })? {
-                                    Some(picture)
-                                        if session.finish(frame, self.clock.now() + lead) =>
-                                    {
+                                    Some(picture) if session.finish(frame, self.clock.now()) => {
                                         Some((frame, picture))
                                     }
                                     Some(_) => None,
@@ -360,7 +362,7 @@ impl Loop {
                                 continue;
                             }
                             Step::WakeAt(deadline) => {
-                                let delay = deadline - lead - self.clock.now();
+                                let delay = deadline - self.clock.now();
                                 if delay <= 0 {
                                     continue;
                                 }
@@ -376,7 +378,14 @@ impl Loop {
                                 {
                                     Ok(command) => Some(command),
                                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                                    Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+                                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                                        report_stats(
+                                            &session,
+                                            &mut reported_stats,
+                                            callbacks.reports,
+                                        )?;
+                                        return Ok(None);
+                                    }
                                 }
                             }
                             Step::Idle => self.commands.recv().ok(),
@@ -389,11 +398,13 @@ impl Loop {
                 generation: version,
             }) = message
             else {
+                report_stats(&session, &mut reported_stats, callbacks.reports)?;
                 return Ok(None);
             };
             match event {
                 Event::Park => {
                     admission.discontinuity(callbacks.governor)?;
+                    report_stats(&session, &mut reported_stats, callbacks.reports)?;
                     return Ok(Some(gpu.park()));
                 }
                 Event::Stage(stage) => {
@@ -442,16 +453,18 @@ impl Loop {
                     generation = version;
                     epoch = sample.epoch;
                     playing = sample.playing;
-                    lead = if playing {
+                    let lead = if playing {
                         incoming_lead.clamp(0, 50_000)
                     } else {
                         0
                     };
+                    session.set_lead_us(lead);
                     // A stalled or suspended display cannot let the prediction
                     // run arbitrarily far ahead of the last audio observation.
                     expires = sample.observed_us + 500_000;
                     anchored = true;
                     session.attach(sample.observed_us);
+                    report_stats(&session, &mut reported_stats, callbacks.reports)?;
                 }
                 Event::Release(id) => {
                     if let Some((ticket, frame)) = reading {
@@ -461,9 +474,90 @@ impl Loop {
                         }
                     }
                 }
-                Event::Fault(error) => return Err(error.into()),
+                Event::Fault(error) => {
+                    let _ = report_stats(&session, &mut reported_stats, callbacks.reports);
+                    return Err(error.into());
+                }
                 Event::Grant { .. } => return Err("invalid viewer command".into()),
             }
         }
+    }
+}
+
+fn report_stats(
+    session: &Session<Snapshot>,
+    reported: &mut weftcut_playback::Stats,
+    reports: &mut impl SessionReports,
+) -> Result<()> {
+    let stats = session.stats();
+    if stats != *reported {
+        reports.report(SessionEvent::Stats(stats))?;
+        *reported = stats;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[derive(Default)]
+    struct Reports(Vec<SessionEvent>);
+
+    impl SessionReports for Reports {
+        fn report(&mut self, event: SessionEvent) -> Result<()> {
+            self.0.push(event);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn late_completion_is_reported_on_observation_and_unchanged_counters_are_silent() {
+        let project =
+            serde_json::from_str(include_str!("../../../video/tests/snapshot.json")).unwrap();
+        let snapshot = Arc::new(crate::test_snapshot(&project, |_| Ok("unused.mp4".into())));
+        let mut session = Session::new(snapshot.clone(), snapshot.grid());
+        session.observe(
+            Observation {
+                epoch: 1,
+                observed_us: 0,
+                audible_us: 0,
+                playing: true,
+            },
+            0,
+        );
+        session.attach(0);
+        let Step::Render { frame, .. } = session.poll(0) else {
+            panic!("first observation should dispatch a picture")
+        };
+        assert!(!session.finish(frame, 40_000));
+
+        let mut reports = Reports::default();
+        let mut reported = Stats::default();
+        session.observe(
+            Observation {
+                epoch: 1,
+                observed_us: 40_000,
+                audible_us: 40_000,
+                playing: true,
+            },
+            40_000,
+        );
+        report_stats(&session, &mut reported, &mut reports).unwrap();
+        assert!(matches!(
+            reports.0.as_slice(),
+            [SessionEvent::Stats(stats)] if stats.late > 0
+        ));
+
+        report_stats(&session, &mut reported, &mut reports).unwrap();
+        assert_eq!(reports.0.len(), 1);
+
+        let _ = session.poll(200_000);
+        report_stats(&session, &mut reported, &mut reports).unwrap();
+        assert!(matches!(
+            reports.0.last(),
+            Some(SessionEvent::Stats(stats)) if stats.skipped > 0
+        ));
     }
 }

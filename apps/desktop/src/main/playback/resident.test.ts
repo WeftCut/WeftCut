@@ -1,5 +1,7 @@
+import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ViewerPicture } from '../../shared/nativeViewer'
 import { hydratePerformanceSettings } from '../../shared/performance-settings'
@@ -13,8 +15,19 @@ import { videoPaths } from './worker'
 import { residentWorker } from './resident'
 import type { VideoSnapshot } from './snapshot'
 
+const fakeWorker = vi.hoisted(() => ({ child: undefined as unknown }))
+vi.mock('./worker', async importOriginal => {
+  const actual = await importOriginal<typeof import('./worker')>()
+  return {
+    ...actual,
+    spawnVideo: (...args: Parameters<typeof actual.spawnVideo>) =>
+      (fakeWorker.child as ReturnType<typeof actual.spawnVideo> | undefined) ?? actual.spawnVideo(...args),
+  }
+})
+
 afterEach(() => {
   vi.restoreAllMocks()
+  fakeWorker.child = undefined
   hydratePerformanceSettings(undefined)
   expect(previewGpuBudget.snapshot().sessions.used).toBe(0)
   expect(gpuBufferBudget.snapshot().used_bytes).toBe(0)
@@ -36,6 +49,48 @@ it('charges only live cursors and rolls back a partial overlapping request', () 
     expect(credits.acquire([1], true)).toBe(false)
     expect(credits.acquire([2])).toBe(true)
   } finally { credits.clear() }
+})
+
+it('delivers stats while a command is pending and leaves its reply pending', async () => {
+  class FakeChild extends EventEmitter {
+    stdin = Object.assign(new EventEmitter(), { write: vi.fn(() => true) })
+    stdout = new PassThrough()
+    stderr = new PassThrough()
+    killed = false
+
+    kill() {
+      this.killed = true
+      this.emit('close', 0)
+      return true
+    }
+  }
+
+  configureResources(resourceAllocation())
+  hydratePerformanceSettings({ preview_gpu_sessions: 1 })
+  const child = new FakeChild()
+  fakeWorker.child = child
+  const stats = vi.fn()
+  const host = residentWorker('unused', 'unused', vi.fn(), stats)
+  const { packet, root } = fixture()
+  const stage = host.stage(packet, async () => ({ release() {} }))
+  child.stdout.write(`${JSON.stringify({
+    type: 'plan', width: root.width, height: root.height,
+    inputs: [[root.width, root.height]], retained: [0],
+  })}\n`)
+  await vi.waitFor(() => expect(child.stdin.write).toHaveBeenCalledTimes(2))
+
+  const counters = { published: 3, replaced: 0, cancelled: 1, skipped: 2, late: 1, recoveryUs: 12_000 }
+  child.stdout.write(`${JSON.stringify({ type: 'stats', ...counters })}\n`)
+  expect(stats).toHaveBeenCalledWith(counters)
+  let settled = false
+  void stage.then(() => { settled = true }, () => { settled = true })
+  await Promise.resolve()
+  expect(settled).toBe(false)
+
+  child.stdout.write('{"type":"ready"}\n')
+  await expect(stage).resolves.toBe(true)
+  host.close()
+  await host.closed
 })
 
 const desktop = join(import.meta.dirname, '../../..')

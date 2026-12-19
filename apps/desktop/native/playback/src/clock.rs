@@ -26,6 +26,10 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
+    pub fn playing(&self) -> bool {
+        self.anchor.is_some_and(|a| a.playing)
+    }
+
     pub fn position(&self, now: i64) -> i64 {
         let Some(a) = self.anchor else { return 0 };
         let elapsed = if a.playing {
