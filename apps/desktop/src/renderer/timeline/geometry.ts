@@ -396,6 +396,16 @@ export function timeMarkBoxPx(tUs: number, pxPerSec: number, dpr: number): { lef
   return { left: onDevicePx(timeMarkLeftPx(tUs, pxPerSec), dpr) / dpr, width: markDevicePx(dpr) / dpr };
 }
 
+/// Left edge of a glyph `glyphWidthPx` wide that sits on the Time mark at
+/// `tUs`, as the playhead's head sits on its line: centred on the mark's box,
+/// so on the frame that begins at `tUs` and not across its start. At either
+/// end of the time area the glyph keeps that place and its container clips
+/// what falls outside, as at every other time.
+export function timeMarkGlyphLeftPx(tUs: number, pxPerSec: number, dpr: number, glyphWidthPx: number): number {
+  const box = timeMarkBoxPx(tUs, pxPerSec, dpr);
+  return box.left + box.width / 2 - glyphWidthPx / 2;
+}
+
 /// Box of a time range drawn between two Time marks: from the near side of the
 /// mark at its earlier end to the far side of the mark at its later end.
 /// Accepts the ends in any order.

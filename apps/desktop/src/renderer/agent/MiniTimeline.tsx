@@ -433,8 +433,8 @@ export function MiniTimeline({
               data-seen={b.seen || undefined}
               data-count={b.marks.length}
               className={`mini-change mini-change-${b.cls}${b.cut ? " mini-change-cut" : ""}${changeMark(b)}`}
-              // A cut point at the film's start hangs from its edge, not half off it.
-              style={b.cut ? { left: `${left}%`, ...(b.startUs <= 0 ? { marginLeft: 0 } : {}) } : { left: `${left}%`, width: `${Math.max(0, span)}%` }}
+              // A cut's place is its frame; `.mini-change-cut` centres the notch on it.
+              style={b.cut ? ({ "--at": `${left}%` } as React.CSSProperties) : { left: `${left}%`, width: `${Math.max(0, span)}%` }}
             />
           );
         })}

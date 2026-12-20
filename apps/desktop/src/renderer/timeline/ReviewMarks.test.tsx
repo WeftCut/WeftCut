@@ -18,7 +18,7 @@ import { mergeCuts } from "./ReviewMarks";
 import { uiPixels } from "../settings/layoutTheme";
 import { UI_METRICS } from "../settings/uiMetrics";
 import { rangeKey, selectChange, selectTack, setReviewFocus, setReviewHover, useReviewFocus } from "../agent/reviewFocus";
-import { DEFAULT_PX_PER_SEC, headerColumnPx, RULER_HEIGHT_PX } from "./geometry";
+import { DEFAULT_PX_PER_SEC, headerColumnPx, RULER_HEIGHT_PX, timeMarkBoxPx } from "./geometry";
 
 // The changes' clip decorations (ADR 0115) are paint inside boxes that
 // already exist: turning them on must not move or size a clip or a lane, and
@@ -456,6 +456,17 @@ describe("Changed ranges on the ruler", () => {
     expect(useReviewFocus.getState().focus).toMatchObject({ kind: "range", id: rangeKey(ranged.ranges[1]!) });
   });
 
+  it("a focused cut point's ▼ shares its centre with the focus's line under it", () => {
+    const { container } = renderTimeline();
+    fireEvent.doubleClick(painted(container)[1]!);
+    const cut = painted(container)[1]!;
+    const [line] = q(container, '[data-testid="review-focus-wash"]');
+    expect(line!.dataset.point).toBe("true");
+    const cutCentre = parseFloat(cut.style.left) + parseFloat(cut.style.borderLeftWidth);
+    expect(parseFloat(cut.style.borderLeftWidth)).toBe(parseFloat(cut.style.borderRightWidth));
+    expect(cutCentre).toBeCloseTo(parseFloat(line!.style.left) + parseFloat(line!.style.width) / 2);
+  });
+
   it("a change points at the ranges it makes differ, never at one it plays the same in", () => {
     // "edited" causes the first and last; the middle one plays it the same,
     // made by "moved".
@@ -507,7 +518,7 @@ describe("Changed ranges on the ruler", () => {
 });
 
 describe("Pure change marks", () => {
-  it("retains the original lane-top trim placement, size, click focus and overlay lifecycle", () => {
+  it("hangs a trim cut from the lane top on its Time mark, at its size, focusing its change and following the switch", () => {
     const trimmed = change({ id: "Layer:edited", class: "modified", ranges: [{ composition_id: ROOT_ID, track_id: "track-1", t_start_us: S, t_end_us: 2 * S }],
       details: [{ type: "trim", side: "start", delta_us: -S }, { type: "trim", side: "end", delta_us: -S }] });
     const extended = change({ id: "Layer:moved", class: "modified", details: [{ type: "trim", side: "end", delta_us: S }] });
@@ -523,7 +534,9 @@ describe("Pure change marks", () => {
       expect(mark.closest('[data-layer-id]')).toBeNull();
       const lane = mark.closest<HTMLElement>('[data-testid="track-lane"]')!;
       expect(lane.dataset.trackId).toBe('track-1');
-      expect(parseFloat(mark.style.left) + parseFloat(mark.style.width) / 2).toBeCloseTo((i + 1) * pxPerSec);
+      // Centred on the Time mark at the cut, as the focus's line there is drawn.
+      const line = timeMarkBoxPx((i + 1) * S, pxPerSec, window.devicePixelRatio);
+      expect(parseFloat(mark.style.left) + parseFloat(mark.style.width) / 2).toBeCloseTo(line.left + line.width / 2);
       expect([parseFloat(mark.style.width), parseFloat(mark.style.height)]).toEqual([uiPixels(metrics.width), uiPixels(metrics.height)]);
       expect(mark.className.split(/\s+/)).toEqual(expect.arrayContaining(['top-0', 'z-[3]', 'cursor-pointer']));
       expect(mark.title).toBe('Modified: Cut 1.0 s from the start · Cut 1.0 s from the end');
@@ -546,10 +559,10 @@ describe("Pure change marks", () => {
     act(() => { useReview.getState().apply({ ...view, version: { ...view.version, revision: 3 }, unreviewed: [] }); });
     expect(cuts()).toHaveLength(0);
   });
-  it("keeps the original pixel clustering and midpoint at each zoom", () => {
+  it("chains cuts closer than the merge distance at each zoom and draws a group at its first cut's frame", () => {
     const at = (tUs: number) => ({ changeId: `c${tUs}`, layerId: 'l', compositionId: ROOT_ID, trackId: 'track-1', tUs, kind: 'trim' as const });
     const list = [at(0), at(0.05 * S), at(0.1 * S), at(S)];
-    expect(mergeCuts(list, 100, 6).map(g => [g.px, g.cuts.length])).toEqual([[5, 3], [100, 1]]);
+    expect(mergeCuts(list, 100, 6).map(g => [g.tUs, g.cuts.length])).toEqual([[0, 3], [S, 1]]);
     expect(mergeCuts(list, 200, 6).map(g => g.cuts.length)).toEqual([1, 1, 1, 1]);
   });
   it("shows baseline frames only for the focused entity and never inferred cuts", () => {

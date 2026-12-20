@@ -4,8 +4,11 @@ import { useComposition } from "../state/projectStore";
 import { hoverRangeTarget, namesRange, rangeKey, selectRange, useReviewFocus } from "../agent/reviewFocus";
 import { useCompositionChangeRanges, useRangeMarkLabel } from "../agent/reviewStore";
 import { useAgentActivity } from "../agent/activityStore";
-import { uiScaled, useUiScale } from "../settings/layoutTheme";
+import { uiPixels, uiScaled, useUiScale } from "../settings/layoutTheme";
+import { UI_METRICS } from "../settings/uiMetrics";
 import { rangeSync } from "../../shared/review";
+import { timeMarkGlyphLeftPx } from "./geometry";
+import { useDevicePixelRatio } from "./hooks/useDprVersion";
 
 /// The narrowest desync range, in baseline px, that still holds its ⇄ beside
 /// the onset tick; a narrower one keeps the tick alone.
@@ -15,7 +18,9 @@ const SYNC_GLYPH_MIN_PX = 14;
 /// differently from the review baseline, each stretch of the clock washed in
 /// its class hue with that hue along the ruler's foot, and a cut point as a ▼
 /// down to the foot where baseline content was taken out and what followed
-/// closed up — the cut mark's shape on the track lanes below.
+/// closed up — the cut mark's shape on the track lanes below. The ▼ sits on
+/// the Time mark at its point (`timeMarkGlyphLeftPx`), so the focus's line
+/// under it and the playhead parked there share its centre.
 ///
 /// On the ruler because a range is a stretch of the film's clock, not an item
 /// beside the tacks: the Review lane stays the agent's notes, and has its own
@@ -56,12 +61,15 @@ export function RulerRanges({
   const focus = useReviewFocus((s) => s.focus);
   const open = useReviewFocus((s) => (s.focus?.kind === "range" ? s.range : null));
   const hover = useReviewFocus((s) => s.hover);
-  useUiScale(); // the ⇄'s room
+  useUiScale(); // the ⇄'s room and the ▼'s size
+  const dpr = useDevicePixelRatio();
   // A focused range by where it is now, not by the key it was selected under.
   const focusTarget = focus?.kind === "range" ? (open === null ? null : { kind: "range" as const, id: rangeKey(open) }) : focus;
   const hoverTarget = hoverRangeTarget(hover, open);
   const ranges = shown ? all : all.filter((m) => namesRange(focusTarget, m.range));
   if (ranges.length === 0) return null;
+  const cutMark = UI_METRICS.timeline.review.rulerCutMark;
+  const [cutWidth, cutHeight] = [uiPixels(cutMark.width), uiPixels(cutMark.height)];
   return (
     <div className="pointer-events-none absolute inset-0 z-[4] overflow-hidden">
       {ranges.map((m) => {
@@ -81,8 +89,9 @@ export function RulerRanges({
             data-sync={sync}
             title={label(m)}
             className={`ruler-range ruler-range-${m.cls}`}
-            // A cut point at the film's start hangs from its edge, not half off it.
-            style={m.cut ? { left: x, ...(m.tStartUs <= 0 ? { marginLeft: 0 } : {}) } : { left: x, width: Math.max(2, w) }}
+            style={m.cut
+              ? { left: timeMarkGlyphLeftPx(m.tStartUs, pxPerSec, dpr, cutWidth), borderLeftWidth: cutWidth / 2, borderRightWidth: cutWidth / 2, borderTopWidth: cutHeight }
+              : { left: x, width: Math.max(2, w) }}
             onPointerDown={(e) => {
               e.stopPropagation();
               if (e.button === 0) onScrub(e);

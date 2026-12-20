@@ -322,7 +322,11 @@ weight wherever it moves at a fractional display scale. All draw in one
 overlay (`TimeMarkOverlay.tsx`). The playhead crosses the ruler as its scrub
 handle, and the ends of a range an `N` drag is drawing cross it too. The
 others start at the ruler's bottom edge, save the stem of a timecode flag
-(`TimeMarkFlag`) up into the ruler's label band.
+(`TimeMarkFlag`) up into the ruler's label band. A glyph that marks a point
+in time (the playhead's head, a cut's ▼ through `timeMarkGlyphLeftPx`) is
+centred on the mark's box, not on the time's x, so it sits on the frame that
+begins there; every other point mark (a marker's stem, a point on the mini
+timeline or a range scrubber) keeps the same left edge.
 _Avoid_: cursor line, indicator
 
 **Marquee**:
