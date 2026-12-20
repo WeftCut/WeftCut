@@ -24,6 +24,7 @@ import { sortKeys } from './canonical'
 import { CANVAS_MAX, CANVAS_MIN, DEFAULT_CANVAS, FPS_OPTIONS, canvasSizeError, validateProjectName } from '../../shared/newProject'
 import { EASING_PRESETS, ELASTIC_DEFAULT_AMPLITUDE, ELASTIC_DEFAULT_PERIOD, applySegmentEasing, cloneInterp, presetIdForSegment } from '../../shared/easing'
 import { TACK_BODY_LIMIT, TACK_KINDS, TACK_LABEL_LIMIT, TACK_STATUSES } from '../../shared/agent-activity'
+import { WALKTHROUGH_ANCHOR_KEYS, WALKTHROUGH_MAX_STEPS, WALKTHROUGH_TEXT_LIMIT, type WalkthroughAnchor, type WalkthroughStep } from '../../shared/editorUi'
 
 /** `cancelled`: a clip-compute job ended by an explicit cancel (ADR 0121) —
  *  native's envelope code for it, and the code of the tool result that says so. */
@@ -1710,7 +1711,7 @@ const LAYER_PARAMS_PATCH_SCHEMA = {
 /** The `project://*` views `read_project` serves — one per state-view resource
  *  the TS host answers (`resource-views.ts`), so the two never disagree on what
  *  an agent can read. The Rust-compute resources are not here. */
-export const READ_PROJECT_VIEWS = ['composition', 'compositions', 'media', 'tracks', 'layer', 'markers', 'links', 'transitions', 'settings', 'history', 'session', 'effects', 'tacks', 'taste', 'playhead', 'portability', 'skill', 'media_thumbnail', 'media_frame'] as const
+export const READ_PROJECT_VIEWS = ['composition', 'compositions', 'media', 'tracks', 'layer', 'markers', 'links', 'transitions', 'settings', 'history', 'session', 'effects', 'tacks', 'taste', 'playhead', 'ui', 'portability', 'skill', 'media_thumbnail', 'media_frame'] as const
 /** The views that take `composition_id` — the per-composition resources. */
 export const SCOPED_PROJECT_VIEWS: ReadonlySet<string> = new Set(['composition', 'tracks', 'markers', 'links', 'transitions'])
 /** Every view `composition_id` narrows: the per-composition ones, plus `tacks`,
@@ -2567,7 +2568,7 @@ export const MCP_TOOL_DEFS: ReadonlyArray<McpToolDef> = [
     } },
   // ── dedicated-exec: reads, for a client without MCP resources ─────────────
   { name: 'read_project', exec: 'dedicated', annotations: ANN_READ,
-    description: "The `project://*` views as a tool result, for clients without resources. `view`: `composition`, `compositions`, `media` (with `id`, one item's card), `tracks` (layer envelopes), `layer` (needs `id`), `markers`, `links`, `transitions`, `settings` (preferences, role mix, metadata), `history`, `session` (work session), `effects` (catalog), `tacks` (review tacks; `composition_id` narrows), `taste` (style tokens + provenance), `playhead` (where the user is now), `portability` (outside dependencies), `media_thumbnail` / `media_frame` (an IMAGE of media `id`; `media_frame` takes `src_us`). `composition`, `tracks`, `markers`, `links`, `transitions` take `composition_id`. JSON views are text.",
+    description: "The `project://*` views as a tool result, for clients without resources. `view`: `composition`, `compositions`, `media` (with `id`, one item's card), `tracks` (layer envelopes), `layer` (needs `id`), `markers`, `links`, `transitions`, `settings` (preferences, role mix, metadata), `history`, `session` (work session), `effects` (catalog), `tacks` (review tacks; `composition_id` narrows), `taste` (style tokens + provenance), `playhead` (where the user is now), `ui` (the app's commands and panels), `portability` (outside dependencies), `media_thumbnail` / `media_frame` (an IMAGE). `composition`, `tracks`, `markers`, `links`, `transitions` take `composition_id`. JSON views are text.",
     inputSchema: { type: 'object', properties: {
       view: { type: 'string', enum: [...READ_PROJECT_VIEWS], description: 'Which view to read.' },
       id: { type: 'string', description: 'The layer id for view `layer`; the media id for `media` (optional) / `media_thumbnail` / `media_frame`.' },
@@ -2617,7 +2618,53 @@ export const MCP_TOOL_DEFS: ReadonlyArray<McpToolDef> = [
       if (extra !== undefined) throw new McpArgError(`open_side_preview takes no arguments; got '${extra}'`, extra)
       return {}
     } },
+  // ── the walkthrough — answered by the editor window through the MCP host
+  //    (`mcp/editorUi.ts`): it points at the app's own controls and commits
+  //    nothing. ──
+  { name: 'show_walkthrough', exec: 'dedicated', annotations: ANN_READ,
+    description: "Show the user how to do something themselves: step cards in WeftCut, each pointing at a control, a panel, a clip or a track. For \"how do I…\" and \"where is…\"; when the user asks for the edit, make the edit. It runs nothing: a `command` step moves on when the user runs that command. The card draws the command's name and the user's key, so `text` says only what to do. Replaces the walkthrough showing. Ids and progress: `read_project { view: \"ui\" }`. Returns `{ steps: [{ shown_on, label?, keys? }] }`; `shown_on: \"card\"`: nothing on screen stands for that step now.",
+    inputSchema: { type: 'object', properties: {
+      steps: { type: 'array', minItems: 1, maxItems: WALKTHROUGH_MAX_STEPS, description: 'In order; one refusal shows none.',
+        items: { type: 'object', additionalProperties: false, required: ['anchor', 'text'], properties: {
+          anchor: { type: 'object', additionalProperties: false, minProperties: 1, maxProperties: 1, description: 'Exactly one key.', properties: {
+            command: { type: 'string', description: 'Command id: its button, else the panel its key works in.' },
+            panel: { type: 'string', description: 'Panel.' },
+            layer_id: { type: 'string', description: 'A clip.' },
+            track_id: { type: 'string', description: "A track's header." },
+          } },
+          text: { type: 'string', maxLength: WALKTHROUGH_TEXT_LIMIT, description: 'Plain text: what the user does.' },
+        } } },
+    }, required: ['steps'] },
+    parseDedicated: (a) => parseWalkthrough(a) },
 ]
+
+function parseWalkthrough(a: Record<string, unknown>): { steps: WalkthroughStep[] } {
+  strictKeys(a, ['steps'], 'show_walkthrough')
+  const list = asNonEmptyArray(a.steps, 'steps', 'send at least one step') as unknown[]
+  if (list.length > WALKTHROUGH_MAX_STEPS) throw new McpArgError(`steps holds ${list.length}; at most ${WALKTHROUGH_MAX_STEPS} — one walkthrough covers one task`, 'steps')
+  return { steps: list.map((v, i) => parseWalkthroughStep(v, `steps[${i}]`)) }
+}
+
+function parseWalkthroughStep(v: unknown, field: string): WalkthroughStep {
+  const o = parseObj(v, field)
+  strictKeys(o, ['anchor', 'text'], field)
+  const text = parseStr(o.text, `${field}.text`).trim()
+  if (text === '') throw new McpArgError(`${field}.text is empty — say what the user does at this step`, `${field}.text`)
+  if (text.length > WALKTHROUGH_TEXT_LIMIT) throw new McpArgError(`${field}.text is ${text.length} characters; at most ${WALKTHROUGH_TEXT_LIMIT} — split the step`, `${field}.text`)
+  return { anchor: parseWalkthroughAnchor(o.anchor, `${field}.anchor`), text }
+}
+
+function parseWalkthroughAnchor(v: unknown, field: string): WalkthroughAnchor {
+  const o = parseObj(v, field)
+  const keys = Object.keys(o)
+  const key = WALKTHROUGH_ANCHOR_KEYS.find((k) => k === keys[0])
+  if (keys.length !== 1 || key === undefined) throw new McpArgError(`${field} takes exactly one of ${WALKTHROUGH_ANCHOR_KEYS.join(', ')}; got ${keys.length === 0 ? 'none' : keys.join(', ')}`, field)
+  if (key === 'layer_id') return { layer_id: parseUuid(o.layer_id, `${field}.layer_id`) }
+  if (key === 'track_id') return { track_id: parseUuid(o.track_id, `${field}.track_id`) }
+  const name = parseStr(o[key], `${field}.${key}`)
+  if (name === '') throw new McpArgError(`${field}.${key} is empty — read_project { view: "ui" } lists them`, `${field}.${key}`)
+  return key === 'command' ? { command: name } : { panel: name }
+}
 
 /** An absolute path, Windows (`C:\…`, `\\server\…`) or POSIX (`/…`). A relative
  *  one would resolve against the app's working directory, which no caller can

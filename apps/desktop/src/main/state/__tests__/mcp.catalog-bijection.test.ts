@@ -229,6 +229,7 @@ const ACCEPTED_ARGS: Record<string, Record<string, unknown>> = {
   restack_layer: { position: 'above', anchor_track_id: SAMPLE_UUID },
   retime_layers: { preserve_pitch: true },
   update_link: { add_layer_ids: [SAMPLE_UUID] },
+  show_walkthrough: { steps: [{ anchor: { panel: 'effect' }, text: 'Pick an effect.' }] },
   update_effect: { patch: { enabled: true } },
   set_project_settings: { patch: { prefer_proxies: true } },
   update_marker: { patch: { label: 'x' } },

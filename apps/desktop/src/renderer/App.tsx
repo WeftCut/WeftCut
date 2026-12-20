@@ -167,6 +167,7 @@ import {
 } from "./timeline/markerAtFrame";
 import { MarkerRenameDialog } from "./timeline/MarkerRenameDialog";
 import { TackComposeCard } from "./agent/TackComposeCard";
+import { WalkthroughLayer } from "./walkthrough/WalkthroughLayer";
 import { armTackDrag } from "./agent/tackCompose";
 import { openMarkerRenamePrompt } from "./timeline/markerRenamePrompt";
 import {
@@ -1116,6 +1117,8 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
         <ComputeJobNotice />
         {/* The user can tack what they watch, so the prompt is here too. */}
         <TackComposeCard />
+        {/* The agent view has no dock: a step naming a panel shows as its card. */}
+        <WalkthroughLayer view="agent" />
       </ShortcutBindingsProvider>
     );
   }
@@ -1167,6 +1170,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
       <CheckpointPromptDialog />
       <MarkerRenameDialog />
       <TackComposeCard />
+      <WalkthroughLayer view="editor" onOpenPanel={workspaceController ? (kind) => workspaceController.openPanel(kind) : undefined} />
 
       {/* The clip-analysis dialogs, owned here for the same reason: every one
           of their commands reaches the Edit menu and the palette, which must

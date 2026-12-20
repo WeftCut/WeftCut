@@ -219,6 +219,18 @@ export function useShortcuts({
   }, [entries, forward, receive]);
 }
 
+const commandRunListeners = new Set<(id: string) => void>();
+
+/// Told the id of every command the user dispatches, from whatever surface,
+/// once its handler has been entered: a walkthrough step that points at a
+/// command moves on when the user runs it (`walkthrough/WalkthroughLayer`).
+export function subscribeCommandRuns(told: (id: string) => void): () => void {
+  commandRunListeners.add(told);
+  return () => {
+    commandRunListeners.delete(told);
+  };
+}
+
 /// ActionId flavor of `runCommandWithLogging`: label resolved from the
 /// catalogue. Exported for the macOS native menu (`menu/nativeMenu.ts`), which
 /// dispatches the same actions through the same handler map — a menu-chosen
@@ -257,6 +269,7 @@ export function runCommandWithLogging(
     emitActionFailure(id, labelKey, err);
     return;
   }
+  for (const told of commandRunListeners) told(id);
   if (!result || typeof (result as Promise<void>).then !== "function") {
     const outcome = result as CommandOutcome | undefined;
     void logEmit({

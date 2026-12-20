@@ -1048,6 +1048,16 @@ const zhCN: Resources = {
   float: {
     reattach: "贴回原位",
   },
+  walkthrough: {
+    step: "第 {{step}} 步，共 {{steps}} 步",
+    from: "来自 {{client}}",
+    back: "上一步",
+    next: "下一步",
+    done: "完成",
+    open_panel: "打开{{panel}}面板",
+    mark_dim: "压暗",
+    mark_ring: "描边",
+  },
   dialogs: {
     save_title: "项目另存为",
     save_as_default_name: "{{name}} 副本",
@@ -1396,6 +1406,7 @@ const zhCN: Resources = {
     "open_project": "打开项目",
     "create_project": "新建项目",
     "open_side_preview": "打开侧边预览",
+    "show_walkthrough": "显示操作引导",
     "end_agent_session": "结束工作会话",
     "create_tacks": "添加批注",
     "check_composition": "检查剪辑",

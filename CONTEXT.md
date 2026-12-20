@@ -916,6 +916,19 @@ agents call it the side preview, hence the tool's name. See ADR 0168,
 [mcp.md](docs/mcp.md#companion-page).
 _Avoid_: widget, card, dashboard
 
+**Walkthrough**:
+Step cards an agent shows in the app when the user asks how to do something:
+each points at a command's control, a panel, a clip or a track and says what
+to do there. It points and nothing else: the user acts. View state, not saved.
+See ADR 0201, [mcp.md](docs/mcp.md#walkthrough).
+_Avoid_: guide (a snap guide or a safe-area guide), tour, tutorial, onboarding
+
+**Walkthrough anchor**:
+What a walkthrough step points at, by a name the product owns: a command id, a
+panel kind, a layer id or a track id. Never a selector or a coordinate.
+Distinct from a transform anchor, a tab Anchor and an anchored marker.
+_Avoid_: selector, target, element
+
 **Page key**:
 The secret in a companion link's fragment that opens the companion page's
 data routes and nothing else. Not the MCP bearer; kept in the profile, never

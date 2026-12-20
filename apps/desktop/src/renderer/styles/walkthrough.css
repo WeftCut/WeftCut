@@ -1,0 +1,62 @@
+/* ===================================================================
+   Walkthrough (`walkthrough/WalkthroughLayer.tsx`): the mark around what
+   a step points at, and the step's card. The mark never takes the
+   pointer: the user works the control inside it.
+   =================================================================== */
+
+.walkthrough-mark {
+  position: fixed;
+  z-index: var(--layer-walkthrough);
+  pointer-events: none;
+  border-radius: var(--radius-panel);
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
+}
+
+/* TRIAL: one of `dim` and `ring` stays (`walkthroughStore`). The spread is
+   larger than any window, so one element darkens everything but its box. */
+.walkthrough-mark[data-mark-style="dim"] {
+  box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.5);
+}
+
+.app-float.walkthrough-card {
+  z-index: calc(var(--layer-walkthrough) + 1);
+  width: min(calc(340 * var(--ui-px)), calc(100vw - calc(32 * var(--ui-px))));
+}
+
+.walkthrough-subject {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--ui-px));
+  margin: 0;
+  font-weight: 600;
+}
+
+.walkthrough-key {
+  font: inherit;
+  font-weight: 400;
+  font-size: var(--font-size-caption);
+  color: var(--muted-foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: calc(1 * var(--ui-px)) calc(5 * var(--ui-px));
+}
+
+.walkthrough-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.walkthrough-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: calc(6 * var(--ui-px));
+}
+
+.walkthrough-from {
+  margin-right: auto;
+  color: var(--muted-foreground);
+  font-size: var(--font-size-caption);
+}

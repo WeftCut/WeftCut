@@ -66,6 +66,12 @@ it is the project the user means. Compare it with `project.dir` in
   the pool already holds answers its existing record, so it is also how a file
   is matched to its media id.
 
+## Showing the user how
+
+When the user asks how to do something themselves, read `ui/README.md` beside
+this file and point at the app with `show_walkthrough`. When they ask for the
+result, make the edit.
+
 ## Batch jobs
 
 Before a batch job, look in `recipes/` beside this file for a recipe whose

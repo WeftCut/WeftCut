@@ -52,6 +52,7 @@ import { importRecord, shapeHybridResult } from './hybridResult.js'
 import { PROJECT_TOOLS, runProjectTool } from './projectTools.js'
 import { OPEN_COMPANION, runOpenCompanion } from './companionTool.js'
 import { EditorNotReadyError } from './playheadView.js'
+import { SHOW_WALKTHROUGH, editorUiRefusal, readEditorUi, runShowWalkthrough } from './editorUi.js'
 import { MOTIF_TOOL_DEFS, MOTIF_RESOURCE_DEFS } from './motifToolDefs.js'
 import { HOST_RESOURCE_DEFS, HOST_RESOURCE_TEMPLATES, mediaResourceDefs } from './hostResources.js'
 import { isSkillUri, readSkillResource, readSkillView, skillResourceDefs } from './skillResources.js'
@@ -612,6 +613,17 @@ async function dispatchTool(
         throw e
       }
     }
+    // The editor's interface is the editor's to describe and to point at.
+    if (name === SHOW_WALKTHROUGH) return runShowWalkthrough(tsHost.editorUi, client, args)
+    if (name === 'read_project' && args.view === 'ui') {
+      mcpDef('read_project').parseDedicated!(args)
+      try { return toolRecord(await readEditorUi(tsHost.editorUi)) as unknown as ServerResult }
+      catch (e) {
+        const refused = editorUiRefusal(e)
+        if (refused) return toolErrorResult({ code: 'invalid_request', message: refused.message, data: { error: refused.variant } })
+        throw e
+      }
+    }
     // Gathered from the host's stores (media files, Motif folders, fonts,
     // styles), not the actor: the same record `project://portability` serves.
     if (name === 'read_project' && args.view === 'portability') {
@@ -908,6 +920,14 @@ export async function handleReadResource(
       try { return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(await readPlayhead(tsHost), null, 2) }] } as unknown as ServerResult }
       catch (e) {
         if (e instanceof EditorNotReadyError) throw new McpError(ErrorCode.InvalidRequest, e.message, { error: e.variant })
+        throw e
+      }
+    }
+    if (uri === 'project://ui') {
+      try { return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(await readEditorUi(tsHost.editorUi), null, 2) }] } as unknown as ServerResult }
+      catch (e) {
+        const refused = editorUiRefusal(e)
+        if (refused) throw new McpError(ErrorCode.InvalidRequest, refused.message, { error: refused.variant })
         throw e
       }
     }
