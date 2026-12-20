@@ -191,6 +191,34 @@
   overflow: auto;
 }
 
+/* Shared empty-state surface for tool Panels (`components/PanelEmptyState`):
+   uniform inset and body typography so sibling tabs align on one origin. */
+.panel-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(4 * var(--ui-px));
+  padding: var(--panel-inset);
+  font-size: var(--font-size-body);
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+
+.panel-empty > p {
+  margin: 0;
+}
+
+.panel-empty-title {
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.panel-empty-detail {
+  font-size: var(--font-size-caption);
+  line-height: 1.6;
+  color: var(--muted-foreground);
+}
+
 /* ── Quick Actions strip ──────────────────────────────────────────────────────
  * Alone in its Group the strip shows no tab, just a six-dot drag grip sitting
  * inline with its buttons. That grip IS Dockview's tab, left in normal flow and

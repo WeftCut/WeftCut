@@ -14,6 +14,7 @@ import {
   EffectsSection,
 } from "../properties/EffectsSection";
 import { listEffects } from "../render/effects/effectRegistry";
+import { PanelEmptyState } from "../components/PanelEmptyState";
 import { findPanelLayer } from "./panelLayer";
 import { LayerReadOnly } from "../properties/LayerEditing";
 import { layerIsReadOnly } from "../state/layerEditability";
@@ -43,12 +44,12 @@ export function EffectPanel({
   // unexplained blank area.
   if (!layer) {
     return (
-      <aside
-        className="property-panel effect-panel"
-        aria-label={t("effects.heading")}
-      >
-        <p className="placeholder">{t("effects.empty")}</p>
-      </aside>
+      <PanelEmptyState
+        as="aside"
+        ariaLabel={t("effects.heading")}
+        message={t("effects.empty")}
+        messageClassName="placeholder"
+      />
     );
   }
 

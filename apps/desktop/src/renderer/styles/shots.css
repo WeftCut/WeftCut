@@ -153,6 +153,7 @@
 
 .shots-strip-range {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -618,18 +619,21 @@
   min-width: 1.5em;
   color: var(--muted-foreground);
   font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
 }
 
 .shots-timecode {
   flex: none;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
 }
 
 .shots-duration {
   flex: none;
   color: var(--muted-foreground);
   font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
 }
 
 /* The stats and the flags on one line: both are readings taken over the same

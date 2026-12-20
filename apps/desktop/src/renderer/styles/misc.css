@@ -106,8 +106,10 @@
 }
 
 .placeholder {
+  margin: 0;
   font-size: var(--font-size-body);
-  color: var(--color-gray-500);
+  line-height: 1.5;
+  color: var(--muted-foreground);
 }
 
 .truncate {

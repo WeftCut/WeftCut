@@ -387,39 +387,6 @@
   color: var(--muted-foreground);
 }
 
-/* Self-explaining empty / Show All state. */
-.playhead-empty {
-  margin: 0;
-  padding: calc(12 * var(--ui-px));
-  font-size: var(--font-size-body);
-  line-height: 1.5;
-  color: var(--muted-foreground);
-}
-
-/* The state's own headline, which is why it sits in the body flow rather than
-   in a bar of its own: it names the situation, not the Panel. */
-.playhead-empty-title {
-  margin: 0;
-  padding: calc(12 * var(--ui-px)) calc(12 * var(--ui-px)) 0;
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  color: var(--foreground);
-}
-
-.playhead-empty-title + .playhead-empty {
-  padding-top: calc(4 * var(--ui-px));
-}
-
-/* The way out of the state, set apart from the explanation above it: the
-   explanation is prose, this line is an instruction. */
-.playhead-empty-hint {
-  margin: 0;
-  padding: 0 calc(12 * var(--ui-px)) calc(12 * var(--ui-px));
-  font-size: var(--font-size-caption);
-  line-height: 1.6;
-  color: var(--muted-foreground);
-}
-
 /* Same key pill as the search palette's rows. */
 .playhead-empty-kbd {
   padding: calc(1 * var(--ui-px)) calc(5 * var(--ui-px));

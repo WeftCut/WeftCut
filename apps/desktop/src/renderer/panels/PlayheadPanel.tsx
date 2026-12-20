@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 
 import { AppSelect } from "../components/AppSelect";
+import { PanelEmptyState } from "../components/PanelEmptyState";
 import { tryMutate } from "../errors/tryMutate";
 import { formatMediaDuration } from "../frames";
 import { usePointerReorder } from "../hooks/usePointerReorder";
@@ -430,14 +431,12 @@ export function PlayheadPanel({
           // An empty ±Δ window is a fact about where the playhead is, not a
           // broken Panel — and the sentence names both ways out, one of which
           // is the dial sitting directly above it.
-          <>
-            <p className="playhead-empty-title">{t("playhead_panel.empty_title")}</p>
-            <p className="playhead-empty">
-              {t("playhead_panel.empty_msg", {
-                window: formatPlayheadWindow(deltaWindowUs, t),
-              })}
-            </p>
-          </>
+          <PanelEmptyState
+            title={t("playhead_panel.empty_title")}
+            message={t("playhead_panel.empty_msg", {
+              window: formatPlayheadWindow(deltaWindowUs, t),
+            })}
+          />
         ) : visualRows.length === 0 && atPlayhead.length === 0 && nearby.length === 0 ? (
           <p className="playhead-filter-empty">{t("playhead_panel.filter_empty")}</p>
         ) : (
@@ -577,19 +576,21 @@ function Explainer({
   const { t } = useTranslation();
   return (
     <section className="right-panel-playhead" aria-label={t("playhead_panel.section_label")}>
-      <p className="playhead-empty-title">{title}</p>
-      <p className="playhead-empty">{message}</p>
-      {hintKey && (
-        <p className="playhead-empty-hint">
-          {/* The accelerator rides a <kbd> pill, the search palette's
-              vocabulary for "this is a key you can press". */}
-          <Trans
-            i18nKey="playhead_panel.all_tracks_hint"
-            values={{ key: resolveAccelerator(hintKey) }}
-            components={{ key: <kbd className="playhead-empty-kbd" /> }}
-          />
-        </p>
-      )}
+      <PanelEmptyState
+        title={title}
+        message={message}
+        detail={
+          hintKey ? (
+            // The accelerator rides a <kbd> pill, the search palette's
+            // vocabulary for "this is a key you can press".
+            <Trans
+              i18nKey="playhead_panel.all_tracks_hint"
+              values={{ key: resolveAccelerator(hintKey) }}
+              components={{ key: <kbd className="playhead-empty-kbd" /> }}
+            />
+          ) : undefined
+        }
+      />
     </section>
   );
 }

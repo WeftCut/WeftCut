@@ -303,7 +303,7 @@ const TimelineMarkerRow = memo(function TimelineMarkerRow({ row }: { row: PanelM
         <MarkerColorField marker={marker} />
         <button
           type="button"
-          className="shrink-0 cursor-pointer font-mono text-[length:var(--font-size-caption)] text-muted-foreground hover:text-foreground"
+          className="shrink-0 cursor-pointer font-mono text-[length:var(--font-size-caption)] tabular-nums text-muted-foreground hover:text-foreground"
           title={t("marker_panel.go_to", { timecode })}
           aria-label={t("marker_panel.go_to", { timecode })}
           onClick={() => activateMarker(row)}
@@ -363,7 +363,7 @@ const HibernatingMarkerRow = memo(function HibernatingMarkerRow({ row }: { row: 
         <MarkerColorField marker={marker} />
         <button
           type="button"
-          className="shrink-0 cursor-pointer font-mono text-[length:var(--font-size-caption)] text-muted-foreground hover:text-foreground"
+          className="shrink-0 cursor-pointer font-mono text-[length:var(--font-size-caption)] tabular-nums text-muted-foreground hover:text-foreground"
           title={t("marker_panel.reveal_clip", { timecode: source })}
           aria-label={t("marker_panel.reveal_clip", { timecode: source })}
           onClick={() => {

@@ -22,6 +22,7 @@ import { Link2, Scissors, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { AppCheckbox } from "../components/AppCheckbox";
+import { PanelEmptyState } from "../components/PanelEmptyState";
 import { blurAfterMouseActivation } from "../components/blurAfterMouseActivation";
 import { AppNumberField } from "../components/AppNumberField";
 import { formatMediaDuration, formatTimecode } from "../frames";
@@ -1337,9 +1338,10 @@ export function ShotsPanel() {
 
   if (layer === null || clip === null || composition === null) {
     return (
-      <div className="shots-panel" data-testid="shots-panel">
-        <p className="shots-empty">{t("shots_panel.needs_video_clip")}</p>
-      </div>
+      <PanelEmptyState
+        testId="shots-panel"
+        message={t("shots_panel.needs_video_clip")}
+      />
     );
   }
 

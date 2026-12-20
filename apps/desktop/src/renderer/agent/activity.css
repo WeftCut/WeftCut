@@ -55,7 +55,7 @@
 .agent-activity-main { width: 100%; align-items: flex-start !important; }
 .agent-activity-main > svg { flex: none; margin-top: calc(2 * var(--ui-px)); color: var(--muted-foreground); }
 .agent-activity-copy { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-.agent-activity-copy small { display: block; margin-top: calc(3 * var(--ui-px)); }
+.agent-activity-copy small { display: block; margin-top: calc(3 * var(--ui-px)); font-variant-numeric: tabular-nums; }
 .agent-activity-meta { color: var(--muted-foreground); font-size: var(--font-size-micro); white-space: nowrap; margin-top: calc(2 * var(--ui-px)); }
 .agent-activity-status { display: flex; gap: calc(8 * var(--ui-px)); padding-left: calc(27 * var(--ui-px)); font-size: var(--font-size-micro); color: var(--muted-foreground); }
 .agent-effect { border-left: 1px solid var(--border); padding-left: calc(8 * var(--ui-px)); }
@@ -79,11 +79,11 @@ p.agent-activity-error { margin: calc(5 * var(--ui-px)) calc(7 * var(--ui-px)) c
 .agent-read-group { padding: calc(6 * var(--ui-px)) 0; }
 .agent-read-group > button { width: 100%; color: var(--muted-foreground); font-size: var(--font-size-caption); }
 .agent-read-group > article { margin-left: calc(12 * var(--ui-px)); }
-.agent-empty { padding: calc(28 * var(--ui-px)) calc(12 * var(--ui-px)); text-align: center; color: var(--muted-foreground); line-height: 1.7; }
+.agent-empty { padding: calc(6 * var(--ui-px)) calc(2 * var(--ui-px)); text-align: left; color: var(--muted-foreground); line-height: 1.5; }
 .agent-empty > p { margin: 0; }
 /* An empty list is one block: what lands here, then the retention note the
    list would close with — which a non-empty list keeps as its footnote. */
-.agent-empty > .agent-empty-subtitle { max-width: calc(280 * var(--ui-px)); margin: calc(6 * var(--ui-px)) auto 0; font-size: var(--font-size-caption); line-height: 1.5; }
+.agent-empty > .agent-empty-subtitle { margin: calc(4 * var(--ui-px)) 0 0; font-size: var(--font-size-caption); line-height: 1.5; }
 .agent-retention-note { margin: 0; padding: calc(7 * var(--ui-px)) calc(12 * var(--ui-px)); color: var(--muted-foreground); font-size: var(--font-size-micro); line-height: 1.5; }
 /* The retention footnote scrolls with the list behind one section hairline. */
 .agent-retention-note.agent-list-footnote { padding: calc(8 * var(--ui-px)) calc(7 * var(--ui-px)) 0; }
@@ -324,7 +324,7 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-range-spot-top .agent-range-spot-tacks { display: inline-flex; align-items: center; gap: calc(3 * var(--ui-px)); font-variant-numeric: tabular-nums; }
 .agent-range-spot-top .agent-range-spot-seen[aria-pressed="true"] { color: var(--review-added); }
 .agent-range-spot-sub { display: flex; align-items: center; gap: calc(6 * var(--ui-px)); min-width: 0; margin-top: calc(1 * var(--ui-px)); }
-.agent-range-spot-meta { flex: 1; min-width: 0; padding: 0 !important; }
+.agent-range-spot-meta { flex: 1; min-width: 0; padding: 0 !important; font-variant-numeric: tabular-nums; }
 .agent-range-spot-sub > .app-tooltip-trigger { flex: none; }
 .agent-activity-panel .agent-range-spot-expand { flex: none; gap: calc(2 * var(--ui-px)); padding: calc(1 * var(--ui-px)) calc(5 * var(--ui-px)); border-radius: var(--radius-control); font-size: var(--font-size-micro); color: var(--muted-foreground); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .agent-activity-panel .agent-range-spot-expand:hover { background: var(--active-neutral); color: var(--foreground); }

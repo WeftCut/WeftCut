@@ -17,7 +17,7 @@ export function TimeMarkFlag({ label, flip, borderColor, textClassName }: {
 }) {
   return (
     <div
-      className={`absolute top-0 flex items-center whitespace-nowrap border bg-black/80 px-1 font-mono text-[length:var(--font-size-micro)] font-medium leading-none shadow-[0_1px_5px_rgba(0,0,0,0.45)] ${textClassName} ${
+      className={`absolute top-0 flex items-center whitespace-nowrap border bg-black/80 px-1 font-mono text-[length:var(--font-size-micro)] font-medium leading-none tabular-nums shadow-[0_1px_5px_rgba(0,0,0,0.45)] ${textClassName} ${
         flip ? "right-full rounded-l-sm border-r-0" : "left-full rounded-r-sm border-l-0"
       }`}
       style={{ height: FLAG_HEIGHT_PX, borderColor }}

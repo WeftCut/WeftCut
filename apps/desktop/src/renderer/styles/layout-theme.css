@@ -7,6 +7,8 @@
   /* Shared logical UI unit for constraints, controls, spacing and chrome.
    * Keep world-space preview/timeline geometry in actual CSS pixels. */
   --ui-px: calc(1px * var(--layout-font-scale));
+  /* Standard content inset for tool Panels and their empty states. */
+  --panel-inset: calc(12 * var(--ui-px));
   /* Baseline until JS applies the theme: UI_METRICS.dock.stripThickness. */
   --layout-strip-thickness: 44px;
   --font-size-fine: calc(9px * var(--layout-font-scale));

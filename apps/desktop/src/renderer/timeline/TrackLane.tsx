@@ -590,7 +590,7 @@ export function TrackLane({
           title={`${visibleDropPreview.media.label}: ${formatTimecode(visibleDropPreview.plan.tStartUs, fpsNum, fpsDen)} → ${formatTimecode(visibleDropPreview.plan.tEndUs, fpsNum, fpsDen)}`}
         >
           <span className="min-w-0 truncate">{visibleDropPreview.media.label}</span>
-          <span className="shrink-0 opacity-80">
+          <span className="shrink-0 opacity-80 tabular-nums">
             {formatTimecode(visibleDropPreview.media.durationUs, fpsNum, fpsDen)}
           </span>
           {visibleDropPreview.plan.validity !== "valid" && (

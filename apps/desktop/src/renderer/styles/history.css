@@ -123,9 +123,9 @@
 }
 
 .history-empty {
-  padding: calc(16 * var(--ui-px)) calc(12 * var(--ui-px));
-  color: var(--color-gray-500);
-  font-style: italic;
+  padding: calc(8 * var(--ui-px)) var(--panel-inset);
+  color: var(--muted-foreground);
+  line-height: 1.5;
 }
 
 .history-row {
