@@ -35,7 +35,9 @@ function fixture(quickProxy?: string) {
   const trim = () => expect(actor.dispatch('trim_layer', { layer: add.value, edge: 'in', new_t_us: 500_000 }).ok).toBe(true)
   const report = vi.fn<(frame: VideoFrameReport | null) => void>()
   const playhead = async () => ({ root_id: root.id, composition_id: root.id, t_us: 0 })
-  return { actor, trim, report, playhead, probe: vi.fn(async () => null), media }
+  const resolveHardware = async () => ({ lane: null, device: null, ok: false, reason: 'unavailable' })
+  return { actor, trim, report, playhead, probe: vi.fn(async () => null), media,
+    transport: 'planes' as const, resolveHardware }
 }
 
 afterEach(() => {
@@ -60,7 +62,7 @@ it('refuses a target that would overflow the shared buffer ledger and releases b
   expect(() => reserveVideo({ type: 'plan', width: gpuBufferBudget.snapshot().limit_bytes, height: 1, inputs: [[320,240],[320,240]] })).toThrow(HW_BUDGET_EXCEEDED)
 })
 
-it('uses the effective proxy preference and preserves original geometry without changing the actor', async () => {
+it('names the staged proxy path and leaves image items without a decode path', async () => {
   const { actor, media } = fixture()
   const p = structuredClone(actor.snapshot())
   const item = p.media_pool[media.id]
@@ -68,19 +70,22 @@ it('uses the effective proxy preference and preserves original geometry without 
   p.settings.prefer_proxies = true
   p.settings.proxy_overrides[media.id] = false
   const signal = new AbortController().signal
-  const probe = vi.fn(async () => ({ width: 160, height: 120, pix_fmt: 'yuv420p' }))
-  const original = await videoSnapshot(p, probe, signal)
+  const probe = vi.fn(async () => ({ width: 160, height: 120, pix_fmt: 'yuv420p', codec: 'h264' }))
+  const resolveHardware = vi.fn(async (_request: { path: string; classKey: string }) => ({ lane: 'nvdec' as const, device: null, ok: true as const, reason: null }))
+  const original = await videoSnapshot(p, probe, signal, 'planes', resolveHardware)
   expect(original?.paths[media.id]).toBe(item.path_abs)
   expect(probe).not.toHaveBeenCalled()
   delete p.settings.proxy_overrides[media.id]
-  const packet = await videoSnapshot(p, probe, signal)
+  const packet = await videoSnapshot(p, probe, signal, 'planes', resolveHardware)
   expect(probe).toHaveBeenCalledWith('/preview.mp4')
   expect(packet?.paths[media.id]).toBe('/preview.mp4')
   expect(packet?.project.media_pool[media.id]).toMatchObject({
     metadata: { video: { width: 160, height: 120 } }, preview_extent: { width: 320, height: 240 },
+    decode_path: { lane: 'nvdec' },
   })
+  expect(resolveHardware.mock.lastCall?.[0].path).toBe('/preview.mp4')
   expect(item.metadata.video?.width).toBe(320)
-  expect(await videoSnapshot(p,async () => null,signal)).toBeNull()
+  expect(await videoSnapshot(p,async () => null,signal, 'planes', resolveHardware)).toBeNull()
 })
 
 it('ignores audio-only and timeline metadata changes but invalidates a picture edit', () => {
@@ -212,7 +217,7 @@ it('coalesces queued requests and discards a late frame even within one revision
 it('closes a failed launch without claiming a decoder', async () => {
   const deps = fixture()
   const signal = new AbortController().signal
-  const packet = await videoSnapshot(deps.actor.snapshot(), deps.probe, signal)
+  const packet = await videoSnapshot(deps.actor.snapshot(), deps.probe, signal, deps.transport, deps.resolveHardware)
   await expect(nativeWorker(join(import.meta.dirname, 'missing-worker'), '')(packet!, signal)).rejects.toThrow()
 })
 
@@ -226,7 +231,7 @@ it.runIf(process.env.WEFTCUT_NATIVE_VIDEO === '1')(
     const { binary, dlls } = videoPaths(desktop)
     const open = nativeWorker(binary, dlls)
     const signal = new AbortController().signal
-    const packet = await videoSnapshot(deps.actor.snapshot(), deps.probe, signal)
+  const packet = await videoSnapshot(deps.actor.snapshot(), deps.probe, signal, deps.transport, deps.resolveHardware)
     const offline = { ...packet!, paths: { [deps.media.id]: join(desktop,'fixtures/media/offline.mp4') } }
     await expect(open(offline,signal)).rejects.toThrow()
     expect(resourceSnapshot().reserved_mib).toBe(baseline)
@@ -253,7 +258,8 @@ it.runIf(process.env.WEFTCUT_NATIVE_VIDEO === '1')(
 )
 
 it('projects reachable Groups and invalidates a nested image replacement without probing video proxies', async () => {
-  const { actor, media, probe } = fixture()
+  const deps = fixture()
+  const { actor, media, probe } = deps
   const project = structuredClone(actor.snapshot())
   const root = rootComposition(project)
   const inner = structuredClone(root)
@@ -272,9 +278,10 @@ it('projects reachable Groups and invalidates a nested image replacement without
   inner.tracks[0].layers[0].params = { kind: 'ImageOverlay', media: media.id, transform: video.transform,
     opacity: video.opacity, blend_mode: 'Normal', fade_in_us: 0, fade_out_us: 0, graphic_role: null }
   const signal = new AbortController().signal
-  const packet = await videoSnapshot(project, probe, signal)
+  const packet = await videoSnapshot(project, probe, signal, 'planes', deps.resolveHardware)
   expect(Object.keys(packet!.project.compositions).sort()).toEqual([root.id, inner.id].sort())
   expect(packet?.paths[media.id]).toBe(image.path_abs)
+  expect(packet?.project.media_pool[media.id]).not.toHaveProperty('decode_path')
   expect(probe).not.toHaveBeenCalled()
   const next = structuredClone(project)
   next.compositions.unused.width++
@@ -285,7 +292,7 @@ it('projects reachable Groups and invalidates a nested image replacement without
   next.media_pool[media.id].path_abs = '/replacement.png'
   expect(sameVideo(project, next)).toBe(false)
   image.metadata.container_format = 'apng'
-  const animated = await videoSnapshot(project, probe, signal)
+  const animated = await videoSnapshot(project, probe, signal, 'planes', deps.resolveHardware)
   expect(animated?.project.media_pool[media.id]).toMatchObject({ animated: true })
   expect(animated?.project.media_pool[media.id]).not.toHaveProperty('version')
   expect(animated?.project.media_pool[media.id]).not.toHaveProperty('metadata.duration_us')

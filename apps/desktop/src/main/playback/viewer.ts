@@ -10,12 +10,15 @@ import type { MotifNativeGpu } from '../motif/native'
 import type { Plan } from './budget'
 import type { InspectionDeps } from './inspection'
 import { sameVideo, videoSnapshot } from './snapshot'
+import type { EngineTransport, ResolveHardware } from './decode-path'
 import { residentWorker } from './resident'
-import type { ViewerSample, ViewerStats, ViewerTextureTag } from '../../shared/nativeViewer'
+import type { NativeDecodePath, NativeDecodePaths, ViewerSample, ViewerStats, ViewerTextureTag } from '../../shared/nativeViewer'
 
 type ViewerDeps = Pick<InspectionDeps, 'actor' | 'probe'> & {
   binary: string
   dlls: string
+  transport: EngineTransport
+  resolveHardware: ResolveHardware
   editor(): WebContents | undefined
   gpu: MotifNativeGpu | null | undefined
 }
@@ -93,7 +96,7 @@ interface View {
   host?: ReturnType<typeof residentWorker>
 }
 
-export function installViewer({ actor, probe, binary, dlls, editor, gpu }: ViewerDeps) {
+export function installViewer({ actor, probe, binary, dlls, transport, resolveHardware, editor, gpu }: ViewerDeps) {
   let active: View | undefined
   let worker: ReturnType<typeof residentWorker> | undefined
   const outputs = new Map<string, ViewerOutput>()
@@ -138,13 +141,13 @@ export function installViewer({ actor, probe, binary, dlls, editor, gpu }: Viewe
     return host
   }
 
-  function stop() {
+  function stop(reason?: string) {
     const view = active
     if (!view) return
     active = undefined
     view.abort.abort()
     idle = idle.then(async () => { await worker?.park() })
-    post(view, 'nativeVideo:end')
+    post(view, 'nativeVideo:end', ...(reason === undefined ? [] : [reason]))
   }
 
   // During startup Pixi may own the only decoder. Wait for its actual
@@ -179,7 +182,7 @@ export function installViewer({ actor, probe, binary, dlls, editor, gpu }: Viewe
     const current = () => !disposed && active === view && revision === view.revision
     idle = idle.then(async () => {
       if (!current()) return
-      const packet = await videoSnapshot(actor.snapshot(), probe, view.abort.signal)
+      const packet = await videoSnapshot(actor.snapshot(), probe, view.abort.signal, transport, resolveHardware)
       if (!current()) return
       if (!packet) { stop(); return }
       const host = worker ??= start()
@@ -198,9 +201,11 @@ export function installViewer({ actor, probe, binary, dlls, editor, gpu }: Viewe
         },
         plan => handoff(view, plan), view.abort.signal)
       if (!current()) return
-      if (!staged) { stop(); return }
+      if (staged.type === 'unsupported') { stop(staged.reason); return }
       view.ready = true
-      post(view, 'nativeVideo:ready', revision)
+      const decodePaths = Object.fromEntries(Object.entries(packet.project.media_pool as Record<string, { decode_path?: NativeDecodePath }>)
+        .filter(([, media]) => media.decode_path !== undefined).map(([id, media]) => [id, media.decode_path])) as NativeDecodePaths
+      post(view, 'nativeVideo:ready', revision, decodePaths)
     }).catch(error => {
       if (!current()) return
       console.warn('[native-video] Viewer unavailable', error)

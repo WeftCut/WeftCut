@@ -73,6 +73,15 @@ impl Backend {
         }
     }
 
+    /// The factory's reason for the first source it does not carry. A host
+    /// asks before admission, so a refused snapshot opens no decoder.
+    pub fn refusal(&self, snapshot: &Snapshot) -> Option<String> {
+        snapshot
+            .clips()
+            .iter()
+            .find_map(|clip| self.factory.can_carry(&clip.source).err())
+    }
+
     /// Bytes a decoder slot's textures take per pixel: an imported picture and
     /// the copy that is sampled, or the planes (up to 3) beside the converted
     /// working picture. Both are whole RGBA8 pictures, the unit the host leases.

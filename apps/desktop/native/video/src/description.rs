@@ -127,6 +127,7 @@ pub enum MediaSource {
 pub struct VideoSource {
     pub path: PathBuf,
     pub version: Option<String>,
+    pub decode_path: super::DecodePath,
     pub size: (u32, u32),
     pub color: SourceColor,
     pub extent: (u32, u32),

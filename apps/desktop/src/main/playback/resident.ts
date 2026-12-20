@@ -7,7 +7,7 @@ import { viewerMessages } from './framing'
 import type { VideoSnapshot } from './snapshot'
 import { spawnVideo } from './worker'
 
-type Reply = (Plan & { retained: number[] }) | { type: 'unsupported' | 'parked' | 'ready' }
+type Reply = (Plan & { retained: number[] }) | { type: 'unsupported'; reason: string } | { type: 'parked' | 'ready' }
 type Event = Reply | ViewerPicture | ({ type: 'stats' } & ViewerStats) | { type: 'capacity' | 'retired'; slots: number[]; spare?: boolean }
 type Output = { handles?: Buffer[]; release(): void }
 type Allocate = (tag: string, plan: Plan) => Promise<Output>
@@ -111,14 +111,17 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
     } finally { clearTimeout(timer) }
   }
 
-  async function stage(packet: VideoSnapshot, allocate: Allocate, beforeOpen?: (plan: Plan) => Promise<void>, signal?: AbortSignal) {
+  async function stage(packet: VideoSnapshot, allocate: Allocate, beforeOpen?: (plan: Plan) => Promise<void>, signal?: AbortSignal): Promise<{ type: 'ready' } | { type: 'unsupported'; reason: string }> {
     updating = true
     let nextScene: typeof scene
     let replacement: typeof target
     try {
       const workers = resourceAllocation().task_threads
       const plan = await request({ cmd: 'stage', ...packet, workers })
-      if (plan.type === 'unsupported') return false
+      if (plan.type === 'unsupported') {
+        console.warn('[native-video] unsupported stage:', plan.reason)
+        return { type: 'unsupported', reason: plan.reason }
+      }
       if (plan.type !== 'plan') throw Error('Missing native plan')
       if (!target && beforeOpen) await beforeOpen(plan)
       signal?.throwIfAborted()
@@ -161,7 +164,7 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
         target = replacement
         replacement = undefined
       }
-      return true
+      return { type: 'ready' }
     } catch (error) {
       fail(error as Error)
       await closed

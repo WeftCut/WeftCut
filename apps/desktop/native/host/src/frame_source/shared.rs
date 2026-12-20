@@ -29,7 +29,19 @@ impl FrameSourceFactory for SharedFrameSourceFactory {
         FrameTransport::SharedTexture
     }
 
+    fn can_carry(&self, source: &Source) -> Result<(), String> {
+        if super::shared_texture_carries(&source.decode_path) {
+            Ok(())
+        } else {
+            Err(format!(
+                "shared-texture transport does not carry {}",
+                source.decode_path.wire_name()
+            ))
+        }
+    }
+
     fn open(&self, source: &Source) -> SourceResult<OpenedFrameSource> {
+        self.can_carry(source).map_err(std::io::Error::other)?;
         let stream = VideoStream::open(source.path.to_str().ok_or("non-UTF8 path")?)?;
         let input = Input::new(&stream, source)?;
         // SAFETY: Input owns the shared texture until duplication completes.

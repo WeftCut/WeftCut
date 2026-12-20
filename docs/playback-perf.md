@@ -52,6 +52,9 @@ per-source downgrade cannot leak), ~60–100 s per cell. Reports go to
 `apps/desktop/e2e/bench-results/playback-perf-<date>-<sha>[-<tag>].json`,
 rewritten after every cell.
 
+The software engine cell runs with `WEFTCUT_FORCE_HW_LANE=software`. Each
+fresh run profile pays one hardware probe while staging its source.
+
 ## What a cell is
 
 `(codec, resolution, route, track count)`: a project whose composition matches
@@ -70,9 +73,9 @@ codec-confounded:
 The hardware lane is `d3d11va` on Windows, `videotoolbox` on macOS, and on
 Linux `nvdec` when an NVIDIA device exists, else `vaapi`. Main keeps `software`
 beside a forced lane, so forcing `software` resolves before any probe or
-`decode_capability.json` write. The engine's worker decodes with `d3d11va` on
-Windows and with `WEFTCUT_VIDEO_DECODER` (default software) elsewhere; the
-report records it.
+`decode_capability.json` write. The engine worker uses the path main names for
+each staged source. The report reads that path and any `unsupported` reason
+from the Viewer's dev stats.
 
 Every layer is verified through `activeClipProbe` before and after the window
 (`sourceKind`, `hwLane`, `builtFromKey` carrying `:original:`); drift is

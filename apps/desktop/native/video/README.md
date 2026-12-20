@@ -28,13 +28,16 @@ Decoded NV12 video must have even dimensions. The compositor needs a compatible
 wgpu adapter (Metal, Vulkan or DX12). Software Vulkan can be useful for
 headless tests but may miss playback deadlines.
 
-The default copy decoder is software. Set `WEFTCUT_VIDEO_DECODER` to
-`videotoolbox` on macOS, or `nvdec` or an explicit VAAPI render node such
-as `/dev/dri/renderD128` on Linux to request hardware copy-back. Hardware
-decode support depends on the driver, codec and source. It is independent
-of the wgpu adapter. A requested lane that fails to open or loses its
-hardware surfaces fails the worker and returns the Viewer to Pixi.
-Leave this variable unset to test software decode on any GPU vendor.
+Each source can name a decode path in its stage packet. A source without a
+named path decodes in software. The host names hardware per source; the engine
+does not change that choice. The desktop host uses the app's hardware probe. A
+host without that probe names its path itself. Hardware support depends on the
+driver, codec and source, independently of the wgpu adapter; decoding one frame
+does not show that the codec survives seeking.
+
+At stage, an unknown path or a factory that cannot carry the source is refused
+with a reason, before any decoder opens; the Viewer returns to Pixi. A decode
+failure after staging still fails the worker and returns the Viewer to Pixi.
 
 ## Calling the producer
 
@@ -146,6 +149,8 @@ Both can be set together. Each requested decoder must match software
 decode for every frame's PTS, dimensions and packed NV12 bytes through
 end of stream. The test then runs the composition checks for each decoder
 on every eligible adapter. An unavailable requested decoder fails the run.
+`WEFTCUT_TEST_DECODE_PATH` selects a source path in the host integration tests
+that compare the production renderer with the software reference.
 
 The host's production renderer test also compares selected PTS and pixels from
 the software copy path with the configured decoder, or the shared path on
@@ -170,6 +175,10 @@ cargo run --locked --release --manifest-path native/Cargo.toml \
   -p weftcut-host --example render_video -- \
   example.wcpr last.rgba 0 16667 33333
 ```
+
+Add `--decode-path sw|software|d3d11va|nvdec|videotoolbox|vaapi:<device>`
+before or after the positional arguments to name the path on every video
+source in the project.
 
 Each JSON line reports composition time, render duration in microseconds,
 and the layer ID, requested source time and selected PTS for every input.

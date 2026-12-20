@@ -5,6 +5,42 @@ fn project() -> Value {
     serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap()
 }
 
+#[test]
+fn video_packet_decode_path_reaches_the_source_and_absence_is_software() {
+    use weftcut_video::{description::MediaSource, DecodePath};
+
+    let mut packet = project();
+    packet["media_pool"]["bars"]["decode_path"] =
+        json!({"lane":"vaapi","device":"/dev/dri/renderD128"});
+    let described = describe(&packet, |_| Ok("source.mp4".into())).unwrap();
+    let MediaSource::Video(source) = &described.media["bars"] else {
+        panic!("expected video source")
+    };
+    assert_eq!(
+        source.decode_path,
+        DecodePath::Vaapi {
+            device: "/dev/dri/renderD128".into()
+        }
+    );
+
+    packet["media_pool"]["bars"]
+        .as_object_mut()
+        .unwrap()
+        .remove("decode_path");
+    let described = describe(&packet, |_| Ok("source.mp4".into())).unwrap();
+    let MediaSource::Video(source) = &described.media["bars"] else {
+        panic!("expected video source")
+    };
+    assert_eq!(source.decode_path, DecodePath::Software);
+}
+
+#[test]
+fn unknown_decode_path_is_a_project_refusal() {
+    let mut packet = project();
+    packet["media_pool"]["bars"]["decode_path"] = json!({"lane":"unknown"});
+    refused(&packet, "unknown decode path");
+}
+
 fn refused(project: &Value, path: &str) {
     let error = describe(project, |_| Ok("source.png".into()))
         .err()

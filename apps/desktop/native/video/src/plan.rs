@@ -194,6 +194,7 @@ impl Builder<'_> {
                             source: Source {
                                 path: PathBuf::from(&media.path),
                                 version: media.version.clone(),
+                                decode_path: media.decode_path.clone(),
                                 width: media.size.0,
                                 height: media.size.1,
                                 matrix: media.color.matrix,

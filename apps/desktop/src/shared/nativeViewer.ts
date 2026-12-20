@@ -32,6 +32,11 @@ export interface ViewerStats {
   recoveryUs: number | null
 }
 
+export type NativeDecodePath =
+  | { lane: 'sw' | 'd3d11va' | 'nvdec' | 'videotoolbox' }
+  | { lane: 'vaapi'; device: string }
+export type NativeDecodePaths = Record<string, NativeDecodePath>
+
 export interface NativeViewer {
   open(projectId: string, rootId: string): string
   observe(key: string, sample: ViewerSample): void

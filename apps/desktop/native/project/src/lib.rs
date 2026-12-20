@@ -351,7 +351,41 @@ fn content_time(params: &Value) -> Result<ContentTime> {
     })
 }
 
-fn source(path: PathBuf, meta: &Value, version: Option<&str>) -> Result<VideoSource> {
+fn decode_path(item: &Value) -> Result<weftcut_video::DecodePath> {
+    match item.get("decode_path") {
+        None => Ok(weftcut_video::DecodePath::Software),
+        Some(value) => {
+            let lane = value
+                .get("lane")
+                .and_then(Value::as_str)
+                .ok_or_else(|| refused("unknown decode path"))?;
+            match lane {
+                "sw" => Ok(weftcut_video::DecodePath::Software),
+                "d3d11va" => Ok(weftcut_video::DecodePath::D3d11va),
+                "nvdec" => Ok(weftcut_video::DecodePath::Nvdec),
+                "videotoolbox" => Ok(weftcut_video::DecodePath::VideoToolbox),
+                "vaapi" => {
+                    let device = value
+                        .get("device")
+                        .and_then(Value::as_str)
+                        .filter(|device| !device.is_empty())
+                        .ok_or_else(|| refused("unknown decode path"))?;
+                    Ok(weftcut_video::DecodePath::Vaapi {
+                        device: device.into(),
+                    })
+                }
+                _ => Err(refused("unknown decode path")),
+            }
+        }
+    }
+}
+
+fn source(
+    path: PathBuf,
+    meta: &Value,
+    version: Option<&str>,
+    decode_path: weftcut_video::DecodePath,
+) -> Result<VideoSource> {
     let size = (dimension(&meta["width"])?, dimension(&meta["height"])?);
     let pixel_format = text(&meta["pix_fmt"])?;
     let transfer = optional_text(&meta["color_transfer"])?;
@@ -384,6 +418,7 @@ fn source(path: PathBuf, meta: &Value, version: Option<&str>) -> Result<VideoSou
     Ok(VideoSource {
         path,
         version: version.map(String::from),
+        decode_path,
         size,
         extent: size,
         color: SourceColor {
@@ -424,7 +459,7 @@ fn media_source(
     let path = resolve(id).map_err(refused)?;
     let version = optional_text(&item["version"])?;
     if kind == "Video" {
-        let mut source = source(path, meta, version)?;
+        let mut source = source(path, meta, version, decode_path(item)?)?;
         let extent = item.get("preview_extent").unwrap_or(meta);
         source.extent = (dimension(&extent["width"])?, dimension(&extent["height"])?);
         Ok(MediaSource::Video(source))

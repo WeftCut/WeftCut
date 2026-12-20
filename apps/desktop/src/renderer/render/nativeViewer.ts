@@ -1,6 +1,6 @@
 import { Sprite, Texture, type Application } from 'pixi.js'
 import { snapFrameFloor } from '../frames'
-import type { NativeViewer, ViewerStats } from '../../shared/nativeViewer'
+import type { NativeDecodePaths, NativeViewer, ViewerStats } from '../../shared/nativeViewer'
 import type { Compositor } from './Compositor'
 import type { PreviewAudioEngine } from './audio/PreviewAudioEngine'
 
@@ -29,6 +29,8 @@ export function createNativeStage(
   let ready = false
   let exclusive = false
   let stats: ViewerStats | null = null
+  let decodePaths: NativeDecodePaths | null = null
+  let unsupportedReason: string | null = null
 
   function seek(keepPicture = false) {
     epoch++
@@ -75,14 +77,24 @@ export function createNativeStage(
       if (data.bitmap instanceof ImageBitmap) data.bitmap.close()
       return
     }
-    if (data.end) { fallback(); return }
+    if (data.end) {
+      if (typeof data.reason === 'string') unsupportedReason = data.reason
+      fallback()
+      return
+    }
     if (data.yieldDecoder) {
       exclusive = true
       compositor.setSuspended(true)
       return
     }
     if (data.invalidate) { ready = false; seek(); return }
-    if (data.ready) { ready = true; lastSample = undefined; return }
+    if (data.ready) {
+      ready = true
+      decodePaths = data.decodePaths ?? null
+      unsupportedReason = null
+      lastSample = undefined
+      return
+    }
     if (data.stats) { stats = data.stats; return }
     if (!(data.bitmap instanceof ImageBitmap)) return
     if (data.epoch !== epoch) { data.bitmap.close(); return }
@@ -160,6 +172,8 @@ export function createNativeStage(
     },
     positionUs: () => sprite?.visible ? current?.positionUs ?? null : null,
     stats: () => stats,
+    decodePaths: () => decodePaths,
+    unsupportedReason: () => unsupportedReason,
     projectChanged() { if (blocked) reset() },
     seek, reset,
     dispose() { window.removeEventListener('message', receive); reset() },

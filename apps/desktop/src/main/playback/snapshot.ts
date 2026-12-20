@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { isAnimatedImage } from '../state/mutations/media'
 import type { Project, MediaItem, MediaVideoMetadata } from '../state/model'
+import { decodePathForSource, type EngineDecodePath, type EngineTransport, type ResolveHardware } from './decode-path'
 
 export type ProbeVideo = (path: string) => Promise<MediaVideoMetadata | null>
 
@@ -61,7 +62,8 @@ export function sameVideo(previous: Project, next: Project) {
 
 /** Project only picture inputs. Paths come from the actor's live media pool,
  * including originals whose workspace copy has not finished yet. */
-export async function videoSnapshot(project: Project, probe: ProbeVideo, signal: AbortSignal) {
+export async function videoSnapshot(project: Project, probe: ProbeVideo, signal: AbortSignal,
+  transport: EngineTransport, resolveHardware: ResolveHardware) {
   const { root_id, schema_version } = project
   const projected = videoInputs(project)
   const { media, compositions } = projected
@@ -82,10 +84,13 @@ export async function videoSnapshot(project: Project, probe: ProbeVideo, signal:
     const video = proxy ? await probe(proxy) : original
     signal.throwIfAborted()
     if (proxy && !video) return null
-    paths[id] = proxy ?? item.path_abs
+    const file = proxy ?? item.path_abs
+    paths[id] = file
+    const decodePath: EngineDecodePath = await decodePathForSource(file, video ?? null, transport, resolveHardware, signal)
     pool[id] = {
       kind: item.kind,
       version: JSON.stringify([item.file_size, item.file_mtime]),
+      decode_path: decodePath,
       metadata: { video: video ?? null },
       ...(original ? { preview_extent: { width: original.width, height: original.height } } : {}),
     }

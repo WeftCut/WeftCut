@@ -10,34 +10,44 @@ use weftcut_engine::video::{Backend, Budget, OutputFormat, Renderer};
 use weftcut_host::frame_source::FfmpegFrameSourceFactory;
 #[cfg(windows)]
 use weftcut_host::frame_source::SharedFrameSourceFactory;
-use weftcut_media::software::DecodeAccel;
 use weftcut_playback::{Session, Step};
-use weftcut_video::Snapshot;
+use weftcut_video::{DecodePath, Snapshot};
 
 #[allow(clippy::disallowed_methods)]
-fn test_backend(accel: DecodeAccel) -> Backend {
+fn test_backend() -> Backend {
     Backend::new(
-        Arc::new(FfmpegFrameSourceFactory::new(accel)),
+        Arc::new(FfmpegFrameSourceFactory),
         std::env::var("WEFTCUT_REQUIRE_HW").is_ok_and(|value| value == "1"),
     )
 }
 
 #[allow(clippy::disallowed_methods)]
-fn configured_test_backend() -> Result<Backend, Box<dyn std::error::Error>> {
-    let accel = weftcut_media::software::parse_decode_accel(
-        std::env::var("WEFTCUT_VIDEO_DECODER").ok().as_deref(),
-    )?;
-    Ok(test_backend(accel))
-}
-
-#[allow(clippy::disallowed_methods)]
-fn test_decoder_requested() -> bool {
-    std::env::var_os("WEFTCUT_VIDEO_DECODER").is_some()
+fn test_decode_path() -> Option<DecodePath> {
+    match std::env::var("WEFTCUT_TEST_DECODE_PATH").ok()?.as_str() {
+        "sw" => Some(DecodePath::Software),
+        "nvdec" => Some(DecodePath::Nvdec),
+        path if path.starts_with("vaapi:") => Some(DecodePath::Vaapi {
+            device: path[6..].into(),
+        }),
+        "videotoolbox" => Some(DecodePath::VideoToolbox),
+        _ => None,
+    }
 }
 
 fn snapshot() -> Arc<Snapshot> {
+    snapshot_with_path(DecodePath::Software)
+}
+
+fn snapshot_with_path(decode_path: DecodePath) -> Arc<Snapshot> {
     let mut project: Value =
         serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
+    project["media_pool"]["bars"]["decode_path"] = match decode_path {
+        DecodePath::Software => json!({"lane":"sw"}),
+        DecodePath::D3d11va => json!({"lane":"d3d11va"}),
+        DecodePath::Nvdec => json!({"lane":"nvdec"}),
+        DecodePath::Vaapi { device } => json!({"lane":"vaapi","device":device}),
+        DecodePath::VideoToolbox => json!({"lane":"videotoolbox"}),
+    };
     let tracks = project["compositions"]["timeline"]["tracks"]
         .as_array_mut()
         .unwrap();
@@ -71,7 +81,7 @@ fn snapshot() -> Arc<Snapshot> {
 }
 
 fn grant(s: &Snapshot) -> Budget {
-    let backend = test_backend(DecodeAccel::Software);
+    let backend = test_backend();
     Budget::quote(s, &backend, s.demand().decoder_sizes.len()).unwrap()
 }
 
@@ -79,7 +89,7 @@ fn open<'a>(
     s: &Arc<Snapshot>,
     budget: &'a mut Budget,
 ) -> Result<Renderer<'a>, Box<dyn std::error::Error>> {
-    let backend = test_backend(DecodeAccel::Software);
+    let backend = test_backend();
     Renderer::open(s.clone(), budget, None, backend, OutputFormat::Rgba8)
 }
 
@@ -90,22 +100,23 @@ fn shared_playback_paints_in_track_order_and_reuses_only_matching_pictures() {
     exercise(
         Backend::new(Arc::new(SharedFrameSourceFactory), false),
         true,
+        DecodePath::D3d11va,
     );
 }
 
 #[test]
 #[ignore = "requires a wgpu adapter"]
 fn copy_playback_paints_in_track_order_and_reuses_only_matching_pictures() {
-    exercise(test_backend(DecodeAccel::Software), false);
-    if test_decoder_requested() {
-        exercise(configured_test_backend().unwrap(), false);
+    exercise(test_backend(), false, DecodePath::Software);
+    if let Some(path) = test_decode_path() {
+        exercise(test_backend(), false, path);
     }
 }
 
-fn exercise(backend: Backend, shared: bool) {
+fn exercise(backend: Backend, shared: bool, decode_path: DecodePath) {
     #[cfg(not(windows))]
     let _ = shared;
-    let s = snapshot();
+    let s = snapshot_with_path(decode_path);
     let mut budget = grant(&s);
     let mut session = Session::new(s.clone(), s.grid());
     let mut producer = match Renderer::open(

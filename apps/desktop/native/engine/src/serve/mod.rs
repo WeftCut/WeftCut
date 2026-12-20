@@ -92,8 +92,8 @@ pub trait Sink {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionEvent {
-    /// The planner's reason, or `None` when the host itself had no scene to stage.
-    Unsupported(Option<String>),
+    /// Why the host or engine refused the stage.
+    Unsupported(String),
     Ready,
     Parked,
     Stats(Stats),
@@ -113,8 +113,8 @@ pub enum Event {
     },
     Release(u64),
     Park,
-    /// `None` when the host has no scene the engine can draw.
-    Stage(Option<Stage>),
+    /// A scene to stage, or the host's refusal reason.
+    Stage(std::result::Result<Stage, String>),
     Grant {
         workers: usize,
     },
@@ -274,19 +274,30 @@ impl Loop {
         while let Ok(msg) = self.commands.recv() {
             match msg.event {
                 Event::Stage(stage) => {
-                    let Some(stage) = stage else {
-                        callbacks.reports.report(SessionEvent::Unsupported(None))?;
-                        continue;
+                    let stage = match stage {
+                        Ok(stage) => stage,
+                        Err(reason) => {
+                            callbacks
+                                .reports
+                                .report(SessionEvent::Unsupported(reason))?;
+                            continue;
+                        }
                     };
                     let snapshot = match Snapshot::new(&stage.description) {
                         Ok(snapshot) => Arc::new(snapshot),
                         Err(error) => {
                             callbacks
                                 .reports
-                                .report(SessionEvent::Unsupported(Some(error.to_string())))?;
+                                .report(SessionEvent::Unsupported(error.to_string()))?;
                             continue;
                         }
                     };
+                    if let Some(reason) = callbacks.backend.refusal(&snapshot) {
+                        callbacks
+                            .reports
+                            .report(SessionEvent::Unsupported(reason))?;
+                        continue;
+                    }
                     let slots = snapshot
                         .first_clip()
                         .map(|i| snapshot.clips()[i].slot)
@@ -455,19 +466,30 @@ impl Loop {
                     anchored = false;
                     ready = None;
                     admission.discontinuity(callbacks.governor)?;
-                    let Some(stage) = stage else {
-                        callbacks.reports.report(SessionEvent::Unsupported(None))?;
-                        continue;
+                    let stage = match stage {
+                        Ok(stage) => stage,
+                        Err(reason) => {
+                            callbacks
+                                .reports
+                                .report(SessionEvent::Unsupported(reason))?;
+                            continue;
+                        }
                     };
                     let mut next = match Snapshot::new(&stage.description) {
                         Ok(snapshot) => snapshot,
                         Err(error) => {
                             callbacks
                                 .reports
-                                .report(SessionEvent::Unsupported(Some(error.to_string())))?;
+                                .report(SessionEvent::Unsupported(error.to_string()))?;
                             continue;
                         }
                     };
+                    if let Some(reason) = callbacks.backend.refusal(&next) {
+                        callbacks
+                            .reports
+                            .report(SessionEvent::Unsupported(reason))?;
+                        continue;
+                    }
                     let retained = gpu.plan_revision(&mut next, stage.workers)?;
                     callbacks.governor.plan(&plan(&next, retained.clone()))?;
                     let granted_workers = self.grant()?;

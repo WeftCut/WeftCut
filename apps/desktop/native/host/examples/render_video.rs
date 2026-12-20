@@ -7,7 +7,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use weftcut_host::{configured_backend, plan_project};
     use weftcut_playback::Session;
 
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let decode_path = args
+        .iter()
+        .position(|arg| arg == "--decode-path")
+        .map(|index| {
+            let value = args
+                .get(index + 1)
+                .ok_or("expected decode path after --decode-path")?
+                .to_string_lossy()
+                .into_owned();
+            args.drain(index..=index + 1);
+            Ok::<_, Box<dyn std::error::Error>>(value)
+        })
+        .transpose()?;
+    let mut args = args.into_iter();
     let file = PathBuf::from(args.next().ok_or("expected project.wcpr")?).canonicalize()?;
     let folder = file.parent().ok_or("no project folder")?;
     let out = args.next().ok_or("expected output.rgba or -")?;
@@ -17,7 +31,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if times.is_empty() {
         return Err("expected timestamps in microseconds".into());
     }
-    let project: Value = serde_json::from_reader(File::open(&file)?)?;
+    let mut project: Value = serde_json::from_reader(File::open(&file)?)?;
+    if let Some(path) = decode_path {
+        let value = if path == "sw" || path == "software" {
+            json!({"lane":"sw"})
+        } else if path == "d3d11va" || path == "nvdec" || path == "videotoolbox" {
+            json!({"lane":path})
+        } else if let Some(device) = path.strip_prefix("vaapi:") {
+            json!({"lane":"vaapi","device":device})
+        } else {
+            return Err("unknown decode path argument".into());
+        };
+        for media in project["media_pool"]
+            .as_object_mut()
+            .ok_or("missing media pool")?
+            .values_mut()
+        {
+            if media["kind"] == "Video" {
+                media["decode_path"] = value.clone();
+            }
+        }
+    }
     let snapshot = Arc::new(plan_project(&project, |key| {
         let relative = project["media_pool"][key]["path_rel"]
             .as_str()

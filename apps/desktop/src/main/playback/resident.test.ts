@@ -89,7 +89,33 @@ it('delivers stats while a command is pending and leaves its reply pending', asy
   expect(settled).toBe(false)
 
   child.stdout.write('{"type":"ready"}\n')
-  await expect(stage).resolves.toBe(true)
+  await expect(stage).resolves.toEqual({ type: 'ready' })
+  host.close()
+  await host.closed
+})
+
+it('returns and logs a stage refusal reason', async () => {
+  class FakeChild extends EventEmitter {
+    stdin = Object.assign(new EventEmitter(), { write: vi.fn(() => true) })
+    stdout = new PassThrough()
+    stderr = new PassThrough()
+    killed = false
+    kill() { this.killed = true; this.emit('close', 0); return true }
+  }
+  configureResources(resourceAllocation())
+  const child = new FakeChild()
+  fakeWorker.child = child
+  const stats = vi.fn()
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const host = residentWorker('unused', 'unused', vi.fn(), stats)
+  const { packet } = fixture()
+  ;(packet.project.media_pool as Record<string, { decode_path?: unknown }>).bars!.decode_path = { lane: 'sw' }
+  const stage = host.stage(packet, async () => ({ release() {} }))
+  child.stdout.write('{"type":"unsupported","reason":"factory cannot carry sw"}\n')
+  await expect(stage).resolves.toEqual({ type: 'unsupported', reason: 'factory cannot carry sw' })
+  expect(warn).toHaveBeenCalledOnce()
+  expect(warn).toHaveBeenCalledWith('[native-video] unsupported stage:', 'factory cannot carry sw')
+  expect(stats).not.toHaveBeenCalled()
   host.close()
   await host.closed
 })
@@ -124,7 +150,7 @@ it('grants every shared output handle, forwards a picture slot and keeps every d
   const grant = JSON.parse(child.stdin.write.mock.calls[1]![0].trim())
   expect(grant.viewer.handles).toEqual(handles.map((_, index) => String(index + 1)))
   child.stdout.write('{"type":"ready"}\n')
-  await expect(stage).resolves.toBe(true)
+  await expect(stage).resolves.toEqual({ type: 'ready' })
 
   const picture = { type: 'picture', ticket: 7, epoch: 1, positionUs: 0, slot: NATIVE_VIEWER_OUTPUTS - 1 }
   child.stdout.write(`${JSON.stringify(picture)}\n`)
@@ -143,7 +169,7 @@ it('grants every shared output handle, forwards a picture slot and keeps every d
   })}\n`)
   await vi.waitFor(() => expect(sent().filter(command => command.cmd === 'grant')).toHaveLength(2))
   child.stdout.write('{"type":"ready"}\n')
-  await expect(again).resolves.toBe(true)
+  await expect(again).resolves.toEqual({ type: 'ready' })
   expect(sent().filter(command => command.cmd === 'release').map(command => command.ticket)).toEqual([7, 8])
   host.close()
   await host.closed
@@ -188,11 +214,11 @@ it.runIf(['1', 'copy', 'viewer'].includes(process.env.WEFTCUT_NATIVE_VIDEO ?? ''
     const received = (epoch: number, earliest: number) => vi.waitFor(() =>
       expect(pictures.some(p => p.epoch === epoch && p.positionUs >= earliest)).toBe(true))
     try {
-      expect(await host.stage(packet, allocate)).toBe(true)
+      expect(await host.stage(packet, allocate)).toEqual({ type: 'ready' })
       sample(1, 0)
       await received(1, 0)
       root.tracks[0].layers[0].params.opacity.value = 0.5
-      expect(await host.stage(packet, allocate)).toBe(true)
+      expect(await host.stage(packet, allocate)).toEqual({ type: 'ready' })
       expect(allocate).toHaveBeenCalledOnce()
       expect(reserve).toHaveBeenCalledOnce()
       sample(2, 33_333)
@@ -217,7 +243,7 @@ it.runIf(['1', 'copy', 'viewer'].includes(process.env.WEFTCUT_NATIVE_VIDEO ?? ''
         await vi.waitFor(() => expect(previewGpuBudget.snapshot().sessions.used).toBe(1))
       }
       root.width *= 2
-      expect(await host.stage(packet, allocate)).toBe(true)
+      expect(await host.stage(packet, allocate)).toEqual({ type: 'ready' })
       expect(allocate.mock.lastCall![1].width).toBe(root.width)
       sample(6, 0)
       await received(6, 0)
@@ -227,20 +253,20 @@ it.runIf(['1', 'copy', 'viewer'].includes(process.env.WEFTCUT_NATIVE_VIDEO ?? ''
         kind: 'Color', width: root.width, height: root.height,
         color: { mode: 'Static', value: { r: 11, g: 22, b: 33, a: 255 } },
       } }]
-      expect(await host.stage(packet, allocate)).toBe(true)
+      expect(await host.stage(packet, allocate)).toEqual({ type: 'ready' })
       sample(7, 0)
       await received(7, 0)
       expect(previewGpuBudget.snapshot().sessions.used).toBe(0)
       if (copy) expect(Array.from(pictures.find(p => p.epoch === 7)!.rgba!.pixels.slice(0, 4))).toEqual([11, 22, 33, 255])
       root.tracks[0].layers = videos
-      expect(await host.stage(packet, allocate)).toBe(true)
+      expect(await host.stage(packet, allocate)).toEqual({ type: 'ready' })
       sample(9, 0)
       await received(9, 0)
       expect(previewGpuBudget.snapshot().sessions.used).toBe(1)
       await host.park()
       expect(previewGpuBudget.snapshot().sessions.used).toBe(0)
       expect(gpuBufferBudget.snapshot().used_bytes).toBe(0)
-      expect(await host.stage(packet, allocate)).toBe(true)
+      expect(await host.stage(packet, allocate)).toEqual({ type: 'ready' })
       sample(1, 100_000)
       await received(1, 100_000)
     } finally { host.close(); await host.closed }

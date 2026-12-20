@@ -20,6 +20,10 @@ impl FrameSourceFactory for NoSourceFactory {
         FrameTransport::Planes
     }
 
+    fn can_carry(&self, _source: &Source) -> Result<(), String> {
+        Ok(())
+    }
+
     fn open(&self, _source: &Source) -> SourceResult<OpenedFrameSource> {
         Err("the picture has no decoder inputs".into())
     }

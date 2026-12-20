@@ -1,16 +1,16 @@
 import { contextBridge, ipcRenderer, type SharedTextureImported } from 'electron'
-import type { NativeViewer, ViewerPicture, ViewerStats, ViewerTextureTag } from '../shared/nativeViewer'
+import type { NativeDecodePaths, NativeViewer, ViewerPicture, ViewerStats, ViewerTextureTag } from '../shared/nativeViewer'
 
 export function connectNativeViewer() {
   let current: string | undefined
   let revision = 0
   let ready = false
 
-  function end(key: string) {
+  function end(key: string, reason?: string) {
     if (key !== current) return
     current = undefined
     ready = false
-    window.postMessage({ viewerKey: key, end: true }, '*')
+    window.postMessage({ viewerKey: key, end: true, ...(reason === undefined ? {} : { reason }) }, '*')
   }
 
   function close(key: string) {
@@ -19,7 +19,7 @@ export function connectNativeViewer() {
     ipcRenderer.send('nativeVideo:close', key)
   }
 
-  ipcRenderer.on('nativeVideo:end', (_, key: string) => end(key))
+  ipcRenderer.on('nativeVideo:end', (_, key: string, reason?: string) => end(key, reason))
   ipcRenderer.on('nativeVideo:yield', (_, key: string) => {
     if (key === current) window.postMessage({ viewerKey: key, yieldDecoder: true }, '*')
   })
@@ -29,10 +29,10 @@ export function connectNativeViewer() {
     ready = false
     window.postMessage({ viewerKey: key, invalidate: true }, '*')
   })
-  ipcRenderer.on('nativeVideo:ready', (_, key: string, next: number) => {
+  ipcRenderer.on('nativeVideo:ready', (_, key: string, next: number, paths: NativeDecodePaths) => {
     if (key !== current || revision !== next) return
     ready = true
-    window.postMessage({ viewerKey: key, ready: true }, '*')
+    window.postMessage({ viewerKey: key, ready: true, decodePaths: paths }, '*')
   })
   ipcRenderer.on('nativeVideo:stats', (_, key: string, stats: ViewerStats) => {
     if (key === current) window.postMessage({ viewerKey: key, stats }, '*')

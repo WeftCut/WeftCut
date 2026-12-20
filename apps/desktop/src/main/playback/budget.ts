@@ -3,6 +3,7 @@ import { HW_BUDGET_EXCEEDED } from '../../shared/ipc'
 import { resourceAllocation } from '../../shared/resource-policy'
 import { gpuBufferBudget } from '../gpuBufferBudget'
 import { reservePreviewDecoder } from '../previewGpuBudget'
+import { workerTransport } from './transport'
 
 export interface Plan {
   type: 'plan'
@@ -22,7 +23,7 @@ export function sceneBytes(plan: Plan) {
   return bytes
 }
 
-const copiesPlanes = () => process.platform !== 'win32' || process.env.WEFTCUT_NATIVE_VIDEO === 'copy'
+const copiesPlanes = () => workerTransport() === 'planes'
 
 /** A decoder slot's textures in RGBA8 pictures, as `Backend::slot_bytes` in
  * `native/engine` counts them. */

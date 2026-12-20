@@ -9,31 +9,51 @@ use weftcut_engine::video::{
 use weftcut_media::software::{
     DecodeAccel, OutScale, PlaneColor, SwFrame, SwOutFormat, SwVideoStream,
 };
-use weftcut_video::{FrameDesc, PlaneLayout, Source};
+use weftcut_video::{DecodePath, FrameDesc, PlaneLayout, Source};
 
-pub struct FfmpegFrameSourceFactory {
-    accel: DecodeAccel,
-}
-
-impl FfmpegFrameSourceFactory {
-    pub fn new(accel: DecodeAccel) -> Self {
-        Self { accel }
-    }
-}
+pub struct FfmpegFrameSourceFactory;
 
 impl FrameSourceFactory for FfmpegFrameSourceFactory {
     fn transport(&self) -> FrameTransport {
         FrameTransport::Planes
     }
 
+    fn can_carry(&self, source: &Source) -> Result<(), String> {
+        copy_accel(&source.decode_path).map(|_| ())
+    }
+
     fn open(&self, source: &Source) -> SourceResult<OpenedFrameSource> {
-        let decoder = CopyDecoder::open(source, self.accel.clone())?;
+        let accel = copy_accel(&source.decode_path)?;
+        let decoder = CopyDecoder::open(source, accel)?;
         let desc = frame_desc(source)?;
         Ok(OpenedFrameSource {
             source: Box::new(decoder),
             description: FrameSourceDesc::Planes(desc),
         })
     }
+}
+
+fn copy_accel(path: &DecodePath) -> Result<DecodeAccel, String> {
+    match path {
+        DecodePath::Software => Ok(DecodeAccel::Software),
+        DecodePath::Nvdec if cfg!(target_os = "linux") => Ok(DecodeAccel::Nvdec),
+        DecodePath::Vaapi { device } if cfg!(target_os = "linux") => Ok(DecodeAccel::Vaapi {
+            device: device.clone(),
+        }),
+        DecodePath::VideoToolbox if cfg!(target_os = "macos") => Ok(DecodeAccel::VideoToolbox),
+        DecodePath::D3d11va
+        | DecodePath::Nvdec
+        | DecodePath::Vaapi { .. }
+        | DecodePath::VideoToolbox => Err(format!(
+            "planes transport does not carry {}",
+            path.wire_name()
+        )),
+    }
+}
+
+#[cfg(any(windows, test))]
+fn shared_texture_carries(path: &DecodePath) -> bool {
+    matches!(path, DecodePath::D3d11va)
 }
 
 /// What `CopyDecoder` hands over for this source.
@@ -186,12 +206,31 @@ pub use shared::SharedFrameSourceFactory;
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_decoder_seeks, shared_source_seeks, CopyDecoder};
+    use super::{copy_decoder_seeks, shared_source_seeks, shared_texture_carries, CopyDecoder};
+    use weftcut_video::DecodePath;
+
+    #[test]
+    fn shared_texture_carries_only_d3d11va() {
+        assert!(shared_texture_carries(&DecodePath::D3d11va));
+        assert!(!shared_texture_carries(&DecodePath::Software));
+    }
     use std::path::PathBuf;
     use weftcut_color::{Matrix, Primaries};
     use weftcut_media::gop::SEEK_FORWARD_THRESHOLD_US;
     use weftcut_media::software::{DecodeAccel, SwVideoStream};
     use weftcut_video::Source;
+
+    #[test]
+    fn factory_path_mapping_is_owned_by_the_worker_transport() {
+        assert_eq!(
+            super::copy_accel(&weftcut_video::DecodePath::Software),
+            Ok(DecodeAccel::Software)
+        );
+        assert_eq!(
+            super::copy_accel(&weftcut_video::DecodePath::D3d11va),
+            Err("planes transport does not carry d3d11va".into())
+        );
+    }
 
     #[test]
     fn an_index_veto_walks_a_gap_the_threshold_would_seek() {
@@ -247,6 +286,7 @@ mod tests {
         let source = Source {
             path: PathBuf::from(path),
             version: None,
+            decode_path: weftcut_video::DecodePath::Software,
             width: 320,
             height: 240,
             matrix: Matrix::Bt709,
@@ -272,6 +312,7 @@ mod tests {
         let source = Source {
             path: PathBuf::from(path),
             version: None,
+            decode_path: weftcut_video::DecodePath::Software,
             width: 320,
             height: 240,
             matrix: Matrix::Bt709,

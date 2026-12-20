@@ -62,6 +62,9 @@ pub trait FrameSourceFactory: Send + Sync {
     /// Declare transport before a source is opened, for resource admission.
     fn transport(&self) -> FrameTransport;
 
+    /// Refuse a source whose decode path cannot use this worker's factory.
+    fn can_carry(&self, source: &Source) -> Result<(), String>;
+
     /// Open one clip source and return its transport description.
     fn open(&self, source: &Source) -> SourceResult<OpenedFrameSource>;
 }

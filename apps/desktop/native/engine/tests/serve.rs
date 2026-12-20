@@ -1,7 +1,7 @@
 use std::{
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc, Arc, Condvar, Mutex,
     },
     thread,
@@ -16,7 +16,7 @@ use weftcut_engine::{
     },
 };
 use weftcut_playback::Observation;
-use weftcut_video::{description::SceneDescription, FrameDesc, PlaneLayout, Source};
+use weftcut_video::{description::SceneDescription, DecodePath, FrameDesc, PlaneLayout, Source};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Record {
@@ -155,6 +155,8 @@ struct MemoryFactory {
     planes: Arc<Vec<u8>>,
     frame: FrameDesc,
     block: Option<Arc<Block>>,
+    refusal: Option<String>,
+    opens: Arc<AtomicUsize>,
 }
 
 struct MemorySource {
@@ -168,7 +170,15 @@ impl FrameSourceFactory for MemoryFactory {
         FrameTransport::Planes
     }
 
+    fn can_carry(&self, source: &Source) -> Result<(), String> {
+        match &self.refusal {
+            Some(reason) if source.decode_path != DecodePath::Software => Err(reason.clone()),
+            _ => Ok(()),
+        }
+    }
+
     fn open(&self, _source: &Source) -> SourceResult<OpenedFrameSource> {
+        self.opens.fetch_add(1, Ordering::Relaxed);
         Ok(OpenedFrameSource {
             source: Box::new(MemorySource {
                 planes: self.planes.clone(),
@@ -217,6 +227,10 @@ impl FrameSource for MemorySource {
 }
 
 fn factory(block: Option<Arc<Block>>) -> Arc<MemoryFactory> {
+    factory_with_refusal(block, None)
+}
+
+fn factory_with_refusal(block: Option<Arc<Block>>, refusal: Option<String>) -> Arc<MemoryFactory> {
     let width = 320;
     let height = 240;
     Arc::new(MemoryFactory {
@@ -238,7 +252,20 @@ fn factory(block: Option<Arc<Block>>) -> Arc<MemoryFactory> {
             },
         },
         block,
+        refusal,
+        opens: Arc::new(AtomicUsize::new(0)),
     })
+}
+
+/// Carries software sources only.
+fn refusing_factory() -> Arc<MemoryFactory> {
+    factory_with_refusal(None, Some("test factory refusal".into()))
+}
+
+fn hardware_project() -> serde_json::Value {
+    let mut project = project();
+    project["media_pool"]["bars"]["decode_path"] = serde_json::json!({"lane":"d3d11va"});
+    project
 }
 
 fn project() -> serde_json::Value {
@@ -334,11 +361,65 @@ fn start_with_policy(
 
 fn stage(events: &EventSender, scene: &serde_json::Value) {
     events
-        .send(Event::Stage(Some(serve::Stage {
+        .send(Event::Stage(Ok(serve::Stage {
             description: description(scene),
             workers: 2,
         })))
         .unwrap();
+}
+
+#[test]
+fn factory_refusal_answers_unsupported_without_opening_and_accepts_the_next_stage() {
+    let factory = refusing_factory();
+    let opens = factory.opens.clone();
+    let running = start(factory, None);
+    stage(&running.events, &hardware_project());
+    let refusal = Record::Report(SessionEvent::Unsupported("test factory refusal".into()));
+    running.log.wait_for(|records| records.contains(&refusal));
+    assert_eq!(opens.load(Ordering::Relaxed), 0);
+    assert!(!running
+        .log
+        .snapshot()
+        .iter()
+        .any(|record| matches!(record, Record::Plan(_))));
+
+    running
+        .events
+        .send(Event::Stage(Err("no scene to stage".into())))
+        .unwrap();
+    running.log.wait_for(|records| {
+        records.contains(&Record::Report(SessionEvent::Unsupported(
+            "no scene to stage".into(),
+        )))
+    });
+    running.grant_sender.lock().unwrap().take();
+    drop(running.events);
+    running.join.join().unwrap().unwrap();
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_revision_the_factory_refuses_answers_unsupported_and_opens_nothing_more() {
+    let factory = refusing_factory();
+    let opens = factory.opens.clone();
+    let running = start(factory, None);
+    stage(&running.events, &project());
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    let opened = opens.load(Ordering::Relaxed);
+    stage(&running.events, &hardware_project());
+    let refusal = Record::Report(SessionEvent::Unsupported("test factory refusal".into()));
+    running.log.wait_for(|records| records.contains(&refusal));
+    assert_eq!(opens.load(Ordering::Relaxed), opened);
+    let plans = running
+        .log
+        .snapshot()
+        .iter()
+        .filter(|record| matches!(record, Record::Plan(_)))
+        .count();
+    assert_eq!(plans, 1);
+    park(running);
 }
 
 fn observe(events: &EventSender, clock: &serve::Clock, epoch: u64, audible_us: i64, playing: bool) {
@@ -922,10 +1003,15 @@ fn revision_retains_slots_and_refusal_waits_for_a_new_observation() {
     });
     let second = picture_records(&running.log)[1];
     running.events.send(Event::Release(second.1)).unwrap();
-    running.events.send(Event::Stage(None)).unwrap();
     running
-        .log
-        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Unsupported(None))));
+        .events
+        .send(Event::Stage(Err("no scene to stage".into())))
+        .unwrap();
+    running.log.wait_for(|records| {
+        records.contains(&Record::Report(SessionEvent::Unsupported(
+            "no scene to stage".into(),
+        )))
+    });
     observe(&running.events, &running.clock, 3, 66_667, false);
     running.log.wait_for(|records| {
         records
@@ -935,7 +1021,7 @@ fn revision_retains_slots_and_refusal_waits_for_a_new_observation() {
     let records = running.log.snapshot();
     let refused = records
         .iter()
-        .position(|r| *r == Record::Report(SessionEvent::Unsupported(None)))
+        .position(|r| *r == Record::Report(SessionEvent::Unsupported("no scene to stage".into())))
         .unwrap();
     let next_picture = records
         .iter()

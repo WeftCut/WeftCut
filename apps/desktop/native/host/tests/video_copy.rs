@@ -13,14 +13,25 @@ use weftcut_media::software::{
 use weftcut_playback::Session;
 use weftcut_video::{
     compositor::{wgpu::*, Compositor},
-    FrameDesc, PlaneLayout, Snapshot, Source,
+    DecodePath, FrameDesc, PlaneLayout, Snapshot, Source,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn snapshot() -> Arc<Snapshot> {
+    snapshot_with_path(DecodePath::Software)
+}
+
+fn snapshot_with_path(decode_path: DecodePath) -> Arc<Snapshot> {
     let mut project: Value =
         serde_json::from_str(include_str!("../../video/tests/snapshot.json")).unwrap();
+    project["media_pool"]["bars"]["decode_path"] = match decode_path {
+        DecodePath::Software => json!({"lane":"sw"}),
+        DecodePath::D3d11va => json!({"lane":"d3d11va"}),
+        DecodePath::Nvdec => json!({"lane":"nvdec"}),
+        DecodePath::Vaapi { device } => json!({"lane":"vaapi","device":device}),
+        DecodePath::VideoToolbox => json!({"lane":"videotoolbox"}),
+    };
     let layers = project["compositions"]["timeline"]["tracks"][0]["layers"]
         .as_array_mut()
         .unwrap();
@@ -32,6 +43,21 @@ fn snapshot() -> Arc<Snapshot> {
     layers.push(cut);
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4");
     Arc::new(weftcut_host::plan_project(&project, |_| Ok(path.clone())).unwrap())
+}
+
+#[cfg(not(windows))]
+#[allow(clippy::disallowed_methods)]
+fn test_decode_path() -> Option<DecodePath> {
+    match std::env::var("WEFTCUT_TEST_DECODE_PATH").ok()?.as_str() {
+        "sw" => Some(DecodePath::Software),
+        "d3d11va" => Some(DecodePath::D3d11va),
+        "nvdec" => Some(DecodePath::Nvdec),
+        path if path.starts_with("vaapi:") => Some(DecodePath::Vaapi {
+            device: path[6..].into(),
+        }),
+        "videotoolbox" => Some(DecodePath::VideoToolbox),
+        _ => None,
+    }
 }
 
 fn ycbcr(matrix: Matrix, primaries: Primaries, full_range: bool, bits: u8) -> ColorDesc {
@@ -95,7 +121,16 @@ fn check_pixels(actual: &[u8], expected: &[u8], tolerance: u8, position_us: i64)
     }
 }
 
-fn open(source: &Source, accel: DecodeAccel) -> Result<SwVideoStream> {
+fn open(source: &Source) -> Result<SwVideoStream> {
+    let accel = match &source.decode_path {
+        DecodePath::Software => DecodeAccel::Software,
+        DecodePath::Nvdec => DecodeAccel::Nvdec,
+        DecodePath::Vaapi { device } => DecodeAccel::Vaapi {
+            device: device.clone(),
+        },
+        DecodePath::VideoToolbox => DecodeAccel::VideoToolbox,
+        DecodePath::D3d11va => return Err("D3D11VA does not use the copy decoder".into()),
+    };
     Ok(SwVideoStream::open_with_accel(
         source.path.to_str().unwrap(),
         SwOutFormat::Nv12,
@@ -105,12 +140,18 @@ fn open(source: &Source, accel: DecodeAccel) -> Result<SwVideoStream> {
     )?)
 }
 
-fn check_frames(gpu: &mut Compositor, snapshot: &Arc<Snapshot>, accel: DecodeAccel) -> Result<()> {
+fn check_frames(
+    gpu: &mut Compositor,
+    snapshot: &Arc<Snapshot>,
+    decode_path: DecodePath,
+) -> Result<()> {
     let session = Session::new(snapshot.clone(), snapshot.grid());
-    eprintln!("decode {accel:?}");
+    eprintln!("decode {decode_path:?}");
     let clip = &snapshot.clips()[0];
-    let source = &clip.source;
-    let mut decoder = open(source, accel)?;
+    let mut source = clip.source.clone();
+    source.decode_path = decode_path;
+    let source = &source;
+    let mut decoder = open(source)?;
     let input = gpu.plane_input(desc(source))?;
     gpu.configure(snapshot)?;
     let mut first = Vec::new();
@@ -192,9 +233,11 @@ fn half_to_f64(bits: u16) -> f64 {
 fn composition_through_a_group_rounds_only_at_the_output() -> Result<()> {
     let snapshot = grouped_ramp_snapshot();
     let source = &snapshot.clips()[0].source;
-    let mut decoder = open(source, DecodeAccel::Software)?;
+    let mut software_source = source.clone();
+    software_source.decode_path = DecodePath::Software;
+    let mut decoder = open(&software_source)?;
     let frame = decoder.next_frame()?.ok_or("no decoded frame")?;
-    let backend = test_backend(DecodeAccel::Software);
+    let backend = test_backend();
     let mut budget = Budget::quote(&snapshot, &backend, 1)?;
     let mut renderer = Renderer::open(
         snapshot.clone(),
@@ -221,12 +264,16 @@ fn composition_through_a_group_rounds_only_at_the_output() -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn linux_copyback(snapshot: &Snapshot) -> Result<Vec<DecodeAccel>> {
+fn linux_copyback(snapshot: &Snapshot) -> Result<Vec<DecodePath>> {
     let lanes = requested_linux_lanes();
     let source = &snapshot.clips()[0].source;
     for lane in &lanes {
-        let mut reference = open(source, DecodeAccel::Software)?;
-        let mut hardware = open(source, lane.clone())?;
+        let mut sw = source.clone();
+        sw.decode_path = DecodePath::Software;
+        let mut hardware_source = source.clone();
+        hardware_source.decode_path = lane.clone();
+        let mut reference = open(&sw)?;
+        let mut hardware = open(&hardware_source)?;
         let mut frames = 0;
         while let Some(expected) = reference.next_frame()? {
             let actual = hardware.next_frame()?.ok_or("early hardware EOF")?;
@@ -250,13 +297,13 @@ fn linux_copyback(snapshot: &Snapshot) -> Result<Vec<DecodeAccel>> {
 
 #[cfg(target_os = "linux")]
 #[allow(clippy::disallowed_methods)]
-fn requested_linux_lanes() -> Vec<DecodeAccel> {
+fn requested_linux_lanes() -> Vec<DecodePath> {
     let mut lanes = Vec::new();
-    if std::env::var("WEFTCUT_TEST_NVDEC").is_ok_and(|v| v == "1") {
-        lanes.push(DecodeAccel::Nvdec);
+    if std::env::var("WEFTCUT_TEST_NVDEC").as_deref() == Ok("1") {
+        lanes.push(DecodePath::Nvdec);
     }
     if let Ok(device) = std::env::var("WEFTCUT_TEST_VAAPI_DEVICE") {
-        lanes.push(DecodeAccel::Vaapi { device });
+        lanes.push(DecodePath::Vaapi { device });
     }
     lanes
 }
@@ -281,20 +328,11 @@ fn devices() -> Vec<(Device, Queue)> {
 }
 
 #[allow(clippy::disallowed_methods)]
-fn test_backend(accel: DecodeAccel) -> Backend {
+fn test_backend() -> Backend {
     Backend::new(
-        Arc::new(FfmpegFrameSourceFactory::new(accel)),
+        Arc::new(FfmpegFrameSourceFactory),
         std::env::var("WEFTCUT_REQUIRE_HW").is_ok_and(|value| value == "1"),
     )
-}
-
-#[allow(clippy::disallowed_methods)]
-#[cfg(not(windows))]
-fn configured_test_backend() -> Result<Backend> {
-    let accel = weftcut_media::software::parse_decode_accel(
-        std::env::var("WEFTCUT_VIDEO_DECODER").ok().as_deref(),
-    )?;
-    Ok(test_backend(accel))
 }
 
 fn test_requires_hardware() -> bool {
@@ -309,9 +347,9 @@ fn decoded_frames_survive_upload_composition_and_readback() -> Result<()> {
     let copyback = linux_copyback(&snapshot)?;
     for (device, queue) in devices() {
         let mut gpu = Compositor::new(device, queue, snapshot.size(), OutputFormat::Rgba8)?;
-        check_frames(&mut gpu, &snapshot, DecodeAccel::Software)?;
+        check_frames(&mut gpu, &snapshot, DecodePath::Software)?;
         #[cfg(target_os = "macos")]
-        check_frames(&mut gpu, &snapshot, DecodeAccel::VideoToolbox)?;
+        check_frames(&mut gpu, &snapshot, DecodePath::VideoToolbox)?;
         #[cfg(target_os = "linux")]
         for lane in &copyback {
             check_frames(&mut gpu, &snapshot, lane.clone())?;
@@ -324,10 +362,15 @@ fn decoded_frames_survive_upload_composition_and_readback() -> Result<()> {
 #[ignore = "requires a wgpu adapter and D3D11VA on Windows"]
 fn production_frames_match_the_software_reference() -> Result<()> {
     let snapshot = snapshot();
+    #[cfg(windows)]
+    let selected = snapshot_with_path(DecodePath::D3d11va);
+    #[cfg(not(windows))]
+    let selected = snapshot_with_path(test_decode_path().unwrap_or(DecodePath::Software));
     let session = Session::new(snapshot.clone(), snapshot.grid());
+    let selected_session = Session::new(selected.clone(), selected.grid());
     let source = &snapshot.clips()[0].source;
-    let mut decoder = open(source, DecodeAccel::Software)?;
-    let backend = test_backend(DecodeAccel::Software);
+    let mut decoder = open(source)?;
+    let backend = test_backend();
     let mut budget = Budget::quote(&snapshot, &backend, 1)?;
     let mut renderer = Renderer::open(
         snapshot.clone(),
@@ -339,10 +382,10 @@ fn production_frames_match_the_software_reference() -> Result<()> {
     #[cfg(windows)]
     let backend = Backend::new(Arc::new(SharedFrameSourceFactory), false);
     #[cfg(not(windows))]
-    let backend = configured_test_backend()?;
-    let mut other_budget = Budget::quote(&snapshot, &backend, 1)?;
+    let backend = test_backend();
+    let mut other_budget = Budget::quote(&selected, &backend, 1)?;
     let mut other = Renderer::open(
-        snapshot.clone(),
+        selected,
         &mut other_budget,
         None,
         backend,
@@ -363,7 +406,7 @@ fn production_frames_match_the_software_reference() -> Result<()> {
         check_pixels(&picture.read_rgba()?, &expected, 1, t);
         // Asked as playback asks: the decoder is given the following frame
         // while this picture is still being drawn.
-        let mut playing = session.inspect(t);
+        let mut playing = selected_session.inspect(t);
         playing.next_position_us = times.get(i + 1).copied();
         let second = other.render(&playing, || false)?.ok_or("cancelled")?;
         assert_eq!(second.selections[0].pts_us, frame.pts_us);
@@ -372,7 +415,10 @@ fn production_frames_match_the_software_reference() -> Result<()> {
     for t in [500_000, 1_000_000, 0] {
         let request = session.inspect(t);
         let expected = renderer.render(&request, || false)?.unwrap().read_rgba()?;
-        let actual = other.render(&request, || false)?.unwrap().read_rgba()?;
+        let actual = other
+            .render(&selected_session.inspect(t), || false)?
+            .unwrap()
+            .read_rgba()?;
         check_pixels(&actual, &expected, 1, t);
     }
     Ok(())
@@ -383,13 +429,18 @@ fn production_frames_match_the_software_reference() -> Result<()> {
 fn a_render_after_an_interrupted_one_shows_the_frame_it_names() -> Result<()> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let snapshot = snapshot();
+    #[cfg(windows)]
+    let selected = snapshot_with_path(DecodePath::D3d11va);
+    #[cfg(not(windows))]
+    let selected = snapshot_with_path(test_decode_path().unwrap_or(DecodePath::Software));
     let session = Session::new(snapshot.clone(), snapshot.grid());
+    let selected_session = Session::new(selected.clone(), selected.grid());
     let at = |frame: i64| (frame * 1_000_000 + 15) / 30;
     let (start, target, later) = (at(0), at(4), at(6));
     // An interrupted walk can stop on any frame up to its target; each of
     // them, asked for next, is where a source may still hold the wrong picture.
     let follow_ups: Vec<i64> = (0..=4).map(at).collect();
-    let backend = test_backend(DecodeAccel::Software);
+    let backend = test_backend();
     let mut budget = Budget::quote(&snapshot, &backend, 1)?;
     let mut reference = Renderer::open(
         snapshot.clone(),
@@ -413,25 +464,25 @@ fn a_render_after_an_interrupted_one_shows_the_frame_it_names() -> Result<()> {
         #[cfg(windows)]
         return Ok(Backend::new(Arc::new(SharedFrameSourceFactory), false));
         #[cfg(not(windows))]
-        configured_test_backend()
+        Ok(test_backend())
     };
     let checks = Arc::new(AtomicUsize::new(0));
     {
         let backend = production()?;
-        let mut budget = Budget::quote(&snapshot, &backend, 1)?;
+        let mut budget = Budget::quote(&selected, &backend, 1)?;
         let mut renderer = Renderer::open(
-            snapshot.clone(),
+            selected.clone(),
             &mut budget,
             None,
             backend,
             OutputFormat::Rgba8,
         )?;
         renderer
-            .render(&session.inspect(start), || false)?
+            .render(&selected_session.inspect(start), || false)?
             .ok_or("cancelled")?;
         let seen = checks.clone();
         renderer
-            .render(&session.inspect(target), move || {
+            .render(&selected_session.inspect(target), move || {
                 seen.fetch_add(1, Ordering::SeqCst);
                 false
             })?
@@ -443,26 +494,26 @@ fn a_render_after_an_interrupted_one_shows_the_frame_it_names() -> Result<()> {
     for trip in 1..=count {
         for (&follow_up, expected) in follow_ups.iter().zip(&expected) {
             let backend = production()?;
-            let mut budget = Budget::quote(&snapshot, &backend, 1)?;
+            let mut budget = Budget::quote(&selected, &backend, 1)?;
             let mut renderer = Renderer::open(
-                snapshot.clone(),
+                selected.clone(),
                 &mut budget,
                 None,
                 backend,
                 OutputFormat::Rgba8,
             )?;
             renderer
-                .render(&session.inspect(start), || false)?
+                .render(&selected_session.inspect(start), || false)?
                 .ok_or("cancelled")?;
             let seen = Arc::new(AtomicUsize::new(0));
             let _ = renderer
-                .render(&session.inspect(target), move || {
+                .render(&selected_session.inspect(target), move || {
                     seen.fetch_add(1, Ordering::SeqCst) + 1 >= trip
                 })?
                 .is_some();
             for (t, expected) in [(follow_up, expected), (later, &expected_later)] {
                 let picture = renderer
-                    .render(&session.inspect(t), || false)?
+                    .render(&selected_session.inspect(t), || false)?
                     .ok_or("cancelled")?;
                 check_pixels(&picture.read_rgba()?, expected, 1, t);
             }

@@ -56,6 +56,10 @@ impl FrameSourceFactory for Factory {
         FrameTransport::Planes
     }
 
+    fn can_carry(&self, _source: &Source) -> std::result::Result<(), String> {
+        Ok(())
+    }
+
     fn open(&self, _source: &Source) -> SourceResult<OpenedFrameSource> {
         Ok(OpenedFrameSource {
             source: Box::new(SourceFrames(self.0.clone())),

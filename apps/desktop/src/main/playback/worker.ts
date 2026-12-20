@@ -11,7 +11,7 @@ export interface VideoFrameReport {
   sources: { id: string; sourceUs: number; ptsUs: number }[]
 }
 
-type Reply = Plan | { type: 'unsupported' | 'ready' } | VideoFrameReport
+type Reply = Plan | { type: 'unsupported'; reason: string } | { type: 'ready' } | VideoFrameReport
 export interface VideoWorker {
   inspect(us: number): Promise<VideoFrameReport>
   close(): Promise<void>
@@ -92,7 +92,11 @@ export function nativeWorker(binary: string, dlls: string): OpenWorker {
     }
     try {
       const plan = await request(snapshot)
-      if (plan.type === 'unsupported') { await close(); return null }
+      if (plan.type === 'unsupported') {
+        console.warn('[native-video] unsupported stage:', plan.reason)
+        await close()
+        return null
+      }
       if (ended || plan.type !== 'plan') throw Error('Missing native video plan')
       lease = reserveVideo(plan)
       if ((await request(lease.grant)).type !== 'ready') throw Error('Native video open failed')

@@ -75,10 +75,8 @@ impl SessionReports for HostReports {
     fn report(&mut self, event: SessionEvent) -> Result<()> {
         let value = match event {
             SessionEvent::Unsupported(reason) => {
-                if let Some(reason) = reason {
-                    eprintln!("[native-video] unsupported project: planner rejected description: {reason}");
-                }
-                json!({"type":"unsupported"})
+                eprintln!("[native-video] unsupported stage: {reason}");
+                json!({"type":"unsupported", "reason":reason})
             }
             SessionEvent::Ready => json!({"type":"ready"}),
             SessionEvent::Parked => json!({"type":"parked"}),
@@ -185,14 +183,14 @@ fn input(
                             }
                             continue;
                         };
-                        Event::Stage(Some(Stage {
+                        Event::Stage(Ok(Stage {
                             description,
                             workers: workers as usize,
                         }))
                     }
                     Err(error) => {
                         eprintln!("[native-video] unsupported project: {error}");
-                        Event::Stage(None)
+                        Event::Stage(Err(error.to_string()))
                     }
                 },
                 _ => Event::Fault("invalid viewer command".into()),

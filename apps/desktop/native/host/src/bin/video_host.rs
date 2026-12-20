@@ -31,10 +31,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(s) => Arc::new(s),
         Err(error) => {
             eprintln!("[native-video] unsupported project: {error}");
-            return Ok(send(json!({"type":"unsupported"}))?);
+            return Ok(send(
+                json!({"type":"unsupported", "reason":error.to_string()}),
+            )?);
         }
     };
     drop(packet);
+    let backend = configured_backend()?;
+    if let Some(reason) = backend.refusal(&snapshot) {
+        eprintln!("[native-video] unsupported stage: {reason}");
+        return Ok(send(json!({"type":"unsupported", "reason":reason}))?);
+    }
     let (width, height) = snapshot.size();
     let demand = snapshot.demand();
     send(
@@ -51,13 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         texture_bytes: serde_json::from_value(grant["textureBytes"].clone())?,
     };
     let session = Session::new(snapshot.clone(), snapshot.grid());
-    let mut renderer = Renderer::open(
-        snapshot,
-        &mut budget,
-        None,
-        configured_backend()?,
-        OutputFormat::Rgba8,
-    )?;
+    let mut renderer = Renderer::open(snapshot, &mut budget, None, backend, OutputFormat::Rgba8)?;
     send(json!({"type":"ready"}))?;
     for line in input {
         let us: i64 = serde_json::from_str(&line?)?;

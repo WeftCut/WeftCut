@@ -2,10 +2,13 @@ import type { Project } from '../state/model'
 import type { ActorHandle } from '../state/actor'
 import { sameVideo, videoSnapshot, type ProbeVideo } from './snapshot'
 import type { OpenWorker, VideoWorker, VideoFrameReport } from './worker'
+import type { EngineTransport, ResolveHardware } from './decode-path'
 
 export interface InspectionDeps {
   actor: Pick<ActorHandle, 'snapshot' | 'subscribe'>
   probe: ProbeVideo
+  transport: EngineTransport
+  resolveHardware: ResolveHardware
   open: OpenWorker
   playhead(): Promise<{ root_id: string; composition_id: string; t_us: number }>
   report(frame: VideoFrameReport | null): void
@@ -46,7 +49,7 @@ export function videoInspection(deps: InspectionDeps) {
       }
       if (!Number.isSafeInteger(us) || us < 0) return
       if (!worker) {
-        const packet = await videoSnapshot(project, deps.probe, signal)
+        const packet = await videoSnapshot(project, deps.probe, signal, deps.transport, deps.resolveHardware)
         if (!current()) return
         if (!packet) { deps.report(null); return }
         const next = await deps.open(packet, signal)

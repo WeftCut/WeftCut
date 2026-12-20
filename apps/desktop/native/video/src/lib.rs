@@ -26,6 +26,30 @@ pub enum PlaneLayout {
     I420p10,
 }
 
+/// How a source's frames are decoded. The host names it; the engine uses it
+/// as named or refuses the source, and never substitutes another.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DecodePath {
+    Software,
+    D3d11va,
+    Nvdec,
+    Vaapi { device: String },
+    VideoToolbox,
+}
+
+impl DecodePath {
+    /// The name in the stage packet's `decode_path.lane`.
+    pub fn wire_name(&self) -> &'static str {
+        match self {
+            Self::Software => "sw",
+            Self::D3d11va => "d3d11va",
+            Self::Nvdec => "nvdec",
+            Self::Vaapi { .. } => "vaapi",
+            Self::VideoToolbox => "videotoolbox",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameDesc {
     pub size: (u32, u32),
@@ -37,6 +61,7 @@ pub struct FrameDesc {
 pub struct Source {
     pub path: PathBuf,
     pub version: Option<String>,
+    pub decode_path: DecodePath,
     pub width: u32,
     pub height: u32,
     pub matrix: weftcut_color::Matrix,
