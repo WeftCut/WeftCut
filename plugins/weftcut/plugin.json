@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "weftcut",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Edit video in the WeftCut desktop editor from your agent. Connect WeftCut's MCP server from the app: Settings > Agent.",
   "author": {
     "name": "WeftCut",

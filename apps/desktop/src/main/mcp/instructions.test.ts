@@ -42,7 +42,11 @@ describe('initialize instructions', () => {
     // project whose files change only through tools (ADR 0152). Every client
     // reads this, with or without the skill, and an agent working in the
     // folder would otherwise edit project.wcpr beside the app's autosave.
-    expect(sent.length).toBeLessThanOrEqual(1550)
+    // 1550 → 1750: the opening line says a "how do I…" question is answered by
+    // `show_walkthrough` after the skill's `ui/README.md`. Without it an agent
+    // holding only this server answered half such questions by reciting tool
+    // parameters to the user, and never found the notes.
+    expect(sent.length).toBeLessThanOrEqual(1750)
     for (const l of sent.split('\n')) expect(l.trim()).toBe(l)
   })
 
