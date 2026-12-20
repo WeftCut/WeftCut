@@ -401,7 +401,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--font-size-caption);
-  color: var(--color-gray-500);
+  color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
   padding-right: calc(4 * var(--ui-px));
   user-select: none;
@@ -484,6 +484,10 @@
   align-items: center;
   justify-content: center;
   transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.transport-buttons button.transport-play {
+  color: var(--foreground);
 }
 
 .transport-buttons button:hover:not(:disabled) {

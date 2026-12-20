@@ -7,9 +7,12 @@ import {
 import { playheadFrameShadowPx, timeMarkBoxPx } from "./geometry";
 import { useDevicePixelRatio } from "./hooks/useDprVersion";
 
-/** A Time mark in `TimeMarkOverlay`, so the head, line, gradient and frame
- * shadow are painted once for the whole shell. Playback mutates this leaf's DOM
- * directly without rendering the track tree.
+const HEAD_WIDTH_PX = 12;
+const HEAD_HEIGHT_PX = 13;
+
+/** A Time mark in `TimeMarkOverlay`, so the head, line and frame shadow are
+ * painted once for the whole shell. Playback mutates this leaf's DOM directly
+ * without rendering the track tree.
  *
  * The moment is projected into this composition using its already-resolved
  * anchor. An off-screen Group draws nothing (ADR 0053). */
@@ -52,20 +55,45 @@ export function TimelinePlayhead({
     <div
       ref={lineRef}
       data-testid="timeline-playhead"
-      className="absolute inset-y-0 rounded-[1px] bg-gradient-to-b from-red-300 via-red-500 to-red-500 shadow-[0_0_0_0.5px_rgba(0,0,0,0.55),0_0_6px_rgba(239,68,68,0.35)]"
+      className="absolute inset-y-0"
       style={{
         left: firstBox.left,
         width: firstBox.width,
         display: firstPaintUs === null ? "none" : undefined,
       }}
     >
-      <div ref={shadowRef} data-testid="timeline-playhead-frame-shadow"
-        className="absolute inset-y-0 bg-red-500/10" style={{ display: "none" }} />
+      <div
+        ref={shadowRef}
+        data-testid="timeline-playhead-frame-shadow"
+        className="absolute inset-y-0 border-r border-red-400/25 bg-red-500/[0.08]"
+        style={{ display: "none" }}
+      />
+      {/* Stem starts at `top-0.5` behind the head so the outer wrapper spans
+          the full shell height without poking above the head over ruler ranges. */}
+      <div className="absolute inset-x-0 bottom-0 top-0.5 rounded-[1px] bg-red-500 shadow-[0_0_0_0.5px_rgba(0,0,0,0.55)]" />
       <div data-testid="timeline-playhead-head" className="absolute top-0 h-4 w-0">
-        <div data-testid="timeline-playhead-line-cap"
-          className="absolute -left-1.5 top-0 h-0.5 w-3.5 bg-card" />
-        <div data-testid="timeline-playhead-head-shape"
-          className="absolute -left-1.5 top-0.5 h-3.5 w-3.5 bg-gradient-to-b from-[#fb7185] via-red-500 to-red-700 [clip-path:polygon(0_0,100%_0,100%_45%,50%_100%,0_45%)] [filter:drop-shadow(0_1px_1.5px_rgba(0,0,0,0.6))]" />
+        <svg
+          data-testid="timeline-playhead-head-shape"
+          width={HEAD_WIDTH_PX}
+          height={HEAD_HEIGHT_PX}
+          viewBox="0 0 12 13"
+          aria-hidden="true"
+          className="absolute top-0.5 block"
+          style={{ left: (firstBox.width - HEAD_WIDTH_PX) / 2 }}
+        >
+          <path
+            d="M2 0 H10 Q12 0 12 2 V6.2 L6 12.5 L0 6.2 V2 Q0 0 2 0 Z"
+            fill="var(--color-red-500)"
+          />
+          <line
+            x1="2"
+            y1="0.75"
+            x2="10"
+            y2="0.75"
+            stroke="rgba(255,255,255,0.22)"
+            strokeWidth="1"
+          />
+        </svg>
       </div>
     </div>
   );

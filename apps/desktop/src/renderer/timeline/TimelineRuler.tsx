@@ -187,7 +187,7 @@ export function TimelineRuler({
           style={{ left: tk.xPx }}
         >
           {tk.label !== undefined && (
-            <span className="absolute left-[calc(3*var(--ui-px))] top-px whitespace-nowrap leading-3">
+            <span className="absolute left-[calc(3*var(--ui-px))] top-px whitespace-nowrap leading-3 tabular-nums">
               {tk.label}
             </span>
           )}

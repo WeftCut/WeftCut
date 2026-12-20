@@ -151,7 +151,7 @@ export function TrackHeader({ compositionId, track, height, isRevealed, isExpand
       <button
         type="button"
         data-testid="kf-lane-twirl"
-        className="inline-flex size-[calc(14*var(--ui-px))] shrink-0 items-center justify-center text-muted-foreground/60 disabled:opacity-30"
+        className="inline-flex size-[calc(14*var(--ui-px))] shrink-0 items-center justify-center rounded-[4px] text-muted-foreground/60 transition-colors enabled:hover:bg-secondary enabled:hover:text-foreground disabled:opacity-30"
         disabled={!hasKeyframes}
         aria-label={t("timeline.toggle_keyframe_lanes", { defaultValue: "Expand keyframe lanes" })}
         aria-expanded={isExpanded}
@@ -186,7 +186,7 @@ export function TrackHeader({ compositionId, track, height, isRevealed, isExpand
       ) : (
         <span
           data-testid="track-header-name"
-          className="min-w-0 flex-1 truncate text-[length:var(--font-size-caption)] font-medium text-muted-foreground"
+          className={`min-w-0 flex-1 truncate text-[length:var(--font-size-caption)] font-medium text-muted-foreground transition-opacity${track.enabled ? "" : " opacity-45"}`}
           title={name}
           onDoubleClick={() => beginTrackRename(track.id)}
         >

@@ -88,6 +88,7 @@ import { LayerReadOnly } from "./LayerEditing";
 import { layerEditLock } from "../../shared/layerLocks";
 import { layerIsReadOnly } from "../state/layerEditability";
 import { AppIcon } from "@/components/AppIcon";
+import { PanelEmptyState } from "../components/PanelEmptyState";
 
 export interface AttributePanelProps {
   tracks: TrackSummary[];
@@ -190,12 +191,12 @@ export function AttributePanel({
 
   if (!layer) {
     return (
-      <aside
-        className="property-panel attribute-panel"
-        aria-label={t("property_panel.heading")}
-      >
-        <p className="placeholder">{t("property_panel.empty")}</p>
-      </aside>
+      <PanelEmptyState
+        as="aside"
+        ariaLabel={t("property_panel.heading")}
+        message={t("property_panel.empty")}
+        messageClassName="placeholder"
+      />
     );
   }
 
