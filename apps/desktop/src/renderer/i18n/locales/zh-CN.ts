@@ -1055,8 +1055,6 @@ const zhCN: Resources = {
     next: "下一步",
     done: "完成",
     open_panel: "打开{{panel}}面板",
-    mark_dim: "压暗",
-    mark_ring: "描边",
   },
   dialogs: {
     save_title: "项目另存为",

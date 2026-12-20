@@ -1188,8 +1188,6 @@ const enUS = {
     next: "Next",
     done: "Done",
     open_panel: "Open the {{panel}} panel",
-    mark_dim: "Dim",
-    mark_ring: "Outline",
   },
   dialogs: {
     save_title: "Save project as",

@@ -1731,7 +1731,8 @@ Step cards an agent shows when the user asks how to do something
 (`show_walkthrough`; anchors, the `project://ui` read and the refusals:
 [mcp.md § Walkthrough](mcp.md#walkthrough), [ADR 0201](adr/0201-a-walkthrough-step-names-what-it-points-at.md)).
 
-- One step shows at a time: a mark around its subject and a card beside it.
+- One step shows at a time: a mark around its subject, the rest of the window
+  dimmed, and a card beside it.
   The card is an `AppFloat` (ADR 0191): it holds neither the pointer nor the
   focus, it can be dragged, ✕ closes the walkthrough, and Escape does while
   the focus is in the card. The mark takes no pointer events, so the user works

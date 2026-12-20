@@ -56,7 +56,7 @@ beforeEach(() => {
   // watches for layout shifts with one.
   vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } });
   mocks.answers.length = 0;
-  useWalkthroughStore.setState({ current: null, ended: null, markStyle: "dim" });
+  useWalkthroughStore.setState({ current: null, ended: null });
   useProjectStore.setState({ summary });
 });
 afterEach(() => {

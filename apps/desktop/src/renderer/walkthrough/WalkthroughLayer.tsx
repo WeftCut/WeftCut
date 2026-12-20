@@ -32,7 +32,6 @@ import {
   nextWalkthroughStep,
   previousWalkthroughStep,
   showWalkthrough,
-  toggleWalkthroughMarkStyle,
   useWalkthroughStore,
   type ShownWalkthrough,
 } from "./walkthroughStore";
@@ -95,7 +94,6 @@ function useResolvedAnchor(step: WalkthroughStep, ctx: AnchorContext): ResolvedA
 }
 
 function WalkthroughMark({ subject }: { subject: Element }) {
-  const markStyle = useWalkthroughStore((s) => s.markStyle);
   const markRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const mark = markRef.current;
@@ -111,7 +109,7 @@ function WalkthroughMark({ subject }: { subject: Element }) {
     return followAnchor(subject, mark, place);
   }, [subject]);
   return createPortal(
-    <div ref={markRef} className="walkthrough-mark" data-mark-style={markStyle} data-testid="walkthrough-mark" aria-hidden="true" />,
+    <div ref={markRef} className="walkthrough-mark" data-testid="walkthrough-mark" aria-hidden="true" />,
     document.body,
   );
 }
@@ -124,7 +122,6 @@ interface StepProps {
 
 function WalkthroughStepView({ shown, ctx, onOpenPanel }: StepProps) {
   const { t } = useTranslation();
-  const markStyle = useWalkthroughStore((s) => s.markStyle);
   const step = shown.steps[shown.index]!;
   const { element, shown: drawn, closedPanel } = useResolvedAnchor(step, ctx);
   const command = "command" in step.anchor ? step.anchor.command : null;
@@ -163,10 +160,6 @@ function WalkthroughStepView({ shown, ctx, onOpenPanel }: StepProps) {
         )}
         <footer className="walkthrough-actions">
           <span className="walkthrough-from">{t("walkthrough.from", { client: shown.client })}</span>
-          {/* TRIAL: goes with the mark style that is not chosen (`walkthroughStore`). */}
-          <Button variant="ghost" size="lg" onClick={toggleWalkthroughMarkStyle} data-testid="walkthrough-mark-style">
-            {t(markStyle === "dim" ? "walkthrough.mark_ring" : "walkthrough.mark_dim")}
-          </Button>
           {shown.index > 0 && (
             <Button variant="secondary" size="lg" onClick={previousWalkthroughStep}>
               {t("walkthrough.back")}

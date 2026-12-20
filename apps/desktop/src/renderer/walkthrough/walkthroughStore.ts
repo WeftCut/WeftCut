@@ -13,18 +13,13 @@ export interface ShownWalkthrough {
   index: number;
 }
 
-/// TRIAL: both ways of marking a step's subject stay until one is chosen;
-/// the other then goes, with this field and the card's switch.
-export type WalkthroughMarkStyle = "dim" | "ring";
-
 interface WalkthroughState {
   current: ShownWalkthrough | null;
   /// How the last walkthrough ended; null while one shows or none has.
   ended: WalkthroughStatus | null;
-  markStyle: WalkthroughMarkStyle;
 }
 
-export const useWalkthroughStore = create<WalkthroughState>(() => ({ current: null, ended: null, markStyle: "dim" }));
+export const useWalkthroughStore = create<WalkthroughState>(() => ({ current: null, ended: null }));
 
 let serial = 0;
 
@@ -59,10 +54,6 @@ export function previousWalkthroughStep(): void {
 
 export function dismissWalkthrough(): void {
   end("dismissed");
-}
-
-export function toggleWalkthroughMarkStyle(): void {
-  useWalkthroughStore.setState((s) => ({ markStyle: s.markStyle === "dim" ? "ring" : "dim" }));
 }
 
 /// What `project://ui` says of the last walkthrough; null when none was shown.

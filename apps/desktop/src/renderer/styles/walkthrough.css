@@ -9,13 +9,11 @@
   z-index: var(--layer-walkthrough);
   pointer-events: none;
   border-radius: var(--radius-panel);
-  outline: 2px solid var(--ring);
+  /* The dimming already draws the box; the line only firms its edge. */
+  outline: 1px solid color-mix(in srgb, var(--ring) 55%, transparent);
   outline-offset: 0;
-}
-
-/* TRIAL: one of `dim` and `ring` stays (`walkthroughStore`). The spread is
-   larger than any window, so one element darkens everything but its box. */
-.walkthrough-mark[data-mark-style="dim"] {
+  /* The spread is larger than any window, so one element darkens everything
+     but its box. */
   box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.5);
 }
 
