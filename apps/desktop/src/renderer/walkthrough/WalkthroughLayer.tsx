@@ -25,7 +25,7 @@ import { AppFloat, followAnchor } from "../components/AppFloat";
 import { useAllEffectiveBindings } from "../shortcuts/bindings-context";
 import { subscribeCommandRuns } from "../shortcuts/useShortcuts";
 import { useProjectStore } from "../state/projectStore";
-import { resolveAnchor, resolveSteps, type AnchorContext, type ResolvedAnchor } from "./anchors";
+import { CARD_ONLY, resolveAnchor, resolveSteps, type AnchorContext, type ResolvedAnchor } from "./anchors";
 import { editorUiReport } from "./uiReport";
 import {
   dismissWalkthrough,
@@ -55,12 +55,11 @@ function answerAsk(ask: EditorUiAsk, ctx: AnchorContext, view: EditorUiReport["v
   return { result: { steps: resolved.map((r) => r.shown) } };
 }
 
-const CARD_ONLY: ResolvedAnchor = { element: null, shown: { shown_on: "card" }, closedPanel: null };
-
 /// The step's anchor as it stands now, followed while the step shows: a panel
 /// opens, a clip scrolls into the mounted window, a strip overflows.
 function useResolvedAnchor(step: WalkthroughStep, ctx: AnchorContext): ResolvedAnchor {
   const resolve = (): ResolvedAnchor => {
+    if (step.anchor === null) return CARD_ONLY;
     const r = resolveAnchor(step.anchor, "anchor", ctx);
     // An anchor that named something when the walkthrough was accepted and
     // names nothing now (a clip since deleted) leaves the card on its own.
@@ -124,7 +123,7 @@ function WalkthroughStepView({ shown, ctx, onOpenPanel }: StepProps) {
   const { t } = useTranslation();
   const step = shown.steps[shown.index]!;
   const { element, shown: drawn, closedPanel } = useResolvedAnchor(step, ctx);
-  const command = "command" in step.anchor ? step.anchor.command : null;
+  const command = step.anchor !== null && "command" in step.anchor ? step.anchor.command : null;
 
   // The user doing the step is what finishes it.
   useEffect(() => {

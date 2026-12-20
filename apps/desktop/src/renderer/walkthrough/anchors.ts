@@ -168,11 +168,14 @@ export function resolveAnchor(anchor: WalkthroughAnchor, field: string, ctx: Anc
   return { element, shown: { shown_on: element !== null ? "track" : "card" }, closedPanel: null };
 }
 
+/// A step that points at nothing: its card alone.
+export const CARD_ONLY: ResolvedAnchor = { element: null, shown: { shown_on: "card" }, closedPanel: null };
+
 /// Every step resolved, or the first refusal: one unknown anchor shows none.
-export function resolveSteps(anchors: readonly WalkthroughAnchor[], ctx: AnchorContext): ResolvedAnchor[] | EditorUiRefusal {
+export function resolveSteps(anchors: readonly (WalkthroughAnchor | null)[], ctx: AnchorContext): ResolvedAnchor[] | EditorUiRefusal {
   const out: ResolvedAnchor[] = [];
   for (const [i, anchor] of anchors.entries()) {
-    const r = resolveAnchor(anchor, `steps[${i}].anchor`, ctx);
+    const r = anchor === null ? CARD_ONLY : resolveAnchor(anchor, `steps[${i}].anchor`, ctx);
     if (isRefusal(r)) return r;
     out.push(r);
   }

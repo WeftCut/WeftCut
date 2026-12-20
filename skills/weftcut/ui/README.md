@@ -31,6 +31,13 @@ A step points at one thing:
   button that opens it.
 - `{ "layer_id": … }` — a clip on the timeline, from the tracks read.
 - `{ "track_id": … }` — a track's header.
+- No `anchor` — a step inside a dialog (Export settings, Settings, the Motif
+  picker). Nothing in a dialog can be pointed at, so the card shows alone:
+  name each field by its label. Do not borrow a panel or a command for it.
+
+Use a command anchor only when the step is running that command. "Put the
+playhead where the cut should be" is not a command: anchor it to
+`{ "panel": "timeline" }`.
 
 A drag, a double-click or a right-click is not a command. Anchor that step to
 the clip, the track or the panel it happens on and say the gesture in the

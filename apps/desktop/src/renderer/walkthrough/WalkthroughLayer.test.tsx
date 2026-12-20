@@ -144,6 +144,19 @@ describe("moving through the steps", () => {
 });
 
 describe("pointing", () => {
+  it("shows a step that points at nothing as its card alone: no mark, no panel to open", async () => {
+    const button = document.createElement("button");
+    button.dataset.quickAction = "splitAtPlayhead";
+    button.getClientRects = () => [new DOMRect(40, 60, 24, 24)] as unknown as DOMRectList;
+    document.body.append(button);
+    await mount();
+    const answer = await show([{ anchor: null, text: "Pick a preset, then press Export." }]);
+    expect(answer).toMatchObject({ result: { steps: [{ shown_on: "card" }] } });
+    expect(screen.getByTestId("walkthrough-card").textContent).toContain("Pick a preset, then press Export.");
+    expect(screen.queryByTestId("walkthrough-mark")).toBeNull();
+    expect(screen.queryByRole("button", { name: /panel/i })).toBeNull();
+  });
+
   it("offers to open the closed panel a step points at, and never opens it by itself", async () => {
     const openPanel = await mount();
     await show([STEPS[1]!]);

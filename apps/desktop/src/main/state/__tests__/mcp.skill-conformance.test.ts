@@ -116,7 +116,7 @@ const KNOWN_NON_TOOLS = new Set([
   'description', 'stages', 'until',
   // ui/README.md — fields of project://ui and of a walkthrough step
   // (shared/editorUi.ts)
-  'view', 'menu', 'walkthrough', 'text',
+  'view', 'menu', 'walkthrough', 'text', 'anchor',
 ])
 
 // Exact examples only: do not exempt entire schemes and hide misspelled URIs.

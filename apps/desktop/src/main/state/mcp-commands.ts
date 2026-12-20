@@ -2622,11 +2622,11 @@ export const MCP_TOOL_DEFS: ReadonlyArray<McpToolDef> = [
   //    (`mcp/editorUi.ts`): it points at the app's own controls and commits
   //    nothing. ──
   { name: 'show_walkthrough', exec: 'dedicated', annotations: ANN_READ,
-    description: "Show the user how to do something themselves: step cards in WeftCut, each pointing at a control, a panel, a clip or a track. For \"how do I…\" and \"where is…\"; when the user asks for the edit, make the edit. It runs nothing: a `command` step moves on when the user runs that command. The card draws the command's name and the user's key, so `text` says only what to do. Replaces the walkthrough showing. Ids and progress: `read_project { view: \"ui\" }`. Returns `{ steps: [{ shown_on, label?, keys? }] }`; `shown_on: \"card\"`: nothing on screen stands for that step now.",
+    description: "Show the user how to do something themselves: step cards in WeftCut, each pointing at a control, a panel, a clip or a track; a step without `anchor` (inside a dialog) is its card alone. For \"how do I…\" and \"where is…\"; when the user asks for the edit, make the edit. It runs nothing: a `command` step moves on when the user runs that command. The card draws the command's name and the user's key, so `text` says only what to do. Replaces the walkthrough showing. Ids and progress: `read_project { view: \"ui\" }`. Returns `{ steps: [{ shown_on, label?, keys? }] }`; `shown_on: \"card\"`: nothing on screen stands for that step now.",
     inputSchema: { type: 'object', properties: {
       steps: { type: 'array', minItems: 1, maxItems: WALKTHROUGH_MAX_STEPS, description: 'In order; one refusal shows none.',
-        items: { type: 'object', additionalProperties: false, required: ['anchor', 'text'], properties: {
-          anchor: { type: 'object', additionalProperties: false, minProperties: 1, maxProperties: 1, description: 'Exactly one key.', properties: {
+        items: { type: 'object', additionalProperties: false, required: ['text'], properties: {
+          anchor: { type: 'object', additionalProperties: false, minProperties: 1, maxProperties: 1, description: 'Exactly one key. Omit inside a dialog.', properties: {
             command: { type: 'string', description: 'Command id: its button, else the panel its key works in.' },
             panel: { type: 'string', description: 'Panel.' },
             layer_id: { type: 'string', description: 'A clip.' },
@@ -2651,7 +2651,7 @@ function parseWalkthroughStep(v: unknown, field: string): WalkthroughStep {
   const text = parseStr(o.text, `${field}.text`).trim()
   if (text === '') throw new McpArgError(`${field}.text is empty — say what the user does at this step`, `${field}.text`)
   if (text.length > WALKTHROUGH_TEXT_LIMIT) throw new McpArgError(`${field}.text is ${text.length} characters; at most ${WALKTHROUGH_TEXT_LIMIT} — split the step`, `${field}.text`)
-  return { anchor: parseWalkthroughAnchor(o.anchor, `${field}.anchor`), text }
+  return { anchor: o.anchor === undefined || o.anchor === null ? null : parseWalkthroughAnchor(o.anchor, `${field}.anchor`), text }
 }
 
 function parseWalkthroughAnchor(v: unknown, field: string): WalkthroughAnchor {

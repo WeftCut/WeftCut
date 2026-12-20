@@ -26,7 +26,9 @@ export type WalkthroughAnchor =
 export const WALKTHROUGH_ANCHOR_KEYS = ['command', 'panel', 'layer_id', 'track_id'] as const
 
 export interface WalkthroughStep {
-  anchor: WalkthroughAnchor
+  /** Null points at nothing: a step inside a dialog, whose parts have no
+   *  name yet, shows as its card alone. */
+  anchor: WalkthroughAnchor | null
   text: string
 }
 

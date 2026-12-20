@@ -407,7 +407,9 @@ it: step cards in the editor window, each beside a mark around what the step
 is about. A step names its subject by an **anchor**, a name the product owns
 (ADR 0201): `{ command }` (a command id), `{ panel }` (a panel kind),
 `{ layer_id }` or `{ track_id }`. Never a selector or a coordinate, so a step
-means the same in any shell that draws these controls.
+means the same in any shell that draws these controls. A step may carry no
+anchor: what happens inside a dialog has no name to point at yet, and such a
+step is its card alone.
 
 - **`project://ui`** / `read_project { view: "ui" }` is what an agent reads
   first: `view` (`editor` or `agent`; the agent view shows no timeline or
@@ -421,12 +423,12 @@ means the same in any shell that draws these controls.
   Actions strip and Settings → Keyboard read (`renderer/walkthrough/uiReport.ts`).
   Main asks the editor per read, as it does for `project://playhead`, and the
   refusals are the same: `NoProjectOpen`, `EditorNotReady`.
-- **`show_walkthrough { steps: [{ anchor, text }] }`** shows up to 12 steps
+- **`show_walkthrough { steps: [{ anchor?, text }] }`** shows up to 12 steps
   and answers `{ steps: [{ shown_on, label?, keys? }] }`: what stood for each
   step when it was resolved. A command shows on its `button`, else on the
   `panel` its key works in; a panel, a clip and a track header show on
-  themselves; `card` means nothing on screen stands for the step now, and its
-  card waits above the status bar with the text alone. Every anchor is
+  themselves; `card` means nothing on screen stands for the step now (or it
+  has no anchor), and its card waits above the status bar with the text alone. Every anchor is
   resolved before any step shows, and an anchor the app does not have refuses
   the whole call: `UnknownCommand` (with the `nearest` ids), `UnknownPanel`
   (with every panel), `LayerNotFound`, `TrackNotFound`. A new call replaces the

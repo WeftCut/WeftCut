@@ -37,14 +37,18 @@ tree has names but no bounds, and it too reads the DOM.
   key bindings and the language are the editor's to know. An anchor the app
   does not have refuses the call with the nearest names; one that exists but
   has nothing on screen shows as its card alone and is reported as such.
+- **A step may point at nothing.** `anchor` is optional. Dialogs have no
+  names of their own yet (some thirty components, no shared identity), and a
+  real agent given no way to say "this happens in the dialog" hung those steps
+  on unrelated anchors. A step without one is its card alone.
 - **The agent learns names from a read, not by trying.** `project://ui` lists
   every command and panel under the label, key and place the user sees, built
   from the catalogues the menus and Settings → Keyboard read. The card draws
   the command's label and key itself, so no step text states them.
 - **The painter is ours.** The card is an `AppFloat` (ADR 0191) and the mark
   one element placed by the same anchor-following; no library is added. A
-  walkthrough stacks over dialogs, which ADR 0191's cards do not: its steps
-  point into them.
+  walkthrough stacks over dialogs, which ADR 0191's cards do not: a step
+  about a dialog is read over it.
 - **It points and nothing else.** No command runs, no panel opens by itself,
   nothing reaches the project, its history or a work session. The user acts,
   and running the command a step names is what moves it on.
@@ -57,9 +61,13 @@ tree has names but no bounds, and it too reads the DOM.
 - A control an anchor should reach needs a name the product owns on the
   element that draws it (`data-quick-action`, `data-focus-region`,
   `data-layer-id`, `data-track-header`), not a test id.
-- Not reachable yet, each for want of an element: a time or range on the
-  ruler, content inside the preview, a clip scrolled out of the mounted
-  window, a row inside an open menu.
+- Not reachable yet: a time or range on the ruler, content inside the
+  preview, a clip scrolled out of the mounted window, a row inside an open
+  menu, a field inside a dialog.
+- The contract grows by addition. A new thing to point at is one more anchor
+  key and its arm in `anchors.ts`, and `shown_on` gains a value; a new
+  per-step option is one more optional field beside `anchor` and `text`.
+  Nothing an agent already sends changes meaning.
 - Hand-written knowledge of how a person works the editor ships as skill
   files (`skills/weftcut/ui/`); the names in them are checked against the
   live read, which wins.

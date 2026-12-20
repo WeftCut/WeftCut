@@ -1748,8 +1748,10 @@ Step cards an agent shows when the user asks how to do something
   the mark on it. With nothing on screen to point at, the card waits above the
   status bar; when a closed panel is the reason, it carries a button that
   opens the panel.
-- It stacks over dialogs and under menus, so a step can point into a dialog
-  and the user can still open a menu over the card.
+- It stacks over dialogs and under menus, so a step's card stays readable
+  over an open dialog and the user can still open a menu over the card. A
+  step about the inside of a dialog carries no anchor: its card shows alone,
+  with no mark and nothing dimmed.
 - A walkthrough is view state: not saved, not in history, no work session, no
   undo lock. A new one replaces the one showing. It shows in the agent view
   too, where a step naming an editor control shows as its card alone.

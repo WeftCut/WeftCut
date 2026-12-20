@@ -90,6 +90,13 @@ describe('show_walkthrough', () => {
     expect(h.asked).toEqual([{ kind: 'walkthrough', client: 'claude-code', steps: [step({ command: 'splitAtPlayhead' }, 'Cut here.'), step({ panel: 'effect' })] }])
   })
 
+  it('takes a step without an anchor, which reaches the editor pointing at nothing', async () => {
+    const h = host(() => ({ steps: [{ shown_on: 'card' }] }))
+    const out = await handleCallTool(h.backend, () => h.ts, 'show_walkthrough', { steps: [{ text: 'Pick a preset, then press Export.' }] }) as Res
+    expect(out.isError).toBeFalsy()
+    expect(h.asked).toEqual([{ kind: 'walkthrough', client: expect.any(String), steps: [{ anchor: null, text: 'Pick a preset, then press Export.' }] }])
+  })
+
   it('commits nothing: the project and its history are what they were', async () => {
     const h = host(() => ({ steps: [{ shown_on: 'layer' }] }))
     const before = h.ts.actor.snapshot()
@@ -121,6 +128,7 @@ describe('show_walkthrough', () => {
       { steps: [step({ command: 'splitAtPlayhead' }, 'x'.repeat(WALKTHROUGH_TEXT_LIMIT + 1))] },
       { steps: Array.from({ length: WALKTHROUGH_MAX_STEPS + 1 }, () => step({ panel: 'effect' })) },
       { steps: [{ ...step({ panel: 'effect' }), run: true }] },
+      { steps: [{ anchor: 'effect', text: 'Do this.' }] },
     ]
     for (const args of bad) {
       const out = await handleCallTool(h.backend, () => h.ts, 'show_walkthrough', args) as Res

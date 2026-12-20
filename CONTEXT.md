@@ -925,7 +925,8 @@ _Avoid_: guide (a snap guide or a safe-area guide), tour, tutorial, onboarding
 
 **Walkthrough anchor**:
 What a walkthrough step points at, by a name the product owns: a command id, a
-panel kind, a layer id or a track id. Never a selector or a coordinate.
+panel kind, a layer id or a track id. Never a selector or a coordinate. A step
+may have none, and then shows as its card alone.
 Distinct from a transform anchor, a tab Anchor and an anchored marker.
 _Avoid_: selector, target, element
 
