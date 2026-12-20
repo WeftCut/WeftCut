@@ -1,3 +1,5 @@
+import { PNG } from "pngjs";
+
 const percentile = (values, q) => {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -106,18 +108,31 @@ export function windowError(capture, measurement, fps) {
   return null;
 }
 
+// A source swap opens the new source while the old one still holds its
+// session, and a refused layer is promoted once the old one closes. Until
+// then the lane a layer reads is not the lane it will play on.
+export function routeUnsettled(pre, sessionsHeld, spec) {
+  const swapping = pre.find((clip) => clip.swapTargetKey);
+  if (swapping) return `${swapping.layerId} is still swapping its source`;
+  if (spec.sourceKind !== "native-gpu" || sessionsHeld == null) return null;
+  const reading = pre.filter((clip) => clip.sourceKind === "native-gpu").length;
+  return reading === sessionsHeld ? null
+    : `${reading} layers read native-gpu, the admission budget holds ${sessionsHeld} sessions`;
+}
+
 export function checkRoute(pre, spec) {
   const routeDrift = [];
   const admissionSpills = [];
   let unavailable = false;
   for (const clip of pre) {
     const { layerId, sourceKind, hwLane, hwDiagnostic, hwFallbackCount } = clip;
+    // The product keeps a budget refusal on record after it promotes the layer back.
+    const refused = hwDiagnostic?.kind === "failed" && hwDiagnostic.reason.includes("hw-budget-exceeded");
     if (spec.hwLane && hwLane !== spec.hwLane && hwDiagnostic?.kind !== "failed") {
       unavailable = true;
-    } else if (spec.hwLane && sourceKind === "sw" && hwLane === spec.hwLane
-      && hwFallbackCount > 0 && hwDiagnostic?.reason.includes("hw-budget-exceeded")) {
+    } else if (spec.hwLane && sourceKind === "sw" && hwLane === spec.hwLane && hwFallbackCount > 0 && refused) {
       admissionSpills.push(layerId);
-    } else if (sourceKind !== spec.sourceKind || (spec.hwLane && hwDiagnostic?.kind === "failed")) {
+    } else if (sourceKind !== spec.sourceKind || (spec.hwLane && hwDiagnostic?.kind === "failed" && !refused)) {
       const why = hwDiagnostic ? ` (${hwDiagnostic.reason})` : "";
       routeDrift.push(`${layerId}: expected ${spec.sourceKind}, found ${sourceKind}${why}`);
     }
@@ -125,8 +140,88 @@ export function checkRoute(pre, spec) {
   return { routeDrift, admissionSpills, unavailable: unavailable || admissionSpills.length === pre.length };
 }
 
-export function cellValidity(routeDrift, error) {
+export async function capturePreview(page) {
+  try {
+    const clip = await page.evaluate(() => {
+      const box = document.querySelector("canvas.pixi-preview-canvas")?.getBoundingClientRect();
+      if (!box?.width || !box.height) return null;
+      return { x: box.x, y: box.y, width: box.width, height: box.height };
+    });
+    if (!clip) return { error: "no visible preview canvas" };
+    return { png: await page.screenshot({ clip }) };
+  } catch (e) {
+    return { error: `capture failed: ${e.message}` };
+  }
+}
+
+// testsrc2 numbers its bars 1..6 with red, green and blue in successive bits.
+// A vertical median sees through the thin gradient and the clock hands.
+function samplePreview(capture, width, height) {
+  if (capture.error) return { observed: capture };
+  let image;
+  try {
+    image = PNG.sync.read(capture.png);
+  } catch (e) {
+    return { observed: { error: `unreadable screenshot: ${e.message}` } };
+  }
+  const pixel = (x, y) => 4 * (Math.floor(y * image.height) * image.width + Math.floor(x * image.width));
+  const bars = [];
+  for (let i = 1; i <= 6; i++) {
+    const column = [];
+    for (let y = 0; y < image.height / 2; y++)
+      column.push(pixel((i - 0.5) / 6, (y + 0.5) / image.height));
+    bars.push([0, 1, 2, 3].map((c) => percentile(column.map((p) => image.data[p + c]), 0.5)));
+  }
+  const observed = { width: image.width, height: image.height, bars };
+  if (!bars.every((bar, index) => {
+    const high = [], low = [];
+    for (let c = 0; c < 3; c++) ((index + 1) & (1 << c) ? high : low).push(bar[c]);
+    return bar[3] && Math.min(...high) > Math.max(...low);
+  })) {
+    observed.error = `unexpected RGBA bars ${JSON.stringify(bars)}`;
+    return { observed };
+  }
+
+  // In the magenta bar the green mask has a dark background. Sample each
+  // complete 16-pixel checker tile and its reflection in the plain upper half.
+  const checker = [], plain = [];
+  const tile = 16;
+  for (let y = Math.round(5 * height / 8); y + tile <= Math.round(7 * height / 8); y += tile) {
+    for (let x = Math.round(5 * width / 8); x + tile <= 5 * width / 6; x += tile) {
+      if (x < 4 * width / 6) continue;
+      const u = (x + tile / 2) / width, v = (y + tile / 2) / height;
+      checker.push(image.data[pixel(u, v) + 1]);
+      plain.push(image.data[pixel(u, 1 - v) + 1]);
+    }
+  }
+  // Only alternate tiles carry noise. The upper quartile is the median
+  // of the brighter half, and for differences, of the more changed half.
+  observed.checkerGreen = percentile(checker, 0.75);
+  observed.plainGreen = percentile(plain, 0.75);
+  if (observed.checkerGreen <= observed.plainGreen)
+    observed.error = `missing checker (green ${observed.checkerGreen} vs ${observed.plainGreen} plain)`;
+  return { observed, checker, plain };
+}
+
+export function measureScreen(before, after, width, height) {
+  const a = samplePreview(before, width, height);
+  const b = samplePreview(after, width, height);
+  const screen = { before: a.observed, after: b.observed };
+  const failures = [];
+  if (a.observed.error) failures.push(`before: ${a.observed.error}`);
+  if (b.observed.error) failures.push(`after: ${b.observed.error}`);
+  if (failures.length) return { ...screen, error: failures.join("; ") };
+  const change = (first, last) => percentile(first.map((g, i) => Math.abs(g - last[i])), 0.75);
+  screen.checkerChange = change(a.checker, b.checker);
+  screen.plainChange = change(a.plain, b.plain);
+  if (screen.checkerChange <= screen.plainChange)
+    screen.error = `no motion (green change ${screen.checkerChange} vs ${screen.plainChange} plain)`;
+  return screen;
+}
+
+export function cellValidity(routeDrift, error, screen) {
   if (routeDrift.length) error = `route drift: ${routeDrift.join("; ")}`;
+  if (screen?.error) error = `no picture on screen: ${screen.error}` + (error ? `; ${error}` : "");
   return error ? { kind: "invalid", error, routeDrift } : { kind: "ok", routeDrift };
 }
 

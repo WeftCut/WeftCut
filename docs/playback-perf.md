@@ -83,6 +83,16 @@ hardware plan, a positive `hwFallbackCount` and a diagnostic containing
 `admissionSpills` and sets `routePure` to false. An unresolved hardware lane
 or a cell entirely on admission spills is `unavailable`.
 
+The route is judged once it has settled. The bench pins the route after
+import, so every layer swaps its source: the new source opens while the old
+one still holds its hardware session, the budget refuses some of them, and
+the pool promotes them once the old sources close. The opening probe waits
+until no layer has a swap pending and, on the shared-texture lane, the
+admission budget holds one session per layer reading `native-gpu`. A layer
+that reads `native-gpu` with a budget refusal on record is on route. A
+route that does not settle in 120 s is `invalid`. A refused cell (drift or
+`unavailable`) keeps its probe rows, console lines and a budget snapshot.
+
 Each sample and the closing probe check the initial lane, plan, source key
 and fallback count. A changed count catches a fallback followed by recovery
 between samples. Drift or a vanished clip makes the cell `invalid`, with
@@ -102,6 +112,33 @@ once `positionUs` is observed advancing, and counters reset after warm-up.
 
 ## What it measures
 
+- **Picture on screen** (all routes). While playback runs, Playwright takes
+  a screenshot immediately before the window probes start and another after
+  they stop, before pause. Capture can stall playback, so neither runs inside
+  the window. The canvas supplies only its CSS bounds. They exclude the
+  panel's letterboxing. The PNG comes from Chromium's composited page surface
+  and includes anything drawn over the canvas. It cannot verify later OS
+  composition or physical display output.
+
+  `gen-decode-bench-fixtures.mjs` uses FFmpeg's [`testsrc2`](https://ffmpeg.org/doxygen/trunk/vsrc__testsrc_8c_source.html#l00752).
+  Read the middle column of each sixth of the PNG. The upper-half median
+  rejects the narrow gradient and clock hands. For red, green, yellow, blue,
+  magenta and cyan in that order, each expected high channel must outrank
+  every low channel and the median alpha must be nonzero. These comparisons
+  allow range compression and colour conversion without fixed RGB targets.
+
+  The checker spans 5/8 to 7/8 on each axis. Alternate 16 × 16 source tiles
+  carry a green mask seeded by the frame timestamp. Sample tile centres in
+  the magenta bar, where green is normally low, and the same points reflected
+  into the plain upper half. Map source fractions through each PNG's own
+  dimensions so preview fit and display scale need no calibration. Since half
+  the tiles carry the mask, compare the upper quartile (median of the brighter
+  half) of green against the plain region. The checker must be brighter in
+  both captures. Apply the same comparison to absolute changes at corresponding
+  points. The checker must change more than the plain region, so a held frame
+  with a uniform colour shift fails. The report's `screen` records both sets
+  of bar colours, green levels, changes and any capture or classification error.
+  Two captures can establish movement between the edges only.
 - **What was shown** (`e2e/scripts/playback-perf-measure.mjs`). One animation
   callback reads the last tick's position and every clip's bound PTS
   (`activeClipProbe` for Pixi). For the engine, `visibleSourceTimeUs` still
@@ -190,6 +227,8 @@ opening, samples and close on the same monotonic clock. Let *F* be one
 composition frame (`1000 / comp fps` ms) and *P* the median interval between
 samples. A window is `invalid` if any of the following holds.
 
+- Either capture is missing or fails the fixture check, or the checker shows
+  no motion (`no picture on screen` with the observed failure).
 - No frame completed as shown, stale or skipped.
 - The first or last sample is more than `F + P` from its window edge.
   An edge can fall anywhere in a callback interval, even when a busy page

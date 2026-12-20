@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { runInNewContext } from "node:vm";
+import { PNG } from "pngjs";
 
 import {
-  barrierCosts, cellValidity, checkRoute, cpuPoll, measureVisibleFrames, reportExitCode,
-  startVisibleFrameSampler, windowError,
+  barrierCosts, capturePreview, cellValidity, checkRoute, cpuPoll, measureScreen, measureVisibleFrames, reportExitCode,
+  startVisibleFrameSampler, windowError, routeUnsettled,
 } from "./playback-perf-measure.mjs";
 
 const compositionRate = { num: 30, den: 1 };
@@ -179,6 +180,24 @@ test("only a proven admission spill may mix software into a live hardware cell",
   assert.equal(cellValidity(checkRoute([software], hw).routeDrift).kind, "invalid");
 });
 
+test("a layer promoted back after a budget refusal is on route, another failure is not", () => {
+  const refused = { ...clip, hwFallbackCount: 1, hwDiagnostic: { kind: "failed", reason: "open: hw-budget-exceeded" } };
+  const promoted = checkRoute([clip, { ...refused, layerId: "b" }], hw);
+  assert.deepEqual([promoted.routeDrift, promoted.admissionSpills, promoted.unavailable], [[], [], false]);
+  const lost = { ...refused, layerId: "b", hwDiagnostic: { kind: "failed", reason: "device lost" } };
+  assert.match(cellValidity(checkRoute([clip, lost], hw).routeDrift).error, /b: .*device lost/);
+});
+
+test("the route is judged only after swaps end and every hardware reader holds a session", () => {
+  const two = [clip, { ...clip, layerId: "b" }];
+  assert.equal(routeUnsettled(two, 2, hw), null);
+  assert.match(routeUnsettled(two, 1, hw), /2 layers read native-gpu.*holds 1/);
+  assert.match(routeUnsettled([clip, { ...clip, layerId: "b", swapTargetKey: "ffmpeg:original:new" }], 2, hw), /b is still swapping/);
+  const spill = { ...clip, layerId: "b", sourceKind: "sw" };
+  assert.equal(routeUnsettled([clip, spill], 1, hw), null);
+  assert.equal(routeUnsettled([{ ...clip, sourceKind: "sw" }], null, { sourceKind: "sw" }), null);
+});
+
 test("software and WebCodecs pins require the live source kind", () => {
   for (const sourceKind of ["sw", "webcodecs"]) {
     assert.equal(cellValidity(checkRoute([clip], { sourceKind }).routeDrift).kind, "invalid");
@@ -280,4 +299,130 @@ test("barrier percentiles and decode rates cannot establish a measured total", (
   const costs = barrierCosts([{ barrierP50: 1, decodeFps: 30, fenceForcedWaitMs: 2 }], 1);
   assert.equal(costs.barrierWallShare, null);
   assert.ok(costs.fenceSpinShare > 0);
+});
+
+const bars = [
+  [255, 0, 0], [0, 255, 0], [255, 255, 0],
+  [0, 0, 255], [255, 0, 255], [0, 255, 255],
+];
+
+// Project testsrc2's bars and frame-seeded mask onto the fitted preview.
+function fixture(frame, { source = 1080, scale = 1, checker = true } = {}) {
+  const image = new PNG({ width: 320 * scale, height: 180 * scale });
+  let seed = frame;
+  for (let y = 0; y < image.height; y++) {
+    for (let x = 0; x < image.width; x++) {
+      const u = (x + 0.5) / image.width, v = (y + 0.5) / image.height;
+      const sx = Math.floor(u * source * 16 / 9), sy = Math.floor(v * source);
+      let rgb = bars[Math.floor(u * 6)];
+      if (checker && u >= 5 / 8 && u < 7 / 8 && v >= 5 / 8 && v < 7 / 8 && !((sx ^ sy) & 16)) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        const alpha = (seed >>> 24) / 255;
+        rgb = rgb.map((c, i) => Math.round(c * (1 - alpha) + [0, 255, 128][i] * alpha));
+      }
+      image.data.set([...rgb, 255], (y * image.width + x) * 4);
+    }
+  }
+  return image;
+}
+
+const shot = (image) => ({ png: PNG.sync.write(image) });
+
+test("both edges reject blank, empty and wrongly ordered previews even if pixels change", () => {
+  const valid = shot(fixture(0));
+  const wrong = fixture(1);
+  for (let y = 0; y < wrong.height; y++) {
+    const row = y * wrong.width * 4;
+    wrong.data.fill(Buffer.from([...bars[1], 255]), row, row + 4 * Math.floor(wrong.width / 6));
+  }
+  const solid = (rgba) => {
+    const image = new PNG({ width: 320, height: 180 });
+    image.data.fill(Buffer.from(rgba));
+    return image;
+  };
+  const black = solid([0, 0, 0, 255]);
+  const empty = solid([0, 0, 0, 255]);
+  const centre = (empty.height / 2 * empty.width + empty.width / 2) * 4;
+  empty.data.fill(255, centre - 4 * 8, centre + 4 * 8);
+  for (const image of [wrong, empty, black, solid([255, 255, 255, 255]), solid([0, 0, 0, 0]), solid([...bars[0], 255])]) {
+    const bad = shot(image);
+    for (const pair of [[bad, valid], [valid, bad]]) {
+      const cell = cellValidity([], null, measureScreen(...pair, 1920, 1080));
+      assert.equal(cell.kind, "invalid");
+      assert.match(cell.error, /^no picture on screen: (before|after): unexpected RGBA bars/);
+    }
+  }
+});
+
+test("transparent pixels cannot supply fixture colours from hidden RGB", () => {
+  const image = fixture(1);
+  for (let p = 3; p < image.data.length; p += 4) image.data[p] = 0;
+  const screen = measureScreen(shot(fixture(0)), shot(image), 1920, 1080);
+  assert.match(screen.error, /after: unexpected RGBA bars/);
+});
+
+test("colour bars without the fixture checker cannot pass as a change of picture", () => {
+  const screen = measureScreen(shot(fixture(0, { checker: false })), shot(fixture(1)), 1920, 1080);
+  assert.match(screen.error, /before: missing checker/);
+});
+
+test("a held first or later frame invalidates the cell even with a changing overlay", () => {
+  for (const frame of [0, 123]) {
+    const image = fixture(frame);
+    const before = shot(image);
+    assert.match(measureScreen(before, before, 1920, 1080).error, /no motion/);
+    image.data.fill(255, 0, image.width * 4);
+    const screen = measureScreen(before, shot(image), 1920, 1080);
+    const cell = cellValidity([], null, screen);
+    assert.equal(cell.kind, "invalid");
+    assert.match(cell.error, /^no picture on screen: no motion/);
+  }
+});
+
+test("a colour shift shared with the plain bar cannot prove motion", () => {
+  const image = fixture(1);
+  const before = shot(image);
+  for (let p = 1; p < image.data.length; p += 4) image.data[p] = Math.min(255, image.data[p] + 1);
+  const screen = measureScreen(before, shot(image), 1920, 1080);
+  assert.match(screen.error, /no motion/);
+});
+
+test("a moving fixture survives fit, letterboxing, display scale, colour conversion and quantization", async () => {
+  for (const [source, scale] of [[1080, 1.5], [2160, 2]]) {
+    const box = { x: 40, y: 60, width: 320, height: 180 };
+    const document = { querySelector: (selector) => selector === "canvas.pixi-preview-canvas"
+      ? { getBoundingClientRect: () => box } : null };
+    const capture = (frame) => capturePreview({
+      evaluate: (fn) => runInNewContext(`(${fn})()`, { document }),
+      screenshot: ({ clip }) => {
+        const image = fixture(frame, { source, scale });
+        // Mix channels, compress into video range and discard low bits.
+        for (let p = 0; p < image.data.length; p += 4) {
+          const [r, g, b] = image.data.subarray(p, p + 3);
+          const mixed = [3 * r + g, 3 * g + b, 3 * b + r];
+          image.data.set(mixed.map((v) => (16 + 219 * v / (4 * 255)) & ~7), p);
+        }
+        const panel = new PNG({ width: 400 * scale, height: 300 * scale });
+        image.bitblt(panel, 0, 0, image.width, image.height, box.x * scale, box.y * scale);
+        const crop = new PNG({ width: clip.width * scale, height: clip.height * scale });
+        panel.bitblt(crop, clip.x * scale, clip.y * scale, crop.width, crop.height, 0, 0);
+        return PNG.sync.write(crop);
+      },
+    });
+    const screen = measureScreen(await capture(0), await capture(600), source * 16 / 9, source);
+    assert.equal(cellValidity([], null, screen).kind, "ok", screen.error);
+  }
+});
+
+test("missing canvas or failed screen capture invalidates the cell alongside route drift", async () => {
+  const missing = await capturePreview({
+    evaluate: (fn) => runInNewContext(`(${fn})()`, { document: { querySelector: () => null } }),
+  });
+  const failed = await capturePreview({ evaluate: () => ({}), screenshot: () => { throw new Error("lost surface"); } });
+  const cell = cellValidity(["lane changed"], null, measureScreen(missing, failed, 1920, 1080));
+  assert.equal(cell.kind, "invalid");
+  assert.match(cell.error, /^no picture on screen: before: no visible preview canvas; after: capture failed: lost surface/);
+  assert.match(cell.error, /route drift: lane changed/);
+  const unreadable = measureScreen(shot(fixture(0)), { png: Buffer.alloc(0) }, 1920, 1080);
+  assert.match(unreadable.error, /after: unreadable screenshot/);
 });

@@ -51,7 +51,7 @@ import { fileURLToPath } from "node:url";
 
 import { benchFixturePath } from "./gen-decode-bench-fixtures.mjs";
 import {
-  barrierCosts, cellValidity, checkRoute, cpuPoll, measureVisibleFrames, reportExitCode,
+  barrierCosts, capturePreview, cellValidity, checkRoute, cpuPoll, measureScreen, measureVisibleFrames, reportExitCode, routeUnsettled,
   startVisibleFrameSampler, windowError,
 } from "./playback-perf-measure.mjs";
 import { electronBinPath } from "../lib/electron-bin.mjs";
@@ -802,14 +802,20 @@ async function runCell(leg, tracks) {
       }
       pre = placed.layerIds.map((layerId) => ({ layerId, sourceKind: "engine", builtFromKey: "engine" }));
     } else {
-      for (;;) {
+      for (let unsettled = null; ;) {
         pre = await probeAll();
         const ready = pre.every((p) => p && p.builtFromKey && p.ringSize > 0);
-        if (ready) break;
+        if (ready) {
+          const held = spec.sourceKind === "native-gpu"
+            ? (await page.evaluate(() => window.api.previewGpu.budget()).catch(() => null))?.sessions?.used ?? null
+            : null;
+          unsettled = routeUnsettled(pre, held, spec);
+          if (!unsettled) break;
+        }
         if (Date.now() > deadline) {
-          throw new InvalidRun(
-            `clips never resolved+filled within 120 s: ${JSON.stringify(pre.map((p) => p && { k: p.builtFromKey, r: p.ringSize }))}`,
-          );
+          throw new InvalidRun(unsettled
+            ? `route never settled within 120 s: ${unsettled}`
+            : `clips never resolved+filled within 120 s: ${JSON.stringify(pre.map((p) => p && { k: p.builtFromKey, r: p.ringSize }))}`);
         }
         await sleep(250);
       }
@@ -824,11 +830,20 @@ async function runCell(leg, tracks) {
     for (const p of pre) laneMixPre[p.sourceKind] = (laneMixPre[p.sourceKind] ?? 0) + 1;
     const { routeDrift, admissionSpills, unavailable } = checkRoute(pre, spec);
     const routePure = pre.every((p) => p.sourceKind === spec.sourceKind);
-    if (routeDrift.length)
-      return { ...cellValidity(routeDrift), tracks, laneMix: laneMixPre, routePure: false, admissionSpills };
-    if (unavailable)
-      return { kind: "unavailable", tracks, laneMix: laneMixPre, admissionSpills,
+    // A refused cell keeps what refused it: the probe rows and the lane's console lines.
+    const routeProof = leg.route === "engine" ? null
+      : pre.map((p) => ({ layerId: p.layerId, sourceKind: p.sourceKind, hwLane: p.hwLane ?? null,
+        builtFromKey: p.builtFromKey, hwDiagnostic: p.hwDiagnostic, hwFallbackCount: p.hwFallbackCount }));
+    if (routeDrift.length || unavailable) {
+      const hwBudget = await page.evaluate(async () => ({
+        sessions: await window.api.previewGpu.budget(),
+        buffers: (await window.api.performanceResources.info()).gpu_buffers,
+      })).catch(() => null);
+      const refused = { tracks, laneMix: laneMixPre, admissionSpills, routeProof, consoleErrors, hwBudget };
+      if (routeDrift.length) return { ...cellValidity(routeDrift), ...refused, routePure: false };
+      return { kind: "unavailable", ...refused,
         error: `${spec.hwLane} unavailable for this fixture (resolved ${pre.map((p) => p.sourceKind).join(", ")})` };
+    }
 
     // ── Quiet gate ─────────────────────────────────────────────────────────
     // Import kicks background work that would otherwise land inside the
@@ -961,6 +976,7 @@ async function runCell(leg, tracks) {
       }
     }
 
+    const screenBefore = await capturePreview(page);
     // Reset AFTER the warm-up so cold-start decoder init and the first-frame
     // texture allocations stay out of the distribution.
     await page.evaluate(() => window.__weftcutTest.stageProfilingReset());
@@ -1051,10 +1067,12 @@ async function runCell(leg, tracks) {
         );
       }
     }
+    const screenAfter = await capturePreview(page);
     await page.evaluate(() => window.__weftcutTest.transportPause());
     await page.evaluate(() => window.__weftcutTest.stageProfilingSet(false));
 
     // ── Derived ────────────────────────────────────────────────────────────
+    const screen = measureScreen(screenBefore, screenAfter, width, height);
     const contentS = ((endRes?.positionUs ?? 0) - (startRes?.positionUs ?? 0)) / 1e6;
     const presented = (endRes?.presentedCompositeCount ?? 0) - (startRes?.presentedCompositeCount ?? 0);
     const compFrames = Math.max(1, contentS * COMP_FPS);
@@ -1138,7 +1156,8 @@ async function runCell(leg, tracks) {
     const metrics = aggregateMetrics(metricSamples);
 
     return {
-      ...cellValidity(drift, error),
+      ...cellValidity(drift, error, screen),
+      screen,
       tracks,
       wallS,
       contentS,
@@ -1148,8 +1167,7 @@ async function runCell(leg, tracks) {
       hardwareLane: spec.hwLane ?? null,
       routeProof: leg.route === "engine"
         ? { nativePre: engineProof, nativePost: engineProofPost }
-        : pre.map((p) => ({ layerId: p.layerId, sourceKind: p.sourceKind, hwLane: p.hwLane ?? null,
-          builtFromKey: p.builtFromKey, hwDiagnostic: p.hwDiagnostic, hwFallbackCount: p.hwFallbackCount })),
+        : routeProof,
       // Pixi's counters: it does not composite while the Viewer holds the picture.
       presentedFps: leg.route === "engine" ? null : presented / wallS,
       dropped: leg.route === "engine" ? null : dropped,
