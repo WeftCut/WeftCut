@@ -122,6 +122,8 @@ export const UI_METRICS = {
        * was taken out: small enough to leave a clip's name readable, and the
        * distance under which two on one lane read as one. */
       cutMark: { width: 7, height: 5, merge: 6 },
+      /** The cut point (▼) on the ruler, hanging to its foot. */
+      rulerCutMark: { width: 8, height: 6 },
     },
   },
 

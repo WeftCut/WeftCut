@@ -19,6 +19,7 @@ import {
   sourceWindowTail,
   timeMarkLeftPx,
   timeMarkBoxPx,
+  timeMarkGlyphLeftPx,
   timeRangeBoxPx,
   timeRangeEdgesPx,
   trackHeaderControls,
@@ -103,6 +104,16 @@ describe("Time marks on device pixels", () => {
       expect(fwd.to.left + fwd.to.width).toBeCloseTo(box.left + box.width, 9);
       expect(back).toEqual({ from: fwd.to, to: fwd.from });
       for (const e of [fwd.from, fwd.to]) expect(onDevice(e.left, dpr) && onDevice(e.width, dpr) && e.width > 0).toBe(true);
+    }
+  });
+
+  it("centres a glyph on its mark's box, so on the frame that begins at its time, the film's start included", () => {
+    const glyph = 8;
+    for (const dpr of DPRS) {
+      for (const t of TIMES) {
+        const box = timeMarkBoxPx(t, PX_PER_SEC, dpr);
+        expect(timeMarkGlyphLeftPx(t, PX_PER_SEC, dpr, glyph) + glyph / 2, `dpr ${dpr} t ${t}`).toBeCloseTo(box.left + box.width / 2, 9);
+      }
     }
   });
 

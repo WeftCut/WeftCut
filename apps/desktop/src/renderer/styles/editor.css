@@ -109,13 +109,14 @@
 /* Markers: one thin row through the strip's middle, between the change band
    at its head and the tack band at its foot — the editor's order (ruler with
    its ranges, marker lane, Review lane). A region is a line, never a fill,
-   and a point a short tick on that line, never the strip's full height. */
+   and a point a short tick on that line, never the strip's full height.
+   Every point on the strip starts at its frame's x and draws into that
+   frame, as the playhead (`.mini-playhead`) and the editor's Time marks do. */
 .mini-marker-pip {
   position: absolute;
   top: calc(50% - 6 * var(--ui-px));
   height: calc(12 * var(--ui-px));
   width: 2px; /* fixed-px: time-axis tick weight */
-  margin-left: -1px; /* fixed-px: centres the tick on its frame */
   pointer-events: none;
   opacity: 0.6;
 }
@@ -150,7 +151,6 @@
 
 .mini-tack-point {
   width: 3px; /* fixed-px: time-axis tick weight */
-  margin-left: -1px; /* fixed-px: centres the tick on its frame */
 }
 
 /* Changed ranges (ADR 0169): a band along the strip's head, opposite the tack
@@ -171,12 +171,13 @@
 
 /* A cut point: baseline content stopped here and what followed closed up, so
    it has no width now. A notch hanging from the band, the cut mark's shape
-   (`.review-cut`), centred on its instant. */
+   (`.review-cut`), centred on the playhead's 2 px line at its frame (`--at`,
+   set by MiniTimeline); at the strip's ends the strip clips it. */
 .mini-change-cut {
+  left: calc(var(--at) + 1px - 4 * var(--ui-px)); /* fixed-px: half the playhead's width */
   width: 0;
   min-width: 0;
   height: 0;
-  margin-left: calc(-4 * var(--ui-px));
   border-radius: 0;
   background: transparent;
   border-left: calc(4 * var(--ui-px)) solid transparent;
@@ -196,6 +197,11 @@
   top: 0;
   bottom: 0;
   pointer-events: none;
+}
+
+/* A focused point is a line as wide as the playhead, at its frame. */
+.mini-focus-wash[data-point] {
+  width: 2px; /* fixed-px: playhead line weight */
 }
 
 .mini-focus-change .mini-change:not(.mini-change-selected):not(.mini-change-hover),
@@ -382,16 +388,17 @@
 }
 .ruler-range[data-sync="loose"][data-hovered], .ruler-range[data-sync="loose"]:hover { --wash: 8%; }
 .ruler-range[data-sync="loose"][data-selected] { --wash: 14%; }
+/* Its place and size are inline (`RulerRanges`): the ▼ is centred on the
+   Time mark at its point. */
 .ruler-range[data-cut] {
   top: auto;
   width: 0;
   height: 0;
-  margin-left: calc(-4 * var(--ui-px));
   background: none;
   box-shadow: none;
-  border-left: calc(4 * var(--ui-px)) solid transparent;
-  border-right: calc(4 * var(--ui-px)) solid transparent;
-  border-top: calc(6 * var(--ui-px)) solid var(--range-hue);
+  border-left: 0 solid transparent;
+  border-right: 0 solid transparent;
+  border-top: 0 solid var(--range-hue);
 }
 
 .review-lane[data-selecting] .review-tack:not([data-selected]) {

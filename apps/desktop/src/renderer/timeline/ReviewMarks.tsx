@@ -29,7 +29,7 @@ import { changeLine, formatSeconds, framedWords } from "../agent/changeWords";
 import { getCommand } from "../commands/registry";
 import { uiPixels, useUiScale } from "../settings/layoutTheme";
 import { UI_METRICS } from "../settings/uiMetrics";
-import { layerSliceRect, RULER_HEIGHT_PX, timeMarkBoxPx, timeMarkLeftPx } from "./geometry";
+import { layerSliceRect, RULER_HEIGHT_PX, timeMarkBoxPx, timeMarkGlyphLeftPx, timeMarkLeftPx } from "./geometry";
 import { useDevicePixelRatio } from "./hooks/useDprVersion";
 
 /// The review marks on the editor timeline (ADR 0115). Each is an absolutely
@@ -362,27 +362,29 @@ export function ReviewFocusExit() {
 }
 
 /** Cut marks of one lane that read as one at this zoom: neighbours closer than
- *  `mergePx` chain into a group, drawn at the middle of its span — so two
- *  groups' marks are never closer than that either. `cuts` in time order. */
+ *  `mergePx` chain into a group, drawn at its first cut's frame — a point on
+ *  the clock, as every other mark is, and still at least `mergePx` from the
+ *  next group's. `cuts` in time order. */
 export function mergeCuts(
   cuts: readonly ReviewCut[],
   pxPerSec: number,
   mergePx: number,
-): { px: number; cuts: ReviewCut[] }[] {
-  const out: { first: number; last: number; cuts: ReviewCut[] }[] = [];
+): { tUs: number; cuts: ReviewCut[] }[] {
+  const out: { last: number; cuts: ReviewCut[] }[] = [];
   for (const c of cuts) {
     const px = (c.tUs / 1_000_000) * pxPerSec;
     const open = out.at(-1);
     if (open && px - open.last < mergePx) {
       open.last = px;
       open.cuts.push(c);
-    } else out.push({ first: px, last: px, cuts: [c] });
+    } else out.push({ last: px, cuts: [c] });
   }
-  return out.map((g) => ({ px: (g.first + g.last) / 2, cuts: g.cuts }));
+  return out.map((g) => ({ tUs: g.cuts[0]!.tUs, cuts: g.cuts }));
 }
 
 /// Cut marks: a small red ▼ hanging from the lane's top edge where material was
-/// taken out — the end a trim cut back. The
+/// taken out — the end a trim cut back, centred on the Time mark at its time
+/// (`timeMarkGlyphLeftPx`) as the ruler's ▼ and the focus's line are. The
 /// three colours mark what is there; this marks what is no longer there where
 /// no geometry says so (a gap left by a plain delete has its ghost). It has
 /// no name in the UI; its tooltip says what was cut.
@@ -401,6 +403,7 @@ export function ReviewCuts({ trackId, pxPerSec }: { trackId: string; pxPerSec: n
   const changes = useHighlightedChanges();
   const words = useChangeWords({ active: cuts.length > 0 });
   const recede = useReviewMarksRecede();
+  const dpr = useDevicePixelRatio();
   if (cuts.length === 0) return null;
   const metrics = UI_METRICS.timeline.review.cutMark;
   const [width, height] = [uiPixels(metrics.width), uiPixels(metrics.height)];
@@ -435,7 +438,7 @@ export function ReviewCuts({ trackId, pxPerSec }: { trackId: string; pxPerSec: n
               void getCommand("openAgentPanel")?.run();
             }}
             className="review-cut absolute top-0 z-[3] flex cursor-pointer"
-            style={{ left: g.px - width / 2, width, height }}
+            style={{ left: timeMarkGlyphLeftPx(g.tUs, pxPerSec, dpr, width), width, height }}
           >
             <svg viewBox="0 0 7 5" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true">
               <path d="M0 0H7L3.5 5Z" />

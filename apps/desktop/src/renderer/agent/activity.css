@@ -294,14 +294,18 @@ html:not(.platform-mac) .agent-tack-thread { margin-right: calc(-8 * var(--ui-px
 .agent-range-scrubber-band { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: calc(2 * var(--ui-px)); background: var(--review-modified); opacity: .72; } /* fixed-px: a short range keeps a visible line */
 .agent-range-scrubber-band.class-added { background: var(--review-added); }
 .agent-range-scrubber-band.class-removed { background: var(--review-removed); }
-.agent-range-scrubber-cut { position: absolute; top: calc(-2.5 * var(--ui-px)); bottom: calc(-2.5 * var(--ui-px)); width: 2px; margin-left: -1px; border-radius: 1px; background: var(--review-removed); } /* fixed-px: cut line weight */
+/* The cut line and the needle start at their frame's x and draw into that
+   frame, as the timeline's Time marks do, so a needle parked on a cut covers it. */
+.agent-range-scrubber-cut { position: absolute; top: calc(-2.5 * var(--ui-px)); bottom: calc(-2.5 * var(--ui-px)); width: 2px; border-radius: 1px; background: var(--review-removed); } /* fixed-px: cut line weight */
 .agent-range-scrubber-hover { position: absolute; top: calc(3 * var(--ui-px)); bottom: calc(3 * var(--ui-px)); width: 1px; background: color-mix(in srgb, var(--foreground) 32%, transparent); pointer-events: none; z-index: 1; }
 /* Shares the mini-timeline playhead line weight and hue so it reads as the same playhead. */
-.agent-range-scrubber-needle { position: absolute; top: calc(2 * var(--ui-px)); bottom: calc(2 * var(--ui-px)); width: 2px; margin-left: -1px; border-radius: 1px; background: var(--color-red-500); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.55); pointer-events: none; z-index: 2; } /* fixed-px: playhead line weight */
+.agent-range-scrubber-needle { position: absolute; top: calc(2 * var(--ui-px)); bottom: calc(2 * var(--ui-px)); width: 2px; border-radius: 1px; background: var(--color-red-500); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.55); pointer-events: none; z-index: 2; } /* fixed-px: playhead line weight */
 .agent-range-scrubber[data-scrubbing] .agent-range-scrubber-needle { top: calc(1 * var(--ui-px)); bottom: calc(1 * var(--ui-px)); }
 /* Clamped at the near edge while the real playhead sits outside this window:
    muted with a small outward notch so it never reads as being at the boundary. */
 .agent-range-scrubber-needle[data-clamped] { top: calc(3 * var(--ui-px)); bottom: calc(3 * var(--ui-px)); background: color-mix(in srgb, var(--foreground) 34%, transparent); box-shadow: none; }
+/* Clamped at the far end it stands inside the track, not past it. */
+.agent-range-scrubber-needle[data-clamped="after"] { margin-left: -2px; } /* fixed-px: the needle's width */
 .agent-range-scrubber-needle[data-clamped="before"]::after,
 .agent-range-scrubber-needle[data-clamped="after"]::after { content: ""; position: absolute; top: 50%; transform: translateY(-50%); border-top: calc(2.5 * var(--ui-px)) solid transparent; border-bottom: calc(2.5 * var(--ui-px)) solid transparent; }
 .agent-range-scrubber-needle[data-clamped="before"]::after { right: calc(100% + 1px); border-right: calc(3 * var(--ui-px)) solid color-mix(in srgb, var(--foreground) 42%, transparent); }

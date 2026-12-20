@@ -105,7 +105,9 @@ it("paints changed ranges as a second band, by class, a cut point as a notch, ap
     onSeek={() => {}} fpsNum={30} fpsDen={1}
   />);
   const band = [...container.querySelectorAll<HTMLElement>("[data-testid='mini-change']")];
-  expect(band.map((b) => [b.dataset.changeClass, b.dataset.cut ?? null, b.style.left, b.style.width])).toEqual([
+  // A cut is placed by its frame (`--at`), which its notch centres on in CSS.
+  const at = (b: HTMLElement) => b.style.left || b.style.getPropertyValue("--at");
+  expect(band.map((b) => [b.dataset.changeClass, b.dataset.cut ?? null, at(b), b.style.width])).toEqual([
     ["added", null, "0%", "10%"], ["modified", null, "20%", "10%"],
     ["removed", "true", "50%", ""],
   ]);
