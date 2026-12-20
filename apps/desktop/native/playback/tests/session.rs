@@ -219,6 +219,27 @@ fn misses_skip_expired_work_and_foreign_or_duplicate_completions_are_inert() {
 }
 
 #[test]
+fn recovery_restarts_at_an_attached_discontinuity_and_finishes_on_take() {
+    let mut s = Session::new(Arc::new(()), grid());
+    s.observe(sample(1, 0, 0, false), 0);
+    s.attach(0);
+    let first = publish(&mut s, 0);
+    assert_eq!(s.take(0), Some(first));
+    assert_eq!(s.stats().recovery_us, Some(0));
+    assert!(s.release(first));
+
+    assert_eq!(
+        s.observe(sample(2, 100_000, 500_000, false), 100_000),
+        Update::Discontinuity
+    );
+    assert_eq!(s.stats().recovery_us, None);
+    let next = publish(&mut s, 100_000);
+    assert_eq!(s.stats().recovery_us, None);
+    assert_eq!(s.take(105_000), Some(next));
+    assert_eq!(s.stats().recovery_us, Some(5_000));
+}
+
+#[test]
 fn every_busy_slot_stays_reserved_until_its_own_completion() {
     let mut s = Session::new(Arc::new(()), grid());
     s.attach(0);

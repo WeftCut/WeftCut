@@ -106,6 +106,8 @@ pub struct Stats {
     pub skipped: u64,
     /// Completed after the clock passed the end of the frame's window.
     pub late: u64,
+    /// From the latest attach or clock discontinuity to the first picture
+    /// taken after it; `None` until that picture is taken.
     pub recovery_us: Option<i64>,
 }
 
@@ -169,6 +171,10 @@ impl<T> Session<T> {
         let update = self.clock.observe(a, now);
         if update == Update::Discontinuity {
             self.invalidate();
+            if self.attached {
+                self.recovering_since = Some(now);
+                self.stats.recovery_us = None;
+            }
         }
         update
     }

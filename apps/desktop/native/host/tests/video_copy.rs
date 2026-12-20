@@ -377,3 +377,96 @@ fn production_frames_match_the_software_reference() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a wgpu adapter and D3D11VA on Windows"]
+fn a_render_after_an_interrupted_one_shows_the_frame_it_names() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let snapshot = snapshot();
+    let session = Session::new(snapshot.clone(), snapshot.grid());
+    let at = |frame: i64| (frame * 1_000_000 + 15) / 30;
+    let (start, target, later) = (at(0), at(4), at(6));
+    // An interrupted walk can stop on any frame up to its target; each of
+    // them, asked for next, is where a source may still hold the wrong picture.
+    let follow_ups: Vec<i64> = (0..=4).map(at).collect();
+    let backend = test_backend(DecodeAccel::Software);
+    let mut budget = Budget::quote(&snapshot, &backend, 1)?;
+    let mut reference = Renderer::open(
+        snapshot.clone(),
+        &mut budget,
+        None,
+        backend,
+        OutputFormat::Rgba8,
+    )?;
+    let mut picture_at = |t: i64| -> Result<Vec<u8>> {
+        let picture = reference
+            .render(&session.inspect(t), || false)?
+            .ok_or("cancelled")?;
+        picture.read_rgba()
+    };
+    let expected_later = picture_at(later)?;
+    let expected = follow_ups
+        .iter()
+        .map(|&t| picture_at(t))
+        .collect::<Result<Vec<_>>>()?;
+    let production = || -> Result<Backend> {
+        #[cfg(windows)]
+        return Ok(Backend::new(Arc::new(SharedFrameSourceFactory), false));
+        #[cfg(not(windows))]
+        configured_test_backend()
+    };
+    let checks = Arc::new(AtomicUsize::new(0));
+    {
+        let backend = production()?;
+        let mut budget = Budget::quote(&snapshot, &backend, 1)?;
+        let mut renderer = Renderer::open(
+            snapshot.clone(),
+            &mut budget,
+            None,
+            backend,
+            OutputFormat::Rgba8,
+        )?;
+        renderer
+            .render(&session.inspect(start), || false)?
+            .ok_or("cancelled")?;
+        let seen = checks.clone();
+        renderer
+            .render(&session.inspect(target), move || {
+                seen.fetch_add(1, Ordering::SeqCst);
+                false
+            })?
+            .ok_or("cancelled")?;
+    }
+    let count = checks.load(Ordering::SeqCst);
+    assert!(count > 0, "the walk consults its predicate");
+    // The predicate trips at its n-th check, for every n the walk reaches.
+    for trip in 1..=count {
+        for (&follow_up, expected) in follow_ups.iter().zip(&expected) {
+            let backend = production()?;
+            let mut budget = Budget::quote(&snapshot, &backend, 1)?;
+            let mut renderer = Renderer::open(
+                snapshot.clone(),
+                &mut budget,
+                None,
+                backend,
+                OutputFormat::Rgba8,
+            )?;
+            renderer
+                .render(&session.inspect(start), || false)?
+                .ok_or("cancelled")?;
+            let seen = Arc::new(AtomicUsize::new(0));
+            let _ = renderer
+                .render(&session.inspect(target), move || {
+                    seen.fetch_add(1, Ordering::SeqCst) + 1 >= trip
+                })?
+                .is_some();
+            for (t, expected) in [(follow_up, expected), (later, &expected_later)] {
+                let picture = renderer
+                    .render(&session.inspect(t), || false)?
+                    .ok_or("cancelled")?;
+                check_pixels(&picture.read_rgba()?, expected, 1, t);
+            }
+        }
+    }
+    Ok(())
+}
