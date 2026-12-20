@@ -20,6 +20,7 @@ use pool::{Pending, Pool, Surface};
 #[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
 use std::sync::Arc;
+use std::{fmt, path::PathBuf};
 use weftcut_playback::Request;
 use weftcut_video::{
     compositor::{wgpu, Compositor, Pipeline, PlaneInput},
@@ -30,6 +31,24 @@ use windows::Win32::Foundation::HANDLE;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Cancel = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// A source that would not open or decode on the path its host named. The
+/// engine tries no other path: the host reads this and names the next one.
+#[derive(Debug)]
+pub struct SourceFailure {
+    pub path: PathBuf,
+    pub version: Option<String>,
+    pub decode_path: weftcut_video::DecodePath,
+    pub message: String,
+}
+
+impl fmt::Display for SourceFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}: {}", self.path.display(), self.message)
+    }
+}
+
+impl std::error::Error for SourceFailure {}
 
 /// An exclusive grant held until all decoder owners have joined. Surface
 /// area is the sum of peak coded pixel counts across admitted cursors.
@@ -496,7 +515,7 @@ impl<'a> Renderer<'a> {
 
     fn finish_ahead(ahead: &mut [Option<Ahead>], slot: usize) {
         if let Some(ahead) = ahead[slot].take() {
-            let _ = ahead.pending.finish();
+            let _ = ahead.pending.frame();
         }
     }
 
@@ -535,7 +554,7 @@ impl<'a> Renderer<'a> {
             // Work asked ahead that was cancelled or failed is asked again
             // under this render's own predicate.
             let ahead = self.ahead[clip.slot].take().and_then(|ahead| {
-                let frame = ahead.pending.finish().ok().flatten();
+                let frame = ahead.pending.frame();
                 frame.filter(|_| ahead.index == index && ahead.source_us == us)
             });
             if let Some(frame) = ahead {
@@ -555,7 +574,7 @@ impl<'a> Renderer<'a> {
         for (clip, source_us, decode) in pending {
             let result = match decode {
                 Decode::Ahead(frame) => Ok(Some(frame)),
-                Decode::Asked(job) => job.finish(),
+                Decode::Asked(job) => job.finish(&clip.source),
             };
             if failure.is_some() {
                 continue;

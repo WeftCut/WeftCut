@@ -14,6 +14,7 @@ import { configureResources } from '../resources'
 import { viewerCredits, type Plan } from './budget'
 import { videoPaths } from './worker'
 import { residentWorker } from './resident'
+import { DecodePathMemory } from './decode-path'
 import type { VideoSnapshot } from './snapshot'
 
 const fakeWorker = vi.hoisted(() => ({ child: undefined as unknown }))
@@ -71,7 +72,7 @@ it('delivers stats while a command is pending and leaves its reply pending', asy
   const child = new FakeChild()
   fakeWorker.child = child
   const stats = vi.fn()
-  const host = residentWorker('unused', 'unused', vi.fn(), stats)
+  const host = residentWorker('unused', 'unused', new DecodePathMemory(), vi.fn(), stats)
   const { packet, root } = fixture()
   const stage = host.stage(packet, async () => ({ release() {} }))
   child.stdout.write(`${JSON.stringify({
@@ -107,7 +108,7 @@ it('returns and logs a stage refusal reason', async () => {
   fakeWorker.child = child
   const stats = vi.fn()
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const host = residentWorker('unused', 'unused', vi.fn(), stats)
+  const host = residentWorker('unused', 'unused', new DecodePathMemory(), vi.fn(), stats)
   const { packet } = fixture()
   ;(packet.project.media_pool as Record<string, { decode_path?: unknown }>).bars!.decode_path = { lane: 'sw' }
   const stage = host.stage(packet, async () => ({ release() {} }))
@@ -118,6 +119,67 @@ it('returns and logs a stage refusal reason', async () => {
   expect(stats).not.toHaveBeenCalled()
   host.close()
   await host.closed
+})
+
+/** A machine whose hardware answer is NVDEC: software here can only come from
+ * the remembered failure. */
+function namedAfterFailure(memory: DecodePathMemory, path: string, version: string) {
+  return memory.resolve(path, version, { codec: 'h264', pix_fmt: 'yuv420p', width: 1920, height: 1080 }, 'planes',
+    async () => ({ lane: 'nvdec', device: null, ok: true, reason: null }), new AbortController().signal)
+}
+
+it('ends a stage with the source failure the worker reported before it exited', async () => {
+  class FakeChild extends EventEmitter {
+    stdin = Object.assign(new EventEmitter(), { write: vi.fn(() => true) })
+    stdout = new PassThrough()
+    stderr = new PassThrough()
+    killed = false
+    kill() { this.killed = true; this.emit('close', 0); return true }
+  }
+  configureResources(resourceAllocation())
+  const child = new FakeChild()
+  fakeWorker.child = child
+  const memory = new DecodePathMemory()
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const host = residentWorker('unused', 'unused', memory, vi.fn())
+  const { packet } = fixture()
+  const stage = host.stage(packet, async () => ({ release() {} }))
+  const version = 'v1'
+  child.stdout.write('{"type":"plan","width":320,"height":240,"inputs":[[320,240]],"retained":[]}\n')
+  await vi.waitFor(() => expect(child.stdin.write).toHaveBeenCalledTimes(2))
+  child.stdout.write(`${JSON.stringify({ type: 'failed', path: 'bars', version,
+    decodePath: { lane: 'nvdec' }, message: 'decode failed' })}\n`)
+  await vi.waitFor(() => expect(warn).toHaveBeenCalled())
+  child.emit('close', 1)
+  await expect(stage).resolves.toEqual({ type: 'failed', message: 'decode failed' })
+  await expect(host.closed).resolves.toEqual({ failure: expect.objectContaining({ message: 'decode failed' }) })
+  expect(warn).toHaveBeenCalledWith('[native-video] source failed:', {
+    source: 'bars', version, decodePath: { lane: 'nvdec' }, message: 'decode failed',
+  })
+  expect(warn).not.toHaveBeenCalledWith('[native-video] Viewer exited unexpectedly', 1)
+  await expect(namedAfterFailure(memory, 'bars', version)).resolves.toEqual({ lane: 'sw' })
+})
+
+it('remembers a source failure reported outside a stage and does not call the exit unexplained', async () => {
+  configureResources(resourceAllocation())
+  const child = new (class extends EventEmitter {
+    stdin = Object.assign(new EventEmitter(), { write: vi.fn(() => true) })
+    stdout = new PassThrough()
+    stderr = new PassThrough()
+    killed = false
+    kill() { this.killed = true; this.emit('close', 0); return true }
+  })()
+  fakeWorker.child = child
+  const memory = new DecodePathMemory()
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const host = residentWorker('unused', 'unused', memory, vi.fn())
+  child.stdout.write('{"type":"failed","path":"bars","version":"v1","decodePath":{"lane":"nvdec"},"message":"decode failed"}\n')
+  await vi.waitFor(() => expect(warn).toHaveBeenCalled())
+  child.emit('close', 1)
+  await expect(host.closed).resolves.toEqual({ failure: expect.objectContaining({ message: 'decode failed' }) })
+  expect(warn).toHaveBeenCalledTimes(1)
+  expect(warn).not.toHaveBeenCalledWith('[native-video] Viewer exited unexpectedly', 1)
+  await expect(namedAfterFailure(memory, 'bars', 'v1')).resolves.toEqual({ lane: 'sw' })
 })
 
 it('grants every shared output handle, forwards a picture slot and keeps every deferred release', async () => {
@@ -131,7 +193,7 @@ it('grants every shared output handle, forwards a picture slot and keeps every d
   })()
   fakeWorker.child = child
   const receive = vi.fn()
-  const host = residentWorker('unused', 'unused', receive)
+  const host = residentWorker('unused', 'unused', new DecodePathMemory(), receive)
   const { packet, root } = fixture()
   const handles = Array.from({ length: NATIVE_VIEWER_OUTPUTS }, (_, index) => {
     const handle = Buffer.alloc(8)
@@ -191,21 +253,59 @@ function fixture() {
 }
 
 const copy = process.platform !== 'win32' || process.env.WEFTCUT_NATIVE_VIDEO === 'copy'
-it.runIf(['1', 'copy', 'viewer'].includes(process.env.WEFTCUT_NATIVE_VIDEO ?? ''))(
+const realWorker = ['1', 'copy', 'viewer'].includes(process.env.WEFTCUT_NATIVE_VIDEO ?? '')
+type NamedMedia = Record<string, { version?: string; decode_path?: { lane: string } }>
+/** The path this run's worker carries: its transport refuses any other. */
+function carried(packet: VideoSnapshot) {
+  const media = packet.project.media_pool as NamedMedia
+  for (const item of Object.values(media)) {
+    item.version = 'v1'
+    item.decode_path = { lane: copy ? 'sw' : 'd3d11va' }
+  }
+  return media
+}
+
+function outputs(gpu: ReturnType<typeof loadMotifNative>['gpu'] | undefined) {
+  return async (_tag: string, { width, height }: Plan) => {
+    if (!gpu) return { release() {} }
+    const pools = Array.from({ length: NATIVE_VIEWER_OUTPUTS }, () => gpu.openPool({ use: 'copy', width, height, format: 'rgba' }))
+    return { handles: pools.map(pool => pool.handle()), release: () => pools.forEach(pool => pool.close()) }
+  }
+}
+
+it.runIf(realWorker)('a file the real worker cannot open ends the stage with that file and its named path', async () => {
+  configureResources(resourceAllocation())
+  hydratePerformanceSettings({ preview_gpu_sessions: 1 })
+  const { packet } = fixture()
+  const media = carried(packet)
+  const notVideo = join(desktop, 'native/video/tests/snapshot.json')
+  packet.paths.bars = notVideo
+  const gpu = copy ? undefined : loadMotifNative({ scratchIdleBytes: 0, bandThreads: 1 }).gpu!
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const memory = new DecodePathMemory()
+  const { binary, dlls } = videoPaths(desktop)
+  const host = residentWorker(binary, dlls, memory, vi.fn())
+  try {
+    const staged = await host.stage(packet, outputs(gpu))
+    expect(staged.type).toBe('failed')
+    const { failure } = await host.closed
+    expect(failure).toMatchObject({ path: notVideo, version: 'v1', decodePath: media.bars!.decode_path })
+    expect(warn).not.toHaveBeenCalledWith('[native-video] Viewer exited unexpectedly', expect.anything())
+  } finally { host.close(); await host.closed }
+})
+
+it.runIf(realWorker)(
   'survives edits with a borrowed picture, advances across a cut from one audio observation and parks', async () => {
     configureResources(resourceAllocation())
     hydratePerformanceSettings({ preview_gpu_sessions: 1 })
     const { packet, root } = fixture()
+    carried(packet)
     const gpu = copy ? undefined : loadMotifNative({ scratchIdleBytes: 0, bandThreads: 1 }).gpu!
     const reserve = vi.spyOn(previewGpuBudget, 'reserve')
-    const allocate = vi.fn(async (_tag: string, { width, height }: Plan) => {
-      if (!gpu) return { release() {} }
-      const pool = gpu.openPool({ use: 'copy', width, height, format: 'rgba' })
-      return { handle: pool.handle(), release: () => pool.close() }
-    })
+    const allocate = vi.fn(outputs(gpu))
     const pictures: ViewerPicture[] = []
     const { binary, dlls } = videoPaths(desktop)
-    const host = residentWorker(binary, dlls, (_, frame) => {
+    const host = residentWorker(binary, dlls, new DecodePathMemory(), (_, frame) => {
       pictures.push(frame)
       if (frame.epoch !== 1) host.release(frame.ticket)
     })

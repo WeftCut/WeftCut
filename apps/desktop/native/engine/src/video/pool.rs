@@ -2,9 +2,40 @@ use super::{Backend, Cancel, FrameSource, FrameSourceDesc, Result, SourceFrame};
 use std::collections::HashMap;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
-use weftcut_video::{Clip, FrameDesc};
+use weftcut_video::{Clip, FrameDesc, Source};
 
-type Reply<T> = std::result::Result<T, String>;
+#[derive(Debug)]
+enum PoolError {
+    Source(String),
+    Other(String),
+}
+
+impl std::fmt::Display for PoolError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Source(message) | Self::Other(message) => formatter.write_str(message),
+        }
+    }
+}
+impl std::error::Error for PoolError {}
+
+impl From<String> for PoolError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+impl From<&str> for PoolError {
+    fn from(message: &str) -> Self {
+        Self::Other(message.into())
+    }
+}
+impl From<Box<dyn std::error::Error>> for PoolError {
+    fn from(error: Box<dyn std::error::Error>) -> Self {
+        Self::Other(error.to_string())
+    }
+}
+
+type Reply<T> = std::result::Result<T, PoolError>;
 type Work = Box<dyn FnOnce(&mut HashMap<usize, Decoder>) + Send>;
 
 type Decoder = Box<dyn FrameSource>;
@@ -56,13 +87,38 @@ pub(super) enum Surface {
     },
 }
 
-pub(super) type Opening = mpsc::Receiver<Reply<Surface>>;
+pub(super) struct Opening(mpsc::Receiver<Reply<Surface>>);
+
+impl Opening {
+    pub fn finish(self, source: &Source) -> Result<Surface> {
+        renderer_result(source, self.0.recv()?)
+    }
+}
 
 pub(super) struct Pending(mpsc::Receiver<Reply<Option<SourceFrame>>>);
 
 impl Pending {
-    pub fn finish(self) -> Result<Option<SourceFrame>> {
-        self.0.recv()?.map_err(Into::into)
+    pub fn finish(self, source: &Source) -> Result<Option<SourceFrame>> {
+        renderer_result(source, self.0.recv()?)
+    }
+
+    /// The frame when the request produced one, for callers that ask again
+    /// after a failure or a cancel.
+    pub fn frame(self) -> Option<SourceFrame> {
+        self.0.recv().ok()?.ok().flatten()
+    }
+}
+
+fn renderer_result<T>(source: &Source, result: Reply<T>) -> Result<T> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(PoolError::Source(message)) => Err(Box::new(super::SourceFailure {
+            path: source.path.clone(),
+            version: source.version.clone(),
+            decode_path: source.decode_path.clone(),
+            message,
+        })),
+        Err(PoolError::Other(message)) => Err(message.into()),
     }
 }
 
@@ -80,7 +136,9 @@ impl Pool {
     fn dispatch<T: Send + 'static>(
         &self,
         lane: usize,
-        job: impl FnOnce(&mut HashMap<usize, Decoder>) -> Result<T> + Send + 'static,
+        job: impl FnOnce(&mut HashMap<usize, Decoder>) -> std::result::Result<T, PoolError>
+            + Send
+            + 'static,
     ) -> Result<mpsc::Receiver<Reply<T>>> {
         let (tx, rx) = mpsc::sync_channel(1);
         self.lanes[lane]
@@ -88,7 +146,7 @@ impl Pool {
             .as_ref()
             .unwrap()
             .send(Box::new(move |decoders| {
-                let _ = tx.send(job(decoders).map_err(|err| err.to_string()));
+                let _ = tx.send(job(decoders));
             }))
             .map_err(|_| "decoder owner stopped")?;
         Ok(rx)
@@ -112,7 +170,7 @@ impl Pool {
     }
 
     pub fn open(&self, clip: &Clip) -> Result<Surface> {
-        self.start(clip, None)?.recv()?.map_err(Into::into)
+        self.start(clip, None)?.finish(&clip.source)
     }
 
     pub fn start(&self, clip: &Clip, prepare: Option<(i64, Cancel)>) -> Result<Opening> {
@@ -127,7 +185,7 @@ impl Pool {
             let opened = backend
                 .factory
                 .open(&source)
-                .map_err(|err| err.to_string())?;
+                .map_err(|err| PoolError::Source(err.to_string()))?;
             let mut decoder = opened.source;
             let size = match &opened.description {
                 FrameSourceDesc::Planes(desc) => desc.size,
@@ -160,12 +218,13 @@ impl Pool {
             if let Some((us, cancel)) = prepare {
                 decoder
                     .frame_at_or_before(us, &*cancel)
-                    .map_err(|err| err.to_string())?
+                    .map_err(|err| PoolError::Source(err.to_string()))?
                     .ok_or("preparation cancelled")?;
             }
             decoders.insert(slot, decoder);
             Ok(surface)
         })
+        .map(Opening)
     }
 
     // Keep each live FFmpeg and D3D context on its original thread.
@@ -191,7 +250,7 @@ impl Pool {
                 .get_mut(&slot)
                 .ok_or("missing decoder")?
                 .frame_at_or_before(us, &*cancel)
-                .map_err(|err| err.to_string())?;
+                .map_err(|err| PoolError::Source(err.to_string()))?;
             Ok(frame)
         })
         .map(Pending)

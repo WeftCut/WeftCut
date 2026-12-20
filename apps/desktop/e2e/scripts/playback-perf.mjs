@@ -320,7 +320,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function startVisibleFrameSampler(page, layerIds, nativeOnly) {
   return page.evaluate(({ ids, fpsNum, fpsDen, nativeOnly }) => {
     const hook = window.__weftcutTest;
-    const state = { samples: [], firstEngineStats: null, latestEngineStats: null, decodePaths: null, unsupportedReason: null, ids, nativeOnly, fpsNum, fpsDen, handle: 0 };
+    const state = { samples: [], firstEngineStats: null, latestEngineStats: null, decodePaths: null, endReason: null, ids, nativeOnly, fpsNum, fpsDen, handle: 0 };
     const sample = () => {
       const resource = hook.previewResourceProbe();
       if (resource?.engineStats) {
@@ -328,7 +328,7 @@ async function startVisibleFrameSampler(page, layerIds, nativeOnly) {
         state.latestEngineStats = resource.engineStats;
       }
       if (resource?.decodePaths) state.decodePaths = resource.decodePaths;
-      if (resource?.unsupportedReason) state.unsupportedReason = resource.unsupportedReason;
+      state.endReason = resource?.endReason ?? null;
       const tickPositionUs = resource?.tickPositionUs;
       if (Number.isFinite(tickPositionUs)) {
         state.samples.push({
@@ -350,11 +350,11 @@ async function startVisibleFrameSampler(page, layerIds, nativeOnly) {
 async function stopVisibleFrameSampler(page) {
   return page.evaluate(() => {
     const state = window.__pbperfVisibleFrames;
-    if (!state) return { samples: [], engineStatsStart: null, engineStats: null, decodePaths: null, unsupportedReason: null };
+    if (!state) return { samples: [], engineStatsStart: null, engineStats: null, decodePaths: null, endReason: null };
     cancelAnimationFrame(state.handle);
     delete window.__pbperfVisibleFrames;
     return { samples: state.samples, engineStatsStart: state.firstEngineStats, engineStats: state.latestEngineStats,
-      decodePaths: state.decodePaths, unsupportedReason: state.unsupportedReason };
+      decodePaths: state.decodePaths, endReason: state.endReason };
   });
 }
 
@@ -815,15 +815,15 @@ async function runCell(leg, tracks) {
               nativePositionUs: window.__weftcutTest.previewResourceProbe()?.nativePositionUs ?? null,
               engineStats: window.__weftcutTest.previewResourceProbe()?.engineStats ?? null,
               decodePaths: window.__weftcutTest.previewResourceProbe()?.decodePaths ?? null,
-              unsupportedReason: window.__weftcutTest.previewResourceProbe()?.unsupportedReason ?? null,
+              endReason: window.__weftcutTest.previewResourceProbe()?.endReason ?? null,
               sourceUs: window.__weftcutTest.visibleSourceTimeUs(id),
               ownerCompositeCount: window.__weftcutTest.previewResourceProbe()?.ownerCompositeCount ?? null,
             };
           } catch { return null; }
         }, placed.layerIds[0]);
-        if (engineProof?.unsupportedReason) {
+        if (engineProof?.endReason) {
           throw new RouteUnavailable(
-            `native Viewer refused the stage: ${engineProof.unsupportedReason}`,
+            `native Viewer ended: ${engineProof.endReason}`,
           );
         }
         if (engineProof && engineProof.nativePositionUs !== null && Number.isFinite(engineProof.sourceUs)) break;
@@ -1075,7 +1075,7 @@ async function runCell(leg, tracks) {
         nativePositionUs: window.__weftcutTest.previewResourceProbe()?.nativePositionUs ?? null,
         engineStats: window.__weftcutTest.previewResourceProbe()?.engineStats ?? null,
         decodePaths: window.__weftcutTest.previewResourceProbe()?.decodePaths ?? null,
-        unsupportedReason: window.__weftcutTest.previewResourceProbe()?.unsupportedReason ?? null,
+        endReason: window.__weftcutTest.previewResourceProbe()?.endReason ?? null,
         sourceUs: window.__weftcutTest.visibleSourceTimeUs(id),
         ownerCompositeCount: window.__weftcutTest.previewResourceProbe()?.ownerCompositeCount ?? null,
       }), placed.layerIds[0]);
@@ -1211,7 +1211,7 @@ async function runCell(leg, tracks) {
       realtimeRatio: contentS / wallS,
       nativeMode: spec.nativeMode ?? null,
       workerDecodePath: visibleCapture.decodePaths,
-      unsupportedReason: visibleCapture.unsupportedReason,
+      endReason: visibleCapture.endReason,
       hardwareLane: spec.hwLane ?? null,
       routeProof: leg.route === "engine"
         ? { nativePre: engineProof, nativePost: engineProofPost }
@@ -1427,7 +1427,7 @@ function printTables(report) {
   const pctOf = (part, whole) => (whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : "—");
 
   console.log("\n### Track sweep\n");
-  console.log("| leg | tracks | verdict | drop% | presented fps | decode fps/clip | tick p50 | tick p99 | composite p50 | present p50 | present p95 | anchor p50 | barrier p50 | fence forced waits | barrier draw p50 | barrier read p50 | fence wait p50 | fence queue peak | barrier n | barrier thread-s/s | spin thread-s/s | CPU main | CPU rend | CPU gpu | GPU vdec% | GPU 3d% | lanes | missed% | stale% | skipped% | distinct pictures/s/clip | lateness p50 ms | p95 ms | max ms | engine published | engine replaced | engine late | engine skipped | engine published/window frames | published not shown | hardware lane | native mode | worker decode path | unsupported reason |");
+  console.log("| leg | tracks | verdict | drop% | presented fps | decode fps/clip | tick p50 | tick p99 | composite p50 | present p50 | present p95 | anchor p50 | barrier p50 | fence forced waits | barrier draw p50 | barrier read p50 | fence wait p50 | fence queue peak | barrier n | barrier thread-s/s | spin thread-s/s | CPU main | CPU rend | CPU gpu | GPU vdec% | GPU 3d% | lanes | missed% | stale% | skipped% | distinct pictures/s/clip | lateness p50 ms | p95 ms | max ms | engine published | engine replaced | engine late | engine skipped | engine published/window frames | published not shown | hardware lane | native mode | worker decode path | end reason |");
   console.log("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const leg of report.legs) {
     for (const c of leg.cells) {
@@ -1455,7 +1455,7 @@ function printTables(report) {
         `${f(c.metrics.cpu.Browser?.mean)} | ${f(c.metrics.cpu.Tab?.mean)} | ${f(c.metrics.cpu.GPU?.mean)} | ${f(c.gpu.videoDecodeMean)} | ${f(c.gpu.gpu3dMean)} | ${JSON.stringify(c.laneMix)} | ` +
         `${f(c.missedShare === null ? NaN : c.missedShare * 100, 2)} | ${f(c.staleShare === null ? NaN : c.staleShare * 100, 2)} | ${f(c.skippedShare === null ? NaN : c.skippedShare * 100, 2)} | ${f(c.distinctPicturesPerSecond)} | ${f(c.latenessP50Ms, 2)} | ${f(c.latenessP95Ms, 2)} | ${f(c.latenessMaxMs, 2)} | ` +
         `${f(c.engineStats?.published, 0)} | ${f(c.engineStats?.replaced, 0)} | ${f(c.engineStats?.late, 0)} | ${f(c.engineStats?.skipped, 0)} | ${c.enginePublishedShare == null ? "—" : pctOf(c.enginePublishedShare, 1)} | ${f(c.enginePublishedNotShown, 0)} | ` +
-        `${c.hardwareLane ?? "—"} | ${c.nativeMode ?? "—"} | ${JSON.stringify(c.workerDecodePath ?? "—")} | ${c.unsupportedReason ?? "—"} |`,
+        `${c.hardwareLane ?? "—"} | ${c.nativeMode ?? "—"} | ${JSON.stringify(c.workerDecodePath ?? "—")} | ${c.endReason ?? "—"} |`,
       );
     }
   }

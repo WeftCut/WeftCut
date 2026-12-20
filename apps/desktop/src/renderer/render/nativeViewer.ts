@@ -30,7 +30,7 @@ export function createNativeStage(
   let exclusive = false
   let stats: ViewerStats | null = null
   let decodePaths: NativeDecodePaths | null = null
-  let unsupportedReason: string | null = null
+  let endReason: string | null = null
 
   function seek(keepPicture = false) {
     epoch++
@@ -78,7 +78,7 @@ export function createNativeStage(
       return
     }
     if (data.end) {
-      if (typeof data.reason === 'string') unsupportedReason = data.reason
+      if (typeof data.reason === 'string') endReason = data.reason
       fallback()
       return
     }
@@ -91,7 +91,7 @@ export function createNativeStage(
     if (data.ready) {
       ready = true
       decodePaths = data.decodePaths ?? null
-      unsupportedReason = null
+      endReason = null
       lastSample = undefined
       return
     }
@@ -173,7 +173,7 @@ export function createNativeStage(
     positionUs: () => sprite?.visible ? current?.positionUs ?? null : null,
     stats: () => stats,
     decodePaths: () => decodePaths,
-    unsupportedReason: () => unsupportedReason,
+    endReason: () => endReason,
     projectChanged() { if (blocked) reset() },
     seek, reset,
     dispose() { window.removeEventListener('message', receive); reset() },

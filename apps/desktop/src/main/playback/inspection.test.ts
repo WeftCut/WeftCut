@@ -11,6 +11,7 @@ import { HW_BUDGET_EXCEEDED } from '../../shared/ipc'
 import { gpuBufferBudget } from '../gpuBufferBudget'
 import { previewGpuBudget, reservePreviewDecoder } from '../previewGpuBudget'
 import { reserveVideo } from './budget'
+import { DecodePathMemory } from './decode-path'
 import { sameVideo, videoSnapshot } from './snapshot'
 import { videoInspection } from './inspection'
 import { nativeWorker, videoPaths, type VideoFrameReport } from './worker'
@@ -72,11 +73,11 @@ it('names the staged proxy path and leaves image items without a decode path', a
   const signal = new AbortController().signal
   const probe = vi.fn(async () => ({ width: 160, height: 120, pix_fmt: 'yuv420p', codec: 'h264' }))
   const resolveHardware = vi.fn(async (_request: { path: string; classKey: string }) => ({ lane: 'nvdec' as const, device: null, ok: true as const, reason: null }))
-  const original = await videoSnapshot(p, probe, signal, 'planes', resolveHardware)
+  const original = await videoSnapshot(p, probe, signal, 'planes', resolveHardware, new DecodePathMemory())
   expect(original?.paths[media.id]).toBe(item.path_abs)
   expect(probe).not.toHaveBeenCalled()
   delete p.settings.proxy_overrides[media.id]
-  const packet = await videoSnapshot(p, probe, signal, 'planes', resolveHardware)
+  const packet = await videoSnapshot(p, probe, signal, 'planes', resolveHardware, new DecodePathMemory())
   expect(probe).toHaveBeenCalledWith('/preview.mp4')
   expect(packet?.paths[media.id]).toBe('/preview.mp4')
   expect(packet?.project.media_pool[media.id]).toMatchObject({
@@ -85,7 +86,7 @@ it('names the staged proxy path and leaves image items without a decode path', a
   })
   expect(resolveHardware.mock.lastCall?.[0].path).toBe('/preview.mp4')
   expect(item.metadata.video?.width).toBe(320)
-  expect(await videoSnapshot(p,async () => null,signal, 'planes', resolveHardware)).toBeNull()
+  expect(await videoSnapshot(p,async () => null,signal, 'planes', resolveHardware, new DecodePathMemory())).toBeNull()
 })
 
 it('ignores audio-only and timeline metadata changes but invalidates a picture edit', () => {
@@ -217,7 +218,7 @@ it('coalesces queued requests and discards a late frame even within one revision
 it('closes a failed launch without claiming a decoder', async () => {
   const deps = fixture()
   const signal = new AbortController().signal
-  const packet = await videoSnapshot(deps.actor.snapshot(), deps.probe, signal, deps.transport, deps.resolveHardware)
+  const packet = await videoSnapshot(deps.actor.snapshot(), deps.probe, signal, deps.transport, deps.resolveHardware, new DecodePathMemory())
   await expect(nativeWorker(join(import.meta.dirname, 'missing-worker'), '')(packet!, signal)).rejects.toThrow()
 })
 
@@ -231,7 +232,7 @@ it.runIf(process.env.WEFTCUT_NATIVE_VIDEO === '1')(
     const { binary, dlls } = videoPaths(desktop)
     const open = nativeWorker(binary, dlls)
     const signal = new AbortController().signal
-  const packet = await videoSnapshot(deps.actor.snapshot(), deps.probe, signal, deps.transport, deps.resolveHardware)
+  const packet = await videoSnapshot(deps.actor.snapshot(), deps.probe, signal, deps.transport, deps.resolveHardware, new DecodePathMemory())
     const offline = { ...packet!, paths: { [deps.media.id]: join(desktop,'fixtures/media/offline.mp4') } }
     await expect(open(offline,signal)).rejects.toThrow()
     expect(resourceSnapshot().reserved_mib).toBe(baseline)
@@ -278,7 +279,7 @@ it('projects reachable Groups and invalidates a nested image replacement without
   inner.tracks[0].layers[0].params = { kind: 'ImageOverlay', media: media.id, transform: video.transform,
     opacity: video.opacity, blend_mode: 'Normal', fade_in_us: 0, fade_out_us: 0, graphic_role: null }
   const signal = new AbortController().signal
-  const packet = await videoSnapshot(project, probe, signal, 'planes', deps.resolveHardware)
+  const packet = await videoSnapshot(project, probe, signal, 'planes', deps.resolveHardware, new DecodePathMemory())
   expect(Object.keys(packet!.project.compositions).sort()).toEqual([root.id, inner.id].sort())
   expect(packet?.paths[media.id]).toBe(image.path_abs)
   expect(packet?.project.media_pool[media.id]).not.toHaveProperty('decode_path')
@@ -292,7 +293,7 @@ it('projects reachable Groups and invalidates a nested image replacement without
   next.media_pool[media.id].path_abs = '/replacement.png'
   expect(sameVideo(project, next)).toBe(false)
   image.metadata.container_format = 'apng'
-  const animated = await videoSnapshot(project, probe, signal, 'planes', deps.resolveHardware)
+  const animated = await videoSnapshot(project, probe, signal, 'planes', deps.resolveHardware, new DecodePathMemory())
   expect(animated?.project.media_pool[media.id]).toMatchObject({ animated: true })
   expect(animated?.project.media_pool[media.id]).not.toHaveProperty('version')
   expect(animated?.project.media_pool[media.id]).not.toHaveProperty('metadata.duration_us')

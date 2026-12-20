@@ -11,8 +11,10 @@ use std::{
 use weftcut_engine::serve::{
     self, Clock, Event, EventSender, Governor, Plan, Policy, SessionEvent, SessionReports, Stage,
 };
+use weftcut_engine::video::SourceFailure;
 use weftcut_host::{configured_backend, PlanError};
 use weftcut_video::description::SceneDescription;
+use weftcut_video::DecodePath;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -20,6 +22,15 @@ fn send(value: Value) -> Result<()> {
     let mut output = io::stdout().lock();
     writeln!(output, "{value}")?;
     Ok(output.flush()?)
+}
+
+fn failed_event(failure: &SourceFailure) -> Value {
+    let mut decode_path = json!({"lane": failure.decode_path.wire_name()});
+    if let DecodePath::Vaapi { device } = &failure.decode_path {
+        decode_path["device"] = json!(device);
+    }
+    json!({"type":"failed", "path":failure.path, "version":failure.version,
+        "decodePath":decode_path, "message":failure.message})
 }
 
 struct GrantState {
@@ -217,5 +228,36 @@ pub(super) fn run() -> Result<()> {
     };
     let mut sink = output::OutputSink::new(grant);
     let mut reports = HostReports;
-    loop_value.run(backend, &mut governor, &mut sink, &mut reports)
+    match loop_value.run(backend, &mut governor, &mut sink, &mut reports) {
+        Err(error) => {
+            if let Some(failure) = error.downcast_ref::<SourceFailure>() {
+                send(failed_event(failure))?;
+            }
+            Err(error)
+        }
+        result => result,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn failed_event_keeps_the_source_identity_and_wire_lane() {
+        let failure = SourceFailure {
+            path: PathBuf::from("clip.mov"),
+            version: Some("v1".into()),
+            decode_path: DecodePath::Vaapi {
+                device: "render-node-test".into(),
+            },
+            message: "decode failed".into(),
+        };
+        assert_eq!(
+            failed_event(&failure),
+            json!({"type":"failed", "path":"clip.mov", "version":"v1",
+            "decodePath":{"lane":"vaapi", "device":"render-node-test"}, "message":"decode failed"})
+        );
+    }
 }

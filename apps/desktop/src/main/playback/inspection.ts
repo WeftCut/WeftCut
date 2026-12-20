@@ -2,7 +2,7 @@ import type { Project } from '../state/model'
 import type { ActorHandle } from '../state/actor'
 import { sameVideo, videoSnapshot, type ProbeVideo } from './snapshot'
 import type { OpenWorker, VideoWorker, VideoFrameReport } from './worker'
-import type { EngineTransport, ResolveHardware } from './decode-path'
+import { DecodePathMemory, type EngineTransport, type ResolveHardware } from './decode-path'
 
 export interface InspectionDeps {
   actor: Pick<ActorHandle, 'snapshot' | 'subscribe'>
@@ -17,6 +17,7 @@ export interface InspectionDeps {
 /** A revision owns its worker. Flush the old process before admitting its
  * replacement so edits never compete with the decoders they supersede. */
 export function videoInspection(deps: InspectionDeps) {
+  const decodePaths = new DecodePathMemory()
   let snapshot: Project | null = null
   let disposed = false
   let revision = new AbortController()
@@ -49,7 +50,7 @@ export function videoInspection(deps: InspectionDeps) {
       }
       if (!Number.isSafeInteger(us) || us < 0) return
       if (!worker) {
-        const packet = await videoSnapshot(project, deps.probe, signal, deps.transport, deps.resolveHardware)
+        const packet = await videoSnapshot(project, deps.probe, signal, deps.transport, deps.resolveHardware, decodePaths)
         if (!current()) return
         if (!packet) { deps.report(null); return }
         const next = await deps.open(packet, signal)

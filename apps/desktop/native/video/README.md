@@ -36,8 +36,13 @@ driver, codec and source, independently of the wgpu adapter; decoding one frame
 does not show that the codec survives seeking.
 
 At stage, an unknown path or a factory that cannot carry the source is refused
-with a reason, before any decoder opens; the Viewer returns to Pixi. A decode
-failure after staging still fails the worker and returns the Viewer to Pixi.
+with a reason, before any decoder opens; the Viewer returns to Pixi.
+
+A source that fails to open or decode ends the serving loop with a
+`SourceFailure` naming the file, its version and the path it was decoding on;
+the Viewer returns to Pixi. The app remembers a failed hardware path until it
+exits and names software for that file on later stages. A shared-texture
+worker refuses software at stage, so such a file then plays on Pixi.
 
 ## Calling the producer
 

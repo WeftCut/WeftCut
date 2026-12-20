@@ -791,7 +791,7 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
               nativePositionUs: viewer?.positionUs() ?? null,
               engineStats: viewer?.stats() ?? null,
               decodePaths: viewer?.decodePaths() ?? null,
-              unsupportedReason: viewer?.unsupportedReason() ?? null,
+              endReason: viewer?.endReason() ?? null,
               tickPositionUs: engine.tickPositionUs(),
               playing: engine.isPlaying(),
               positionUs: engine.positionUs(),

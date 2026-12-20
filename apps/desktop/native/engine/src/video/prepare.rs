@@ -142,11 +142,7 @@ impl Renderer<'_> {
         let Some(opening) = job.opening.take() else {
             return Ok(false);
         };
-        let surface = opening
-            .recv()
-            .map_err(|err| err.to_string())
-            .and_then(|result| result)
-            .inspect_err(|_| job.cancel())?;
+        let surface = opening.finish(&clip.source).inspect_err(|_| job.cancel())?;
         if !self.decoder_device.matches(&surface) {
             job.cancel();
             return Err("decoder adapter mismatch".into());

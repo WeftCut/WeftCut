@@ -140,23 +140,23 @@ it('restores Pixi on worker failure and avoids a launch loop', () => {
   viewer.dispose()
 })
 
-it('keeps ready paths across an ordinary end and exposes a refusal reason from end', () => {
+it('keeps ready paths across an ordinary end and exposes an end reason from end', () => {
   const ordinary = stage()
   const paths = { bars: { lane: 'vaapi', device: '/dev/dri/renderD128' } } as const
   ordinary.send({ ready: true, decodePaths: paths })
   ordinary.send({ end: true })
   expect(ordinary.viewer.decodePaths()).toEqual(paths)
-  expect(ordinary.viewer.unsupportedReason()).toBeNull()
+  expect(ordinary.viewer.endReason()).toBeNull()
   ordinary.viewer.dispose()
 
   const refused = stage()
   refused.send({ ready: true, decodePaths: paths })
   refused.send({ end: true, reason: 'planes transport does not carry d3d11va' })
   expect(refused.viewer.decodePaths()).toEqual(paths)
-  expect(refused.viewer.unsupportedReason()).toBe('planes transport does not carry d3d11va')
+  expect(refused.viewer.endReason()).toBe('planes transport does not carry d3d11va')
   refused.viewer.projectChanged()
   refused.viewer.tick(0)
   refused.send({ ready: true, decodePaths: paths })
-  expect(refused.viewer.unsupportedReason()).toBeNull()
+  expect(refused.viewer.endReason()).toBeNull()
   refused.viewer.dispose()
 })

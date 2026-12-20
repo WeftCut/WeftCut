@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { ViewerPicture, ViewerSample, ViewerStats } from '../../shared/nativeViewer'
+import type { DecodePathMemory, SourceFailure } from './decode-path'
 import { resourceAllocation } from '../../shared/resource-policy'
 import { gpuBufferBudget } from '../gpuBufferBudget'
 import { outputTextureBytes, sceneBytes, viewerCredits, type Plan } from './budget'
@@ -8,13 +9,14 @@ import type { VideoSnapshot } from './snapshot'
 import { spawnVideo } from './worker'
 
 type Reply = (Plan & { retained: number[] }) | { type: 'unsupported'; reason: string } | { type: 'parked' | 'ready' }
-type Event = Reply | ViewerPicture | ({ type: 'stats' } & ViewerStats) | { type: 'capacity' | 'retired'; slots: number[]; spare?: boolean }
+type Failed = { type: 'failed' } & SourceFailure
+type Event = Reply | Failed | ViewerPicture | ({ type: 'stats' } & ViewerStats) | { type: 'capacity' | 'retired'; slots: number[]; spare?: boolean }
 type Output = { handles?: Buffer[]; release(): void }
 type Allocate = (tag: string, plan: Plan) => Promise<Output>
 
 /** One command changes the graph at a time. Clock, read and admission
  * events have independent lifetimes from that command. */
-export function residentWorker(binary: string, dlls: string, picture: (tag: string, frame: ViewerPicture) => void, stats: (value: ViewerStats) => void = () => {}) {
+export function residentWorker(binary: string, dlls: string, memory: DecodePathMemory, picture: (tag: string, frame: ViewerPicture) => void, stats: (value: ViewerStats) => void = () => {}) {
   const child = spawnVideo(binary, dlls, ['--viewer'])
   const credits = viewerCredits()
   let scene: { bytes: number; release(): void } | undefined
@@ -24,6 +26,7 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
   let updating = false
   const deferred: number[] = []
   let fault: Error | undefined
+  let failure: Failed | undefined
 
   function fail(error: Error) {
     fault ??= error
@@ -53,12 +56,14 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
   child.stdin.on('error', fail)
   child.stdout.on('error', fail)
   child.stderr.resume()
-  const closed = new Promise<void>(resolve => child.once('close', code => {
+  // `close`, not `exit`: it follows the end of stdout, so a `failed` event the
+  // worker wrote before dying is read before its exit is judged.
+  const closed = new Promise<{ failure?: Failed }>(resolve => child.once('close', code => {
     ended = true
-    if (code !== 0 && !child.killed) console.warn('[native-video] Viewer exited unexpectedly', code)
-    pending?.reject(fault ?? Error('Native Viewer exited'))
+    if (code !== 0 && !child.killed && !failure) console.warn('[native-video] Viewer exited unexpectedly', code)
+    pending?.reject(fault ?? Error(failure?.message ?? 'Native Viewer exited'))
     retire()
-    resolve()
+    resolve(failure ? { failure } : {})
   }))
 
   const consume = viewerMessages(
@@ -89,6 +94,13 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
         case 'retired':
           credits.release(event.slots, event.spare)
           break
+        case 'failed':
+          failure = event
+          memory.failed(failure)
+          console.warn('[native-video] source failed:', { source: failure.path, version: failure.version, decodePath: failure.decodePath, message: failure.message })
+          pending?.reject(Error(failure.message))
+          pending = undefined
+          break
         default:
           if (!pending) throw Error('Unsolicited native response')
           pending.resolve(event)
@@ -111,7 +123,7 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
     } finally { clearTimeout(timer) }
   }
 
-  async function stage(packet: VideoSnapshot, allocate: Allocate, beforeOpen?: (plan: Plan) => Promise<void>, signal?: AbortSignal): Promise<{ type: 'ready' } | { type: 'unsupported'; reason: string }> {
+  async function stage(packet: VideoSnapshot, allocate: Allocate, beforeOpen?: (plan: Plan) => Promise<void>, signal?: AbortSignal): Promise<{ type: 'ready' } | { type: 'unsupported'; reason: string } | { type: 'failed'; message: string }> {
     updating = true
     let nextScene: typeof scene
     let replacement: typeof target
@@ -170,6 +182,7 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
       await closed
       nextScene?.release()
       replacement?.release()
+      if (failure) return { type: 'failed', message: failure.message }
       throw error
     } finally {
       updating = false

@@ -12,7 +12,7 @@ use weftcut_engine::{
     serve::{self, Event, EventSender, Governor, Plan, SessionEvent, SessionReports, Sink},
     video::{
         Backend, FrameData, FrameSource, FrameSourceDesc, FrameSourceFactory, FrameTransport,
-        OpenedFrameSource, Picture, Renderer, SourceFrame, SourceResult,
+        OpenedFrameSource, Picture, Renderer, SourceFailure, SourceFrame, SourceResult,
     },
 };
 use weftcut_playback::Observation;
@@ -157,12 +157,15 @@ struct MemoryFactory {
     block: Option<Arc<Block>>,
     refusal: Option<String>,
     opens: Arc<AtomicUsize>,
+    open_failure: Option<String>,
+    frame_failure: bool,
 }
 
 struct MemorySource {
     planes: Arc<Vec<u8>>,
     block: Option<Arc<Block>>,
     first: Arc<AtomicBool>,
+    frame_failure: bool,
 }
 
 impl FrameSourceFactory for MemoryFactory {
@@ -179,11 +182,15 @@ impl FrameSourceFactory for MemoryFactory {
 
     fn open(&self, _source: &Source) -> SourceResult<OpenedFrameSource> {
         self.opens.fetch_add(1, Ordering::Relaxed);
+        if let Some(message) = &self.open_failure {
+            return Err(message.clone().into());
+        }
         Ok(OpenedFrameSource {
             source: Box::new(MemorySource {
                 planes: self.planes.clone(),
                 block: self.block.clone(),
                 first: Arc::new(AtomicBool::new(true)),
+                frame_failure: self.frame_failure,
             }),
             description: FrameSourceDesc::Planes(self.frame),
         })
@@ -218,6 +225,9 @@ impl FrameSource for MemorySource {
         }
         if cancelled() {
             return Ok(None);
+        }
+        if self.frame_failure {
+            return Err("frame failure".into());
         }
         Ok(Some(SourceFrame {
             pts_us: source_us,
@@ -254,6 +264,8 @@ fn factory_with_refusal(block: Option<Arc<Block>>, refusal: Option<String>) -> A
         block,
         refusal,
         opens: Arc::new(AtomicUsize::new(0)),
+        open_failure: None,
+        frame_failure: false,
     })
 }
 
@@ -304,8 +316,23 @@ struct Running {
     events: EventSender,
     grant_sender: Arc<Mutex<Option<EventSender>>>,
     clock: serve::Clock,
-    join: thread::JoinHandle<std::result::Result<(), String>>,
+    join: thread::JoinHandle<std::result::Result<(), JoinFailure>>,
     log: Arc<Log>,
+}
+
+#[derive(Debug)]
+enum JoinFailure {
+    Source(SourceFailure),
+    Other(String),
+}
+
+impl std::fmt::Display for JoinFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Source(error) => error.fmt(formatter),
+            Self::Other(message) => formatter.write_str(message),
+        }
+    }
 }
 
 fn start(factory: Arc<MemoryFactory>, deny_after: Option<usize>) -> Running {
@@ -348,7 +375,10 @@ fn start_with_policy(
         let mut reports = reports;
         loop_value
             .run(backend, &mut governor, &mut sink, &mut reports)
-            .map_err(|error| error.to_string())
+            .map_err(|error| match error.downcast::<SourceFailure>() {
+                Ok(source) => JoinFailure::Source(*source),
+                Err(other) => JoinFailure::Other(other.to_string()),
+            })
     });
     Running {
         events,
@@ -366,6 +396,47 @@ fn stage(events: &EventSender, scene: &serde_json::Value) {
             workers: 2,
         })))
         .unwrap();
+}
+
+fn failure_project() -> serde_json::Value {
+    let mut scene = project();
+    scene["media_pool"]["bars"]["version"] = "revision-one".into();
+    scene
+}
+
+fn assert_source_failure(error: JoinFailure, message: &str) {
+    let JoinFailure::Source(failure) = error else {
+        panic!("expected typed source failure")
+    };
+    assert_eq!(failure.path, PathBuf::from("bars"));
+    assert_eq!(failure.version.as_deref(), Some("revision-one"));
+    assert_eq!(failure.decode_path, DecodePath::Software);
+    assert_eq!(failure.message, message);
+}
+
+#[test]
+fn a_factory_open_failure_reaches_the_loop_caller_with_source_identity() {
+    let mut source_factory = factory(None);
+    Arc::get_mut(&mut source_factory).unwrap().open_failure = Some("open failure".into());
+    let running = start(source_factory, None);
+    stage(&running.events, &failure_project());
+    let error = running.join.join().unwrap().unwrap_err();
+    assert_source_failure(error, "open failure");
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_later_frame_failure_reaches_the_loop_caller_with_source_identity() {
+    let mut source_factory = factory(None);
+    Arc::get_mut(&mut source_factory).unwrap().frame_failure = true;
+    let running = start(source_factory, None);
+    stage(&running.events, &failure_project());
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    observe(&running.events, &running.clock, 1, 0, false);
+    let error = running.join.join().unwrap().unwrap_err();
+    assert_source_failure(error, "frame failure");
 }
 
 #[test]
@@ -1226,4 +1297,5 @@ fn faults_are_ignored_while_parked_and_end_a_serving_session() {
         .unwrap();
     let error = running.join.join().unwrap().unwrap_err();
     assert_eq!(error.to_string(), "serving fault");
+    assert!(matches!(error, JoinFailure::Other(_)));
 }

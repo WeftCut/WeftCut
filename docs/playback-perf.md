@@ -74,8 +74,8 @@ The hardware lane is `d3d11va` on Windows, `videotoolbox` on macOS, and on
 Linux `nvdec` when an NVIDIA device exists, else `vaapi`. Main keeps `software`
 beside a forced lane, so forcing `software` resolves before any probe or
 `decode_capability.json` write. The engine worker uses the path main names for
-each staged source. The report reads that path and any `unsupported` reason
-from the Viewer's dev stats.
+each staged source. The report reads that path, and the reason the Viewer gave
+if it stopped, from the Viewer probe.
 
 Every layer is verified through `activeClipProbe` before and after the window
 (`sourceKind`, `hwLane`, `builtFromKey` carrying `:original:`); drift is
