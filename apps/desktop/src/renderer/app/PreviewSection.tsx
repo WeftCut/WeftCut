@@ -154,7 +154,6 @@ export function PreviewSection({
           </button>
           <button
             type="button"
-            className="transport-play"
             onClick={onTogglePlay}
             title={playHint}
             aria-label={playHint}
