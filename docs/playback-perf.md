@@ -9,10 +9,10 @@ the two can be compared on one machine. Script:
 `apps/desktop/e2e/scripts/playback-perf.mjs`. Results and lessons so far:
 [playback-perf findings](notes/playback-perf-findings-2026-07.md).
 
-It is an instrument, not a gate: exit `0` when the matrix completed, `2` when
-the run could not be *measured* (no build, no hook, no fixture) — never
-non-zero because playback was slow. GPU numbers off a headless runner are
-meaningless, so it never runs in CI.
+Exit `0` means at least one cell was measured, even if it stuttered. Exit `2`
+means none could be measured (for example, a missing build, hook, fixture or
+ffprobe, or every leg failing its gate). Completed cells stay in the partial
+report. GPU numbers off a headless runner are meaningless, so it never runs in CI.
 
 ## Running it
 
@@ -40,7 +40,7 @@ The bench drives the built bundle in `out/`, not the dev server: rebuild
 | `--max-tracks N` | 8 | sweeps 1..N, stops after 2 consecutive non-smooth cells |
 | `--tracks 1,3,5` | — | explicit list; disables the early stop |
 | `--window-s` / `--warmup-s` | 20 / 5 | measured window and warm-up |
-| `--replay-after-warmup` | off | pause, seek to 2 s, replay; counters reset only after every ring brackets the playhead for four 250 ms polls (30 s miss = invalid). Use for heavy spill cells |
+| `--replay-after-warmup` | off | pause, seek to 2 s, replay; counters reset only after every ring brackets the playhead for four 250 ms polls (30 s miss = invalid). Use for heavy spill cells. A sweep including `engine` is refused before launch because the Viewer removes the Pixi rings |
 | `--playback-resolution` | `full` | diagnostic only, never a comparison axis |
 | `--trace` / `--ui-probe` | off | Chromium trace (read with `trace-gaps.mjs`) / input-latency probe; perturb the cell, diagnostic only |
 | `--quiet-cpu N` | 20 | the quiet gate's CPU ceiling; a cell run with another value is not a comparison row |
@@ -74,39 +74,56 @@ beside a forced lane, so forcing `software` resolves before any probe or
 Windows and with `WEFTCUT_VIDEO_DECODER` (default software) elsewhere; the
 report records it.
 
-Every layer is verified through `activeClipProbe` before and after the window
-(`sourceKind`, `hwLane`, `builtFromKey` carrying `:original:`); drift is
-reported, never published under the requested label. A hardware lane the
-machine does not resolve makes the cell `unavailable`. Hardware cells past the
-admission budget are legitimately mixed (`routePure: false`, e.g. 4K × 4–5
-tracks = 3 GPU + formal software spills). An engine cell whose Viewer handed
-the picture back to Pixi inside the window is invalid: it measured both.
+For Pixi, `activeClipProbe` gives each layer's live `sourceKind`, hardware
+plan (`hwLane`) and source key (`builtFromKey` carrying `:original:`). A plan
+can survive a switch to software. A mixed hardware cell needs at least one
+live hardware layer. Each software layer must already have the requested
+hardware plan, a positive `hwFallbackCount` and a diagnostic containing
+`hw-budget-exceeded` at the initial probe. The report lists those layers in
+`admissionSpills` and sets `routePure` to false. An unresolved hardware lane
+or a cell entirely on admission spills is `unavailable`.
+
+Each sample and the closing probe check the initial lane, plan, source key
+and fallback count. A changed count catches a fallback followed by recovery
+between samples. Drift or a vanished clip makes the cell `invalid`, with
+`routeDrift` in the report and the reason in the sweep table. An engine
+cell whose Viewer hands the picture back to Pixi is also invalid.
 
 **Pinned conditions.** `playback_resolution: full`; `prefer_proxies` false via
 the test hook (the raw IPC command does not reach the renderer store); a
 per-media override forces Original; both are read back into the cell.
 
 **Quiet gate.** Before measuring, total Electron CPU must stay under 20 % *and*
-the derivative-job pill must be absent for four consecutive polls; low CPU
+the derivative-job pill must be absent for four consecutive polls. A failed
+or incomplete CPU read breaks the streak (`quietGate.cpuFailedPolls`). Low CPU
 alone passes in the gaps between ffmpeg jobs. A 300 s miss makes the cell
 `InvalidRun`. Playback starts 2 s into the 60 s fixture; the window opens only
 once `positionUs` is observed advancing, and counters reset after warm-up.
 
 ## What it measures
 
-- **What was shown** (`e2e/scripts/playback-perf-measure.mjs`): once per
-  animation frame the page records the position the last playback tick asked
-  for and, per clip, the source time of the picture on screen
-  (`__weftcutTest.visibleSourceTimeUs`: Pixi's bound frame, or the Viewer's
-  position). A picture changes only inside a tick, so the pair is what the
-  tick asked for and what it got. Each composition frame is then `shown` (a
-  tick asking for it had every clip at the expected source frame; `lateness`
-  is the time from the first tick that asked to the one that showed it),
-  `stale` (ticks asked, none showed it, and a later frame was asked for) or
-  `skipped` (no tick asked for it: the page's thread ran none while the clock
-  was on it). `missed` = stale + skipped. `distinct pictures/s` counts the
+- **What was shown** (`e2e/scripts/playback-perf-measure.mjs`). One animation
+  callback reads the last tick's position and every clip's bound PTS
+  (`activeClipProbe` for Pixi). For the engine, `visibleSourceTimeUs` still
+  supplies the Viewer's composition position for every clip. This cannot
+  establish which source pictures the engine decoded.
+  For these source-zero, 1× clips, composition frame *n* expects source frame
+  `floor(n × source fps / composition fps)`. Round each PTS to the nearest
+  source index to absorb microsecond rounding. A frame is `shown` only if
+  every layer matches that index in the same sample. `lateness` runs from
+  the first request to the first match. A request with no match before the
+  playhead moves on is `stale`. A frame between requests with no sample is
+  `skipped`. The unresolved last request is `pending` and excluded from all
+  frame-share denominators. `missed` = stale + skipped. `distinct pictures/s` counts the
   different source frames seen per clip. Engine cells leave the Pixi-only
   columns (drops, presented fps, stages, frame fate) empty.
+
+  Pixi's `FrameRing` may clamp to its first available picture when its PTS
+  lies up to `CLAMP_TO_FIRST_GAP_US` after the target, for example with an
+  edit-list offset. A later source index leaves the request unmatched.
+  It counts as missed once the playhead moves on without a match, because
+  the requested picture never appeared. A faster source follows the same
+  grid rule (60 fps at 30 fps expects frame `2n`).
 - **Engine output** (engine cells): the engine session's own counters, as
   their change over the window. A frame's window is the stretch of the clock
   that selects it. `published`: pictures finished before the clock left their
@@ -148,9 +165,12 @@ once `positionUs` is observed advancing, and counters reset after warm-up.
   baseline is `presented fps ÷ comp fps` (~50 % at 30 fps on 60 Hz).
 - **Conversion backlog** (WebCodecs): outputs awaiting `createImageBitmap`, each
   pinning a hardware decode-pool slot.
-- **Hardware read completion** (the `barrier` columns): the slot fence's
-  renderer-thread cost p50/p95/max, sample count, thread-seconds per
-  wall-second, and its health: deferred wait p50, queue peak, `fence forced
+- **Hardware read completion** (the `barrier` columns). The page exposes a
+  rolling p50/p95/max and bounded sample count per clip. The sweep prints
+  the median p50, p95 and count across clips and the largest maximum. Total
+  barrier thread-seconds per wall-second are **not measured**
+  (`barrierWallShare: null`). The page exposes no cumulative barrier duration.
+  Fence health includes deferred wait p50, queue peak, `fence forced
   waits` and spin cost (both structurally zero for the signal-only fence).
   A hardware clip whose frames fell back to the one-pixel proof
   (`proofFallbacks`) invalidates the cell: it measured a read completion the
@@ -165,9 +185,32 @@ once `positionUs` is observed advancing, and counters reset after warm-up.
 
 ## Verdict
 
+Only a valid window gets a smoothness verdict. The page timestamps the
+opening, samples and close on the same monotonic clock. Let *F* be one
+composition frame (`1000 / comp fps` ms) and *P* the median interval between
+samples. A window is `invalid` if any of the following holds.
+
+- No frame completed as shown, stale or skipped.
+- The first or last sample is more than `F + P` from its window edge.
+  An edge can fall anywhere in a callback interval, even when a busy page
+  takes several frames between callbacks. Allow that full interval plus
+  one composition frame. A larger gap leaves more than a frame unobserved
+  beyond the expected callback.
+- The live transport failed to advance or fell short of elapsed wall time by
+  more than *F*. Each endpoint rounds to the nearest frame, so the two
+  half-frame errors can add to one frame. This assumes the transport's audio
+  clock and `performance.now()` agree within a frame over the window. A very
+  long window can fail this check on clock drift alone.
+- The sampled playhead failed to advance or fell short of the first-to-last
+  sample interval by more than `F + min(F, P)`. The last completed tick can
+  lag its callback by the sampling phase in addition to frame rounding.
+  Cap that phase allowance at one frame so a sparse sampler cannot excuse
+  a stalled playhead.
+  Gaps inside an advancing window still count as skips.
+
 | failure mode | smooth requires |
 |---|---|
-| picture not shown | missed frames ≤ 1 % of the frames the playhead named |
+| picture not shown | missed frames ≤ 1 % of completed frames (shown + stale + skipped) |
 | decode starvation | dropped frames ≤ 1 % of comp frames |
 | paint collapse | presented fps ≥ 90 % of the leg's 1-track baseline |
 | judder | `tickInterval` p99 ≤ one comp-frame budget |
