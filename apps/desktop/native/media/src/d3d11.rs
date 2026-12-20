@@ -9,6 +9,7 @@ use ffmpeg_next::util::frame::video::Video as VideoFrame;
 use std::os::raw::c_void;
 use std::ptr;
 
+use crate::gop::{index_entries, index_rules_out_key};
 use crate::media_time::{source_us_to_ticks_floor, ticks_to_source_us, ticks_to_us, FrameClock};
 use crate::seek_retry::SeekRetry;
 
@@ -325,6 +326,20 @@ impl VideoStream {
             time_base,
             start_ticks,
             start_pts_us,
+        })
+    }
+
+    /// Whether the container's index rules out a key packet after
+    /// `frontier_us` and at or before `target_us`
+    /// ([`index_rules_out_key`]). False when it cannot say.
+    pub fn no_key_ahead(&mut self, frontier_us: i64, target_us: i64) -> bool {
+        let target_ticks = source_us_to_ticks_floor(target_us, self.time_base, self.start_pts_us);
+        // SAFETY: the format context is open and owns the stream at this index.
+        let entries =
+            unsafe { index_entries(self.ictx.as_mut_ptr(), self.stream_index, target_ticks) };
+        let source_us = |ticks| ticks_to_source_us(ticks, self.time_base, self.start_ticks);
+        entries.is_some_and(|(key, last)| {
+            index_rules_out_key(frontier_us, target_us, source_us(key), source_us(last))
         })
     }
 

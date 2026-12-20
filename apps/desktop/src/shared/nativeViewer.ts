@@ -10,7 +10,17 @@ export interface ViewerPicture {
   epoch: number
   ticket: number
   positionUs: number
+  slot?: number
   rgba?: { width: number; height: number; pixels: Uint8Array<ArrayBuffer> }
+}
+
+export interface ViewerTextureTag {
+  type: 'nativeVideo:picture'
+  key: string
+  revision: number
+  epoch: number
+  positionUs: number
+  ticket: number
 }
 
 export interface ViewerStats {

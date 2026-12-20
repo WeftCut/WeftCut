@@ -9,7 +9,7 @@ import { spawnVideo } from './worker'
 
 type Reply = (Plan & { retained: number[] }) | { type: 'unsupported' | 'parked' | 'ready' }
 type Event = Reply | ViewerPicture | ({ type: 'stats' } & ViewerStats) | { type: 'capacity' | 'retired'; slots: number[]; spare?: boolean }
-type Output = { handle?: Buffer; release(): void }
+type Output = { handles?: Buffer[]; release(): void }
 type Allocate = (tag: string, plan: Plan) => Promise<Output>
 
 /** One command changes the graph at a time. Clock, read and admission
@@ -22,7 +22,7 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
   let pending: { resolve(reply: Reply): void; reject(error: Error): void } | undefined
   let ended = false
   let updating = false
-  let deferred: number | undefined
+  const deferred: number[] = []
   let fault: Error | undefined
 
   function fail(error: Error) {
@@ -36,7 +36,7 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
   }
 
   function release(ticket: number) {
-    if (updating) deferred = ticket
+    if (updating) deferred.push(ticket)
     else send({ cmd: 'release', ticket })
   }
 
@@ -46,7 +46,7 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
     scene = undefined
     target?.release()
     target = undefined
-    deferred = undefined
+    deferred.length = 0
   }
 
   child.once('error', fail)
@@ -139,11 +139,14 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
         let output: Output
         try { output = await allocate(tag, plan) }
         catch (error) { gpuBufferBudget.release(lease); throw error }
-        replacement = { tag, width, height, copy: !output.handle, release() {
+        replacement = { tag, width, height, copy: !output.handles, release() {
           gpuBufferBudget.release(lease)
           output.release()
         } }
-        if (output.handle) viewer = { pid: process.pid, handle: output.handle.readBigUInt64LE().toString() }
+        if (output.handles) viewer = {
+          pid: process.pid,
+          handles: output.handles.map(handle => handle.readBigUInt64LE().toString()),
+        }
       }
       signal?.throwIfAborted()
       if ((await request({ cmd: 'grant', workers, viewer })).type !== 'ready')
@@ -167,7 +170,7 @@ export function residentWorker(binary: string, dlls: string, picture: (tag: stri
       throw error
     } finally {
       updating = false
-      if (deferred !== undefined) { release(deferred); deferred = undefined }
+      for (const ticket of deferred.splice(0)) release(ticket)
     }
   }
 

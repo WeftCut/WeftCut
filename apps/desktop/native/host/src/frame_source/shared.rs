@@ -158,13 +158,19 @@ impl Cursor {
             self.recent_keys.push_back(pts);
         }
     }
-    fn seek(&self, selected: i64, next: Option<i64>, target: i64) -> bool {
+    /// `vetoed`: the container's index rules out a key packet between the
+    /// decoded frontier and the target, so a seek would land at or behind the
+    /// frontier.
+    fn seek(&self, selected: i64, next: Option<i64>, target: i64, vetoed: bool) -> bool {
         if target < selected {
             return true;
         }
         let Some(frontier) = next else {
             return false;
         };
+        if vetoed {
+            return false;
+        }
         let gap = target.saturating_sub(frontier);
         gap > resync_threshold_us(self.interval)
             || (gap > MIN_RESYNC_US
@@ -196,10 +202,9 @@ impl SharedFrameSource {
         // After an interrupted walk the held surface and frontier may have
         // advanced independently. Only a complete selection restores the cursor.
         let previous = self.pts.take();
-        let reset = previous.is_none_or(|pts| {
-            self.cursor
-                .seek(pts, self.next.as_ref().map(|f| f.pts_us), us)
-        });
+        let frontier = self.next.as_ref().map(|frame| frame.pts_us);
+        let vetoed = frontier.is_some_and(|pts| self.stream.no_key_ahead(pts, us));
+        let reset = previous.is_none_or(|pts| self.cursor.seek(pts, frontier, us, vetoed));
         if reset {
             self.cursor.reset();
             self.next = None;
@@ -256,18 +261,29 @@ mod tests {
     #[test]
     fn seek_cost_depends_on_the_source_and_decode_frontier() {
         let mut cursor = Cursor::new();
-        assert!(cursor.seek(20, Some(40), 19));
-        assert!(!cursor.seek(20, Some(40), 25));
-        assert!(!cursor.seek(20, None, 2_000_000));
-        assert!(!cursor.seek(20, Some(40), 800_000));
+        assert!(cursor.seek(20, Some(40), 19, false));
+        assert!(!cursor.seek(20, Some(40), 25, false));
+        assert!(!cursor.seek(20, None, 2_000_000, false));
+        assert!(!cursor.seek(20, Some(40), 800_000, false));
         cursor.key(700_000);
         cursor.reset();
-        assert!(cursor.seek(20, Some(40), 800_000));
-        assert!(!cursor.seek(20, Some(40), 600_000));
+        assert!(cursor.seek(20, Some(40), 800_000, false));
+        assert!(!cursor.seek(20, Some(40), 600_000, false));
         cursor.key(9_000_000);
-        assert!(cursor.seek(20, Some(40), 1_100_000 + 9_000_000));
-        assert!(cursor.seek(9_000_000, Some(9_000_040), 10_100_000));
+        assert!(cursor.seek(20, Some(40), 1_100_000 + 9_000_000, false));
+        assert!(cursor.seek(9_000_000, Some(9_000_040), 10_100_000, false));
         cursor.key(12_000_000);
-        assert!(!cursor.seek(12_000_000, Some(12_000_040), 13_100_000));
+        assert!(!cursor.seek(12_000_000, Some(12_000_040), 13_100_000, false));
+    }
+
+    #[test]
+    fn an_index_veto_walks_a_gap_the_estimate_would_seek() {
+        let cursor = Cursor::new();
+        let frontier = 20;
+        let far = frontier + 10_000_000;
+        assert!(cursor.seek(frontier, Some(frontier), far, false));
+        assert!(!cursor.seek(frontier, Some(frontier), far, true));
+        // A veto is about forward jumps: a backward target still seeks.
+        assert!(cursor.seek(frontier, Some(frontier + 40), 0, true));
     }
 }

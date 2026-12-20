@@ -24,6 +24,8 @@ enum Record {
     Capacity(Vec<usize>, bool, bool),
     Retired(Vec<usize>, bool),
     Picture(u64, u64, i64),
+    Output(u64, usize),
+    Window(i64, i64),
     Report(SessionEvent),
 }
 
@@ -103,16 +105,33 @@ impl Governor for TestGovernor {
     }
 }
 
-struct TestSink(Arc<Log>);
+struct TestSink {
+    log: Arc<Log>,
+    outputs: usize,
+    clock: serve::Clock,
+}
 
 impl Sink for TestSink {
     fn opened(&mut self, _renderer: &Renderer<'_>) -> serve::Result<()> {
         Ok(())
     }
 
-    fn picture(&mut self, picture: &Picture<'_>, epoch: u64, ticket: u64) -> serve::Result<()> {
-        self.0
+    fn outputs(&self) -> usize {
+        self.outputs
+    }
+
+    fn picture(
+        &mut self,
+        picture: &Picture<'_>,
+        epoch: u64,
+        ticket: u64,
+        output: usize,
+    ) -> serve::Result<()> {
+        self.log
             .push(Record::Picture(epoch, ticket, picture.position_us));
+        self.log
+            .push(Record::Window(picture.position_us, self.clock.now()));
+        self.log.push(Record::Output(ticket, output));
         Ok(())
     }
 }
@@ -263,8 +282,25 @@ struct Running {
 }
 
 fn start(factory: Arc<MemoryFactory>, deny_after: Option<usize>) -> Running {
+    start_with_outputs(factory, deny_after, 1)
+}
+
+fn start_with_outputs(
+    factory: Arc<MemoryFactory>,
+    deny_after: Option<usize>,
+    outputs: usize,
+) -> Running {
+    start_with_policy(factory, deny_after, outputs, serve::Policy::default())
+}
+
+fn start_with_policy(
+    factory: Arc<MemoryFactory>,
+    deny_after: Option<usize>,
+    outputs: usize,
+    policy: serve::Policy,
+) -> Running {
     let log = Arc::new(Log::default());
-    let (events, clock, mut loop_value) = serve::new().unwrap();
+    let (events, clock, mut loop_value) = serve::new(policy).unwrap();
     let grant_sender = Arc::new(Mutex::new(Some(events.clone())));
     let governor = TestGovernor {
         log: log.clone(),
@@ -272,7 +308,11 @@ fn start(factory: Arc<MemoryFactory>, deny_after: Option<usize>) -> Running {
         deny_after,
         foreground_calls: 0,
     };
-    let sink = TestSink(log.clone());
+    let sink = TestSink {
+        log: log.clone(),
+        outputs,
+        clock,
+    };
     let reports = TestReports(log.clone());
     let backend = Backend::new(factory, false);
     let join = thread::spawn(move || {
@@ -334,6 +374,247 @@ fn picture_records(log: &Log) -> Vec<(u64, u64, i64)> {
             _ => None,
         })
         .collect()
+}
+
+/// Gives each picture back as it is handed out, until `done` holds.
+fn release_until(running: &Running, done: impl Fn(&[Record]) -> bool) {
+    let released = std::cell::Cell::new(0);
+    running.log.wait_for(|records| {
+        let tickets = records.iter().filter_map(|record| match record {
+            Record::Picture(_, ticket, _) => Some(*ticket),
+            _ => None,
+        });
+        for ticket in tickets.skip(released.get()) {
+            running.events.send(Event::Release(ticket)).unwrap();
+            released.set(released.get() + 1);
+        }
+        done(records)
+    });
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_lead_of_many_frames_hands_out_pictures_that_far_ahead() {
+    const LEAD: i64 = 500_000;
+    let running = start_with_outputs(factory(None), None, 3);
+    stage(&running.events, &project());
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    let observed = running.clock.now();
+    observe_with_lead(&running.events, &running.clock, 1, 0, true, LEAD);
+    // The clock reads at most `at - observed` when a picture is handed out.
+    // Only a lead of several frames puts a picture this far ahead of it.
+    release_until(&running, |records| {
+        records.iter().any(|record| {
+            matches!(record, Record::Window(position, at) if *position > *at - observed + LEAD / 4)
+        })
+    });
+    park(running);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_longer_expiry_keeps_an_older_observation_producing() {
+    let age = serve::Policy::default().observation_expiry_us + 100_000;
+    let policy = serve::Policy {
+        observation_expiry_us: age * 100,
+        ..serve::Policy::default()
+    };
+    let running = start_with_policy(factory(None), None, 1, policy);
+    stage(&running.events, &project());
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    while running.clock.now() <= age {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    running
+        .events
+        .send(Event::Observation {
+            sample: Observation {
+                epoch: 1,
+                observed_us: running.clock.now() - age,
+                audible_us: 0,
+                playing: true,
+            },
+            lead: 0,
+        })
+        .unwrap();
+    // The last frame's window never closes, so a loop that still trusts the
+    // observation hands out a picture however slow the adapter is.
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .any(|record| matches!(record, Record::Picture(1, _, _)))
+    });
+    park(running);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_zero_cut_look_ahead_asks_for_no_spare_before_the_cut() {
+    const CUT: i64 = 800_000;
+    // One observation has to last past the cut.
+    let policy = serve::Policy {
+        cut_lookahead_us: 0,
+        observation_expiry_us: 60_000_000,
+    };
+    let running = start_with_policy(factory(None), None, 1, policy);
+    stage(&running.events, &future_cut(CUT as u64));
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    observe(&running.events, &running.clock, 1, 0, true);
+    release_until(&running, |records| {
+        records
+            .iter()
+            .any(|record| matches!(record, Record::Picture(1, _, position) if *position >= CUT))
+    });
+    assert!(!running
+        .log
+        .snapshot()
+        .iter()
+        .any(|record| matches!(record, Record::Capacity(_, true, _))));
+    park(running);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_decoder_whose_next_clip_is_beyond_the_look_ahead_is_retired() {
+    const NEXT: i64 = 500_000;
+    let policy = serve::Policy {
+        cut_lookahead_us: 100_000,
+        ..serve::Policy::default()
+    };
+    let running = start_with_policy(factory(None), None, 1, policy);
+    // The first clip ends early; the second reuses its decoder slot after a gap.
+    let mut scene = future_cut(NEXT as u64);
+    let first = &mut scene["compositions"]["timeline"]["tracks"][0]["layers"][0];
+    first["t_end_us"] = 300_000.into();
+    first["params"]["src_out_us"] = 300_000.into();
+    stage(&running.events, &scene);
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    // In the gap, further from the second clip than the look-ahead.
+    observe(&running.events, &running.clock, 1, NEXT - 150_000, false);
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .any(|record| matches!(record, Record::Picture(1, _, _)))
+    });
+    let slot = weftcut_video::Snapshot::new(&description(&scene))
+        .unwrap()
+        .clips()[1]
+        .slot;
+    let records = running.log.snapshot();
+    assert!(
+        records.contains(&Record::Retired(vec![slot], false)),
+        "{records:?}"
+    );
+    park(running);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn output_leases_are_assigned_released_and_reused_by_ticket() {
+    let running = start_with_outputs(factory(None), None, 2);
+    stage(&running.events, &project());
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    observe_with_lead(&running.events, &running.clock, 1, 0, true, 50_000);
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .filter(|record| matches!(record, Record::Picture(1, _, _)))
+            .count()
+            >= 2
+            && records
+                .iter()
+                .filter(|record| matches!(record, Record::Output(_, _)))
+                .count()
+                >= 2
+    });
+    let pictures = picture_records(&running.log);
+    let outputs: Vec<_> = running
+        .log
+        .snapshot()
+        .into_iter()
+        .filter_map(|record| match record {
+            Record::Output(ticket, output) if pictures.iter().any(|p| p.1 == ticket) => {
+                Some((ticket, output))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_ne!(outputs[0].1, outputs[1].1);
+    running.events.send(Event::Release(u64::MAX)).unwrap();
+    running.events.send(Event::Release(pictures[0].1)).unwrap();
+    running.log.wait_for(|records| {
+        records
+            .iter()
+            .filter(|record| matches!(record, Record::Picture(1, _, _)))
+            .count()
+            >= 3
+            && records
+                .iter()
+                .filter(|record| matches!(record, Record::Output(_, _)))
+                .count()
+                >= 3
+    });
+    let pictures = picture_records(&running.log);
+    let reused = running
+        .log
+        .snapshot()
+        .into_iter()
+        .find_map(|record| match record {
+            Record::Output(ticket, output) if ticket == pictures[2].1 => Some(output),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(reused, outputs[0].1);
+    running.events.send(Event::Release(pictures[1].1)).unwrap();
+    running.events.send(Event::Release(pictures[2].1)).unwrap();
+    park(running);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn a_freed_output_rests_while_the_others_are_used() {
+    let running = start_with_outputs(factory(None), None, 3);
+    stage(&running.events, &project());
+    running
+        .log
+        .wait_for(|records| records.contains(&Record::Report(SessionEvent::Ready)));
+    observe_with_lead(&running.events, &running.clock, 1, 0, true, 0);
+    let mut used = Vec::new();
+    while used.len() < 3 {
+        let seen = used.len();
+        running.log.wait_for(|records| {
+            records
+                .iter()
+                .filter(|record| matches!(record, Record::Output(_, _)))
+                .count()
+                > seen
+        });
+        let (ticket, output) = running
+            .log
+            .snapshot()
+            .into_iter()
+            .filter_map(|record| match record {
+                Record::Output(ticket, output) => Some((ticket, output)),
+                _ => None,
+            })
+            .nth(seen)
+            .unwrap();
+        used.push(output);
+        running.events.send(Event::Release(ticket)).unwrap();
+    }
+    used.sort_unstable();
+    assert_eq!(used, [0, 1, 2]);
+    park(running);
 }
 
 #[test]

@@ -1,16 +1,17 @@
-import { ipcMain, type WebContents, type WebFrameMain } from 'electron'
+import { ipcMain, sharedTexture, type WebContents, type WebFrameMain } from 'electron'
 import { documentOwner } from '../frameCarrier/documentOwner'
-import { importAndSend } from '../frameCarrier/sharedTextureImport'
+import { sendSharedPicture, trackSharedOutput, type SlotTexture } from '../frameCarrier/sharedTextureImport'
 import { onPreviewDecoderRetired, previewGpuBudget } from '../previewGpuBudget'
 import { reserveResources } from '../resources'
 import { MIB } from '../../shared/performance-settings'
 import { gpuBufferBudget } from '../gpuBufferBudget'
+import { NATIVE_VIEWER_OUTPUTS } from '../../shared/tuning'
 import type { MotifNativeGpu } from '../motif/native'
 import type { Plan } from './budget'
 import type { InspectionDeps } from './inspection'
 import { sameVideo, videoSnapshot } from './snapshot'
 import { residentWorker } from './resident'
-import type { ViewerSample, ViewerStats } from '../../shared/nativeViewer'
+import type { ViewerSample, ViewerStats, ViewerTextureTag } from '../../shared/nativeViewer'
 
 type ViewerDeps = Pick<InspectionDeps, 'actor' | 'probe'> & {
   binary: string
@@ -19,7 +20,13 @@ type ViewerDeps = Pick<InspectionDeps, 'actor' | 'probe'> & {
   gpu: MotifNativeGpu | null | undefined
 }
 
-async function viewerOutput(gpu: ViewerDeps['gpu'], frame: WebFrameMain, key: string, { width, height }: Plan) {
+interface ViewerOutput {
+  handles?: Buffer[]
+  send?(frame: WebFrameMain, slot: number, tag: unknown, onAllReleased: () => void): Promise<void>
+  release(): void
+}
+
+async function viewerOutput(gpu: ViewerDeps['gpu'], { width, height }: Plan): Promise<ViewerOutput> {
   if (!gpu) {
     // Padded readback and packed copies in the worker, main and preload.
     const pitch = Math.ceil(width * 4 / 256) * 256
@@ -30,35 +37,48 @@ async function viewerOutput(gpu: ViewerDeps['gpu'], frame: WebFrameMain, key: st
       return { release() { release(); gpuBufferBudget.release(staging) } }
     } catch (error) { gpuBufferBudget.release(staging); throw error }
   }
-  const lease = gpuBufferBudget.reserve('preview', width * height * 4)
-  if (!lease) throw Error('No room for native Viewer output')
-  let pool: ReturnType<typeof gpu.openPool> | undefined
-  // The worker and Chromium each own a reference. Either can retire first.
-  let references = 1
-  const release = () => {
-    if (--references) return
-    try { pool?.close() }
-    catch (error) { console.warn('[native-video] Texture cleanup failed', error) }
-    finally { gpuBufferBudget.release(lease) }
-  }
+  const leases: ReturnType<typeof gpuBufferBudget.reserve>[] = []
+  const pools: ReturnType<typeof gpu.openPool>[] = []
+  const lifetime = trackSharedOutput(() => {
+    try {
+      for (const pool of pools) {
+        try { pool.close() }
+        catch (error) { console.warn('[native-video] Texture cleanup failed', error) }
+      }
+    } finally {
+      for (const lease of leases) gpuBufferBudget.release(lease)
+    }
+  })
   try {
-    pool = gpu.openPool({ use: 'copy', width, height, format: 'rgba' })
-    const handle = pool.handle()
-    references++
-    const imported = await importAndSend(frame, { width, height, handle, format: 'rgba' }, { key, slot: 0 }, release)
+    const handles: Buffer[] = []
+    for (let slot = 0; slot < NATIVE_VIEWER_OUTPUTS; slot++) {
+      const lease = gpuBufferBudget.reserve('preview', width * height * 4)
+      if (!lease) throw Error('No room for native Viewer output')
+      leases.push(lease)
+      const pool = gpu.openPool({ use: 'copy', width, height, format: 'rgba' })
+      pools.push(pool)
+      handles.push(pool.handle())
+    }
     return {
-      handle,
+      handles,
+      send(frame: WebFrameMain, slot: number, tag: unknown, onAllReleased: () => void) {
+        const allReleased = lifetime.retain(onAllReleased)
+        const texture: SlotTexture = { width, height, handle: handles[slot]!, format: 'rgba' }
+        return sendSharedPicture(
+          options => sharedTexture.importSharedTexture(options),
+          (options, ...args) => sharedTexture.sendSharedTexture(options, ...args),
+          frame,
+          texture,
+          tag,
+          allReleased,
+        )
+      },
       release() {
-        try {
-          if (!frame.isDestroyed() && !frame.detached) frame.send('nativeVideo:drop', key)
-        } catch { /* The document has gone. */ }
-        try { imported.release() }
-        catch (error) { console.warn('[native-video] Import release failed', error) }
-        finally { release() }
+        lifetime.releaseWorker()
       },
     }
   } catch (error) {
-    release()
+    lifetime.releaseWorker()
     throw error
   }
 }
@@ -69,13 +89,14 @@ interface View {
   abort: AbortController
   revision: number
   ready: boolean
-  ticket?: number
+  tickets: Set<number>
   host?: ReturnType<typeof residentWorker>
 }
 
 export function installViewer({ actor, probe, binary, dlls, editor, gpu }: ViewerDeps) {
   let active: View | undefined
   let worker: ReturnType<typeof residentWorker> | undefined
+  const outputs = new Map<string, ViewerOutput>()
   let idle = Promise.resolve()
   let disposed = false
 
@@ -87,8 +108,24 @@ export function installViewer({ actor, probe, binary, dlls, editor, gpu }: Viewe
     const host = residentWorker(binary, dlls, (tag, picture) => {
       const view = active
       if (!view?.ready) { host.release(picture.ticket); return }
-      view.ticket = picture.ticket
-      post(view, 'nativeVideo:picture', tag, view.revision, picture)
+      if (!picture.rgba) {
+        const output = outputs.get(tag)
+        if (!output?.send) { host.close(); return }
+        const pictureTag: ViewerTextureTag = {
+          type: 'nativeVideo:picture',
+          key: view.key,
+          revision: view.revision,
+          epoch: picture.epoch,
+          positionUs: picture.positionUs,
+          ticket: picture.ticket,
+        }
+        void output.send(view.frame, picture.slot!, pictureTag, () => host.release(picture.ticket)).catch(error => {
+          console.warn('[native-video] Shared picture send failed', error)
+        })
+        return
+      }
+      view.tickets.add(picture.ticket)
+      post(view, 'nativeVideo:picture', view.revision, picture)
     }, (stats: ViewerStats) => {
       const view = active
       if (view?.ready) post(view, 'nativeVideo:stats', stats)
@@ -148,7 +185,17 @@ export function installViewer({ actor, probe, binary, dlls, editor, gpu }: Viewe
       const host = worker ??= start()
       view.host = host
       const staged = await host.stage(packet,
-        (tag, plan) => viewerOutput(gpu, view.frame, tag, plan),
+        async (tag, plan) => {
+          const output = await viewerOutput(gpu, plan)
+          outputs.set(tag, output)
+          return {
+            ...output,
+            release() {
+              if (outputs.get(tag) === output) outputs.delete(tag)
+              output.release()
+            },
+          }
+        },
         plan => handoff(view, plan), view.abort.signal)
       if (!current()) return
       if (!staged) { stop(); return }
@@ -172,7 +219,7 @@ export function installViewer({ actor, probe, binary, dlls, editor, gpu }: Viewe
     }
     stop()
     const abort = new AbortController()
-    const view: View = { frame, key, abort, revision: 0, ready: false }
+    const view: View = { frame, key, abort, revision: 0, ready: false, tickets: new Set() }
     active = view
     const unsubscribe = actor.subscribe(({ replaced, new_snapshot }) => {
       const changed = replaced || !sameVideo(project, new_snapshot)
@@ -193,8 +240,7 @@ export function installViewer({ actor, probe, binary, dlls, editor, gpu }: Viewe
   })
 
   ipcMain.on('nativeVideo:release', (event, key, ticket) => {
-    if (!active || event.senderFrame !== active.frame || active.key !== key || active.ticket !== ticket) return
-    delete active.ticket
+    if (!active || event.senderFrame !== active.frame || active.key !== key || !active.tickets.delete(ticket)) return
     worker?.release(ticket)
   })
   ipcMain.on('nativeVideo:close', (event, key) => {

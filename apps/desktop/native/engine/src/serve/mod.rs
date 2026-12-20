@@ -9,6 +9,7 @@ use admission::Admission;
 #[cfg(windows)]
 use std::os::windows::io::OwnedHandle;
 use std::{
+    collections::{HashMap, VecDeque},
     error::Error,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -24,6 +25,26 @@ use crate::video::{Backend, Budget, OutputFormat, Picture, Renderer, WarmDevice}
 
 /// The error type shared by the loop and its host callbacks.
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+/// Timing choices owned by the host that runs the serve loop.
+#[derive(Clone, Copy, Debug)]
+pub struct Policy {
+    /// How long production may continue after an observation without a newer
+    /// one; depends on how often the host observes its clock.
+    pub observation_expiry_us: i64,
+    /// How early the loop prepares for a cut; depends on the host's decoder
+    /// open time.
+    pub cut_lookahead_us: i64,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            observation_expiry_us: 500_000,
+            cut_lookahead_us: 250_000,
+        }
+    }
+}
 
 /// What a scene needs before its renderer opens or is replaced.
 #[derive(Clone, Debug)]
@@ -55,8 +76,18 @@ pub trait Governor {
 pub trait Sink {
     /// A renderer was opened or took a new scene; a target bound to it may need rebinding.
     fn opened(&mut self, renderer: &Renderer<'_>) -> Result<()>;
+    /// Outputs held readable by the consumer after the renderer opens.
+    fn outputs(&self) -> usize {
+        1
+    }
     /// The picture stays readable until its ticket comes back as [`Event::Release`].
-    fn picture(&mut self, picture: &Picture<'_>, epoch: u64, ticket: u64) -> Result<()>;
+    fn picture(
+        &mut self,
+        picture: &Picture<'_>,
+        epoch: u64,
+        ticket: u64,
+        output: usize,
+    ) -> Result<()>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,6 +205,7 @@ pub struct Loop {
     commands: Receiver<Message>,
     latest: Arc<AtomicU64>,
     clock: Clock,
+    policy: Policy,
     #[cfg(windows)]
     timer: timer::Timer,
 }
@@ -186,7 +218,7 @@ struct Callbacks<'a, G, S, R> {
 }
 
 /// Starts no thread: the host runs the loop on a thread it chooses.
-pub fn new() -> Result<(EventSender, Clock, Loop)> {
+pub fn new(policy: Policy) -> Result<(EventSender, Clock, Loop)> {
     let (tx, commands) = mpsc::sync_channel(128);
     let clock = Clock {
         origin: Instant::now(),
@@ -207,6 +239,7 @@ pub fn new() -> Result<(EventSender, Clock, Loop)> {
         commands,
         latest,
         clock,
+        policy,
         #[cfg(windows)]
         timer,
     };
@@ -299,10 +332,14 @@ impl Loop {
         slots: Vec<usize>,
     ) -> Result<Option<WarmDevice>> {
         let mut session = Session::new(snapshot.clone(), snapshot.grid());
+        session.set_lease_count(callbacks.sink.outputs());
         let mut admission = Admission::default();
         admission.reset(&slots);
         let mut generation = 0;
-        let mut reading = None;
+        let mut reading = HashMap::new();
+        // Oldest freed first: an output rests while the others are used, so
+        // the copy into it does not queue behind the reader's GPU work.
+        let mut free_outputs = (0..callbacks.sink.outputs()).collect::<VecDeque<_>>();
         let mut ready = None;
         let mut ticket = 0_u64;
         let mut epoch = 0;
@@ -328,14 +365,16 @@ impl Loop {
                                 return Err("picture superseded before delivery".into());
                             }
                             ticket += 1;
-                            callbacks.sink.picture(&picture, epoch, ticket)?;
-                            reading = Some((ticket, frame));
+                            let output = free_outputs.pop_front().ok_or("no free viewer output")?;
+                            callbacks.sink.picture(&picture, epoch, ticket, output)?;
+                            reading.insert(ticket, (frame, output));
                             if playing {
                                 admission.prepare(
                                     callbacks.governor,
                                     &gpu,
                                     &snapshot,
                                     frame.position_us(),
+                                    self.policy.cut_lookahead_us,
                                 )?
                             }
                             ready = None;
@@ -344,7 +383,12 @@ impl Loop {
                         match session.poll(now) {
                             Step::Render { frame, request } => {
                                 drop(ready);
-                                admission.foreground(callbacks.governor, &mut gpu, &request)?;
+                                admission.foreground(
+                                    callbacks.governor,
+                                    &mut gpu,
+                                    &request,
+                                    self.policy.cut_lookahead_us,
+                                )?;
                                 let latest = self.latest.clone();
                                 ready = match gpu.render(&request, move || {
                                     latest.load(Ordering::Acquire) != generation
@@ -434,6 +478,10 @@ impl Loop {
                     )?;
                     session.replace_snapshot(next.clone(), next.grid());
                     callbacks.sink.opened(&gpu)?;
+                    session.set_lease_count(callbacks.sink.outputs());
+                    free_outputs = (0..callbacks.sink.outputs())
+                        .filter(|output| !reading.values().any(|(_, used)| used == output))
+                        .collect();
                     snapshot = next;
                     admission.reset(&retained);
                     callbacks.reports.report(SessionEvent::Ready)?;
@@ -453,25 +501,19 @@ impl Loop {
                     generation = version;
                     epoch = sample.epoch;
                     playing = sample.playing;
-                    let lead = if playing {
-                        incoming_lead.clamp(0, 50_000)
-                    } else {
-                        0
-                    };
+                    let lead = if playing { incoming_lead.max(0) } else { 0 };
                     session.set_lead_us(lead);
                     // A stalled or suspended display cannot let the prediction
                     // run arbitrarily far ahead of the last audio observation.
-                    expires = sample.observed_us + 500_000;
+                    expires = sample.observed_us + self.policy.observation_expiry_us;
                     anchored = true;
                     session.attach(sample.observed_us);
                     report_stats(&session, &mut reported_stats, callbacks.reports)?;
                 }
                 Event::Release(id) => {
-                    if let Some((ticket, frame)) = reading {
-                        if id == ticket {
-                            session.release(frame);
-                            reading = None;
-                        }
+                    if let Some((frame, output)) = reading.remove(&id) {
+                        session.release(frame);
+                        free_outputs.push_back(output);
                     }
                 }
                 Event::Fault(error) => {

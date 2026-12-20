@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ViewerPicture } from '../../shared/nativeViewer'
+import { NATIVE_VIEWER_OUTPUTS } from '../../shared/tuning'
 import { hydratePerformanceSettings } from '../../shared/performance-settings'
 import { resourceAllocation } from '../../shared/resource-policy'
 import { gpuBufferBudget } from '../gpuBufferBudget'
@@ -89,6 +90,61 @@ it('delivers stats while a command is pending and leaves its reply pending', asy
 
   child.stdout.write('{"type":"ready"}\n')
   await expect(stage).resolves.toBe(true)
+  host.close()
+  await host.closed
+})
+
+it('grants every shared output handle, forwards a picture slot and keeps every deferred release', async () => {
+  configureResources(resourceAllocation())
+  const child = new (class extends EventEmitter {
+    stdin = Object.assign(new EventEmitter(), { write: vi.fn((_chunk: string) => true) })
+    stdout = new PassThrough()
+    stderr = new PassThrough()
+    killed = false
+    kill() { this.killed = true; this.emit('close', 0); return true }
+  })()
+  fakeWorker.child = child
+  const receive = vi.fn()
+  const host = residentWorker('unused', 'unused', receive)
+  const { packet, root } = fixture()
+  const handles = Array.from({ length: NATIVE_VIEWER_OUTPUTS }, (_, index) => {
+    const handle = Buffer.alloc(8)
+    handle.writeBigUInt64LE(BigInt(index + 1))
+    return handle
+  })
+  const stage = host.stage(packet, async () => ({
+    handles,
+    release() {},
+  }))
+  child.stdout.write(`${JSON.stringify({
+    type: 'plan', width: root.width, height: root.height,
+    inputs: [], retained: [],
+  })}\n`)
+  await vi.waitFor(() => expect(child.stdin.write).toHaveBeenCalledTimes(2))
+  const grant = JSON.parse(child.stdin.write.mock.calls[1]![0].trim())
+  expect(grant.viewer.handles).toEqual(handles.map((_, index) => String(index + 1)))
+  child.stdout.write('{"type":"ready"}\n')
+  await expect(stage).resolves.toBe(true)
+
+  const picture = { type: 'picture', ticket: 7, epoch: 1, positionUs: 0, slot: NATIVE_VIEWER_OUTPUTS - 1 }
+  child.stdout.write(`${JSON.stringify(picture)}\n`)
+  expect(receive).toHaveBeenCalledWith(expect.any(String), picture)
+
+  // Every release that arrives during a graph change is sent after it.
+  const sent = () => child.stdin.write.mock.calls.map(([line]) => JSON.parse(line.trim()))
+  const again = host.stage(packet, async () => { throw Error('the output is kept') })
+  await vi.waitFor(() => expect(sent().filter(command => command.cmd === 'stage')).toHaveLength(2))
+  host.release(7)
+  host.release(8)
+  expect(sent().some(command => command.cmd === 'release')).toBe(false)
+  child.stdout.write(`${JSON.stringify({
+    type: 'plan', width: root.width, height: root.height,
+    inputs: [], retained: [],
+  })}\n`)
+  await vi.waitFor(() => expect(sent().filter(command => command.cmd === 'grant')).toHaveLength(2))
+  child.stdout.write('{"type":"ready"}\n')
+  await expect(again).resolves.toBe(true)
+  expect(sent().filter(command => command.cmd === 'release').map(command => command.ticket)).toEqual([7, 8])
   host.close()
   await host.closed
 })

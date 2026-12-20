@@ -11,9 +11,9 @@ use std::sync::{
 };
 use weftcut_eval::{frame_index_round, frame_round_start_us, time_us_at_frame, US_PER_SEC};
 
-/// One viewer lease, one replaceable output and one write. Obsolete writes
-/// keep their slots until the decoder or GPU signals completion.
-pub const SLOT_COUNT: usize = 3;
+/// One slot per Viewer output and one more for a write. Obsolete writes keep
+/// their slots until the decoder or GPU signals completion.
+pub const SLOT_COUNT: usize = 4;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Grid {
@@ -57,6 +57,10 @@ impl Grid {
 pub struct Request<T> {
     pub snapshot: Arc<T>,
     pub position_us: i64,
+    /// The position the session expects to ask for after this one while it
+    /// plays, so a renderer can start that picture's decodes early. A hint:
+    /// the following request may name any position.
+    pub next_position_us: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,7 +120,8 @@ pub struct Session<T> {
     serial: u64,
     writing: [Option<Frame>; SLOT_COUNT],
     ready: Option<Frame>,
-    borrowed: Option<Frame>,
+    borrowed: Vec<Frame>,
+    lease_count: usize,
     published_us: Option<i64>,
     last_dispatch: Option<i64>,
     lead_us: i64,
@@ -138,7 +143,8 @@ impl<T> Session<T> {
             serial: 0,
             writing: [None; SLOT_COUNT],
             ready: None,
-            borrowed: None,
+            borrowed: Vec::new(),
+            lease_count: 1,
             published_us: None,
             last_dispatch: None,
             lead_us: 0,
@@ -185,6 +191,12 @@ impl<T> Session<T> {
         self.lead_us = lead_us;
     }
 
+    /// How many pictures may be out at once. Capped so a write can start
+    /// with every lease out.
+    pub fn set_lease_count(&mut self, lease_count: usize) {
+        self.lease_count = lease_count.min(SLOT_COUNT - 1);
+    }
+
     pub fn detach(&mut self) {
         if self.attached {
             self.attached = false;
@@ -205,6 +217,7 @@ impl<T> Session<T> {
         Request {
             snapshot: self.snapshot.clone(),
             position_us: self.grid.time(self.grid.index(us)),
+            next_position_us: None,
         }
     }
 
@@ -245,7 +258,7 @@ impl<T> Session<T> {
         }
         let Some(slot) = (0..SLOT_COUNT).find(|&i| {
             self.writing[i].is_none()
-                && self.borrowed.is_none_or(|f| f.slot != i)
+                && self.borrowed.iter().all(|f| f.slot != i)
                 && self.ready.is_none_or(|f| f.slot != i)
         }) else {
             return Step::Idle;
@@ -268,6 +281,8 @@ impl<T> Session<T> {
             request: Request {
                 snapshot: self.snapshot.clone(),
                 position_us,
+                next_position_us: (self.clock.playing() && index < self.grid.last)
+                    .then(|| self.grid.time(index + 1)),
             },
         }
     }
@@ -316,20 +331,21 @@ impl<T> Session<T> {
             self.stats.replaced += 1;
             return None;
         }
-        if self.borrowed.is_some() {
+        if self.borrowed.len() >= self.lease_count {
             return None;
         }
         if let Some(start) = self.recovering_since.take() {
             self.stats.recovery_us = Some(now.saturating_sub(start));
         }
-        self.borrowed = self.ready.take();
-        self.borrowed
+        let frame = self.ready.take()?;
+        self.borrowed.push(frame);
+        Some(frame)
     }
 
     /// Check again after an asynchronous handoff. A seek or edit can
     /// invalidate the picture without ending the viewer's read.
     pub fn can_present(&self, frame: Frame, now: i64) -> bool {
-        self.borrowed == Some(frame)
+        self.borrowed.contains(&frame)
             && frame.generation == self.generation
             && self.window_open(frame, now)
     }
@@ -341,10 +357,10 @@ impl<T> Session<T> {
 
     /// A viewer may still be reading after detach or snapshot replacement.
     pub fn release(&mut self, frame: Frame) -> bool {
-        if self.borrowed != Some(frame) {
+        let Some(index) = self.borrowed.iter().position(|borrowed| *borrowed == frame) else {
             return false;
-        }
-        self.borrowed = None;
+        };
+        self.borrowed.swap_remove(index);
         true
     }
 }
