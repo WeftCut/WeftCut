@@ -75,8 +75,9 @@ notarization ticket stapled to the DMG. The `package-macos` job in
 `scripts/package-macos-release.mjs` in three steps:
 
 1. **build** signs the app, the DMG and the update zip (no notarization) and checks the app's
-   signature, Developer ID authority and Team ID. The packaged-app checks the
-   e2e leg ran on the unsigned build run again on the signed one.
+   signature, Developer ID authority, Team ID and entitlements. The
+   packaged-app checks the e2e leg ran on the unsigned build run again on the
+   signed one.
 2. **submit** hands the DMG to Apple's notary service and records the
    submission id.
 3. **finish** waits up to 40 minutes for Apple's verdict, staples the ticket to
@@ -89,6 +90,14 @@ download: one submission covers the image and the code inside it. The zip holds
 the same signed app from the same build, so that submission covers it too;
 Gatekeeper finds its ticket online. Squirrel installs updates without
 quarantine, so a user's Mac never assesses the zip itself.
+
+The signature runs under the hardened runtime, which refuses a camera or a
+microphone the app's entitlements do not name and never shows the prompt its
+`Info.plist` usage text words. `build/entitlements.mac.plist` therefore grants
+what each `NS…UsageDescription` in `electron-builder.yml` asks for;
+`USAGE_ENTITLEMENTS` in the packaging script pairs them, a unit test holds the
+two files to it, and **build** reads the entitlements back from the signed app.
+Helpers keep electron-builder's defaults.
 
 A submission still in progress after the wait fails the job and leaves the
 submitted DMG as the `macos-notary-pending` artifact. **Re-run failed jobs** on
@@ -240,6 +249,10 @@ download and exit install, including network failure/retry and an export
 running during download; confirm the project reopens and the new version
 reports. On macOS also run update-and-restart (it must reopen) and a copy
 started from the mounted DMG (it must report its location).
+
+When recording gains or changes a device (camera, microphone, system audio),
+record with it on the signed macOS DMG, from a first launch that still has to
+ask for access: no test runs a hardened build against a real device.
 
 When the file association changes, double-click a `.wcpr` and a `.wcpk` on
 each installed package, once with the app closed and once with it open.

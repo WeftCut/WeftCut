@@ -207,6 +207,9 @@ mac:
   # Electron 44 dropped macOS 12; the bundled runtime will not start below 13,
   # so the DMG declares the same floor instead of failing at launch.
   minimumSystemVersion: "13.0"
+  # The main app's entitlements. Helpers keep electron-builder's defaults, as
+  # Chromium's own helpers carry no device entitlement.
+  entitlements: build/entitlements.mac.plist
   # The file types the app opens on a double-click (ADR 0181; fileTypes.ts,
   # held by fileTypes.test.ts). The bundle exports their UTIs and owns them, so
   # Finder opens them here without asking; the document icon is drawn by macOS

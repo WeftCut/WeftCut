@@ -45,6 +45,9 @@ build/*
 # Custom NSIS include (auto-detected by electron-builder as build/installer.nsh):
 # re-stamps the shortcut AppUserModelID on every install/update. Tracked source.
 !build/installer.nsh
+# The entitlements the macOS app is signed with (electron-builder.yml
+# `mac.entitlements`). Tracked source.
+!build/entitlements.mac.plist
 
 # determinism-artifacts/ — per-OS PNG captures; compared in CI, never committed
 determinism-artifacts/

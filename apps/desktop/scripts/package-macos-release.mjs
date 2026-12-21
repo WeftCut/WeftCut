@@ -80,6 +80,38 @@ export function verifyDeveloperId(appPath, teamId, execute = run) {
   }
 }
 
+/// The entitlement behind each Info.plist usage text. Under the hardened
+/// runtime macOS refuses a resource the signature does not name and never
+/// shows the prompt the text words. null: the user's consent is all it takes.
+export const USAGE_ENTITLEMENTS = {
+  NSCameraUsageDescription: 'com.apple.security.device.camera',
+  NSMicrophoneUsageDescription: 'com.apple.security.device.audio-input',
+  NSAudioCaptureUsageDescription: null,
+}
+
+/// The entitlements the usage texts in `extendInfo` oblige the signature to
+/// carry. A usage text this table does not know is refused, so adding one
+/// means deciding here what it needs.
+export function entitlementsForUsage(extendInfo) {
+  const usage = Object.keys(extendInfo).filter(key => /^NS\w+UsageDescription$/.test(key))
+  const unknown = usage.filter(key => !Object.hasOwn(USAGE_ENTITLEMENTS, key))
+  if (unknown.length) throw new Error(`No entitlement decided for: ${unknown.join(', ')}`)
+  return usage.map(key => USAGE_ENTITLEMENTS[key]).filter(Boolean)
+}
+
+/// The entitlements an entitlements file or `codesign --entitlements - --xml`
+/// output grants.
+export function grantedEntitlements(xml) {
+  return new Set([...xml.matchAll(/<key>([^<]+)<\/key>\s*<true\/>/g)].map(match => match[1]))
+}
+
+/// The signed app may use every resource it asks the user for.
+export function verifyEntitlements(appPath, required, execute = run) {
+  const granted = grantedEntitlements(execute('codesign', ['--display', '--entitlements', '-', '--xml', appPath]))
+  const missing = required.filter(name => !granted.has(name))
+  if (missing.length) throw new Error(`Packaged app is signed without the entitlements: ${missing.join(', ')}`)
+}
+
 /// What a user's Mac checks on a downloaded DMG: its stapled ticket, Gatekeeper
 /// on the image, then the app inside it, which is the copy that gets installed.
 export function verifyNotarizedDmg(dmgPath, teamId, execute = run) {
@@ -196,8 +228,12 @@ async function main(command) {
       publish: 'never',
       config: signingConfig(env.APPLE_TEAM_ID),
     })
-    verifyDeveloperId(path.join(RELEASE, 'mac-arm64/WeftCut.app'), env.APPLE_TEAM_ID)
-    console.log('macOS release: Developer ID signature verified')
+    const app = path.join(RELEASE, 'mac-arm64/WeftCut.app')
+    verifyDeveloperId(app, env.APPLE_TEAM_ID)
+    const { parse } = await import('yaml')
+    const { mac } = parse(fs.readFileSync(path.join(DESKTOP, 'electron-builder.yml'), 'utf8'))
+    verifyEntitlements(app, entitlementsForUsage(mac.extendInfo))
+    console.log('macOS release: Developer ID signature and entitlements verified')
   } else if (command === 'submit') {
     console.log(`macOS release: notarization submission ${submit(RELEASE, env)}`)
   } else {
