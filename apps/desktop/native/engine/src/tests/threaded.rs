@@ -133,7 +133,10 @@ impl Running {
     }
     fn quiet(&self) {
         let iteration = receive(&self.idle);
-        thread::sleep(QUIET);
+        assert_eq!(
+            self.idle.recv_timeout(QUIET),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
         assert_eq!(self.bell.iterations.load(Ordering::Acquire), iteration);
     }
     fn park(&self) {

@@ -106,6 +106,7 @@ counters! {
     seek_attempts: "Seeks attempted.",
     seek_vetoes: "Seeks avoided.",
     frames_decoded: "Decoded frames.",
+    // Successor and preparation counters stay zero until speculative work is enabled.
     ahead_issued: "Successor jobs started.",
     ahead_matched: "Successor jobs consumed.",
     ahead_cancelled: "Successor jobs interrupted.",
@@ -116,10 +117,10 @@ counters! {
     prepare_promoted: "Transferred bindings.",
     prepare_cancelled: "Interrupted preparations.",
     prepare_failed: "Preparation failures.",
-    decode_wait_total_us: "Microseconds waiting for decoder work.",
+    decode_wait_total_us: "Elapsed time with foreground decoder work outstanding, across all slots.",
     mutex_wait_total_us: "Keyed mutex microseconds.",
-    draw_wait_total_us: "Draw completion microseconds.",
-    readback_wait_total_us: "Readback microseconds.",
+    draw_wait_total_us: "Draw submission through completion, in microseconds.",
+    readback_wait_total_us: "Readback including mapping and packing, in microseconds.",
 }
 
 /// Cumulative totals and current gauges. Scheduling publications count validated commits.

@@ -25,7 +25,7 @@ impl Producer {
         sink: &mut impl Sink<Binding = B>,
         reports: &mut impl Reports,
     ) -> LoopExit {
-        self.run_with(|| Unavailable, governor, sink, reports)
+        self.run_with(Video::factory(), governor, sink, reports)
     }
     pub(crate) fn run_with<R: Renderer, B: OutputBinding>(
         self,
@@ -183,9 +183,15 @@ impl<R: Renderer, B: OutputBinding> Driver<R, B> {
                 return Next::Again;
             }
             let result = guarded(|| match a.phase {
-                Phase::Planning => a.plan(&self.p, self.current.as_ref(), &mut self.serial, g),
+                Phase::Planning => a.plan(
+                    &self.p,
+                    self.current.as_ref(),
+                    &mut self.serial,
+                    g,
+                    &self.make,
+                ),
                 Phase::Awaiting => a.accept(&mut self.serial),
-                Phase::Granted => a.open(&self.p, &self.make),
+                Phase::Granted => a.open(&self.p),
                 Phase::Opening => a.start(s),
                 Phase::Serving => Err(INVALID),
             })
@@ -346,6 +352,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         current: Option<&Self>,
         serial: &mut Serial,
         g: &mut impl Governor<Binding = B>,
+        make: &dyn Fn() -> R,
     ) -> Result<Next, EndReason> {
         if let Some(old) = current {
             self.stage.snapshot.align_slots(&old.stage.snapshot)
@@ -357,7 +364,9 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
             PlanId(address.0),
             current.map_or(0, |a| a.footprint),
         )?;
-        R::preflight(&self.stage, &quote)?;
+        let mut renderer = make();
+        renderer.preflight(&self.stage, &quote, &p.ingress.bell)?;
+        self.renderer = Some(renderer);
         if self.scope.stopped() {
             return Ok(Next::Again);
         }
@@ -387,9 +396,10 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         self.phase = Phase::Granted;
         Ok(Next::Again)
     }
-    fn open(&mut self, p: &Producer, make: &dyn Fn() -> R) -> Result<Next, EndReason> {
+    fn open(&mut self, p: &Producer) -> Result<Next, EndReason> {
         let grant = self.grant.as_ref().ok_or(INVALID)?;
-        let renderer = self.renderer.insert(make());
+        let renderer = self.renderer.as_mut().ok_or(INVALID)?;
+        self.phase = Phase::Opening;
         renderer.configure(Setup {
             stage: &self.stage,
             plan: self.plan.as_ref().ok_or(INVALID)?,
@@ -400,7 +410,6 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
             max_active_decoders: self.limit,
             allow_spare: self.spare_allowed,
         })?;
-        self.phase = Phase::Opening;
         Ok(Next::Again)
     }
     fn start(&mut self, s: &mut impl Sink<Binding = B>) -> Result<Next, EndReason> {
@@ -924,9 +933,17 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         record(guarded(|| self.withdraw_capacity(g)));
         record(guarded(|| self.withdraw_spare(g)));
         let cancel = Cancel::new(&self.scope, None);
-        if let Some(r) = &mut self.renderer {
+        if let Some(r) = self
+            .renderer
+            .as_mut()
+            .filter(|_| matches!(self.phase, Phase::Opening | Phase::Serving))
+        {
             match guarded(|| r.drain(&cancel, &mut self.counters.decoder)) {
-                Ok(result) => record(result),
+                Ok(failures) => {
+                    for e in failures {
+                        record(Err(e))
+                    }
+                }
                 Err(e) => {
                     record(Err(e));
                     // The owner's unwind guard must join before reservations return.

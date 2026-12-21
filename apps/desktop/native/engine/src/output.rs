@@ -36,35 +36,275 @@ pub struct Selection {
     /// Known duration.
     pub duration_us: Option<i64>,
 }
-/// Binding-time borrow of a renderer.
-pub struct Target<'a> {
-    _renderer: &'a dyn renderer::Renderer,
+/// Failure accessing, allocating or copying picture storage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PictureError {
+    /// Readback or transport does not match the configured output.
+    Format,
+    /// Storage belongs to another device or target, or has an incompatible description.
+    Incompatible,
+    /// Provider failure while allocating, reading or synchronizing.
+    Graphics(String),
+    /// Confirmed device loss.
+    DeviceLost(DeviceFailure),
 }
-impl<'a> Target<'a> {
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn new(r: &'a dyn renderer::Renderer) -> Self {
-        Self { _renderer: r }
+/// Readback failure.
+pub type ReadError = PictureError;
+/// Destination allocation or import failure.
+pub type BindError = PictureError;
+/// Transfer or synchronization failure.
+pub type CopyError = PictureError;
+impl From<PictureError> for SinkError {
+    fn from(e: PictureError) -> Self {
+        match e {
+            PictureError::DeviceLost(d) => Self::DeviceLost(d),
+            other => Self::Failed(format!("{other:?}")),
+        }
     }
 }
 
-/// Callback-only access to a completed picture. Pixel operations require a graphics backend.
+/// Binding-time access to compatible output storage.
+pub struct Target<'a> {
+    surface: Option<&'a video::Surface>,
+}
+impl<'a> Target<'a> {
+    pub(crate) fn new(surface: Option<&'a video::Surface>) -> Self {
+        Self { surface }
+    }
+    pub(crate) fn surface(&self) -> Result<&'a video::Surface, PictureError> {
+        self.surface.ok_or(PictureError::Incompatible)
+    }
+    /// Canvas width and height in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        self.surface.map_or((0, 0), |s| s.gpu.size())
+    }
+    /// Representation of independent output storage.
+    pub fn format(&self) -> OutputFormat {
+        self.surface
+            .map_or(OutputFormat::Working, |s| s.gpu.output())
+    }
+    /// Colour and alpha representation of the output.
+    pub fn color(&self) -> ColorDesc {
+        match self.format() {
+            OutputFormat::Working => ColorDesc::WORKING,
+            OutputFormat::Rgba8 => ColorDesc::RGBA8_PREMULTIPLIED,
+        }
+    }
+    /// The producing device for allocating and consuming host-owned textures.
+    /// Leave device lifetime and error handling to the engine.
+    pub fn device(&self) -> Result<&'a wgpu::Device, BindError> {
+        Ok(self.surface()?.gpu.device())
+    }
+    /// Allocate one independent, sampleable copy destination. Budget this storage
+    /// in the output grant. The caller owns the returned texture.
+    pub fn allocate(&self) -> Result<wgpu::Texture, BindError> {
+        let s = self.surface()?;
+        let src = s.gpu.texture();
+        let device = s.gpu.device();
+        let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: src.size(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: src.format(),
+            usage: wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(PictureError::Graphics(error.to_string()));
+        }
+        s.access(Ok(texture))
+    }
+}
+impl video::Surface {
+    fn wait_for_copy(&self, index: Option<wgpu::SubmissionIndex>) -> video::Result<()> {
+        // Use the compositor's finite GPU wait bound for the same queue.
+        self.gpu.device().poll(wgpu::PollType::Wait {
+            submission_index: Some(index.ok_or("copy submission failed")?),
+            timeout: Some(std::time::Duration::from_secs(10)),
+        })?;
+        Ok(())
+    }
+
+    // Compositor's readers return owned vectors. Pack mapped rows directly
+    // into the caller's storage and keep the aligned buffer for this target.
+    fn read_rows<T>(
+        &self,
+        dst: &mut Vec<T>,
+        append: impl Fn(&mut Vec<T>, &[u8]),
+    ) -> video::Result<()> {
+        let texture = self.gpu.texture();
+        let device = self.gpu.device();
+        let bpp = texture
+            .format()
+            .block_copy_size(None)
+            .ok_or("unknown pixel size")?;
+        let stride = texture.width().checked_mul(bpp).ok_or("row too large")?;
+        let pitch = stride
+            .checked_next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            .ok_or("row too large")?;
+        let size = u64::from(pitch) * u64::from(texture.height());
+        let buffer = self.readback.take().unwrap_or_else(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    bytes_per_row: Some(pitch),
+                    ..Default::default()
+                },
+            },
+            texture.size(),
+        );
+        let index = self.gpu.queue().submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+            let _ = tx.send(result);
+        });
+        self.wait_for_copy(index)?;
+        rx.try_recv()??;
+        let packed = u64::from(stride) * u64::from(texture.height());
+        let stride = usize::try_from(stride)?;
+        let samples = usize::try_from(packed)? / std::mem::size_of::<T>();
+        dst.clear();
+        dst.try_reserve_exact(samples)?;
+        {
+            let pixels = buffer.get_mapped_range(..)?;
+            for row in pixels.chunks_exact(usize::try_from(pitch)?) {
+                append(dst, row.get(..stride).ok_or("short readback row")?);
+            }
+        }
+        buffer.unmap();
+        self.readback.set(Some(buffer));
+        Ok(())
+    }
+
+    pub(crate) fn access<T>(&self, result: video::Result<T>) -> Result<T, PictureError> {
+        self.graphics.check().map_err(|e| match e {
+            EndReason::DeviceLost(d) => PictureError::DeviceLost(d),
+            EndReason::Render(e) => PictureError::Graphics(e.0),
+            other => PictureError::Graphics(format!("{other:?}")),
+        })?;
+        result.map_err(|e| PictureError::Graphics(e.to_string()))
+    }
+}
+
+/// Callback-only access to a completed picture. Copies finish before returning.
 pub struct Picture<'a> {
-    _renderer: &'a dyn renderer::Renderer,
+    pub(crate) target: Target<'a>,
     frame: Frame,
     selections: &'a [Selection],
 }
 impl<'a> Picture<'a> {
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn new(
-        r: &'a dyn renderer::Renderer,
-        frame: Frame,
-        selections: &'a [Selection],
-    ) -> Self {
+    pub(crate) fn new(target: Target<'a>, frame: Frame, selections: &'a [Selection]) -> Self {
         Self {
-            _renderer: r,
+            target,
             frame,
             selections,
         }
+    }
+    /// Canvas width and height in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        self.target.size()
+    }
+    /// Configured output representation.
+    pub fn format(&self) -> OutputFormat {
+        self.target.format()
+    }
+    /// Colour and alpha representation of the output.
+    pub fn color(&self) -> ColorDesc {
+        self.target.color()
+    }
+    fn read_into<T>(
+        &self,
+        dst: &mut Vec<T>,
+        append: impl Fn(&mut Vec<T>, &[u8]),
+    ) -> Result<(), ReadError> {
+        let s = self.target.surface()?;
+        let start = s.clock.now_us();
+        let result = s.read_rows(dst, append);
+        let mut waits = s.waits.get();
+        add(
+            &mut waits.readback_wait_total_us,
+            s.clock.now_us().saturating_sub(start),
+            &mut waits.overflow,
+        );
+        s.waits.set(waits);
+        s.access(result)
+    }
+    /// Read independent packed premultiplied RGBA bytes from an RGBA8 stage.
+    pub fn read_rgba(&self) -> Result<Vec<u8>, ReadError> {
+        let mut dst = Vec::new();
+        self.read_rgba_into(&mut dst)?;
+        Ok(dst)
+    }
+    /// Replace the vector with packed premultiplied RGBA8, reusing its capacity.
+    pub fn read_rgba_into(&self, dst: &mut Vec<u8>) -> Result<(), ReadError> {
+        if self.format() != OutputFormat::Rgba8 {
+            return Err(ReadError::Format);
+        }
+        self.read_into(dst, Vec::extend_from_slice)
+    }
+    /// Read packed working RGBA half-float bits from a working stage.
+    pub fn read_working(&self) -> Result<Vec<u16>, ReadError> {
+        let mut dst = Vec::new();
+        self.read_working_into(&mut dst)?;
+        Ok(dst)
+    }
+    /// Replace the vector with packed working RGBA half-float bits, reusing its capacity.
+    pub fn read_working_into(&self, dst: &mut Vec<u16>) -> Result<(), ReadError> {
+        if self.format() != OutputFormat::Working {
+            return Err(ReadError::Format);
+        }
+        self.read_into(dst, |out, row| {
+            out.extend(
+                row.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(u16::from_le_bytes),
+            );
+        })
+    }
+    /// Copy into a same-device, single-sample 2D COPY_DST texture matching
+    /// this picture. Wait for completion before returning ownership.
+    pub fn copy_to(&self, destination: &wgpu::Texture) -> Result<(), CopyError> {
+        let s = self.target.surface()?;
+        let source = s.gpu.texture();
+        if source.size() != destination.size()
+            || source.format() != destination.format()
+            || destination.sample_count() != 1
+            || destination.dimension() != wgpu::TextureDimension::D2
+            || !destination.usage().contains(wgpu::TextureUsages::COPY_DST)
+        {
+            return Err(CopyError::Incompatible);
+        }
+        let device = s.gpu.device();
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_texture(
+            source.as_image_copy(),
+            destination.as_image_copy(),
+            source.size(),
+        );
+        let index = s.gpu.queue().submit([encoder.finish()]);
+        if pollster::block_on(scope.pop()).is_some() {
+            return Err(CopyError::Incompatible);
+        }
+        s.access(s.wait_for_copy(index))
     }
     /// Canonical composition frame.
     pub fn frame(&self) -> Frame {

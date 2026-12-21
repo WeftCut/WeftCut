@@ -43,7 +43,6 @@ impl Cancel {
         }
     }
     // A decoder owner reuses its generation cell only after draining the prior job.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn job(&self, address: &Arc<AtomicU64>, id: JobId) -> Self {
         address.store(id.get(), Ordering::Release);
         Self {
@@ -51,7 +50,7 @@ impl Cancel {
             ..self.clone()
         }
     }
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn interrupt_job(&self) {
         if let Some((cell, id)) = &self.job {
             let _ = cell.compare_exchange(id.get(), 0, Ordering::AcqRel, Ordering::Acquire);

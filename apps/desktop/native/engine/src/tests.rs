@@ -103,7 +103,7 @@ struct Script {
 
 struct Fake(Rc<RefCell<Script>>);
 impl Renderer for Fake {
-    fn preflight(stage: &Stage, _: &Plan) -> Result<(), EndReason> {
+    fn preflight(&mut self, stage: &Stage, _: &Plan, _: &Arc<Bell>) -> Result<(), EndReason> {
         if stage.adapter == AdapterPolicy::RequireHardware {
             return Err(EndReason::Refused(Refusal::Adapter));
         }
@@ -133,10 +133,10 @@ impl Renderer for Fake {
         Ok(())
     }
     fn target(&self) -> Target<'_> {
-        Target::new(self)
+        Target::new(None)
     }
     fn picture<'a>(&'a self, ready: playback::Ready<'a, Completed>) -> Picture<'a> {
-        Picture::new(self, *ready.frame, &ready.picture.selections)
+        Picture::new(self.target(), *ready.frame, &ready.picture.selections)
     }
     fn poll(&mut self, cx: &mut Context<'_>) -> Result<Step, EndReason> {
         let mut s = self.0.borrow_mut();
@@ -197,10 +197,10 @@ impl Renderer for Fake {
             }
         }
     }
-    fn drain(&mut self, cancel: &Cancel, _: &mut DecoderCounters) -> Result<(), EndReason> {
+    fn drain(&mut self, cancel: &Cancel, _: &mut DecoderCounters) -> Vec<EndReason> {
         let mut s = self.0.borrow_mut();
         s.drained.push(cancel.is_cancelled());
-        s.cleanup.take().map_or(Ok(()), Err)
+        s.cleanup.take().into_iter().collect()
     }
 }
 
@@ -714,7 +714,7 @@ fn external_control_lifetime_excludes_internal_tokens() {
     assert!(h.control.park().is_ok());
     drop(h.control);
     let mut log = Log::default();
-    let mut d = Driver::new(p, || Unavailable);
+    let mut d = Driver::new(p, Video::factory());
     let mut g = Gov::default();
     let mut s = Out::default();
     assert!(matches!(d.tick(&mut g, &mut s, &mut log), Next::Again));
@@ -1208,18 +1208,18 @@ fn failing_drain_does_not_skip_unbind_or_park() {
 }
 
 #[test]
-fn public_producer_reports_unavailable_backend_and_accepts_shutdown_from_ended() {
+fn public_producer_reports_unsupported_transport_and_accepts_shutdown_from_ended() {
     struct End(Control);
     impl Reports for End {
         fn ended(&mut self, _: &FinalReport) {
             self.0.shutdown()
         }
     }
-    let (p, c, _) = create(Arc::new(Factory(false))).unwrap();
+    let (p, c, _) = create(Arc::new(Factory(true))).unwrap();
     let h = c.stage(stage()).ok().unwrap();
     let mut g = MemoryGovernor::new(u64::MAX, 1).unwrap();
     let mut sink = Consume::new(|p, _| Ok(p.frame()), |_, _| Ok(())).unwrap();
-    let mut d = Driver::new(p, || Unavailable);
+    let mut d = Driver::new(p, Video::factory());
     let mut end = End(c);
     loop {
         match d.tick(&mut g, &mut sink, &mut end) {
@@ -1230,10 +1230,7 @@ fn public_producer_reports_unavailable_backend_and_accepts_shutdown_from_ended()
     }
     let report = d.exit.last.unwrap();
     assert_eq!(report.session, h.id);
-    assert_eq!(
-        report.reason,
-        EndReason::Refused(Refusal::RendererUnavailable)
-    );
+    assert_eq!(report.reason, EndReason::Refused(Refusal::Transport));
 }
 
 #[test]
@@ -1643,3 +1640,5 @@ fn pending_reclamation_receives_a_spare_answer_once() {
     r.drive();
     assert_eq!(r.g.retired, credits(&[4]).credits);
 }
+
+pub(crate) mod render;

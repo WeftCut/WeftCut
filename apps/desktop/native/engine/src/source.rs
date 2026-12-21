@@ -63,16 +63,30 @@ pub enum Decode {
     Cancelled,
 }
 
+/// Work performed during one selection, including failed or interrupted calls.
+/// Leave unavailable measurements at zero.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DecodeWork {
+    /// Seeks attempted by the cursor.
+    pub seek_attempts: u64,
+    /// Seeks avoided by the cursor.
+    pub seek_vetoes: u64,
+    /// Frames decoded, including skipped frames.
+    pub frames_decoded: u64,
+}
+
 /// Owner-thread cursor. Open, use and destroy on one thread.
 pub trait FrameSource {
     /// Immutable until close.
     fn input(&self) -> &Input;
     /// Greatest supported PTS at or before a nonnegative target.
+    /// Record this call’s work in the initially zeroed counters.
     /// Preserve a valid cursor on cancellation or require a fresh seek.
     fn frame_at_or_before(
         &mut self,
         target_us: i64,
         cancel: &Cancel,
+        work: &mut DecodeWork,
     ) -> Result<Decode, SourceError>;
 }
 
@@ -157,7 +171,6 @@ pub struct SourceFailure {
 }
 impl SourceFailure {
     /// Attach the binding's identity without consulting the failing provider again.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn from_source(s: &Source, e: SourceError) -> Self {
         Self {
             path: s.path.clone(),

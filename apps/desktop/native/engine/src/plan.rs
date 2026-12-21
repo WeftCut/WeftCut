@@ -48,7 +48,7 @@ impl Policy {
     pub fn cut_lookahead_us(self) -> i64 {
         self.cut_lookahead_us
     }
-    /// Whether to request a successor after import.
+    /// Requested successor decoding. Accepted but ignored by the foreground renderer.
     pub fn decode_ahead(self) -> bool {
         self.decode_ahead
     }
@@ -94,8 +94,6 @@ pub enum Refusal {
     Descriptor,
     /// No suitable adapter.
     Adapter,
-    /// Renderer unavailable in this build.
-    RendererUnavailable,
     /// Host-specific support decision.
     Other(String),
 }
@@ -138,6 +136,7 @@ pub struct RetainedCredit {
 /// Checked texture quote. Add host storage and any optional spare separately.
 #[derive(Debug)]
 pub struct Plan {
+    pub(crate) inputs: Arc<Vec<InputRequirements>>,
     /// Address of this immutable quote.
     pub id: PlanId,
     /// Canvas dimensions.
@@ -156,7 +155,7 @@ pub struct Plan {
     pub candidate_peak_bytes: u64,
     /// Direct cost of one independent packed output.
     pub output_bytes: u64,
-    /// Padded staging and any additional packed conversion scratch for readback.
+    /// Aligned staging storage for readback.
     pub readback_bytes: u64,
     /// Maximum spare allocation.
     pub spare_bytes: u64,
@@ -250,7 +249,7 @@ pub(crate) fn input(
 
 pub(crate) fn readback((w, h): (u32, u32), bpp: u32) -> Result<u64, StageError> {
     use weftcut_video::compositor::wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    // Compositor::read_texture computes both packed length and aligned pitch in u32.
+    // The packed length and aligned pitch must both fit the readback layout.
     let stride = w.checked_mul(bpp).ok_or(StageError::Overflow)?;
     stride.checked_mul(h).ok_or(StageError::Overflow)?;
     let pitch = stride
@@ -278,20 +277,11 @@ pub(crate) fn quote(
             (sum([working, rgba])?, rgba)
         }
     };
-    // Working readback holds packed bytes while collecting half-float samples.
-    let readback_bytes = match output {
-        OutputFormat::Working => sum([
-            readback(
-                size,
-                u32::try_from(WORKING_BYTES).map_err(|_| StageError::Overflow)?,
-            )?,
-            working,
-        ])?,
-        OutputFormat::Rgba8 => readback(
-            size,
-            u32::try_from(RGBA8_BYTES).map_err(|_| StageError::Overflow)?,
-        )?,
+    let bpp = match output {
+        OutputFormat::Working => WORKING_BYTES,
+        OutputFormat::Rgba8 => RGBA8_BYTES,
     };
+    let readback_bytes = readback(size, u32::try_from(bpp).map_err(|_| StageError::Overflow)?)?;
     usize::try_from(output_bytes).map_err(|_| StageError::Overflow)?;
     let mut slots = Vec::new();
     slots
@@ -307,11 +297,16 @@ pub(crate) fn quote(
         });
     }
     let coded_pixels = sum(slots.iter().map(|s| s.coded_pixels))?;
+    let mut inputs = Vec::new();
+    inputs
+        .try_reserve_exact(snapshot.clips().len())
+        .map_err(|_| StageError::Allocation)?;
     for clip in snapshot.clips() {
         let source = &clip.source;
         let req = f
             .supports(source, stage.transport)
             .map_err(EndReason::Refused)?;
+        inputs.push(req);
         let slot = slots.get_mut(clip.slot).ok_or(StageError::Extent)?;
         slot.input_bytes = slot.input_bytes.max(input(source, stage.transport, req)?);
     }
@@ -333,6 +328,7 @@ pub(crate) fn quote(
         0
     };
     Ok(Plan {
+        inputs: Arc::new(inputs),
         id,
         size,
         output,

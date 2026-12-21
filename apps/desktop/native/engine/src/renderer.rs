@@ -1,6 +1,6 @@
 //! Producer-only boundary to decoder owners and the compositor.
 //!
-//! A renderer instance belongs to one attempt from destructive configuration to
+//! A renderer instance belongs to one attempt from preflight to
 //! retirement. The loop owns the quote, admission ledger, scheduler and outputs.
 //! Only the renderer owns slots, their unresolved jobs, imports and graphics state.
 //! Use addressed completion cells and the supplied bell for owner results.
@@ -11,6 +11,9 @@
 //! polls idle renderers to catch speculative failures while no picture is due.
 use super::*;
 use std::task::Poll;
+mod foreground;
+mod owner;
+pub(crate) use foreground::Video;
 
 pub(crate) struct Completed {
     pub cancel: Cancel,
@@ -57,9 +60,15 @@ pub(crate) enum Step {
 }
 
 pub(crate) trait Renderer {
-    /// Check adapter and format limits during planning. No acquisition or live
-    /// mutations. A refusal leaves the installed renderer and its work untouched.
-    fn preflight(_stage: &Stage, _plan: &Plan) -> Result<(), EndReason>
+    /// Check adapter and format limits during planning. Only producer-wide
+    /// device state can be initialized here. A refusal leaves the installed
+    /// renderer and its work untouched.
+    fn preflight(
+        &mut self,
+        _stage: &Stage,
+        _plan: &Plan,
+        _bell: &Arc<wake::Bell>,
+    ) -> Result<(), EndReason>
     where
         Self: Sized,
     {
@@ -72,7 +81,9 @@ pub(crate) trait Renderer {
     /// Nonblocking borrow after Opened, for one bind callback.
     fn target(&self) -> Target<'_>;
     /// Nonblocking borrow of the sole completed target, only for a scheduled copy.
-    fn picture<'a>(&'a self, ready: playback::Ready<'a, Completed>) -> Picture<'a>;
+    fn picture<'a>(&'a self, ready: playback::Ready<'a, Completed>) -> Picture<'a> {
+        Picture::new(self.target(), *ready.frame, &ready.picture.selections)
+    }
     /// Opening returns Opened after startup. Idle drains speculative results.
     /// Render may block only on secured GPU operations. Check the token again
     /// afterwards. Return Cancelled only if the render token is cancelled, or Complete with
@@ -103,24 +114,7 @@ pub(crate) trait Renderer {
     /// Once after cancellation, including partial opening. May block for cooperative
     /// owner return and GPU fences. Drop imports, destroy sources and join all owners
     /// before returning, preserving any failure. Drop must also be unwind safe.
-    fn drain(&mut self, cancel: &Cancel, counters: &mut DecoderCounters) -> Result<(), EndReason>;
+    fn drain(&mut self, cancel: &Cancel, counters: &mut DecoderCounters) -> Vec<EndReason>;
 }
 
-pub(crate) struct Unavailable;
-impl Renderer for Unavailable {
-    fn configure(&mut self, _: Setup<'_>) -> Result<(), EndReason> {
-        Err(EndReason::Refused(Refusal::RendererUnavailable))
-    }
-    fn target(&self) -> Target<'_> {
-        Target::new(self)
-    }
-    fn picture<'a>(&'a self, r: playback::Ready<'a, Completed>) -> Picture<'a> {
-        Picture::new(self, *r.frame, &r.picture.selections)
-    }
-    fn poll(&mut self, _: &mut Context<'_>) -> Result<Step, EndReason> {
-        Err(EndReason::Refused(Refusal::RendererUnavailable))
-    }
-    fn drain(&mut self, _: &Cancel, _: &mut DecoderCounters) -> Result<(), EndReason> {
-        Ok(())
-    }
-}
+const INVALID: EndReason = EndReason::Internal(InternalFailure::State);

@@ -11,7 +11,11 @@ mod report;
 mod source;
 #[cfg(test)]
 mod tests;
+mod video;
 mod wake;
+#[cfg(windows)]
+pub use video::interop::SharedOutput;
+pub use weftcut_video::compositor::wgpu;
 
 pub use admission::*;
 pub use control::*;

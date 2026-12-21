@@ -1,6 +1,10 @@
 //! D3D11VA conversion and synchronized copies on the wgpu DX12 queue.
 
-use super::{DecoderDevice, Picture, Renderer, Result};
+use super::{Result, Surface};
+use crate::{
+    BindError, CopyError, EndReason, Input, OutputFormat, Picture, Source, SourceError,
+    SourceFailure, SourceFailureKind, SourcePhase, Target,
+};
 use std::os::windows::io::{AsRawHandle, BorrowedHandle};
 use weftcut_d3d::{luid_string, KeyedMutexGuard};
 use weftcut_video::compositor::wgpu::{self, hal::api::Dx12, *};
@@ -14,26 +18,72 @@ use windows::{
     },
 };
 
-pub(super) fn matching_device(luid: Option<&str>) -> Result<(Device, Queue, String)> {
-    for adapter in pollster::block_on(super::instance().enumerate_adapters(Backends::DX12)) {
-        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&Default::default()))
-        else {
-            continue;
-        };
-        // SAFETY: The device is borrowed only to query its adapter identity.
-        let id = unsafe {
-            device
-                .as_hal::<Dx12>()
-                .ok_or("expected DX12")?
-                .raw_device()
-                .GetAdapterLuid()
-        };
-        if luid.is_some_and(|s| luid_string(id) != s) {
-            continue;
-        }
-        return Ok((device, queue, luid_string(id)));
+pub(crate) fn luid(device: &Device) -> Result<String> {
+    // SAFETY: The device is borrowed only to query its adapter identity.
+    let id = unsafe {
+        device
+            .as_hal::<Dx12>()
+            .ok_or("expected DX12")?
+            .raw_device()
+            .GetAdapterLuid()
+    };
+    Ok(luid_string(id))
+}
+
+#[derive(Debug)]
+struct Descriptor;
+impl std::fmt::Display for Descriptor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("expected matching keyed single-sample RGBA8 texture")
     }
-    Err("no matching DX12 adapter".into())
+}
+impl std::error::Error for Descriptor {}
+
+pub(crate) fn import(
+    s: &Surface,
+    input: Input,
+    source: &Source,
+) -> std::result::Result<(Texture, SlotCopy), EndReason> {
+    let Input::Shared {
+        size,
+        adapter_luid,
+        handle,
+        ..
+    } = input
+    else {
+        return Err(EndReason::Internal(crate::InternalFailure::State));
+    };
+    let invalid = |message: String| {
+        EndReason::Source(SourceFailure::from_source(
+            source,
+            SourceError {
+                phase: SourcePhase::Open,
+                kind: SourceFailureKind::Descriptor,
+                message,
+            },
+        ))
+    };
+    if adapter_luid != s.graphics.luid {
+        return Err(invalid("shared adapter mismatch".into()));
+    }
+    let texture = s.graphics.render(s.gpu.input(size.0, size.1))?;
+    let bridge = s
+        .graphics
+        .bridge
+        .get()
+        .ok_or(EndReason::Refused(crate::Refusal::Transport))?;
+    let copy = bridge.bind(
+        &texture,
+        windows::Win32::Foundation::HANDLE(handle.as_raw_handle()),
+        Direction::Import,
+    );
+    s.graphics.check()?;
+    if let Err(e) = &copy {
+        if e.is::<Descriptor>() {
+            return Err(invalid(e.to_string()));
+        }
+    }
+    Ok((texture, s.graphics.render(copy)?))
 }
 
 #[derive(Clone, Copy)]
@@ -43,7 +93,7 @@ pub(super) enum Direction {
 }
 
 // Both ends stay bound to the same textures for the lifetime of the stream.
-pub(super) struct SlotCopy {
+pub(crate) struct SlotCopy {
     frame: wgpu::Texture,
     direction: Direction,
     local: ID3D11Resource,
@@ -54,7 +104,9 @@ pub(super) struct SlotCopy {
 }
 
 impl SlotCopy {
-    pub fn copy(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
+    pub fn copy(&self, surface: &Surface) -> Result<()> {
+        let device = surface.gpu.device();
+        let queue = surface.gpu.queue();
         let mut encoder = device.create_command_encoder(&Default::default());
         encoder.transition_resources(
             std::iter::empty(),
@@ -74,7 +126,8 @@ impl SlotCopy {
         // SAFETY: The wrapped resource enters and leaves in the state declared
         // above. The shared slot is exclusively held until the copy is flushed.
         unsafe {
-            let guard = KeyedMutexGuard::acquire(&self.mutex, 0, 2000)?;
+            let guard =
+                surface.wait_for_mutex(|| KeyedMutexGuard::acquire(&self.mutex, 0, 2000))?;
             let resources = [Some(self.local.clone())];
             self.on12.AcquireWrappedResources(&resources);
             match self.direction {
@@ -91,7 +144,7 @@ impl SlotCopy {
 
 // The wgpu owner serializes all imports on one command queue.
 // Retain its D3D11On12 device across changes of source and texture size.
-pub(super) struct Bridge {
+pub(crate) struct Bridge {
     device: ID3D11Device1,
     context: ID3D11DeviceContext,
     on12: ID3D11On12Device,
@@ -125,7 +178,7 @@ impl Bridge {
         }
     }
 
-    pub fn bind(
+    fn bind(
         &self,
         frame: &wgpu::Texture,
         handle: windows::Win32::Foundation::HANDLE,
@@ -145,10 +198,14 @@ impl Bridge {
             imported.GetDesc(&mut desc);
             if (desc.Width, desc.Height, desc.Format)
                 != (frame.width(), frame.height(), DXGI_FORMAT_R8G8B8A8_UNORM)
+                || desc.ArraySize != 1
+                || desc.MipLevels != 1
+                || desc.SampleDesc.Count != 1
+                || desc.SampleDesc.Quality != 0
             {
-                return Err("shared texture does not match the picture".into());
+                return Err(Descriptor.into());
             }
-            let mutex: IDXGIKeyedMutex = imported.cast()?;
+            let mutex: IDXGIKeyedMutex = imported.cast().map_err(|_| Descriptor)?;
             let on12 = self.on12.clone();
             let context = self.context.clone();
             let mut wrapped: Option<ID3D11Resource> = None;
@@ -178,24 +235,39 @@ impl Bridge {
 pub struct SharedOutput(SlotCopy);
 
 impl SharedOutput {
-    pub fn bind(renderer: &Renderer<'_>, handle: BorrowedHandle<'_>) -> Result<Self> {
-        let DecoderDevice::Shared { bridge, .. } = &renderer.decoder_device else {
-            return Err("shared output requires a D3D11On12 bridge".into());
-        };
-        Ok(Self(bridge.bind(
-            renderer.gpu.texture(),
-            windows::Win32::Foundation::HANDLE(handle.as_raw_handle()),
-            Direction::Publish,
-        )?))
+    /// Import a consumer-owned keyed RGBA8 NT handle for this bound target.
+    /// Drop all bindings during sink unbind.
+    pub fn bind(
+        target: &Target<'_>,
+        handle: BorrowedHandle<'_>,
+    ) -> std::result::Result<Self, BindError> {
+        let surface = target.surface()?;
+        if target.format() != OutputFormat::Rgba8 {
+            return Err(BindError::Format);
+        }
+        let bridge = surface.access(surface.graphics.shared_bridge())?;
+        surface
+            .access(bridge.bind(
+                surface.gpu.texture(),
+                windows::Win32::Foundation::HANDLE(handle.as_raw_handle()),
+                Direction::Publish,
+            ))
+            .map(Self)
     }
 
-    pub fn write(&self, picture: &Picture<'_>) -> Result<()> {
-        if &self.0.frame != picture.texture() {
-            return Err("shared slot bound to a different render target".into());
+    /// Copy and fence before advertising this slot to its reader.
+    pub fn write(&self, picture: &Picture<'_>) -> std::result::Result<(), CopyError> {
+        let surface = picture.target.surface()?;
+        if &self.0.frame != surface.gpu.texture() {
+            return Err(CopyError::Incompatible);
         }
-        let device = picture.gpu.device();
-        let queue = picture.gpu.queue();
-        self.0.copy(device, queue)?;
+        surface.access(self.publish(surface))
+    }
+
+    fn publish(&self, surface: &Surface) -> Result<()> {
+        let device = surface.gpu.device();
+        let queue = surface.gpu.queue();
+        self.0.copy(surface)?;
         // Fence the On12 flush on the same queue before notifying the reader.
         let index = queue.submit([]).ok_or("publication fence failed")?;
         device.poll(wgpu::PollType::Wait {
@@ -205,3 +277,6 @@ impl SharedOutput {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

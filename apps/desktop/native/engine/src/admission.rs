@@ -136,7 +136,6 @@ impl<T> Cell<T> {
         }
     }
     // Each job has a dedicated cell. Its serial cannot alias a governor reply.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn job(&mut self, id: JobId, owner: OwnerId, bell: Arc<Bell>) -> Reply<T> {
         let mut reply = self.issue(AdmissionId(id.0), bell);
         reply.owner = Some(owner);
