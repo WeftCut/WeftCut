@@ -85,7 +85,7 @@ const NEVER_ROUTED: ReadonlySet<string> = new Set([
   'calibration_devices', 'calibration_input', 'calibration_publish',
   'companion_attach', 'companion_detach', 'companion_mirror_chunk', 'companion_mirror_config',
   'companion_mirror_failed', 'companion_transport',
-  'compute_job_cancel', 'compute_jobs_snapshot',
+  'compute_job_cancel', 'compute_jobs_snapshot', 'editor_ui_answer',
   'get_filmstrip_tile', 'get_waveform_levels', 'get_waveform_tile', 'import_diagnostic_milestone',
   'models_cancel', 'models_clear_downloads', 'models_install_components', 'models_list',
   'models_remove_custom', 'models_unselect', 'models_use',

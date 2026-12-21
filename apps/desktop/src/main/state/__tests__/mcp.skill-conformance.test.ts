@@ -36,6 +36,7 @@ import { MAX_ROUNDS, SIGNALS, STAGES } from '../../../shared/harness'
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../..')
 const CRAFT_DIR = path.join(repoRoot, 'skills/weftcut/craft')
 const RECIPES_DIR = path.join(repoRoot, 'skills/weftcut/recipes')
+const UI_DIR = path.join(repoRoot, 'skills/weftcut/ui')
 const markdownIn = (dir: string) =>
   readdirSync(dir)
     .filter((f) => f.endsWith('.md'))
@@ -48,6 +49,7 @@ const SKILL_SOURCES = [
   path.join(repoRoot, 'docs/motif-three-model.md'),
   ...markdownIn(CRAFT_DIR),
   ...markdownIn(RECIPES_DIR),
+  ...markdownIn(UI_DIR),
 ]
 const RECIPE_FILES = markdownIn(RECIPES_DIR).filter((f) => path.basename(f) !== 'README.md')
 const HARNESS_WORDS = new Set<string>([...STAGES, ...SIGNALS])
@@ -112,6 +114,9 @@ const KNOWN_NON_TOOLS = new Set([
   'hard', 'warning', 'review', 'max_chars_per_line', 'max_lines', 'min_cue_s', 'max_cue_s',
   // recipes/README.md — recipe frontmatter keys
   'description', 'stages', 'until',
+  // ui/README.md — fields of project://ui and of a walkthrough step
+  // (shared/editorUi.ts)
+  'view', 'menu', 'walkthrough', 'text', 'anchor',
 ])
 
 // Exact examples only: do not exempt entire schemes and hide misspelled URIs.

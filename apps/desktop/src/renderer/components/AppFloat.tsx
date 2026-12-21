@@ -66,7 +66,7 @@ function clampToWindow(at: At, width: number, height: number): At {
 /// scroll event fires. An anchor that re-lays itself through inline style (a
 /// new range, a zoom) re-places it too. Polling every frame would also work,
 /// but it forces a layout read per frame during playback.
-function followAnchor(reference: ReferenceType, floating: HTMLElement, update: () => void): () => void {
+export function followAnchor(reference: ReferenceType, floating: HTMLElement, update: () => void): () => void {
   const stop = autoUpdate(reference, floating, update, { layoutShift: true });
   let frame = 0;
   const onScroll = () => {

@@ -400,6 +400,50 @@ has nowhere to show it. Why a page and not a card in the chat: ADR 0168.
   about once a second ([Show WeftCut]); starting; live. The stage carries the
   state as `data-picture`. It speaks the app's UI language.
 
+### Walkthrough
+
+An agent that is asked "how do I…" can point at the app instead of describing
+it: step cards in the editor window, each beside a mark around what the step
+is about. A step names its subject by an **anchor**, a name the product owns
+(ADR 0201): `{ command }` (a command id), `{ panel }` (a panel kind),
+`{ layer_id }` or `{ track_id }`. Never a selector or a coordinate, so a step
+means the same in any shell that draws these controls. A step may carry no
+anchor: what happens inside a dialog has no name to point at yet, and such a
+step is its card alone.
+
+- **`project://ui`** / `read_project { view: "ui" }` is what an agent reads
+  first: `view` (`editor` or `agent`; the agent view shows no timeline or
+  tools), `language`, `panels` (`{ panel, label, visible }`), `commands`
+  (`{ command, label, keys, button, menu, panels? }`: the label in the app's
+  language, the first key as the user bound it and as the app displays it,
+  whether a button for it is on screen now, the menu listing it, and the panels
+  whose focus arms its key) and `walkthrough` (the last one's `state`:
+  `showing`, `completed` or `dismissed`, with `step`, `steps` and `client`;
+  null when none was shown). Built from the catalogues the menus, the Quick
+  Actions strip and Settings → Keyboard read (`renderer/walkthrough/uiReport.ts`).
+  Main asks the editor per read, as it does for `project://playhead`, and the
+  refusals are the same: `NoProjectOpen`, `EditorNotReady`.
+- **`show_walkthrough { steps: [{ anchor?, text }] }`** shows up to 12 steps
+  and answers `{ steps: [{ shown_on, label?, keys? }] }`: what stood for each
+  step when it was resolved. A command shows on its `button`, else on the
+  `panel` its key works in; a panel, a clip and a track header show on
+  themselves; `card` means nothing on screen stands for the step now (or it
+  has no anchor), and its card waits above the status bar with the text alone. Every anchor is
+  resolved before any step shows, and an anchor the app does not have refuses
+  the whole call: `UnknownCommand` (with the `nearest` ids), `UnknownPanel`
+  (with every panel), `LayerNotFound`, `TrackNotFound`. A new call replaces the
+  walkthrough showing.
+- **It points and nothing else.** The tool runs no command, opens no panel and
+  writes nothing to the project, its history or a work session; it is
+  annotated a read. The user acts. A `command` step moves on when the user
+  runs that command from any surface; every step has Back, Next and ✕. The
+  card names the client that sent it and draws the command's label and key
+  itself, so step text never states a key the user may have rebound. When a
+  closed panel keeps a step off screen, the card offers to open it.
+- **Nothing blocks.** The call answers once the first step shows. How the user
+  got on is `walkthrough` in the read above, read when the user speaks again:
+  a call that waited on the user would run into host tool timeouts.
+
 ## Multi-agent semantics
 
 - The single-writer actor serializes all mutations regardless of source; each
@@ -584,6 +628,7 @@ path nodes keep their stored `id` (`get_param_track` answers them as
 | `project://portability` | what the open project needs from outside its folder for a copy (Save As, a pack, a sync) to play the same elsewhere: `portable`, `media: {outside, missing}`, `motifs: {missing, invalid, untracked}` (untracked = folders under `Motifs/` no layer places, left out of a copy, not counted by `portable`), `fonts: {excluded, missing}` (excluded = families the user keeps out of `Fonts/` in Settings > Project > Fonts; missing = families a layer asks for that `Fonts/` does not hold, installed here or nowhere; the read copies nothing), `style: {outside}` (the style `TASTE.md` extends when the folder lacks it). An untrusted Motif is not listed: its files are in the folder |
 | `project://tacks` | the opening's tacks, oldest first (see *Tacks*) |
 | `project://playhead` | where the user is in the editor, asked of the editor window at read time (see below) |
+| `project://ui` | the editor's own commands and panels as the user sees them, and how the last walkthrough stands, asked of the editor window at read time (see *Walkthrough*) |
 | `project://history` | recent ops and checkpoints (no snapshots); see below |
 | `project://compiled` | compiled audio IRGraph |
 | `composition://meter` | preview master-bus level `{ live, rms_db, peak_db }`, pushed ~2 Hz, `live: false` after 2 s of silence; a tap on what the user hears, never a render. Per-role meters reach no MCP surface ([audio.md](audio.md#meters)) |
@@ -630,6 +675,9 @@ project or Group the actor no longer holds, it is refused with
 when asked. The skill's rule: on "here", "now", "this part", read it first; a
 range wins over the selection, the selection over what lies under the
 playhead.
+
+**`project://ui`.** The second read of the editor rather than the project:
+see [Walkthrough](#walkthrough).
 
 **`project://history` positions.** `ops` is a window (the last 100 of a
 200-entry cap) and `cursor` is an absolute stack index. `window_start` is the

@@ -76,6 +76,10 @@ export interface TsActorHostDeps {
   /** Ask the editor window where the user is (`mcp/playheadView.ts`). Absent
    *  (tests, no window) → `project://playhead` refuses as not ready. */
   readEditorPlayhead?: () => Promise<import("../../shared/editorPlayhead").EditorPlayheadReport>
+  /** Ask the editor window about its own interface (`mcp/editorUi.ts`).
+   *  Absent (tests, no window) → `project://ui` and `show_walkthrough` refuse
+   *  as not ready. */
+  editorUi?: import("../mcp/editorUi").EditorUiHost
   /** The font catalog's families (project `Fonts/` and system), lowercased;
    *  null until the system scan lands. The taste view tells which of a style
    *  slot's families resolve against it. */
@@ -253,6 +257,8 @@ export interface TsActorHost {
   /** `project://playhead`: the editor's view at this moment, with what lies
    *  under the playhead read from the project as it stands after the answer. */
   playhead?: () => Promise<Record<string, unknown>>
+  /** `project://ui` and `show_walkthrough`: answered by the editor window. */
+  editorUi?: import("../mcp/editorUi").EditorUiHost
   /** The last `check_composition` result per composition, for freshness. */
   audits: import("../lint/audits").AuditStore
   /** MCP's `open_project` / `create_project`: the start screen's Open and New,
@@ -1484,6 +1490,7 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
     // The project is read once the editor has answered: an edit made while the
     // question was out is in both halves of the answer, not only the editor's.
     ...(deps.readEditorPlayhead ? { playhead: async () => { const report = await deps.readEditorPlayhead!(); return playheadView(actor.snapshot(), report) } } : {}),
+    ...(deps.editorUi ? { editorUi: deps.editorUi } : {}),
     audits: new AuditStore(projectManifest),
     projectStatus: () => ({
       project: opened === null ? null : { name: actor.snapshot().metadata.name, dir: opened.dir, trusted: projectTrustState().trusted },

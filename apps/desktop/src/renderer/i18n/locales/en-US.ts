@@ -1181,6 +1181,14 @@ const enUS = {
   float: {
     reattach: "Back to its place",
   },
+  walkthrough: {
+    step: "Step {{step}} of {{steps}}",
+    from: "From {{client}}",
+    back: "Back",
+    next: "Next",
+    done: "Done",
+    open_panel: "Open the {{panel}} panel",
+  },
   dialogs: {
     save_title: "Save project as",
     save_as_default_name: "{{name}} copy",
@@ -1590,6 +1598,7 @@ const enUS = {
     "open_project": "Open project",
     "create_project": "New project",
     "open_side_preview": "Open the side preview",
+    "show_walkthrough": "Show a walkthrough",
     "end_agent_session": "End work session",
     "create_tacks": "Add tacks",
     "check_composition": "Check the edit",

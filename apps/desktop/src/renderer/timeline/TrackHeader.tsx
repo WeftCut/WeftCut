@@ -127,6 +127,9 @@ export function TrackHeader({ compositionId, track, height, isRevealed, isExpand
   return (
     <div
       data-testid="track-header"
+      // What a walkthrough step naming this track points at
+      // (`walkthrough/anchors.ts`); the lane carries the id too.
+      data-track-header=""
       data-track-id={track.id}
       className="flex items-center gap-1 border-b border-border-soft px-1.5"
       style={{ height }}

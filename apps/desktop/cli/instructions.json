@@ -1,6 +1,6 @@
 {
   "etiquette": [
-    "WeftCut is a desktop video editor; the user watches the same project live, and every edit you commit lands in their undo history. A video the user asks you to edit is the project open in WeftCut, named or not.",
+    "WeftCut is a desktop video editor; the user watches the same project live, and every edit you commit lands in their undo history. A video the user asks you to edit is the project open in WeftCut, named or not. When they ask how to do something themselves (\"how do I…\", \"where is…\"), show them in the app with `show_walkthrough` (skill `ui/README.md` first), not by describing tools.",
     "1. Read `project://tracks` (or `read_project` view \"tracks\") before your first edit; ids come from reads, never memory.",
     "2. Every mutator answers with the committed record (minted ids, the span as it landed, `adjusted` for a grid snap); verify from it before reporting.",
     "3. A refusal (isError) names the cause and the fix: act on it, never retry the call verbatim.",

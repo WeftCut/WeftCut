@@ -38,6 +38,7 @@ import { mediaMimeForExt } from './mediaMime.js'
 import { nodeAtomicWriteIo, renameWithRetry, writeFileAtomic } from './atomicWrite.js'
 import { VLM_ENDPOINT_KEY_TAG, type VlmDescribeSettings } from '../shared/vlm-config.js'
 import { PLAYHEAD_READ_EVENT, PLAYHEAD_REPORT } from '../shared/editorPlayhead.js'
+import { EDITOR_UI_ANSWER, EDITOR_UI_ASK_EVENT } from '../shared/editorUi.js'
 import { stdioEntry } from '../shared/agentHosts.js'
 import { motifProtocolHandler, registerMotifProtocol } from './motif/protocol.js'
 import { installMotifCaptureSession } from './motif/captureSession.js'
@@ -1269,12 +1270,23 @@ void app.whenReady().then(async () => {
       return true
     },
   })
+  // `project://ui` and `show_walkthrough`: asked of the editor window too.
+  const { EditorUi } = await import('./mcp/editorUi.js')
+  const editorUi = new EditorUi({
+    ask: (message) => {
+      const w = mainWindow
+      if (!w || w.isDestroyed() || w.webContents.isDestroyed()) return false
+      w.webContents.send('evt:' + EDITOR_UI_ASK_EVENT, message)
+      return true
+    },
+  })
   let viewer: ReturnType<typeof installViewer> | undefined
   let inspection: ReturnType<typeof videoInspection> | undefined
   tsHost = createTsActorHost({
     exportJobs,
     trash: (target) => shell.trashItem(target),
     readEditorPlayhead: () => playheadReader.read(),
+    editorUi: { read: () => editorUi.read(), walkthrough: (client, steps) => editorUi.walkthrough(client, steps) },
     fontFamilies: catalogFamilies,
     fonts: fontStore,
     // Built-in style packages ride beside the built-in Motifs (electron-builder
@@ -1938,6 +1950,10 @@ void app.whenReady().then(async () => {
     if (channel === PLAYHEAD_REPORT) {
       if (_e.sender !== mainWindow?.webContents) throw new Error('The playhead report requires the editor window');
       return playheadReader.answer(args);
+    }
+    if (channel === EDITOR_UI_ANSWER) {
+      if (_e.sender !== mainWindow?.webContents) throw new Error('The interface answer requires the editor window');
+      return editorUi.answer(args);
     }
     if (channel === 'project_open_state') return tsHost!.openedProject();
     if (channel === 'project_startup_open') {

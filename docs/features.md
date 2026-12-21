@@ -1725,6 +1725,37 @@ minimized (*Show WeftCut* brings the editor forward). It speaks the app's
 language. Routes, key and wire: [mcp.md § Companion page](mcp.md#companion-page);
 why a page: [ADR 0168](adr/0168-the-preview-beside-an-agents-chat-is-a-page-or-a-panel-view.md).
 
+## Walkthrough
+
+Step cards an agent shows when the user asks how to do something
+(`show_walkthrough`; anchors, the `project://ui` read and the refusals:
+[mcp.md § Walkthrough](mcp.md#walkthrough), [ADR 0201](adr/0201-a-walkthrough-step-names-what-it-points-at.md)).
+
+- One step shows at a time: a mark around its subject, the rest of the window
+  dimmed, and a card beside it.
+  The card is an `AppFloat` (ADR 0191): it holds neither the pointer nor the
+  focus, it can be dragged, ✕ closes the walkthrough, and Escape does while
+  the focus is in the card. The mark takes no pointer events, so the user works
+  the control inside it.
+- The card's title counts the steps. Under it: the command's or panel's name
+  with the user's key, the agent's text, and the name of the client it came
+  from. Back and Next step through; Next reads Done on the last step.
+- A step that points at a command moves on when the user runs that command by
+  its key, its button, a menu or the palette, whether or not the command found
+  anything to change.
+- The mark follows its subject through scrolling, zoom and layout changes, and
+  the step re-resolves while it shows: opening the panel a step points at puts
+  the mark on it. With nothing on screen to point at, the card waits above the
+  status bar; when a closed panel is the reason, it carries a button that
+  opens the panel.
+- It stacks over dialogs and under menus, so a step's card stays readable
+  over an open dialog and the user can still open a menu over the card. A
+  step about the inside of a dialog carries no anchor: its card shows alone,
+  with no mark and nothing dimmed.
+- A walkthrough is view state: not saved, not in history, no work session, no
+  undo lock. A new one replaces the one showing. It shows in the agent view
+  too, where a step naming an editor control shows as its card alone.
+
 ## Quick Actions tooltips
 
 A Quick Actions button is an icon and nothing else, so its tooltip is where its
