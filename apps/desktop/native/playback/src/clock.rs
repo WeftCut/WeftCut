@@ -1,73 +1,74 @@
-/// Both timestamps refer to the same instant. Map the sender's monotonic
-/// clock into the session's domain before delivery. Advance the epoch on
-/// seek or transport restart, including seeks to the same position.
-#[derive(Clone, Copy, Debug)]
-pub struct Observation {
-    pub epoch: u64,
-    pub observed_us: i64,
-    pub audible_us: i64,
-    pub playing: bool,
-}
+//! Monotonic time shared by a transport and its producer.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Update {
-    Rejected,
-    Discontinuity,
-    /// Predicted minus observed audible time at the sample, before correction.
-    Correction {
-        error_us: i64,
+use super::MonoUs;
+use std::{
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
     },
+    time::Instant,
+};
+
+/// Clones read from the same monotonic origin.
+#[derive(Clone)]
+pub struct Clock(Source);
+
+#[derive(Clone)]
+enum Source {
+    Elapsed(Instant),
+    Manual(Arc<AtomicU64>),
 }
 
-#[derive(Default)]
-pub(crate) struct Clock {
-    anchor: Option<Observation>,
-    limit_us: i64,
+/// The advance-only endpoint of a virtual clock.
+pub struct ManualTime(Arc<AtomicU64>);
+
+/// The proposed virtual time precedes the current reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Regression;
+
+impl ManualTime {
+    /// Advances all readers to an absolute timestamp, leaving them unchanged on regression.
+    pub fn advance_to(&self, now_us: MonoUs) -> Result<(), Regression> {
+        if self.0.fetch_max(now_us, Ordering::Relaxed) > now_us {
+            Err(Regression)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Clock {
-    pub fn playing(&self) -> bool {
-        self.anchor.is_some_and(|a| a.playing)
+    /// Starts a fresh production clock at this instant.
+    pub fn new() -> Self {
+        Self(Source::Elapsed(Instant::now()))
     }
 
-    pub fn position(&self, now: i64) -> i64 {
-        let Some(a) = self.anchor else { return 0 };
-        let elapsed = if a.playing {
-            now.saturating_sub(a.observed_us).max(0)
-        } else {
-            0
-        };
-        a.audible_us.saturating_add(elapsed).max(self.limit_us)
+    /// Creates a clock fixed at zero until its controller advances it.
+    pub fn manual() -> (Self, ManualTime) {
+        let time = Arc::new(AtomicU64::new(0));
+        (Self(Source::Manual(time.clone())), ManualTime(time))
     }
 
-    pub fn deadline(&self, boundary_us: i64) -> Option<i64> {
-        let a = self.anchor.filter(|a| a.playing)?;
-        let delay = boundary_us - a.audible_us;
-        a.observed_us.checked_add(delay)
-    }
-
-    pub fn observe(&mut self, a: Observation, now: i64) -> Update {
-        if a.observed_us < 0 || a.observed_us > now || a.audible_us < 0 {
-            return Update::Rejected;
-        }
-        if let Some(prev) = self.anchor {
-            if a.epoch < prev.epoch
-                || a.observed_us < prev.observed_us
-                || (a.epoch == prev.epoch && a.observed_us == prev.observed_us)
-            {
-                return Update::Rejected;
+    /// Microseconds from this clock's origin, saturating at the time domain limit.
+    pub fn now_us(&self) -> MonoUs {
+        match &self.0 {
+            Source::Elapsed(origin) => {
+                u64::try_from(origin.elapsed().as_micros()).unwrap_or(u64::MAX)
             }
-            if a.epoch == prev.epoch && a.playing == prev.playing {
-                let error_us = self.position(a.observed_us) - a.audible_us;
-                // A latency increase holds the picture until audio catches up.
-                // Include time already presented during delivery of this sample.
-                self.limit_us = self.position(now);
-                self.anchor = Some(a);
-                return Update::Correction { error_us };
-            }
+            Source::Manual(time) => time.load(Ordering::Relaxed),
         }
-        self.anchor = Some(a);
-        self.limit_us = 0;
-        Update::Discontinuity
     }
 }
+
+impl std::fmt::Display for Regression {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("virtual time cannot decrease")
+    }
+}
+impl std::error::Error for Regression {}

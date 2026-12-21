@@ -1,372 +1,194 @@
-//! One headless preview session, driven by observations of the audio clock.
-//! Call `poll` on the producer after each control event, completion or deadline.
-//! All host times are nonnegative microseconds on one monotonic clock.
+//! Headless transport ingress, frame scheduling and publication accounting.
+//! The caller owns the producer, renderer, output reservation and notification loop.
+//!
+//! # Parking a producer thread
+//!
+//! Pass a clone of the ingress clock for deadline calculations. Register the host's
+//! waker before moving the reader into the session. Share the same
+//! pending flag with other wake sources. Clear it before draining events and recheck it
+//! before parking. An unpark racing the final check leaves a token for the next park.
+//!
+//! ```no_run
+//! use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+//! use std::task::{Wake, Waker};
+//! use std::{thread, time::Duration};
+//! use weftcut_playback::*;
+//!
+//! struct Host {
+//!     pending: AtomicBool,
+//!     producer: thread::Thread,
+//! }
+//! impl Wake for Host {
+//!     fn wake(self: Arc<Self>) {
+//!         self.pending.store(true, Ordering::Release);
+//!         self.producer.unpark();
+//!     }
+//! }
+//!
+//! fn run(mut input: Observations, clock: Clock) -> EndReason {
+//!     let host = Arc::new(Host {
+//!         pending: AtomicBool::new(false),
+//!         producer: thread::current(),
+//!     });
+//!     input.register_waker(Waker::from(host.clone()));
+//!     let mut session = Session::new(input);
+//!     loop {
+//!         host.pending.swap(false, Ordering::AcqRel);
+//!         match session.poll(true) {
+//!             Action::Render(request) => {
+//!                 session.complete(request, ());
+//!             }
+//!             Action::Publish => {
+//!                 let decision = session.finish_publication(Publication::Published);
+//!                 match decision {
+//!                     PublicationDecision::Committed => { /* advertise the ticket */ }
+//!                     PublicationDecision::Discarded => { /* return the output */ }
+//!                 }
+//!             }
+//!             Action::Wait { until_us } => {
+//!                 let delay = until_us.map(|t| Duration::from_micros(t.saturating_sub(clock.now_us())));
+//!                 if !host.pending.load(Ordering::Acquire) {
+//!                     match delay {
+//!                         None => thread::park(),
+//!                         Some(d) => thread::park_timeout(d),
+//!                     }
+//!                 }
+//!             }
+//!             Action::Ended(reason) => return reason,
+//!         }
+//!     }
+//! }
+//! ```
+
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
 
 mod clock;
+mod grid;
+mod ingress;
+mod session;
 
-pub use clock::{Observation, Update};
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Arc,
+pub use clock::{Clock, ManualTime, Regression};
+pub use grid::{Frame, Grid};
+pub use ingress::{
+    observations, Accepted, Observation, ObservationWriter, Observations, Rejected, Signals,
 };
-use weftcut_eval::{frame_index_round, frame_round_start_us, time_us_at_frame, US_PER_SEC};
+pub use session::{
+    Action, Completion, EndReason, Publication, PublicationDecision, Ready, Request, Session,
+};
 
-/// One slot per Viewer output and one more for a write. Obsolete writes keep
-/// their slots until the decoder or GPU signals completion.
-pub const SLOT_COUNT: usize = 4;
+/// Microseconds relative to one shared monotonic clock origin.
+pub type MonoUs = u64;
+/// Composition time in microseconds.
+pub type PositionUs = i64;
 
-#[derive(Clone, Copy, Debug)]
-pub struct Grid {
-    num: u32,
-    den: u32,
-    last: i64,
+/// A rejected scheduling configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigError {
+    /// The rational rate must be positive and its period at least one microsecond.
+    Rate,
+    /// The exclusive end must admit frame zero.
+    Duration,
+    /// Playing predictions need a nonempty validity interval.
+    ZeroExpiry,
 }
 
-impl Grid {
-    /// The project duration is an exclusive boundary on the composition grid.
-    pub fn new(num: u32, den: u32, duration_us: i64) -> Option<Self> {
-        if num == 0 || den == 0 || num as i64 > US_PER_SEC * den as i64 || duration_us <= 0 {
-            return None;
+/// Host policy shared by the writer and producer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timing {
+    lead_frames: u32,
+    observation_expiry_us: u64,
+}
+impl Timing {
+    /// Lead is measured in frame intervals. Expiry must be positive and applies only to playback.
+    pub fn new(lead_frames: u32, observation_expiry_us: u64) -> Result<Self, ConfigError> {
+        if observation_expiry_us == 0 {
+            return Err(ConfigError::ZeroExpiry);
         }
-        let count = frame_index_round(duration_us, num, den);
-        if count == 0 || time_us_at_frame(count, num, den) != duration_us {
-            return None;
-        }
-        Some(Self {
-            num,
-            den,
-            last: count - 1,
+        Ok(Self {
+            lead_frames,
+            observation_expiry_us,
         })
     }
-
-    pub fn contains(self, us: i64) -> bool {
-        self.time(self.index(us)) == us
+    /// Maximum speculative distance while playing.
+    pub fn lead_frames(self) -> u32 {
+        self.lead_frames
     }
-
-    fn index(self, us: i64) -> i64 {
-        frame_index_round(us, self.num, self.den).clamp(0, self.last)
-    }
-
-    fn time(self, index: i64) -> i64 {
-        time_us_at_frame(index, self.num, self.den)
+    /// Age at which a playing prediction becomes invalid.
+    pub fn observation_expiry_us(self) -> u64 {
+        self.observation_expiry_us
     }
 }
 
-/// The snapshot contains immutable render inputs. Decoder cursors and
-/// temporal history belong to the renderer consuming the request.
-pub struct Request<T> {
-    pub snapshot: Arc<T>,
-    pub position_us: i64,
-    /// The position the session expects to ask for after this one while it
-    /// plays, so a renderer can start that picture's decodes early. A hint:
-    /// the following request may name any position.
-    pub next_position_us: Option<i64>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Frame {
-    session: u64,
-    generation: u64,
-    serial: u64,
-    slot: usize,
-    position_us: i64,
-}
-
-impl Frame {
-    pub fn slot(self) -> usize {
-        self.slot
-    }
-    pub fn position_us(self) -> i64 {
-        self.position_us
-    }
-    /// Reset preview decoder and effect history across discontinuities.
-    pub fn generation(self) -> u64 {
-        self.generation
-    }
-}
-
-#[must_use]
-pub enum Step<T> {
-    Render {
-        frame: Frame,
-        request: Request<T>,
-    },
-    /// Absolute deadline, interruptible by a control event or completion.
-    WakeAt(i64),
-    Idle,
-}
-
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Stats {
-    pub published: u64,
-    /// Published pictures whose windows ended before the viewer could take them.
-    pub replaced: u64,
+/// Session totals and monotonic event timestamps. Counts saturate on overflow.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Counters {
+    /// Valid observations, including replacements.
+    pub observations_accepted: u64,
+    /// Invalid submissions while input was open.
+    pub observations_rejected: u64,
+    /// Unread samples replaced by a newer one.
+    pub observations_coalesced: u64,
+    /// Playing prediction intervals that expired.
+    pub prediction_expiries: u64,
+    /// Fresh intervals following an outage in the same epoch.
+    pub prediction_resumptions: u64,
+    /// Changes from one accepted epoch to another.
+    pub discontinuities: u64,
+    /// Requests issued, including retries.
+    pub dispatched: u64,
+    /// Matching render results, including late results.
+    pub completed: u64,
+    /// Uncommitted work withdrawn or explicitly cancelled.
     pub cancelled: u64,
-    /// Frame windows skipped between dispatches while continuously attached.
-    pub skipped: u64,
-    /// Completed after the clock passed the end of the frame's window.
-    pub late: u64,
-    /// From the latest attach or clock discontinuity to the first picture
-    /// taken after it; `None` until that picture is taken.
-    pub recovery_us: Option<i64>,
+    /// Completions with no matching live request.
+    pub obsolete_completions: u64,
+    /// Renders finishing after their frame window.
+    pub late_at_completion: u64,
+    /// Completed frames lost before output reservation.
+    pub late_waiting_for_output: u64,
+    /// Copies whose frame window closed before publication.
+    pub late_during_copy: u64,
+    /// Missing indices between committed attempts within an interval.
+    pub skipped_grid_frames: u64,
+    /// Transitions to horizon recovery.
+    pub recovery_entries: u64,
+    /// Recoveries ending in a successful publication.
+    pub recovery_exits: u64,
+    /// Pictures published after final validation.
+    pub published: u64,
+    /// Sampling time of the first accepted observation.
+    pub first_observation_us: Option<MonoUs>,
+    /// First request issue time.
+    pub first_dispatch_us: Option<MonoUs>,
+    /// First matching completion time.
+    pub first_completion_us: Option<MonoUs>,
+    /// First successful publication time.
+    pub first_publication_us: Option<MonoUs>,
+    /// Sampling time that began the latest epoch.
+    pub recovery_start_observed_us: Option<MonoUs>,
+    /// First successful publication in that epoch.
+    pub recovery_publication_us: Option<MonoUs>,
+    /// At least one counter exceeded its representation.
+    pub overflow: bool,
+    /// Ingress or request serials ran out. Retire the enclosing loop.
+    pub identity_exhausted: bool,
 }
 
-pub struct Session<T> {
-    id: u64,
-    snapshot: Arc<T>,
-    grid: Grid,
-    clock: clock::Clock,
-    attached: bool,
-    recovering_since: Option<i64>,
-    generation: u64,
-    serial: u64,
-    writing: [Option<Frame>; SLOT_COUNT],
-    ready: Option<Frame>,
-    borrowed: Vec<Frame>,
-    lease_count: usize,
-    published_us: Option<i64>,
-    last_dispatch: Option<i64>,
-    lead_us: i64,
-    stats: Stats,
+fn add(counter: &mut u64, amount: u64, overflow: &mut bool) {
+    *counter = counter.checked_add(amount).unwrap_or_else(|| {
+        *overflow = true;
+        u64::MAX
+    });
 }
 
-impl<T> Session<T> {
-    /// Starts detached and paused at zero.
-    pub fn new(snapshot: Arc<T>, grid: Grid) -> Self {
-        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-        Self {
-            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-            snapshot,
-            grid,
-            clock: clock::Clock::default(),
-            attached: false,
-            recovering_since: None,
-            generation: 0,
-            serial: 0,
-            writing: [None; SLOT_COUNT],
-            ready: None,
-            borrowed: Vec::new(),
-            lease_count: 1,
-            published_us: None,
-            last_dispatch: None,
-            lead_us: 0,
-            stats: Stats::default(),
-        }
-    }
-
-    pub fn stats(&self) -> Stats {
-        self.stats
-    }
-
-    pub fn position_us(&self, now: i64) -> i64 {
-        self.grid.time(self.grid.index(self.predicted_us(now)))
-    }
-
-    /// Unsnapped estimate for comparison with an incoming audio sample.
-    pub fn predicted_us(&self, now: i64) -> i64 {
-        self.clock.position(now)
-    }
-
-    pub fn observe(&mut self, a: Observation, now: i64) -> Update {
-        let update = self.clock.observe(a, now);
-        if update == Update::Discontinuity {
-            self.invalidate();
-            if self.attached {
-                self.recovering_since = Some(now);
-                self.stats.recovery_us = None;
-            }
-        }
-        update
-    }
-
-    pub fn replace_snapshot(&mut self, snapshot: Arc<T>, grid: Grid) {
-        self.snapshot = snapshot;
-        self.grid = grid;
-        self.invalidate();
-    }
-
-    pub fn attach(&mut self, now: i64) {
-        if !self.attached {
-            self.attached = true;
-            self.recovering_since = Some(now);
-            self.stats.recovery_us = None;
-        }
-    }
-
-    pub fn set_lead_us(&mut self, lead_us: i64) {
-        self.lead_us = lead_us;
-    }
-
-    /// How many pictures may be out at once. Capped so a write can start
-    /// with every lease out.
-    pub fn set_lease_count(&mut self, lease_count: usize) {
-        self.lease_count = lease_count.min(SLOT_COUNT - 1);
-    }
-
-    pub fn detach(&mut self) {
-        if self.attached {
-            self.attached = false;
-            self.recovering_since = None;
-            self.invalidate();
-        }
-    }
-
-    fn invalidate(&mut self) {
-        self.generation += 1;
-        self.published_us = None;
-        self.last_dispatch = None;
-        self.ready = None;
-    }
-
-    /// Render with a separate cursor. This request owns no preview slot.
-    pub fn inspect(&self, us: i64) -> Request<T> {
-        Request {
-            snapshot: self.snapshot.clone(),
-            position_us: self.grid.time(self.grid.index(us)),
-            next_position_us: None,
-        }
-    }
-
-    pub fn poll(&mut self, now: i64) -> Step<T> {
-        if !self.attached
-            || self
-                .writing
-                .iter()
-                .flatten()
-                .any(|f| f.generation == self.generation)
-        {
-            return Step::Idle;
-        }
-        if self.ready.is_some() {
-            return Step::Idle;
-        }
-        let clock_index = self.grid.index(self.predicted_us(now));
-        if !self.clock.playing() && self.published_us == Some(self.grid.time(clock_index)) {
-            return Step::Idle;
-        }
-        let index = if self.clock.playing() {
-            self.last_dispatch
-                .map_or(clock_index, |last| (last + 1).max(clock_index))
-        } else {
-            clock_index
-        };
-        if index > self.grid.last {
-            return Step::Idle;
-        }
-        let position_us = self.grid.time(index);
-        let window_start = frame_round_start_us(index, self.grid.num, self.grid.den);
-        let horizon = self.predicted_us(now).saturating_add(self.lead_us);
-        if window_start > horizon {
-            return self
-                .clock
-                .deadline(window_start.saturating_sub(self.lead_us))
-                .map_or(Step::Idle, Step::WakeAt);
-        }
-        let Some(slot) = (0..SLOT_COUNT).find(|&i| {
-            self.writing[i].is_none()
-                && self.borrowed.iter().all(|f| f.slot != i)
-                && self.ready.is_none_or(|f| f.slot != i)
-        }) else {
-            return Step::Idle;
-        };
-
-        if let Some(prev) = self.last_dispatch.replace(index) {
-            self.stats.skipped += (index - prev - 1).max(0) as u64;
-        }
-        self.serial += 1;
-        let frame = Frame {
-            session: self.id,
-            generation: self.generation,
-            serial: self.serial,
-            slot,
-            position_us,
-        };
-        self.writing[slot] = Some(frame);
-        Step::Render {
-            frame,
-            request: Request {
-                snapshot: self.snapshot.clone(),
-                position_us,
-                next_position_us: (self.clock.playing() && index < self.grid.last)
-                    .then(|| self.grid.time(index + 1)),
-            },
-        }
-    }
-
-    /// Check before expensive decode steps and before submitting a GPU write.
-    pub fn is_current(&self, frame: Frame, now: i64) -> bool {
-        self.writing[frame.slot] == Some(frame)
-            && frame.generation == self.generation
-            && self.window_open(frame, now)
-    }
-
-    /// Release a failed or cancelled write only after it has stopped using the slot.
-    pub fn abandon(&mut self, frame: Frame) -> bool {
-        if self.writing[frame.slot] != Some(frame) {
-            return false;
-        }
-        self.writing[frame.slot] = None;
-        self.stats.cancelled += 1;
-        true
-    }
-
-    /// Called after the output fence. A late completion frees only its own slot.
-    pub fn finish(&mut self, frame: Frame, now: i64) -> bool {
-        if self.writing[frame.slot] != Some(frame) {
-            return false;
-        }
-        if frame.generation != self.generation {
-            self.abandon(frame);
-            return false;
-        }
-        self.writing[frame.slot] = None;
-        if !self.window_open(frame, now) {
-            self.stats.late += 1;
-            return false;
-        }
-        self.ready = Some(frame);
-        self.published_us = Some(frame.position_us);
-        self.stats.published += 1;
-        true
-    }
-
-    pub fn take(&mut self, now: i64) -> Option<Frame> {
-        let frame = self.ready?;
-        if !self.window_open(frame, now) {
-            self.ready = None;
-            self.stats.replaced += 1;
-            return None;
-        }
-        if self.borrowed.len() >= self.lease_count {
-            return None;
-        }
-        if let Some(start) = self.recovering_since.take() {
-            self.stats.recovery_us = Some(now.saturating_sub(start));
-        }
-        let frame = self.ready.take()?;
-        self.borrowed.push(frame);
-        Some(frame)
-    }
-
-    /// Check again after an asynchronous handoff. A seek or edit can
-    /// invalidate the picture without ending the viewer's read.
-    pub fn can_present(&self, frame: Frame, now: i64) -> bool {
-        self.borrowed.contains(&frame)
-            && frame.generation == self.generation
-            && self.window_open(frame, now)
-    }
-
-    fn window_open(&self, frame: Frame, now: i64) -> bool {
-        let index = self.grid.index(frame.position_us);
-        self.grid.index(self.predicted_us(now)) <= index
-    }
-
-    /// A viewer may still be reading after detach or snapshot replacement.
-    pub fn release(&mut self, frame: Frame) -> bool {
-        let Some(index) = self.borrowed.iter().position(|borrowed| *borrowed == frame) else {
-            return false;
-        };
-        self.borrowed.swap_remove(index);
-        true
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Rate => "rate must be positive with at most one frame per microsecond",
+            Self::Duration => "duration must include frame zero",
+            Self::ZeroExpiry => "playing observation expiry must be positive",
+        })
     }
 }
+impl std::error::Error for ConfigError {}

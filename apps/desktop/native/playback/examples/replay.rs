@@ -1,27 +1,47 @@
-//! Replay a 1× clock capture in virtual time. No audio or GPU device required.
+//! Replay uninterrupted 1× transport runs with instantaneous rendering and output.
+//! Each sample is a monotonic timestamp, audible position (both µs), and clock source.
+
 use serde::Deserialize;
 use serde_json::json;
-use std::{error::Error, fs::File, sync::Arc};
-use weftcut_playback::{Grid, Observation, Session, Step, Update};
+use std::{
+    error::Error,
+    fs::File,
+    io::{self, Write},
+};
+use weftcut_eval::US_PER_MS;
+use weftcut_playback::{
+    observations, Action, Clock, Completion, Grid, Observation, Publication, PublicationDecision,
+    Session, Timing,
+};
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Recording {
     num: u32,
     den: u32,
-    #[serde(rename = "durationUs")]
     duration_us: i64,
     runs: Vec<Vec<(i64, i64, String)>>,
 }
 
-fn drive(session: &mut Session<()>, now: i64) -> Option<i64> {
+fn drive(session: &mut Session<()>) -> Result<Option<u64>, Box<dyn Error>> {
     loop {
-        match session.poll(now) {
-            Step::Render { frame, .. } => assert!(session.finish(frame, now)),
-            Step::WakeAt(t) => {
-                assert!(t > now);
-                return Some(t);
+        match session.poll(true) {
+            Action::Render(req) => {
+                if session.complete(req, ()) != Completion::Ready {
+                    return Err("unexpected render outcome".into());
+                }
             }
-            Step::Idle => return None,
+            Action::Publish => {
+                if session.finish_publication(Publication::Published)
+                    != PublicationDecision::Committed
+                {
+                    return Err("instantaneous copy discarded".into());
+                }
+            }
+            Action::Ended(reason) => {
+                return Err(format!("session ended during replay: {reason:?}").into())
+            }
+            Action::Wait { until_us } => return Ok(until_us),
         }
     }
 }
@@ -29,63 +49,66 @@ fn drive(session: &mut Session<()>, now: i64) -> Option<i64> {
 fn main() -> Result<(), Box<dyn Error>> {
     let path = std::env::args_os().nth(1).ok_or("expected clock.json")?;
     let rec: Recording = serde_json::from_reader(File::open(path)?)?;
-    let grid = Grid::new(rec.num, rec.den, rec.duration_us).ok_or("invalid grid")?;
+    let grid = Grid::new(rec.num, rec.den, rec.duration_us)?;
     if rec.runs.is_empty() {
         return Err("no recordings".into());
     }
+    // Each recorded run is continuous. No speculative frames or simulated observation outages.
+    let timing = Timing::new(0, u64::MAX)?;
+    // The headless replay protocol spaces corrections by at least 100 ms (docs/agents/testing.md).
+    let interval = 100 * u64::try_from(US_PER_MS)?;
     for (run, samples) in rec.runs.into_iter().enumerate() {
-        let mut session = Session::new(Arc::new(()), grid);
+        let (clock, time) = Clock::manual();
+        let (mut writer, input) = observations(grid, timing, clock);
+        let mut session = Session::new(input);
         let mut deadline = None;
         let mut previous = None;
         let mut next_update = 0;
-        let mut corrections = 0;
-        let mut errors = vec![];
-        let mut different = 0;
-        for (now, audible_us, _) in samples {
-            if now < 0 || audible_us < 0 || previous.is_some_and(|t| now <= t) {
+        let mut corrections = 0_u64;
+        let mut comparisons = 0_u64;
+        let mut max_error = None;
+        let mut different = 0_u64;
+        for (timestamp, audible_us, _source) in samples {
+            let now = u64::try_from(timestamp)?;
+            if audible_us < 0 || previous.is_some_and(|t| t >= now) {
                 return Err("invalid or out-of-order recording".into());
             }
             while let Some(t) = deadline.filter(|&t| t <= now) {
-                deadline = drive(&mut session, t);
+                time.advance_to(t)?;
+                deadline = drive(&mut session)?;
             }
-            if previous.is_some() {
-                errors.push(session.predicted_us(now).abs_diff(audible_us));
-                if session.position_us(now) != session.inspect(audible_us).position_us {
-                    different += 1;
+            time.advance_to(now)?;
+            if let Some(p) = session.predicted_us() {
+                comparisons = comparisons.saturating_add(1);
+                max_error = max_error.max(Some(u64::try_from(p.abs_diff(i128::from(audible_us)))?));
+                if grid.nearest(i64::try_from(p).unwrap_or(i64::MAX)) != grid.nearest(audible_us) {
+                    different = different.saturating_add(1);
                 }
-            } else {
-                session.attach(now);
             }
             previous = Some(now);
             if now >= next_update {
-                let update = session.observe(
-                    Observation {
-                        epoch: 1,
-                        observed_us: now,
-                        audible_us,
-                        playing: true,
-                    },
-                    now,
-                );
-                assert_ne!(update, Update::Rejected);
-                corrections += 1;
-                next_update = now.saturating_add(100_000);
-                deadline = drive(&mut session, now);
+                corrections = corrections.checked_add(1).ok_or("sequence exhausted")?;
+                writer.observe(Observation {
+                    epoch: 1,
+                    sequence: corrections,
+                    observed_us: now,
+                    audible_us,
+                    playing: true,
+                })?;
+                deadline = drive(&mut session)?;
+                next_update = now.saturating_add(interval);
             }
         }
-        if errors.is_empty() {
-            return Err("need at least two samples per run".into());
-        }
-        errors.sort_unstable();
-        let stats = session.stats();
-        println!(
-            "{}",
-            json!({
-                "run":run,"anchors":corrections,"predictions":errors.len(),"differentFrame":different,
-                "p95ErrorUs":errors[(95 * errors.len()).div_ceil(100)-1],"maxErrorUs":errors.last(),
-                "published":stats.published,"skipped":stats.skipped
-            })
-        );
+        let c = session.end();
+        let report = json!({
+            "run":run,
+            "comparisons":comparisons,
+            "corrections":corrections,
+            "differentFrames":different,
+            "maxErrorUs":max_error,
+            "published":c.published,
+        });
+        writeln!(io::stdout().lock(), "{report}")?;
     }
     Ok(())
 }

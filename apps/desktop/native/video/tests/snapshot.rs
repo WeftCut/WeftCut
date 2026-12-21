@@ -1,7 +1,5 @@
 use serde_json::{json, Value};
-use std::sync::Arc;
 use weftcut_color::{Matrix, Primaries};
-use weftcut_playback::{Observation, Session, Step};
 use weftcut_video::{Snapshot, RGBA8_BYTES, WORKING_BYTES};
 
 fn project() -> Value {
@@ -25,20 +23,15 @@ fn source_ranges_are_half_open_and_timestamps_follow_the_playback_grid() {
     layer["t_end_us"] = json!(100_100);
     layer["params"]["src_in_us"] = json!(80_000);
     layer["params"]["src_out_us"] = json!(146_733);
-    let s = Arc::new(plan(&p).unwrap());
-    let session = Session::new(s.clone(), s.grid());
+    let s = plan(&p).unwrap();
     assert!(!s.grid().contains(-1));
     assert!(!s.grid().contains(2_002_000));
     assert!(!s.grid().contains(33_366));
     assert!(s.grid().contains(33_367));
     assert!(s.active(0).next().is_none());
-    assert_eq!(
-        s.active(session.inspect(33_366).position_us)
-            .next()
-            .unwrap()
-            .2,
-        80_000
-    );
+    let first = s.grid().nearest(33_366);
+    assert_eq!(first.position_us, 33_367);
+    assert_eq!(s.active(first.position_us).next().unwrap().2, 80_000);
     assert_eq!(s.active(66_733).next().unwrap().2, 113_366);
     assert!(s.active(100_100).next().is_none());
 }
@@ -151,39 +144,6 @@ fn preview_resolution_affects_reservations_but_preserves_layer_geometry() {
         preview.demand().texture_bytes,
         320 * 240 * (WORKING_BYTES + RGBA8_BYTES)
     );
-}
-
-#[test]
-fn stale_completions_cannot_publish_even_at_the_same_position() {
-    let s = Arc::new(plan(&project()).unwrap());
-    let mut session = Session::new(s.clone(), s.grid());
-    session.attach(0);
-    let Step::Render { frame: old, .. } = session.poll(0) else {
-        panic!()
-    };
-    session.observe(
-        Observation {
-            epoch: 1,
-            observed_us: 1,
-            audible_us: 0,
-            playing: false,
-        },
-        1,
-    );
-    let Step::Render { frame: sought, .. } = session.poll(1) else {
-        panic!()
-    };
-    let edited = Arc::new(plan(&project()).unwrap());
-    session.replace_snapshot(edited.clone(), edited.grid());
-    let Step::Render { frame, request } = session.poll(1) else {
-        panic!()
-    };
-    assert!(Arc::ptr_eq(&request.snapshot, &edited));
-    assert!(!session.finish(sought, 1));
-    assert!(!session.finish(old, 1));
-    assert_eq!(session.take(1), None);
-    assert!(session.finish(frame, 1));
-    assert_eq!(session.take(1), Some(frame));
 }
 
 #[test]

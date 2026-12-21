@@ -347,7 +347,7 @@ impl Snapshot {
             .ok_or("missing root composition")?;
         let duration = comp.duration_us;
         let grid = Grid::new(comp.frame_rate.0, comp.frame_rate.1, duration)
-            .ok_or("invalid frame grid")?;
+            .map_err(|_| "invalid frame grid")?;
         let mut builder = Builder {
             description,
             clips: vec![],
