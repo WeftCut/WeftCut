@@ -168,7 +168,7 @@ impl OutputBinding for MemoryBinding {
     }
 }
 
-/// Single-producer governor. Charges direct textures, readback scratch and one packed output.
+/// Single-producer governor. Charges quoted inputs, targets, readback scratch and one packed output.
 /// Limits concurrent decoders separately. External decoder allocations are host costs.
 pub struct MemoryGovernor {
     bytes: u64,

@@ -7,6 +7,8 @@ impl Stills {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!("engine-stills-{}-{id}", std::process::id()));
+        // A killed run leaves its directory behind, and its process id is reused.
+        let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir(&path).unwrap();
         Self(path)
     }

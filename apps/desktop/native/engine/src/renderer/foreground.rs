@@ -1,8 +1,11 @@
 //! Scene-local slots and foreground dispatch on the producer.
+#[path = "preparation.rs"]
+mod preparation;
 use super::{
     owner::{self, Operation, Outcome, Worker},
     *,
 };
+use preparation::{Change, Cut, Preparation, Spare};
 use std::{
     cell::{Cell as Value, OnceCell},
     ops::Range,
@@ -36,7 +39,8 @@ impl ProducerState {
 struct Incoming {
     index: usize,
     start: i64,
-    first: Option<i64>,
+    first: i64,
+    change: Option<(usize, i64)>,
 }
 #[derive(Default)]
 struct SlotSchedule(Vec<Incoming>);
@@ -53,26 +57,48 @@ impl SlotSchedule {
         } else {
             Some(near)
         };
-        self.0.try_reserve(1).map_err(|_| StageError::Allocation)?;
-        self.0.push(Incoming {
-            index,
-            start: interval.start,
-            first: first
-                .map(|f| f.position_us)
-                .filter(|t| interval.contains(t)),
-        });
+        if let Some(frame) = first.filter(|f| interval.contains(&f.position_us)) {
+            self.0.try_reserve(1).map_err(|_| StageError::Allocation)?;
+            self.0.push(Incoming {
+                index,
+                start: interval.start,
+                first: frame.position_us,
+                change: None,
+            });
+        }
         Ok(())
     }
     fn sort(&mut self) {
         self.0.sort_unstable_by_key(|c| c.start);
     }
-    #[allow(dead_code)]
+    // Index runs too, so repeated placements of a compatible source cost
+    // one lookup even when the horizon spans the entire scene.
+    fn index_changes(
+        &mut self,
+        snapshot: &Snapshot,
+        inputs: &[InputRequirements],
+    ) -> Result<(), EndReason> {
+        let mut next: Option<&Incoming> = None;
+        for current in self.0.iter_mut().rev() {
+            if let Some(after) = next {
+                let source = |i: usize| snapshot.clips().get(i).map(|c| &c.source).ok_or(INVALID);
+                current.change = if source(current.index)? == source(after.index)?
+                    && inputs.get(current.index) == inputs.get(after.index)
+                {
+                    after.change
+                } else {
+                    Some((after.index, after.first))
+                };
+            }
+            next = Some(current);
+        }
+        Ok(())
+    }
+    fn incoming(&self, after: i64) -> Option<&Incoming> {
+        self.0.get(self.0.partition_point(|c| c.start <= after))
+    }
     fn next_incoming(&self, after: i64) -> Option<(usize, i64)> {
-        let next = self.0.partition_point(|c| c.start <= after);
-        self.0
-            .iter()
-            .skip(next)
-            .find_map(|c| Some((c.index, c.first?)))
+        self.incoming(after).map(|c| (c.index, c.first))
     }
 }
 #[cfg(test)]
@@ -123,11 +149,75 @@ struct CursorBinding {
     owner: OwnerId,
     credit: CreditId,
 }
+impl CursorBinding {
+    fn compatible(&self, source: &Source, input: InputRequirements) -> bool {
+        *self.source == *source && self.input == input
+    }
+    fn open(
+        job: &mut Job,
+        worker: &Worker,
+        source: &Source,
+        input: InputRequirements,
+        credit: CreditId,
+        d: &Dispatch<'_>,
+    ) -> Result<Self, EndReason> {
+        let owner = d.state.owner()?;
+        let source = Arc::new(source.clone());
+        job.send(worker, owner, Operation::Open(source.clone(), input), d)?;
+        Ok(Self {
+            source,
+            owner,
+            credit,
+            input,
+        })
+    }
+    fn bind(self, s: &mut Surface, input: Input) -> Result<Binding, EndReason> {
+        let import = Import::bind(s, input, &self.source)?;
+        Ok(Binding {
+            cursor: self,
+            import,
+            imported: None,
+        })
+    }
+}
 struct Binding {
     cursor: CursorBinding,
     import: Import,
     // Scoped to this cursor incarnation. A new binding always starts empty.
     imported: Option<ContentId>,
+}
+impl Binding {
+    fn select(
+        &mut self,
+        s: &Surface,
+        active: Active,
+        frame: Decoded,
+        obsolete: bool,
+    ) -> Result<Option<Selection>, EndReason> {
+        if obsolete {
+            return Ok(None);
+        }
+        if self.imported != Some(frame.content) {
+            self.import.upload(s, frame.pixels)?;
+            self.imported = Some(frame.content);
+        }
+        Ok(Some(Selection {
+            clip_index: u32::try_from(active.clip).map_err(|_| StageError::Overflow)?,
+            slot: u32::try_from(active.slot).map_err(|_| StageError::Overflow)?,
+            owner: self.cursor.owner,
+            requested_source_us: active.time,
+            pts_us: frame.pts_us,
+            duration_us: frame.duration_us,
+        }))
+    }
+}
+
+// Scoped to the bound cursor. Resolution consumes or interrupts this
+// successor before rebinding, and every close or exchange drains its job.
+struct Ahead {
+    target: Active,
+    cancel: Cancel,
+    ready: Option<Decoded>,
 }
 enum State {
     Vacant,
@@ -135,8 +225,9 @@ enum State {
     Reserved(CreditId),
     Opening(CursorBinding),
     Bound(Binding),
-    Decoding(Binding, Active),
+    Decoding(Binding),
     Closing(CreditId),
+    Releasing(CreditId),
     Failed,
 }
 #[derive(Default)]
@@ -187,11 +278,15 @@ impl Job {
 struct Slot {
     schedule: SlotSchedule,
     worker: usize,
+    exclusive: bool,
+    preparation: Option<Preparation>,
     state: State,
     job: Job,
+    active: Option<Active>,
+    ahead: Option<Ahead>,
     selected: Option<Selection>,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Active {
     slot: usize,
     clip: usize,
@@ -203,12 +298,89 @@ struct Dispatch<'a> {
     cancel: &'a Cancel,
 }
 impl Slot {
+    fn speculate(
+        &mut self,
+        snapshot: &Snapshot,
+        worker: &Worker,
+        d: &Dispatch<'_>,
+        c: &mut DecoderCounters,
+    ) -> Result<(), EndReason> {
+        let Some(next) = d.cancel.request.as_ref().and_then(|r| r.next_frame) else {
+            return Ok(());
+        };
+        let a = self.active.ok_or(INVALID)?;
+        let Some(time) = snapshot
+            .clips()
+            .get(a.clip)
+            .ok_or(INVALID)?
+            .source_us(next.position_us)
+        else {
+            return Ok(());
+        };
+        let State::Bound(b) = &self.state else {
+            return Err(INVALID);
+        };
+        self.job
+            .send(worker, b.cursor.owner, Operation::Decode(time), d)?;
+        self.ahead = Some(Ahead {
+            target: Active { time, ..a },
+            cancel: self.job.pending.clone().ok_or(INVALID)?,
+            ready: None,
+        });
+        add(&mut c.ahead_issued, 1, &mut c.overflow);
+        Ok(())
+    }
+    fn collect_ahead(&mut self, s: &Surface, c: &mut DecoderCounters) -> Result<(), EndReason> {
+        let Some(ahead) = &mut self.ahead else {
+            return Ok(());
+        };
+        if let Some(reply) = self.job.take(c) {
+            match reply {
+                Ok((Outcome::Frame(frame), _)) => ahead.ready = Some(frame),
+                Ok((Outcome::Cancelled, _)) => {}
+                Err(e) => {
+                    self.ahead = None;
+                    add(&mut c.ahead_failed, 1, &mut c.overflow);
+                    return Err(e);
+                }
+                _ => return Err(INVALID),
+            }
+        }
+        let obsolete = ahead.cancel.is_cancelled();
+        if self.job.pending.is_some() || (!obsolete && self.active.is_none()) {
+            return Ok(());
+        }
+        let ahead = self.ahead.take().ok_or(INVALID)?;
+        if let Some(frame) = ahead.ready {
+            let State::Bound(b) = &mut self.state else {
+                return Err(INVALID);
+            };
+            self.selected = b
+                .select(s, ahead.target, frame, obsolete)
+                .inspect_err(|_| add(&mut c.ahead_failed, 1, &mut c.overflow))?;
+        } else if !obsolete {
+            return Err(INVALID);
+        }
+        add(
+            if obsolete {
+                &mut c.ahead_cancelled
+            } else {
+                &mut c.ahead_matched
+            },
+            1,
+            &mut c.overflow,
+        );
+        Ok(())
+    }
     fn collect(
         &mut self,
         s: &mut Surface,
         c: &mut DecoderCounters,
         retired: &mut Vec<CreditId>,
     ) -> Result<(), EndReason> {
+        if self.ahead.is_some() {
+            return self.collect_ahead(s, c);
+        }
         let Some(reply) = self.job.take(c) else {
             return Ok(());
         };
@@ -217,37 +389,21 @@ impl Slot {
         self.state = match (state, outcome) {
             (State::Opening(cursor), Outcome::Opened(input)) => {
                 add(&mut c.opens, 1, &mut c.overflow);
-                let import = Import::bind(s, input, &cursor.source)?;
-                State::Bound(Binding {
-                    cursor,
-                    import,
-                    imported: None,
-                })
+                State::Bound(cursor.bind(s, input)?)
             }
             (State::Opening(cursor), Outcome::Cancelled) => {
                 retired.push(cursor.credit);
                 State::Vacant
             }
-            (State::Decoding(binding, _), Outcome::Cancelled) => State::Bound(binding),
-            (State::Decoding(mut binding, active), Outcome::Frame(frame)) => {
-                // A shared materialization must be ordered behind the import,
-                // even when the request was superseded while the owner ran.
-                let shared = !matches!(frame.pixels, Pixels::Planes(_));
-                if (!obsolete || shared) && binding.imported != Some(frame.content) {
-                    binding.import.upload(s, frame.pixels)?;
-                    binding.imported = Some(frame.content);
-                }
-                if !obsolete {
-                    self.selected = Some(Selection {
-                        clip_index: u32::try_from(active.clip).map_err(|_| StageError::Overflow)?,
-                        slot: u32::try_from(active.slot).map_err(|_| StageError::Overflow)?,
-                        owner: binding.cursor.owner,
-                        requested_source_us: active.time,
-                        pts_us: frame.pts_us,
-                        duration_us: frame.duration_us,
-                    });
-                }
+            (State::Decoding(binding), Outcome::Cancelled) => State::Bound(binding),
+            (State::Decoding(mut binding), Outcome::Frame(frame)) => {
+                self.selected = binding.select(s, self.active.ok_or(INVALID)?, frame, obsolete)?;
                 State::Bound(binding)
+            }
+            (State::Releasing(credit), Outcome::Closed) => {
+                add(&mut c.closes, 1, &mut c.overflow);
+                retired.push(credit);
+                State::Vacant
             }
             (State::Closing(credit), Outcome::Closed) => {
                 add(&mut c.closes, 1, &mut c.overflow);
@@ -270,28 +426,22 @@ impl Slot {
         }
         let state = std::mem::replace(&mut self.state, State::Failed);
         self.state = match state {
-            State::Reserved(credit) => {
-                let owner = d.state.owner()?;
-                let source = Arc::new(source.clone());
-                self.job
-                    .send(worker, owner, Operation::Open(source.clone(), input), d)?;
-                State::Opening(CursorBinding {
-                    source,
-                    owner,
-                    credit,
-                    input,
-                })
-            }
-            State::Bound(binding)
-                if *binding.cursor.source == *source && binding.cursor.input == input =>
-            {
+            State::Reserved(credit) => State::Opening(CursorBinding::open(
+                &mut self.job,
+                worker,
+                source,
+                input,
+                credit,
+                d,
+            )?),
+            State::Bound(binding) if binding.cursor.compatible(source, input) => {
                 self.job.send(
                     worker,
                     binding.cursor.owner,
                     Operation::Decode(active.time),
                     d,
                 )?;
-                State::Decoding(binding, active)
+                State::Decoding(binding)
             }
             State::Bound(binding) => {
                 let cursor = binding.cursor;
@@ -311,9 +461,12 @@ pub(crate) struct Video {
     surface: Option<Surface>,
     slots: Vec<Slot>,
     workers: Vec<Worker>,
+    available_spare: Option<Spare>,
+    served: Option<Cancel>,
+    denied: Option<Cut>,
     inputs: Arc<Vec<InputRequirements>>,
     bell: Option<Arc<wake::Bell>>,
-    active: Vec<Active>,
+    active: Vec<usize>,
     selections: Arc<Vec<Selection>>,
     request: Option<Cancel>,
     waiting: Option<u64>,
@@ -346,8 +499,12 @@ impl Video {
             self.slots.push(Slot {
                 schedule: Default::default(),
                 worker,
+                exclusive: false,
+                preparation: None,
                 state: State::Vacant,
                 job: Job::default(),
+                active: None,
+                ahead: None,
                 selected: None,
             });
         }
@@ -365,8 +522,26 @@ impl Video {
             let count = counts.get_mut(slot.worker).ok_or(INVALID)?;
             *count = count.checked_add(1).ok_or(StageError::Overflow)?;
         }
+        if setup.allow_spare && setup.stage.policy.prepare_next {
+            for slot in &mut self.slots {
+                slot.exclusive = counts.get(slot.worker) == Some(&1);
+                if slot.exclusive {
+                    slot.schedule.index_changes(snapshot, &self.inputs)?;
+                }
+            }
+            if self
+                .slots
+                .iter()
+                .any(|s| s.exclusive && s.schedule.0.len() > 1)
+            {
+                self.available_spare = Some(Spare::new(threads));
+                // The spare owns one cursor. Promotion only exchanges workers
+                // assigned exactly one slot, preserving both queue bounds.
+                counts.push(1);
+            }
+        }
         self.workers
-            .try_reserve_exact(threads)
+            .try_reserve_exact(counts.len())
             .map_err(|_| StageError::Allocation)?;
         for count in counts {
             if setup.cancel.is_cancelled() {
@@ -391,7 +566,12 @@ impl Video {
             );
         }
     }
-    fn resolve(&mut self, snapshot: &Snapshot, token: &Cancel) -> Result<Option<Step>, EndReason> {
+    fn resolve(
+        &mut self,
+        snapshot: &Snapshot,
+        token: &Cancel,
+        counters: &mut DecoderCounters,
+    ) -> Result<Option<Step>, EndReason> {
         let position = token.request.as_ref().ok_or(INVALID)?.frame.position_us;
         self.active.clear();
         let mut missing = Vec::new();
@@ -401,19 +581,30 @@ impl Video {
                 missing.push(u32::try_from(c.slot).map_err(|_| StageError::Overflow)?);
                 slot.state = State::Admitting;
             }
-            self.active.push(Active {
+            self.active.push(c.slot);
+            slot.active = Some(Active {
                 slot: c.slot,
                 clip,
                 time,
             });
+        }
+        // Withdraw all unrelated speculation before queueing foreground work
+        // on any worker, including a worker serving several slots.
+        for slot in &mut self.slots {
+            if let Some(ahead) = &slot.ahead {
+                if slot.active != Some(ahead.target) {
+                    ahead.cancel.interrupt_job();
+                }
+                slot.collect_ahead(self.surface.as_ref().ok_or(INVALID)?, counters)?;
+            }
         }
         self.request = Some(token.clone());
         Ok((!missing.is_empty()).then_some(Step::Need { slots: missing }))
     }
     fn accept(&mut self, credits: &[CreditId]) -> Result<(), EndReason> {
         let mut credits = credits.iter();
-        for a in &self.active {
-            let slot = self.slots.get_mut(a.slot).ok_or(INVALID)?;
+        for &index in &self.active {
+            let slot = self.slots.get_mut(index).ok_or(INVALID)?;
             if matches!(slot.state, State::Admitting) {
                 slot.state = State::Reserved(*credits.next().ok_or(INVALID)?);
             }
@@ -431,7 +622,11 @@ impl Video {
     ) -> Result<Step, EndReason> {
         let snapshot = &stage.snapshot;
         if self.request.is_none() {
-            if let Some(step) = self.resolve(snapshot, token)? {
+            self.reconsider(
+                stage,
+                Change::Position(token.request.as_ref().ok_or(INVALID)?.frame.position_us),
+            );
+            if let Some(step) = self.resolve(snapshot, token, c)? {
                 return Ok(step);
             }
         }
@@ -441,11 +636,16 @@ impl Video {
             cancel: token,
         };
         let mut pending = false;
-        for &a in &self.active {
+        for &index in &self.active {
             if token.is_cancelled() {
                 return Ok(Step::Cancelled);
             }
-            let slot = self.slots.get_mut(a.slot).ok_or(INVALID)?;
+            let slot = self.slots.get_mut(index).ok_or(INVALID)?;
+            if slot.promote(&self.workers, &d)? {
+                pending = true;
+                continue;
+            }
+            let a = slot.active.ok_or(INVALID)?;
             let source = &snapshot.clips().get(a.clip).ok_or(INVALID)?.source;
             let input = *self.inputs.get(a.clip).ok_or(INVALID)?;
             slot.start(
@@ -459,19 +659,44 @@ impl Video {
         }
         if pending {
             self.waiting.get_or_insert_with(|| token.clock().now_us());
-            return Ok(Step::Pending);
         }
-        self.finish_wait(c);
+        // A ready ahead hit inside the playback lead can skip both the
+        // foreground wait and the idle turn before the next dispatch.
+        let preparation = self.prepare(stage, c)?;
+        if pending || !matches!(preparation, Step::Pending) {
+            return Ok(preparation);
+        }
+        self.finish_picture(stage, token, c)
+    }
+    fn finish_picture(
+        &mut self,
+        stage: &Stage,
+        token: &Cancel,
+        c: &mut DecoderCounters,
+    ) -> Result<Step, EndReason> {
+        let snapshot = &stage.snapshot;
         let selection = Arc::get_mut(&mut self.selections).ok_or(INVALID)?;
         selection.clear();
-        for a in &self.active {
-            selection.push(
-                self.slots
-                    .get_mut(a.slot)
-                    .and_then(|s| s.selected.take())
-                    .ok_or(INVALID)?,
-            );
+        for &index in &self.active {
+            let slot = self.slots.get_mut(index).ok_or(INVALID)?;
+            selection.push(slot.selected.take().ok_or(INVALID)?);
+            // Every current import is complete. No speculation can get ahead
+            // of a foreground operation still to be issued for this picture.
+            if stage.policy.decode_ahead() && !token.is_cancelled() {
+                slot.speculate(
+                    snapshot,
+                    self.workers.get(slot.worker).ok_or(INVALID)?,
+                    &Dispatch {
+                        state: &self.state,
+                        bell: self.bell.as_ref().ok_or(INVALID)?,
+                        cancel: token,
+                    },
+                    c,
+                )?;
+            }
+            slot.active = None;
         }
+        self.finish_wait(c);
         self.request = None;
         self.active.clear();
         if token.is_cancelled() {
@@ -496,6 +721,7 @@ impl Video {
         if token.is_cancelled() {
             return Ok(Step::Cancelled);
         }
+        self.served = Some(token.clone());
         Ok(Step::Complete(self.selections.clone()))
     }
 }
@@ -553,20 +779,28 @@ impl Renderer for Video {
         if let Some(batch) = cx.decision {
             self.accept(batch)?;
         }
+        if let Some(step) = self.spare(cx.stage, &cx.work, cx.spare, c, false)? {
+            if matches!(step, Step::Retired(_)) {
+                self.reconsider(cx.stage, Change::Returned);
+            }
+            return Ok(step);
+        }
         let s = self.surface.as_mut().ok_or(INVALID)?;
         let mut retired = Vec::new();
-        for a in &self.active {
-            self.slots
-                .get_mut(a.slot)
-                .ok_or(INVALID)?
-                .collect(s, c, &mut retired)?;
+        for slot in &mut self.slots {
+            slot.collect(s, c, &mut retired)?;
         }
         // The scheduler may withdraw a render before the next renderer poll.
         // Its cells stay owned until every outstanding result has been consumed.
         if self.request.as_ref().is_some_and(Cancel::is_cancelled) {
-            let mut draining = false;
-            for a in &self.active {
-                let slot = self.slots.get_mut(a.slot).ok_or(INVALID)?;
+            // A seek can abandon reclaim while its Close is still running.
+            // Resolve the new batch against the post-destruction ledger.
+            let mut draining = self
+                .slots
+                .iter()
+                .any(|slot| matches!(slot.state, State::Releasing(_)));
+            for &index in &self.active {
+                let slot = self.slots.get_mut(index).ok_or(INVALID)?;
                 slot.selected = None;
                 draining |= slot.job.pending.is_some();
                 match slot.state {
@@ -579,23 +813,102 @@ impl Renderer for Video {
                 }
             }
             if !retired.is_empty() {
+                self.reconsider(cx.stage, Change::Returned);
                 return Ok(Step::Retired(retired));
             }
             if draining {
                 return Ok(Step::Pending);
             }
             self.finish_wait(c);
+            for &index in &self.active {
+                self.slots.get_mut(index).ok_or(INVALID)?.active = None;
+            }
             self.request = None;
             self.active.clear();
         }
         if !retired.is_empty() {
+            self.reconsider(cx.stage, Change::Returned);
             return Ok(Step::Retired(retired));
         }
         match cx.work {
             Work::Render(token) if token.is_cancelled() => Ok(Step::Cancelled),
             Work::Render(token) => self.render(cx.stage, token, c),
+            Work::Idle => self.prepare(cx.stage, c),
             _ => Ok(Step::Pending),
         }
+    }
+    fn reclaim(&mut self, cx: &mut Context<'_>) -> Result<Reclaim, EndReason> {
+        let Work::Admitting(token) = cx.work else {
+            return Err(INVALID);
+        };
+        let position = token.request.as_ref().ok_or(INVALID)?.frame.position_us;
+        let c = &mut *cx.counters;
+        self.surface.as_ref().ok_or(INVALID)?.graphics.check()?;
+        if let Some(step) = self.spare(cx.stage, &cx.work, cx.spare, c, true)? {
+            return match step {
+                Step::WithdrawSpare => Ok(Reclaim::WithdrawSpare),
+                Step::Retired(ids) => {
+                    self.reconsider(cx.stage, Change::Returned);
+                    Ok(Reclaim::Retired(ids))
+                }
+                _ => Err(INVALID),
+            };
+        }
+        let s = self.surface.as_mut().ok_or(INVALID)?;
+        let mut retired = Vec::new();
+        let mut releasing = false;
+        for slot in &mut self.slots {
+            slot.collect(s, c, &mut retired)?;
+            releasing |= matches!(slot.state, State::Releasing(_))
+                || slot
+                    .preparation
+                    .as_ref()
+                    .is_some_and(|p| !p.needed(slot.active));
+        }
+        if !retired.is_empty() {
+            self.reconsider(cx.stage, Change::Returned);
+            return Ok(Reclaim::Retired(retired));
+        }
+        if releasing || token.is_cancelled() {
+            return Ok(Reclaim::Pending);
+        }
+        // Shed the unnecessary spare first. Then try one inactive binding
+        // per denial, distant before nearby, lowest slot first within a tier.
+        // Retry immediately after each return to avoid needless evictions.
+        let horizon = cx.stage.policy.cut_lookahead_us();
+        let victim = self
+            .slots
+            .iter_mut()
+            .filter(|slot| slot.active.is_none() && matches!(slot.state, State::Bound(_)))
+            .min_by_key(|slot| {
+                horizon > 0
+                    && slot
+                        .schedule
+                        .next_incoming(position)
+                        .is_some_and(|(_, t)| t.saturating_sub(position) <= horizon)
+            });
+        let Some(slot) = victim else {
+            return Ok(Reclaim::Retired(Vec::new()));
+        };
+        if slot.job.pending.is_some() {
+            return Ok(Reclaim::Pending);
+        }
+        let State::Bound(binding) = std::mem::replace(&mut slot.state, State::Failed) else {
+            return Err(INVALID);
+        };
+        drop(binding.import);
+        slot.job.send(
+            self.workers.get(slot.worker).ok_or(INVALID)?,
+            binding.cursor.owner,
+            Operation::Close,
+            &Dispatch {
+                state: &self.state,
+                bell: self.bell.as_ref().ok_or(INVALID)?,
+                cancel: token,
+            },
+        )?;
+        slot.state = State::Releasing(binding.cursor.credit);
+        Ok(Reclaim::Pending)
     }
     fn drain(&mut self, _: &Cancel, c: &mut DecoderCounters) -> Vec<EndReason> {
         self.shutdown(c)
@@ -611,8 +924,21 @@ impl Video {
                 bell.begin();
                 let mut pending = false;
                 for slot in &mut self.slots {
+                    if let Some(p) = &mut slot.preparation {
+                        if p.drain(c, &mut failures) {
+                            pending = true;
+                        } else {
+                            slot.preparation = None;
+                        }
+                    }
                     if let Some(Err(e)) = slot.job.take(c) {
+                        if slot.ahead.take().is_some() {
+                            add(&mut c.ahead_failed, 1, &mut c.overflow);
+                        }
                         failures.push(e);
+                    }
+                    if slot.job.pending.is_none() && slot.ahead.take().is_some() {
+                        add(&mut c.ahead_cancelled, 1, &mut c.overflow);
                     }
                     pending |= slot.job.pending.is_some();
                 }

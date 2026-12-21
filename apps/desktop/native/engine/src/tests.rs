@@ -109,20 +109,16 @@ impl Renderer for Fake {
         }
         Ok(())
     }
-    fn reclaim(
-        &mut self,
-        _: &Cancel,
-        spare: Option<Result<CreditId, Denial>>,
-    ) -> Poll<Result<Vec<CreditId>, EndReason>> {
+    fn reclaim(&mut self, cx: &mut Context<'_>) -> Result<Reclaim, EndReason> {
         let mut s = self.0.borrow_mut();
-        if let Some(result) = spare {
+        if let Some(result) = cx.spare {
             s.spare_results.push(result)
         }
-        if s.reclaim_pending {
-            Poll::Pending
+        Ok(if s.reclaim_pending {
+            Reclaim::Pending
         } else {
-            Poll::Ready(Ok(std::mem::take(&mut s.reclaim)))
-        }
+            Reclaim::Retired(std::mem::take(&mut s.reclaim))
+        })
     }
     fn configure(&mut self, _: Setup<'_>) -> Result<(), EndReason> {
         let mut s = self.0.borrow_mut();
@@ -1132,7 +1128,12 @@ fn invalid_descriptor_is_refused_before_copy() {
     };
     desc.color.bits = Some(10);
     assert_eq!(
-        plan::input(src, Transport::Planes, InputRequirements::Planes(desc)),
+        plan::input(
+            src,
+            Transport::Planes,
+            InputRequirements::Planes(desc),
+            false
+        ),
         Err(EndReason::Refused(Refusal::Descriptor))
     );
 }

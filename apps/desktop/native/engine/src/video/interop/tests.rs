@@ -1,6 +1,9 @@
 //! A real keyed producer and consumer on the selected DX12 adapter.
 use crate::{
-    tests::{render::shared_stage, sample},
+    tests::{
+        render::{shared_clips, shared_stage},
+        sample,
+    },
     *,
 };
 use std::{
@@ -79,6 +82,8 @@ impl Texture {
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     RoundTrip,
+    PreparedLuid,
+    Ahead,
     Luid,
     Size,
 }
@@ -94,7 +99,7 @@ impl FrameSourceFactory for Shared {
             color: COLOR,
         })
     }
-    fn open(&self, _: &Source, _: &Cancel) -> Result<Box<dyn FrameSource>, OpenError> {
+    fn open(&self, source: &Source, _: &Cancel) -> Result<Box<dyn FrameSource>, OpenError> {
         let (texture, handle) = if let Some(handle) = lock(&self.output).take() {
             (None, handle)
         } else {
@@ -102,7 +107,9 @@ impl FrameSourceFactory for Shared {
             let handle = texture.handle().try_clone_to_owned().unwrap();
             (Some(texture), handle)
         };
-        let adapter_luid = if self.case == Case::Luid {
+        let adapter_luid = if self.case == Case::Luid
+            || (self.case == Case::PreparedLuid && source.path == std::path::Path::new("130"))
+        {
             "wrong".into()
         } else {
             self.luid.clone()
@@ -179,23 +186,43 @@ fn exercise(case: Case) {
         case,
         output: Default::default(),
     });
-    let (p, c, _) = create(factory.clone()).unwrap();
+    let (p, c, _) = build(factory.clone(), Clock::manual().0).unwrap();
     let (tx, pixels) = mpsc::channel();
     let (retired, released) = mpsc::channel();
     let (end, ended) = mpsc::channel();
     let (ack, parked) = mpsc::channel();
-    struct Log(mpsc::Sender<EndReason>, mpsc::Sender<()>);
+    struct Log(mpsc::Sender<FinalReport>, mpsc::Sender<()>);
     impl Reports for Log {
         fn ended(&mut self, r: &FinalReport) {
-            self.0.send(r.reason.clone()).unwrap();
+            self.0.send(r.clone()).unwrap();
         }
         fn parked(&mut self, _: ParkId) {
             self.1.send(()).unwrap();
         }
     }
+    let stage = match case {
+        Case::PreparedLuid => {
+            let mut stage = shared_clips(&[(80, 0, 100_000), (130, 100_000, 200_000)]);
+            stage.policy = Policy::new(stage.policy.timing, 100_000, false, true).unwrap();
+            stage
+        }
+        Case::Ahead => {
+            let mut stage = shared_stage();
+            stage.policy.timing = Timing::new(1, 1_000_000).unwrap();
+            stage
+        }
+        _ => shared_stage(),
+    };
+    let mut h = c.stage(stage).ok().unwrap();
+    h.observations
+        .observe(weftcut_playback::Observation {
+            playing: case == Case::Ahead,
+            ..sample(1)
+        })
+        .unwrap();
     let worker = std::thread::spawn(move || {
         p.run(
-            &mut MemoryGovernor::new(u64::MAX, 1).unwrap(),
+            &mut MemoryGovernor::new(u64::MAX, 2).unwrap(),
             &mut Writer {
                 factory,
                 bound: None,
@@ -205,9 +232,20 @@ fn exercise(case: Case) {
             &mut Log(end, ack),
         )
     });
-    let mut h = c.stage(shared_stage()).ok().unwrap();
-    h.observations.observe(sample(1)).unwrap();
-    if case == Case::RoundTrip {
+    if case == Case::Ahead {
+        assert_eq!(pixels.recv_timeout(LIMIT).unwrap()[..4], [64, 0, 0, 255]);
+        assert_eq!(pixels.recv_timeout(LIMIT).unwrap()[..4], [255, 0, 0, 255]);
+        h.control.park().unwrap();
+        assert_eq!(
+            ended
+                .recv_timeout(LIMIT)
+                .unwrap()
+                .counters
+                .decoder
+                .ahead_matched,
+            1
+        );
+    } else if case == Case::RoundTrip {
         assert_eq!(pixels.recv_timeout(LIMIT).unwrap()[..4], [64, 0, 0, 255]);
         h.observations
             .observe(weftcut_playback::Observation {
@@ -226,9 +264,16 @@ fn exercise(case: Case) {
         second.observations.observe(sample(1)).unwrap();
         assert_eq!(pixels.recv_timeout(LIMIT).unwrap()[..4], [255, 0, 0, 255]);
     } else {
-        let EndReason::Source(failure) = ended.recv_timeout(LIMIT).unwrap() else {
+        let report = ended.recv_timeout(LIMIT).unwrap();
+        let EndReason::Source(failure) = report.reason else {
             panic!("expected binding error")
         };
+        if case == Case::PreparedLuid {
+            assert_eq!(report.counters.decoder.prepare_failed, 1);
+            assert_eq!(failure.path, std::path::Path::new("130"));
+            assert_eq!(failure.version.as_deref(), Some("take-130"));
+            assert_eq!(failure.message, "shared adapter mismatch");
+        }
         assert_eq!(failure.decode_path, DecodePath::D3d11va);
         assert_eq!(failure.phase, SourcePhase::Open);
         assert_eq!(failure.kind, SourceFailureKind::Descriptor);
@@ -247,6 +292,15 @@ fn wrong_luid_is_a_source_binding_failure() {
 #[test]
 fn wrong_shared_extent_is_a_source_binding_failure() {
     exercise(Case::Size)
+}
+
+#[test]
+fn shared_successor_preserves_the_import_and_supplies_the_next_frame() {
+    exercise(Case::Ahead)
+}
+#[test]
+fn wrong_prepared_luid_names_the_incoming_source() {
+    exercise(Case::PreparedLuid)
 }
 
 fn hardware() -> Option<std::rc::Rc<crate::video::Graphics>> {

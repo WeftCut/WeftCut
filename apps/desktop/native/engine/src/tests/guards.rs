@@ -344,3 +344,30 @@ fn retiring_one_decoder_leaves_the_other_credit_held() {
     r.drive();
     assert_eq!(r.g.retired, credits(&[7, 4]).credits);
 }
+
+#[test]
+fn only_the_live_loan_can_replace_a_held_foreground_credit() {
+    for (incoming, displaced) in [(7, 7), (8, 8), (9, 7), (8, 9)] {
+        let mut r = Rig::new();
+        {
+            let mut script = r.s.borrow_mut();
+            script.prepare = true;
+            script.need = true;
+        }
+        let _h = preparing(&mut r);
+        r.g.spare.take().unwrap().answer(credits(&[8])).unwrap();
+        r.g.capacity.take().unwrap().answer(credits(&[7])).unwrap();
+        r.s.borrow_mut().pending = true;
+        r.s.borrow_mut().need = false;
+        r.drive();
+        reject(
+            &mut r,
+            Step::Promoted {
+                incoming: CreditId::new(incoming).unwrap(),
+                displaced: CreditId::new(displaced).unwrap(),
+            },
+        );
+        r.g.retired.sort();
+        assert_eq!(r.g.retired, credits(&[7, 8]).credits);
+    }
+}

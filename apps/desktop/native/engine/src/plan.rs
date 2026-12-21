@@ -48,7 +48,7 @@ impl Policy {
     pub fn cut_lookahead_us(self) -> i64 {
         self.cut_lookahead_us
     }
-    /// Requested successor decoding. Accepted but ignored by the foreground renderer.
+    /// Decode the next grid position of the same clip after importing its current picture.
     pub fn decode_ahead(self) -> bool {
         self.decode_ahead
     }
@@ -122,7 +122,7 @@ pub struct SlotDemand {
     pub height: u32,
     /// Maximum coded area.
     pub coded_pixels: u64,
-    /// Largest input allocation across all layouts.
+    /// Largest input allocation, including a waiting packed successor if enabled.
     pub input_bytes: u64,
 }
 /// Existing reservation proposed for reuse.
@@ -133,7 +133,7 @@ pub struct RetainedCredit {
     /// Host reservation.
     pub credit: CreditId,
 }
-/// Checked texture quote. Add host storage and any optional spare separately.
+/// Checked texture and decode-ahead storage quote. Add host storage and any optional spare separately.
 #[derive(Debug)]
 pub struct Plan {
     pub(crate) inputs: Arc<Vec<InputRequirements>>,
@@ -161,7 +161,9 @@ pub struct Plan {
     pub spare_bytes: u64,
     /// Total scheduled area.
     pub coded_pixels: u64,
-    /// Host may grant one spare.
+    /// A spare is possible. If allowed, budget up to `decoder_threads + 1`
+    /// owner threads from scene configuration through retirement, even while
+    /// the spare has no decoder credit.
     pub preparation_possible: bool,
 }
 
@@ -174,7 +176,9 @@ pub struct Grant<B> {
     pub decoder_threads: u32,
     /// Simultaneously open foreground cursors, same range.
     pub max_active_decoders: u32,
-    /// Allow an additional separately admitted decoder.
+    /// Allow one separately admitted decoder. If a slot can use the spare,
+    /// the engine runs `decoder_threads + 1` owner threads for the scene's
+    /// lifetime, including while a loan is pending or denied.
     pub allow_spare: bool,
     /// Generation-specific host storage.
     pub outputs: B,
@@ -199,6 +203,7 @@ pub(crate) fn input(
     s: &Source,
     transport: Transport,
     req: InputRequirements,
+    ahead: bool,
 ) -> Result<u64, EndReason> {
     let size = (s.width, s.height);
     let pixels = area(size)?;
@@ -227,7 +232,10 @@ pub(crate) fn input(
                 return Err(bad);
             }
             usize::try_from(packed).map_err(|_| StageError::Overflow)?;
-            Ok(sum([packed, bytes(pixels, WORKING_BYTES)?])?)
+            // The upload planes and converted texture remain live while the
+            // next packed selection waits in the addressed reply or slot.
+            let successor = if ahead { packed } else { 0 };
+            Ok(sum([packed, bytes(pixels, WORKING_BYTES)?, successor])?)
         }
         #[cfg(windows)]
         InputRequirements::Shared {
@@ -308,7 +316,12 @@ pub(crate) fn quote(
             .map_err(EndReason::Refused)?;
         inputs.push(req);
         let slot = slots.get_mut(clip.slot).ok_or(StageError::Extent)?;
-        slot.input_bytes = slot.input_bytes.max(input(source, stage.transport, req)?);
+        slot.input_bytes = slot.input_bytes.max(input(
+            source,
+            stage.transport,
+            req,
+            stage.policy.decode_ahead(),
+        )?);
     }
     let scene_bytes = demand.scene_bytes;
     let candidate_peak_bytes = sum([

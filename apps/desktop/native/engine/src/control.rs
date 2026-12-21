@@ -50,7 +50,6 @@ impl Cancel {
             ..self.clone()
         }
     }
-    #[cfg(test)]
     pub(crate) fn interrupt_job(&self) {
         if let Some((cell, id)) = &self.job {
             let _ = cell.compare_exchange(id.get(), 0, Ordering::AcqRel, Ordering::Acquire);

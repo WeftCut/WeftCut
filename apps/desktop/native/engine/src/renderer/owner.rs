@@ -233,7 +233,10 @@ impl Worker {
         bell: &Arc<wake::Bell>,
         factory: Arc<dyn FrameSourceFactory>,
     ) -> Result<Self, EndReason> {
-        // One outstanding operation per assigned slot, including the one in use.
+        // Each assigned slot has one addressed cell shared by foreground,
+        // ahead and close. The independent spare has one cell on its own
+        // worker. Only two single-slot workers can exchange assignments, so
+        // even with no receiver scheduled every command fits in this queue.
         let (sender, rx) = sync_channel::<Command>(slots);
         let mut startup = Cell::default();
         let ack = startup.job(job, id, bell.clone());

@@ -32,14 +32,12 @@ pub(crate) struct Setup<'a> {
     pub allow_spare: bool,
 }
 
-#[allow(dead_code)]
 pub(crate) enum Work<'a> {
     Opening,
     Idle,
     Admitting(&'a Cancel),
     Render(&'a Cancel),
 }
-#[allow(dead_code)]
 pub(crate) struct Context<'a> {
     pub work: Work<'a>,
     pub stage: &'a Stage,
@@ -47,16 +45,31 @@ pub(crate) struct Context<'a> {
     pub decision: Option<&'a [CreditId]>,
     pub spare: Option<Result<CreditId, Denial>>,
 }
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum Step {
     Pending,
     Opened,
-    Need { slots: Vec<u32> },
-    Prepare { slot: u32, cancel: Cancel },
+    Need {
+        slots: Vec<u32>,
+    },
+    Prepare {
+        slot: u32,
+        cancel: Cancel,
+    },
     WithdrawSpare,
+    /// Exchange credit roles before returning the displaced credit via Retired.
+    Promoted {
+        incoming: CreditId,
+        displaced: CreditId,
+    },
     Retired(Vec<CreditId>),
     Complete(Arc<Vec<Selection>>),
     Cancelled,
+}
+
+pub(crate) enum Reclaim {
+    Pending,
+    WithdrawSpare,
+    Retired(Vec<CreditId>),
 }
 
 pub(crate) trait Renderer {
@@ -104,12 +117,8 @@ pub(crate) trait Renderer {
     /// owner destruction wakes the loop. Empty means no retry is justified.
     /// An independent spare answer is delivered once here or in poll, whichever
     /// comes first. On interruption the next poll or drain collects late retirements.
-    fn reclaim(
-        &mut self,
-        _cancel: &Cancel,
-        _spare: Option<Result<CreditId, Denial>>,
-    ) -> Poll<Result<Vec<CreditId>, EndReason>> {
-        Poll::Ready(Ok(Vec::new()))
+    fn reclaim(&mut self, _cx: &mut Context<'_>) -> Result<Reclaim, EndReason> {
+        Ok(Reclaim::Retired(Vec::new()))
     }
     /// Once after cancellation, including partial opening. May block for cooperative
     /// owner return and GPU fences. Drop imports, destroy sources and join all owners

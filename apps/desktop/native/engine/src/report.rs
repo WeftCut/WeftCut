@@ -106,7 +106,6 @@ counters! {
     seek_attempts: "Seeks attempted.",
     seek_vetoes: "Seeks avoided.",
     frames_decoded: "Decoded frames.",
-    // Successor and preparation counters stay zero until speculative work is enabled.
     ahead_issued: "Successor jobs started.",
     ahead_matched: "Successor jobs consumed.",
     ahead_cancelled: "Successor jobs interrupted.",

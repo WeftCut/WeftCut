@@ -574,15 +574,23 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         if let Some(denial) = self.reclaiming {
             let spare = self.spare_decision(g)?;
             let cancel = self.rendering.as_ref().ok_or(INVALID)?;
-            let Poll::Ready(result) = self
+            let reclaimed = match self
                 .renderer
                 .as_mut()
                 .ok_or(INVALID)?
-                .reclaim(cancel, spare)
-            else {
-                return Ok(Next::Wait(until));
+                .reclaim(&mut Context {
+                    work: Work::Admitting(cancel),
+                    stage: &self.stage,
+                    counters: &mut self.counters.decoder,
+                    decision: None,
+                    spare,
+                })? {
+                Reclaim::Pending => return Ok(Next::Wait(until)),
+                Reclaim::WithdrawSpare => {
+                    return self.apply(Step::WithdrawSpare, i, serial, g, until)
+                }
+                Reclaim::Retired(ids) => ids,
             };
-            let reclaimed = result?;
             if reclaimed.is_empty() {
                 return Err(EndReason::AdmissionDenied(denial));
             }
@@ -722,6 +730,25 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
                 self.last_completion = self.last_request;
                 self.session
                     .complete(request, Completed { cancel, selections });
+                Ok(Next::Again)
+            }
+            Step::Promoted {
+                incoming,
+                displaced,
+            } => {
+                if self.rendering.is_none() || self.demand.is_some() || self.loan != Some(incoming)
+                {
+                    return Err(INVALID);
+                }
+                let old = self
+                    .credits
+                    .iter_mut()
+                    .find(|id| **id == displaced)
+                    .ok_or(INVALID)?;
+                // The loan stays occupied until the displaced owner acknowledges
+                // destruction. Admission always counts the new foreground cursor.
+                *old = incoming;
+                self.loan = Some(displaced);
                 Ok(Next::Again)
             }
             Step::Retired(ids) => {

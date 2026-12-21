@@ -16,6 +16,8 @@ mod color;
 mod pixels;
 mod readback;
 mod revision;
+mod speculation;
+pub(crate) use speculation::with_decoded_cut;
 
 const SIZE: (u32, u32) = (4, 4);
 const PERIOD: i64 = 100_000;
@@ -124,7 +126,7 @@ fn candidate(scene: SceneDescription, output: OutputFormat) -> Stage {
         output,
         adapter: AdapterPolicy::AllowSoftware,
         transport: Transport::Planes,
-        policy: Policy::new(Timing::new(0, 1_000_000).unwrap(), 0, true, false).unwrap(),
+        policy: Policy::new(Timing::new(0, 1_000_000).unwrap(), 0, false, false).unwrap(),
     }
 }
 fn layers(codes: &[u8]) -> Stage {
@@ -154,6 +156,7 @@ enum Fault {
     Future,
     Duration,
     Changed,
+    Odd,
 }
 struct Action {
     call: Call,
@@ -168,16 +171,19 @@ struct Synthetic {
 }
 impl Synthetic {
     fn call(&self, call: Call, c: &Cancel) -> Option<Fault> {
-        self.events
-            .send((call, thread::current().id(), c.clone()))
-            .ok();
         let action = {
             let mut script = lock(&self.script);
-            if script.front().is_none_or(|a| a.call != call) {
-                return None;
-            }
-            script.pop_front().unwrap()
-        };
+            let action = match script.front() {
+                Some(a) if a.call == call => script.pop_front(),
+                _ => None,
+            };
+            // A witness can dispatch another call on a different owner.
+            // Claim this call's gate and fault before publishing the event.
+            self.events
+                .send((call, thread::current().id(), c.clone()))
+                .ok();
+            action
+        }?;
         if let Some(rx) = action.gate {
             recv(&rx);
         }
@@ -203,6 +209,7 @@ impl FrameSourceFactory for Synthetic {
             Some(Fault::Cancel) => return Err(OpenError::Cancelled),
             Some(Fault::Layout) => d.color.bits = Some(10),
             Some(Fault::Changed) => d = desc(10, Matrix::Bt709, Primaries::Bt709, false),
+            Some(Fault::Odd) => d.size.0 -= 1,
             _ => {}
         }
         Ok(Box::new(Cursor {
@@ -1162,8 +1169,6 @@ fn texture_copy_is_independent_and_rejects_incompatible_storage() {
 
 #[test]
 fn sink_failure_interrupts_an_owner_before_join() {
-    // A foreground picture alone cannot overlap another decode. Start a second
-    // real operation on its cursor while handing the first picture to the sink.
     struct Overlap(Video, Sender<bool>);
     impl Renderer for Overlap {
         fn preflight(&mut self, s: &Stage, p: &Plan, b: &Arc<Bell>) -> Result<(), EndReason> {
@@ -1176,11 +1181,7 @@ fn sink_failure_interrupts_an_owner_before_join() {
             self.0.target()
         }
         fn poll(&mut self, cx: &mut Context<'_>) -> Result<Step, EndReason> {
-            let step = self.0.poll(cx)?;
-            if matches!(step, Step::Complete(_)) {
-                assert!(matches!(self.0.poll(cx)?, Step::Pending));
-            }
-            Ok(step)
+            self.0.poll(cx)
         }
         fn drain(&mut self, c: &Cancel, d: &mut DecoderCounters) -> Vec<EndReason> {
             self.1.send(c.is_cancelled()).unwrap();
@@ -1188,22 +1189,17 @@ fn sink_failure_interrupts_an_owner_before_join() {
         }
     }
     let (events, calls) = mpsc::channel();
-    let (hold, go) = block(Call::Decode(17), Some(Fault::Cancel));
-    let script = vec![
-        Action {
-            call: Call::Decode(17),
-            gate: None,
-            fault: None,
-        },
-        hold,
-    ];
+    let (hold, go) = block(Call::Decode(PERIOD + 17), Some(Fault::Cancel));
+    let script = vec![hold];
     let (p, c, _) = create(Arc::new(Synthetic {
         desc: nv12(),
         script: Arc::new(Mutex::new(script.into())),
         events,
     }))
     .unwrap();
-    let mut h = c.stage(layers(&[70])).ok().unwrap();
+    let mut stage = layers(&[70]);
+    stage.policy.decode_ahead = true;
+    let mut h = c.stage(stage).ok().unwrap();
     h.observations.observe(sample(1)).unwrap();
     let (witness, rx) = mpsc::channel();
     let (drain, draining) = mpsc::channel();
@@ -1212,13 +1208,9 @@ fn sink_failure_interrupts_an_owner_before_join() {
         let mut g = MemoryGovernor::new(u64::MAX, 1).unwrap();
         let mut sink = Consume::new(
             |_, _| {
-                let mut count = 0;
                 loop {
                     let (call, _, cancel) = recv(&calls);
-                    if call == Call::Decode(17) {
-                        count += 1;
-                    }
-                    if count == 2 {
+                    if call == Call::Decode(PERIOD + 17) {
                         witness.send(cancel).unwrap();
                         break;
                     }
@@ -1249,6 +1241,7 @@ fn sink_failure_interrupts_an_owner_before_join() {
         EndReason::Output(SinkError::Failed("sink".into()))
     );
     assert_eq!(report.counters.decoder.closes, 1);
+    assert_eq!(report.counters.decoder.ahead_cancelled, 1);
     assert!(
         closed && interrupted,
         "scope and in-flight job must both be cancelled before drain"
@@ -1258,12 +1251,20 @@ fn sink_failure_interrupts_an_owner_before_join() {
 
 #[cfg(windows)]
 pub(crate) fn shared_stage() -> Stage {
-    let mut scene = description(nv12(), &[(80, 0, PERIOD * 10)]);
-    let MediaSource::Video(media) = scene.media.get_mut("80").unwrap() else {
-        panic!()
-    };
-    media.decode_path = DecodePath::D3d11va;
+    shared_clips(&[(80, 0, PERIOD * 10)])
+}
+
+#[cfg(windows)]
+pub(crate) fn shared_clips(clips: &[(u8, i64, i64)]) -> Stage {
+    let mut scene = description(nv12(), clips);
+    for medium in scene.media.values_mut() {
+        let MediaSource::Video(media) = medium else {
+            panic!()
+        };
+        media.decode_path = DecodePath::D3d11va;
+    }
     let mut s = candidate(scene, OutputFormat::Rgba8);
+    s.policy.decode_ahead = true;
     s.transport = Transport::SharedD3d11;
     s.adapter = AdapterPolicy::RequireHardware;
     s
