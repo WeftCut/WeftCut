@@ -11,6 +11,7 @@ mod scene;
 mod schedule;
 mod timing;
 
+pub use plan::PlanError;
 pub use scene::{Draw, DrawParams, Pass, Resource, TextureSource};
 
 #[cfg(feature = "wgpu")]
@@ -57,6 +58,46 @@ pub struct FrameDesc {
     pub color: weftcut_color::ColorDesc,
 }
 
+/// The colour or extent cannot describe the supplied packed planes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidPlanes {
+    /// An empty or odd-sized 4:2:0 picture.
+    Extent,
+    /// The descriptor conflicts with the layout or has no working-space chain.
+    Colour,
+}
+impl std::fmt::Display for InvalidPlanes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Extent => "4:2:0 planes require even dimensions",
+            Self::Colour => "incompatible 4:2:0 layout or colour",
+        })
+    }
+}
+impl std::error::Error for InvalidPlanes {}
+
+impl FrameDesc {
+    /// Validate the complete plane declaration before allocating its resources.
+    pub fn validate(self) -> Result<(), InvalidPlanes> {
+        use weftcut_color::{ColorChain, ColorDesc, Encoding};
+        let bits = match self.layout {
+            PlaneLayout::Nv12 => 8,
+            PlaneLayout::I420p10 => 10,
+        };
+        let (w, h) = self.size;
+        if w.min(h) == 0 || !w.is_multiple_of(2) || !h.is_multiple_of(2) {
+            return Err(InvalidPlanes::Extent);
+        }
+        if self.color.bits != Some(bits)
+            || !matches!(self.color.encoding, Encoding::YCbCr(_))
+            || ColorChain::new(self.color, ColorDesc::WORKING).is_err()
+        {
+            return Err(InvalidPlanes::Colour);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Source {
     pub path: PathBuf,
@@ -86,8 +127,9 @@ impl Clip {
     }
 }
 
-/// Bytes per pixel of a decoded picture, an uploaded still and the handed-over
-/// output.
+/// Bytes per pixel of the largest accepted still upload (RGBA16).
+pub const STILL_BYTES: u64 = 8;
+/// Bytes per pixel of an RGBA8 decoded picture or output.
 pub const RGBA8_BYTES: u64 = 4;
 /// Bytes per pixel of every picture composition writes to.
 pub const WORKING_BYTES: u64 = 8;
@@ -107,7 +149,7 @@ pub struct Snapshot {
     size: (u32, u32),
     clips: Vec<Clip>,
     first: Option<usize>,
-    scene: scene::Scene,
+    scene: std::sync::Arc<scene::Scene>,
     resources: Vec<scene::Resource>,
     demand: Demand,
 }
@@ -157,9 +199,9 @@ impl Snapshot {
     }
 
     pub fn passes(&self, position_us: i64) -> Vec<Pass> {
-        let mut passes = Vec::new();
-        self.scene.render(position_us, None, &mut passes);
-        passes
+        let mut plan = scene::FramePlan::new(self);
+        plan.render(self, position_us);
+        plan.into_passes()
     }
 
     pub fn grid(&self) -> Grid {

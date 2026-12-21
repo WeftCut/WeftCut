@@ -50,34 +50,37 @@ worker refuses software at stage, so such a file then plays on Pixi.
    build a plan with `Snapshot::new`. The host resolves trusted media IDs. Use metadata for the actual decode
    source. A host supplying a proxy also supplies the original dimensions
    as `preview_extent` on that in-memory media entry.
-2. Share the same `Arc<Snapshot>` with a `Session` and a `Renderer`.
-   Reserve `Budget::quote` before opening. The host grants workers, peak
-   simultaneous cursors, source pixels and the bytes of every texture. Codec
-   surfaces, conversion scratch, readback and viewer copies need separate
-   accounting. A single worker can own several independent cursors.
-3. Render a request from `poll`, or call `inspect` with a separate renderer.
-   Pass a cancellation predicate that stays true after invalidation.
-   Composition times round to the nearest frame. Source PTS truncate after
-   subtracting the stream origin, matching the existing decoder.
-4. For playback, call `Session::finish` after the render fence. Keep the
-   accepted picture with its frame until `take` selects it or a newer
-   draw supersedes it. A picture borrows the reusable target, so consume
-   or discard it before another draw. Abandon cancelled writes. Release
-   the separate delivery ticket only after the reader finishes its copy.
-5. For live revisions, call
-   `plan_revision`, reconcile the retained slots with the host, then
-   `replace` and update the session. The renderer never advances transport.
-6. During idle time the host may `prepare` one future source replacement
-   with a separate grant. Call `promote` at the cut. It may wait for an
-   unfinished decode. Cancel on a discontinuity and retain the grant until
-   the job drops. A denied loan leaves ordinary rendering available.
+2. Submit the snapshot to the [engine](../engine/README.md) in a stage.
+   The engine quotes the scene and asks the host for resources before opening
+   media. An unaccepted replacement leaves the old scene usable.
+3. Supply observations for the new scene. The engine schedules the picture and
+   selects sources. Copy or read its borrowed output in the sink callback.
+   The copy secures independent storage before publication. Release the
+   delivery ticket when the reader finishes.
 
-The live loop is created with `weftcut_engine::serve::new` and run on a thread
-chosen by the host. Its cloneable event sender accepts observations with
-sampling timestamps, releases, park, stages, grants and input faults. The loop
-calls a `Governor` for plans and decoder credits, a `Sink` when a renderer opens
-or a picture is ready, and a `SessionReports` callback for unsupported, ready
-and parked reports.
+## Drawing directly
+
+Enable the `wgpu` feature. The native Vulkan, Metal and DX12 backends
+support immediate data. Check the adapter and explicitly request
+`Features::IMMEDIATES` at device creation. It is disabled by default.
+Request `max_immediate_size` of at least `LAYER_BYTES`. The device needs
+filterable and blendable `Rgba16Float` and sampled integer plane and still
+formats. Keep its matching
+queue alive and install device error and loss handlers. Pass the pair, output
+format, optional matching pipeline, snapshot, transferred stills, cancellation
+predicate and progress callback to `Compositor::new`. Cancellation returns
+`Ok(None)`. Keep the snapshot for the lifetime of the compositor.
+
+Bind each decoder input once. Upload tightly packed even-sized NV12 or
+little-endian I420p10 planes with a matching opaque YCbCr descriptor. A shared
+producer writes working-space opaque RGBA8 into its initialized input.
+Record with the same snapshot and a position inside its duration. Use the
+clip index to supply the corresponding sample. The compositor keeps the
+views, bindings, transition assignments and pass storage. Layer parameters
+use immediate data in the command stream. wgpu consumes each command encoder
+at submission. The queue orders the draw before the sink's copy. A draw
+does not wait for completion. At retirement, take the stills for the next
+scene on this device and save the compiled pipeline for its output format.
 
 ## Scene and timing
 
@@ -87,6 +90,34 @@ Groups. Disabled tracks and audio do not enter the picture. Empty intervals
 clear to transparent. Text, Motif, effects, animated images, HDR and unsupported
 time maps require fallback. Still images open only after admission and must
 match their declared dimensions.
+
+## Still files
+
+The interval from the last old picture to the first new one includes opening,
+decoding, uploading and converting new or changed stills. Unchanged stills
+pay only a metadata lookup and scene binding. The producer checks cancellation
+between files. An individual file operation can delay cancellation.
+
+Static PNG and grayscale or three-component JPEG are the supported containers.
+Untagged input is authored as straight sRGB. PNG sRGB, sRGB-compatible
+chromaticities and gamma, and full-range RGB cICP with BT.709 primaries and
+the sRGB transfer are accepted. Conflicting values, animation, HDR metadata,
+ICC and Exif are refused. JPEG application metadata other than APP0 and
+APP14 is conservatively refused because it can carry colour declarations
+the decoder does not expose. Every JPEG start-of-frame type is checked for
+eight-bit precision and one or three components before decoding. PNG sRGB
+rendering intent does not change the source encoding. PNG samples
+through eight bits expand to RGBA8. Sixteen-bit PNG expands to RGBA16 and
+uploads as integers. Normalization by 65535 and the straight-sRGB chain
+precede storage in the same half-float working format as every other input.
+
+File refusals carry a `StillFailure` with the scene path and a typed reason.
+The engine reports `Refusal::Still` for metadata and read errors
+(`StillError::Io`), incomplete or corrupt pixels (`StillError::Decode`),
+and unsupported declarations. Placements with the same path and extent
+share a texture and a single charge in the scene quote.
+
+## Layer evaluation
 
 Layer-local tracks use the shared evaluator for keyframes, tangents,
 extrapolation, XY motion and distance along a path. Transform, flip, crop,
@@ -115,11 +146,17 @@ alpha) and leaves through one more for an 8-bit output. A source no chain
 accepts is refused at planning, and the preview stays with Pixi.
 
 YCbCr converts once per decoded picture, before any scaling, so a layer filters
-R'G'B'. Chroma is the nearest sample. Nothing rounds to eight bits before the
-output: not a Group, a transition, an opacity or a fade.
+R'G'B'. Chroma is the nearest sample. The shared animation evaluator produces
+authored RGBA bytes for a solid colour, including interpolated keys. Once a
+source enters composition, Groups, transitions, opacity and fades retain
+working precision. Only RGBA8 delivery quantizes the composite to bytes.
 
-A layer covers an edge pixel by its exact share of it, in every target: the
-preview, a Group and a transition alike. Pixi covers slanted edges in quarters
+Coverage is the area of the unit pixel inside the transformed crop.
+The shader intersects aligned intervals directly. At a rotated boundary it
+integrates the height inside the crop along the four directed pixel edges.
+This includes corners and layers thinner than a pixel. Collapsed layers
+cover nothing. The geometry is exact in real arithmetic, subject to f32
+transform and intersection error and the target format's rounding. Pixi covers slanted edges in quarters
 in the preview and not at all inside a Group, a transition or an export.
 
 The compositor accepts ten-bit 4:2:0 planes; project admission is still 8-bit
@@ -188,7 +225,7 @@ source in the project.
 Each JSON line reports composition time, render duration in microseconds,
 and the layer ID, requested source time and selected PTS for every input.
 The last picture can be saved as tightly packed premultiplied RGBA8.
-Timing includes decoding, import, composition and GPU completion. It
+Timing includes decoding, import and composition submission. It
 excludes renderer startup, CPU readback, host transfer and display. The
 example grants two workers and two cursors. It runs independently of the
 desktop resource governor.

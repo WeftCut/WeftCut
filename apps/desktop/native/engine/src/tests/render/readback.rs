@@ -8,7 +8,7 @@ impl Reports for Stop {
 }
 
 #[test]
-fn draw_readback_and_mutex_waits_charge_only_their_own_intervals() {
+fn draw_submission_readback_and_mutex_charge_only_their_own_intervals() {
     const DRAW: u64 = 17;
     const READ: u64 = 23;
     const MUTEX: u64 = 31;
@@ -21,8 +21,15 @@ fn draw_readback_and_mutex_waits_charge_only_their_own_intervals() {
             _: OutputSetId,
             _: MemoryBinding,
         ) -> Result<(), SinkError> {
-            // With no video inputs the next submission is draw. The queue runs each
-            // callback inside submit or poll before the operation returns.
+            // Drain initialization before registering the clock step. With no
+            // previous work left, the next submit (draw) dispatches it even
+            // though the picture itself need not finish until readback.
+            t.device()?
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(LIMIT),
+                })
+                .unwrap();
             let time = self.0.clone();
             t.device()?
                 .queue()
@@ -65,7 +72,7 @@ fn draw_readback_and_mutex_waits_charge_only_their_own_intervals() {
         .unwrap();
     assert_eq!(report.reason, EndReason::Shutdown);
     let d = report.counters.decoder;
-    assert_eq!(d.draw_wait_total_us, DRAW);
+    assert_eq!(d.draw_record_submit_total_us, DRAW);
     assert_eq!(d.readback_wait_total_us, READ);
     assert_eq!(d.mutex_wait_total_us, MUTEX);
 }
@@ -73,7 +80,7 @@ fn draw_readback_and_mutex_waits_charge_only_their_own_intervals() {
 fn check_reuse<T: std::fmt::Debug + PartialEq>(
     format: OutputFormat,
     read: impl Fn(&Picture<'_>, &mut Vec<T>) -> Result<(), ReadError>,
-    reference: impl Fn(&weftcut_video::compositor::Compositor) -> video::Result<Vec<T>>,
+    reference: impl Fn(&Picture<'_>) -> Result<Vec<T>, ReadError>,
 ) {
     let (p, c, _) = create(Arc::new(Synthetic {
         desc: nv12(),
@@ -91,7 +98,7 @@ fn check_reuse<T: std::fmt::Debug + PartialEq>(
         |p, _| {
             read(&p, &mut samples)?;
             let surface = p.target.surface()?;
-            let expected = reference(&surface.gpu).unwrap();
+            let expected = reference(&p).unwrap();
             assert_eq!(samples, expected);
             let storage = (samples.as_ptr(), samples.capacity());
             // The mapped staging buffer is as large as the picture: it is
@@ -143,7 +150,7 @@ fn rgba_readback_reuses_storage_and_replaces_the_pixels() {
     check_reuse(
         OutputFormat::Rgba8,
         |p, v| p.read_rgba_into(v),
-        |gpu| gpu.read_rgba(),
+        |p| p.read_rgba(),
     );
 }
 
@@ -152,7 +159,7 @@ fn working_readback_reuses_storage_and_replaces_the_pixels() {
     check_reuse(
         OutputFormat::Working,
         |p, v| p.read_working_into(v),
-        |gpu| gpu.read_working(),
+        |p| p.read_working(),
     );
 }
 

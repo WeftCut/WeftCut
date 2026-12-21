@@ -204,7 +204,7 @@ fn exercise(case: Case) {
     let stage = match case {
         Case::PreparedLuid => {
             let mut stage = shared_clips(&[(80, 0, 100_000), (130, 100_000, 200_000)]);
-            stage.policy = Policy::new(stage.policy.timing, 100_000, false, true).unwrap();
+            stage.policy = Policy::new(stage.policy.timing, 100_000, false, true, 10_000).unwrap();
             stage
         }
         Case::Ahead => {

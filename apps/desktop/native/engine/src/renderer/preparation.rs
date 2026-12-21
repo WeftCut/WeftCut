@@ -312,7 +312,9 @@ impl Video {
                     let selection = binding
                         .select(s, active, frame, false)
                         .inspect_err(|_| add(&mut c.prepare_failed, 1, &mut c.overflow))?;
-                    // The keyed import can block across a seek.
+                    s.submit_uploads()
+                        .inspect_err(|_| add(&mut c.prepare_failed, 1, &mut c.overflow))?;
+                    // Submission and keyed import can both deliver a seek.
                     if parent.is_cancelled() {
                         obsolete = true;
                         Phase::Prepared(binding)

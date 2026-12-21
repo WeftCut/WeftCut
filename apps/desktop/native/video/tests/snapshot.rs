@@ -9,7 +9,7 @@ fn project() -> Value {
 fn plan(project: &Value) -> Result<Snapshot, String> {
     let description = weftcut_project::describe(project, |key| Ok(key.into()))
         .map_err(|error| error.to_string())?;
-    Snapshot::new(&description)
+    Snapshot::new(&description).map_err(|e| e.to_string())
 }
 
 #[test]

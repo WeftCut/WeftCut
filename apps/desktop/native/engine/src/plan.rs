@@ -1,6 +1,8 @@
 //! Preflight and resource quotes.
 use super::*;
-use weftcut_color::{Alpha, ColorChain, Encoding, Transfer};
+#[cfg(windows)]
+use weftcut_color::Alpha;
+use weftcut_color::{Encoding, Transfer};
 use weftcut_video::{RGBA8_BYTES, WORKING_BYTES};
 
 /// Rejected configuration value.
@@ -10,6 +12,8 @@ pub enum ConfigError {
     ZeroIdentity,
     /// Cut horizon cannot be represented, or preparation lacks a positive horizon.
     Lookahead,
+    /// A GPU wait needs a finite, positive millisecond timeout.
+    GpuTimeout,
     /// No storage budget.
     Budget,
     /// Platform notification resources unavailable.
@@ -20,24 +24,32 @@ pub enum ConfigError {
 #[derive(Clone, Copy, Debug)]
 pub struct Policy {
     pub(crate) timing: Timing,
+    pub(crate) gpu_timeout_ms: u32,
     pub(crate) cut_lookahead_us: i64,
     pub(crate) decode_ahead: bool,
     pub(crate) prepare_next: bool,
 }
 impl Policy {
     /// Zero horizon disables proximity retention. Preparation requires a positive horizon.
+    /// GPU waits use the supplied millisecond timeout per operation. Zero and
+    /// the Windows infinite-wait sentinel (`u32::MAX`) are invalid.
     pub fn new(
         timing: Timing,
         cut_lookahead_us: u64,
         decode_ahead: bool,
         prepare_next: bool,
+        gpu_timeout_ms: u32,
     ) -> Result<Self, ConfigError> {
         let cut_lookahead_us =
             i64::try_from(cut_lookahead_us).map_err(|_| ConfigError::Lookahead)?;
         if prepare_next && cut_lookahead_us == 0 {
             return Err(ConfigError::Lookahead);
         }
+        if matches!(gpu_timeout_ms, 0 | u32::MAX) {
+            return Err(ConfigError::GpuTimeout);
+        }
         Ok(Self {
+            gpu_timeout_ms,
             timing,
             cut_lookahead_us,
             decode_ahead,
@@ -92,6 +104,8 @@ pub enum Refusal {
     Transport,
     /// Unsupported colour, layout or source dimensions.
     Descriptor,
+    /// A still file could not be read, decoded or accepted.
+    Still(weftcut_video::compositor::StillFailure),
     /// No suitable adapter.
     Adapter,
     /// Host-specific support decision.
@@ -155,7 +169,7 @@ pub struct Plan {
     /// Each credit names one destination in `slots`. The current scene keeps
     /// serving while you decide, so a cursor can retire before transfer.
     pub retained: Vec<RetainedCredit>,
-    /// Immutable scene textures.
+    /// Scene textures including retained stills and worst-case still uploads.
     pub scene_bytes: u64,
     /// Working and optional display canvas.
     pub target_bytes: u64,
@@ -227,24 +241,17 @@ pub(crate) fn input(
     let bad = EndReason::Refused(Refusal::Descriptor);
     match req {
         InputRequirements::Planes(d) => {
-            let (bits, packed) = match d.layout {
-                PlaneLayout::Nv12 => (8, bytes(pixels, 3)? / 2),
-                PlaneLayout::I420p10 => (10, bytes(pixels, 3)?),
-            };
-            let expected = ColorDesc {
-                primaries: s.primaries,
-                transfer: Transfer::Bt1886,
-                encoding: Encoding::YCbCr(s.matrix),
-                full_range: s.full_range,
-                bits: Some(bits),
-                alpha: Alpha::Opaque,
+            let packed = match d.layout {
+                PlaneLayout::Nv12 => bytes(pixels, 3)? / 2,
+                PlaneLayout::I420p10 => bytes(pixels, 3)?,
             };
             if transport != Transport::Planes
                 || size != d.size
-                || !s.width.is_multiple_of(2)
-                || !s.height.is_multiple_of(2)
-                || d.color != expected
-                || ColorChain::new(d.color, ColorDesc::WORKING).is_err()
+                || d.validate().is_err()
+                || d.color.primaries != s.primaries
+                || d.color.transfer != Transfer::Bt1886
+                || d.color.encoding != Encoding::YCbCr(s.matrix)
+                || d.color.full_range != s.full_range
             {
                 return Err(bad);
             }

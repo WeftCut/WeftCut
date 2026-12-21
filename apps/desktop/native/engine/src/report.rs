@@ -99,6 +99,8 @@ macro_rules! counters {
 counters! {
     DecoderCounters,
     "Decoder, preparation and graphics totals.",
+    stills_decoded: "New still images decoded for this scene.",
+    stills_reused: "Converted still images inherited from the preceding scene.",
     opens: "Successful source opens.",
     closes: "Destroyed sources.",
     active_owners: "Current owner threads.",
@@ -118,7 +120,7 @@ counters! {
     prepare_failed: "Preparation failures.",
     decode_wait_total_us: "Elapsed time with foreground decoder work outstanding, across all slots.",
     mutex_wait_total_us: "Keyed mutex microseconds.",
-    draw_wait_total_us: "Draw submission through completion, in microseconds.",
+    draw_record_submit_total_us: "CPU time recording and submitting draws in microseconds. Completion belongs to the copy.",
     readback_wait_total_us: "Readback including mapping and packing, in microseconds.",
 }
 

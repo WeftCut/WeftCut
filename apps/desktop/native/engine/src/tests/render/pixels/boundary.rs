@@ -1,0 +1,215 @@
+use super::*;
+use weftcut_video::compositor::{Compositor, StillEvent};
+
+#[test]
+fn configuration_requires_a_capable_paired_device_and_matching_pipeline() {
+    let stage = layers(&[80]);
+    let a = surface_for(&stage);
+    let b = surface_for(&stage);
+    let gpu = &a.gpu;
+    let other = &b.gpu;
+    let configure = |device: &wgpu::Device, queue: &wgpu::Queue, output, cached| {
+        Compositor::new(
+            (device, queue),
+            output,
+            cached,
+            &stage.snapshot,
+            Default::default(),
+            || false,
+            |_| {},
+        )
+    };
+    // Device requirements are checked before even a cancelled preparation.
+    for limit in [0, weftcut_video::compositor::LAYER_BYTES - 4] {
+        let (device, queue) = video::test_device(limit);
+        assert!(
+            Compositor::new(
+                (&device, &queue),
+                stage.output,
+                None,
+                &stage.snapshot,
+                Default::default(),
+                || true,
+                |_| {}
+            )
+            .is_err(),
+            "immediate bytes {limit}"
+        );
+    }
+    assert!(configure(gpu.device(), other.queue(), stage.output, None).is_err());
+    assert!(configure(
+        gpu.device(),
+        gpu.queue(),
+        stage.output,
+        Some(other.pipeline())
+    )
+    .is_err());
+    assert!(configure(
+        gpu.device(),
+        gpu.queue(),
+        OutputFormat::Working,
+        Some(gpu.pipeline())
+    )
+    .is_err());
+}
+
+#[test]
+fn canvas_and_plane_sizes_must_fit_the_device_before_allocation() {
+    let stage = layers(&[80]);
+    let mut s = surface_for(&stage);
+    let too_wide = s.gpu.device().limits().max_texture_dimension_2d + 2;
+    let mut scene = solid(1);
+    scene.compositions.get_mut("root").unwrap().size = (too_wide, 2);
+    let big = candidate(scene, stage.output);
+    assert!(Compositor::new(
+        (s.gpu.device(), s.gpu.queue()),
+        big.output,
+        Some(s.gpu.pipeline()),
+        &big.snapshot,
+        Default::default(),
+        || false,
+        |_| {}
+    )
+    .is_err());
+    let large = FrameDesc {
+        size: (too_wide, 2),
+        ..nv12()
+    };
+    assert!(large.validate().is_ok());
+    assert!(s.gpu.plane_input(large).is_err());
+    s.graphics.check().unwrap();
+}
+
+#[test]
+fn uploads_require_exact_packing_and_compatible_bindings() {
+    let stage = layers(&[80]);
+    let mut s = surface_for(&stage);
+    let mut foreign = surface_for(&stage);
+    let mut data = planes([96, 128, 128], nv12());
+    let local = s.gpu.plane_input(nv12()).unwrap();
+    let other = foreign.gpu.plane_input(nv12()).unwrap();
+    assert!(s
+        .gpu
+        .upload(&mut foreign.gpu.commands(), &local, &data)
+        .is_err());
+    assert!(s.gpu.upload(&mut s.gpu.commands(), &other, &data).is_err());
+    data.push(0);
+    assert!(s.gpu.upload(&mut s.gpu.commands(), &local, &data).is_err());
+    s.graphics.check().unwrap();
+    foreign.graphics.check().unwrap();
+}
+
+#[test]
+fn video_samples_must_match_the_pipeline_and_source_extent() {
+    let stage = layers(&[80]);
+    let mut s = surface_for(&stage);
+    let foreign = s.graphics.configure(&stage, Clock::manual().0).unwrap();
+    for sample in [
+        foreign.gpu.input(4, 4).unwrap(),
+        s.gpu.input(2, 4).unwrap(),
+        s.gpu.input(4, 2).unwrap(),
+    ] {
+        let result = s
+            .gpu
+            .draw(s.gpu.commands(), &stage.snapshot, 0, |_| Some(&sample));
+        assert_eq!(
+            result.err().map(|e| e.to_string()).as_deref(),
+            Some("incompatible video input")
+        );
+    }
+    s.graphics.check().unwrap();
+}
+
+fn scaled(scale: f64) -> Stage {
+    let mut scene = description(nv12(), &[(80, 0, PERIOD)]);
+    let LayerInput::VideoClip { transform, .. } =
+        &mut scene.compositions.get_mut("root").unwrap().tracks[0].layers[0].input
+    else {
+        panic!()
+    };
+    transform.scale[1] = Animated::Constant(scale);
+    candidate(scene, OutputFormat::Rgba8)
+}
+
+#[test]
+fn collapsed_video_contributes_no_pixels() {
+    let run = Run::new();
+    let _h = run.start(scaled(0.));
+    let p = run.picture();
+    assert_eq!(p.selections.len(), 1);
+    assert_eq!(p.bytes, [0; 64]);
+    run.stop();
+}
+
+#[test]
+fn unrepresentable_shader_transform_ends_the_scene_before_publication() {
+    let run = Run::new();
+    let _h = run.start(scaled(f64::MAX));
+    assert_eq!(
+        recv(&run.events).err().map(|e| e.reason),
+        Some(EndReason::Render(RenderFailure(
+            "invalid frame transform".into()
+        )))
+    );
+    run.stop();
+}
+
+#[test]
+fn changing_device_decodes_the_still_again() {
+    let files = Stills::new();
+    let stage = candidate(tile(&files), OutputFormat::Rgba8);
+    let mut s = surface_for(&stage);
+    let other = surface_for(&layers(&[80]));
+    let mut events = vec![];
+    let reused = std::cell::Cell::new(false);
+    let next = other.graphics.configure_scene(
+        &stage,
+        Clock::manual().0,
+        s.gpu.take_stills(),
+        || reused.get(),
+        |event| {
+            reused.set(event == StillEvent::Reused);
+            events.push(event);
+        },
+    );
+    assert_eq!(events, [StillEvent::Decoded]);
+    assert!(next.unwrap().is_some());
+}
+
+#[test]
+fn preflight_checks_each_source_colour_field_independently() {
+    let stage = layers(&[80]);
+    let source = &stage.snapshot.clips()[0].source;
+    let d = nv12();
+    for color in [
+        ColorDesc {
+            primaries: Primaries::Bt470bg,
+            ..d.color
+        },
+        ColorDesc {
+            transfer: Transfer::Srgb,
+            ..d.color
+        },
+        ColorDesc {
+            encoding: Encoding::YCbCr(Matrix::Smpte170m),
+            ..d.color
+        },
+        ColorDesc {
+            full_range: true,
+            ..d.color
+        },
+    ] {
+        let frame = FrameDesc { color, ..d };
+        assert_eq!(frame.validate(), Ok(()));
+        assert_eq!(
+            plan::input(
+                source,
+                Transport::Planes,
+                InputRequirements::Planes(frame),
+                false
+            ),
+            Err(EndReason::Refused(Refusal::Descriptor)),
+            "{color:?}"
+        );
+    }
+}

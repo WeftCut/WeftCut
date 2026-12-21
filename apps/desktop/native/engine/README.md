@@ -2,13 +2,16 @@
 
 The engine schedules pictures for a scene, asks the host for resources and delivers committed copies to the host. It uses the clock and session from `weftcut-playback` and immutable snapshots from `weftcut-video`. See [ADR 0199](../../../../docs/adr/0199-the-playback-engine-is-a-hosted-library.md) for the library boundary.
 
-The [analysis example](examples/analyze.rs) supplies a synthetic NV12 clip, requests successive paused frames and prints a checksum of the rendered pixels. It works with a software Vulkan adapter. Use `AdapterPolicy::RequireHardware` to reject software devices. Producers share one process-wide wgpu instance. Each producer initializes its own graphics device on the producing thread during its first supported plan. The device, queue and compatible pipelines survive park and replacement. Scene textures are released on retirement. A replacement can inherit compatible decoder cursors.
+The [analysis example](examples/analyze.rs) supplies a synthetic NV12 clip, requests successive paused frames and prints a checksum of the rendered pixels. It works with a software Vulkan adapter. Use `AdapterPolicy::RequireHardware` to reject software devices. Producers share one process-wide wgpu instance. Each producer initializes its own graphics device on the producing thread during its first supported plan. The device, queue and compatible pipelines survive park and replacement. Scene targets are released on retirement. A replacement can inherit compatible decoder cursors.
 
 On Windows the producer requires the high-resolution waitable timer available on Windows 10 version 1803 or later. If the event or timer cannot be created, `create` returns `ConfigError::Wait`. There is no fallback timer.
 
 ## A minimal host
 
-1. Build a `Snapshot` from a typed scene. Choose `Timing` and `Policy`. Time values are microseconds. Use a positive playing observation expiry and a positive cut horizon if enabling preparation.
+1. Build a `Snapshot` from a typed scene. Choose `Timing` and `Policy`. Scheduling times are microseconds. The last argument to
+   `Policy::new` is a finite GPU timeout in milliseconds, from 1 through
+   `u32::MAX - 1`, for each readback, independent copy, publication fence
+   or Windows keyed mutex wait. Use a positive playing observation expiry and a positive cut horizon if enabling preparation.
 2. Call `create` with the decoder factory. It returns a producer, control endpoint and clock. The factory checks support without opening media. It must honor the named decode path and cooperate with interruption.
 3. Use `MemoryGovernor::new(bytes, decoders)` and `Consume::new(copy, publish)` for synchronous analysis. The governor budgets direct textures, any waiting packed successors, aligned readback scratch and one packed output, with a separate decoder count. Budget provider-private memory separately. The copy closure returns an owned value. The publish closure receives it only after playback revalidates the frame. The sink returns the lease automatically.
 4. Run `producer.run` once on a thread you choose. You can submit a stage and a paused observation before entering it. For continuous playback, keep the control and observation endpoints on your input thread. The governor, sink and reports run on the producer thread. Use `()` for reports if only the last final report matters.
@@ -51,9 +54,49 @@ Acceptance permits a transfer. A cursor that changed or retired while the answer
 
 At replacement the engine cancels and drains outstanding calls, ends the spare loan, and closes rejected cursors on their owners. If draining old work fails, the old report records the failure and the engine closes the pool. Departing threads join before new ones start. Keep each credit reserved until `Governor::retired`. Transfers count as `credits_transferred` in the old report and `credits_retained` in the new scene. They add nothing to `credits_retired` or `credits_granted` at transfer. Once moved, a credit belongs to the replacement even if it stops or fails before becoming ready.
 
+## Stills
+
+A replacement on the same device inherits the preceding scene's converted
+stills, even when canvas dimensions or output format change. The gap between
+the last old picture and the first new one includes decode, upload and
+conversion only for new or changed stills. The producer compares paths,
+extents, lengths and modification times before opening pixels. It also checks
+file and change identity on Unix and creation time on Windows. The host must
+make file changes observable in that metadata. The producer checks the
+scene token between stills. A single file read or decode can still block.
+`stills_decoded` and `stills_reused` count distinct sources per scene.
+
+The retiring renderer moves the still collection through the same handover
+as the cursors. Unmatched images drop before any new image is decoded.
+Park, abandonment and failed configuration release the collection.
+`candidate_peak_bytes` conservatively includes the entire installed footprint
+and all candidate textures, including images eligible for reuse. The old
+surface is gone before the candidate opens. Only matching images survive
+while new files decode. The quote charges each distinct path and extent
+once per scene, regardless of placement count or media key. It reserves
+eight bytes per pixel for working storage and eight for a possible RGBA16
+upload. All decoded images can wait together for the last file to pass
+validation. Each occupies its own upload allowance until conversion. Allow for
+codec scratch, upload staging, driver allocations and in-flight work separately.
+
+File failures end the candidate with
+`EndReason::Refused(Refusal::Still(StillFailure { path, reason }))`.
+The path is the one supplied in the scene so a host can find every placement
+of that file. `StillError::Io` carries the I/O error kind, including
+`NotFound` and `PermissionDenied`. Truncation and corrupt image data yield
+`StillError::Decode`. Unsupported declarations use `Format`, `Colour`,
+`Precision` or `Extent`. Graphics errors remain separate.
+
+## Decoder imports after replacement
+
 Every replacement rebuilds its compositor and imports. The first demand on a matching cursor calls `frame_at_or_before` with the new clip's mapped time. Even at an unchanged position this costs one selection call and a fresh upload or shared copy. A provider can reuse a materialized frame. An advanced or interrupted cursor may need to seek. The engine neither forces a reset nor caches a frame across revisions.
 
 ## Picture access
+
+The queue orders drawing before the independent copy. `draw_record_submit_total_us`
+measures CPU time spent recording and submitting draws. Readback waits for mapping, texture copies
+wait for their submission, and shared publication waits for the fence after
+the On12 flush. Only a secured copy can be published.
 
 Choose `OutputFormat::Working` for premultiplied working-space RGBA half floats and call `Picture::read_working`. Choose `OutputFormat::Rgba8` for premultiplied RGBA bytes and call `Picture::read_rgba`. These methods return independent vectors. To reuse storage across pictures, pass a mutable vector to `Picture::read_working_into` (half-float bits in `Vec<u16>`) or `Picture::read_rgba_into` (`Vec<u8>`). Each method replaces the contents and grows the vector only when needed. The engine reuses an aligned staging buffer for the lifetime of the target. To keep a picture on the device, allocate a texture with `Target::allocate` at bind time and use `Picture::copy_to` in the copy callback.
 

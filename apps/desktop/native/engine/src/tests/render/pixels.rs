@@ -1,9 +1,9 @@
 use super::*;
 use image::{Rgba, RgbaImage};
 
-struct Stills(std::path::PathBuf);
+pub(super) struct Stills(pub(super) std::path::PathBuf);
 impl Stills {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!("engine-stills-{}-{id}", std::process::id()));
@@ -11,6 +11,28 @@ impl Stills {
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir(&path).unwrap();
         Self(path)
+    }
+    pub(super) fn with_clip(&self) -> Stage {
+        let mut scene = description(nv12(), &[(60, 0, 10 * PERIOD)]);
+        if !self.0.join("overlay.png").exists() {
+            RgbaImage::new(4, 4)
+                .save(self.0.join("overlay.png"))
+                .unwrap();
+        }
+        scene.media.insert(
+            "overlay".into(),
+            MediaSource::Still(StillSource {
+                path: self.0.join("overlay.png"),
+                extent: SIZE,
+            }),
+        );
+        scene
+            .compositions
+            .get_mut("root")
+            .unwrap()
+            .tracks
+            .push(track(still("overlay", 0., 1.)));
+        candidate(scene, OutputFormat::Rgba8)
     }
     fn add(&self, s: &mut SceneDescription, name: &str, img: RgbaImage) {
         let path = self.0.join(format!("{name}.png"));
@@ -222,3 +244,450 @@ fn scaled_video_interpolates_converted_colours() {
     }
     run.stop();
 }
+
+fn tile(files: &Stills) -> SceneDescription {
+    let mut s = description(nv12(), &[]);
+    files.add(&mut s, "tile", RgbaImage::from_pixel(8, 8, Rgba([255; 4])));
+    s.compositions
+        .get_mut("root")
+        .unwrap()
+        .tracks
+        .push(track(still("tile", 0., 1.)));
+    s
+}
+
+#[test]
+fn unchanged_stills_follow_same_resized_and_working_revisions() {
+    let files = Stills::new();
+    let s = tile(&files);
+    let run = Run::new();
+    let stage = |size, output| {
+        let mut scene = description(nv12(), &[]);
+        scene.media.insert(
+            "tile".into(),
+            MediaSource::Still(StillSource {
+                path: files.0.join("tile.png"),
+                extent: (8, 8),
+            }),
+        );
+        let root = scene.compositions.get_mut("root").unwrap();
+        root.size = size;
+        root.tracks.push(track(still("tile", 0., 1.)));
+        candidate(scene, output)
+    };
+    let _h = run.start(candidate(s, OutputFormat::Rgba8));
+    assert_eq!(run.picture().bytes, [255; 64]);
+    let mut expected = (1, 0);
+    for (size, output) in [
+        (SIZE, OutputFormat::Rgba8),
+        ((6, 4), OutputFormat::Rgba8),
+        ((6, 4), OutputFormat::Working),
+    ] {
+        let _next = run.start(stage(size, output));
+        let old = run.end().counters.decoder;
+        let p = run.picture();
+        assert_eq!((old.stills_decoded, old.stills_reused), expected);
+        expected = (0, 1);
+        let samples = usize::try_from(size.0 * size.1 * 4).unwrap();
+        match output {
+            OutputFormat::Working => assert_eq!(p.halves, vec![0x3c00; samples]),
+            OutputFormat::Rgba8 => assert_eq!(p.bytes, vec![255; samples]),
+        }
+    }
+    run.c.shutdown();
+    let d = run.end().counters.decoder;
+    assert_eq!((d.stills_decoded, d.stills_reused), expected);
+    run.stop();
+}
+
+#[test]
+fn replacement_pixels_and_eviction_follow_file_and_scene_identity() {
+    let files = Stills::new();
+    let mut s = tile(&files);
+    let run = Run::new();
+    let stage = |s: &SceneDescription| Stage {
+        snapshot: Snapshot::new(s).unwrap(),
+        ..layers(&[80])
+    };
+    let _h = run.start(stage(&s));
+    assert_eq!(run.picture().bytes, [255; 64]);
+    let replacement = [0, 0, 255, 255];
+    files.add(
+        &mut s,
+        "tile",
+        RgbaImage::from_pixel(8, 8, Rgba(replacement)),
+    );
+    let path = files.0.join("tile.png");
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1))
+        .unwrap();
+    let _next = run.start(stage(&s));
+    assert_eq!(run.picture().bytes, replacement.repeat(16));
+    let _blank = run.start(candidate(solid(12), OutputFormat::Rgba8));
+    let replaced = run.end().counters.decoder;
+    assert_eq!((replaced.stills_decoded, replaced.stills_reused), (1, 0));
+    run.picture();
+    let _back = run.start(stage(&s));
+    assert_eq!(run.picture().bytes, replacement.repeat(16));
+    run.c.shutdown();
+    let d = run.end().counters.decoder;
+    assert_eq!((d.stills_decoded, d.stills_reused), (1, 0));
+    run.stop();
+}
+
+#[test]
+fn park_between_stills_prevents_the_next_decode() {
+    let files = Stills::new();
+    let mut s = tile(&files);
+    files.add(&mut s, "other", RgbaImage::new(4, 4));
+    s.compositions
+        .get_mut("root")
+        .unwrap()
+        .tracks
+        .push(track(still("other", 0., 1.)));
+    let run = Run::new();
+    let (tx, rx) = mpsc::channel();
+    run.bell.still_decoded.set(tx).unwrap();
+    let h = run.c.stage(candidate(s, OutputFormat::Rgba8)).ok().unwrap();
+    let go = recv(&rx);
+    h.control.park().unwrap();
+    drop(rx);
+    go.send(()).unwrap();
+    let report = run.end();
+    assert_eq!(report.reason, EndReason::Parked);
+    assert!(report.secondary.is_empty());
+    assert_eq!(report.counters.decoder.stills_decoded, 1);
+    run.stop();
+}
+
+fn surface_for(stage: &Stage) -> video::Surface {
+    let bell = Arc::new(Bell::new().unwrap());
+    Rc::new(video::Graphics::new(stage.adapter, &bell).unwrap())
+        .configure(stage, Clock::manual().0)
+        .unwrap()
+}
+
+#[test]
+fn plane_layout_requires_matching_depth_and_opaque_ycbcr() {
+    let stage = layers(&[96]);
+    let mut s = surface_for(&stage);
+    let mut wrong = nv12();
+    wrong.color.bits = Some(10);
+    let refused = |error: Option<Box<dyn std::error::Error>>| {
+        assert!(error.is_some_and(|e| e.is::<weftcut_video::InvalidPlanes>()))
+    };
+    refused(s.gpu.plane_input(wrong).err());
+    wrong.color = ColorDesc {
+        bits: Some(8),
+        alpha: Alpha::Opaque,
+        ..ColorDesc::SRGB_STRAIGHT
+    };
+    refused(s.gpu.plane_input(wrong).err());
+    wrong.color = ColorDesc {
+        transfer: Transfer::Pq,
+        ..nv12().color
+    };
+    refused(s.gpu.plane_input(wrong).err());
+    wrong.color = ColorDesc {
+        alpha: Alpha::Premultiplied,
+        ..nv12().color
+    };
+    refused(s.gpu.plane_input(wrong).err());
+    let ten = desc(10, Matrix::Bt709, Primaries::Bt709, false);
+    refused(
+        s.gpu
+            .plane_input(FrameDesc {
+                color: nv12().color,
+                ..ten
+            })
+            .err(),
+    );
+}
+
+#[test]
+fn drawing_rejects_foreign_scenes_and_out_of_range_times() {
+    let stage = candidate(solid(2), OutputFormat::Rgba8);
+    let mut s = surface_for(&stage);
+    let other = candidate(solid(1), OutputFormat::Rgba8);
+    assert!(s
+        .gpu
+        .draw(s.gpu.commands(), &other.snapshot, 0, |_| None)
+        .is_err());
+    for t in [i64::MIN, i64::MAX, stage.snapshot.grid().duration_us()] {
+        assert!(s
+            .gpu
+            .draw(s.gpu.commands(), &stage.snapshot, t, |_| None)
+            .is_err());
+    }
+}
+
+#[test]
+fn steady_draws_create_no_gpu_objects() {
+    let mut scene = description(nv12(), &[(80, 0, PERIOD), (90, 0, PERIOD)]);
+    scene
+        .compositions
+        .get_mut("root")
+        .unwrap()
+        .transitions
+        .push(Transition {
+            from_layer: "layer-0".into(),
+            to_layer: "layer-1".into(),
+            duration_us: PERIOD,
+            kind: TransitionKind::Crossfade,
+        });
+    for stage in [
+        candidate(solid(90), OutputFormat::Rgba8),
+        candidate(scene, OutputFormat::Rgba8),
+    ] {
+        let mut s = surface_for(&stage);
+        let inputs: Vec<_> = stage
+            .snapshot
+            .clips()
+            .iter()
+            .map(|_| s.gpu.plane_input(nv12()).unwrap())
+            .collect();
+        let data = planes([96, 128, 128], nv12());
+        for t in 0..3 {
+            let initial = s.gpu.objects_created();
+            let mut commands = s.gpu.commands();
+            let before = s.gpu.objects_created();
+            assert!(
+                before > initial,
+                "the counter must see the submission encoder"
+            );
+            for input in &inputs {
+                s.gpu.upload(&mut commands, input, &data).unwrap();
+            }
+            s.gpu
+                .draw(commands, &stage.snapshot, t, |i| Some(inputs[i].sample()))
+                .unwrap();
+            s.graphics.check().unwrap();
+            if t > 0 {
+                assert_eq!(s.gpu.objects_created(), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn still_layers_require_still_media() {
+    let mut s = description(nv12(), &[(80, 0, PERIOD)]);
+    s.compositions.get_mut("root").unwrap().tracks[0] = track(still("80", 0., 1.));
+    assert_eq!(
+        Snapshot::new(&s).err(),
+        Some(weftcut_video::PlanError::ExpectedStill)
+    );
+}
+
+#[test]
+fn sixteen_bit_stills_preserve_sub_byte_differences_in_working_space() {
+    let files = Stills::new();
+    let s = tile(&files);
+    image::ImageBuffer::from_fn(8, 8, |x, _| Rgba([16384u16 + (x as u16) * 32, 0, 0, 65535]))
+        .save(files.0.join("tile.png"))
+        .unwrap();
+    let run = Run::new();
+    let stage = candidate(s, OutputFormat::Working);
+    let plan = plan::quote(&stage, &Factory(false), PlanId::new(1).unwrap(), 0).unwrap();
+    assert_eq!(
+        plan.scene_bytes,
+        8 * 8 * (weftcut_video::STILL_BYTES + weftcut_video::WORKING_BYTES)
+    );
+    let _h = run.start(stage);
+    let pixels = run.picture().halves;
+    assert!(
+        pixels[0] < pixels[4] && pixels[4] < pixels[8],
+        "red samples {:?}",
+        &pixels[..12]
+    );
+    run.stop();
+}
+
+#[test]
+fn a_declared_still_profile_cannot_be_ignored() {
+    use image::ImageEncoder;
+    let files = Stills::new();
+    let s = tile(&files);
+    let mut png = image::codecs::png::PngEncoder::new(
+        std::fs::File::create(files.0.join("tile.png")).unwrap(),
+    );
+    png.set_icc_profile(b"unsupported profile".to_vec())
+        .unwrap();
+    png.write_image(&[255; 256], 8, 8, image::ExtendedColorType::Rgba8)
+        .unwrap();
+    let stage = candidate(s, OutputFormat::Rgba8);
+    let bell = Arc::new(Bell::new().unwrap());
+    let g = Rc::new(video::Graphics::new(stage.adapter, &bell).unwrap());
+    let configure = || g.configure(&stage, Clock::manual().0);
+    let refusal = Some(EndReason::Refused(Refusal::Still(
+        weftcut_video::compositor::StillFailure {
+            path: files.0.join("tile.png"),
+            reason: weftcut_video::compositor::StillError::Colour,
+        },
+    )));
+    assert_eq!(configure().err(), refusal);
+    for tagged in [false, true] {
+        let mut jpeg = image::codecs::jpeg::JpegEncoder::new(
+            std::fs::File::create(files.0.join("tile.png")).unwrap(),
+        );
+        if tagged {
+            jpeg.set_icc_profile(b"unsupported profile".to_vec())
+                .unwrap();
+        }
+        jpeg.write_image(&[255; 192], 8, 8, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        assert_eq!(
+            configure().err(),
+            if tagged { refusal.clone() } else { None }
+        );
+    }
+}
+
+#[test]
+fn animated_solids_enter_composition_as_authored_bytes() {
+    let mut s = solid(255);
+    let key = |t_us, a| Kf {
+        t_us,
+        value: Rgba8 {
+            r: 255,
+            g: 0,
+            b: 0,
+            a,
+        },
+        in_: (0., 0.),
+        out: (1., 1.),
+        segment: Segment::Linear,
+    };
+    let layer = &mut s.compositions.get_mut("root").unwrap().tracks[0].layers[0];
+    layer.interval.end = 3 * PERIOD;
+    layer.input = LayerInput::SolidColor {
+        size: SIZE,
+        color: Animated::Keyframed(
+            vec![key(0., 100), key((2 * PERIOD) as f64, 101)],
+            Extrapolation::default(),
+        ),
+    };
+    let run = Run::new();
+    let mut h = run.start(candidate(s, OutputFormat::Working));
+    run.picture();
+    let p = run.seek(&mut h, 2, PERIOD);
+    let a = p.halves[3];
+    let alpha = f64::from(1024 + (a & 1023)) * 2f64.powi(i32::from(a >> 10) - 25);
+    assert!((alpha - 101. / 255.).abs() <= 2f64.powi(-12), "{alpha}");
+    run.stop();
+}
+
+fn coverage(position: (f64, f64), scale: f64, degrees: f64) -> Captured {
+    let files = Stills::new();
+    let mut s = tile(&files);
+    let root = s.compositions.get_mut("root").unwrap();
+    root.size = (8, 8);
+    let LayerInput::StillImage { transform: t, .. } = &mut root.tracks[0].layers[0].input else {
+        panic!()
+    };
+    t.position = Position::Axes {
+        x: Animated::Constant(position.0),
+        y: Animated::Constant(position.1),
+    };
+    t.rotation_degrees = Animated::Constant(degrees);
+    t.scale[0] = Animated::Constant(scale);
+    let run = Run::new();
+    let _h = run.start(candidate(s, OutputFormat::Rgba8));
+    let p = run.picture();
+    run.stop();
+    p
+}
+
+#[test]
+fn slanted_edges_and_corners_cover_their_intersection_area() {
+    let p = coverage((4., 0.5), 1., 45.);
+    let check = |x: usize, y: usize, area: f64| {
+        let a = f64::from(p.bytes[(8 * y + x) * 4 + 3]) / 255.;
+        assert!((a - area).abs() <= 1. / 255., "({x},{y}) {a} vs {area}");
+    };
+    // The diagonal cuts a right triangle with half-pixel legs off (6,3).
+    let triangle = 0.5 * 0.5 / 2.;
+    check(6, 3, 1. - triangle);
+    check(6, 2, triangle);
+    // The far side is y = x + 1/2. The same triangle now lies above
+    // the crop's upper local y bound instead of below its lower bound.
+    let upper = coverage((4., 4.5 - 8. * 2f64.sqrt()), 1., 45.);
+    let a = f64::from(upper.bytes[3]) / 255.;
+    assert!((a - (1. - triangle)).abs() <= 1. / 255., "upper edge {a}");
+    // A slope of one half cuts a trapezoid with heights 1 and 1/2.
+    let shallow = coverage((0., 0.), 1., 0.5f64.atan().to_degrees());
+    let alpha = f64::from(shallow.bytes[(8 + 2) * 4 + 3]) / 255.;
+    assert!((alpha - 0.75).abs() <= 1. / 255.);
+    // The two sides meet halfway across and a quarter pixel down.
+    let corner = coverage((4.5, 0.25), 1., 45.);
+    let expected = 2. * triangle + 0.25;
+    assert!((f64::from(corner.bytes[(8 * 4 + 4) * 4 + 3]) / 255. - 1.).abs() <= 1. / 255.);
+    assert!((f64::from(corner.bytes[4 * 4 + 3]) / 255. - expected).abs() <= 1. / 255.);
+}
+
+#[test]
+fn thin_aligned_and_collapsed_layers_keep_their_width() {
+    for width in [1., 0.25, 0.] {
+        let p = coverage((0., 0.), width / 8., 0.);
+        assert_eq!(p.bytes[3], (255. * width).round() as u8);
+        assert_eq!(p.bytes[7], 0);
+    }
+}
+
+#[test]
+fn placements_share_one_still_charge_and_decode_but_keep_their_transforms() {
+    let files = Stills::new();
+    let mut s = description(nv12(), &[]);
+    let rgba = [203, 70, 30, 255];
+    files.add(&mut s, "tile", RgbaImage::from_pixel(2, 4, Rgba(rgba)));
+    let quote = |scene: &SceneDescription| {
+        let stage = Stage {
+            snapshot: Snapshot::new(scene).unwrap(),
+            ..layers(&[80])
+        };
+        plan::quote(&stage, &Factory(false), PlanId::new(1).unwrap(), 0).unwrap()
+    };
+    s.compositions
+        .get_mut("root")
+        .unwrap()
+        .tracks
+        .push(track(still("tile", 0., 1.)));
+    let once = quote(&s);
+    s.media.insert(
+        "alias".into(),
+        MediaSource::Still(StillSource {
+            path: files.0.join("tile.png"),
+            extent: (2, 4),
+        }),
+    );
+    for i in 1..10 {
+        let mut l = still(if i == 1 { "alias" } else { "tile" }, 3., 0.5);
+        l.id = format!("copy-{i}");
+        l.interval = i * PERIOD - PERIOD..i * PERIOD;
+        s.compositions
+            .get_mut("root")
+            .unwrap()
+            .tracks
+            .push(track(l));
+    }
+    let many = quote(&s);
+    assert_eq!(many.scene_bytes, once.scene_bytes);
+    assert_eq!(many.candidate_peak_bytes, once.candidate_peak_bytes);
+    let stage = candidate(s, OutputFormat::Rgba8);
+    assert_eq!(stage.snapshot.resources().len(), 1);
+    let run = Run::new();
+    let h = run.start(stage);
+    let p = run.picture();
+    for x in 0..4 {
+        pixel(&p, x, 1, if x == 2 { [0.; 4] } else { working(rgba) });
+    }
+    h.control.park().unwrap();
+    let d = run.end().counters.decoder;
+    assert_eq!((d.stills_decoded, d.stills_reused), (1, 0));
+    run.stop();
+}
+mod boundary;
+mod files;

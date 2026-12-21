@@ -19,7 +19,7 @@ fn schedule_sorts_half_open_intervals_and_skips_unreachable_cuts() {
 
 #[test]
 fn interruption_after_foreground_import_prevents_successor_dispatch() {
-    crate::tests::render::with_decoded_cut(|video, stage, token, counters, scope| {
+    crate::tests::render::with_decoded_cut(|video, stage, token, counters, scope, _| {
         let slot = &mut video.slots[0];
         slot.collect(video.surface.as_mut().unwrap(), counters, &mut Vec::new())
             .unwrap();
@@ -38,5 +38,51 @@ fn interruption_after_foreground_import_prevents_successor_dispatch() {
         ));
         assert_eq!(counters.ahead_issued, 0);
         assert!(video.slots[0].job.pending.is_none());
+    });
+}
+
+#[test]
+fn a_seek_after_import_commits_the_conversion_before_reusing_the_binding() {
+    crate::tests::render::with_decoded_cut(|video, stage, token, counters, _, seek| {
+        let slot = &mut video.slots[0];
+        slot.collect(video.surface.as_mut().unwrap(), counters, &mut Vec::new())
+            .unwrap();
+        assert!(slot.selected.is_some());
+        seek();
+        assert!(token.is_cancelled());
+        assert!(matches!(
+            video.finish_picture(stage, token, counters),
+            Ok(Step::Cancelled)
+        ));
+        video
+            .poll(&mut Context {
+                work: Work::Idle,
+                stage,
+                counters,
+                decision: None,
+                spare: None,
+            })
+            .unwrap();
+
+        // A repeated content ID skips upload. Read the bound picture in a
+        // fresh batch, before another write can overwrite its source planes.
+        let State::Bound(binding) = &video.slots[0].state else {
+            panic!()
+        };
+        assert!(binding.imported.is_some());
+        let s = video.surface.as_mut().unwrap();
+        s.gpu
+            .draw(s.gpu.commands(), &stage.snapshot, 0, |_| {
+                Some(binding.import.sample())
+            })
+            .unwrap();
+        let p = Picture::new(video.target(), token.request.as_ref().unwrap().frame, &[]);
+        assert!(p
+            .read_rgba()
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|px| px[3] == 255));
     });
 }

@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
     sync::OnceLock,
 };
-use weftcut_video::compositor::{Compositor, Pipeline};
+use weftcut_video::compositor::{Commands, Compositor, Pipeline, PlaneInput, StillEvent, Stills};
 use wgpu::{Backends, Device, DeviceType};
 
 #[cfg(windows)]
@@ -53,7 +53,7 @@ fn supports_compositor(adapter: &wgpu::Adapter) -> bool {
         && working.flags.contains(Flags::BLENDABLE | Flags::FILTERABLE)
         && rgba.allowed_usages.contains(canvas)
         && rgba.flags.contains(Flags::FILTERABLE)
-        && [F::R8Uint, F::Rg8Uint, F::R16Uint]
+        && [F::R8Uint, F::Rg8Uint, F::R16Uint, F::Rgba16Uint]
             .into_iter()
             .all(|format| {
                 adapter
@@ -66,6 +66,7 @@ fn supports_compositor(adapter: &wgpu::Adapter) -> bool {
 fn device(
     instance: &wgpu::Instance,
     policy: AdapterPolicy,
+    immediate_bytes: u32,
 ) -> std::result::Result<(Device, wgpu::Queue), EndReason> {
     // LANDMINE: One device creation at a time per process. On Direct3D 12 (NVIDIA
     // 32.0.16.1060) producers creating devices on several threads deadlock inside
@@ -89,16 +90,27 @@ fn device(
         // may need either even if the first scene fits the portable defaults.
         let required_limits = wgpu::Limits {
             max_buffer_size: limits.max_buffer_size,
+            max_immediate_size: immediate_bytes,
             ..wgpu::Limits::default().using_resolution(limits)
         };
         if let Ok(pair) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_limits,
+            required_features: if immediate_bytes == 0 {
+                wgpu::Features::empty()
+            } else {
+                wgpu::Features::IMMEDIATES
+            },
             ..Default::default()
         })) {
             return Ok(pair);
         }
     }
     Err(EndReason::Refused(Refusal::Adapter))
+}
+
+#[cfg(test)]
+pub(crate) fn test_device(immediate_bytes: u32) -> (Device, wgpu::Queue) {
+    device(&instance(), AdapterPolicy::AllowSoftware, immediate_bytes).unwrap()
 }
 
 pub(crate) struct Graphics {
@@ -120,7 +132,7 @@ impl Graphics {
         bell: &Arc<wake::Bell>,
     ) -> std::result::Result<Self, EndReason> {
         let instance = instance();
-        let (device, queue) = device(&instance, policy)?;
+        let (device, queue) = device(&instance, policy, weftcut_video::compositor::LAYER_BYTES)?;
         let lost = Arc::new(OnceLock::new());
         // wgpu's default uncaptured-error handler panics. Driver errors may
         // arrive outside the operation that submitted the failing work.
@@ -161,7 +173,12 @@ impl Graphics {
     }
     pub fn render<T>(&self, r: Result<T>) -> std::result::Result<T, EndReason> {
         self.check()?;
-        r.map_err(|e| EndReason::Render(RenderFailure(e.to_string())))
+        r.map_err(
+            |e| match e.downcast::<weftcut_video::compositor::StillFailure>() {
+                Ok(reason) => EndReason::Refused(Refusal::Still(*reason)),
+                Err(e) => EndReason::Render(RenderFailure(e.to_string())),
+            },
+        )
     }
     pub fn preflight(&self, stage: &Stage) -> std::result::Result<(), EndReason> {
         self.check()?;
@@ -222,42 +239,86 @@ impl Graphics {
             .get()
             .ok_or_else(|| "shared bridge unavailable".into())
     }
+    #[cfg(test)]
     pub fn configure(
         self: &Rc<Self>,
         stage: &Stage,
         clock: Clock,
     ) -> std::result::Result<Surface, EndReason> {
-        let size = stage.snapshot.size();
+        self.configure_scene(stage, clock, Stills::default(), || false, |_| {})?
+            .ok_or(EndReason::Internal(InternalFailure::State))
+    }
+    pub fn configure_scene(
+        self: &Rc<Self>,
+        stage: &Stage,
+        clock: Clock,
+        previous: Stills,
+        cancelled: impl Fn() -> bool,
+        progress: impl FnMut(StillEvent),
+    ) -> std::result::Result<Option<Surface>, EndReason> {
         let cached = self
             .pipelines
             .borrow()
             .iter()
             .find(|p| p.output() == stage.output)
             .cloned();
-        let gpu = self.render(match cached {
-            Some(p) => Compositor::reuse(p, size),
-            None => Compositor::new(self.device.clone(), self.queue.clone(), size, stage.output),
-        })?;
-        let mut surface = Surface {
+        let Some(gpu) = self.render(Compositor::new(
+            (&self.device, &self.queue),
+            stage.output,
+            cached,
+            &stage.snapshot,
+            previous,
+            cancelled,
+            progress,
+        ))?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Surface {
             gpu,
             graphics: self.clone(),
             clock,
+            gpu_timeout_ms: stage.policy.gpu_timeout_ms,
             waits: Default::default(),
             readback: Value::new(None),
-        };
-        self.render(surface.gpu.configure(&stage.snapshot))?;
-        Ok(surface)
+            uploads: Value::new(None),
+        }))
     }
 }
 
 pub(crate) struct Surface {
     pub gpu: Compositor,
+    uploads: Value<Option<Commands>>,
     pub graphics: Rc<Graphics>,
     pub clock: Clock,
+    pub gpu_timeout_ms: u32,
     pub waits: Value<DecoderCounters>,
     pub readback: Value<Option<wgpu::Buffer>>,
 }
 impl Surface {
+    // A draw takes the pending conversions. Any draw error ends this scene,
+    // so a dropped batch can never leave an import in use without its pixels.
+    pub fn commands(&self) -> Commands {
+        self.uploads.take().unwrap_or_else(|| self.gpu.commands())
+    }
+
+    pub fn upload(&self, input: &PlaneInput, data: &[u8]) -> std::result::Result<(), EndReason> {
+        let mut commands = self.commands();
+        self.graphics
+            .render(self.gpu.upload(&mut commands, input, data))?;
+        self.uploads.set(Some(commands));
+        Ok(())
+    }
+
+    // An interrupted draw can leave a valid import behind. Commit that
+    // conversion before the next poll may reuse or overwrite its planes.
+    pub fn submit_uploads(&self) -> std::result::Result<(), EndReason> {
+        if let Some(commands) = self.uploads.take() {
+            self.graphics.render(commands.submit())?;
+        }
+        Ok(())
+    }
+
     #[cfg(any(windows, test))]
     pub fn wait_for_mutex<T>(&self, acquire: impl FnOnce() -> T) -> T {
         let start = self.clock.now_us();

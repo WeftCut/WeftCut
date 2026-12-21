@@ -10,6 +10,7 @@ struct Retained {
 
 #[derive(Default)]
 pub(crate) struct Handover {
+    pub(super) stills: weftcut_video::compositor::Stills,
     pub(super) workers: Vec<Worker>,
     bindings: Vec<Retained>,
 }
@@ -29,7 +30,7 @@ impl Handover {
         }
         Ok(())
     }
-    pub(crate) fn stop(&mut self, c: &mut DecoderCounters) -> Vec<EndReason> {
+    pub(crate) fn stop(mut self, c: &mut DecoderCounters) -> Vec<EndReason> {
         self.bindings.clear();
         let mut failures = Vec::new();
         stop(&mut self.workers, c, &mut failures);
@@ -267,6 +268,11 @@ impl Video {
         }
         self.slots.clear();
         stop(&mut self.workers, c, &mut failures);
+        if failures.is_empty() {
+            if let Some(s) = &mut self.surface {
+                handover.stills = s.gpu.take_stills();
+            }
+        }
         (handover, failures)
     }
 }

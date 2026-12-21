@@ -16,7 +16,7 @@ use std::{
     sync::atomic::AtomicU64,
 };
 use video::{Graphics, Surface};
-use weftcut_video::compositor::PlaneInput;
+use weftcut_video::compositor::{PlaneInput, Sample};
 
 #[derive(Default)]
 struct ProducerState {
@@ -112,7 +112,7 @@ enum Import {
     Planes(PlaneInput),
     #[cfg(windows)]
     Shared {
-        texture: wgpu::Texture,
+        texture: Sample,
         copy: video::interop::SlotCopy,
     },
 }
@@ -129,18 +129,16 @@ impl Import {
     }
     fn upload(&self, s: &Surface, pixels: Pixels) -> Result<(), EndReason> {
         match (self, pixels) {
-            (Self::Planes(input), Pixels::Planes(data)) => {
-                s.graphics.render(s.gpu.upload(input, &data))
-            }
+            (Self::Planes(input), Pixels::Planes(data)) => s.upload(input, &data),
             #[cfg(windows)]
             (Self::Shared { copy, .. }, Pixels::Shared) => s.graphics.render(copy.copy(s)),
             #[cfg(windows)]
             _ => Err(INVALID),
         }
     }
-    fn texture(&self) -> &wgpu::Texture {
+    fn sample(&self) -> &Sample {
         match self {
-            Self::Planes(p) => p.texture(),
+            Self::Planes(p) => p.sample(),
             #[cfg(windows)]
             Self::Shared { texture, .. } => texture,
         }
@@ -743,15 +741,15 @@ impl Video {
         let s = self.surface.as_mut().ok_or(INVALID)?;
         let start = s.clock.now_us();
         let position = token.request.as_ref().ok_or(INVALID)?.frame.position_us;
-        let result = s.gpu.draw(snapshot, position, |index| {
+        let result = s.gpu.draw(s.commands(), snapshot, position, |index| {
             let slot = self.slots.get(snapshot.clips().get(index)?.slot)?;
             let State::Bound(binding) = &slot.state else {
                 return None;
             };
-            Some(binding.import.texture())
+            Some(binding.import.sample())
         });
         add(
-            &mut c.draw_wait_total_us,
+            &mut c.draw_record_submit_total_us,
             s.clock.now_us().saturating_sub(start),
             &mut c.overflow,
         );
@@ -799,7 +797,30 @@ impl Renderer for Video {
             .try_reserve_exact(max)
             .map_err(|_| StageError::Allocation)?;
         let graphics = self.state.graphics.get().ok_or(INVALID)?;
-        self.surface = Some(graphics.configure(setup.stage, setup.cancel.clock().clone())?);
+        self.surface = graphics.configure_scene(
+            setup.stage,
+            setup.cancel.clock().clone(),
+            std::mem::take(&mut setup.handover.stills),
+            || setup.cancel.is_cancelled(),
+            |event| {
+                let c = &mut *setup.counters;
+                if event == weftcut_video::compositor::StillEvent::Reused {
+                    add(&mut c.stills_reused, 1, &mut c.overflow);
+                } else {
+                    add(&mut c.stills_decoded, 1, &mut c.overflow);
+                    #[cfg(test)]
+                    if let Some(gate) = setup.bell.still_decoded.get() {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        if gate.send(tx).is_ok() {
+                            let _ = rx.recv();
+                        }
+                    }
+                }
+            },
+        )?;
+        if self.surface.is_none() {
+            return Ok(());
+        }
         setup.handover.bind(self)?;
         self.assign(&setup)
     }
@@ -810,6 +831,7 @@ impl Renderer for Video {
         let c = &mut *cx.counters;
         let s = self.surface.as_mut().ok_or(INVALID)?;
         s.graphics.check()?;
+        s.submit_uploads()?;
         s.flush(c);
         if matches!(cx.work, Work::Opening) {
             c.active_owners = u64::try_from(self.workers.len()).map_err(|_| INVALID)?;

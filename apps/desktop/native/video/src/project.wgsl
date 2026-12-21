@@ -11,18 +11,58 @@ struct Layer {
 }
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @group(0) @binding(1) var linear: sampler;
-@group(0) @binding(2) var<uniform> layer: Layer;
-@group(0) @binding(3) var incoming: texture_2d<f32>;
+var<immediate> layer: Layer;
+@group(0) @binding(2) var incoming: texture_2d<f32>;
 
-fn extent() -> vec2f {
-    return select(layer.extent, vec2f(0.0001), abs(layer.extent) < vec2f(0.0001));
+// Green's theorem: integrate height along the four directed pixel edges.
+// Clip the x interval, then integrate the linear y ramp clamped to the crop.
+// Cropping both axes in the same integral includes corners and thin strips.
+fn strip(a: vec2f, b: vec2f, lo: vec2f, hi: vec2f) -> f32 {
+    let x = clamp(vec2f(a.x, b.x), vec2f(lo.x), vec2f(hi.x));
+    let dx = x.x - x.y;
+    if dx == 0. { return 0.; }
+    let y = mix(vec2f(a.y), vec2f(b.y), (x - a.x) / (b.x - a.x));
+    let low = min(y.x, y.y);
+    let high = max(y.x, y.y);
+    let height = hi.y - lo.y;
+    if low >= hi.y { return dx * height; }
+    if high <= lo.y { return 0.; }
+    if high == low { return dx * (low - lo.y); }
+    let start = max(low, lo.y);
+    let end = min(high, hi.y);
+    let trapezoid = .5 * ((start - lo.y) + (end - lo.y)) * (end - start);
+    let rectangle = (high - end) * height;
+    return dx * ((rectangle + trapezoid) / (high - low));
+}
+
+fn coverage(centre: vec2f, rotation: mat2x2f) -> f32 {
+    let a = (layer.crop.xy - layer.anchor) * layer.extent - centre;
+    let b = (layer.crop.zw - layer.anchor) * layer.extent - centre;
+    let lo = min(a, b);
+    let hi = max(a, b);
+    let r = abs(layer.rotation);
+    let radius = vec2f((r.x + r.y) * .5);
+    if all(lo <= -radius) && all(hi >= radius) { return 1.; }
+    if any(lo >= radius) || any(hi <= -radius) { return 0.; }
+    if r.x == 0. || r.y == 0. {
+        let width = min(hi, radius) - max(lo, -radius);
+        return width.x * width.y;
+    }
+
+    let u = vec2f(-.5, -.5) * rotation;
+    let v = vec2f(.5, -.5) * rotation;
+    let lower = max(lo, -radius);
+    let upper = min(hi, radius);
+    return saturate(strip(u, v, lower, upper) + strip(v, -u, lower, upper)
+                  + strip(-u, -v, lower, upper) + strip(-v, u, lower, upper));
 }
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-    // One pixel beyond the picture on every side, where its edge falls off.
-    let room = 1. / abs(extent());
-    let uv = mix(-room, 1. + room, vec2f(f32(i & 1u), f32(i >> 1u)));
-    let offset = (uv - layer.anchor) * layer.extent;
+    // Half the diagonal is the farthest a covered pixel centre can be
+    // outside an edge. Expand in screen pixels, even for a very thin layer.
+    // sign(0) leaves coincident vertices, so collapsed quads have no fragments.
+    let uv = vec2f(f32(i & 1u), f32(i >> 1u));
+    let offset = (uv - layer.anchor) * layer.extent + (2. * uv - 1.) * sign(layer.extent);
     let r = layer.rotation;
     let xy = layer.position + mat2x2f(r, vec2f(-r.y, r.x)) * offset;
     return vec4f(xy / layer.canvas * vec2f(2,-2) + vec2f(-1,1), 0, 1);
@@ -32,15 +72,10 @@ fn extent() -> vec2f {
     // From the pixel centre: interpolating across the larger quad is not exact
     // enough to land an unscaled picture on its own texels.
     let r = layer.rotation;
-    let uv = (p.xy - layer.position) * mat2x2f(r, vec2f(-r.y, r.x)) / extent() + layer.anchor;
-    let aa = (abs(r.x) + abs(r.y)) / abs(extent());
-    // The share of the pixel inside the crop. Both sides count, so a picture
-    // thinner than a pixel fades out with its width. The last thousandth goes
-    // to rounding: an aligned edge must cover its pixel whole.
-    let near = clamp((uv-layer.crop.xy)/aa+.501, vec2f(0.), vec2f(1.));
-    let far = clamp((layer.crop.zw-uv)/aa+.501, vec2f(0.), vec2f(1.));
-    let coverage = max(near+far-1., vec2f(0.));
-    var rgba = textureSample(picture, linear, uv) * layer.tint * layer.alpha * coverage.x * coverage.y;
+    let rotation = mat2x2f(r, vec2f(-r.y, r.x));
+    let centre = (p.xy - layer.position) * rotation;
+    let uv = centre / layer.extent + layer.anchor;
+    var rgba = textureSampleLevel(picture, linear, uv, 0.) * layer.tint * layer.alpha * coverage(centre, rotation);
     let tr = layer.transition;
     if tr.x > 0. {
         let moving = tr.x == 3.;

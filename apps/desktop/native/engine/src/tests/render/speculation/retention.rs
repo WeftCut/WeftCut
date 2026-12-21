@@ -527,14 +527,11 @@ fn errors_after_transfer_join_the_inherited_owner_and_return_its_credit_once() {
         p.d.bell().owner_life.set(tx).unwrap();
         let first = p.picture(1);
         let worker = p.calls()[0].1;
+        let mut missing = None;
         let next = match fault {
             "configure" => {
                 let mut bad = description(nv12(), &[(60, 0, CUT), (80, 0, CUT)]);
-                bad.compositions.get_mut("root").unwrap().tracks[1].layers[0].input =
-                    LayerInput::StillImage {
-                        media: "80".into(),
-                        transform: transform(),
-                    };
+                missing = Some(missing_still(&mut bad, 1));
                 candidate(bad, OutputFormat::Rgba8)
             }
             "open" => layers(&[60, 90]),
@@ -553,7 +550,7 @@ fn errors_after_transfer_join_the_inherited_owner_and_return_its_credit_once() {
         }
         let end = p.end();
         match fault {
-            "configure" => assert!(matches!(end.reason, EndReason::Render(_))),
+            "configure" => assert_eq!(end.reason, missing_still_reason(missing.unwrap())),
             "bind" => assert!(matches!(end.reason, EndReason::Output(_))),
             "loss" => assert!(matches!(end.reason, EndReason::DeviceLost(_))),
             _ => {
@@ -610,11 +607,7 @@ fn park_fault_and_shutdown_during_transfer_precede_configuration() {
         let c = p.control.clone();
         // Configuring this scene would report a missing still.
         let mut bad = description(nv12(), &[(60, 0, CUT), (80, 0, CUT)]);
-        bad.compositions.get_mut("root").unwrap().tracks[1].layers[0].input =
-            LayerInput::StillImage {
-                media: "80".into(),
-                transform: transform(),
-            };
+        missing_still(&mut bad, 1);
         let next = c.stage(candidate(bad, OutputFormat::Rgba8)).ok().unwrap();
         let reason = cause.clone();
         let release = thread::spawn(move || {
@@ -815,14 +808,15 @@ fn losing_a_shared_worker_while_closing_a_rejected_cursor_prevents_transfer() {
 #[test]
 fn a_decode_failure_during_the_old_drain_prevents_transfer() {
     let (job, go) = block(Call::Decode(NEXT), Some(Fault::Fail));
-    let mut p = Playback::new(layers(&[60]), vec![job]);
+    let files = pixels::Stills::new();
+    let mut p = Playback::new(files.with_clip(), vec![job]);
     let before = p.picture(1);
     p.at(PERIOD);
     p.drive(|p| p.counters().scheduling.dispatched == 2);
     assert!(matches!(p.tick(), Next::Wait(_)));
     let (worker, token) = p.call(Call::Decode(NEXT));
     let release = p.release_on_drain(token, go);
-    let next = layers(&[60]);
+    let next = files.with_clip();
     let failure = SourceFailure::from_source(
         &next.snapshot.clips()[0].source,
         failure(SourcePhase::Receive),
@@ -837,7 +831,8 @@ fn a_decode_failure_during_the_old_drain_prevents_transfer() {
     assert_eq!(p.calls(), [(Call::Drop, worker)]);
     p.seek(1, PERIOD);
     assert_ne!(p.picture(1).selections[0].owner, before.selections[0].owner);
-    p.park();
+    let d = p.park();
+    assert_eq!((d.stills_decoded, d.stills_reused), (1, 0));
     assert_eq!(p.g.retired, credits(&[1, 2]).credits);
 }
 
@@ -920,4 +915,29 @@ fn relocated_matches_share_the_same_visible_then_slot_priority() {
     assert_eq!(new.selections[1].owner, old.selections[1].owner);
     assert!(p.g.questions.is_empty());
     p.park();
+}
+
+#[test]
+fn park_and_abandonment_release_stills_before_the_next_stage() {
+    for abandon in [false, true] {
+        let files = pixels::Stills::new();
+        let mut p = Playback::new(files.with_clip(), vec![]);
+        p.picture(1);
+        if abandon {
+            let next = p.control.stage(files.with_clip()).ok().unwrap();
+            let old = p.handover(next);
+            assert_eq!(old.counters.credits_transferred, 1);
+        }
+        let end = p.park();
+        assert_eq!(end.stills_decoded, u64::from(!abandon));
+        assert_eq!(p.g.retired, credits(&[1]).credits);
+        let mut h = p.control.stage(files.with_clip()).ok().unwrap();
+        h.observations.observe(sample(1)).unwrap();
+        p.session = h.control;
+        p.observations = Some(h.observations);
+        p.reports.progress = None;
+        p.picture(1);
+        let d = p.park();
+        assert_eq!((d.stills_decoded, d.stills_reused), (1, 0));
+    }
 }

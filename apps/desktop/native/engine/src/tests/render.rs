@@ -126,8 +126,30 @@ fn candidate(scene: SceneDescription, output: OutputFormat) -> Stage {
         output,
         adapter: AdapterPolicy::AllowSoftware,
         transport: Transport::Planes,
-        policy: Policy::new(Timing::new(0, 1_000_000).unwrap(), 0, false, false).unwrap(),
+        policy: Policy::new(Timing::new(0, 1_000_000).unwrap(), 0, false, false, 10_000).unwrap(),
     }
+}
+fn missing_still_reason(path: std::path::PathBuf) -> EndReason {
+    EndReason::Refused(Refusal::Still(weftcut_video::compositor::StillFailure {
+        path,
+        reason: weftcut_video::compositor::StillError::Io(std::io::ErrorKind::NotFound),
+    }))
+}
+fn missing_still(scene: &mut SceneDescription, index: usize) -> std::path::PathBuf {
+    let path = pixels::Stills::new().0.join("missing.png");
+    scene.media.insert(
+        "missing".into(),
+        MediaSource::Still(StillSource {
+            path: path.clone(),
+            extent: SIZE,
+        }),
+    );
+    scene.compositions.get_mut("root").unwrap().tracks[index].layers[0].input =
+        LayerInput::StillImage {
+            media: "missing".into(),
+            transform: transform(),
+        };
+    path
 }
 fn layers(codes: &[u8]) -> Stage {
     let clips: Vec<_> = codes.iter().map(|&n| (n, 0, 10 * PERIOD)).collect();
@@ -323,6 +345,7 @@ struct Captured {
 }
 type Event = Result<Captured, Box<FinalReport>>;
 struct Capture {
+    binding_size: (u32, u32),
     fail_bind: bool,
     pictures: Sender<Event>,
     pending: Option<Captured>,
@@ -334,11 +357,12 @@ impl Sink for Capture {
         if self.fail_bind {
             return Err(SinkError::Failed("bind".into()));
         }
+        self.binding_size = t.size();
         self.device = Some(t.device().unwrap().clone());
         Ok(())
     }
     fn copy(&mut self, id: OutputId, p: Picture<'_>, _: &Cancel) -> Result<(), SinkError> {
-        assert_eq!(p.size(), SIZE);
+        assert_eq!(p.size(), self.binding_size);
         assert_eq!(p.format(), p.target.format());
         let (bytes, halves) = match p.format() {
             OutputFormat::Rgba8 => (p.read_rgba().unwrap(), vec![]),
@@ -428,6 +452,7 @@ impl Run {
         let (finish, done) = mpsc::channel();
         let thread = thread::spawn(move || {
             let mut sink = Capture {
+                binding_size: SIZE,
                 fail_bind: false,
                 pictures: send.clone(),
                 pending: None,
@@ -606,17 +631,14 @@ fn failed_destructive_configuration_closes_old_scene_and_allows_fresh_stage() {
     let mut old = run.start(layers(&[50]));
     run.picture();
     let mut bad = description(nv12(), &[(80, 0, PERIOD)]);
-    bad.compositions.get_mut("root").unwrap().tracks[0].layers[0].input = LayerInput::StillImage {
-        media: "80".into(),
-        transform: transform(),
-    };
+    let path = missing_still(&mut bad, 0);
     let _bad = run
         .c
         .stage(candidate(bad, OutputFormat::Rgba8))
         .ok()
         .unwrap();
     assert_eq!(run.end().reason, EndReason::Replaced);
-    assert!(matches!(run.end().reason, EndReason::Render(_)));
+    assert_eq!(run.end().reason, missing_still_reason(path));
     assert_eq!(old.observations.observe(sample(2)), Err(Rejected::Closed));
     let fresh = run.start(layers(&[100]));
     assert_eq!(run.picture().summary.session, fresh.id);

@@ -133,6 +133,7 @@ fn snapshot() -> Result<Snapshot, String> {
         compositions: [("main".into(), root)].into(),
         media: [("ramp".into(), video)].into(),
     })
+    .map_err(|e| e.to_string())
 }
 
 struct Stop(Control);
@@ -144,7 +145,7 @@ impl Reports for Stop {
 
 fn main() -> Result<(), String> {
     let timing = Timing::new(0, 1_000_000).map_err(|e| e.to_string())?;
-    let policy = Policy::new(timing, 0, false, false).map_err(|e| format!("{e:?}"))?;
+    let policy = Policy::new(timing, 0, false, false, 10_000).map_err(|e| format!("{e:?}"))?;
     let (producer, control, clock) = create(Arc::new(Ramp)).map_err(|e| format!("{e:?}"))?;
     let mut governor = MemoryGovernor::new(16 * 1024 * 1024, 1).map_err(|e| format!("{e:?}"))?;
     let mut handle = control

@@ -43,7 +43,7 @@ pub(crate) fn import(
     s: &Surface,
     input: &Input,
     source: &Source,
-) -> std::result::Result<(Texture, SlotCopy), EndReason> {
+) -> std::result::Result<(weftcut_video::compositor::Sample, SlotCopy), EndReason> {
     let Input::Shared {
         size,
         adapter_luid,
@@ -73,7 +73,7 @@ pub(crate) fn import(
         .get()
         .ok_or(EndReason::Refused(crate::Refusal::Transport))?;
     let copy = bridge.bind(
-        &texture,
+        texture.texture(),
         windows::Win32::Foundation::HANDLE(handle.as_raw_handle()),
         Direction::Import,
     );
@@ -126,8 +126,9 @@ impl SlotCopy {
         // SAFETY: The wrapped resource enters and leaves in the state declared
         // above. The shared slot is exclusively held until the copy is flushed.
         unsafe {
-            let guard =
-                surface.wait_for_mutex(|| KeyedMutexGuard::acquire(&self.mutex, 0, 2000))?;
+            let guard = surface.wait_for_mutex(|| {
+                KeyedMutexGuard::acquire(&self.mutex, 0, surface.gpu_timeout_ms)
+            })?;
             let resources = [Some(self.local.clone())];
             self.on12.AcquireWrappedResources(&resources);
             match self.direction {
@@ -265,16 +266,9 @@ impl SharedOutput {
     }
 
     fn publish(&self, surface: &Surface) -> Result<()> {
-        let device = surface.gpu.device();
-        let queue = surface.gpu.queue();
         self.0.copy(surface)?;
         // Fence the On12 flush on the same queue before notifying the reader.
-        let index = queue.submit([]).ok_or("publication fence failed")?;
-        device.poll(wgpu::PollType::Wait {
-            submission_index: Some(index),
-            timeout: Some(std::time::Duration::from_secs(10)),
-        })?;
-        Ok(())
+        surface.wait_for_copy(surface.gpu.queue().submit([]))
     }
 }
 

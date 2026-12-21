@@ -84,7 +84,8 @@ impl Running {
         let mut candidate = stage();
         let grid = candidate.snapshot.grid();
         let expiry = grid.frame(12).unwrap().position_us.try_into().unwrap();
-        candidate.policy = Policy::new(Timing::new(0, expiry).unwrap(), 0, false, false).unwrap();
+        candidate.policy =
+            Policy::new(Timing::new(0, expiry).unwrap(), 0, false, false, 10_000).unwrap();
         let mut handle = control.stage(candidate).ok().unwrap();
         if !options.playing {
             handle.observations.observe(sample(1)).unwrap();

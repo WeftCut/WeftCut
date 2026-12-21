@@ -34,7 +34,7 @@ fn scene(two: bool) -> Stage {
     let scene = weftcut_project::describe(&project, |key| Ok(key.into())).unwrap();
     Stage {
         snapshot: Snapshot::new(&scene).unwrap(),
-        policy: Policy::new(Timing::new(0, 1_000_000).unwrap(), 0, true, false).unwrap(),
+        policy: Policy::new(Timing::new(0, 1_000_000).unwrap(), 0, true, false, 10_000).unwrap(),
         adapter: AdapterPolicy::AllowSoftware,
         transport: Transport::Planes,
         output: OutputFormat::Working,
@@ -1003,8 +1003,14 @@ fn serial_and_counter_overflow_never_wrap() {
 #[test]
 fn policy_and_memory_limits_are_checked() {
     let t = Timing::new(0, 1).unwrap();
-    assert!(Policy::new(t, u64::MAX, false, false).is_err());
-    assert!(Policy::new(t, 0, false, true).is_err());
+    for timeout in [0, u32::MAX] {
+        assert_eq!(
+            Policy::new(t, 0, false, false, timeout).err(),
+            Some(ConfigError::GpuTimeout)
+        );
+    }
+    assert!(Policy::new(t, u64::MAX, false, false, 10_000).is_err());
+    assert!(Policy::new(t, 0, false, true, 10_000).is_err());
     assert!(MemoryGovernor::new(0, 1).is_err());
     let p = plan::quote(&stage(), &Factory(false), PlanId::new(1).unwrap(), 0).unwrap();
     let mut g = MemoryGovernor::new(p.candidate_peak_bytes + p.readback_bytes, 1).unwrap();
@@ -1374,7 +1380,7 @@ fn preparation_stage() -> Stage {
     let scene = weftcut_project::describe(&project, |k| Ok(k.into())).unwrap();
     let mut candidate = stage();
     candidate.snapshot = Snapshot::new(&scene).unwrap();
-    candidate.policy = Policy::new(candidate.policy.timing, 500_000, false, true).unwrap();
+    candidate.policy = Policy::new(candidate.policy.timing, 500_000, false, true, 10_000).unwrap();
     candidate
 }
 

@@ -13,7 +13,34 @@ use std::{ops::Range, path::PathBuf};
 use weftcut_eval::{Interpolate, MAX_RESIDENT_KEYFRAMES};
 use weftcut_playback::Grid;
 
-type Result<T> = std::result::Result<T, String>;
+/// A typed scene cannot be compiled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanError {
+    /// A still layer references a video source.
+    ExpectedStill,
+    /// Another scene validation failure with its diagnostic.
+    Invalid(String),
+}
+impl std::fmt::Display for PlanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ExpectedStill => f.write_str("still layer references a video source"),
+            Self::Invalid(message) => f.write_str(message),
+        }
+    }
+}
+impl std::error::Error for PlanError {}
+impl From<String> for PlanError {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
+}
+impl From<&str> for PlanError {
+    fn from(message: &str) -> Self {
+        Self::Invalid(message.into())
+    }
+}
+type Result<T> = std::result::Result<T, PlanError>;
 
 fn validate_animated<T: Interpolate + Copy>(
     value: &Animated<T>,
@@ -109,6 +136,7 @@ struct Builder<'a> {
     description: &'a SceneDescription,
     clips: Vec<Clip>,
     resources: Vec<Resource>,
+    images: std::collections::HashMap<(&'a std::path::Path, Size), usize>,
     ancestors: Vec<String>,
     placements: Vec<String>,
     count: usize,
@@ -157,7 +185,7 @@ impl Builder<'_> {
                 let start = layer.interval.start;
                 let end = layer.interval.end;
                 if start < 0 || end <= start || end > duration {
-                    return Err(format!("invalid interval for {id}"));
+                    return Err(format!("invalid interval for {id}").into());
                 }
                 let span = end - start;
                 let interval = clock.project(start..end, &visible)?;
@@ -219,15 +247,25 @@ impl Builder<'_> {
                             .get(media)
                             .ok_or("missing media source")?;
                         let (path, extent) = match media {
-                            MediaSource::Video(media) => (&media.path, media.extent),
+                            MediaSource::Video(_) => return Err(PlanError::ExpectedStill),
                             MediaSource::Still(media) => (&media.path, media.extent),
                         };
                         if extent.0 == 0 || extent.1 == 0 {
                             return Err("media extent must be positive".into());
                         }
-                        let input =
-                            Input::Image(self.allocate(Resource::Image(extent, path.clone())));
-                        (input, Some(Transform::compile(transform.clone(), extent)))
+                        let key = (path.as_path(), extent);
+                        let index = match self.images.get(&key) {
+                            Some(&index) => index,
+                            None => {
+                                let index = self.allocate(Resource::Image(extent, path.clone()));
+                                self.images.insert(key, index);
+                                index
+                            }
+                        };
+                        (
+                            Input::Image(index),
+                            Some(Transform::compile(transform.clone(), extent)),
+                        )
                     }
                     LayerInput::SolidColor { size, color } => {
                         validate_animated(color, |_| true)?;
@@ -340,6 +378,7 @@ impl Builder<'_> {
 }
 
 impl Snapshot {
+    /// Compile and validate a scene before requesting any device resources.
     pub fn new(description: &SceneDescription) -> Result<Self> {
         let comp = description
             .compositions
@@ -352,6 +391,7 @@ impl Snapshot {
             description,
             clips: vec![],
             resources: vec![],
+            images: Default::default(),
             ancestors: vec![],
             placements: vec![],
             count: 0,
@@ -396,7 +436,7 @@ impl Snapshot {
             .try_fold(0u64, |total, resource| {
                 let resource_bytes = match resource {
                     // The upload lives beside the still while it is converted.
-                    Resource::Image(..) => WORKING_BYTES + RGBA8_BYTES,
+                    Resource::Image(..) => WORKING_BYTES + crate::STILL_BYTES,
                     Resource::Target(..) | Resource::White => WORKING_BYTES,
                 };
                 total.checked_add(area(resource.size()).checked_mul(resource_bytes)?)
@@ -411,7 +451,7 @@ impl Snapshot {
             size,
             clips,
             first,
-            scene,
+            scene: scene.into(),
             resources,
             demand: Demand {
                 decoder_sizes,

@@ -122,17 +122,14 @@ impl<'a> Target<'a> {
     }
 }
 impl video::Surface {
-    fn wait_for_copy(&self, index: Option<wgpu::SubmissionIndex>) -> video::Result<()> {
-        // Use the compositor's finite GPU wait bound for the same queue.
+    pub(crate) fn wait_for_copy(&self, index: Option<wgpu::SubmissionIndex>) -> video::Result<()> {
         self.gpu.device().poll(wgpu::PollType::Wait {
             submission_index: Some(index.ok_or("copy submission failed")?),
-            timeout: Some(std::time::Duration::from_secs(10)),
+            timeout: Some(std::time::Duration::from_millis(self.gpu_timeout_ms.into())),
         })?;
         Ok(())
     }
 
-    // Compositor's readers return owned vectors. Pack mapped rows directly
-    // into the caller's storage and keep the aligned buffer for this target.
     fn read_rows<T>(
         &self,
         dst: &mut Vec<T>,

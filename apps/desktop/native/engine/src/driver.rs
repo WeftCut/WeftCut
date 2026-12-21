@@ -423,6 +423,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         let renderer = self.renderer.as_mut().ok_or(INVALID)?;
         self.phase = Phase::Opening;
         renderer.configure(Setup {
+            counters: &mut self.counters.decoder,
             handover: std::mem::take(&mut self.handover),
             stage: &self.stage,
             plan: self.plan.as_ref().ok_or(INVALID)?,
@@ -985,7 +986,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         record(guarded(|| self.withdraw_spare(g)));
         let cancel = Cancel::new(&self.scope, None);
         // Control can retire a granted candidate before configure takes ownership.
-        for e in self.handover.stop(&mut self.counters.decoder) {
+        for e in std::mem::take(&mut self.handover).stop(&mut self.counters.decoder) {
             record(Err(e));
         }
         if let Some(r) = self

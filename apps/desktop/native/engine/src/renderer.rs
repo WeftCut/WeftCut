@@ -29,6 +29,7 @@ pub(crate) struct Completed {
 
 #[allow(dead_code)]
 pub(crate) struct Setup<'a> {
+    pub counters: &'a mut DecoderCounters,
     pub handover: Handover,
     pub stage: &'a Stage,
     pub plan: &'a Plan,

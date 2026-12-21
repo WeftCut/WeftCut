@@ -13,6 +13,7 @@ fn scene(clips: &[(u8, i64, i64)], ahead: bool, horizon: i64) -> Stage {
         horizon.try_into().unwrap(),
         ahead,
         horizon > 0,
+        10_000,
     )
     .unwrap();
     s
@@ -180,6 +181,7 @@ impl Playback {
             d: Driver::new(p, make),
             g: Offers::default(),
             sink: Capture {
+                binding_size: SIZE,
                 fail_bind: false,
                 pictures,
                 pending: None,
@@ -1018,6 +1020,7 @@ fn first_decode(p: &Playback, adjust: impl FnOnce(&mut Plan)) -> FirstDecode {
     let root = Cancel::new(&scope, None);
     video
         .configure(Setup {
+            counters: &mut DecoderCounters::default(),
             handover: Handover::default(),
             stage: &stage,
             plan: &plan,
@@ -1071,11 +1074,18 @@ fn first_decode(p: &Playback, adjust: impl FnOnce(&mut Plan)) -> FirstDecode {
 }
 
 pub(crate) fn with_decoded_cut(
-    check: impl FnOnce(&mut Video, &Stage, &Cancel, &mut DecoderCounters, &crate::control::Scope),
+    check: impl FnOnce(
+        &mut Video,
+        &Stage,
+        &Cancel,
+        &mut DecoderCounters,
+        &crate::control::Scope,
+        &mut dyn FnMut(),
+    ),
 ) {
     let mut stage = cut();
     stage.policy.decode_ahead = true;
-    let p = Playback::new(stage, vec![]);
+    let mut p = Playback::new(stage, vec![]);
     let mut frame = first_decode(&p, |_| {});
     check(
         &mut frame.video,
@@ -1083,6 +1093,7 @@ pub(crate) fn with_decoded_cut(
         &frame.token,
         &mut frame.counters,
         &frame.scope,
+        &mut || p.seek(2, PERIOD),
     );
 }
 
