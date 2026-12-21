@@ -41,7 +41,7 @@ impl std::error::Error for Descriptor {}
 
 pub(crate) fn import(
     s: &Surface,
-    input: Input,
+    input: &Input,
     source: &Source,
 ) -> std::result::Result<(Texture, SlotCopy), EndReason> {
     let Input::Shared {
@@ -63,7 +63,7 @@ pub(crate) fn import(
             },
         ))
     };
-    if adapter_luid != s.graphics.luid {
+    if adapter_luid != &s.graphics.luid {
         return Err(invalid("shared adapter mismatch".into()));
     }
     let texture = s.graphics.render(s.gpu.input(size.0, size.1))?;

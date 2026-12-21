@@ -134,7 +134,11 @@ pub struct Counters {
     pub capacity_requests: u64,
     /// Batches denied.
     pub capacity_denials: u64,
-    /// Reservations received.
+    /// Live cursors and reservations inherited from the preceding scene.
+    pub credits_retained: u64,
+    /// Live cursors and reservations passed to the replacing scene.
+    pub credits_transferred: u64,
+    /// Newly granted reservations, excluding transfers.
     pub credits_granted: u64,
     /// Reservations returned.
     pub credits_retired: u64,

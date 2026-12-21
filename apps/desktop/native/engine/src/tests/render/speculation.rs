@@ -1,5 +1,6 @@
 //! Real slot transitions under virtual playback and addressed capacity replies.
 use super::*;
+mod retention;
 
 const FIRST: i64 = 17;
 const NEXT: i64 = PERIOD + FIRST;
@@ -32,6 +33,10 @@ fn action(call: Call, fault: Option<Fault>) -> Action {
 
 #[derive(Default)]
 struct Offers {
+    proposed: Vec<(u32, CreditId)>,
+    accept: Option<Vec<CreditId>>,
+    delay: bool,
+    pending: Option<(Reply<Grant<MemoryBinding>>, Grant<MemoryBinding>)>,
     questions: Vec<(bool, Vec<u32>)>,
     retired: Vec<CreditId>,
     withdrawn: Vec<AdmissionId>,
@@ -42,6 +47,7 @@ struct Offers {
     serial: u64,
     limit: Option<u32>,
     workers: Option<u32>,
+    thread_budget: usize,
 }
 impl Offers {
     fn batch(&mut self, count: usize) -> CapacityDecision {
@@ -75,7 +81,17 @@ impl Governor for Offers {
         };
         g.max_active_decoders = self.limit.unwrap_or(n);
         g.decoder_threads = self.workers.unwrap_or(n);
-        r.answer(g).unwrap();
+        self.thread_budget =
+            usize::try_from(g.decoder_threads).unwrap() + usize::from(g.allow_spare);
+        self.proposed = p.retained.iter().map(|v| (v.slot, v.credit)).collect();
+        if let Some(ids) = self.accept.take() {
+            g.retained = ids;
+        }
+        if self.delay {
+            self.pending = Some((r, g));
+        } else {
+            r.answer(g).unwrap();
+        }
         Ok(())
     }
     fn capacity(
@@ -104,7 +120,25 @@ impl Governor for Offers {
     }
 }
 
+impl Synthetic {
+    fn for_source(&self, s: &Source) -> Self {
+        let mut factory = self.clone();
+        factory.desc.size = (s.width, s.height);
+        factory
+    }
+}
+impl FrameSourceFactory for Mutex<Synthetic> {
+    fn supports(&self, s: &Source, t: Transport) -> Result<InputRequirements, Refusal> {
+        lock(self).for_source(s).supports(s, t)
+    }
+    fn open(&self, s: &Source, c: &Cancel) -> Result<Box<dyn FrameSource>, OpenError> {
+        let factory = lock(self).for_source(s);
+        factory.open(s, c)
+    }
+}
+
 struct Playback {
+    factory: Arc<Mutex<Synthetic>>,
     d: Driver<Video, MemoryBinding>,
     g: Offers,
     sink: Capture,
@@ -118,17 +152,21 @@ struct Playback {
 }
 impl Playback {
     fn new(stage: Stage, actions: Vec<Action>) -> Self {
+        Self::with_renderer(stage, actions, Video::factory())
+    }
+    fn with_renderer(
+        stage: Stage,
+        actions: Vec<Action>,
+        make: impl Fn() -> Video + 'static,
+    ) -> Self {
         let (clock, time) = Clock::manual();
         let (events, calls) = mpsc::channel();
-        let (p, control, _) = build(
-            Arc::new(Synthetic {
-                desc: nv12(),
-                script: Arc::new(Mutex::new(actions.into())),
-                events,
-            }),
-            clock,
-        )
-        .unwrap();
+        let factory = Arc::new(Mutex::new(Synthetic {
+            desc: nv12(),
+            script: Arc::new(Mutex::new(actions.into())),
+            events,
+        }));
+        let (p, control, _) = build(factory.clone(), clock).unwrap();
         let mut h = control.stage(stage).ok().unwrap();
         h.observations
             .observe(Observation {
@@ -138,9 +176,11 @@ impl Playback {
             .unwrap();
         let (pictures, frames) = mpsc::channel();
         Self {
-            d: Driver::new(p, Video::factory()),
+            factory,
+            d: Driver::new(p, make),
             g: Offers::default(),
             sink: Capture {
+                fail_bind: false,
                 pictures,
                 pending: None,
                 device: None,
@@ -227,7 +267,10 @@ impl Playback {
         self.session.park().unwrap();
         let end = self.end();
         assert_eq!(end.reason, EndReason::Parked);
-        assert_eq!(end.counters.credits_retired, end.counters.credits_granted);
+        assert_eq!(
+            end.counters.credits_retired,
+            end.counters.credits_granted + end.counters.credits_retained
+        );
         end.counters.decoder
     }
     fn call(&self, op: Call) -> (ThreadId, Cancel) {
@@ -975,6 +1018,7 @@ fn first_decode(p: &Playback, adjust: impl FnOnce(&mut Plan)) -> FirstDecode {
     let root = Cancel::new(&scope, None);
     video
         .configure(Setup {
+            handover: Handover::default(),
             stage: &stage,
             plan: &plan,
             factory,
@@ -1100,7 +1144,7 @@ fn promotion_propagates_the_compositors_import_error_without_a_retry() {
         )))
     );
     scope.close(EndReason::Shutdown);
-    assert!(video.drain(&root, &mut d).is_empty());
+    assert!(video.drain(&root, &mut d, None).1.is_empty());
     assert_eq!(d.prepare_failed, 1);
     assert_eq!(
         p.calls

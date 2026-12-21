@@ -1,4 +1,7 @@
 //! Scene-local slots and foreground dispatch on the producer.
+#[path = "retention.rs"]
+mod retention;
+pub(crate) use retention::Handover;
 #[path = "preparation.rs"]
 mod preparation;
 use super::{
@@ -114,11 +117,11 @@ enum Import {
     },
 }
 impl Import {
-    fn bind(s: &mut Surface, input: Input, source: &Source) -> Result<Self, EndReason> {
+    fn bind(s: &mut Surface, input: &Input, source: &Source) -> Result<Self, EndReason> {
         #[cfg(not(windows))]
         let _ = source;
         match input {
-            Input::Planes(d) => s.graphics.render(s.gpu.plane_input(d)).map(Self::Planes),
+            Input::Planes(d) => s.graphics.render(s.gpu.plane_input(*d)).map(Self::Planes),
             #[cfg(windows)]
             input @ Input::Shared { .. } => video::interop::import(s, input, source)
                 .map(|(texture, copy)| Self::Shared { texture, copy }),
@@ -172,15 +175,17 @@ impl CursorBinding {
         })
     }
     fn bind(self, s: &mut Surface, input: Input) -> Result<Binding, EndReason> {
-        let import = Import::bind(s, input, &self.source)?;
+        let import = Import::bind(s, &input, &self.source)?;
         Ok(Binding {
             cursor: self,
+            input,
             import,
             imported: None,
         })
     }
 }
 struct Binding {
+    input: Input,
     cursor: CursorBinding,
     import: Import,
     // Scoped to this cursor incarnation. A new binding always starts empty.
@@ -298,6 +303,10 @@ struct Dispatch<'a> {
     cancel: &'a Cancel,
 }
 impl Slot {
+    fn install(&mut self, worker: usize, binding: Binding) -> State {
+        self.worker = worker;
+        std::mem::replace(&mut self.state, State::Bound(binding))
+    }
     fn speculate(
         &mut self,
         snapshot: &Snapshot,
@@ -480,25 +489,14 @@ impl Video {
             video
         }
     }
-    fn schedule(&mut self, setup: &Setup<'_>) -> Result<(), EndReason> {
-        let plan = setup.plan;
-        let threads = usize::try_from(setup.decoder_threads).map_err(|_| StageError::Overflow)?;
-        let mut load = vec![0u64; threads];
+    fn schedule(&mut self, stage: &Stage, plan: &Plan) -> Result<(), EndReason> {
         self.slots
             .try_reserve_exact(plan.slots.len())
             .map_err(|_| StageError::Allocation)?;
-        for demand in &plan.slots {
-            let (worker, area) = load
-                .iter_mut()
-                .enumerate()
-                .min_by_key(|(_, a)| **a)
-                .ok_or(INVALID)?;
-            *area = area
-                .checked_add(demand.coded_pixels)
-                .ok_or(StageError::Overflow)?;
+        for _ in &plan.slots {
             self.slots.push(Slot {
                 schedule: Default::default(),
-                worker,
+                worker: 0,
                 exclusive: false,
                 preparation: None,
                 state: State::Vacant,
@@ -508,7 +506,7 @@ impl Video {
                 selected: None,
             });
         }
-        let snapshot = &setup.stage.snapshot;
+        let snapshot = &stage.snapshot;
         for (index, clip) in snapshot.clips().iter().enumerate() {
             self.slots
                 .get_mut(clip.slot)
@@ -516,9 +514,45 @@ impl Video {
                 .schedule
                 .push(index, clip.interval.clone(), snapshot.grid())?;
         }
-        let mut counts = vec![0usize; threads];
         for slot in &mut self.slots {
             slot.schedule.sort();
+        }
+        Ok(())
+    }
+    fn assign(&mut self, setup: &Setup<'_>) -> Result<(), EndReason> {
+        let granted = usize::try_from(setup.decoder_threads).map_err(|_| StageError::Overflow)?;
+        // A larger grant cannot divide cursors pinned to the same worker.
+        let vacant = self
+            .slots
+            .iter()
+            .filter(|slot| matches!(slot.state, State::Vacant))
+            .count();
+        let threads = granted.min(self.workers.len().saturating_add(vacant));
+        let snapshot = &setup.stage.snapshot;
+        let mut load = vec![0u64; threads];
+        let mut counts = vec![0usize; threads];
+        // Retained cursors pin their workers. Balance the remaining slots
+        // against those assignments, including the area already committed.
+        for (slot, demand) in self.slots.iter().zip(&setup.plan.slots) {
+            if matches!(slot.state, State::Bound(_)) {
+                let area = load.get_mut(slot.worker).ok_or(INVALID)?;
+                *area = area
+                    .checked_add(demand.coded_pixels)
+                    .ok_or(StageError::Overflow)?;
+            }
+        }
+        for (slot, demand) in self.slots.iter_mut().zip(&setup.plan.slots) {
+            if matches!(slot.state, State::Vacant) {
+                let (worker, area) = load
+                    .iter_mut()
+                    .enumerate()
+                    .min_by_key(|(_, a)| **a)
+                    .ok_or(INVALID)?;
+                *area = area
+                    .checked_add(demand.coded_pixels)
+                    .ok_or(StageError::Overflow)?;
+                slot.worker = worker;
+            }
             let count = counts.get_mut(slot.worker).ok_or(INVALID)?;
             *count = count.checked_add(1).ok_or(StageError::Overflow)?;
         }
@@ -541,11 +575,15 @@ impl Video {
             }
         }
         self.workers
-            .try_reserve_exact(counts.len())
+            .try_reserve_exact(counts.len().saturating_sub(self.workers.len()))
             .map_err(|_| StageError::Allocation)?;
-        for count in counts {
+        for (index, count) in counts.into_iter().enumerate() {
             if setup.cancel.is_cancelled() {
                 break;
+            }
+            if let Some(worker) = self.workers.get_mut(index) {
+                worker.accommodate(count)?;
+                continue;
             }
             self.workers.push(Worker::start(
                 self.state.owner()?,
@@ -729,16 +767,27 @@ impl Renderer for Video {
     fn preflight(
         &mut self,
         stage: &Stage,
-        _: &Plan,
+        plan: &Plan,
         bell: &Arc<wake::Bell>,
     ) -> Result<(), EndReason> {
         if self.state.graphics.get().is_none() {
             let gpu = Graphics::new(stage.adapter, bell)?;
             self.state.graphics.set(Rc::new(gpu)).map_err(|_| INVALID)?;
         }
-        self.state.graphics.get().ok_or(INVALID)?.preflight(stage)
+        self.state.graphics.get().ok_or(INVALID)?.preflight(stage)?;
+        self.schedule(stage, plan)
     }
-    fn configure(&mut self, setup: Setup<'_>) -> Result<(), EndReason> {
+    fn propose(
+        &self,
+        previous: &Self,
+        stage: &Stage,
+        position: i64,
+        plan: &mut Plan,
+    ) -> Result<(), EndReason> {
+        self.proposals(previous, stage, position, plan)
+    }
+    fn configure(&mut self, mut setup: Setup<'_>) -> Result<(), EndReason> {
+        self.workers = std::mem::take(&mut setup.handover.workers);
         self.bell = Some(setup.bell.clone());
         self.inputs = setup.plan.inputs.clone();
         let max = setup.plan.slots.len();
@@ -749,14 +798,10 @@ impl Renderer for Video {
             .ok_or(INVALID)?
             .try_reserve_exact(max)
             .map_err(|_| StageError::Allocation)?;
-        self.surface = Some(
-            self.state
-                .graphics
-                .get()
-                .ok_or(INVALID)?
-                .configure(setup.stage, setup.cancel.clock().clone())?,
-        );
-        self.schedule(&setup)
+        let graphics = self.state.graphics.get().ok_or(INVALID)?;
+        self.surface = Some(graphics.configure(setup.stage, setup.cancel.clock().clone())?);
+        setup.handover.bind(self)?;
+        self.assign(&setup)
     }
     fn target(&self) -> Target<'_> {
         Target::new(self.surface.as_ref())
@@ -910,13 +955,17 @@ impl Renderer for Video {
         slot.state = State::Releasing(binding.cursor.credit);
         Ok(Reclaim::Pending)
     }
-    fn drain(&mut self, _: &Cancel, c: &mut DecoderCounters) -> Vec<EndReason> {
-        self.shutdown(c)
+    fn drain(
+        &mut self,
+        cancel: &Cancel,
+        c: &mut DecoderCounters,
+        revision: Option<Revision<'_>>,
+    ) -> (Handover, Vec<EndReason>) {
+        self.shutdown(c, revision.map(|r| (cancel, r)))
     }
 }
 impl Video {
-    fn shutdown(&mut self, c: &mut DecoderCounters) -> Vec<EndReason> {
-        let mut failures = Vec::new();
+    fn drain_jobs(&mut self, c: &mut DecoderCounters, failures: &mut Vec<EndReason>) {
         // The driver closes the scene scope before drain. Every pending
         // foreground job inherits that cancellation, including queued work.
         if let (Some(bell), Some(s)) = (&self.bell, &self.surface) {
@@ -925,17 +974,25 @@ impl Video {
                 let mut pending = false;
                 for slot in &mut self.slots {
                     if let Some(p) = &mut slot.preparation {
-                        if p.drain(c, &mut failures) {
+                        if p.drain(c, failures) {
                             pending = true;
                         } else {
                             slot.preparation = None;
                         }
                     }
-                    if let Some(Err(e)) = slot.job.take(c) {
-                        if slot.ahead.take().is_some() {
-                            add(&mut c.ahead_failed, 1, &mut c.overflow);
+                    match slot.job.take(c) {
+                        Some(Err(e)) => {
+                            if slot.ahead.take().is_some() {
+                                add(&mut c.ahead_failed, 1, &mut c.overflow);
+                            }
+                            failures.push(e);
                         }
-                        failures.push(e);
+                        Some(Ok((Outcome::Cancelled, _)))
+                            if matches!(slot.state, State::Opening(_)) =>
+                        {
+                            slot.state = State::Vacant;
+                        }
+                        _ => {}
                     }
                     if slot.job.pending.is_none() && slot.ahead.take().is_some() {
                         add(&mut c.ahead_cancelled, 1, &mut c.overflow);
@@ -953,34 +1010,12 @@ impl Video {
             s.flush(c);
         }
         self.finish_wait(c);
-        self.slots.clear();
-        for worker in &mut self.workers {
-            worker.close();
-        }
-        c.peak_owners = c
-            .peak_owners
-            .max(u64::try_from(self.workers.len()).unwrap_or(u64::MAX));
-        // Join supplies the authoritative lifetime counts, including opens
-        // rejected during descriptor validation and jobs completed during drain.
-        c.opens = 0;
-        c.closes = 0;
-        for worker in &mut self.workers {
-            let (opens, closes, lost) = worker.stop();
-            add(&mut c.closes, closes, &mut c.overflow);
-            add(&mut c.opens, opens, &mut c.overflow);
-            for owner in lost {
-                failures.push(EndReason::DecoderOwnerLost(owner));
-            }
-        }
-        self.workers.clear();
-        c.active_owners = 0;
-        failures
     }
 }
 impl Drop for Video {
     fn drop(&mut self) {
         if !self.workers.is_empty() {
-            let _ = self.shutdown(&mut DecoderCounters::default());
+            let _ = self.shutdown(&mut DecoderCounters::default(), None);
         }
     }
 }

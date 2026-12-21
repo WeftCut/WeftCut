@@ -1,10 +1,11 @@
 //! Addressed operations and the owner-local cursor table.
 use super::*;
 use std::{
-    cell::Cell as Value,
     panic::{catch_unwind, AssertUnwindSafe},
-    rc::Rc,
-    sync::mpsc::{sync_channel, SyncSender},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{sync_channel, Receiver, SyncSender},
+    },
     thread::{Builder, JoinHandle},
 };
 
@@ -35,11 +36,11 @@ struct Cursor {
     source: Arc<Source>,
     input: InputRequirements,
     decoder: Box<dyn FrameSource>,
-    closes: Rc<Value<u64>>,
+    counts: Arc<Counts>,
 }
 impl Drop for Cursor {
     fn drop(&mut self) {
-        self.closes.set(self.closes.get().saturating_add(1));
+        self.counts.closes.fetch_add(1, Ordering::Relaxed);
     }
 }
 fn descriptor(source: &Source, phase: SourcePhase, detail: &str) -> EndReason {
@@ -129,11 +130,16 @@ fn cancelled(c: &Cancel) -> Result<Outcome, EndReason> {
     }
 }
 
+// A successful open consumes a unique producer serial, so neither total
+// can wrap. Read only at a drained queue boundary or after joining.
 #[derive(Default)]
+struct Counts {
+    opens: AtomicU64,
+    closes: AtomicU64,
+}
 struct Local {
     cursors: Vec<Cursor>,
-    opens: u64,
-    closes: Rc<Value<u64>>,
+    counts: Arc<Counts>,
 }
 impl Local {
     fn execute(
@@ -156,14 +162,13 @@ impl Local {
                         return Err(EndReason::Source(SourceFailure::from_source(&source, e)))
                     }
                 };
-                // Every successful open consumes a distinct producer serial.
-                self.opens = self.opens.saturating_add(1);
+                self.counts.opens.fetch_add(1, Ordering::Relaxed);
                 let cursor = Cursor {
                     owner,
                     source,
                     input,
                     decoder,
-                    closes: self.closes.clone(),
+                    counts: self.counts.clone(),
                 };
                 let actual = cursor.decoder.input();
                 if !matches_input(actual, input) {
@@ -213,16 +218,17 @@ impl Local {
     }
 }
 
-struct Stopped {
-    opens: u64,
-    closes: u64,
-    lost: Vec<OwnerId>,
+enum Message {
+    Run(Command),
+    Resize(Receiver<Message>),
 }
 
 pub(super) struct Worker {
     id: OwnerId,
-    sender: Option<SyncSender<Command>>,
-    thread: Option<JoinHandle<Stopped>>,
+    counts: Arc<Counts>,
+    slots: usize,
+    sender: Option<SyncSender<Message>>,
+    thread: Option<JoinHandle<Vec<OwnerId>>>,
     startup: Option<Cell<()>>,
 }
 impl Worker {
@@ -237,24 +243,40 @@ impl Worker {
         // ahead and close. The independent spare has one cell on its own
         // worker. Only two single-slot workers can exchange assignments, so
         // even with no receiver scheduled every command fits in this queue.
-        let (sender, rx) = sync_channel::<Command>(slots);
+        let (sender, mut rx) = sync_channel(slots);
+        let counts = Arc::<Counts>::default();
+        let totals = counts.clone();
         let mut startup = Cell::default();
         let ack = startup.job(job, id, bell.clone());
         #[cfg(test)]
         let waiting = bell.owner_wait.get().cloned();
+        #[cfg(test)]
+        let life = bell.owner_life.get().cloned();
         let thread = Builder::new()
             .spawn(move || {
-                let mut local = Local::default();
+                #[cfg(test)]
+                if let Some(tx) = &life {
+                    let _ = tx.send((std::thread::current().id(), true));
+                }
+                let mut local = Local {
+                    cursors: Vec::new(),
+                    counts: totals,
+                };
                 let mut lost = Vec::new();
                 let _ = ack.answer(());
-                let receive = || {
+                loop {
                     #[cfg(test)]
                     if let Some(tx) = &waiting {
                         let _ = tx.send(());
                     }
-                    rx.recv()
-                };
-                while let Ok(cmd) = receive() {
+                    let cmd = match rx.recv() {
+                        Ok(Message::Run(cmd)) => cmd,
+                        Ok(Message::Resize(next)) => {
+                            rx = next;
+                            continue;
+                        }
+                        Err(_) => break,
+                    };
                     let mut work = DecodeWork::default();
                     let result = catch_unwind(AssertUnwindSafe(|| {
                         local.execute(&*factory, cmd.owner, cmd.op, &cmd.cancel, &mut work)
@@ -274,15 +296,17 @@ impl Worker {
                         lost.push(owner);
                     }
                 }
-                Stopped {
-                    opens: local.opens,
-                    closes: local.closes.get(),
-                    lost,
+                #[cfg(test)]
+                if let Some(tx) = &life {
+                    let _ = tx.send((std::thread::current().id(), false));
                 }
+                lost
             })
             .map_err(|_| EndReason::AdmissionDenied(Denial::Threads))?;
         Ok(Self {
             id,
+            counts,
+            slots,
             sender: Some(sender),
             thread: Some(thread),
             startup: Some(startup),
@@ -303,20 +327,46 @@ impl Worker {
         self.sender
             .as_ref()
             .ok_or(INVALID)?
-            .try_send(cmd)
+            .try_send(Message::Run(cmd))
             .map_err(|_| EndReason::DecoderOwnerLost(owner))
+    }
+    // The old scene drained every job before transferring this worker, so
+    // its empty queue can take the new receiver before any revised dispatch.
+    pub fn accommodate(&mut self, slots: usize) -> Result<(), EndReason> {
+        if slots > self.slots {
+            let (tx, rx) = sync_channel(slots);
+            let sender = self.sender.as_mut().ok_or(INVALID)?;
+            sender
+                .try_send(Message::Resize(rx))
+                .map_err(|_| EndReason::DecoderOwnerLost(self.id))?;
+            *sender = tx;
+            self.slots = slots;
+        }
+        Ok(())
+    }
+    pub fn account(&self, c: &mut DecoderCounters) {
+        add(
+            &mut c.opens,
+            self.counts.opens.swap(0, Ordering::Relaxed),
+            &mut c.overflow,
+        );
+        add(
+            &mut c.closes,
+            self.counts.closes.swap(0, Ordering::Relaxed),
+            &mut c.overflow,
+        );
     }
     pub fn close(&mut self) {
         self.sender.take();
     }
-    pub fn stop(&mut self) -> (u64, u64, Vec<OwnerId>) {
+    pub fn stop(&mut self) -> Vec<OwnerId> {
         self.close();
         let Some(thread) = self.thread.take() else {
-            return (0, 0, Vec::new());
+            return Vec::new();
         };
         match thread.join() {
-            Ok(s) => (s.opens, s.closes, s.lost),
-            Err(_) => (0, 0, vec![self.id]),
+            Ok(lost) => lost,
+            Err(_) => vec![self.id],
         }
     }
 }

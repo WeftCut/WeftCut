@@ -51,7 +51,8 @@ pub trait Governor {
         demand: &CapacityDemand,
         reply: Reply<CapacityDecision>,
     ) -> Result<(), HostError>;
-    /// These reservations are safe to release.
+    /// These reservations are safe to release. A transferred credit stays
+    /// live until its eventual retirement in the receiving scene or a successor.
     fn retired(&mut self, credits: &[CreditId]);
     /// No later answer can be accepted.
     fn withdrawn(&mut self, request: AdmissionId);
@@ -213,6 +214,7 @@ impl Governor for MemoryGovernor {
                     .is_some_and(|n| n <= self.bytes);
             let _ = r.answer(Grant {
                 plan: p.id,
+                retained: p.retained.iter().map(|r| r.credit).collect(),
                 decoder_threads: limit,
                 max_active_decoders: limit,
                 allow_spare,

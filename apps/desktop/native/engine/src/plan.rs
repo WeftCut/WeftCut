@@ -130,6 +130,9 @@ pub struct SlotDemand {
 pub struct RetainedCredit {
     /// Destination slot.
     pub slot: u32,
+    /// Cursor incarnation at quote time. Pass it through untouched and decide
+    /// by [Self::credit]. A later rebind invalidates the proposal.
+    pub owner: OwnerId,
     /// Host reservation.
     pub credit: CreditId,
 }
@@ -145,7 +148,12 @@ pub struct Plan {
     pub output: OutputFormat,
     /// All scheduled decoder slots.
     pub slots: Vec<SlotDemand>,
-    /// Compatible credits proposed for transfer. Empty in this build until the renderer supports retention.
+    /// Live foreground cursors in transfer priority order. Clips visible at
+    /// the nearest grid position come first, then other clips. Each group
+    /// is ordered by ascending destination slot. Planning uses the candidate's
+    /// latest accepted observation, then the current scene's, then zero.
+    /// Each credit names one destination in `slots`. The current scene keeps
+    /// serving while you decide, so a cursor can retire before transfer.
     pub retained: Vec<RetainedCredit>,
     /// Immutable scene textures.
     pub scene_bytes: u64,
@@ -172,12 +180,21 @@ pub struct Plan {
 pub struct Grant<B> {
     /// Exact plan being answered.
     pub plan: PlanId,
-    /// Foreground owners, one through slot count, zero without video.
+    /// Distinct credits from [Plan::retained] permitted to cover their entire
+    /// destination slot demand. Empty declines all. Unknown or repeated IDs
+    /// invalidate the grant. The engine takes still-live proposals in plan
+    /// order within both foreground limits. The order of IDs in the governor's
+    /// reply does not change priority. Keep each reservation until
+    /// [Governor::retired], including across subsequent replacements.
+    pub retained: Vec<CreditId>,
+    /// Foreground thread ceiling, one through slot count, zero without video.
+    /// Retained cursors sharing a worker stay together. The engine starts
+    /// fewer threads if the remaining slots cannot use the full grant.
     pub decoder_threads: u32,
-    /// Simultaneously open foreground cursors, same range.
+    /// Simultaneously open foreground cursors including retained ones, same range.
     pub max_active_decoders: u32,
     /// Allow one separately admitted decoder. If a slot can use the spare,
-    /// the engine runs `decoder_threads + 1` owner threads for the scene's
+    /// budget up to `decoder_threads + 1` owner threads for the scene's
     /// lifetime, including while a loan is pending or denied.
     pub allow_spare: bool,
     /// Generation-specific host storage.
@@ -366,6 +383,10 @@ impl<B: OutputBinding> Grant<B> {
         if count == 0
             || storage > self.outputs.bytes()
             || self.plan != p.id
+            || self.retained.iter().any(|id| {
+                !p.retained.iter().any(|r| r.credit == *id)
+                    || self.retained.iter().filter(|v| *v == id).count() != 1
+            })
             || (self.allow_spare && !p.preparation_possible)
             || [self.decoder_threads, self.max_active_decoders]
                 .into_iter()

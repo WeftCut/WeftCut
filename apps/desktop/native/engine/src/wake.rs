@@ -11,6 +11,8 @@ pub(crate) struct Bell {
     #[cfg(test)]
     pub parked: std::sync::OnceLock<std::sync::mpsc::Sender<usize>>,
     #[cfg(test)]
+    pub owner_life: std::sync::OnceLock<std::sync::mpsc::Sender<(std::thread::ThreadId, bool)>>,
+    #[cfg(test)]
     pub owner_wait: std::sync::OnceLock<std::sync::mpsc::Sender<()>>,
     #[cfg(test)]
     pub waiting: std::sync::OnceLock<std::sync::mpsc::Sender<u64>>,
@@ -34,6 +36,8 @@ impl Bell {
             iterations: Default::default(),
             #[cfg(test)]
             parked: Default::default(),
+            #[cfg(test)]
+            owner_life: Default::default(),
             #[cfg(test)]
             owner_wait: Default::default(),
             #[cfg(test)]

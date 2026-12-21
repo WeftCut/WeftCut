@@ -97,6 +97,7 @@ struct Scene<R, B> {
     question: Cell<Grant<B>>,
     grant: Option<Grant<B>>,
     renderer: Option<R>,
+    handover: Handover,
     outputs: Option<Outputs>,
     bound: bool,
     footprint: u64,
@@ -273,7 +274,11 @@ impl<R: Renderer, B: OutputBinding> Driver<R, B> {
         ) {
             self.p.ingress.stop(reason.clone());
         }
-        let report = a.finalize(reason, terminal_us, secondary, g, s);
+        let destination = self
+            .candidate
+            .as_mut()
+            .filter(|_| reason == EndReason::Replaced);
+        let report = a.finalize(reason, terminal_us, secondary, g, s, destination);
         if report.counters.scheduling.identity_exhausted {
             self.p.ingress.stop(EndReason::IdentityExhausted)
         }
@@ -316,6 +321,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
             question: Cell::default(),
             grant: None,
             renderer: None,
+            handover: Handover::default(),
             outputs: None,
             bound: false,
             footprint: 0,
@@ -358,7 +364,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
             self.stage.snapshot.align_slots(&old.stage.snapshot)
         }
         let address = serial.admission()?;
-        let quote = plan::quote(
+        let mut quote = plan::quote(
             &self.stage,
             &*p.factory,
             PlanId(address.0),
@@ -366,6 +372,22 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         )?;
         let mut renderer = make();
         renderer.preflight(&self.stage, &quote, &p.ingress.bell)?;
+        if let Some(old) = current {
+            // Planning can beat the first candidate observation. An edit alone
+            // does not move the playhead away from the current scene's sample.
+            let position = self
+                .scope
+                .signals
+                .latest()
+                .or_else(|| old.scope.signals.latest())
+                .map_or(0, |o| o.audible_us);
+            renderer.propose(
+                old.renderer.as_ref().ok_or(INVALID)?,
+                &self.stage,
+                position,
+                &mut quote,
+            )?;
+        }
         self.renderer = Some(renderer);
         if self.scope.stopped() {
             return Ok(Next::Again);
@@ -401,6 +423,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         let renderer = self.renderer.as_mut().ok_or(INVALID)?;
         self.phase = Phase::Opening;
         renderer.configure(Setup {
+            handover: std::mem::take(&mut self.handover),
             stage: &self.stage,
             plan: self.plan.as_ref().ok_or(INVALID)?,
             factory: &p.factory,
@@ -944,6 +967,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         mut secondary: Vec<EndReason>,
         g: &mut impl Governor<Binding = B>,
         s: &mut impl Sink<Binding = B>,
+        destination: Option<&mut Self>,
     ) -> FinalReport {
         let mut record = |result: Result<(), EndReason>| {
             if let Err(e) = result {
@@ -960,13 +984,43 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         record(guarded(|| self.withdraw_capacity(g)));
         record(guarded(|| self.withdraw_spare(g)));
         let cancel = Cancel::new(&self.scope, None);
+        // Control can retire a granted candidate before configure takes ownership.
+        for e in self.handover.stop(&mut self.counters.decoder) {
+            record(Err(e));
+        }
         if let Some(r) = self
             .renderer
             .as_mut()
             .filter(|_| matches!(self.phase, Phase::Opening | Phase::Serving))
         {
-            match guarded(|| r.drain(&cancel, &mut self.counters.decoder)) {
-                Ok(failures) => {
+            let revision = destination.as_ref().and_then(|next| {
+                let g = next.grant.as_ref()?;
+                Some(Revision {
+                    proposed: &next.plan.as_ref()?.retained,
+                    accepted: &g.retained,
+                    limit: g.max_active_decoders,
+                    threads: g.decoder_threads,
+                })
+            });
+            match guarded(|| r.drain(&cancel, &mut self.counters.decoder, revision)) {
+                Ok((handover, failures)) => {
+                    if let Some(next) = destination {
+                        for credit in handover.credits() {
+                            self.credits.retain(|id| *id != credit);
+                            next.credits.push(credit);
+                            add(
+                                &mut self.counters.credits_transferred,
+                                1,
+                                &mut self.counters.overflow,
+                            );
+                            add(
+                                &mut next.counters.credits_retained,
+                                1,
+                                &mut next.counters.overflow,
+                            );
+                        }
+                        next.handover = handover;
+                    }
                     for e in failures {
                         record(Err(e))
                     }

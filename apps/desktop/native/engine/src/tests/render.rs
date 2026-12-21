@@ -246,9 +246,12 @@ fn codes(code: u8, pts: i64, d: FrameDesc) -> [u16; 3] {
     }
 }
 fn planes([y, u, v]: [u16; 3], d: FrameDesc) -> Vec<u8> {
+    let pixels = usize::try_from(d.size.0 * d.size.1).unwrap();
     match d.layout {
-        PlaneLayout::Nv12 => [vec![y as u8; 16], [u as u8, v as u8].repeat(4)].concat(),
-        PlaneLayout::I420p10 => [[y; 16].as_slice(), &[u; 4], &[v; 4]]
+        PlaneLayout::Nv12 => {
+            [vec![y as u8; pixels], [u as u8, v as u8].repeat(pixels / 4)].concat()
+        }
+        PlaneLayout::I420p10 => [vec![y; pixels], vec![u; pixels / 4], vec![v; pixels / 4]]
             .concat()
             .into_iter()
             .flat_map(u16::to_le_bytes)
@@ -320,6 +323,7 @@ struct Captured {
 }
 type Event = Result<Captured, Box<FinalReport>>;
 struct Capture {
+    fail_bind: bool,
     pictures: Sender<Event>,
     pending: Option<Captured>,
     device: Option<wgpu::Device>,
@@ -327,6 +331,9 @@ struct Capture {
 impl Sink for Capture {
     type Binding = MemoryBinding;
     fn bind(&mut self, t: &Target<'_>, _: OutputSetId, _: MemoryBinding) -> Result<(), SinkError> {
+        if self.fail_bind {
+            return Err(SinkError::Failed("bind".into()));
+        }
         self.device = Some(t.device().unwrap().clone());
         Ok(())
     }
@@ -421,6 +428,7 @@ impl Run {
         let (finish, done) = mpsc::channel();
         let thread = thread::spawn(move || {
             let mut sink = Capture {
+                fail_bind: false,
                 pictures: send.clone(),
                 pending: None,
                 device: None,
@@ -575,15 +583,18 @@ fn staged_planes_match_cpu_color_and_output_contract() {
 fn visual_revisions_grow_shrink_regrow_on_one_device() {
     let run = Run::new();
     let mut device = None;
-    let mut owners = std::collections::HashSet::new();
+    let mut owners = std::collections::HashMap::new();
     for codes in [&[45][..], &[45, 90, 130], &[60], &[60, 150]] {
         let h = run.start(layers(codes));
         let p = run.picture();
         assert_eq!(p.summary.session, h.id);
         assert_eq!(&p.device, device.get_or_insert(p.device.clone()));
         assert_eq!(p.selections.len(), codes.len());
-        for s in &p.selections {
-            assert!(owners.insert(s.owner));
+        for (&code, s) in codes.iter().zip(&p.selections) {
+            assert_eq!(*owners.entry(code).or_insert(s.owner), s.owner);
+            assert!(owners
+                .iter()
+                .all(|(&other, &id)| other == code || id != s.owner));
         }
         assert_picture(&p, *codes.last().unwrap(), 0, nv12());
     }
@@ -1183,9 +1194,14 @@ fn sink_failure_interrupts_an_owner_before_join() {
         fn poll(&mut self, cx: &mut Context<'_>) -> Result<Step, EndReason> {
             self.0.poll(cx)
         }
-        fn drain(&mut self, c: &Cancel, d: &mut DecoderCounters) -> Vec<EndReason> {
+        fn drain(
+            &mut self,
+            c: &Cancel,
+            d: &mut DecoderCounters,
+            revision: Option<Revision<'_>>,
+        ) -> (Handover, Vec<EndReason>) {
             self.1.send(c.is_cancelled()).unwrap();
-            self.0.drain(c, d)
+            self.0.drain(c, d, revision)
         }
     }
     let (events, calls) = mpsc::channel();

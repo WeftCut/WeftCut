@@ -82,6 +82,7 @@ impl Texture {
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     RoundTrip,
+    Revision,
     PreparedLuid,
     Ahead,
     Luid,
@@ -245,6 +246,26 @@ fn exercise(case: Case) {
                 .ahead_matched,
             1
         );
+    } else if case == Case::Revision {
+        assert_eq!(pixels.recv_timeout(LIMIT).unwrap()[..4], [64, 0, 0, 255]);
+        let mut next = c.stage(shared_stage()).ok().unwrap();
+        next.observations
+            .observe(weftcut_playback::Observation {
+                audible_us: 100_000,
+                ..sample(1)
+            })
+            .unwrap();
+        let old = ended.recv_timeout(LIMIT).unwrap();
+        assert_eq!(old.counters.credits_transferred, 1);
+        assert_eq!(old.counters.decoder.closes, 0);
+        assert_eq!(pixels.recv_timeout(LIMIT).unwrap()[..4], [255, 0, 0, 255]);
+        next.control.park().unwrap();
+        let new = ended.recv_timeout(LIMIT).unwrap();
+        assert_eq!(new.counters.credits_retained, 1);
+        assert_eq!(
+            (new.counters.decoder.opens, new.counters.decoder.closes),
+            (0, 1)
+        );
     } else if case == Case::RoundTrip {
         assert_eq!(pixels.recv_timeout(LIMIT).unwrap()[..4], [64, 0, 0, 255]);
         h.observations
@@ -339,4 +360,9 @@ fn shared_output_binding_requires_an_rgba8_stage() {
         SharedOutput::bind(&Target::new(Some(&surface)), tex.handle()),
         Err(BindError::Format)
     ));
+}
+
+#[test]
+fn retained_shared_cursor_imports_into_the_new_scene_and_paints_its_time() {
+    exercise(Case::Revision)
 }

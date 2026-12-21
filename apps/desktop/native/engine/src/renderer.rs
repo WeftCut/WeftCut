@@ -13,7 +13,14 @@ use super::*;
 use std::task::Poll;
 mod foreground;
 mod owner;
-pub(crate) use foreground::Video;
+pub(crate) use foreground::{Handover, Video};
+
+pub(crate) struct Revision<'a> {
+    pub proposed: &'a [RetainedCredit],
+    pub accepted: &'a [CreditId],
+    pub threads: u32,
+    pub limit: u32,
+}
 
 pub(crate) struct Completed {
     pub cancel: Cancel,
@@ -22,6 +29,7 @@ pub(crate) struct Completed {
 
 #[allow(dead_code)]
 pub(crate) struct Setup<'a> {
+    pub handover: Handover,
     pub stage: &'a Stage,
     pub plan: &'a Plan,
     pub factory: &'a Arc<dyn FrameSourceFactory>,
@@ -73,9 +81,9 @@ pub(crate) enum Reclaim {
 }
 
 pub(crate) trait Renderer {
-    /// Check adapter and format limits during planning. Only producer-wide
-    /// device state can be initialized here. A refusal leaves the installed
-    /// renderer and its work untouched.
+    /// Check adapter and format limits and build the candidate schedule.
+    /// Only producer-wide graphics resources can be initialized here.
+    /// A refusal leaves the installed renderer and its work untouched.
     fn preflight(
         &mut self,
         _stage: &Stage,
@@ -85,6 +93,16 @@ pub(crate) trait Renderer {
     where
         Self: Sized,
     {
+        Ok(())
+    }
+    /// Quote live cursor incarnations without disturbing ongoing work.
+    fn propose(
+        &self,
+        _previous: &Self,
+        _stage: &Stage,
+        _position: i64,
+        _plan: &mut Plan,
+    ) -> Result<(), EndReason> {
         Ok(())
     }
     /// Destructive, once after grant. May block on provider device setup.
@@ -121,9 +139,15 @@ pub(crate) trait Renderer {
         Ok(Reclaim::Retired(Vec::new()))
     }
     /// Once after cancellation, including partial opening. May block for cooperative
-    /// owner return and GPU fences. Drop imports, destroy sources and join all owners
-    /// before returning, preserving any failure. Drop must also be unwind safe.
-    fn drain(&mut self, cancel: &Cancel, counters: &mut DecoderCounters) -> Vec<EndReason>;
+    /// owner return and GPU fences. Only a replacement can take live cursors
+    /// with their threads and credits. Join all remaining workers before
+    /// returning. Drop must also be unwind safe.
+    fn drain(
+        &mut self,
+        cancel: &Cancel,
+        counters: &mut DecoderCounters,
+        revision: Option<Revision<'_>>,
+    ) -> (Handover, Vec<EndReason>);
 }
 
 const INVALID: EndReason = EndReason::Internal(InternalFailure::State);

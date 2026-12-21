@@ -193,10 +193,15 @@ impl Renderer for Fake {
             }
         }
     }
-    fn drain(&mut self, cancel: &Cancel, _: &mut DecoderCounters) -> Vec<EndReason> {
+    fn drain(
+        &mut self,
+        cancel: &Cancel,
+        _: &mut DecoderCounters,
+        _: Option<Revision<'_>>,
+    ) -> (Handover, Vec<EndReason>) {
         let mut s = self.0.borrow_mut();
         s.drained.push(cancel.is_cancelled());
-        s.cleanup.take().into_iter().collect()
+        (Handover::default(), s.cleanup.take().into_iter().collect())
     }
 }
 
@@ -230,6 +235,7 @@ impl OutputBinding for Binding {
 fn grant(id: PlanId, count: u32, cost: u64) -> Grant<Binding> {
     Grant {
         plan: id,
+        retained: vec![],
         decoder_threads: 1,
         max_active_decoders: 1,
         allow_spare: false,

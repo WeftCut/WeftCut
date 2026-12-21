@@ -319,12 +319,11 @@ impl Video {
                     } else {
                         slot.selected = selection;
                         let incoming = binding.cursor.credit;
-                        let State::Bound(old) =
-                            std::mem::replace(&mut slot.state, State::Bound(binding))
-                        else {
+                        let outgoing = slot.worker;
+                        let State::Bound(old) = slot.install(p.spare.worker, binding) else {
                             return Err(INVALID);
                         };
-                        std::mem::swap(&mut slot.worker, &mut p.spare.worker);
+                        p.spare.worker = outgoing;
                         let displaced = old.cursor.credit;
                         step = Some(Step::Promoted {
                             incoming,
