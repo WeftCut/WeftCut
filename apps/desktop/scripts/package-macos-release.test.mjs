@@ -7,8 +7,9 @@ import path from 'node:path'
 import { parse, stringify } from 'yaml'
 import { fileURLToPath } from 'node:url'
 import {
-  CREDENTIALS, DMG, MANIFEST, SUBMISSION, ZIP, awaitVerdict, requireCredentials, restampManifest, signingConfig, submit,
-  verifyDeveloperId, verifyNotarizedDmg, verifyZipApp,
+  CREDENTIALS, DMG, MANIFEST, SUBMISSION, USAGE_ENTITLEMENTS, ZIP, awaitVerdict, entitlementsForUsage, grantedEntitlements,
+  requireCredentials, restampManifest, signingConfig, submit, verifyDeveloperId, verifyEntitlements, verifyNotarizedDmg,
+  verifyZipApp,
 } from './package-macos-release.mjs'
 import { INSTALLERS } from './release.mjs'
 
@@ -58,6 +59,36 @@ test('electron-builder merges signed settings without duplicating or losing bund
   assert.deepEqual(config.files, base.files)
   assert.equal(config.afterPack, base.afterPack)
   assert.equal(config.appId, base.appId)
+})
+
+test('the signature entitles the app to every resource its Info.plist asks the user for', async () => {
+  const { getConfig } = await import('app-builder-lib/out/util/config/config.js')
+  const desktop = fileURLToPath(new URL('../', import.meta.url))
+  // The signed settings, since they are what a release is built from.
+  const { mac } = await getConfig(desktop, null, signingConfig(env.APPLE_TEAM_ID))
+  const granted = grantedEntitlements(fs.readFileSync(path.join(desktop, mac.entitlements), 'utf8'))
+  for (const entitlement of entitlementsForUsage(mac.extendInfo)) {
+    assert.ok(granted.has(entitlement), `${entitlement} is asked for and not granted`)
+  }
+  // A usage text nobody decided an entitlement for stops the build instead of shipping a refused prompt.
+  assert.deepEqual(entitlementsForUsage({ NSCameraUsageDescription: 'fixture', CFBundleDocumentTypes: [] }),
+    [USAGE_ENTITLEMENTS.NSCameraUsageDescription])
+  assert.throws(() => entitlementsForUsage({ NSContactsUsageDescription: 'fixture' }), /NSContactsUsageDescription/)
+})
+
+test('a signed app missing an entitlement it needs is refused', () => {
+  const listing = names => `Executable=Fixture.app/Contents/MacOS/Fixture\n<?xml version="1.0"?><plist version="1.0"><dict>${
+    names.map(name => `<key>${name}</key><true/>`).join('')}</dict></plist>`
+  const required = Object.values(USAGE_ENTITLEMENTS).filter(Boolean)
+  verifyEntitlements('Fixture.app', required, () => listing(['com.apple.security.cs.allow-jit', ...required]))
+  for (const absent of required) {
+    const rest = required.filter(name => name !== absent)
+    assert.throws(() => verifyEntitlements('Fixture.app', required, () => listing(rest)),
+      error => error.message.includes(absent) && rest.every(name => !error.message.includes(name)))
+  }
+  // An entitlement set to false grants nothing.
+  assert.throws(() => verifyEntitlements('Fixture.app', required.slice(0, 1),
+    () => `<dict><key>${required[0]}</key><false/></dict>`), /signed without/)
 })
 
 test('signature verification refuses ad-hoc and other-team signatures', () => {
