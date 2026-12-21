@@ -108,7 +108,7 @@ export class FfmpegSource implements PreviewDecodeSession {
   /// forced-lane bench run leaves it null and falls to the GPU transport.
   private hwPlan: { lane: string; device: string | null } | null = null;
   private startedHardware = false;
-  private disposeP: Promise<void> | null = null;
+  private disposeP: Promise<boolean> | null = null;
   private lastUseMs = 0;
   private lastTargetUs: number | null = null;
   private requestVersion = 0;
@@ -180,14 +180,14 @@ export class FfmpegSource implements PreviewDecodeSession {
     const { attempt } = this.slot;
     await this.run(async () => {
       await this.release(attempt.transport);
-      if (!this.disposed) await this.resolveAndOpen();
+      // This retry already spends a freed lease. A refusal must spill
+      // without starting another round of reclamation.
+      if (!this.disposed) await this.resolveAndOpen(false);
     });
   }
-  /// True while this source actually HOLDS a main-process admission lease — a
-  /// transport on the shared-texture hardware lane. A source between
-  /// transports holds none, and the copy-back lanes (nvdec/vaapi/videotoolbox)
-  /// ride `SwTransport`: they hold global memory credits but no shared-texture
-  /// HW session slot. This reclaim only targets that HW slot.
+  /// An opening shared-texture transport can already hold a lease in main.
+  /// Only its open reply confirms admission. Copy-back lanes hold memory
+  /// credits but no shared-texture session, even when the lane says hardware.
   holdsHwSessionLease(): boolean {
     const attempt = this.held();
     return attempt !== null && attempt.lane === "hardware" && !this.shipsBytes(attempt.lane);
@@ -237,7 +237,7 @@ export class FfmpegSource implements PreviewDecodeSession {
     return work;
   }
 
-  private async resolveAndOpen(): Promise<void> {
+  private async resolveAndOpen(canReclaim = this.deps.reclaimRetainedCapacity !== undefined): Promise<void> {
     this.move({ kind: "resolving" });
     const pick = this.deps.pickLane ?? pickInitialLane;
     const res: FfmpegLaneResolution = this.init.forceLane
@@ -265,7 +265,7 @@ export class FfmpegSource implements PreviewDecodeSession {
     // Sticky: a retry after a fallback re-picks software for a marked media,
     // and the clip still fell from hardware.
     this.startedHardware ||= res.lane === "hardware";
-    await this.openOrRecover(res.lane, false, undefined);
+    await this.openOrRecover(res.lane, false, undefined, canReclaim);
   }
 
   /// Open `lane`; if that fails, follow `judgeFailure` until a transport is
@@ -353,7 +353,8 @@ export class FfmpegSource implements PreviewDecodeSession {
     // Past the end, the last frame is the frame for every later time, though
     // it lies behind the ring's window (docs/preview.md § Decode).
     transport.onStreamEnd?.((lastPtsUs) => { if (this.current(attempt)) this.ring.markStreamEnd(lastPtsUs); });
-    this.move({ kind: "opening", attempt });
+    const opening: Slot = { kind: "opening", attempt };
+    this.move(opening);
     this.lane = lane;
     // A fresh streamId per open so late frames from a swapped-out transport
     // (still draining on the old streamId) can never land in the ring.
@@ -362,7 +363,7 @@ export class FfmpegSource implements PreviewDecodeSession {
     try {
       // Conditional spreads — exactOptionalPropertyTypes rejects an explicit
       // `undefined` for the optional fields on `DecodeTransportOpen`.
-      await transport.open({
+      opening.opened = transport.open({
         streamId,
         path: this.init.sourcePath,
         sourceColor: this.init.sourceColor,
@@ -370,6 +371,7 @@ export class FfmpegSource implements PreviewDecodeSession {
         ...(this.init.width != null ? { codedWidth: this.init.width } : {}),
         ...(this.init.height != null ? { codedHeight: this.init.height } : {}),
       });
+      await opening.opened;
     } catch (error) {
       failure = { error };
     }
@@ -572,20 +574,22 @@ export class FfmpegSource implements PreviewDecodeSession {
     this.ask(attempt.transport, tUs);
   }
 
-  /// Pool-only ordered teardown. Unlike ordinary fire-and-forget `dispose`,
-  /// this resolves after the transport — or one a switch was still closing —
-  /// has released main's session and any GPU admission lease, making it safe
-  /// to open a priority replacement.
-  disposeAndWait(): Promise<void> {
+  /// Resolve after main closes the session, reporting whether it released
+  /// a hardware lease. A close can race a refused open, which freed nothing.
+  disposeAndWait(): Promise<boolean> {
     if (this.disposeP) return this.disposeP;
     const slot = this.slot;
+    const heldLease = this.holdsHwSessionLease();
+    const admitted = heldLease && slot.kind === "opening"
+      ? slot.opened?.then(() => true, () => false) ?? false
+      : heldLease;
     const closing = slot.kind === "opening" || slot.kind === "ready" ? Promise.resolve(slot.attempt.transport.dispose())
       : slot.kind === "releasing" ? slot.closed
         : Promise.resolve();
     this.move({ kind: "disposed" });
     this.ring.dispose();
     this.onFirstFrameCb = null;
-    this.disposeP = closing.then(() => undefined);
+    this.disposeP = closing.then(() => admitted);
     return this.disposeP;
   }
 

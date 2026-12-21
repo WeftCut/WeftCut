@@ -300,6 +300,33 @@ describe("FfmpegSource — internal HW→SW fallback", () => {
 });
 
 describe("FfmpegSource — HW open failure fallback", () => {
+  it("serves the software spill after a refused promotion without reclaiming or retrying again", async () => {
+    const gpu = fakeTransport({ openRejects: HW_BUDGET_EXCEEDED });
+    const original = fakeTransport();
+    const resumed = fakeTransport();
+    const reclaim = vi.fn(() => false);
+    const src = new FfmpegSource(
+      { layerId: "clip", mediaId: "clip", sourcePath: "clip.mp4", sourceColor: HD, componentAvailable: true },
+      {
+        pickLane: async () => ({ lane: "hardware", hwLane: "d3d11va", device: null }),
+        makeGpu: () => gpu.t,
+        makeSw: vi.fn(() => resumed.t).mockReturnValueOnce(original.t),
+        reclaimRetainedCapacity: reclaim,
+      },
+    );
+    await src.ensureReady();
+    expect(src.isBudgetSpill()).toBe(true);
+    reclaim.mockClear();
+    vi.mocked(gpu.t.open).mockClear();
+    await src.retryHardwareAfterReclaim();
+    await src.requestFrameAt(42);
+    expect(resumed.t.requestFrameAt).toHaveBeenCalledWith(42);
+    expect(src.isBudgetSpill()).toBe(true);
+    expect(gpu.t.open).toHaveBeenCalledOnce();
+    expect(reclaim).not.toHaveBeenCalled();
+    src.dispose();
+  });
+
   it("retries hardware before spilling when the pool reclaims retained capacity", async () => {
     const blocked = fakeTransport({ openRejects: HW_BUDGET_EXCEEDED });
     const admitted = fakeTransport();
@@ -898,6 +925,20 @@ describe("FfmpegSource — lane transitions leave a trail", () => {
     expect(bus.rows[0]!.message).toContain("media m-of");
     expect(bus.rows[0]!.message).toContain("hardware → software");
     expect(bus.rows[0]!.message).toContain(HW_BUDGET_EXCEEDED);
+  });
+
+  it("clears the failed diagnostic on promotion while preserving fallback history", async () => {
+    const gpu = fakeTransport({ openRejects: HW_BUDGET_EXCEEDED });
+    const src = hwSource("clip", "media", gpu, fakeTransport());
+    await src.ensureReady();
+    expect(src.hardwareEvidence()).toEqual({
+      diagnostic: { kind: "failed", reason: HW_BUDGET_EXCEEDED }, fallbackCount: 1,
+    });
+    vi.mocked(gpu.t.open).mockResolvedValue(undefined);
+    await src.retryHardwareAfterReclaim();
+    expect(src.currentLane()).toBe("hardware");
+    expect(src.hardwareEvidence()).toEqual({ diagnostic: null, fallbackCount: 1 });
+    src.dispose();
   });
 
   it("emits a second row for the return trip once a hardware session frees up", async () => {

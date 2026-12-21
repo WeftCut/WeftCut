@@ -383,21 +383,33 @@ computer-test calibration is applied). It does not model pixel rate. Five
 refusal throws `hw-budget-exceeded`, and the clip spills to software with no
 capability verdict.
 
-**Capability failures are sticky; capacity spills are not.** A real hardware
-failure marks that media software-only for the app session. A total ffmpeg
-failure under `auto` marks it `webcodecs`. Neither verdict is ever reversed. A
-budget spill records nothing. Above 1080p, a spill uses the spill profile: the
-supported scale nearest 960×540, at half cadence (`budgetSpillProfile.ts`).
+**Capability failures and spills.** A real hardware failure marks that media
+software-only for the app session. A total ffmpeg failure under `auto` marks
+it `webcodecs`. A budget refusal leaves capability unchanged. Above 1080p, a
+spill uses the supported scale nearest 960×540 at half cadence
+(`budgetSpillProfile.ts`).
 
-**Reclaim and retry.** If a priority clip is refused, the pool closes
-non-priority hardware handles retained from earlier timeline regions. Each
-session's `decodeSession:close` is awaited through the native close and the
-lease release before `previewGpu:open` retries; a fire-and-forget close would
-race the lease. If the priority set alone exceeds capacity, the refused clip spills
-with no retry loop. When the epoch moves past a boundary, a still-priority
-spilled clip retries hardware inside its existing `FfmpegSource`, keeping its
-ring and sprite. Output from the retired transport is ignored. A repeated PTS
-replaces the old snapshot and releases it.
+**Reclaim and retry.** When main refuses a priority clip's initial hardware
+open, the pool closes retained shared-texture sessions outside the priority
+set. The first lease reclaimed this way gives the opening clip one retry.
+A change of priority can also free retained sessions for clips already
+serving software spills.
+
+The pool waits for main to close the session and release its hardware lease
+before retrying. Each lease allows one retry. If no opening clip claims it,
+the pool chooses the first ready budget spill in the compositor's current
+priority order, with active clips before upcoming clips.
+
+Both `key` and `key#swap` are priority slots for the same clip. During an
+overlap swap, another session's close can promote the incoming source.
+Completing the swap releases the outgoing session and can promote the copy
+without a change of priority.
+
+The retry switches transports inside the same `FfmpegSource`, keeping the
+ring and sprite. If main refuses again, software serves the spill until
+another lease is released. Output from a retired transport is ignored.
+A repeated PTS replaces the old snapshot and releases it. Successful hardware
+selection clears the failure diagnostic and preserves the fallback count.
 
 `previewGpu:budget` exposes `sessions`, `codedPixelArea` and `calibratedFps`
 for diagnostics only. Main's reservation is the authority, so do not

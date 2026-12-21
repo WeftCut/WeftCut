@@ -742,8 +742,8 @@ export class SourceDecoderPool {
         ...(init.poolSize !== undefined ? { poolSize: init.poolSize } : {}),
         ...(init.forceLane !== undefined ? { forceLane: init.forceLane } : {}),
       };
-      const reclaimRetainedCapacity = () =>
-        this.reclaimRetainedHardwareCapacity(init.layerId);
+      const reclaimRetainedCapacity = (): Promise<boolean> =>
+        this.reclaimRetainedHardwareCapacity(ffmpegHandle);
       const ffmpegHandle = this.deps.makeFfmpegSource
         ? this.deps.makeFfmpegSource(sourceInit, reclaimRetainedCapacity)
         : new FfmpegSource(sourceInit, { reclaimRetainedCapacity });
@@ -775,26 +775,18 @@ export class SourceDecoderPool {
     const changed = signature !== this.prioritySignature;
     this.priorityKeys = next;
     this.prioritySignature = signature;
-    if (!changed) return false;
+    if (!changed || !this.firstPrioritySpill()) return false;
+    return this.reclaimRetainedHardwareCapacity();
+  }
 
-    // A prewarm source may already have accepted a temporary software spill
-    // when every session in the old priority set was genuinely needed. Once
-    // the boundary moves, the former active source becomes retained: close it
-    // first, then upgrade the spilled transport while retaining its ready ring.
-    // One attempt per priority epoch avoids retry
-    // churn when the priority set itself exceeds the physical budget.
-    const spilled: Array<[string, FfmpegSource]> = [];
-    for (const [key, handle] of this.handles) {
-      if (
-        next.has(key)
-        && handle instanceof FfmpegSource
-        && handle.isBudgetSpill()
-      ) {
-        spilled.push([key, handle]);
-      }
+  /// Follow the compositor's plan order (active before upcoming), including
+  /// both slots of an overlap swap. Acquisition order depends on async opens.
+  private firstPrioritySpill(): FfmpegSource | undefined {
+    for (const key of this.priorityKeys) {
+      const handle = this.handles.get(key);
+      if (handle instanceof FfmpegSource && handle.isBudgetSpill()) return handle;
     }
-    if (spilled.length === 0) return false;
-    return this.recyclePrioritySpills(spilled);
+    return undefined;
   }
 
   /// Adopt a new playback-resolution divisor (1 | 2 | 4): future sources are
@@ -856,18 +848,18 @@ export class SourceDecoderPool {
   private releaseHandle(layerId: string): void {
     const h = this.handles.get(layerId);
     if (!h) return;
-    const isFfmpeg = h instanceof FfmpegSource;
+    // Only WebCodecs owns a media refcount. An FFmpeg handle can share
+    // its media id across an engine change without owning that reference.
+    if (h instanceof FfmpegSource) {
+      void this.releaseFfmpegHandleAndWait(h).catch((error: unknown) => {
+        // eslint-disable-next-line no-console
+        console.warn(`[weftcut/ffmpeg] release or promotion failed for ${layerId}`, error);
+      });
+      return;
+    }
     const mediaId = h.mediaId;
     h.dispose();
     this.handles.delete(layerId);
-
-    // FFmpeg handles never took a `medias` refcount (acquire's ffmpeg branch
-    // returns before `acquireMedia`), so they must not put one back. With two
-    // engines resolving against ONE mediaId (an engine flip between two
-    // acquires), decrementing here drops the count the WebCodecs handle paid
-    // for and disposes a `SourceMedia` that handle is still decoding from —
-    // its pump holds the dead packetSink and the clip freezes for good.
-    if (isFfmpeg) return;
     const entry = this.medias.get(mediaId);
     if (!entry) return;
     entry.refCount -= 1;
@@ -877,60 +869,43 @@ export class SourceDecoderPool {
     }
   }
 
-  /// Release lower-priority native hardware sessions and wait until main has
-  /// closed each one (therefore released its admission lease). Called only
-  /// from a priority FfmpegSource after authoritative `previewGpu:open`
-  /// returned `hw-budget-exceeded`.
-  private async reclaimRetainedHardwareCapacity(requesterKey: string): Promise<boolean> {
-    if (!this.priorityKeys.has(requesterKey)) return false;
-    const retained: Array<[string, FfmpegSource]> = [];
+  private isPrioritySource(source: FfmpegSource): boolean {
+    return this.priorityKeys.has(source.layerId) && this.handles.get(source.layerId) === source;
+  }
+
+  private async reclaimRetainedHardwareCapacity(requester?: FfmpegSource): Promise<boolean> {
+    if (requester && !this.isPrioritySource(requester)) return false;
+    // A refused initial open already retries once in FfmpegSource.recover.
+    // Reserve the first confirmed lease for it, leaving any others for spills.
+    let claimed = false;
+    const claimForOpen = () => {
+      if (!requester || claimed || !this.isPrioritySource(requester)) return false;
+      claimed = true;
+      return true;
+    };
+    const releases: Promise<boolean>[] = [];
     for (const [key, handle] of this.handles) {
-      if (
-        key !== requesterKey
-        && !this.priorityKeys.has(key)
-        && handle instanceof FfmpegSource
-        // Lease holders only, not "lane says hardware": mid-fallback the lane
-        // name survives a nulled transport, and the copy-back lanes hold no
-        // previewGpu lease at all. Reclaiming either tears down a live clip,
-        // frees nothing, and reports success — so the requester retries into
-        // the same full budget and spills anyway.
-        && handle.holdsHwSessionLease()
-      ) {
-        retained.push([key, handle]);
+      if (!this.priorityKeys.has(key) && handle instanceof FfmpegSource && handle.holdsHwSessionLease()) {
+        releases.push(this.releaseFfmpegHandleAndWait(handle, claimForOpen));
       }
     }
-    if (retained.length === 0) return false;
-    // True only if a release actually happened: a victim that lost an identity
-    // race (already released elsewhere) must not count as freed capacity.
-    const released = await Promise.all(retained.map(async ([key, handle]) => {
-      return this.releaseFfmpegHandleAndWait(key, handle);
-    }));
-    return released.some(Boolean);
+    const promoted = await Promise.all(releases);
+    return requester ? claimed && this.isPrioritySource(requester) : promoted.some(Boolean);
   }
 
-  private async recyclePrioritySpills(
-    spilled: Array<[string, FfmpegSource]>,
-  ): Promise<boolean> {
-    const reclaimed = await this.reclaimRetainedHardwareCapacity(spilled[0]![0]);
-    if (!reclaimed) return false;
-    await Promise.all(spilled.map(async ([key, handle]) => {
-      // Priority may change while main joins the old decode threads. Never
-      // resurrect a released source or upgrade one that is no longer needed.
-      if (this.handles.get(key) !== handle || !this.priorityKeys.has(key)) return;
-      await handle.retryHardwareAfterReclaim();
-    }));
-    return true;
-  }
-
-  private async releaseFfmpegHandleAndWait(
-    key: string,
-    handle: FfmpegSource,
-  ): Promise<boolean> {
+  private async releaseFfmpegHandleAndWait(handle: FfmpegSource, claimForOpen?: () => boolean): Promise<boolean> {
+    const key = handle.layerId;
     if (this.handles.get(key) !== handle) return false;
-    // Remove before awaiting so a concurrent acquire cannot receive the
-    // disposed handle. FFmpeg sources have no `medias` refcount entry.
     this.handles.delete(key);
-    await handle.disposeAndWait();
+    // LANDMINE: main holds the lease until close answers. Look up the live
+    // priority handles only then, as a swap or cut can change either owner.
+    const released = await handle.disposeAndWait();
+    if (!released || claimForOpen?.()) return false;
+    const spill = this.firstPrioritySpill();
+    if (!spill) return false;
+    // The retry leaves ready synchronously. A concurrent close therefore
+    // selects the next spill without queuing a second retry for this one.
+    await spill.retryHardwareAfterReclaim();
     return true;
   }
 

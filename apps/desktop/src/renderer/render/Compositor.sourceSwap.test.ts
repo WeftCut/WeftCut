@@ -86,7 +86,9 @@ describe("Compositor no-flash source swap", () => {
   function rig() {
     const sessions = new Map<string, Session>();
     const acquired: Session[] = [];
+    let priority: readonly string[] = [];
     const pool: DecoderPool = {
+      setPriorityKeys(keys) { priority = keys; return false; },
       acquire(init) {
         const existing = sessions.get(init.layerId);
         if (existing) return existing;
@@ -142,8 +144,27 @@ describe("Compositor no-flash source swap", () => {
       expect(incoming.init.sourcePath).toBe(COPIED);
       return incoming;
     };
-    return { compositor, acquired, push, at, place, moveToCopy, copyLands };
+    return { compositor, acquired, push, at, place, moveToCopy, copyLands, priority: () => priority };
   }
+
+  it("keeps the incoming swap slot in the priority plan during overlap and after the original is released", () => {
+    const { compositor, place, copyLands, push, at, priority } = rig();
+    try {
+      const outgoing = place(0, 0, 1);
+      const incoming = copyLands(0);
+      expect(priority()).toContain(outgoing.init.layerId);
+      expect(priority()).toContain(incoming.init.layerId);
+      expect(outgoing.disposed).toBe(false);
+      push(incoming, 0);
+      incoming.firstFrame?.();
+      expect(outgoing.disposed).toBe(true);
+      expect(incoming.disposed).toBe(false);
+      at(pts(1));
+      expect(priority()).toContain(incoming.init.layerId);
+    } finally {
+      compositor.dispose();
+    }
+  });
 
   it("keeps the outgoing frame through a seek until the incoming source holds the frame covering the playhead", () => {
     const { compositor, push, at, place, copyLands } = rig();
