@@ -23,6 +23,13 @@ impl Request {
         self.signals.interrupted(self.generation)
     }
 
+    /// Current prediction deadline for this request. None while paused, after a
+    /// generation change or beyond the clock range. Corrections may move it.
+    /// Always check interruption again on wake.
+    pub fn expiry_us(&self) -> Option<MonoUs> {
+        self.signals.expiry_us(self.generation)
+    }
+
     fn matches(&self, other: &Self) -> bool {
         self.signals.same(&other.signals)
             && self.serial == other.serial
@@ -222,11 +229,9 @@ impl<P> Session<P> {
                 recovering: false,
             };
         }
-        let expiry = sample.playing.then(|| {
-            sample
-                .observed_us
-                .saturating_add(timing.observation_expiry_us)
-        });
+        let expiry = sample
+            .expiry(timing)
+            .map(|end| MonoUs::try_from(end).unwrap_or(MonoUs::MAX));
         Ok(Some(Demand {
             current,
             horizon,

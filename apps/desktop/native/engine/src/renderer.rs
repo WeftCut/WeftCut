@@ -1,0 +1,126 @@
+//! Producer-only boundary to decoder owners and the compositor.
+//!
+//! A renderer instance belongs to one attempt from destructive configuration to
+//! retirement. The loop owns the quote, admission ledger, scheduler and outputs.
+//! Only the renderer owns slots, their unresolved jobs, imports and graphics state.
+//! Use addressed completion cells and the supplied bell for owner results.
+//! Never receive synchronously from an owner in poll. Drain a superseded job
+//! before reusing its resources and surface real errors even after cancellation.
+//!
+//! Pending means a wake or the scheduler's deadline is needed. The loop also
+//! polls idle renderers to catch speculative failures while no picture is due.
+use super::*;
+use std::task::Poll;
+
+pub(crate) struct Completed {
+    pub cancel: Cancel,
+    pub selections: Arc<Vec<Selection>>,
+}
+
+#[allow(dead_code)]
+pub(crate) struct Setup<'a> {
+    pub stage: &'a Stage,
+    pub plan: &'a Plan,
+    pub factory: &'a Arc<dyn FrameSourceFactory>,
+    pub cancel: &'a Cancel,
+    pub bell: &'a Arc<wake::Bell>,
+    pub decoder_threads: u32,
+    pub max_active_decoders: u32,
+    pub allow_spare: bool,
+}
+
+#[allow(dead_code)]
+pub(crate) enum Work<'a> {
+    Opening,
+    Idle,
+    Admitting(&'a Cancel),
+    Render(&'a Cancel),
+}
+#[allow(dead_code)]
+pub(crate) struct Context<'a> {
+    pub work: Work<'a>,
+    pub stage: &'a Stage,
+    pub counters: &'a mut DecoderCounters,
+    pub decision: Option<&'a [CreditId]>,
+    pub spare: Option<Result<CreditId, Denial>>,
+}
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) enum Step {
+    Pending,
+    Opened,
+    Need { slots: Vec<u32> },
+    Prepare { slot: u32, cancel: Cancel },
+    WithdrawSpare,
+    Retired(Vec<CreditId>),
+    Complete(Arc<Vec<Selection>>),
+    Cancelled,
+}
+
+pub(crate) trait Renderer {
+    /// Check adapter and format limits during planning. No acquisition or live
+    /// mutations. A refusal leaves the installed renderer and its work untouched.
+    fn preflight(_stage: &Stage, _plan: &Plan) -> Result<(), EndReason>
+    where
+        Self: Sized,
+    {
+        Ok(())
+    }
+    /// Destructive, once after grant. May block on provider device setup.
+    /// Start owners with the scene token. Await their acknowledgements in poll.
+    /// Leave partial resources drainable on error or cancellation.
+    fn configure(&mut self, setup: Setup<'_>) -> Result<(), EndReason>;
+    /// Nonblocking borrow after Opened, for one bind callback.
+    fn target(&self) -> Target<'_>;
+    /// Nonblocking borrow of the sole completed target, only for a scheduled copy.
+    fn picture<'a>(&'a self, ready: playback::Ready<'a, Completed>) -> Picture<'a>;
+    /// Opening returns Opened after startup. Idle drains speculative results.
+    /// Render may block only on secured GPU operations. Check the token again
+    /// afterwards. Return Cancelled only if the render token is cancelled, or Complete with
+    /// reusable selection storage. Admitting drains independent completions and
+    /// failures during a foreground wait. Need suspends that render until its
+    /// entire batch is granted, reclaimed or interrupted.
+    ///
+    /// Prepare may originate in Render, Admitting or Idle. Supply the request
+    /// token that justified the cut, including when idle after publication.
+    /// Keep polling foreground work. One independent spare question survives
+    /// completions until a decision, token interruption, retirement or WithdrawSpare.
+    /// The next poll receives its answer once in Context::spare, independently
+    /// of the foreground decision. A denial is a preparation miss. Do not request
+    /// the same denied cut again without a new reason. Return a granted credit
+    /// through Retired after owner destruction, including obsolete preparation.
+    fn poll(&mut self, cx: &mut Context<'_>) -> Result<Step, EndReason>;
+    /// On foreground denial, cancel eligible inactive work. Return Pending until
+    /// owner destruction wakes the loop. Empty means no retry is justified.
+    /// An independent spare answer is delivered once here or in poll, whichever
+    /// comes first. On interruption the next poll or drain collects late retirements.
+    fn reclaim(
+        &mut self,
+        _cancel: &Cancel,
+        _spare: Option<Result<CreditId, Denial>>,
+    ) -> Poll<Result<Vec<CreditId>, EndReason>> {
+        Poll::Ready(Ok(Vec::new()))
+    }
+    /// Once after cancellation, including partial opening. May block for cooperative
+    /// owner return and GPU fences. Drop imports, destroy sources and join all owners
+    /// before returning, preserving any failure. Drop must also be unwind safe.
+    fn drain(&mut self, cancel: &Cancel, counters: &mut DecoderCounters) -> Result<(), EndReason>;
+}
+
+pub(crate) struct Unavailable;
+impl Renderer for Unavailable {
+    fn configure(&mut self, _: Setup<'_>) -> Result<(), EndReason> {
+        Err(EndReason::Refused(Refusal::RendererUnavailable))
+    }
+    fn target(&self) -> Target<'_> {
+        Target::new(self)
+    }
+    fn picture<'a>(&'a self, r: playback::Ready<'a, Completed>) -> Picture<'a> {
+        Picture::new(self, *r.frame, &r.picture.selections)
+    }
+    fn poll(&mut self, _: &mut Context<'_>) -> Result<Step, EndReason> {
+        Err(EndReason::Refused(Refusal::RendererUnavailable))
+    }
+    fn drain(&mut self, _: &Cancel, _: &mut DecoderCounters) -> Result<(), EndReason> {
+        Ok(())
+    }
+}

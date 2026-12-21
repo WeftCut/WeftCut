@@ -22,8 +22,14 @@ pub struct Observation {
 }
 
 impl Observation {
+    pub(crate) fn expiry(self, timing: Timing) -> Option<u128> {
+        self.playing
+            .then(|| u128::from(self.observed_us) + u128::from(timing.observation_expiry_us))
+    }
+
     pub(crate) fn expired(self, now: MonoUs, timing: Timing) -> bool {
-        self.playing && now.saturating_sub(self.observed_us) >= timing.observation_expiry_us
+        self.expiry(timing)
+            .is_some_and(|end| u128::from(now) >= end)
     }
 
     fn validate(self, prev: Option<Anchor>, now: MonoUs, timing: Timing) -> Result<(), Rejected> {
@@ -193,6 +199,11 @@ struct Shared {
 pub struct Signals(Arc<Shared>);
 
 impl Signals {
+    /// Inspect the latest accepted sample, even after retirement, without acknowledging it.
+    pub fn latest(&self) -> Option<Observation> {
+        self.lock().latest.map(|anchor| anchor.sample)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Slot> {
         self.0
             .slot
@@ -222,6 +233,14 @@ impl Signals {
 
     pub(crate) fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub(crate) fn expiry_us(&self, generation: u64) -> Option<MonoUs> {
+        let anchor = self.lock().latest?;
+        if anchor.generation != generation {
+            return None;
+        }
+        MonoUs::try_from(anchor.sample.expiry(self.0.timing)?).ok()
     }
 
     pub(crate) fn interrupted(&self, generation: u64) -> bool {
@@ -392,6 +411,30 @@ impl std::error::Error for Rejected {}
 mod tests {
     use super::*;
     use crate::{Action, Completion, Publication, PublicationDecision, Session};
+
+    #[test]
+    fn terminal_snapshot_preserves_the_last_accepted_sample_without_consuming_it() {
+        let (mut writer, input) = observations(
+            Grid::new(1, 1, 1).unwrap(),
+            Timing::new(0, 1).unwrap(),
+            Clock::manual().0,
+        );
+        let signals = input.signals();
+        let mut sample = Observation {
+            epoch: 1,
+            sequence: 1,
+            observed_us: 0,
+            audible_us: 0,
+            playing: false,
+        };
+        writer.observe(sample).unwrap();
+        assert_eq!(signals.latest(), Some(sample));
+        sample.sequence += 1;
+        writer.observe(sample).unwrap();
+        drop(input);
+        assert_eq!(signals.latest(), Some(sample));
+        assert_eq!(signals.lock().stats.coalesced, 1);
+    }
 
     #[test]
     fn ingress_exhaustion_ends_every_phase_without_reusing_a_serial() {
