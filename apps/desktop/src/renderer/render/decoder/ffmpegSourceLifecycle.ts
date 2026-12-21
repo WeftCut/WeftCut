@@ -27,7 +27,7 @@ export interface Attempt {
 export type Slot =
   | { kind: "idle" }
   | { kind: "resolving" }
-  | { kind: "opening"; attempt: Attempt }
+  | { kind: "opening"; attempt: Attempt; opened?: Promise<void> }
   | { kind: "ready"; attempt: Attempt }
   | { kind: "releasing"; closed: Promise<void> }
   | { kind: "blocked"; error: unknown; retryAfterMs: number }
