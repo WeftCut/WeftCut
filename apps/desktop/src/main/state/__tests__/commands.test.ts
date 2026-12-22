@@ -427,7 +427,9 @@ describe('place_recording', () => {
     expect(top.layers.map((l) => [l.params.kind, l.t_start_us, l.t_end_us]).sort()).toEqual([
       ['Audio', 2_000_000, 5_000_000], ['VideoClip', 2_000_000, 5_000_000],
     ])
-    expect(r.ok && r.value).toBe(top.layers.find((l) => l.params.kind === 'VideoClip')!.id)
+    expect(r.ok && r.value, 'names the clip and the track it spawned').toEqual({
+      layerId: top.layers.find((l) => l.params.kind === 'VideoClip')!.id, trackId: top.id,
+    })
     expect(root(actor.snapshot()).links.filter((g) => top.layers.every((l) => g.members.includes(l.id)))).toHaveLength(1)
 
     expect(actor.dispatch('undo', {}).ok).toBe(true)
@@ -441,6 +443,27 @@ describe('place_recording', () => {
     expect(r.ok, JSON.stringify(r)).toBe(true)
     const top = root(actor.snapshot()).tracks.at(-1)!
     expect(top.layers.map((l) => l.params.kind)).toEqual(['Audio'])
+  })
+
+  it('trims the head by srcInUs: the clip and its sound start that far into the take and end with it', () => {
+    const actor = recorded('Video', true)
+    const r = actor.command('place_recording', { compositionId: actor.snapshot().root_id, mediaId, tStartUs: 0, srcInUs: 500_000 })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    const top = root(actor.snapshot()).tracks.at(-1)!
+    for (const layer of top.layers) {
+      expect(layer.params).toMatchObject({ src_in_us: 500_000, src_out_us: 3_000_000 })
+      expect([layer.t_start_us, layer.t_end_us]).toEqual([0, 2_500_000])
+    }
+  })
+
+  it('refuses a head trim that leaves nothing of the take, and records nothing', () => {
+    const actor = recorded('Audio', false)
+    const len = actor.historyStatus().len
+    for (const srcInUs of [3_000_000, -1, 0.5]) {
+      const r = actor.command('place_recording', { compositionId: actor.snapshot().root_id, mediaId, tStartUs: 0, srcInUs })
+      expect(r.ok, String(srcInUs)).toBe(false)
+    }
+    expect(actor.historyStatus().len).toBe(len)
   })
 
   it('refuses a composition that is gone, and records nothing', () => {

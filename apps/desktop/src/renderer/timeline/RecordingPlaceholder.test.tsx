@@ -7,9 +7,11 @@ import { RecordingInsertMark, RecordingPlaceholderRow } from "./RecordingPlaceho
 
 const placing: RecordingPlacing = {
   compositionId: "root", compositionName: "Timeline", startUs: 2_000_000, timecode: "00:00:02:00",
-  playTimeline: false, projectId: "p1", video: true, sound: true, name: "Login flow",
+  playTimeline: false, projectId: "p1", video: true, recordsSound: true, sound: true, name: "Login flow",
 };
-const IDLE = { phase: "idle" as const, countdown: null, clock: null, sourceName: null, stopShortcut: null, placing: null };
+const IDLE = {
+  phase: "idle" as const, countdown: null, clock: null, sourceName: null, stopShortcut: null, placing: null, playbackGuarded: false,
+};
 
 const row = (compositionId: string) =>
   <RecordingPlaceholderRow compositionId={compositionId} headerColPx={160} widthPx={2000} pxPerSec={50} visible />;
@@ -46,6 +48,20 @@ describe("the placeholder of a take being placed", () => {
     expect(placeholder.querySelector(".recording-dot")!.getAttribute("data-state")).toBe("paused");
     const body = placeholder.querySelector<HTMLElement>("[style*='left: 100px']")!;
     expect(body.style.width).toBe("151px");
+  });
+
+  it("draws a sound band only for sound that will land: a video whose sound the project does not pair is one band", () => {
+    const bands = (sound: boolean) => {
+      act(() => useRecordingStore.setState({
+        ...IDLE, phase: "recording", clock: { startedAt: Date.now(), pausedAt: null }, placing: { ...placing, sound },
+      }));
+      const { unmount } = render(row("root"));
+      const count = screen.getByTestId("recording-placeholder").querySelectorAll("[class*='bg-surface-raised']").length;
+      unmount();
+      return count;
+    };
+    expect(bands(true), "picture and sound").toBe(2);
+    expect(bands(false), "picture alone").toBe(1);
   });
 
   it("gives way to the insert line while the take counts down", () => {

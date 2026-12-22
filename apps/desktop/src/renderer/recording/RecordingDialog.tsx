@@ -29,6 +29,7 @@ import { AppTimecodeField } from "../components/AppTimecodeField";
 import { displayedFrameStartUs, formatTimecode } from "../frames";
 import type { CompositionSummary } from "../ipc";
 import { playheadClockUs } from "../state/playheadProjection";
+import { usePreviewRenderTargetId } from "../state/compositionAnchorStore";
 import { useGroupOrdinals, useOpenComposition, useProjectStore } from "../state/projectStore";
 import { timelineTabLabel } from "../workspace/timelineTabName";
 import { MicrophoneLevel } from "./MicrophoneLevel";
@@ -117,6 +118,8 @@ function Choose() {
   const [placeOnTimeline, setPlaceOnTimeline] = useTimelineHabit("placeOnTimeline");
   const [playTimeline, setPlayTimeline] = useTimelineHabit("playTimeline");
   const [startUs, setStartUs] = useState(() => playheadStartUs(composition));
+  // Playback plays what the preview draws: a preview locked to another timeline holds Play timeline off.
+  const previewShowsTimeline = usePreviewRenderTargetId() === composition?.id;
 
   // Unmount both previews before reopening a device for recording. An outstanding
   // display preview must also consume its one-shot grant before we arm another.
@@ -186,7 +189,7 @@ function Choose() {
   const systemAudioActive = capturesScreen && systemAudio;
   const canStart = reply !== null && !missingMic && (audioOnly ? micActive : source !== undefined);
   const placing = placeOnTimeline && composition !== null;
-  const playing = placing && playTimeline;
+  const playing = placing && previewShowsTimeline && playTimeline;
   const compositionName = composition
     ? timelineTabLabel(summary, composition.id, ordinals, t("dock_workspace.panels.timeline"), (key, values) => t(key, values))
     : "";
@@ -464,14 +467,14 @@ function Choose() {
                 )}
               </div>
               <div className="recording-timeline-row">
-                <span className="recording-timeline-switch">
+                <span className="recording-timeline-switch" title={placing && !previewShowsTimeline ? t("recording.play_timeline_other_preview") : undefined}>
                   <AppSwitch
                     checked={playing}
-                    disabled={!placing}
+                    disabled={!placing || !previewShowsTimeline}
                     onCheckedChange={setPlayTimeline}
                     ariaLabel={t("recording.play_timeline")}
                   />
-                  <span className="recording-timeline-switch-label" aria-hidden="true" data-disabled={!placing || undefined}>
+                  <span className="recording-timeline-switch-label" aria-hidden="true" data-disabled={!placing || !previewShowsTimeline || undefined}>
                     {t("recording.play_timeline")}
                   </span>
                 </span>

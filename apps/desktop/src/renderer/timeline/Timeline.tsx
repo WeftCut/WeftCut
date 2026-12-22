@@ -102,6 +102,7 @@ import { registerTimelineSurface } from "./timelineSurfaces";
 import { TimelineFixedRow } from "./TimelineFixedRow";
 import { TimelinePlayhead } from "./TimelinePlayhead";
 import { RecordingInsertMark, RecordingPlaceholderRow } from "./RecordingPlaceholder";
+import { onRecordingPlaced } from "../recording/recordingStore";
 import { TimelineRuler } from "./TimelineRuler";
 import { TrackHeader } from "./TrackHeader";
 import { TrackHeightHandle } from "./TrackHeightHandle";
@@ -926,14 +927,21 @@ export const Timeline = memo(function Timeline({
     if (attempt()) return;
     return useProjectStore.subscribe(() => void attempt());
   }, [spawnRevealTrackId]);
-  // Both spawn paths — a media-pool drop and an existing-clip raise — end here,
-  // so the visibility rule has one home.
+  // Every spawn path — a media-pool drop, an existing-clip raise, a placed
+  // recording — ends here, so the visibility rule has one home.
   const revealSpawnedTrack = useCallback(
     (trackId: string) => {
       if (displayMode !== "AllTracks") setSpawnRevealTrackId(trackId);
       else trackReorder.reveal(trackId);
     },
     [displayMode, trackReorder.reveal],
+  );
+  // A placed recording spawns its own track too (`recordingStore.ts`).
+  useEffect(
+    () => onRecordingPlaced((placedOn, trackId) => {
+      if (placedOn === compositionId) revealSpawnedTrack(trackId);
+    }),
+    [compositionId, revealSpawnedTrack],
   );
 
   // The gesture itself lives in `layerDragStore`, not here: one `useState` on

@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   enumerateDevices: vi.fn<() => Promise<Partial<MediaDeviceInfo>[]>>(),
   composition: null as Record<string, unknown> | null,
   playheadUs: 0,
+  /** The composition the preview draws; null: the one being edited. */
+  previewTarget: null as string | null,
 }));
 
 // The composition being edited and the playhead, which the Timeline card reads.
@@ -28,6 +30,10 @@ vi.mock("../state/projectStore", () => {
   };
 });
 vi.mock("../state/playheadProjection", () => ({ playheadClockUs: () => mocks.playheadUs }));
+vi.mock("../state/compositionAnchorStore", async (importActual) => ({
+  ...await importActual<typeof import("../state/compositionAnchorStore")>(),
+  usePreviewRenderTargetId: () => mocks.previewTarget ?? (mocks.composition?.id as string | undefined) ?? null,
+}));
 
 vi.mock("./SourcePreview", () => ({
   SourcePreview: ({ sourceId, camera }: { sourceId: string; camera: boolean }) => (
@@ -71,6 +77,7 @@ beforeEach(async () => {
   localStorage.clear();
   mocks.composition = { id: "root", label: null, ordinal: 0, fps_num: 30, fps_den: 1 };
   mocks.playheadUs = 0;
+  mocks.previewTarget = null;
   mocks.beginRecording.mockReset();
   mocks.cancelRecording.mockReset();
   mocks.closeRecordingPrompt.mockReset();
@@ -321,6 +328,20 @@ describe("the Timeline card", () => {
     // Remembered for the next opening, in any window.
     expect(localStorage.getItem("weftcut.recording.placeOnTimeline")).toBe("true");
     expect(localStorage.getItem("weftcut.recording.playTimeline")).toBe("true");
+  });
+
+  it("holds Play timeline off while the preview draws another timeline, since playback plays what it draws", async () => {
+    mocks.previewTarget = "group";
+    localStorage.setItem("weftcut.recording.placeOnTimeline", "true");
+    localStorage.setItem("weftcut.recording.playTimeline", "true");
+    render(<RecordingDialog />);
+    await screen.findByTestId("source-preview");
+    expect(playSwitch().getAttribute("aria-checked")).toBe("false");
+    expect(playSwitch().hasAttribute("data-disabled")).toBe(true);
+    expect(playSwitch().closest("[title]")!.getAttribute("title")).toBe("The preview shows another timeline.");
+    fireEvent.click(screen.getByRole("button", { name: "Start Recording" }));
+    await waitFor(() => expect(mocks.beginRecording).toHaveBeenCalledOnce());
+    expect(mocks.beginRecording.mock.calls[0]![0]).toMatchObject({ destination: { playTimeline: false } });
   });
 
   it("cannot place without an open composition, and says why", async () => {

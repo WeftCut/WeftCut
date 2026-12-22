@@ -374,6 +374,23 @@ describe("background export in the work pill", () => {
     }
   });
 
+  it("says on the recording's row once Play timeline's guard stopped playback, and the recording keeps its controls", async () => {
+    const { useRecordingStore } = await import("../recording/recordingStore");
+    act(() => useRecordingStore.setState({ phase: "recording", clock: { startedAt: Date.now(), pausedAt: null }, sourceName: "Notes" }));
+    try {
+      const { container } = render(<WorkPill />);
+      fireEvent.click(pill(container)!);
+      const guardLine = () => container.querySelector('[data-work="recording"] [role="status"]');
+      expect(guardLine()).toBeNull();
+      act(() => useRecordingStore.setState({ playbackGuarded: true }));
+      expect(guardLine()!.textContent).toBe(i18n.t("recording.playback_guarded"));
+      expect([...container.querySelectorAll('[data-work="recording"] button')].map((b) => b.textContent))
+        .toEqual([i18n.t("status_bar.work.recording_pause"), i18n.t("status_bar.work.recording_stop")]);
+    } finally {
+      act(() => useRecordingStore.setState({ phase: "idle", clock: null, sourceName: null, playbackGuarded: false }));
+    }
+  });
+
   it("shows a paused recording standing still, with a still light and Resume", async () => {
     const { useRecordingStore } = await import("../recording/recordingStore");
     vi.useFakeTimers();

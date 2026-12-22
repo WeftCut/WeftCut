@@ -220,7 +220,8 @@ already says what it is has no title.
   mark with "Paused · 1:05" while paused; during a countdown it is green, with
   "Starting in 3" and a Cancel beside the trigger), and its row names the
   recorded display or window and holds Pause or Resume and Stop (Cancel during
-  the countdown); without one, a running
+  the countdown), with a warning line once Play timeline's guard stopped
+  playback; without one, a running
   export leads with a progress ring and its percent, the rest counted after it
   ("Export 42% · 3 more"), and a pack leads the same way when no export runs
   ("Packing 42%"); otherwise one row names what it does (Transcribing,

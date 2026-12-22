@@ -3253,6 +3253,7 @@ const zhCN: Resources = {
     recording_failed_kept: "录制内容无法保存到项目中。已录制的内容保留在 {{kept}}",
     recording_failed_import: "录制内容已保存到 {{kept}}，但无法加入素材库",
     recording_cancelled: "录制已在开始前取消",
+    recording_playback_guarded: "为保护录制已停止播放；录制仍在继续",
     mark_pauses_started: "正在标记“{{clip}}”的停顿",
     // 数量是这行的全部意义：标记落在标尺下半部分，用户当时未必在看那里。
     mark_pauses_done: "已为“{{clip}}”添加 {{markers}} 个停顿标记",
@@ -3478,6 +3479,8 @@ const zhCN: Resources = {
     to_playhead: "播放头",
     to_playhead_hint: "从播放头处开始",
     play_timeline: "录制时播放时间线",
+    play_timeline_other_preview: "预览显示的是另一条时间线。",
+    playback_guarded: "为保护录制已停止播放",
     timeline_sound_note: "时间线的声音也会被录进去。",
     take_untitled: "录制内容",
     open_settings: "录制设置…",

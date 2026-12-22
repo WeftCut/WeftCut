@@ -122,7 +122,7 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
   // Without picture the clock starts now; with one, at the first picture.
   if (video) video.start(startMs);
   else grid.arrive(startMs);
-  post({ type: "started", stats: video?.started ?? null });
+  post({ type: "started", stats: video?.started ?? null, clockStartEpochMs: performance.timeOrigin + startMs });
 
   /// Claims the slots up to `now`; with a picture, each repeats the last one.
   const settle = (now: number): void => {
@@ -189,6 +189,7 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
   ended = true;
   clearInterval(timer);
   const stoppedMs = performance.now();
+  post({ type: "ended" });
   settle(stoppedMs);
   grid.pause(stoppedMs);
   if (!paused) audioClosed = closeAudio();

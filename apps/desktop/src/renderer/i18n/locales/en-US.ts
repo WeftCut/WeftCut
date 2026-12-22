@@ -3588,6 +3588,8 @@ const enUS = {
     recording_failed_kept: "Recording could not be saved into the project. What was recorded is kept at {{kept}}",
     recording_failed_import: "Recording saved at {{kept}}, but it could not be added to the media pool",
     recording_cancelled: "Recording cancelled before it started",
+    // The guard of Play timeline: playback stalled while a take recorded against it.
+    recording_playback_guarded: "Playback stopped to protect the recording; it is still recording",
     mark_pauses_started: "Marking pauses in “{{clip}}”",
     // The COUNT is the whole point of the row: the marks land in the ruler's
     // lower half, which the user may not have been looking at.
@@ -3862,6 +3864,10 @@ const enUS = {
     to_playhead: "Playhead",
     to_playhead_hint: "Start at the playhead",
     play_timeline: "Play timeline while recording",
+    // Why Play timeline is held off: playback plays what the preview shows.
+    play_timeline_other_preview: "The preview shows another timeline.",
+    // The work pill's line once the guard stopped playback.
+    playback_guarded: "Playback stopped to protect the recording",
     // Shown when Play timeline and System audio are both on.
     timeline_sound_note: "The timeline's sound will be recorded too.",
     // A placed take's name on the timeline until its file has one.

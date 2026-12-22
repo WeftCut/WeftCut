@@ -2,7 +2,7 @@ import { stopShortcutLabel } from "../recording/labels";
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Hourglass } from "lucide-react";
+import { AlertTriangleIcon, Hourglass } from "lucide-react";
 import { AppIcon } from "@/components/AppIcon";
 import { ProgressRing } from "@/components/ProgressRing";
 import { useStatusPopover } from "@/components/useStatusPopover";
@@ -182,13 +182,15 @@ function CountdownCancel({ className }: { className: string }) {
 }
 
 /// The recording's one row: what it records and for how long, with Cancel
-/// during the countdown, then Pause and Stop while it records.
+/// during the countdown, then Pause and Stop while it records, and a line once
+/// Play timeline's guard stopped playback.
 function RecordingRow({ phase }: { phase: RecordingPhase }) {
   const shortcut = useRecordingStore((s) => s.stopShortcut);
   const { t } = useTranslation();
   const status = useRecordingStatus(phase);
   const sourceName = useRecordingStore((s) => s.sourceName);
   const paused = useRecordingStore((s) => s.clock !== null && s.clock.pausedAt !== null);
+  const guarded = useRecordingStore((s) => s.playbackGuarded);
   return (
     <li className="work-row" data-work="recording">
       <div className="work-row-line">
@@ -219,6 +221,12 @@ function RecordingRow({ phase }: { phase: RecordingPhase }) {
               {t("status_bar.work.recording_stop")}
             </button>
           </span>
+        </div>
+      )}
+      {guarded && phase === "recording" && (
+        <div className="work-row-guard" role="status">
+          <AppIcon icon={AlertTriangleIcon} size="caption" aria-hidden />
+          <span>{t("recording.playback_guarded")}</span>
         </div>
       )}
     </li>

@@ -60,17 +60,34 @@ export interface RecordingHooks {
    */
   onReady(): void;
   /** The first picture is in the file, or a recording without picture began; null stats: no picture. */
-  onStarted(stats: Pick<RecordingStats, "width" | "height" | "fps" | "codec" | "encoder"> | null): void;
+  onStarted(stats: Pick<RecordingStats, "width" | "height" | "fps" | "codec" | "encoder"> | null, timing: RecordingStartTiming): void;
+  /** The recording's clock stopped, by Stop or on its own; the file is still being finished and imported. */
+  onEnded(): void;
   /** The floating control asked to pause or resume. */
   onPauseRequested(): void;
   /** The stop shortcut or the floating control asked to stop. */
   onStopRequested(by: RecordingStopRequest): void;
 }
 
+/** When the recording's clock started, and how late its microphone hears. */
+export interface RecordingStartTiming {
+  /** Slot 0, in this page's `performance.now()` ms. */
+  clockStartMs: number;
+  /** The microphone track's own latency estimate; 0 without a microphone or where the track reports none. */
+  inputLatencyMs: number;
+}
+
 type End =
   | Extract<RecorderEvent, { type: "done" | "refused" }>
   | { type: "crashed"; detail: string }
   | { type: "cancelled" };
+
+/** A track's `latency` setting in ms; 0 where the platform does not report it. */
+function trackLatencyMs(track: MediaStreamTrack | undefined): number {
+  // Absent from the DOM typings, and not reported by every platform's capture.
+  const seconds = (track?.getSettings() as { latency?: unknown } | undefined)?.latency;
+  return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
+}
 
 const text = (error: unknown): string => String(error instanceof Error ? error.message : error).slice(0, 500);
 
@@ -147,6 +164,7 @@ export function startRecording(
     const audio: ReadableStream<AudioData>[] = [];
     let lostAudio = false;
     let openingSound = false;
+    let inputLatencyMs = 0;
     try {
       const video = captureConstraints(settings);
       const stream = audioOnly ? null : keep(cameraId
@@ -163,9 +181,11 @@ export function startRecording(
       if (microphoneId || systemAudio) {
         openingSound = true;
         const inputs = systemAudio && stream ? [stream] : [];
-        if (microphoneId) inputs.push(keep(await navigator.mediaDevices.getUserMedia({
-          audio: { deviceId: { exact: microphoneId } },
-        })));
+        if (microphoneId) {
+          const mic = keep(await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: microphoneId } } }));
+          inputLatencyMs = trackLatencyMs(mic.getAudioTracks()[0]);
+          inputs.push(mic);
+        }
         for (const input of inputs) {
           const sound = input.getAudioTracks()[0];
           if (!sound || sound.readyState === "ended") throw new Error("No audio track from the selected source");
@@ -194,7 +214,9 @@ export function startRecording(
         hooks.onReady();
       } else if (event.type === "started") {
         void api.started(id);
-        hooks.onStarted(event.stats);
+        hooks.onStarted(event.stats, { clockStartMs: event.clockStartEpochMs - performance.timeOrigin, inputLatencyMs });
+      } else if (event.type === "ended") {
+        hooks.onEnded();
       } else if (event.type === "chunk") {
         // Acknowledged even after a failed write, so the Worker can finish and report.
         const written = writeError === null ? api.append(id, new Uint8Array(event.data), event.audio) : Promise.resolve();

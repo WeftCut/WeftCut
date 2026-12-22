@@ -32,7 +32,12 @@ export type RecorderEvent =
   /** Held: the capture is open, and a first picture has fixed the frame size and the encoder; nothing is recorded until `go`. */
   | { type: "ready" }
   /** The first picture is encoded, or the clock of a recording without picture started; the recording runs. */
-  | { type: "started"; stats: Pick<RecordingStats, "width" | "height" | "fps" | "codec" | "encoder"> | null }
+  | {
+      type: "started"; stats: Pick<RecordingStats, "width" | "height" | "fps" | "codec" | "encoder"> | null;
+      /** Slot 0's moment as epoch ms: the Worker's `performance.now()` runs from another time origin than the page's. */
+      clockStartEpochMs: number }
+  /** The slot clock stopped, by Stop or because a source ended; the file is still being finished. */
+  | { type: "ended" }
   /** The next slice of the file; answered with `chunk-ack` once written. */
   | { type: "chunk"; data: ArrayBuffer; audio: boolean }
   /** Every slice is posted. `failure` set: the recording ended early and holds what was encoded before it. Null stats: no picture. */

@@ -1983,6 +1983,8 @@ export interface PauseReviewSettings {
 /// the UI consumes are typed; the Rust struct carries more.
 export interface ProjectSettingsView {
   correction_script?: string;
+  /// A video placed with its sound paired and linked; off places it silent.
+  auto_pair_audio_on_import: boolean;
   prefer_proxies: boolean;
   proxy_overrides: Record<string, boolean>;
   /// `null` on a project nobody has tuned — read as "whatever the detector

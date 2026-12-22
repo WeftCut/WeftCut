@@ -1462,8 +1462,10 @@ the keyboard), by its tab's name, and the start time as a timecode at that
 composition's rate. The time is the playhead's frame each time the prompt
 opens; it can be typed, and **Playhead** puts it back. **Play timeline while
 recording** sits below in the same column, usable only while Place on timeline
-is on; it is remembered but does not yet start playback. With it and System
-audio both on, a line says the timeline's own sound will be recorded too. Both
+is on and the preview draws that composition (a preview locked to another
+timeline holds it off and says so on hover: playback plays what the preview
+draws). With it and System audio both on, a line says the timeline's own sound
+will be recorded too. Both
 switches are remembered on this machine for every window and project
 (localStorage, like the colour picker's boxes); the time and the destination
 are not.
@@ -1514,9 +1516,47 @@ While a placed recording runs, the top of its target composition's timeline
 holds a view-only row: a header with the recording light and the take's name,
 and a body that starts at the start time and grows with the recorded time, a
 tick each second behind a 2 px green leading edge. A take with both picture
-and sound shows both halves of a track, as the clip will land. Paused, the
-light is the grey pause mark and the edge stands still. Only that composition
+and sound shows both halves of a track, as the clip will land; with the
+project's `auto_pair_audio_on_import` off (Import auto-pair), a video's row
+has no sound half, since its sound does not land. Paused, the light is the grey pause mark
+and the edge stands still; once the take stops, by Stop or because its source
+ended, the row stops growing while the file is finished. Only that composition
 shows it; nothing is in the project, its history or a save until the end.
+
+With **Play timeline while recording** on, the composition plays while the take
+records, so a voiceover can be read against it. Start stops any playback and
+moves the playhead one count before the start time (0 at the earliest); the
+timeline plays from the count's start, so it reaches the start time as the
+recorded time begins. A start time nearer 0 than the count is long starts
+playing within the count instead. Without a countdown the playhead goes to the
+start time and plays when the recorded time begins. Pause and Resume pause and
+resume playback with the recording; Stop, a source ending on its own and
+Cancel stop it, and a cancelled count puts the playhead back where Start found
+it. Playback the user stops, or that reaches the end of the material, stays
+stopped: the recording carries on and nothing starts playback again. The
+editor stays on screen whatever the Minimize setting says, since a minimized
+editor is throttled and shows nothing.
+
+The guard: when playback stalls while the take records (the preview's dropped
+or late frames light the transport bar's indicator), playback stops and the
+recording carries on. The work pill's row says *Playback stopped to protect the
+recording* and the status log gets one warning. A stalling playback starves
+the display capture, and stopping it gives the capture back within a second;
+the recording itself is never stopped by the guard. A stall that began during
+the count is acted on when the recorded time begins.
+
+A take with sound recorded this way is placed where its sound was heard: the
+clip starts at the start time, moved by how far the recorded time's start led
+the moment playback reached the start time (both measured), less the output
+latency (rendering to speaker, as the audio output reports it) and the
+microphone's own latency where its track reports one. A start that would fall
+before 0 trims the take's head instead, and a start between frames goes to the
+next frame and trims the part of a frame it passed, so the sound keeps its
+exact place. A latency the platform does not report counts as 0. A take paused,
+or a playback stopped, before playback reached the start time, and a take
+without sound, land at the start time as typed. Pausing after that keeps the
+measured offset; each resume restarts playback, and the moment it takes to
+start again is not measured.
 
 **Pause** stops the recorded time; **Resume** continues it. The paused time is
 not in the file: the frame after a pause follows the one before it at the same
@@ -1543,7 +1583,9 @@ without a name. It contains H.264 at the chosen frame rate and, when enabled,
 paused time left out the same way. It is imported like any file. Without Place on
 timeline no clip is added. With it, once the file is in the media pool one
 commit puts it on a fresh top track of the target composition at the start
-time, a video's sound paired and linked on the same track as on any drop. It
+time (aligned as above for a Play timeline take with sound), a video's sound
+paired and linked on the same track as on any drop; like a dropped clip's
+track, the new track shows in A/B Roll display mode, though it carries no role. It
 is one undo step, **Recorded “name”**; undo takes the clip and the track and
 leaves the file in the media pool. Switching tabs or moving the playhead during
 the take does not change where it lands. When the target composition was

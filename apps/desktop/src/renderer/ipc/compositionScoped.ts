@@ -159,15 +159,18 @@ export async function addGroupLayerIn(args: {
 /// `place_recording`: a finished recording on a fresh top track of
 /// `compositionId` at `tStartUs`, a video's sound paired and linked on the same
 /// track, in ONE commit, so one undo takes the clip and the track and leaves the
-/// file in the media pool. Returns the clip's layer id.
+/// file in the media pool. `srcInUs` starts the clip that far into the take.
+/// Returns the clip's layer id and the spawned track's id.
 export async function placeRecordingIn(args: {
   compositionId: string;
   mediaId: string;
   tStartUs: number;
-}): Promise<string> {
-  return invoke<string>("place_recording", {
+  srcInUs: number;
+}): Promise<{ layerId: string; trackId: string }> {
+  return invoke<{ layerId: string; trackId: string }>("place_recording", {
     mediaId: args.mediaId,
     tStartUs: args.tStartUs,
+    srcInUs: args.srcInUs,
     compositionId: args.compositionId,
   });
 }

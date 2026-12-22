@@ -549,6 +549,17 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Play timeline's guard stopped playback: one warning line under the row's controls. */
+.work-row-guard {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+  padding-top: calc(6 * var(--ui-px));
+  border-top: 1px solid var(--border-soft);
+  color: var(--warning);
+  font-size: var(--font-size-caption);
+}
+
 .work-row-progress {
   height: calc(3 * var(--ui-px));
   margin: calc(3 * var(--ui-px)) 0 calc(1 * var(--ui-px));

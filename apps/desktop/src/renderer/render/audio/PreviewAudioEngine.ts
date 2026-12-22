@@ -92,6 +92,22 @@ export class PreviewAudioEngine {
     return this.clock.syncSnapshot();
   }
   isPlaying(): boolean { return this.state.phase === "playing"; }
+  /// When the rendering timeline reaches `tUs` on this clock, in this page's
+  /// `performance.now()` ms; null unless playing on a running context. The
+  /// speaker sounds it `outputLatencyMs` later.
+  renderMomentMs(tUs: number): number | null {
+    const anchor = this.state.phase === "playing" ? this.clock.getAnchor() : null;
+    if (!anchor) return null;
+    const ahead = anchor.ctxTime + (tUs - anchor.compUs) / 1_000_000 - this.graph.ctx.currentTime;
+    return performance.now() + ahead * 1000;
+  }
+  /// Rendering to speaker as the context estimates it, the sum the clock's
+  /// fallback also uses; an estimate it does not report counts as 0.
+  outputLatencyMs(): number {
+    const { baseLatency, outputLatency } = this.graph.ctx;
+    const seconds = (value: number): number => (Number.isFinite(value) && value > 0 ? value : 0);
+    return (seconds(baseLatency) + seconds(outputLatency)) * 1000;
+  }
   isPlayRequested(): boolean { return this.state.requestedPlaying; }
   presentationUs(): number | null { return this.previewUs === null ? this.clock.rawPositionUs() : null; }
   positionUs(): number {

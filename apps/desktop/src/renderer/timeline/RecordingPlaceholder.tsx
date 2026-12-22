@@ -44,7 +44,7 @@ export function RecordingInsertMark({ compositionId, pxPerSec }: { compositionId
 /** The growing row at the top of the target composition's track list: header
  * with the recording light and the take's name, body with trailing ticks and a
  * 2 px leading edge. A video band when it records a picture, a sound band when
- * it records sound, split as a fresh track holding both is.
+ * its sound will land, split as a fresh track holding both is.
  *
  * PERFORMANCE: the row renders when the take starts, pauses, resumes or
  * finishes; its width follows the recorded time from one animation-frame loop
