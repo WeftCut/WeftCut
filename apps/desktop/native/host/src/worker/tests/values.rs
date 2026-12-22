@@ -8,6 +8,55 @@ fn picture(app: &mut App) -> Box<Picture> {
 }
 
 #[test]
+fn viewer_reuses_a_released_output_during_the_previous_flush() {
+    let mut config = launch(Mode::Viewer);
+    config.allowance.pictures = 1;
+    config.allowance.progress = 0;
+    let (mut app, input, pipe) = pipes(&config);
+    let (output, step) = transport::stepped_output(pipe);
+    let (publishing, started) = mpsc::channel();
+    let (unbind, u) = Gate::at(Point::Unbinding);
+    let probe: Probe = Arc::new(move |point| {
+        if point == Point::Publishing {
+            publishing.send(()).unwrap();
+        }
+    });
+    let rx = with_streams(config, input, output, vec![probe, u]);
+    app.hello();
+    step.send(()).unwrap();
+    app.send(stage(1, 0));
+    let Message::Planned(p) = app.next(Kind::Planned).message else {
+        unreachable!()
+    };
+    step.send(()).unwrap();
+    app.send(app.grant(&p));
+    app.next(Kind::Ready);
+    step.send(()).unwrap();
+
+    app.send(observe(p.scope, 1));
+    let first = picture(&mut app).publication;
+    app.send(release(p.scope, first));
+    app.send(observe(p.scope, 2));
+    started.recv_timeout(WATCH).unwrap();
+    started.recv_timeout(WATCH).unwrap();
+    // Publication is committed before the sink callback. Unbind proves
+    // the second enqueue finished while the first flush was still held.
+    app.send(shutdown());
+    unbind.wait();
+    drop(step);
+    unbind.open();
+    let second = picture(&mut app).publication;
+    assert_eq!((second.output, second.epoch), (first.output, U(2)));
+    assert!(second.ticket > first.ticket);
+    let end = app.ended(1);
+    assert_eq!(end.reason, Reason::Shutdown);
+    assert_eq!(end.final_counters.published, U(2));
+    assert_eq!(end.final_counters.released, U(1));
+    app.bye();
+    assert_eq!(rx.recv_timeout(WATCH).unwrap(), Ending::Bye);
+}
+
+#[test]
 fn two_outputs_wait_for_the_exact_destination_to_return() {
     for release_first in [false, true] {
         let (mut app, rx) = real(Mode::Viewer);

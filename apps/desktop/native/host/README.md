@@ -49,8 +49,9 @@ weftcut-video-host --worker 29 --mode viewer --transport planes
 | `--seek-min-us`, `--seek-max-us` | u64 lower and upper bounds for the learned interval, minimum no greater than maximum |
 | `--seek-history-weight` | u32 parts of history per new key interval. See engine `cursor::SeekPolicy` |
 
-Size picture allowances for the sum of all outputs that can overlap through
-write completion, including those from retired generations. Budget at least
+Size picture allowances across overlapping generations, including retired
+ones, counting each picture and its payload bytes until its flush completes
+or the worker applies its exact Release, whichever comes first. Budget at least
 one lifecycle slot for each pending distinct park command **plus** the
 retiring record, in addition to other queued records and the current write.
 A full lifecycle batch ends the connection. An unqueueable picture returns

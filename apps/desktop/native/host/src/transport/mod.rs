@@ -13,18 +13,20 @@ use std::{
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::stepped_output;
 
 /// Caller budgets, in addition to the negotiated per-record limits.
-/// Includes the record being written. Allow for overlapping generations.
+/// Include in-flight writes and allow for overlapping generations.
 #[derive(Clone, Copy, Debug)]
 pub struct Allowance {
     /// Independent slots for all non-picture, non-progress records.
     pub lifecycle: usize,
     /// Snapshot slots. Allow two for replacement while a write is in flight.
     pub progress: usize,
-    /// Global picture slots. Each also requires a free admitted output.
+    /// Picture records charged until flush completion or an earlier exact Release.
     pub pictures: usize,
-    /// Aggregate packed picture storage, including a partially written picture.
+    /// Sum of the charged pictures' payload lengths. Shared pictures cost zero bytes.
     pub picture_bytes: u64,
 }
 
@@ -35,7 +37,7 @@ pub enum Class {
     Lifecycle,
     /// Replaceable per scope until writing begins.
     Progress,
-    /// Charged to the corresponding output through write completion.
+    /// Queued and in-flight pictures still awaiting delivery.
     Picture,
 }
 
@@ -197,7 +199,7 @@ struct Pending {
     class: Class,
     bytes: u64,
     progress: Option<(Scope, U, U)>,
-    output: Option<(U, u16)>,
+    ticket: Option<U>,
 }
 
 struct Queue {
@@ -308,10 +310,8 @@ fn drain(mut output: impl Write, rx: &mpsc::Receiver<Arc<Slot>>) -> io::Result<(
             .take()
             .ok_or(io::ErrorKind::InvalidData)?;
         frame.header.write(&mut output, &frame.payload)?;
-        output.flush()?;
-        // Weak queue charges must survive the last byte, including shared
-        // pictures whose storage cost on the pipe is only a header.
         drop(frame);
+        output.flush()?;
         drop(slot);
     }
     Ok(())
@@ -354,6 +354,11 @@ impl Connection {
 
     fn receive(&mut self, from: Endpoint, record: &Record) -> Result<Outcome, Terminal> {
         let outcome = self.conversation.apply(from, record);
+        if let (Outcome::Deliver, Message::Release(r)) = (outcome, &record.message) {
+            // Main can receive and release before drain returns from flush.
+            // Conversation checked the complete identity. Tickets never repeat.
+            self.queue.pending.retain(|p| p.ticket != Some(r.ticket));
+        }
         if let (Outcome::Stale(Stale::ParkRetired), Message::Park(p)) = (outcome, &record.message) {
             if let Err(error) = self.crossing_receipt(p.command) {
                 return Err(match error {
@@ -402,13 +407,9 @@ impl Connection {
         if matches!(message, Message::Parked(_)) {
             return Err(SendError::Protocol(Violation::Direction));
         }
-        let (class, scope, output) = match &message {
+        let (class, scope, ticket) = match &message {
             Message::Progress(p) => (Class::Progress, Some(p.scope), None),
-            Message::Picture(p) => (
-                Class::Picture,
-                None,
-                Some((p.publication.output_set, p.publication.output)),
-            ),
+            Message::Picture(p) => (Class::Picture, None, Some(p.publication.ticket)),
             _ => (Class::Lifecycle, None, None),
         };
         queue.prune();
@@ -459,9 +460,7 @@ impl Connection {
                 .iter()
                 .filter(|p| p.class == class)
                 .try_fold(queue.allowance.picture_bytes, |n, p| n.checked_sub(p.bytes));
-            if remaining.is_none_or(|n| bytes > n)
-                || queue.pending.iter().any(|p| p.output == output)
-            {
+            if remaining.is_none_or(|n| bytes > n) {
                 return Err(SendError::Full(class));
             }
         }
@@ -479,7 +478,7 @@ impl Connection {
         for (receipt, _) in &batch {
             apply_sent(c, local, receipt)?;
         }
-        queue.push(r, header, class, scope, output, bytes)?;
+        queue.push(r, header, class, scope, ticket, bytes)?;
         for (receipt, header) in batch {
             queue.push_receipt(receipt, header)?;
         }
@@ -542,7 +541,7 @@ impl Queue {
         header: Header,
         class: Class,
         scope: Option<Scope>,
-        output: Option<(U, u16)>,
+        ticket: Option<U>,
         bytes: u64,
     ) -> Result<(), SendError> {
         let tx = self.tx.as_ref().ok_or(SendError::Closed)?;
@@ -556,10 +555,10 @@ impl Queue {
             class,
             bytes,
             progress: scope.zip(envelope).map(|(s, (id, seen))| (s, id, seen)),
-            output,
+            ticket,
         };
-        // A free charge implies a free channel slot. The receiver can only
-        // increase available capacity during this critical section.
+        // Even an early Release acknowledges a record already dequeued.
+        // A free charge therefore implies a free channel slot.
         tx.try_send(slot).map_err(|_| SendError::Closed)?;
         self.pending.push(pending);
         Ok(())
@@ -579,10 +578,10 @@ impl Writer {
     /// per receipt plus the retiring record. If the batch cannot fit,
     /// Full(Lifecycle) leaves the entire transition unapplied and requires
     /// host transport policy, usually process termination. Skip a
-    /// Full(Progress) snapshot. Budget pictures for all outputs of every
-    /// overlapping grant through write completion and picture_bytes for
-    /// the sum of their packed sizes. With that coverage Full(Picture)
-    /// signals attempted reuse or an accounting error. Stop on Closed.
+    /// Full(Progress) snapshot. Budget picture slots and payload bytes across
+    /// all overlapping generations until flush completes or the reader applies
+    /// the matching Release, whichever comes first. Full(Picture) means the
+    /// count or byte allowance cannot cover this enqueue. Stop on Closed.
     /// On Protocol interrupt the worker. A local send violation latches
     /// the first fault without consuming a serial. After negotiation the
     /// detecting endpoint may send one matching ProtocolError. Never echo

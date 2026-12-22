@@ -15,6 +15,26 @@ const SPACE: Allowance = Allowance {
     picture_bytes: 8,
 };
 
+// The peer can read each complete record. Its writer keeps the slot until
+// the test permits that flush to return. Dropping the sender lets it drain.
+pub(crate) fn stepped_output(pipe: io::PipeWriter) -> (impl Write, mpsc::Sender<()>) {
+    struct Stepped(io::PipeWriter, mpsc::Receiver<()>);
+    impl Write for Stepped {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.0.write(b)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()?;
+            if let Err(mpsc::RecvTimeoutError::Timeout) = self.1.recv_timeout(WATCH) {
+                panic!("flush was never released")
+            }
+            Ok(())
+        }
+    }
+    let (step, wait) = mpsc::channel();
+    (Stepped(pipe, wait), step)
+}
+
 fn watched(f: impl FnOnce() + Send + 'static) {
     let (tx, rx) = mpsc::channel();
     let t = thread::spawn(move || {
@@ -266,6 +286,219 @@ fn pictures_need_admission_exact_storage_and_available_budget() {
         w.send(p.into(), vec![0; 8]),
         Err(SendError::Protocol(Violation::Binding))
     );
+}
+
+fn picture_pool(transport: Transport) -> Conversation {
+    let h = Hello {
+        transports: vec![transport],
+        ..offer()
+    };
+    let mut c = Conversation::new(U(1), LIMITS, h.clone());
+    deliver(&mut c, h.clone());
+    deliver(&mut c, negotiate(&h, &h).unwrap());
+    deliver(
+        &mut c,
+        Stage {
+            transport,
+            ..stage()
+        },
+    );
+    let luid = "00000000:00000001";
+    deliver(
+        &mut c,
+        Planned {
+            transport,
+            adapter_luid: Some(luid.into()),
+            ..planned()
+        },
+    );
+    let mut g = grant();
+    let ids = vec![U(7), U(8), U(9)];
+    if transport == Transport::SharedD3d11 {
+        g.outputs = Outputs::Shared {
+            output_set: U(6),
+            width: 2,
+            height: 1,
+            format: Rgba::Rgba8,
+            alpha: Premultiplied::Premultiplied,
+            adapter_luid: luid.into(),
+            owner_pid: 1,
+            handles: vec![U(12), U(16), U(20)],
+            reservation_ids: ids,
+        };
+    } else if let Outputs::Bytes {
+        count,
+        reservation_ids,
+        ..
+    } = &mut g.outputs
+    {
+        *count = 3;
+        *reservation_ids = ids;
+    }
+    deliver(&mut c, g);
+    deliver(
+        &mut c,
+        Ready {
+            transport,
+            output_count: 3,
+            ..ready()
+        },
+    );
+    c
+}
+
+fn picture_in_flush(
+    transport: Transport,
+    allowance: Allowance,
+    check: impl FnOnce(Reader, &Writer, &Record),
+) {
+    let c = picture_pool(transport);
+    let size = c.admitted();
+    let (mut parent, pipe) = io::pipe().unwrap();
+    let (sink, step) = stepped_output(pipe);
+    let (reader, mut w) = connect(sink, Endpoint::Worker, c, allowance).unwrap();
+    let mut p = picture();
+    if transport == Transport::SharedD3d11 {
+        p.payload_kind = Payload::Shared;
+    }
+    let first = record(p, 3);
+    w.send(first.message, first.payload).unwrap();
+    let received = Record::read(&mut parent, &mut vec![], LIMITS, size)
+        .unwrap()
+        .unwrap();
+    check(reader, &w, &received);
+    drop(step);
+    assert_eq!(w.finish(Instant::now() + WATCH), Finish::Drained);
+}
+
+fn next_picture(first: &Record, output: u16, ticket: u64) -> Message {
+    let Message::Picture(mut p) = first.message.clone() else {
+        unreachable!()
+    };
+    p.publication.output = output;
+    p.publication.ticket = U(ticket);
+    Message::Picture(p)
+}
+
+#[test]
+fn release_during_flush_frees_the_output_count_and_bytes_before_dispatch() {
+    watched(|| {
+        for (transport, pictures, picture_bytes) in [
+            (Transport::Planes, 2, 16),
+            (Transport::Planes, 1, 16),
+            (Transport::Planes, 2, 8),
+            (Transport::Planes, 1, 8),
+            (Transport::SharedD3d11, 1, 0),
+        ] {
+            let allowance = Allowance {
+                pictures,
+                picture_bytes,
+                ..SPACE
+            };
+            picture_in_flush(transport, allowance, |reader, w, first| {
+                let mut accepted = None;
+                let end = reader.run(input(release(), 3, 3).as_slice(), |event| {
+                    assert!(matches!(event, Incoming::Message(_)));
+                    accepted = Some(w.send(next_picture(first, 0, 14), first.payload.clone()));
+                });
+                assert_eq!(end, Terminal::Eof);
+                assert_eq!(
+                    accepted,
+                    Some(Ok(Queued::Appended)),
+                    "{transport:?} {allowance:?}"
+                );
+            });
+        }
+    });
+}
+
+#[test]
+fn stale_release_cannot_free_picture_count_or_bytes_during_flush() {
+    watched(|| {
+        for (pictures, picture_bytes) in [(1, 16), (2, 8)] {
+            let allowance = Allowance {
+                pictures,
+                picture_bytes,
+                ..SPACE
+            };
+            picture_in_flush(Transport::Planes, allowance, |reader, w, first| {
+                let other = || w.send(next_picture(first, 1, 14), first.payload.clone());
+                assert_eq!(other(), Err(SendError::Full(Class::Picture)));
+                let data = [
+                    input(
+                        Release {
+                            ticket: U(99),
+                            ..release()
+                        },
+                        3,
+                        3,
+                    ),
+                    input(
+                        Release {
+                            epoch: U(99),
+                            ..release()
+                        },
+                        4,
+                        3,
+                    ),
+                ]
+                .concat();
+                let mut stale = 0;
+                let end = reader.run(data.as_slice(), |event| {
+                    assert!(matches!(event, Incoming::Stale(Stale::Release, _)));
+                    assert_eq!(other(), Err(SendError::Full(Class::Picture)));
+                    stale += 1;
+                });
+                assert_eq!(end, Terminal::Eof);
+                assert_eq!(stale, 2);
+            });
+        }
+    });
+}
+
+#[test]
+fn a_live_lease_during_flush_still_forbids_a_second_publication() {
+    watched(|| {
+        let allowance = Allowance {
+            pictures: 2,
+            picture_bytes: 16,
+            ..SPACE
+        };
+        picture_in_flush(Transport::Planes, allowance, |_, w, first| {
+            assert_eq!(
+                w.send(next_picture(first, 0, 14), first.payload.clone()),
+                Err(SendError::Protocol(Violation::Binding))
+            );
+        });
+    });
+}
+
+#[test]
+fn release_during_flush_leaves_other_queued_pictures_charged() {
+    watched(|| {
+        let allowance = Allowance {
+            pictures: 2,
+            picture_bytes: 16,
+            ..SPACE
+        };
+        picture_in_flush(Transport::Planes, allowance, |reader, w, first| {
+            let send =
+                |output, ticket| w.send(next_picture(first, output, ticket), first.payload.clone());
+            assert_eq!(send(1, 14), Ok(Queued::Appended));
+            let data = [input(release(), 3, 3), input(release(), 4, 3)].concat();
+            let mut attempts = vec![];
+            let end = reader.run(data.as_slice(), |event| match event {
+                Incoming::Message(_) => attempts.push(send(0, 15)),
+                Incoming::Stale(Stale::Release, _) => attempts.push(send(2, 16)),
+                other => panic!("unexpected {other:?}"),
+            });
+            assert_eq!(end, Terminal::Eof);
+            assert_eq!(
+                attempts,
+                [Ok(Queued::Appended), Err(SendError::Full(Class::Picture))]
+            );
+        });
+    });
 }
 
 #[test]
