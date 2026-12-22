@@ -67,17 +67,18 @@ let released = 0
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /// The app's memory as the capturer reads it: the process tree's last sample,
-/// pressure, and each renderer's working set by pid (KiB, as Electron reports).
+/// pressure, and each renderer's share of it by pid (MiB).
 const memory = vi.hoisted(() => ({
   processMib: null as number | null,
   pressured: false,
   listeners: new Set<() => void>(),
-  workingSetKib: new Map<number, number>(),
+  byPid: new Map<number, number>(),
 }))
 vi.mock('../resources', async original => ({
   ...await original<typeof import('../resources')>(),
   backgroundResourcePause: () => memory.pressured ? 'memory' : undefined,
   processMemoryMiB: () => memory.processMib,
+  processMemoryOf: (pid: number) => memory.byPid.get(pid) ?? null,
   onBackgroundResourceChange: (notify: () => void) => { memory.listeners.add(notify); return () => memory.listeners.delete(notify) },
 }))
 /// Pressure begins or ends; the capturer hears it as resourceIpc tells it.
@@ -241,8 +242,7 @@ vi.mock('electron', () => {
     setContentSize = (width: number, height: number): void => { this.alive(); this.size = contentSize = { width, height }; this.fresh = true }
     destroy = (): void => { this.alive(); this.destroyed = true }
   }
-  const app = { getAppMetrics: () => [...memory.workingSetKib].map(([pid, workingSetSize]) => ({ pid, memory: { workingSetSize } })) }
-  return { app, BrowserWindow: FakeBrowserWindow, nativeImage: { createFromBuffer: () => { throw new Error('not in these tests') } }, shell: { openExternal: async () => {} } }
+  return { BrowserWindow: FakeBrowserWindow, nativeImage: { createFromBuffer: () => { throw new Error('not in these tests') } }, shell: { openExternal: async () => {} } }
 })
 
 const { MotifCapturer } = await import('./capture')
@@ -276,7 +276,7 @@ function newCapturer(deps: Partial<MotifCapturerDeps> = {}) {
 const ONE_HOST = { ...MOTIF_TUNING_DEFAULTS, captureHosts: 1 }
 let capturer = newCapturer()
 beforeEach(() => {
-  memory.processMib = null; memory.pressured = false; memory.workingSetKib.clear()
+  memory.processMib = null; memory.pressured = false; memory.byPid.clear()
   capturer = newCapturer()
 })
 afterEach(() => { capturer.shutdown() })
@@ -1060,7 +1060,7 @@ describe('MotifCapturer', () => {
     await capturer.capturePng({ ...args, motifId: 'room-a' }, bg)
     // The first host is measured at 200 MiB; with it, one more of those does
     // not fit.
-    memory.workingSetKib.set(lastWindowPid(), 200 * 1024)
+    memory.byPid.set(lastWindowPid(), 200)
     memory.processMib = target - 150
     await capturer.capturePng({ ...args, motifId: 'room-b' }, bg)
     expect(capturer.diagnostics()).toMatchObject({ hostBuilds: 2, hostEvictions: 1 })
@@ -1098,7 +1098,7 @@ describe('MotifCapturer', () => {
     memory.processMib = target - 3 * full
     for (const motifId of ['burst-a', 'burst-b', 'burst-c', 'burst-d', 'burst-e']) {
       await capturer.capturePng({ ...args, motifId }, bg)
-      memory.workingSetKib.set(lastWindowPid(), 10 * 1024)
+      memory.byPid.set(lastWindowPid(), 10)
       memory.processMib += 10
     }
     expect(capturer.diagnostics().hosts).toHaveLength(3)
@@ -1108,7 +1108,7 @@ describe('MotifCapturer', () => {
     capturer = newCapturer({ tuning: { ...MOTIF_TUNING_DEFAULTS, captureHosts: 4 } })
     for (const motifId of ['shed-a', 'shed-b', 'shed-c']) {
       await capturer.capturePng({ ...args, motifId }, bg)
-      memory.workingSetKib.set(lastWindowPid(), 100 * 1024)
+      memory.byPid.set(lastWindowPid(), 100)
     }
     expect(capturer.diagnostics().hosts.map(h => h.memoryMib)).toEqual([100, 100, 100])
     setPressure(true)

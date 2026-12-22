@@ -132,10 +132,15 @@ windows = { version = "0.62", features = [
   "Win32_Foundation", "Win32_Security", "Win32_Graphics_Direct3D", "Win32_Storage_FileSystem",
   "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
   "Win32_System_Threading", "Win32_System_JobObjects", "Win32_UI_WindowsAndMessaging",
+  "Win32_System_ProcessStatus",
 ] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dev-dependencies]
+# A file mapping for the private-footprint test (resources/memory.rs).
+windows = { version = "0.62", features = ["Win32_System_Memory"] }
 
 [dev-dependencies]
 insta = { version = "1", features = ["json", "yaml"] }

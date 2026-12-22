@@ -106,7 +106,7 @@ export function installResourceIpc(onDiagnostic?: (snapshot: { status: ResourceS
   const publishMemory = (memory?: ResourceMemorySample) => {
     const constrained = pressure.update(memory?.processMib ?? null, resourceAllocation().memory_mib, memory?.availableMib);
     const readings = pressure.readings();
-    noteProcessMemory(readings.processMib);
+    noteProcessMemory(readings.processMib, memory?.processes);
     status = { ...resourceSnapshot(), memory_mib: readings.processMib, available_memory_mib: readings.availableMib ?? undefined,
       memory_scope: readings.processMib === null ? 'unavailable' : 'process-tree', pressure: constrained ? 'constrained' : 'normal' };
     if (Date.now() - lastDiagnostic >= 10_000) {
