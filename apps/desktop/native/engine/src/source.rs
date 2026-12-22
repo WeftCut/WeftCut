@@ -6,7 +6,11 @@ use super::*;
 pub enum InputRequirements {
     /// Packed, unpadded 4:2:0 samples.
     Planes(FrameDesc),
-    /// Keyed RGBA8, opaque working RGB.
+    /// Declare the exact source extent and opaque, full-range eight-bit RGB
+    /// with BT.709 primaries and BT.1886 transfer. Use
+    /// `ColorDesc { alpha: Alpha::Opaque, ..ColorDesc::RGBA8_PREMULTIPLIED }`.
+    /// The engine checks both fields at admission and against [Input::Shared]
+    /// at open and on every selection. Alpha must be 255 in every texel.
     #[cfg(windows)]
     Shared {
         /// Exact decoded extent.
@@ -20,7 +24,17 @@ pub enum InputRequirements {
 pub enum Input {
     /// CPU picture layout.
     Planes(FrameDesc),
-    /// Owner-local shared D3D11 resource.
+    /// Keep one D3D11 texture and its owned NT handle valid until source
+    /// close, including across seeks and scene revisions. Create it on the
+    /// adapter named at open with SHARED_NTHANDLE and SHARED_KEYEDMUTEX.
+    /// Supply a duplicable handle from IDXGIResource1::CreateSharedHandle.
+    /// The engine checks the adapter LUID and opens its own duplicate with
+    /// ID3D11Device1::OpenSharedResource1 on its D3D11On12 device.
+    ///
+    /// Binding requires DXGI_FORMAT_R8G8B8A8_UNORM at the declared extent,
+    /// one mip, one array slice, sample count one, quality zero and an
+    /// IDXGIKeyedMutex. See [InputRequirements::Shared] for colour and
+    /// [Pixels::Shared] for access order.
     #[cfg(windows)]
     Shared {
         /// Decoded extent.
@@ -38,7 +52,15 @@ pub enum Input {
 pub enum Pixels {
     /// Immutable packed samples matching the input layout.
     Planes(Arc<Vec<u8>>),
-    /// Available through the source's shared resource.
+    /// The entire [Input::Shared] texture holds this content until the next
+    /// materialisation or close. Hold key zero throughout each write, flush
+    /// the immediate context and release to zero before returning. Repeated
+    /// selections of that materialisation return the same content ID.
+    ///
+    /// The engine issues any required import copy before asking this source
+    /// for another picture. It holds key zero through the copy and flush,
+    /// then releases to zero. It can discard obsolete results or reuse an
+    /// existing import without taking the key. Never wait for a reader turn.
     #[cfg(windows)]
     Shared,
 }
@@ -94,13 +116,29 @@ pub trait FrameSource {
     ) -> Result<Decode, SourceError>;
 }
 
+/// Graphics identity shared by the sources on a decoder worker.
+/// The default has no adapter identity.
+#[derive(Debug, Default)]
+#[non_exhaustive]
+pub struct OpenContext {
+    /// Compositor adapter in `weftcut_d3d::luid_string` form (eight lowercase
+    /// hex digits per half, high:low). None when unavailable. Shared D3D11
+    /// sources must fail open if absent and use this exact adapter otherwise.
+    pub adapter_luid: Option<String>,
+}
+
 /// Host's exact named decoder implementation. Never substitute another path.
 pub trait FrameSourceFactory: Send + Sync + 'static {
     /// Producer-side preflight. No file access or resource acquisition.
     fn supports(&self, source: &Source, transport: Transport)
         -> Result<InputRequirements, Refusal>;
     /// Runs on the owning decoder thread after admission. Honour cancellation during I/O.
-    fn open(&self, source: &Source, cancel: &Cancel) -> Result<Box<dyn FrameSource>, OpenError>;
+    fn open(
+        &self,
+        source: &Source,
+        context: &OpenContext,
+        cancel: &Cancel,
+    ) -> Result<Box<dyn FrameSource>, OpenError>;
 }
 
 /// Owner-side open outcome on failure.

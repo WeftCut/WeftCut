@@ -33,7 +33,12 @@ impl FrameSourceFactory for Ramp {
         }
         Ok(InputRequirements::Planes(INPUT))
     }
-    fn open(&self, _: &Source, c: &Cancel) -> Result<Box<dyn FrameSource>, OpenError> {
+    fn open(
+        &self,
+        _: &Source,
+        _: &OpenContext,
+        c: &Cancel,
+    ) -> Result<Box<dyn FrameSource>, OpenError> {
         if c.is_cancelled() {
             return Err(OpenError::Cancelled);
         }

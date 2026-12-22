@@ -7,31 +7,11 @@ use windows::Win32::Graphics::{
     Direct3D11::{ID3D11Device, ID3D11Texture2D, D3D11_TEXTURE2D_DESC},
     Dxgi::{
         Common::{DXGI_FORMAT_NV12, DXGI_FORMAT_P010},
-        CreateDXGIFactory1, IDXGIDevice, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
-        DXGI_ERROR_NOT_FOUND,
+        IDXGIDevice,
     },
 };
 
-fn adapters() -> Vec<(String, bool)> {
-    let mut result = Vec::new();
-    // SAFETY: DXGI owns the returned interfaces until their Rust wrappers
-    // drop. Each query uses a live factory or adapter on this thread.
-    unsafe {
-        let factory: IDXGIFactory1 = CreateDXGIFactory1().unwrap();
-        for i in 0.. {
-            match factory.EnumAdapters1(i) {
-                Ok(a) => {
-                    let d = a.GetDesc1().unwrap();
-                    let software = d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0;
-                    result.push((luid_string(d.AdapterLuid), software));
-                }
-                Err(e) if e.code() == DXGI_ERROR_NOT_FOUND => break,
-                Err(e) => panic!("{e}"),
-            }
-        }
-    }
-    result
-}
+use crate::stream::test_support::adapters;
 
 pub(super) fn gpu() -> Option<String> {
     let id = adapters()
@@ -341,3 +321,5 @@ fn high10_is_a_negotiation_failure_on_a_supported_codec() {
         Kind::Negotiation,
     );
 }
+
+mod shared;

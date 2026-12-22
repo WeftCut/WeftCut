@@ -56,6 +56,8 @@ pub(super) enum Call {
     SeekTicks(i64),
     Send,
     Transfer,
+    #[cfg(windows)]
+    Draw,
     Scaler,
     Colour,
     Scale,

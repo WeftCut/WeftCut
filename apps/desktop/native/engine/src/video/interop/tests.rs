@@ -100,7 +100,13 @@ impl FrameSourceFactory for Shared {
             color: COLOR,
         })
     }
-    fn open(&self, source: &Source, _: &Cancel) -> Result<Box<dyn FrameSource>, OpenError> {
+    fn open(
+        &self,
+        source: &Source,
+        context: &OpenContext,
+        _: &Cancel,
+    ) -> Result<Box<dyn FrameSource>, OpenError> {
+        assert_eq!(context.adapter_luid.as_ref(), Some(&self.luid));
         let (texture, handle) = if let Some(handle) = lock(&self.output).take() {
             (None, handle)
         } else {

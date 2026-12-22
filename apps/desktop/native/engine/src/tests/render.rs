@@ -225,7 +225,12 @@ impl FrameSourceFactory for Synthetic {
     fn supports(&self, _: &Source, _: Transport) -> Result<InputRequirements, Refusal> {
         Ok(InputRequirements::Planes(self.desc))
     }
-    fn open(&self, s: &Source, c: &Cancel) -> Result<Box<dyn FrameSource>, OpenError> {
+    fn open(
+        &self,
+        s: &Source,
+        _: &OpenContext,
+        c: &Cancel,
+    ) -> Result<Box<dyn FrameSource>, OpenError> {
         let mut d = self.desc;
         match self.call(Call::Open, c) {
             Some(Fault::Fail) => return Err(OpenError::Failed(failure(SourcePhase::Open))),

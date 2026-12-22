@@ -1,11 +1,11 @@
-//! Full-resolution NV12 sources for the planes transport.
+//! Decoder preflight and owner-thread storage for the selection cursor.
 
 use std::sync::{Arc, Mutex};
 use weftcut_color::{Alpha, ColorDesc, Encoding, Transfer};
 use weftcut_engine::{
     cursor::{Cursor, Landing, Picture, SeekPolicy, Storage, StorageError},
     Cancel, DecodePath, DecodeWork, FrameDesc, FrameSource, FrameSourceFactory, Input,
-    InputRequirements, OpenError, Pixels, PlaneLayout, Refusal, Source, SourceError,
+    InputRequirements, OpenContext, OpenError, Pixels, PlaneLayout, Refusal, Source, SourceError,
     SourceFailureKind, SourcePhase, Transport,
 };
 use weftcut_media::{
@@ -16,15 +16,17 @@ use weftcut_media::{
 #[cfg(test)]
 mod tests;
 
-/// Opens exactly the named software or copy-back decoder on the owner
-/// thread. Preflight declares packed NV12 without touching files or devices.
+/// Opens the named decoder on its owner thread. Software and copy-back
+/// paths supply packed NV12. On Windows D3D11VA requires SharedD3d11 and
+/// the compositor's adapter LUID. Shared open rejects non-NV12 surfaces.
+/// Preflight uses only the source declaration.
 #[derive(Clone, Copy, Debug)]
-pub struct PlanesFactory {
+pub struct DecoderFactory {
     software_threads: u32,
     seek: SeekPolicy,
 }
 
-impl PlanesFactory {
+impl DecoderFactory {
     /// Use the default seek policy. Software threads must be in
     /// 1..=weftcut_media::stream::MAX_SOFTWARE_THREADS per decoder.
     /// Hardware ignores the validated count.
@@ -116,20 +118,41 @@ fn failed(kind: SourceFailureKind, detail: &str) -> OpenError {
     })
 }
 
-impl FrameSourceFactory for PlanesFactory {
+impl FrameSourceFactory for DecoderFactory {
     fn supports(&self, s: &Source, transport: Transport) -> Result<InputRequirements, Refusal> {
-        if transport != Transport::Planes || accelerator(&s.decode_path).is_none() {
-            return Err(Refusal::Transport);
+        match transport {
+            Transport::Planes if accelerator(&s.decode_path).is_some() => {
+                declaration(s).map(InputRequirements::Planes)
+            }
+            #[cfg(windows)]
+            Transport::SharedD3d11 if s.decode_path == DecodePath::D3d11va => {
+                declaration(s).map(|d| InputRequirements::Shared {
+                    size: d.size,
+                    color: SHARED_COLOR,
+                })
+            }
+            _ => Err(Refusal::Transport),
         }
-        declaration(s).map(InputRequirements::Planes)
     }
 
-    fn open(&self, s: &Source, cancel: &Cancel) -> Result<Box<dyn FrameSource>, OpenError> {
+    fn open(
+        &self,
+        s: &Source,
+        context: &OpenContext,
+        cancel: &Cancel,
+    ) -> Result<Box<dyn FrameSource>, OpenError> {
+        #[cfg(not(windows))]
+        let _ = context;
+        #[cfg(windows)]
+        if s.decode_path == DecodePath::D3d11va {
+            let (shared, input) = shared_decoder(s, context, cancel)?;
+            return Ok(Box::new(Cursor::new(shared, input, self.seek)));
+        }
         Ok(Box::new(self.decoder(s, cancel)?.into_cursor(self.seek)))
     }
 }
 
-impl PlanesFactory {
+impl DecoderFactory {
     fn decoder(&self, s: &Source, cancel: &Cancel) -> Result<Planes, OpenError> {
         let accel = accelerator(&s.decode_path).ok_or_else(|| {
             failed(
@@ -137,12 +160,7 @@ impl PlanesFactory {
                 "decoder requires shared transport",
             )
         })?;
-        let desc = declaration(s)
-            .map_err(|_| failed(SourceFailureKind::Descriptor, "invalid NV12 declaration"))?;
-        let path = s
-            .path
-            .to_str()
-            .ok_or_else(|| failed(SourceFailureKind::Io, "media path is not UTF-8"))?;
+        let (desc, path, color) = opening(s)?;
         let mut bridge = Bridge::new();
         let stream = bridge
             .run(cancel, |poll| {
@@ -150,23 +168,114 @@ impl PlanesFactory {
                     path,
                     accel,
                     SwOutFormat::Nv12,
-                    PlaneColor::new(s.matrix, s.full_range),
+                    color,
                     self.software_threads,
                     poll,
                 )
             })
-            .map_err(|e| match storage_error(e) {
-                StorageError::Interrupted { .. } => OpenError::Cancelled,
-                StorageError::Failed(e) => OpenError::Failed(e),
-            })?;
+            .map_err(open_error)?;
         Planes::checked(stream, desc, bridge)
     }
 }
 
-struct Planes {
+fn opening(s: &Source) -> Result<(FrameDesc, &str, PlaneColor), OpenError> {
+    let desc = declaration(s)
+        .map_err(|_| failed(SourceFailureKind::Descriptor, "invalid NV12 declaration"))?;
+    let path = s
+        .path
+        .to_str()
+        .ok_or_else(|| failed(SourceFailureKind::Io, "media path is not UTF-8"))?;
+    Ok((desc, path, PlaneColor::new(s.matrix, s.full_range)))
+}
+
+fn open_error(e: Error) -> OpenError {
+    match storage_error(e) {
+        StorageError::Interrupted { .. } => OpenError::Cancelled,
+        StorageError::Failed(e) => OpenError::Failed(e),
+    }
+}
+
+struct Decoder<D> {
     stream: Stream,
-    desc: FrameDesc,
+    desc: D,
     bridge: Bridge,
+}
+
+trait Materialise {
+    fn publish(&mut self, frame: &Frame, cancel: &Cancel) -> Result<Pixels, Error>;
+}
+
+type Planes = Decoder<FrameDesc>;
+
+impl Materialise for Planes {
+    fn publish(&mut self, frame: &Frame, cancel: &Cancel) -> Result<Pixels, Error> {
+        self.bridge
+            .run(cancel, |poll| self.stream.materialise(frame, poll))
+            .and_then(|f| self.pixels(f))
+    }
+}
+
+#[cfg(windows)]
+const SHARED_COLOR: ColorDesc = ColorDesc {
+    alpha: Alpha::Opaque,
+    ..ColorDesc::RGBA8_PREMULTIPLIED
+};
+
+#[cfg(windows)]
+struct Shared;
+
+#[cfg(windows)]
+fn shared_decoder(
+    s: &Source,
+    context: &OpenContext,
+    cancel: &Cancel,
+) -> Result<(Decoder<Shared>, Input), OpenError> {
+    let luid = context.adapter_luid.as_deref().ok_or_else(|| {
+        failed(
+            SourceFailureKind::Negotiation,
+            "missing compositor adapter LUID",
+        )
+    })?;
+    let (desc, path, color) = opening(s)?;
+    let mut bridge = Bridge::new();
+    let mut stream = bridge
+        .run(cancel, |poll| {
+            Stream::open_d3d11(path, luid, SwOutFormat::Nv12, color, poll)
+        })
+        .map_err(open_error)?;
+    if (stream.info().width, stream.info().height) != desc.size {
+        return Err(failed(
+            SourceFailureKind::Descriptor,
+            "opened texture extent differs from declaration",
+        ));
+    }
+    let conversion = weftcut_color::Conversion::new(s.matrix, s.full_range, s.primaries);
+    let handle = bridge
+        .run(cancel, |poll| stream.enable_shared(conversion, poll))
+        .map_err(open_error)?;
+    let input = Input::Shared {
+        size: desc.size,
+        color: SHARED_COLOR,
+        adapter_luid: luid.to_owned(),
+        handle,
+    };
+    Ok((
+        Decoder {
+            stream,
+            desc: Shared,
+            bridge,
+        },
+        input,
+    ))
+}
+
+#[cfg(windows)]
+impl Materialise for Decoder<Shared> {
+    fn publish(&mut self, frame: &Frame, cancel: &Cancel) -> Result<Pixels, Error> {
+        self.bridge
+            .run(cancel, |poll| self.stream.materialise_shared(frame, poll))?;
+        Ok(Pixels::Shared)
+    }
 }
 
 impl Planes {
@@ -214,7 +323,10 @@ fn picture(handle: Frame) -> Picture<Frame> {
     }
 }
 
-impl Storage for Planes {
+impl<D> Storage for Decoder<D>
+where
+    Self: Materialise,
+{
     type Frame = Frame;
 
     fn seek_at_or_before(
@@ -240,10 +352,7 @@ impl Storage for Planes {
     }
 
     fn materialise(&mut self, frame: &Frame, cancel: &Cancel) -> Result<Pixels, StorageError> {
-        self.bridge
-            .run(cancel, |poll| self.stream.materialise(frame, poll))
-            .and_then(|f| self.pixels(f))
-            .map_err(storage_error)
+        self.publish(frame, cancel).map_err(storage_error)
     }
 
     fn no_key_ahead(&mut self, frontier_us: i64, target_us: i64) -> bool {

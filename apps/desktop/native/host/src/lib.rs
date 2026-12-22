@@ -2,5 +2,5 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-mod planes;
-pub use planes::PlanesFactory;
+mod decoder;
+pub use decoder::DecoderFactory;

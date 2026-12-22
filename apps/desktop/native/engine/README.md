@@ -56,11 +56,37 @@ The GPU and decoder quote is separate.
 
 For a presentation-ordered decoder, implement `weftcut_engine::cursor::Storage` and wrap it in `cursor::Cursor::new(storage, input, policy)` to get a `FrameSource`. The cursor handles at-or-before selection, repeated pictures, opening gaps, seek decisions and cancellation. Use `cursor::SeekPolicy::default()` for the desktop key-interval estimate or supply your own bounds and weights. Only the decoder needs to know how to retain frames, verify a landing and materialise the selected picture.
 
-Declare each source's exact input in `supports`. The engine opens and drops each cursor on the same decoder thread, which can also serve other cursors. Supply tightly packed NV12 or little-endian I420p10 and keep the descriptor stable. Return `Decode::Frame` for the last picture at or before the requested time. For a target strictly before the first picture, return `Decode::Opening` with that picture’s true timestamp. Reuse a content ID only for the same materialized picture. Record seeks, vetoes and decoded frames in the per-call `DecodeWork`, including on interruption or error. Leave unknown quantities at zero.
+Declare each source's exact input in `supports`. The engine opens and drops each cursor on the same decoder thread, which can also serve other cursors. Keep the descriptor stable. For planes supply tightly packed NV12 or little-endian I420p10. Return `Decode::Frame` for the last picture at or before the requested time. For a target strictly before the first picture, return `Decode::Opening` with that picture’s true timestamp. Reuse a content ID only for the same materialized picture. Record seeks, vetoes and decoded frames in the per-call `DecodeWork`, including on interruption or error. Leave unknown quantities at zero.
 
 With `decode_ahead`, a slot requests at most one successor after the current import. It uses the next grid position only if the same clip is still visible. The next demand can consume that job only with the same clip index, cursor incarnation and exact mapped source time under a live token. Otherwise the engine interrupts and drains it. A source error ends the scene even if no picture is due.
 
 The source can have one decoded selection beyond the imported picture. For planes the engine retains the provider's packed frame by reference. The slot quote includes its packed length (1.5 bytes per pixel for NV12 or 3 for I420p10) in addition to the GPU planes and converted texture. For shared input the decoder writes the same keyed surface after the current import copy has been issued. Both surfaces are already in the quote. Budget the decoder's private cursor, buffers and excess allocation capacity separately.
+
+### Windows shared input
+
+For `SharedD3d11`, declare the exact source extent and
+`ColorDesc { alpha: Alpha::Opaque, ..ColorDesc::RGBA8_PREMULTIPLIED }`.
+Supply full-range eight-bit RGB with BT.709 primaries, BT.1886 transfer
+and alpha 255 everywhere. The engine validates the declaration and checks
+the opened descriptor against it at open and on each selection.
+
+Create one `DXGI_FORMAT_R8G8B8A8_UNORM` texture on the adapter named at
+open. Fail if no LUID is available. Use one mip, one array slice, sample
+count one, quality zero, `SHARED_NTHANDLE` and `SHARED_KEYEDMUTEX`. Keep
+the texture and a duplicable NT handle from `IDXGIResource1::CreateSharedHandle`
+valid until source close, including across seeks and revisions. The engine
+checks the LUID, opens its own duplicate with `ID3D11Device1::OpenSharedResource1`
+on its D3D11On12 device, checks the texture description and requires
+`IDXGIKeyedMutex`.
+
+Hold key zero for the entire write, flush the immediate context and
+release to zero before returning `Pixels::Shared`. The whole texture must
+retain that content until the next materialisation or close. Repeats keep
+the same content ID. The engine issues any needed import copy before its
+next request to that source, holding key zero through the copy and flush
+and releasing to zero. Obsolete results and already imported content can
+skip the copy. The engine trusts the source's pixel values, content IDs,
+resource lifetime and write ordering.
 
 ## Decoder capacity and cuts
 

@@ -1,4 +1,4 @@
-//! Presentation-ordered video decode and on-demand CPU planes.
+//! Presentation-ordered video decode and selected picture materialisation.
 
 #[cfg(test)]
 mod fixture;
@@ -21,6 +21,10 @@ use std::{ffi::CString, rc::Rc, sync::Arc};
 mod d3d11va;
 mod demux;
 mod pack;
+#[cfg(windows)]
+mod shared;
+#[cfg(all(windows, any(test, feature = "test-support")))]
+pub mod test_support;
 use demux::Demux;
 use pack::Packer;
 
@@ -42,7 +46,7 @@ pub enum Operation {
     Read,
     /// Submit input, drain, receive or timestamp a frame.
     Decode,
-    /// Copy the selected hardware surface to system memory.
+    /// Transfer the selected hardware surface to system memory or a shared texture.
     Transfer,
     /// Convert or pack the selected planes.
     Convert,
@@ -251,6 +255,8 @@ pub struct Stream {
     needs_seek: bool,
     work: Work,
     packer: Packer,
+    #[cfg(windows)]
+    shared: Option<Box<shared::Shared>>,
 }
 
 enum Backend<'a> {
@@ -407,6 +413,8 @@ impl Stream {
             needs_seek: false,
             work: Work::default(),
             packer: Packer::new(format, color),
+            #[cfg(windows)]
+            shared: None,
         };
         s.prime(cancel).map_err(|e| match e {
             Error::Interrupted { .. } => Error::Interrupted { needs_seek: false },
@@ -666,12 +674,7 @@ impl Stream {
         })
     }
 
-    /// Pack a held selection once into the requested full-size SwFrame.
-    /// Move its data into the caller's shared buffer. Cancellation leaves the
-    /// frame available for a later attempt. After an interrupted read or
-    /// seek with needs_seek set, discard prior frames and reposition first.
-    /// A frame differing from the open dimensions fails with Convert / Descriptor.
-    pub fn materialise(&mut self, frame: &Frame, cancel: &Cancel) -> Result<SwFrame, Error> {
+    fn validate_selection(&self, frame: &Frame, cancel: &Cancel) -> Result<(), Error> {
         if self.needs_seek {
             return Err(needs_seek());
         }
@@ -685,6 +688,16 @@ impl Stream {
                 "frame owner or dimensions changed",
             ));
         }
+        Ok(())
+    }
+
+    /// Pack a held selection once into the requested full-size SwFrame.
+    /// Move its data into the caller's shared buffer. Cancellation leaves the
+    /// frame available for a later attempt. After an interrupted read or
+    /// seek with needs_seek set, discard prior frames and reposition first.
+    /// A frame differing from the open dimensions fails with Convert / Descriptor.
+    pub fn materialise(&mut self, frame: &Frame, cancel: &Cancel) -> Result<SwFrame, Error> {
+        self.validate_selection(frame, cancel)?;
         let transfer;
         let video = if self.expected.is_some() {
             transfer = pack::transfer(&frame.video)?;

@@ -12,8 +12,8 @@ use weftcut_media::software::{
     TINY_PRORES, TS_25, TS_30_LATE_START,
 };
 
-fn factory() -> PlanesFactory {
-    PlanesFactory::new(1).unwrap()
+fn factory() -> DecoderFactory {
+    DecoderFactory::new(1).unwrap()
 }
 
 fn live() -> Cancel {
@@ -120,7 +120,7 @@ fn every_fixture_matches_a_sequential_read_in_three_orders() {
             seed ^= seed << 5;
             shuffle.swap(i, seed as usize % (i + 1));
         }
-        let mut src = factory().open(&s, &token).unwrap();
+        let mut src = factory().open(&s, &OpenContext::default(), &token).unwrap();
         let declared = factory().supports(&s, Transport::Planes).unwrap();
         assert!(
             matches!(src.input(), Input::Planes(d) if declared == InputRequirements::Planes(*d))
@@ -200,7 +200,7 @@ fn cut_inside_a_gop_shows_the_opening_until_its_true_time() {
     let first = &frames[0];
     assert!(first.pts_us > 0);
     let token = live();
-    let mut src = factory().open(&s, &token).unwrap();
+    let mut src = factory().open(&s, &OpenContext::default(), &token).unwrap();
     let (opening, _) = get(&mut *src, 0, &token);
     assert_eq!(opening.pts_us, first.pts_us);
     assert!(**bytes(&opening) == first.data);
@@ -287,14 +287,14 @@ fn preflight_uses_only_the_declaration_and_names_the_exact_path() {
 fn unavailable_named_device_never_falls_back_to_software() {
     let (mut s, _) = reference(TINY_H264);
     let c = live();
-    let mut software = factory().open(&s, &c).unwrap();
+    let mut software = factory().open(&s, &OpenContext::default(), &c).unwrap();
     get(&mut *software, 0, &c);
     for device in ["absent-render-node", "node\0suffix"] {
         s.decode_path = DecodePath::Vaapi {
             device: device.into(),
         };
         assert!(matches!(
-            factory().open(&s, &c),
+            factory().open(&s, &OpenContext::default(), &c),
             Err(OpenError::Failed(SourceError {
                 phase: SourcePhase::Open,
                 kind: SourceFailureKind::Negotiation,
@@ -308,9 +308,14 @@ fn unavailable_named_device_never_falls_back_to_software() {
 fn open_honours_interruption_but_preserves_an_actual_error() {
     let (mut s, _) = reference(TINY_H264);
     let (c, stop) = Cancel::standalone().unwrap();
-    let mut src = factory().open(&s, &live()).unwrap();
+    let mut src = factory()
+        .open(&s, &OpenContext::default(), &live())
+        .unwrap();
     stop.cancel();
-    assert!(matches!(factory().open(&s, &c), Err(OpenError::Cancelled)));
+    assert!(matches!(
+        factory().open(&s, &OpenContext::default(), &c),
+        Err(OpenError::Cancelled)
+    ));
     assert!(matches!(
         src.frame_at_or_before(0, &c, &mut DecodeWork::default()),
         Ok(Decode::Cancelled)
@@ -318,7 +323,7 @@ fn open_honours_interruption_but_preserves_an_actual_error() {
     get(&mut *src, 0, &live());
     s.path = "bad\0path".into();
     assert!(matches!(
-        factory().open(&s, &c),
+        factory().open(&s, &OpenContext::default(), &c),
         Err(OpenError::Failed(SourceError {
             phase: SourcePhase::Open,
             kind: SourceFailureKind::Io,
@@ -332,10 +337,10 @@ fn software_thread_count_reaches_the_codec_and_priming_is_excluded() {
     let (s, frames) = reference(TINY_H264);
     let token = live();
     for threads in [1, 2] {
-        let f = PlanesFactory::new(threads).unwrap();
+        let f = DecoderFactory::new(threads).unwrap();
         let decoder = f.decoder(&s, &token).unwrap();
         assert_eq!(decoder.stream.info().thread_count, threads as usize);
-        let mut src = f.open(&s, &token).unwrap();
+        let mut src = f.open(&s, &OpenContext::default(), &token).unwrap();
         let mut stream = decoder.stream;
         stream.take_work();
         let t = frames[0].pts_us;
@@ -358,10 +363,10 @@ fn software_thread_count_reaches_the_codec_and_priming_is_excluded() {
 #[test]
 fn factory_validates_threads_before_any_source_exists() {
     for n in [0, stream::MAX_SOFTWARE_THREADS + 1] {
-        assert!(PlanesFactory::new(n).is_none());
+        assert!(DecoderFactory::new(n).is_none());
     }
     for n in [1, stream::MAX_SOFTWARE_THREADS] {
-        let f = PlanesFactory::new(n).unwrap();
+        let f = DecoderFactory::new(n).unwrap();
         assert_eq!(f.seek, SeekPolicy::default());
     }
 }
@@ -390,7 +395,7 @@ fn mismatched_extent_or_layout_is_rejected_before_selection() {
     ));
     s.width += 2;
     assert!(matches!(
-        factory().open(&s, &c),
+        factory().open(&s, &OpenContext::default(), &c),
         Err(OpenError::Failed(SourceError {
             phase: SourcePhase::Open,
             kind: SourceFailureKind::Descriptor,
@@ -472,7 +477,11 @@ fn real_seek_and_walk_resume_at_every_cancellation_poll() {
     let expected = &frames[frames.len() / 2];
     let target = expected.pts_us;
     let token = live();
-    let (_, fresh) = get(&mut *factory().open(&s, &token).unwrap(), target, &token);
+    let (_, fresh) = get(
+        &mut *factory().open(&s, &OpenContext::default(), &token).unwrap(),
+        target,
+        &token,
+    );
     assert!(
         fresh.frames_decoded > 2,
         "fixture must require a walk after landing"
@@ -532,7 +541,7 @@ fn factory_policy_and_decoder_keys_control_real_forward_seeks() {
     let token = live();
     let target = frames[3].pts_us;
     let f = factory().with_seek_policy(SeekPolicy::new(0, 0, u64::MAX, 0).unwrap());
-    let mut src = f.open(&s, &token).unwrap();
+    let mut src = f.open(&s, &OpenContext::default(), &token).unwrap();
     get(&mut *src, frames[0].pts_us, &token);
     assert!(get(&mut *src, target, &token).1.seek_attempts > 0);
     let mut decoder = f.decoder(&s, &token).unwrap();
@@ -542,7 +551,7 @@ fn factory_policy_and_decoder_keys_control_real_forward_seeks() {
             keys.push(frame.pts_us());
         }
     }
-    let mut src = f.open(&s, &token).unwrap();
+    let mut src = f.open(&s, &OpenContext::default(), &token).unwrap();
     for frame in frames.iter().take_while(|f| f.pts_us < keys[1]) {
         get(&mut *src, frame.pts_us, &token);
     }
@@ -591,7 +600,7 @@ fn real_index_vetoes_only_a_jump_without_an_intervening_key() {
                 has_key != veto && decoder.stream.no_key_ahead(frontier, t) == veto
             })
             .expect("indexed fixture must cover both decisions");
-        let mut src = f.open(&s, &token).unwrap();
+        let mut src = f.open(&s, &OpenContext::default(), &token).unwrap();
         get(&mut *src, frames[0].pts_us, &token);
         let (_, w) = get(&mut *src, target, &token);
         assert_eq!(w.seek_vetoes, u64::from(veto));
@@ -651,3 +660,6 @@ fn bridge_uses_only_the_active_token_and_reuses_its_predicate() {
         assert!(!active());
     });
 }
+
+#[cfg(windows)]
+mod shared;

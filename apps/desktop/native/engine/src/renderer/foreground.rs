@@ -589,6 +589,12 @@ impl Video {
                 count,
                 setup.bell,
                 setup.factory.clone(),
+                OpenContext {
+                    #[cfg(windows)]
+                    adapter_luid: Some(self.state.graphics.get().ok_or(INVALID)?.luid.clone()),
+                    #[cfg(not(windows))]
+                    adapter_luid: None,
+                },
             )?);
         }
         Ok(())

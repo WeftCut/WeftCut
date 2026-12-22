@@ -1,6 +1,6 @@
 //! D3D11VA device selection and codec attachment.
 
-use super::{ffs, AvError, Error, Kind, Operation};
+use super::{ffs, AvError, Error, Frame, Kind, Operation, Pixel};
 use std::ffi::c_void;
 use windows::core::Interface;
 use windows::Win32::{
@@ -8,26 +8,34 @@ use windows::Win32::{
     Graphics::{
         Direct3D::D3D_DRIVER_TYPE_UNKNOWN,
         Direct3D11::{
-            D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
+            D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
+            D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
         },
         Dxgi::{
-            CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND,
+            Common::DXGI_FORMAT_NV12, CreateDXGIFactory1, IDXGIFactory1,
+            DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND,
         },
     },
 };
 
 // Prefix of AVD3D11VADeviceContext in FFmpeg n8.1 libavutil/hwcontext_d3d11va.h.
-// libavutil owns the allocation and releases the interface on teardown.
+// libavutil owns the allocation and releases all four interfaces on teardown.
 #[repr(C)]
 pub(super) struct DeviceContext {
     pub(super) device: *mut c_void,
+    pub(super) device_context: *mut c_void,
+    pub(super) video_device: *mut c_void,
+    pub(super) video_context: *mut c_void,
+    pub(super) lock: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub(super) unlock: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub(super) lock_ctx: *mut c_void,
 }
 
 fn negotiation(detail: impl ToString) -> Error {
     Error::failed(Operation::Open, Kind::Negotiation, detail.to_string())
 }
 
-fn create_device(luid: &str) -> Result<ID3D11Device, Error> {
+pub(super) fn create_device(luid: &str) -> Result<ID3D11Device, Error> {
     // SAFETY: COM wrappers own the factory and each adapter throughout use.
     // UNKNOWN requires the explicit adapter. D3D writes to a live output slot.
     unsafe {
@@ -123,4 +131,105 @@ pub(super) fn attach(context: &mut ffmpeg_next::codec::Context, luid: &str) -> R
         (*raw).get_format = Some(get_format);
     }
     Ok(())
+}
+
+pub(super) struct Locked<'a> {
+    pub(super) context: &'a ID3D11DeviceContext,
+    hw: &'a DeviceContext,
+    unlock: unsafe extern "C" fn(*mut c_void),
+}
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        // SAFETY: lock acquired this recursive mutex on the owner thread.
+        // The frame still retains the pool and its parent through hw.
+        unsafe { (self.unlock)(self.hw.lock_ctx) }
+    }
+}
+
+fn missing() -> Error {
+    Error::failed(
+        Operation::Transfer,
+        Kind::Surface,
+        "incomplete D3D11 frame or device",
+    )
+}
+
+impl DeviceContext {
+    pub(super) fn lock(&self) -> Result<Locked<'_>, Error> {
+        let lock = self.lock.ok_or_else(missing)?;
+        let unlock = self.unlock.ok_or_else(missing)?;
+        // SAFETY: av_hwdevice_ctx_init supplied the immediate context and
+        // callback pair. The parent device owns them for this entire borrow.
+        unsafe {
+            let context =
+                ID3D11DeviceContext::from_raw_borrowed(&self.device_context).ok_or_else(missing)?;
+            lock(self.lock_ctx);
+            Ok(Locked {
+                context,
+                hw: self,
+                unlock,
+            })
+        }
+    }
+}
+
+pub(super) struct Surface<'a> {
+    pub(super) hw: &'a DeviceContext,
+    pub(super) device: &'a ID3D11Device,
+    pub(super) texture: &'a ID3D11Texture2D,
+    pub(super) slice: u32,
+}
+
+pub(super) fn surface(frame: &Frame) -> Result<Surface<'_>, Error> {
+    if frame.pixel_format() != Pixel::D3D11 {
+        return Err(missing());
+    }
+    // SAFETY: AV_PIX_FMT_D3D11 fixes the two data slots to a texture
+    // pointer and an intptr_t slice. The AVFrame buffer pins both. Its
+    // frames context retains the parent device, which owns the borrowed
+    // ID3D11Device and n8.1 hwctx. All borrows end with frame.
+    unsafe {
+        let raw = &*frame.video.as_ptr();
+        let pool = raw.hw_frames_ctx.as_ref().ok_or_else(missing)?;
+        let frames = pool
+            .data
+            .cast::<ffs::AVHWFramesContext>()
+            .as_ref()
+            .ok_or_else(missing)?;
+        let parent = frames.device_ctx.as_ref().ok_or_else(missing)?;
+        let hw = parent
+            .hwctx
+            .cast::<DeviceContext>()
+            .as_ref()
+            .ok_or_else(missing)?;
+        let device = ID3D11Device::from_raw_borrowed(&hw.device).ok_or_else(missing)?;
+        // Borrow the slot itself as a void pointer so the interface
+        // reference shares the lifetime of the frame's fixed data array.
+        let slot = std::ptr::from_ref(&raw.data[0]).cast::<*mut c_void>();
+        let texture = ID3D11Texture2D::from_raw_borrowed(&*slot).ok_or_else(missing)?;
+        let slice = u32::try_from(raw.data[1].addr()).map_err(|_| missing())?;
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        texture.GetDesc(&mut desc);
+        if Pixel::from(frames.sw_format) != Pixel::NV12
+            || desc.Format != DXGI_FORMAT_NV12
+            || desc.MipLevels != 1
+            || desc.SampleDesc.Count != 1
+            || slice >= desc.ArraySize
+            || desc.Width < frame.video.width()
+            || desc.Height < frame.video.height()
+        {
+            return Err(Error::failed(
+                Operation::Transfer,
+                Kind::Surface,
+                "invalid NV12 decoder slice",
+            ));
+        }
+        Ok(Surface {
+            hw,
+            device,
+            texture,
+            slice,
+        })
+    }
 }

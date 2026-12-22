@@ -138,6 +138,7 @@ struct Counts {
     closes: AtomicU64,
 }
 struct Local {
+    context: OpenContext,
     cursors: Vec<Cursor>,
     counts: Arc<Counts>,
 }
@@ -155,7 +156,7 @@ impl Local {
         }
         match op {
             Operation::Open(source, input) => {
-                let decoder = match f.open(&source, c) {
+                let decoder = match f.open(&source, &self.context, c) {
                     Ok(decoder) => decoder,
                     Err(OpenError::Cancelled) => return cancelled(c),
                     Err(OpenError::Failed(e)) => {
@@ -240,6 +241,7 @@ impl Worker {
         slots: usize,
         bell: &Arc<wake::Bell>,
         factory: Arc<dyn FrameSourceFactory>,
+        context: OpenContext,
     ) -> Result<Self, EndReason> {
         // Each assigned slot has one addressed cell shared by foreground,
         // ahead and close. The independent spare has one cell on its own
@@ -261,6 +263,7 @@ impl Worker {
                     let _ = tx.send((std::thread::current().id(), true));
                 }
                 let mut local = Local {
+                    context,
                     cursors: Vec::new(),
                     counts: totals,
                 };

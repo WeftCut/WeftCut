@@ -70,7 +70,12 @@ impl FrameSourceFactory for Factory {
             },
         }))
     }
-    fn open(&self, _: &Source, _: &Cancel) -> Result<Box<dyn FrameSource>, OpenError> {
+    fn open(
+        &self,
+        _: &Source,
+        _: &OpenContext,
+        _: &Cancel,
+    ) -> Result<Box<dyn FrameSource>, OpenError> {
         unreachable!()
     }
 }

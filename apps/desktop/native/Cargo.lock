@@ -3189,8 +3189,10 @@ name = "weftcut-host"
 version = "0.0.0"
 dependencies = [
  "weftcut-color",
+ "weftcut-d3d",
  "weftcut-engine",
  "weftcut-media",
+ "weftcut-playback",
  "weftcut-video",
 ]
 

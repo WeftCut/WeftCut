@@ -132,9 +132,14 @@ impl FrameSourceFactory for Mutex<Synthetic> {
     fn supports(&self, s: &Source, t: Transport) -> Result<InputRequirements, Refusal> {
         lock(self).for_source(s).supports(s, t)
     }
-    fn open(&self, s: &Source, c: &Cancel) -> Result<Box<dyn FrameSource>, OpenError> {
+    fn open(
+        &self,
+        s: &Source,
+        context: &OpenContext,
+        c: &Cancel,
+    ) -> Result<Box<dyn FrameSource>, OpenError> {
         let factory = lock(self).for_source(s);
-        factory.open(s, c)
+        factory.open(s, context, c)
     }
 }
 

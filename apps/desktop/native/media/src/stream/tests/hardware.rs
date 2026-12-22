@@ -163,7 +163,7 @@ fn walk(path: &str, cpu: &mut Stream, hw: &mut Stream) -> Vec<i64> {
     times
 }
 
-fn landings(path: &str, cpu: &mut Stream, hw: &mut Stream, times: &[i64]) {
+pub(super) fn targets(times: &[i64]) -> impl Iterator<Item = i64> {
     let step = times
         .windows(2)
         .map(|w| w[1] - w[0])
@@ -172,7 +172,11 @@ fn landings(path: &str, cpu: &mut Stream, hw: &mut Stream, times: &[i64]) {
         .unwrap()
         / 2;
     let end = times.last().unwrap() + step;
-    for t in (times[0] - step..=end).step_by(step as usize) {
+    (times[0] - step..=end).step_by(step as usize)
+}
+
+fn landings(path: &str, cpu: &mut Stream, hw: &mut Stream, times: &[i64]) {
+    for t in targets(times) {
         let expected = cpu.seek_at_or_before(t, &live()).unwrap();
         let got = hw
             .seek_at_or_before(t, &live())
