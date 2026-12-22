@@ -5,6 +5,8 @@ export type RecordingFps = 30 | 60;
 /** Tallest output; a smaller source keeps its size. */
 export type RecordingSize = 'source' | '1080p' | '720p';
 export type RecordingQuality = 'low' | 'medium' | 'high';
+/** Seconds counted down between Start and the first recorded moment; 0 starts at once. */
+export type RecordingCountdown = 0 | 3 | 5;
 
 /** How every recording is made; kept in app settings. The source is chosen per recording. */
 export interface RecordingSettings {
@@ -15,12 +17,14 @@ export interface RecordingSettings {
   minimize: boolean;
   /** Show the floating control while recording, where it can be kept out of the picture. */
   float_control: boolean;
+  countdown: RecordingCountdown;
 }
 
 export const RECORDING_FPS: readonly RecordingFps[] = [30, 60];
 export const RECORDING_SAMPLE_RATE = 48000;
 export const RECORDING_SIZES: readonly RecordingSize[] = ['source', '1080p', '720p'];
 export const RECORDING_QUALITIES: readonly RecordingQuality[] = ['low', 'medium', 'high'];
+export const RECORDING_COUNTDOWNS: readonly RecordingCountdown[] = [0, 3, 5];
 
 export const DEFAULT_RECORDING_SETTINGS: RecordingSettings = {
   // 60: pointer moves and scrolling read smoothly; an idle screen costs no more,
@@ -31,6 +35,7 @@ export const DEFAULT_RECORDING_SETTINGS: RecordingSettings = {
   // Off: the editor stays usable while it records.
   minimize: false,
   float_control: true,
+  countdown: 0,
 };
 
 /** Stored or patched settings with every unknown value replaced by its default. */
@@ -46,6 +51,7 @@ export function readRecordingSettings(raw: unknown): RecordingSettings {
     quality: among(RECORDING_QUALITIES, stored.quality, d.quality),
     minimize: typeof stored.minimize === 'boolean' ? stored.minimize : d.minimize,
     float_control: typeof stored.float_control === 'boolean' ? stored.float_control : d.float_control,
+    countdown: among(RECORDING_COUNTDOWNS, stored.countdown, d.countdown),
   };
 }
 
@@ -106,6 +112,10 @@ export interface RecordingControlLabels {
   stop: string;
   pause: string;
   resume: string;
+  /** Cancel during the countdown; it asks main to stop, which cancels a recording not yet started. */
+  cancel: string;
+  /** Leads the source's name during the countdown. */
+  starting: string;
   /** The recorded source's name as the prompt shows it; null leaves the capturer's name. */
   source?: string | null;
 }
@@ -139,6 +149,8 @@ export function recordedMs(clock: RecordingClock, now: number): number {
 export interface RecordingControlState {
   /** Null until the first recorded picture. */
   clock: RecordingClock | null;
+  /** Seconds left before the recording starts; null when no countdown runs. */
+  countdown: number | null;
   labels: RecordingControlLabels;
   /** The recorded display's or window's name as the prompt listed it; null when it was not listed. */
   sourceName: string | null;
@@ -150,6 +162,8 @@ export interface RecordingControlApi {
   state(): Promise<RecordingControlState | null>;
   /** The recording started, paused or resumed. */
   onClock(callback: (clock: RecordingClock) => void): void;
+  /** The countdown before the recording reached `seconds` left. */
+  onCountdown(callback: (seconds: number) => void): void;
   /** Pauses a running recording, resumes a paused one. */
   togglePause(): void;
   stop(): void;
@@ -172,6 +186,8 @@ export interface RecordingApi {
   preview(sourceId: string): Promise<boolean>;
   /** Opens the staging file and allows this window's next display capture request, for `sourceId` only. */
   begin(request: RecordingBegin): Promise<RecordingBeginReply>;
+  /** Armed and counting down: the floating control shows the seconds left. */
+  counting(id: string, seconds: number): Promise<void>;
   /** The capture delivered its first picture (its first moment, without one); main minimizes the window if asked to. */
   started(id: string): Promise<void>;
   /** Appends the next slice of the recording; resolves once it is on disk. */
@@ -192,6 +208,8 @@ export interface RecordingApi {
 export type RecordingStopRequest = "shortcut" | "control";
 /** What stopped a recording: main's two, the File menu or palette command, or the work pill's Stop. */
 export type RecordingStopSource = RecordingStopRequest | "command" | "work-pill";
+/** What cancelled a countdown: anything that stops a recording, or Esc in the editor. */
+export type RecordingCancelSource = RecordingStopSource | "escape";
 
 /** Bits per pixel per frame for each quality. */
 export const RECORDING_BITS_PER_PIXEL: Record<RecordingQuality, number> = {

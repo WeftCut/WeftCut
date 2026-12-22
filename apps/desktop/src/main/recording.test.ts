@@ -87,7 +87,7 @@ let ffmpeg: string;
 let capture: (request: { frame: unknown; audioRequested?: boolean }, callback: (streams: { video?: { id: string }; audio?: string }) => void) => void;
 const begin = (id: string, sourceId: string | null = 'screen:2:0', minimize = false, control = false): Promise<RecordingBeginReply> =>
   invoke('recording:begin', owner, { id, sourceId, minimize, control: control ? LABELS : null });
-const LABELS = { stop: 'Stop recording', pause: 'Pause recording', resume: 'Resume recording' };
+const LABELS = { stop: 'Stop recording', pause: 'Pause recording', resume: 'Resume recording', cancel: 'Cancel', starting: 'Starting' };
 /** The floating control's window, if one was made. */
 const controlWindow = (): any => mock.windows.find(w => mock.internal.has(w));
 const realPlatform = process.platform;
@@ -443,6 +443,36 @@ describe('the floating control', () => {
     await invoke('recording:started', owner, 'a');
     expect(win.calls).toEqual(['protect:true', 'show']);
   });
+  it('shows the countdown from its first second, then the recorded time once the recording starts', async () => {
+    await begin('a', 'screen:2:0', false, true);
+    const win = controlWindow();
+    await invoke('recording:counting', owner, 'a', 3);
+    expect(win.calls).toEqual(['protect:true', 'show']);
+    await invoke('recording:counting', owner, 'a', 2);
+    expect(win.webContents.send.mock.calls).toEqual([['recordingControl:countdown', 3], ['recordingControl:countdown', 2]]);
+    expect(await invoke('recordingControl:state', win)).toMatchObject({ clock: null, countdown: 2 });
+    await invoke('recording:started', owner, 'a');
+    const state = await invoke('recordingControl:state', win);
+    expect(state.countdown).toBeNull();
+    expect(win.webContents.send).toHaveBeenLastCalledWith('recordingControl:clock', state.clock);
+    // A late count changes nothing once the recording runs.
+    await invoke('recording:counting', owner, 'a', 1);
+    expect((await invoke('recordingControl:state', win)).countdown).toBeNull();
+  });
+  it('takes a count only from its recording\'s page, and only a whole number of seconds it offers', async () => {
+    await begin('a', 'screen:2:0', false, true);
+    const win = controlWindow();
+    for (const seconds of [0, 2.5, 60, '3']) await invoke('recording:counting', owner, 'a', seconds);
+    await invoke('recording:counting', owner, 'b', 3);
+    await invoke('recording:counting', win, 'a', 3);
+    expect(win.calls).toEqual(['protect:true']);
+    expect(win.webContents.send).not.toHaveBeenCalled();
+  });
+  it('refuses a recording whose control comes without its countdown labels', async () => {
+    const { cancel: _cancel, ...older } = LABELS;
+    const reply = await invoke('recording:begin', owner, { id: 'a', sourceId: 'screen:2:0', minimize: false, control: older });
+    expect(reply).toEqual({ kind: 'error', reason: 'capture' });
+  });
   it('never takes focus from the recorded application', async () => {
     await begin('a', 'screen:2:0', false, true);
     expect(controlWindow().options.focusable).toBe(false);
@@ -481,7 +511,7 @@ describe('the floating control', () => {
   it('tells its own page the state, and no other window', async () => {
     await begin('a', 'screen:2:0', false, true);
     const win = controlWindow();
-    expect(await invoke('recordingControl:state', win)).toEqual({ clock: null, labels: LABELS, sourceName: null, layoutTheme: '1080p-standard' });
+    expect(await invoke('recordingControl:state', win)).toEqual({ clock: null, countdown: null, labels: LABELS, sourceName: null, layoutTheme: '1080p-standard' });
     expect(await invoke('recordingControl:state', owner)).toBeNull();
     expect(await mock.handlers.get('recordingControl:state')!({ sender: win.webContents, senderFrame: {} })).toBeNull();
     await invoke('recording:started', owner, 'a');

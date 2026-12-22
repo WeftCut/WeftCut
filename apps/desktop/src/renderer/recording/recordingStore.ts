@@ -1,7 +1,8 @@
 // The one recording the editor runs, and the source prompt that starts it.
-// The prompt closes at Start; the recording then runs beside the editor and
-// is paused and stopped from the status bar or the floating control, and
-// stopped from the menu or the global shortcut.
+// The prompt closes at Start; with a countdown set, the armed capture counts
+// down first, and anything that would stop it cancels it. The recording then
+// runs beside the editor and is paused and stopped from the status bar or the
+// floating control, and stopped from the menu or the global shortcut.
 import { create } from "zustand";
 import { notifyCommandRegistry } from "../commands/registry";
 import { logEmit } from "../ipc";
@@ -9,6 +10,7 @@ import { useAppSettingsStore } from "../settings/appSettingsStore";
 import {
   setRecordingClockPaused,
   startRecordingClock,
+  type RecordingCancelSource,
   type RecordingClock,
   type RecordingStats,
   type RecordingStopSource,
@@ -22,10 +24,12 @@ import {
   type RecordingTarget,
 } from "./recorder";
 
-export type RecordingPhase = "idle" | "choosing" | "starting" | "recording" | "finishing";
+export type RecordingPhase = "idle" | "choosing" | "starting" | "counting" | "recording" | "finishing";
 
 interface RecordingState {
   phase: RecordingPhase;
+  /** Seconds left before the recording starts; set only while counting. */
+  countdown: number | null;
   /** The recorded time, and whether it is paused; null before the first recorded picture. */
   clock: RecordingClock | null;
   /** The recorded display's, window's or camera's name as the prompt listed it; null when the system picked. */
@@ -34,7 +38,7 @@ interface RecordingState {
   stopShortcut: string | null;
 }
 
-const IDLE: RecordingState = { phase: "idle", clock: null, sourceName: null, stopShortcut: null };
+const IDLE: RecordingState = { phase: "idle", countdown: null, clock: null, sourceName: null, stopShortcut: null };
 
 export const useRecordingStore = create<RecordingState>(() => ({
   ...IDLE,
@@ -43,6 +47,8 @@ export const useRecordingStore = create<RecordingState>(() => ({
 let session: RecordingSession | null = null;
 /** What stopped the running recording; null until something did. */
 let stoppedBy: RecordingStopSource | null = null;
+/** The next step of the countdown; null while none runs. */
+let countdownTimer: ReturnType<typeof setTimeout> | null = null;
 const set = useRecordingStore.setState;
 const phase = (): RecordingPhase => useRecordingStore.getState().phase;
 
@@ -52,13 +58,18 @@ useRecordingStore.subscribe((next, previous) => {
 });
 
 /**
- * The one trigger: asks for a source when idle, stops a running recording. Its
- * log row says which it did: the command id alone reads the same for both.
+ * The one trigger: asks for a source when idle, stops a running recording,
+ * cancels a countdown. Its log row says which it did: the command id alone
+ * reads the same for all three.
  */
 export function toggleRecording(): CommandOutcome | void {
   if (phase() === "idle") {
     set({ phase: "choosing" });
     return { message: "Shortcut: record: open the prompt", i18n_key: "log.shortcut_ok" };
+  }
+  if (phase() === "counting") {
+    cancelRecording("command");
+    return { message: "Shortcut: record: cancel the countdown", i18n_key: "log.shortcut_ok" };
   }
   if (phase() !== "recording") return;
   stopRecording("command");
@@ -90,8 +101,12 @@ export function beginRecording({ name, ...choice }: RecordingChoice): void {
   set({ ...IDLE, phase: "starting", sourceName: choice.sourceName });
   stoppedBy = null;
   const target = { ...choice, name: name.trim() === "" ? null : name.trim() };
-  const started = startRecording(target, useAppSettingsStore.getState().settings.recording, {
+  const settings = useAppSettingsStore.getState().settings.recording;
+  const started = startRecording(target, settings, {
     onArmed: (stopShortcut) => set({ stopShortcut }),
+    onReady: () => {
+      if (session === started && phase() === "starting") countDown(started, settings.countdown);
+    },
     onStarted: () => set({ phase: "recording", clock: startRecordingClock(Date.now()) }),
     onPauseRequested: toggleRecordingPause,
     onStopRequested: stopRecording,
@@ -104,9 +119,38 @@ export function beginRecording({ name, ...choice }: RecordingChoice): void {
     .then((outcome) => {
       if (session !== started) return;
       session = null;
+      clearCountdown();
       set(IDLE);
       report(outcome, stoppedBy);
     });
+}
+
+/** Shows `left` seconds, one step a second, then starts the held recording's clock. */
+function countDown(running: RecordingSession, left: number): void {
+  set({ phase: "counting", countdown: left });
+  running.showCountdown(left);
+  countdownTimer = setTimeout(() => {
+    countdownTimer = null;
+    if (left > 1) return countDown(running, left - 1);
+    // Starting until the Worker reports the first recorded moment, as without a countdown.
+    set({ phase: "starting", countdown: null });
+    running.go();
+  }, 1000);
+}
+
+function clearCountdown(): void {
+  if (countdownTimer !== null) clearTimeout(countdownTimer);
+  countdownTimer = null;
+}
+
+/**
+ * Ends a countdown before anything is recorded: the capture closes, no file
+ * is kept and nothing is imported. `by` goes into its log row.
+ */
+export function cancelRecording(by: RecordingCancelSource): void {
+  if (phase() !== "counting") return;
+  discardRecording();
+  emit("info", "log.recording_cancelled", `Recording cancelled before it started (by ${by})`, { cancelled_by: by });
 }
 
 /** Pauses a running recording, resumes a paused one. Paused time is not in the file. */
@@ -118,8 +162,12 @@ export function toggleRecordingPause(): void {
   set({ clock: setRecordingClockPaused(clock, paused, Date.now()) });
 }
 
-/** Ends the recording and adds it to the media pool; `by` goes into the finished recording's log row. */
+/**
+ * Ends the recording and adds it to the media pool; `by` goes into the
+ * finished recording's log row. During the countdown it cancels instead.
+ */
 export function stopRecording(by: RecordingStopSource): void {
+  if (phase() === "counting") return cancelRecording(by);
   if (phase() !== "recording") return;
   stoppedBy = by;
   set({ phase: "finishing" });
@@ -130,6 +178,7 @@ export function stopRecording(by: RecordingStopSource): void {
 export function discardRecording(): void {
   const running = session;
   session = null;
+  clearCountdown();
   running?.cancel();
   if (phase() !== "idle") set(IDLE);
 }

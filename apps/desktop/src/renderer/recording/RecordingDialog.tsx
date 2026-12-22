@@ -31,11 +31,12 @@ import {
   type RecordingSourcesReply,
 } from "../../shared/recording";
 import { useEffectiveBindings } from "../shortcuts/bindings-context";
-import { resolveAccelerator } from "../shortcuts/match";
+import { isEditableTarget, isInTransientWidget, resolveAccelerator } from "../shortcuts/match";
 import { sourceLabel } from "./labels";
 import { SourcePreview } from "./SourcePreview";
 import {
   beginRecording,
+  cancelRecording,
   closeRecordingPrompt,
   discardRecording,
   type RecordingChoice,
@@ -48,6 +49,7 @@ import {
 /// it was started in.
 export function RecordingDialog() {
   const choosing = useRecordingStore((s) => s.phase === "choosing");
+  const counting = useRecordingStore((s) => s.phase === "counting");
   // The editor unmounts when its project closes or is replaced.
   useEffect(() => discardRecording, []);
   useEffect(() => window.api?.on?.("recording:shortcut", value => {
@@ -55,6 +57,18 @@ export function RecordingDialog() {
       useRecordingStore.setState({ stopShortcut: typeof value === "string" ? value : null });
     }
   }), []);
+  // Esc in the editor cancels the countdown, unless a field, menu or dialog
+  // holding focus answers it, or an earlier listener already did.
+  useEffect(() => {
+    if (!counting) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || isEditableTarget(e.target) || isInTransientWidget(e.target)) return;
+      e.preventDefault();
+      cancelRecording("escape");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [counting]);
   if (!choosing) return null;
   return <Choose />;
 }
@@ -389,6 +403,7 @@ function Choose() {
             fps: settings.fps,
             quality: t(`recording.quality_${settings.quality}`),
           })}
+          {settings.countdown > 0 && ` · ${t("recording.summary_countdown", { seconds: settings.countdown })}`}
         </span>
         {stopKey ? (
           <span className="recording-meta-shortcut">

@@ -1094,8 +1094,10 @@
 }
 
 /* The recording light: breathes while recording, solid while starting or
-   saving. Paused, it is a grey pause mark instead: a different shape, not a
-   dimmer light. The floating control draws the same looks. */
+   saving, green while counting down to the start, when nothing is recorded
+   yet. Paused, it is a grey pause mark instead: a different shape, not a
+   dimmer light. The floating control draws the same looks, with the seconds
+   left in the light's place during the countdown. */
 .recording-dot {
   flex: none;
   width: calc(8 * var(--ui-px));
@@ -1106,6 +1108,10 @@
 
 .recording-dot[data-state="recording"] {
   animation: recording-breathe 2s ease-in-out infinite;
+}
+
+.recording-dot[data-state="counting"] {
+  background: var(--success);
 }
 
 .recording-dot[data-state="paused"] {

@@ -25,6 +25,7 @@ import type { PackJobProgress } from "../../shared/projectPack";
 import { workView, type MediaWork, type WorkView } from "./workView";
 import { elapsedLabel } from "../recording/elapsed";
 import {
+  cancelRecording,
   stopRecording,
   toggleRecordingPause,
   useRecordingStore,
@@ -72,7 +73,8 @@ export function WorkPill({ backgroundExport }: {
   // So is a recording, from Start until its file is in the pool.
   const recordingPhase = useRecordingStore((s) => s.phase);
   const recordingPaused = useRecordingStore((s) => s.clock !== null && s.clock.pausedAt !== null);
-  const recording = recordingPhase === "starting" || recordingPhase === "recording" || recordingPhase === "finishing";
+  const recording = recordingPhase !== "idle" && recordingPhase !== "choosing";
+  const counting = recordingPhase === "counting";
   const total = view.count + (backgroundExport ? 1 : 0) + (recording ? 1 : 0);
 
   // The popover goes with the last piece of work (the hook closes it with its
@@ -109,7 +111,7 @@ export function WorkPill({ backgroundExport }: {
         {recording
           ? <span
               className="recording-dot"
-              data-state={recordingPhase !== "recording" ? "idle" : recordingPaused ? "paused" : "recording"}
+              data-state={counting ? "counting" : recordingPhase !== "recording" ? "idle" : recordingPaused ? "paused" : "recording"}
               aria-hidden="true"
             />
           : exportView
@@ -121,6 +123,8 @@ export function WorkPill({ backgroundExport }: {
             : <span className="status-bar-spinner" aria-hidden="true" />}
         {recording ? <RecordingLead phase={recordingPhase} others={total - 1} /> : label}
       </button>
+      {/* Beside the trigger, not only in the popover: the count is short. */}
+      {counting && <CountdownCancel className="work-pill-cancel" />}
       {open && (
         <section id={detailsId} className="status-popover work-pill-details" aria-label={t("status_bar.work.title")}>
           {recording && (
@@ -145,12 +149,15 @@ export function WorkPill({ backgroundExport }: {
   );
 }
 
-/// What a recording is doing, with its recorded time once pictures arrive.
+/// What a recording is doing: the seconds left before it starts, then its
+/// recorded time once pictures arrive.
 function useRecordingStatus(phase: RecordingPhase): string {
   const { t } = useTranslation();
   const clock = useRecordingStore((s) => s.clock);
+  const countdown = useRecordingStore((s) => s.countdown);
   const now = useNow();
   if (phase === "finishing") return t("recording.finishing");
+  if (phase === "counting" && countdown !== null) return t("recording.starting_in", { seconds: countdown });
   if (phase !== "recording" || clock === null) return t("recording.starting");
   const time = elapsedLabel(recordedMs(clock, now));
   return clock.pausedAt === null ? time : t("status_bar.work.recording_paused", { time });
@@ -164,8 +171,18 @@ function RecordingLead({ phase, others }: { phase: RecordingPhase; others: numbe
   return <>{others > 0 ? t("status_bar.work.with_more", { label: status, count: others }) : status}</>;
 }
 
-/// The recording's one row: what it records and for how long, with Pause and
-/// Stop while it records.
+/// Cancels the countdown: nothing has been recorded yet.
+function CountdownCancel({ className }: { className: string }) {
+  const { t } = useTranslation();
+  return (
+    <button type="button" className={className} onClick={() => cancelRecording("work-pill")} aria-label={t("recording.cancel_countdown")}>
+      {t("status_bar.work.recording_cancel")}
+    </button>
+  );
+}
+
+/// The recording's one row: what it records and for how long, with Cancel
+/// during the countdown, then Pause and Stop while it records.
 function RecordingRow({ phase }: { phase: RecordingPhase }) {
   const shortcut = useRecordingStore((s) => s.stopShortcut);
   const { t } = useTranslation();
@@ -178,6 +195,14 @@ function RecordingRow({ phase }: { phase: RecordingPhase }) {
         <span className="work-row-name" title={sourceName ?? undefined}>{sourceName ?? t("status_bar.work.group_recording")}</span>
         <span className="work-row-elapsed">{status}</span>
       </div>
+      {phase === "counting" && (
+        <div className="work-row-detail">
+          <span>{t("status_bar.work.recording_detail")}</span>
+          <span className="work-row-actions">
+            <CountdownCancel className="compute-job-cancel" />
+          </span>
+        </div>
+      )}
       {phase === "recording" && (
         <div className="work-row-detail">
           <span>{shortcut ? t("status_bar.work.recording_detail") : t("recording.stop_unavailable")}</span>

@@ -6,6 +6,7 @@ import type { RecordingSourcesReply } from "../../shared/recording";
 
 const mocks = vi.hoisted(() => ({
   beginRecording: vi.fn(),
+  cancelRecording: vi.fn(),
   closeRecordingPrompt: vi.fn(),
   discardRecording: vi.fn(),
   permissions: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock("./recordingStore", async (importActual) => {
   return {
     ...actual,
     beginRecording: mocks.beginRecording,
+    cancelRecording: mocks.cancelRecording,
     closeRecordingPrompt: mocks.closeRecordingPrompt,
     discardRecording: mocks.discardRecording,
   };
@@ -37,6 +39,11 @@ vi.mock("./recordingStore", async (importActual) => {
 
 import { RecordingDialog } from "./RecordingDialog";
 import { useRecordingStore } from "./recordingStore";
+import { useAppSettingsStore } from "../settings/appSettingsStore";
+
+const setCountdown = (countdown: 0 | 3 | 5) => act(() => useAppSettingsStore.setState((s) => ({
+  settings: { ...s.settings, recording: { ...s.settings.recording, countdown } },
+})));
 
 const devices = [
   { deviceId: "cam-1", kind: "videoinput", label: "FaceTime Camera" },
@@ -47,6 +54,7 @@ const devices = [
 beforeEach(async () => {
   await i18n.changeLanguage("en-US");
   mocks.beginRecording.mockReset();
+  mocks.cancelRecording.mockReset();
   mocks.closeRecordingPrompt.mockReset();
   mocks.discardRecording.mockReset();
   mocks.permissions.mockResolvedValue({ camera: true, microphone: true });
@@ -83,6 +91,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  setCountdown(0);
   act(() => useRecordingStore.setState({ phase: "idle", clock: null, sourceName: null, stopShortcut: null }));
 });
 
@@ -257,5 +266,55 @@ describe("RecordingDialog", () => {
     fireEvent.click(videoSwitch);
     expect(await screen.findByTestId("source-preview")).toBeTruthy();
     expect(screen.getByRole("switch", { name: "Microphone" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("reads the countdown back after the summary only when Settings → Recording has one", async () => {
+    render(<RecordingDialog />);
+    await screen.findByTestId("source-preview");
+    const summary = i18n.t("recording.summary", { size: "Source size", fps: 60, quality: "Medium" });
+    expect(screen.getByText(summary)).toBeTruthy();
+    expect(screen.queryByText(/countdown/)).toBeNull();
+
+    setCountdown(3);
+    expect(screen.getByText(`${summary} · 3 s countdown`)).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "Video" }));
+    expect(screen.getByText(`${i18n.t("recording.summary_audio")} · 3 s countdown`)).toBeTruthy();
+  });
+});
+
+describe("Esc during the countdown", () => {
+  const counting = () => act(() => useRecordingStore.setState({ phase: "counting", countdown: 3 }));
+
+  it("cancels it from the editor", () => {
+    render(<RecordingDialog />);
+    counting();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(mocks.cancelRecording).toHaveBeenCalledWith("escape");
+  });
+
+  it("is left to a field, a menu or a dialog that has focus, or to a listener that already answered it", () => {
+    render(
+      <>
+        <RecordingDialog />
+        <input aria-label="Clip name" />
+        <div role="menu"><button type="button">Item</button></div>
+      </>,
+    );
+    counting();
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Clip name" }), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Item" }), { key: "Escape" });
+    // A status popover answers Escape in the capture phase.
+    const answer = (e: KeyboardEvent) => e.preventDefault();
+    document.addEventListener("keydown", answer, true);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    document.removeEventListener("keydown", answer, true);
+    expect(mocks.cancelRecording).not.toHaveBeenCalled();
+  });
+
+  it("does nothing once the recording runs", () => {
+    render(<RecordingDialog />);
+    act(() => useRecordingStore.setState({ phase: "recording", countdown: null }));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(mocks.cancelRecording).not.toHaveBeenCalled();
   });
 });

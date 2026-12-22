@@ -1464,10 +1464,11 @@ track, each at its own level.
 
 How a recording is made lives in **Settings → Recording**, not in the prompt:
 Size (source size, or scaled down to 1080p or 720p; never up), Frame rate (60
-by default, or 30), Quality (three bitrates scaled to the picture size and rate), whether
+by default, or 30), Quality (three bitrates scaled to the picture size and rate), Countdown
+(Off, 3 s or 5 s; Off by default), whether
 the editor minimizes when a display recording starts, and whether the floating
 stop button shows (Windows and macOS). The prompt reads the current values
-back and its footer links to that pane. A change applies to the next
+back, the countdown only when it is on ("· 3 s countdown"), and its footer links to that pane. A change applies to the next
 recording. The pane shows the requested stop shortcut. Change it under **Settings → Keyboard**.
 
 Start closes the prompt and the recording runs beside the editor, which stays
@@ -1480,6 +1481,19 @@ recording and releases them when the session ends. If registration fails,
 use Stop in the work pill. On Wayland the desktop can decline or remap a
 request after Electron accepts it, so the pill leaves the key unconfirmed.
 
+With a countdown, Start first readies everything that can fail or ask: the
+capture grant, the system's own picker (macOS, Wayland), the display, window,
+camera or microphone, and the encoder for the first picture. A refusal fails
+there, before any count. Then it counts down, and only at zero does the
+recorded time start; pictures and sound from the count are not in the file.
+During the count the work pill reads **Starting in 3** with a green light and
+a **Cancel** button beside it, and its row holds Cancel in place of Pause and
+Stop. Cancel, Esc in the editor (unless a field, menu or dialog holding focus
+takes it), the stop shortcut, the floating bar's Cancel and **Stop
+Recording** all cancel: the capture closes, nothing is written or imported,
+and the status log gets one info row, not an error. Nothing is drawn on the
+recorded screen.
+
 **Pause** stops the recorded time; **Resume** continues it. The paused time is
 not in the file: the frame after a pause follows the one before it at the same
 rate, starts a new group of pictures and shows the screen as it is at Resume.
@@ -1489,7 +1503,8 @@ shortcut.
 
 On Windows and macOS a small floating bar also shows while recording: the
 dot, the recorded time, the recorded display's or window's name as the prompt
-listed it, and Pause and Stop buttons. It stays above other applications,
+listed it, and Pause and Stop buttons. With a countdown it shows from the
+first second: the seconds left, "Starting · " and the source's name, and Cancel. It stays above other applications,
 never takes focus, can be dragged, and starts at the bottom centre of the
 recorded display (of the editor's display for a window recording). It is not
 in the recording: the system is told to leave that window out of every

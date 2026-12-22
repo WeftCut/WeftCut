@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RecordingHooks, RecordingOutcome } from "./recorder";
 
 const mock = vi.hoisted(() => ({
@@ -7,7 +7,10 @@ const mock = vi.hoisted(() => ({
   stop: vi.fn(),
   cancel: vi.fn(),
   setPaused: vi.fn(),
+  go: vi.fn(),
+  showCountdown: vi.fn(),
   start: vi.fn(),
+  settings: { fps: 60, size: "720p", quality: "low", minimize: false, float_control: true, countdown: 0 },
   log: vi.fn(async (_row: { i18n_key: string; level: string }) => {}),
   notify: vi.fn(),
 }));
@@ -15,13 +18,14 @@ vi.mock("./recorder", () => ({ startRecording: mock.start }));
 vi.mock("../ipc", () => ({ logEmit: mock.log }));
 vi.mock("../commands/registry", () => ({ notifyCommandRegistry: mock.notify }));
 vi.mock("../settings/appSettingsStore", () => ({
-  useAppSettingsStore: { getState: () => ({ settings: { recording: { fps: 60, size: "720p", quality: "low", minimize: false, float_control: true } } }) },
+  useAppSettingsStore: { getState: () => ({ settings: { recording: mock.settings } }) },
 }));
 
 import { recordedMs } from "../../shared/recording";
 import {
   toggleRecordingPause,
   beginRecording,
+  cancelRecording,
   closeRecordingPrompt,
   discardRecording,
   recordingLabelKey,
@@ -41,9 +45,13 @@ const settled = async (outcome: RecordingOutcome): Promise<void> => {
 beforeEach(() => {
   discardRecording();
   vi.clearAllMocks();
+  mock.settings.countdown = 0;
   mock.start.mockImplementation((_target: unknown, _settings: unknown, hooks: RecordingHooks) => {
     mock.hooks = hooks;
-    return { stop: mock.stop, cancel: mock.cancel, setPaused: mock.setPaused, outcome: new Promise<RecordingOutcome>((resolve) => { mock.settle = resolve; }) };
+    return {
+      stop: mock.stop, cancel: mock.cancel, setPaused: mock.setPaused, go: mock.go, showCountdown: mock.showCountdown,
+      outcome: new Promise<RecordingOutcome>((resolve) => { mock.settle = resolve; }),
+    };
   });
 });
 
@@ -62,7 +70,7 @@ describe("the recording trigger", () => {
     expect(phase()).toBe("starting");
     expect(mock.start).toHaveBeenCalledWith(
       { sourceId: "screen:1:0", sourceName: null, name: null },
-      { fps: 60, size: "720p", quality: "low", minimize: false, float_control: true },
+      { fps: 60, size: "720p", quality: "low", minimize: false, float_control: true, countdown: 0 },
       expect.anything(),
     );
   });
@@ -215,6 +223,98 @@ describe("a recording's outcome", () => {
     mock.settle({ kind: "cancelled" });
     await Promise.resolve();
     await Promise.resolve();
+    expect(mock.log).not.toHaveBeenCalled();
+  });
+});
+
+describe("the countdown", () => {
+  const picture = { width: 2, height: 2, fps: 60 as const, codec: "avc1", encoder: "software" as const };
+  /** Starts a recording with a `seconds` countdown and arms it: the recorder reports it ready. */
+  const armed = (seconds: 3 | 5) => {
+    mock.settings.countdown = seconds;
+    toggleRecording();
+    beginRecording({ sourceId: "screen:1:0", sourceName: "Monitor 1", name: "" });
+    mock.hooks!.onArmed("CommandOrControl+Alt+R");
+    mock.hooks!.onReady();
+  };
+
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("counts each second after the capture is armed, then starts the recording's clock", () => {
+    armed(3);
+    const seen = [useRecordingStore.getState().countdown];
+    expect(phase()).toBe("counting");
+    for (let i = 0; i < 2; i++) {
+      vi.advanceTimersByTime(1000);
+      seen.push(useRecordingStore.getState().countdown);
+    }
+    expect(seen).toEqual([3, 2, 1]);
+    expect(mock.showCountdown.mock.calls.map(([left]) => left)).toEqual([3, 2, 1]);
+    expect(mock.go).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1000);
+    expect(mock.go).toHaveBeenCalledOnce();
+    expect(phase()).toBe("starting");
+    expect(useRecordingStore.getState().countdown).toBeNull();
+    mock.hooks!.onStarted(picture);
+    expect(phase()).toBe("recording");
+  });
+
+  it("never counts while the capture is still being armed", () => {
+    mock.settings.countdown = 5;
+    toggleRecording();
+    beginRecording({ sourceId: null, sourceName: null, name: "" });
+    vi.advanceTimersByTime(10_000);
+    expect(phase()).toBe("starting");
+    expect(mock.go).not.toHaveBeenCalled();
+  });
+
+  it("is skipped when off: the recording starts without waiting for anything", () => {
+    toggleRecording();
+    beginRecording({ sourceId: "screen:1:0", sourceName: null, name: "" });
+    mock.hooks!.onStarted(picture);
+    expect(phase()).toBe("recording");
+    expect(mock.showCountdown).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the work pill's Cancel", () => cancelRecording("work-pill"), "work-pill"],
+    ["Esc", () => cancelRecording("escape"), "escape"],
+    ["the stop shortcut", () => mock.hooks!.onStopRequested("shortcut"), "shortcut"],
+    ["the floating control", () => mock.hooks!.onStopRequested("control"), "control"],
+    ["the Stop Recording command", () => toggleRecording(), "command"],
+  ])("is cancelled by %s: the capture closes, nothing is kept or imported, and no error is logged", async (_name, cancel, by) => {
+    armed(5);
+    vi.advanceTimersByTime(2000);
+    cancel();
+    expect(mock.cancel).toHaveBeenCalledOnce();
+    expect(mock.stop).not.toHaveBeenCalled();
+    expect(phase()).toBe("idle");
+    // The count does not carry on into a recording.
+    vi.advanceTimersByTime(10_000);
+    expect(mock.go).not.toHaveBeenCalled();
+    mock.settle({ kind: "cancelled" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mock.log.mock.calls.map(([row]) => [row.level, row.i18n_key])).toEqual([["info", "log.recording_cancelled"]]);
+    expect(mock.log.mock.calls[0]![0]).toMatchObject({ details: { cancelled_by: by } });
+  });
+
+  it("stops counting when the capture fails during the count, and reports the failure", async () => {
+    armed(3);
+    mock.settle({ kind: "failed", reason: "no-picture", detail: "", kept: null });
+    await vi.waitFor(() => expect(phase()).toBe("idle"));
+    vi.advanceTimersByTime(10_000);
+    expect(mock.go).not.toHaveBeenCalled();
+    expect(mock.log.mock.calls[0]![0]).toMatchObject({ level: "error", i18n_key: "log.recording_failed_no_picture" });
+  });
+
+  it("is dropped without a log row when its project goes away", () => {
+    armed(3);
+    discardRecording();
+    vi.advanceTimersByTime(10_000);
+    expect(mock.go).not.toHaveBeenCalled();
     expect(mock.log).not.toHaveBeenCalled();
   });
 });

@@ -44,12 +44,21 @@ export interface RecordingSession {
   stop(): void;
   /** Ends the recording and drops it. */
   cancel(): void;
+  /** Starts a held recording's clock: what is captured from now on is recorded. */
+  go(): void;
+  /** Shows `seconds` left on the floating control while a held recording counts down. */
+  showCountdown(seconds: number): void;
   outcome: Promise<RecordingOutcome>;
 }
 
 export interface RecordingHooks {
   /** Main holds the capture grant; `stopShortcut` stops from any application, null when the system refused it. */
   onArmed(stopShortcut: string | null): void;
+  /**
+   * With a countdown in the settings: the capture, any system picker and the
+   * encoder are past, and nothing is recorded until `go`.
+   */
+  onReady(): void;
   /** The first picture is in the file, or a recording without picture began; null stats: no picture. */
   onStarted(stats: Pick<RecordingStats, "width" | "height" | "fps" | "codec" | "encoder"> | null): void;
   /** The floating control asked to pause or resume. */
@@ -111,6 +120,7 @@ export function startRecording(
       control: settings.float_control
         ? {
             stop: i18n.t("recording.stop"), pause: i18n.t("recording.pause"), resume: i18n.t("recording.resume"),
+            cancel: i18n.t("recording.cancel"), starting: i18n.t("recording.control_starting"),
             source: sourceName?.slice(0, 100) ?? null,
           }
         : null,
@@ -180,7 +190,9 @@ export function startRecording(
     let writeError: unknown = null;
     worker.onmessage = (e: MessageEvent<RecorderEvent>) => {
       const event = e.data;
-      if (event.type === "started") {
+      if (event.type === "ready") {
+        hooks.onReady();
+      } else if (event.type === "started") {
         void api.started(id);
         hooks.onStarted(event.stats);
       } else if (event.type === "chunk") {
@@ -196,7 +208,7 @@ export function startRecording(
     worker.onerror = (e) => end({ type: "crashed", detail: e.message });
     let result: End;
     try {
-      send({ type: "start", pictures, audio, channels, settings: { fps: settings.fps, quality: settings.quality } },
+      send({ type: "start", pictures, audio, channels, settings: { fps: settings.fps, quality: settings.quality }, hold: settings.countdown > 0 },
         pictures ? [pictures, ...audio] : audio);
       result = await ended;
     } catch (error) {
@@ -214,7 +226,7 @@ export function startRecording(
     }
     if (result.type === "refused") {
       await api.cancel(id);
-      return failed(result.reason, result.detail);
+      return failed(lostAudio ? "audio" : result.reason, result.detail);
     }
     // Whatever reached the disk is kept, including after a failure part-way.
     const finished = await api.finish(id);
@@ -243,6 +255,10 @@ export function startRecording(
       void api.paused(id, paused);
     },
     stop,
+    go: () => send({ type: "go" }),
+    showCountdown: (seconds) => {
+      if (worker) void api.counting(id, seconds);
+    },
     cancel: () => {
       cancelled = true;
       end({ type: "cancelled" });

@@ -3362,6 +3362,7 @@ const enUS = {
       recording_pause: "Pause",
       recording_resume: "Resume",
       recording_stop: "Stop",
+      recording_cancel: "Cancel",
       many: "{{count}} in progress",
       waiting: "{{count}} waiting",
       transcribing: "Transcribing",
@@ -3575,6 +3576,7 @@ const enUS = {
     recording_failed_file: "Recording failed: the file could not be written",
     recording_failed_kept: "Recording could not be saved into the project. What was recorded is kept at {{kept}}",
     recording_failed_import: "Recording saved at {{kept}}, but it could not be added to the media pool",
+    recording_cancelled: "Recording cancelled before it started",
     mark_pauses_started: "Marking pauses in “{{clip}}”",
     // The COUNT is the whole point of the row: the marks land in the ruler's
     // lower half, which the user may not have been looking at.
@@ -3836,6 +3838,8 @@ const enUS = {
     // The settings the recording will use, read back beside the Start button.
     summary: "{{size}} · {{fps}} fps · {{quality}} quality",
     summary_audio: "MP3 · mono · 128 kbps",
+    // Follows the summary, after " · ", only when Settings → Recording has a countdown.
+    summary_countdown: "{{seconds}} s countdown",
     open_settings: "Recording Settings…",
     // "Requested": the key is registered only when the recording starts, and another app may hold it.
     stop_shortcut_label: "Requested stop shortcut",
@@ -3846,6 +3850,11 @@ const enUS = {
     resume: "Resume recording",
     starting: "Starting recording…",
     finishing: "Saving recording…",
+    // The countdown between Start and the first recorded moment.
+    starting_in: "Starting in {{seconds}}",
+    cancel_countdown: "Cancel recording",
+    // The floating control's lead during the countdown: "Starting · Monitor 1".
+    control_starting: "Starting",
     settings_heading: "Recording",
     size: "Size",
     size_hint: "A source smaller than this keeps its own size.",
@@ -3859,6 +3868,10 @@ const enUS = {
     quality_low: "Low",
     quality_medium: "Medium",
     quality_high: "High",
+    countdown: "Countdown",
+    countdown_off: "Off",
+    countdown_seconds: "{{seconds}} s",
+    countdown_hint: "Counts down after Start, before anything is recorded. Esc or Cancel during the count records nothing.",
     minimize: "Minimize WeftCut when a display recording starts",
     minimize_hint: "Stopping with the shortcut brings the window back.",
     float_control: "Show a floating stop button while recording",

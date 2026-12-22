@@ -271,6 +271,47 @@ test('Video off records the microphone alone as an MP3, without the pause', asyn
   }
 })
 
+test('Esc during the countdown cancels the recording: nothing is written or imported', async () => {
+  test.skip(process.platform === 'darwin', 'macOS prompts require an interactive grant')
+  const { app, page } = await launchApp({ fakeMedia: { audioFile: writeWav([micBursts()]) } })
+  try {
+    const parentFolder = tmpDir('weftcut-recording-countdown-')
+    await newProject(page, { parentFolder, name: 'countdown', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
+    const logsBefore = new Set((await invokeCmd<any[]>(page, 'log_list')).map(e => e.id as string))
+    await invokeCmd(page, 'app_settings_set', { patch: { recording: { countdown: 5 } } })
+    await page.getByRole('menuitem', { name: 'File', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Record…', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Record' })
+    // Video off: the fake microphone is the whole capture, so nothing but the countdown waits.
+    await dialog.getByRole('switch', { name: enUS.recording.video, exact: true }).click()
+    const denied = dialog.getByText(enUS.recording.mic_denied)
+    const meter = dialog.getByRole('meter', { name: 'Microphone level' })
+    await expect(meter.or(denied)).toBeVisible({ timeout: 15_000 })
+    test.skip(await denied.isVisible(), 'microphone access is denied in the system settings')
+    await expect(dialog.locator('.recording-meta-bar')).toContainText(enUS.recording.summary_countdown.replace('{{seconds}}', '5'))
+    await dialog.getByRole('button', { name: 'Start Recording' }).click()
+    await expect(dialog).toBeHidden()
+
+    // Armed and counting: the light is green, and Esc in the editor cancels.
+    const pill = page.getByTestId('status-bar-work')
+    await expect(pill.locator('.recording-dot')).toHaveAttribute('data-state', 'counting', { timeout: 20_000 })
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.recording-dot')).toBeHidden()
+
+    const rows = async () => (await invokeCmd<any[]>(page, 'log_list'))
+      .filter(e => !logsBefore.has(e.id) && String(e.i18n_key ?? '').startsWith('log.recording_'))
+      .map(e => ({ level: e.level, i18n_key: e.i18n_key, cancelled_by: e.i18n_args?.cancelled_by }))
+    await expect.poll(rows, { message: 'one info row names the cancel, and no failure is logged' })
+      .toEqual([{ level: 'info', i18n_key: 'log.recording_cancelled', cancelled_by: 'escape' }])
+    const mediaDir = path.join(parentFolder, 'countdown', 'Media')
+    expect(existsSync(mediaDir) ? readdirSync(mediaDir) : [], 'no file reached the project').toEqual([])
+    await expect(page.locator('.media-item')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
 // Chromium's fake devices replace every audio input, the system loopback
 // included, so this test records real ones: on Linux a private PulseAudio
 // server's, on Windows the default output and no microphone (CI has none).

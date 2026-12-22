@@ -18,13 +18,19 @@ export type RecorderRequest =
       pictures: ReadableStream<VideoFrame> | null;
       /** One stream per sound input, summed in the Worker into `channels`; empty records no sound. */
       audio: ReadableStream<AudioData>[];
-      channels: 1 | 2; settings: Pick<RecordingSettings, "fps" | "quality"> }
+      channels: 1 | 2; settings: Pick<RecordingSettings, "fps" | "quality">;
+      /** True: once the capture and the encoder are open, post `ready` and start the slot clock only at `go`. */
+      hold: boolean }
+  /** Ends the hold: the slot clock starts now. */
+  | { type: "go" }
   | { type: "chunk-ack"; audio: boolean }
   /** Stops or restarts the slot clock; the capture keeps running either way. */
   | { type: "pause"; paused: boolean }
   | { type: "stop" };
 
 export type RecorderEvent =
+  /** Held: the capture is open, and a first picture has fixed the frame size and the encoder; nothing is recorded until `go`. */
+  | { type: "ready" }
   /** The first picture is encoded, or the clock of a recording without picture started; the recording runs. */
   | { type: "started"; stats: Pick<RecordingStats, "width" | "height" | "fps" | "codec" | "encoder"> | null }
   /** The next slice of the file; answered with `chunk-ack` once written. */
