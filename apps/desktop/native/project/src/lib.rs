@@ -140,6 +140,7 @@ fn identities(compositions: Record<'_>) -> Result<()> {
 }
 
 struct Builder<'a> {
+    explicit_paths: bool,
     project: Record<'a>,
     media: BTreeMap<String, MediaSource>,
     pending: Vec<&'a str>,
@@ -167,7 +168,8 @@ impl<'a> Builder<'a> {
                         return Err(refused("incompatible media kind"));
                     }
                 } else {
-                    self.media.insert(key.into(), media::source(item, video)?);
+                    self.media
+                        .insert(key.into(), media::source(item, video, self.explicit_paths)?);
                 }
                 if video {
                     LayerInput::VideoClip {
@@ -274,7 +276,24 @@ impl<'a> Builder<'a> {
 /// means the source is unavailable. Only an admitted renderer opens media.
 pub fn describe(
     project: &Value,
+    resolve: impl FnMut(&str) -> std::result::Result<PathBuf, String>,
+) -> Result<SceneDescription> {
+    build_scene(project, resolve, false)
+}
+
+/// Like [describe], requiring an explicit decode_path on each used video.
+/// A missing selection is [Error::Invalid] before any path is resolved.
+pub fn describe_with_explicit_paths(
+    project: &Value,
+    resolve: impl FnMut(&str) -> std::result::Result<PathBuf, String>,
+) -> Result<SceneDescription> {
+    build_scene(project, resolve, true)
+}
+
+fn build_scene(
+    project: &Value,
     mut resolve: impl FnMut(&str) -> std::result::Result<PathBuf, String>,
+    explicit_paths: bool,
 ) -> Result<SceneDescription> {
     let project = record(project)?;
     if integer(project.field("schema_version")?)? != 8 {
@@ -284,6 +303,7 @@ pub fn describe(
     let entries = project.object("compositions")?;
     identities(entries)?;
     let mut builder = Builder {
+        explicit_paths,
         project,
         media: BTreeMap::new(),
         pending: vec![root],

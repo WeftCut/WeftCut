@@ -34,6 +34,7 @@ fn action(call: Call, fault: Option<Fault>) -> Action {
 
 #[derive(Default)]
 struct Offers {
+    schedule: Vec<(String, u32)>,
     proposed: Vec<(u32, CreditId)>,
     accept: Option<Vec<CreditId>>,
     delay: bool,
@@ -72,6 +73,11 @@ impl Offers {
 impl Governor for Offers {
     type Binding = MemoryBinding;
     fn plan(&mut self, p: &Plan, r: Reply<Grant<MemoryBinding>>) -> Result<(), HostError> {
+        self.schedule = p
+            .clips
+            .iter()
+            .map(|c| (c.layer.to_string(), c.slot))
+            .collect();
         let n = u32::try_from(p.slots.len()).unwrap();
         let mut answer = Cell::default();
         MemoryGovernor::new(u64::MAX, u32::MAX)

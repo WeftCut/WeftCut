@@ -1270,3 +1270,27 @@ fn bye_follows_every_owed_receipt() {
     deliver(&mut c, receipt);
     deliver(&mut c, bye);
 }
+
+#[test]
+fn the_host_and_ready_use_the_same_binding_check() {
+    let ack = negotiate(&offer(), &offer()).unwrap();
+    let quote = planned();
+    let mut empty = grant();
+    empty.fixed_reservation = U(0);
+    let mut short = grant();
+    if let Outputs::Bytes {
+        bytes_per_output, ..
+    } = &mut short.outputs
+    {
+        *bytes_per_output = U(7);
+    }
+    for (g, expected) in [(grant(), Some(1)), (empty, None), (short, None)] {
+        assert_eq!(g.binding_count(&quote.binding_quote(), &ack), expected);
+        let mut c = awaiting();
+        deliver(&mut c, g);
+        assert_eq!(
+            accept(&mut c, ready()) == Outcome::Deliver,
+            expected.is_some()
+        );
+    }
+}

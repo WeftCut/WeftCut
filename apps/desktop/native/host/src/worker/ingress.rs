@@ -1,0 +1,140 @@
+//! Addressed operations on the sole reader thread.
+
+use super::*;
+use transport::Incoming;
+use w::Message as M;
+
+impl Desk {
+    pub(super) fn handle(&self, event: Incoming) {
+        let Incoming::Message(r) = event else { return };
+        let arrival = self.clock.now_us();
+        #[cfg(test)]
+        let kind = r.message.kind();
+        #[cfg(test)]
+        (self.probe)(Point::Before(kind));
+        if let Err(v) = self.dispatch(r.message, arrival) {
+            self.stop(Ending::Protocol(v))
+        }
+        #[cfg(test)]
+        (self.probe)(Point::After(kind));
+    }
+
+    fn dispatch(&self, m: M, arrival: u64) -> Result<(), w::Violation> {
+        match m {
+            M::Hello(h) => {
+                let ack = w::negotiate(&h, &self.config.offer())?;
+                self.lock().agreement = Some(ack.clone());
+                let _ = self.send(ack);
+            }
+            M::Stage(s) => {
+                let mut b = self.lock();
+                b.adapting = Some((s.command, false));
+                b.packet = Some(s);
+                self.changed.notify_all();
+            }
+            M::Grant(g) => {
+                let mut b = self.lock();
+                if let Some(Question::Plan(p, reply)) = b.questions.remove(&g.request) {
+                    let ack = b.agreement.as_ref().ok_or(w::Violation::Handshake)?;
+                    let grant = convert::permission(&g, &p, ack)?;
+                    let info = GrantInfo {
+                        fixed: g.fixed_reservation,
+                        plan: g.plan,
+                        count: grant.outputs.count,
+                        threads: g.decoder_threads,
+                    };
+                    #[cfg(test)]
+                    (self.probe)(Point::Answering(w::Kind::Grant));
+                    if reply.answer(grant).is_ok() {
+                        let candidate = b.candidate.as_mut().ok_or(w::Violation::Graph)?;
+                        candidate.grant = Some(info);
+                    }
+                }
+            }
+            M::DenyPlan(d) => {
+                if let Some(Question::Plan(_, reply)) = self.lock().questions.remove(&d.request) {
+                    let _ = reply.deny(convert::denial(&d.reason));
+                }
+            }
+            M::CapacityAnswer(a) => {
+                if let Some(Question::Capacity(reply)) = self.lock().questions.remove(&a.request) {
+                    match a.decision {
+                        w::Decision::Granted(ids) => {
+                            #[cfg(test)]
+                            (self.probe)(Point::Answering(w::Kind::CapacityAnswer));
+                            let _ = reply.answer(e::CapacityDecision {
+                                credits: convert::credits(&ids)?,
+                            });
+                        }
+                        w::Decision::Denied(d) => {
+                            let _ = reply.deny(convert::denial(&d.reason));
+                        }
+                    }
+                }
+            }
+            M::Observe(o) => {
+                if let Some(a) = self.lock().attempts().find(|a| a.scope == o.scope) {
+                    let (sample, echo) = convert::observation(&o, arrival);
+                    if a.handle.observations.observe(sample).is_ok() {
+                        a.latest = Some(echo)
+                    }
+                }
+            }
+            M::Release(r) => {
+                // Conversation matched every field. Tickets are unique across generations.
+                if let Some(release) = self.lock().leases.remove(&r.ticket) {
+                    release.release()
+                }
+            }
+            M::Park(p) => {
+                let mut b = self.lock();
+                if let w::ParkTarget::StageCommand(command) = p.target {
+                    if let Some((id, park)) = &mut b.adapting {
+                        if *id == command {
+                            *park = true;
+                            return Ok(());
+                        }
+                    }
+                }
+                for a in b.attempts() {
+                    if match p.target {
+                        w::ParkTarget::Scope(s) => a.scope == s,
+                        w::ParkTarget::StageCommand(id) => a.command == id,
+                    } {
+                        a.stopping = true;
+                        let _ = a.handle.control.park();
+                    }
+                }
+            }
+            M::Fault(f) => {
+                let mut b = self.lock();
+                let fault = e::HostFault(f.message);
+                for a in b
+                    .attempts()
+                    .filter(|a| f.scope.is_none_or(|s| a.scope == s))
+                {
+                    a.origin.get_or_insert_with(|| f.origin.clone());
+                    a.stopping = true;
+                    if f.scope.is_some() {
+                        a.handle.control.fault(fault.clone())
+                    }
+                }
+                if f.scope.is_none() {
+                    self.control.fault(fault)
+                }
+            }
+            M::Shutdown(s) => {
+                let mut b = self.lock();
+                b.shutdown = Some(*s);
+                self.deadline(&mut b);
+                for a in b.attempts() {
+                    a.stopping = true
+                }
+                self.control.shutdown();
+            }
+            M::ProtocolError(_) => {}
+            _ => return Err(w::Violation::Direction),
+        }
+        Ok(())
+    }
+}

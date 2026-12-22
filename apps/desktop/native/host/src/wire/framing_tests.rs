@@ -47,8 +47,9 @@ impl Write for Short<Vec<u8>> {
 }
 
 fn frame() -> Vec<u8> {
-    let mut writer = Short(Vec::new());
+    let mut writer = Vec::new();
     let data = serde_json::to_vec(&header()).unwrap();
+    let mut prefix = [0; Prefix::LEN];
     Prefix::checked(
         Version::V1,
         Kind::Picture,
@@ -58,9 +59,12 @@ fn frame() -> Vec<u8> {
         Some(BYTES.len() as u64),
     )
     .unwrap()
-    .write(&mut writer, &data, BYTES)
+    .encode(&mut prefix)
     .unwrap();
-    writer.0
+    writer.write_all(&prefix).unwrap();
+    writer.write_all(&data).unwrap();
+    writer.write_all(BYTES).unwrap();
+    writer
 }
 
 #[test]
@@ -216,4 +220,18 @@ fn serials_are_contiguous_and_do_not_wrap() {
         assert_eq!(serial.accept(U(wrong)), Err(Violation::Serial));
     }
     assert_eq!(Serial(u64::MAX).accept(U(0)), Err(Violation::Serial));
+}
+
+#[test]
+fn both_header_and_picture_resume_short_writes() {
+    let record = tests::record(tests::picture(), 1);
+    let mut writer = Short(vec![]);
+    record
+        .write(
+            &mut writer,
+            tests::LIMITS,
+            Some(record.payload.len() as u64),
+        )
+        .unwrap();
+    assert_eq!(writer.0, tests::bytes(&record));
 }

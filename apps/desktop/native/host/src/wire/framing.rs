@@ -84,6 +84,7 @@ pub(super) struct Prefix {
 }
 
 impl Prefix {
+    pub const LEN: usize = 24;
     pub fn checked(
         version: Version,
         kind: Kind,
@@ -125,7 +126,7 @@ impl Prefix {
         limits: Limits,
         admitted: Option<u64>,
     ) -> Result<Option<Self>, ReadError> {
-        let mut bytes = [0; 24];
+        let mut bytes = [0; Self::LEN];
         if !fill(r, &mut bytes)? {
             return Ok(None);
         }
@@ -167,7 +168,7 @@ impl Prefix {
         Ok(bytes)
     }
 
-    pub fn write(&self, w: &mut impl Write, header: &[u8], payload: &[u8]) -> io::Result<()> {
+    pub fn encode(&self, mut w: &mut [u8]) -> io::Result<()> {
         let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
         let h = u32::try_from(self.header_len).map_err(|_| invalid())?;
         let p = u64::try_from(self.payload_len).map_err(|_| invalid())?;
@@ -177,8 +178,6 @@ impl Prefix {
         w.write_all(&self.kind.code().to_le_bytes())?;
         w.write_all(&[0, 0])?;
         w.write_all(&h.to_le_bytes())?;
-        w.write_all(&p.to_le_bytes())?;
-        w.write_all(header)?;
-        w.write_all(payload)
+        w.write_all(&p.to_le_bytes())
     }
 }

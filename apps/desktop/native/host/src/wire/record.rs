@@ -38,7 +38,6 @@ pub enum WriteError {
 }
 
 pub(crate) struct Header {
-    prefix: Prefix,
     bytes: Vec<u8>,
 }
 
@@ -59,15 +58,20 @@ impl Body {
                 .map_err(|_| Violation::Json)?;
         }
         bytes.push(b'}');
+        let header_len = bytes
+            .len()
+            .checked_sub(Prefix::LEN)
+            .ok_or(Violation::Limit)?;
         let prefix = Prefix::checked(
             r.version,
             r.message.kind(),
-            bytes.len(),
+            header_len,
             r.payload.len(),
             limits,
             admitted,
         )?;
-        Ok(Header { prefix, bytes })
+        prefix.encode(&mut bytes).map_err(|_| Violation::Limit)?;
+        Ok(Header { bytes })
     }
 }
 
@@ -76,11 +80,14 @@ impl Header {
     // Only the common decimal fields depend on intervening transitions.
     pub(crate) fn prepare(message: &Message) -> Result<Body, Violation> {
         let value = message.encode()?;
-        let mut bytes = serde_json::to_vec(&value).map_err(|_| Violation::Json)?;
-        if matches!(message, Message::Stage(_)) && json::parse(&bytes)? != value {
+        let mut bytes = vec![0; Prefix::LEN];
+        serde_json::to_writer(&mut bytes, &value).map_err(|_| Violation::Json)?;
+        if matches!(message, Message::Stage(_))
+            && json::parse(bytes.get(Prefix::LEN..).ok_or(Violation::Limit)?)? != value
+        {
             return Err(Violation::Json);
         }
-        if bytes.pop() != Some(b'}') || bytes.len() == 1 {
+        if bytes.pop() != Some(b'}') || bytes.len() == Prefix::LEN + 1 {
             return Err(Violation::Json);
         }
         let digits = u64::MAX.ilog10() + 1;
@@ -92,7 +99,8 @@ impl Header {
     }
 
     pub(crate) fn write(&self, w: &mut impl Write, payload: &[u8]) -> io::Result<()> {
-        self.prefix.write(w, &self.bytes, payload)
+        w.write_all(&self.bytes)?;
+        w.write_all(payload)
     }
 }
 

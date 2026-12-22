@@ -12,6 +12,8 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 weftcut-engine = { path = "../engine" }
 weftcut-color = { path = "../color" }
 weftcut-media = { path = "../media" }
+weftcut-playback = { path = "../playback" }
+weftcut-project = { path = "../project" }
 weftcut-video = { path = "../video", features = ["wgpu"] }
 
 [dev-dependencies]
@@ -19,4 +21,3 @@ weftcut-media = { path = "../media", features = ["test-support"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 weftcut-d3d = { path = "../d3d", features = ["test-support"] }
-weftcut-playback = { path = "../playback" }

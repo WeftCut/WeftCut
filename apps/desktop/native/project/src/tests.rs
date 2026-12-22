@@ -826,3 +826,28 @@ fn another_schema_and_an_unknown_transition_kind_are_refusals() {
         check(&p, outcome, &format!("transition {kind}"));
     }
 }
+
+#[test]
+fn explicit_decode_paths_apply_only_to_used_video() {
+    let mut packet = project();
+    let item = &mut packet["media_pool"]["bars"];
+    item.as_object_mut().unwrap().remove("decode_path");
+    assert!(matches!(
+        crate::describe_with_explicit_paths(&packet, |_| panic!("resolved before validation")),
+        Err(Error::Invalid(s)) if s.contains("decode_path")
+    ));
+    packet["media_pool"]["unused"] = packet["media_pool"]["bars"].clone();
+    packet["media_pool"]["bars"]["decode_path"] = json!({"lane":"sw"});
+    let scene = crate::describe_with_explicit_paths(&packet, |id| {
+        assert_eq!(id, "bars");
+        Ok("video.mp4".into())
+    })
+    .unwrap();
+    assert_eq!(scene.media.len(), 1);
+    let mut still = image_project();
+    still["media_pool"]["bars"]
+        .as_object_mut()
+        .unwrap()
+        .remove("decode_path");
+    crate::describe_with_explicit_paths(&still, |_| Ok("still.png".into())).unwrap();
+}

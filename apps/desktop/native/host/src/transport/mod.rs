@@ -236,6 +236,18 @@ pub fn connect(
     conversation: Conversation,
     allowance: Allowance,
 ) -> io::Result<(Reader, Writer)> {
+    connect_notifying(output, local, conversation, allowance, |_| {})
+}
+
+// A worker idle on a plan reply may never send again after the write
+// fails. Notify it without requiring another enqueue or a call to finish.
+pub(crate) fn connect_notifying(
+    output: impl Write + Send + 'static,
+    local: Endpoint,
+    conversation: Conversation,
+    allowance: Allowance,
+    notify: impl FnOnce(Finish) + Send + 'static,
+) -> io::Result<(Reader, Writer)> {
     let capacity = allowance
         .lifecycle
         .checked_add(allowance.progress)
@@ -270,6 +282,7 @@ pub fn connect(
                 state.queue.tx = None;
             }
         }
+        notify(result);
         let _ = end.send(result);
     })?;
     Ok((

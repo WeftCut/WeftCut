@@ -921,3 +921,25 @@ fn adapter_retirement_settles_pending_park_before_next_stage() {
         }
     });
 }
+
+#[test]
+fn output_failure_interrupts_an_idle_owner_before_finish() {
+    let (input, output) = io::pipe().unwrap();
+    drop(input);
+    let (send, receive) = mpsc::channel();
+    let (_, mut writer) =
+        connect_notifying(output, Endpoint::Worker, serving(), SPACE, move |result| {
+            send.send(result).unwrap()
+        })
+        .unwrap();
+    writer.send(progress(1).into(), vec![]).unwrap();
+    let result = receive
+        .recv_timeout(WATCH)
+        .expect("no failure notification");
+    assert!(matches!(result, Finish::Failed(_)));
+    assert_eq!(writer.send(ended().into(), vec![]), Err(SendError::Closed));
+    assert!(matches!(
+        writer.finish(Instant::now() + WATCH),
+        Finish::Failed(_)
+    ));
+}

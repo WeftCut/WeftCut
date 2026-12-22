@@ -150,6 +150,18 @@ pub struct RetainedCredit {
     /// Host reservation.
     pub credit: CreditId,
 }
+/// One scheduled video placement of the quoted scene.
+#[derive(Clone, Debug)]
+pub struct ClipQuote {
+    /// Authored layer identity in its composition.
+    pub layer: Arc<str>,
+    /// Input shared by placements of the same video.
+    pub source: Arc<weftcut_video::Source>,
+    /// Half-open root microsecond interval.
+    pub interval: std::ops::Range<i64>,
+    /// Decoder slot after alignment with the serving scene, as [Selection::slot] reports it.
+    pub slot: u32,
+}
 /// Checked texture and decode-ahead storage quote. Add host storage and any optional spare separately.
 #[derive(Debug)]
 pub struct Plan {
@@ -158,6 +170,10 @@ pub struct Plan {
     pub id: PlanId,
     /// Canvas dimensions.
     pub size: (u32, u32),
+    /// Root frame grid: rate and duration.
+    pub grid: playback::Grid,
+    /// Every video placement, indexed by [Selection::clip_index].
+    pub clips: Vec<ClipQuote>,
     /// Delivery format.
     pub output: OutputFormat,
     /// All scheduled decoder slots.
@@ -333,7 +349,17 @@ pub(crate) fn quote(
     inputs
         .try_reserve_exact(snapshot.clips().len())
         .map_err(|_| StageError::Allocation)?;
+    let mut clips = Vec::new();
+    clips
+        .try_reserve_exact(snapshot.clips().len())
+        .map_err(|_| StageError::Allocation)?;
     for clip in snapshot.clips() {
+        clips.push(ClipQuote {
+            layer: clip.id.clone(),
+            source: clip.source.clone(),
+            interval: clip.interval.clone(),
+            slot: u32::try_from(clip.slot).map_err(|_| StageError::Overflow)?,
+        });
         let source = &clip.source;
         let req = f
             .supports(source, stage.transport)
@@ -368,6 +394,8 @@ pub(crate) fn quote(
         inputs: Arc::new(inputs),
         id,
         size,
+        grid: snapshot.grid(),
+        clips,
         output,
         slots,
         retained: Vec::new(),

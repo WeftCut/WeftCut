@@ -62,14 +62,16 @@ fn color(meta: Record<'_>, original: (u32, u32)) -> Result<SourceColor> {
     })
 }
 
-pub(super) fn source(item: Record<'_>, video: bool) -> Result<MediaSource> {
+pub(super) fn source(item: Record<'_>, video: bool, explicit_paths: bool) -> Result<MediaSource> {
     let kind = item.text("kind")?;
     if (video && kind != "Video") || (!video && kind != "Image") {
         return Err(refused("incompatible media kind"));
     }
-    let decode_path = item
-        .optional("decode_path", decode_path)?
-        .unwrap_or(DecodePath::Software);
+    let decode_path = match item.optional("decode_path", decode_path)? {
+        Some(path) => path,
+        None if video && explicit_paths => return Err(invalid("missing video decode_path")),
+        None => DecodePath::Software,
+    };
     let version = item.nullable("version", text)?.map(str::to_owned);
     let extent = item.optional("preview_extent", |v| record(v)?.size())?;
     let animated = item.optional("animated", boolean)?;

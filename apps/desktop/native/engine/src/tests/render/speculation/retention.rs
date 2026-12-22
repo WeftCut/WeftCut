@@ -941,3 +941,22 @@ fn park_and_abandonment_release_stills_before_the_next_stage() {
         assert_eq!((d.stills_decoded, d.stills_reused), (1, 0));
     }
 }
+
+#[test]
+fn quoted_slots_follow_the_selection_indices_after_paint_order_changes() {
+    let mut p = Playback::new(layers(&[60, 90]), vec![]);
+    let first = p.picture(1);
+    let mut scene = description(nv12(), &[(60, 0, CUT), (90, 0, CUT)]);
+    scene.compositions.get_mut("root").unwrap().tracks.reverse();
+    p.replace(candidate(scene, OutputFormat::Rgba8), 0);
+    let next = p.picture(1);
+    assert_eq!(p.g.schedule.len(), 2);
+    assert_eq!(next.selections.len(), 2);
+    for (i, selection) in next.selections.iter().enumerate() {
+        let (id, slot) = &p.g.schedule[selection.clip_index as usize];
+        assert_eq!(id, &format!("layer-{}", 1 - i));
+        assert_eq!(*slot, selection.slot);
+        assert_eq!(selection.slot, first.selections[1 - i].slot);
+    }
+    p.park();
+}

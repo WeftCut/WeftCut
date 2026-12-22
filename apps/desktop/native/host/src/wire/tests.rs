@@ -536,13 +536,39 @@ fn stage_input_keeps_the_applications_binary64_value() {
     object["serial"] = "1".into();
     object["seen"] = "0".into();
     let header = serde_json::to_vec(&object).unwrap();
-    let mut frame = vec![];
+    let mut frame = vec![0; Prefix::LEN];
     Prefix::checked(Version::V1, Kind::Stage, header.len(), 0, LIMITS, None)
         .unwrap()
-        .write(&mut frame, &header, &[])
+        .encode(&mut frame)
         .unwrap();
+    frame.extend_from_slice(&header);
     assert_eq!(
         Record::read(&mut frame.as_slice(), &mut vec![], LIMITS, None).unwrap(),
         Some(record(s, 1))
     );
+}
+
+#[test]
+fn each_record_writes_one_header_then_the_original_payload() {
+    #[derive(Default)]
+    struct Writes(Vec<(usize, usize)>);
+    impl std::io::Write for Writes {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.push((bytes.as_ptr().addr(), bytes.len()));
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    for r in [record(offer(), 0), record(picture(), 1)] {
+        let size = (!r.payload.is_empty()).then_some(r.payload.len() as u64);
+        let mut writer = Writes::default();
+        r.write(&mut writer, LIMITS, size).unwrap();
+        assert_eq!(writer.0.len(), 1 + usize::from(size.is_some()));
+        assert_eq!(writer.0[0].1, bytes(&r).len() - r.payload.len());
+        if size.is_some() {
+            assert_eq!(writer.0[1], (r.payload.as_ptr().addr(), r.payload.len()));
+        }
+    }
 }

@@ -139,6 +139,7 @@ impl Endpoint {
 }
 
 mod conversation;
+pub(crate) use conversation::BindingQuote;
 pub use conversation::{Conversation, Outcome, Stale};
 #[cfg(test)]
 pub(crate) mod conversation_tests;

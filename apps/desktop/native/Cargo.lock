@@ -3195,6 +3195,7 @@ dependencies = [
  "weftcut-engine",
  "weftcut-media",
  "weftcut-playback",
+ "weftcut-project",
  "weftcut-video",
 ]
 

@@ -85,11 +85,33 @@ fn distinct(ids: &[U]) -> bool {
     ids.iter().all(|id| id.0 != 0 && seen.insert(id))
 }
 
+// A pending Reply needs these checks but need not keep the clip dictionary.
+pub(crate) struct BindingQuote {
+    slots: usize,
+    preparation_possible: bool,
+    width: u32,
+    height: u32,
+    output: Format,
+    pub(crate) output_bytes: U,
+}
+impl Planned {
+    pub(crate) fn binding_quote(&self) -> BindingQuote {
+        BindingQuote {
+            slots: self.slots.len(),
+            preparation_possible: self.preparation_possible,
+            width: self.width,
+            height: self.height,
+            output: self.output.clone(),
+            output_bytes: self.output_bytes,
+        }
+    }
+}
+
 impl Binding {
     // A malformed grant still goes to the host for an Invalid response.
     // Only a consistent quote and grant can authorize Ready.
-    fn check(p: &Planned, g: &Grant, ack: &HelloAck) -> Option<Self> {
-        let slots = u32::try_from(p.slots.len()).ok()?;
+    fn check(p: &BindingQuote, g: &Grant, ack: &HelloAck) -> Option<Self> {
+        let slots = u32::try_from(p.slots).ok()?;
         if [g.decoder_threads, g.max_active_decoders]
             .into_iter()
             .any(|n| n > slots || (n == 0) != (slots == 0))
@@ -164,6 +186,14 @@ impl Binding {
             spare: g.allow_spare,
             payload,
         })
+    }
+}
+
+impl Grant {
+    // A delivered grant can still be malformed. Share Ready's exact resource
+    // check with the host before it transfers the binding to the engine.
+    pub(crate) fn binding_count(&self, quote: &BindingQuote, ack: &HelloAck) -> Option<u16> {
+        Binding::check(quote, self, ack).map(|b| b.count)
     }
 }
 
@@ -806,7 +836,7 @@ impl Conversation {
                 {
                     return Err(Violation::Credits);
                 }
-                c.binding = Binding::check(p, g, ack);
+                c.binding = Binding::check(&p.binding_quote(), g, ack);
                 c.transfers.clone_from(&g.retained_credits);
             }
             Message::DenyPlan(d) => {
