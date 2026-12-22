@@ -4,7 +4,7 @@
 // Media/ folder and in the media pool (ADR 0194); with Video off the microphone
 // alone makes an MP3 the same way.
 import { test, expect, type Page } from '@playwright/test'
-import { launchApp, newProject, invokeCmd, tmpDir } from './helpers/driver'
+import { launchApp, newProject, invokeCmd, tmpDir, importAndPlaceMedia } from './helpers/driver'
 import { METER_FLOOR_DB } from '../../src/renderer/panels/useMasterMeterDisplay'
 import { RECORDING_SAMPLE_RATE } from '../../src/shared/recording'
 import enUS from '../../src/renderer/i18n/locales/en-US'
@@ -328,6 +328,95 @@ test('Place on timeline puts the take on a new track at the typed time, and one 
     expect(undone.media.map(m => m.id), 'the file stays in the media pool').toContain(media!.id)
   } finally {
     await app.close()
+  }
+})
+
+/// When the timeline sounds a click, in seconds: at irregular gaps over half
+/// a second apart, so a voice placed off by less than that still matches its
+/// own click.
+const CLICKS_S = [2.3, 2.9, 3.7, 4.3, 5.1, 5.8, 6.4, 7.2, 7.9, 8.6]
+const CLICK_HZ = 1000
+
+/// Where bursts of `CLICK_HZ` start in `x`, in seconds: the first 5 ms step
+/// of each run 20 dB over the take's quietest steps, after 200 ms below it.
+function clickOnsets(x: Float32Array): number[] {
+  const rate = RECORDING_SAMPLE_RATE, hop = rate / 200, size = rate / 100
+  const levels: number[] = []
+  for (let at = 0; at + size <= x.length; at += hop) levels.push(toneDb(x.subarray(at, at + size), CLICK_HZ))
+  const floor = [...levels].sort((p, q) => p - q)[levels.length >> 2]!
+  const onsets: number[] = []
+  let quiet = 0
+  levels.forEach((db, i) => {
+    if (db > floor + 20) { if (quiet >= 40) onsets.push((i * hop + size / 2) / rate); quiet = 0 } else quiet++
+  })
+  return onsets
+}
+
+test('a voice recorded against the playing timeline lands where it heard the timeline', async () => {
+  test.skip(process.platform !== 'linux', 'needs a private PulseAudio server that loops the app\'s sound into a microphone')
+  test.skip(!process.env.CI && spawnSync('pulseaudio', ['--version']).status !== 0, 'install pulseaudio for the isolated loopback test')
+
+  // The microphone hears the app's own output with no device in between: what
+  // it records is what the timeline played, as a voice reading along would.
+  const dir = tmpDir('weftcut-pulse-')
+  const script = path.join(dir, 'server.pa')
+  writeFileSync(script, [
+    'load-module module-null-sink sink_name=desktop',
+    'load-module module-remap-source source_name=microphone master=desktop.monitor channels=1 source_properties=device.description=TestMic',
+    'load-module module-native-protocol-unix',
+    'set-default-sink desktop',
+  ].join('\n') + '\n')
+  const server = spawn('pulseaudio', ['-n', '-F', script, '--daemonize=no', '--use-pid-file=no', '--exit-idle-time=-1'],
+    { env: { ...process.env, PULSE_RUNTIME_PATH: dir, PULSE_STATE_PATH: dir }, stdio: 'inherit' })
+  await once(server, 'spawn')
+  await expect.poll(() => existsSync(path.join(dir, 'native'))).toBe(true)
+  const { app, page } = await launchApp({ env: { PULSE_SERVER: `unix:${path.join(dir, 'native')}` } })
+  try {
+    const parentFolder = tmpDir('weftcut-recording-aligned-')
+    await newProject(page, { parentFolder, name: 'aligned', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
+    const track = sine(10, CLICK_HZ, 0.5, t => CLICKS_S.some(c => t >= c && t < c + 0.05))
+    await importAndPlaceMedia(page, { mediaAbsPath: writeWav([track]), tStartUs: 0 })
+
+    await page.getByRole('menuitem', { name: 'File', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Record…', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Record' })
+    await dialog.getByRole('switch', { name: enUS.recording.video, exact: true }).click()
+    await dialog.getByRole('combobox', { name: 'Microphone device' }).click()
+    await page.getByRole('option', { name: /TestMic/ }).first().click()
+    await dialog.getByRole('switch', { name: enUS.recording.place_on_timeline }).click()
+    const start = dialog.getByRole('group', { name: enUS.recording.start_time })
+    await start.getByRole('textbox', { name: 'seconds' }).fill('02')
+    await start.getByRole('textbox', { name: 'seconds' }).press('Enter')
+    await dialog.getByRole('switch', { name: enUS.recording.play_timeline }).click()
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('voice')
+    await dialog.getByRole('button', { name: 'Start Recording' }).click()
+
+    const pill = page.getByTestId('status-bar-work')
+    await expect(pill).toContainText(/\d+:0[7-9]/, { timeout: 30_000 })
+    await pill.click()
+    await page.locator('[data-work="recording"]').getByRole('button', { name: 'Stop recording' }).click()
+    await expect(page.getByTestId('recording-placeholder')).toHaveCount(0, { timeout: 30_000 })
+
+    type Summary = { root_id: string; media: Array<{ id: string; label: string; path: string }>; compositions: Record<string, { tracks: Array<{ layers: Array<{ t_start_us: number; params: { media_id?: string; src_in_us?: number } }> }> }> }
+    const s = await invokeCmd<Summary>(page, 'project_summary')
+    const media = s.media.find(m => m.label.startsWith('voice'))!
+    const clip = s.compositions[s.root_id]!.tracks.flatMap(t => t.layers).find(l => l.params.media_id === media.id)!
+    const [voice] = decodeSound(media.path, 1)
+    const heard = clickOnsets(voice!)
+    // Each click as the voice put it on the timeline, against the click it heard.
+    const offsetsMs = heard.map(f => {
+      const at = (clip.t_start_us - (clip.params.src_in_us ?? 0)) / 1e6 + f
+      const click = CLICKS_S.reduce((best, c) => Math.abs(c - at) < Math.abs(best - at) ? c : best)
+      return Math.round((at - click) * 1000)
+    })
+    console.log(`[e2e] voice alignment: start ${clip.t_start_us} us, src_in ${clip.params.src_in_us} us, offsets ms ${JSON.stringify(offsetsMs)}`)
+    expect(heard.length, 'the microphone recorded the timeline\'s clicks').toBeGreaterThanOrEqual(5)
+    const median = [...offsetsMs].sort((p, q) => p - q)[offsetsMs.length >> 1]!
+    // One frame of the 30 fps timeline: the voice lands on the picture it answered.
+    expect(Math.abs(median), `voice lands ${median} ms from what it heard`).toBeLessThanOrEqual(34)
+  } finally {
+    await app.close()
+    server.kill()
   }
 })
 
