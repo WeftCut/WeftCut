@@ -689,6 +689,10 @@ describe("Play timeline", () => {
       await settled(recorded);
       // 4 s + (9000 − 9205 − 30 − 10) ms = 3.755 s; the 25 fps grid's next frame is 3.76 s.
       expect(mock.place.mock.calls).toEqual([[{ compositionId: "group", mediaId: "m1", tStartUs: 3_760_000, srcInUs: 5_000 }]]);
+      // Its row names each term, so a misplaced voice can be traced to the one that was off.
+      expect(mock.log.mock.calls[0]![0]).toMatchObject({
+        details: { t_start_us: 3_760_000, src_in_us: 5_000, lead_ms: -205, output_latency_ms: 30, input_latency_ms: 10 },
+      });
     });
 
     it("places it at the destination when playback stopped before reaching it", async () => {

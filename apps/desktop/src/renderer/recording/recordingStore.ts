@@ -362,8 +362,16 @@ function guardRecording(d: Drive): void {
   });
 }
 
+/** The measured terms a voice's placement was moved by (`alignTake`). */
+interface Alignment {
+  /** How far the recording's clock started after playback reached the start time. */
+  leadMs: number;
+  outputLatencyMs: number;
+  inputLatencyMs: number;
+}
+
 type Placement =
-  | { kind: "placed"; composition: string; timecode: string; tStartUs: number; srcInUs: number }
+  | { kind: "placed"; composition: string; timecode: string; tStartUs: number; srcInUs: number; aligned: Alignment | null }
   | { kind: "not-placed"; reason: "composition-gone" | "project-closed" | "refused"; composition: string; detail: string };
 
 /**
@@ -386,17 +394,23 @@ async function place(mediaId: string, placing: RecordingPlacing | null, driven: 
   }
   // System sound alone is not aligned: it is no voice answering the timeline,
   // and on Windows it never holds the timeline's own sound.
-  const { tStartUs, srcInUs } = placing.recordsVoice && driven?.crossing && startTiming
+  const aligned: Alignment | null = placing.recordsVoice && driven?.crossing && startTiming
+    ? {
+        leadMs: startTiming.clockStartMs - driven.crossing.crossingMs,
+        outputLatencyMs: driven.crossing.outputLatencyMs, inputLatencyMs: startTiming.inputLatencyMs,
+      }
+    : null;
+  const { tStartUs, srcInUs } = aligned && driven?.crossing && startTiming
     ? alignTake({
         destinationUs: placing.startUs, clockStartMs: startTiming.clockStartMs, crossingMs: driven.crossing.crossingMs,
-        outputLatencyMs: driven.crossing.outputLatencyMs, inputLatencyMs: startTiming.inputLatencyMs,
+        outputLatencyMs: aligned.outputLatencyMs, inputLatencyMs: aligned.inputLatencyMs,
         fpsNum: target.fps_num, fpsDen: target.fps_den,
       })
     : { tStartUs: placing.startUs, srcInUs: 0 };
   try {
     const { trackId } = await placeRecordingIn({ compositionId: placing.compositionId, mediaId, tStartUs, srcInUs });
     for (const listener of placedListeners) listener(placing.compositionId, trackId);
-    return { kind: "placed", composition, timecode: placing.timecode, tStartUs, srcInUs };
+    return { kind: "placed", composition, timecode: placing.timecode, tStartUs, srcInUs, aligned };
   } catch (error) {
     return { kind: "not-placed", reason: "refused", composition, detail: String(error instanceof Error ? error.message : error).slice(0, 500) };
   }
@@ -487,7 +501,15 @@ function report(outcome: RecordingOutcome, by: RecordingStopSource | null, place
   const placed = placement?.kind === "placed" ? placement : null;
   const key = (base: string): string => placed ? `${base}_placed` : base;
   const where = placed
-    ? { composition: placed.composition, timecode: placed.timecode, t_start_us: placed.tStartUs, src_in_us: placed.srcInUs }
+    ? {
+        composition: placed.composition, timecode: placed.timecode, t_start_us: placed.tStartUs, src_in_us: placed.srcInUs,
+        // What moved a voice from the typed start, so a misplaced take can be traced to its cause.
+        ...(placed.aligned ? {
+          lead_ms: Math.round(placed.aligned.leadMs * 10) / 10,
+          output_latency_ms: Math.round(placed.aligned.outputLatencyMs * 10) / 10,
+          input_latency_ms: Math.round(placed.aligned.inputLatencyMs * 10) / 10,
+        } : {}),
+      }
     : {};
   const whereNote = placed ? `; placed on ${placed.composition} at ${placed.timecode}` : "";
   if (outcome.endedEarly) {
