@@ -101,10 +101,6 @@ import { EXPORT_PROJECT_CHANNELS, injectProjectArgs } from './state/export-proje
 import { createAudioFxBaker, exportWindowFromArgs, type AudioFxBaker } from './audioFx/baker.js'
 import { createFxCacheLayout, createNodeAudioFxFs, fxCacheRoot } from './audioFx/fxPaths.js'
 import { fxWaveformKey } from '../shared/audioEffects/status.js'
-import { installViewer } from './playback/viewer.js'
-import { videoInspection } from './playback/inspection.js'
-import { workerTransport } from './playback/transport.js'
-import { nativeWorker, videoPaths } from './playback/worker.js'
 import { installPreviewGpuIpc } from './previewGpuIpc.js'
 import { openPreviewDecode, type PreviewDecodeRequest } from './previewDecode.js'
 import { installExportDecodeIpc } from './exportDecode.js'
@@ -142,8 +138,6 @@ const e2eStalledEncoderMs = process.env.WEFTCUT_E2E_BUILD === '1'
 // E2E builds only: a hardware encoder that fails, for the software retry
 // (`e2e_failing_hardware_encoder` in native/src/export/videosink.rs).
 const e2eFailingHardwareEncoder = process.env.WEFTCUT_E2E_BUILD === '1' && process.env.WEFTCUT_E2E_FAILING_HARDWARE_ENCODER === '1'
-const useNativeViewer = !app.isPackaged && ['viewer', 'copy'].includes(process.env.WEFTCUT_NATIVE_VIDEO ?? '')
-const sharedViewer = process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === 'viewer'
 let mainWindow: BrowserWindow | null = null
 let layoutTheme = DEFAULT_LAYOUT_THEME
 // The one read of WEFTCUT_MOTIF_TUNING (docs/motifs.md#tuning). Every Motif
@@ -420,7 +414,7 @@ async function createWindow(): Promise<BrowserWindow> {
     webPreferences: {
       preload: path.join(import.meta.dirname, '../preload/index.js'),
       // Theme the splash's first frame; settings hydration lands after it.
-      additionalArguments: [layoutThemeArgument(layoutTheme), motifTuningArgument(motifTuning), ...(useNativeViewer ? ['--native-video-viewer'] : [])],
+      additionalArguments: [layoutThemeArgument(layoutTheme), motifTuningArgument(motifTuning)],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -1270,8 +1264,6 @@ void app.whenReady().then(async () => {
       return true
     },
   })
-  let viewer: ReturnType<typeof installViewer> | undefined
-  let inspection: ReturnType<typeof videoInspection> | undefined
   tsHost = createTsActorHost({
     exportJobs,
     trash: (target) => shell.trashItem(target),
@@ -1286,8 +1278,6 @@ void app.whenReady().then(async () => {
     },
     computeJobs,
     onWorkspaceChanging: () => {
-      viewer?.stop()
-      void inspection?.suspend()
       exportJobs.forgetRenderer();
       workspaceAdmissionOpen = false
       emitToRenderer('project:workspace-changing', {})
@@ -1303,7 +1293,6 @@ void app.whenReady().then(async () => {
       // Do not pair the new directory/generation with the outgoing project.
       workspaceAdmissionOpen = tsHost?.openedProject()?.dir === wsCache
       if (workspaceAdmissionOpen) {
-        void inspection?.resume()
         motifBakes?.sync()
         // Opening can fail before actor replacement, restoring the same
         // project/generation without a project:changed notification. A ready
@@ -1374,14 +1363,6 @@ void app.whenReady().then(async () => {
     recents,
     workspace,
   })
-  const videoDeps = {
-    actor: tsHost.actor,
-    ...videoPaths(path.join(import.meta.dirname, '../..')),
-    probe: async (file: string) => {
-      const item: import('./state/model.js').MediaItem = JSON.parse(await backend!.probeMedia(file, workspaceEvents.requireCurrent()))
-      return item.metadata.video ?? null
-    },
-  }
   tsHost.start()
   console.log('[main] TS state actor authoritative; MCP host starting')
 
@@ -2354,23 +2335,6 @@ void app.whenReady().then(async () => {
     return { ok: r.ok, reason: r.reason, lane: r.lane, device: r.device, ...(r.diagnostic ? { diagnostic: r.diagnostic } : {}) }
   })
   ipcMain.handle('decodeCap:probeHw', (_e, a: { path: string; classKey: string }) => resolveHardware(a))
-
-  if (!app.isPackaged && process.env.WEFTCUT_NATIVE_VIDEO === '1') {
-    inspection = videoInspection({
-      ...videoDeps, transport: workerTransport(),
-      resolveHardware, open: nativeWorker(videoDeps.binary, videoDeps.dlls), playhead: () => playheadReader.read(),
-      report: frame => console.log('[native-video]', frame ?? 'unsupported snapshot'),
-    })
-    app.once('will-quit', () => { void inspection?.dispose() })
-  }
-  if (useNativeViewer && (!sharedViewer || motifGpuNative)) {
-    viewer = installViewer({
-      ...videoDeps, transport: workerTransport(), resolveHardware,
-      gpu: sharedViewer ? motifGpuNative : null,
-      editor: () => workspaceAdmissionOpen ? mainWindow?.webContents : undefined,
-    })
-    app.once('will-quit', () => viewer?.dispose())
-  }
 
   // Native decode sessions, preview and export: each is served on a port the
   // sender's preload holds, whose other end the page keeps (preview) or hands

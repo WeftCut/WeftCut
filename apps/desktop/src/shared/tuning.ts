@@ -102,12 +102,6 @@ export const MIN_IMAGE_DURATION_US = 500_000
 
 // ─── Decode and playback (renderer) ─────────────────────────────────────────
 
-/** Shared Viewer outputs the page may be reading at once. LANDMINE: writing
- *  into the texture the page read last queues the worker's copy behind
- *  Chromium's GPU work on it, so each output rests for two pictures before it
- *  is written again. */
-export const NATIVE_VIEWER_OUTPUTS = 3
-
 /** How long a capacity refusal holds a source before a frame request retries
  *  its open (ms). */
 export const CAPACITY_RETRY_MS = 1_000

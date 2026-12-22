@@ -84,13 +84,6 @@ export function createPreviewGpuBudget(getSettings: () => PerformanceSettings = 
 /// lease release; callers never recompute policy.
 export const previewGpuBudget = createPreviewGpuBudget(performanceSettings, gpuBufferBudget)
 
-const retired = new Set<() => void>()
-
-export function onPreviewDecoderRetired(listener: () => void) {
-  retired.add(listener)
-  return () => { retired.delete(listener) }
-}
-
 export function reservePreviewDecoder(sessionId: string, codedWidth: number, codedHeight: number, poolSize: number,
   storage: 'shared' | 'copy' = 'shared') {
   const lease = previewGpuBudget.reserve(sessionId, { width: codedWidth, height: codedHeight }, poolSize)
@@ -103,7 +96,7 @@ export function reservePreviewDecoder(sessionId: string, codedWidth: number, cod
     try { previewGpuBudget.release(lease, true) }
     finally {
       try { lifetime.retire() }
-      finally { releaseDecoder(); for (const notify of retired) notify() }
+      finally { releaseDecoder() }
     }
   }
   // Copy-back keeps decoded frames in host memory. Match decode_memory_mib's
