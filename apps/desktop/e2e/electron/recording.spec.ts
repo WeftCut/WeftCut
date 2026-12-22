@@ -271,6 +271,65 @@ test('Video off records the microphone alone as an MP3, without the pause', asyn
   }
 })
 
+test('Place on timeline puts the take on a new track at the typed time, and one undo takes it off again', async () => {
+  test.skip(process.platform === 'darwin', 'macOS prompts require an interactive grant')
+  const { app, page } = await launchApp({ fakeMedia: { audioFile: writeWav([micBursts()]) } })
+  try {
+    const parentFolder = tmpDir('weftcut-recording-placed-')
+    await newProject(page, { parentFolder, name: 'placed', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
+    type Summary = { root_id: string; media: Array<{ id: string; label: string }>; compositions: Record<string, { tracks: Array<{ id: string; layers: Array<{ kind: string; t_start_us: number; params: { media_id?: string } }> }> }> }
+    const summary = () => invokeCmd<Summary>(page, 'project_summary')
+    const tracksOf = (s: Summary) => s.compositions[s.root_id]!.tracks
+    const before = tracksOf(await summary()).map(t => t.id)
+    const logsBefore = new Set((await invokeCmd<any[]>(page, 'log_list')).map(e => e.id as string))
+
+    await page.getByRole('menuitem', { name: 'File', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Record…', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Record' })
+    await dialog.getByRole('switch', { name: enUS.recording.video, exact: true }).click()
+    const denied = dialog.getByText(enUS.recording.mic_denied)
+    const meter = dialog.getByRole('meter', { name: 'Microphone level' })
+    await expect(meter.or(denied)).toBeVisible({ timeout: 15_000 })
+    test.skip(await denied.isVisible(), 'microphone access is denied in the system settings')
+    await expect(dialog.getByRole('switch', { name: enUS.recording.place_on_timeline })).not.toBeChecked()
+    await dialog.getByRole('switch', { name: enUS.recording.place_on_timeline }).click()
+    const start = dialog.getByRole('group', { name: enUS.recording.start_time })
+    await start.getByRole('textbox', { name: 'seconds' }).fill('04')
+    await start.getByRole('textbox', { name: 'seconds' }).press('Enter')
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('voice')
+    await dialog.getByRole('button', { name: 'Start Recording' }).click()
+
+    // While it runs the timeline shows it, and the project holds nothing new.
+    await expect(page.getByTestId('recording-placeholder')).toBeVisible({ timeout: 20_000 })
+    expect(tracksOf(await summary()).map(t => t.id), 'nothing is committed while recording').toEqual(before)
+    const pill = page.getByTestId('status-bar-work')
+    await expect(pill).toContainText(/\d+:0[1-9]/, { timeout: 20_000 })
+    await pill.click()
+    await page.locator('[data-work="recording"]').getByRole('button', { name: 'Stop recording' }).click()
+    await expect(page.locator('.recording-dot')).toBeHidden({ timeout: 30_000 })
+    await expect(page.getByTestId('recording-placeholder')).toHaveCount(0)
+
+    const placed = await summary()
+    const media = placed.media.find(m => m.label.startsWith('voice'))
+    expect(media, 'the take is in the media pool').toBeDefined()
+    const tracks = tracksOf(placed)
+    expect(tracks.slice(0, -1).map(t => t.id), 'the existing tracks are untouched').toEqual(before)
+    const top = tracks.at(-1)!
+    expect(before).not.toContain(top.id)
+    expect(top.layers.map(l => [l.kind, l.t_start_us, l.params.media_id]), 'one clip on a new top track at the typed time')
+      .toEqual([['Audio', 4_000_000, media!.id]])
+    const row = (await invokeCmd<any[]>(page, 'log_list')).find(e => !logsBefore.has(e.id) && String(e.i18n_key).startsWith('log.recording_'))
+    expect(row).toMatchObject({ i18n_key: 'log.recording_done_placed', i18n_args: { composition: 'Timeline', timecode: '00:00:04:00' } })
+
+    await invokeCmd(page, 'project_undo', {})
+    const undone = await summary()
+    expect(tracksOf(undone).map(t => t.id), 'one undo takes the clip and its track').toEqual(before)
+    expect(undone.media.map(m => m.id), 'the file stays in the media pool').toContain(media!.id)
+  } finally {
+    await app.close()
+  }
+})
+
 test('Esc during the countdown cancels the recording: nothing is written or imported', async () => {
   test.skip(process.platform === 'darwin', 'macOS prompts require an interactive grant')
   const { app, page } = await launchApp({ fakeMedia: { audioFile: writeWav([micBursts()]) } })

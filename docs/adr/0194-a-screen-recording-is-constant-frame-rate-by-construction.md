@@ -46,6 +46,8 @@ picture when the screen changes, not on a clock
    name. A failed finish keeps the staging file and names it.
 5. **The recording is imported media.** It goes through the normal import; no
    clip is added, and no project state knows it was a recording.
+   *Amended by ADR 0202: with Place on timeline on, one commit after the
+   import puts it on a fresh top track.*
 
 ## Consequences
 

@@ -13,10 +13,14 @@ const mock = vi.hoisted(() => ({
   settings: { fps: 60, size: "720p", quality: "low", minimize: false, float_control: true, countdown: 0 },
   log: vi.fn(async (_row: { i18n_key: string; level: string }) => {}),
   notify: vi.fn(),
+  place: vi.fn(async (_args: { compositionId: string; mediaId: string; tStartUs: number }) => "layer-1"),
+  summary: null as { project_id: string; compositions: Record<string, unknown> } | null,
 }));
 vi.mock("./recorder", () => ({ startRecording: mock.start }));
 vi.mock("../ipc", () => ({ logEmit: mock.log }));
 vi.mock("../commands/registry", () => ({ notifyCommandRegistry: mock.notify }));
+vi.mock("../ipc/compositionScoped", () => ({ placeRecordingIn: mock.place }));
+vi.mock("../state/projectStore", () => ({ useProjectStore: { getState: () => ({ summary: mock.summary }) } }));
 vi.mock("../settings/appSettingsStore", () => ({
   useAppSettingsStore: { getState: () => ({ settings: { recording: mock.settings } }) },
 }));
@@ -30,6 +34,7 @@ import {
   discardRecording,
   recordingLabelKey,
   recordingToggleEnabled,
+  stopRecording,
   toggleRecording,
   useRecordingStore,
 } from "./recordingStore";
@@ -46,6 +51,7 @@ beforeEach(() => {
   discardRecording();
   vi.clearAllMocks();
   mock.settings.countdown = 0;
+  mock.summary = { project_id: "p1", compositions: { root: {}, group: {} } };
   mock.start.mockImplementation((_target: unknown, _settings: unknown, hooks: RecordingHooks) => {
     mock.hooks = hooks;
     return {
@@ -316,5 +322,82 @@ describe("the countdown", () => {
     vi.advanceTimersByTime(10_000);
     expect(mock.go).not.toHaveBeenCalled();
     expect(mock.log).not.toHaveBeenCalled();
+  });
+});
+
+describe("a take placed on the timeline", () => {
+  const destination = {
+    compositionId: "group", compositionName: "Intro", startUs: 4_000_000, timecode: "00:00:04:00", playTimeline: false,
+  };
+  const picture = { width: 2, height: 2, fps: 60 as const, codec: "avc1", encoder: "software" as const };
+  const take = (withDestination: boolean) => {
+    toggleRecording();
+    beginRecording({
+      sourceId: null, sourceName: "Studio Mic", name: "voice", audioOnly: true, microphoneId: "mic-1",
+      ...(withDestination ? { destination } : {}),
+    });
+    mock.hooks!.onStarted(picture);
+  };
+  const rows = () => mock.log.mock.calls.map(([row]) => [row.level, row.i18n_key]);
+
+  it("keeps where it lands and what it records for the timeline while it runs, not for the recorder", () => {
+    take(true);
+    expect(mock.start.mock.calls[0]![0]).not.toHaveProperty("destination");
+    expect(useRecordingStore.getState().placing).toMatchObject({
+      compositionId: "group", startUs: 4_000_000, projectId: "p1", video: false, sound: true, name: "voice",
+    });
+  });
+
+  it("is placed once its file is in the media pool, in one call naming the destination", async () => {
+    take(true);
+    stopRecording("work-pill");
+    await settled(recorded);
+    expect(mock.place.mock.calls).toEqual([[{ compositionId: "group", mediaId: "m1", tStartUs: 4_000_000 }]]);
+    expect(rows()).toEqual([["info", "log.recording_done_placed"]]);
+    expect(mock.log.mock.calls[0]![0]).toMatchObject({ i18n_args: { composition: "Intro", timecode: "00:00:04:00" } });
+    expect(useRecordingStore.getState().placing).toBeNull();
+  });
+
+  it("is not placed when Place on timeline is off", async () => {
+    take(false);
+    expect(useRecordingStore.getState().placing).toBeNull();
+    stopRecording("work-pill");
+    await settled(recorded);
+    expect(mock.place).not.toHaveBeenCalled();
+    expect(rows()).toEqual([["info", "log.recording_done"]]);
+  });
+
+  it("stays in the media pool, with a warning saying why, when its composition was deleted during the take", async () => {
+    take(true);
+    mock.summary = { project_id: "p1", compositions: { root: {} } };
+    stopRecording("work-pill");
+    await settled(recorded);
+    expect(mock.place).not.toHaveBeenCalled();
+    expect(rows()).toEqual([["info", "log.recording_done"], ["warn", "log.recording_not_placed_gone"]]);
+  });
+
+  it("is not placed in another project than the one it was started in", async () => {
+    take(true);
+    mock.summary = { project_id: "p2", compositions: { group: {} } };
+    stopRecording("work-pill");
+    await settled(recorded);
+    expect(mock.place).not.toHaveBeenCalled();
+    expect(rows()).toEqual([["info", "log.recording_done"], ["warn", "log.recording_not_placed_closed"]]);
+  });
+
+  it("warns when the placement is refused, and the file stays in the media pool", async () => {
+    mock.place.mockRejectedValueOnce(new Error("TrackLocked"));
+    take(true);
+    stopRecording("work-pill");
+    await settled(recorded);
+    expect(rows()).toEqual([["info", "log.recording_done"], ["warn", "log.recording_not_placed"]]);
+    expect(mock.log.mock.calls[1]![0]).toMatchObject({ details: { detail: "TrackLocked" } });
+  });
+
+  it("places nothing when the recording failed", async () => {
+    take(true);
+    await settled({ kind: "failed", reason: "file", detail: "", kept: null });
+    expect(mock.place).not.toHaveBeenCalled();
+    expect(rows()).toEqual([["error", "log.recording_failed_file"]]);
   });
 });

@@ -399,6 +399,59 @@ describe('pickFreeOverlayTrack', () => {
   })
 })
 
+// ── place_recording ─────────────────────
+describe('place_recording', () => {
+  const mediaId = '22222222-2222-2222-2222-222222222222'
+  function recorded(kind: 'Video' | 'Audio', withAudio: boolean) {
+    const idGen = seededGen()
+    const initial = blankProject(idGen, 'take')
+    const actor = createActor({ initial, idGen, clock: () => '<TS>' })
+    actor.dispatch('add_media', { id: mediaId, kind, duration_us: 3_000_000, with_audio: withAudio })
+    return actor
+  }
+
+  it('puts a video and its sound, linked, on one fresh top track in one undo step', () => {
+    const actor = recorded('Video', true)
+    const before = actor.snapshot()
+    const tracksBefore = root(before).tracks.map((t) => t.id)
+    const len = actor.historyStatus().len
+    const r = actor.command('place_recording', { compositionId: before.root_id, mediaId, tStartUs: 2_000_000 })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(actor.historyStatus().len, 'one history entry').toBe(len + 1)
+    expect(actor.historyView(1).ops[0]).toMatchObject({ label_key: 'history.layer.record', label_args: { name: 'clip.bin' } })
+
+    const tracks = root(actor.snapshot()).tracks
+    expect(tracks.slice(0, -1).map((t) => t.id), 'the existing tracks are untouched').toEqual(tracksBefore)
+    const top = tracks[tracks.length - 1]!
+    expect(tracksBefore).not.toContain(top.id)
+    expect(top.layers.map((l) => [l.params.kind, l.t_start_us, l.t_end_us]).sort()).toEqual([
+      ['Audio', 2_000_000, 5_000_000], ['VideoClip', 2_000_000, 5_000_000],
+    ])
+    expect(r.ok && r.value).toBe(top.layers.find((l) => l.params.kind === 'VideoClip')!.id)
+    expect(root(actor.snapshot()).links.filter((g) => top.layers.every((l) => g.members.includes(l.id)))).toHaveLength(1)
+
+    expect(actor.dispatch('undo', {}).ok).toBe(true)
+    expect(root(actor.snapshot()).tracks.map((t) => t.id), 'undo takes the track with the clip').toEqual(tracksBefore)
+    expect(actor.snapshot().media_pool[mediaId], 'undo leaves the file in the media pool').toBeDefined()
+  })
+
+  it('puts a sound-only take on a fresh track alone', () => {
+    const actor = recorded('Audio', false)
+    const r = actor.command('place_recording', { compositionId: actor.snapshot().root_id, mediaId, tStartUs: 0 })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    const top = root(actor.snapshot()).tracks.at(-1)!
+    expect(top.layers.map((l) => l.params.kind)).toEqual(['Audio'])
+  })
+
+  it('refuses a composition that is gone, and records nothing', () => {
+    const actor = recorded('Video', true)
+    const len = actor.historyStatus().len
+    const r = actor.command('place_recording', { compositionId: '33333333-3333-3333-3333-333333333333', mediaId, tStartUs: 0 })
+    expect(r.ok).toBe(false)
+    expect(actor.historyStatus().len).toBe(len)
+  })
+})
+
 // ── add_media_layer auto-pair ─────────────────────
 describe('add_media_layer auto-pair', () => {
   function makeActorWithMedia(withAudio: boolean, autoPairSetting = true) {

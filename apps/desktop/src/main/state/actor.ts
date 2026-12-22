@@ -11,7 +11,8 @@ import type { IdGen } from './ids'
 import { History, type Actor, type EntityRef, type TrackFlagsPatch, type RoleFlagsPatch, type ReviewState, type OpDiff } from './history'
 import type { ChangedRange } from '../../shared/review'
 import { mcpActor } from './mcp-actor'
-import { HISTORY_SUMMARY, addedLayersSummary, groupAddMembersSummary, groupCreateSummary, layersEnabledSummary, moveToCompositionSummary, pastedLayersSummary, projectMotifSummary, removedMediaSummary, removedProjectMotifSummary, roleGainSummary, updatedProjectMotifSummary, type HistorySummary } from './history-labels'
+import { mediaLabel } from './summary'
+import { HISTORY_SUMMARY, addedLayersSummary, groupAddMembersSummary, groupCreateSummary, layersEnabledSummary, moveToCompositionSummary, pastedLayersSummary, placedRecordingSummary, projectMotifSummary, removedMediaSummary, removedProjectMotifSummary, roleGainSummary, updatedProjectMotifSummary, type HistorySummary } from './history-labels'
 import { motifUsers, parseMotifSource, parseRevision } from './mutations/projectMotifs'
 import { CommandFailure, ValidationFailure, type CommandError } from './errors'
 import { validate, reconcileMarkers, reconcileTransitions, type DroppedMarker, type DroppedTransition } from './validate'
@@ -1890,6 +1891,28 @@ export function createActor(opts: ActorOptions): ActorHandle {
               applyLinksCreate(d, idGen, [videoId, audioId], false))
           }
           return { ok: true, value: videoId }
+        }
+        case 'place_recording': {
+          // A finished recording placed on the timeline: a fresh top track of
+          // the named composition, the clip, and for a video with sound its
+          // paired audio and link on that track — ONE commit, unlike
+          // add_media_layer's three, so one undo takes the take off the
+          // timeline and leaves its file in the pool (ADR 0202).
+          const scope = scopeComposition(current(), wireCompositionId(wireArgs))
+          const t0 = parseNum(wireArgs.tStartUs, 'tStartUs')
+          const { params, durationUs, autoPairAudio } = prodMediaLayer(wireArgs, current())
+          const t1 = t0 + durationUs
+          const item = current().media_pool[wireArgs.mediaId as Uuid]!
+          const placed = commit(placedRecordingSummary(mediaLabel(item)), layerRefs, { kind: 'Coarse' }, (d) => {
+            // `label: null` leaves the new lane's name to its position (docs/data-model.md#track).
+            const track = applyAddTrack(d, idGen, null, undefined, scope.id)
+            const clip = applyAddLayer(d, idGen, track, params, t0, t1)
+            if (autoPairAudio === null) return [clip]
+            const audio = applyAddLayer(d, idGen, track, autoPairAudio, t0, t1)
+            applyLinksCreate(d, idGen, [clip, audio], false)
+            return [clip, audio]
+          })
+          return { ok: true, value: placed[0] }
         }
         case 'add_motif': {
           // add_motif — pure TS recorded mutation.

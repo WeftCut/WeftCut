@@ -1454,6 +1454,20 @@ or window capture. Both audio options start off. Video starts on, with the first
 a camera is never picked for you. When no display, window or camera can be
 listed, the list says so and Video stays off.
 
+The **Timeline** card under Microphone puts the recording on the timeline as
+a clip ([ADR 0202](adr/0202-a-recording-can-land-on-the-timeline-in-one-commit.md)).
+**Place on timeline** is off by default; with no timeline open it is held off
+and says so. Beside it are the composition being edited (the timeline holding
+the keyboard), by its tab's name, and the start time as a timecode at that
+composition's rate. The time is the playhead's frame each time the prompt
+opens; it can be typed, and **Playhead** puts it back. **Play timeline while
+recording** sits below in the same column, usable only while Place on timeline
+is on; it is remembered but does not yet start playback. With it and System
+audio both on, a line says the timeline's own sound will be recorded too. Both
+switches are remembered on this machine for every window and project
+(localStorage, like the colour picker's boxes); the time and the destination
+are not.
+
 Turning **Video** off records no picture: the microphone alone. The list dims
 and keeps its pick for when Video comes back on, the microphone is held on,
 the preview area says what will be recorded, and Start needs a microphone the
@@ -1492,7 +1506,17 @@ Stop. Cancel, Esc in the editor (unless a field, menu or dialog holding focus
 takes it), the stop shortcut, the floating bar's Cancel and **Stop
 Recording** all cancel: the capture closes, nothing is written or imported,
 and the status log gets one info row, not an error. Nothing is drawn on the
-recorded screen.
+recorded screen. A recording being placed shows the count on the target
+composition's timeline too: a green insert line at the start time, with the
+seconds left on a tag in the ruler.
+
+While a placed recording runs, the top of its target composition's timeline
+holds a view-only row: a header with the recording light and the take's name,
+and a body that starts at the start time and grows with the recorded time, a
+tick each second behind a 2 px green leading edge. A take with both picture
+and sound shows both halves of a track, as the clip will land. Paused, the
+light is the grey pause mark and the edge stands still. Only that composition
+shows it; nothing is in the project, its history or a save until the end.
 
 **Pause** stops the recorded time; **Resume** continues it. The paused time is
 not in the file: the frame after a pause follows the one before it at the same
@@ -1516,8 +1540,16 @@ The result is `Media/<name>.mp4`, or `Media/Recording <date> <time>.mp4`
 without a name. It contains H.264 at the chosen frame rate and, when enabled,
 48 kHz AAC audio. With Video off it is `Media/<name>.mp3` (or
 `Media/Recording <date> <time>.mp3`): 48 kHz mono MP3 at 128 kbps, with the
-paused time left out the same way. It is imported like any file. No clip is added. The
-status log row names it and carries the encoder kind and the repeated,
+paused time left out the same way. It is imported like any file. Without Place on
+timeline no clip is added. With it, once the file is in the media pool one
+commit puts it on a fresh top track of the target composition at the start
+time, a video's sound paired and linked on the same track as on any drop. It
+is one undo step, **Recorded “name”**; undo takes the clip and the track and
+leaves the file in the media pool. Switching tabs or moving the playhead during
+the take does not change where it lands. When the target composition was
+deleted during the take, or the placement is refused, the file stays in the
+media pool and a status log warning says why. The
+status log row names it, where a placed take landed (composition and timecode), and carries the encoder kind and the repeated,
 skipped and fitted counts; skipped pictures make the row a warning. A failure
 is a status log error with a sentence for each cause the user can act on.
 

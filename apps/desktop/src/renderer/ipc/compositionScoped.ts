@@ -156,6 +156,22 @@ export async function addGroupLayerIn(args: {
   });
 }
 
+/// `place_recording`: a finished recording on a fresh top track of
+/// `compositionId` at `tStartUs`, a video's sound paired and linked on the same
+/// track, in ONE commit, so one undo takes the clip and the track and leaves the
+/// file in the media pool. Returns the clip's layer id.
+export async function placeRecordingIn(args: {
+  compositionId: string;
+  mediaId: string;
+  tStartUs: number;
+}): Promise<string> {
+  return invoke<string>("place_recording", {
+    mediaId: args.mediaId,
+    tStartUs: args.tStartUs,
+    compositionId: args.compositionId,
+  });
+}
+
 /// `add_motif`. Without a `trackId` the actor spawns a fresh overlay track in
 /// `compositionId`, which is the path that needs the id to route at all.
 /// `fromLibrary` places the library Motif `motifId`, copied into the project

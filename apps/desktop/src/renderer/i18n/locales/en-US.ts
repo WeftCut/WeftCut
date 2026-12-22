@@ -3564,6 +3564,17 @@ const enUS = {
       "Recording added — {{name}}. The encoder fell behind; pictures skipped: {{skipped}}",
     recording_ended_early:
       "Recording stopped early — {{name}} holds what was recorded",
+    // A placed take's rows say where its clip went.
+    recording_done_placed: "Recording added — {{name}}, on {{composition}} at {{timecode}}",
+    recording_done_skipped_placed:
+      "Recording added — {{name}}, on {{composition}} at {{timecode}}. The encoder fell behind; pictures skipped: {{skipped}}",
+    recording_ended_early_placed:
+      "Recording stopped early — {{name}} holds what was recorded, on {{composition}} at {{timecode}}",
+    recording_not_placed_gone:
+      "{{name}} is in the media pool, not on the timeline: {{composition}} was deleted during the recording",
+    recording_not_placed_closed:
+      "{{name}} is in the media pool, not on the timeline: its project was closed during the recording",
+    recording_not_placed: "{{name}} is in the media pool, but it could not be placed on {{composition}}",
     // One sentence per reason the user can act on; the rest name their code.
     recording_failed: "Recording failed ({{reason}})",
     recording_failed_capture: "Recording failed: the source could not be recorded",
@@ -3647,6 +3658,8 @@ const enUS = {
       scale_unlink: "Unlinked scale",
       separate_audio: "Separated audio",
       add_av_pair: "Added A/V pair",
+      // A recording placed on the timeline: its clip and fresh track in one entry.
+      record: "Recorded “{{name}}”",
     },
     // A selected gap closed (docs/features.md#ripple-delete): the subject is
     // the gap, no clip went.
@@ -3840,6 +3853,19 @@ const enUS = {
     summary_audio: "MP3 · mono · 128 kbps",
     // Follows the summary, after " · ", only when Settings → Recording has a countdown.
     summary_countdown: "{{seconds}} s countdown",
+    // The Timeline card: whether the take lands on the timeline as a clip, and where.
+    timeline: "Timeline",
+    place_on_timeline: "Place on timeline",
+    place_hint: "Each recording gets a new track of its own",
+    place_no_composition: "No timeline is open.",
+    start_time: "Start time on the timeline",
+    to_playhead: "Playhead",
+    to_playhead_hint: "Start at the playhead",
+    play_timeline: "Play timeline while recording",
+    // Shown when Play timeline and System audio are both on.
+    timeline_sound_note: "The timeline's sound will be recorded too.",
+    // A placed take's name on the timeline until its file has one.
+    take_untitled: "Recording",
     open_settings: "Recording Settings…",
     // "Requested": the key is registered only when the recording starts, and another app may hold it.
     stop_shortcut_label: "Requested stop shortcut",

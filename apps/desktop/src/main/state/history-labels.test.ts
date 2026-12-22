@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest'
 import i18next from 'i18next'
 import en from '../../renderer/i18n/locales/en-US'
 import zh from '../../renderer/i18n/locales/zh-CN'
-import { ENTITY_LABEL_KEYS, HISTORY_SUMMARY, HISTORY_SUMMARY_KEYS, addedLayersSummary, groupAddMembersSummary, groupCreateSummary, layersEnabledSummary, moveToCompositionSummary, pastedLayersSummary,
+import { ENTITY_LABEL_KEYS, HISTORY_SUMMARY, HISTORY_SUMMARY_KEYS, addedLayersSummary, placedRecordingSummary, groupAddMembersSummary, groupCreateSummary, layersEnabledSummary, moveToCompositionSummary, pastedLayersSummary,
   projectMotifSummary, removedMediaSummary, removedProjectMotifSummary, resolveEntityLabels, restoredCheckpointSummary, roleGainSummary, updatedProjectMotifSummary,
   type EntityLabel, type HistorySummary } from './history-labels'
 import type { EntityRef } from './history'
@@ -37,7 +37,7 @@ const placeholders = (s: string): string[] => [...s.matchAll(/\{\{(\w+)\}\}/g)].
  *  which args each supplies. Both `enabled` directions and both destination
  *  namings: each pair is two keys, and the unnamed one supplies fewer args. */
 const TEMPLATED: HistorySummary[] = [
-  removedMediaSummary('m-1', 2), roleGainSummary('music'), restoredCheckpointSummary('cp'),
+  removedMediaSummary('m-1', 2), roleGainSummary('music'), restoredCheckpointSummary('cp'), placedRecordingSummary('take.mp4'),
   projectMotifSummary('Title card', true), projectMotifSummary('Title card', false),
   removedProjectMotifSummary('Title card'), updatedProjectMotifSummary('Title card'),
   addedLayersSummary(3), pastedLayersSummary(3), layersEnabledSummary(true, 2), layersEnabledSummary(false, 2),

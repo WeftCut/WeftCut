@@ -101,6 +101,7 @@ import { ReviewLane, ReviewLaneHeader } from "./ReviewLane";
 import { registerTimelineSurface } from "./timelineSurfaces";
 import { TimelineFixedRow } from "./TimelineFixedRow";
 import { TimelinePlayhead } from "./TimelinePlayhead";
+import { RecordingInsertMark, RecordingPlaceholderRow } from "./RecordingPlaceholder";
 import { TimelineRuler } from "./TimelineRuler";
 import { TrackHeader } from "./TrackHeader";
 import { TrackHeightHandle } from "./TrackHeightHandle";
@@ -1888,6 +1889,8 @@ export const Timeline = memo(function Timeline({
           >
             <div inert={editingLocked} ref={(el) => { trackReorder.containerRef.current = el; }} className="relative flex min-h-full flex-col" style={{ width: headerColPx + widthPx }}>
               <DropStripSeam intoLanePx={dropSeamIntoLanePx} />
+              <RecordingPlaceholderRow compositionId={compositionId ?? rootCompositionId} headerColPx={headerColPx}
+                widthPx={widthPx} pxPerSec={pxPerSec} visible={visible} />
               {/* Reserve the first lane's upward link badge inside the viewport.
                   Carry the sticky header through this gap so scrolled badges
                   cannot paint or receive clicks behind the header column. */}
@@ -2049,6 +2052,7 @@ export const Timeline = memo(function Timeline({
             <TimelinePlayhead compositionId={compositionId} anchorFrame={anchorFrame}
               pxPerSec={pxPerSec} fpsNum={fpsNum} fpsDen={fpsDen} visible={visible} />
             <TimelineSnapGuide compositionId={compositionId} pxPerSec={pxPerSec} />
+            <RecordingInsertMark compositionId={compositionId ?? rootCompositionId} pxPerSec={pxPerSec} />
             {bladePreview && (
               <TimelineBladeMark compositionId={compositionId}
                 atUs={bladePreview.atUs}
