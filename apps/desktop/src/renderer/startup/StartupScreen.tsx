@@ -33,6 +33,11 @@ import { WindowControls } from "../components/WindowControls";
 import { DiagnosticReport } from '../app/DiagnosticReport';
 import { cancelPackJob, packBytes, packPercent } from "../pack/packJobs";
 import { openProject, openProjectFile } from "./openProject";
+import {
+  beginProjectOpen,
+  cancelProjectOpen,
+  handoffProjectOpenToEditor,
+} from "./projectOpenOverlayStore";
 import { useFileOpenRequests } from "./fileOpenRequests";
 import { listenForPackJobs, usePackJobStore } from "../pack/packJobStore";
 import { UpdateButton } from '../app/UpdateButton';
@@ -199,10 +204,11 @@ export function StartupScreen({ onWorkspaceReady }: Props) {
     async (entry: RecentEntry) => {
       await runProtected(
         async () => {
+          const token = beginProjectOpen(entry.name);
           try {
             await projectOpen(entry.path);
-            onWorkspaceReady();
           } catch (e) {
+            cancelProjectOpen(token);
             // Folder was moved/deleted (PROJECT_FOLDER_MISSING) or stopped
             // being a project (NOT_PROJECT_FOLDER). Either way the entry is
             // permanently dead — drop it so the list doesn't keep offering
@@ -213,6 +219,8 @@ export function StartupScreen({ onWorkspaceReady }: Props) {
             }
             throw e;
           }
+          handoffProjectOpenToEditor(token);
+          onWorkspaceReady();
         },
         (e) => describeOpenError(e, entry.path, t),
       );
@@ -580,10 +588,12 @@ export function NewProjectForm({
     if (!canCreate) return;
     setBusy(true);
     setSubmitError(null);
+    const trimmedName = name.trim();
+    const token = beginProjectOpen(trimmedName);
     try {
       await projectNewWorkspace({
         parentFolder,
-        name: name.trim(),
+        name: trimmedName,
         canvas: {
           width: size.width,
           height: size.height,
@@ -591,8 +601,10 @@ export function NewProjectForm({
           fpsDen: fps.den,
         },
       });
+      handoffProjectOpenToEditor(token);
       onCreated();
     } catch (e) {
+      cancelProjectOpen(token);
       // The refusal carries no path — main composed the same target this dialog
       // is already previewing — so hand the copy map that, not a parsed-back one.
       setSubmitError(describeCreateError(e, previewPath ?? "", t));

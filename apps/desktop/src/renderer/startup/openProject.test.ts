@@ -17,6 +17,7 @@ vi.mock("@/bridge/dialog", () => ({ open: (opts: unknown) => bridge.open(opts), 
 vi.mock("@/bridge/notification", () => ({ sendNotification: (opts: unknown) => bridge.notify(opts) }));
 
 import { openProject, openProjectFile, openProjectFromEditor } from "./openProject";
+import { resetProjectOpenOverlay, useProjectOpenOverlayStore } from "./projectOpenOverlayStore";
 import { useComputeJobNoticeStore } from "../compute/computeJobNotices";
 
 const t = i18n.t.bind(i18n);
@@ -30,6 +31,7 @@ afterEach(() => {
   bridge.invokeRaw.mockReset();
   bridge.open.mockReset();
   opened.mockReset();
+  resetProjectOpenOverlay();
   useComputeJobNoticeStore.setState({ notice: null });
 });
 
@@ -54,11 +56,16 @@ describe("the picker", () => {
 describe("a project file", () => {
   it("is handed to main as picked, which opens its folder; the caller moves to it once open", async () => {
     bridge.open.mockResolvedValueOnce("/home/u/Projects/Example/project.wcpr");
-    bridge.invoke.mockImplementation(async () => { expect(opened).not.toHaveBeenCalled(); return { already_open: false } });
+    bridge.invoke.mockImplementation(async () => {
+      expect(opened).not.toHaveBeenCalled();
+      expect(useProjectOpenOverlayStore.getState()).toMatchObject({ phase: "opening", projectName: "Example" });
+      return { already_open: false };
+    });
     await expect(openProject(t, opened)).resolves.toBeNull();
     expect(bridge.invoke).toHaveBeenCalledWith("project_open", { path: "/home/u/Projects/Example/project.wcpr", keep_if_open: true });
     expect(bridge.invokeRaw).not.toHaveBeenCalled();
     expect(opened).toHaveBeenCalledOnce();
+    expect(useProjectOpenOverlayStore.getState().phase).toBe("mounting");
   });
 
   it("says why it did not open, and the caller stays where it is", async () => {
@@ -66,6 +73,7 @@ describe("a project file", () => {
     bridge.invoke.mockImplementation(async (cmd: string) => { if (cmd === "project_open") throw ipcError(new WorkspaceFailure({ error: "NotProjectFolder" })); return null });
     await expect(openProject(t, opened)).resolves.toBe(t("startup.not_project_folder"));
     expect(opened).not.toHaveBeenCalled();
+    expect(useProjectOpenOverlayStore.getState().phase).toBe("idle");
   });
 
   it("stays where it is when main answers that the file's project is the one open", async () => {
@@ -75,6 +83,7 @@ describe("a project file", () => {
     bridge.invoke.mockResolvedValue({ already_open: true });
     await expect(openProject(t, opened)).resolves.toBeNull();
     expect(opened).not.toHaveBeenCalled();
+    expect(useProjectOpenOverlayStore.getState().phase).toBe("idle");
   });
 });
 

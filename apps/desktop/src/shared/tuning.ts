@@ -190,6 +190,14 @@ export const ORIENTATION_DEADBAND = 24
 export const SPLASH_INTRO_DURATION_MS = 2500
 export const SPLASH_EXIT_DURATION_MS = 200
 
+/** Project-open overlay pacing (ms): wait before showing so fast opens do not
+ *  flash, hold briefly once shown so borderline opens do not flicker, then fade
+ *  out. LANDMINE: exit duration is the twin of `.project-open-overlay` in
+ *  `renderer/styles/startup.css`; change both. */
+export const PROJECT_OPEN_OVERLAY_DELAY_MS = 140
+export const PROJECT_OPEN_OVERLAY_MIN_VISIBLE_MS = 240
+export const PROJECT_OPEN_OVERLAY_EXIT_DURATION_MS = 160
+
 // ─── Screen recording (renderer) ────────────────────────────────────────────
 
 /** How far a recording's sound mix may wait behind the slot clock for an input

@@ -46,6 +46,7 @@ vi.mock("./fileOpenRequests", () => ({
 
 import "../i18n";
 import { StartupScreen } from "./StartupScreen";
+import { resetProjectOpenOverlay, useProjectOpenOverlayStore } from "./projectOpenOverlayStore";
 import { usePackJobStore } from "../pack/packJobStore";
 import { PackFailure } from "../../shared/projectPack";
 
@@ -69,8 +70,10 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetProjectOpenOverlay();
   usePackJobStore.setState({ job: null });
   dialog.open.mockReset();
+  ipc.projectOpen.mockReset();
 });
 
 describe("recents disclosure", () => {
@@ -196,5 +199,36 @@ describe("a file the OS hands over", () => {
     await act(async () => fileOpen.handle!("/home/u/Videos/Trip/project.wcpr"));
     expect(ipc.projectOpen).toHaveBeenCalledWith("/home/u/Videos/Trip/project.wcpr", true);
     expect(entered).toHaveBeenCalledOnce();
+  });
+});
+
+describe("recent project open overlay", () => {
+  it("tracks opening and hands off to editor mounting when opening a recent project", async () => {
+    const user = userEvent.setup();
+    const entered = vi.fn();
+    let resolveOpen: () => void = () => {};
+    ipc.projectOpen.mockReturnValueOnce(new Promise<void>((resolve) => { resolveOpen = resolve; }));
+
+    render(<StartupScreen onWorkspaceReady={entered} />);
+    await screen.findByText(RECENTS[0]!.name);
+
+    await user.click(screen.getByRole("button", { name: new RegExp(RECENTS[0]!.name) }));
+    expect(useProjectOpenOverlayStore.getState()).toMatchObject({
+      phase: "opening",
+      projectName: RECENTS[0]!.name,
+    });
+
+    await act(async () => resolveOpen());
+    expect(useProjectOpenOverlayStore.getState().phase).toBe("mounting");
+    expect(entered).toHaveBeenCalledOnce();
+  });
+
+  it("clears the overlay when opening a recent project fails", async () => {
+    const user = userEvent.setup();
+    ipc.projectOpen.mockRejectedValueOnce(new Error("boom"));
+
+    await renderScreen();
+    await user.click(screen.getByRole("button", { name: new RegExp(RECENTS[0]!.name) }));
+    expect(useProjectOpenOverlayStore.getState().phase).toBe("idle");
   });
 });

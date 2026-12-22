@@ -402,6 +402,7 @@ const enUS = {
     open_project: "Open project…",
     unpacking: "Unpacking {{file}}",
     opening: "Opening…",
+    opening_project: "Opening project…",
     recent_heading: "Recent",
     recent_loading: "Loading…",
     recent_empty: "No recent projects yet.",

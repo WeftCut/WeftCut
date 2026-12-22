@@ -6,7 +6,7 @@ import { invoke } from "@/bridge/ipc";
 // CSP (see electron.vite.config.ts). Filters then work on WebGPU + WebGL alike.
 import { listen } from "@/bridge/events";
 import { getCurrentWindow } from "@/bridge/window";
-import React,{ useCallback,useEffect,useState } from "react";
+import React,{ useCallback,useEffect,useRef,useState } from "react";
 import ReactDOM from "react-dom/client";
 import { PROJECT_OPENED_EVENT,type ProjectOpenedPayload } from "../shared/project-events";
 import { App } from "./App";
@@ -27,8 +27,17 @@ import { PerformanceMonitorWindow } from "./render/PerfHUD";
 import { bindMotifFrameWorkspace } from "./render/motifs/motifFrameSource";
 import { wireAppSettingsStream } from './settings/appSettingsStore';
 import { applyLayoutTheme } from './settings/layoutTheme';
+import { ProjectOpenOverlay } from "./startup/ProjectOpenOverlay";
+import {
+  beginProjectOpen,
+  finishProjectOpenMounting,
+  handoffProjectOpenToEditor,
+  projectNameFromPath,
+  useProjectOpenOverlayStore,
+} from "./startup/projectOpenOverlayStore";
 import { SplashScreen } from "./startup/SplashScreen";
 import { StartupScreen } from "./startup/StartupScreen";
+import { resetProjectStore, useProjectStore } from "./state/projectStore";
 import { fileOpenPending } from "./startup/fileOpenRequests";
 import {
 startRendererInitialization,
@@ -103,6 +112,8 @@ function Root() {
   const [startupProgress, setStartupProgress] =
     useState<StartupProgress | null>(null);
   const [splashVisible, setSplashVisible] = useState(true);
+  const splashVisibleRef = useRef(splashVisible);
+  splashVisibleRef.current = splashVisible;
   const [devSplashHeld, setDevSplashHeld] = useState(false);
   // Latched on the splash's first intro completion — never reset, so a dev
   // replay of the splash cannot unmount a live editor underneath it.
@@ -121,8 +132,13 @@ function Root() {
     let cancelled = false;
     let unlisten: (() => void) | null = null;
     let received = false;
-    void listen<ProjectOpenedPayload>(PROJECT_OPENED_EVENT, () => {
+    void listen<ProjectOpenedPayload>(PROJECT_OPENED_EVENT, (event) => {
       received = true;
+      resetProjectStore();
+      if (!splashVisibleRef.current) {
+        const token = beginProjectOpen(projectNameFromPath(event.payload.dir));
+        handoffProjectOpenToEditor(token);
+      }
       setProjectEpoch((n) => n + 1);
       setStage("editor");
     }).then((u) => {
@@ -274,7 +290,10 @@ function Root() {
       ({ installBootstrapHook, installMotifTestHooks, installMotifHook, installAudioTestHooks, installDecodeBenchHooks }) => {
         installBootstrapHook(
           () => setStage("editor"),
-          () => setStage("startup"),
+          () => {
+            resetProjectStore();
+            setStage("startup");
+          },
         );
         installMotifTestHooks();
         installMotifHook();
@@ -304,9 +323,13 @@ function Root() {
   }, []);
 
   const onWorkspaceReady = useCallback(() => setStage("editor"), []);
-  const onProjectReplaced = useCallback(() => setProjectEpoch((n) => n + 1), []);
+  const onProjectReplaced = useCallback(() => {
+    resetProjectStore();
+    setProjectEpoch((n) => n + 1);
+  }, []);
   const onCloseProject = useCallback(() => {
     bindMotifFrameWorkspace(null);
+    resetProjectStore();
     setStage("startup");
   }, []);
   const onSplashIntroComplete = useCallback(() => setSplashIntroDone(true), []);
@@ -350,6 +373,20 @@ function Root() {
   const destinationReady =
     launchReady && (stage !== "editor" || editorPainted);
 
+  const openOverlayPhase = useProjectOpenOverlayStore((s) => s.phase);
+  const projectStoreReady = useProjectStore((s) => s.ready);
+
+  // Release the project-open overlay one painted frame after the freshly
+  // mounted editor has hydrated its project summary, matching how the launch
+  // splash keeps the mount's long task behind its static cover.
+  useEffect(() => {
+    if (openOverlayPhase !== "mounting" || !editorMounted || !projectStoreReady) {
+      return;
+    }
+    const id = requestAnimationFrame(() => finishProjectOpenMounting());
+    return () => cancelAnimationFrame(id);
+  }, [openOverlayPhase, editorMounted, projectStoreReady, projectEpoch]);
+
   // Route resolution and system initialization run behind the launch motion.
   // The splash owns its minimum display time and holds its completed mark when
   // any dependency is slower, then performs the exit once all are ready.
@@ -368,6 +405,7 @@ function Root() {
       )}
       {launchReady && !splashVisible && <PreviousSessionReport />}
       {launchReady && !splashVisible && <LaunchReleaseNotes />}
+      <ProjectOpenOverlay suppressed={splashVisible || !launchReady} />
       {(splashVisible || !launchReady) && (
         <SplashScreen
           ready={destinationReady}
