@@ -33,6 +33,7 @@ pub mod description;
 pub mod endpoint;
 pub mod error;
 pub mod frame_extract;
+mod memory;
 pub mod parser;
 pub mod resolve;
 pub mod runner;

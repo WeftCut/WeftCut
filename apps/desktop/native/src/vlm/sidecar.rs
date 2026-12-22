@@ -25,6 +25,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use crate::compute_jobs::{ignore_model_phase, ModelObserver, ModelPhase};
+use crate::inference::gpu::DedicatedGpu;
 use crate::inference::sidecar::{run_child, ChildRun};
 use crate::inference_files::InferenceFiles;
 
@@ -32,6 +33,7 @@ use super::describer::{
     describe_hang_guard, DescribeRequest, Focus, Language, SceneDescriber, Task, TimedFrame,
 };
 use super::error::VlmError;
+use super::memory::RunMemory;
 use super::parser::RawDescription;
 
 // ── Validated sampling/decoding knobs (spike.mjs) ───────────────────────────
@@ -40,7 +42,7 @@ const N_PREDICT: &str = "768";
 const NGL: &str = "999"; // offload all layers when the build has a GPU backend
                          // MUST cap: the default follows the model's ~256K native ctx and OOMs the KV
                          // cache even with free VRAM; 8192 fits the downscaled frames + generation.
-const CTX: &str = "8192";
+const CTX: u32 = 8192;
 // At low temp the model degenerates into repeating the last segment until `-n`,
 // truncating the JSON; the penalty curbs the loop (the parser salvages the rest).
 const REPEAT_PENALTY: &str = "1.15";
@@ -131,21 +133,21 @@ impl LlamaMtmdSidecar {
         }
         // llama supports Unicode weights. Resolve relative config paths before
         // changing cwd, preserving split GGUFs and adjacent auxiliary files.
-        let mut args = build_args(
-            &std::path::absolute(&self.model)?,
-            &std::path::absolute(&self.mmproj)?,
-            &frames,
-            &prompt,
-        );
+        let model = std::path::absolute(&self.model)?;
+        let mmproj = std::path::absolute(&self.mmproj)?;
+        let mut args = build_args(&model, &mmproj, &frames, &prompt);
         apply_device(&mut args, self.device.as_deref());
         let timeout = describe_hang_guard(req.frames.len());
+        let memory = RunMemory::of(&model, &mmproj, CTX.into());
         let mut cpu = self.device.as_deref() == Some("cpu");
-        let body = match run(&self.binary, &args, files.cwd(), timeout, observer).await {
+        let ram_mib = memory.ram_mib(self.device.as_deref(), DedicatedGpu::probe());
+        let (binary, cwd) = (&self.binary, files.cwd());
+        let body = match run(binary, &args, cwd, ram_mib, timeout, observer).await {
             Ok(body) => body,
             Err(e) if self.device.is_none() && device_failure(&e) => {
                 apply_device(&mut args, Some("cpu"));
                 cpu = true;
-                run(&self.binary, &args, files.cwd(), timeout, observer).await?
+                run(binary, &args, cwd, memory.total_mib(), timeout, observer).await?
             }
             Err(e) => return Err(e),
         };
@@ -342,7 +344,7 @@ pub fn build_args(
         "-ngl".into(),
         NGL.into(),
         "-c".into(),
-        CTX.into(),
+        CTX.to_string().into(),
         "--repeat-penalty".into(),
         REPEAT_PENALTY.into(),
         "--repeat-last-n".into(),
@@ -361,6 +363,7 @@ async fn run(
     program: &Path,
     args: &[OsString],
     cwd: &Path,
+    memory_mib: u64,
     timeout: Duration,
     observer: ModelObserver<'_>,
 ) -> Result<String, VlmError> {
@@ -370,6 +373,7 @@ async fn run(
             program,
             cwd,
             args: args.to_vec(),
+            memory_mib,
             timeout,
             capture_stdout: true,
             threads: append_threads,
@@ -484,7 +488,7 @@ mod tests {
             &frames,
             "P",
         ));
-        assert_eq!(after(&s, "-c"), CTX); // capped context (KV-OOM guard)
+        assert_eq!(after(&s, "-c"), CTX.to_string()); // capped context (KV-OOM guard)
         assert_eq!(after(&s, "--repeat-penalty"), REPEAT_PENALTY);
         assert_eq!(after(&s, "--repeat-last-n"), REPEAT_LAST_N);
         assert_eq!(after(&s, "--temp"), TEMP);

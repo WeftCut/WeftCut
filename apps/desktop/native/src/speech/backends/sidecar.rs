@@ -97,6 +97,7 @@ impl SidecarRun {
             ChildRun {
                 program: &self.program,
                 cwd: &self.cwd,
+                memory_mib: crate::resources::model_memory_mib(&self.args, &self.cwd),
                 args: self.args,
                 timeout: self.timeout,
                 capture_stdout: matches!(self.output, OutputSink::Stdout),

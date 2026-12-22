@@ -5,9 +5,10 @@
 //! and what a failure means for it (a CPU retry, a device it abandoned); what
 //! is NOT engine-specific, and is easy to get wrong per engine, lives here once:
 //!
-//! - the **interactive-memory admission** (`resources::interactive`) sized from
-//!   the model files the arguments name, held for the child's whole life
-//!   under the holder `model`, refused as [`SidecarFailure::Admission`];
+//! - the **interactive-memory admission** (`resources::interactive`) of the
+//!   engine's own estimate ([`ChildRun::memory_mib`]), held for the child's
+//!   whole life under the holder `model`, refused as
+//!   [`SidecarFailure::Admission`];
 //! - the **thread clamp** against the admitted allocation, applied after the
 //!   admission wait and immediately before spawn (see [`ChildRun::threads`]);
 //! - **conhost suppression** (`no_console_window`);
@@ -59,6 +60,10 @@ pub struct ChildRun<'a> {
     pub cwd: &'a Path,
     /// The engine's argument vector, before [`Self::threads`] is applied.
     pub args: Vec<OsString>,
+    /// The system RAM this run takes, for its admission. The engine supplies
+    /// it: where a model's weights go, and so what they cost in RAM, depends on
+    /// the engine and the device it runs on.
+    pub memory_mib: u64,
     /// Hang guard: the child is killed and [`SidecarFailure::Timeout`] returned
     /// when it runs longer than this.
     pub timeout: Duration,
@@ -87,7 +92,7 @@ pub async fn run_child(
 ) -> Result<Output, SidecarFailure> {
     let _resources = crate::resources::held_by(
         crate::resources::Holder::new("model"),
-        crate::resources::interactive(crate::resources::model_memory_mib(&run.args, run.cwd)),
+        crate::resources::interactive(run.memory_mib),
     )
     .await
     .map_err(SidecarFailure::Admission)?;

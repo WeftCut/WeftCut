@@ -148,7 +148,7 @@ sampling errors behind larger test budgets or longer timeouts.
 | Renderer source probes | Coalesced per source, at most two active, leased, cancelled on project change. |
 | Renderer export | Composition/encoder frames and streamed animation reserve before canvas/worker creation. |
 | Playback audio | Per-source bounded PCM lookahead reserved before open. |
-| Local speech/video models | Weight/workspace estimate before spawn (256 MiB + 2 × the model files named on the command line, per child; one child per description chunk at a fixed `-c 8192`, so the window's length does not change it); threads capped after admission; CPU fallback re-acquires. A claim above the whole working allowance is refused at once (`ResourceBudget` over MCP), never queued. |
+| Local speech/video models | Each engine's estimate of the system RAM one child takes, admitted before spawn; threads capped after admission. A claim above the whole working allowance is refused at once (`ResourceBudget` over MCP), never queued. Speech: 256 MiB + 2 × the model files named on the command line. Description (`vlm/memory.rs`): model and projector files + the KV cache at the fixed `-c 8192` (from the model's GGUF header) + 1 GiB of workspace, so the window's length does not change it; only the workspace when a GPU with memory of its own can hold the model (`inference/gpu.rs`). Integrated graphics and Apple Silicon share system memory, so the model is charged in full there, as it is on CPU; a CPU fallback re-acquires at the full charge. |
 | Replaceable disk derivatives | Global LRU across registered roots; writes and setting changes trigger maintenance. |
 
 Browser composition, JS heaps, codec-private surfaces and driver allocations
