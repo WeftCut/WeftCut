@@ -1,0 +1,75 @@
+import { expect, test, vi } from 'vitest'
+import { accepted, setup } from '../governor/testing/budgets'
+import { capacity, next, plan, scope } from '../worker/testing/scripted'
+import { admission } from './admission'
+
+function fixture() {
+  const { options, buffers, limits, settings } = setup()
+  const notify = vi.fn()
+  const host = admission(options, plan.transport, notify)
+  function deny(session: bigint) {
+    const quote = { ...plan, scope: { ...next, session } }
+    const limit = limits.bytes
+    limits.bytes = 0
+    expect(host.plan(quote, new Map())).toMatchObject({ reason: 'bytes' })
+    limits.bytes = limit
+  }
+  function release() {
+    const held = buffers.reserve('motif', 1)
+    expect(held).toBeTruthy()
+    buffers.release(held)
+  }
+  return { host, notify, settings, deny, release }
+}
+
+test('an early release wakes the denied plan once and cannot wake its denied retry', async () => {
+  const { host, notify, deny, release } = fixture()
+  deny(next.session)
+  release()
+  await Promise.resolve()
+  expect(notify).not.toHaveBeenCalled()
+  host.finished(next.session)
+  expect(notify).toHaveBeenCalledOnce()
+  notify.mockClear()
+  const retry = next.session + 1n
+  deny(retry)
+  host.finished(retry)
+  expect(notify).not.toHaveBeenCalled()
+})
+
+test('a retiring decoder denial cannot hold back a release after the replacement was refused', async () => {
+  const { host, notify, settings, deny, release } = fixture()
+  accepted(host.plan(plan, new Map()))
+  deny(next.session)
+  host.finished(next.session)
+  settings.preview_gpu_sessions = 0
+  expect(host.capacity(capacity)).toMatchObject({ reason: 'sessions' })
+  host.finished(scope.session)
+  release()
+  await Promise.resolve()
+  expect(notify).toHaveBeenCalledOnce()
+})
+
+test('returning a decoder granted to the predecessor after a replacement plan wakes the replacement', async () => {
+  const { host, notify, deny } = fixture()
+  accepted(host.plan(plan, new Map()))
+  deny(next.session)
+  const slot = { ...capacity.slots[0], inputBytes: capacity.slots[0].codedPixels * 8n }
+  const [decoder] = accepted(host.capacity({ ...capacity, slots: [slot] }))
+  host.finished(next.session)
+  expect(notify).not.toHaveBeenCalled()
+  decoder.release()
+  await Promise.resolve()
+  expect(notify).toHaveBeenCalledOnce()
+})
+
+test('detaching discards an early release even if the denial reply arrives later', async () => {
+  const { host, notify, deny, release } = fixture()
+  deny(next.session)
+  release()
+  await Promise.resolve()
+  expect(notify).not.toHaveBeenCalled()
+  host.unsubscribe()
+  host.finished(next.session)
+  expect(notify).not.toHaveBeenCalled()
+})

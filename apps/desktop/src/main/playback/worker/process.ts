@@ -85,6 +85,7 @@ export function startWorker(host: Host): Worker {
   let child: Child | undefined
   let link: Link | undefined
   let pid: number | undefined
+  let guarded = false
   let diagnosis: Failure | undefined
   let bye: Body<'Bye'> | undefined
   let exit: Exit | undefined
@@ -145,13 +146,13 @@ export function startWorker(host: Host): Worker {
   })
 
   function hook(name: 'guard' | 'release') {
-    if (!pid) return
+    if (!pid || !host[name]) return false
     try {
-      if (host[name]?.(pid) === false) throw Error(name + ' refused')
+      if (host[name](pid) === false) throw Error(name + ' refused')
+      return true
     } catch (e) {
-      const error = errorOf(e)
-      if (name === 'guard') fail({ kind: 'guard', error })
-      host.event({ kind: 'GuardError', hook: name, error })
+      host.event({ kind: 'GuardError', hook: name, error: errorOf(e) })
+      return false
     }
   }
 
@@ -159,7 +160,7 @@ export function startWorker(host: Host): Worker {
     if (exit) return
     exit = result
     cancelAll()
-    hook('release')
+    if (guarded) hook('release')
   }
 
   function finish(result: Exit) {
@@ -190,7 +191,7 @@ export function startWorker(host: Host): Worker {
   const process = child
   process.once('spawn', () => {
     pid = process.pid
-    hook('guard')
+    guarded = hook('guard')
   })
   process.on('error', error => {
     if (!pid && !exit) spawnFailure(error)

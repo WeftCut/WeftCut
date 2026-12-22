@@ -30,9 +30,12 @@ a scripted clock and recorded stdout.
   must return a Node-style child with separate binary pipes, asynchronous
   `spawn` or `error`, then `exit` and `close` after the pipes drain.
   Both optional hooks take Node's numeric PID.
-  Returning false or throwing from `guard` stops the launch. `release` runs
-  at confirmed exit for every spawned PID, including a refused guard.
-  A hook failure emits `GuardError`. A release failure cannot undo exit.
+  A launcher’s Windows job can prevent the app from assigning a child to
+  its own job. If `guard` returns false or throws, the host receives
+  `GuardError` and the worker continues. Closing the parent's end of stdin
+  still ends an unguarded worker. Only a successful guard gets a matching
+  `release` at confirmed exit. A failed release also emits `GuardError` and
+  leaves the exit status intact.
 - Supply `after(ms, callback)` returning a cancellation function. Use a
   monotonic clock. Schedule asynchronously, even for zero. The four
   `deadlines` are bigint milliseconds. Handshake starts at launch.

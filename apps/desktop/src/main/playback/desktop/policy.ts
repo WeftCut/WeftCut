@@ -1,0 +1,66 @@
+import { posix, win32 } from 'node:path'
+import { probeDefaults } from '../../decodeProbeProcess'
+import { MIB, PERFORMANCE_FIELDS } from '../../../shared/performance-settings'
+
+export const inspection = {
+  // D3D11VA needs a shared parent on Windows. Other systems use planes,
+  // allowing a software compositor on machines without a GPU.
+  mode: 'inspection', shared: process.platform === 'win32', requireHardware: false,
+  launch: {
+    // Room for a multi-MiB project and an expanded clip table. Inspection
+    // travels entirely in lifecycle headers, even across generation changes.
+    maxHeaderBytes: BigInt(16 * MIB), maxPayloadBytes: 0n, pictures: 0, pictureBytes: 0n,
+    // One second at 120 fps plus a write, two parks, two retirements and
+    // three control records. Keep one progress write and one pending at 10 Hz.
+    lifecycle: 128, progress: 2, progressUs: 100_000n,
+    // Allow several GPU waits to drain. Limit CPU competition with Pixi.
+    retirementMs: 30_000n, softwareThreads: 1,
+    // Match engine cursor::SeekPolicy::default and desktop GOP learning.
+    seekSeedUs: 1_000_000n, seekMinUs: 250_000n, seekMaxUs: 3_000_000n, seekHistoryWeight: 3,
+  },
+  // Cold loader, cold pipeline compilation, retirement plus pipe drain,
+  // then a short grace after Bye or SIGTERM.
+  deadlines: { handshake: 10_000n, graph: 60_000n, shutdown: 35_000n, exit: 2_000n },
+  // One framed Stage plus another header's worth of controls, or three
+  // seconds of 20 Hz observations plus four control records. Node also
+  // holds the write crossing its stream high-water mark.
+  queue: { records: 64, bytes: BigInt(32 * MIB) },
+  tailBytes: 4096n, // Keep a page of loader or decoder diagnostics per child.
+  policy: {
+    // Inspect the requested frame. Let prediction bridge short IPC stalls
+    // but expire after a second without a moving editor clock.
+    leadFrames: 0, observationExpiryUs: 1_000_000n,
+    // Exercise successor decode. Keep speculative cuts off while Pixi owns
+    // the display so a spare never takes its last decoder.
+    decodeAhead: true, prepareNext: false, cutLookaheadUs: 0n,
+    gpuTimeoutMs: 10_000n, // Bound a stalled readback even on software adapters.
+  },
+  governor: {
+    // Two foreground owners allow overlap at cuts. Leave session admission
+    // to the live preview budget, including a configured zero.
+    decoderThreads: 2, maxActiveDecoders: PERFORMANCE_FIELDS.preview_gpu_sessions.max,
+    allowSpare: false, outputCount: 1, // Synchronous inspection destination.
+    storage: { planes: 'copy', 'shared-d3d11': 'shared' },
+  },
+  // Poll at half the progress interval. Allow two polls of scheduling
+  // jitter before interpreting a forward clock jump as a playing seek.
+  pollMs: 50, seekSlopUs: 100_000,
+  summaryMs: 1000, // One representative publication per second.
+  proxyConcurrency: 2, // Keep a pair of proxy opens moving without flooding native IO.
+  // Match the disposable Mac probe's one CPU reservation, memory and
+  // parent deadline. A tardy exit keeps the reservation past the answer.
+  probe: probeDefaults,
+  history: 512, // Bound the E2E journal while retaining several seconds at 120 fps.
+} as const
+
+export function installation(dir: string, platform: NodeJS.Platform, environment: NodeJS.ProcessEnv) {
+  const windows = platform === 'win32'
+  const path = windows ? win32 : posix
+  const binary = path.join(dir, 'native', 'target', 'release', 'weftcut-video-host' + (windows ? '.exe' : ''))
+  const [key, os, subdir] = windows
+    ? [Object.keys(environment).find(k => k.toUpperCase() === 'PATH') ?? 'PATH', 'win', 'bin']
+    : platform === 'darwin' ? ['DYLD_FALLBACK_LIBRARY_PATH', 'mac', 'lib'] : ['LD_LIBRARY_PATH', 'linux', 'lib']
+  const lib = path.join(dir, 'resources', 'ffmpeg-lgpl', os, subdir)
+  const env = { ...environment, [key]: [lib, environment[key]].filter(Boolean).join(path.delimiter) }
+  return { binary, env }
+}

@@ -68,7 +68,7 @@ export type Failure =
   | { kind: 'queue', records: number, bytes: bigint }
   | { kind: 'protocol', error: WireError }
   | { kind: 'peer', body: Body<'ProtocolError'> }
-  | { kind: 'io' | 'spawn' | 'guard' | 'host' | 'send', error: Error }
+  | { kind: 'io' | 'spawn' | 'host' | 'send', error: Error }
   | { kind: 'boundary' | 'truncated' }
 export type Failed = { kind: 'Failure', reason: Failure }
 

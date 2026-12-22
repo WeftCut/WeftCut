@@ -16,6 +16,7 @@ import { gpuBufferBudget } from './gpuBufferBudget.js'
 import { MIB } from '../shared/performance-settings.js'
 import type { PerformanceGpuHardware } from '../shared/performance-budgets.js'
 import { createLinuxHardwareDiagnostics } from './hardwareDiagnostics.js'
+import { hardwareEnvironment, loadInspection } from './desktopEnvironment.js'
 import { createMacDecodeProbe } from './macDecodeProbe.js'
 import { Readable } from 'node:stream'
 import { createRequire } from 'node:module'
@@ -208,6 +209,7 @@ let motifCapturer: MotifCapturer | null = null
 let motifCaptureClosed = false
 let motifBakes: MotifBakeWorkspace | null = null
 let workspaceAdmissionOpen = false
+let inspection: ReturnType<typeof import('./playback/desktop/electron.js').startInspection> | undefined
 // Held at module scope so the before-quit handler can flush the debounced
 // Workspace-layout write before the process exits.
 let workspaceStore: import('./workspace.js').WorkspaceStore | null = null
@@ -228,22 +230,6 @@ const isDev = !!process.env['ELECTRON_RENDERER_URL']
 // when the renderer is ready — a pull model, because a push send loses any
 // notice emitted before the renderer subscribes.
 const startupNotices: AppNotice[] = []
-
-// GPU identity for the HW capability lane: vendor/device/driver — a
-// driver update or GPU swap invalidates every cached HW verdict. `getGPUInfo`
-// payload shape varies by Electron version — the `catch -> 'gpu:unknown'`
-// guard makes a shape change degrade to "cache never hits," not a crash.
-async function hwEnvKey(): Promise<string> {
-  try {
-    const info = (await app.getGPUInfo('basic')) as {
-      gpuDevice?: { vendorId?: number; deviceId?: number; driverVersion?: string }[]
-    }
-    const d = info.gpuDevice?.[0]
-    return `gpu:${d?.vendorId ?? 0}:${d?.deviceId ?? 0}:${d?.driverVersion ?? 'unknown'}`
-  } catch {
-    return 'gpu:unknown'
-  }
-}
 
 /// (Re)install the macOS application menu from the renderer's latest
 /// projection — null before its first sync, i.e. the menu on show while the
@@ -284,24 +270,6 @@ function toolResultPayload(result: unknown): unknown {
     return JSON.parse(first.text)
   } catch {
     return first.text
-  }
-}
-
-// DRM render nodes (/dev/dri/renderD*) for VAAPI device enumeration (issue #5
-// Block C, User Story 9): libva's default device selection picks the wrong GPU
-// on a multi-GPU machine, so the resolver probes each node explicitly. Sorted
-// for a stable probe order; [] off Linux or when the dir is absent (a
-// non-VAAPI platform simply enumerates no devices, so the VAAPI lane is
-// skipped even if somehow advertised).
-function enumerateDrmRenderNodes(): string[] {
-  try {
-    return fs
-      .readdirSync('/dev/dri')
-      .filter((n) => n.startsWith('renderD'))
-      .sort()
-      .map((n) => `/dev/dri/${n}`)
-  } catch {
-    return []
   }
 }
 
@@ -429,6 +397,7 @@ async function createWindow(): Promise<BrowserWindow> {
   if (geometry.maximized) win.maximize()
 
   mainWindow = win
+  inspection?.watch(win.webContents)
   hardenWindow(win)
   // Start tracking moves/resizes. Wired after the restore above so the initial
   // maximize() doesn't bounce straight back into the store. `geometry` is passed
@@ -1278,6 +1247,7 @@ void app.whenReady().then(async () => {
     },
     computeJobs,
     onWorkspaceChanging: () => {
+      inspection?.workspaceChanging()
       exportJobs.forgetRenderer();
       workspaceAdmissionOpen = false
       emitToRenderer('project:workspace-changing', {})
@@ -1293,6 +1263,7 @@ void app.whenReady().then(async () => {
       // Do not pair the new directory/generation with the outgoing project.
       workspaceAdmissionOpen = tsHost?.openedProject()?.dir === wsCache
       if (workspaceAdmissionOpen) {
+        inspection?.workspaceOpened()
         motifBakes?.sync()
         // Opening can fail before actor replacement, restoring the same
         // project/generation without a project:changed notification. A ready
@@ -1302,7 +1273,12 @@ void app.whenReady().then(async () => {
         })
       }
     },
-    send: (event, payload) => emitToRenderer(event, payload),
+    send: (event, payload) => {
+      // PoolFiles republishes without an actor operation when disk facts change.
+      if (inspection && event === 'project:changed' && !(payload as { op_id?: string }).op_id
+        && !tsHost?.projectOperationPending?.()) inspection.filesChanged()
+      emitToRenderer(event, payload)
+    },
     mcpResourcesChanged: () => mcpHostRef?.notifyResourceListChanged(),
     poolFs,
     fs: nodeFs,
@@ -2284,31 +2260,16 @@ void app.whenReady().then(async () => {
   // HW lane (Linux SW-only) never reaches a native probe, no platform
   // special-casing.
   const macDecodeProbe = process.platform === 'darwin' ? createMacDecodeProbe() : null
-  const resolveHardware = coalesceHwLaneResolution(async a => {
+  const environment = hardwareEnvironment(nd.lanes, () => app.getGPUInfo('basic'))
+  const hardwareResolver = (store: typeof decodeCapability) => coalesceHwLaneResolution(async a => {
     // Session failure takes precedence even over a positive disk cache from a
     // different format class. Never repeatedly enter a wedged driver lane.
     if (macDecodeProbe?.unavailableReason) {
       return { ok: false, lane: null, device: null, reason: macDecodeProbe.unavailableReason,
         diagnostic: { kind: 'failed', reason: macDecodeProbe.unavailableReason } }
     }
-    // E2E/bench lane pin: the lane-parameterized preview-hw conformance spec
-    // sets WEFTCUT_FORCE_HW_LANE so ONE variant tests exactly one HW lane on a
-    // multi-lane machine. When set, hide every advertised HW lane except the
-    // forced one (keep `software` so the resolver's SW fallback is intact), which
-    // pins `resolveHwLane` to that single lane instead of the normal NVDEC>VAAPI
-    // priority walk. Forcing a lane the addon never advertised (e.g. `vaapi` on a
-    // box whose libva can't copy-back) leaves no candidate → software fallback —
-    // exactly the clean-skip the e2e wants. Absent = normal priority walk.
-    const forcedHwLane = process.env.WEFTCUT_FORCE_HW_LANE
-    const advertisedLanes = forcedHwLane
-      ? nd.lanes.filter((l) => l === forcedHwLane || l === 'software')
-      : nd.lanes
     const r = await resolveHwLane({
-      lanes: advertisedLanes,
-      store: decodeCapability,
-      classKey: a.classKey,
-      envKey: () => hwEnvKey(),
-      devices: (lane) => (lane === 'vaapi' ? enumerateDrmRenderNodes() : [null]),
+      ...environment, store, classKey: a.classKey,
       unavailableReason: (lane) => lane === 'videotoolbox' ? macDecodeProbe?.unavailableReason ?? null : null,
       probe: (lane, device) => {
         // Each advertised lane routes to its native one-frame probe: d3d11va to
@@ -2333,6 +2294,14 @@ void app.whenReady().then(async () => {
       },
     })
     return { ok: r.ok, reason: r.reason, lane: r.lane, device: r.device, ...(r.diagnostic ? { diagnostic: r.diagnostic } : {}) }
+  })
+  const resolveHardware = hardwareResolver(decodeCapability)
+  const load = loadInspection(app.isPackaged, process.env.WEFTCUT_NATIVE_VIDEO)
+  if (load) inspection = (await load).startInspection({
+    project: () => workspaceAdmissionOpen && workspaceEvents.current() !== null && tsHost?.openedProject() ? tsHost.actor : null,
+    files: { statAsync: poolFs.statAsync, probeMedia: computeFacade.probeMedia },
+    read: () => playheadReader.read(), guard: guardProcess, release: releaseProcess,
+    environment, store: decodeCapability, macResolver: macDecodeProbe ? hardwareResolver : undefined,
   })
   ipcMain.handle('decodeCap:probeHw', (_e, a: { path: string; classKey: string }) => resolveHardware(a))
 

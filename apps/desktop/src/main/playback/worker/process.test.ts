@@ -60,15 +60,29 @@ test('signal, guard and release are tied to actual process lifetime', () => {
   expect(r.archive().exit).toEqual({ kind: 'signal', signal: 'SIGABRT' })
 })
 
-test.each(['throw', 'refuse'])('guard and release %s are reported', mode => {
-  const hook = () => { if (mode === 'throw') throw Error('guard'); return false }
-  const r = rig({ guard: hook, release: hook })
-  r.child.emit('spawn')
-  r.unusable()
-  expect(r.child.signals).toEqual(['SIGTERM'])
+test.each(['throw', 'refuse', 'absent'])('guard %s leaves the worker usable without a release obligation', mode => {
+  const guard = mode === 'absent' ? undefined : () => { if (mode === 'throw') throw Error('guard'); return false }
+  const release = vi.fn()
+  const r = rig({ guard, release })
+  r.hello()
+  expect(r.events.map(e => e.kind)).toEqual(guard ? ['GuardError', 'HelloAck'] : ['HelloAck'])
+  expect(r.app.shutdown('done')).toBe(true)
+  r.child.send('Bye', bye)
   r.child.exit()
-  expect(r.events.filter(e => e.kind === 'GuardError').map(e => e.hook)).toEqual(['guard', 'release'])
-  expect(r.archive().diagnosis).toMatchObject({ kind: 'guard' })
+  expect(r.child.signals).toEqual([])
+  expect(release).not.toHaveBeenCalled()
+  expect(r.archive().diagnosis).toBeUndefined()
+})
+
+test.each(['throw', 'refuse'])('release %s warns without changing a clean exit', mode => {
+  const r = rig({ guard: () => true, release() { if (mode === 'throw') throw Error('release'); return false } })
+  r.hello()
+  r.app.shutdown('done')
+  r.child.send('Bye', bye)
+  r.child.exit()
+  expect(r.events.filter(e => e.kind === 'GuardError').map(e => e.hook)).toEqual(['release'])
+  expect(r.archive().exit).toEqual({ kind: 'clean', code: 0 })
+  expect(r.archive().diagnosis).toBeUndefined()
 })
 
 test.each(['sync', 'async'])('spawn failure %s', when => {

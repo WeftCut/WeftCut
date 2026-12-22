@@ -1,7 +1,28 @@
 import type { EventEmitter } from 'node:events'
+import type { NativeDecodeComponent } from './native-decode'
 import type { HwProbeVerdict } from './decode-capability'
 
-export interface DecodeProbeRequest { path: string; lane: 'videotoolbox'; device: string | null }
+// One single-threaded decode plus driver memory. The parent bounds both
+// resource contention and native work, then waits briefly for a killed PID.
+export const probeDefaults = {
+  threads: 1, memoryMiB: 192, timeoutMs: 4000, reapMs: 1000,
+  admissionMs: 4000, retryMs: 50,
+} as const
+
+export type DecodeProbeRequest = { path: string; device: string | null } & (
+  | { lane: 'videotoolbox' }
+  | { lane: 'nvdec' | 'vaapi' | 'd3d11va'; timeoutMs: number }
+)
+
+type Backend = Pick<NonNullable<NativeDecodeComponent['backend']>, 'previewGpuProbe' | 'previewHwProbe'>
+
+/** Only the disposable host may enter these synchronous calls for inspection. */
+export function runDecodeProbe(backend: Backend, request: DecodeProbeRequest) {
+  if (request.lane === 'd3d11va') return backend.previewGpuProbe(request.path, request.timeoutMs)
+  if (request.lane === 'videotoolbox') return backend.previewHwProbe(request.path, request.lane, null, probeDefaults.timeoutMs)
+  return backend.previewHwProbe(request.path, request.lane, request.device, request.timeoutMs)
+}
+
 export interface DecodeProbeChild extends EventEmitter {
   pid?: number
   postMessage(message: unknown): void
@@ -62,11 +83,11 @@ export function createDecodeProbeProcess(deps: Dependencies) {
           resolve(reservation)
         }
         const attempt = () => {
-          try { finish(deps.reserve()) } catch { retry = setTimeout(attempt, 50) }
+          try { finish(deps.reserve()) } catch { retry = setTimeout(attempt, probeDefaults.retryMs) }
         }
-        const deadline = setTimeout(() => finish(), 4_000)
+        const deadline = setTimeout(() => finish(), probeDefaults.admissionMs)
         active = { stop: () => finish() }
-        retry = setTimeout(attempt, 50)
+        retry = setTimeout(attempt, probeDefaults.retryMs)
       })
       if (!admitted) return transient(unavailableReason ?? 'resource-busy')
       release = admitted
@@ -95,10 +116,10 @@ export function createDecodeProbeProcess(deps: Dependencies) {
         clearTimeout(deadline)
         // Bound caller latency even if the OS cannot reap the child yet.
         // Keep both active and its reservation until the actual exit event.
-        reapTimer = setTimeout(() => settle(transient(reason)), deps.reapMs ?? 1_000)
+        reapTimer = setTimeout(() => settle(transient(reason)), deps.reapMs ?? probeDefaults.reapMs)
         try { deps.kill(child) } catch { /* exit remains the only proof of cleanup */ }
       }
-      const deadline = setTimeout(() => stop('timeout'), deps.timeoutMs ?? 4_000)
+      const deadline = setTimeout(() => stop('timeout'), deps.timeoutMs ?? probeDefaults.timeoutMs)
       active = { stop }
       child.once('spawn', () => {
         // Startup itself may exceed the deadline before a PID is available.
