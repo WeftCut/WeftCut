@@ -831,3 +831,61 @@ fn exit_with_a_live_token_is_a_failure() {
 }
 
 mod contracts;
+#[cfg(windows)]
+mod d3d11;
+
+#[cfg(any(windows, target_os = "macos"))]
+mod hardware;
+
+#[test]
+fn streams_and_frames_stay_on_their_owner_thread() {
+    use std::marker::PhantomData;
+
+    // Method lookup borrows the probe for the fallback only if the value
+    // itself lacks the Send implementation. A reference tests Sync.
+    struct Probe<T>(PhantomData<T>);
+    trait Movable {
+        fn movable(self) -> bool;
+    }
+    impl<T: Send> Movable for Probe<T> {
+        fn movable(self) -> bool {
+            true
+        }
+    }
+    impl<T> Movable for &Probe<T> {
+        fn movable(self) -> bool {
+            false
+        }
+    }
+
+    assert!(Probe::<u8>(PhantomData).movable());
+    assert!(!Probe::<Stream>(PhantomData).movable());
+    assert!(!Probe::<&Stream>(PhantomData).movable());
+    assert!(!Probe::<Frame>(PhantomData).movable());
+    assert!(!Probe::<&Frame>(PhantomData).movable());
+}
+
+#[test]
+fn only_the_first_key_sets_the_hardware_h264_presentation_floor() {
+    use ffmpeg_next::codec::Id;
+    let mut start = PacketStart::new(true, Id::H264);
+    assert!(!start.accepts(false, None));
+    assert!(!start.accepts(false, Some(100)));
+    assert!(start.accepts(true, Some(10)));
+    assert!(!start.accepts(false, Some(9)));
+    assert!(start.accepts(false, Some(10)));
+    assert!(start.accepts(false, None));
+    assert!(start.accepts(true, Some(20)));
+    assert!(start.accepts(false, Some(19)));
+    let mut unstamped = PacketStart::new(true, Id::H264);
+    assert!(unstamped.accepts(true, None));
+    assert!(unstamped.accepts(false, Some(-1)));
+    for mut other in [
+        PacketStart::new(false, Id::H264),
+        PacketStart::new(true, Id::HEVC),
+    ] {
+        assert!(other.accepts(false, Some(1)));
+        assert!(other.accepts(true, Some(5)));
+        assert!(other.accepts(false, Some(4)));
+    }
+}

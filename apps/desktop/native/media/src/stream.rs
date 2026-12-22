@@ -17,6 +17,8 @@ use ffmpeg_next::{
 };
 use std::{ffi::CString, rc::Rc, sync::Arc};
 
+#[cfg(windows)]
+mod d3d11va;
 mod demux;
 mod pack;
 use demux::Demux;
@@ -139,6 +141,9 @@ pub struct Info {
     /// Actual first decoded format, including hardware surface formats.
     /// None when the decoder returned no picture.
     pub pixel_format: Option<Pixel>,
+    /// Software pixel layout of the first hardware surface, as reported by
+    /// its frame pool before copy-back. None for software decoding.
+    pub surface_format: Option<Pixel>,
     /// FFmpeg colour tags, with missing tags left unspecified.
     pub color: SwColorTags,
     /// Seconds per tick as numerator and denominator.
@@ -196,6 +201,38 @@ pub enum Landing {
 // A selection survives one lookahead receive, including on fixed-pool decoders.
 const HELD_FRAMES: i32 = 2;
 
+// LANDMINE: libavcodec's H.264 hardware path can submit pictures the
+// software decoder discards. D3D11VA and VideoToolbox can fail before
+// the first key packet. VideoToolbox can also fail on an open GOP's
+// leading pictures. Filter both at file start and after every flush.
+enum PacketStart {
+    All,
+    AwaitKey,
+    From(i64),
+}
+
+impl PacketStart {
+    fn new(hardware: bool, codec: ffmpeg_next::codec::Id) -> Self {
+        if hardware && codec == ffmpeg_next::codec::Id::H264 {
+            Self::AwaitKey
+        } else {
+            Self::All
+        }
+    }
+
+    fn accepts(&mut self, key: bool, pts: Option<i64>) -> bool {
+        match *self {
+            Self::All => true,
+            Self::AwaitKey if !key => false,
+            Self::AwaitKey => {
+                *self = pts.map_or(Self::All, Self::From);
+                true
+            }
+            Self::From(first) => pts.is_none_or(|t| t >= first),
+        }
+    }
+}
+
 /// Single-owner decoder for an immutable file. Open, advance, pack and drop
 /// on the decoder thread. The caller owns selection and seek policy.
 pub struct Stream {
@@ -210,9 +247,16 @@ pub struct Stream {
     clock: FrameClock,
     previous: Option<i64>,
     draining: bool,
+    packet_start: PacketStart,
     needs_seek: bool,
     work: Work,
     packer: Packer,
+}
+
+enum Backend<'a> {
+    Decode(&'a DecodeAccel, u32),
+    #[cfg(windows)]
+    D3d11(&'a str),
 }
 
 impl Stream {
@@ -230,9 +274,43 @@ impl Stream {
         threads: u32,
         cancel: &Cancel,
     ) -> Result<Self, Error> {
+        Self::open_with(
+            path,
+            Backend::Decode(&accel, threads),
+            format,
+            color,
+            cancel,
+        )
+    }
+
+    /// Open and prime D3D11VA on the adapter named by weftcut_d3d::luid_string.
+    /// A missing or software adapter or an unavailable hardware decoder fails
+    /// with Open / Negotiation. Success requires a decoded D3D11 surface.
+    /// The stream creates a private device on that adapter for use on the
+    /// decoder thread. Only the stream and its frames share it. Dropping the
+    /// last of them releases it. Format and resolved plane colour apply only
+    /// to materialise.
+    #[cfg(windows)]
+    pub fn open_d3d11(
+        path: &str,
+        adapter_luid: &str,
+        format: SwOutFormat,
+        color: PlaneColor,
+        cancel: &Cancel,
+    ) -> Result<Self, Error> {
+        Self::open_with(path, Backend::D3d11(adapter_luid), format, color, cancel)
+    }
+
+    fn open_with(
+        path: &str,
+        backend: Backend<'_>,
+        format: SwOutFormat,
+        color: PlaneColor,
+        cancel: &Cancel,
+    ) -> Result<Self, Error> {
         let path = CString::new(path)
             .map_err(|e| Error::failed(Operation::Open, Kind::InvalidPath, e.to_string()))?;
-        if let DecodeAccel::Vaapi { device } = &accel {
+        if let Backend::Decode(DecodeAccel::Vaapi { device }, _) = backend {
             CString::new(device.as_str())
                 .map_err(|e| Error::failed(Operation::Open, Kind::InvalidDevice, e.to_string()))?;
         }
@@ -252,23 +330,33 @@ impl Stream {
         tests::intercept(tests::Call::Parameters, None);
         let mut context = ffmpeg_next::codec::Context::from_parameters(stream.parameters())
             .map_err(|e| Error::av(Operation::Probe, Kind::Decode, e))?;
-        let expected = accel.hw_pix_fmt();
+        let (expected, threads) = match backend {
+            Backend::Decode(accel, threads) => (accel.hw_pix_fmt(), threads),
+            #[cfg(windows)]
+            Backend::D3d11(_) => (Some(Pixel::D3D11), 0),
+        };
         configure_resources(&mut context, expected.is_some(), threads)?;
         if expected.is_some() {
             check(cancel)?;
-            // SAFETY: an unopened, exclusively owned codec and a validated hardware
-            // name. The codec owns its own reference. Release the creator's ref.
-            unsafe {
-                let mut device = attach_hw_device(&mut context, &accel)
-                    .map_err(|e| Error::failed(Operation::Open, Kind::Negotiation, e))?;
-                ffs::av_buffer_unref(&mut device);
-                let raw = context.as_mut_ptr();
-                if (*raw).hw_device_ctx.is_null() {
-                    return Err(Error::failed(
-                        Operation::Open,
-                        Kind::Negotiation,
-                        "could not reference hardware device",
-                    ));
+            match backend {
+                #[cfg(windows)]
+                Backend::D3d11(luid) => d3d11va::attach(&mut context, luid)?,
+                Backend::Decode(accel, _) => {
+                    // SAFETY: an unopened, exclusively owned codec and a validated hardware
+                    // name. The codec owns its own reference. Release the creator's ref.
+                    unsafe {
+                        let mut device = attach_hw_device(&mut context, accel)
+                            .map_err(|e| Error::failed(Operation::Open, Kind::Negotiation, e))?;
+                        ffs::av_buffer_unref(&mut device);
+                        let raw = context.as_mut_ptr();
+                        if (*raw).hw_device_ctx.is_null() {
+                            return Err(Error::failed(
+                                Operation::Open,
+                                Kind::Negotiation,
+                                "could not reference hardware device",
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -291,6 +379,7 @@ impl Stream {
             time_base,
             start_ticks,
             pixel_format: None,
+            surface_format: None,
             coded_size: None,
             color: SwColorTags {
                 matrix: decoder.color_space().name().map(str::to_owned),
@@ -304,6 +393,7 @@ impl Stream {
         };
         let mut s = Self {
             input,
+            packet_start: PacketStart::new(expected.is_some(), decoder.id()),
             decoder,
             index,
             path,
@@ -423,6 +513,9 @@ impl Stream {
                     format!("expected {:?}, received {pixel:?}", self.expected),
                 ));
             }
+            if self.expected.is_some() && self.info.pixel_format.is_none() {
+                self.info.surface_format = Some(surface_format(&video)?);
+            }
             self.info.pixel_format.get_or_insert(pixel);
             let Some(ticks) = self.clock.stamp(&video) else {
                 continue;
@@ -462,6 +555,9 @@ impl Stream {
         match self.input.read(&mut packet, cancel) {
             Ok(true) if packet.stream() != self.index => Ok(()),
             Ok(true) => {
+                if !self.packet_start.accepts(packet.is_key(), packet.pts()) {
+                    return Ok(());
+                }
                 let mut send = || self.decoder.send_packet(&packet);
                 #[cfg(test)]
                 let mut send =
@@ -529,6 +625,7 @@ impl Stream {
                     .seek(self.index, self.seek_ticks(policy.seek_us()), cancel)?;
             }
             self.decoder.flush();
+            self.packet_start = PacketStart::new(self.expected.is_some(), self.decoder.id());
             self.clock.reset();
             self.previous = None;
             self.draining = false;
@@ -607,6 +704,26 @@ impl Stream {
             dur_us: frame.dur_us,
         })
     }
+}
+
+fn surface_format(frame: &VideoFrame) -> Result<Pixel, Error> {
+    // SAFETY: the retained hardware frame owns its pool reference, whose
+    // payload is an AVHWFramesContext. No plane pointer is dereferenced.
+    unsafe {
+        let raw = &*frame.as_ptr();
+        if let Some(pool) = raw.hw_frames_ctx.as_ref() {
+            if frame.format() != Pixel::D3D11 || !raw.data[0].is_null() {
+                return Ok((*pool.data.cast::<ffs::AVHWFramesContext>())
+                    .sw_format
+                    .into());
+            }
+        }
+    }
+    Err(Error::failed(
+        Operation::Decode,
+        Kind::Surface,
+        "missing hardware surface or frame pool",
+    ))
 }
 
 fn empty_frame(operation: Operation) -> Result<VideoFrame, Error> {

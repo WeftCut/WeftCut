@@ -43,7 +43,13 @@ pub(super) fn transfer(src: &VideoFrame) -> Result<VideoFrame, Error> {
 pub(super) struct Packer {
     pub(super) format: SwOutFormat,
     color: PlaneColor,
-    conversion: Option<(Context, VideoFrame)>,
+    conversion: Scaler,
+    planar_10: Scaler,
+}
+
+#[derive(Default)]
+struct Scaler {
+    cache: Option<(Context, VideoFrame)>,
 }
 
 impl Packer {
@@ -51,7 +57,8 @@ impl Packer {
         Self {
             format,
             color,
-            conversion: None,
+            conversion: Scaler::default(),
+            planar_10: Scaler::default(),
         }
     }
 
@@ -71,13 +78,35 @@ impl Packer {
         if src.format() == dst {
             return packed(src);
         }
+        // swscale rounds P010 directly to NV12 differently from planar
+        // 10-bit input. Unpack losslessly before the software decoder's
+        // depth reduction so both paths deliver the same samples.
+        let src = if src.format() == Pixel::P010LE && dst == Pixel::NV12 {
+            self.planar_10.scale(src, Pixel::YUV420P10LE, self.color)?
+        } else {
+            src
+        };
+        packed(self.conversion.scale(src, dst, self.color)?)
+    }
+}
+
+impl Scaler {
+    fn scale(
+        &mut self,
+        src: &VideoFrame,
+        dst: Pixel,
+        color: PlaneColor,
+    ) -> Result<&VideoFrame, Error> {
+        let (w, h) = (src.width(), src.height());
         let input = (src.format(), w, h);
-        let (scaler, scratch) = match &mut self.conversion {
-            Some((s, frame)) if (s.input().format, s.input().width, s.input().height) == input => {
-                (s, frame)
-            }
-            slot => {
-                let create = || configured_sws(input, (dst, w, h), self.color, Flags::BILINEAR);
+        let reuse = self.cache.as_ref().is_some_and(|(s, _)| {
+            (s.input().format, s.input().width, s.input().height) == input
+                && s.output().format == dst
+        });
+        let (scaler, scratch) = match (reuse, &mut self.cache) {
+            (true, Some(pair)) => pair,
+            (_, slot) => {
+                let create = || configured_sws(input, (dst, w, h), color, Flags::BILINEAR);
                 #[cfg(test)]
                 let create =
                     || tests::intercept(tests::Call::Scaler, None).map_or_else(create, Err);
@@ -97,8 +126,7 @@ impl Packer {
                 if result < 0 {
                     return Err(convert(AvError::from(result)));
                 }
-                let (scaler, scratch) = slot.insert((scaler, frame));
-                (scaler, scratch)
+                slot.insert((scaler, frame))
             }
         };
         // SAFETY: the scaler matches both frames. The input owns a complete
@@ -132,7 +160,7 @@ impl Packer {
                 "incomplete scaled picture",
             ));
         }
-        packed(scratch)
+        Ok(scratch)
     }
 }
 
