@@ -14,6 +14,8 @@ messages. Keep reading while sending, including during replacement and
 shutdown. After sending Shutdown you may close stdin immediately. Keep
 reading stdout through Bye or process exit. A clean close after Shutdown
 leaves the retirement and output deadline in force.
+Once the worker queues Bye, it discards any records still in flight from
+you, and you owe it nothing further for those records.
 
 Every option is a required `--name value` pair, exactly once, in any order.
 Numbers are unsigned decimal digits. There are no worker environment settings

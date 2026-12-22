@@ -478,6 +478,10 @@ fn shutdown_allows_cleanup_and_terminates_at_bye() {
             reporting_failed: false,
         },
     );
+    assert_eq!(
+        accept(&mut c, progress(1)),
+        Outcome::Fault(Violation::Closed)
+    );
     assert_eq!(accept(&mut c, stage()), Outcome::Fault(Violation::Closed));
 }
 

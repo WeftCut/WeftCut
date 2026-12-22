@@ -11,21 +11,21 @@ fn shutdown_allows_immediate_input_close() {
     assert_eq!(rx.recv_timeout(WATCH).unwrap(), Ending::Bye);
 }
 
-struct Listening(io::PipeReader, mpsc::Sender<()>);
-impl io::Read for Listening {
+struct Listening<R>(R, mpsc::Sender<()>);
+impl<R: io::Read> io::Read for Listening<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let _ = self.1.send(());
         self.0.read(buf)
     }
 }
 
-struct HoldFlush {
-    pipe: io::PipeWriter,
+struct HoldFlush<W> {
+    pipe: W,
     hold: Probe,
     handshake: bool,
     fail: bool,
 }
-impl io::Write for HoldFlush {
+impl<W: io::Write> io::Write for HoldFlush<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.pipe.write(buf)
     }
@@ -40,36 +40,70 @@ impl io::Write for HoldFlush {
     }
 }
 
+// Keep the producer at retirement until the reader is inside the next read.
+fn pending_final_flush<R, W>(
+    input_stream: impl FnOnce(io::PipeReader) -> R,
+    output_stream: impl FnOnce(io::PipeWriter) -> W,
+    fail: bool,
+) -> (App, mpsc::Receiver<Ending>, Gate, Gate)
+where
+    R: io::Read + Send + 'static,
+    W: io::Write + Send + 'static,
+{
+    let config = launch(Mode::Inspection);
+    let (mut app, input, pipe) = pipes(&config);
+    let (flush, hold) = Gate::at(Point::Flush);
+    let (end, seen) = Gate::at(Point::InputEnded);
+    let (retired, r) = Gate::at(Point::Retired);
+    let (reading, read) = mpsc::channel();
+    let (after, shutdown_seen) = Gate::at(Point::After(Kind::Shutdown));
+    let rx = with_streams(
+        config,
+        Listening(input_stream(input), reading),
+        HoldFlush {
+            pipe: output_stream(pipe),
+            hold,
+            handshake: true,
+            fail,
+        },
+        vec![r, seen, shutdown_seen],
+    );
+    app.hello();
+    app.send(shutdown());
+    after.wait();
+    retired.wait();
+    read.try_iter().for_each(drop);
+    after.open();
+    read.recv_timeout(WATCH).unwrap();
+    retired.open();
+    flush.wait();
+    (app, rx, end, flush)
+}
+
+#[test]
+fn main_record_crossing_bye_during_the_final_flush_ends_cleanly() {
+    // Keep Bye invisible to the application's Conversation until flush.
+    let (mut app, rx, end, flush) =
+        pending_final_flush(std::convert::identity, io::BufWriter::new, false);
+    app.send(Fault {
+        scope: None,
+        kind: FaultKind::Delivery,
+        origin: Origin::Main,
+        message: "consumer closed".into(),
+    });
+    end.wait();
+    end.open();
+    flush.open();
+    assert_eq!(rx.recv_timeout(WATCH).unwrap(), Ending::Bye);
+    assert_eq!(app.bye().fatal, None);
+    assert!(matches!(app.log.last(), Some(Message::Bye(_))));
+}
+
 #[test]
 fn close_after_reading_bye_leaves_the_final_flush_in_charge() {
     for fail in [false, true] {
-        let config = launch(Mode::Inspection);
-        let (mut app, input, pipe) = pipes(&config);
-        let (flush, hold) = Gate::at(Point::Flush);
-        let (end, seen) = Gate::at(Point::InputEnded);
-        let (retired, r) = Gate::at(Point::Retired);
-        let (reading, read) = mpsc::channel();
-        let (after, shutdown_seen) = Gate::at(Point::After(Kind::Shutdown));
-        let rx = with_streams(
-            config,
-            Listening(input, reading),
-            HoldFlush {
-                pipe,
-                hold,
-                handshake: true,
-                fail,
-            },
-            vec![r, seen, shutdown_seen],
-        );
-        app.hello();
-        app.send(shutdown());
-        after.wait();
-        retired.wait();
-        read.try_iter().for_each(drop);
-        after.open();
-        read.recv_timeout(WATCH).unwrap();
-        retired.open();
-        flush.wait();
+        let (mut app, rx, end, flush) =
+            pending_final_flush(std::convert::identity, std::convert::identity, fail);
         assert_eq!(app.bye().fatal, None);
         app.disconnect();
         end.wait();
@@ -94,25 +128,11 @@ impl io::Read for FailingEnd {
 
 #[test]
 fn a_read_failure_interrupts_the_wait_for_the_final_flush() {
-    let config = launch(Mode::Inspection);
-    let (mut app, input, pipe) = pipes(&config);
-    let (flush, hold) = Gate::at(Point::Flush);
-    let rx = with_streams(
-        config,
-        FailingEnd(input),
-        HoldFlush {
-            pipe,
-            hold,
-            handshake: true,
-            fail: false,
-        },
-        vec![],
-    );
-    app.hello();
-    app.send(shutdown());
-    flush.wait();
+    let (mut app, rx, end, flush) = pending_final_flush(FailingEnd, std::convert::identity, false);
     assert_eq!(app.bye().fatal, None);
     app.disconnect();
+    end.wait();
+    end.open();
     assert_eq!(rx.recv_timeout(WATCH).unwrap(), Ending::Transport);
     flush.open();
 }

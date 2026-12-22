@@ -677,6 +677,65 @@ fn bye() -> Bye {
     }
 }
 
+fn read_across_bye(data: &[u8]) -> Terminal {
+    struct Waiting(io::PipeReader, mpsc::Sender<()>);
+    impl Read for Waiting {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let _ = self.1.send(());
+            self.0.read(buf)
+        }
+    }
+
+    let mut c = stopping();
+    deliver(&mut c, picture());
+    deliver(&mut c, ended());
+    let (parent, pipe) = io::pipe().unwrap();
+    let sent = output(parent);
+    let (reader, mut writer) = connect(pipe, Endpoint::Worker, c, SPACE).unwrap();
+    let (stream, mut main) = io::pipe().unwrap();
+    let (entered, waiting) = mpsc::channel();
+    let t = thread::spawn(move || {
+        reader.run(Waiting(stream, entered), |_| panic!("dispatched after Bye"))
+    });
+    waiting.recv_timeout(WATCH).unwrap();
+    assert_eq!(writer.send(bye().into(), vec![]), Ok(Queued::Appended));
+    main.write_all(data).unwrap();
+    drop(main);
+    let terminal = t.join().unwrap();
+    assert_eq!(
+        writer.send(progress(1).into(), vec![]),
+        Err(SendError::Protocol(Violation::Closed))
+    );
+    assert_eq!(writer.finish(Instant::now() + WATCH), Finish::Drained);
+    let mut last = record(bye(), 5);
+    last.seen = Some(U(3));
+    assert_eq!(sent.join().unwrap(), [last]);
+    terminal
+}
+
+#[test]
+fn main_records_crossing_bye_end_the_blocked_reader_without_a_receipt() {
+    watched(|| {
+        // Main has read Picture (3), but neither Ended (4) nor Bye (5).
+        for data in [
+            input(release(), 4, 3),
+            [input(park(60), 4, 3), input(release(), 5, 3)].concat(),
+        ] {
+            assert_eq!(read_across_bye(&data), Terminal::Bye);
+        }
+    });
+}
+
+#[test]
+fn malformed_and_partial_input_crossing_bye_cannot_reopen_the_conversation() {
+    watched(|| {
+        let mut damaged = input(release(), 4, 3);
+        damaged[0] = 0;
+        assert_eq!(read_across_bye(&damaged), Terminal::Bye);
+        assert_eq!(read_across_bye(b"W"), Terminal::Bye);
+    });
+}
+
 #[test]
 fn retirement_and_crossing_receipts_precede_bye_even_inside_dispatch() {
     watched(|| {

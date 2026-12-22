@@ -86,7 +86,7 @@ pub enum Terminal {
     LifecycleFull,
     /// A mandatory receipt encountered a closed outgoing stream.
     OutputClosed,
-    /// Received the cooperative shutdown receipt.
+    /// Received Bye or stopped reading after accepting it for output.
     Bye,
 }
 
@@ -121,6 +121,8 @@ impl Reader {
     /// Dispatch live Park work only on Message. A stale Park never needs
     /// handler work. The worker queues Parked before dispatch or terminates
     /// with LifecycleFull on overflow. Treat that as Full(Lifecycle).
+    /// Once the worker queues Bye, discard any input crossing it, including
+    /// malformed or incomplete records. A stream error still returns Io.
     pub fn run(self, mut input: impl Read, mut handle: impl FnMut(Incoming)) -> Terminal {
         let mut scratch = vec![];
         loop {
@@ -128,14 +130,10 @@ impl Reader {
                 let Ok(state) = self.shared.lock() else {
                     return Terminal::Io(io::ErrorKind::Other);
                 };
-                let c = &state.conversation;
-                if let Some(v) = c.terminal() {
-                    return if v == Violation::Closed {
-                        Terminal::Bye
-                    } else {
-                        Terminal::Protocol(v)
-                    };
+                if let Some(end) = state.reader_terminal() {
+                    return end;
                 }
+                let c = &state.conversation;
                 (
                     c.limits(),
                     if self.from == Endpoint::Worker {
@@ -145,24 +143,28 @@ impl Reader {
                     },
                 )
             };
-            let record = match Record::read(&mut input, &mut scratch, limits, admitted) {
-                Ok(Some(r)) => r,
-                Ok(None) => return Terminal::Eof,
-                Err(ReadError::Io(e)) => return Terminal::Io(e.kind()),
-                Err(ReadError::Truncated) => return Terminal::Truncated,
-                Err(ReadError::Protocol(v)) => {
-                    if let Ok(mut state) = self.shared.lock() {
+            let read = Record::read(&mut input, &mut scratch, limits, admitted);
+            let (record, outcome) = {
+                let Ok(mut state) = self.shared.lock() else {
+                    return Terminal::Io(io::ErrorKind::Other);
+                };
+                // Bye can be accepted while read blocks. Recheck under
+                // the same lock that applies the record or its diagnosis.
+                let record = match (read, state.reader_terminal()) {
+                    (Err(ReadError::Io(e)), _) => return Terminal::Io(e.kind()),
+                    (_, Some(end)) => return end,
+                    (Ok(Some(r)), _) => r,
+                    (Ok(None), _) => return Terminal::Eof,
+                    (Err(ReadError::Truncated), _) => return Terminal::Truncated,
+                    (Err(ReadError::Protocol(v)), _) => {
                         state.conversation.fail(self.from, v);
+                        return Terminal::Protocol(v);
                     }
-                    return Terminal::Protocol(v);
-                }
-            };
-            let outcome = match self.shared.lock() {
-                Ok(mut state) => match state.receive(self.from, &record) {
-                    Ok(result) => result,
+                };
+                match state.receive(self.from, &record) {
+                    Ok(result) => (record, result),
                     Err(end) => return end,
-                },
-                Err(_) => return Terminal::Io(io::ErrorKind::Other),
+                }
             };
             match outcome {
                 Outcome::Fault(v) => return Terminal::Protocol(v),
@@ -343,6 +345,13 @@ impl Sender {
 }
 
 impl Connection {
+    fn reader_terminal(&self) -> Option<Terminal> {
+        self.conversation.terminal().map(|v| match v {
+            Violation::Closed => Terminal::Bye,
+            _ => Terminal::Protocol(v),
+        })
+    }
+
     fn receive(&mut self, from: Endpoint, record: &Record) -> Result<Outcome, Terminal> {
         let outcome = self.conversation.apply(from, record);
         if let (Outcome::Stale(Stale::ParkRetired), Message::Park(p)) = (outcome, &record.message) {
