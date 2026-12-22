@@ -6,6 +6,8 @@ export type Launch = Pick<Header<'HelloAck'>, 'worker'> & Pick<Body<'HelloAck'>,
 export type WorkerHeader = Header<From<'worker'>>
 export type End = 'bye' | 'boundary' | 'truncated'
 export interface Consumer {
+  /** Let the controller check retirement obligations before Bye closes the link. */
+  checkBye?(header: Header<'Bye'>): WireError | undefined
   /** Lend exact storage until delivery, or return null to drain a byte picture.
    * Check admission here. This callback precedes acknowledgement. */
   picture?(header: Header<'Picture'>, size: bigint): Uint8Array | null | WireError
@@ -95,6 +97,7 @@ export class Link {
     if (header.kind === 'Bye') {
       if (this.shutdown?.command !== header.body.command) return new WireError('graph', 'command')
       if (this.shutdown.reason !== header.body.reason) return new WireError('graph', 'reason')
+      return this.consumer.checkBye?.(header)
     }
   }
 

@@ -1,7 +1,7 @@
 import { PassThrough, Writable } from 'node:stream'
 import { expect, test, vi } from 'vitest'
 import { decode, encode, prefixSize } from './codec'
-import { frame, launch, limits } from './corpus'
+import { frame, launch, limits } from './testing/corpus'
 import type { Intent, Scope } from './model'
 import { connect } from './streams'
 

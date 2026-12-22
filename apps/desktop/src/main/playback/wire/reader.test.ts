@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { expect, test, vi } from 'vitest'
 import { decode, prefixSize, WireError } from './codec'
-import { conversation, corpus, frame, limits } from './corpus'
+import { conversation, corpus, frame, limits } from './testing/corpus'
 import type { Header } from './model'
 import { Reader } from './reader'
 

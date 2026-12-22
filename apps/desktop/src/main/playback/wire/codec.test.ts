@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { decode, encode, WireError } from './codec'
 import { kinds, type Field } from './model'
-import { corpus, frame, json, limits, object, outsideProject, withJson, type Example } from './corpus'
+import { corpus, frame, json, limits, object, outsideProject, withJson, type Example } from './testing/corpus'
 
 test('Rust frames round trip byte for byte outside the opaque project', () => {
   for (const { name, from, frame } of corpus) {

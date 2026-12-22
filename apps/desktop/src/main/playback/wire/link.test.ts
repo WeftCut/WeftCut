@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
 import { decode, encode, prefixSize, WireError } from './codec'
-import { conversation, frame, launch, limits, outsideProject } from './corpus'
+import { conversation, frame, launch, limits, outsideProject } from './testing/corpus'
 import { Link, type Launch } from './link'
 import { kinds, type Body, type Intent, type Message, type Violation } from './model'
 
@@ -414,4 +414,20 @@ describe.each(transports)('%s launch', transport => {
       expect(record).not.toHaveBeenCalled()
     })
   }
+})
+
+test('a premature Bye can be diagnosed before terminal dispatch', () => {
+  const record = vi.fn()
+  const link = new Link(launch, {
+    checkBye: () => new WireError('graph', 'pending'),
+    record,
+    fault(_, report) { report?.() },
+  })
+  take(link)
+  link.push(ack)
+  link.send(shutdown)
+  take(link)
+  link.push(worker('bye.empty', 1n, 1n))
+  expect(record).toHaveBeenCalledTimes(1)
+  expect(stamp(link)).toMatchObject({ kind: 'ProtocolError', body: { kind: 'graph' } })
 })

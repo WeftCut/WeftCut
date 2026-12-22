@@ -1,0 +1,118 @@
+import type { Readable, Writable } from 'node:stream'
+import type { Body, Message, Scope, WireError } from '../wire'
+
+export interface Launch {
+  worker: bigint
+  mode: Body<'HelloAck'>['mode']
+  transport: Body<'Stage'>['transport']
+  maxHeaderBytes: bigint
+  maxPayloadBytes: bigint
+  lifecycle: number
+  progress: number
+  pictures: number
+  pictureBytes: bigint
+  progressUs: bigint
+  retirementMs: bigint
+  softwareThreads: number
+  seekSeedUs: bigint
+  seekMinUs: bigint
+  seekMaxUs: bigint
+  seekHistoryWeight: number
+}
+
+export interface Child {
+  pid?: number
+  stdin: Writable
+  stdout: Readable
+  stderr: Readable
+  once(event: 'spawn', run: () => void): unknown
+  on(event: 'error', run: (error: Error) => void): unknown
+  once(event: 'exit' | 'close', run: (code: number | null, signal: NodeJS.Signals | null) => void): unknown
+  kill(signal: NodeJS.Signals): boolean
+}
+
+export interface Lease { release(): void }
+export type Outputs = { lease: Lease } & (
+  | { kind: 'bytes', views: Uint8Array[] }
+  | { kind: 'inspection' }
+  | { kind: 'shared', ownerPid: number, adapterLuid: string, handles: bigint[] }
+)
+export type Denial = Pick<Body<'DenyPlan'>, 'reason' | 'detail'>
+export type Grant = Pick<Body<'Grant'>, 'decoderThreads' | 'maxActiveDecoders' | 'allowSpare' | 'retainedCredits'> & {
+  fixed: Lease
+  outputs: Outputs
+}
+export interface Governor {
+  plan(quote: Body<'Planned'>, existing: ReadonlyMap<bigint, Lease>): Grant | Denial
+  capacity(question: Body<'Capacity'>): Lease[] | Denial
+}
+
+export type Spec = Omit<Body<'Stage'>, 'command' | 'transport' | 'policy'> & {
+  policy: Omit<Body<'Stage'>['policy'], 'gpuTimeoutMs'> & { gpuTimeoutMs: bigint }
+}
+export interface Worker {
+  stage(spec: Spec): boolean
+  park(): boolean
+  observe(sample: Omit<Body<'Observe'>, 'scope'>): boolean
+  fault(problem: Body<'Fault'>): boolean
+  shutdown(reason: string): boolean
+}
+
+export type Exit =
+  | { kind: 'clean' | 'setup' | 'lost' | 'protocol' | 'stream' | 'stuck' | 'runtime', code: number }
+  | { kind: 'signal', signal: NodeJS.Signals }
+  | { kind: 'spawn', error: Error }
+export type Failure =
+  | { kind: 'deadline', operation: 'handshake' | 'stage' | 'park' | 'shutdown' | 'exit', command?: bigint }
+  | { kind: 'queue', records: number, bytes: bigint }
+  | { kind: 'protocol', error: WireError }
+  | { kind: 'peer', body: Body<'ProtocolError'> }
+  | { kind: 'io' | 'spawn' | 'guard' | 'host' | 'send', error: Error }
+  | { kind: 'boundary' | 'truncated' }
+export type Failed = { kind: 'Failure', reason: Failure }
+
+export interface Attempt {
+  command: bigint
+  view: bigint
+  revision: bigint
+  scope?: Scope
+  planDenial?: Denial
+  terminal?: Message<'Refused' | 'Invalid' | 'Ended' | 'Fault'> | Failed
+  complete: boolean
+  finalCounters?: Body<'Ended'>['finalCounters']
+  progress?: Body<'Progress'>
+}
+export interface Archive {
+  attempts: Attempt[]
+  exit: Exit
+  bye?: Body<'Bye'>
+  diagnosis?: Failure
+  stderr: string
+  retained: Pick<Body<'Picture'>, 'scope' | 'publication'>[]
+}
+export type Event =
+  | { kind: 'HelloAck', body: Omit<Body<'HelloAck'>, 'limits'> & { limits: Pick<Launch, 'maxHeaderBytes' | 'maxPayloadBytes'> } }
+  | Message<'Planned' | 'Ready' | 'Invalid' | 'Refused' | 'Progress' | 'Inspection' | 'Parked' | 'Bye'>
+  | (Message<'Ended'> & { planDenial?: Denial })
+  | { kind: 'Picture', body: Body<'Picture'>, release(): void, bytes?: Uint8Array }
+  | { kind: 'Unsent', view: bigint, revision: bigint, error: WireError }
+  | { kind: 'GuardError', hook: 'guard' | 'release', error: Error }
+  | Failed
+  | { kind: 'Exit', exit: Exit }
+  | { kind: 'Settled', archive: Archive }
+
+export interface Host {
+  binary: string
+  env: NodeJS.ProcessEnv
+  launch: Launch
+  spawn?(file: string, args: string[], options: { env: NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }): Child
+  guard?(pid: number): boolean | void
+  release?(pid: number): boolean | void
+  after(ms: bigint, run: () => void): () => void
+  deadlines: Record<'handshake' | 'graph' | 'shutdown' | 'exit', bigint>
+  queue: { records: number, bytes: bigint }
+  tailBytes: bigint
+  stderr(line: string, truncated: boolean): void
+  governor: Governor
+  event(event: Event): void
+}

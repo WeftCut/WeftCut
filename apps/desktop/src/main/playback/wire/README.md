@@ -7,6 +7,17 @@ identity and agreement, direction, contiguous serials, monotone acknowledgements
 bounded by accepted sends, payload shape and terminal dispatch. The codec works
 in both directions for scripted peers. Only the link speaks for main.
 
+## Files
+
+| File | Responsibility |
+| --- | --- |
+| [index.ts](index.ts), [model.ts](model.ts) | Public exports and closed record schema |
+| [codec.ts](codec.ts) | Symmetric framing and validation |
+| [reader.ts](reader.ts) | Incremental input and payload loans |
+| [link.ts](link.ts) | Negotiation, numbering, output FIFO and terminal dispatch |
+| [streams.ts](streams.ts) | Node pipes and writable backpressure |
+| [testing/corpus.ts](testing/corpus.ts) | Test fixtures from the Rust record and conversation corpora |
+
 ## Connecting
 
 Import from this directory. Pass binary streams to
@@ -34,6 +45,8 @@ Shutdown is single-use and bars Stage. The link checks the Bye echo.
   if you declined storage. With `shared`, payload is an empty Uint8Array
   and the link never calls `picture`. The publication identifies a texture
   whose pixels are ready. Both kinds still require ownership bookkeeping.
+- `checkBye(header)` may return a WireError for outstanding controller obligations.
+  It runs after the Shutdown echo check and before terminal dispatch.
 - `link.fail(new WireError(violation, path))` stops dispatch on a ledger
   violation. In `fault(error, report)`, call `report?.()` to queue the
   diagnosis. It returns false on reuse, EOF, exhausted serials or insufficient
