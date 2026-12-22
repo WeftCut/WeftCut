@@ -1,0 +1,168 @@
+# Playback worker wire
+
+Use one link for one launch. See the [worker guide](../../../../native/host/README.md)
+for arguments, exit status and examples, and [Conversation](../../../../native/host/src/wire/conversation.rs)
+for the duplex rules. This directory owns framing, the closed 1.0 schema, launch
+identity and agreement, direction, contiguous serials, monotone acknowledgements
+bounded by accepted sends, payload shape and terminal dispatch. The codec works
+in both directions for scripted peers. Only the link speaks for main.
+
+## Connecting
+
+Import from this directory. Pass binary streams to
+`connect(stdout, stdin, { worker, mode, transport, limits }, consumer)`.
+Use the launch ceilings verbatim. Hello immediately offers the single
+launched transport, either `planes` or `shared-d3d11`. Respond to
+HelloAck inside `record(header, payload, link)`. Switch on `header.kind`
+and read `header.body`. The body is separate because some messages carry
+their own member named kind. A `Body<'Planned'>` is the quote without
+framing or serials. Use `link.send({ kind, body })` for each intention.
+An accepted send returns its serial. A send racing termination returns
+`undefined`. Every other refusal throws a `WireError` without consuming
+a serial, queuing bytes, calling `fault` or ending the conversation. Catch
+refusals where you send, including inside callbacks. For example, a Stage
+over the header ceiling leaves the serving scene running.
+Shutdown is single-use and bars Stage. The link checks the Bye echo.
+
+- `picture(header, size)` returns an exact writable Uint8Array, null to
+  decline storage, or a WireError for a bad admission. Omission declines
+  storage. This callback sees the header **before** delivery. Never detach
+  or mutate the loan or change the header here. If input stops mid-picture,
+  reclaim the loan without publishing.
+- For a Picture, `record` distinguishes the cases by `header.body.payloadKind`
+  and `payload`. With `bytes`, payload is the original filled view or `null`
+  if you declined storage. With `shared`, payload is an empty Uint8Array
+  and the link never calls `picture`. The publication identifies a texture
+  whose pixels are ready. Both kinds still require ownership bookkeeping.
+- `link.fail(new WireError(violation, path))` stops dispatch on a ledger
+  violation. In `fault(error, report)`, call `report?.()` to queue the
+  diagnosis. It returns false on reuse, EOF, exhausted serials or insufficient
+  header allowance. An incompatible handshake has no report. Bye and a
+  received ProtocolError are terminal before their callbacks. Extra input
+  faults once without a reply. Check `link.terminal` and `link.error` for
+  the original disposition and local error.
+- `queuedRecords` and `queuedBytes` (bigint, including prefixes) count
+  records awaiting transfer to the writable. Budget Node's writable buffer
+  separately. `end(reason)` distinguishes bye, boundary and truncated.
+  A peer diagnosis followed by EOF ends at a boundary. `io(error)` reports
+  stream failure separately. The adapter leaves closing the pipes to you.
+- Keep callbacks synchronous, nonthrowing and nonblocking. If a callback
+  throws during input, `push` propagates the original exception and stops
+  dispatch. Later input faults as `closed` without parsing or offering a
+  diagnosis. Return a WireError from `picture` to reject admission.
+  Only the adapter drives input and takes output on a connected link.
+  For deterministic tests, use `new Link(launch, consumer)`, `push(chunk)`,
+  `take()` and `end()` directly. Use `encode(from, header, limits, payload?)` and
+  `decode(from, frame, limits)` for a scripted worker. Decode borrows the
+  payload. A `Reader` handles arbitrary chunks from a single sender. Check
+  its error after each push and partial at EOF.
+
+## At the controller boundary
+
+1. **Apply each delivery synchronously.** The instant delivery starts, every
+   new send acknowledges that serial. Update the ledger before calling out.
+   A deferred handler can send a reference to an already acknowledged
+   retirement or withdrawal. The worker faults that reference. A crossing
+   can be stale only while the retirement or withdrawal is unseen. Two
+   records in one chunk have separate callbacks with no event loop turn
+   between them.
+2. **Own picture storage.** Check the actual binding and exact byte count
+   before lending a destination. Keep it writable until completion. Discarding
+   pixels still leaves the publication to settle. A pipe write never returns
+   an output. Account for incomplete reads and surviving page readers even
+   after replacement or process loss.
+3. **Budget the FIFO and drain both pipes.** Sends never wait for room.
+   The [Rust transport](../../../../native/host/src/transport/mod.rs) classifies
+   Observe as lifecycle. Only worker Progress has replacement rights. Sample
+   observations before sending if needed. Keep servicing stdout during
+   backpressure and shutdown. Drain stderr independently.
+4. **Preserve the first diagnosis.** A negotiated local protocol fault permits
+   one matching ProtocolError. Never echo a peer diagnosis. Check Bye.fatal,
+   reportingFailed and process status independently. Own deadlines, child
+   termination, incomplete evidence and loan reconciliation on loss.
+
+JSON.parse keeps the last duplicate key. Rust rejects duplicates. Send plain
+JSON project objects, with their own spelling, number rules and nesting limit.
+All protocol option fields require explicit nulls. U and I are bigint in memory.
+
+## Controller ledger
+
+- **Graph.** Use separate increasing positive Stage and Park commands. Track
+  one candidate and one serving scope. Block Stage until Ready or finalization
+  and all Park receipts. Match command, view, revision, output, hardware
+  policy, transport and scope. Require increasing positive sessions and one
+  quote with a positive plan. Keep serving the old scene through adaptation.
+  Refused or Invalid with session zero settles immediately. Otherwise require
+  one Ended per attempt, including rejected or unquoted attempts. Previous
+  Ended precedes replacement Ready. Match Progress to the serving scope.
+- **Questions.** Requests increase across plan and capacity together. Answer
+  once by exact scope, request and question kind, echoing command and plan
+  for Grant or DenyPlan. Capacity must name the live plan and distinct,
+  nonempty quoted slots. Allow one foreground and one authorized single-slot
+  spare question. A new question on that lane settles the previous acknowledged
+  answer. Ready settles the plan. Withdrawn can void even an acknowledged
+  answer before settlement. Undo provisional allocations and burn issued IDs.
+  At Ended require waiting questions withdrawn and settle remaining answers.
+- **Resources.** Validate thread and active decoder counts against slots,
+  spare eligibility, fixed charges, mode, format, dimensions, packed size,
+  planes payload ceiling, generation, count, distinct positive reservations and
+  handles. Inspection has one synchronous destination. Match Ready to a valid
+  grant by scope, plan, command, count, threads and transport. Use its increasing
+  positive outputSet, independent of the proposed ID. Grant one distinct new
+  credit per slot in order, all above every prior batch in both lanes. Retain
+  only a distinct subset of quoted credits covering the new demand. Transfer
+  surviving approvals at old Ended. Reconcile Retired once at the final
+  holder, including rolled-back answers, tolerating unacknowledged repeats.
+  No held credits remain for an ended scope. Account separately for fixed
+  reservations at attempt end and generation storage through last use.
+- **Publications.** Match Picture or Inspection to mode, serving scope, actual
+  set, available output index and increasing positive ticket. Only the owner
+  returns the exact scope, epoch, set, output and ticket after the last reader,
+  even across epoch changes. No Release for Inspection. Duplicate or mismatched
+  live releases are stale. Settle locally after Ended. Send Observe to opening
+  or live scopes, leaving sequence and expiry to playback. Late Observe,
+  Release and scoped Fault can cross retirement only for that exact nonzero
+  scope. A loop fault affects all attempts.
+- **Retirement.** Park by Stage command before learning the session, including
+  across Ready, or by known scope. Retry only the same target before seeing
+  retirement. Pending retries share a receipt. Each distinct command earns
+  one Parked with matching scope and retired set, even on non-park ends,
+  session-zero rejection or a crossing Park. Expect the worker's automatic
+  batch in command order immediately after retirement or a crossing request.
+  Retire crossing history through main's acknowledged serial. Send Shutdown
+  once, stop staging and require completed attempts, receipts and reports
+  before the matching Bye.
+
+### Windows shared pools
+
+Follow the [worker's Windows shared variant](../../../../native/host/README.md#windows-shared-variant)
+for texture descriptors and failure timing.
+
+- **Owner and route.** Launch directly from the pool owner. The worker pins
+  its launch parent. Supply that process's numeric PID as `ownerPid` in the
+  shared grant. There is no PID launch argument. Keep a picture count
+  allowance even when both byte ceilings for pixels are zero. Require hardware,
+  select D3D11VA with eight-bit NV12 input and request RGBA8 for viewing.
+  Shared inspection uses the same decoder and adapter selection with an
+  ordinary inspection grant and no textures.
+- **Adapter and handles.** Wait for Planned. Create the device on its exact
+  `adapterLuid` (eight lowercase hex digits per half, high:low) and echo it
+  in the grant. Deny a shared viewer plan if that identity is null, the
+  device is unavailable or the budget is insufficient. Allocate a fresh pool
+  for each generation, with one distinct premultiplied RGBA8 texture per
+  output at the quoted dimensions. Use read/write NT handles and a keyed
+  mutex with key zero for acquire and release. Read eight-byte handles as
+  unsigned little-endian bigint. Pair distinct nonzero handles with matching
+  reservation IDs in output-index order.
+- **Provisional grants.** Keep original handles open and unchanged through
+  admission. Acknowledgement alone never permits reuse. Withdrawn voids the
+  grant. Owner, adapter or duplication failures can reject a candidate while
+  the old scene serves. Texture import can fail after the old scene has ended.
+- **Consumer lifetime.** Resolve each publication through Ready's actual
+  outputSet and output index. Count a separate reference before each import.
+  Wait for its final-reference callback, even if the page bitmap is complete.
+  Return the exact Release only while that generation is live. A late callback
+  belongs to the old pool. Keep the pool and original handles until Ended or
+  confirmed process termination has ended worker ownership **and** all imports
+  have released their references. Quarantine and keep charging a retired pool
+  with missing callbacks. A timeout cannot prove safe reuse.
