@@ -1484,3 +1484,54 @@ fn asynchronous_device_errors_wake_idle_production_and_only_loss_is_fatal() {
         }
     }
 }
+
+#[test]
+fn odd_planes_are_refused_before_any_grant_or_open() {
+    for size in [(321, 240), (320, 241)] {
+        let d = FrameDesc { size, ..nv12() };
+        let (events, calls) = mpsc::channel();
+        let (producer, control, _) = build(
+            Arc::new(Synthetic {
+                desc: d,
+                script: Default::default(),
+                events,
+            }),
+            Clock::manual().0,
+        )
+        .unwrap();
+        let mut driver = Driver::new(producer, Video::default);
+        let mut governor = Gov {
+            deny: true,
+            ..Default::default()
+        };
+        let mut log = Log::default();
+        let mut h = control
+            .stage(candidate(
+                description(d, &[(80, 0, PERIOD)]),
+                OutputFormat::Rgba8,
+            ))
+            .ok()
+            .unwrap();
+        h.observations.observe(sample(1)).unwrap();
+        while matches!(
+            driver.tick(&mut governor, &mut Out::default(), &mut log),
+            Next::Again
+        ) {}
+        assert!(governor.id.is_none(), "grant requested");
+        assert_eq!(calls.try_iter().filter(|e| e.0 == Call::Open).count(), 0);
+        assert_eq!(log.ended[0].reason, EndReason::Refused(Refusal::Descriptor));
+    }
+}
+
+#[test]
+fn total_decoder_area_overflow_precedes_input_quotation() {
+    let d = FrameDesc {
+        size: (1 << 31, 1 << 31),
+        ..nv12()
+    };
+    let stage = candidate(description(d, &[(80, 0, PERIOD); 4]), OutputFormat::Rgba8);
+    assert_eq!(
+        plan::quote(&stage, &Factory(true), PlanId::new(1).unwrap(), 0).err(),
+        Some(EndReason::InvalidStage(StageError::Overflow))
+    );
+}

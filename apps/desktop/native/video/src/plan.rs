@@ -9,23 +9,46 @@ use crate::description::{
     Animated, ContentTime, Direction, LayerInput, MediaSource, Position, SceneDescription,
     Transform as DescribedTransform, TransitionKind,
 };
-use std::{ops::Range, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    sync::Arc,
+};
 use weftcut_eval::{Interpolate, MAX_RESIDENT_KEYFRAMES};
 use weftcut_playback::Grid;
 
 /// A typed scene cannot be compiled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanError {
+    /// The root timeline has no picture layers to present.
+    EmptyRoot,
     /// A still layer references a video source.
     ExpectedStill,
+    /// Layer and transition placements exceed the scheduler's index space.
+    Expansion,
+    /// A Group chain exceeds the clock evaluator's nesting capacity.
+    Depth,
+    /// Valid data exceeds the representation used by the evaluator or GPU.
+    Representation(String),
     /// Another scene validation failure with its diagnostic.
     Invalid(String),
 }
 impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::EmptyRoot => f.write_str("no visible layers"),
+            Self::Expansion => write!(
+                f,
+                "scene expansion exceeds {} scheduled windows",
+                schedule::MAX_SCHEDULED_WINDOWS
+            ),
+            Self::Depth => write!(
+                f,
+                "composition nesting exceeds {} clock levels",
+                crate::timing::MAX_CLOCK_DEPTH
+            ),
             Self::ExpectedStill => f.write_str("still layer references a video source"),
-            Self::Invalid(message) => f.write_str(message),
+            Self::Invalid(message) | Self::Representation(message) => f.write_str(message),
         }
     }
 }
@@ -47,7 +70,12 @@ fn validate_animated<T: Interpolate + Copy>(
     valid: impl Fn(T) -> bool,
 ) -> Result<()> {
     if let Animated::Keyframed(keys, _) = value {
-        if keys.is_empty() || keys.len() > MAX_RESIDENT_KEYFRAMES {
+        if keys.len() > MAX_RESIDENT_KEYFRAMES {
+            return Err(PlanError::Representation(
+                "too many keyframes for the evaluator".into(),
+            ));
+        }
+        if keys.is_empty() {
             return Err("invalid key count".into());
         }
         let mut previous = f64::NEG_INFINITY;
@@ -56,7 +84,17 @@ fn validate_animated<T: Interpolate + Copy>(
                 return Err("unordered or non-finite key times".into());
             }
             previous = key.t_us;
-            if !valid(key.value)
+            if let crate::description::Segment::Elastic {
+                amplitude, period, ..
+            } = key.segment
+            {
+                if !amplitude.is_finite() || amplitude < 1. || !period.is_finite() || period <= 0. {
+                    return Err("invalid elastic segment".into());
+                }
+            }
+            if !(0.0..=1.).contains(&key.in_.0)
+                || !(0.0..=1.).contains(&key.out.0)
+                || !valid(key.value)
                 || ![key.in_.0, key.in_.1, key.out.0, key.out.1]
                     .into_iter()
                     .all(f64::is_finite)
@@ -76,16 +114,77 @@ fn finite_pair(value: (f64, f64)) -> bool {
     value.0.is_finite() && value.1.is_finite()
 }
 
-fn validate_transform(value: &DescribedTransform) -> Result<()> {
+fn drawable(limit: f64) -> Result<()> {
+    if limit <= f64::from(f32::MAX) {
+        Ok(())
+    } else {
+        Err(PlanError::Representation(
+            "transform exceeds drawing precision".into(),
+        ))
+    }
+}
+
+// Bound each segment by its interpolation envelope. A continuing tail
+// is linear, and Offset adds the endpoint difference once per period.
+fn magnitude(value: &Animated<f64>, span: f64) -> f64 {
+    use weftcut_eval::{eval_precise, Extrapolate, Segment};
+    let (keys, ex) = match value {
+        Animated::Constant(v) => return v.abs(),
+        Animated::Keyframed(keys, ex) => (keys, *ex),
+    };
+    let (Some(first), Some(last)) = (keys.first(), keys.last()) else {
+        return 0.;
+    };
+    if keys.len() == 1 {
+        return first.value.abs();
+    }
+    let mut limit = first.value.abs();
+    for pair in keys.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let excess = match a.segment {
+            Segment::Elastic {
+                amplitude, period, ..
+            } => {
+                if !(std::f64::consts::TAU / period).is_finite() {
+                    return f64::INFINITY;
+                }
+                amplitude
+            }
+            Segment::Spline => a.out.1.abs().max(b.in_.1.abs()),
+            _ => 0.,
+        };
+        let peak = a.value.abs().max(b.value.abs()) + excess * (b.value - a.value).abs();
+        if !peak.is_finite() {
+            return f64::INFINITY;
+        }
+        limit = limit.max(peak);
+    }
+    let mut offset = 0_f64;
+    for (t, mode) in [(0., ex.before), (span, ex.after)] {
+        let end = eval_precise(keys, ex, t, first.value);
+        if !end.is_finite() {
+            return f64::INFINITY;
+        }
+        limit = limit.max(end.abs());
+        if mode == Extrapolate::Offset {
+            let periods = ((t - first.t_us) / (last.t_us - first.t_us)).floor();
+            offset = offset.max((periods * (last.value - first.value)).abs());
+        }
+    }
+    limit + offset
+}
+
+fn validate_transform(value: &DescribedTransform, size: Size, span: f64) -> Result<()> {
     let finite = |value: &Animated<f64>| validate_animated(value, f64::is_finite);
     match &value.position {
         Position::Axes { x, y } => {
             finite(x)?;
             finite(y)?;
+            drawable(magnitude(x, span).max(magnitude(y, span)))?;
         }
         Position::Path { progress, nodes } => {
             finite(progress)?;
-            if !(2..=MAX_RESIDENT_KEYFRAMES).contains(&nodes.len())
+            if !(1..=crate::description::MAX_NODES).contains(&nodes.len())
                 || nodes.iter().any(|node| {
                     !finite_pair(node.point)
                         || !finite_pair(node.incoming)
@@ -94,13 +193,29 @@ fn validate_transform(value: &DescribedTransform) -> Result<()> {
             {
                 return Err("invalid path nodes".into());
             }
+            let mut reach = 0.;
+            let mut length = 0.;
+            for node in nodes {
+                let norm = |(x, y): (f64, f64)| x.abs() + y.abs();
+                let r = norm(node.point) + norm(node.incoming) + norm(node.outgoing);
+                reach = r.max(reach);
+                length += 2. * r;
+            }
+            drawable(reach + length * magnitude(progress, span))?;
         }
     }
-    for value in value.anchor.iter().chain(value.scale.iter()) {
-        finite(value)?;
+    for (scale, px) in value.scale.iter().zip([size.0, size.1]) {
+        finite(scale)?;
+        drawable(magnitude(scale, span) * f64::from(px))?;
+    }
+    for anchor in &value.anchor {
+        finite(anchor)?;
+        drawable(magnitude(anchor, span))?;
     }
     finite(&value.rotation_degrees)?;
     finite(&value.opacity)?;
+    drawable(magnitude(&value.opacity, span))?;
+    drawable(magnitude(&value.rotation_degrees, span))?;
     if value
         .fade_us
         .iter()
@@ -132,44 +247,215 @@ fn validate_content_time(value: &ContentTime) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+struct Shape {
+    windows: usize,
+    depth: usize,
+}
+impl Shape {
+    fn add(&mut self, n: usize) -> Result<()> {
+        self.windows = self
+            .windows
+            .checked_add(n)
+            .filter(|&count| count <= schedule::MAX_SCHEDULED_WINDOWS)
+            .ok_or(PlanError::Expansion)?;
+        Ok(())
+    }
+}
+
+impl SceneDescription {
+    /// Check the reachable authored graph and bound its expansion without
+    /// compiling animation. Return the root grid. [Snapshot::new] checks each placed source window.
+    pub fn validate(&self) -> Result<Grid> {
+        self.shape(&self.root, &mut HashMap::new(), &mut HashSet::new())?;
+        let root = self
+            .compositions
+            .get(&self.root)
+            .ok_or("missing root composition")?;
+        if root.tracks.iter().all(|track| track.layers.is_empty()) {
+            return Err(PlanError::EmptyRoot);
+        }
+        Grid::new(root.frame_rate.0, root.frame_rate.1, root.duration_us)
+            .map_err(|e| PlanError::Representation(format!("invalid root frame grid {e:?}")))
+    }
+
+    fn shape<'a>(
+        &'a self,
+        id: &'a str,
+        done: &mut HashMap<&'a str, Shape>,
+        visiting: &mut HashSet<&'a str>,
+    ) -> Result<Shape> {
+        // A cached subtree skips recursion, so count all its levels on this path.
+        let cached = done.get(id);
+        let levels = cached.map_or(1, |shape| shape.depth);
+        if visiting
+            .len()
+            .checked_add(levels)
+            .is_none_or(|depth| depth > crate::timing::MAX_CLOCK_DEPTH)
+        {
+            return Err(PlanError::Depth);
+        }
+        if let Some(shape) = cached {
+            return Ok(*shape);
+        }
+        if !visiting.insert(id) {
+            return Err(format!("composition cycle at {id}").into());
+        }
+        let c = self
+            .compositions
+            .get(id)
+            .ok_or_else(|| format!("missing composition {id}"))?;
+        if c.size.0.min(c.size.1) == 0
+            || c.frame_rate.0.min(c.frame_rate.1) == 0
+            || c.duration_us < 0
+        {
+            return Err(
+                format!("invalid dimensions, rate or duration for composition {id}").into(),
+            );
+        }
+        let mut shape = Shape {
+            windows: 0,
+            depth: 1,
+        };
+        shape.add(c.transitions.len())?;
+        let mut ids = HashSet::new();
+        for track in &c.tracks {
+            shape.add(track.layers.len())?;
+            for l in &track.layers {
+                let name = &l.id;
+                if !ids.insert(name) {
+                    return Err(format!("duplicate layer {name} in {id}").into());
+                }
+                if l.interval.start < 0 || l.interval.is_empty() || l.interval.end > c.duration_us {
+                    return Err(format!("invalid interval for {name} in {id}").into());
+                }
+                let check = |result: Result<()>| {
+                    result.map_err(|err| {
+                        let message = format!("layer {name} in {id}: {err}");
+                        if matches!(err, PlanError::Representation(_)) {
+                            PlanError::Representation(message)
+                        } else {
+                            PlanError::Invalid(message)
+                        }
+                    })
+                };
+                let span = l.interval.end.abs_diff(l.interval.start) as f64;
+                let medium = |key: &str| {
+                    self.media
+                        .get(key)
+                        .ok_or_else(|| format!("missing media {key} for {name}"))
+                };
+                match &l.input {
+                    LayerInput::VideoClip {
+                        media,
+                        time,
+                        transform,
+                    } => {
+                        check(validate_content_time(time))?;
+                        let MediaSource::Video(v) = medium(media)? else {
+                            return Err(format!("video layer {name} references a still").into());
+                        };
+                        check(validate_transform(transform, v.extent, span))?;
+                        if v.size.0.min(v.size.1) == 0 || v.extent.0.min(v.extent.1) == 0 {
+                            return Err(format!("empty video dimensions for {media}").into());
+                        }
+                    }
+                    LayerInput::StillImage { media, transform } => {
+                        let MediaSource::Still(v) = medium(media)? else {
+                            return Err(PlanError::ExpectedStill);
+                        };
+                        check(validate_transform(transform, v.extent, span))?;
+                        if v.extent.0.min(v.extent.1) == 0 {
+                            return Err(format!("empty still dimensions for {media}").into());
+                        }
+                    }
+                    LayerInput::SolidColor { size, color } => {
+                        check(validate_animated(color, |_| true))?;
+                        if size.0.min(size.1) == 0 {
+                            return Err(format!("empty dimensions for {name}").into());
+                        }
+                    }
+                    LayerInput::NestedComposition {
+                        composition,
+                        time,
+                        transform,
+                    } => {
+                        check(validate_content_time(time))?;
+                        let child = self.shape(composition, done, visiting)?;
+                        let size = self
+                            .compositions
+                            .get(composition)
+                            .ok_or("missing child")?
+                            .size;
+                        check(validate_transform(transform, size, span))?;
+                        shape.add(child.windows)?;
+                        shape.depth = shape
+                            .depth
+                            .max(child.depth.checked_add(1).ok_or(PlanError::Depth)?);
+                    }
+                }
+            }
+        }
+        for tr in &c.transitions {
+            if tr.duration_us <= 0
+                || tr.from_layer == tr.to_layer
+                || !ids.contains(&tr.from_layer)
+                || !ids.contains(&tr.to_layer)
+            {
+                return Err(format!(
+                    "invalid transition {} to {} in {id}",
+                    tr.from_layer, tr.to_layer
+                )
+                .into());
+            }
+        }
+        visiting.remove(id);
+        done.insert(id, shape);
+        Ok(shape)
+    }
+}
+
+#[derive(Default)]
+struct Assets<'a> {
+    names: HashMap<&'a str, Arc<str>>,
+    transforms: HashMap<(&'a str, &'a str), Arc<Transform>>,
+    colors: HashMap<(&'a str, &'a str), Arc<super::animation::Track<weftcut_eval::Rgba8>>>,
+    sources: HashMap<&'a str, Arc<Source>>,
+}
+
 struct Builder<'a> {
     description: &'a SceneDescription,
     clips: Vec<Clip>,
     resources: Vec<Resource>,
-    images: std::collections::HashMap<(&'a std::path::Path, Size), usize>,
-    ancestors: Vec<String>,
-    placements: Vec<String>,
-    count: usize,
+    images: HashMap<(&'a std::path::Path, Size), usize>,
+    white: Option<usize>,
+    placements: Vec<Arc<str>>,
+    assets: Assets<'a>,
+    grid: Grid,
 }
 
-impl Builder<'_> {
+impl<'a> Builder<'a> {
     fn allocate(&mut self, resource: Resource) -> usize {
+        let index = self.resources.len();
         self.resources.push(resource);
-        self.resources.len() - 1
+        index
     }
 
-    fn compile(&mut self, id: &str, clock: Clock, visible: Range<i64>) -> Result<Scene> {
-        if self.ancestors.len() >= 64 || self.ancestors.iter().any(|s| s == id) {
-            return Err("invalid composition nesting".into());
-        }
-        self.ancestors.push(id.into());
+    fn compile(
+        &mut self,
+        composition_id: &'a str,
+        clock: Clock,
+        visible: Range<i64>,
+    ) -> Result<Scene> {
         let comp = self
             .description
             .compositions
-            .get(id)
+            .get(composition_id)
             .ok_or("missing composition")?;
         let canvas = comp.size;
         let duration = comp.duration_us;
-        if canvas.0 == 0 || canvas.1 == 0 {
-            return Err("composition size must be positive".into());
-        }
-        if comp.frame_rate.0 == 0 || comp.frame_rate.1 == 0 {
-            return Err("frame rate must be positive".into());
-        }
-        if duration <= 0 {
-            return Err("duration".into());
-        }
-        let visible = clock.project(0..duration, &visible)?;
+        let mut indices = HashMap::new();
+        let visible = clock.project(0..duration, &visible);
         let mut scene = Scene {
             size: canvas,
             layers: vec![],
@@ -177,70 +463,65 @@ impl Builder<'_> {
         };
         for track in &comp.tracks {
             for layer in &track.layers {
-                self.count += 1;
-                if self.count > 65536 {
-                    return Err("expanded scene too large".into());
-                }
                 let id = layer.id.as_str();
+                let key = (composition_id, id);
                 let start = layer.interval.start;
                 let end = layer.interval.end;
-                if start < 0 || end <= start || end > duration {
-                    return Err(format!("invalid interval for {id}").into());
-                }
-                let span = end - start;
-                let interval = clock.project(start..end, &visible)?;
+                let span = end.checked_sub(start).ok_or("layer duration overflow")?;
+                let interval = clock.project(start..end, &visible);
                 if interval.is_empty() {
                     continue;
                 }
-                let local = clock.local(start)?.validate(&interval)?;
-                let (input, transform) = match &layer.input {
+                let local = clock.local(start, interval.start)?;
+                let name = self
+                    .assets
+                    .names
+                    .entry(id)
+                    .or_insert_with(|| Arc::from(id))
+                    .clone();
+                let (input, geometry) = match &layer.input {
                     LayerInput::VideoClip {
                         media,
                         time,
                         transform,
                     } => {
-                        validate_content_time(time)?;
-                        validate_transform(transform)?;
-                        let MediaSource::Video(media) = self
-                            .description
-                            .media
-                            .get(media)
-                            .ok_or("missing media source")?
+                        let media_id = media.as_str();
+                        let Some(MediaSource::Video(media)) = self.description.media.get(media_id)
                         else {
-                            return Err("video clip references a still source".into());
+                            return Err("expected video".into());
                         };
-                        if media.size.0 == 0 || media.size.1 == 0 {
-                            return Err("video size must be positive".into());
-                        }
-                        if media.extent.0 == 0 || media.extent.1 == 0 {
-                            return Err("media extent must be positive".into());
-                        }
                         let index = self.clips.len();
                         self.clips.push(Clip {
-                            id: id.into(),
+                            id: name,
                             placements: self.placements.clone(),
-                            source: Source {
-                                path: PathBuf::from(&media.path),
-                                version: media.version.clone(),
-                                decode_path: media.decode_path.clone(),
-                                width: media.size.0,
-                                height: media.size.1,
-                                matrix: media.color.matrix,
-                                primaries: media.color.primaries,
-                                full_range: media.color.full_range,
-                            },
+                            source: self
+                                .assets
+                                .sources
+                                .entry(media_id)
+                                .or_insert_with(|| {
+                                    Arc::new(Source {
+                                        path: media.path.clone(),
+                                        version: media.version.clone(),
+                                        decode_path: media.decode_path.clone(),
+                                        width: media.size.0,
+                                        height: media.size.1,
+                                        matrix: media.color.matrix,
+                                        primaries: media.color.primaries,
+                                        full_range: media.color.full_range,
+                                    })
+                                })
+                                .clone(),
                             interval: interval.clone(),
                             slot: 0,
-                            clock: local.content(time, span)?.validate(&interval)?,
+                            grid: self.grid,
+                            clock: local
+                                .content(time, &interval, self.grid)
+                                .map_err(|e| format!("layer {id}: {e}"))?,
                         });
                         let extent = media.extent;
-                        (
-                            Input::Video(index),
-                            Some(Transform::compile(transform.clone(), extent)),
-                        )
+                        (Input::Video(index), Some((transform, extent)))
                     }
                     LayerInput::StillImage { media, transform } => {
-                        validate_transform(transform)?;
                         let media = self
                             .description
                             .media
@@ -250,9 +531,6 @@ impl Builder<'_> {
                             MediaSource::Video(_) => return Err(PlanError::ExpectedStill),
                             MediaSource::Still(media) => (&media.path, media.extent),
                         };
-                        if extent.0 == 0 || extent.1 == 0 {
-                            return Err("media extent must be positive".into());
-                        }
                         let key = (path.as_path(), extent);
                         let index = match self.images.get(&key) {
                             Some(&index) => index,
@@ -262,42 +540,51 @@ impl Builder<'_> {
                                 index
                             }
                         };
-                        (
-                            Input::Image(index),
-                            Some(Transform::compile(transform.clone(), extent)),
-                        )
+                        (Input::Image(index), Some((transform, extent)))
                     }
                     LayerInput::SolidColor { size, color } => {
-                        validate_animated(color, |_| true)?;
-                        if size.0 == 0 || size.1 == 0 {
-                            return Err("layer size must be positive".into());
-                        }
-                        let white = self
-                            .resources
-                            .iter()
-                            .position(|r| matches!(r, Resource::White))
-                            .unwrap_or_else(|| self.allocate(Resource::White));
-                        (Input::Color(white, *size, color.clone().into()), None)
+                        let white = match self.white {
+                            Some(i) => i,
+                            None => {
+                                let i = self.allocate(Resource::White);
+                                self.white = Some(i);
+                                i
+                            }
+                        };
+                        let track = self
+                            .assets
+                            .colors
+                            .entry(key)
+                            .or_insert_with(|| Arc::new(color.clone().into()))
+                            .clone();
+                        (Input::Color(white, *size, track), None)
                     }
                     LayerInput::NestedComposition {
                         composition,
                         time,
                         transform,
                     } => {
-                        validate_content_time(time)?;
-                        validate_transform(transform)?;
-                        self.placements.push(id.into());
-                        let child_clock = local.content(time, span)?.validate(&interval)?;
+                        self.placements.push(name);
+                        let child_clock = local
+                            .content(time, &interval, self.grid)
+                            .map_err(|e| format!("layer {id}: {e}"))?;
                         let child = self.compile(composition, child_clock, interval.clone())?;
                         self.placements.pop();
                         let extent = child.size;
                         let input =
                             Input::Group(self.allocate(Resource::Target(extent)), Box::new(child));
-                        (input, Some(Transform::compile(transform.clone(), extent)))
+                        (input, Some((transform, extent)))
                     }
                 };
+                let transform = geometry.map(|(t, extent)| {
+                    self.assets
+                        .transforms
+                        .entry(key)
+                        .or_insert_with(|| Arc::new(Transform::compile(t.clone(), extent)))
+                        .clone()
+                });
+                indices.insert(id, scene.layers.len());
                 scene.layers.push(Layer {
-                    id: id.into(),
                     interval,
                     clock: local,
                     span,
@@ -306,8 +593,7 @@ impl Builder<'_> {
                 });
             }
         }
-        self.transitions(&mut scene, &comp.transitions)?;
-        self.ancestors.pop();
+        self.transitions(&mut scene, &comp.transitions, &indices)?;
         Ok(scene)
     }
 
@@ -315,22 +601,17 @@ impl Builder<'_> {
         &mut self,
         scene: &mut Scene,
         list: &[crate::description::Transition],
+        indices: &HashMap<&str, usize>,
     ) -> Result<()> {
         let canvas = scene.size;
         let mut windows = vec![];
         let mut transitions = vec![];
         for tr in list {
-            let index = |id: &str| scene.layers.iter().position(|l| l.id == id);
+            let index = |id: &str| indices.get(id).copied();
             let (Some(a), Some(b)) = (index(&tr.from_layer), index(&tr.to_layer)) else {
                 continue;
             };
             let span = tr.duration_us;
-            if span <= 0 {
-                return Err("invalid transition duration".into());
-            }
-            if a == b {
-                return Err("self transition".into());
-            }
             let (mode, direction) = match tr.kind {
                 TransitionKind::Crossfade => (1., None),
                 TransitionKind::Wipe { direction } => (2., Some(direction)),
@@ -345,11 +626,11 @@ impl Builder<'_> {
             };
             let outgoing = &scene.layers[a].interval;
             let incoming = &scene.layers[b];
-            let window = incoming.clock.project(0..span, &incoming.interval)?;
+            let window = incoming.clock.project(0..span, &incoming.interval);
             let overlap = window.start.max(outgoing.start)..window.end.min(outgoing.end);
             if !overlap.is_empty() {
-                windows.push((overlap, (), 1));
-                transitions.push(([a, b], span, [mode, x, y]));
+                windows.push((overlap.clone(), (), 1));
+                transitions.push(([a, b], span, overlap, [mode, x, y]));
             }
         }
         if let Some(layout) = schedule::layout(&windows) {
@@ -363,13 +644,13 @@ impl Builder<'_> {
                     ]
                 })
                 .collect();
-            for ((pair, span, kind), slot) in transitions.into_iter().zip(layout.slots) {
+            for ((pair, span, overlap, kind), slot) in transitions.into_iter().zip(layout.slots) {
                 scene.transitions.push(Transition {
                     pair,
                     surfaces: targets[slot],
                     span,
                     kind,
-                    clock: scene.layers[pair[1]].clock,
+                    window: overlap,
                 });
             }
         }
@@ -380,43 +661,36 @@ impl Builder<'_> {
 impl Snapshot {
     /// Compile and validate a scene before requesting any device resources.
     pub fn new(description: &SceneDescription) -> Result<Self> {
-        let comp = description
-            .compositions
-            .get(&description.root)
-            .ok_or("missing root composition")?;
-        let duration = comp.duration_us;
-        let grid = Grid::new(comp.frame_rate.0, comp.frame_rate.1, duration)
-            .map_err(|_| "invalid frame grid")?;
+        let grid = description.validate()?;
         let mut builder = Builder {
             description,
             clips: vec![],
             resources: vec![],
             images: Default::default(),
-            ancestors: vec![],
+            white: None,
+            assets: Default::default(),
             placements: vec![],
-            count: 0,
+            grid,
         };
-        let scene = builder.compile(&description.root, Clock::root(), 0..duration)?;
-        if scene.layers.is_empty() {
-            return Err("no visible layers".into());
-        }
+        let scene = builder.compile(&description.root, Clock::root(), 0..grid.duration_us())?;
         let Builder {
             mut clips,
             resources,
             ..
         } = builder;
         let size = scene.size;
-        let area = |(w, h): Size| u64::from(w) * u64::from(h);
+        let area = |(w, h): Size| u64::from(w).checked_mul(u64::from(h));
         let inputs: Vec<_> = clips
             .iter()
             .map(|c| {
-                (
+                Some((
                     c.interval.clone(),
                     &c.source,
-                    area((c.source.width, c.source.height)),
-                )
+                    area((c.source.width, c.source.height))?,
+                ))
             })
-            .collect();
+            .collect::<Option<_>>()
+            .ok_or("coded area overflow")?;
         let mut decoder_sizes = vec![];
         let first = if clips.is_empty() {
             None
@@ -439,10 +713,11 @@ impl Snapshot {
                     Resource::Image(..) => WORKING_BYTES + crate::STILL_BYTES,
                     Resource::Target(..) | Resource::White => WORKING_BYTES,
                 };
-                total.checked_add(area(resource.size()).checked_mul(resource_bytes)?)
+                total.checked_add(area(resource.size())?.checked_mul(resource_bytes)?)
             })
             .ok_or("scene size overflow")?;
         let texture_bytes = area(size)
+            .ok_or("canvas area overflow")?
             .checked_mul(WORKING_BYTES + RGBA8_BYTES)
             .and_then(|canvas| canvas.checked_add(scene_bytes))
             .ok_or("texture budget overflow")?;

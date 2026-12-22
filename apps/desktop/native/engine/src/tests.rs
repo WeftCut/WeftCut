@@ -807,7 +807,7 @@ fn first_fault_wins_over_shutdown_and_cleanup() {
 
 #[test]
 fn renderer_errors_keep_original_identity_and_frozen_counters() {
-    let mut src = stage().snapshot.clips()[0].source.clone();
+    let mut src = (*stage().snapshot.clips()[0].source).clone();
     src.decode_path = DecodePath::Nvdec;
     src.version = Some("cut".into());
     let failure = SourceFailure::from_source(

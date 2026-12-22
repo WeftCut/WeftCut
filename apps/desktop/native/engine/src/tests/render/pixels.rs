@@ -691,3 +691,77 @@ fn placements_share_one_still_charge_and_decode_but_keep_their_transforms() {
 }
 mod boundary;
 mod files;
+
+#[test]
+fn deleting_and_restoring_the_last_group_layer_reveals_the_parent() {
+    let run = Run::new();
+    for empty in [false, true, false] {
+        let mut s = description(nv12(), &[(80, 0, PERIOD)]);
+        let mut child = solid(202).compositions.remove("root").unwrap();
+        if empty {
+            child.duration_us = 0;
+            child.tracks.clear();
+        }
+        s.compositions.insert("group".into(), child);
+        s.compositions
+            .get_mut("root")
+            .unwrap()
+            .tracks
+            .push(track(Layer {
+                id: "group".into(),
+                interval: 0..PERIOD,
+                input: LayerInput::NestedComposition {
+                    composition: "group".into(),
+                    time: ContentTime {
+                        source_in: Exact::ZERO,
+                        source_out: Exact::new(PERIOD, 1).unwrap(),
+                        rate: Exact::ONE,
+                    },
+                    transform: transform(),
+                },
+            }));
+        assert!(s.validate().is_ok(), "a child can be empty after autofit");
+        let _h = run.start(candidate(s, OutputFormat::Rgba8));
+        let p = run.picture();
+        if empty {
+            assert_picture(&p, 80, 0, nv12());
+        } else {
+            assert_eq!(p.bytes, [202, 112, 173, 255].repeat(16));
+        }
+    }
+    run.stop();
+}
+
+#[test]
+fn switching_xy_to_one_node_and_back_keeps_the_picture() {
+    let run = Run::new();
+    for path in [false, true, false] {
+        let mut s = description(nv12(), &[(80, 0, PERIOD)]);
+        let LayerInput::VideoClip { transform: t, .. } =
+            &mut s.compositions.get_mut("root").unwrap().tracks[0].layers[0].input
+        else {
+            panic!()
+        };
+        t.position = if path {
+            Position::Path {
+                progress: Animated::Constant(0.),
+                nodes: vec![PathNode {
+                    point: (1., 0.),
+                    incoming: (0., 0.),
+                    outgoing: (0., 0.),
+                    cubic: false,
+                }],
+            }
+        } else {
+            Position::Axes {
+                x: Animated::Constant(1.),
+                y: Animated::Constant(0.),
+            }
+        };
+        let _h = run.start(candidate(s, OutputFormat::Rgba8));
+        let p = run.picture();
+        pixel(&p, 0, 0, [0.; 4]);
+        pixel(&p, 1, 0, expected(80, 0, nv12()));
+    }
+    run.stop();
+}

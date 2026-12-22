@@ -1,0 +1,674 @@
+use weftcut_video::{description::*, PlanError, Snapshot};
+
+fn exact(n: i64, d: i64) -> Exact {
+    Exact::new(n, d).unwrap()
+}
+
+fn video() -> SceneDescription {
+    weftcut_project::describe(
+        &serde_json::from_str(include_str!("snapshot.json")).unwrap(),
+        |id| Ok(id.into()),
+    )
+    .unwrap()
+}
+
+fn layer<'a>(s: &'a mut SceneDescription, id: &str) -> &'a mut Layer {
+    &mut s.compositions.get_mut(id).unwrap().tracks[0].layers[0]
+}
+
+fn clip(l: &mut Layer) -> (&mut ContentTime, &mut Transform) {
+    let LayerInput::VideoClip {
+        time, transform, ..
+    } = &mut l.input
+    else {
+        panic!()
+    };
+    (time, transform)
+}
+
+fn group(id: &str, child: &str, transform: Transform) -> Layer {
+    Layer {
+        id: id.into(),
+        interval: 0..1_000_000,
+        input: LayerInput::NestedComposition {
+            composition: child.into(),
+            time: ContentTime {
+                source_in: Exact::ZERO,
+                source_out: exact(1_000_000, 1),
+                rate: Exact::ONE,
+            },
+            transform,
+        },
+    }
+}
+
+fn nested() -> SceneDescription {
+    let mut s = video();
+    let transform = clip(layer(&mut s, "timeline")).1.clone();
+    s.compositions.insert(
+        "child".into(),
+        video().compositions.remove("timeline").unwrap(),
+    );
+    *layer(&mut s, "timeline") = group("group", "child", transform);
+    s
+}
+
+fn parent(s: &mut SceneDescription) -> &mut ContentTime {
+    let LayerInput::NestedComposition { time, .. } = &mut layer(s, "timeline").input else {
+        panic!()
+    };
+    time
+}
+
+#[test]
+fn last_reachable_frame_decides_the_window_and_all_samplers_snap_together() {
+    for (rate, last) in [((30, 1), 466_667), ((30_000, 1001), 467_133)] {
+        let mut s = video();
+        s.compositions.get_mut("timeline").unwrap().frame_rate = rate;
+        clip(layer(&mut s, "timeline")).0.source_out = exact(499_999, 1);
+        let p = Snapshot::new(&s).expect("every presentation fits");
+        let c = &p.clips()[0];
+        assert_eq!(c.source_us(last), Some(last));
+        for t in [
+            i64::MIN,
+            -1,
+            last,
+            last + 1,
+            499_999,
+            500_000,
+            2_000_000,
+            i64::MAX,
+        ] {
+            let want = (0..2_000_000)
+                .contains(&t)
+                .then(|| p.grid().nearest(t).position_us)
+                .filter(|&t| t < 500_000);
+            assert_eq!(c.source_us(t), want, "{t}");
+            assert_eq!(p.active(t).next().map(|a| a.2), want);
+            assert_eq!(
+                p.passes(t).iter().any(|pass| !pass.draws.is_empty()),
+                want.is_some()
+            );
+        }
+        clip(layer(&mut s, "timeline")).0.source_out = exact(2 * last + 1, 2);
+        assert!(Snapshot::new(&s).is_ok());
+        clip(layer(&mut s, "timeline")).0.source_out = exact(last, 1);
+        assert!(Snapshot::new(&s).is_err());
+    }
+}
+
+#[test]
+fn nested_fraction_cannot_reach_or_cross_the_exclusive_end() {
+    let mut s = nested();
+    parent(&mut s).source_in = exact(499_999, 2);
+    parent(&mut s).rate = exact(1, 2);
+    let time = clip(layer(&mut s, "child")).0;
+    time.rate = exact(2, 1);
+    time.source_out = exact(999_999, 1);
+    assert!(
+        Snapshot::new(&s).is_err(),
+        "500000 maps to the excluded 999999"
+    );
+    clip(layer(&mut s, "child")).0.source_out = exact(1_999_999, 2);
+    let p = Snapshot::new(&s).unwrap();
+    assert_eq!(p.active(500_000).next().unwrap().2, 999_999);
+    assert!(p.active(533_333).next().is_none());
+    parent(&mut s).source_out = exact(999_999, 2);
+    assert!(
+        Snapshot::new(&s).is_err(),
+        "the placement also owns a window"
+    );
+}
+
+#[test]
+fn long_coprime_retime_does_not_need_a_wire_sized_product() {
+    let mut s = video();
+    let span = 3_600_000_000;
+    s.compositions.get_mut("timeline").unwrap().duration_us = span;
+    let l = layer(&mut s, "timeline");
+    l.interval.end = span;
+    let t = clip(l).0;
+    t.rate = exact(span + 1, span);
+    t.source_out = exact(span + 1, 1);
+    let p = Snapshot::new(&s).expect("retime fits");
+    let last = p.grid().last().position_us;
+    assert_eq!(p.clips()[0].source_us(last), Some(last));
+}
+
+#[test]
+fn fractions_floor_once_after_composition() {
+    for (quarter, expected) in [(1, 0), (3, 1)] {
+        let mut s = nested();
+        parent(&mut s).source_in = exact(quarter, 4);
+        let t = clip(layer(&mut s, "child")).0;
+        t.source_in = exact(1, 4);
+        t.rate = exact(2, 1);
+        t.source_out = exact(1_000_001, 1);
+        let p = Snapshot::new(&s).unwrap();
+        assert_eq!(p.clips()[0].source_us(0), Some(expected));
+        clip(layer(&mut s, "child")).0.source_in = exact(3, 4);
+        let p = Snapshot::new(&s).unwrap();
+        assert_eq!(p.clips()[0].source_us(0), Some(expected + 1));
+    }
+}
+
+#[test]
+fn composed_denominators_can_exceed_machine_words() {
+    let mut s = nested();
+    let d = 9_007_199_254_740_991;
+    parent(&mut s).rate = exact(d - 1, d);
+    parent(&mut s).source_in = exact(1, d - 2);
+    let t = clip(layer(&mut s, "child")).0;
+    t.rate = exact(d - 4, d - 3);
+    t.source_in = exact(1, d - 5);
+    let p = Snapshot::new(&s).expect("times are small despite the denominator");
+    assert_eq!(p.clips()[0].source_us(100_000), Some(99_999));
+}
+
+#[test]
+fn zero_duration_group_has_no_children_but_root_needs_a_grid() {
+    let mut s = nested();
+    let child = s.compositions.get_mut("child").unwrap();
+    child.duration_us = 0;
+    child.tracks[0].layers.clear();
+    assert!(s.validate().is_ok());
+    let p = Snapshot::new(&s).expect("empty child");
+    assert!(p.clips().is_empty());
+    assert!(p.passes(0)[0].draws.is_empty());
+    s.compositions.get_mut("timeline").unwrap().duration_us = 0;
+    assert!(Snapshot::new(&s).is_err());
+}
+
+fn path(nodes: usize, keys: usize) -> Position {
+    let node = PathNode {
+        point: (7., 9.),
+        incoming: (0., 0.),
+        outgoing: (0., 0.),
+        cubic: false,
+    };
+    let progress = if keys == 0 {
+        Animated::Constant(0.)
+    } else {
+        Animated::Keyframed(
+            (0..keys)
+                .map(|i| Kf {
+                    t_us: i as f64,
+                    value: 1.,
+                    in_: (0., 0.),
+                    out: (1., 1.),
+                    segment: Segment::Linear,
+                })
+                .collect(),
+            Extrapolation::default(),
+        )
+    };
+    Position::Path {
+        nodes: vec![node; nodes],
+        progress,
+    }
+}
+
+#[test]
+fn stationary_paths_and_progress_have_independent_limits() {
+    let mut s = video();
+    for (nodes, keys, ok) in [
+        (1, 0, true),
+        (1, MAX_RESIDENT_KEYFRAMES, true),
+        (MAX_NODES, 0, true),
+        (MAX_NODES + 1, 0, false),
+        (1, MAX_RESIDENT_KEYFRAMES + 1, false),
+        (0, 0, false),
+    ] {
+        clip(layer(&mut s, "timeline")).1.position = path(nodes, keys);
+        let result = Snapshot::new(&s);
+        assert_eq!(result.is_ok(), ok, "nodes {nodes}, progress {keys}");
+        if let Ok(p) = result {
+            assert_eq!(p.passes(100_000)[0].draws[0].params.position, [7., 9.]);
+        }
+    }
+}
+
+#[test]
+fn repeated_graph_is_refused_before_expanding_its_animation() {
+    let mut s = video();
+    let transform = clip(layer(&mut s, "timeline")).1.clone();
+    for i in 0..MAX_SCHEDULED_WINDOWS.ilog2() {
+        let mut comp = video().compositions.remove("timeline").unwrap();
+        comp.tracks[0].layers = ["a", "b"]
+            .map(|name| group(name, &s.root, transform.clone()))
+            .into();
+        s.root = format!("parent-{i}");
+        s.compositions.insert(s.root.clone(), comp);
+    }
+    assert_eq!(s.validate(), Err(PlanError::Expansion));
+    assert!(matches!(Snapshot::new(&s), Err(PlanError::Expansion)));
+}
+
+#[test]
+fn mutated_descriptions_plan_or_report_an_error() {
+    let mut seed = 0x8152_0a43_u32;
+    for i in 0..256 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let mut s = nested();
+        let us = [i64::MIN, -1, 0, 1, 500_000, i64::MAX][seed as usize % 6];
+        let f = [f64::NAN, f64::INFINITY, -1., 0., 1., f64::MAX][seed as usize % 6];
+        let (time, tr) = clip(layer(&mut s, "child"));
+        match i % 20 {
+            0 => time.rate = Exact::ZERO,
+            1 => time.source_in = exact(-1, 1),
+            2 => time.source_out = Exact::ZERO,
+            3 => tr.fade_us[0] = f,
+            4 => tr.scale[1] = Animated::Constant(f),
+            5 => tr.crop[1] = f as f32,
+            6 => tr.opacity = Animated::Constant(f),
+            7 => tr.position = path(seed as usize % (MAX_NODES + 2), 1),
+            8 => tr.anchor[0] = Animated::Keyframed(vec![], Extrapolation::default()),
+            9 => s.compositions.get_mut("timeline").unwrap().duration_us = us,
+            10 => layer(&mut s, "child").interval.start = us,
+            11 => layer(&mut s, "child").interval.end = us,
+            12 => s.compositions.get_mut("timeline").unwrap().frame_rate = (seed, 1),
+            13 => s.compositions.get_mut("child").unwrap().size = (seed, seed),
+            14 => s.media.clear(),
+            15 => s.root.clear(),
+            16 => parent(&mut s).rate = exact(i64::from(seed), 1),
+            17 => s
+                .compositions
+                .get_mut("timeline")
+                .unwrap()
+                .transitions
+                .push(Transition {
+                    from_layer: "group".into(),
+                    to_layer: "group".into(),
+                    duration_us: us,
+                    kind: TransitionKind::Crossfade,
+                }),
+            18 => s.compositions.get_mut("child").unwrap().tracks.clear(),
+            _ => tr.rotation_degrees = Animated::Constant(f),
+        }
+        match Snapshot::new(&s) {
+            Ok(mut p) => {
+                assert_ne!(i % 20, 8, "empty key track admitted");
+                p.align_slots(&Snapshot::new(&video()).unwrap());
+                for t in [us, 0, 100_000] {
+                    let _ = p.passes(t);
+                    for (_, _, pts) in p.active(t) {
+                        assert!((0..500_000).contains(&pts));
+                    }
+                }
+            }
+            Err(e) => assert!(!e.to_string().is_empty()),
+        }
+    }
+}
+
+#[test]
+fn deep_clocks_preserve_zero_at_the_only_reachable_frame() {
+    let mut s = video();
+    let (time, transform) = clip(layer(&mut s, "timeline"));
+    time.source_out = Exact::ONE;
+    transform.fade_us = [1., 0.];
+    let t = transform.clone();
+    for i in 1..MAX_CLOCK_DEPTH {
+        let mut comp = video().compositions.remove("timeline").unwrap();
+        let mut placement = group("child", &s.root, t.clone());
+        placement.interval.end = 1;
+        let LayerInput::NestedComposition { time, .. } = &mut placement.input else {
+            panic!()
+        };
+        time.rate = exact(9_007_199_254_740_991, 1);
+        comp.tracks[0].layers = vec![placement];
+        s.root = format!("group-{i}");
+        s.compositions.insert(s.root.clone(), comp);
+    }
+    let p = Snapshot::new(&s).unwrap();
+    assert_eq!(p.active(0).next().unwrap().2, 0);
+    assert!(p
+        .passes(0)
+        .iter()
+        .all(|pass| pass.draws[0].params.alpha == 0.));
+    let mut comp = video().compositions.remove("timeline").unwrap();
+    comp.tracks[0].layers = vec![group("top", &s.root, t)];
+    s.root = "top".into();
+    s.compositions.insert(s.root.clone(), comp);
+    assert!(matches!(Snapshot::new(&s), Err(PlanError::Depth)));
+}
+
+#[test]
+fn impossible_draw_parameters_are_rejected_before_staging() {
+    let mut s = video();
+    for bad in [f64::MAX, f64::from(f32::MAX)] {
+        clip(layer(&mut s, "timeline")).1.scale[0] = Animated::Constant(bad);
+        assert!(Snapshot::new(&s).is_err(), "oversized extent {bad}");
+    }
+}
+
+fn solid(id: &str, interval: std::ops::Range<i64>) -> Layer {
+    Layer {
+        id: id.into(),
+        interval,
+        input: LayerInput::SolidColor {
+            size: (3, 3),
+            color: Animated::Constant(Rgba8 {
+                r: 255,
+                g: 0,
+                b: 0,
+                a: 255,
+            }),
+        },
+    }
+}
+
+fn crossfade(from: &str, to: &str, duration_us: i64) -> Transition {
+    Transition {
+        from_layer: from.into(),
+        to_layer: to.into(),
+        duration_us,
+        kind: TransitionKind::Crossfade,
+    }
+}
+
+#[test]
+fn transition_progress_uses_the_incoming_layer_clock_only_inside_its_window() {
+    let mut s = nested();
+    s.compositions.get_mut("timeline").unwrap().frame_rate = (1_000_000, 1);
+    layer(&mut s, "timeline").interval = 0..100;
+    parent(&mut s).rate = exact(3, 2);
+    let mut incoming = group("in", "leaf", clip(layer(&mut s, "child")).1.clone());
+    incoming.interval = 6..60;
+    let LayerInput::NestedComposition { time, .. } = &mut incoming.input else {
+        panic!()
+    };
+    time.rate = exact(2, 1);
+    s.compositions.insert(
+        "leaf".into(),
+        video().compositions.remove("timeline").unwrap(),
+    );
+    let child = s.compositions.get_mut("child").unwrap();
+    child.tracks[0].layers = vec![solid("out", 0..60), incoming];
+    child.transitions = vec![crossfade("out", "in", 12)];
+    let p = Snapshot::new(&s).unwrap();
+    for (t, count, progress) in [
+        (3, 1, None),
+        (4, 1, Some(0.)),
+        (6, 1, Some(0.25)),
+        (10, 1, Some(0.75)),
+        (12, 2, None),
+        (13, 2, None),
+    ] {
+        let passes = p.passes(t);
+        let child = &passes[passes.len() - 2];
+        assert_eq!(child.draws.len(), count, "root time {t}");
+        let draw = &child.draws[0];
+        assert_eq!(
+            draw.second.map(|_| draw.params.transition[3]),
+            progress,
+            "root time {t}"
+        );
+    }
+}
+
+#[test]
+fn capture_targets_are_reusable_as_soon_as_the_outgoing_layer_ends() {
+    let mut s = video();
+    let c = s.compositions.get_mut("timeline").unwrap();
+    c.frame_rate = (1_000_000, 1);
+    c.tracks[0].layers = vec![solid("a", 0..8), solid("b", 4..20), solid("c", 8..20)];
+    c.transitions = vec![crossfade("a", "b", 8), crossfade("b", "c", 8)];
+    let p = Snapshot::new(&s).unwrap();
+    let targets = |t, progress| {
+        let passes = p.passes(t);
+        let draw = &passes.last().unwrap().draws[0];
+        assert!(draw.second.is_some());
+        assert_eq!(draw.params.transition[3], progress);
+        [passes[0].target.unwrap(), passes[1].target.unwrap()]
+    };
+    let first = targets(7, 3. / 8.);
+    assert_eq!(targets(8, 0.), first);
+    assert_eq!(targets(11, 3. / 8.), first);
+    assert_eq!(p.passes(16).last().unwrap().draws.len(), 2);
+}
+
+#[test]
+fn source_window_orders_one_and_two_limb_products_by_magnitude() {
+    let mut s = video();
+    let factor = 1_i64 << 46;
+    for (rate, fits) in [(exact(factor, 1), false), (exact(1, factor), true)] {
+        clip(layer(&mut s, "timeline")).0.rate = rate;
+        let result = Snapshot::new(&s);
+        assert_eq!(result.is_ok(), fits, "rate {rate:?}");
+        if !fits {
+            assert!(matches!(result, Err(PlanError::Invalid(_))));
+        }
+    }
+}
+
+#[test]
+fn projection_selects_the_first_microsecond_reaching_each_edge() {
+    let mut s = nested();
+    s.compositions.get_mut("timeline").unwrap().frame_rate = (1_000_000, 1);
+    layer(&mut s, "timeline").interval = 0..100;
+    parent(&mut s).rate = exact(3, 2);
+    for (local, root) in [(4..10, 3..7), (3..9, 2..6)] {
+        layer(&mut s, "child").interval = local;
+        let p = Snapshot::new(&s).unwrap();
+        assert_eq!(p.clips()[0].interval, root);
+        for t in [root.start - 1, root.start, root.end - 1, root.end] {
+            assert_eq!(p.active(t).next().is_some(), root.contains(&t), "{t}");
+        }
+    }
+}
+
+#[test]
+fn nesting_limit_counts_the_longest_path_through_a_shared_child() {
+    for diamond in [false, true] {
+        let mut s = video();
+        let t = clip(layer(&mut s, "timeline")).1.clone();
+        for depth in 2..=MAX_CLOCK_DEPTH + 1 {
+            let mut c = video().compositions.remove("timeline").unwrap();
+            let mut layers = vec![];
+            if diamond && depth >= MAX_CLOCK_DEPTH {
+                // Visit the shared suffix first so the longer path uses a cached depth.
+                layers.push(group("shortcut", "parent-2", t.clone()));
+            }
+            layers.push(group("child", &s.root, t.clone()));
+            c.tracks[0].layers = layers;
+            s.root = format!("parent-{depth}");
+            s.compositions.insert(s.root.clone(), c);
+            if depth == MAX_CLOCK_DEPTH {
+                assert!(Snapshot::new(&s).is_ok(), "diamond {diamond}");
+            }
+        }
+        assert_eq!(s.validate(), Err(PlanError::Depth), "diamond {diamond}");
+    }
+}
+
+#[test]
+fn authored_layers_and_transitions_require_unambiguous_valid_intervals() {
+    for case in [
+        "duplicate",
+        "self",
+        "missing from",
+        "missing to",
+        "zero",
+        "negative",
+        "overhang",
+    ] {
+        let mut s = video();
+        let c = s.compositions.get_mut("timeline").unwrap();
+        c.tracks[0].layers = vec![solid("a", 0..100), solid("b", 0..100)];
+        let mut tr = crossfade("a", "b", 100);
+        match case {
+            "duplicate" => c.tracks.push(Track {
+                layers: vec![solid("a", 0..100)],
+            }),
+            "self" => tr.to_layer = "a".into(),
+            "missing from" => tr.from_layer = "absent".into(),
+            "missing to" => tr.to_layer = "absent".into(),
+            "zero" => tr.duration_us = 0,
+            "negative" => tr.duration_us = -1,
+            "overhang" => c.tracks[0].layers[0].interval.end = c.duration_us + 1,
+            _ => unreachable!(),
+        }
+        c.transitions.push(tr);
+        assert!(matches!(s.validate(), Err(PlanError::Invalid(_))), "{case}");
+    }
+}
+
+#[test]
+fn negative_child_duration_and_negative_source_origin_are_invalid() {
+    let mut s = nested();
+    let child = s.compositions.get_mut("child").unwrap();
+    child.tracks.clear();
+    child.duration_us = -1;
+    assert!(
+        matches!(s.validate(), Err(PlanError::Invalid(_))),
+        "duration"
+    );
+    let mut s = video();
+    clip(layer(&mut s, "timeline")).0.source_in = exact(-1, 2);
+    assert!(matches!(s.validate(), Err(PlanError::Invalid(_))), "origin");
+}
+
+fn key(t_us: f64, value: f64) -> Kf<f64> {
+    Kf {
+        t_us,
+        value,
+        in_: (1., 1.),
+        out: (0., 0.),
+        segment: Segment::Linear,
+    }
+}
+
+#[test]
+fn key_tangent_times_and_elastic_parameters_must_be_in_domain() {
+    for (incoming, outgoing, amplitude, period) in [
+        (-0.1, 0., 1., 1.),
+        (1.1, 0., 1., 1.),
+        (1., -0.1, 1., 1.),
+        (1., 1.1, 1., 1.),
+        (1., 0., 0.99, 1.),
+        (1., 0., f64::NAN, 1.),
+        (1., 0., 1., 0.),
+        (1., 0., 1., -1.),
+        (1., 0., 1., f64::INFINITY),
+    ] {
+        let mut s = video();
+        let mut k = key(0., 1.);
+        k.in_.0 = incoming;
+        k.out.0 = outgoing;
+        k.segment = Segment::Elastic {
+            amplitude,
+            period,
+            dir: EaseDir::Out,
+        };
+        clip(layer(&mut s, "timeline")).1.opacity =
+            Animated::Keyframed(vec![k], Extrapolation::HOLD);
+        assert!(matches!(s.validate(), Err(PlanError::Invalid(_))), "{k:?}");
+    }
+}
+
+#[test]
+fn transform_components_must_fit_drawing_precision() {
+    let limit = f64::from(f32::MAX);
+    for field in ["x", "y", "path", "anchor", "opacity", "rotation"] {
+        for (v, fits) in [(limit, true), (limit * 1.01, false)] {
+            let mut s = video();
+            let t = clip(layer(&mut s, "timeline")).1;
+            let value = Animated::Constant(v);
+            match field {
+                "x" => {
+                    t.position = Position::Axes {
+                        x: value,
+                        y: Animated::Constant(0.),
+                    }
+                }
+                "y" => {
+                    t.position = Position::Axes {
+                        x: Animated::Constant(0.),
+                        y: value,
+                    }
+                }
+                "path" => {
+                    t.position = path(1, 0);
+                    let Position::Path { nodes, .. } = &mut t.position else {
+                        unreachable!()
+                    };
+                    nodes[0].point = (v, 0.);
+                }
+                "anchor" => t.anchor[1] = value,
+                "opacity" => t.opacity = value,
+                "rotation" => t.rotation_degrees = value,
+                _ => unreachable!(),
+            }
+            assert_drawable(&s, field, fits);
+        }
+    }
+}
+
+fn assert_drawable(s: &SceneDescription, name: &str, fits: bool) {
+    let result = Snapshot::new(s);
+    if fits {
+        assert!(result.is_ok(), "{name} inside");
+    } else {
+        assert!(
+            matches!(result, Err(PlanError::Representation(_))),
+            "{name} outside"
+        );
+    }
+}
+
+#[test]
+fn drawing_envelope_includes_offsets_and_segment_overshoot() {
+    let limit = f64::from(f32::MAX);
+    for family in ["offset", "elastic", "spline"] {
+        for fits in [true, false] {
+            let mut s = video();
+            let (keys, after) = if family == "offset" {
+                let peak = if fits { 0.59 } else { 0.9 };
+                (
+                    vec![
+                        key(0., 0.),
+                        key(125_000., peak * limit),
+                        key(250_000., 0.2 * limit),
+                    ],
+                    Extrapolate::Offset,
+                )
+            } else {
+                let mut a = key(0., 0.);
+                if family == "elastic" {
+                    a.segment = Segment::Elastic {
+                        dir: EaseDir::Out,
+                        amplitude: 3.,
+                        period: 0.3,
+                    };
+                } else {
+                    a.segment = Segment::Spline;
+                    a.out.1 = 3.;
+                }
+                let end = if fits { 0.99 } else { 1.01 };
+                (vec![a, key(500_000., end * limit / 4.)], Extrapolate::Hold)
+            };
+            let x = Animated::Keyframed(
+                keys,
+                Extrapolation {
+                    before: Extrapolate::Hold,
+                    after,
+                },
+            );
+            clip(layer(&mut s, "timeline")).1.position = Position::Axes {
+                x,
+                y: Animated::Constant(0.),
+            };
+            assert_drawable(&s, family, fits);
+        }
+    }
+}
+
+#[test]
+fn empty_root_has_a_distinct_planning_error() {
+    let mut s = video();
+    s.compositions.get_mut("timeline").unwrap().tracks.clear();
+    let error = s.validate().unwrap_err();
+    assert_eq!(error, PlanError::EmptyRoot);
+    assert_eq!(error.to_string(), "no visible layers");
+}

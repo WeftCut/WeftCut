@@ -120,7 +120,7 @@ fn video_samples_must_match_the_pipeline_and_source_extent() {
     s.graphics.check().unwrap();
 }
 
-fn scaled(scale: f64) -> Stage {
+fn scaled(scale: f64) -> SceneDescription {
     let mut scene = description(nv12(), &[(80, 0, PERIOD)]);
     let LayerInput::VideoClip { transform, .. } =
         &mut scene.compositions.get_mut("root").unwrap().tracks[0].layers[0].input
@@ -128,13 +128,13 @@ fn scaled(scale: f64) -> Stage {
         panic!()
     };
     transform.scale[1] = Animated::Constant(scale);
-    candidate(scene, OutputFormat::Rgba8)
+    scene
 }
 
 #[test]
 fn collapsed_video_contributes_no_pixels() {
     let run = Run::new();
-    let _h = run.start(scaled(0.));
+    let _h = run.start(candidate(scaled(0.), OutputFormat::Rgba8));
     let p = run.picture();
     assert_eq!(p.selections.len(), 1);
     assert_eq!(p.bytes, [0; 64]);
@@ -142,16 +142,11 @@ fn collapsed_video_contributes_no_pixels() {
 }
 
 #[test]
-fn unrepresentable_shader_transform_ends_the_scene_before_publication() {
-    let run = Run::new();
-    let _h = run.start(scaled(f64::MAX));
-    assert_eq!(
-        recv(&run.events).err().map(|e| e.reason),
-        Some(EndReason::Render(RenderFailure(
-            "invalid frame transform".into()
-        )))
-    );
-    run.stop();
+fn unrepresentable_shader_transform_is_refused_before_staging() {
+    assert!(matches!(
+        Snapshot::new(&scaled(f64::MAX)),
+        Err(weftcut_video::PlanError::Representation(_))
+    ));
 }
 
 #[test]

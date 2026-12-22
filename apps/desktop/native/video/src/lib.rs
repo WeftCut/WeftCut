@@ -1,10 +1,11 @@
 //! Immutable video inputs and per-timestamp source selection. The host
 //! resolves media identity and owns transport, decode admission and display.
 
-use std::{ops::Range, path::PathBuf};
+use std::{ops::Range, path::PathBuf, sync::Arc};
 use weftcut_playback::Grid;
 
 mod animation;
+/// Types a host supplies to the scene planner.
 pub mod description;
 mod plan;
 mod scene;
@@ -31,10 +32,15 @@ pub enum PlaneLayout {
 /// as named or refuses the source, and never substitutes another.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DecodePath {
+    /// Host software decoder.
     Software,
+    /// Direct3D 11 hardware decoding.
     D3d11va,
+    /// NVIDIA hardware decoding.
     Nvdec,
+    /// VA-API decoding on the named device.
     Vaapi { device: String },
+    /// VideoToolbox hardware decoding.
     VideoToolbox,
 }
 
@@ -52,9 +58,13 @@ impl DecodePath {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Complete packed 4:2:0 declaration for a decoded frame.
 pub struct FrameDesc {
+    /// Coded width and height in pixels.
     pub size: (u32, u32),
+    /// Plane order and bit depth.
     pub layout: PlaneLayout,
+    /// Colour and alpha of the stored samples.
     pub color: weftcut_color::ColorDesc,
 }
 
@@ -99,31 +109,50 @@ impl FrameDesc {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+/// Resolved input identity shared by placements of a video.
 pub struct Source {
+    /// File to open on the decoder owner thread.
     pub path: PathBuf,
+    /// Host revision of the content, when known.
     pub version: Option<String>,
+    /// Requested decoder, without fallback.
     pub decode_path: DecodePath,
+    /// Coded width in pixels.
     pub width: u32,
+    /// Coded height in pixels.
     pub height: u32,
+    /// YCbCr conversion matrix.
     pub matrix: weftcut_color::Matrix,
+    /// Primaries used for conversion.
     pub primaries: weftcut_color::Primaries,
+    /// True for full-range code values.
     pub full_range: bool,
 }
 
+/// Compiled placement of a video on the root timeline.
 pub struct Clip {
-    pub id: String,
-    pub source: Source,
+    /// Authored layer identity in its composition.
+    pub id: Arc<str>,
+    /// Immutable source shared by placements.
+    pub source: Arc<Source>,
+    /// Half-open root microsecond interval, tested after grid selection.
     pub interval: Range<i64>,
+    /// Decoder slot shared by nonoverlapping clips.
     pub slot: usize,
+    grid: Grid,
     clock: timing::Clock,
-    placements: Vec<String>,
+    placements: Vec<Arc<str>>,
 }
 
 impl Clip {
+    /// Floor the exact source instant at the nearest root frame. Outside
+    /// the root duration or this clip's visible frames there is no sample.
     pub fn source_us(&self, position_us: i64) -> Option<i64> {
-        self.interval
-            .contains(&position_us)
-            .then(|| self.clock.pts(position_us))
+        self.at_frame(timing::sample(self.grid, position_us)?)
+    }
+    fn at_frame(&self, t: i64) -> Option<i64> {
+        self.interval.contains(&t).then_some(())?;
+        self.clock.pts(t)
     }
 }
 
@@ -139,17 +168,21 @@ pub const WORKING_BYTES: u64 = 8;
 /// engine adds that.
 #[derive(Debug)]
 pub struct Demand {
+    /// Largest coded extent by area per decoder slot.
     pub decoder_sizes: Vec<(u32, u32)>,
+    /// Scene plus working and RGBA8 delivery canvases.
     pub texture_bytes: u64,
+    /// Scene resources excluding canvases and decoder inputs.
     pub scene_bytes: u64,
 }
 
+/// Validated scene with a root frame grid and a decoder schedule.
 pub struct Snapshot {
     grid: Grid,
     size: (u32, u32),
     clips: Vec<Clip>,
     first: Option<usize>,
-    scene: std::sync::Arc<scene::Scene>,
+    scene: Arc<scene::Scene>,
     resources: Vec<scene::Resource>,
     demand: Demand,
 }
@@ -180,12 +213,12 @@ impl Snapshot {
                 order[clip.slot] = Some(prior.slot);
             }
         }
-        let mut free = (0..sizes.len()).filter(|&i| !occupied[i]);
+        let free = (0..sizes.len()).filter(|&i| !occupied[i]);
+        for (entry, slot) in order.iter_mut().filter(|v| v.is_none()).zip(free) {
+            *entry = Some(slot);
+        }
         let before = sizes.clone();
-        let order: Vec<_> = order
-            .into_iter()
-            .map(|index| index.unwrap_or_else(|| free.next().unwrap()))
-            .collect();
+        let order: Vec<_> = order.into_iter().flatten().collect();
         for (i, &slot) in order.iter().enumerate() {
             sizes[slot] = before[i];
         }
@@ -194,42 +227,54 @@ impl Snapshot {
         }
     }
 
+    /// Image and offscreen resources indexed by the draw passes.
     pub fn resources(&self) -> &[Resource] {
         &self.resources
     }
 
+    /// Draws for the nearest root frame, empty outside the root duration.
     pub fn passes(&self, position_us: i64) -> Vec<Pass> {
         let mut plan = scene::FramePlan::new(self);
         plan.render(self, position_us);
         plan.into_passes()
     }
 
+    /// Root presentation grid.
     pub fn grid(&self) -> Grid {
         self.grid
     }
 
+    /// Root canvas width and height in pixels.
     pub fn size(&self) -> (u32, u32) {
         self.size
     }
 
+    /// Resource costs known before transport selection.
     pub fn demand(&self) -> &Demand {
         &self.demand
     }
 
+    /// Index of the earliest scheduled video, if any.
     pub fn first_clip(&self) -> Option<usize> {
         self.first
     }
 
+    /// Video placements in paint order.
     pub fn clips(&self) -> &[Clip] {
         &self.clips
     }
 
-    /// Yields the active cursors in paint order, including independent
+    /// Select the nearest root frame and yield active cursors in paint order, including independent
     /// reads of the same source when it appears on more than one track.
     pub fn active(&self, position_us: i64) -> impl Iterator<Item = (usize, &Clip, i64)> {
+        let frame = timing::sample(self.grid, position_us);
         self.clips
             .iter()
             .enumerate()
-            .filter_map(move |(i, clip)| Some((i, clip, clip.source_us(position_us)?)))
+            .filter_map(move |(i, clip)| Some((i, clip, clip.at_frame(frame?)?)))
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/internal/sharing.rs"]
+mod sharing;

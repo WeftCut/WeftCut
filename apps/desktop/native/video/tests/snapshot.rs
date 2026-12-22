@@ -176,13 +176,14 @@ fn reordering_tracks_preserves_independent_cursors_in_the_new_paint_order() {
 }
 
 fn animated(start: f64, end: f64) -> Value {
-    let key = |time: i64, v: f64| json!({"t_us":time,"value":v,"in":{"x":1,"y":1},"out":{"x":0,"y":0},"segment":{"kind":"Linear"}});
+    let key = |time: i64, v: f64| json!({"id":time.to_string(),"continuity":"Broken","t_us":time,"value":v,"in":{"mode":"Free","x":1,"y":1},"out":{"mode":"Free","x":0,"y":0},"segment":{"kind":"Linear"}});
     json!({"mode":"Keyframed","value":[key(0,start),key(200_000,end)],"extrapolate":{"before":"Hold","after":"PingPong"}})
 }
 
 #[test]
 fn transforms_use_layer_time_while_decoder_requests_use_fractional_source_time() {
     let mut p = project();
+    p["compositions"]["timeline"]["fps"] = json!({"num":1_000_000,"den":1});
     let layer = &mut p["compositions"]["timeline"]["tracks"][0]["layers"][0];
     layer["t_start_us"] = json!(100_000);
     let v = &mut layer["params"];
@@ -208,7 +209,7 @@ fn transforms_use_layer_time_while_decoder_requests_use_fractional_source_time()
 #[test]
 fn paths_are_sampled_by_distance_and_unsupported_interpolation_is_rejected() {
     let mut p = project();
-    let node = |x: i64| json!({"point":{"x":x,"y":8},"in_handle":{"x":0,"y":0},"out_handle":{"x":0,"y":0},"segment":"Line"});
+    let node = |x: i64| json!({"id":x.to_string(),"tangent_mode":"Corner","point":{"x":x,"y":8},"in_handle":{"x":0,"y":0},"out_handle":{"x":0,"y":0},"segment":"Line"});
     p["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"]["transform"]["position"] = json!({"mode":"Path","path":{"nodes":[node(0),node(10),node(100)]},"progress":animated(0.,1.)});
     let s = plan(&p).unwrap();
     assert_eq!(&s.passes(100_000)[0].draws[0].params.position, &[50., 8.]);
@@ -220,7 +221,10 @@ fn paths_are_sampled_by_distance_and_unsupported_interpolation_is_rejected() {
 #[test]
 fn nested_clocks_preserve_fractional_phase_and_duplicate_instances_have_independent_slots() {
     let mut p = project();
+    p["compositions"]["timeline"]["fps"] = json!({"num":1_000_000,"den":1});
+    p["compositions"]["timeline"]["tracks"][0]["layers"][0]["id"] = json!("group");
     let mut child = p["compositions"]["timeline"].clone();
+    child["tracks"][0]["layers"][0]["id"] = json!("inside");
     child["tracks"][0]["layers"][0]["params"]["time_map"] =
         json!({"kind":"Affine","rate":{"num":2,"den":1}});
     child["tracks"][0]["layers"][0]["params"]["src_out_us"] = json!(1_000_000);
@@ -262,6 +266,7 @@ fn nested_clocks_preserve_fractional_phase_and_duplicate_instances_have_independ
 #[test]
 fn disjoint_transitions_share_capture_surfaces_and_the_first_pair_owns_its_layers() {
     let mut p = project();
+    p["compositions"]["timeline"]["fps"] = json!({"num":1_000_000,"den":1});
     let root = &mut p["compositions"]["timeline"];
     let color = |id: &str, start: i64| {
         json!({

@@ -170,19 +170,19 @@ fn clip_whose_media_is_not_video_is_a_refusal() {
 }
 
 #[test]
-fn missing_media_reference_is_a_refusal() {
+fn missing_media_reference_is_invalid() {
     let mut p = project();
     p["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"]["media"] = json!("missing");
-    refused(&p, "missing media reference");
+    invalid(&p);
 }
 
 #[test]
-fn missing_composition_reference_is_a_refusal() {
+fn missing_composition_reference_is_invalid() {
     let mut p = project();
     let params = &mut p["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"];
     params["kind"] = json!("CompositionRef");
     params["composition"] = json!("missing");
-    refused(&p, "missing composition reference");
+    invalid(&p);
 }
 
 #[test]
@@ -198,4 +198,631 @@ fn a_broken_packet_is_an_error_not_a_refusal() {
     p.as_object_mut().unwrap().remove("root_id");
     let error = describe(&p, |_| Ok("source.png".into())).err().unwrap();
     assert!(matches!(error, Error::Invalid(_)), "broken packet: {error}");
+}
+
+fn params(p: &mut Value) -> &mut Value {
+    &mut p["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"]
+}
+
+fn invalid(p: &Value) {
+    assert!(
+        matches!(
+            describe(p, |_| Ok("source.png".into())),
+            Err(Error::Invalid(_))
+        ),
+        "expected Invalid for {p}"
+    );
+}
+
+#[test]
+fn untagged_proxy_uses_original_dimensions_and_jpeg_range_respects_tags() {
+    use weftcut_video::description::{Matrix, MediaSource};
+    for (range, full) in [
+        (Value::Null, true),
+        (json!("tv"), false),
+        (json!("pc"), true),
+    ] {
+        let mut p = project();
+        let item = &mut p["media_pool"]["bars"];
+        item["preview_extent"] = json!({"width":1920,"height":1080});
+        item["metadata"]["video"] = json!({"width":960,"height":540,"pix_fmt":"yuvj420p","color_transfer":"iec61966-2-1","color_range":range});
+        let scene = describe(&p, |_| Ok("source.mp4".into())).unwrap();
+        let MediaSource::Video(source) = &scene.media["bars"] else {
+            panic!()
+        };
+        assert_eq!(
+            (source.color.matrix, source.color.full_range),
+            (Matrix::Bt709, full)
+        );
+    }
+    for (name, value) in [("color_matrix", "smpte240m"), ("color_transfer", "gamma22")] {
+        let mut p = project();
+        p["media_pool"]["bars"]["metadata"]["video"][name] = json!(value);
+        refused(&p, name);
+    }
+}
+
+#[test]
+fn group_autofit_can_leave_only_the_empty_skeleton() {
+    let mut p = project();
+    let mut child = p["compositions"]["timeline"].clone();
+    child["duration_us"] = json!(0);
+    child["tracks"] = json!([{"enabled":true,"layers":[]},{"enabled":true,"layers":[]}]);
+    p["compositions"]["child"] = child;
+    let g = params(&mut p);
+    g.as_object_mut().unwrap().remove("media");
+    g["kind"] = json!("CompositionRef");
+    g["composition"] = json!("child");
+    let result = describe(&p, |_| Ok("unused".into()));
+    assert!(result.is_ok(), "transparent group");
+    let scene = result.unwrap();
+    assert_eq!(scene.compositions["child"].duration_us, 0);
+    assert!(scene.compositions["child"].tracks.is_empty());
+}
+
+fn node() -> Value {
+    json!({"tangent_mode":"Corner","id":"corner","point":{"x":37,"y":9},"in_handle":{"x":0,"y":0},"out_handle":{"x":0,"y":0},"segment":"Line"})
+}
+
+#[test]
+fn initial_path_preserves_the_static_position() {
+    let mut p = project();
+    params(&mut p)["transform"]["position"] =
+        json!({"mode":"Path","path":{"nodes":[node()]},"progress":{"mode":"Static","value":0}});
+    let s = describe(&p, |_| Ok("source.mp4".into())).expect("initial path");
+    let snapshot = weftcut_video::Snapshot::new(&s).unwrap();
+    assert_eq!(snapshot.passes(0)[0].draws[0].params.position, [37., 9.]);
+}
+
+#[test]
+fn optional_records_cannot_disappear_or_default_wrong_types() {
+    for name in [
+        "fade_phase",
+        "source_phase",
+        "content_window",
+        "time_map",
+        "frame_interpolation",
+        "crop",
+        "preserve_pitch",
+    ] {
+        let mut p = project();
+        params(&mut p)[name] = json!("bad");
+        invalid(&p);
+    }
+    for lane in [
+        json!({"lane":3}),
+        json!({"lane":"vaapi"}),
+        json!({"lane":"vaapi","device":false}),
+        Value::Null,
+    ] {
+        let mut p = project();
+        p["media_pool"]["bars"]["decode_path"] = lane;
+        invalid(&p);
+    }
+    for field in ["fade_phase", "source_phase", "content_window", "time_map"] {
+        let mut p = image_project();
+        params(&mut p)[field] = json!({});
+        invalid(&p);
+    }
+}
+
+fn animation() -> Value {
+    json!({"mode":"Keyframed","extrapolate":{"before":"Hold","after":"Hold"},"value":[{"id":"key","t_us":1,"value":1,"in":{"mode":"Free","x":1,"y":1},"out":{"mode":"Free","x":0,"y":0},"continuity":"Broken","segment":{"kind":"Linear"}}]})
+}
+
+#[test]
+fn every_time_uses_canonical_wire_integers() {
+    let mut p = project();
+    let pa = params(&mut p);
+    pa["opacity"] = animation();
+    pa["opacity"]["value"][0]["time_fraction"] = json!({"num":1,"den":4});
+    pa["fade_in_us"] = json!(3);
+    pa["fade_phase"] = json!({"in":{"num":3,"den":4},"out":{"num":0,"den":1}});
+    let scene = describe(&p, |_| Ok("clip.mp4".into())).unwrap();
+    let weftcut_video::description::LayerInput::VideoClip { transform, .. } =
+        &scene.compositions["timeline"].tracks[0].layers[0].input
+    else {
+        panic!()
+    };
+    assert_eq!(transform.fade_us, [3.75, 0.]);
+    let weftcut_video::description::Animated::Keyframed(keys, _) = &transform.opacity else {
+        panic!()
+    };
+    assert_eq!(keys[0].t_us, 1.25);
+    for field in ["fade_phase", "time_fraction", "source_phase"] {
+        for frac in [
+            json!({"num":0.5,"den":1}),
+            json!({"num":1,"den":2.5}),
+            json!({"num":2,"den":4}),
+            json!({"num":1,"den":1}),
+            json!({"num":0,"den":0}),
+            json!({"num":1,"den":9007199254740992_i64}),
+        ] {
+            let mut p = project();
+            let pa = params(&mut p);
+            if field == "time_fraction" {
+                pa["opacity"] = animation();
+                pa["opacity"]["value"][0][field] = frac;
+            } else {
+                pa[field] = json!({"in":frac,"out":{"num":0,"den":1}});
+            }
+            invalid(&p);
+        }
+    }
+    for key in ["fade_in_us", "fade_out_us", "src_in_us", "t_us"] {
+        let mut p = project();
+        let pa = params(&mut p);
+        if key == "t_us" {
+            pa["opacity"] = animation();
+            pa["opacity"]["value"][0][key] = json!(1.5);
+        } else {
+            pa[key] = json!(1.5);
+        }
+        invalid(&p);
+    }
+}
+
+#[test]
+fn duplicate_enabled_ids_are_invalid_before_resolution() {
+    for across in [false, true] {
+        let mut p = project();
+        let copy = p["compositions"]["timeline"].clone();
+        if across {
+            p["compositions"]["child"] = copy;
+            let g = params(&mut p);
+            g["kind"] = json!("CompositionRef");
+            g["composition"] = json!("child");
+        } else {
+            p["compositions"]["timeline"]["tracks"]
+                .as_array_mut()
+                .unwrap()
+                .push(copy["tracks"][0].clone());
+        }
+        let mut calls = 0;
+        let result = describe(&p, |_| {
+            calls += 1;
+            Ok("source.mp4".into())
+        });
+        assert_eq!(calls, 0);
+        assert!(matches!(result, Err(Error::Invalid(_))));
+    }
+}
+
+#[test]
+fn document_mutations_always_return_a_typed_outcome() {
+    fn visit(p: &Value, part: &Value, path: &str, seed: &mut u32) {
+        *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let mut copy = p.clone();
+        let replacements = [
+            Value::Null,
+            json!(false),
+            json!([]),
+            json!({}),
+            json!(-1),
+            json!(1.25),
+            json!("bad"),
+        ];
+        *copy.pointer_mut(path).unwrap() =
+            replacements[*seed as usize % replacements.len()].clone();
+        match describe(&copy, |_| Ok("source.mp4".into())) {
+            Ok(s) => {
+                let _ = weftcut_video::Snapshot::new(&s);
+            }
+            Err(Error::Invalid(e) | Error::Refused(e)) => assert!(!e.is_empty()),
+        }
+        if let Some(m) = part.as_object() {
+            for (k, v) in m {
+                visit(p, v, &format!("{path}/{k}"), seed);
+            }
+        }
+        if let Some(a) = part.as_array() {
+            for (k, v) in a.iter().enumerate() {
+                visit(p, v, &format!("{path}/{k}"), seed);
+            }
+        }
+    }
+    let mut p = project();
+    params(&mut p)["opacity"] = animation();
+    params(&mut p)["fade_phase"] = json!({"in":{"num":1,"den":2},"out":{"num":0,"den":1}});
+    visit(&p, &p, "", &mut 0x2b4a1234);
+}
+
+#[test]
+fn malformed_geometry_timing_and_references_are_invalid() {
+    for field in ["continuity", "id"] {
+        let mut p = project();
+        let pa = params(&mut p);
+        pa["opacity"] = animation();
+        pa["opacity"]["value"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        invalid(&p);
+    }
+    for (key, value) in [
+        ("crop", json!({"x":0,"y":0,"w":2,"h":1})),
+        ("src_out_us", json!(0)),
+        (
+            "time_map",
+            json!({"kind":"Affine","rate":{"num":-1,"den":1}}),
+        ),
+        ("fade_in_us", json!(-1)),
+        ("source_phase", json!({"in":{"num":0,"den":1}})),
+        ("flip_h", Value::Null),
+    ] {
+        let mut p = project();
+        params(&mut p)[key] = value;
+        invalid(&p);
+    }
+    let mut p = project();
+    p["compositions"]["timeline"]["transitions"] = json!([{"from_layer":"base","to_layer":"absent","duration_us":3,"kind":{"kind":"Crossfade"}}]);
+    invalid(&p);
+    let mut p = project();
+    p["media_pool"]["bars"]["metadata"]["duration_us"] = json!(499_999);
+    invalid(&p);
+    let mut p = project();
+    params(&mut p)["transform"]["position"] = json!({"mode":"Path","path":{"nodes":[node(),node()]},"progress":{"mode":"Static","value":0}});
+    invalid(&p);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outcome {
+    Accepted,
+    Invalid,
+    Refused,
+}
+
+fn check(p: &Value, expected: Outcome, case: &str) {
+    let result = describe(p, |_| Ok("source.png".into()));
+    let actual = match &result {
+        Ok(_) => Outcome::Accepted,
+        Err(Error::Invalid(_)) => Outcome::Invalid,
+        Err(Error::Refused(_)) => Outcome::Refused,
+    };
+    assert_eq!(actual, expected, "{case} {:?}", result.err());
+}
+
+fn paired(mut p: Value) -> Value {
+    let c = &mut p["compositions"]["timeline"];
+    let layers = c["tracks"][0]["layers"].as_array_mut().unwrap();
+    let mut second = layers[0].clone();
+    second["id"] = json!("second");
+    layers.push(second);
+    c["transitions"] = json!([{"id":"crossfade","from_layer":"base","to_layer":"second","duration_us":500000,"extended_us":0,"kind":{"kind":"Crossfade"}}]);
+    p
+}
+
+#[test]
+fn hidden_participants_leave_only_the_enabled_picture() {
+    for (enabled, expected) in [
+        ([true, true], vec!["base", "second"]),
+        ([true, false], vec!["base"]),
+        ([false, true], vec!["second"]),
+    ] {
+        let mut p = paired(project());
+        let layers = &mut p["compositions"]["timeline"]["tracks"][0]["layers"];
+        for (i, v) in enabled.into_iter().enumerate() {
+            layers[i]["enabled"] = json!(v);
+        }
+        let scene = describe(&p, |_| Ok("source.mp4".into()));
+        assert!(scene.is_ok(), "enabled {enabled:?}");
+        let scene = scene.unwrap();
+        let both = enabled.into_iter().all(|v| v);
+        assert_eq!(
+            scene.compositions["timeline"].transitions.len(),
+            usize::from(both)
+        );
+        let planned = weftcut_video::Snapshot::new(&scene).unwrap();
+        let ids: Vec<_> = planned.active(0).map(|(_, clip, _)| &*clip.id).collect();
+        assert_eq!(ids, expected);
+        let passes = planned.passes(0);
+        let root = passes.last().unwrap();
+        assert_eq!(root.draws.len(), 1);
+        assert_eq!(root.draws[0].second.is_some(), both);
+    }
+}
+
+#[test]
+fn a_disabled_track_contributes_no_draw_or_media_resolution() {
+    let mut p = project();
+    let mut overlay = p["compositions"]["timeline"]["tracks"][0].clone();
+    overlay["enabled"] = json!(false);
+    overlay["layers"][0]["id"] = json!("overlay");
+    overlay["layers"][0]["params"]["media"] = json!("other");
+    p["media_pool"]["other"] = p["media_pool"]["bars"].clone();
+    p["compositions"]["timeline"]["tracks"]
+        .as_array_mut()
+        .unwrap()
+        .push(overlay);
+    let mut resolved = vec![];
+    let scene = describe(&p, |id| {
+        resolved.push(id.to_owned());
+        Ok(id.into())
+    })
+    .unwrap();
+    assert_eq!(resolved, ["bars"]);
+    let planned = weftcut_video::Snapshot::new(&scene).unwrap();
+    let passes = planned.passes(0);
+    assert_eq!(passes.last().unwrap().draws.len(), 1);
+    assert_eq!(planned.clips().len(), 1);
+    assert_eq!(&*planned.clips()[0].id, "base");
+}
+
+#[test]
+fn identity_and_transition_errors_are_invalid() {
+    use Outcome::*;
+    for (id, layer, extension, outcome) in [
+        ("timeline", "base", 0, Accepted),
+        ("timeline", "base", 500000, Accepted),
+        ("other", "base", 0, Invalid),
+        ("timeline", "base", -1, Invalid),
+        ("timeline", "base", 500001, Invalid),
+        ("timeline", "", 0, Invalid),
+    ] {
+        let mut p = paired(project());
+        let c = &mut p["compositions"]["timeline"];
+        c["id"] = json!(id);
+        c["tracks"][0]["layers"][0]["id"] = json!(layer);
+        c["transitions"][0]["from_layer"] = json!(layer);
+        c["transitions"][0]["extended_us"] = json!(extension);
+        check(
+            &p,
+            outcome,
+            &format!("composition {id} layer {layer:?} extended {extension}"),
+        );
+    }
+    for (field, value) in [
+        ("duration_us", json!(0)),
+        ("from_layer", json!("second")),
+        ("kind", json!({"kind":"Wipe","direction":"diagonal"})),
+    ] {
+        let mut p = paired(project());
+        p["compositions"]["timeline"]["transitions"][0][field] = value;
+        check(&p, Invalid, field);
+    }
+}
+
+#[test]
+fn missing_probe_facts_require_fallback_and_malformed_facts_are_invalid() {
+    use Outcome::*;
+    for (field, value, outcome) in [
+        ("width", None, Refused),
+        ("height", None, Refused),
+        ("pix_fmt", None, Refused),
+        ("width", Some(json!("320")), Invalid),
+        ("height", Some(json!(0)), Invalid),
+        ("nb_frames", Some(json!(-1)), Invalid),
+        ("nb_frames", Some(json!(0)), Accepted),
+        ("color_transfer", Some(json!(42)), Invalid),
+    ] {
+        let mut p = project();
+        let v = &mut p["media_pool"]["bars"]["metadata"]["video"];
+        if let Some(value) = value {
+            v[field] = value;
+        } else {
+            v.as_object_mut().unwrap().remove(field);
+        }
+        check(&p, outcome, field);
+    }
+    for (field, value) in [
+        ("preview_extent", json!([])),
+        ("version", json!(false)),
+        ("metadata", json!("bad")),
+    ] {
+        let mut p = project();
+        p["media_pool"]["bars"][field] = value;
+        check(&p, Invalid, field);
+    }
+}
+
+#[test]
+fn exact_video_end_may_equal_but_never_exceed_known_media_duration() {
+    use Outcome::*;
+    for (duration, fraction, outcome) in [
+        (Some(500000), false, Accepted),
+        (Some(499999), false, Invalid),
+        (Some(500000), true, Invalid),
+        (Some(500001), true, Accepted),
+        (None, true, Accepted),
+    ] {
+        let mut p = project();
+        p["media_pool"]["bars"]["metadata"]["duration_us"] = json!(duration);
+        if fraction {
+            params(&mut p)["source_phase"] =
+                json!({"in":{"num":0,"den":1},"out":{"num":1,"den":2}});
+        }
+        check(
+            &p,
+            outcome,
+            &format!("duration {duration:?} fractional end {fraction}"),
+        );
+    }
+}
+
+#[test]
+fn unsupported_picture_modes_are_refused_and_malformed_modes_are_invalid() {
+    use Outcome::*;
+    for (field, value, outcome) in [
+        ("blend_mode", json!("Normal"), Accepted),
+        ("blend_mode", json!("Multiply"), Refused),
+        ("blend_mode", json!(true), Invalid),
+        (
+            "frame_interpolation",
+            json!({"kind":"FrameSampling"}),
+            Accepted,
+        ),
+        (
+            "frame_interpolation",
+            json!({"kind":"FrameBlending"}),
+            Refused,
+        ),
+        (
+            "frame_interpolation",
+            json!({"kind":"OpticalFlow"}),
+            Refused,
+        ),
+        ("frame_interpolation", json!({"kind":"bad"}), Invalid),
+        (
+            "time_map",
+            json!({"kind":"Curve","rate":{"num":1,"den":1}}),
+            Refused,
+        ),
+        (
+            "time_map",
+            json!({"kind":"Affine","rate":{"num":1,"den":1}}),
+            Accepted,
+        ),
+        ("time_map", json!({"kind":null}), Invalid),
+        ("crop", json!({"x":0,"y":0,"w":0.0000001,"h":1}), Invalid),
+        ("crop", json!({"x":0,"y":0,"w":1,"h":1,"extra":1}), Invalid),
+    ] {
+        let mut p = project();
+        let case = format!("{field} {value}");
+        params(&mut p)[field] = value;
+        check(&p, outcome, &case);
+    }
+}
+
+#[test]
+fn static_images_still_require_valid_content_timing() {
+    use Outcome::*;
+    for (start, end, rate, outcome) in [
+        (0, 1, 1, Accepted),
+        (-1, 1, 1, Invalid),
+        (1, 1, 1, Invalid),
+        (1, 0, 1, Invalid),
+        (0, 1, 0, Invalid),
+    ] {
+        let mut p = image_project();
+        params(&mut p)["content_window"] = json!({"in_us":start,"out_us":end});
+        params(&mut p)["time_map"] = json!({"kind":"Affine","rate":{"num":rate,"den":1}});
+        check(&p, outcome, &format!("{start}..{end} rate {rate}"));
+    }
+}
+
+#[test]
+fn every_use_of_a_shared_media_entry_must_match_its_kind() {
+    use Outcome::*;
+    for (base, kind, outcome) in [
+        (image_project(), "ImageOverlay", Accepted),
+        (image_project(), "VideoClip", Refused),
+        (project(), "VideoClip", Accepted),
+        (project(), "ImageOverlay", Refused),
+    ] {
+        let mut p = paired(base);
+        p["compositions"]["timeline"]["tracks"][0]["layers"][1]["params"]["kind"] = json!(kind);
+        check(&p, outcome, kind);
+    }
+}
+
+#[test]
+fn malformed_paths_and_keys_are_invalid_and_unrepresentable_keys_are_refused() {
+    use weftcut_video::description::{MAX_NODES, MAX_RESIDENT_KEYFRAMES};
+    use Outcome::*;
+    for (case, outcome) in [
+        ("mixed position", Invalid),
+        ("missing node id", Invalid),
+        ("node mode", Invalid),
+        ("path segment", Invalid),
+        ("coordinate", Invalid),
+        ("offset", Invalid),
+        ("continue", Invalid),
+        ("empty path", Invalid),
+        ("long path", Invalid),
+        ("linked", Invalid),
+        ("empty keys", Invalid),
+        ("tangent mode", Invalid),
+        ("interp", Invalid),
+        ("elastic", Invalid),
+        ("duplicate key", Invalid),
+        ("unordered", Invalid),
+        ("coincident", Refused),
+        ("long track", Refused),
+    ] {
+        let mut p = project();
+        let t = &mut params(&mut p)["transform"];
+        t["position"] = json!({"mode":"Path","path":{"nodes":[node()]},"progress":animation()});
+        let pos = &mut t["position"];
+        let path_node = &mut pos["path"]["nodes"][0];
+        match case {
+            "mixed position" => pos["x"] = json!({"mode":"Static","value":0}),
+            "missing node id" => {
+                path_node.as_object_mut().unwrap().remove("id");
+            }
+            "node mode" => path_node["tangent_mode"] = json!("bad"),
+            "path segment" => path_node["segment"] = json!("bad"),
+            "coordinate" => path_node["point"]["x"] = json!(1e8),
+            "offset" => pos["progress"]["extrapolate"]["before"] = json!("Offset"),
+            "continue" => pos["progress"]["extrapolate"]["after"] = json!("Continue"),
+            "empty path" => pos["path"]["nodes"] = json!([]),
+            "long path" => {
+                pos["path"]["nodes"] = Value::Array(
+                    (0..=MAX_NODES)
+                        .map(|i| {
+                            let mut n = node();
+                            n["id"] = json!(i.to_string());
+                            n
+                        })
+                        .collect(),
+                )
+            }
+            "linked" => t["scale_linked"] = json!(1),
+            "empty keys" => pos["progress"]["value"] = json!([]),
+            "tangent mode" => pos["progress"]["value"][0]["out"]["mode"] = json!("bad"),
+            "interp" => pos["progress"]["value"][0]["interp"] = json!("Linear"),
+            "elastic" => {
+                pos["progress"]["value"][0]["segment"] =
+                    json!({"kind":"Elastic","dir":"Out","amplitude":0,"period":1})
+            }
+            "duplicate key" | "unordered" | "coincident" | "long track" => {
+                let keys = pos["progress"]["value"].as_array_mut().unwrap();
+                let count = if case == "long track" {
+                    MAX_RESIDENT_KEYFRAMES
+                } else {
+                    1
+                };
+                for i in 1..=count {
+                    let mut k = keys[0].clone();
+                    if case != "duplicate key" {
+                        k["id"] = json!(i.to_string());
+                    }
+                    if case == "coincident" {
+                        keys[0]["time_fraction"] = json!({"num":1,"den":9007199254740991_i64});
+                        k["time_fraction"] = json!({"num":1,"den":9007199254740990_i64});
+                        keys[0]["t_us"] = json!(0);
+                        k["t_us"] = json!(0);
+                    } else if case != "unordered" {
+                        k["t_us"] = json!(i + 1);
+                    }
+                    keys.push(k);
+                }
+            }
+            _ => unreachable!(),
+        }
+        check(&p, outcome, case);
+    }
+}
+
+#[test]
+fn another_schema_and_an_unknown_transition_kind_are_refusals() {
+    use Outcome::*;
+    for (version, outcome) in [
+        (json!(8), Accepted),
+        (json!(7), Refused),
+        (json!(9), Refused),
+        (json!("8"), Invalid),
+    ] {
+        let mut p = project();
+        p["schema_version"] = version.clone();
+        check(&p, outcome, &format!("schema {version}"));
+    }
+    for (kind, outcome) in [
+        (json!({"kind":"Wipe","direction":"left"}), Accepted),
+        (json!({"kind":"Dissolve"}), Refused),
+        (json!({"kind":7}), Invalid),
+    ] {
+        let mut p = paired(project());
+        p["compositions"]["timeline"]["transitions"][0]["kind"] = kind.clone();
+        check(&p, outcome, &format!("transition {kind}"));
+    }
 }

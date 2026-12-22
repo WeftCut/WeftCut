@@ -20,6 +20,38 @@ On Windows the producer requires the high-resolution waitable timer available on
 
 From the native workspace run `cargo run -p weftcut-engine --example analyze`.
 
+## Scene planning and time
+
+The askable pictures are the root grid positions in the half-open root
+duration. For inspection, `Snapshot::passes`, `Snapshot::active` and
+`Clip::source_us` select `Grid::nearest` for any in-range integer
+microsecond, with ties going to the later frame. Outside that duration they
+return no passes or samples. A clip's interval tests the selected position.
+
+The planner intersects each layer with the visible part of its ancestors.
+A Group may overhang its child's duration. Outside that duration, including
+an empty child of duration zero, the Group is transparent. Positive rates
+make the last reachable root frame the largest sample. The planner checks
+its exact mapped time against each exclusive source end before staging.
+A placement with no reachable frame makes no source request.
+
+Clock composition retains fractions. The decoder receives the floor of
+the exact instant in `[source_in, source_out)`. For fractional bounds this
+identifies a microsecond bucket in `[floor(source_in), ceil(source_out))`.
+For example, an instant of 7.75 µs requests bucket 7 even if the clip starts
+at 7.5 µs. Animation reads the fractional layer clock.
+
+Before expansion the planner counts scheduled layer and transition windows
+over the reachable composition graph. Their combined count must fit the
+scheduler's 16-bit index space. The clock evaluator supports 64 levels
+including the root. `PlanError::Expansion` and `PlanError::Depth` report
+these limits. For an authored description of D bytes with N path nodes,
+planning uses O(D + 512 N + W H) bytes, where W is bounded by the index
+space and H by the clock depth. Each path segment emits at most 512 samples.
+Only clocks, placement identities, drawing records and resource indices
+scale with placements. Keyframes, path tables and source strings are shared.
+The GPU and decoder quote is separate.
+
 ## Sources and pictures
 
 Declare each source's exact input in `supports`. The engine opens and drops each cursor on the same decoder thread, which can also serve other cursors. Supply tightly packed NV12 or little-endian I420p10 and keep the descriptor stable. Select at or before the requested time. Reuse a content ID only for the same materialized picture. Record seeks, vetoes and decoded frames in the per-call `DecodeWork`, including on interruption or error. Leave unknown quantities at zero.

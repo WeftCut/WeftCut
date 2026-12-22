@@ -3,17 +3,22 @@ use super::{
     animation::{Track, Transform},
     timing::Clock,
 };
-use std::{ops::Range, path::PathBuf};
+use std::{ops::Range, path::PathBuf, sync::Arc};
 use weftcut_color::{ColorChain, ColorDesc};
 use weftcut_eval::Rgba8;
 
 pub(crate) type Size = (u32, u32);
+/// One immutable image or per-scene render target.
 pub enum Resource {
+    /// Transparent offscreen canvas.
     Target(Size),
+    /// Still image at the declared natural size.
     Image(Size, PathBuf),
+    /// White texel used to paint solid colours.
     White,
 }
 impl Resource {
+    /// Width and height in pixels.
     pub fn size(&self) -> Size {
         match self {
             Self::Target(s) | Self::Image(s, _) => *s,
@@ -28,54 +33,73 @@ pub(crate) struct Scene {
     pub transitions: Vec<Transition>,
 }
 pub(crate) struct Layer {
-    pub id: String,
     pub interval: Range<i64>,
     pub clock: Clock,
     pub span: i64,
-    pub transform: Option<Transform>,
+    pub transform: Option<Arc<Transform>>,
     pub input: Input,
 }
 pub(crate) enum Input {
     Video(usize),
     Image(usize),
-    Color(usize, Size, Track<Rgba8>),
+    Color(usize, Size, Arc<Track<Rgba8>>),
     Group(usize, Box<Scene>),
 }
 pub(crate) struct Transition {
     pub pair: [usize; 2],
     pub surfaces: [usize; 2],
-    pub clock: Clock,
+    pub window: Range<i64>,
     pub span: i64,
     pub kind: [f32; 3],
 }
 
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(test, derive(PartialEq))]
+/// Input selected for one draw.
 pub enum TextureSource {
+    /// Index in [crate::Snapshot::clips].
     Video(usize),
+    /// Index in [crate::Snapshot::resources].
     Resource(usize),
 }
+/// A textured layer or transition.
 pub struct Draw {
+    /// Primary texture.
     pub source: TextureSource,
+    /// Second captured resource for a transition.
     pub second: Option<usize>,
+    /// Evaluated geometry, tint and transition values.
     pub params: DrawParams,
 }
 
+/// Draws into a cleared target, ordered after their input passes.
 pub struct Pass {
+    /// Resource index or None for the root.
     pub target: Option<usize>,
+    /// Back-to-front drawing order.
     pub draws: Vec<Draw>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+/// Per-picture parameters in canvas coordinates.
 pub struct DrawParams {
+    /// Target dimensions in pixels.
     pub canvas: Size,
+    /// Normalized pivot.
     pub anchor: [f32; 2],
+    /// Anchor position in canvas pixels.
     pub position: [f32; 2],
+    /// Signed scaled width and height.
     pub extent: [f32; 2],
+    /// Cosine and sine of the rotation.
     pub rotation: [f32; 2],
+    /// Opacity including fades.
     pub alpha: f32,
+    /// Normalized left, top, right and bottom edges.
     pub crop: [f32; 4],
+    /// Premultiplied working colour multiplier.
     pub tint: [f32; 4],
+    /// Mode, horizontal direction, vertical direction and progress.
     pub transition: [f32; 4],
 }
 
@@ -110,7 +134,7 @@ pub(crate) struct FramePlan {
 impl FramePlan {
     pub fn new(snapshot: &super::Snapshot) -> Self {
         let root = snapshot.resources().len();
-        let slots = (0..=root)
+        let slots: Vec<_> = (0..=root)
             .map(|i| Slot {
                 pass: Pass {
                     target: (i != root).then_some(i),
@@ -121,8 +145,8 @@ impl FramePlan {
             })
             .collect();
         let mut plan = Self {
+            order: Vec::with_capacity(slots.len()),
             slots,
-            order: Vec::with_capacity(root + 1),
             root,
         };
         snapshot.scene.reserve(&mut plan, root);
@@ -131,7 +155,9 @@ impl FramePlan {
 
     pub fn render(&mut self, snapshot: &super::Snapshot, t: i64) {
         self.order.clear();
-        snapshot.scene.render(t, self.root, self);
+        if let Some(t) = super::timing::sample(snapshot.grid(), t) {
+            snapshot.scene.render(t, self.root, self);
+        }
     }
 
     pub fn into_passes(mut self) -> Vec<Pass> {
@@ -222,8 +248,8 @@ impl Scene {
             {
                 continue;
             }
-            let local = tr.clock.at(t);
-            if local >= 0. && local < tr.span as f64 {
+            if tr.window.contains(&t) {
+                let local = self.layers[tr.pair[1]].clock.at(t);
                 for i in tr.pair {
                     active[i] = Some((index, local / tr.span as f64));
                 }
