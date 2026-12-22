@@ -2,7 +2,6 @@ import { contextBridge, ipcRenderer, sharedTexture, webUtils } from 'electron'
 import { installMotifFrames } from './motifFrames'
 import { MotifReadBarrier } from './motifReadBarrier'
 import { createDecodeSessionPorts } from './decodeSessionPorts'
-import { connectNativeViewer } from './nativeViewer'
 import { createSlotReader } from './slotReader'
 import { createReadCompletionProof } from '../shared/readCompletion'
 import { readLayoutThemeArgument } from '../shared/layout-theme'
@@ -40,15 +39,9 @@ import type { DecodeWireMsg, ExportDecodeOpenInfo, PreviewDecodeOpenInfo } from 
 type Listener = (payload: unknown) => void
 
 // Shared textures arrive here, in the isolated world, the only one that can
-// receive them. Motif pools and decode sessions keep using the slot reader.
+// receive them. Motif pools and decode sessions read them through the slot reader.
 const slotReader = createSlotReader()
-const receiveViewerTexture = process.argv.includes('--native-video-viewer') ? connectNativeViewer() : undefined
 sharedTexture.setSharedTextureReceiver(async (data, tag: unknown) => {
-  if ((tag as { type?: unknown } | undefined)?.type === 'nativeVideo:picture') {
-    if (receiveViewerTexture) await receiveViewerTexture(data.importedSharedTexture, tag)
-    else data.importedSharedTexture.release()
-    return
-  }
   slotReader.receive(data.importedSharedTexture, tag)
 })
 window.addEventListener('pagehide', () => slotReader.close())
