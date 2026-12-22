@@ -6,6 +6,9 @@ license = "MIT"
 publish = false
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+# Round project decimals to the same binary64 values the application sent for scene evaluation.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 weftcut-engine = { path = "../engine" }
 weftcut-color = { path = "../color" }
 weftcut-media = { path = "../media" }

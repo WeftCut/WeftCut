@@ -3188,6 +3188,8 @@ dependencies = [
 name = "weftcut-host"
 version = "0.0.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "weftcut-color",
  "weftcut-d3d",
  "weftcut-engine",
