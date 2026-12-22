@@ -3419,6 +3419,17 @@ echo '[{"t_start": 0.5, "t_end": 1.5, "text": "a test pattern", "tags": ["patter
         let (model, mmproj) = (dir.path().join("m.gguf"), dir.path().join("mm.gguf"));
         std::fs::write(&model, b"m").unwrap();
         std::fs::write(&mmproj, b"mm").unwrap();
+        // A description run claims its workspace whatever the model's size,
+        // and that alone is the whole allowance a bare test process starts
+        // with. The other limits stay at their defaults for parallel tests.
+        crate::resources::resources_configure(
+            json!({
+                "cpu_threads": 2, "task_threads": 1, "background_jobs": 1,
+                "work_mib": 4096, "disk_cache_mib": 4096, "background_playback": false,
+            })
+            .to_string(),
+        )
+        .unwrap();
         let media = media(source, MediaKind::Video);
         let layer = layer(
             LayerParams::VideoClip(crate::state::VideoClipParams {

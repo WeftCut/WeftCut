@@ -1023,13 +1023,14 @@ pub async fn interactive(mib: u64) -> Result<Permit, String> {
         format!("resource-capacity-exceeded: Resources are busy, held by {held}. Retry when that finishes, or stop playback")
     })?
 }
-/// Model weights plus working space. Offloaded weights remain conservatively
-/// charged here: shared-memory GPUs do not get a second independent RAM budget.
+/// A speech engine's run: the model files its arguments name, twice over for
+/// working space, whatever device runs it. Description models size their own
+/// runs (`vlm::memory`).
 pub fn model_memory_mib(args: &[std::ffi::OsString], cwd: &std::path::Path) -> u64 {
     let mut bytes = 0u64;
     for (index, arg) in args.iter().enumerate() {
         let text = arg.to_string_lossy();
-        let candidate = if ["-m", "--model", "--mmproj"].contains(&text.as_ref()) {
+        let candidate = if ["-m", "--model"].contains(&text.as_ref()) {
             args.get(index + 1).map(std::path::PathBuf::from)
         } else {
             text.strip_prefix("--paraformer=")

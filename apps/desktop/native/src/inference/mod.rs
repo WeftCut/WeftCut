@@ -6,7 +6,9 @@
 //! ([`http`]) — one pooled client, one retry policy, and the rule that every
 //! request carries its own timeout — and the local engine child ([`sidecar`]) —
 //! admission, conhost guard, kill-on-drop, hang guard and exit classification.
+//! [`gpu`] tells whether a model's weights can sit outside system RAM.
 
+pub mod gpu;
 pub mod http;
 pub mod sidecar;
 
