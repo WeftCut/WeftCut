@@ -7,7 +7,7 @@ import { RecordingInsertMark, RecordingPlaceholderRow } from "./RecordingPlaceho
 
 const placing: RecordingPlacing = {
   compositionId: "root", compositionName: "Timeline", startUs: 2_000_000, timecode: "00:00:02:00",
-  playTimeline: false, projectId: "p1", video: true, recordsSound: true, sound: true, name: "Login flow",
+  playTimeline: false, projectId: "p1", video: true, recordsVoice: true, sound: true, name: "Login flow",
 };
 const IDLE = {
   phase: "idle" as const, countdown: null, clock: null, sourceName: null, stopShortcut: null, placing: null, playbackGuarded: false,

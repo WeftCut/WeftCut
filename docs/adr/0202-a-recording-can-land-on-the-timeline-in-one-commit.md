@@ -78,7 +78,7 @@ them would give several undo steps for one take.
    starts playing, the transport's audio clock anchor gives the moment its
    rendering reaches the destination, in the page's `performance.now()`; the
    Worker posts slot 0 as epoch milliseconds, since its time origin differs
-   from the page's. A take with sound starts at destination + (clock start −
+   from the page's. A take that records the microphone starts at destination + (clock start −
    crossing) − (output latency + input latency): output latency is the audio
    context's `baseLatency` + `outputLatency`, input latency the microphone
    track's `latency` setting, each 0 where the platform does not report it.
@@ -86,7 +86,9 @@ them would give several undo steps for one take.
    trims the head through `place_recording`'s `srcInUs`; a start between
    frames goes to the next frame and trims the remainder, since layer edges
    sit on the frame grid. A take paused, or playback stopped, before the
-   crossing, and a take without sound, land at the destination.
+   crossing, and a take without the microphone, land at the destination:
+   system sound alone is no voice answering the timeline, and on Windows its
+   capture leaves out the app's own output altogether.
 
 ## Consequences
 

@@ -41,6 +41,7 @@ import {
 } from "../../shared/recording";
 import { useEffectiveBindings } from "../shortcuts/bindings-context";
 import { isEditableTarget, isInTransientWidget, resolveAccelerator } from "../shortcuts/match";
+import { rendererOS } from "../platform";
 import { sourceLabel } from "./labels";
 import { SourcePreview } from "./SourcePreview";
 import { useTimelineHabit } from "./timelineHabits";
@@ -283,7 +284,9 @@ function Choose() {
   const noVideoNotice = noVideo && reply?.kind === "sources" && permissions?.camera !== false;
   const timelineNote = composition === null
     ? t("recording.place_no_composition")
-    : playing && systemAudioActive ? t("recording.timeline_sound_note") : null;
+    // LANDMINE — Windows system sound capture leaves out the recording app's
+    // own output, so there the timeline's sound never reaches the take.
+    : playing && systemAudioActive && rendererOS !== "windows" ? t("recording.timeline_sound_note") : null;
 
   return (
     <AppDialog

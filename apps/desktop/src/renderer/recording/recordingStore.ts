@@ -79,8 +79,8 @@ export interface RecordingPlacing extends RecordingDestination {
   /** The project it was chosen in: a take finished in another one is not placed. */
   projectId: string | null;
   video: boolean;
-  /** Any sound in the file: the microphone or the system's. */
-  recordsSound: boolean;
+  /** The microphone is in the file: a voice that heard the timeline, which alignment moves to where it heard it. */
+  recordsVoice: boolean;
   /** Sound lands on the timeline: a sound-only take, or a video's sound paired as the project's import setting says. */
   sound: boolean;
   /** The typed name; null names the take by date and time. */
@@ -166,7 +166,7 @@ export function beginRecording({ name, destination, ...choice }: RecordingChoice
     playTimeline: destination.playTimeline && previewDraws(destination.compositionId),
     projectId: useProjectStore.getState().summary?.project_id ?? null,
     video: !choice.audioOnly,
-    recordsSound,
+    recordsVoice: !!choice.microphoneId,
     sound: recordsSound,
     name: target.name,
   } : null;
@@ -369,9 +369,9 @@ type Placement =
 /**
  * Puts the imported take on a fresh top track of its destination, in one
  * commit (`place_recording`); null when it was not to be placed. A destination
- * that is gone leaves the take in the media pool. A take with sound recorded
- * against the playing timeline is moved so its sound lines up with what was
- * heard (`alignTake`).
+ * that is gone leaves the take in the media pool. A take with the microphone
+ * recorded against the playing timeline is moved so the voice lines up with
+ * what it heard (`alignTake`).
  */
 async function place(mediaId: string, placing: RecordingPlacing | null, driven: Drive | null): Promise<Placement | null> {
   if (!placing) return null;
@@ -384,7 +384,9 @@ async function place(mediaId: string, placing: RecordingPlacing | null, driven: 
   if (!target) {
     return { kind: "not-placed", reason: "composition-gone", composition, detail: "" };
   }
-  const { tStartUs, srcInUs } = placing.recordsSound && driven?.crossing && startTiming
+  // System sound alone is not aligned: it is no voice answering the timeline,
+  // and on Windows it never holds the timeline's own sound.
+  const { tStartUs, srcInUs } = placing.recordsVoice && driven?.crossing && startTiming
     ? alignTake({
         destinationUs: placing.startUs, clockStartMs: startTiming.clockStartMs, crossingMs: driven.crossing.crossingMs,
         outputLatencyMs: driven.crossing.outputLatencyMs, inputLatencyMs: startTiming.inputLatencyMs,

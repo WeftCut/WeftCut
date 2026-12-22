@@ -1465,7 +1465,8 @@ recording** sits below in the same column, usable only while Place on timeline
 is on and the preview draws that composition (a preview locked to another
 timeline holds it off and says so on hover: playback plays what the preview
 draws). With it and System audio both on, a line says the timeline's own sound
-will be recorded too. Both
+will be recorded too; not on Windows, whose system sound capture leaves out the
+app's own output. Both
 switches are remembered on this machine for every window and project
 (localStorage, like the colour picker's boxes); the time and the destination
 are not.
@@ -1545,7 +1546,7 @@ the display capture, and stopping it gives the capture back within a second;
 the recording itself is never stopped by the guard. A stall that began during
 the count is acted on when the recorded time begins.
 
-A take with sound recorded this way is placed where its sound was heard: the
+A take that records the microphone this way is placed where the voice heard the timeline: the
 clip starts at the start time, moved by how far the recorded time's start led
 the moment playback reached the start time (both measured), less the output
 latency (rendering to speaker, as the audio output reports it) and the
@@ -1554,7 +1555,8 @@ before 0 trims the take's head instead, and a start between frames goes to the
 next frame and trims the part of a frame it passed, so the sound keeps its
 exact place. A latency the platform does not report counts as 0. A take paused,
 or a playback stopped, before playback reached the start time, and a take
-without sound, land at the start time as typed. Pausing after that keeps the
+without the microphone (no sound, or system sound alone), land at the start
+time as typed. Pausing after that keeps the
 measured offset; each resume restarts playback, and the moment it takes to
 start again is not measured.
 

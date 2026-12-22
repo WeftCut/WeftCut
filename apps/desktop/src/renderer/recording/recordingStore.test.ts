@@ -486,14 +486,14 @@ describe("a placed video's sound", () => {
   it("shows on the timeline only when the project pairs a video's sound, as the commit will", async () => {
     mock.projectSettings.mockResolvedValueOnce({ auto_pair_audio_on_import: false });
     begin();
-    await vi.waitFor(() => expect(useRecordingStore.getState().placing).toMatchObject({ sound: false, recordsSound: true }));
+    await vi.waitFor(() => expect(useRecordingStore.getState().placing).toMatchObject({ sound: false, recordsVoice: true }));
   });
 
   it("shows when the project pairs it", async () => {
     begin();
     await Promise.resolve();
     await Promise.resolve();
-    expect(useRecordingStore.getState().placing).toMatchObject({ sound: true, recordsSound: true });
+    expect(useRecordingStore.getState().placing).toMatchObject({ sound: true, recordsVoice: true });
   });
 });
 
@@ -695,6 +695,17 @@ describe("Play timeline", () => {
       transport.crossing = { crossingMs: 20_000, outputLatencyMs: 30 };
       begin();
       started({ clockStartMs: 9_000, inputLatencyMs: 10 });
+      transport.set(true, true);
+      stopRecording("work-pill");
+      await settled(recorded);
+      expect(mock.place.mock.calls[0]![0]).toMatchObject({ tStartUs: 4_000_000, srcInUs: 0 });
+    });
+
+    it("places a take of system sound alone at the destination: no voice heard the timeline", async () => {
+      transport.crossing = { crossingMs: 9_205, outputLatencyMs: 30 };
+      toggleRecording();
+      beginRecording({ sourceId: "screen:1:0", sourceName: "Monitor 1", name: "", systemAudio: true, destination });
+      started({ clockStartMs: 9_000, inputLatencyMs: 0 });
       transport.set(true, true);
       stopRecording("work-pill");
       await settled(recorded);
