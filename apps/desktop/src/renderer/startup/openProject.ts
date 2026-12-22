@@ -8,6 +8,12 @@ import { open as openDialog } from "@/bridge/dialog";
 import { projectOpen } from "../ipc";
 import { notify, unpackProject } from "../pack/packJobs";
 import { describeOpenError } from "./openError";
+import {
+  beginProjectOpen,
+  cancelProjectOpen,
+  handoffProjectOpenToEditor,
+  projectNameFromPath,
+} from "./projectOpenOverlayStore";
 import { LEGACY_PROJECT_FILE, PACK_EXTENSION, PROJECT_EXTENSION } from "../../shared/projectFile";
 
 /// Asks for a project file or a pack and opens it (`openProjectFile`).
@@ -32,11 +38,17 @@ export async function openProject(t: TFunction, opened: () => void): Promise<str
 /// open, null when it opened or the user cancelled.
 export async function openProjectFile(t: TFunction, file: string, opened: () => void): Promise<string | null> {
   if (file.toLowerCase().endsWith(`.${PACK_EXTENSION}`)) return unpackProject(t, file);
+  const token = beginProjectOpen(projectNameFromPath(file));
   try {
-    if ((await projectOpen(file, true)).already_open) return null;
+    if ((await projectOpen(file, true)).already_open) {
+      cancelProjectOpen(token);
+      return null;
+    }
   } catch (err) {
+    cancelProjectOpen(token);
     return describeOpenError(err, file, t);
   }
+  handoffProjectOpenToEditor(token);
   opened();
   return null;
 }

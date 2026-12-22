@@ -209,6 +209,14 @@ export const refreshProjectStore = refreshActiveProjectPublication;
 /** Legacy onMutated callbacks join publication; they do not fetch another snapshot. */
 export const settleProjectStore = settleActiveProjectPublication;
 
+/** Clears the outgoing project's mirror when closing or switching workspaces
+ *  so a freshly mounted editor never flashes the previous project, and marks
+ *  the store unhydrated until the next `wireProjectStore()` settles. */
+export function resetProjectStore(): void {
+  useProjectStore.getState().apply(null);
+  useProjectStore.setState({ ready: false });
+}
+
 /** One workspace owner. Version ordering, coalescing and command barriers live
  * behind ProjectPublicationClient; UI consumers never sequence reads themselves. */
 export async function wireProjectStore(): Promise<UnlistenFn> {

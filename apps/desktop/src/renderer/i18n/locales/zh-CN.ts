@@ -390,6 +390,7 @@ const zhCN: Resources = {
     open_project: "打开项目…",
     unpacking: "正在解包 {{file}}",
     opening: "正在打开…",
+    opening_project: "正在打开项目…",
     recent_heading: "最近",
     recent_loading: "加载中…",
     recent_empty: "暂无最近项目。",
