@@ -1,0 +1,105 @@
+import type { GpuBufferBudget } from '../../gpuBufferBudget'
+import type { PreviewGpuBudgetController } from '../../previewGpuBudget'
+import type { Body } from '../wire'
+import type { Denial, Governor, Grant, Lease, Outputs } from '../worker'
+import { decoderLoans } from './decoders'
+import { gpu, limit, memoryBytes, subscribe, transaction } from './reservations'
+
+type Quote = Body<'Planned'>
+
+/** Called after charging the set. Return fresh worker-compatible storage
+ * or a denial after clearing any partial allocation. */
+export interface OutputProvider {
+  readonly kind: Outputs['kind']
+  acquire(quote: Quote, count: number): Outputs | Denial
+}
+
+export const inspectionOutputs: OutputProvider = {
+  kind: 'inspection',
+  acquire: () => ({ kind: 'inspection', lease: { release() {} } }),
+}
+
+export interface GovernorOptions {
+  /** The preview authority must draw from this same shared buffer budget. */
+  preview: PreviewGpuBudgetController
+  buffers: GpuBufferBudget
+  /** Supply reserveResources, resourceSnapshot and the current work_mib. */
+  resources: {
+    reserve(threads: number, memoryMiB: number): () => void
+    snapshot(): { reserved_mib: number }
+    limitMiB(): number
+  }
+  /** Match the worker launch. Capacity questions omit the transport. */
+  transport: Quote['transport']
+  outputs: OutputProvider
+  /** Read current policy for every question. The thread and active limits
+   * are maxima. Enabling preparation permits one additional owner thread. */
+  policy(): {
+    decoderThreads: number
+    maxActiveDecoders: number
+    allowSpare: boolean
+    /** Inspection has one synchronous destination on the worker wire. */
+    outputCount: number
+    storage: Record<Quote['transport'], 'shared' | 'copy'>
+  }
+}
+
+export interface DesktopGovernor extends Governor {
+  /** Subscribe before attempting admission. Recheck on a coalesced microtask
+   * after a preview session or shared buffer returns. Returns unsubscribe. */
+  onRelease(notify: () => void): () => void
+}
+
+export function createDesktopGovernor(options: GovernorOptions): DesktopGovernor {
+  const decoders = decoderLoans(options)
+  const provider = options.outputs
+
+  function plan(p: Quote, existing: ReadonlyMap<bigint, Lease>) {
+    return transaction<Grant>(open => {
+      const policy = options.policy()
+      const slots = p.slots.length
+      const count = policy.outputCount
+      const max = provider.kind === 'inspection' ? 1 : 0xffff
+      if (!Number.isSafeInteger(count) || count < 1 || count > max) {
+        return limit('refused', 'output count', count, 0, max)
+      }
+      if (p.transport !== options.transport) {
+        return { reason: 'refused', detail: `Expected ${options.transport}, got ${p.transport}` }
+      }
+      for (const name of ['decoderThreads', 'maxActiveDecoders'] as const) {
+        const ceiling = policy[name]
+        if (slots && (!Number.isSafeInteger(ceiling) || ceiling < 1)) return limit('threads', name, 1, 0, ceiling)
+      }
+      const retainedCredits = decoders.retained(p, existing, policy.storage[p.transport])
+      const fixed = open()
+      const set = open()
+      const bytes = p.outputBytes * BigInt(count)
+      // Planes has a worker packet and a distinct writable destination in main.
+      const denial = gpu(options, fixed, p.sceneBytes + p.targetBytes)
+        ?? memoryBytes(options, fixed, p.readbackBytes)
+        ?? gpu(options, set, bytes)
+        ?? (provider.kind === 'bytes' ? memoryBytes(options, set, bytes * 2n) : undefined)
+      if (denial) return denial
+
+      let outputs: Outputs | Denial
+      try { outputs = provider.acquire(p, count) }
+      catch (error) {
+        return limit('refused', `Output allocation failed (${String(error)})`, count, 0, max)
+      }
+      if ('reason' in outputs) return outputs
+      const storage = outputs.lease
+      set.hold(() => storage.release())
+      const actual = outputs.kind === 'bytes' ? outputs.views.length : outputs.kind === 'shared' ? outputs.handles.length : 1
+      if (outputs.kind !== provider.kind || actual !== count) {
+        return limit('refused', `Expected ${provider.kind}, got ${outputs.kind}`, count, 0, actual)
+      }
+      return {
+        fixed, outputs: { ...outputs, lease: set }, retainedCredits,
+        decoderThreads: slots ? Math.min(slots, policy.decoderThreads) : 0,
+        maxActiveDecoders: slots ? Math.min(slots, policy.maxActiveDecoders) : 0,
+        allowSpare: slots > 0 && policy.allowSpare && p.preparationPossible,
+      }
+    })
+  }
+  return { plan, capacity: decoders.capacity, onRelease: notify => subscribe(options, notify) }
+}

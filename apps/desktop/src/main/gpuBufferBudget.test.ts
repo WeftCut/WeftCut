@@ -1,9 +1,24 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createGpuBufferBudget, retainGpuBufferLease } from './gpuBufferBudget';
 import { createPreviewGpuBudget } from './previewGpuBudget';
 import { MIB, PERFORMANCE_DEFAULTS } from '../shared/performance-settings';
 
 describe('shared GPU buffer allocation', () => {
+  it('reports a throwing listener and continues delivery without interrupting buffer cleanup', () => {
+    const budget = createGpuBufferBudget(() => MIB);
+    const before = budget.snapshot();
+    const lease = budget.reserve('motif', MIB);
+    const failure = Error('listener failed');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const next = vi.fn();
+    budget.onRelease(() => { throw failure; });
+    budget.onRelease(next);
+    expect(() => budget.release(lease)).not.toThrow();
+    expect(next).toHaveBeenCalledExactlyOnceWith(lease);
+    expect(warn).toHaveBeenCalledWith(expect.any(String), failure);
+    expect(budget.snapshot()).toEqual(before);
+  });
+
   it('charges both consumers before allocation and rejects oversubscription at the exact byte boundary', () => {
     const budget = createGpuBufferBudget(() => 100);
     const video = budget.reserve('preview', 60)!;

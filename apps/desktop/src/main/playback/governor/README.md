@@ -1,0 +1,119 @@
+# Desktop playback governor
+
+Call `createDesktopGovernor(options)` once per launch and pass the result
+to [`startWorker`](../worker/README.md). Both admission calls are synchronous.
+A plan reserves the scene and output set. After Ready, each Capacity
+question borrows a whole batch of decoder credits. A refusal rolls back
+only that call. The worker owns the resulting leases.
+
+## Files
+
+| File | Responsibility |
+| --- | --- |
+| [index.ts](index.ts) | Public types, plan admission and inspection outputs |
+| [decoders.ts](decoders.ts) | Decoder batches and retained credit eligibility |
+| [reservations.ts](reservations.ts) | Charges, rollback, release and notifications |
+| [testing/budgets.ts](testing/budgets.ts) | Isolated budgets and a test resource ledger |
+| [governor.integration.test.ts](governor.integration.test.ts) | Inspection with a real worker |
+
+## Host inputs
+
+Pass one `GovernorOptions` object.
+
+- Supply [`previewGpuBudget`](../../previewGpuBudget.ts) as `preview` and
+  [`gpuBufferBudget`](../../gpuBufferBudget.ts) as `buffers`. The preview
+  authority must use **that same buffer budget**. Share both instances
+  across launches, including workers still settling.
+- Pass [`reserveResources` and `resourceSnapshot`](../../resources.ts) as
+  `resources.reserve` and `resources.snapshot`. Supply
+  `resources.limitMiB: () => resourceAllocation().work_mib` from the
+  [resource policy](../../../shared/resource-policy.ts). The ledger makes
+  the admission decision. The snapshot and limit explain a refusal.
+- Set `transport` to the launch transport, `planes` or `shared-d3d11`.
+  A quote for another transport is refused. Capacity omits this field.
+- Supply an `outputs` provider matching the launch mode and transport.
+- Return current settings from `policy()` on every question. Keep the
+  budget settings getters live too. A lower limit leaves existing loans
+  intact and applies to new admissions.
+
+| Policy field | Meaning and range |
+| --- | --- |
+| `decoderThreads` | Positive safe integer maximum for foreground decoder owner threads. Independent of FFmpeg's per-decoder launch setting. |
+| `maxActiveDecoders` | Positive safe integer maximum for foreground decoders, including inactive bindings. |
+| `allowSpare` | Boolean. Allow one extra owner thread and a separate spare loan only when the quote permits preparation. Turning this off also refuses new spare questions. |
+| `outputCount` | Integer from 1 through 65535 for viewers. Exactly 1 for inspection. |
+| `storage` | Map both transports to `copy` or `shared`. Use `copy` for software and copy-back decoding and `shared` for shared surfaces. |
+
+Both foreground maxima are capped at the quoted slot count. With no slots
+the grant sets both to zero and disables the spare. A transfer keeps an
+offered live credit only when its storage kind still matches and its
+reserved area and rounded buffer bytes cover the entire destination slot.
+
+## Output providers
+
+Use `inspectionOutputs` for inspection on either transport. Its single
+synchronous destination needs no host storage.
+
+A viewer provider declares `kind` and implements `acquire(quote, count)`.
+The governor charges the set before calling it. Use the quoted dimensions,
+format, transport and adapter. Return fresh `Outputs` with the declared
+kind, exactly the requested count and one lease for the whole set. On
+refusal, clean up any partial allocation and return a `Denial` with detail.
+Keep acquisition and release synchronous and avoid reentering the worker.
+
+Both viewer routes require packed RGBA8. For `planes`, supply `bytes` with
+nonoverlapping writable views of exactly `outputBytes` each, within the
+launch payload limit. For `shared-d3d11`, supply `shared` with the quoted
+adapter LUID, the owner PID and distinct live handles in output order.
+Require hardware and refuse a null adapter. Follow the
+[worker's storage rules](../worker/README.md#governor-and-lifetime).
+Keep all storage valid until the set lease releases, even across replacement
+or process exit while readers remain.
+
+## Charges and lifetimes
+
+Let `N` be the output count and `A` a slot's coded pixel area. The GPU
+budget charges the resource ledger for each buffer itself. Direct ledger
+claims use zero threads and round up to whole MiB.
+
+| Quote field | Authority | Amount | Lease |
+| --- | --- | --- | --- |
+| `sceneBytes` and `targetBytes` | GPU buffers, `preview` | Sum of both byte counts | Fixed |
+| `readbackBytes` | Resource ledger | Aligned staging bytes | Fixed |
+| `outputBytes` | GPU buffers, `preview` | `N × outputBytes` on every route | Output set |
+| `outputBytes` on the byte route | Resource ledger | `2 × N × outputBytes` for worker packets and main views | Output set |
+| Output size, format and adapter | Output provider | One complete set | Output set |
+| Slot `width`, `height` and `codedPixels` | Preview decoder budget | One session and `A = width × height` pixels | Decoder credit |
+| Slot `inputBytes` | Preview decoder budget through shared GPU buffers | `4A × ceil(inputBytes / (4A))` bytes | Decoder credit |
+| Slot area and storage kind | Resource ledger via `previewDecoderMiB` | 64 MiB plus 64 bytes per pixel for copy or 24 for shared | Decoder credit |
+| `retained` | Existing decoder reservations | No additional charge for an approved transfer | Original credit |
+| `spareBytes` | Same decoder authorities | Actual slot demand only when a spare is borrowed | Spare credit |
+| `candidatePeakBytes` and total `codedPixels` | Existing and new reservations | Aggregate estimates, no separate charge | Underlying leases |
+| Slot count and `preparationPossible` | Thread policy | Foreground maxima and spare permission | Grant |
+
+The preview budget represents 1 through 16 RGBA-equivalent slots. A demand
+outside that range receives a `bytes` denial. Fixed charges last through
+Ended. Decoder credits return at final retirement. Withdrawal unwinds a
+provisional answer. On process loss the worker settles its ownership after
+confirmed exit and pipe drain. Reader holds still apply.
+
+## Denials and retry
+
+The wire reasons are `sessions`, `area`, `bytes`, `resource`, `threads` and
+`refused`. Limit details name the condition and show `asked`, `held` and
+`limit` in the relevant units. Preview budget denials identify the slot
+and input bytes. Invalid dimensions are shown as width and height.
+Ledger failures include the error. A transport mismatch names both
+transports. Provider denials preserve the provider's detail.
+
+Subscribe with `const stop = governor.onRelease(recheck)` **before** trying
+admission. Check availability immediately and recheck on notification.
+A wake means capacity may have changed. It reserves nothing. Call `stop()`
+when done to cancel future notifications, including one already queued.
+
+A returned preview session or shared GPU buffer wakes subscribers. This
+includes Motif buffers and the final reference to a retired texture.
+Releases before delivery coalesce into one microtask per subscription so
+the callback runs outside worker cleanup. Duplicate returns, governor
+rollback and settings changes alone do not wake subscribers.
+A release that touches only the native resource ledger wakes nobody.

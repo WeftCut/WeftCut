@@ -9,6 +9,7 @@ export interface GpuBufferLease { readonly kind: GpuBufferKind; readonly bytes: 
 export function createGpuBufferBudget(limitBytes: () => number) {
   const leases = new Set<GpuBufferLease>();
   const releases = new Map<GpuBufferLease, () => void>();
+  const listeners = new Set<(lease: GpuBufferLease) => void>();
   let usedBytes = 0;
   return {
     reserve(kind: GpuBufferKind, bytes: number, finalizationId?: number): GpuBufferLease | null {
@@ -23,6 +24,14 @@ export function createGpuBufferBudget(limitBytes: () => number) {
       if (!lease || !leases.delete(lease)) return;
       releases.get(lease)?.(); releases.delete(lease);
       usedBytes -= lease.bytes;
+      for (const notify of listeners) {
+        try { notify(lease); }
+        catch (error) { console.warn('GPU buffer release listener failed', error); }
+      }
+    },
+    onRelease(notify: (lease: GpuBufferLease) => void) {
+      listeners.add(notify);
+      return () => { listeners.delete(notify); };
     },
     snapshot() {
       let preview = 0, motif = 0;

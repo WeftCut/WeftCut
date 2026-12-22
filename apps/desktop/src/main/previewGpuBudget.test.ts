@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createPreviewGpuBudget } from "./previewGpuBudget";
 import { PERFORMANCE_DEFAULTS, previewGpuReferenceFps } from "../shared/performance-settings";
 import { DEFAULT_PERFORMANCE_POLICY, resolvePerformancePolicy } from "../shared/performance-policy";
@@ -10,6 +10,31 @@ const limits = (fourKs: number, sessions = PERFORMANCE_DEFAULTS.preview_gpu_sess
   () => ({ ...PERFORMANCE_DEFAULTS, preview_gpu_pixel_area: fourKs * area4k, preview_gpu_sessions: sessions, gpu_buffer_mib: 4096 });
 
 describe("preview GPU budget", () => {
+  it("reports a throwing listener and continues delivery without interrupting decoder cleanup", () => {
+    const budget = createPreviewGpuBudget(limits(1));
+    const before = budget.snapshot();
+    const lease = budget.reserve("preview", size4k, 1);
+    const failure = Error("listener failed");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const next = vi.fn();
+    budget.onRelease(() => { throw failure; });
+    budget.onRelease(next);
+    expect(() => budget.release(lease)).not.toThrow();
+    expect(next).toHaveBeenCalledExactlyOnceWith(lease);
+    expect(warn).toHaveBeenCalledWith(expect.any(String), failure);
+    expect(budget.snapshot()).toEqual(before);
+  });
+
+  it("reports both requested dimensions when the coded area is invalid", () => {
+    const budget = createPreviewGpuBudget(limits(1));
+    const { used, max } = budget.snapshot().codedPixelArea;
+    for (const size of [{ width: 0, height: 240 }, { width: 320, height: 1.5 }]) {
+      expect(budget.reserveDetailed("invalid", size, 1)).toEqual({
+        reason: "area", asked: `${size.width}x${size.height}`, held: used, limit: max,
+      });
+    }
+  });
+
   it("admits twelve 4K decoders with an explicit policy and charges all six buffers per video", () => {
     const { performance } = resolvePerformancePolicy({ ...DEFAULT_PERFORMANCE_POLICY,
       gpu_buffer_mib: 4096, decoder_limit: 12, buffer_frames: 6 });
