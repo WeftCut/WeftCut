@@ -29,3 +29,18 @@ export type DecodeRoute =
       quick_proxy: string | null;
       full_proxy: string | null;
     };
+
+export function proxyPreference(id: string, overrides: Record<string, boolean>, prefer: boolean): boolean {
+  return overrides[id] ?? prefer;
+}
+
+/** The quick proxy is independent of the full-resolution export master. */
+export function quickProxyPath(media: { decode_route: DecodeRoute }): string | null {
+  const route = media.decode_route;
+  return route.route === "bypass" ? null : route.quick_proxy;
+}
+
+export function previewSource(media: { decode_route: DecodeRoute }, prefer: boolean) {
+  const proxy = quickProxyPath(media);
+  return prefer && proxy !== null ? { proxy, useProxySource: true } as const : { proxy, useProxySource: false } as const;
+}

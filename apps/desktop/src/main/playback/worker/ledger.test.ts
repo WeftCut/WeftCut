@@ -323,7 +323,7 @@ test('shared inspection grants no handles even without a viewer adapter', () => 
   r.bank.check()
 })
 
-test('a plan denial keeps its local detail through Ended and the archive', () => {
+test('a plan denial keeps its local detail through Refused, Ended and the archive', () => {
   const bank = new Bank()
   const r = rig({ governor: {
     plan: p => ({ ...bank.plan(p), allowSpare: true }), capacity: () => denial,
@@ -334,6 +334,7 @@ test('a plan denial keeps its local detail through Ended and the archive', () =>
   expect(detail).toMatch(/spare/i)
   const rejection = { admissionDenied: reason }
   r.child.send('Refused', { ...refused, reason: rejection })
+  expect(r.events.at(-1)).toMatchObject({ kind: 'Refused', planDenial: { reason, detail } })
   r.child.send('Ended', { ...ended, reason: rejection })
   expect(r.events.at(-1)).toMatchObject({ kind: 'Ended', planDenial: { reason, detail } })
   r.child.exit()

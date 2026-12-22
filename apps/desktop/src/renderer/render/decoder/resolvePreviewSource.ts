@@ -3,7 +3,7 @@ import { convertFileSrc } from '../../bridge/ipc';
 import { useAppSettingsStore } from '../../settings/appSettingsStore';
 import { useDecodeComponentStore } from '../../settings/decodeComponentStore';
 import { proxyIntent, useProxyPrefStore } from '../../state/proxyPreferenceStore';
-import { quickProxyPath } from '../decodeRoute';
+import { previewSource } from '../../../shared/decode-route';
 import { resolveDecodeEngine } from './decodeEngine';
 import { isFfmpegUnusable } from './ffmpegCapability';
 import { isWebcodecsUnusable } from './webcodecsCapability';
@@ -12,11 +12,11 @@ import { onDecodeCapabilityChange } from './capabilityChanges';
 /** The common live gatherer for playback and actionability. A job's lifecycle
  * is deliberately not an input: only a usable source and engine grant access. */
 export function resolvePreviewSource(media: MediaSummary, originalDecoded: boolean) {
-  const proxy = quickProxyPath(media);
+  const { proxy, useProxySource } = previewSource(media, proxyIntent(media.id));
   return resolveDecodeEngine({
     setting: useAppSettingsStore.getState().settings.decode_engine,
     componentAvailable: useDecodeComponentStore.getState().available,
-    useProxySource: proxyIntent(media.id) && proxy !== null,
+    useProxySource,
     proxyReady: proxy !== null,
     proxyUrl: proxy === null ? null : convertFileSrc(proxy),
     originalPath: media.path,

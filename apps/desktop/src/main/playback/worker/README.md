@@ -75,7 +75,7 @@ before `startWorker` returns.
    `previousSceneUsable`. Session zero finishes there. Every other attempt
    owes `Ended`, including an unquoted attempt. Its body carries origin,
    reason, secondary causes and final counters. If the application sent
-   DenyPlan, the event and archived attempt also have `planDenial` with
+   DenyPlan, Refused, Ended and the archived attempt carry `planDenial` with
    the original reason and detail. The worker echoes only the category.
    A withdrawn answer can appear here even if a different cause ended
    the attempt.

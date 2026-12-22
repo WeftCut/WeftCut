@@ -1,0 +1,83 @@
+# Document attachment
+
+Create one `createDocument(host)` per playback session. Attach the open
+project after admission. The actor already satisfies `ProjectSource`.
+The returned bigint identifies this view within the session. A new
+attach detaches the previous view. Detach before close or replacement.
+A replacement notification also detaches as a backstop.
+
+- [contract.ts](contract.ts) defines the host and event stream.
+- [project.ts](project.ts) walks the reachable picture and selects source
+  inputs. Snapshots and all nested records must be immutable.
+- [prepare.ts](prepare.ts) owns cancellable file and hardware work. Only
+  completed proxy facts are cached per view. File versions use size and
+  mtime in the same units as the project. Report filesystem-only changes
+  with `reset()` if no material snapshot change accompanies them.
+- [index.ts](index.ts) owns revisions and process selection. The
+  [supervisor](../worker/README.md) owns graph serialization and loans.
+
+## Host obligations
+
+Provide a nonblocking scheduler such as `queueMicrotask`. The commit
+subscriber saves the latest snapshot and schedules one projection for
+the burst. Observations pause while a snapshot is pending. A worker
+event or preparation completion that beats the scheduled turn checks
+the latest snapshot before acting. An immaterial edit or coalesced undo
+can keep the serving scope.
+
+Set `requireHardware` for a hardware compositor on planes. Shared D3D11
+always requires one. This is independent of decoder selection. Both
+modes request RGBA8. The viewer requires it, and inspection needs only
+selection metadata, so working-format output adds no information.
+
+Supply trusted absolute project and derivative paths. For a selected
+quick proxy, supply the probe's own size, mtime and media metadata.
+`stat` checks a previous probe before reuse. Use the shipped hardware
+resolver with the supplied file and class key. Declines and transient
+unavailability should resolve to a negative answer. A rejected operation
+fails preparation. A missing quick proxy selects the original when its
+route carries a null path. A probe rejection for a selected path can
+also mean project replacement, so it cannot authorize a source switch.
+Stop underlying work on abort where possible. The attachment disconnects
+its wait even when the operation ignores abort.
+
+Independent sources prepare concurrently. Limit concurrent work at the
+probe or resolver, and honor cancellation before admitting queued work.
+Within a revision, aliases share one proxy probe per path and one
+resolution per file version.
+
+The launch function fills in the rest of the supervisor host and returns
+the worker unchanged. Pass every event to the supplied callback, even
+during launch and shutdown. A replacement can overlap a retiring process.
+Keep each launch's reservations until the supervisor releases them.
+
+## Delivery
+
+A revision starts at `preparing`. `staged` means the supervisor sent Stage.
+Only `serving` enables observations. Supply a fresh sample on entry.
+Inspection and Picture pass through unchanged. The sink owns the release
+of a forwarded Picture, even across detach. The attachment releases
+discarded pictures. Handle events synchronously without throwing.
+
+Project refusals, denials and source failures leave the process available for
+the next stage on the same transport. A hardware source failure retries
+the revision with that file, version and accelerator excluded for the
+session. A denied plan carries the governor's original `planDenial`
+alongside the worker's category. Signal `capacityChanged()` when a denied
+request can try again. Other terminal outcomes wait for a different
+picture, reset or attach.
+
+A session-zero Refused with a host fault or exhausted identities means
+the producer cannot accept another stage. The attachment retires that
+process and resends the same prepared stage once on a fresh process.
+A second such refusal retires the replacement and reports `failed`
+with the event as its cause. Neither reply reports a project refusal.
+A newer queued revision retains its own retry.
+
+A reset starts a fresh revision and process from the latest snapshot.
+Hardware exclusions survive reset. Create a new session to forget them.
+
+Settled events include complete archives from retired processes while
+the view remains attached. After detach the event stream is silent.
+A host needing post-detach diagnostics can also record Settled in its
+launch callback.

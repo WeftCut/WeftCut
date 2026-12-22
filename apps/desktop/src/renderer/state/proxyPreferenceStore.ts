@@ -6,6 +6,7 @@
 // the appSettingsStore pattern. It also asks for the quick proxies those
 // fields want and no job builds. See docs/preview.md §Proxies.
 
+import { proxyPreference } from "../../shared/decode-route";
 import { create } from "zustand";
 
 import { generateQuickProxy, getProjectSettings, updateProjectSettings, type MediaSummary } from "../ipc";
@@ -28,7 +29,7 @@ export const useProxyPrefStore = create<ProxyPrefState>((set) => ({
 /** Effective per-clip intent: a per-clip override wins over the global toggle. */
 export function proxyIntent(mediaId: string): boolean {
   const s = useProxyPrefStore.getState();
-  return s.overrides[mediaId] ?? s.preferProxies;
+  return proxyPreference(mediaId, s.overrides, s.preferProxies);
 }
 
 /** Clips a quick proxy was asked for in this project, so

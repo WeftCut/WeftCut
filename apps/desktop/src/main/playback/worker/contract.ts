@@ -51,7 +51,8 @@ export type Spec = Omit<Body<'Stage'>, 'command' | 'transport' | 'policy'> & {
   policy: Omit<Body<'Stage'>['policy'], 'gpuTimeoutMs'> & { gpuTimeoutMs: bigint }
 }
 export interface Worker {
-  stage(spec: Spec): boolean
+  /** sent runs when the stage becomes a wire attempt. An accepted intention can still be superseded before then. */
+  stage(spec: Spec, sent?: () => void): boolean
   park(): boolean
   observe(sample: Omit<Body<'Observe'>, 'scope'>): boolean
   fault(problem: Body<'Fault'>): boolean
@@ -92,8 +93,8 @@ export interface Archive {
 }
 export type Event =
   | { kind: 'HelloAck', body: Omit<Body<'HelloAck'>, 'limits'> & { limits: Pick<Launch, 'maxHeaderBytes' | 'maxPayloadBytes'> } }
-  | Message<'Planned' | 'Ready' | 'Invalid' | 'Refused' | 'Progress' | 'Inspection' | 'Parked' | 'Bye'>
-  | (Message<'Ended'> & { planDenial?: Denial })
+  | Message<'Planned' | 'Ready' | 'Invalid' | 'Progress' | 'Inspection' | 'Parked' | 'Bye'>
+  | (Message<'Refused' | 'Ended'> & { planDenial?: Denial })
   | { kind: 'Picture', body: Body<'Picture'>, release(): void, bytes?: Uint8Array }
   | { kind: 'Unsent', view: bigint, revision: bigint, error: WireError }
   | { kind: 'GuardError', hook: 'guard' | 'release', error: Error }

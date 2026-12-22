@@ -39,7 +39,7 @@ export class Ledger implements Worker {
   private failure?: Failed
   private negotiated = false
   private closing?: Body<'Shutdown'>
-  private pending?: Spec
+  private pending?: { spec: Spec, sent?: () => void }
   private candidate?: Scene
   private serving?: Scene
   private readonly parks = new Map<bigint, Receipt>()
@@ -58,9 +58,9 @@ export class Ledger implements Worker {
 
   private open() { return this.port.usable() && !this.closing }
 
-  stage(spec: Spec) {
+  stage(spec: Spec, sent?: () => void) {
     if (!this.open()) return false
-    this.pending = spec
+    this.pending = { spec, sent }
     if (this.candidate && !this.candidate.log.terminal) this.requestPark(this.candidate)
     return this.flush()
   }
@@ -68,7 +68,7 @@ export class Ledger implements Worker {
   private flush() {
     if (!this.port.usable()) return false
     if (!this.negotiated || !this.pending || this.candidate || this.parks.size || this.closing) return true
-    const { policy, ...spec } = this.pending
+    const { spec: { policy, ...spec }, sent } = this.pending
     this.pending = undefined
     const { view, revision, output, requireHardware } = spec
     const command = ++this.stageId
@@ -78,6 +78,7 @@ export class Ledger implements Worker {
     const log: Attempt = { command, view, revision, complete: false, terminal: this.failure }
     this.attempts.push(log)
     this.candidate = { log, hardware: requireHardware, output, cancel: this.port.watch('stage', command) }
+    sent?.()
     return this.port.usable()
   }
 
@@ -205,6 +206,7 @@ export class Ledger implements Worker {
       c.log.scope = m.body.scope
       this.finish(c, m.body.scope)
     }
+    return c.log.planDenial
   }
 
   private ended(e: Body<'Ended'>) {
@@ -246,7 +248,12 @@ export class Ledger implements Worker {
     switch (h.kind) {
       case 'Planned': this.planned(h.body); break
       case 'Ready': this.ready(h.body); break
-      case 'Refused': case 'Invalid': this.reject(h); break
+      case 'Invalid': this.reject(h); break
+      case 'Refused': {
+        const planDenial = this.reject(h)
+        if (!this.failure) this.host.event({ kind: h.kind, body: h.body, planDenial })
+        return this.flush()
+      }
       case 'Ended': {
         const planDenial = this.ended(h.body)
         this.host.event({ kind: h.kind, body: h.body, planDenial })
